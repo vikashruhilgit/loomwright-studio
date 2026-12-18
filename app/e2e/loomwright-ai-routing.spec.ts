@@ -1,7 +1,9 @@
-// The AI routing tab (D147) in the built app against the fixture kernel, read only: a project that sends its PR review
-// to Grok (allowed to read the repo, not to edit code), so the review step runs on Grok and the fix step falls back to
-// Claude with why; Cursor asked for and not allowed; Codex, Gemini and Copilot not on this Mac. Also the tab on an
-// install that doesn't report routing (18.28.0), and Run settings' one-line row. Each element's light and dark
+// The AI routing tab (D147) in the built app against the fixture kernel: a project that sends its PR review to Grok
+// (allowed to read the repo, not to edit code), so the review step runs on Grok and the fix step falls back to Claude
+// with why; Cursor asked for and not allowed; Codex, Gemini and Copilot not on this Mac. On an install without the
+// routing writes it is read only; with them (step 3) the owner changes a step and a stage, sees what Save's provider
+// check sends before pressing it, and an Allow waits on its approval card. Also the tab on an install that doesn't
+// report routing (18.28.0), and Run settings' one-line row. Each element's light and dark
 // screenshot goes to the test's output dir, or to `AI_ROUTING_SHOTS=<dir>` (the PR's evidence). Run `npm run build`
 // first.
 //
@@ -10,7 +12,7 @@ import { mkdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 import type { ElectronApplication, Locator, Page, TestInfo } from "@playwright/test";
-import type { AiRoutingView, DetectResponse, LoomwrightWorkspaceResponse, RoutingSeat, RoutingStatus } from "../src/api/contract";
+import type { AiRoutingView, DetectResponse, LoomwrightWorkspaceResponse, RoutingSeat, RoutingStatus, RoutingWrites } from "../src/api/contract";
 import { launchApp } from "./electron-harness";
 import { cannedStatus, startFixtureKernel } from "./fixture-kernel";
 import type { FixtureKernel } from "./fixture-kernel";
@@ -91,8 +93,15 @@ const detect = {
 
 const ok = (body: unknown) => () => ({ status: 200, body });
 
+const READ_ONLY: RoutingWrites = { save: false, grants: false, why: `This Loomwright (${VERSION}) can't change its AI routing from Studio yet. Loomwright's AI routing writes come in a release after 18.28.0; update Loomwright to change it here.` };
+const WRITABLE: RoutingWrites = { save: true, grants: true, why: null };
+
+const heldRun = { id: 41, workspace_id: 1, action: "routing.grant", args: null, started_by: "owner", mode_at_start: "ask", approval_id: 77, session_id: null, status: "awaiting_approval", outcome: null, started_at: AT, finished_at: null };
+
 function routes(routing: AiRoutingView) {
   return {
+    "POST /loomwright/workspaces/:id/ai-routing/grants": () => ({ status: 202, body: { ok: false, awaiting_approval: true, run: heldRun, runs: [], routing } }),
+    "GET /loomwright/action-runs/:id": ok({ run: heldRun }),
     "GET /status": ok(cannedStatus()),
     "GET /loomwright/overview": ok({ workspaces: [workspace] }),
     "GET /loomwright/workspaces/:id": ok(workspace),
@@ -138,8 +147,8 @@ async function shots(page: Page, target: Locator, name: string, testInfo: TestIn
   }
 }
 
-test("AI routing: every step by stage, what it runs on and why; read only", async ({}, testInfo) => {
-  const page = await open({ state: "available", status, plugin_version: VERSION }, "#/loomwright/1/ai-routing");
+test("AI routing: every step by stage, what it runs on and why; read only on an install without the writes", async ({}, testInfo) => {
+  const page = await open({ state: "available", status, plugin_version: VERSION, writes: READ_ONLY }, "#/loomwright/1/ai-routing");
   const tab = page.getByTestId("loomwright-ai-routing");
   await expect(tab.getByTestId("loomwright-routing-step-drain_fix")).toContainText("Uses Claude: Grok isn't allowed to edit code here");
   await expect(tab.getByTestId("loomwright-routing-step-drain_reviewer")).toContainText("Grok · grok-4");
@@ -147,7 +156,32 @@ test("AI routing: every step by stage, what it runs on and why; read only", asyn
   await expect(tab.getByTestId("loomwright-routing-provider-cursor")).toContainText("Asked for, not allowed");
   await expect(tab.getByTestId("loomwright-routing-providers-absent")).toHaveText("Not on this Mac: Codex, Gemini, Copilot.");
   await expect(tab.locator("select, input")).toHaveCount(0);
+  await expect(tab.getByTestId("loomwright-routing-readonly")).toContainText("can't change its AI routing from Studio yet");
   await shots(page, tab, "ai-routing", testInfo);
+});
+
+test("AI routing: change a step and a stage; Save says what Loomwright's check sends before it is pressed", async ({}, testInfo) => {
+  const page = await open({ state: "available", status, plugin_version: VERSION, writes: WRITABLE }, "#/loomwright/1/ai-routing");
+  const tab = page.getByTestId("loomwright-ai-routing");
+  await tab.getByTestId("loomwright-routing-stage-pick-self-heal").selectOption("grok");
+  await tab.getByTestId("loomwright-routing-pick-heal_fix").selectOption("");
+  await expect(tab.getByTestId("loomwright-routing-stage-pick-self-heal")).toHaveValue("mixed");
+  await expect(tab.getByTestId("loomwright-routing-step-unsaved-refute")).toHaveText("Not saved yet. Now: Claude");
+  await expect(tab.getByTestId("loomwright-routing-foot-state")).toHaveText("3 changes not saved yet.");
+  await expect(tab.getByTestId("loomwright-routing-check-note")).toContainText("about 14,523 tokens");
+  await expect(tab.getByTestId("loomwright-routing-allow-cursor")).toBeVisible();
+  await expect(tab.getByTestId("loomwright-routing-save")).toBeEnabled();
+  await shots(page, tab, "ai-routing-editing", testInfo);
+});
+
+test("AI routing: Allow… waits on its approval card; nothing is sent until the owner decides it", async ({}, testInfo) => {
+  const page = await open({ state: "available", status, plugin_version: VERSION, writes: WRITABLE }, "#/loomwright/1/ai-routing");
+  const tab = page.getByTestId("loomwright-ai-routing");
+  await tab.getByTestId("loomwright-routing-allow-cursor").click();
+  await expect(tab.getByTestId("loomwright-routing-held")).toContainText("Allow Cursor: waiting for your OK in Approvals. Nothing is sent until you decide it there.");
+  await expect(tab.getByTestId("loomwright-routing-held-open")).toHaveAttribute("href", "#/approvals/77");
+  await expect(tab.getByTestId("loomwright-routing-allow-cursor")).toBeDisabled();
+  await shots(page, tab, "ai-routing-allow-held", testInfo);
 });
 
 test("AI routing on an install that doesn't report it says why, and nothing else", async ({}, testInfo) => {
@@ -160,7 +194,7 @@ test("AI routing on an install that doesn't report it says why, and nothing else
 });
 
 test("Run settings: the AI routing row says it in a line and opens the tab", async ({}, testInfo) => {
-  const page = await open({ state: "available", status, plugin_version: VERSION }, "#/loomwright/1/run-settings");
+  const page = await open({ state: "available", status, plugin_version: VERSION, writes: WRITABLE }, "#/loomwright/1/run-settings");
   const row = page.getByTestId("loomwright-settings-routing-row");
   await expect(row.getByTestId("loomwright-settings-routing-now")).toHaveText("15 of 17 steps on Claude · 2 on Grok");
   await shots(page, page.getByTestId("loomwright-settings-project"), "run-settings-routing-row", testInfo);

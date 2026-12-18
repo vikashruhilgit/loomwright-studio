@@ -26,6 +26,7 @@ import type { SessionStatus } from "../sessions/types.js";
 import type { LoomwrightActionMode } from "../store/migrations/027_loomwright_cockpit.js";
 import type { Store } from "../store/store.js";
 import { changesOf, cockpitActionsOf, cockpitModesOf, getCockpitRun, singleDrainRefusal } from "./actions.js";
+import { GRANT_ACTION, GRANT_WRITE_ACTION } from "./ai-routing-write.js";
 import type { CockpitActionDef, CockpitActionDeps, CockpitTarget, ForcedManualReason, LoomwrightActionRunRow } from "./actions.js";
 import { COCKPIT_COMMAND_MODULE_SCRIPT_NEEDS, SETUP_MODULE_ALIASES, startEffect } from "./action-policy.js";
 import type { CockpitEffect, CockpitSource } from "./cockpit-contract.js";
@@ -132,7 +133,7 @@ export function cockpitCatalogueOf(
       mode: mode?.mode ?? "manual",
       forced_manual: mode?.forced_manual ?? null,
       handled_by: a.handled_by,
-      changes: changesOf(a, project),
+      changes: changesOf(a, project, [], a.name === GRANT_ACTION || a.name === GRANT_WRITE_ACTION),
       last_run: runId === undefined ? null : (getCockpitRun(deps.store, runId) ?? null),
       unavailable: a.exclusive ? drain : null,
       modules: cockpitModulesOf(a, project),

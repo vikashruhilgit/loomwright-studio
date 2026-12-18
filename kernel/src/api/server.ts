@@ -37,6 +37,7 @@ import { isHealthActionWrite } from "../console/health.js";
 import { isMergeOverlapPolicyWrite } from "../loomwright/merge-overlap.js";
 import { isWaveModeWrite } from "../loomwright/wave-mode.js";
 import { isMergeModeWrite } from "../loomwright/merge-mode.js";
+import { isAiRoutingWrite } from "../loomwright/ai-routing-write.js";
 import { isLaneLimitWrite } from "../automate/lane-slots.js";
 import { isStandingAnswerWrite } from "../approvals/standing-answers.js";
 import { isApprovalDecideWrite } from "../approvals/routes.js";
@@ -843,6 +844,12 @@ export async function startApiServer(options: ApiServerOptions, deps: ApiServerD
       // D99: a project's wave PR setting is the owner's; a kernel-started session (Wright, the Manager) may only propose it.
       req.resume();
       send(res, 403, { error: "session_refused", message: "the wave PR setting is the owner's to set: a session can only propose a value" });
+      return;
+    }
+    if (isAiRoutingWrite(req.method, path) && seenClientOf(req.headers) === "session") {
+      // D147: a project's AI routing and its provider grants are the owner's; a kernel-started session may only propose them.
+      req.resume();
+      send(res, 403, { error: "session_refused", message: "a project's AI routing is the owner's to change: a session can only propose it" });
       return;
     }
     if (isMergeModeWrite(req.method, path) && seenClientOf(req.headers) === "session") {

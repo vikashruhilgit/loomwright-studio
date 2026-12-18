@@ -487,8 +487,8 @@ describe("GET /loomwright/workspaces/:id and GET /loomwright/overview carry the 
     await route("GET", "/loomwright/workspaces/:id")(req({ id: String(id) }));
     await route("GET", "/loomwright/overview")(req({}));
     expect(writeCounts()).toEqual(before);
-    expect(LOOMWRIGHT_COCKPIT_ROUTES).toHaveLength(50);
-    expect(LOOMWRIGHT_COCKPIT_ROUTES.slice(-38)).toEqual([
+    expect(LOOMWRIGHT_COCKPIT_ROUTES).toHaveLength(52);
+    expect(LOOMWRIGHT_COCKPIT_ROUTES.slice(-40)).toEqual([
       { method: "GET", path: "/loomwright/workspaces/:id/automate-runs" },
       { method: "GET", path: "/loomwright/workspaces/:id/automate-runs/:run_id" },
       { method: "GET", path: "/loomwright/workspaces/:id/automate-runs/:run_id/metrics" },
@@ -527,6 +527,8 @@ describe("GET /loomwright/workspaces/:id and GET /loomwright/overview carry the 
       { method: "GET", path: "/loomwright/workspaces/:id/merge-mode" },
       { method: "PUT", path: "/loomwright/workspaces/:id/merge-mode" },
       { method: "GET", path: "/loomwright/workspaces/:id/ai-routing" },
+      { method: "PUT", path: "/loomwright/workspaces/:id/ai-routing" },
+      { method: "POST", path: "/loomwright/workspaces/:id/ai-routing/grants" },
     ]);
     expect(loomwrightPart.routes.map((r) => `${r.method} ${r.path}`)).toEqual(LOOMWRIGHT_COCKPIT_ROUTES.map((r) => `${r.method} ${r.path}`));
   });
