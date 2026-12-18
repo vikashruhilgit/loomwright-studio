@@ -1027,6 +1027,8 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     const lane = g("lane") ?? "a lane";
     const why = withText(g("why"), ": ");
     if (f.step === "wake") return `Nothing acted on ${lane}${withText(g("parent_run_id"), " of run ")}${why}, so the watchdog queued a resume of its coordinator${typeof f.queue_id === "number" && Number.isFinite(f.queue_id) ? ` (queue ${f.queue_id})` : ""}.`;
+    // D149: the lane waits on purpose (a Serialize hold behind a live lane, a merge watcher running): left alone.
+    if (f.step === "waiting") return `The watchdog left ${lane}${withText(g("parent_run_id"), " of run ")} alone${withText(g("why"), ": it waits on purpose for ")}.`;
     if (f.step === "release") return `Nothing acted on ${lane}'s scope hold${withText(g("parent_run_id"), " of run ")}${why}, so the watchdog sent its question to Approvals.`;
     return `Nothing acted on ${lane}${withText(g("parent_run_id"), " of run ")}${why}, so the watchdog asked you in Approvals${typeof f.approval_id === "number" && Number.isFinite(f.approval_id) ? ` (#${f.approval_id})` : ""}.`;
   },

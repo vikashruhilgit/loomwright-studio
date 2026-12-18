@@ -930,3 +930,22 @@ describe("a stalled lane (D123)", () => {
     expect(row.getByTestId("lanes-continue-button")).toBeTruthy();
   });
 });
+
+// D149, live 2026-12-18 (run automate-2026-12-17-202218): L3 waited behind L1 on a Serialize answer and L2 waited for
+// the owner's merge with its merge watcher running, and the stuck-lane watchdog carded both. The kernel now names such a
+// wait, and the lane block says it, so the owner sees the lane is not stuck.
+describe("a lane that waits on purpose (D149)", () => {
+  it("says what it waits for and that the watchdog leaves it; a lane with no such wait says nothing", async () => {
+    const fake = fakeBridge();
+    const words = "L1 first: a Serialize answer runs L3 after L1, and L1 reads running";
+    fake.route("GET /loomwright/workspaces/:id/lanes/:run_id", () =>
+      ok({ workspace_id: 5, run: page({ lanes: [lane({ lane: "L1", state: "running" }), lane({ lane: "L3", state: "scope_hold", waiting_for: words })] }) }),
+    );
+    render(<LanesTab {...props(fake.bridge, { run: RUN })} />);
+    const blocks = await screen.findAllByTestId("lanes-lane");
+    const l3 = blocks.find((b) => b.textContent?.includes("L3")) as HTMLElement;
+    const l1 = blocks.find((b) => b !== l3) as HTMLElement;
+    expect(within(l3).getByTestId("lanes-waiting-for").textContent).toBe(`Waiting on purpose for ${words}. The stuck-lane watchdog leaves it alone.`);
+    expect(within(l1).queryByTestId("lanes-waiting-for")).toBeNull();
+  });
+});
