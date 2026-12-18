@@ -21,6 +21,7 @@ import type {
   TickResult,
 } from "./types.js";
 import { fireDueWakeups } from "./wakeups.js";
+import type { LoopTimings, SlowStep } from "./loop-lag.js";
 
 export const DEFAULT_TICK_MS = 1_000;
 /** How long a parked event waits when admission gave no `retryAt` (an unknown reset). */
@@ -95,6 +96,9 @@ export class EventLoop {
   /** Bumped by `start()` and `stop()`: a chain reschedules only while its generation is current. */
   #generation = 0;
   #abortTick = false;
+  /** D142: the slowest tick and the slowest due-work run or event of the current lag window, for the loop-lag watch (`takeTimings`). */
+  #slowestTickMs: number | undefined;
+  #slowest: SlowStep | undefined;
 
   constructor(options: EventLoopOptions, deps: EventLoopDeps = {}) {
     this.#store = options.store;
@@ -116,11 +120,34 @@ export class EventLoop {
   tick(): Promise<TickResult> {
     if (this.#running !== undefined) return this.#running;
     this.#abortTick = false;
+    const startedAt = performance.now();
     const running = this.#runTick().finally(() => {
       this.#running = undefined;
+      const ms = performance.now() - startedAt;
+      if (this.#slowestTickMs === undefined || ms > this.#slowestTickMs) this.#slowestTickMs = ms;
     });
     this.#running = running;
     return running;
+  }
+
+  /**
+   * D142: the slowest tick and the slowest step timed since the last call (a due-work contributor as
+   * `due work <owner>`, or an event as `event <kind>`), by wall time, and start a new window. Wall time includes any
+   * awaited I/O, so a step names the likeliest holder of the loop rather than proving it.
+   */
+  takeTimings(): LoopTimings {
+    const timings: LoopTimings = {
+      ...(this.#slowestTickMs === undefined ? {} : { tickMs: this.#slowestTickMs }),
+      ...(this.#slowest === undefined ? {} : { step: this.#slowest }),
+    };
+    this.#slowestTickMs = undefined;
+    this.#slowest = undefined;
+    return timings;
+  }
+
+  #timed(name: string, startedAt: number): void {
+    const ms = performance.now() - startedAt;
+    if (this.#slowest === undefined || ms > this.#slowest.ms) this.#slowest = { name, ms };
   }
 
   /** Tick now, then every `tickMs` after each tick ends, until `stop()`. Idempotent. */
@@ -171,7 +198,12 @@ export class EventLoop {
       const row = nextPendingRow(this.#store, this.#now().toISOString(), seen);
       if (row === undefined) break;
       seen.push(row.id);
-      counts[await this.#process(row)]++;
+      const startedAt = performance.now();
+      try {
+        counts[await this.#process(row)]++;
+      } finally {
+        this.#timed(`event ${row.kind}`, startedAt);
+      }
     }
     return { wakeupsFired, ...counts };
   }
@@ -180,6 +212,7 @@ export class EventLoop {
   async #runDueWork(): Promise<void> {
     for (const work of this.#dueWork) {
       if (this.#abortTick) return;
+      const startedAt = performance.now();
       try {
         await work.run({
           store: this.#store,
@@ -189,6 +222,8 @@ export class EventLoop {
         });
       } catch (err) {
         this.#recordSafely("due_work_failed", NO_REF, { contributor: work.owner, error: clip(errorMessage(err)) });
+      } finally {
+        this.#timed(`due work ${work.owner}`, startedAt);
       }
     }
   }
