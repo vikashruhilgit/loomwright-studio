@@ -49,6 +49,12 @@
 //   GET  /loomwright/workspaces/:id/ai-routing            D147, read only: which AI runs each pipeline seat, why, and the
 //                                                         repo's provider grants, from the cockpit report
 //                                                         `routing-status` (a read starts when none is current)
+//   PUT  /loomwright/workspaces/:id/ai-routing            D147: the owner's Save ({seats?: {<seat>: <p>[:<m>] | null},
+//                                                         on_unavailable?}) through Loomwright's guarded routing actions,
+//                                                         confirmed by a fresh read; refused to a session
+//   POST /loomwright/workspaces/:id/ai-routing/grants     D147: the owner's Allow (held on a card that says what is sent
+//                                                         where) or Remove (runs now) of a provider grant ({op, provider,
+//                                                         seat?}); refused to a session
 //   GET  /loomwright/workspaces/:id/automate-runs/:run_id  lc-9, read only: one run's details (config, current block, its
 //                                                         whole Progress timeline), checkout first, else the meta branch
 //   GET  /loomwright/workspaces/:id/automate-runs/:run_id/metrics  D121, read only: the run's speed figures, each with
@@ -100,6 +106,9 @@ import type { CockpitToolBody } from "../loomwright/cockpit-tools.js";
 import { cachedReportBodies, isReportRunning, parseReportScheduleInput, readCachedReportBody, readJsonPointer, readReportResults, refreshReports, runDueReportRefreshes, setReportSchedule, workspaceReportsView } from "../loomwright/reports.js";
 import { WAVE_PROFILE_ACTION, WAVE_PROFILE_REPORT, WAVE_SPEC, profileKeyView, waveWriteOf } from "../loomwright/wave-mode.js";
 import { ROUTING_REPORT, aiRoutingView } from "../loomwright/ai-routing.js";
+import { grantConfirmed, grantWriteOf, providerWords, saveUnconfirmed, saveWriteOf } from "../loomwright/ai-routing-write.js";
+import type { RoutingStart } from "../loomwright/ai-routing-write.js";
+import type { LoomwrightActionRunRow } from "../loomwright/actions.js";
 import type { AiRoutingView } from "../loomwright/ai-routing.js";
 import type { ProfileKeySpec, ProfileKeyView } from "../loomwright/wave-mode.js";
 import { MERGE_SPEC, mergeWriteOf } from "../loomwright/merge-mode.js";
@@ -199,6 +208,8 @@ export const LOOMWRIGHT_COCKPIT_ROUTES: readonly { readonly method: ContributedR
   { method: "GET", path: "/loomwright/workspaces/:id/merge-mode" },
   { method: "PUT", path: "/loomwright/workspaces/:id/merge-mode" },
   { method: "GET", path: "/loomwright/workspaces/:id/ai-routing" },
+  { method: "PUT", path: "/loomwright/workspaces/:id/ai-routing" },
+  { method: "POST", path: "/loomwright/workspaces/:id/ai-routing/grants" },
 ]);
 
 // ---- The engine registry (Design decision 2) --------------------------------------------------------------------
@@ -1080,7 +1091,7 @@ function aiRoutingReadOf(engine: Engine, ws: SavedWorkspace, fresh: boolean): Ai
   const row = readReportResults(engine.store, ws.id).find((r) => r.report === ROUTING_REPORT);
   const body = row === undefined ? undefined : readCachedReportBody(engine.store.dataDir, row)?.body;
   const read = { plugin_version: body === undefined ? null : (row?.plugin_version ?? null), body, running: isReportRunning(engine.store, ws.id, ROUTING_REPORT) };
-  const view = aiRoutingView(cockpit, read);
+  const view = aiRoutingView(cockpit, read, cockpit === null ? [] : cockpitActionsOf(cockpit));
   if (cockpit === null || read.running || !cockpit.reports.some((r) => r.name === ROUTING_REPORT)) return view;
   const current = body !== undefined && read.plugin_version === cockpit.plugin_version;
   if (current && !fresh) return view;
@@ -1099,6 +1110,98 @@ const aiRoutingRoute = withEngine((engine, req) => {
   const ws = workspaceParam(req);
   if (isResponse(ws)) return ws;
   return { status: 200, body: { workspace_id: ws.id, routing: aiRoutingReadOf(engine, ws, req.query.fresh === "1") } };
+});
+
+/** D147: the routing as it is after a write: one fresh `routing-status` read, awaited. */
+async function aiRoutingAfter(engine: Engine, ws: SavedWorkspace): Promise<AiRoutingView> {
+  const reread = refreshReports(engine.reports, { id: ws.id, path: ws.path }, [ROUTING_REPORT]);
+  if (reread.ok) await reread.done.catch(() => undefined);
+  return aiRoutingReadOf(engine, ws, false);
+}
+
+const ROUTING_SESSION_REFUSED = { status: 403, body: { error: "session_refused", message: "A project's AI routing is the owner's to change; a session can only propose it." } } as const;
+
+/** The routing as it is now, when the tab may write it; else the refusal that says why not. */
+function routingToWrite(engine: Engine, ws: SavedWorkspace, part: "save" | "grants"): Extract<AiRoutingView, { state: "available" }> | ContributedRouteResponse {
+  const before = aiRoutingReadOf(engine, ws, false);
+  if (before.state !== "available") return refusal("unsupported", before.state === "absent" ? before.why : "Studio is still reading this project's AI routing; try again in a moment.");
+  if (!before.writes[part]) return refusal("unsupported", before.writes.why ?? "This Loomwright can't change its AI routing from Studio.");
+  return before;
+}
+
+/**
+ * Starts `starts` in order as the owner, each running now (Loomwright's routing actions are `manual_only`), and stops
+ * at the first that does not end `done`. A start the kernel holds on a card answers it at once (`held`).
+ */
+async function runRoutingStarts(
+  engine: Engine,
+  ws: SavedWorkspace,
+  starts: readonly RoutingStart[],
+): Promise<{ runs: LoomwrightActionRunRow[]; held?: LoomwrightActionRunRow; refused?: { error: string; message: string } }> {
+  const runs: LoomwrightActionRunRow[] = [];
+  for (const st of starts) {
+    const started = await startCockpitAction(engine.actions, { workspaceId: ws.id, action: st.action, startedBy: "owner", input: st.input });
+    if (!started.ok) return { runs, refused: { error: started.error, message: started.message } };
+    if (started.mode === "manual") return { runs, refused: { error: "not_started", message: started.step } };
+    if (started.mode === "ask") return { runs, held: started.run };
+    const run = await started.done;
+    runs.push(run);
+    if (run.status !== "done") break;
+  }
+  return { runs };
+}
+
+/** The last run's own words, for a write the fresh read does not show. */
+const lastSaid = (runs: readonly LoomwrightActionRunRow[]): string => {
+  const last = runs[runs.length - 1];
+  return last === undefined ? "nothing ran" : (last.outcome ?? last.status);
+};
+
+/**
+ * D147: the owner's Save of a project's AI routing (`../loomwright/ai-routing-write.ts`): the changed steps and the
+ * "can't run" setting through Loomwright's guarded actions, in as few starts as fit (each `routing.set-seats` start runs
+ * Loomwright's provider check once). Confirmed by a fresh read: a step the read does not show as asked is named with
+ * Loomwright's own words. Refused to a kernel-started session here and at the API server (`isAiRoutingWrite`).
+ */
+const saveAiRoutingRoute = withEngine(async (engine, req) => {
+  if (req.caller?.client === "session") return ROUTING_SESSION_REFUSED;
+  const ws = workspaceParam(req);
+  if (isResponse(ws)) return ws;
+  const view = routingToWrite(engine, ws, "save");
+  if (!("state" in view)) return view;
+  const plan = saveWriteOf(req.body, view.status);
+  if ("error" in plan) return refusal("invalid_input", plan.error);
+  const done = await runRoutingStarts(engine, ws, plan.starts);
+  const after = await aiRoutingAfter(engine, ws);
+  if (done.held !== undefined) return { status: 202, body: { ok: false, awaiting_approval: true, run: done.held, runs: done.runs, routing: after } };
+  if (done.refused !== undefined) return refusal(done.refused.error, done.refused.message, { runs: done.runs, routing: after });
+  const missing = after.state === "available" ? saveUnconfirmed(plan, after.status) : [...plan.unset, ...Object.keys(plan.set)];
+  if (missing.length > 0) return refusal("refused", `Loomwright didn't save ${missing.join(", ")}: ${lastSaid(done.runs)}`, { runs: done.runs, routing: after, unsaved: missing });
+  return { status: 200, body: { ok: true, runs: done.runs, routing: after } };
+});
+
+/**
+ * D147: the owner's Allow or Remove of a provider grant. Allow is held on an approval card that says what is sent where
+ * (`startCockpitAction` holds every grant start): the answer is 202 with the waiting run, and nothing is granted until
+ * the owner decides the card. Remove narrows what is sent and calls no provider, so it runs now and is confirmed by a
+ * fresh read. Refused to a kernel-started session here and at the API server (`isAiRoutingWrite`).
+ */
+const aiRoutingGrantRoute = withEngine(async (engine, req) => {
+  if (req.caller?.client === "session") return ROUTING_SESSION_REFUSED;
+  const ws = workspaceParam(req);
+  if (isResponse(ws)) return ws;
+  const view = routingToWrite(engine, ws, "grants");
+  if (!("state" in view)) return view;
+  const g = grantWriteOf(req.body, view.status);
+  if ("error" in g) return refusal("invalid_input", g.error);
+  const done = await runRoutingStarts(engine, ws, [g.start]);
+  if (done.held !== undefined) return { status: 202, body: { ok: false, awaiting_approval: true, run: done.held, runs: [], routing: view } };
+  const after = await aiRoutingAfter(engine, ws);
+  if (done.refused !== undefined) return refusal(done.refused.error, done.refused.message, { runs: done.runs, routing: after });
+  if (after.state !== "available" || !grantConfirmed(g, after.status)) {
+    return refusal("refused", `Loomwright didn't ${g.op} ${providerWords(g.provider)}: ${lastSaid(done.runs)}`, { runs: done.runs, routing: after });
+  }
+  return { status: 200, body: { ok: true, runs: done.runs, routing: after } };
 });
 
 /** D99: the project's wave PR switch (`?fresh=1`: the owner's Refresh re-reads it). */
@@ -1416,6 +1519,8 @@ const HANDLERS: Readonly<Record<string, ContributedRoute["handler"]>> = Object.f
   "GET /loomwright/workspaces/:id/merge-mode": mergeModeRoute,
   "PUT /loomwright/workspaces/:id/merge-mode": setMergeModeRoute,
   "GET /loomwright/workspaces/:id/ai-routing": aiRoutingRoute,
+  "PUT /loomwright/workspaces/:id/ai-routing": saveAiRoutingRoute,
+  "POST /loomwright/workspaces/:id/ai-routing/grants": aiRoutingGrantRoute,
 });
 
 const routes: readonly ContributedRoute[] = Object.freeze(

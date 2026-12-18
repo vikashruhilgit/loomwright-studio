@@ -78,6 +78,7 @@ import { readActiveRunState } from "../automate/retired-runs.js";
 import { summarizeRuns } from "../automate/run-state.js";
 import { readBacklogPlans } from "../automate/run-history.js";
 import { metaReadOf } from "./meta-mirror.js";
+import { grantCardLines } from "./ai-routing-write.js";
 import type { RunStateRead } from "../automate/run-state.js";
 import { isKillSwitchEngaged } from "../api/kill-switch.js";
 import { NOT_MISTAKE_DENY_REASONS } from "../brain/studio-view.js";
@@ -714,11 +715,15 @@ export function pageRunPlan(
   return { manager: page.manager, attribution: page.attribution, backlog: want, flags };
 }
 
-/** What running `action` changes, in one sentence for the card. */
-export function changesOf(action: CockpitActionDef, project: string, args: readonly string[] = []): string {
+/**
+ * What running `action` changes, in one sentence for the card. A routing grant (`sends`: its card leads with what is
+ * sent where, `grantCardLines`) says that, not the generic outward sentence about GitHub, which a grant never touches.
+ */
+export function changesOf(action: CockpitActionDef, project: string, args: readonly string[] = [], sends = false): string {
   const effect = effectOfStart(action, args);
-  const base =
-    effect === "read"
+  const base = sends
+    ? `It lets ${project}'s routed steps send to the provider named above, as said there; it pushes nothing to GitHub.`
+    : effect === "read"
       ? `It only reads ${project}; it changes nothing.`
       : effect === "local-write"
         ? `It may change files in ${project} on this Mac; it pushes nothing.`
@@ -732,14 +737,14 @@ export function effectOfStart(action: CockpitActionDef, args: readonly string[])
 }
 
 /** The card's text: project, action, args, effect class and what it changes. */
-function cardDisplay(action: CockpitActionDef, project: string, args: readonly string[], ids: readonly string[]): string {
+function cardDisplay(action: CockpitActionDef, project: string, args: readonly string[], ids: readonly string[], sends = false): string {
   return [
     `Project: ${project}`,
     `Action: ${action.kind === "command" ? `Loomwright command ${action.name}` : `Loomwright action ${action.name}`}`,
     `Args: ${args.length === 0 ? "none" : args.join(" ")}`,
     ...(ids.length === 0 ? [] : [`Rows: ${ids.join(", ")}`]),
     `Effect: ${effectOfStart(action, args)}${action.effect === null && effectOfStart(action, args) === "outward" ? " (not declared, so the strongest)" : ""}`,
-    `What it changes: ${changesOf(action, project, args)}`,
+    `What it changes: ${changesOf(action, project, args, sends)}`,
   ].join("\n");
 }
 
@@ -823,7 +828,12 @@ export async function startCockpitAction(deps: CockpitActionDeps, req: CockpitSt
   // owner's Run on a card. Wright and a signal never start a Manual action.
   const stored = readLoomwrightActionMode(deps.store, target.workspace.id, action.name);
   const ownerStart = req.startedBy === "owner" && (forced === "manual_only" || (forced === null && stored === "manual"));
-  const mode: LoomwrightActionMode = ownerStart ? "auto" : forced !== null ? "manual" : stored;
+  const wanted: LoomwrightActionMode = ownerStart ? "auto" : forced !== null ? "manual" : stored;
+  // D147: a provider grant sends this repo's prompts, or the files a write step reads, to another vendor, so a start of
+  // one that would run now is held on a card that says what is sent where, whoever starts it and through any route:
+  // nothing is granted until the owner decides the card. It only narrows (Auto becomes Ask; Manual stays Manual).
+  const held = grantCardLines(action.name, words.input, project);
+  const mode: LoomwrightActionMode = held !== null && wanted === "auto" ? "ask" : wanted;
   if (mode === "manual") {
     const blocked = startBlocked.length > 0 ? startBlocked : action.blocked_scripts;
     return { ok: true, mode, run: null, step: manualStep(action, project, forced, blocked), inputs: forced === "secret_input" ? [] : [...action.needs_input], forced_manual: forced };
@@ -868,9 +878,20 @@ export async function startCockpitAction(deps: CockpitActionDeps, req: CockpitSt
           agent: COCKPIT_RUN_AGENT,
           sessionId: null,
           action: line(`Loomwright ${action.name} in ${project}`).slice(0, 200),
-          payload: { source: COCKPIT_RUN_SOURCE, workspace_id: target.workspace.id, project, action: action.name, kind: action.kind, args: words.args, rows: words.ids, effect: effectOfStart(action, words.args), changes: changesOf(action, project, words.args) },
+          payload: {
+            source: COCKPIT_RUN_SOURCE,
+            workspace_id: target.workspace.id,
+            project,
+            action: action.name,
+            kind: action.kind,
+            args: words.args,
+            rows: words.ids,
+            effect: effectOfStart(action, words.args),
+            changes: changesOf(action, project, words.args, held !== null),
+            ...(held === null ? {} : { sends: held }),
+          },
           source: "tool",
-          display: cardDisplay(action, project, words.args, words.ids),
+          display: [...(held ?? []), cardDisplay(action, project, words.args, words.ids, held !== null)].join(held === null ? "" : "\n\n"),
         },
         deps.now(),
       );
@@ -1266,14 +1287,17 @@ async function guardedSteps(
     return rowsOutcome(all);
   }
   const runner = bound(deps.guardedRunner ?? runJanitorScript);
+  let said = "";
   try {
-    await runner(script, envelope.args, checkout);
+    said = line(String((await runner(script, envelope.args, checkout)) ?? ""));
   } catch (err) {
     const e = err as { name?: unknown; killed?: unknown };
     const why = e.name === "AbortError" ? "ended" : e.killed === true ? "timeout" : errorMessage(err);
     return { status: "failed", outcome: `script_failed: ${why}` };
   }
-  if (ids.length === 0) return { status: "done", outcome: "the script ran; it acts on no rows" };
+  // A script that acts on no rows (a setup writer) may still refuse with exit 0, so its own words, one clipped line,
+  // ride in the outcome for the caller that confirms the write by a fresh read.
+  if (ids.length === 0) return { status: "done", outcome: line(`the script ran; it acts on no rows${said === "" ? "" : `; it said: ${said}`}`) };
   if (action.report === null || deps.reportRowIds === undefined) return { status: "failed", outcome: `unconfirmed: no fresh report read confirms rows ${ids.join(", ")}` };
   const fresh = await deps.reportRowIds(target, action.report);
   const rows = ids.map((r) => ({ id: r, outcome: !fresh.ok ? `failed: report_unreadable: ${fresh.why}` : fresh.ids.has(r) ? "failed: row_still_listed" : "done" }));

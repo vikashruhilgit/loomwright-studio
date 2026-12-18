@@ -12,6 +12,9 @@
 // Pure: the route (`../console/loomwright.ts`) does the read. Everything in the body is data (invariant 3): every
 // string is clipped and stripped of control characters, ids and provider names are checked against Loomwright's own
 // name rules, and a malformed seat row is dropped rather than guessed at. No secret is in the body (names only).
+import type { CockpitActionDef } from "./actions.js";
+import { routingWritesOf } from "./ai-routing-write.js";
+import type { RoutingWrites } from "./ai-routing-write.js";
 import type { ResolvedCockpitContract } from "./cockpit-contract.js";
 
 /** The cockpit report, as Loomwright names it. */
@@ -52,7 +55,13 @@ export interface RoutingStatus {
 }
 
 export type AiRoutingView =
-  | { readonly state: "available"; readonly status: RoutingStatus; readonly plugin_version: string }
+  | {
+      readonly state: "available";
+      readonly status: RoutingStatus;
+      readonly plugin_version: string;
+      /** What this install lets the tab change (D147 step 3): its guarded routing actions, as declared. */
+      readonly writes: RoutingWrites;
+    }
   | { readonly state: "reading"; readonly plugin_version: string | null }
   | { readonly state: "absent"; readonly why: string; readonly plugin_version: string | null };
 
@@ -141,7 +150,7 @@ export function routingStatusOf(body: unknown): RoutingStatus | { readonly error
 /**
  * The tab's state from the resolved cockpit and the report's last read. `null` contract: no install resolves. Pure.
  */
-export function aiRoutingView(contract: ResolvedCockpitContract | null, read: RoutingReportRead): AiRoutingView {
+export function aiRoutingView(contract: ResolvedCockpitContract | null, read: RoutingReportRead, actions: readonly CockpitActionDef[] = []): AiRoutingView {
   if (contract === null) return { state: "absent", why: "No active Loomwright install resolves for this project.", plugin_version: null };
   const version = contract.plugin_version;
   const named = `This Loomwright (${clip(version, 40) ?? "unknown version"})`;
@@ -153,5 +162,5 @@ export function aiRoutingView(contract: ResolvedCockpitContract | null, read: Ro
   }
   const status = routingStatusOf(read.body);
   if ("error" in status) return { state: "absent", why: `${named} answered its AI routing with ${status.error}.`, plugin_version: version };
-  return { state: "available", status, plugin_version: version };
+  return { state: "available", status, plugin_version: version, writes: routingWritesOf(actions, version) };
 }

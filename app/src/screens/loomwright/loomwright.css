@@ -2017,17 +2017,118 @@ button.loomwright-link:focus-visible {
 .loomwright-routing-step[data-tone="stopped"] .loomwright-routing-step-on {
   color: var(--danger);
 }
+/* With pickers, rows centre on the control rather than the text baseline. */
+.loomwright-routing-step:has(.loomwright-routing-pick) {
+  align-items: center;
+}
+.loomwright-routing-step[data-changed="true"] .loomwright-routing-step-why {
+  color: var(--ink);
+}
+.loomwright-routing-step-on .field-group,
+.loomwright-routing-stage-pick .field-group {
+  margin: 0;
+}
+.loomwright-routing-pick {
+  font-family: var(--type-body-family);
+  font-weight: var(--type-body-weight);
+}
+.loomwright-routing-step-why,
+.loomwright-routing-provider-grant {
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  flex-wrap: wrap;
+}
+.loomwright-routing-step-why {
+  display: flex;
+  min-width: 0;
+}
+.loomwright-routing-step-needs {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  color: var(--attention);
+}
+/* "Every step in this stage": the stage's one choice, set apart above its steps, its menu in the steps' menu column.
+   Scoped under the panel body so it beats that body's `> div` column rule. */
+.loomwright-panel-body > .loomwright-routing-stage-pick {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 13rem minmax(0, 1.1fr);
+  column-gap: var(--space-4);
+  align-items: center;
+  padding-bottom: var(--space-2);
+  margin-bottom: var(--space-2);
+  border-bottom: 1px solid var(--hairline);
+}
+.loomwright-routing-radios {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-4);
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+.loomwright-routing-radio {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--ink);
+  cursor: pointer;
+}
+.loomwright-routing-radios:disabled .loomwright-routing-radio {
+  cursor: default;
+  color: var(--ink-secondary);
+}
+.loomwright-routing-radio input {
+  accent-color: var(--accent);
+  margin: 0;
+}
+/* The Save bar: what changes and what Loomwright's check sends, beside the one Save. */
 .loomwright-routing-foot {
   display: flex;
   flex-wrap: wrap;
-  align-items: baseline;
-  gap: var(--space-1) var(--space-3);
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-4);
+  margin: 0;
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--hairline);
+}
+.loomwright-routing-foot-text {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: 0;
+  max-width: 72ch;
+  min-width: 0;
+  flex: 1 1 24rem;
+}
+.loomwright-routing-foot[data-changes]:not([data-changes="0"]) [data-testid="loomwright-routing-foot-state"] {
+  color: var(--ink);
+  font-family: var(--type-body-strong-family);
+  font-weight: var(--type-body-strong-weight);
+}
+.loomwright-routing-foot-check {
+  color: var(--ink-secondary);
+}
+.loomwright-routing-foot-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+}
+.loomwright-routing-foot-said {
+  flex-basis: 100%;
+  margin: 0;
+}
+.loomwright-routing-held {
   margin: 0;
 }
 /* A narrow window: each step stacks, what it does first. */
 @media (max-width: 760px) {
   .loomwright-routing-provider,
-  .loomwright-routing-step {
+  .loomwright-routing-step,
+  .loomwright-panel-body > .loomwright-routing-stage-pick {
     grid-template-columns: minmax(0, 1fr);
     row-gap: 2px;
   }

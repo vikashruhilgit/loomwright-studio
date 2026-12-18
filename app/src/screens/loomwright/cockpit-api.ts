@@ -62,6 +62,9 @@ import type {
   MergeModeBody,
   MergeModeResponse,
   MergeModeSaveResponse,
+  AiRoutingSaveBody,
+  AiRoutingGrantBody,
+  AiRoutingWriteResponse,
   LaneLimitBody,
   LaneLimitResponse,
 } from "../../api/contract";
@@ -197,6 +200,12 @@ export const readAiRouting = (api: StudioBridge, id: number, fresh = false): Pro
   send(api, { method: "GET", path: "/loomwright/workspaces/:id/ai-routing", params: { id }, query: fresh ? { fresh: "1" } : {} });
 
 /** D143: what this Mac has (presence only); D147 reads its AI providers. */
+export const saveAiRouting = (api: StudioBridge, id: number, body: AiRoutingSaveBody): Promise<Reply<AiRoutingWriteResponse>> =>
+  send(api, { method: "PUT", path: "/loomwright/workspaces/:id/ai-routing", params: { id }, body });
+
+export const writeAiRoutingGrant = (api: StudioBridge, id: number, body: AiRoutingGrantBody): Promise<Reply<AiRoutingWriteResponse>> =>
+  send(api, { method: "POST", path: "/loomwright/workspaces/:id/ai-routing/grants", params: { id }, body });
+
 export const readDetect = (api: StudioBridge): Promise<Reply<DetectResponse>> => send(api, { method: "GET", path: "/detect" });
 
 /** D119: the project's merge setting, Loomwright's `merge` key. */

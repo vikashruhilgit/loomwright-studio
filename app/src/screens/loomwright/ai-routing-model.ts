@@ -194,3 +194,118 @@ export function onUnavailableWords(v: string | null): { readonly text: string; r
   if (v === null) return { text: "Use Claude instead", set: false };
   return { text: `Loomwright's setting: ${v.replace(/_/g, " ")}`, set: true };
 }
+
+// ---- D147 step 3: changing the routing (pure) -------------------------------------------------------------------
+
+/**
+ * What a step is set to in the owner's draft: a cell `<provider>[:<model>]`, or null for "Claude, Loomwright's
+ * default" (nothing set for the step). An ordered list Loomwright holds reads as its first entry; it changes only when
+ * the owner picks something for that step.
+ */
+export type Cell = string | null;
+
+export interface RoutingDraft {
+  readonly seats: Readonly<Record<string, Cell>>;
+  readonly onUnavailable: "fallback_to_default" | "strict";
+}
+
+const firstCell = (c: RoutingSeat["configured"]): Cell => (typeof c === "string" ? c : (c?.[0] ?? null));
+
+/** The draft that says what Loomwright has now. */
+export function draftOf(status: RoutingStatus): RoutingDraft {
+  return {
+    seats: Object.fromEntries(status.seats.map((s) => [s.id, firstCell(s.configured)])),
+    onUnavailable: status.on_unavailable === "strict" ? "strict" : "fallback_to_default",
+  };
+}
+
+/** The Save body: only what the owner changed from `base`. Empty (`{}`) when nothing changed. */
+export function saveBodyOf(base: RoutingDraft, draft: RoutingDraft): { seats?: Record<string, Cell>; on_unavailable?: RoutingDraft["onUnavailable"] } {
+  const seats: Record<string, Cell> = {};
+  for (const [id, cell] of Object.entries(draft.seats)) if (base.seats[id] !== cell) seats[id] = cell;
+  return {
+    ...(Object.keys(seats).length === 0 ? {} : { seats }),
+    ...(draft.onUnavailable === base.onUnavailable ? {} : { on_unavailable: draft.onUnavailable }),
+  };
+}
+
+/** How many things a Save would change. */
+export const changeCount = (base: RoutingDraft, draft: RoutingDraft): number => {
+  const b = saveBodyOf(base, draft);
+  return Object.keys(b.seats ?? {}).length + (b.on_unavailable === undefined ? 0 : 1);
+};
+
+/** A provider of a cell (`grok:m` → grok; null → claude). */
+export const providerOfCell = (cell: Cell): string => (cell === null ? "claude" : (cell.split(":")[0] ?? cell));
+
+/** One choice in a step's menu. */
+export interface Choice {
+  /** The cell it sets, as a string for a `<select>` value: "" is Claude's default. */
+  readonly value: string;
+  readonly label: string;
+}
+
+const MODEL_VALUE = /^[A-Za-z0-9._/@+:-]{1,128}$/;
+
+/** Measured once, 2026-12-18 (loomwright#1242): a one-word Grok reply used 14,523 tokens. */
+export const GROK_OVERHEAD_TOKENS = 14_523;
+
+/**
+ * The choices for a step, from what is real: Claude (Loomwright's default) and Claude's models as this Mac's
+ * `supportedModels()` lists them, then each routed provider this Mac has installed. The current cell is always kept,
+ * so a step set to something this Mac lacks still shows it. Nothing is typed.
+ */
+export function choicesFor(current: Cell, detect: DetectResponse | undefined): readonly Choice[] {
+  const out: Choice[] = [{ value: "", label: "Claude (default)" }];
+  const seen = new Set<string>([""]);
+  const claudeModels = new Map<string, string>();
+  for (const list of Object.values(detect?.models ?? {})) for (const m of list.rows) if (m.value !== "default" && MODEL_VALUE.test(m.value) && !claudeModels.has(m.value)) claudeModels.set(m.value, m.display_name);
+  for (const [value, name] of claudeModels) {
+    out.push({ value: `claude:${value}`, label: `Claude · ${name}` });
+    seen.add(`claude:${value}`);
+  }
+  for (const [id, p] of Object.entries(PROVIDERS)) {
+    if (id === "claude") continue;
+    if (detect?.ai.find((a) => a.id === p.detect)?.found !== true) continue;
+    out.push({ value: id, label: p.name });
+    seen.add(id);
+  }
+  if (current !== null && !seen.has(current)) {
+    const [p, m] = [providerOfCell(current), current.includes(":") ? current.slice(current.indexOf(":") + 1) : null];
+    // Only a provider this Mac lacks is marked; an installed one's model that /detect doesn't list is still real.
+    const absent = p !== "claude" && detect !== undefined && detect.ai.find((a) => a.id === (PROVIDERS[p]?.detect ?? p))?.found !== true;
+    out.push({ value: current, label: `${providerName(p)}${m === null ? "" : ` · ${m}`}${absent ? " (not on this Mac)" : ""}` });
+  }
+  return out;
+}
+
+/** A stage's draft value when every step in it agrees, else null ("Mixed"). */
+export function stageCell(seats: readonly RoutingSeat[], draft: RoutingDraft): { readonly same: boolean; readonly cell: Cell } {
+  const cells = [...new Set(seats.map((s) => draft.seats[s.id] ?? null))];
+  return cells.length === 1 ? { same: true, cell: cells[0] ?? null } : { same: false, cell: null };
+}
+
+/** What a step will need before its new AI runs it, from the draft and Loomwright's grants; null when nothing. */
+export function needsOf(seat: RoutingSeat, cell: Cell, status: RoutingStatus): { readonly kind: "allow" | "allow_write"; readonly provider: string } | null {
+  const p = providerOfCell(cell);
+  if (p === "claude") return null;
+  if (seat.kind === "write") return (status.write_grants[seat.id] ?? []).includes(p) ? null : { kind: "allow_write", provider: p };
+  return status.grants.includes(p) ? null : { kind: "allow", provider: p };
+}
+
+/**
+ * Before a Save that routes a step to another AI: what Loomwright's check sends, honestly. The check runs once per
+ * Save and sends its test prompt to every installed AI tool, not only the one chosen, so Grok's cost is named
+ * whenever this Mac has Grok installed (or `/detect` wasn't read).
+ */
+export function saveCheckNote(base: RoutingDraft, draft: RoutingDraft, detect: DetectResponse | undefined): string | null {
+  const changed = Object.entries(saveBodyOf(base, draft).seats ?? {}).filter(([, c]) => providerOfCell(c) !== "claude");
+  if (changed.length === 0) return null;
+  const grok = detect === undefined || detect.ai.find((a) => a.id === "grok")?.found === true;
+  return [
+    "Saving checks each installed AI tool once, with one short test prompt that holds no repo content, so it uses a little of each one's usage.",
+    grok ? `On Grok each prompt, the test included, costs about ${GROK_OVERHEAD_TOKENS.toLocaleString("en-US")} tokens before it reads anything (measured 2026-12-18).` : null,
+  ]
+    .filter((l): l is string => l !== null)
+    .join(" ");
+}

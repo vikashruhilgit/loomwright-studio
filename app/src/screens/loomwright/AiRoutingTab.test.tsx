@@ -1,13 +1,14 @@
 // @vitest-environment jsdom
-// D147: the AI routing tab, read only. It shows each step grouped by stage, what it runs on and why in words, the
-// providers this Mac has with what this repo allows, and the can't-run setting; it shows why on an install that
-// doesn't report routing, and it never writes anything (no PUT, no POST).
+// D147: the AI routing tab. It shows each step grouped by stage, what it runs on and why in words, the providers this
+// Mac has with what this repo allows, and the can't-run setting; it shows why on an install that doesn't report
+// routing. On an install that declares Loomwright's routing actions (step 3) the owner changes it: one Save for the
+// steps and the setting, Allow… held on an approval card, Remove in one click. Without them it writes nothing.
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
-import type { AiRoutingView, DetectResponse, RoutingSeat, RoutingStatus } from "../../api/contract";
+import type { AiRoutingView, AiRoutingWriteResponse, ApiResult, DetectResponse, LoomwrightActionRun, RoutingSeat, RoutingStatus, RoutingWrites } from "../../api/contract";
 import { type FakeBridge, fakeBridge, ok } from "../../store/fake-bridge";
 import { AiRoutingSummaryRow, AiRoutingTab } from "./AiRoutingTab";
-import { STAGES, routingSummary, stageSummary, whyOf } from "./ai-routing-model";
+import { STAGES, choicesFor, draftOf, needsOf, routingSummary, saveBodyOf, saveCheckNote, stageSummary, whyOf } from "./ai-routing-model";
 import { workspace as workspaceRead } from "./test-fixtures";
 
 afterEach(cleanup);
@@ -21,7 +22,10 @@ function status(over: Record<string, Partial<RoutingSeat>> = {}, top: Partial<Ro
   return { repo: "acme/widgets", routing_state: "absent", on_unavailable: null, grants: [], write_grants: {}, requested: [], seats: [...READ, ...WRITE].map((id) => seat(id, over[id])), ...top };
 }
 
-const available = (s: RoutingStatus): AiRoutingView => ({ state: "available", status: s, plugin_version: "18.29.0" });
+const READ_ONLY: RoutingWrites = { save: false, grants: false, why: "This Loomwright (18.29.0) can't change its AI routing from Studio yet. Loomwright's AI routing writes come in a release after 18.28.0; update Loomwright to change it here." };
+const WRITABLE: RoutingWrites = { save: true, grants: true, why: null };
+
+const available = (s: RoutingStatus, writes: RoutingWrites = READ_ONLY): AiRoutingView => ({ state: "available", status: s, plugin_version: "18.29.0", writes });
 
 const detect = (ai: { id: string; found: boolean; version?: string; login?: "logged_in" | "not_logged_in" | "unknown" | null }[]): DetectResponse =>
   ({
@@ -120,7 +124,7 @@ describe("the AI routing tab", () => {
     await waitFor(() => expect(fake.state.fresh).toBe(1));
   });
 
-  it("is read only: no control writes, and it says so", async () => {
+  it("an install without the routing writes is read only and says why: no control writes", async () => {
     const fake = kernel(available(status()));
     const sent: string[] = [];
     const request = fake.bridge.request.bind(fake.bridge);
@@ -130,11 +134,162 @@ describe("the AI routing tab", () => {
     }) as typeof fake.bridge.request;
     mount(fake);
     await screen.findByTestId("loomwright-routing-stage-plan");
-    expect(screen.getByTestId("loomwright-routing-readonly").textContent).toMatch(/^View only for now/);
+    expect(screen.getByTestId("loomwright-routing-readonly").textContent).toMatch(/^This Loomwright \(18\.29\.0\) can't change its AI routing from Studio yet/);
+    expect(screen.queryByTestId("loomwright-routing-save")).toBeNull();
+    expect(screen.queryByTestId("loomwright-routing-allow-grok")).toBeNull();
     expect(document.querySelectorAll("select, input")).toHaveLength(0);
     fireEvent.click(screen.getByTestId("loomwright-routing-refresh"));
     await waitFor(() => expect(fake.state.fresh).toBe(1));
     expect(sent.every((r) => r.startsWith("GET "))).toBe(true);
+  });
+});
+
+// ---- Changing it (step 3) -------------------------------------------------------------------------------------------
+
+const GROK_MAC = detect([
+  { id: "claude", found: true, version: "2.1.0", login: "logged_in" },
+  { id: "grok", found: true, version: "0.9.1", login: null },
+  { id: "codex", found: true, version: "0.1.0", login: null },
+]);
+
+const run = (over: Partial<LoomwrightActionRun> = {}): LoomwrightActionRun => ({
+  id: 41,
+  workspace_id: 5,
+  action: "routing.grant",
+  args: null,
+  started_by: "owner",
+  mode_at_start: "ask",
+  approval_id: 77,
+  session_id: null,
+  status: "awaiting_approval",
+  outcome: null,
+  started_at: "2026-12-18T10:00:00.000Z",
+  finished_at: null,
+  ...over,
+});
+
+const refusedResult = (message: string): ApiResult<never> => ({ ok: false, status: 409, body: { error: "refused", message } }) as ApiResult<never>;
+
+function writable(s: RoutingStatus = status(), mac: DetectResponse = GROK_MAC) {
+  const fake = kernel(available(s, WRITABLE), mac);
+  const sent: { method: string; path: string; body: unknown }[] = [];
+  const request = fake.bridge.request.bind(fake.bridge);
+  fake.bridge.request = (async (req: { method: string; path: string; body?: unknown }) => {
+    if (req.method !== "GET") sent.push({ method: req.method, path: req.path, body: req.body });
+    return request(req as never);
+  }) as typeof fake.bridge.request;
+  return { fake, sent };
+}
+
+const pick = (testId: string, value: string): void => {
+  fireEvent.change(screen.getByTestId(testId), { target: { value } });
+};
+
+describe("changing the routing", () => {
+  it("a step's menu lists Claude and what this Mac has; nothing saves until Save, which sends only the change", async () => {
+    const { fake, sent } = writable();
+    fake.route("PUT /loomwright/workspaces/:id/ai-routing", (req) => {
+      fake.state.routing = available(status({ refute: { provider: "claude", source: "config", reason: "provider_not_granted", configured: "grok" } }), WRITABLE);
+      return ok<AiRoutingWriteResponse>({ ok: true, runs: [], routing: fake.state.routing });
+    });
+    mount(fake);
+    const menu = (await screen.findByTestId("loomwright-routing-pick-refute")) as HTMLSelectElement;
+    expect(Array.from(menu.options).map((o) => o.textContent)).toEqual(["Claude (default)", "Grok", "Codex"]);
+    expect((screen.getByTestId("loomwright-routing-save") as HTMLButtonElement).disabled).toBe(true);
+    pick("loomwright-routing-pick-refute", "grok");
+    expect(sent).toEqual([]);
+    expect(screen.getByTestId("loomwright-routing-step-refute").getAttribute("data-changed")).toBe("true");
+    expect(screen.getByTestId("loomwright-routing-step-unsaved-refute").textContent).toBe("Not saved yet. Now: Claude");
+    expect(screen.getByTestId("loomwright-routing-needs-refute").textContent).toContain("Grok isn't allowed for this repo yet, so this step uses Claude until you allow it");
+    expect(screen.getByTestId("loomwright-routing-foot-state").textContent).toBe("1 change not saved yet.");
+    // Honest before the click: the check sends a test prompt to every installed tool, and Grok's measured cost.
+    expect(screen.getByTestId("loomwright-routing-check-note").textContent).toContain("one short test prompt that holds no repo content");
+    expect(screen.getByTestId("loomwright-routing-check-note").textContent).toContain("about 14,523 tokens");
+    fireEvent.click(screen.getByTestId("loomwright-routing-save"));
+    await waitFor(() => expect(screen.getByTestId("loomwright-routing-said").textContent).toBe("Saved by Loomwright. The next run uses it."));
+    expect(sent).toEqual([{ method: "PUT", path: "/loomwright/workspaces/:id/ai-routing", body: { seats: { refute: "grok" } } }]);
+    expect(screen.getByTestId("loomwright-routing-foot-state").textContent).toMatch(/^Nothing here changes until you press Save/);
+  });
+
+  it("a stage's one menu sets every step in it; Undo changes puts them back; the can't-run setting saves with them", async () => {
+    const { fake, sent } = writable();
+    fake.route("PUT /loomwright/workspaces/:id/ai-routing", () => ok<AiRoutingWriteResponse>({ ok: true, runs: [], routing: fake.state.routing }));
+    mount(fake);
+    await screen.findByTestId("loomwright-routing-stage-pick-pr");
+    pick("loomwright-routing-stage-pick-pr", "codex");
+    for (const id of ["drain_reviewer", "fallback_reviewer", "evaluate_reviewer", "drain_fix"]) expect((screen.getByTestId(`loomwright-routing-pick-${id}`) as HTMLSelectElement).value).toBe("codex");
+    expect(screen.getByTestId("loomwright-routing-needs-drain_fix").textContent).toContain("Codex isn't allowed to edit code here yet");
+    pick("loomwright-routing-pick-fallback_reviewer", "");
+    expect((screen.getByTestId("loomwright-routing-stage-pick-pr") as HTMLSelectElement).value).toBe("mixed");
+    fireEvent.click(screen.getByTestId("loomwright-routing-undo"));
+    expect((screen.getByTestId("loomwright-routing-pick-drain_reviewer") as HTMLSelectElement).value).toBe("");
+    expect(screen.getByTestId("loomwright-routing-foot-state").textContent).toMatch(/^Nothing here changes/);
+    pick("loomwright-routing-pick-red_team", "codex");
+    fireEvent.click(within(screen.getByTestId("loomwright-routing-unavailable-pick")).getByLabelText("Stop the step and tell me"));
+    expect(screen.getByTestId("loomwright-routing-unavailable-now").textContent).toBe("Not saved yet.");
+    expect(screen.getByTestId("loomwright-routing-foot-state").textContent).toBe("2 changes not saved yet.");
+    fireEvent.click(screen.getByTestId("loomwright-routing-save"));
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]?.body).toEqual({ seats: { red_team: "codex" }, on_unavailable: "strict" });
+  });
+
+  it("a refused Save says what Loomwright said and keeps the owner's changes", async () => {
+    const { fake } = writable();
+    fake.route("PUT /loomwright/workspaces/:id/ai-routing", () => refusedResult("Loomwright didn't save refute: apply routing: REFUSED (provider_not_usable)"));
+    mount(fake);
+    await screen.findByTestId("loomwright-routing-pick-refute");
+    pick("loomwright-routing-pick-refute", "grok");
+    fireEvent.click(screen.getByTestId("loomwright-routing-save"));
+    await waitFor(() => expect(screen.getByTestId("loomwright-routing-problem").textContent).toContain("REFUSED (provider_not_usable)"));
+    expect((screen.getByTestId("loomwright-routing-pick-refute") as HTMLSelectElement).value).toBe("grok");
+  });
+
+  it("Allow… waits on its approval card, links to it, and reads the routing again once the owner decides", async () => {
+    const { fake, sent } = writable();
+    let decided = false;
+    fake.route("POST /loomwright/workspaces/:id/ai-routing/grants", () => ({ ok: true, status: 202, body: { ok: false, awaiting_approval: true, run: run(), runs: [], routing: fake.state.routing } }) as ApiResult<AiRoutingWriteResponse>);
+    fake.route("GET /loomwright/action-runs/:id", () => ok({ run: decided ? run({ status: "done", outcome: "the script ran; it acts on no rows; it said: apply grant: applied" }) : run() }));
+    render(<AiRoutingTab api={fake.bridge} workspace={5} data={workspaceRead(5)} reload={() => undefined} action={null} args={{}} pollMs={20} />);
+    fireEvent.click(await screen.findByTestId("loomwright-routing-allow-grok"));
+    await waitFor(() => expect(screen.getByTestId("loomwright-routing-held").textContent).toContain("Allow Grok: waiting for your OK in Approvals. Nothing is sent until you decide it there."));
+    expect(screen.getByTestId("loomwright-routing-held-open").getAttribute("href")).toBe("#/approvals/77");
+    expect(sent).toEqual([{ method: "POST", path: "/loomwright/workspaces/:id/ai-routing/grants", body: { op: "allow", provider: "grok" } }]);
+    expect((screen.getByTestId("loomwright-routing-allow-grok") as HTMLButtonElement).disabled).toBe(true);
+    const fresh = fake.state.fresh;
+    decided = true;
+    await waitFor(() => expect(screen.getByTestId("loomwright-routing-said").textContent).toBe("Allow Grok: Loomwright said apply grant: applied"));
+    expect(screen.queryByTestId("loomwright-routing-held")).toBeNull();
+    expect(fake.state.fresh).toBeGreaterThan(fresh);
+  });
+
+  it("a declined card says nothing is sent", async () => {
+    const { fake } = writable();
+    fake.route("POST /loomwright/workspaces/:id/ai-routing/grants", () => ({ ok: true, status: 202, body: { ok: false, awaiting_approval: true, run: run(), runs: [], routing: fake.state.routing } }) as ApiResult<AiRoutingWriteResponse>);
+    fake.route("GET /loomwright/action-runs/:id", () => ok({ run: run({ status: "denied" }) }));
+    render(<AiRoutingTab api={fake.bridge} workspace={5} data={workspaceRead(5)} reload={() => undefined} action={null} args={{}} pollMs={20} />);
+    fireEvent.click(await screen.findByTestId("loomwright-routing-allow-grok"));
+    await waitFor(() => expect(screen.getByTestId("loomwright-routing-said").textContent).toBe("Allow Grok: not allowed. You declined it in Approvals, so nothing is sent."));
+  });
+
+  it("Remove is one click; a write step's grant has its own Allow edits… and Remove", async () => {
+    const s = status({ drain_fix: { provider: "grok", source: "config", configured: "grok" }, worker: { provider: "claude", source: "config", reason: "write_not_granted", configured: "codex" } }, { grants: ["grok", "codex"], write_grants: { drain_fix: ["grok"] } });
+    const { fake, sent } = writable(s);
+    fake.route("POST /loomwright/workspaces/:id/ai-routing/grants", () => ok<AiRoutingWriteResponse>({ ok: true, runs: [], routing: fake.state.routing }));
+    mount(fake);
+    fireEvent.click(await screen.findByTestId("loomwright-routing-remove-grok"));
+    await waitFor(() => expect(screen.getByTestId("loomwright-routing-said").textContent).toBe("Remove Grok: done. Nothing of this repo is sent to Grok now."));
+    fireEvent.click(screen.getByTestId("loomwright-routing-remove-write-drain_fix-grok"));
+    await waitFor(() => expect(sent).toHaveLength(2));
+    expect(screen.getByTestId("loomwright-routing-allow-write-worker").textContent).toBe("Allow edits…");
+    // Saved, the step's own line already says why; the button stands without repeating it.
+    expect(screen.getByTestId("loomwright-routing-needs-worker").textContent).toBe("Allow edits…");
+    fireEvent.click(screen.getByTestId("loomwright-routing-allow-write-worker"));
+    await waitFor(() => expect(sent).toHaveLength(3));
+    expect(sent.map((r) => r.body)).toEqual([
+      { op: "remove", provider: "grok" },
+      { op: "remove", provider: "grok", seat: "drain_fix" },
+      { op: "allow", provider: "codex", seat: "worker" },
+    ]);
   });
 });
 
@@ -153,6 +308,33 @@ describe("the words (pure)", () => {
     expect(whyOf(seat("worker", { reason: "brand_new_reason" })).text).toBe("Uses Claude: brand new reason");
     expect(whyOf(seat("worker", { provider: null, reason: null })).text).toBe("Stops: Strict is on");
     expect(whyOf(seat("heal_voter", { provider: "cursor", source: "voter_provider_alias" })).text).toBe("Set by the self-heal second-review setting");
+  });
+
+  it("a Save body holds only what changed; choices are what is real; a step names what it still needs", () => {
+    const s = status({ refute: { configured: ["grok:m", "claude"] } }, { grants: ["grok"], write_grants: { worker: ["codex"] } });
+    const base = draftOf(s);
+    expect(base.seats.refute).toBe("grok:m");
+    expect(saveBodyOf(base, base)).toEqual({});
+    expect(saveBodyOf(base, { ...base, seats: { ...base.seats, refute: null, worker: "codex" }, onUnavailable: "strict" })).toEqual({ seats: { refute: null, worker: "codex" }, on_unavailable: "strict" });
+    const mac = { ...GROK_MAC, models: { "api-key": { status: "ok", read_at: "x", rows: [{ value: "default", display_name: "Default" }, { value: "opus", display_name: "Opus" }, { value: "bad value[1m]", display_name: "Bad" }] } } } as unknown as DetectResponse;
+    expect(choicesFor(null, mac).map((c) => c.label)).toEqual(["Claude (default)", "Claude · Opus", "Grok", "Codex"]);
+    expect(choicesFor("gemini:pro", mac).at(-1)).toEqual({ value: "gemini:pro", label: "Gemini · pro (not on this Mac)" });
+    // An installed provider's model that /detect doesn't list is not marked missing.
+    expect(choicesFor("grok:grok-4", mac).at(-1)).toEqual({ value: "grok:grok-4", label: "Grok · grok-4" });
+    expect(needsOf(seat("refute"), "grok", s)).toBeNull();
+    expect(needsOf(seat("refute"), "codex", s)).toEqual({ kind: "allow", provider: "codex" });
+    expect(needsOf(seat("worker"), "codex", s)).toBeNull();
+    expect(needsOf(seat("heal_fix"), "grok", s)).toEqual({ kind: "allow_write", provider: "grok" });
+    expect(needsOf(seat("worker"), "claude:opus", s)).toBeNull();
+  });
+
+  it("the check note names Grok's cost only when Grok is installed, and only for a Save that leaves Claude", () => {
+    const base = draftOf(status());
+    const toCodex = { ...base, seats: { ...base.seats, refute: "codex" } };
+    expect(saveCheckNote(base, { ...base, onUnavailable: "strict" }, GROK_MAC)).toBeNull();
+    expect(saveCheckNote(base, { ...base, seats: { ...base.seats, refute: "claude:opus" } }, GROK_MAC)).toBeNull();
+    expect(saveCheckNote(base, toCodex, GROK_MAC)).toContain("about 14,523 tokens");
+    expect(saveCheckNote(base, toCodex, detect([{ id: "codex", found: true }, { id: "grok", found: false }]))).not.toContain("Grok");
   });
 
   it("summaries count by provider", () => {
