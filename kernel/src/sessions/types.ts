@@ -100,6 +100,14 @@ export function isContinuableStatus(status: string): boolean {
  * Held in kernel memory, frozen at session start; the brain has no path to it
  * (invariant 3). Not persisted in phase 1: a resume passes it again.
  */
+/** D135: one refused subcommand a policy asks for as a held step only (`ToolPolicy.releasedLoomwrightSubcommands`). */
+export interface ReleasedLoomwrightSubcommand {
+  /** The script's file name (`automate-helpers.sh`). */
+  readonly script: string;
+  /** Its first argument (`meta-publish`). */
+  readonly subcommand: string;
+}
+
 /** One Loomwright step the approval gate holds (`ToolPolicy.heldLoomwrightSteps`). */
 export interface HeldLoomwrightStep {
   /** The script's path relative to the install's `scripts/` (`adapters/x.sh` included). */
@@ -168,6 +176,13 @@ export interface ToolPolicy {
    * never a refusal. Only a kernel cockpit policy names it; a charter or settings file never carries the field.
    */
   readonly heldLoomwrightSteps?: readonly HeldLoomwrightStep[];
+  /**
+   * D135: subcommands on the fixed refused list (`LOOMWRIGHT_DENIED_SUBCOMMANDS`) that this session may ask for, each
+   * only as one held step: the session's own `heldLoomwrightSteps` must hold it (the manager refuses a policy where it
+   * does not), so every such call is one approval card and never runs unasked. Only a kernel cockpit policy names it
+   * (the Requirements tab's `meta-publish`); a charter or settings file never carries the field.
+   */
+  readonly releasedLoomwrightSubcommands?: readonly ReleasedLoomwrightSubcommand[];
   /**
    * Which of `automate-next-step.sh`'s mode, trust and entry options the
    * session may pass (`LOOMWRIGHT_DRIVER_ARGUMENTS`, `loomwright-scripts.ts`;

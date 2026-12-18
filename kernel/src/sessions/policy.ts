@@ -252,7 +252,8 @@ export function decideToolUse(policy: ToolPolicy, toolName: string, toolInput: u
       return { decision: "deny", reason: "bash_shell_metacharacter" };
     }
     // A Loomwright driver by exact path (AC15), after the metacharacter check: never a `bash` prefix.
-    if (matchLoomwrightScript(command, policy.admittedScriptPaths ?? [], policy.loomwrightDriverProfile, policy.loomwrightRunId, policy.loomwrightLaneCoordinator === true) !== undefined) {
+    // D135: a released subcommand matches here only to be held: the rail classes it as a held step (`heldStepOf`).
+    if (matchLoomwrightScript(command, policy.admittedScriptPaths ?? [], policy.loomwrightDriverProfile, policy.loomwrightRunId, policy.loomwrightLaneCoordinator === true, policy.releasedLoomwrightSubcommands ?? []) !== undefined) {
       return { decision: "allow", reason: "bash_prefix_allowed" };
     }
     // 25c: in a run policy `git -C <dir> <rest>` is judged as `git <rest>` (on its words: the text before `<rest>` is
@@ -1983,6 +1984,9 @@ export function freezePolicy(policy: ToolPolicy): ToolPolicy {
     ...(policy.heldLoomwrightSteps === undefined
       ? {}
       : { heldLoomwrightSteps: Object.freeze(policy.heldLoomwrightSteps.map((s) => Object.freeze({ script: s.script, except: Object.freeze([...s.except]), why: s.why }))) }),
+    ...(policy.releasedLoomwrightSubcommands === undefined
+      ? {}
+      : { releasedLoomwrightSubcommands: Object.freeze(policy.releasedLoomwrightSubcommands.map((r) => Object.freeze({ script: r.script, subcommand: r.subcommand }))) }),
     ...(policy.loomwrightDriverProfile === undefined ? {} : { loomwrightDriverProfile: policy.loomwrightDriverProfile }),
     ...(policy.loomwrightRunId === undefined ? {} : { loomwrightRunId: policy.loomwrightRunId }),
     ...(policy.loomwrightLaneCoordinator === true ? { loomwrightLaneCoordinator: true } : {}),
