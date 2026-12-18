@@ -187,7 +187,8 @@ function ReplyBox({ api, thread, running, liveSession, onSent }: { readonly api:
 
 export function RequirementThread({ api, workspace, thread, pollMs }: { readonly api: StudioBridge; readonly workspace: number; readonly thread: number; readonly pollMs: number }) {
   const polled = usePolledRead(`requirement-thread:${thread}`, () => readRequirementThread(api, thread), (b) => b.thread.live_session !== null, pollMs);
-  const cards = usePolledRead(`requirement-thread-cards:${thread}`, () => readPendingApprovals(api), () => false, pollMs);
+  // The cards are read at the busy rate while a turn runs, so its question or publish card shows as soon as it is asked.
+  const cards = usePolledRead(`requirement-thread-cards:${thread}`, () => readPendingApprovals(api), () => polled.read.lastOk?.thread.live_session != null, pollMs);
   const [closing, setClosing] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const end = useRef<HTMLDivElement>(null);

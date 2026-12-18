@@ -229,7 +229,7 @@ export function waitingSessions(approvals: readonly { readonly status: string; r
 
 function RequirementsList({ api, workspace, pollMs, query = "" }: TabProps) {
   const polled = usePolledRead(`requirements:${workspace}`, () => readRequirements(api, workspace), (b) => b.threads.some((t) => t.last_turn === "running"), pollMs);
-  const approvals = usePolledRead(`requirements-cards:${workspace}`, () => readPendingApprovals(api), () => false, pollMs);
+  const approvals = usePolledRead(`requirements-cards:${workspace}`, () => readPendingApprovals(api), () => polled.read.lastOk?.threads.some((t) => t.last_turn === "running") === true, pollMs);
   const [form, setForm] = useState<{ readonly refines: RequirementFile | null } | null>(null);
   const data: RequirementsResponse | undefined = polled.read.lastOk;
   if (data === undefined) {

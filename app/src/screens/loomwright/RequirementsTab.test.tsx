@@ -44,7 +44,7 @@ const summary = (id: number, over: Partial<RequirementThreadSummary> = {}): Requ
 function view(over: Partial<RequirementsResponse> = {}): RequirementsResponse {
   return {
     workspace_id: 5,
-    meta: { branch: "loomwright-meta", commit: "abc", freshness: { fetched_at: AT, state: "fresh" }, error: null },
+    meta: { branch: "loomwright-meta", commit: "abc", freshness: { source: "mirror", fetched_at: AT, last_failure: null }, error: null },
     requirements: [file(".supervisor/requirements/01-login.md", { title: "Login by email", board: { state: "done", evidence: "PR merged", pr: 12, pr_state: "MERGED" } }), file(".supervisor/requirements/02-export.md", { title: "CSV export", board: null })],
     plans: [file(".supervisor/requirements/PLAN.md", { title: "Plan", board: null })],
     proposed: [file(".supervisor/requirements/proposed/03-tags.md", { title: "Tags", board: null })],
@@ -57,7 +57,7 @@ function view(over: Partial<RequirementsResponse> = {}): RequirementsResponse {
   } as RequirementsResponse;
 }
 
-const turn = (id: number, over: Partial<RequirementTurn> = {}): RequirementTurn => ({ id, text: `Message ${id}`, session_id: 40 + id, status: "done", outcome: null, reply: `Reply ${id}`, started_at: AT, ended_at: AT, ...over });
+const turn = (id: number, over: Partial<RequirementTurn> = {}): RequirementTurn => ({ id, thread_id: 1, text: `Message ${id}`, session_id: 40 + id, status: "done", outcome: null, reply: `Reply ${id}`, started_at: AT, ended_at: AT, ...over });
 
 function threadBody(over: Partial<RequirementThreadResponse["thread"]> = {}): RequirementThreadResponse {
   return {

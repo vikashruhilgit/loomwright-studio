@@ -36,7 +36,7 @@ const file = (path: string, title: string, over: Partial<RequirementFile> = {}):
 
 const LIST: RequirementsResponse = {
   workspace_id: 1,
-  meta: { branch: "loomwright-meta", commit: "9f1c2ab", freshness: { fetched_at: AT, state: "fresh" }, error: null },
+  meta: { branch: "loomwright-meta", commit: "9f1c2ab", freshness: { source: "mirror", fetched_at: AT, last_failure: null }, error: null },
   requirements: [
     file(`${R}/01-sign-in.md`, "Sign in by email link", { board: { state: "done", evidence: "## Status: done", pr: 41, pr_state: "MERGED" } }),
     file(`${R}/02-offline-notes.md`, "Write notes offline", { board: { state: "in_flight", evidence: "lane L1 building", pr: 44, pr_state: "OPEN" } }),
@@ -78,8 +78,8 @@ const THREAD: RequirementThreadResponse = {
     ...LIST.threads[0],
     workspace_id: 1,
     turns_list: [
-      { id: 5, text: "Let people tag notes and filter by tag", session_id: 71, status: "done", outcome: null, reply: "I brainstormed this through five lenses. The strongest shape is **free-form tags with a filter bar**; nested folders scored lower on effort.\n\nI asked one scoping question below.", started_at: AT, ended_at: AT },
-      { id: 6, text: "Writers only for now. Keep it small, then publish it.", session_id: 72, status: "done", outcome: null, reply: `I wrote the draft to \`${R}/05-tags.md\`:\n\n- three acceptance criteria\n- sized **M**, low risk\n\nI've asked to publish it to loomwright-meta; approve the card to publish.`, started_at: AT, ended_at: AT },
+      { id: 5, thread_id: 3, text: "Let people tag notes and filter by tag", session_id: 71, status: "done", outcome: null, reply: "I brainstormed this through five lenses. The strongest shape is **free-form tags with a filter bar**; nested folders scored lower on effort.\n\nI asked one scoping question below.", started_at: AT, ended_at: AT },
+      { id: 6, thread_id: 3, text: "Writers only for now. Keep it small, then publish it.", session_id: 72, status: "done", outcome: null, reply: `I wrote the draft to \`${R}/05-tags.md\`:\n\n- three acceptance criteria\n- sized **M**, low risk\n\nI've asked to publish it to loomwright-meta; approve the card to publish.`, started_at: AT, ended_at: AT },
     ],
     files: [{ path: `${R}/05-tags.md`, change: "created", published: false }],
     live_session: null,
