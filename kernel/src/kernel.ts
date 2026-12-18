@@ -22,6 +22,8 @@ import { readAuthChoice, readRunsAuthChoice } from "./auth/choice.js";
 import type { AuthControl, AuthProviderSource, RestartOutcome } from "./auth/choice.js";
 import type { KeychainDeleter, KeychainReader, KeychainWriter } from "./auth/keychain.js";
 import { SUBSCRIPTION_TOKEN_ID, availableProviderIds, selectAuthProvider } from "./auth/registry.js";
+import { Detector } from "./detect/detector.js";
+import type { DetectorView } from "./detect/detector.js";
 import type { AuthProvider, AuthProviderDeps, BaseEnv } from "./auth/types.js";
 import { registerRoleUpgradeAudit } from "./brain/past-templates.js";
 import { Budget } from "./budget/index.js";
@@ -118,6 +120,8 @@ export interface KernelDeps {
   readonly openStore?: (dataDir: string) => Store;
   readonly availableProviderIds?: () => Promise<string[]>;
   readonly selectAuthProvider?: (id: string, deps: AuthProviderDeps) => Promise<AuthProvider>;
+  /** D143: the machine detector `GET /detect` reads; default one over this kernel's providers and the real probes. */
+  readonly detector?: DetectorView;
   /** Defaults to the real `/usr/bin/security` reader; used by the auth provider and the API token. */
   readonly keychain?: KeychainReader;
   /** Defaults to the real `security -i` writer (the API token's first start, and the owner's API key from Settings). */
@@ -524,6 +528,20 @@ export async function startKernel(options: KernelOptions = {}, deps: KernelDeps 
     const runsChoice = readRunsAuthChoice(dataDir);
     const runAuthProvider = runsChoice !== undefined && runsChoice !== providerId && available.includes(runsChoice) ? await pick(runsChoice, { keychain, store, now }) : undefined;
     const runAuthOf = runAuthProvider === undefined ? {} : { runAuthProvider };
+    // D143: what this Mac has, read on the owner's request only. A provider's models are listed only while its
+    // credential is usable, through an idle isolated session on that provider's own env (no turn runs).
+    const detector: DetectorView =
+      deps.detector ??
+      new Detector(() =>
+        [authProvider, ...otherProviders].map((p) => ({
+          id: p.id,
+          ready: () => {
+            const health = p.health(now()).status;
+            return health === "ok" || health === "expiring";
+          },
+          env: () => p.buildEnv(env),
+        })),
+      { now });
 
     const budget = new Budget({ store, authProvider, ...runAuthOf, agentLimits: agentLimitsFor(dataDir) }, { now });
     // The client the loop's due work gets, also given to a contributed tool's context (a poll playbook's dry run); absent stays absent.
@@ -695,6 +713,7 @@ export async function startKernel(options: KernelOptions = {}, deps: KernelDeps 
         approvalApplier,
         // Null when building it failed: no catalogue is passed, so a member's tools are not grouped by job (never guessed).
         ...(toolCatalogue === null ? {} : { toolCatalogue }),
+        detector,
         ...(options.port === undefined ? {} : { port: options.port }),
       },
       { now, startedAt, pid },

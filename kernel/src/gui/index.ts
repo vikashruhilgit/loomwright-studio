@@ -18,6 +18,7 @@
 import { consoleContributionOf } from "../console/index.js";
 import type { FeatureContribution } from "../features/contribution.js";
 import { budgetAuditPart } from "./budget-audit.js";
+import { detectPart } from "./detect.js";
 import { discardAttemptPart } from "./discard-attempt.js";
 import { memoryPart } from "./memory.js";
 import { pausedRunsPart } from "./paused-runs.js";
@@ -32,7 +33,7 @@ import type { GuiPart } from "./types.js";
 export const GUI_NAME = "gui";
 
 /** Every part, in merge order: tools, routes, subcommands and due work keep this order. */
-export const GUI_PARTS: readonly GuiPart[] = Object.freeze([tasksPart, playbookHistoryPart, schedulesPart, memoryPart, budgetAuditPart, settingsPart, pausedRunsPart, discardAttemptPart, runQueuePart]);
+export const GUI_PARTS: readonly GuiPart[] = Object.freeze([tasksPart, playbookHistoryPart, schedulesPart, memoryPart, budgetAuditPart, settingsPart, pausedRunsPart, discardAttemptPart, runQueuePart, detectPart]);
 
 /**
  * The contribution `parts` make: `name` always, and only the non-empty keys
@@ -49,6 +50,7 @@ export function guiContributionOf(parts: readonly GuiPart[]): FeatureContributio
 export const guiContribution: FeatureContribution = guiContributionOf(GUI_PARTS);
 
 export { budgetAuditPart, budgetAuditRoutes } from "./budget-audit.js";
+export { detectPart, detectRoutes } from "./detect.js";
 export { discardAttemptPart, discardAttemptRoutes } from "./discard-attempt.js";
 export { memoryPart, memoryRoutes } from "./memory.js";
 export { playbookHistoryPart, playbookHistoryRoutes } from "./playbook-history.js";
