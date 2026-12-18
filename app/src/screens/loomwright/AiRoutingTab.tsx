@@ -499,6 +499,11 @@ function AiRoutingView({ api, workspace, pollMs }: { readonly api: StudioBridge;
     };
   }, [held, api, workspace, pollMs, reload]);
 
+  // What a finished grant write did, and no more (review of #535): a provider's Remove takes back everything it was
+  // sent; a one-step Remove only that step's edits, since the provider may still read this repo. An Allow is held on a
+  // card, so it finishes here only if Loomwright ever answers one at once.
+  const doneWords = (op: "allow" | "remove", seat: string | null, what: string, name: string): string =>
+    op === "allow" ? `${what}: done.` : seat === null ? `${what}: done. Nothing of this repo is sent to ${name} now.` : `${what}: done. ${name} no longer edits code for that step.`;
   const writes: RoutingWrites = routing?.state === "available" ? routing.writes : { save: false, grants: false, why: null };
   const grant = (op: "allow" | "remove", provider: string, seat: string | null): void => {
     const name = providerName(provider);
@@ -512,7 +517,7 @@ function AiRoutingView({ api, workspace, pollMs }: { readonly api: StudioBridge;
         return;
       }
       setBusy(NO_BUSY);
-      const w = writeWords(reply, "POST /loomwright/workspaces/:id/ai-routing/grants", op === "allow" ? `${what}: done.` : `${what}: done. Nothing of this repo is sent to ${name} now.`);
+      const w = writeWords(reply, "POST /loomwright/workspaces/:id/ai-routing/grants", doneWords(op, seat, what, name));
       setSaid(w.said);
       setProblem(w.problem);
       reload();

@@ -262,6 +262,17 @@ describe("changing the routing", () => {
     expect(fake.state.fresh).toBeGreaterThan(fresh);
   });
 
+  it("an approved card that Loomwright refuses (exit 0, so the run reads done) is shown as not allowed, never as done (review of #535)", async () => {
+    const { fake } = writable();
+    fake.route("POST /loomwright/workspaces/:id/ai-routing/grants", () => ({ ok: true, status: 202, body: { ok: false, awaiting_approval: true, run: run(), runs: [], routing: fake.state.routing } }) as ApiResult<AiRoutingWriteResponse>);
+    const refused = "the script ran; it acts on no rows; it said: apply grant: REFUSED (provider_not_usable) — `setup-providers.sh check` reports 'grok' as: not usable; nothing was written.";
+    fake.route("GET /loomwright/action-runs/:id", () => ok({ run: run({ status: "done", outcome: refused }) }));
+    render(<AiRoutingTab api={fake.bridge} workspace={5} data={workspaceRead(5)} reload={() => undefined} action={null} args={{}} pollMs={20} />);
+    fireEvent.click(await screen.findByTestId("loomwright-routing-allow-grok"));
+    await waitFor(() => expect(screen.getByTestId("loomwright-routing-problem").textContent).toMatch(/^Allow Grok: not allowed\. Loomwright refused it: .*REFUSED \(provider_not_usable\)/));
+    expect(screen.queryByTestId("loomwright-routing-said")?.textContent ?? "").not.toContain("applied");
+  });
+
   it("a declined card says nothing is sent", async () => {
     const { fake } = writable();
     fake.route("POST /loomwright/workspaces/:id/ai-routing/grants", () => ({ ok: true, status: 202, body: { ok: false, awaiting_approval: true, run: run(), runs: [], routing: fake.state.routing } }) as ApiResult<AiRoutingWriteResponse>);
@@ -280,6 +291,8 @@ describe("changing the routing", () => {
     await waitFor(() => expect(screen.getByTestId("loomwright-routing-said").textContent).toBe("Remove Grok: done. Nothing of this repo is sent to Grok now."));
     fireEvent.click(screen.getByTestId("loomwright-routing-remove-write-drain_fix-grok"));
     await waitFor(() => expect(sent).toHaveLength(2));
+    // A one-step Remove says only what it took back: the provider may still read this repo (review of #535).
+    await waitFor(() => expect(screen.getByTestId("loomwright-routing-said").textContent).toBe("Stop Grok editing code for Fixes the PR's review findings: done. Grok no longer edits code for that step."));
     expect(screen.getByTestId("loomwright-routing-allow-write-worker").textContent).toBe("Allow edits…");
     // Saved, the step's own line already says why; the button stands without repeating it.
     expect(screen.getByTestId("loomwright-routing-needs-worker").textContent).toBe("Allow edits…");

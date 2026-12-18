@@ -277,6 +277,8 @@ function setupRouting(lw: Lw, args: readonly string[]): string {
   }
   if (sub === "apply" && flag === "--grant-write") {
     const [s, p] = value.split("=") as [string, string];
+    const refused = probe(p);
+    if (refused !== null) return refused.replace("routing", "write grant");
     (lw.writeGrants[s] ??= []).push(p);
     return "apply write grant: applied";
   }
@@ -608,6 +610,25 @@ describe("POST /loomwright/workspaces/:id/ai-routing/grants (Allow, Remove)", ()
     expect(getCockpitRun(store, b.run.id)).toMatchObject({ status: "done", outcome: expect.stringContaining("it said: apply grant: applied") });
     expect(lw.calls).toEqual([["apply", "--grant", "grok"]]);
     expect(lw.grants).toEqual(["grok"]);
+  });
+
+  it("an approved Allow that Loomwright refuses (exit 0) is not a grant: the run says REFUSED and a fresh read has no grant (review of #535)", async () => {
+    const lw = lwOf({ unusable: ["grok"] });
+    const id = await ready(lw);
+    for (const body of [{ op: "allow", provider: "grok" }, { op: "allow", provider: "grok", seat: "drain_fix" }]) {
+      const b = (await GRANT()(req(id, body))).body as { run: { id: number; approval_id: number } };
+      decideApproval(store, { id: b.run.approval_id, decision: "once", by: "owner" }, T0);
+      await LOOMWRIGHT_DUE_WORK({ store, now: () => T0 } as never);
+      for (let i = 0; i < 50 && getCockpitRun(store, b.run.id)?.status !== "done"; i++) await new Promise((r) => setTimeout(r, 5));
+      // The guarded run reads done (Loomwright's REFUSED exits 0); its outcome carries the refusal the app shows.
+      expect(getCockpitRun(store, b.run.id), JSON.stringify(body)).toMatchObject({ status: "done", outcome: expect.stringContaining("REFUSED (provider_not_usable)") });
+    }
+    expect([lw.grants, lw.writeGrants]).toEqual([[], {}]);
+    const after = (await READ()({ ...req(id), query: { fresh: "1" } } as unknown as ContributedRouteRequest)).body as { routing: AiRoutingView };
+    const view = after.routing.state === "reading" ? await readSettled(id) : after.routing;
+    if (view.state !== "available") throw new Error(`no fresh read: ${view.state}`);
+    expect(view.status.grants).not.toContain("grok");
+    expect(view.status.write_grants.drain_fix ?? []).not.toContain("grok");
   });
 
   it("the owner's generic Run of routing.grant is held the same way: no route grants without a card", async () => {
