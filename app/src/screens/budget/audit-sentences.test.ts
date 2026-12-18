@@ -452,6 +452,13 @@ describe("the sentences", () => {
     expect(auditSentence("run_step_loop_settled", { approval_id: 201, lane_run: 2, outcome: "withdrawn", why: "owner_decision: event 126699 (#202 run-login, once)", decided_by: "kernel" }, refs())).toBe("The run of card #201 moved on, so the card was withdrawn.");
   });
 
+  it("D149: a lane the watchdog leaves because it waits on purpose says what it waits for", () => {
+    const run = "automate-2026-12-17-202218";
+    expect(auditSentence("lane_watchdog", { lane_run: 3, parent_run_id: run, lane: "L3", key: "state L3 scope_hold", wait: 133158, step: "waiting", why: "L1 first: a Serialize answer runs L3 after L1, and L1 reads running", quiet_minutes: 20 }, refs())).toBe(
+      `The watchdog left L3 of run ${run} alone: it waits on purpose for L1 first: a Serialize answer runs L3 after L1, and L1 reads running.`,
+    );
+  });
+
   it("D81: a wake the kernel's own policy spent, re-armed by a later kernel, reads as what happened and claims no wake", () => {
     const run = "automate-2026-12-11-224501";
     expect(auditSentence("run_step_loop", { run_id: run, kind: "automate-lanes.sh lane-wait", chain: "no_progress", repeats: 2, approval_id: 200, card: "raised" }, refs())).toBe(
