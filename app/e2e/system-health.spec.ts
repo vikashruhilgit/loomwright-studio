@@ -6,9 +6,10 @@
 //
 // The e2e project has no `jsx`, so the test ids below are repeated from `src/screens/health/model.ts`.
 import { mkdirSync, readFileSync, statSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
-import type { ElectronApplication, Page, TestInfo } from "@playwright/test";
+import type { ElectronApplication, Locator, Page, TestInfo } from "@playwright/test";
 import type { HealthHoldRun, HealthKillRecord, HealthProcess, HealthReading, HealthStorageResponse, HealthSummaryResponse } from "../src/api/contract";
 import { launchApp } from "./electron-harness";
 import { cannedStatus, startFixtureKernel } from "./fixture-kernel";
@@ -275,3 +276,45 @@ test("System health's Memory card from a live reading", async ({}, testInfo) => 
     expect(statSync(path).size, `${name} was written`).toBeGreaterThan(500);
   }
 });
+
+// D139: the Disk free card in the owner's state of 2026-12-18: Loomwright's reading, "/" and its Data volume one APFS
+// container (the same numbers twice), the home (the app's own, so it reads as "your home") and temp folders as full paths. Only the machine's cards are captured.
+const OWNER_DISKS: HealthReading = {
+  ...LW_MEMORY_READING,
+  disks: [
+    { mount: "/", holds: ["/"], free_mb: 64307, total_mb: 471040 },
+    { mount: "/System/Volumes/Data", holds: [homedir(), "/var/folders/jh/x3k9q2l15d7b_0000gn/T/"], free_mb: 64307, total_mb: 471040 },
+  ],
+};
+
+test("System health's Disk free card: one card like the others, the shared volume said once, its detail behind info", async ({}, testInfo) => {
+  const page = await open(false, OWNER_DISKS);
+  await page.getByRole("button", { name: "System health" }).click();
+  const machine = page.getByTestId("health-machine");
+  await expect(page.getByTestId("health-disks")).toContainText("62.8 GB free");
+  const dir = process.env.HEALTH_SHOTS;
+  await shotsOf(machine, "disk-card", dir, testInfo);
+  // About opens each volume in full under the card; Details stays a compact link to the disk detail page.
+  await expect(page.getByTestId("health-disk-group")).toHaveText(["of 460 GB · / and Data volume · your home and temp files"]);
+  await expect(page.getByTestId("health-disk-volume")).toHaveCount(2);
+  await expect(page.getByTestId("health-disk-volume").first()).toBeHidden();
+  await page.getByTestId("health-disk-about").click();
+  await expect(page.getByTestId("health-disk-volume").nth(1)).toContainText("holds ~, /var/folders/jh/x3k9q2l15d7b_0000gn/T/");
+  await expect(page.getByTestId("health-disk-warning")).toBeVisible();
+  await shotsOf(machine, "disk-card-about", dir, testInfo);
+});
+
+async function shotsOf(machine: Locator, name: string, dir: string | undefined, testInfo: TestInfo): Promise<void> {
+  const page = machine.page();
+  if (dir !== undefined) mkdirSync(dir, { recursive: true });
+  for (const theme of THEMES) {
+    await page.evaluate((value) => {
+      document.documentElement.dataset.theme = value;
+    }, theme);
+    await expect.poll(() => page.evaluate(() => getComputedStyle(document.documentElement).colorScheme)).toBe(theme);
+    const file = `system-health-${name}-${theme}.png`;
+    const path = dir === undefined ? testInfo.outputPath(file) : join(dir, file);
+    await machine.screenshot({ path, animations: "disabled" });
+    expect(statSync(path).size, `${file} was written`).toBeGreaterThan(500);
+  }
+}

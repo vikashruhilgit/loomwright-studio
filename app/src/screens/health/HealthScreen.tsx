@@ -24,6 +24,9 @@ import {
   PAGE_POLL_MS,
   PAUSE_ALL_TEXT,
   admissionText,
+  DISK_DETAILS_TEXT,
+  diskGroupLine,
+  diskGroups,
   diskWarningText,
   formatAge,
   freshnessText,
@@ -166,55 +169,80 @@ function MemoryStat({ reading }: { readonly reading: HealthReading }) {
   );
 }
 
-/** Disk free: the first volume as the headline with a plain-ink bar, any other volume as a line, and the way in to the
- *  disk detail page (D133). */
-function DiskStat({ reading }: { readonly reading: HealthReading }) {
-  const head = reading.disks[0];
+/**
+ * Disk free (D133, D139): a card like CPU, Memory and Swap: the label, the figure, a plain-ink bar like Memory's and
+ * one quiet line. Volumes that read the same numbers (one APFS container, "/" and its Data volume) are said once.
+ * Beside the label, About opens what each volume holds in full and where a low-disk warning comes from (the same
+ * toggle as a Loomwright setting's About), and Details opens the disk detail page.
+ */
+function DiskStat({ reading, home }: { readonly reading: HealthReading; readonly home: string | undefined }) {
+  const [open, setOpen] = useState(false);
+  const aboutId = useId();
+  const groups = diskGroups(reading.disks);
+  const head = groups[0];
   return (
     <div className="health-stat health-stat-disk" data-testid={IDS.disks}>
-      <div className="health-disk-head">
+      <div className="health-stat-head">
         <p className="health-label">Disk free</p>
-        {head === undefined ? (
-          <p className="health-detail">Not reported.</p>
-        ) : (
-          <>
-            <p className="health-value">{`${formatMb(head.free_mb)} free`}</p>
-            {head.total_mb <= 0 ? null : (
-              <div className="health-bar" role="meter" aria-label={`Disk used on ${head.mount}`} aria-valuemin={0} aria-valuemax={head.total_mb} aria-valuenow={head.total_mb - head.free_mb} aria-valuetext={`${formatMb(head.free_mb)} free of ${formatMb(head.total_mb)}`}>
-                <span className="health-bar-fill" style={{ width: `${Math.round(((head.total_mb - head.free_mb) / head.total_mb) * 1000) / 10}%` }} />
-              </div>
-            )}
-          </>
-        )}
+        <button type="button" className="health-about-toggle" aria-expanded={open} aria-controls={aboutId} title={DISK_DETAILS_TEXT} onClick={() => setOpen((o) => !o)} data-testid={IDS.diskAbout}>
+          <svg className="health-about-glyph" viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
+            <circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" strokeWidth="1.5" />
+            <path d="M12 11v5M12 8h.01" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+          </svg>
+          About
+        </button>
+        <a className="health-details-link" href={DISK_HASH} title={DISK_DETAILS_TEXT} data-testid={DISK_TEST_IDS.link}>
+          Details
+          <Icon name="back" className="health-glyph health-disk-link-glyph" />
+        </a>
       </div>
-      <div className="health-disk-volumes">
+      {head === undefined ? (
+        <p className="health-detail">Not reported.</p>
+      ) : (
+        <>
+          <p className="health-value">{`${formatMb(head.free_mb)} free`}</p>
+          {head.total_mb <= 0 ? null : (
+            <div className="health-bar" role="meter" aria-label={`Disk used on ${head.mounts.join(" and ")}`} aria-valuemin={0} aria-valuemax={head.total_mb} aria-valuenow={head.total_mb - head.free_mb} aria-valuetext={`${formatMb(head.free_mb)} free of ${formatMb(head.total_mb)}`}>
+              <span className="health-bar-fill" style={{ width: `${Math.round(((head.total_mb - head.free_mb) / head.total_mb) * 1000) / 10}%` }} />
+            </div>
+          )}
+          {groups.map((g, i) => (
+            <p key={g.mounts.join(" ")} className="health-detail" data-testid={IDS.diskGroup}>
+              {diskGroupLine(g, home, i > 0)}
+            </p>
+          ))}
+        </>
+      )}
+      <div id={aboutId} className="health-stat-about" hidden={!open}>
+        <p className="health-text">{`${DISK_DETAILS_TEXT} Details opens the disk detail page.`}</p>
         {reading.disks.length === 0 ? null : (
           <ul className="health-list">
             {reading.disks.map((d) => (
-              <li key={d.mount} className="health-disk">
+              <li key={d.mount} className="health-disk" data-testid={IDS.diskVolume}>
                 <span className="health-num">{`${formatMb(d.free_mb)} free of ${formatMb(d.total_mb)}`}</span>
                 <span className="health-detail">
                   {"on "}
                   <span className="health-mono health-disk-mount">{d.mount}</span>
-                  {d.holds.length === 0 ? "" : ` · holds ${d.holds.join(", ")}`}
+                  {d.holds.length === 0 ? null : (
+                    <>
+                      {" · holds "}
+                      <span className="health-mono health-disk-mount">{d.holds.map((h) => formatHomePath(h, home)).join(", ")}</span>
+                    </>
+                  )}
                 </span>
               </li>
             ))}
           </ul>
         )}
-        <p className="health-detail" data-testid={IDS.diskWarning}>
+        <p className="health-text" data-testid={IDS.diskWarning}>
           {diskWarningText(reading)}
         </p>
       </div>
-      <a className="health-disk-link" href={DISK_HASH} data-testid={DISK_TEST_IDS.link}>
-        What is using the space, and what is safe to clean
-        <Icon name="back" className="health-glyph health-disk-link-glyph" />
-      </a>
     </div>
   );
 }
 
-function Machine({ reading }: { readonly reading: HealthReading }) {
+function Machine({ reading, home }: { readonly reading: HealthReading; readonly home: string | undefined }) {
   const { load, cpus, memory } = reading;
   const warnings = reading.warnings;
   const swap = memory.swap_used_mb === null ? "not reported" : memory.swap_total_mb === null ? formatMb(memory.swap_used_mb) : `${formatMb(memory.swap_used_mb)} of ${formatMb(memory.swap_total_mb)}`;
@@ -238,7 +266,7 @@ function Machine({ reading }: { readonly reading: HealthReading }) {
         />
         <MemoryStat reading={reading} />
         <Stat testId={IDS.swap} label="Swap used" value={swap} />
-        <DiskStat reading={reading} />
+        <DiskStat reading={reading} home={home} />
       </div>
     </section>
   );
@@ -397,7 +425,7 @@ export function HealthScreen({ api, pollMs }: HealthScreenProps) {
       {problem === undefined ? null : <ProblemLine problem={problem} held={reading !== undefined} />}
       {reading === undefined ? null : (
         <div className="health-body">
-          <Machine reading={reading} />
+          <Machine reading={reading} home={home} />
           <PauseAndHold api={api} reading={reading} holds={holds} home={home} onDone={refetch} />
           <Processes api={api} reading={reading} home={home} onAsked={refetch} />
           <RecentKills kills={kills} />

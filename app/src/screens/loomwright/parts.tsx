@@ -1,7 +1,7 @@
 // Small pieces the Loomwright screen's areas share (lc-3): a one-line note, a signal hit with its explain line and
 // its link, and a report's status line. Every contract string renders as a React text child; the only link is
 // `actionLink`'s Studio route, every part of it URL-encoded.
-import type { ReactNode } from "react";
+import { type ReactNode, useId, useState } from "react";
 import type { LoomwrightReportState, LoomwrightSignalHit, LoomwrightSignalSeverity } from "../../api/contract";
 import { Badge, type BadgeTone } from "../../components/Badge/Badge";
 import { safe } from "../settings/model";
@@ -41,7 +41,7 @@ export function CheckMark({ state }: { readonly state: string }) {
  * is, what it is not and how it is kept sits behind this native disclosure (Enter or Space opens it, and it stays in
  * the reading order for a screen reader). Its text is unchanged, so nothing the owner could read before is lost.
  */
-export function About({ label = "About this", testId, children }: { readonly label?: string; readonly testId?: string; readonly children: ReactNode }) {
+export function About({ label = "About", testId, children }: { readonly label?: string; readonly testId?: string; readonly children: ReactNode }) {
   return (
     <details className="loomwright-about" data-testid={testId}>
       <summary>
@@ -53,6 +53,114 @@ export function About({ label = "About this", testId, children }: { readonly lab
       </summary>
       <div className="loomwright-about-body">{children}</div>
     </details>
+  );
+}
+
+/** The info glyph About uses, drawn in the current colour. */
+function AboutGlyph() {
+  return (
+    <svg className="loomwright-about-glyph" viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
+      <circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" strokeWidth="1.5" />
+      <path d="M12 11v5M12 8h.01" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+/**
+ * D139: one setting as one row, the same on every Loomwright settings list (This machine, a project's Run settings).
+ * Left: the title, with About beside it, and one short status line in plain words: what is in effect, where it comes
+ * from (set or a default) and live facts, never the control's own value again. Right, in a column of one width on
+ * every row: the control, then one action slot. The slot keeps its width when empty, so the controls line up, and its
+ * button (Save, Turn on…) shows only while the control differs from what is stored. Anything else the row has to say
+ * (a refusal, a confirm step, held lanes) spans the row below. About's text opens under the row, unchanged (D130),
+ * from a button with `aria-expanded`, so it is reached by keyboard and read in order.
+ */
+export function SettingRow({
+  title,
+  testId,
+  id,
+  state,
+  status,
+  control,
+  action,
+  actionShown = false,
+  about,
+  data,
+  children,
+}: {
+  readonly title: string;
+  readonly testId: string;
+  readonly id?: string;
+  readonly state?: string;
+  readonly status: ReactNode;
+  readonly control?: ReactNode;
+  readonly action?: ReactNode;
+  /** Whether the action slot's button is shown: a change that can be saved, or a save in flight. It keeps its place either way. */
+  readonly actionShown?: boolean;
+  readonly about?: ReactNode;
+  /** More `data-*` attributes on the row, for what tests and styles read (the stored value, its source). */
+  readonly data?: Readonly<Record<`data-${string}`, string | undefined>>;
+  readonly children?: ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
+  const aboutId = useId();
+  return (
+    <section id={id} className="loomwright-setting" aria-label={title} data-testid={testId} data-state={state} {...data}>
+      <div className="loomwright-setting-text">
+        <div className="loomwright-setting-head">
+          <h3 className="loomwright-setting-title">{title}</h3>
+          {about === undefined ? null : (
+            <button type="button" className="loomwright-about-toggle" aria-expanded={open} aria-controls={aboutId} onClick={() => setOpen((o) => !o)} data-testid={`${testId}-about`}>
+              <AboutGlyph />
+              About
+            </button>
+          )}
+        </div>
+        {status}
+      </div>
+      <div className="loomwright-setting-control">{control}</div>
+      <div className="loomwright-setting-action" data-shown={actionShown ? "true" : "false"}>
+        {action}
+      </div>
+      {children}
+      {about === undefined ? null : (
+        <div id={aboutId} className="loomwright-about-body loomwright-setting-about" hidden={!open}>
+          {about}
+        </div>
+      )}
+    </section>
+  );
+}
+
+/** D139: a titled block on the same surface as a `SettingList`, for what is not one row (a checklist, a list). */
+export function SettingPanel({ title, note, testId, children }: { readonly title: string; readonly note?: string; readonly testId?: string; readonly children: ReactNode }) {
+  const headId = useId();
+  return (
+    <section className="loomwright-machine" aria-labelledby={headId} data-testid={testId}>
+      <header className="loomwright-machine-head">
+        <h2 id={headId} className="loomwright-label">
+          {title}
+        </h2>
+        {note === undefined ? null : <span className="loomwright-quiet">{note}</span>}
+      </header>
+      <div className="loomwright-panel-body">{children}</div>
+    </section>
+  );
+}
+
+/** D139: a titled list of setting rows on one surface: "This machine" on the overview, "This project" in Run settings. */
+export function SettingList({ title, note, testId, children }: { readonly title: string; readonly note?: string; readonly testId: string; readonly children: ReactNode }) {
+  const headId = useId();
+  return (
+    <section className="loomwright-machine" aria-labelledby={headId} data-testid={testId}>
+      <header className="loomwright-machine-head">
+        <h2 id={headId} className="loomwright-label">
+          {title}
+        </h2>
+        {note === undefined ? null : <span className="loomwright-quiet">{note}</span>}
+      </header>
+      <div className="loomwright-machine-list">{children}</div>
+    </section>
   );
 }
 

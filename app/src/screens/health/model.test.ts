@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { HealthReading } from "../../api/contract";
-import { dockHealthTip, dockMachineText, formatAge, formatLoad, formatMb, memoryView, ownerBadge, ownerText, processName } from "./model";
+import { diskGroupLine, diskGroups, dockHealthTip, dockMachineText, folderWords, formatAge, formatLoad, formatMb, memoryView, ownerBadge, ownerText, processName, volumeName } from "./model";
 
 describe("the System health words", () => {
   it("says sizes, loads and ages as people do", () => {
@@ -66,5 +66,36 @@ describe("processName: what the process table leads with", () => {
     expect(ownerText({ kind: "studio", part: "kernel" })).toBe("Studio's own kernel");
     expect(ownerBadge({ kind: "other" })).toBe("Other");
     expect(ownerBadge({ kind: "checkout", checkout: "/x/studio", worktree: "/x/studio/.claude/worktrees/w1" })).toBe("Worktree w1");
+  });
+});
+
+// D139: the Disk free card says a shared APFS container once, and what it holds in a few words (full paths in About).
+describe("disk card words", () => {
+  const HOME = "/Users/owner";
+  const owner = [
+    { mount: "/", holds: ["/"], free_mb: 64307, total_mb: 471040 },
+    { mount: "/System/Volumes/Data", holds: ["/Users/owner", "/var/folders/jh/x3k9q2l15d7b_0000gn/T/"], free_mb: 64307, total_mb: 471040 },
+  ];
+  it("groups volumes that read the same numbers, in order", () => {
+    expect(diskGroups(owner)).toEqual([{ free_mb: 64307, total_mb: 471040, mounts: ["/", "/System/Volumes/Data"], holds: ["/", "/Users/owner", "/var/folders/jh/x3k9q2l15d7b_0000gn/T/"] }]);
+    const two = diskGroups([...owner, { mount: "/Volumes/Ext", holds: [], free_mb: 1000, total_mb: 2000 }]);
+    expect(two.map((g) => g.mounts)).toEqual([["/", "/System/Volumes/Data"], ["/Volumes/Ext"]]);
+  });
+  it("says each folder shortly: the kernel's labels and Loomwright's paths alike", () => {
+    expect(folderWords("home", HOME)).toBe("your home");
+    expect(folderWords("/Users/owner/", HOME)).toBe("your home");
+    expect(folderWords("tmp", HOME)).toBe("temp files");
+    expect(folderWords("/var/folders/jh/x/T/", HOME)).toBe("temp files");
+    expect(folderWords("/private/tmp", HOME)).toBe("temp files");
+    expect(folderWords("root", HOME)).toBe("the system");
+    expect(folderWords("/", HOME)).toBe("the system");
+    expect(folderWords("/Volumes/Work", HOME)).toBe("/Volumes/Work");
+    expect(volumeName("/System/Volumes/Data")).toBe("Data volume");
+    expect(volumeName("/")).toBe("/");
+  });
+  it("puts a group in one line under the figure, and a second group with its own free figure", () => {
+    const [head] = diskGroups(owner);
+    expect(diskGroupLine(head as never, HOME, false)).toBe("of 460 GB · / and Data volume · your home and temp files");
+    expect(diskGroupLine({ free_mb: 1024, total_mb: 2048, mounts: ["/Volumes/Ext"], holds: [] }, HOME, true)).toBe("1 GB free of 2 GB · /Volumes/Ext");
   });
 });
