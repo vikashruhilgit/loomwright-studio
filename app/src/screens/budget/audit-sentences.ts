@@ -1236,6 +1236,17 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     const g = reader(p);
     return `A Loomwright cockpit action run${withText(g("run_id"), " ")} ended${withText(words(g("status")), ": ")}.`;
   },
+  // D150: your decision on a card a cockpit action run's session raised went to that run, not Wright's chat:
+  // `{approval_id, run_id, decision}`.
+  loomwright_action_relayed: (p) => {
+    const g = reader(p);
+    return `Your decision${withText(words(g("decision")), " (")}${g("decision") === undefined ? "" : ")"} on approval card${withText(g("approval_id"), " ")} went to the Loomwright cockpit action run${withText(g("run_id"), " ")} that asked for it.`;
+  },
+  // D150: a new run took up that approved card, continuing the run that asked: `{approval_id, from_run, run_id}`.
+  loomwright_action_continued: (p) => {
+    const g = reader(p);
+    return `Loomwright cockpit action run${withText(g("run_id"), " ")} took up approved card${withText(g("approval_id"), " ")}, continuing run${withText(g("from_run"), " ")}.`;
+  },
   auth_provider_chosen: (p) => {
     const g = reader(p);
     return `You chose ${g("to") ?? "an auth provider"} for every session${withText(g("from"), " (was ")}${g("from") === undefined ? "" : ")"}.`;

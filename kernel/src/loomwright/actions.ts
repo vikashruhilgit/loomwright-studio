@@ -1079,7 +1079,9 @@ export const ACTION_CONTINUED_EVENT = "loomwright_action_continued";
 
 /**
  * The newest run of the chain that starts at run `runId`: the run itself, or the newest run that took up one of its
- * cards and has a session, followed to its own newest such run. Decisions on one run's cards are one conversation.
+ * cards, followed to its own newest such run. Decisions on one run's cards are one conversation. A run counts once it
+ * has a session, and while it is still going before its session has started (so the chain waits for it); one that
+ * ended without ever starting a session is passed over, its predecessor's session staying the one to continue.
  */
 function chainTipOf(store: Store, runId: number): LoomwrightActionRunRow | undefined {
   let tip = getCockpitRun(store, runId);
@@ -1087,7 +1089,7 @@ function chainTipOf(store: Store, runId: number): LoomwrightActionRunRow | undef
     const next = store
       .prepare<[string, number], number>(
         `SELECT r.id FROM events e JOIN loomwright_action_runs r ON r.id = json_extract(e.payload_json, '$.run_id')
-          WHERE e.kind = ? AND json_extract(e.payload_json, '$.from_run') = ? AND r.session_id IS NOT NULL ORDER BY r.id DESC LIMIT 1`,
+          WHERE e.kind = ? AND json_extract(e.payload_json, '$.from_run') = ? AND (r.session_id IS NOT NULL OR r.status IN ('running', 'awaiting_approval')) ORDER BY r.id DESC LIMIT 1`,
       )
       .pluck()
       .get(ACTION_CONTINUED_EVENT, tip.id);

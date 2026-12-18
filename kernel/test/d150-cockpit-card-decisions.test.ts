@@ -221,6 +221,35 @@ describe("D150: an approved card continues its command run", () => {
     expect(fake.started[1]!.prompt).not.toContain(COMMAND);
   });
 
+  it("a card relayed before the chain's continuation has its session waits too (review: it forked a second resume)", async () => {
+    const { deps, fake } = cockpitEnv();
+    const { sessionId } = askingRun(fake);
+    decidedCard(sessionId);
+    const [cont] = continueRelayedCockpitRuns(deps);
+    // No flush: the continuation's session has not started, so its row has no session_id yet.
+    expect(getCockpitRun(store, cont!.id)?.session_id).toBeNull();
+    decidedCard(sessionId, "once", SECOND);
+    expect(continueRelayedCockpitRuns(deps)).toEqual([]);
+    await flush();
+    expect(fake.started).toHaveLength(1);
+  });
+
+  it("a continuation whose session never started does not block its chain", async () => {
+    const { deps, fake } = cockpitEnv();
+    const { sessionId } = askingRun(fake);
+    decidedCard(sessionId);
+    fake.sessions.startSession.mockRejectedValueOnce(new Error("not_resumable"));
+    const [cont] = continueRelayedCockpitRuns(deps);
+    await flush();
+    await flush();
+    expect(getCockpitRun(store, cont!.id)).toMatchObject({ status: "failed", session_id: null });
+    decidedCard(sessionId, "once", SECOND);
+    const [next] = continueRelayedCockpitRuns(deps);
+    expect(next).toMatchObject({ status: "running" });
+    await flush();
+    expect(fake.started.at(-1)).toMatchObject({ continueFrom: sessionId });
+  });
+
   it("waits while the asking session still runs, and starts once it has ended", async () => {
     const { deps, fake } = cockpitEnv();
     const { sessionId } = relayedCard(fake, "once", "running");
