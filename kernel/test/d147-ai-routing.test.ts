@@ -152,6 +152,16 @@ describe("aiRoutingView: routing shows only on what the active install answers",
       { id: "refute", kind: "read", provider: null, model: null, source: null, reason: null, on_unavailable: null, configured: null },
     ]);
   });
+  it("a key that names an object's prototype is dropped like any other bad id, never set on the result", () => {
+    // JSON.parse makes "__proto__" an own key, and it matches the seat-id pattern; assigning it to a plain object
+    // would set that object's prototype instead of storing or dropping the row.
+    const body = JSON.parse('{"write_grants":{"__proto__":["grok"],"drain_fix":["cursor"]},"seats":[{"id":"__proto__","kind":"read","provider":"claude"},{"id":"refute","kind":"read","provider":"claude"}]}') as Record<string, unknown>;
+    const s = routingStatusOf({ ...routingBody({}), ...body });
+    if ("error" in s) throw new Error(s.error);
+    expect(Object.getPrototypeOf(s.write_grants)).toBe(Object.prototype);
+    expect(Object.keys(s.write_grants)).toEqual(["drain_fix"]);
+    expect(s.seats.map((x) => x.id)).toEqual(["refute"]);
+  });
 });
 
 // ---- The route -------------------------------------------------------------------------------------------------------
