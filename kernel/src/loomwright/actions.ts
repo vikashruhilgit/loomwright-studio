@@ -84,7 +84,7 @@ import { NOT_MISTAKE_DENY_REASONS } from "../brain/studio-view.js";
 import { appendEvent, errorMessage } from "../loop/internal.js";
 import type { EventSessions } from "../loop/types.js";
 import { isInsidePath, isInsideResolved } from "../protected-paths.js";
-import { isTerminalStatus } from "../sessions/types.js";
+import { isContinuableStatus, isTerminalStatus } from "../sessions/types.js";
 import type { AllowedPermissionMode, SessionHandle, SessionStatus, ToolPolicy } from "../sessions/types.js";
 import { readLoomwrightActionMode } from "../store/migrations/027_loomwright_cockpit.js";
 import type { LoomwrightActionMode } from "../store/migrations/027_loomwright_cockpit.js";
@@ -1130,9 +1130,6 @@ export function continueRelayedCockpitRuns(deps: CockpitActionDeps): LoomwrightA
   return out;
 }
 
-/** The ended session statuses a continuation may resume: not `interrupted`, `orphaned` or `abandoned` (never resumed). */
-const CONTINUABLE_SESSION: ReadonlySet<string> = new Set<SessionStatus>(["completed", "failed", "failed:auth", "stopped"]);
-
 function continueChain(deps: CockpitActionDeps, tip: LoomwrightActionRunRow, approvalIds: readonly number[]): LoomwrightActionRunRow | undefined {
   const store = deps.store;
   if (tip.session_id === null || tip.status === "running" || tip.status === "awaiting_approval") return undefined;
@@ -1159,7 +1156,7 @@ function continueChain(deps: CockpitActionDeps, tip: LoomwrightActionRunRow, app
     notifyEnd(deps, row);
     return row;
   };
-  if (session === undefined || !CONTINUABLE_SESSION.has(session.status)) {
+  if (session === undefined || !isContinuableStatus(session.status)) {
     return closed("failed", `not_continuable: the session that asked (${tip.session_id}) is ${session?.status ?? "gone"}, so the approved step did not run; start ${tip.action} again`);
   }
   const target = deps.targetOf(tip.workspace_id);
