@@ -778,7 +778,14 @@ test("item 11: a long lane question's Answer and Decline are on screen without s
   await expect(decline).toBeInViewport();
   await expect(answer).toBeDisabled();
   await detail.getByRole("radio", { name: /Fix selected on this PR/ }).check();
+  // D152: Fix selected names its drafts in the same answer, so Answer waits for a ticked draft.
+  await expect(answer).toBeDisabled();
+  const drafts = detail.getByTestId("question-finding");
+  await expect(drafts).toHaveCount(3);
+  await drafts.nth(0).getByRole("checkbox").check();
+  await drafts.nth(2).getByRole("checkbox").check();
+  await expect(answer).toBeInViewport();
   await answer.click();
   await expect.poll(() => postsTo(kernel, "/approve").length).toBe(1);
-  expect(postsTo(kernel, "/approve")[0]?.body).toEqual({ decision: "once", answers: { [text]: "Fix selected on this PR" } });
+  expect(postsTo(kernel, "/approve")[0]?.body).toEqual({ decision: "once", answers: { [text]: "Fix selected on this PR" }, findings: { [text]: [1, 3] } });
 });
