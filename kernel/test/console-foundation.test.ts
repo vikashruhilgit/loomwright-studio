@@ -39,6 +39,7 @@ import { usagePart } from "../src/console/usage.js";
 import { healthPart } from "../src/console/health.js";
 import { diskPart } from "../src/console/disk.js";
 import { appWatchPart } from "../src/console/app-watch.js";
+import { REQUIREMENTS_ROUTES, requirementsPart } from "../src/console/requirements.js";
 import { workspacesPart } from "../src/console/workspaces.js";
 import { ContributionConflictError, PHASE1_RESERVED, SHIPPED_CONTRIBUTIONS, mergeContributions } from "../src/features/index.js";
 import type { ContributedRoute, ContributedSubcommand, DueWorkFn } from "../src/features/index.js";
@@ -106,6 +107,7 @@ describe("the console contribution", () => {
       ...healthPart.routes,
       ...diskPart.routes,
       ...appWatchPart.routes,
+      ...requirementsPart.routes,
     ]);
     expect(consoleContribution.subcommands).toEqual([...(outputPart.subcommands ?? []), ...(pausePart.subcommands ?? []), ...(awayPart.subcommands ?? []), ...(usagePart.subcommands ?? [])]);
     expect(consoleContribution.dueWork).toEqual([AWAY_DUE_WORK, LOOMWRIGHT_DUE_WORK, ...(healthPart.dueWork ?? []), ...(diskPart.dueWork ?? []), ...(appWatchPart.dueWork ?? [])]);
@@ -192,6 +194,7 @@ describe("the console contribution", () => {
       "POST /health/disk/measure",
       "POST /health/disk/clean",
       "POST /app/heartbeat",
+      ...REQUIREMENTS_ROUTES.map((r) => `${r.method} ${r.path}`),
     ]);
     expect(merged.subcommands.filter((s) => consoleContribution.subcommands?.includes(s)).map((s) => s.name)).toEqual(["sessions", "pause", "unpause", "away", "usage-window"]);
     expect(merged.dueWork.filter((d) => d.owner === "console")).toEqual([
@@ -206,7 +209,8 @@ describe("the console contribution", () => {
   it("merges one part per sub-file, in order: events, output, control, pause, threads, workspaces, away, loomwright, usage; events carries GET /events, output has routes and subcommands, control has stop and kill, pause has pause and unpause, threads has GET /threads/:agent, workspaces has the three saved-workspaces routes, away has its four routes, the away verb and one due work, loomwright has the sixteen cockpit routes (lq2 added the Manager's three) and one due work, usage has its two window routes and its verb (hk-1), health has D70's five routes and its one due work (settling kill cards), disk has D133's three routes and its one due work (settling clean cards), app-watch has D112's heartbeat and its one due work", () => {
     expect(healthPart.routes.map((r) => `${r.method} ${r.path}`)).toEqual(["GET /health", "GET /health/summary", "POST /health/kill", "GET /health/storage", "POST /health/hold"]);
     expect(healthPart.dueWork).toHaveLength(1);
-    expect(CONSOLE_PARTS).toEqual([eventsPart, outputPart, controlPart, pausePart, threadsPart, workspacesPart, awayPart, loomwrightPart, usagePart, healthPart, diskPart, appWatchPart]);
+    expect(CONSOLE_PARTS).toEqual([eventsPart, outputPart, controlPart, pausePart, threadsPart, workspacesPart, awayPart, loomwrightPart, usagePart, healthPart, diskPart, appWatchPart, requirementsPart]);
+    expect(CONSOLE_PARTS[12]).toBe(requirementsPart);
     expect(CONSOLE_PARTS[11]).toBe(appWatchPart);
     expect(CONSOLE_PARTS[10]).toBe(diskPart);
     expect(diskPart.routes.map((r) => `${r.method} ${r.path}`)).toEqual(["GET /health/disk", "POST /health/disk/measure", "POST /health/disk/clean"]);
@@ -224,7 +228,7 @@ describe("the console contribution", () => {
     expect(CONSOLE_PARTS[5]).toBe(workspacesPart);
     expect(CONSOLE_PARTS[6]).toBe(awayPart);
     expect(CONSOLE_PARTS[7]).toBe(loomwrightPart);
-    expect(CONSOLE_PARTS.map((p) => p.name)).toEqual(["events", "output", "control", "pause", "threads", "workspaces", "away", "loomwright", "usage", "health", "disk", "app-watch"]);
+    expect(CONSOLE_PARTS.map((p) => p.name)).toEqual(["events", "output", "control", "pause", "threads", "workspaces", "away", "loomwright", "usage", "health", "disk", "app-watch", "requirements"]);
     // Item 02's part: the one `GET /events` route, nothing else.
     expect(eventsPart).toEqual({
       name: "events",
@@ -320,6 +324,7 @@ describe("the console contribution", () => {
         ...healthPart.routes,
         ...diskPart.routes,
         ...appWatchPart.routes,
+        ...requirementsPart.routes,
       ],
       subcommands: [...(outputPart.subcommands ?? []), ...(pausePart.subcommands ?? []), ...(awayPart.subcommands ?? []), ...(usagePart.subcommands ?? [])],
       handlers: {},
@@ -386,7 +391,7 @@ describe("the loomwright part's cockpit routes (lc-1 declared, lc-2 built)", () 
   async function serve(store: Store): Promise<(method: string, path: string, auth: boolean) => Promise<{ status: number; text: string }>> {
     const merged = mergeContributions(SHIPPED_CONTRIBUTIONS, PHASE1_RESERVED);
     expect(merged.routes.filter((r) => r.path.startsWith("/loomwright/")).map((r) => [r.owner, r.method, r.path, r.unauthenticated])).toEqual(
-      LOOMWRIGHT_COCKPIT_ROUTES.map((r) => ["console", r.method, r.path, undefined]),
+      [...LOOMWRIGHT_COCKPIT_ROUTES, ...REQUIREMENTS_ROUTES].map((r) => ["console", r.method, r.path, undefined]),
     );
     const server = await startApiServer({
       store,

@@ -32,6 +32,7 @@ import { accessSync, constants, statSync } from "node:fs";
 import { isAbsolute, join, sep } from "node:path";
 import { resolvedPath } from "../protected-paths.js";
 import { scanShellWords } from "./shell-words.js";
+import type { ReleasedLoomwrightSubcommand } from "./types.js";
 
 /** The install's directory of driver and helper scripts: `<install>/scripts/`. */
 export const LOOMWRIGHT_SCRIPTS_DIR = "scripts";
@@ -291,6 +292,21 @@ function asksDeniedSubcommand(script: string, args: string): boolean {
 }
 
 /**
+ * D135: whether `args` asks `script` for a subcommand the policy released (`ToolPolicy.releasedLoomwrightSubcommands`):
+ * only for a script whose refused subcommands are read at the first position, and only when that first word is
+ * exactly the released one (no `=` form). The caller still holds the call: the manager admits a release only for a
+ * subcommand the session's own held steps hold.
+ */
+function asksReleasedSubcommand(script: string, args: string, released: readonly ReleasedLoomwrightSubcommand[]): boolean {
+  if (released.length === 0) return false;
+  const name = basenameOf(script);
+  const denied = LOOMWRIGHT_DENIED_SUBCOMMANDS[name];
+  if (denied === undefined || denied.anyPosition) return false;
+  const first = shellWords(args)?.[0];
+  return first !== undefined && released.some((r) => r.script === name && r.subcommand === first);
+}
+
+/**
  * The closed set of driver argument profiles a run policy names
  * (`ToolPolicy.loomwrightDriverProfile`): which of `automate-next-step.sh`'s
  * mode, trust and entry options the session may pass (review iteration 2).
@@ -533,6 +549,7 @@ export function matchLoomwrightScript(
   profile: LoomwrightDriverProfile = "automate_run",
   runId?: string,
   laneCoordinator = false,
+  released: readonly ReleasedLoomwrightSubcommand[] = [],
 ): string | undefined {
   if (admitted.length === 0 || !command.startsWith(BASH_WORD)) return undefined;
   const rest = command.slice(BASH_WORD.length);
@@ -561,7 +578,7 @@ export function matchLoomwrightScript(
   if (laneCoordinator) {
     if (asksCoordinatorRefused(path, after)) return undefined;
   } else {
-    if (asksDeniedSubcommand(path, after)) return undefined;
+    if (asksDeniedSubcommand(path, after) && !asksReleasedSubcommand(path, after, released)) return undefined;
     if (asksUnlistedSubcommand(path, after)) return undefined;
   }
   if (basenameOf(path) === LOOMWRIGHT_ARGUMENT_DRIVER && asksDeniedDriverArgument(after, profile, runId)) return undefined;
