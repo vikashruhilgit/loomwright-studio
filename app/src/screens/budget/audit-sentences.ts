@@ -268,6 +268,12 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     const g = reader(p);
     return `${numbered("standing approval", g("id"))} was used${withText(g("tool"), " for ")}.`;
   },
+  // D153: a pending lane card brought up to its lane question's current shape (`kernel/src/loomwright/lane-view.ts`).
+  approval_refreshed: (p) => {
+    const g = reader(p);
+    const card = g("id") === undefined ? "A lane question card" : `Lane question card ${g("id")}`;
+    return `${card} was updated to match ${g("lane") ?? "its lane"}'s question as asked now${withText(g("parent_run_id"), " in run ")}${withText(g("action"), " · ")}.`;
+  },
   approval_requested: (p, r) => {
     const g = reader(p);
     const what = g("display") ?? g("action") ?? "an action";
