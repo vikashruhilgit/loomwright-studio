@@ -383,6 +383,12 @@ export interface ApprovalRequest {
    * notification, and `folded_into` on its `approval_requested` event; the owner's lists hide it while that card is pending.
    */
   readonly fold?: (id: number) => number | undefined;
+  /**
+   * D140: hold the `kernel:approval` notification until this time (a run session's question the project Manager answers in
+   * auto mode): `notice_after` on the `approval_requested` event, and no notification now. `releaseDeferredNotices` sends
+   * it then if the card is still pending. Ignored with `notify: false` or a fold, which notify nothing anyway.
+   */
+  readonly noticeAfter?: Date;
 }
 
 /** The session's agent, or `null` when it has none. */
@@ -462,22 +468,64 @@ function insertApproval(store: Store, request: ApprovalRequest, now: Date): { ro
     if (subject !== undefined) requested.subject = subject;
     const foldedInto = request.fold?.(id);
     if (foldedInto !== undefined) requested.folded_into = foldedInto;
+    const deferred = request.notify !== false && foldedInto === undefined && request.noticeAfter !== undefined && request.noticeAfter.getTime() > now.getTime();
+    if (deferred) requested.notice_after = (request.noticeAfter as Date).toISOString();
     appendEvent(store, "approval_requested", { sessionId, taskId: null }, requested, at);
     // The owner's 2026-11-11 decision 1: a newer version withdraws the older pending one (a deny, never an approval).
     const withdrawn = subject !== undefined ? withdrawReplaced(store, subject, id, at) : [];
-    if (request.notify === false || foldedInto !== undefined) return { row: getApproval(store, id) as ApprovalRow, withdrawn };
-    recordNotification(
-      store,
-      {
-        source: "kernel:approval",
-        title: clip(`Approval ${id}: ${action}`, 199),
-        body: `${agent} (${sessionId === null ? "held by the kernel, no session" : `session ${sessionId}`}) asks to: ${action}\nThe exact payload: studio approvals. Decide: studio approve ${id} once, or studio deny ${id}.`,
-        sessionId,
-      },
-      now,
-    );
+    if (request.notify === false || foldedInto !== undefined || deferred) return { row: getApproval(store, id) as ApprovalRow, withdrawn };
+    recordApprovalNotice(store, id, agent, sessionId, action, now);
     return { row: getApproval(store, id) as ApprovalRow, withdrawn };
   });
+}
+
+/** The `kernel:approval` notification of a new card. */
+function recordApprovalNotice(store: Store, id: number, agent: string, sessionId: number | null, action: string, now: Date): void {
+  recordNotification(
+    store,
+    {
+      source: "kernel:approval",
+      title: clip(`Approval ${id}: ${action}`, 199),
+      body: `${agent} (${sessionId === null ? "held by the kernel, no session" : `session ${sessionId}`}) asks to: ${action}\nThe exact payload: studio approvals. Decide: studio approve ${id} once, or studio deny ${id}.`,
+      sessionId,
+    },
+    now,
+  );
+}
+
+/** D140: the event that records a deferred notice's release (`releaseDeferredNotices`), once per card. */
+export const APPROVAL_NOTICE_RELEASED_EVENT = "approval_notice_released";
+
+/**
+ * D140: send every deferred `kernel:approval` notification whose time has come (`ApprovalRequest.noticeAfter`): a card
+ * still pending gets the notification it would have had when it was held, with `approval_notice_released`; a card the
+ * Manager escalated meanwhile (`run_question_escalated`, which notified the owner itself) gets the release record and no
+ * second notice; a card decided or withdrawn meanwhile gets nothing. Once per card: the release event is the record. A
+ * kernel that was stopped past a card's time sends it at its first pass. Returns how many it notified; throws only on a
+ * store error.
+ */
+export function releaseDeferredNotices(store: Store, now: Date): number {
+  const due = store
+    .prepare<[string, string], { id: number; agent: string; requesting_session: number | null; action: string }>(
+      `SELECT a.id, a.requesting_agent AS agent, a.requesting_session, a.action FROM events e JOIN approvals a ON a.id = json_extract(e.payload_json, '$.id')
+        WHERE e.kind = 'approval_requested' AND json_valid(e.payload_json) AND json_extract(e.payload_json, '$.notice_after') <= ?
+          AND a.status = 'pending'
+          AND NOT EXISTS (SELECT 1 FROM events r WHERE r.kind = ? AND json_extract(r.payload_json, '$.id') = a.id)
+        ORDER BY a.id`,
+    )
+    .all(now.toISOString(), APPROVAL_NOTICE_RELEASED_EVENT);
+  let sent = 0;
+  for (const row of due) {
+    store.transaction(() => {
+      const escalated =
+        store.prepare<[number], number>("SELECT 1 FROM events WHERE kind = 'run_question_escalated' AND json_extract(payload_json, '$.approval_id') = ? LIMIT 1").pluck().get(row.id) !== undefined;
+      appendEvent(store, APPROVAL_NOTICE_RELEASED_EVENT, { sessionId: row.requesting_session, taskId: null }, { id: row.id, ...(escalated ? { skipped: "escalated" } : {}) }, now.toISOString());
+      if (escalated) return;
+      recordApprovalNotice(store, row.id, row.agent, row.requesting_session, row.action, now);
+      sent += 1;
+    });
+  }
+  return sent;
 }
 
 /** Approval `id`, or `undefined`. */
