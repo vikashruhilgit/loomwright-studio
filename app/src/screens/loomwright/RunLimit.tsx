@@ -64,7 +64,9 @@ export function RunLimit({ api, pollMs }: { readonly api: StudioBridge; readonly
   const stored = limit.runs_at_once === null ? "" : String(limit.runs_at_once);
   const text = box.draft ?? stored;
   const value = wholeOrEmpty(text, 1, RUN_LIMIT_MAX);
-  const changed = text.trim() !== stored && !box.settling;
+  // One test for "a change that can be saved", on the parsed number, so "05" beside a stored 5 is no change (D139:
+  // Save shows exactly when it would do something, never shown and disabled).
+  const changed = value !== undefined && value !== limit.runs_at_once && !box.settling;
   const save = async (): Promise<void> => {
     if (value === undefined) return;
     setBusy(true);
@@ -92,9 +94,9 @@ export function RunLimit({ api, pollMs }: { readonly api: StudioBridge; readonly
           <TextField label="Runs at once" inputMode="numeric" placeholder="One at a time" value={text} error={value === undefined ? `A whole number from 1 to ${RUN_LIMIT_MAX}, or empty.` : undefined} onChange={(e) => box.edit(e.target.value)} data-testid="loomwright-run-limit-input" />
         </form>
       }
-      actionShown={(changed && value !== undefined) || busy}
+      actionShown={changed || busy}
       action={
-        <Button variant="primary" loading={busy} disabled={value === undefined || value === limit.runs_at_once || box.settling} onClick={() => void save()} aria-label="Save run limit" data-testid="loomwright-run-limit-save">
+        <Button variant="primary" loading={busy} disabled={!changed} onClick={() => void save()} aria-label="Save run limit" data-testid="loomwright-run-limit-save">
           Save
         </Button>
       }

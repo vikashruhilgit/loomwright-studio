@@ -98,6 +98,13 @@ describe("the overview's run limit", () => {
     await waitFor(() => expect(row().getAttribute("data-state")).toBe("set"));
     expect(now()).toBe("None running now.");
     expect(input().value).toBe("3");
+    // The same number written differently ("03", " 3") is no change: no Save, shown or disabled, and Enter sends nothing.
+    for (const same of ["03", " 3 "]) {
+      fireEvent.change(input(), { target: { value: same } });
+      expect(saveShown(), same).toBe("false");
+      fireEvent.submit(input().closest("form") as HTMLFormElement);
+    }
+    expect(sent).toEqual([{ runs_at_once: 3 }]);
     expect(saveShown()).toBe("false");
     fireEvent.change(input(), { target: { value: "" } });
     fireEvent.click(saveButton());

@@ -48,7 +48,9 @@ export function LaneLimit({ api, pollMs }: { readonly api: StudioBridge; readonl
   const stored = view.limit.lanes_at_once === null ? "" : String(view.limit.lanes_at_once);
   const text = box.draft ?? stored;
   const value = wholeOrEmpty(text, 1, max);
-  const changed = text.trim() !== stored && !box.settling;
+  // One test for "a change that can be saved", on the parsed number, so "05" beside a stored 5 is no change (D139:
+  // Save shows exactly when it would do something, never shown and disabled).
+  const changed = value !== undefined && value !== view.limit.lanes_at_once && !box.settling;
   const save = async (): Promise<void> => {
     if (value === undefined) return;
     setBusy(true);
@@ -77,9 +79,9 @@ export function LaneLimit({ api, pollMs }: { readonly api: StudioBridge; readonl
           <TextField label="Lanes at once" inputMode="numeric" placeholder="No limit" value={text} error={value === undefined ? `A whole number from 1 to ${max}, or empty.` : undefined} onChange={(e) => box.edit(e.target.value)} data-testid="loomwright-lane-limit-input" />
         </form>
       }
-      actionShown={(changed && value !== undefined) || busy}
+      actionShown={changed || busy}
       action={
-        <Button variant="primary" loading={busy} disabled={value === undefined || value === view.limit.lanes_at_once || box.settling} onClick={() => void save()} aria-label="Save lane limit" data-testid="loomwright-lane-limit-save">
+        <Button variant="primary" loading={busy} disabled={!changed} onClick={() => void save()} aria-label="Save lane limit" data-testid="loomwright-lane-limit-save">
           Save
         </Button>
       }

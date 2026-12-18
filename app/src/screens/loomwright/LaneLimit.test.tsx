@@ -74,6 +74,13 @@ describe("the lane limit control", () => {
     await waitFor(() => expect(screen.getByTestId("loomwright-lane-limit").getAttribute("data-state")).toBe("set"));
     expect(box.value).toBe("4");
     expect(screen.getByTestId("loomwright-lane-limit-now").textContent).toBe("The lanes running now aren't read yet.");
+    // The same number written differently ("04", " 4") is no change: no Save, shown or disabled, and Enter sends nothing.
+    for (const same of ["04", " 4 "]) {
+      fireEvent.change(box, { target: { value: same } });
+      expect(shown(), same).toBe("false");
+      fireEvent.submit(box.closest("form") as HTMLFormElement);
+    }
+    expect(fake.state.sent).toEqual([{ lanes_at_once: 4 }]);
     fireEvent.change(box, { target: { value: "" } });
     fireEvent.click(save);
     await waitFor(() => expect(fake.state.sent).toEqual([{ lanes_at_once: 4 }, { lanes_at_once: null }]));
