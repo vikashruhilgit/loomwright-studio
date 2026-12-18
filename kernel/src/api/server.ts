@@ -37,6 +37,7 @@ import { isHealthActionWrite } from "../console/health.js";
 import { isMergeOverlapPolicyWrite } from "../loomwright/merge-overlap.js";
 import { isWaveModeWrite } from "../loomwright/wave-mode.js";
 import { isMergeModeWrite } from "../loomwright/merge-mode.js";
+import { isCleanupModeWrite } from "../loomwright/cleanup-mode.js";
 import { isLaneLimitWrite } from "../automate/lane-slots.js";
 import { isStandingAnswerWrite } from "../approvals/standing-answers.js";
 import { isApprovalDecideWrite } from "../approvals/routes.js";
@@ -849,6 +850,12 @@ export async function startApiServer(options: ApiServerOptions, deps: ApiServerD
       // D119: a project's merge setting is the owner's; a kernel-started session (Wright, the Manager) may only propose it.
       req.resume();
       send(res, 403, { error: "session_refused", message: "the merge setting is the owner's to set: a session can only propose a value" });
+      return;
+    }
+    if (isCleanupModeWrite(req.method, path) && seenClientOf(req.headers) === "session") {
+      // D151: a project's close-out cleanup setting is the owner's; a kernel-started session (Wright, the Manager) may only propose it.
+      req.resume();
+      send(res, 403, { error: "session_refused", message: "the cleanup setting is the owner's to set: a session can only propose a value" });
       return;
     }
     if (isLaneLimitWrite(req.method, path) && seenClientOf(req.headers) === "session") {

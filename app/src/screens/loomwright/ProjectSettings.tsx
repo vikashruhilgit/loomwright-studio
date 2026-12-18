@@ -22,7 +22,10 @@
 //   Merging     D119: the project's one merge setting, Loomwright's automation-profile key `merge` (`./MergeSetting.tsx`):
 //               "Merge automatically when everything is green" (auto), "I merge by hand" (never), or Loomwright's default
 //               (ask, the PR parked ready), read and saved as the wave switch is. Every run of the project reads it in
-//               Loomwright; Studio never merges.
+//               Loomwright; Studio never merges. Lanes already running keep the value they read at lane-create.
+//   Cleanup     D151: the project's close-out cleanup setting, Loomwright's automation-profile key `cleanup`
+//               (`./CleanupSetting.tsx`): "Clean up safe leftovers after a merge without asking" (auto) or Loomwright's
+//               default (ask), read and saved as the merge setting is. Loomwright reads it at each close-out.
 //               D80: "When a merge overlaps a live lane": Warn (Loomwright's default), Refuse or Off, and the three
 //               limits of a simple conflict, read with Loomwright's `merge-overlap-policy get` for the project's repo and
 //               saved on the owner's Save through Loomwright's one writer (`merge-overlap-policy set … --owner-command`,
@@ -47,6 +50,7 @@ import { timeText } from "./model";
 import { About, Note, SettingList, SettingPanel, SettingRow } from "./parts";
 import type { TabProps } from "./ProjectTabs";
 import { MergeSetting } from "./MergeSetting";
+import { CleanupSetting } from "./CleanupSetting";
 import { StandingAnswers } from "./StandingAnswers";
 import { WaveSetting, repoLine, sourceWords } from "./WaveSetting";
 
@@ -577,6 +581,7 @@ export function ProjectSettingsTab({ api, workspace, pollMs }: TabProps) {
         <ManagerPicker key={`manager:${workspace}`} api={api} workspace={workspace} pollMs={pollMs} />
         <WaveSetting key={`wave:${workspace}`} api={api} workspace={workspace} pollMs={pollMs} />
         <MergeSetting key={`merge:${workspace}`} api={api} workspace={workspace} pollMs={pollMs} />
+        <CleanupSetting key={`cleanup:${workspace}`} api={api} workspace={workspace} pollMs={pollMs} />
         <MergeOverlapSettings key={`overlap:${workspace}`} api={api} workspace={workspace} pollMs={pollMs} />
       </SettingList>
       <SettingPanel title="Questions the Manager answers">

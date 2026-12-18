@@ -46,6 +46,10 @@
 //                                                         automation-profile key `merge`, read as D99 reads `wave`
 //   PUT  /loomwright/workspaces/:id/merge-mode            D119: the owner's switch ({value: auto|ask|never}) through the
 //                                                         same cockpit action, refused to a session
+//   GET  /loomwright/workspaces/:id/cleanup-mode          D151, read only: the project's close-out cleanup setting,
+//                                                         Loomwright's automation-profile key `cleanup`, read as D99 reads `wave`
+//   PUT  /loomwright/workspaces/:id/cleanup-mode          D151: the owner's switch ({value: auto|ask}) through the same
+//                                                         cockpit action, refused to a session
 //   GET  /loomwright/workspaces/:id/automate-runs/:run_id  lc-9, read only: one run's details (config, current block, its
 //                                                         whole Progress timeline), checkout first, else the meta branch
 //   GET  /loomwright/workspaces/:id/automate-runs/:run_id/metrics  D121, read only: the run's speed figures, each with
@@ -100,6 +104,7 @@ import { cachedReportBodies, isReportRunning, parseReportScheduleInput, readCach
 import { WAVE_PROFILE_ACTION, WAVE_PROFILE_REPORT, WAVE_SPEC, profileKeyView, waveWriteOf } from "../loomwright/wave-mode.js";
 import type { ProfileKeySpec, ProfileKeyView } from "../loomwright/wave-mode.js";
 import { MERGE_SPEC, mergeWriteOf } from "../loomwright/merge-mode.js";
+import { CLEANUP_SPEC, cleanupWriteOf } from "../loomwright/cleanup-mode.js";
 import { laneSlotsDue } from "../automate/lane-slots.js";
 import type { ReportInstall, ReportRunner, ReportsDeps, ServedReportBody } from "../loomwright/reports.js";
 import { isRunId } from "../automate/run-state.js";
@@ -195,6 +200,8 @@ export const LOOMWRIGHT_COCKPIT_ROUTES: readonly { readonly method: ContributedR
   { method: "PUT", path: "/loomwright/workspaces/:id/wave-mode" },
   { method: "GET", path: "/loomwright/workspaces/:id/merge-mode" },
   { method: "PUT", path: "/loomwright/workspaces/:id/merge-mode" },
+  { method: "GET", path: "/loomwright/workspaces/:id/cleanup-mode" },
+  { method: "PUT", path: "/loomwright/workspaces/:id/cleanup-mode" },
 ]);
 
 // ---- The engine registry (Design decision 2) --------------------------------------------------------------------
@@ -1147,6 +1154,27 @@ const setMergeModeRoute = withEngine(async (engine, req) => {
   return setProfileKey(engine, ws, MERGE_SPEC, "merge", write.value);
 });
 
+/** D151: the project's close-out cleanup setting, Loomwright's `cleanup` key (`?fresh=1`: the owner's Refresh re-reads it). */
+const cleanupModeRoute = withEngine((engine, req) => {
+  const ws = workspaceParam(req);
+  if (isResponse(ws)) return ws;
+  return { status: 200, body: { workspace_id: ws.id, cleanup: profileReadOf(CLEANUP_SPEC, engine, ws, req.query.fresh === "1") } };
+});
+
+/**
+ * D151: the owner's cleanup switch (`--key cleanup --value <v> --by studio`). Refused to a kernel-started session here
+ * and at the API server (`isCleanupModeWrite`). The kernel cleans nothing: Loomwright reads the key itself at each
+ * close-out step.
+ */
+const setCleanupModeRoute = withEngine(async (engine, req) => {
+  if (req.caller?.client === "session") return { status: 403, body: { error: "session_refused", message: "The cleanup setting is the owner's to set; a session can only propose a value." } };
+  const ws = workspaceParam(req);
+  if (isResponse(ws)) return ws;
+  const write = cleanupWriteOf(req.body);
+  if ("error" in write) return refusal("invalid_input", write.error);
+  return setProfileKey(engine, ws, CLEANUP_SPEC, "cleanup", write.value);
+});
+
 /**
  * D80: one PR's merge-overlap answer, for the merge approval card (`?repo=<owner/name>&pr=<n>`). Run from the saved
  * project that is a checkout of the repo, with Studio's live runs as roots. Slow-cached like the Lanes block.
@@ -1399,6 +1427,8 @@ const HANDLERS: Readonly<Record<string, ContributedRoute["handler"]>> = Object.f
   "PUT /loomwright/workspaces/:id/wave-mode": setWaveModeRoute,
   "GET /loomwright/workspaces/:id/merge-mode": mergeModeRoute,
   "PUT /loomwright/workspaces/:id/merge-mode": setMergeModeRoute,
+  "GET /loomwright/workspaces/:id/cleanup-mode": cleanupModeRoute,
+  "PUT /loomwright/workspaces/:id/cleanup-mode": setCleanupModeRoute,
 });
 
 const routes: readonly ContributedRoute[] = Object.freeze(
