@@ -4,8 +4,11 @@
 // question (defer or drop L18) with `kernel_run_question_escalate`, `approval_id: null` (event 122534). A stop question
 // and a lane question with no card have nothing in Approvals, so the escalation was notification 402 alone, and the run
 // waited on an owner who had no card to act on. Now such an escalation holds ONE kernel card (`source:
-// "manager-escalation"`, no requesting session) that shows the question as the run wrote it, the Manager's
-// recommendation, why it left it, and the evidence it read (each quote checked verbatim, as an answer's citations are).
+// "manager-escalation"`, no requesting session) that shows the question, the Manager's recommendation, why it left it,
+// and the evidence it read (each quote checked verbatim, as an answer's citations are). D137: the question and the reason
+// are shown in owner words (`./owner-words.ts`: a sentence naming a command, flag, script invocation, hook or tool name,
+// or path is left out, with a count); the recommendation is shown exactly as it is sent, and the lane question itself is
+// answered whole on the Lanes page.
 //
 // - **A stop question** (`session`): Approve sends the Manager's recommendation to the stopped session as the owner's
 //   reply (the Reply route's continuation, `continuePayloadOf` + `runReplyPrompt`), so the run goes on; with no
@@ -23,6 +26,7 @@
 // recorded `run_reply_sent` with `by: "owner"` and the card. Every other card escalation (an owner-question card, an
 // approval explained) already has its card and is unchanged. D91's run-stall net counts this card as pending for the
 // run (`run_id` in its payload), so the two never both ask.
+import { ownerMessage } from "./owner-words.js";
 import { MANAGER_ESCALATION_CARD_SOURCE, requestApproval } from "../approvals/store.js";
 import { SCOPE_HOLD_ID } from "../loomwright/lanes.js";
 import { appendEvent } from "../loop/internal.js";
@@ -116,13 +120,14 @@ export function escalationDisplay(i: EscalationCardInput): string {
     `Run: ${cut(i.run_id, 120)} in ${cut(i.checkout, 400)}`,
     i.recommendation === undefined ? "Recommendation: none." : `Recommendation: ${i.recommendation}`,
   ];
-  const tail = [...decide, `The question, as ${where} put it:`];
+  // D137: the question and the reason are agent text: internals (commands, paths, tool names) are left out for the owner.
+  const tail = [...decide, `The question, as ${where} put it (in plain words: Studio leaves out commands, file paths and tool names):`];
   const size = (lines: readonly string[]): number => lines.reduce((n, l) => n + l.length + 1, 0);
-  const question = i.question.replace(/\r/g, "").trim();
+  const question = ownerMessage(i.question.replace(/\r/g, "")).trim();
   const questionMin = Math.min(question.length, MIN_QUESTION_SHOWN) + 10;
   // What the reason and the evidence may take between them.
   let room = MAX_DISPLAY - size(top) - size(tail) - questionMin;
-  const reasonLine = `Why it is yours: ${cut(i.reason, Math.max(80, Math.min(1_500, Math.floor(room / 3))))}`;
+  const reasonLine = `Why it is yours: ${cut(ownerMessage(i.reason) || i.reason, Math.max(80, Math.min(1_500, Math.floor(room / 3))))}`;
   room -= reasonLine.length + 1;
   const middle = [reasonLine];
   if (i.evidence.length === 0) {

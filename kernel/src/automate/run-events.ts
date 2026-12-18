@@ -56,6 +56,7 @@ import { labelsMatch } from "../loomwright/gate-catalog.js";
 import { SCOPE_HOLD_ID, lanesRootOf } from "../loomwright/lanes.js";
 import type { LaneQuestionPart } from "../loomwright/lanes.js";
 import { enqueueEvent } from "../loop/queue.js";
+import { OWNER_WORDING_RULE } from "./owner-words.js";
 import { ownerQuestionsOf } from "../sessions/owner-question.js";
 import { CONTINUABLE_STATUSES } from "../sessions/types.js";
 import type { Store } from "../store/index.js";
@@ -269,8 +270,11 @@ function priorLinesOfParts(store: Store, p: Project, runId: string, kinds: reado
   return priorAnswersLines(priors.sort((a, b) => a.id - b.id));
 }
 
+/** D137: the line every Manager wake ends with: how to word what the owner reads (an escalation, a notification). */
+export const MANAGER_OWNER_WORDING = `For the owner: ${OWNER_WORDING_RULE}`;
+
 function wake(store: Store, p: Project, sourceRef: string, lines: readonly string[], now: Date): boolean {
-  return enqueueEvent(store, { kind: "message", payload: { text: lines.join("\n"), agent: p.manager }, sourceRef }, now).created;
+  return enqueueEvent(store, { kind: "message", payload: { text: [...lines, MANAGER_OWNER_WORDING].join("\n"), agent: p.manager }, sourceRef }, now).created;
 }
 
 /**

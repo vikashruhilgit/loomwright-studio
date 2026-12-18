@@ -993,6 +993,20 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     if (f.ok === true) return `You told ${lane} of run ${g("parent_run_id") ?? ""} something; Loomwright queued your note${withText(g("note_id"), " ")} and resumed the lane.`;
     return `You tried to tell ${lane} of run ${g("parent_run_id") ?? ""} something, and it was not sent${withText(g("error"), " (")}${g("error") === undefined ? "" : ")"}${withText(g("line"), "; Loomwright said: ")}.`;
   },
+  // D136: a page start settled from what its session did (`kernel/src/automate/page-start-outcome.ts`):
+  // `{run_id, workspace_id, outcome: "started" | "failed", why?, skip?, notification_id}`.
+  page_start_settled: (p) => {
+    const g = reader(p);
+    const run = withText(g("run_id"), " ");
+    if (g("outcome") === "started") return `The run you started from the Loomwright page (action run${run}) began: its session created the run file.`;
+    const why: Record<string, string> = {
+      launch_refused: "the kernel's launch checks refused it",
+      session_ended: "its session ended before creating the run",
+      run_file_refused: "the kernel's rail refused the run's first file",
+      no_run_file: "its coordinator stopped before creating the run",
+    };
+    return `The run you started from the Loomwright page (action run${run}) did not start: ${why[g("why") ?? ""] ?? "it never created its run file"}. The kernel marked it failed${g("notification_id") === undefined ? "" : " and told you"}.`;
+  },
   lane_question_notified: (p) => {
     const g = reader(p);
     return `The kernel told you ${g("lane") ?? "a lane"} of run ${g("parent_run_id") ?? ""} is asking ${g("header") ?? "a question"}.`;
@@ -1235,6 +1249,17 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
   loomwright_action_ended: (p) => {
     const g = reader(p);
     return `A Loomwright cockpit action run${withText(g("run_id"), " ")} ended${withText(words(g("status")), ": ")}.`;
+  },
+  // D150: your decision on a card a cockpit action run's session raised went to that run, not Wright's chat:
+  // `{approval_id, run_id, decision}`.
+  loomwright_action_relayed: (p) => {
+    const g = reader(p);
+    return `Your decision${withText(words(g("decision")), " (")}${g("decision") === undefined ? "" : ")"} on approval card${withText(g("approval_id"), " ")} went to the Loomwright cockpit action run${withText(g("run_id"), " ")} that asked for it.`;
+  },
+  // D150: a new run took up that approved card, continuing the run that asked: `{approval_id, from_run, run_id}`.
+  loomwright_action_continued: (p) => {
+    const g = reader(p);
+    return `Loomwright cockpit action run${withText(g("run_id"), " ")} took up approved card${withText(g("approval_id"), " ")}, continuing run${withText(g("from_run"), " ")}.`;
   },
   auth_provider_chosen: (p) => {
     const g = reader(p);

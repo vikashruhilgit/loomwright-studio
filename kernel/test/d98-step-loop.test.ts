@@ -131,6 +131,9 @@ describe("the live loop breaks at the ceiling, with one card", () => {
     expect(card.display).toMatch(/2\. Session 609's step exited 2 .*STOPPED — conflict merging L17/);
     expect(card.display).toMatch(/3\. Session 611's step exited 1 .*holds a stopped build's conflict pack/);
     expect(card.display).toContain("Approve (Resume it)");
+    // Review of #522: the hint is not about a merge (a step can fail for any reason); it points at the report above.
+    expect(card.display).toContain("Do first whatever the report above says the run waits on.");
+    expect(card.display).not.toMatch(/merge first any pull request/i);
     expect(card.display).toContain("To retire the run, use Retire on its card there.");
     expect(card.display).not.toMatch(/\/automate --resume|loomwright:automate/);
     expect(JSON.parse(card.payload_json)).toMatchObject({ source: STEP_LOOP_CARD_SOURCE, lane_run: run.id, parent_run_id: RUN, kind: "automate-wave.sh wave-build", repeats: 2 });

@@ -31,6 +31,7 @@ import { runTiersRoute } from "./run-tiers.js";
 import { STANDING_ANSWER_ROUTES, standingAnswersDueWork } from "../approvals/standing-answers.js";
 import { trackerPart } from "./tracker.js";
 import { finishedRunSessionsDueWork } from "./finished-run-sessions.js";
+import { pageStartOutcomeDueWork } from "./page-start-outcome.js";
 
 /** The contribution's name. */
 export const AUTOMATE_NAME = "automate";
@@ -115,8 +116,20 @@ export const finishedRunSessionsPart: AutomatePart = Object.freeze({
   dueWork: Object.freeze([finishedRunSessionsDueWork]),
 });
 
+/**
+ * The page-start outcome part (D136, `./page-start-outcome.ts`): the due work that settles a page-started `/automate`
+ * from what its session did, failing the start's card with one owner notification when the run never began.
+ */
+export const pageStartOutcomePart: AutomatePart = Object.freeze({
+  name: "page-start-outcome",
+  tools: Object.freeze([]),
+  routes: Object.freeze([]),
+  handlers: Object.freeze({}),
+  dueWork: Object.freeze([pageStartOutcomeDueWork]),
+});
+
 /** Every part, in merge order: tools, routes, subcommands and due work keep this order. */
-export const AUTOMATE_PARTS: readonly AutomatePart[] = Object.freeze([runnerPart, trackerPart, routingPart, standingAnswersPart, questionsPart, machineWatchPart, finishedRunSessionsPart]);
+export const AUTOMATE_PARTS: readonly AutomatePart[] = Object.freeze([runnerPart, trackerPart, routingPart, standingAnswersPart, questionsPart, machineWatchPart, finishedRunSessionsPart, pageStartOutcomePart]);
 
 /**
  * The contribution `parts` make: `name` always, and only the non-empty keys
