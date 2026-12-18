@@ -90,6 +90,7 @@ import { NOT_MISTAKE_DENY_REASONS } from "../brain/studio-view.js";
 import { isSlotHold } from "../automate/lane-slots.js";
 import { holderAlive } from "./run-lock.js";
 import { firstLine, isLaneName, laneScriptOf, parentRunFileOf, runScript } from "./lanes.js";
+import type { PsRead } from "./lanes.js";
 import type { ScriptRun } from "./lanes.js";
 
 /** The event a wake appends: the linked run, the keys it carries and the queued resume. */
@@ -131,11 +132,24 @@ export const LANE_QUIET_STATES: readonly string[] = Object.freeze(["awaiting_mer
 /** The owner's lane question: relayed by Studio's lane answer, never a wake. */
 export const LANE_QUESTION_STATE = "awaiting_input";
 
+/**
+ * One lane of `lane-status --json` as the wake reads it. D149: `scope_wait` (a Serialize hold: the lane it runs after,
+ * and whether Loomwright reads that lane released) and `path` (the lane's own checkout, where its merge watcher's
+ * marker lives) let the watchdog tell a wait on purpose from a stall; both absent in fixtures that predate them.
+ */
+export interface WakeDocLane {
+  readonly lane: string;
+  readonly state: string;
+  readonly pr?: string | null;
+  readonly scope_wait?: { readonly after: string; readonly ready: boolean } | null;
+  readonly path?: string | null;
+}
+
 /** What the wake reads from `lane-status --json`. */
 export interface WakeDoc {
   readonly run_status: string | null;
   /** D118: each lane's PR (`pr`, a github.com pull URL, else null); absent in fixtures that predate it. */
-  readonly lanes: readonly { readonly lane: string; readonly state: string; readonly pr?: string | null }[];
+  readonly lanes: readonly WakeDocLane[];
   /** D118: Loomwright's `wave_mode` (`off` is per-PR mode, loomwright#1200); null or absent reads wave mode. */
   readonly wave_mode?: string | null;
   /** `lanes`: the wave's own lanes (`status-read.sh` `waves[].lanes`); empty when Loomwright did not list them. */
@@ -159,7 +173,7 @@ export function parseWakeDoc(out: string): WakeDoc | undefined {
   if (typeof doc !== "object" || doc === null) return undefined;
   const d = doc as { run_status?: unknown; lanes?: unknown; waves?: unknown; wave_mode?: unknown };
   if (!Array.isArray(d.lanes)) return undefined;
-  const lanes: { lane: string; state: string; pr: string | null }[] = [];
+  const lanes: WakeDocLane[] = [];
   for (const raw of d.lanes) {
     if (typeof raw !== "object" || raw === null) continue;
     const r = raw as Record<string, unknown>;
@@ -167,7 +181,7 @@ export function parseWakeDoc(out: string): WakeDoc | undefined {
     // Loomwright's fail-safe read is `unknown`; an unreadable state is one too, and wakes (toward a wake, as lane-wait).
     const state = oneLine(r.state, 60) ?? "unknown";
     // D119: the kernel's own slot hold (its reason is the slot marker) is the kernel's to release, not the coordinator's.
-    lanes.push({ lane: r.lane, state: state === "held_for_load" && isSlotHold(r.hold) ? LANE_SLOT_HELD_STATE : state, pr: pullUrlOf(r.pr) });
+    lanes.push({ lane: r.lane, state: state === "held_for_load" && isSlotHold(r.hold) ? LANE_SLOT_HELD_STATE : state, pr: pullUrlOf(r.pr), ...optional("scope_wait", scopeWaitOf(r.scope_wait)), ...optional("path", lanePathOf(r.path)) });
   }
   const waves: { pr: string; state: string | null; lanes: string[] }[] = [];
   for (const raw of Array.isArray(d.waves) ? d.waves : []) {
@@ -178,6 +192,22 @@ export function parseWakeDoc(out: string): WakeDoc | undefined {
     if (pr !== null) waves.push({ pr, state: oneLine(r.state, 20), lanes: own });
   }
   return { run_status: oneLine(d.run_status, 20), lanes, waves, wave_mode: oneLine(d.wave_mode, 10) };
+}
+
+/** D149: `{[key]: value}`, or nothing when `value` is null, so a document that names neither reads as before. Pure. */
+const optional = <K extends string, V>(key: K, value: V | null): { [k in K]?: V } => (value === null ? {} : ({ [key]: value } as { [k in K]?: V }));
+
+/** D149: a lane's `scope_wait` (`{after: "L<n>", ready: bool}`), else null. Pure. */
+export function scopeWaitOf(v: unknown): { readonly after: string; readonly ready: boolean } | null {
+  if (typeof v !== "object" || v === null) return null;
+  const w = v as Record<string, unknown>;
+  return isLaneName(w.after) && typeof w.ready === "boolean" ? { after: w.after, ready: w.ready } : null;
+}
+
+/** D149: a lane's checkout as Loomwright reports it: an absolute path with no `..` segment or control character, else null. Pure. */
+export function lanePathOf(v: unknown): string | null {
+  if (typeof v !== "string" || !v.startsWith("/") || v.length > 1024 || /[\u0000-\u001f\u007f]/.test(v)) return null;
+  return v.split("/").includes("..") ? null : v;
 }
 
 /** A github.com pull request URL as Loomwright reports it, else null (lane-status text is data, invariant 3). Pure. */
@@ -237,6 +267,8 @@ export interface CoordinatorWakeDeps {
   readonly envOf?: (coordinatorSession: number) => NodeJS.ProcessEnv;
   /** Whether a claim's holder pid runs (`run-lock.ts` `holderAlive`, by default). Injected by the tests. */
   readonly holderAlive?: (pid: number) => boolean;
+  /** D149: reads a process's command line (`./lanes.ts` `psRead`, by default), for a lane's merge watcher. Injected by the tests. */
+  readonly ps?: PsRead;
   /** When this kernel process started (`KERNEL_STARTED_AT`, by default), for D81's re-arm. Injected by the tests. */
   readonly kernelStartedAt?: Date;
 }
