@@ -4470,6 +4470,8 @@ export interface DetectResponse {
   readonly apps: readonly { readonly id: string; readonly name: string; readonly present: boolean }[];
   /** Per auth provider id. */
   readonly models: Readonly<Record<string, DetectedModels>>;
+  /** The auth provider this kernel's sessions run on, whose models a picker offers; null when the kernel doesn't say. */
+  readonly in_use?: string | null;
 }
 
 /** lq8 (D60): `PUT /settings/runs-auth-provider`: the provider Loomwright's runs use, or `null` for Studio's session provider. */
