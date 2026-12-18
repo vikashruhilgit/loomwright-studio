@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { MergeModeValue, MergeModeView } from "../../api/contract";
 import { type FakeBridge, fakeBridge, ok } from "../../store/fake-bridge";
 import { refused } from "./test-fixtures";
-import { MERGE_SHORT, MERGE_WORDS, MergeSetting } from "./MergeSetting";
+import { MERGE_SHORT, MERGE_TIMING, MERGE_WORDS, MergeSetting } from "./MergeSetting";
 
 afterEach(cleanup);
 
@@ -28,7 +28,9 @@ describe("the merge setting", () => {
     mount(kernel(available("ask", "default")));
     // D139: the picker names each choice shortly (its full words in its tooltip and in About); the status says what the
     // choice does, that Studio itself never merges, and where it comes from.
-    expect((await screen.findByTestId("loomwright-settings-merge-now")).textContent).toBe("Loomwright parks each PR ready to merge, and you merge it. Studio itself never merges. Loomwright's default.");
+    expect((await screen.findByTestId("loomwright-settings-merge-now")).textContent).toBe(`Loomwright parks each PR ready to merge, and you merge it. ${MERGE_TIMING} Studio itself never merges. Loomwright's default.`);
+    // A lane reads `merge` once, at lane-create, so the help says lanes already running keep their value.
+    expect(MERGE_TIMING).toMatch(/Lanes already running keep the value they read when they were created/);
     const pick = screen.getByTestId("loomwright-settings-merge-value") as HTMLSelectElement;
     expect(Array.from(pick.options).map((o) => [o.value, o.textContent, o.title])).toEqual([
       ["auto", MERGE_SHORT.auto, "Merge automatically when everything is green"],
@@ -54,6 +56,8 @@ describe("the merge setting", () => {
     fireEvent.change(await screen.findByTestId("loomwright-settings-merge-value"), { target: { value: "auto" } });
     expect(fake.state.sent).toEqual([]);
     expect(screen.getByTestId("loomwright-settings-merge-help").textContent).toMatch(/merges a PR only when every check it runs passes/);
+    // A per-PR lane reads `merge` at lane-create only from Loomwright 18.28.0 (`_lanes_auto_merge`), so the help names it.
+    expect(screen.getByTestId("loomwright-settings-merge-help").textContent).toMatch(/each lane's PR follows this setting \(Loomwright 18\.28\.0 or later\)/);
     expect(screen.getByTestId("loomwright-settings-merge-unsaved").textContent).toBe("Not saved yet.");
     fireEvent.click(screen.getByTestId("loomwright-settings-merge-save"));
     await waitFor(() => expect(screen.getByTestId("loomwright-settings-merge").getAttribute("data-value")).toBe("auto"));

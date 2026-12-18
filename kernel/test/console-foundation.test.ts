@@ -183,6 +183,8 @@ describe("the console contribution", () => {
       "PUT /loomwright/workspaces/:id/wave-mode",
       "GET /loomwright/workspaces/:id/merge-mode",
       "PUT /loomwright/workspaces/:id/merge-mode",
+      "GET /loomwright/workspaces/:id/cleanup-mode",
+      "PUT /loomwright/workspaces/:id/cleanup-mode",
       "GET /loomwright/workspaces/:id/ai-routing",
       "PUT /loomwright/workspaces/:id/ai-routing",
       "POST /loomwright/workspaces/:id/ai-routing/grants",

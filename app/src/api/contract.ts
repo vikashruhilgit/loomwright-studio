@@ -91,7 +91,8 @@ export type RouteOrigin =
   | "d135"
   | "d143"
   | "d147"
-  | "d148";
+  | "d148"
+  | "d151";
 
 export interface ContractRoute {
   readonly method: HttpMethod;
@@ -307,6 +308,8 @@ export const CONTRACT_ROUTES: readonly ContractRoute[] = Object.freeze([
   { method: "PUT", path: "/loomwright/workspaces/:id/wave-mode", origin: "d99" },
   { method: "GET", path: "/loomwright/workspaces/:id/merge-mode", origin: "d119" },
   { method: "PUT", path: "/loomwright/workspaces/:id/merge-mode", origin: "d119" },
+  { method: "GET", path: "/loomwright/workspaces/:id/cleanup-mode", origin: "d151" },
+  { method: "PUT", path: "/loomwright/workspaces/:id/cleanup-mode", origin: "d151" },
   { method: "GET", path: "/loomwright/workspaces/:id/requirements", origin: "d135" },
   { method: "GET", path: "/loomwright/workspaces/:id/requirements/file", origin: "d135" },
   { method: "POST", path: "/loomwright/workspaces/:id/requirements/threads", origin: "d135" },
@@ -2456,6 +2459,8 @@ export interface ContractRouteMap {
   "PUT /loomwright/workspaces/:id/wave-mode": Route<NoQuery, WaveModeBody, WaveModeSaveResponse>;
   "GET /loomwright/workspaces/:id/merge-mode": Route<{ readonly fresh?: "1" }, undefined, MergeModeResponse>;
   "PUT /loomwright/workspaces/:id/merge-mode": Route<NoQuery, MergeModeBody, MergeModeSaveResponse>;
+  "GET /loomwright/workspaces/:id/cleanup-mode": Route<{ readonly fresh?: "1" }, undefined, CleanupModeResponse>;
+  "PUT /loomwright/workspaces/:id/cleanup-mode": Route<NoQuery, CleanupModeBody, CleanupModeSaveResponse>;
   "GET /loomwright/workspaces/:id/requirements": Route<NoQuery, undefined, RequirementsResponse>;
   "GET /loomwright/workspaces/:id/requirements/file": Route<{ readonly path: string; readonly place: RequirementPlace }, undefined, RequirementFileResponse>;
   "POST /loomwright/workspaces/:id/requirements/threads": Route<NoQuery, RequirementThreadStartBody, RequirementTurnResponse>;
@@ -4829,6 +4834,38 @@ export interface MergeModeBody {
 export type MergeModeSaveResponse =
   | { readonly ok: true; readonly merge: MergeModeView }
   | { readonly ok: false; readonly awaiting_approval: true; readonly merge: MergeModeView };
+
+/** D151: Loomwright's `cleanup` key, the project's close-out cleanup setting. */
+export type CleanupModeValue = "auto" | "ask";
+
+/** D151: the project's cleanup switch, read as D99 reads `wave` (`kernel/src/loomwright/cleanup-mode.ts`). */
+export type CleanupModeView =
+  | {
+      readonly state: "available";
+      readonly value: CleanupModeValue;
+      readonly source: "profile" | "default";
+      readonly repo: string | null;
+      readonly advisory: string | null;
+      readonly plugin_version: string;
+    }
+  | { readonly state: "reading"; readonly plugin_version: string | null }
+  | { readonly state: "absent"; readonly why: string; readonly plugin_version: string | null };
+
+/** `GET /loomwright/workspaces/:id/cleanup-mode` (`?fresh=1`: read it again now). */
+export interface CleanupModeResponse {
+  readonly workspace_id: number;
+  readonly cleanup: CleanupModeView;
+}
+
+/** `PUT …/cleanup-mode`: the owner's switch, through the cockpit action `automation-profile.set`. 403 from a session. */
+export interface CleanupModeBody {
+  readonly value: CleanupModeValue;
+}
+
+/** 200 saved; 202 held on an Approvals card (nothing saved yet), as for the merge switch. */
+export type CleanupModeSaveResponse =
+  | { readonly ok: true; readonly cleanup: CleanupModeView }
+  | { readonly ok: false; readonly awaiting_approval: true; readonly cleanup: CleanupModeView };
 
 /** D147: one pipeline seat as Loomwright resolves it for this repo (`kernel/src/loomwright/ai-routing.ts`). */
 export interface RoutingSeat {

@@ -23,7 +23,7 @@ export const MERGE_WORDS: Readonly<Record<MergeModeValue, string>> = Object.free
 
 /** What each value means, one line under the picker. */
 const MERGE_HELP: Readonly<Record<MergeModeValue, string>> = Object.freeze({
-  auto: "Loomwright's merge gate merges a PR only when every check it runs passes; anything else stays parked for you. In a parallel run a wave PR always stays yours to merge; with wave PRs off, each lane's PR follows this setting once your Loomwright supports it for lanes.",
+  auto: "Loomwright's merge gate merges a PR only when every check it runs passes; anything else stays parked for you. In a parallel run a wave PR always stays yours to merge; with wave PRs off, each lane's PR follows this setting (Loomwright 18.28.0 or later).",
   never: "Loomwright never merges a PR. You merge each one yourself.",
   ask: "Loomwright parks each PR ready to merge, and you merge it.",
 });
@@ -31,6 +31,12 @@ const MERGE_HELP: Readonly<Record<MergeModeValue, string>> = Object.freeze({
 const ORDER: readonly MergeModeValue[] = ["auto", "never", "ask"];
 
 const isMergeValue = (v: string): v is MergeModeValue => v === "auto" || v === "ask" || v === "never";
+
+/**
+ * When the setting reaches what is already running: Loomwright reads `merge` at a run's next item, but a lane reads it
+ * once, at lane-create, into its `lane.json` (`auto_merge`), so a lane created before a Save keeps its old value.
+ */
+export const MERGE_TIMING = "A run reads it at its next item. Lanes already running keep the value they read when they were created; only lanes created after you save follow a change.";
 
 /** D139: each value as the picker names it; `MERGE_WORDS` says it in full, in the option's tooltip and About. */
 export const MERGE_SHORT: Readonly<Record<MergeModeValue, string>> = Object.freeze({
@@ -41,7 +47,7 @@ export const MERGE_SHORT: Readonly<Record<MergeModeValue, string>> = Object.free
 
 const mergeAbout = (repo: string | null) => (
   <>
-    <p>One setting for this project: a run reads it at its next item, and each lane of a parallel run when the lane is created.</p>
+    <p>{`One setting for this project. ${MERGE_TIMING}`}</p>
     <ul className="loomwright-about-list">
       {ORDER.map((v) => (
         <li key={v}>
@@ -108,7 +114,7 @@ export function MergeSetting({ api, workspace, pollMs }: { readonly api: StudioB
       data={{ "data-value": merge.value, "data-source": merge.source }}
       status={
         <p className="loomwright-setting-now" data-testid="loomwright-settings-merge-now">
-          <span data-testid="loomwright-settings-merge-help">{`${MERGE_HELP[shown]} Studio itself never merges.`}</span>{" "}
+          <span data-testid="loomwright-settings-merge-help">{`${MERGE_HELP[shown]} ${MERGE_TIMING} Studio itself never merges.`}</span>{" "}
           {dirty ? (
             <span role="status" data-testid="loomwright-settings-merge-unsaved">
               Not saved yet.

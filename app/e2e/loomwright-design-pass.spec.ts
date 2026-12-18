@@ -203,6 +203,7 @@ function routes() {
     "GET /standing-answers": ok({ workspace_id: 1, standing_answers: [] }),
     "GET /loomwright/workspaces/:id/wave-mode": ok({ workspace_id: 1, wave: { state: "available", value: "on", source: "default", repo: REPO, advisory: null, plugin_version: VERSION } }),
     "GET /loomwright/workspaces/:id/merge-mode": ok({ workspace_id: 1, merge: { state: "available", value: "ask", source: "default", repo: REPO, advisory: null, plugin_version: VERSION } }),
+    "GET /loomwright/workspaces/:id/cleanup-mode": ok({ workspace_id: 1, cleanup: { state: "available", value: "ask", source: "default", repo: REPO, advisory: null, plugin_version: VERSION } }),
     "GET /loomwright/workspaces/:id/merge-overlap/policy": ok({ workspace_id: 1, repo: REPO, supported: true, why: null, policy: { mode: "warn", source: "default", note: null, simple: { max_files: 2, max_hunks: 3, max_hunk_lines: 20 } } }),
     "GET /loomwright/workspaces/:id/ready-check": ok({
       workspace_id: 1,

@@ -62,6 +62,9 @@ import type {
   MergeModeBody,
   MergeModeResponse,
   MergeModeSaveResponse,
+  CleanupModeBody,
+  CleanupModeResponse,
+  CleanupModeSaveResponse,
   AiRoutingSaveBody,
   AiRoutingGrantBody,
   AiRoutingWriteResponse,
@@ -215,6 +218,13 @@ export const readMergeMode = (api: StudioBridge, id: number, fresh = false): Pro
 
 export const setMergeMode = (api: StudioBridge, id: number, body: MergeModeBody): Promise<Reply<MergeModeSaveResponse>> =>
   send(api, { method: "PUT", path: "/loomwright/workspaces/:id/merge-mode", params: { id }, body });
+
+/** D151: the project's close-out cleanup setting, Loomwright's `cleanup` key. */
+export const readCleanupMode = (api: StudioBridge, id: number, fresh = false): Promise<Reply<CleanupModeResponse>> =>
+  send(api, { method: "GET", path: "/loomwright/workspaces/:id/cleanup-mode", params: { id }, query: fresh ? { fresh: "1" } : {} });
+/** D151: the owner's Save of the cleanup setting, through Loomwright's `automation-profile.set`. */
+export const setCleanupMode = (api: StudioBridge, id: number, body: CleanupModeBody): Promise<Reply<CleanupModeSaveResponse>> =>
+  send(api, { method: "PUT", path: "/loomwright/workspaces/:id/cleanup-mode", params: { id }, body });
 
 /** D119: the machine's lanes at once across all runs. */
 export const readLaneLimit = (api: StudioBridge): Promise<Reply<LaneLimitResponse>> => send(api, { method: "GET", path: "/automate/lane-limit" });

@@ -11,6 +11,7 @@ import type { ManagerAnswer, ProjectQuestionSettingsResponse, RosterEntry, RunQu
 import { type FakeBridge, fakeBridge, ok } from "../../store/fake-bridge";
 import { MANAGER_ABOUT, ProjectSettingsTab, kindRows, wholeOrEmpty } from "./ProjectSettings";
 import { refused, workspace } from "./test-fixtures";
+import { MERGE_TIMING } from "./MergeSetting";
 
 afterEach(cleanup);
 
@@ -48,6 +49,7 @@ function kernel(): FakeBridge & { state: { manager: string | null; settings: Pro
   fake.route("GET /automate/run-queue", () => ok(limitQueue(fake.state.limit)));
   fake.route("GET /loomwright/workspaces/:id/manager/answers", () => ok({ workspace_id: 5, answers: fake.state.answers }));
   fake.route("GET /loomwright/workspaces/:id/merge-mode", () => ok({ workspace_id: 5, merge: { state: "available", value: "ask", source: "default", repo: "acme/widgets", advisory: null, plugin_version: "18.24.2" } }));
+  fake.route("GET /loomwright/workspaces/:id/cleanup-mode", () => ok({ workspace_id: 5, cleanup: { state: "available", value: "ask", source: "default", repo: "acme/widgets", advisory: null, plugin_version: "18.24.2" } }));
   return fake;
 }
 
@@ -83,11 +85,11 @@ describe("Run settings", () => {
   it("shows the merge setting (no placeholder) and, with nothing set, says the Manager answers nothing and runs start one at a time", async () => {
     const fake = kernel();
     mount(fake);
-    expect((await screen.findByTestId("loomwright-settings-merge-now")).textContent).toBe("Loomwright parks each PR ready to merge, and you merge it. Studio itself never merges. Loomwright's default.");
+    expect((await screen.findByTestId("loomwright-settings-merge-now")).textContent).toBe(`Loomwright parks each PR ready to merge, and you merge it. ${MERGE_TIMING} Studio itself never merges. Loomwright's default.`);
     // D139: the project's own settings are one list of rows, like "This machine" on the overview.
     const project = screen.getByTestId("loomwright-settings-project");
     expect(within(project).getByRole("heading", { name: "This project" })).toBeTruthy();
-    expect(Array.from(project.querySelectorAll("section.loomwright-setting h3")).map((h) => h.textContent)).toEqual(["Manager", "Wave PR", "Merging", "Merge overlaps a live lane", "AI routing"]);
+    expect(Array.from(project.querySelectorAll("section.loomwright-setting h3")).map((h) => h.textContent)).toEqual(["Manager", "Wave PR", "Merging", "Cleanup after a merge", "Merge overlaps a live lane", "AI routing"]);
     expect(screen.queryByText(/not set up in Studio yet/)).toBeNull();
     expect((await screen.findByTestId("loomwright-settings-questions-summary")).textContent).toMatch(/answers nothing/);
     expect((await screen.findByTestId("loomwright-settings-answers-none")).textContent).toMatch(/answered no question/);
