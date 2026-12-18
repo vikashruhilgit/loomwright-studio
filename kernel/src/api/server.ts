@@ -25,6 +25,7 @@ import { isLaneAnswerWrite } from "../loomwright/lane-view.js";
 import { isLaneStopWrite } from "../loomwright/lane-page.js";
 import { isLaneTellWrite } from "../loomwright/lane-note.js";
 import { isReadyRecheck } from "../loomwright/ready-check.js";
+import { isDetectRefresh } from "../gui/detect.js";
 import { isReadyPull } from "../loomwright/ready-pull.js";
 import { isPluginUpdateStart } from "../loomwright/plugin-update.js";
 import { isManagerSlotWrite } from "../loomwright/project-crew.js";
@@ -896,6 +897,13 @@ export async function startApiServer(options: ApiServerOptions, deps: ApiServerD
       // D61: "Check again" reads GitHub on the owner's click; a kernel-started session reads the cached check (GET) only.
       req.resume();
       send(res, 403, { error: "session_refused", message: "Check again is the owner's: a session can read the Ready check but not ask GitHub again" });
+      return;
+    }
+    if (isDetectRefresh(req.method, path) && seenClientOf(req.headers) === "session") {
+      // D143: a fresh machine reading starts a login shell and an idle SDK session per ready provider, on the owner's
+      // click only; a session reads the cached reading (GET /detect).
+      req.resume();
+      send(res, 403, { error: "session_refused", message: "Check again is the owner's: a session can read what this Mac has but not read it again" });
       return;
     }
     if (isReadyPull(req.method, path) && seenClientOf(req.headers) === "session") {

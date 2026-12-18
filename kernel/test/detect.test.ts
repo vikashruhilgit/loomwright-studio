@@ -3,6 +3,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { startApiServer } from "../src/api/index.js";
 import type { ApiServer } from "../src/api/index.js";
+import { SESSION_MARKER_HEADER } from "../src/console/away.js";
 import { DETECT_CLIS, DETECT_ENV_NAMES, SHELL_SAFE_CLI_ID, SHELL_SAFE_ENV_NAME, assertShellSafe } from "../src/detect/catalog.js";
 import { DETECT_TTL_MS, Detector } from "../src/detect/detector.js";
 import type { DetectReading, DetectorView } from "../src/detect/detector.js";
@@ -359,7 +360,7 @@ describe("GET /detect", () => {
     );
   }
 
-  const call = (method: string, path: string) => fetch(`http://127.0.0.1:${server.port}${path}`, { method, headers: { authorization: `Bearer ${TOKEN}` } });
+  const call = (method: string, path: string, headers: Record<string, string> = {}) => fetch(`http://127.0.0.1:${server.port}${path}`, { method, headers: { authorization: `Bearer ${TOKEN}`, ...headers } });
 
   beforeEach(() => {
     env = loopEnv("2026-12-18T10:00:00.000Z");
@@ -380,6 +381,15 @@ describe("GET /detect", () => {
     expect((body.tools as { id: string }[]).map((c) => c.id)).toEqual(["gh"]);
     expect((await call("POST", "/detect/refresh")).status).toBe(200);
     expect(forced).toEqual([false, true]);
+  });
+
+  it("refuses a session's Check again: a fresh read is the owner's; a session may still read the cached one (review of #529)", async () => {
+    await start(true);
+    const refused = await call("POST", "/detect/refresh", { [SESSION_MARKER_HEADER]: "1" });
+    expect(refused.status).toBe(403);
+    expect(await refused.json()).toMatchObject({ error: "session_refused" });
+    expect((await call("GET", "/detect", { [SESSION_MARKER_HEADER]: "1" })).status).toBe(200);
+    expect(forced).toEqual([false]);
   });
 
   it("refuses detect_unavailable when the composition built no detector", async () => {
