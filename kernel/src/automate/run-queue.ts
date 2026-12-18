@@ -59,7 +59,7 @@ import type { Store } from "../store/index.js";
 import { writeFileAtomic } from "../tools/handoff.js";
 import { readActiveRunState } from "./retired-runs.js";
 import { doubleDrainReason, pausedRuns, summarizeRuns } from "./run-state.js";
-import { AUTOMATE_RUN_KEY } from "./run-sessions.js";
+import { AUTOMATE_RUN_KEY, AUTOMATE_RUN_SESSION_IDS } from "./run-sessions.js";
 
 /** The launch kinds that wait in the queue. A continuation, a merge and a PR drain are a run's own steps: never queued. */
 export const RUN_QUEUE_KINDS = Object.freeze(["backlog", "resume"] as const);
@@ -207,8 +207,7 @@ export function liveRunSessions(store: Store): { readonly id: number; readonly a
   const rows = store
     .prepare<unknown[], { id: number; agent: string; cwd: string | null }>(
       `SELECT s.id, s.agent, s.cwd FROM sessions s WHERE s.status NOT IN (${placeholders}) AND s.id IN (
-         SELECT CASE WHEN json_valid(w.result_json) THEN json_extract(w.result_json, '$.session_id') END
-         FROM work_steps w WHERE w.key LIKE 'event:%:automate-run' AND w.status = 'done' AND w.result_json IS NOT NULL)
+         ${AUTOMATE_RUN_SESSION_IDS})
        ORDER BY s.id`,
     )
     .all(...ENDED_STATUSES);
