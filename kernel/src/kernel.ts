@@ -47,6 +47,8 @@ import { toolsForConnectors } from "./integrations/tool-filter.js";
 import type { ConnectorKind, GitHubClient } from "./integrations/types.js";
 import { NO_REF, appendEvent } from "./loop/internal.js";
 import { EventLoop } from "./loop/loop.js";
+import { startLoopLagWatch } from "./loop/loop-lag.js";
+import type { LoopLagWatchDeps } from "./loop/loop-lag.js";
 import type { EventHandlers, EventLoopDeps } from "./loop/types.js";
 import type { SessionTokenMint } from "./sessions/github-session-auth.js";
 import { SessionManager } from "./sessions/manager.js";
@@ -127,6 +129,8 @@ export interface KernelDeps {
   readonly randomBytes?: (size: number) => Buffer;
   readonly sessionDeps?: SessionManagerDeps;
   readonly loopDeps?: EventLoopDeps;
+  /** D142: the event-loop lag watch's histogram, log and timer. Default: `perf_hooks`, stderr, an unref'd interval. */
+  readonly loopLagDeps?: LoopLagWatchDeps;
   /**
    * The GitHub client a `poll` trigger lists its source through (passed to the
    * loop's due work as `DueWorkContext.github`). Defaults to none, and a due
@@ -463,6 +467,8 @@ export async function startKernel(options: KernelOptions = {}, deps: KernelDeps 
   });
   let sessions: SessionManager | undefined;
   let loop: EventLoop | undefined;
+  // D142: the event-loop lag watch, stopped before the loop.
+  let stopLoopLagWatch: (() => void) | undefined;
   let api: ApiServer | undefined;
   // lc-2: the Loomwright cockpit engine registered over this store (Design decision 2); dropped before the store closes.
   let unregisterCockpit: (() => void) | undefined;
@@ -483,6 +489,7 @@ export async function startKernel(options: KernelOptions = {}, deps: KernelDeps 
       }
     };
     if (api !== undefined) await step(() => (api as ApiServer).close());
+    if (stopLoopLagWatch !== undefined) await step(() => (stopLoopLagWatch as () => void)());
     if (loop !== undefined) await step(() => (loop as EventLoop).stop());
     if (sessions !== undefined) await step(() => (sessions as SessionManager).stopAll({ mode: "shutdown" }));
     setMachineHealthSource(undefined);
@@ -640,6 +647,8 @@ export async function startKernel(options: KernelOptions = {}, deps: KernelDeps 
       { now, ...deps.loopDeps },
     );
     loop = eventLoop;
+    // D142: the API and every periodic job share this one event loop, so a stall is logged with the loop step that held it.
+    stopLoopLagWatch = startLoopLagWatch({ timings: () => eventLoop.takeTimings() }, deps.loopLagDeps);
     if (!isKillSwitchEngaged(store)) eventLoop.start();
 
     const keychainWriter = deps.keychainWriter ?? securityCliKeychainWriter();
