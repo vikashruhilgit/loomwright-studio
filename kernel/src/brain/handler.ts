@@ -100,6 +100,7 @@ import type { EventContext, EventHandler, EventSessions } from "../loop/types.js
 import type { AllowedPermissionMode, SessionHandle, SessionStatus, ToolPolicy } from "../sessions/types.js";
 import { handlePlaybookMessage } from "../playbooks/runs.js";
 import type { Store } from "../store/store.js";
+import { relayCockpitDecision } from "../loomwright/actions.js";
 import { relayRequirementDecision } from "../loomwright/requirement-threads.js";
 import { MAX_MESSAGE_CHARS, buildContext, loomwrightSummaryOf } from "./context.js";
 import type { ContextInput, LoomwrightSummary } from "./context.js";
@@ -378,6 +379,8 @@ export function brainMessageHandler(deps: BrainHandlerDeps = {}): EventHandler {
     if (typeof agent !== "string") return;
     // D135: a decision on a card a Requirements conversation's session raised is that conversation's, never a chat turn.
     if (relayRequirementDecision(store, event.sourceRef, now())) return;
+    // D150: likewise a decision on a card a cockpit command run's session raised is that run's.
+    if (relayCockpitDecision(store, event.sourceRef, now())) return;
     const text = typeof event.payload.text === "string" ? event.payload.text : "";
 
     // a. The row (idempotent on queue_id, with the phase 4 fields), then the agent's files. A thread's replay event is its row's.
