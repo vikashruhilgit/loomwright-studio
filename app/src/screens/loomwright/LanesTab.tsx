@@ -499,6 +499,8 @@ function LaneBlock({
           </div>
         </dl>
         {laneStalled(lane) ? <StalledNote lane={lane} /> : lane.reason === null ? null : <p className="loomwright-quiet" data-testid="lanes-reason">{safe(lane.reason)}</p>}
+        {/* D149: a wait the stuck-lane watchdog leaves alone, and why: it is not stuck. */}
+        {lane.waiting_for === undefined || lane.waiting_for === null ? null : <p className="loomwright-quiet" data-testid="lanes-waiting-for">{`Waiting on purpose for ${safe(lane.waiting_for)}. The stuck-lane watchdog leaves it alone.`}</p>}
         <LaneFiles overlap={overlap} />
         {lane.questions.length === 0 ? null : (
           <ul className="loomwright-items" aria-label={`Questions from ${safe(lane.lane)}`} data-testid="lanes-questions">

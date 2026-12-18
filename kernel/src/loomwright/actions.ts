@@ -84,7 +84,7 @@ import { NOT_MISTAKE_DENY_REASONS } from "../brain/studio-view.js";
 import { appendEvent, errorMessage } from "../loop/internal.js";
 import type { EventSessions } from "../loop/types.js";
 import { isInsidePath, isInsideResolved } from "../protected-paths.js";
-import { isTerminalStatus } from "../sessions/types.js";
+import { isContinuableStatus, isTerminalStatus } from "../sessions/types.js";
 import type { AllowedPermissionMode, SessionHandle, SessionStatus, ToolPolicy } from "../sessions/types.js";
 import { readLoomwrightActionMode } from "../store/migrations/027_loomwright_cockpit.js";
 import type { LoomwrightActionMode } from "../store/migrations/027_loomwright_cockpit.js";
@@ -94,6 +94,7 @@ import { cockpitBlockedScripts, neverAdmittedWhy, cockpitStartPolicy, startEffec
 import type { CommandDeclaration } from "./action-policy.js";
 import { actJanitor, readJanitor, runJanitorScript } from "./attempt-leftovers.js";
 import { pageRunTarget, queuePageRun } from "./project-crew.js";
+import { approvedStepNote, heldCommandOf } from "./held-step-note.js";
 import { initCheck } from "./lanes.js";
 import type { InitCheck } from "./lanes.js";
 import { PARALLEL_AUTH_PROVIDER, PARALLEL_MIN_OPEN_ITEMS, isParallel, openItemCount, parseRunFlagArgs } from "../automate/run-flags.js";
@@ -1010,7 +1011,7 @@ function endGuarded(control: GuardedControl, why: GuardedEnd): void {
 }
 
 /** Run `running` row `id`: a command's session or a guarded action's script. Never rejects. */
-function launch(deps: CockpitActionDeps, target: CockpitTarget, action: CockpitActionDef, id: number, envelope: RunEnvelope): Promise<LoomwrightActionRunRow> {
+function launch(deps: CockpitActionDeps, target: CockpitTarget, action: CockpitActionDef, id: number, envelope: RunEnvelope, cont?: RunContinuation): Promise<LoomwrightActionRunRow> {
   const set = flights(deps.store);
   set.add(id);
   let run: Promise<LoomwrightActionRunRow>;
@@ -1018,7 +1019,7 @@ function launch(deps: CockpitActionDeps, target: CockpitTarget, action: CockpitA
   if (isPageRunAction(action)) {
     run = Promise.resolve(queuePage(deps, target, id, envelope));
   } else if (action.kind === "command") {
-    run = runCommand(deps, target, action, id, envelope);
+    run = runCommand(deps, target, action, id, envelope, cont);
   } else {
     // Registered before the first step, so a Stop or Kill that arrives as soon as the run row reads `running` finds it.
     control = { stop: new AbortController(), kill: new AbortController(), endedBy: null, done: Promise.resolve(undefined as never) };
@@ -1033,6 +1034,142 @@ function launch(deps: CockpitActionDeps, target: CockpitTarget, action: CockpitA
     });
   if (control !== undefined) control.done = done;
   return done;
+}
+
+// ---- D150: the owner's decision on a card a command run's session raised ------------------------------------------
+//
+// A command run's session that calls a held step gets the rail's `approval_required` and ends its turn; the run then
+// closes from that session. The owner's decision on the card belongs to that run, not to Wright's chat (whose policy
+// would refuse the very step): the brain's message handler hands it here (`relayCockpitDecision`), which records it
+// once as an event. Approvals become a NEW run of the same action (`continueRelayedCockpitRuns`, the due work): one run
+// for every approved card of a chain not yet taken up, once no run of the chain is still going. A chain is a run and
+// the runs that took up its cards (`chainTipOf`), so two cards of one run share one continuation, and a card decided
+// while a continuation runs waits for it and then continues the newest session, never one already resumed. The run
+// continues that session (`continueFrom`) under the same command policy, its prompt the kernel's note to run each
+// approved command once more (`approvedStepNote`); `ACTION_CONTINUED_EVENT` records each card it took up, so a card is
+// taken up once, and its `approval_id` is the first of them. A denial continues nothing: the run already said what it
+// left undone, and the card shows the decision. Only a decision relayed here can start a run, never an older approval.
+
+/** The event recording that a decision on a command run's card was relayed to that run (`relayCockpitDecision`). */
+export const ACTION_RELAY_EVENT = "loomwright_action_relayed";
+
+/**
+ * For the brain's `message` handler: whether the queued decision `sourceRef` (`approval:<id>`) is on a card that a
+ * cockpit command run's session raised. When it is, the decision is recorded once (`ACTION_RELAY_EVENT`) and the
+ * brain starts nothing for it; false for any other source or session.
+ */
+export function relayCockpitDecision(store: Store, sourceRef: string | null | undefined, at: Date = new Date()): boolean {
+  const m = /^approval:([1-9]\d*)$/.exec(sourceRef ?? "");
+  if (m === null) return false;
+  const approvalId = Number(m[1]);
+  const card = store.prepare<[number], { requesting_session: number | null; status: string }>("SELECT requesting_session, status FROM approvals WHERE id = ?").get(approvalId);
+  if (card === undefined || card.requesting_session === null || (card.status !== "approved" && card.status !== "denied")) return false;
+  const sessionId = card.requesting_session;
+  const runId = store.prepare<[number], number>("SELECT id FROM loomwright_action_runs WHERE session_id = ? ORDER BY id DESC LIMIT 1").pluck().get(sessionId);
+  if (typeof runId !== "number") return false;
+  store.transaction(() => {
+    const seen = store.prepare<[string, number], number>("SELECT 1 FROM events WHERE kind = ? AND json_extract(payload_json, '$.approval_id') = ? LIMIT 1").pluck().get(ACTION_RELAY_EVENT, approvalId);
+    if (seen === undefined) appendEvent(store, ACTION_RELAY_EVENT, { sessionId, taskId: null }, { approval_id: approvalId, run_id: runId, decision: card.status }, at.toISOString());
+  });
+  return true;
+}
+
+/** The event recording which run took up a relayed card (`continueRelayedCockpitRuns`): `{approval_id, from_run, run_id}`. */
+export const ACTION_CONTINUED_EVENT = "loomwright_action_continued";
+
+/**
+ * The newest run of the chain that starts at run `runId`: the run itself, or the newest run that took up one of its
+ * cards, followed to its own newest such run. Decisions on one run's cards are one conversation. A run counts once it
+ * has a session, and while it is still going before its session has started (so the chain waits for it); one that
+ * ended without ever starting a session is passed over, its predecessor's session staying the one to continue.
+ */
+function chainTipOf(store: Store, runId: number): LoomwrightActionRunRow | undefined {
+  let tip = getCockpitRun(store, runId);
+  for (let hops = 0; tip !== undefined && hops < 1000; hops++) {
+    const next = store
+      .prepare<[string, number], number>(
+        `SELECT r.id FROM events e JOIN loomwright_action_runs r ON r.id = json_extract(e.payload_json, '$.run_id')
+          WHERE e.kind = ? AND json_extract(e.payload_json, '$.from_run') = ? AND (r.session_id IS NOT NULL OR r.status IN ('running', 'awaiting_approval')) ORDER BY r.id DESC LIMIT 1`,
+      )
+      .pluck()
+      .get(ACTION_CONTINUED_EVENT, tip.id);
+    if (next === undefined) return tip;
+    tip = getCockpitRun(store, next);
+  }
+  return tip;
+}
+
+/**
+ * The due work's half of D150: for each chain of runs (`chainTipOf`) with approved relayed cards no run has taken up,
+ * start ONE run continuing the chain's newest session with every such card, once no run of the chain is still going
+ * (a chain still running is left for the next tick). Answers the runs it started or closed.
+ */
+export function continueRelayedCockpitRuns(deps: CockpitActionDeps): LoomwrightActionRunRow[] {
+  const store = deps.store;
+  const relayed = store
+    .prepare<[string, string], { approval_id: number; run_id: number }>(
+      `SELECT json_extract(e.payload_json, '$.approval_id') AS approval_id, json_extract(e.payload_json, '$.run_id') AS run_id FROM events e
+        WHERE e.kind = ? AND json_extract(e.payload_json, '$.decision') = 'approved'
+          AND NOT EXISTS (SELECT 1 FROM events c WHERE c.kind = ? AND json_extract(c.payload_json, '$.approval_id') = json_extract(e.payload_json, '$.approval_id'))
+        ORDER BY e.id`,
+    )
+    .all(ACTION_RELAY_EVENT, ACTION_CONTINUED_EVENT);
+  const chains = new Map<number, { tip: LoomwrightActionRunRow; approvals: number[] }>();
+  for (const r of relayed) {
+    const tip = chainTipOf(store, r.run_id);
+    if (tip === undefined) continue;
+    const chain = chains.get(tip.id) ?? { tip, approvals: [] };
+    chain.approvals.push(r.approval_id);
+    chains.set(tip.id, chain);
+  }
+  const out: LoomwrightActionRunRow[] = [];
+  for (const { tip, approvals } of chains.values()) {
+    const row = continueChain(deps, tip, approvals);
+    if (row !== undefined) out.push(row);
+  }
+  return out;
+}
+
+function continueChain(deps: CockpitActionDeps, tip: LoomwrightActionRunRow, approvalIds: readonly number[]): LoomwrightActionRunRow | undefined {
+  const store = deps.store;
+  if (tip.session_id === null || tip.status === "running" || tip.status === "awaiting_approval") return undefined;
+  const session = deps.sessions.getSession(tip.session_id);
+  // Wait only while the session runs; an orphaned one (its group may run on) can't be resumed either, so it closes below.
+  if (session !== undefined && (session.status === "starting" || session.status === "running")) return undefined;
+  const cards = approvalIds.map((id) => getApproval(store, id)).filter((c): c is NonNullable<typeof c> => c !== undefined);
+  const envelope = envelopeOf(tip.args);
+  if (cards.length === 0 || envelope === undefined) return undefined;
+  const at = deps.now().toISOString();
+  // Each card is taken up once, claimed with the run's row in one transaction; a closed row records why nothing ran.
+  const begin = (status: LoomwrightActionRunStatus, outcome?: string): number | undefined =>
+    store.transaction(() => {
+      const taken = store.prepare<[string, number], number>("SELECT 1 FROM events WHERE kind = ? AND json_extract(payload_json, '$.approval_id') = ? LIMIT 1").pluck();
+      if (cards.some((c) => taken.get(ACTION_CONTINUED_EVENT, c.id) !== undefined)) return undefined;
+      const id = insertRun(store, { workspaceId: tip.workspace_id, action: tip.action, envelope, startedBy: "owner", mode: tip.mode_at_start, status, approvalId: cards[0]!.id, at, ...(outcome === undefined ? {} : { outcome, finished: true }) });
+      for (const c of cards) appendEvent(store, ACTION_CONTINUED_EVENT, { sessionId: tip.session_id, taskId: null }, { approval_id: c.id, from_run: tip.id, run_id: id }, at);
+      return id;
+    });
+  const closed = (status: LoomwrightActionRunStatus, outcome: string): LoomwrightActionRunRow | undefined => {
+    const id = begin(status, outcome);
+    if (id === undefined) return undefined;
+    const row = getCockpitRun(store, id) as LoomwrightActionRunRow;
+    notifyEnd(deps, row);
+    return row;
+  };
+  if (session === undefined || !isContinuableStatus(session.status)) {
+    return closed("failed", `not_continuable: the session that asked (${tip.session_id}) is ${session?.status ?? "gone"}, so the approved step did not run; start ${tip.action} again`);
+  }
+  const target = deps.targetOf(tip.workspace_id);
+  if ("error" in target) return closed("inert", `${target.error}: ${target.message}`);
+  const action = cockpitActionsOf(target.contract).find((a) => a.name === tip.action);
+  if (action === undefined || action.kind !== "command" || envelope.kind !== "command") return closed("inert", "action_unknown: the installed Loomwright no longer lists this command; the approved step did not run");
+  const refused = runRefusal(deps, target, action, envelope.args);
+  if (refused !== undefined) return closed("refused", `${refused.error}: ${refused.message}`);
+  const id = begin("running");
+  if (id === undefined) return undefined;
+  const prompt = [...cards.map((c) => approvedStepNote(c.action, heldCommandOf(c.payload_json))), "Then carry on with the command's work and report as you would have."].join("\n\n");
+  void launch(deps, target, action, id, envelope, { prompt, continueFrom: tip.session_id });
+  return getCockpitRun(store, id);
 }
 
 /** What a per-run Stop or Kill did. */
@@ -1093,14 +1230,21 @@ function queuePage(deps: CockpitActionDeps, target: CockpitTarget, id: number, e
   return finish(deps, id, "done", `queued: run queue ${queueId}, ${plan.manager}'s run`);
 }
 
-async function runCommand(deps: CockpitActionDeps, target: CockpitTarget, action: CockpitActionDef, id: number, envelope: RunEnvelope): Promise<LoomwrightActionRunRow> {
+/** D150: a command run that continues an earlier run's session, with the kernel's note as its prompt. */
+interface RunContinuation {
+  readonly prompt: string;
+  readonly continueFrom: number;
+}
+
+async function runCommand(deps: CockpitActionDeps, target: CockpitTarget, action: CockpitActionDef, id: number, envelope: RunEnvelope, cont?: RunContinuation): Promise<LoomwrightActionRunRow> {
   const settings = deps.wrightSettings();
   if (settings === undefined) return finish(deps, id, "failed", "wright_settings_unreadable: Wright's model and permission mode can't be read, so no session started");
   let handle: SessionHandle;
   try {
     handle = await deps.sessions.startSession({
       agent: COCKPIT_RUN_AGENT,
-      prompt: cockpitCommandPrompt(action.name, envelope.args),
+      prompt: cont?.prompt ?? cockpitCommandPrompt(action.name, envelope.args),
+      ...(cont === undefined ? {} : { continueFrom: cont.continueFrom }),
       model: settings.model,
       permissionMode: settings.permissionMode,
       cwd: target.workspace.path,

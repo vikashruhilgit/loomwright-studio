@@ -232,7 +232,8 @@ export async function readMachine(deps: MachineDeps = {}): Promise<MachineReadin
 
   const clis = await Promise.all(
     DETECT_CLIS.map(async (cli): Promise<DetectedCli> => {
-      const path = probe.bins.get(cli.id);
+      // A failed or timed-out shell may still have printed some lines; none is trusted, as shell_ok says (review of #529).
+      const path = shellOk ? probe.bins.get(cli.id) : undefined;
       if (path === undefined) return { id: cli.id, name: cli.name, kind: cli.kind, found: false, dir: null, version: null, login: cli.login === null ? null : "unknown" };
       const [version, login] = await Promise.all([run(path, cli.versionArgs, { timeoutMs: cliTimeoutMs, env }).then((r) => versionLine(r.stdout)), loginOf(cli, path, run, env, cliTimeoutMs)]);
       return { id: cli.id, name: cli.name, kind: cli.kind, found: true, dir: dirname(path), version, login };

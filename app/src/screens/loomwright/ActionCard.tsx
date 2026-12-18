@@ -66,6 +66,19 @@ export const RUN_STATUS_WORDS: Readonly<Record<string, string>> = Object.freeze(
 const statusWords = (status: string): string => RUN_STATUS_WORDS[status] ?? safe(status);
 
 /**
+ * D136: a page start's outcome, once the kernel settled it from its session, in words: `started: run session N …` reads
+ * "The run started (session N)", and `start_failed: <code>: <why>` reads "It did not start: <why>" (the code stays in
+ * the kernel's record). Any other outcome is shown as the kernel wrote it. Pure.
+ */
+export function runOutcomeWords(outcome: string): string {
+  const started = /^started: run session (\d+)\b/.exec(outcome);
+  if (started !== null) return `The run started (session ${started[1] as string}).`;
+  const failed = /^start_failed: [a-z_]+: (.+)$/s.exec(outcome);
+  if (failed !== null) return `It did not start: ${safe(failed[1] as string)} The notification says what to do next.`;
+  return safe(outcome);
+}
+
+/**
  * Start an action and follow its run: `start(body)` sends one `POST …/start`, and while the run is `running` or
  * `awaiting_approval` it is read again every `pollMs`. `onEnded` is called once the run settles, so the page can
  * read the workspace again (its last run, single drain).
@@ -151,7 +164,7 @@ function RunLine({ run, mode }: { readonly run: LoomwrightActionRun; readonly mo
   return (
     <span className="loomwright-run-line">
       <span data-testid="loomwright-run-status">{`Run ${run.id}: ${statusWords(run.status)}`}</span>
-      {run.outcome === null ? null : <span className="loomwright-quiet">{` · ${safe(run.outcome)}`}</span>}
+      {run.outcome === null ? null : <span className="loomwright-quiet">{` · ${runOutcomeWords(run.outcome)}`}</span>}
       {mode === "ask" && run.approval_id !== null ? (
         <>
           {" · "}

@@ -251,7 +251,8 @@ function githubRow(workspace: ReadyWorkspace, branch: string, remote: RemoteRead
 function runsRow(read: RunStateRead): ReadyRow {
   const row = (state: ReadyState, text: string): ReadyRow => ({ id: "runs", state, text, fix_tab: state === "ok" ? null : "queue", action: null });
   if (!read.ok) return row("unknown", `Loomwright's run files can't be read (${clip(read.reason)}).`);
-  const open = read.runs.filter((r) => r.status !== "done");
+  // D138: a lane's own run file is its parent's (`lane_of`, Loomwright's resume rule): never a run a new run resumes.
+  const open = read.runs.filter((r) => r.status !== "done" && r.lane_of === undefined);
   if (open.length === 0 && !read.lock.held) return row("ok", "No run is open.");
   const named = open.slice(0, MAX_NAMED_RUNS).map((r) => `${r.run_id} (${r.status})`);
   const more = open.length > MAX_NAMED_RUNS ? ` and ${open.length - MAX_NAMED_RUNS} more` : "";

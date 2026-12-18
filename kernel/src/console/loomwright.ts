@@ -62,7 +62,8 @@
 //
 // The due work, each loop tick: continue every Ask run whose card the owner decided (`settleCockpitApprovals`: only
 // `once` starts it); the owner's scheduled refreshes (`runDueReportRefreshes`: off by default, nothing while the kill
-// switch is engaged); and, while the kill switch is not engaged, a `signal` start of each signal that holds on a
+// switch is engaged); and, while the kill switch is not engaged, the continuation run of each approved card a command
+// run's session raised (`continueRelayedCockpitRuns`, D150), and a `signal` start of each signal that holds on a
 // workspace's latest good report bodies (`startCockpitAction`, deduped on signal id + report fingerprint within one
 // hit episode, in the mode the owner set: `manual`, the default, runs nothing), and the end of the hit episode of each
 // signal a fresh body reads clear (`endSignalEpisode`).
@@ -81,7 +82,7 @@ import { registerRequirementRelay } from "../loomwright/requirement-threads.js";
 import { isKillSwitchEngaged } from "../api/kill-switch.js";
 import type { DueWorkContext, EventSessions, LoomwrightInstallSettings } from "../loop/types.js";
 import { resolveLoomwrightInstall } from "../loomwright/active-install.js";
-import { PAGE_RUN_COMMAND, cockpitActionsOf, cockpitModesOf, endSignalEpisode, getCockpitRun, reconcileCockpitRuns, setCockpitMode, settleCockpitApprovals, startCockpitAction, stopCockpitRun } from "../loomwright/actions.js";
+import { PAGE_RUN_COMMAND, cockpitActionsOf, cockpitModesOf, continueRelayedCockpitRuns, endSignalEpisode, getCockpitRun, reconcileCockpitRuns, setCockpitMode, settleCockpitApprovals, startCockpitAction, stopCockpitRun } from "../loomwright/actions.js";
 import { managerStatus, offerManagerSetup, projectManager, setProjectManager } from "../loomwright/project-crew.js";
 import { managerAnswers, managerSuggestions, readGateCatalog, setQuestionSettings, settingsView } from "../automate/question-routing.js";
 import { setHealthExecutors } from "../automate/health-propose.js";
@@ -1523,6 +1524,8 @@ async function cockpitDueWork(ctx: DueWorkContext): Promise<void> {
   const update = unattendedUpdateDue({ ...pluginUpdateDeps(engine), paused: () => isPaused(engine.store) });
   if (update.kind === "started") update.done.catch(() => undefined);
   if ((engine.actions.killSwitchEngaged ?? (() => isKillSwitchEngaged(engine.store)))()) return;
+  // D150: an approved card a command run's session raised continues that run (not while the kill switch is engaged).
+  continueRelayedCockpitRuns(engine.actions);
   await startSignalActions(engine, listSavedWorkspaces(engine.store));
 }
 

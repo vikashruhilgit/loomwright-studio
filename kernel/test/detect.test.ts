@@ -3,6 +3,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { startApiServer } from "../src/api/index.js";
 import type { ApiServer } from "../src/api/index.js";
+import { SESSION_MARKER_HEADER } from "../src/console/away.js";
 import { DETECT_CLIS, DETECT_ENV_NAMES, SHELL_SAFE_CLI_ID, SHELL_SAFE_ENV_NAME, assertShellSafe } from "../src/detect/catalog.js";
 import { DETECT_TTL_MS, Detector } from "../src/detect/detector.js";
 import type { DetectReading, DetectorView } from "../src/detect/detector.js";
@@ -163,6 +164,18 @@ describe("readMachine", () => {
     expect(reading.clis.every((c) => !c.found)).toBe(true);
     expect(reading.env.every((e) => e.set === null)).toBe(true);
     expect(calls).toHaveLength(1);
+  });
+
+  it("reads every CLI not found when the shell runs past its limit after printing some (a partial read is not trusted)", async () => {
+    const calls: Call[] = [];
+    const partial = "__LWS_BIN claude /b/claude\n__LWS_BIN gh /b/gh\n";
+    for (const shell of [{ code: null, timedOut: true, stdout: partial }, { code: 1, stdout: partial }]) {
+      calls.length = 0;
+      const reading = await readMachine({ run: fakeRunner({ shell }, calls), fs: fakeFs({}), home: HOME, shell: "/bin/zsh", baseEnv: { HOME } });
+      expect(reading.shell_ok).toBe(false);
+      expect(reading.clis.filter((c) => c.found).map((c) => c.id)).toEqual([]);
+      expect(calls).toHaveLength(1);
+    }
   });
 
   it("reads a claude login it can't parse as unknown", async () => {
@@ -347,7 +360,7 @@ describe("GET /detect", () => {
     );
   }
 
-  const call = (method: string, path: string) => fetch(`http://127.0.0.1:${server.port}${path}`, { method, headers: { authorization: `Bearer ${TOKEN}` } });
+  const call = (method: string, path: string, headers: Record<string, string> = {}) => fetch(`http://127.0.0.1:${server.port}${path}`, { method, headers: { authorization: `Bearer ${TOKEN}`, ...headers } });
 
   beforeEach(() => {
     env = loopEnv("2026-12-18T10:00:00.000Z");
@@ -373,6 +386,15 @@ describe("GET /detect", () => {
   it("names the auth provider in use, null without an auth control (D143 pickers)", () => {
     expect(detectBody(reading).in_use).toBeNull();
     expect(detectBody(reading, "cli-login").in_use).toBe("cli-login");
+  });
+
+  it("refuses a session's Check again: a fresh read is the owner's; a session may still read the cached one (review of #529)", async () => {
+    await start(true);
+    const refused = await call("POST", "/detect/refresh", { [SESSION_MARKER_HEADER]: "1" });
+    expect(refused.status).toBe(403);
+    expect(await refused.json()).toMatchObject({ error: "session_refused" });
+    expect((await call("GET", "/detect", { [SESSION_MARKER_HEADER]: "1" })).status).toBe(200);
+    expect(forced).toEqual([false]);
   });
 
   it("refuses detect_unavailable when the composition built no detector", async () => {

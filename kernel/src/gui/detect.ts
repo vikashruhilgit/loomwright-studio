@@ -2,7 +2,7 @@
 // Mechanism only (invariant 1): the answer lists what was found, and nothing is turned on because it was found.
 //
 //   GET  /detect          the cached reading (at most ten minutes old), read now when there is none
-//   POST /detect/refresh  a fresh reading (the owner's Check again)
+//   POST /detect/refresh  a fresh reading (the owner's Check again; refused to a marked session by the API server)
 //
 // Body: `{checked_at, shell_ok, ai, tools, env, files, mcp_servers, apps, models, in_use}`, every value presence-only
 // (`../detect/machine.ts`): a CLI's folder, version and login state; whether an env variable is set (never its value);
@@ -45,6 +45,11 @@ async function answer(req: ContributedRouteRequest, force: boolean): Promise<Con
   } catch {
     return { status: 503, body: { error: "detect_failed" } };
   }
+}
+
+/** Whether `method path` is the owner's Check again (`POST /detect/refresh`): refused to a marked session by the API server. */
+export function isDetectRefresh(method: string | undefined, path: string): boolean {
+  return method === "POST" && path === "/detect/refresh";
 }
 
 export const detectRoutes: readonly ContributedRoute[] = Object.freeze([

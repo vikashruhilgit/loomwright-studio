@@ -92,7 +92,7 @@ One kernel module, `kernel/src/detect/`, answers `GET /detect` with what this Ma
 | CLIs and versions | `command -v` then `<cli> --version`, for a fixed list: `claude`, `codex`, `gemini`, `grok`, `cursor-agent`, `copilot`, `ollama`, `gh`, `docker`, `aws`, `gcloud`, `az`, `git`, `node` | AI providers, Integrations |
 | CLI logged in | The CLI's own status command, **exit code only**, output pattern-matched and never kept: `claude auth status`, `gh auth status`, and for routed providers Loomwright's own `setup-providers.sh check` | status dot |
 | Credential exists | Keychain item **exists** (`security find-generic-password -s <item>` without `-w`); env var **name** set; file exists (`~/.aws/config`, `~/.config/gcloud/application_default_credentials.json`) | "ready" vs "needs a key" |
-| Models | Claude: the SDK's `Query.supportedModels()`, which returns `value`, `displayName`, `description` and `supportedEffortLevels`. Routed CLIs: their own list command (`grok models`, `cursor-agent models`). Ollama: `ollama list`. | model and effort pickers |
+| Models | Claude: the SDK's `Query.supportedModels()` as planned; as built (probe 23), `initializationResult().models` from an idle session, which returns `value`, `displayName`, `description` and `supportedEffortLevels`. Routed CLIs: their own list command (`grok models`, `cursor-agent models`). Ollama: `ollama list`. | model and effort pickers |
 | MCP servers configured elsewhere | **Names only** from `mcpServers` in `~/.claude.json` (and its per-project entries), Claude desktop's `claude_desktop_config.json`, `~/.cursor/mcp.json`, `~/.gemini/settings.json` | "Found on this Mac" in Integrations |
 | Desktop apps | `/Applications/<App>.app` exists (Linear, Notion, Slack, Docker, Ollama, LM Studio) | a hint that a connector may be wanted |
 
@@ -215,7 +215,7 @@ Each has my recommendation first.
 
 Split by layer, each its own PR:
 
-1. **Kernel detection** (`kernel/src/detect/`, `GET /detect`): CLIs, versions, logins (exit codes), credential presence, local MCP names, Claude models through `supportedModels()`. Unit tests with stubbed probes; one probe recorded in `docs/evidence/`.
+1. **Kernel detection** (`kernel/src/detect/`, `GET /detect`): CLIs, versions, logins (exit codes), credential presence, local MCP names, Claude models through `initializationResult().models` (planned as `supportedModels()`; see probe 23). Unit tests with stubbed probes; one probe recorded in `docs/evidence/`.
 2. **Pickers instead of fields:** crew Model and Effort, Inspector Set, crew Workspaces from saved workspaces, and the playbook `model_unset` error becomes a picker card. Each keeps Other….
 3. **Settings › AI providers** (decision 1), on D139's row pattern (#525).
 4. **Bedrock / Vertex / Foundry auth providers** (decision 2): stub-tested; live-tested only on a personal account.

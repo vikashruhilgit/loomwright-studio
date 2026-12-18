@@ -370,6 +370,18 @@ describe("the sentences", () => {
     expect(said({ label: "  ", source: "human" })).toBe("Approval 114 was deny by kernel · Lane L5 asks: LP-SAVE-NOTE.");
   });
 
+  it("D136: a settled page start says whether the run began and, if not, why", () => {
+    expect(auditSentence("page_start_settled", { run_id: 17, workspace_id: 3, outcome: "started", notification_id: null }, refs())).toBe(
+      "The run you started from the Loomwright page (action run 17) began: its session created the run file.",
+    );
+    expect(auditSentence("page_start_settled", { run_id: 15, workspace_id: 3, outcome: "failed", why: "no_run_file", notification_id: 490 }, refs())).toBe(
+      "The run you started from the Loomwright page (action run 15) did not start: its coordinator stopped before creating the run. The kernel marked it failed and told you.",
+    );
+    expect(auditSentence("page_start_settled", { run_id: 16, outcome: "failed", why: "run_file_refused", notification_id: null }, refs())).toBe(
+      "The run you started from the Loomwright page (action run 16) did not start: the kernel's rail refused the run's first file. The kernel marked it failed.",
+    );
+  });
+
   it("S1: a lane answer says who answered and whether it came from a card; a card's delivery says what it came to", () => {
     const base = { lane: "L3", parent_run_id: "automate-2026-12-09-005520", label: "Keep parked", line: "lane-launch: launched L3" };
     expect(auditSentence("lane_answered", { ...base, by: "owner" }, refs())).toBe("You answered L3's question in run automate-2026-12-09-005520: Keep parked; Loomwright said: lane-launch: launched L3.");
@@ -450,6 +462,13 @@ describe("the sentences", () => {
     );
     expect(auditSentence("run_stall_settled", { approval_id: 203, lane_run: 2, outcome: "wake_came", why: "coordinator_wake: event 1", decided_by: "kernel" }, refs())).toBe("A resume of the run's coordinator came after card #203 asked, so the card was withdrawn.");
     expect(auditSentence("run_step_loop_settled", { approval_id: 201, lane_run: 2, outcome: "withdrawn", why: "owner_decision: event 126699 (#202 run-login, once)", decided_by: "kernel" }, refs())).toBe("The run of card #201 moved on, so the card was withdrawn.");
+  });
+
+  it("D149: a lane the watchdog leaves because it waits on purpose says what it waits for", () => {
+    const run = "automate-2026-12-17-202218";
+    expect(auditSentence("lane_watchdog", { lane_run: 3, parent_run_id: run, lane: "L3", key: "state L3 scope_hold", wait: 133158, step: "waiting", why: "L1 first: a Serialize answer runs L3 after L1, and L1 reads running", quiet_minutes: 20 }, refs())).toBe(
+      `The watchdog left L3 of run ${run} alone: it waits on purpose for L1 first: a Serialize answer runs L3 after L1, and L1 reads running.`,
+    );
   });
 
   it("D81: a wake the kernel's own policy spent, re-armed by a later kernel, reads as what happened and claims no wake", () => {
