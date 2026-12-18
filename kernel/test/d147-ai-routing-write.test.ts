@@ -454,7 +454,7 @@ describe("grantCardLines: an Allow's card says what is sent where", () => {
 
   it("is null for any other action; a grant input it cannot read still gets a card that says so", () => {
     for (const a of ["routing.revoke-grant", "routing.set-seats", "janitor-act"]) expect(grantCardLines(a, { provider: "grok" }, "w")).toBeNull();
-    for (const [a, input] of [["routing.grant", { provider: "a b" }], ["routing.grant", {}], ["routing.grant-write", { write_grant: "drain_fix" }]] as const) {
+    for (const [a, input] of [["routing.grant", { provider: "a b" }], ["routing.grant", {}], ["routing.grant-write", { write_grant: "drain_fix" }], ["routing.grant-write", { write_grant: "drain_fix=cursor=anything" }]] as const) {
       expect(grantCardLines(a, input, "w")?.join("\n")).toContain("What is sent where: unknown");
     }
   });

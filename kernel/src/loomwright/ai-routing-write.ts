@@ -112,8 +112,11 @@ export function grantCardLines(action: string, input: Readonly<Record<string, st
     ];
   }
   if (action === GRANT_WRITE_ACTION) {
-    const [seat, provider] = (input.write_grant ?? "").split("=");
-    if (seat === undefined || provider === undefined || !/^[a-z0-9_]{1,64}$/.test(seat) || !PROVIDER_RE.test(provider)) return unreadGrantLines(project);
+    // Exactly one `seat=provider`: a word with more parts is sent whole, so a card naming only its first two would
+    // not say what is sent (review of #535). It gets the unknown card instead.
+    const parts = (input.write_grant ?? "").split("=");
+    const [seat, provider] = parts;
+    if (parts.length !== 2 || seat === undefined || provider === undefined || !/^[a-z0-9_]{1,64}$/.test(seat) || !PROVIDER_RE.test(provider)) return unreadGrantLines(project);
     const name = providerWords(provider);
     const step = WRITE_STEP_WORDS[seat];
     return [
