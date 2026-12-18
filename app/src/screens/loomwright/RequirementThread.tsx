@@ -1,0 +1,294 @@
+// D135: one conversation with Loomwright's `/product-owner` (`?thread=<id>` on the Requirements tab). The owner's
+// messages and the product-owner's replies, the questions and held steps its sessions are waiting on (the chat's own
+// `ApprovalCard`, so a question is answered and a publish is approved exactly as in Chat), the requirement files the
+// conversation wrote with a rendered preview, and a reply box.
+//
+// Every reply is untrusted text: rendered by `Markdown`, which builds elements only and never a link. Studio never
+// writes the files or the meta branch; Publish is the product-owner's own `meta-publish` step, held by Loomwright's
+// declared approval step until the owner approves its card here.
+import { useEffect, useId, useRef, useState } from "react";
+import type { Approval, RequirementThreadFile, RequirementThreadResponse, RequirementTurn, StudioBridge } from "../../api/contract";
+import { Avatar } from "../../components/Avatar/Avatar";
+import { Badge } from "../../components/Badge/Badge";
+import { Button } from "../../components/Button/Button";
+import { ChatBubble } from "../../components/ChatBubble/ChatBubble";
+import { Icon } from "../../components/icons";
+import { ApprovalCard } from "../chat/cards";
+import { Markdown } from "./Markdown";
+import { replyProblem, usePolledRead } from "./cockpit-api";
+import { timeText } from "./model";
+import { Note } from "./parts";
+import { MAX_REQUIREMENT_TEXT, RequirementPreview } from "./RequirementPreview";
+import { closeRequirementThread, readPendingApprovals, readRequirementThread, replyRequirementThread, stopRequirementTurn } from "./requirements-api";
+import { workspaceLink } from "./route";
+
+/** The agent the conversation's sessions run as (the cockpit's run agent). */
+export const REQUIREMENT_AGENT = "wright";
+
+const WRIGHT_AVATAR = <Avatar agent={{ id: REQUIREMENT_AGENT, name: "Wright" }} state="idle" size={24} />;
+
+/** A turn that ended without a reply, in words. */
+export function turnEndWords(turn: RequirementTurn): string | null {
+  if (turn.status === "stopped") return "Stopped before it answered.";
+  if (turn.status === "lost") return "This turn's session ended without a record (Studio restarted while it ran).";
+  if (turn.status === "failed") return `It stopped with a problem${turn.outcome === null || turn.outcome === "" ? "" : `: ${turn.outcome}`}.`;
+  return null;
+}
+
+/** The approvals this conversation's sessions are waiting on, oldest first. */
+export function threadApprovals(approvals: readonly Approval[] | undefined, sessions: readonly number[]): readonly Approval[] {
+  const mine = new Set(sessions);
+  return (approvals ?? []).filter((a) => a.status === "pending" && a.requesting_session !== null && mine.has(a.requesting_session));
+}
+
+/** The product-owner's reply, as a left bubble with the reply rendered as markdown. */
+function ReplyBubble({ turn }: { readonly turn: RequirementTurn }) {
+  const time = timeText(turn.ended_at ?? turn.started_at);
+  return (
+    <article className="chat-bubble chat-bubble--left lw-req-reply" data-from="wright" data-side="left" aria-label={`Product owner, ${time}`} data-testid="lw-req-reply">
+      <div className="chat-bubble__avatar">{WRIGHT_AVATAR}</div>
+      <div className="chat-bubble__column">
+        <div className="chat-bubble__meta">
+          <span className="chat-bubble__speaker">Product owner</span>
+          <span className="chat-bubble__time">{time}</span>
+        </div>
+        <div className="chat-bubble__bubble lw-req-reply-body">
+          <Markdown text={turn.reply ?? ""} />
+        </div>
+      </div>
+    </article>
+  );
+}
+
+function Turn({ turn }: { readonly turn: RequirementTurn }) {
+  const end = turnEndWords(turn);
+  return (
+    <li className="lw-req-turn" data-testid="lw-req-turn" data-status={turn.status}>
+      <ChatBubble speaker="You" from="user" time={timeText(turn.started_at)} body={turn.text} />
+      {turn.status === "running" ? (
+        <p className="lw-req-working" role="status" data-testid="lw-req-working">
+          <span className="lw-req-pulse" aria-hidden="true" />
+          The product owner is working on it.
+        </p>
+      ) : null}
+      {turn.status === "done" && turn.reply !== null && turn.reply.trim() !== "" ? <ReplyBubble turn={turn} /> : null}
+      {end === null ? null : (
+        <p className="lw-req-turn-end" data-testid="lw-req-turn-end">
+          {end}
+        </p>
+      )}
+    </li>
+  );
+}
+
+function ThreadFile({ api, workspace, file }: { readonly api: StudioBridge; readonly workspace: number; readonly file: RequirementThreadFile }) {
+  const [open, setOpen] = useState(false);
+  const previewId = useId();
+  return (
+    <li className="lw-req-file" data-testid="lw-req-thread-file" data-path={file.path} data-published={file.published ? "true" : "false"}>
+      <div className="lw-req-file-row">
+        <div className="lw-req-file-name">
+          <Icon name="file" className="lw-req-glyph" />
+          <span className="loomwright-mono">{file.path}</span>
+        </div>
+        <div className="lw-req-file-state">
+          <Badge tone={file.published ? "ok" : "attention"}>{file.published ? "Published" : "Draft"}</Badge>
+          <span className="loomwright-quiet">{file.change === "created" ? "New" : "Changed"}</span>
+        </div>
+        <div className="lw-req-file-actions">
+          <Button size="row" variant="ghost" aria-expanded={open} aria-controls={previewId} onClick={() => setOpen(!open)}>
+            {open ? "Hide" : "Preview"}
+          </Button>
+        </div>
+      </div>
+      <div id={previewId} className="lw-req-preview" hidden={!open}>
+        {open ? <RequirementPreview api={api} workspace={workspace} file={{ path: file.path, place: "checkout" }} /> : null}
+      </div>
+    </li>
+  );
+}
+
+/** The reply box: the owner's words, Send (⌘⏎), and Stop while a turn runs. */
+function ReplyBox({ api, thread, running, liveSession, onSent }: { readonly api: StudioBridge; readonly thread: number; readonly running: boolean; readonly liveSession: number | null; readonly onSent: () => void }) {
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const id = useId();
+  const send = (): void => {
+    const words = text.trim();
+    if (words === "" || busy || running) return;
+    setBusy(true);
+    setProblem(null);
+    void replyRequirementThread(api, thread, words).then((r) => {
+      setBusy(false);
+      if (r.kind === "ok") {
+        setText("");
+        onSent();
+      } else setProblem(replyProblem("POST /loomwright/requirement-threads/:id/turns", r));
+    });
+  };
+  const stop = (): void => {
+    if (liveSession === null) return;
+    setBusy(true);
+    void stopRequirementTurn(api, liveSession).then((r) => {
+      setBusy(false);
+      if (r.kind !== "ok") setProblem(replyProblem("POST /sessions/:id/stop", r));
+      onSent();
+    });
+  };
+  return (
+    <form
+      className="lw-req-replybox"
+      aria-label="Reply"
+      onSubmit={(e) => {
+        e.preventDefault();
+        send();
+      }}
+    >
+      <label htmlFor={id} className="lw-req-hidden">
+        Your reply
+      </label>
+      <textarea
+        id={id}
+        className="field-control lw-req-textarea"
+        rows={3}
+        value={text}
+        maxLength={MAX_REQUIREMENT_TEXT}
+        placeholder={running ? "The product owner is working. You can write your next message now." : "Answer, push back, or ask for a change."}
+        onChange={(e) => setText(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+            e.preventDefault();
+            send();
+          }
+        }}
+        disabled={busy}
+        data-testid="lw-req-reply-text"
+      />
+      {problem === null ? null : (
+        <p className="loomwright-problem" role="alert" data-testid="lw-req-reply-problem">
+          {`Not sent: ${problem}.`}
+        </p>
+      )}
+      <div className="lw-req-new-actions">
+        {running ? (
+          <Button variant="secondary" onClick={stop} disabled={busy || liveSession === null} data-testid="lw-req-stop">
+            Stop
+          </Button>
+        ) : (
+          <Button type="submit" variant="primary" loading={busy} disabled={text.trim() === ""} kbd="⌘⏎" data-testid="lw-req-send">
+            Send
+          </Button>
+        )}
+      </div>
+    </form>
+  );
+}
+
+export function RequirementThread({ api, workspace, thread, pollMs }: { readonly api: StudioBridge; readonly workspace: number; readonly thread: number; readonly pollMs: number }) {
+  const polled = usePolledRead(`requirement-thread:${thread}`, () => readRequirementThread(api, thread), (b) => b.thread.live_session !== null, pollMs);
+  const cards = usePolledRead(`requirement-thread-cards:${thread}`, () => readPendingApprovals(api), () => false, pollMs);
+  const [closing, setClosing] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const end = useRef<HTMLDivElement>(null);
+  const data: RequirementThreadResponse | undefined = polled.read.lastOk;
+  const turns = data?.thread.turns_list.length ?? 0;
+  const lastStatus = data?.thread.turns_list.at(-1)?.status;
+  useEffect(() => {
+    end.current?.scrollIntoView?.({ block: "nearest" });
+  }, [turns, lastStatus]);
+  const back = workspaceLink(workspace, "requirements");
+  if (data === undefined) {
+    const latest = polled.read.latest;
+    return (
+      <div className="loomwright-area lw-req" data-testid="lw-req-thread-view">
+        <a className="lw-req-back" href={back}>
+          <Icon name="back" className="lw-req-glyph" />
+          Requirements
+        </a>
+        <Note testId="lw-req-thread-state">{latest === undefined || latest.kind === "ok" ? "Reading the conversation…" : `The conversation can't be read: ${replyProblem("GET /loomwright/requirement-threads/:id", latest)}.`}</Note>
+      </div>
+    );
+  }
+  const t = data.thread;
+  if (t.workspace_id !== workspace) return <Note testId="lw-req-thread-state">This conversation belongs to another project.</Note>;
+  const running = t.live_session !== null || t.last_turn === "running";
+  const waiting = threadApprovals(cards.read.lastOk?.approvals, t.session_ids);
+  const close = (): void => {
+    setClosing(true);
+    setProblem(null);
+    void closeRequirementThread(api, thread).then((r) => {
+      setClosing(false);
+      if (r.kind === "ok") polled.reload();
+      else setProblem(replyProblem("POST /loomwright/requirement-threads/:id/close", r));
+    });
+  };
+  const reload = (): void => {
+    polled.reload();
+    cards.reload();
+  };
+  return (
+    <div className="loomwright-area lw-req lw-req-conv" data-testid="lw-req-thread-view" data-thread={t.id}>
+      <a className="lw-req-back" href={back}>
+        <Icon name="back" className="lw-req-glyph" />
+        Requirements
+      </a>
+      <header className="lw-req-conv-head">
+        <div className="lw-req-head-text">
+          <h3 className="lw-req-conv-title" data-testid="lw-req-thread-title">
+            {t.title}
+          </h3>
+          <p className="loomwright-quiet">
+            {t.refines === null ? "A new requirement" : (
+              <>
+                {"Refining "}
+                <span className="loomwright-mono">{t.refines}</span>
+              </>
+            )}
+            {` · /product-owner${t.brainstorm ? " --brainstorm" : ""} · started ${timeText(t.created_at)}`}
+          </p>
+        </div>
+        {t.status === "closed" ? (
+          <Badge tone="neutral">Closed</Badge>
+        ) : (
+          <Button variant="ghost" onClick={close} loading={closing} disabled={running} title={running ? "Stop the running turn first" : undefined} data-testid="lw-req-close">
+            Close conversation
+          </Button>
+        )}
+      </header>
+      {problem === null ? null : <p className="loomwright-problem" role="alert">{`Not closed: ${problem}.`}</p>}
+      {t.files.length === 0 ? null : (
+        <section className="lw-req-section lw-req-conv-files" aria-label="Files from this conversation">
+          <h4 className="lw-req-heading">
+            Files from this conversation
+            <span className="lw-req-count">{t.files.length}</span>
+          </h4>
+          <ul className="lw-req-files">
+            {t.files.map((f) => (
+              <ThreadFile key={f.path} api={api} workspace={workspace} file={f} />
+            ))}
+          </ul>
+          {t.files.some((f) => !f.published) ? <p className="lw-req-fine">A draft is published when the product owner asks to publish it and you approve that card. Ask it to publish when the draft reads right.</p> : null}
+        </section>
+      )}
+      <ol className="lw-req-turns" aria-label="Conversation">
+        {t.turns_list.map((turn) => (
+          <Turn key={turn.id} turn={turn} />
+        ))}
+      </ol>
+      {waiting.length === 0 ? null : (
+        <section className="lw-req-cards" aria-label="Waiting on you" data-testid="lw-req-cards">
+          {waiting.map((a) => (
+            <ApprovalCard key={a.id} api={api} approval={a} agent={REQUIREMENT_AGENT} playbooks={undefined} />
+          ))}
+        </section>
+      )}
+      <div ref={end} />
+      {t.status === "closed" ? (
+        <Note testId="lw-req-closed">This conversation is closed. Start a new one from the Requirements list, or Discuss one of its files.</Note>
+      ) : (
+        <ReplyBox api={api} thread={t.id} running={running} liveSession={t.live_session?.id ?? null} onSent={reload} />
+      )}
+    </div>
+  );
+}

@@ -1,0 +1,229 @@
+// D135: the Loomwright page's Requirements tab in the built app against the fixture kernel. The list shows the
+// project's requirements with the board's word, a draft not yet published, proposed items and the conversations;
+// New requirement starts a conversation through its one route; a conversation shows the owner's messages, the
+// product-owner's reply as rendered markdown, its question as an answerable card and its held publish step as an
+// approval card, and the file it wrote as a Draft with a preview. It writes each view's light and dark screenshot:
+// to the test's output dir, or to `REQUIREMENTS_SHOTS=<dir>`. Run `npm run build` first.
+//
+// The e2e project has no `jsx`, so the test ids below are repeated from `RequirementsTab.tsx` and `RequirementThread.tsx`.
+import { mkdirSync, statSync } from "node:fs";
+import { join } from "node:path";
+import { expect, test } from "@playwright/test";
+import type { ElectronApplication, Page, TestInfo } from "@playwright/test";
+import type { Approval, LoomwrightWorkspaceResponse, RequirementFile, RequirementThreadResponse, RequirementsResponse } from "../src/api/contract";
+import { launchApp } from "./electron-harness";
+import { cannedStatus, startFixtureKernel } from "./fixture-kernel";
+import type { FixtureKernel } from "./fixture-kernel";
+
+const CHECKOUT = "/Users/owner/code/notes-app";
+const AT = "2026-12-18T09:00:00.000Z";
+const THEMES = ["light", "dark"] as const;
+const R = ".supervisor/requirements";
+
+let app: ElectronApplication | undefined;
+let fixture: FixtureKernel | undefined;
+const pageErrors: string[] = [];
+
+test.afterEach(async () => {
+  await app?.close();
+  app = undefined;
+  await fixture?.close();
+  fixture = undefined;
+  expect(pageErrors.splice(0), "the window logged no uncaught page errors").toEqual([]);
+});
+
+const file = (path: string, title: string, over: Partial<RequirementFile> = {}): RequirementFile => ({ path, title, place: "meta", local: "same", size: 900, board: null, ...over });
+
+const LIST: RequirementsResponse = {
+  workspace_id: 1,
+  meta: { branch: "loomwright-meta", commit: "9f1c2ab", freshness: { fetched_at: AT, state: "fresh" }, error: null },
+  requirements: [
+    file(`${R}/01-sign-in.md`, "Sign in by email link", { board: { state: "done", evidence: "## Status: done", pr: 41, pr_state: "MERGED" } }),
+    file(`${R}/02-offline-notes.md`, "Write notes offline", { board: { state: "in_flight", evidence: "lane L1 building", pr: 44, pr_state: "OPEN" } }),
+    file(`${R}/03-share-link.md`, "Share a note by link", { board: { state: "open", evidence: "## Status: pending", pr: null, pr_state: null }, local: "changed_here" }),
+  ],
+  plans: [file(`${R}/_BACKLOG.md`, "Backlog plan")],
+  proposed: [file(`${R}/proposed/04-dark-mode.md`, "Dark mode")],
+  drafts: [file(`${R}/05-tags.md`, "Tag notes", { place: "checkout", local: "only_here" })],
+  checkout_error: null,
+  truncated: false,
+  board_read: true,
+  threads: [
+    { id: 3, title: "Let people tag notes and filter by tag", refines: null, brainstorm: true, status: "open", created_at: AT, updated_at: AT, turns: 2, last_turn: "done", session_ids: [71, 72] },
+    { id: 2, title: "Refine sharing", refines: `${R}/03-share-link.md`, brainstorm: false, status: "closed", created_at: AT, updated_at: AT, turns: 1, last_turn: "done", session_ids: [60] },
+  ],
+} as RequirementsResponse;
+
+const DRAFT = `# Tag notes
+
+## Problem
+People keep dozens of notes and can't find the ones that belong together.
+
+## User stories
+- As a writer, I want to add tags to a note, so that I can group related notes.
+- As a writer, I want to filter my notes by a tag, so that I see one group at a time.
+
+## Acceptance criteria
+- [ ] A note can carry up to 10 tags.
+- [ ] Filtering by a tag shows only notes with that tag.
+- [ ] Removing a tag from the last note removes the tag from the filter list.
+
+| Size | Risk |
+|---|---|
+| M | low |
+`;
+
+const THREAD: RequirementThreadResponse = {
+  thread: {
+    ...LIST.threads[0],
+    workspace_id: 1,
+    turns_list: [
+      { id: 5, text: "Let people tag notes and filter by tag", session_id: 71, status: "done", outcome: null, reply: "I brainstormed this through five lenses. The strongest shape is **free-form tags with a filter bar**; nested folders scored lower on effort.\n\nI asked one scoping question below.", started_at: AT, ended_at: AT },
+      { id: 6, text: "Writers only for now. Keep it small, then publish it.", session_id: 72, status: "done", outcome: null, reply: `I wrote the draft to \`${R}/05-tags.md\`:\n\n- three acceptance criteria\n- sized **M**, low risk\n\nI've asked to publish it to loomwright-meta; approve the card to publish.`, started_at: AT, ended_at: AT },
+    ],
+    files: [{ path: `${R}/05-tags.md`, change: "created", published: false }],
+    live_session: null,
+  },
+} as RequirementThreadResponse;
+
+const QUESTION: Approval = {
+  id: 91,
+  requesting_agent: "wright",
+  requesting_session: 72,
+  action: "AskUserQuestion",
+  payload: {
+    kind: "owner_question",
+    tool: "AskUserQuestion",
+    tool_use_id: "toolu_tags_1",
+    questions: [{ header: "Limit", multiSelect: false, question: "Should a note's tags have a limit?", options: [{ label: "Up to 10", description: "Keeps the filter bar short" }, { label: "No limit", description: "" }] }],
+  },
+  requested_at: AT,
+  status: "pending",
+  decision: null,
+  decided_by: null,
+  decided_at: null,
+  playbook: null,
+};
+
+const PUBLISH: Approval = {
+  id: 92,
+  requesting_agent: "wright",
+  requesting_session: 72,
+  action: "Bash",
+  payload: { tool: "Bash", input: { command: `bash ~/.claude/plugins/loomwright/scripts/automate-helpers.sh meta-publish --paths-from /tmp/tmp.Ab12 --root ${CHECKOUT}` } },
+  display: "Publish .supervisor/requirements/05-tags.md to loomwright-meta (automate-helpers.sh meta-publish)",
+  requested_at: AT,
+  status: "pending",
+  decision: null,
+  decided_by: null,
+  decided_at: null,
+  playbook: null,
+};
+
+function workspace(): LoomwrightWorkspaceResponse {
+  return {
+    workspace_id: 1,
+    path: CHECKOUT,
+    repo: "owner/notes-app",
+    state: "ready",
+    loomwright: { plugin_version: "18.28.0" },
+    reports: [],
+    signals: [],
+    schedule: null,
+    readiness: { running: false, result: null },
+    catch_up: { plugin_version: "18.28.0", from_version: null, pending: [], withheld: [], effects: "pinned" },
+    running: { loomwright: { state: "none", run_ids: [] }, sessions: [] },
+    actions: [],
+    bodies: {},
+    stale_bodies: {},
+  } as unknown as LoomwrightWorkspaceResponse;
+}
+
+const ok = (body: unknown) => ({ status: 200, body });
+
+async function open(hash: string): Promise<{ page: Page; started: unknown[] }> {
+  const started: unknown[] = [];
+  const data = workspace();
+  fixture = await startFixtureKernel({
+    routes: {
+      "GET /status": ok(cannedStatus()),
+      "GET /loomwright/overview": ok({ workspaces: [data] }),
+      "GET /loomwright/workspaces/:id": ok(data),
+      "GET /loomwright/workspaces/:id/requirements": ok(LIST),
+      "GET /loomwright/workspaces/:id/requirements/file": ({ query }: { query: Record<string, string> }) => ok({ workspace_id: 1, path: query.path, place: query.place, text: DRAFT }),
+      "POST /loomwright/workspaces/:id/requirements/threads": ({ body }: { body: unknown }) => {
+        started.push(body);
+        return ok({ thread: 3, turn: 5, session: 71 });
+      },
+      "GET /loomwright/requirement-threads/:id": ok(THREAD),
+      "GET /approvals": ok({ approvals: [QUESTION, PUBLISH] }),
+    } as never,
+  });
+  app = await launchApp(fixture.env);
+  const page = await app.firstWindow();
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+  await expect(page.getByTestId("sidebar")).toBeVisible();
+  await page.setViewportSize({ width: 1280, height: 1500 });
+  await page.evaluate((h) => {
+    window.location.hash = h;
+  }, hash);
+  return { page, started };
+}
+
+async function screenshots(page: Page, name: string, testInfo: TestInfo): Promise<void> {
+  const dir = process.env.REQUIREMENTS_SHOTS;
+  if (dir !== undefined) mkdirSync(dir, { recursive: true });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  for (const theme of THEMES) {
+    await page.evaluate((value) => {
+      document.documentElement.dataset.theme = value;
+    }, theme);
+    await expect.poll(() => page.evaluate(() => getComputedStyle(document.documentElement).colorScheme)).toBe(theme);
+    const out = `requirements-${name}-${theme}.png`;
+    const path = dir === undefined ? testInfo.outputPath(out) : join(dir, out);
+    await page.screenshot({ path, fullPage: true, animations: "disabled" });
+    expect(statSync(path).size, `${out} was written`).toBeGreaterThan(1000);
+  }
+}
+
+test("Requirements: the list shows each file's board state, the draft not published, proposed and the conversations", async ({}, testInfo) => {
+  const { page } = await open("#/loomwright/1/requirements");
+  await page.setViewportSize({ width: 1280, height: 2000 });
+  await expect(page.getByTestId("lw-req-summary")).toHaveText("3 requirements · 1 not published · 1 proposed");
+  const rows = page.getByTestId("lw-req-file");
+  await expect(rows.first()).toHaveAttribute("data-path", `${R}/05-tags.md`);
+  await expect(rows.first()).toContainText("Not published");
+  await expect(page.locator(`[data-testid="lw-req-file"][data-path="${R}/03-share-link.md"]`)).toContainText("Changed here, not published");
+  await expect(page.getByTestId("lw-req-thread").first()).toHaveAttribute("data-state", "Waiting on you");
+  // Open one preview, so the screenshot shows rendered markdown.
+  await rows.first().getByRole("button", { name: "Preview" }).click();
+  await expect(rows.first().getByTestId("lw-req-preview").getByRole("heading", { name: "Tag notes" })).toBeVisible();
+  await screenshots(page, "list", testInfo);
+});
+
+test("Requirements: New requirement starts a conversation through its one route and opens it", async ({}, testInfo) => {
+  const { page, started } = await open("#/loomwright/1/requirements");
+  await page.getByTestId("lw-req-new-open").click();
+  await page.getByTestId("lw-req-new-text").fill("Let people tag notes and filter by tag");
+  await screenshots(page, "new", testInfo);
+  await page.getByTestId("lw-req-start").click();
+  await expect(page.getByTestId("lw-req-thread-view")).toHaveAttribute("data-thread", "3");
+  expect(started).toEqual([{ text: "Let people tag notes and filter by tag", brainstorm: true }]);
+});
+
+test("Requirements: a conversation shows the replies, its question and its publish card, and the draft", async ({}, testInfo) => {
+  const { page } = await open("#/loomwright/1/requirements?thread=3");
+  await page.setViewportSize({ width: 1280, height: 2600 });
+  await expect(page.getByTestId("lw-req-thread-title")).toHaveText("Let people tag notes and filter by tag");
+  await expect(page.getByTestId("lw-req-turn")).toHaveCount(2);
+  await expect(page.getByTestId("lw-req-reply").first().locator("strong")).toHaveText("free-form tags with a filter bar");
+  const cards = page.getByTestId("lw-req-cards");
+  await expect(cards).toContainText("Should a note's tags have a limit?");
+  await expect(cards).toContainText("meta-publish");
+  const draft = page.getByTestId("lw-req-thread-file");
+  await expect(draft).toHaveAttribute("data-published", "false");
+  await draft.getByRole("button", { name: "Preview" }).click();
+  await expect(draft.getByRole("heading", { name: "Acceptance criteria" })).toBeVisible();
+  await expect(page.getByTestId("lw-req-send")).toBeVisible();
+  await screenshots(page, "thread", testInfo);
+});
