@@ -3,7 +3,7 @@
 // those as choices. Every picker keeps "Other…", so a value Studio didn't list can still be typed: detection only
 // proposes, the owner picks (invariant 1). When nothing was read (an older kernel, no provider ready, a failed read)
 // the picker is the plain text field it replaced.
-import { type TextareaHTMLAttributes, useEffect, useId, useState } from "react";
+import { type TextareaHTMLAttributes, useEffect, useId, useRef, useState } from "react";
 import type { DetectedModel, DetectResponse, SavedWorkspace, SavedWorkspacesResponse, StudioBridge } from "../../api/contract";
 import { SelectField, TextField } from "../../components/Input/Input";
 
@@ -110,10 +110,19 @@ export function PickField({ label, value, onChange, options, blank, extra = [], 
   const listed = value === "" || options.some((o) => o.value === value) || extra.some((o) => o.value === value);
   const [other, setOther] = useState(!listed);
   const otherId = useId();
-  // A value set from outside (a reset, a refill) that isn't listed opens Other…; a listed one closes it.
+  // The last value this field sent itself. Only a value set from outside (a reset, a refill) moves Other…: unlisted
+  // opens it, listed closes it. The field's own changes never do, so picking Other… (which sends "") keeps it open,
+  // and typing through a listed value ("opus" on the way to "opus-x") doesn't close it under the owner.
+  const own = useRef<string | null>(null);
   useEffect(() => {
-    if (!listed) setOther(true);
-  }, [listed]);
+    if (value === own.current) return;
+    own.current = null;
+    setOther(!listed);
+  }, [value, listed]);
+  const send = (next: string): void => {
+    own.current = next;
+    onChange(next);
+  };
   if (options.length === 0) return <TextField label={label} value={value} onChange={(e) => onChange(e.target.value)} hint={hint} autoComplete="off" data-testid={testId} />;
   return (
     <div className="team-pick">
@@ -124,11 +133,11 @@ export function PickField({ label, value, onChange, options, blank, extra = [], 
         onChange={(e) => {
           if (e.target.value === OTHER) {
             setOther(true);
-            onChange("");
+            send("");
             return;
           }
           setOther(false);
-          onChange(e.target.value);
+          send(e.target.value);
         }}
         data-testid={testId}
       >
@@ -145,7 +154,7 @@ export function PickField({ label, value, onChange, options, blank, extra = [], 
           id={otherId}
           label={`${label}, typed`}
           value={value}
-          onChange={(e) => onChange(e.target.value)}
+          onChange={(e) => send(e.target.value)}
           autoComplete="off"
           data-testid={testId === undefined ? undefined : `${testId}-other`}
         />
