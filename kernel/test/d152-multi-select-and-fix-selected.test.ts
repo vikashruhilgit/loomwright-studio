@@ -15,18 +15,20 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { standingRefusal } from "../src/approvals/standing-answers.js";
-import { decideApproval, getApproval } from "../src/approvals/store.js";
-import { answerLaneQuestion, parseCatalog, setQuestionSettings } from "../src/automate/question-routing.js";
+import { decideApproval, getApproval, requestApproval } from "../src/approvals/store.js";
+import { answerLaneQuestion, answerRunQuestion, parseCatalog, setQuestionSettings } from "../src/automate/question-routing.js";
 import type { CatalogRead } from "../src/automate/question-routing.js";
 import { resetRunFileSweep, wakeManagersOnRunEvents } from "../src/automate/run-events.js";
 import { AUTOMATE_RUN_KEY } from "../src/automate/run-sessions.js";
-import { checkFindings, findingsNote, pickOptions } from "../src/loomwright/answer-picks.js";
+import { MAX_PIECES, checkFindings, findingsNote, pickOptions } from "../src/loomwright/answer-picks.js";
 import { DISMISS_FLAGGED } from "../src/loomwright/dismiss-guard.js";
 import { deliverCardAnswer } from "../src/loomwright/lane-card.js";
 import { answerLane, notifyLaneQuestions } from "../src/loomwright/lane-view.js";
 import { laneInbox, laneQuestionMultiSelect, lanesRootOf } from "../src/loomwright/lanes.js";
 import type { ScriptRun } from "../src/loomwright/lanes.js";
 import { resolvedPath } from "../src/protected-paths.js";
+import { questionAction, questionPayload } from "../src/sessions/owner-question.js";
+import type { OwnerQuestion } from "../src/sessions/owner-question.js";
 import { Store } from "../src/store/index.js";
 import { LIVE_RUN_ID, installRunFiles, makeCheckout } from "./fixtures/loomwright-run-files/harness.js";
 import { writeManagerSettings } from "./fixtures/manager-settings.js";
@@ -64,6 +66,15 @@ describe("D152 picks (pure)", () => {
     expect(pickOptions(["Keep a, b", "Drop c"], "Keep a, b,Drop c", true)).toEqual({ labels: ["Keep a, b", "Drop c"] });
     expect(pickOptions(["a", "b", "a,b"], "a,b", true)).toEqual({ labels: ["a,b"] });
     expect(pickOptions(["a", "b", "a,b", "c"], "a,b,c", true)).toEqual({ error: "ambiguous_option" });
+  });
+
+  it("the cut is bounded: a long text over labels that share commas ends at once, and past MAX_PIECES it is refused", () => {
+    const opts = ["a", "a,a"];
+    const t0 = Date.now();
+    expect(pickOptions(opts, Array(60).fill("a").join(","), true)).toEqual({ error: "ambiguous_option" });
+    expect(pickOptions(opts, `${Array(60).fill("a").join(",")},zz`, true)).toEqual({ error: "not_an_option" });
+    expect(Date.now() - t0).toBeLessThan(1000);
+    expect(pickOptions(opts, Array(MAX_PIECES + 1).fill("a").join(","), true)).toMatchObject({ error: "not_an_option" });
   });
 
   it("a single-select answer is one label, unchanged: a list of two is refused", () => {
@@ -305,3 +316,19 @@ describe("card #243 replayed: L3's AUT-DISMISS with Fix selected (run automate-2
     });
   });
 });
+
+describe("an answer names one Fix selected's drafts, never two", () => {
+  it("a card asking AUT-DISMISS twice, both answered Fix selected, is refused before anything is decided", () => {
+    const BRIEF = ".supervisor/jobs/in-progress/brief.md";
+    mkdirSync(join(checkout, ".supervisor", "jobs", "in-progress"), { recursive: true });
+    writeFileSync(join(checkout, BRIEF), "findings 1-3 are in scope\n");
+    const q = (text: string): OwnerQuestion => ({ question: text, header: "AUT-DISMISS", multiSelect: false, options: DISMISS_OPTIONS.map((label) => ({ label, description: "" })) });
+    const two = [q(CARD_243.replace("needs your ruling: ", "")), q(`Second batch: ${CARD_243.replace("needs your ruling: ", "")}`)];
+    const id = requestApproval(store, { agent: MANAGER, sessionId: coord, action: questionAction(two), payload: questionPayload(two), source: "rail" }, T0).id;
+    const out = answerRunQuestion(store, manager(), { approval_id: id, answers: ["Fix selected on this PR", "Fix selected on this PR"], findings: [1, 2], citations: [{ file: BRIEF, quote: "findings 1-3 are in scope" }] }, CATALOG, T1);
+    expect(out).toMatchObject({ ok: false, error: "invalid_input" });
+    expect((out as { message: string }).message).toContain("only one part of an answer can be");
+    expect(getApproval(store, id)).toMatchObject({ status: "pending" });
+  });
+});
+

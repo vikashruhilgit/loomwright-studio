@@ -79,20 +79,34 @@ export function checkFindings(question: string, given: unknown, note: string | u
 
 export type PicksResult = { readonly labels: readonly string[] } | { readonly error: "not_an_option" | "ambiguous_option" | "one_option" | "repeated_option"; readonly message?: string };
 
+/** The most comma-separated pieces one multi-select text is cut into: an ask offers a few labels, never dozens. */
+export const MAX_PIECES = 64;
+
 /**
- * Every way to cut `value` at its commas into `options` (each piece trimmed of spaces, compared as `pickOption` does), as
- * Loomwright's `_lanes_validate_answers` cuts a multi-select answer. Pure.
+ * Up to two ways to cut `pieces` (a text split at its commas) into `options` (each piece run trimmed of spaces, compared
+ * as `pickOption` does), as Loomwright's `_lanes_validate_answers` cuts a multi-select answer: none, one, or two
+ * (ambiguous; a third is never looked for). Memoized by position, so it is polynomial in the pieces. Pure.
  */
 function cuts(options: readonly string[], pieces: readonly string[]): string[][] {
-  if (pieces.length === 0) return [[]];
-  const out: string[][] = [];
-  for (let k = 1; k <= pieces.length; k++) {
-    const head = pieces.slice(0, k).join(",").trim();
-    const picked = head === "" ? undefined : pickOption(options, head);
-    if (picked === undefined || "error" in picked) continue;
-    for (const rest of cuts(options, pieces.slice(k))) out.push([picked.label, ...rest]);
-  }
-  return out;
+  const memo = new Map<number, string[][]>();
+  const from = (i: number): string[][] => {
+    if (i === pieces.length) return [[]];
+    const known = memo.get(i);
+    if (known !== undefined) return known;
+    const out: string[][] = [];
+    for (let k = i + 1; k <= pieces.length && out.length < 2; k++) {
+      const head = pieces.slice(i, k).join(",").trim();
+      const picked = head === "" ? undefined : pickOption(options, head);
+      if (picked === undefined || "error" in picked) continue;
+      for (const rest of from(k)) {
+        out.push([picked.label, ...rest]);
+        if (out.length >= 2) break;
+      }
+    }
+    memo.set(i, out);
+    return out;
+  };
+  return from(0);
 }
 
 /**
@@ -118,7 +132,9 @@ export function pickOptions(options: readonly string[], given: string | readonly
   const whole = pickOption(options, given);
   if (!("error" in whole)) return { labels: [whole.label] };
   if (!multiSelect || !given.includes(",")) return whole;
-  const found = cuts(options, given.split(","));
+  const pieces = given.split(",");
+  if (pieces.length > MAX_PIECES) return { error: "not_an_option", message: `at most ${MAX_PIECES} comma-separated pieces` };
+  const found = cuts(options, pieces);
   if (found.length > 1) return { error: "ambiguous_option" };
   const only = found[0];
   if (only === undefined) return { error: "not_an_option" };

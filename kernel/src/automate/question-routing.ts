@@ -788,6 +788,10 @@ interface FixSelected {
  */
 function fixSelectedOf(parts: readonly { readonly kind: string; readonly question: string }[], labels: readonly string[], input: { readonly findings?: readonly number[]; readonly note?: string }): FixSelected | ManagerResult {
   const index = parts.findIndex((p, i) => picksFindings(p.kind, labels[i] as string));
+  // One note goes with an answer (a lane-answer carries one), so only one part can name its drafts in it.
+  if (parts.filter((p, i) => picksFindings(p.kind, labels[i] as string)).length > 1) {
+    return no("invalid_input", `only one part of an answer can be "${FIX_SELECTED_LABEL}": its draft numbers are the answer's one note. Escalate with your recommendation`);
+  }
   if (index < 0) return input.findings === undefined ? { index } : no("invalid_input", `findings go only with "${FIX_SELECTED_LABEL}" on an AUT-DISMISS question`);
   const checked = checkFindings((parts[index] as { question: string }).question, input.findings, input.note);
   if ("error" in checked) return no(checked.error, checked.message);
