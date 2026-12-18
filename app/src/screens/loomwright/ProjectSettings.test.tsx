@@ -9,7 +9,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, describe, expect, it } from "vitest";
 import type { ManagerAnswer, ProjectQuestionSettingsResponse, RosterEntry, RunQueueResponse } from "../../api/contract";
 import { type FakeBridge, fakeBridge, ok } from "../../store/fake-bridge";
-import { ProjectSettingsTab, kindRows, wholeOrEmpty } from "./ProjectSettings";
+import { MANAGER_ABOUT, ProjectSettingsTab, kindRows, wholeOrEmpty } from "./ProjectSettings";
 import { refused, workspace } from "./test-fixtures";
 
 afterEach(cleanup);
@@ -107,6 +107,13 @@ describe("Run settings", () => {
     // D139: one picker, "No Manager" first, then every crew member but Wright; the action shows once the pick differs.
     await waitFor(() => expect(Array.from(pick.options).map((o) => o.value)).toEqual(["", "lw-manager", "quiet"]));
     expect(pick.value).toBe("");
+    // D139: the Manager row has its About like every row: what the slot is and what the kernel checks.
+    const about = screen.getByTestId("loomwright-settings-manager-about");
+    const body = document.getElementById(about.getAttribute("aria-controls") ?? "") as HTMLElement;
+    expect(body.hidden).toBe(true);
+    expect(body.textContent).toBe(MANAGER_ABOUT);
+    fireEvent.click(about);
+    expect(body.hidden).toBe(false);
     expect(screen.getByTestId("loomwright-settings-manager-clear").closest("[data-shown]")?.getAttribute("data-shown")).toBe("false");
     fireEvent.change(pick, { target: { value: "quiet" } });
     expect(screen.getByTestId("loomwright-settings-manager-set").closest("[data-shown]")?.getAttribute("data-shown")).toBe("true");

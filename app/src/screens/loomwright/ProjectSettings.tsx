@@ -126,7 +126,7 @@ function ManagerPicker({ api, workspace, pollMs }: Pick<TabProps, "api" | "works
   };
   if (manager.read.lastOk === undefined) {
     const latest = manager.read.latest;
-    return <SettingRow title="Manager" testId="loomwright-settings-manager-row" status={<Note testId="loomwright-settings-manager-state">{latest === undefined || latest.kind === "ok" ? "Reading the Manager…" : `The Manager can't be read: ${replyProblem("GET /loomwright/workspaces/:id/manager", latest)}.`}</Note>} />;
+    return <SettingRow title="Manager" testId="loomwright-settings-manager-row" status={<Note testId="loomwright-settings-manager-state">{latest === undefined || latest.kind === "ok" ? "Reading the Manager…" : `The Manager can't be read: ${replyProblem("GET /loomwright/workspaces/:id/manager", latest)}.`}</Note>} about={MANAGER_ABOUT} />;
   }
   const stored = current ?? NO_MANAGER;
   const choice = picked !== null && (picked === NO_MANAGER || crew.some((a) => a.id === picked)) ? picked : stored;
@@ -148,6 +148,7 @@ function ManagerPicker({ api, workspace, pollMs }: Pick<TabProps, "api" | "works
           ))}
         </SelectField>
       }
+      about={MANAGER_ABOUT}
       actionShown={changed || busy}
       action={
         choice === NO_MANAGER ? (
@@ -170,6 +171,10 @@ function ManagerPicker({ api, workspace, pollMs }: Pick<TabProps, "api" | "works
     </SettingRow>
   );
 }
+
+/** D139: the Manager row's About, from what the slot does here (lq2, lq3, D56). Plain text so a test can read it whole. */
+export const MANAGER_ABOUT =
+  "The Manager is the crew member that runs this project's automation: it answers the kinds of run questions you tick below, and its page runs start as its own sessions, on its own model and limits. Any crew member but Wright can fill the slot. Studio checks the member's charter first and refuses one whose charter grants what a Manager may not, naming what it grants. Without a Manager, Start is off on the Queue tab.";
 
 /** The Manager picker's value for "no Manager". A crew member's id is never empty. */
 const NO_MANAGER = "";
