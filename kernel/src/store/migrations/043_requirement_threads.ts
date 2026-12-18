@@ -14,7 +14,7 @@ import type { Migration } from "./types.js";
  * (invariant 1). Creates no SQL trigger. Safe to re-run: `IF NOT EXISTS` throughout.
  */
 export const requirementThreads: Migration = {
-  version: 42,
+  version: 43,
   name: "requirement_threads",
   up: (db: Database.Database) => {
     db.exec(`

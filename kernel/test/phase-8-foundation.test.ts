@@ -669,7 +669,7 @@ describe("migration 20: phase_8_foundation", () => {
 
   it("creates repo_policies, pr_tracks and mcp_connections with exactly the requirement's columns", () => {
     const store = open();
-    expect(store.appliedMigrations().map((m) => [m.version, m.name]).at(-1)).toEqual([42, "requirement_threads"]);
+    expect(store.appliedMigrations().map((m) => [m.version, m.name]).at(-1)).toEqual([43, "requirement_threads"]);
     expect(columnsOf(store, "repo_policies")).toEqual(["id", "repo", "policy_kind", "required_reviews", "trust_unprotected", "detected_json", "set_by", "set_at"]);
     expect(columnsOf(store, "pr_tracks")).toEqual([
       "id",
@@ -712,7 +712,7 @@ describe("migration 20: phase_8_foundation", () => {
     db.close();
 
     const rerun = open();
-    expect(rerun.appliedMigrations().map((m) => [m.version, m.name]).at(-1)).toEqual([42, "requirement_threads"]);
+    expect(rerun.appliedMigrations().map((m) => [m.version, m.name]).at(-1)).toEqual([43, "requirement_threads"]);
     expect(rerun.prepare("SELECT repo, policy_kind, required_reviews, trust_unprotected FROM repo_policies").all()).toEqual([{ repo: "acme/widgets", policy_kind: "reviews", required_reviews: 2, trust_unprotected: 0 }]);
     expect(rerun.prepare("SELECT repo, number, approvals, merged_by_gate FROM pr_tracks").all()).toEqual([{ repo: "acme/widgets", number: 7, approvals: 0, merged_by_gate: 0 }]);
     expect(rerun.prepare("SELECT kind, status FROM mcp_connections").all()).toEqual([{ kind: "jira", status: "connected" }]);

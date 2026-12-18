@@ -99,7 +99,7 @@ describe("migration 19: connector_app (AC7)", () => {
     v18.close();
 
     const store = open();
-    expect(store.appliedMigrations().map((m) => [m.version, m.name]).at(-1)).toEqual([42, "requirement_threads"]);
+    expect(store.appliedMigrations().map((m) => [m.version, m.name]).at(-1)).toEqual([43, "requirement_threads"]);
     expect(store.prepare("SELECT account_login, permissions_json, reachable_repos_json, verified_at, permissions_source, permissions_declared_at, method, app_slug, installation_id FROM connectors").all()).toEqual([
       {
         account_login: "someone",
@@ -144,7 +144,7 @@ describe("migration 19: connector_app (AC7)", () => {
     db.close();
 
     const rerun = open();
-    expect(rerun.appliedMigrations().map((m) => [m.version, m.name]).at(-1)).toEqual([42, "requirement_threads"]);
+    expect(rerun.appliedMigrations().map((m) => [m.version, m.name]).at(-1)).toEqual([43, "requirement_threads"]);
     expect(rerun.prepare("SELECT method, app_slug, installation_id FROM connectors").all()).toEqual([
       { method: "app", app_slug: "studio-reader", installation_id: 12345 },
     ]);

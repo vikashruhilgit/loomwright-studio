@@ -347,7 +347,7 @@ describe("migration 17: phase_6_foundation (AC1)", () => {
 
   it("on a fresh store creates connectors and draft_outputs with exactly their columns, and adds playbooks.mode / mode_set_by and playbook_runs.item_ref / item_revision", () => {
     const store = open();
-    expect(store.appliedMigrations().map((m) => [m.version, m.name]).at(-1)).toEqual([42, "requirement_threads"]);
+    expect(store.appliedMigrations().map((m) => [m.version, m.name]).at(-1)).toEqual([43, "requirement_threads"]);
     // Migration 17's columns, then the two migration 18 adds, then the three migration 19 adds at the end.
     expect(columnsOf(store, "connectors")).toEqual([
       "id",
@@ -425,7 +425,7 @@ describe("migration 17: phase_6_foundation (AC1)", () => {
     expect(before.tables).not.toContain("draft_outputs");
 
     const store = open();
-    expect(store.appliedMigrations().map((m) => [m.version, m.name]).at(-1)).toEqual([42, "requirement_threads"]);
+    expect(store.appliedMigrations().map((m) => [m.version, m.name]).at(-1)).toEqual([43, "requirement_threads"]);
     expect(store.prepare("SELECT mode, mode_set_by FROM playbooks WHERE id = 1").get()).toEqual({ mode: "draft", mode_set_by: null });
     expect(store.prepare("SELECT item_ref, item_revision FROM playbook_runs WHERE id = 1").get()).toEqual({ item_ref: null, item_revision: null });
     store.close();
@@ -448,8 +448,8 @@ describe("migration 17: phase_6_foundation (AC1)", () => {
       // and migration 26 (auth_provider_rejection, tested in auth.test.ts and sessions.test.ts) auth_providers.rejected_at / rejected_fingerprint only,
       // and migration 27 (loomwright_cockpit, its own tests in store.test.ts) its three loomwright_* tables and their primary-key indexes,
       // and migration 30 (automate_run_queue, lq1) its one automate_run_order table, migration 31 (project_crew, lq2) loomwright_project_crew,
-      // migration 32 (project_question_settings, lq3) project_question_settings, migration 33 (lane_runs, lq8) its four lane_* tables and lane_usage's index, migration 34 (events_read_index) its two events indexes, migration 38 (messaging_gateway) its five gateway_* tables and their indexes, migration 41 (standing_answers, D120) its one table and its live index, migration 42 (requirement_threads, D135) its two requirement_* tables and their indexes, plus SQLite's internal sqlite_sequence (loomwright_action_runs.id is the store's first AUTOINCREMENT key).
-      const phase8 = (o: { name: string }): boolean => /repo_policies|pr_tracks|mcp_connections|brain_threads|brain_message_threads|saved_workspaces|loomwright_(report_results|action_modes|action_runs)|automate_run_order|loomwright_project_crew|project_question_settings|lane_(runs|usage|log_reads|sessions)|^sqlite_sequence$|events_by_session_kind_id|events_trigger_miss_by_trigger|^gateway_|^sqlite_autoindex_gateway_|^standing_answers|^requirement_(threads|turns|relays)/.test(o.name);
+      // migration 32 (project_question_settings, lq3) project_question_settings, migration 33 (lane_runs, lq8) its four lane_* tables and lane_usage's index, migration 34 (events_read_index) its two events indexes, migration 38 (messaging_gateway) its five gateway_* tables and their indexes, migration 41 (standing_answers, D120) its one table and its live index, migration 42 (events_by_kind_index, D142) its one events index, migration 43 (requirement_threads, D135) its three requirement_* tables and their indexes, plus SQLite's internal sqlite_sequence (loomwright_action_runs.id is the store's first AUTOINCREMENT key).
+      const phase8 = (o: { name: string }): boolean => /repo_policies|pr_tracks|mcp_connections|brain_threads|brain_message_threads|saved_workspaces|loomwright_(report_results|action_modes|action_runs)|automate_run_order|loomwright_project_crew|project_question_settings|lane_(runs|usage|log_reads|sessions)|^sqlite_sequence$|events_by_session_kind_id|events_trigger_miss_by_trigger|events_by_kind_id|^gateway_|^sqlite_autoindex_gateway_|^standing_answers|^requirement_(threads|turns|relays)/.test(o.name);
       const after = objectsOf(db).filter((o) => !phase8(o));
       expect(after.filter((o) => named(o) && !altered(o))).toEqual(before.objects.filter((o) => !altered(o)));
       expect(after.filter((o) => !named(o)).map((o) => [o.type, o.name])).toEqual([
@@ -482,7 +482,7 @@ describe("migration 17: phase_6_foundation (AC1)", () => {
     db.exec("DELETE FROM schema_migrations WHERE version >= 17");
     db.close();
     const rerun = open();
-    expect(rerun.appliedMigrations().map((m) => [m.version, m.name]).at(-1)).toEqual([42, "requirement_threads"]);
+    expect(rerun.appliedMigrations().map((m) => [m.version, m.name]).at(-1)).toEqual([43, "requirement_threads"]);
     rerun.close();
     expect(snap()).toEqual(before);
   });

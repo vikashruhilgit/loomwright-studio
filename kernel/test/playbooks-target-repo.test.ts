@@ -96,7 +96,7 @@ describe("migration 25: playbooks.target_repo (AC1)", () => {
     expect(migrations.at(-16)).toBe(loomwrightCockpit);
     expect(migrations.at(-15)).toBe(loomwrightModeReset);
     expect([playbookTargetRepo.version, playbookTargetRepo.name]).toEqual([25, "playbook_target_repo"]);
-    expect(store.appliedMigrations().map((m) => [m.version, m.name]).at(-1)).toEqual([42, "requirement_threads"]);
+    expect(store.appliedMigrations().map((m) => [m.version, m.name]).at(-1)).toEqual([43, "requirement_threads"]);
     const cols = columnsOf(store);
     expect(cols.at(-4)).toBe("target_repo"); // migration 29 adds archived_at after it, migration 37 the pr_claim pair
     expect(cols).not.toContain("target_repo_set_by");
