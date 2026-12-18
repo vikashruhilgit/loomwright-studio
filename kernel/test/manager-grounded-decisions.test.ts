@@ -322,7 +322,7 @@ describe("3. escalate as a card (approval_id null, notification 402)", () => {
     expect(display).toContain(`Recommendation: ${input.recommendation}\n`);
     expect(display).toContain("Approve: the kernel sends the Manager's recommendation to the run as your reply, and the run goes on.");
     expect(display).toContain("Deny: nothing is sent");
-    expect(display).toContain("The question, as session 600's last words put it:");
+    expect(display).toContain("The question, as session 600's last words put it (in plain words: Studio leaves out commands, file paths and tool names):");
     expect(display).toContain("Wave 6 conflicts on L18.");
     // What was shortened says so.
     expect(display).toContain("(cut)");
