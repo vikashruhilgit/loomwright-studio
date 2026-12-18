@@ -25,10 +25,15 @@ function kernel(first: LaneLimitResponse): FakeBridge & { state: { view: LaneLim
 const mount = (fake: FakeBridge) => render(<LaneLimit api={fake.bridge} pollMs={10_000} />);
 
 describe("words", () => {
-  it("says unset is no limit, a set limit applies across all runs, and what is running now", () => {
-    expect(laneLimitLine(view(null))).toBe("Not set: no limit on lanes across runs; each run keeps its own --parallel.");
-    expect(laneLimitLine(view(3, { at: "t", in_flight: 3, held: [], unread: [] }))).toBe("3 lanes at once, across all runs. 3 lanes are running now.");
-    expect(laneLimitLine(view(1, { at: "t", in_flight: null, held: [], unread: [] }))).toBe("1 lane at once, across all runs. The lanes running now can't be read.");
+  // D139: the box shows the limit, so the status says only what it doesn't: no limit, and what is running now. No flag.
+  it("says unset is no limit, and what is running now, without repeating the box or naming --parallel", () => {
+    expect(laneLimitLine(view(null))).toBe("No limit.");
+    expect(laneLimitLine(view(null, { at: "t", in_flight: 3, held: [], unread: [] }))).toBe("No limit. 3 lanes are running now.");
+    expect(laneLimitLine(view(3, { at: "t", in_flight: 3, held: [], unread: [] }))).toBe("3 lanes are running now.");
+    expect(laneLimitLine(view(3, { at: "t", in_flight: 1, held: [], unread: [] }))).toBe("1 lane is running now.");
+    expect(laneLimitLine(view(3))).toBe("The lanes running now aren't read yet.");
+    expect(laneLimitLine(view(1, { at: "t", in_flight: null, held: [], unread: [] }))).toBe("The lanes running now can't be read.");
+    for (const v of [view(null), view(3, { at: "t", in_flight: 3, held: [], unread: [] })]) expect(laneLimitLine(v)).not.toMatch(/--parallel/);
     expect(laneLimitLine({ limit: { state: "invalid", lanes_at_once: null, reason: "bad" }, max: 32, seen: null })).toMatch(/can't be read, so no lane is held/);
   });
 });
@@ -54,13 +59,28 @@ describe("the lane limit control", () => {
     mount(fake);
     const box = (await screen.findByTestId("loomwright-lane-limit-input")) as HTMLInputElement;
     const save = screen.getByTestId("loomwright-lane-limit-save") as HTMLButtonElement;
+    const shown = (): string | null | undefined => save.closest("[data-shown]")?.getAttribute("data-shown");
     expect(save.disabled).toBe(true);
+    expect(shown()).toBe("false");
+    expect(box.placeholder).toBe("No limit");
     fireEvent.change(box, { target: { value: "33" } });
     expect(save.disabled).toBe(true);
+    // D139: an out-of-range value shows its error, never a dead Save; a valid change shows Save.
+    expect(shown()).toBe("false");
     fireEvent.change(box, { target: { value: "4" } });
+    expect(shown()).toBe("true");
     expect(fake.state.sent).toEqual([]);
     fireEvent.click(save);
-    await waitFor(() => expect(screen.getByTestId("loomwright-lane-limit-now").textContent).toBe("4 lanes at once, across all runs."));
+    await waitFor(() => expect(screen.getByTestId("loomwright-lane-limit").getAttribute("data-state")).toBe("set"));
+    expect(box.value).toBe("4");
+    expect(screen.getByTestId("loomwright-lane-limit-now").textContent).toBe("The lanes running now aren't read yet.");
+    // The same number written differently ("04", " 4") is no change: no Save, shown or disabled, and Enter sends nothing.
+    for (const same of ["04", " 4 "]) {
+      fireEvent.change(box, { target: { value: same } });
+      expect(shown(), same).toBe("false");
+      fireEvent.submit(box.closest("form") as HTMLFormElement);
+    }
+    expect(fake.state.sent).toEqual([{ lanes_at_once: 4 }]);
     fireEvent.change(box, { target: { value: "" } });
     fireEvent.click(save);
     await waitFor(() => expect(fake.state.sent).toEqual([{ lanes_at_once: 4 }, { lanes_at_once: null }]));

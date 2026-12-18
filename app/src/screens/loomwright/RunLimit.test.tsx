@@ -6,7 +6,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { afterEach, describe, expect, it } from "vitest";
 import type { RunQueueResponse } from "../../api/contract";
 import { type FakeBridge, fakeBridge, ok } from "../../store/fake-bridge";
-import { RUN_LIMIT_LINK, RunLimit, runLimitLine } from "./RunLimit";
+import { RUN_LIMIT_LINK, RunLimit, runLimitLine, runLimitStatus } from "./RunLimit";
 import { refused } from "./test-fixtures";
 
 afterEach(cleanup);
@@ -24,6 +24,9 @@ const mount = (fake: FakeBridge) => render(<RunLimit api={fake.bridge} pollMs={1
 const input = (): HTMLInputElement => screen.getByTestId("loomwright-run-limit-input");
 const saveButton = (): HTMLButtonElement => screen.getByTestId("loomwright-run-limit-save");
 const now = (): string | null => screen.getByTestId("loomwright-run-limit-now").textContent;
+const row = (): HTMLElement => screen.getByTestId("loomwright-run-limit");
+// D139: the action slot keeps its place; its Save shows only while the box differs from the stored limit.
+const saveShown = (): string | null | undefined => saveButton().closest("[data-shown]")?.getAttribute("data-shown");
 
 describe("words", () => {
   it("says every state applies across every project, and an unreadable file is one at a time", () => {
@@ -33,20 +36,42 @@ describe("words", () => {
     expect(runLimitLine({ state: "invalid", runs_at_once: null, effective: 1 })).toBe("The run limit file can't be read, so runs start one at a time, across every project.");
     expect(RUN_LIMIT_LINK).toBe("#/loomwright");
   });
+
+  it("D139: the row's status says what the box doesn't: unset or unreadable, and what is running and waiting now", () => {
+    const running = [{ session_id: 1, agent: "lw-manager", checkout: "/a" }];
+    expect(runLimitStatus(limitQueue(null))).toBe("Not set, so one at a time. None running now.");
+    expect(runLimitStatus(limitQueue(2))).toBe("None running now.");
+    expect(runLimitStatus({ ...limitQueue(2), running })).toBe("1 running now.");
+    expect(runLimitStatus({ ...limitQueue(2), running, queued: [{} as RunQueueResponse["queued"][number], {} as RunQueueResponse["queued"][number]] })).toBe("1 running now, 2 waiting to start.");
+    expect(runLimitStatus({ ...limitQueue(null), queued: [{} as RunQueueResponse["queued"][number]] })).toBe("Not set, so one at a time. None running now, 1 waiting to start.");
+    expect(runLimitStatus({ ...limitQueue(null), limit: { state: "invalid", runs_at_once: null, effective: 1 } })).toBe("The run limit file can't be read, so runs start one at a time. None running now.");
+  });
 });
 
 describe("the overview's run limit", () => {
   it("is a machine section that says it applies to every project, and reads unset as one at a time", async () => {
     mount(kernel());
     const section = screen.getByRole("region", { name: "Runs at once" });
-    // D130: the row's title is "Runs at once"; its state line and its explanation (behind About) say it is machine-wide.
+    // D130, D139: the row's title is "Runs at once"; its explanation (behind About, beside the title) says it is machine-wide.
     expect(section.querySelector("h3")?.textContent).toBe("Runs at once");
-    expect(section.querySelector("details.loomwright-about")?.contains(screen.getByTestId("loomwright-run-limit-help"))).toBe(true);
+    const about = screen.getByTestId("loomwright-run-limit-about");
+    expect(about.getAttribute("aria-expanded")).toBe("false");
+    const body = document.getElementById(about.getAttribute("aria-controls") ?? "");
+    expect(body?.contains(screen.getByTestId("loomwright-run-limit-help"))).toBe(true);
+    expect(body?.hidden).toBe(true);
+    fireEvent.click(about);
+    expect(about.getAttribute("aria-expanded")).toBe("true");
+    expect(body?.hidden).toBe(false);
+    expect(body?.textContent).toMatch(/1 to 32; empty is one at a time\./);
     expect(screen.getByTestId("loomwright-run-limit-help").textContent).toMatch(/It applies to every project; no project has its own\./);
     expect(screen.getByTestId("loomwright-run-limit-help").textContent).toMatch(/not Loomwright's --limit/);
-    await waitFor(() => expect(now()).toBe("Not set: one run at a time, across every project."));
+    await waitFor(() => expect(now()).toBe("Not set, so one at a time. None running now."));
     expect(input().value).toBe("");
+    expect(input().placeholder).toBe("One at a time");
     expect(saveButton().disabled).toBe(true);
+    expect(saveShown()).toBe("false");
+    fireEvent.change(input(), { target: { value: "2" } });
+    expect(saveShown()).toBe("true");
   });
 
   it("sets and clears the limit through the owner route, refusing anything outside 1 to 32", async () => {
@@ -62,17 +87,29 @@ describe("the overview's run limit", () => {
     for (const bad of ["0", "33", "2.5", "x"]) {
       fireEvent.change(input(), { target: { value: bad } });
       expect(saveButton().disabled, bad).toBe(true);
+      // D139: a value that can't be saved shows its error, never a dead Save.
+      expect(saveShown(), bad).toBe("false");
     }
     expect(screen.getByText("A whole number from 1 to 32, or empty.")).toBeTruthy();
     fireEvent.change(input(), { target: { value: "32" } });
     expect(saveButton().disabled).toBe(false);
     fireEvent.change(input(), { target: { value: "3" } });
     fireEvent.click(saveButton());
-    await waitFor(() => expect(now()).toBe("3 runs at once, across every project."));
+    await waitFor(() => expect(row().getAttribute("data-state")).toBe("set"));
+    expect(now()).toBe("None running now.");
+    expect(input().value).toBe("3");
+    // The same number written differently ("03", " 3") is no change: no Save, shown or disabled, and Enter sends nothing.
+    for (const same of ["03", " 3 "]) {
+      fireEvent.change(input(), { target: { value: same } });
+      expect(saveShown(), same).toBe("false");
+      fireEvent.submit(input().closest("form") as HTMLFormElement);
+    }
+    expect(sent).toEqual([{ runs_at_once: 3 }]);
+    expect(saveShown()).toBe("false");
     fireEvent.change(input(), { target: { value: "" } });
     fireEvent.click(saveButton());
     await waitFor(() => expect(sent).toEqual([{ runs_at_once: 3 }, { runs_at_once: null }]));
-    await waitFor(() => expect(now()).toBe("Not set: one run at a time, across every project."));
+    await waitFor(() => expect(now()).toBe("Not set, so one at a time. None running now."));
   });
 
   it("shows a refused save in words and keeps the owner's edit over a re-read that changed the stored value", async () => {
@@ -88,7 +125,8 @@ describe("the overview's run limit", () => {
     fireEvent.change(input(), { target: { value: "4" } });
     fireEvent.click(saveButton());
     expect((await screen.findByTestId("loomwright-run-limit-problem")).textContent).toBe("Try again");
-    await waitFor(() => expect(now()).toBe("3 runs at once, across every project."));
+    await waitFor(() => expect(row().getAttribute("data-state")).toBe("set"));
+    expect(now()).toBe("None running now.");
     await act(async () => undefined);
     expect(input().value).toBe("4");
   });
@@ -116,7 +154,8 @@ describe("the overview's run limit", () => {
     expect(saveButton().disabled).toBe(true);
     fireEvent.change(input(), { target: { value: "5" } });
     act(() => (land as unknown as () => void)());
-    await waitFor(() => expect(now()).toBe("3 runs at once, across every project."));
+    await waitFor(() => expect(row().getAttribute("data-state")).toBe("set"));
+    expect(now()).toBe("None running now.");
     await act(async () => undefined);
     expect(input().value).toBe("5");
     expect(saveButton().disabled).toBe(false);

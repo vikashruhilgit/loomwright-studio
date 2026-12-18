@@ -40,7 +40,7 @@
 }
 .health-stats {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: var(--space-3);
 }
 .health-stat,
@@ -253,55 +253,83 @@
 .health-storage th:nth-child(3) {
   width: auto;
 }
-/* D133: Disk free is a full-width card under the three stats, the way in to the disk detail page: the headline and
-   bar, then each volume, then the link at its right edge. */
-.health-stat-disk {
-  grid-column: 1 / -1;
-  display: grid;
-  grid-template-columns: minmax(180px, 1fr) minmax(0, 2fr) auto;
+/* D139: Disk free is a card like the other three: label, figure, bar, quiet line. Beside its label, About (the same
+   toggle as a Loomwright setting's) and a compact Details link to the disk detail page (D133). */
+.health-stat-head {
+  display: flex;
   align-items: center;
-  gap: var(--space-5);
+  gap: var(--space-2);
+  margin-bottom: var(--space-1);
 }
-.health-stat-disk .health-bar {
-  max-width: 280px;
-  margin-bottom: 0;
+.health-stat-head > .health-label {
+  margin: 0;
 }
-.health-disk-volumes {
+.health-about-toggle,
+.health-details-link {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 0 var(--space-1);
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: none;
+  cursor: pointer;
+  font-family: var(--type-caption-family);
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-line);
+  text-decoration: none;
+}
+.health-about-toggle {
+  color: var(--ink-tertiary);
+}
+.health-about-toggle:hover,
+.health-about-toggle[aria-expanded="true"] {
+  color: var(--ink-secondary);
+}
+.health-details-link {
+  margin-left: auto;
+  color: var(--accent);
+}
+.health-details-link:hover {
+  text-decoration: underline;
+}
+.health-about-toggle:focus-visible,
+.health-details-link:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.health-about-glyph {
+  flex: none;
+}
+.health-stat-disk .health-detail + .health-detail {
+  margin-top: var(--space-1);
+}
+.health-stat-about {
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
-  min-width: 0;
+  margin-top: var(--space-3);
+  padding: var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--surface-sunken);
 }
-.health-disk-volumes .health-detail {
-  max-width: 64ch;
+.health-stat-about[hidden] {
+  display: none;
 }
 .health-disk-mount {
   font-size: var(--type-caption-size);
   color: var(--ink-secondary);
+  overflow-wrap: anywhere;
 }
 .health-glyph {
   flex: none;
   width: 14px;
   height: 14px;
 }
-.health-disk-link {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  max-width: 22ch;
-  padding: var(--space-2) var(--space-3);
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius-md);
-  font-size: var(--type-body-size);
-  line-height: var(--type-body-line);
-  font-weight: var(--type-label-weight);
-  text-decoration: none;
-}
-.health-disk-link:hover {
-  background: var(--surface-sunken);
-}
 .health-disk-link-glyph {
   flex: none;
+  width: 12px;
+  height: 12px;
   transform: rotate(180deg);
 }
 
@@ -444,10 +472,11 @@
 }
 @media (max-width: 900px) {
   .health-stats {
-    grid-template-columns: minmax(0, 1fr);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .health-stat-disk {
+}
+@media (max-width: 560px) {
+  .health-stats {
     grid-template-columns: minmax(0, 1fr);
-    gap: var(--space-3);
   }
 }

@@ -236,7 +236,9 @@ test("Run settings: When a merge overlaps a live lane, Loomwright's default show
   const form = page.getByTestId("loomwright-settings-overlap");
   await expect(form).toHaveAttribute("data-mode", "warn");
   await expect(form.getByTestId("loomwright-settings-overlap-save")).toBeDisabled();
-  await page.getByTestId("loomwright-settings-overlap-mode-refuse").check();
+  await expect(form.getByTestId("loomwright-settings-overlap-save")).toBeHidden();
+  await page.getByTestId("loomwright-settings-overlap-mode").selectOption("refuse");
+  await expect(form.getByTestId("loomwright-settings-overlap-save")).toBeVisible();
   await expect(form.getByTestId("loomwright-settings-overlap-unsaved")).toBeVisible();
   expect(fixture?.requests.some((r) => r.method === "PUT")).toBe(false);
   await screenshots(page, "settings", testInfo, "loomwright-settings-overlap");
