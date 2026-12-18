@@ -701,6 +701,11 @@ export interface DecisionInput {
    * own option labels (18.17.0, `_lanes_validate_answers`), so a typed answer could never reach the lane.
    */
   readonly other?: unknown;
+  /**
+   * D152: per question text, the draft numbers an AUT-DISMISS "Fix selected on this PR" pick fixes. Checked with the
+   * answers (`checkOwnerAnswers`), which make that question's note those numbers (Loomwright reads them there).
+   */
+  readonly findings?: unknown;
   /** D65: the channel an owner's decision came in on (`app` or `cli`), recorded on `approval_decided`. Absent for the kernel's and the Manager's. */
   readonly client?: string;
   /**
@@ -1096,10 +1101,10 @@ export function decideApproval(store: Store, input: DecisionInput, now: Date, ap
       if (input.answers === undefined) throw new ApprovalError("invalid_approval", "a question needs the owner's answer: approve it with answers");
       const refused = input.other === undefined ? undefined : otherRefusal(store, row);
       if (refused !== undefined) throw new ApprovalError("invalid_approval", refused);
-      const checked = checkOwnerAnswers(questions, input.answers, input.notes, input.other);
+      const checked = checkOwnerAnswers(questions, input.answers, input.notes, input.other, input.findings);
       if ("error" in checked) throw new ApprovalError("invalid_approval", checked.error);
       answered = checked;
-    } else if (input.answers !== undefined || input.notes !== undefined || input.other !== undefined) {
+    } else if (input.answers !== undefined || input.notes !== undefined || input.other !== undefined || input.findings !== undefined) {
       throw new ApprovalError("invalid_approval", "only an approved question takes answers");
     }
     const status: ApprovalStatus = decision === "deny" ? "denied" : "approved";

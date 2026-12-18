@@ -48,6 +48,7 @@ import type { Store } from "../store/index.js";
 import { laneTwinOf } from "../automate/lane-twin.js";
 import { LANE_NO_HEADER, RUN_STOP_QUESTION, answerNeeds, cardIntroduced, dismissLeftUnfixed, workspaceOfLaunch } from "../automate/question-routing.js";
 import { runLaunchOf } from "../automate/run-sessions.js";
+import { picksFindings } from "../loomwright/answer-picks.js";
 
 export const STANDING_ANSWER_SET_EVENT = "standing_answer_set";
 export const STANDING_ANSWER_REVOKED_EVENT = "standing_answer_revoked";
@@ -90,6 +91,8 @@ export function standingRefusal(kind: string, answer: string, catalog: CatalogRe
   const row = catalog.rows.find((r) => r.code === k);
   if (ownerOnlyOption(row, label)) return { error: "owner_only_option", message: `Loomwright marks "${label}" as yours alone (it throws away or overwrites work): you choose it on each card` };
   if (STOPS_WORK.test(label)) return { error: "owner_only_option", message: `"${label}" stops, drops or discards work: you choose it on each card` };
+  // D152: a Fix selected names its drafts, which differ on every question, so it is never one standing answer.
+  if (picksFindings(k, label)) return { error: "needs_findings", message: `"${label}" names which drafts to fix, which differ each time: you choose them on each card` };
   const needs = answerNeeds(label);
   if (needs.reason || needs.validation) return { error: "needs_reason", message: `"${label}" abandons, deletes, dismisses or waives, which needs your reason each time` };
   return undefined;

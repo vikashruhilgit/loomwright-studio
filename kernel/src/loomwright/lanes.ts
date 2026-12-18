@@ -212,6 +212,11 @@ export interface LaneQuestionPart {
   readonly question: string | null;
   readonly header: string | null;
   readonly options: readonly string[];
+  /**
+   * D152: whether the part takes several of its labels, as the lane's own question file marks it (`laneInbox` reads it
+   * there: `lane-status --inbox --json` does not carry it in Loomwright 18.28.0). Absent or false: one label.
+   */
+  readonly multiSelect?: boolean;
 }
 
 /**
@@ -272,7 +277,43 @@ export async function laneStatus(run: ScriptRun, installPath: string, checkout: 
 export async function laneInbox(run: ScriptRun, installPath: string, checkout: string, parentRunId: string): Promise<{ readonly ok: true; readonly questions: LaneQuestion[] } | { readonly ok: false; readonly reason: string }> {
   const r = await run(laneScriptOf(installPath), ["lane-status", parentRunFileOf(parentRunId), "--inbox", "--json"], { cwd: checkout, timeoutMs: 30_000 });
   const questions = parseLaneInbox(r.stdout);
-  return questions === undefined ? { ok: false, reason: `lane_inbox_unreadable: ${firstLine(r.stdout) || firstLine(r.stderr) || `exit ${String(r.code)}`}` } : { ok: true, questions };
+  if (questions === undefined) return { ok: false, reason: `lane_inbox_unreadable: ${firstLine(r.stdout) || firstLine(r.stderr) || `exit ${String(r.code)}`}` };
+  return { ok: true, questions: questions.map((q) => withMultiSelect(q, `${lanesRootOf(checkout, parentRunId)}${sep}${q.lane}`)) };
+}
+
+/** The largest question file `laneQuestionMultiSelect` reads: an ask is a few questions of text, never more. */
+const MAX_QUESTION_FILE_BYTES = 256 * 1024;
+
+/**
+ * D152: which questions of lane question `toolUseId` are multi-select, in order, as the lane's own question file records
+ * them (`<laneDir>/.supervisor/inbox/questions/<id>.json`, Loomwright's inbox contract `{id, asked_at, questions}`, each
+ * question as the lane's ask tool asked it); `undefined` when the file can't be read. Live: card #244's file read
+ * `"multiSelect": true` while the inbox JSON had no such field, so its card said false. Never throws.
+ */
+export function laneQuestionMultiSelect(laneDir: string, toolUseId: string): boolean[] | undefined {
+  if (!isToolUseId(toolUseId) || toolUseId === SCOPE_HOLD_ID) return undefined;
+  const file = join(laneDir, ".supervisor", "inbox", "questions", `${toolUseId}.json`);
+  try {
+    const st = statSync(file);
+    if (!st.isFile() || st.size > MAX_QUESTION_FILE_BYTES) return undefined;
+    const doc = JSON.parse(readFileSync(file, "utf8")) as unknown;
+    const qs = typeof doc === "object" && doc !== null ? (doc as { questions?: unknown }).questions : undefined;
+    if (!Array.isArray(qs)) return undefined;
+    return qs.map((q) => typeof q === "object" && q !== null && (q as { multiSelect?: unknown }).multiSelect === true);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * `q` with each part's `multiSelect` read from its question file (`laneQuestionMultiSelect`), when the file lists as many
+ * questions as the inbox does; else unchanged (one label each: Loomwright accepts one label for a multi-select question too).
+ */
+function withMultiSelect(q: LaneQuestion, laneDir: string): LaneQuestion {
+  const flags = laneQuestionMultiSelect(laneDir, q.tool_use_id);
+  if (flags === undefined || flags.length !== q.parts.length || !flags.some((f) => f)) return q;
+  const parts = q.parts.map((p, i) => ({ ...p, multiSelect: flags[i] === true }));
+  return { ...q, multiSelect: flags[0] === true, parts };
 }
 
 /** The largest answer file `readLaneAnswer` reads: an answer is a few labels and a note, never more. */

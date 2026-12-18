@@ -86,5 +86,5 @@ export function flaggedText(f: FlaggedFinding): string {
 export function flaggedWakeLine(flagged: readonly FlaggedFinding[]): string | undefined {
   if (flagged.length === 0) return undefined;
   const nums = flagged.map((f) => f.finding).filter((n): n is number => n !== null);
-  return `The kernel flags ${flagged.map(flaggedText).join(", ")}: an automatic answer must not leave ${flagged.length === 1 ? "it" : "them"} unfixed. Answer "Fix all listed on this PR"${nums.length === flagged.length ? `, or "Fix selected on this PR" with a note naming ${nums.join(", ")}` : ""}, or escalate with your recommendation. "Fix none" (or a selection that leaves one out) is not applied: the kernel holds the card for the owner.`;
+  return `The kernel flags ${flagged.map(flaggedText).join(", ")}: an automatic answer must not leave ${flagged.length === 1 ? "it" : "them"} unfixed. Answer "Fix all listed on this PR"${nums.length === flagged.length ? `, or "Fix selected on this PR" with findings naming ${nums.join(", ")}` : ""}, or escalate with your recommendation. "Fix none" (or a selection that leaves one out) is not applied: the kernel holds the card for the owner.`;
 }

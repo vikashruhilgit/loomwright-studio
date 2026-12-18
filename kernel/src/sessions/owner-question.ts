@@ -12,6 +12,8 @@
 // shown as text. This module imports nothing that loads the Agent SDK, so the `studio` CLI and the approvals store
 // can use it.
 
+import { FIX_SELECTED_LABEL, checkFindings, findingsNote, numbersOnlyNote, picksFindings } from "../loomwright/answer-picks.js";
+
 /** The SDK tool a run asks the owner with. */
 export const OWNER_QUESTION_TOOL = "AskUserQuestion";
 
@@ -150,8 +152,13 @@ export function ownerQuestionsOf(payload: unknown): readonly OwnerQuestion[] | u
  * answer of 1-`MAX_OTHER` characters (not only spaces, no NUL), which becomes that question's value as typed. A pick
  * and a typed answer on one question, a typed answer for a question the card does not ask, and an empty one are
  * refused. `notes` is optional: per question at most `MAX_NOTE` characters; an empty note is dropped.
+ *
+ * D152: `findings` is optional, per question the draft numbers an AUT-DISMISS "Fix selected on this PR" pick fixes
+ * (`../loomwright/answer-picks.ts`). Such a pick needs them, given here or as a note of numbers alone (Loomwright's own
+ * form), and its note becomes exactly those numbers, which is what Loomwright reads them from. Findings on any other
+ * question, or beside a note of other words, are refused.
  */
-export function checkOwnerAnswers(questions: readonly OwnerQuestion[], answers: unknown, notes: unknown, other?: unknown): OwnerAnswers | { readonly error: string } {
+export function checkOwnerAnswers(questions: readonly OwnerQuestion[], answers: unknown, notes: unknown, other?: unknown, findings?: unknown): OwnerAnswers | { readonly error: string } {
   if (!isRecord(answers)) return { error: "answers must be an object of question text to the chosen option" };
   if (other !== undefined && !isRecord(other)) return { error: "other must be an object of question text to the typed answer" };
   const known = new Map(questions.map((q) => [q.question, q] as const));
@@ -185,14 +192,31 @@ export function checkOwnerAnswers(questions: readonly OwnerQuestion[], answers: 
     out[q.question] = (picked as string[]).join(", ");
   }
   const withOther = Object.keys(typed).length === 0 ? {} : { other: typed };
-  if (notes === undefined) return { answers: out, ...withOther };
-  if (!isRecord(notes)) return { error: "notes must be an object of question text to a note" };
+  if (notes !== undefined && !isRecord(notes)) return { error: "notes must be an object of question text to a note" };
   const kept: Record<string, string> = Object.create(null) as Record<string, string>;
-  for (const [key, value] of Object.entries(notes)) {
+  for (const [key, value] of Object.entries(notes ?? {})) {
     if (!known.has(key)) return { error: "notes name a question this card does not ask" };
     const note = text(value, MAX_NOTE, true);
     if (note === undefined) return { error: `a note must be at most ${MAX_NOTE} characters` };
     if (note.trim() !== "") kept[key] = note;
+  }
+  // D152: an AUT-DISMISS Fix selected carries its draft numbers, and its note is those numbers.
+  if (findings !== undefined && !isRecord(findings)) return { error: "findings must be an object of question text to draft numbers" };
+  for (const key of Object.keys(findings ?? {})) {
+    const q = known.get(key);
+    if (q === undefined) return { error: "findings name a question this card does not ask" };
+    if (typed[key] !== undefined || !picksFindings(q.header, out[key] ?? "")) return { error: `findings go only with "${FIX_SELECTED_LABEL}" on an AUT-DISMISS question` };
+  }
+  for (const q of questions) {
+    if (typed[q.question] !== undefined || !picksFindings(q.header, out[q.question] ?? "")) continue;
+    const given = (findings as Record<string, unknown> | undefined)?.[q.question];
+    const note = kept[q.question];
+    if (given !== undefined && note !== undefined && numbersOnlyNote(note) === undefined) {
+      return { error: `"${FIX_SELECTED_LABEL}" sends Loomwright the draft numbers as its note, so it takes no other note` };
+    }
+    const checked = checkFindings(q.question, given, note);
+    if ("error" in checked) return { error: checked.message };
+    kept[q.question] = findingsNote(checked.findings);
   }
   return Object.keys(kept).length === 0 ? { answers: out, ...withOther } : { answers: out, notes: kept, ...withOther };
 }

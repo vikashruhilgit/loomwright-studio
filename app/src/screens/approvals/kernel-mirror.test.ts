@@ -25,6 +25,7 @@ import {
 } from "./kernel-mirror";
 import { BIDI_AND_SEPARATORS, CONTROLS } from "./printable";
 import { GITHUB_PR_COMMITS_CAP, INTRODUCED_FIELD } from "./introduced";
+import { DISMISS_HEADER, dismissDrafts, isFixSelected } from "./dismiss";
 import type { Approval } from "../../api/contract";
 
 // The kernel's files are read from disk (`process.getBuiltinModule`: the
@@ -43,6 +44,7 @@ const brainMemory = nodeFs.readFileSync(`${KERNEL}/brain/memory.ts`, "utf8");
 const memoryPaths = nodeFs.readFileSync(`${KERNEL}/gui/memory-paths.ts`, "utf8");
 const appMirror = nodeFs.readFileSync(`${here}/kernel-mirror.ts`, "utf8");
 const kernelIntroduced = nodeFs.readFileSync(`${KERNEL}/loomwright/dismiss-introduced.ts`, "utf8");
+const appDismiss = nodeFs.readFileSync(`${here}/dismiss.ts`, "utf8");
 const appIntroduced = nodeFs.readFileSync(`${here}/introduced.ts`, "utf8");
 
 function approval(overrides: Partial<Approval> = {}): Approval {
@@ -63,6 +65,22 @@ function approval(overrides: Partial<Approval> = {}): Approval {
 }
 
 describe("the kernel mirror", () => {
+  it("D152: the AUT-DISMISS draft list is read as the kernel reads it, and Fix selected is the kernel's label", () => {
+    const kernelPicks = nodeFs.readFileSync(`${KERNEL}/loomwright/answer-picks.ts`, "utf8");
+    for (const line of ["const re = /(?:^|[\\s;:])(\\d{1,3})\\.\\s+\"/g;", "if (n !== marks.length + 1) continue;", "const draft = seg.search(/\"\\s+[—–-]+\\s+draft\\s/);"]) {
+      expect(kernelIntroduced, line).toContain(line);
+      expect(appDismiss, line).toContain(line);
+    }
+    expect(/export const DISMISS_HEADER = "([^"]+)";/.exec(kernelIntroduced)?.[1]).toBe(DISMISS_HEADER);
+    expect(kernelPicks).toContain('export const FIX_SELECTED_LABEL = "Fix selected on this PR";');
+    expect(kernelPicks).toContain('.startsWith("fix selected")');
+    expect(isFixSelected("Fix selected on this PR (Recommended)")).toBe(true);
+    expect(dismissDrafts('3 dismissed: 1. "Dismissed finding: a" — draft x.md; 2. "Dismissed finding: needs your ruling: b" — draft y.md')).toEqual([
+      { n: 1, title: "a" },
+      { n: 2, title: "needs your ruling: b" },
+    ]);
+  });
+
   it("the AUT-DISMISS fact's field, cap and words are the kernel's", () => {
     expect(/export const INTRODUCED_FIELD = "([^"]+)";/.exec(kernelIntroduced)?.[1]).toBe(INTRODUCED_FIELD);
     expect(/export const GITHUB_PR_COMMITS_CAP = (\d+);/.exec(kernelIntroduced)?.[1]).toBe(String(GITHUB_PR_COMMITS_CAP));

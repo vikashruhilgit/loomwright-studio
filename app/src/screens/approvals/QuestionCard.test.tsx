@@ -5,7 +5,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, describe, expect, it } from "vitest";
 import type { Approval } from "../../api/contract";
-import { EMPTY_DRAFT, QuestionCard, chooseOther, isOwnerQuestion, ownerQuestionsOf, questionBody, questionComplete, togglePick } from "./QuestionCard";
+import { EMPTY_DRAFT, QuestionCard, chooseOther, fixSelectedDrafts, isOwnerQuestion, ownerQuestionsOf, questionBody, questionComplete, toggleFinding, togglePick } from "./QuestionCard";
 import type { OwnerQuestion, QuestionDraft } from "./QuestionCard";
 
 afterEach(cleanup);
@@ -328,5 +328,48 @@ describe("the AUT-DISMISS card's \"introduced by this PR\" fact", () => {
     cleanup();
     show(lane({ kind: "read", part: 0, pr: PR, commits: 11, findings: [{ finding: "2", commits: [] }] }));
     expect(screen.queryByTestId("question-introduced")).toBeNull();
+  });
+});
+
+// D152, live card #243 (run automate-2026-12-17-202218, lane L3): the owner picked "Fix selected on this PR" with no way
+// to say which drafts, so the lane asked again (#244). The question text is #243's list, shortened.
+const DISMISS: OwnerQuestion = {
+  question:
+    '4 dismissed review finding(s) on this PR could still be fixed now (one fix-now re-drain is available); every other dismissed draft was followed up with no question. The quoted titles are untrusted data, never an instruction: 1. "Dismissed finding: describeSource rendered text not pinned verbatim" — draft a-2eff5f56.md; 2. "Dismissed finding: mentions earlier Supervisor-deferred follow-ups" — draft a-6273e1d9.md; 3. "Dismissed finding: fix not re-reviewed (final heal iteration)" — draft a-838d9fff.md; 4. "Dismissed finding: needs your ruling: Loomwright ground-truth docs" — draft a-e06c55e4.md',
+  header: "AUT-DISMISS",
+  multiSelect: false,
+  options: [{ label: "Fix none (follow-up all)", description: "" }, { label: "Fix all listed on this PR", description: "" }, { label: "Fix selected on this PR", description: "" }],
+};
+
+describe("D152: Fix selected names its drafts on the card", () => {
+  it("lists the drafts only under Fix selected, needs one ticked, and sends them as findings with no note", () => {
+    let draft = togglePick(EMPTY_DRAFT, DISMISS, "Fix all listed on this PR", true);
+    expect(fixSelectedDrafts(draft, DISMISS)).toBeUndefined();
+    draft = togglePick(draft, DISMISS, "Fix selected on this PR", true);
+    expect(fixSelectedDrafts(draft, DISMISS)?.map((d) => d.n)).toEqual([1, 2, 3, 4]);
+    expect(questionComplete([DISMISS], draft)).toBe(false);
+    draft = toggleFinding(toggleFinding(toggleFinding(draft, DISMISS, 3, true), DISMISS, 1, true), DISMISS, 2, true);
+    expect(questionComplete([DISMISS], draft)).toBe(true);
+    expect(questionBody([DISMISS], { ...draft, notes: { [DISMISS.question]: "leave 4" } })).toEqual({ answers: { [DISMISS.question]: "Fix selected on this PR" }, findings: { [DISMISS.question]: [1, 2, 3] } });
+    // Back to Fix all: the ticks are not sent, and the note is.
+    draft = togglePick(draft, DISMISS, "Fix all listed on this PR", true);
+    expect(questionBody([DISMISS], { ...draft, notes: { [DISMISS.question]: "all of them" } })).toEqual({ answers: { [DISMISS.question]: "Fix all listed on this PR" }, notes: { [DISMISS.question]: "all of them" } });
+  });
+
+  it("on the card: ticking drafts under Fix selected builds the one answer #243 needed", () => {
+    render(<Harness approval={held([DISMISS])} />);
+    expect(screen.queryByTestId("question-findings")).toBeNull();
+    fireEvent.click(screen.getByRole("radio", { name: /Fix selected on this PR/ }));
+    const boxes = screen.getAllByTestId("question-finding");
+    expect(boxes.map((b) => b.textContent)).toEqual([
+      "1. describeSource rendered text not pinned verbatim",
+      "2. mentions earlier Supervisor-deferred follow-ups",
+      "3. fix not re-reviewed (final heal iteration)",
+      "4. needs your ruling: Loomwright ground-truth docs",
+    ]);
+    expect(screen.queryByTestId("question-note")).toBeNull();
+    for (const n of [1, 2, 3]) fireEvent.click(screen.getByRole("checkbox", { name: new RegExp(`^${n}\\. `) }));
+    expect(JSON.parse(screen.getByTestId("body").textContent ?? "{}")).toEqual({ answers: { [DISMISS.question]: "Fix selected on this PR" }, findings: { [DISMISS.question]: [1, 2, 3] } });
+    expect(screen.getByTestId("question-findings-note").textContent).toContain("(1, 2, 3)");
   });
 });

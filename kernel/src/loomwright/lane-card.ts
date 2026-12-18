@@ -183,7 +183,9 @@ export async function deliverCardAnswer(store: Store, approvalId: number, deps: 
   // S10: every question of the card is one part of the lane's question, in order, each answered with one label.
   const cards = ownerQuestionsOf(payload) ?? [];
   const card = cards[0];
-  if (card === undefined || cards.some((c) => c.multiSelect)) return { kind: "not_mirrored" };
+  // D152: a kernel-held lane card names its question itself, so a multi-select one is delivered too (its labels go back
+  // comma-joined, as Loomwright's lane-answer takes them); a coordinator's own multi-select card is still matched to none.
+  if (card === undefined || (held === undefined && cards.some((c) => c.multiSelect))) return { kind: "not_mirrored" };
   const owner = ownerAnswersOf(store, approvalId);
   const labels = cards.map((c) => owner?.answers[c.question]);
   if (labels.some((l) => l === undefined)) return { kind: "not_mirrored" };

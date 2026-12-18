@@ -177,7 +177,8 @@ describe("the lane card and the coordinator's copy close as answered when the la
     const lane = laneCardId();
     const twin = askTwin();
     holdLaneAnswer = true;
-    const answering = answerLane(store, checkout, { parent_run_id: RUN, lane: "L8", tool_use_id: ID, label: "Fix selected on this PR" }, { ...deps(), by: "owner" });
+    // D152: a Fix selected names its drafts, as their numbers alone, in the note.
+    const answering = answerLane(store, checkout, { parent_run_id: RUN, lane: "L8", tool_use_id: ID, label: "Fix selected on this PR", note: "1" }, { ...deps(), by: "owner" });
     // Loomwright has written the answer file and dropped the question, but its relaunch has not returned yet.
     await new Promise((r) => setTimeout(r, 20));
     expect(release).toBeDefined();

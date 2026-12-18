@@ -16,8 +16,13 @@
 //   question's own card in any case (`laneQuestionOf`): Loomwright's lane-answer takes only the question's options.
 // - An AUT-DISMISS question the kernel checked against its PR's commits shows which dismissed finding names a commit on
 //   the PR's own branch, "introduced by this PR", under its text (`./introduced.ts`). A fact only; it picks nothing.
+// - D152: an AUT-DISMISS "Fix selected on this PR" pick lists the question's drafts as checkboxes; Answer needs at least
+//   one, and sends them as `findings` (`./dismiss.ts`). Loomwright reads them from the answer's note, which the kernel
+//   makes exactly those numbers, so that question shows no note box.
 import { useId } from "react";
 import type { Approval, AnsweredBy } from "../../api/contract";
+import { DISMISS_HEADER, dismissDrafts, isFixSelected } from "./dismiss";
+import type { DismissDraft } from "./dismiss";
 import { introducedLines, introducedOf } from "./introduced";
 import { printable } from "./printable";
 import "./approvals.css";
@@ -26,7 +31,7 @@ import "./approvals.css";
 export const QUESTION_ALWAYS_REFUSED = "A question is answered once, so Always doesn't apply to it. To answer this kind the same way every time, use \"Always answer … this way\" under the card. Nothing was sent; pick an answer and press Answer.";
 
 /** Said when Answer is pressed before every question has a pick. */
-export const QUESTION_INCOMPLETE = "Pick or type an answer for every question first. Nothing was sent.";
+export const QUESTION_INCOMPLETE = "Pick or type an answer for every question first, and for \"Fix selected\" tick the drafts to fix. Nothing was sent.";
 
 export interface OwnerQuestionOption {
   readonly label: string;
@@ -48,6 +53,8 @@ export interface QuestionDraft {
   readonly picks: Readonly<Record<string, readonly string[]>>;
   readonly notes: Readonly<Record<string, string>>;
   readonly other?: Readonly<Record<string, string>>;
+  /** D152: the drafts ticked under an AUT-DISMISS "Fix selected", by question text. */
+  readonly findings?: Readonly<Record<string, readonly number[]>>;
 }
 
 /** The longest typed answer, the kernel's bound (`MAX_OTHER`, like the note). */
@@ -166,9 +173,30 @@ export function typingOther(draft: QuestionDraft, q: OwnerQuestion): boolean {
   return draft.other !== undefined && Object.hasOwn(draft.other, q.question);
 }
 
-/** Whether every question has at least one pick, or a typed answer that is not only spaces. */
+/**
+ * D152: the drafts `q` lists when its pick is AUT-DISMISS's Fix selected (the owner ticks which to fix), else
+ * `undefined`. A question that lists none keeps its note box: a note of numbers alone still names them.
+ */
+export function fixSelectedDrafts(draft: QuestionDraft, q: OwnerQuestion): readonly DismissDraft[] | undefined {
+  if (q.header.trim() !== DISMISS_HEADER || typingOther(draft, q) || !(draft.picks[q.question] ?? []).some(isFixSelected)) return undefined;
+  const drafts = dismissDrafts(q.question);
+  return drafts.length === 0 ? undefined : drafts;
+}
+
+/** `draft` with draft `n` ticked (or unticked) under `q`'s Fix selected, kept in ascending order. */
+export function toggleFinding(draft: QuestionDraft, q: OwnerQuestion, n: number, on: boolean): QuestionDraft {
+  const current = draft.findings?.[q.question] ?? [];
+  const next = (on ? [...current.filter((x) => x !== n), n] : current.filter((x) => x !== n)).sort((a, b) => a - b);
+  return { ...draft, findings: { ...(draft.findings ?? {}), [q.question]: next } };
+}
+
+/** Whether every question has at least one pick, or a typed answer that is not only spaces; a Fix selected, a ticked draft (D152). */
 export function questionComplete(questions: readonly OwnerQuestion[], draft: QuestionDraft): boolean {
-  return questions.every((q) => (typingOther(draft, q) ? (draft.other?.[q.question] ?? "").trim() !== "" : (draft.picks[q.question] ?? []).length > 0));
+  return questions.every((q) => {
+    if (typingOther(draft, q)) return (draft.other?.[q.question] ?? "").trim() !== "";
+    if ((draft.picks[q.question] ?? []).length === 0) return false;
+    return fixSelectedDrafts(draft, q) === undefined || (draft.findings?.[q.question] ?? []).length > 0;
+  });
 }
 
 /**
@@ -179,9 +207,10 @@ export function questionComplete(questions: readonly OwnerQuestion[], draft: Que
 export function questionBody(
   questions: readonly OwnerQuestion[],
   draft: QuestionDraft,
-): { answers: Record<string, string | string[]>; notes?: Record<string, string>; other?: Record<string, string> } {
+): { answers: Record<string, string | string[]>; notes?: Record<string, string>; other?: Record<string, string>; findings?: Record<string, number[]> } {
   const answers: Record<string, string | string[]> = {};
   const other: Record<string, string> = {};
+  const findings: Record<string, number[]> = {};
   for (const q of questions) {
     if (typingOther(draft, q)) {
       other[q.question] = draft.other?.[q.question] ?? "";
@@ -189,14 +218,17 @@ export function questionBody(
     }
     const picks = draft.picks[q.question] ?? [];
     answers[q.question] = q.multiSelect ? [...picks] : (picks[0] ?? "");
+    // D152: a Fix selected sends its ticked drafts; its note is theirs (the kernel writes it), so none is sent.
+    if (fixSelectedDrafts(draft, q) !== undefined) findings[q.question] = [...(draft.findings?.[q.question] ?? [])];
   }
   const typed = Object.keys(other).length === 0 ? {} : { other };
+  const picked = Object.keys(findings).length === 0 ? {} : { findings };
   const notes: Record<string, string> = {};
   for (const q of questions) {
     const note = draft.notes[q.question];
-    if (note !== undefined && note.trim() !== "") notes[q.question] = note;
+    if (note !== undefined && note.trim() !== "" && findings[q.question] === undefined) notes[q.question] = note;
   }
-  return Object.keys(notes).length === 0 ? { answers, ...typed } : { answers, notes, ...typed };
+  return Object.keys(notes).length === 0 ? { answers, ...typed, ...picked } : { answers, notes, ...typed, ...picked };
 }
 
 /** `draft` with Other chosen on `q` (its picks cleared, any text kept), or unchosen. */
@@ -248,6 +280,8 @@ export function QuestionCard({ approval: a, questions, draft, onChange, disabled
         const typedAnswer = a.other?.[q.question] !== undefined;
         const typing = typingOther(draft, q);
         const note = pending ? (draft.notes[q.question] ?? "") : (a.notes?.[q.question] ?? "");
+        const drafts = pending ? fixSelectedDrafts(draft, q) : undefined;
+        const ticked = draft.findings?.[q.question] ?? [];
         return (
           <fieldset key={q.question} className="approvals-question" data-testid="question" disabled={!pending || disabled}>
             <legend className="approvals-label" data-testid="question-header">
@@ -289,6 +323,19 @@ export function QuestionCard({ approval: a, questions, draft, onChange, disabled
                     </span>
                   </label>
                 )}
+                {drafts === undefined ? null : (
+                  <div role="group" aria-label="Drafts to fix" data-testid="question-findings" style={{ display: "grid", gap: "var(--space-1, 4px)", marginTop: "var(--space-2, 8px)" }}>
+                    <span className="approvals-label">Which drafts to fix on this PR (the others are followed up)</span>
+                    {drafts.map((d) => (
+                      <label key={d.n} className="approvals-merge-text" data-testid="question-finding" style={{ display: "flex", gap: "var(--space-2, 8px)", alignItems: "baseline" }}>
+                        <input type="checkbox" value={d.n} checked={ticked.includes(d.n)} onChange={(e) => onChange(toggleFinding(draft, q, d.n, e.currentTarget.checked))} />
+                        <span>
+                          <strong>{d.n}.</strong> {printable(d.title)}
+                        </span>
+                      </label>
+                    ))}
+                  </div>
+                )}
                 {typing && offersOther ? (
                   <label className="approvals-merge-text" style={{ display: "grid", gap: "var(--space-1, 4px)" }}>
                     <span className="approvals-label">Your answer (goes to the run as the answer to this question)</span>
@@ -310,7 +357,12 @@ export function QuestionCard({ approval: a, questions, draft, onChange, disabled
                 {answered === undefined ? "Not answered." : typedAnswer ? <>Answered in your own words: <strong>{printable(answered)}</strong></> : <>Answered: <strong>{printable(answered)}</strong></>}
               </p>
             )}
-            {pending && lane?.held === true ? null : pending ? (
+            {pending && lane?.held === true ? null : pending && drafts !== undefined ? (
+              <p className="approvals-merge-text approvals-well-note" data-testid="question-findings-note">
+                Loomwright reads the drafts to fix from this answer&apos;s note, so the note is the numbers you tick
+                {ticked.length === 0 ? "" : ` (${ticked.join(", ")})`} and nothing else.
+              </p>
+            ) : pending ? (
               <label className="approvals-merge-text" style={{ display: "grid", gap: "var(--space-1, 4px)", marginTop: "var(--space-2, 8px)" }}>
                 <span className="approvals-label">Note (optional, goes to the run with your answer)</span>
                 <span className="field">
