@@ -87,6 +87,15 @@ export const LAUNCHCTL_PATH = "/bin/launchctl";
 /** The daemon argument that selects its launchd exit statuses (`daemon-exit.ts`). */
 export const LAUNCHD_ARGUMENT = "--launchd";
 
+/**
+ * D146: the plist's `ProcessType`. The kernel backs the app's every screen over HTTP, so `Interactive` ("the same
+ * resource limits as apps, that is to say, none", `man launchd.plist`). With no `ProcessType` launchd applies "light
+ * resource limits", throttling the kernel's CPU and I/O, and a loaded machine starved it into seconds-long holds the app
+ * reported as "Couldn't reach the kernel" (D145). `Adaptive` follows activity over XPC connections, and the app talks to
+ * the kernel over HTTP on 127.0.0.1, never XPC, so it would never be raised.
+ */
+export const PROCESS_TYPE = "Interactive";
+
 /** The plist's `ThrottleInterval`: launchd restarts a failing kernel at most once a minute. */
 export const THROTTLE_INTERVAL_SECONDS = 60;
 
@@ -274,7 +283,8 @@ function absolute(name: string, value: string): string {
  * false}` (launchd restarts the kernel after any non-zero exit: a crash, a
  * `kill -9` or a start failure that may clear; never after exit 0: a graceful
  * stop or a start failure a retry can't fix); `ThrottleInterval` 60 (those
- * restarts at most once a minute); stdout/stderr to
+ * restarts at most once a minute); `ProcessType` `Interactive` (D146: no
+ * launchd throttling of a kernel the app's screens wait on); stdout/stderr to
  * `<dataDir>/logs/kernel.{out,err}.log`; and
  * `EnvironmentVariables` with only `STUDIO_DATA_DIR` (always: the normalized
  * absolute `dataDir`, the same dir the logs go under, so the daemon's
@@ -317,6 +327,8 @@ export function renderPlist(params: PlistParams): string {
     "  </dict>",
     "  <key>ThrottleInterval</key>",
     `  <integer>${THROTTLE_INTERVAL_SECONDS}</integer>`,
+    "  <key>ProcessType</key>",
+    `  ${xmlString("ProcessType", PROCESS_TYPE)}`,
     "  <key>StandardOutPath</key>",
     `  ${xmlString("dataDir", join(dataDir, "logs", STDOUT_LOG_FILENAME))}`,
     "  <key>StandardErrorPath</key>",
