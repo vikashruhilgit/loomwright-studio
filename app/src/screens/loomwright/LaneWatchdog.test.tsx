@@ -5,7 +5,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { type FakeBridge, fakeBridge, ok } from "../../store/fake-bridge";
-import { LaneWatchdog } from "./LaneWatchdog";
+import { LaneWatchdog, WATCHDOG_ACTION_SHORT, WATCHDOG_ACTION_WORDS } from "./LaneWatchdog";
 import { refused } from "./test-fixtures";
 
 afterEach(cleanup);
@@ -29,13 +29,20 @@ describe("the overview's stuck lanes", () => {
       return ok({ setting: view() });
     });
     mount(fake);
-    expect((await screen.findByTestId("loomwright-lane-watchdog-now")).textContent).toBe("Not set, so the default runs: after 20 min. Wake the run's coordinator; if it can't be woken, or the wake didn't help, ask in Approvals.");
+    // D139: the controls show the period and the action; the status says only where they come from.
+    expect((await screen.findByTestId("loomwright-lane-watchdog-now")).textContent).toBe("Not set, so the default runs.");
+    expect((screen.getByTestId("loomwright-lane-watchdog-minutes") as HTMLInputElement).value).toBe("20");
+    expect((screen.getByTestId("loomwright-lane-watchdog-action") as HTMLSelectElement).value).toBe("wake_or_card");
     expect((screen.getByTestId("loomwright-lane-watchdog-save") as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByTestId("loomwright-lane-watchdog-save").closest("[data-shown]")?.getAttribute("data-shown")).toBe("false");
     expect(screen.queryByTestId("loomwright-lane-watchdog-default")).toBeNull();
     fireEvent.change(screen.getByTestId("loomwright-lane-watchdog-minutes"), { target: { value: "45" } });
     fireEvent.change(screen.getByTestId("loomwright-lane-watchdog-action"), { target: { value: "card" } });
+    expect(screen.getByTestId("loomwright-lane-watchdog-save").closest("[data-shown]")?.getAttribute("data-shown")).toBe("true");
     fireEvent.click(screen.getByTestId("loomwright-lane-watchdog-save"));
-    await waitFor(() => expect(screen.getByTestId("loomwright-lane-watchdog-now").textContent).toBe("Set: after 45 min. Ask in Approvals only (never wake by itself)."));
+    await waitFor(() => expect(screen.getByTestId("loomwright-lane-watchdog-now").textContent).toBe("Set by you. Use the default"));
+    expect((screen.getByTestId("loomwright-lane-watchdog-minutes") as HTMLInputElement).value).toBe("45");
+    expect((screen.getByTestId("loomwright-lane-watchdog-action") as HTMLSelectElement).value).toBe("card");
     fireEvent.click(screen.getByTestId("loomwright-lane-watchdog-default"));
     await waitFor(() => expect(screen.getByTestId("loomwright-lane-watchdog-form").getAttribute("data-state")).toBe("unset"));
     expect(puts).toEqual([{ after_minutes: 45, action: "card" }, { setting: null }]);
@@ -51,7 +58,11 @@ describe("the overview's stuck lanes", () => {
     // D130: the row's title is "Stuck lanes"; the machine section's header says it applies to every project, and the
     // explanation (behind About) still says so in full.
     expect(section.querySelector("h3")?.textContent).toBe("Stuck lanes");
-    expect(section.querySelector("details.loomwright-about")?.textContent).toContain("across every project; no project has its own");
+    const about = document.getElementById(screen.getByTestId("loomwright-lane-watchdog-about").getAttribute("aria-controls") ?? "");
+    expect(about?.textContent).toContain("across every project; no project has its own");
+    // D139: the picker names each action shortly; About says each in full, word for word.
+    for (const [a, words] of Object.entries(WATCHDOG_ACTION_WORDS)) expect(about?.textContent).toContain(`${WATCHDOG_ACTION_SHORT[a as keyof typeof WATCHDOG_ACTION_SHORT]}: ${words}.`);
+    expect([...(screen.getByTestId("loomwright-lane-watchdog-action") as HTMLSelectElement).options].map((o) => [o.textContent, o.title])).toEqual(Object.entries(WATCHDOG_ACTION_WORDS).map(([a, w]) => [WATCHDOG_ACTION_SHORT[a as keyof typeof WATCHDOG_ACTION_SHORT], w]));
     // D91: the same period covers a whole run that has gone still, and says so.
     expect(screen.getByTestId("loomwright-lane-watchdog-runs").textContent).toContain("a whole run that has gone still");
     fireEvent.change(await screen.findByTestId("loomwright-lane-watchdog-minutes"), { target: { value: "30" } });

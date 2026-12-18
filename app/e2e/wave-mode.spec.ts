@@ -96,11 +96,14 @@ test("Run settings: the wave PR switch shows Loomwright's default and the cost o
   const page = await open(AVAILABLE);
   const form = page.getByTestId("loomwright-settings-wave");
   await expect(form).toHaveAttribute("data-value", "on");
-  await expect(form.getByTestId("loomwright-settings-wave-now")).toContainText("Nothing is set, so this is Loomwright's default.");
+  await expect(form.getByTestId("loomwright-settings-wave-now")).toContainText("Loomwright's default.");
   await expect(form.getByTestId("loomwright-settings-wave-save")).toBeDisabled();
+  await expect(form.getByTestId("loomwright-settings-wave-save")).toBeHidden();
   await form.getByTestId("loomwright-settings-wave-value").selectOption("off");
   await expect(form.getByTestId("loomwright-settings-wave-value")).toHaveValue("off");
   await expect(form.getByTestId("loomwright-settings-wave-unsaved")).toBeVisible();
+  // The cost of off is in view before Save: the status says what the pick does.
+  await expect(form.getByTestId("loomwright-settings-wave-now")).toContainText("Each lane gets its own PR; no wave PR; more CI and review runs.");
   expect(fixture?.requests.some((r) => r.method === "PUT")).toBe(false);
   await screenshots(page, "available", testInfo, "loomwright-settings-wave");
 });
