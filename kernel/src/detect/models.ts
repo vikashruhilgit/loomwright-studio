@@ -1,10 +1,10 @@
 // D143: the Claude models a provider offers, read from the Agent SDK without spending usage. An idle session (its
 // prompt is a stream that never yields, so no turn runs) is asked `initializationResult()`, whose `models` is the
-// list `supportedModels()` gives once the session has started (probe 19, docs/evidence/p19-supported-models-idle.md:
+// list `supportedModels()` gives once the session has started (probe 23, docs/evidence/p23-supported-models-idle.md:
 // asked earlier it can answer a shorter local fallback). The session runs isolated like every kernel session
 // (`settingSources: []`) on the provider's own env, then is interrupted and closed.
 //
-// The list can still vary between reads (probe 19 saw 5, 11 and 12 rows on one login), so `ModelCache` keeps, per
+// The list can still vary between reads (probe 23 saw 5, 11 and 12 rows on one login), so `ModelCache` keeps, per
 // provider, the longest list it has read, with when it read it. The app always adds Other…, so a model missing from
 // the list can still be set.
 //
@@ -104,7 +104,10 @@ export type ModelsReading =
   | { readonly status: "ok"; readonly read_at: string; readonly rows: readonly ModelRow[] }
   | { readonly status: "unavailable"; readonly reason: "provider_not_ready" | "list_failed"; readonly read_at: string | null; readonly rows: readonly ModelRow[] };
 
-/** Per provider, the longest list read so far (probe 19: a read can come back short). In memory: a restart reads again. */
+// Not a `SessionManager` session, so no row tracks the CLI child for the orphan reap: it needs none. Killed with the
+// kernel (`kill -9`), the child exits by itself within about a second as its stdin closes (probe 23's kill section).
+
+/** Per provider, the longest list read so far (probe 23: a read can come back short). In memory: a restart reads again. */
 export class ModelCache {
   readonly #best = new Map<string, { readonly read_at: string; readonly rows: readonly ModelRow[] }>();
 

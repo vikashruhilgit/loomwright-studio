@@ -187,7 +187,7 @@ describe("model rows", () => {
     expect(modelRowsOf(undefined)).toEqual([]);
   });
 
-  it("keeps each provider's longest list (probe 19: a read can come back short)", () => {
+  it("keeps each provider's longest list (probe 23: a read can come back short)", () => {
     const cache = new ModelCache();
     cache.record("cli-login", [row("a"), row("b"), row("c")], "t1");
     cache.record("cli-login", [row("a")], "t2");

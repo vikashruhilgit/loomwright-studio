@@ -1,4 +1,4 @@
-// Probe 19 (D143): does the Agent SDK's `Query.supportedModels()` answer from an idle session, before any prompt is
+// Probe 23 (D143): does the Agent SDK's `Query.supportedModels()` answer from an idle session, before any prompt is
 // sent, so a model picker can be filled without spending usage? And does the answer depend on the credential?
 //
 // The session's prompt is a stream that never yields a message, so no turn runs. The probe asks for the models, then
@@ -8,8 +8,8 @@
 // PROBE_WAIT_INIT=1 waits for `initializationResult()` before asking (the list answered early can be a shorter fallback).
 //
 // Run from a plain terminal, isolated like the kernel runs sessions:
-//   env -i HOME="$HOME" PATH="$PATH" USER="$USER" node p19-supported-models-idle.mjs            # the Mac's stored login
-//   env -i HOME="$HOME" PATH="$PATH" USER="$USER" PROBE_FAKE_KEY=1 node p19-supported-models-idle.mjs   # a fake API key
+//   env -i HOME="$HOME" PATH="$PATH" USER="$USER" node p23-supported-models-idle.mjs            # the Mac's stored login
+//   env -i HOME="$HOME" PATH="$PATH" USER="$USER" PROBE_FAKE_KEY=1 node p23-supported-models-idle.mjs   # a fake API key
 import { query } from '@anthropic-ai/claude-agent-sdk';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -18,7 +18,7 @@ import { join } from 'node:path';
 const env = { HOME: process.env.HOME, PATH: process.env.PATH, USER: process.env.USER };
 // A key of the right shape that no account holds: if the list needs a server call with the key, this fails.
 if (process.env.PROBE_FAKE_KEY === '1') env.ANTHROPIC_API_KEY = `sk-ant-api03-${'x'.repeat(95)}`;
-const cwd = mkdtempSync(join(tmpdir(), 'p19-'));
+const cwd = mkdtempSync(join(tmpdir(), 'p23-'));
 
 let release;
 const never = new Promise((resolve) => { release = resolve; });

@@ -1,6 +1,6 @@
 # Integrations and AI providers: what goes where, and detection instead of text boxes
 
-**Status:** plan for the owner, not built. Written 2026-12-18 from `origin/main` at `7852c9df`.
+**Status:** approved by the owner on 2026-12-18 ("yes go ahead with all twelve") and being built: §7 item 1, kernel detection, is PR #529; the rest is not built yet. Written 2026-12-18 from `origin/main` at `7852c9df`.
 **Owner's ask (2026-12-18):** "On integrations, let's add more tools. Also add providers like Anthropic Claude, Grok, Codex/GPT, Gemini and more. We have that in settings; check what goes where. Also, Studio should be smart enough to know how many are available on our system and which models, instead of asking the user and making them fill a text box."
 **Decision number:** D143 (the next free one; D135–D142 are claimed by open work). It is written into `docs/DECISIONS.md` only once the owner rules on §6.
 
