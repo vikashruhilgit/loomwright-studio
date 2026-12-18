@@ -25,6 +25,8 @@ interface FieldTextProps {
   readonly hint?: string;
   /** The message under the field; sets `aria-invalid` and `aria-describedby`. Not an apology. */
   readonly error?: string;
+  /** The label is read by assistive tech but not drawn: for a field in a row whose title already says it. */
+  readonly labelHidden?: boolean;
 }
 
 function useFieldIds(props: FieldTextProps, extraDescribedBy: string | undefined) {
@@ -39,6 +41,7 @@ function useFieldIds(props: FieldTextProps, extraDescribedBy: string | undefined
 function FieldFrame({
   id,
   label,
+  labelHidden,
   hint,
   error,
   hintId,
@@ -54,7 +57,7 @@ function FieldFrame({
 }) {
   return (
     <div className="field-group">
-      <label className="field-label" htmlFor={id}>
+      <label className={labelHidden === true ? "field-label field-label-hidden" : "field-label"} htmlFor={id}>
         {label}
       </label>
       <div className="field" data-variant={variant} data-invalid={error ? "true" : undefined}>
@@ -145,6 +148,7 @@ export interface SelectFieldProps extends FieldTextProps, Omit<ComponentPropsWit
 export function SelectField({
   id: idProp,
   label,
+  labelHidden,
   hint,
   error,
   className,
@@ -154,7 +158,7 @@ export function SelectField({
 }: SelectFieldProps) {
   const { id, hintId, errorId, describedBy } = useFieldIds({ id: idProp, label, hint, error }, ariaDescribedBy);
   return (
-    <FieldFrame id={id} label={label} hint={hint} error={error} hintId={hintId} errorId={errorId} variant="select">
+    <FieldFrame id={id} label={label} labelHidden={labelHidden} hint={hint} error={error} hintId={hintId} errorId={errorId} variant="select">
       <select
         {...rest}
         id={id}

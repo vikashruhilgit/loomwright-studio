@@ -32,6 +32,8 @@
 //               `PUT …/merge-overlap/policy`; the kernel refuses a kernel-started session). Nothing is written unasked:
 //               the form shows Loomwright's own values (its defaults 2 files / 3 hunks / 20 lines when nothing is set).
 //               An install without MERGE_OVERLAP_JSON v1 shows that it doesn't check, and no form.
+//   AI routing  D147: one row, which AI runs the project's steps in a line (Loomwright's `routing-status`), linking to
+//               the AI routing tab (`./AiRoutingTab.tsx`), where each step, its provider and why are shown, read only.
 //   Standing    D120: the owner's standing answers (`./StandingAnswers.tsx`), each with Undo; made from a card.
 //   Answers     every answer the Manager gave, with its question, citations, run and time (lq3), read only.
 //
@@ -48,6 +50,7 @@ import { type Reply } from "../schedules/model";
 import { readManager, readManagerAnswers, readOverlapPolicy, readQuestionSettings, replyProblem, saveOverlapPolicy, saveQuestionSettings, send, setManager, usePolledRead, type PolledRead } from "./cockpit-api";
 import { timeText } from "./model";
 import { About, Note, SettingList, SettingPanel, SettingRow } from "./parts";
+import { AiRoutingSummaryRow } from "./AiRoutingTab";
 import type { TabProps } from "./ProjectTabs";
 import { MergeSetting } from "./MergeSetting";
 import { CleanupSetting } from "./CleanupSetting";
@@ -583,6 +586,7 @@ export function ProjectSettingsTab({ api, workspace, pollMs }: TabProps) {
         <MergeSetting key={`merge:${workspace}`} api={api} workspace={workspace} pollMs={pollMs} />
         <CleanupSetting key={`cleanup:${workspace}`} api={api} workspace={workspace} pollMs={pollMs} />
         <MergeOverlapSettings key={`overlap:${workspace}`} api={api} workspace={workspace} pollMs={pollMs} />
+        <AiRoutingSummaryRow key={`routing:${workspace}`} api={api} workspace={workspace} pollMs={pollMs} />
       </SettingList>
       <SettingPanel title="Questions the Manager answers">
         <QuestionSettings key={workspace} api={api} workspace={workspace} pollMs={pollMs} />
