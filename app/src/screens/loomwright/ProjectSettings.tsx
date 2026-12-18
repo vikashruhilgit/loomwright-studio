@@ -26,7 +26,7 @@
 //   Cleanup     D151: the project's close-out cleanup setting, Loomwright's automation-profile key `cleanup`
 //               (`./CleanupSetting.tsx`): "Clean up safe leftovers after a merge without asking" (auto) or Loomwright's
 //               default (ask), read and saved as the merge setting is. Loomwright reads it at each close-out.
-//               D80: "When a merge overlaps a live lane": Warn (Loomwright's default), Refuse or Off, and the three
+//   Overlaps    D80: "When a merge overlaps a live lane": Warn (Loomwright's default), Refuse or Off, and the three
 //               limits of a simple conflict, read with Loomwright's `merge-overlap-policy get` for the project's repo and
 //               saved on the owner's Save through Loomwright's one writer (`merge-overlap-policy set … --owner-command`,
 //               `PUT …/merge-overlap/policy`; the kernel refuses a kernel-started session). Nothing is written unasked:
