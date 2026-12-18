@@ -23,6 +23,13 @@
 //     a run of its own: the parent's `.lanes` table names it in its `run_id` column, and that
 //     marker (not the file name) ties it to the parent (`lane_of`), so it is never listed as a
 //     parked or paused run to resume or retire beside its coordinator (single drain).
+//     D138: once the parent's table no longer names it (the lane was removed, or the table
+//     is gone), Loomwright's own resume rule still skips it (`_resume_lane_skip`,
+//     `automate-helpers.d/resume.sh`, 18.28.0): a title run id `<parent>-L<digits>` whose
+//     parent is engine-minted (`automate-YYYY-MM-DD-HHMMSS`), or whose parent's run file sits
+//     in the same folder, is a lane run, unless `.supervisor/lane.json` names it (this
+//     checkout IS that lane). The kernel ties such a file to its parent the same way
+//     (`laneByName`), so a lane file Loomwright never resumes never reads as a paused run.
 //
 // Fail closed: a folder, file or lock this module cannot read answers
 // `{ok: false, reason}`, never "no runs", so a caller never reads an unreadable
@@ -420,7 +427,7 @@ export function readRunState(checkout: string, opts: { readonly ps?: PsRead; rea
       laneFiles.set(runId, laneFolderFiles(checkout, runId, table, lanes.states));
       runs.push({ ...run, ...(lanes.live.length === 0 ? {} : { lanes: lanes.live }), ...(lanes.counts === null ? {} : { lane_counts: lanes.counts }) });
     }
-    return { ok: true, runs: withLanes(runs, tables, kernelStates, laneFiles), lock: readLock(checkout) };
+    return { ok: true, runs: withLanes(runs, tables, kernelStates, laneFiles, ownLaneRunId(checkout)), lock: readLock(checkout) };
   } catch {
     return { ok: false, reason: "run_state_unreadable" };
   }
@@ -454,16 +461,62 @@ function laneFolderFiles(checkout: string, parentRunId: string, table: readonly 
   return out;
 }
 
+/** D138: an engine-minted lane run id, `automate-YYYY-MM-DD-HHMMSS-L<digits>` (`_resume_lane_skip`'s first test). */
+const ENGINE_LANE_ID = /^automate-\d{4}-\d{2}-\d{2}-\d{6}-L\d+$/;
+/** D138: any id ending `-L<digits>`, with the parent and the lane as groups. */
+const LANE_SUFFIX = /^(.+)-(L\d+)$/;
+
+/** A run file's title run id: the first word after `# Automate Run:` (Loomwright's `_resume_title_run_id`), else its file's id. */
+export function titleRunIdOf(run: Pick<RunFile, "run_id" | "title">): string {
+  return run.title.trim().split(/\s+/)[0] || run.run_id;
+}
+
+/**
+ * D138: the run id `<checkout>/.supervisor/lane.json` names (this checkout is that lane, and a lane resumes itself), or
+ * `undefined` when there is no such file (or it names no run id). Loomwright's `_resume_lane_own`. A file that is there
+ * but can't be read or parsed (a write cut short) is thrown, so `readRunState` fails closed, as `readLock` does: the
+ * lane's own run file is never misread as its parent's.
+ */
+function ownLaneRunId(checkout: string): string | undefined {
+  let text: string;
+  try {
+    text = readFileSync(join(checkout, ".supervisor", "lane.json"), "utf8");
+  } catch (err) {
+    const code = (err as { code?: unknown }).code;
+    if (code === "ENOENT" || code === "ENOTDIR") return undefined;
+    throw err;
+  }
+  const raw = JSON.parse(text) as unknown;
+  const id = typeof raw === "object" && raw !== null ? (raw as { run_id?: unknown }).run_id : undefined;
+  return typeof id === "string" && id !== "" ? id : undefined;
+}
+
+/**
+ * D138: Loomwright's resume rule (`_resume_lane_skip`): the parent and lane of `titleId` when it is a lane run id that
+ * Loomwright's resume always skips, else `undefined`. A lane id is `<parent>-L<digits>` of a real parent: the parent is
+ * engine-minted, or `titleIds` (the folder's other runs' title ids) holds it. A hand-made `nightly-L3` with no `nightly`
+ * run beside it is not a lane, and `ownLane` (this checkout's own lane run) never is. Pure.
+ */
+export function laneByName(titleId: string, titleIds: ReadonlySet<string>, ownLane?: string): { readonly parent_run_id: string; readonly lane: string } | undefined {
+  const m = LANE_SUFFIX.exec(titleId);
+  if (m === null) return undefined;
+  if (ownLane !== undefined && titleId === ownLane) return undefined;
+  const parent = m[1] as string;
+  if (!ENGINE_LANE_ID.test(titleId) && !titleIds.has(parent)) return undefined;
+  return { parent_run_id: parent, lane: m[2] as string };
+}
+
 /**
  * `runs` with each lane's run file tied to its parent (`lane_of`) and each parent's lanes listed (`lane_runs`). A run
- * is a lane only when another run's `.lanes` table names its id in the `run_id` column (Loomwright's own marker),
- * never by its name alone. Pure.
+ * is a lane when another run's `.lanes` table names its id in the `run_id` column (Loomwright's own marker), or (D138)
+ * when Loomwright's resume rule skips it by its title run id (`laneByName`). Pure.
  */
 function withLanes(
   runs: readonly RunFile[],
   tables: ReadonlyMap<string, readonly LaneTableRow[]>,
   kernelStates: ReadonlyMap<string, ReadonlyMap<string, LaneKernelState>>,
   laneFiles: ReadonlyMap<string, ReadonlyMap<string, RunFile>> = new Map(),
+  ownLane?: string,
 ): RunFile[] {
   const byId = new Map(runs.map((r) => [r.run_id, r]));
   const parentOf = new Map<string, { parent_run_id: string; lane: string }>();
@@ -472,8 +525,9 @@ function withLanes(
       if (row.run_id !== null && row.run_id !== parent && !tables.has(row.run_id)) parentOf.set(row.run_id, { parent_run_id: parent, lane: row.lane });
     }
   }
+  const titleIds = new Set(runs.map(titleRunIdOf));
   return runs.map((run) => {
-    const lane = parentOf.get(run.run_id);
+    const lane = parentOf.get(run.run_id) ?? (tables.has(run.run_id) ? undefined : laneByName(titleRunIdOf(run), titleIds, ownLane));
     const rows = tables.get(run.run_id);
     const laneRuns =
       rows === undefined

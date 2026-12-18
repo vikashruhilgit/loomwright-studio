@@ -388,23 +388,34 @@ describe("a converted lane's run file is its parent's, never a run of its own", 
     expect(pausedRuns(read).map((p) => p.run_id)).toEqual([RUN]);
   });
 
-  it("a run whose id merely ends in -L2, with no parent table naming it, is listed as a run of its own", () => {
+  // D138: Loomwright's resume rule (`_resume_lane_skip`) decides by the title run id: a hand-made id that merely ends in
+  // -L2, with no run of the parent id beside it, is a run of its own; an engine-minted one is always a lane.
+  it("a hand-made run whose id merely ends in -L2, with no parent beside it, is listed as a run of its own", () => {
+    rmSync(join(dir(), `${RUN}.md`));
+    laneRunFile("nightly-L2");
+    const read = readRunState(env.checkout, { ps: psNone });
+    if (!read.ok) throw new Error(read.reason);
+    expect(read.runs[0]?.lane_of).toBeUndefined();
+    expect(pausedRuns(read).map((p) => p.run_id)).toEqual(["nightly-L2"]);
+    expect(summarizeRuns(read).parked).toEqual([expect.objectContaining({ run_id: "nightly-L2", status: "awaiting_merge", lane_runs: [] })]);
+    expect(ownerOf(read, "o/r", 1129, "octo", { login: "octo", appBot: null })).toBe("automate_parked");
+  });
+
+  it("D138: an engine-minted -L2 run file is its parent's even when no table names it", () => {
     rmSync(join(dir(), `${RUN}.md`));
     laneRunFile(`${RUN}-L2`);
     const read = readRunState(env.checkout, { ps: psNone });
     if (!read.ok) throw new Error(read.reason);
-    expect(read.runs[0]?.lane_of).toBeUndefined();
-    expect(pausedRuns(read).map((p) => p.run_id)).toEqual([`${RUN}-L2`]);
-    expect(summarizeRuns(read).parked).toEqual([expect.objectContaining({ run_id: `${RUN}-L2`, status: "awaiting_merge", lane_runs: [] })]);
-    expect(ownerOf(read, "o/r", 1129, "octo", { login: "octo", appBot: null })).toBe("automate_parked");
+    expect(read.runs[0]?.lane_of).toEqual({ parent_run_id: RUN, lane: "L2" });
+    expect(pausedRuns(read)).toEqual([]);
   });
 
-  it("a parent table that names some other id leaves the -L2 run its own", () => {
+  it("D138: a parent table that names some other id still leaves the -L2 run its parent's, by Loomwright's name rule", () => {
     table([["L1", "1", "launched"]]);
     laneRunFile(`${RUN}-L2`);
     const read = readRunState(env.checkout, { ps: psNone });
     if (!read.ok) throw new Error(read.reason);
-    expect(pausedRuns(read).map((p) => p.run_id).sort()).toEqual([RUN, `${RUN}-L2`].sort());
+    expect(pausedRuns(read).map((p) => p.run_id)).toEqual([RUN]);
   });
 
   it("the paused-runs list serves one card, and a Resume or Retire of the lane's run file is refused", async () => {

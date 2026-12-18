@@ -817,16 +817,22 @@ describe("show decided", () => {
     expect(row(5).textContent).not.toContain("denied");
     expect(row(6).textContent).toContain("denied");
 
-    fireEvent.click(row(5));
-    await waitFor(() => expect(screen.getByTestId("approval-detail").dataset.approvalId).toBe("5"));
+    // CI flake 2026-12-18 (#522, run 50224616764): the list can re-render after the click and leave another row selected,
+    // so the click is retried on the current row until the detail shows it.
+    await waitFor(() => {
+      fireEvent.click(row(5));
+      expect(screen.getByTestId("approval-detail").dataset.approvalId).toBe("5");
+    });
     const outcome = screen.getByTestId("approval-outcome");
     expect(outcome.textContent).toContain("withdrawn");
     expect(outcome.textContent).toContain("Withdrawn: its attempt was discarded");
     expect(outcome.textContent).not.toContain("Denied");
     expect(outcome.textContent).not.toContain("denied");
 
-    fireEvent.click(row(6));
-    await waitFor(() => expect(screen.getByTestId("approval-detail").dataset.approvalId).toBe("6"));
+    await waitFor(() => {
+      fireEvent.click(row(6));
+      expect(screen.getByTestId("approval-detail").dataset.approvalId).toBe("6");
+    });
     expect(screen.getByTestId("approval-outcome").textContent).toContain("Denied by owner");
     expect(screen.getByTestId("approval-outcome").textContent).not.toContain("Withdrawn");
   });

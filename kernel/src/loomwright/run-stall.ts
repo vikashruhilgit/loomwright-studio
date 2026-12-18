@@ -33,6 +33,7 @@
 // queued or a run session of it starts. Lifecycle stays the kernel's (invariant 2); the Manager is not asked, since a
 // stalled run is one no one else acted on.
 
+import { ownerMessage } from "../automate/owner-words.js";
 import { closeSync, fstatSync, openSync, readSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { isKillSwitchEngaged } from "../api/kill-switch.js";
@@ -328,14 +329,14 @@ function displayOf(run: LaneRunRow, doc: WakeDoc, minutes: number, period: numbe
     `Lanes: ${lanes}`,
   ];
   const tail = [
-    "Approve: the kernel queues one resume of the run's coordinator (do first whatever it asked you to do by hand). The launch checks the run again.",
+    "Approve: the kernel queues one resume of the run's coordinator (do first whatever its message above says it waits on). The launch checks the run again.",
     "Deny: the run is left as it is, and nothing more is asked about this stop.",
     "To answer the coordinator in words, use Reply on the run's card in Tasks.",
   ];
   const where = message === undefined ? "" : message.from === "kernel_session" ? `session ${String(message.session)}` : "Loomwright's resumer log";
-  const label = message === undefined ? "The coordinator left no message Studio can read." : `The coordinator's last message (${where}${message.at === null ? "" : `, ${message.at}`}), as it wrote it:`;
+  const label = message === undefined ? "The coordinator left no message Studio can read." : `The coordinator's last message (${where}${message.at === null ? "" : `, ${message.at}`}), in plain words (D137: Studio leaves out commands, file paths and tool names):`;
   const fixed = [...head, label, ...tail].join("\n").length + 2;
-  const body = message === undefined ? [] : [cleaned(message.text, Math.max(200, MAX_DISPLAY - fixed))];
+  const body = message === undefined ? [] : [cleaned(ownerMessage(message.text), Math.max(200, MAX_DISPLAY - fixed))];
   return [...head, label, ...body, ...tail].join("\n").slice(0, MAX_DISPLAY);
 }
 
@@ -398,7 +399,7 @@ export function watchRunStall(store: Store, run: LaneRunRow, doc: WakeDoc, deps:
       },
       now,
     );
-    const said = message === undefined ? "The coordinator left no message Studio can read." : `The coordinator's last message:\n${cleaned(message.text, 3_000)}`;
+    const said = message === undefined ? "The coordinator left no message Studio can read." : `The coordinator's last message, in plain words:\n${cleaned(ownerMessage(message.text), 3_000)}`;
     recordNotification(store, { source: RUN_STALL_SOURCE, title: `Run ${run.parent_run_id} needs you: stopped for ${minutes} min with nothing coming`.slice(0, 200), body: `${said}\nThe card in Approvals resumes the coordinator on your yes.`.slice(0, 4_000), sessionId: run.coordinator_session }, now);
     appendEvent(store, RUN_STALL_EVENT, ref, { lane_run: run.id, parent_run_id: run.parent_run_id, stall: stall.id, step: "card", approval_id: card.id, quiet_minutes: minutes, message_from: message?.from ?? null }, at);
     return { lane_run: run.id, stall: stall.id, step: "card", approval_id: card.id };
