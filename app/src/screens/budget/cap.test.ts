@@ -3,7 +3,7 @@
 // Plain vitest, no DOM. The card on screen is covered by `BudgetScreen.test.tsx`.
 import { describe, expect, it } from "vitest";
 import type { BudgetCapState, BudgetUsageCapState } from "../../api/contract";
-import { capAccountLabel, capCaption, capNote, capWindowView, isStale, staleCaption } from "./cap";
+import { capAccountLabel, capCaption, capNote, capWindowView, extraWindows, isStale, paceText, splitAccounts, staleCaption, windowLabel } from "./cap";
 import type { UsageCapWindow } from "./cap";
 
 // Sun 1 Nov 2026, 14:22 local time.
@@ -66,7 +66,7 @@ describe("the live caption", () => {
 
   it("no reset time and no utilization say so", () => {
     expect(capCaption(window({ resets_at: null }), NOW)).toBe("41% used · no reset time");
-    expect(capCaption(window({ utilization: null }), NOW)).toBe("usage not reported · resets today 17:00");
+    expect(capCaption(window({ utilization: null }), NOW)).toBe("no figure in the last reading · resets today 17:00");
   });
 });
 
@@ -74,21 +74,22 @@ describe("the account's display name", () => {
   const entry = (provider: string, account: string = provider) => ({ account, provider });
   const status = (provider: string, account: string): BudgetCapState => [{ account, provider, limits: [] }];
 
-  it("the subscription provider reads 'personal subscription' when the status entry has no label or one equal to its id", () => {
-    expect(capAccountLabel(entry("subscription-token"), undefined)).toBe("personal subscription");
-    expect(capAccountLabel(entry("subscription-token"), [])).toBe("personal subscription");
-    expect(capAccountLabel(entry("subscription-token"), status("subscription-token", ""))).toBe("personal subscription");
-    expect(capAccountLabel(entry("subscription-token"), status("subscription-token", "  "))).toBe("personal subscription");
-    expect(capAccountLabel(entry("subscription-token"), status("subscription-token", "subscription-token"))).toBe("personal subscription");
+  it("the subscription provider reads 'Subscription token' when the status entry has no label or one equal to its id", () => {
+    expect(capAccountLabel(entry("subscription-token"), undefined)).toBe("Subscription token");
+    expect(capAccountLabel(entry("subscription-token"), [])).toBe("Subscription token");
+    expect(capAccountLabel(entry("subscription-token"), status("subscription-token", ""))).toBe("Subscription token");
+    expect(capAccountLabel(entry("subscription-token"), status("subscription-token", "  "))).toBe("Subscription token");
+    expect(capAccountLabel(entry("subscription-token"), status("subscription-token", "subscription-token"))).toBe("Subscription token");
   });
 
   it("a provider with an account label reads that label", () => {
     expect(capAccountLabel(entry("subscription-token"), status("subscription-token", "work subscription"))).toBe("work subscription");
-    expect(capAccountLabel(entry("subscription-token"), status("api-key", "other"))).toBe("personal subscription");
+    expect(capAccountLabel(entry("subscription-token"), status("api-key", "other"))).toBe("Subscription token");
   });
 
-  it("the API key provider reads 'API key'; any other id shows as itself", () => {
-    expect(capAccountLabel(entry("api-key"), undefined)).toBe("API key");
+  it("the API key provider reads 'Anthropic API key'; any other id shows as itself", () => {
+    expect(capAccountLabel(entry("api-key"), undefined)).toBe("Anthropic API key");
+    expect(capAccountLabel(entry("cli-login"), undefined)).toBe("This Mac's Claude login");
     expect(capAccountLabel(entry("other"), status("other", "other"))).toBe("other");
     expect(capAccountLabel(entry("other"), undefined)).toBe("other");
   });
@@ -127,5 +128,64 @@ describe("the note under the windows", () => {
 
   it("an unexpired rejected window beside an expired one still parks", () => {
     expect(capNote(cap(window({ status: "rejected", resets_at: PAST }), window({ rate_limit_type: "seven_day", status: "rejected" })), NOW)).toContain("sessions wait");
+  });
+});
+
+describe("D143: windows in words, pace, accounts in use", () => {
+  it("names each known window in plain words; an unknown id shows as itself, marked new", () => {
+    expect(windowLabel("five_hour")).toBe("5-hour session");
+    expect(windowLabel("seven_day")).toBe("This week");
+    expect(windowLabel("seven_day_opus")).toBe("This week, Opus");
+    expect(windowLabel("seven_day_sonnet")).toBe("This week, Sonnet");
+    expect(windowLabel("seven_day_overage_included")).toBe("This week, extra usage included");
+    expect(windowLabel("overage")).toBe("Extra usage");
+    expect(windowLabel("ten_day")).toBe("ten_day (new kind)");
+  });
+
+  it("pace is where now falls in the window, from the reset and the window's known length", () => {
+    // Resets Tue 3 Nov 14:22 local: the week began Tue 27 Oct 14:22, so Sun 1 Nov 14:22 is day 6 of 7.
+    expect(paceText({ rate_limit_type: "seven_day", resets_at: at(2026, 10, 3, 14, 22) }, NOW)).toBe("day 6 of 7");
+    expect(paceText({ rate_limit_type: "seven_day_opus", resets_at: at(2026, 10, 8, 14, 0) }, NOW)).toBe("day 1 of 7");
+    // 17:00 reset: the 5-hour window began at 12:00, so 14:22 is hour 3 of 5.
+    expect(paceText({ rate_limit_type: "five_hour", resets_at: LATER }, NOW)).toBe("hour 3 of 5");
+  });
+
+  it("no pace for a past, missing or recheck-only reset, an unknown window length, or a reset beyond the window", () => {
+    expect(paceText({ rate_limit_type: "seven_day", resets_at: PAST }, NOW)).toBeNull();
+    expect(paceText({ rate_limit_type: "seven_day", resets_at: null }, NOW)).toBeNull();
+    expect(paceText({ rate_limit_type: "five_hour", resets_at: LATER, reset_source: "recheck" }, NOW)).toBeNull();
+    expect(paceText({ rate_limit_type: "overage", resets_at: LATER }, NOW)).toBeNull();
+    expect(paceText({ rate_limit_type: "five_hour", resets_at: at(2026, 10, 2, 9, 0) }, NOW)).toBeNull();
+  });
+
+  it("splits accounts in use (true, null or absent) from those not in use (false)", () => {
+    const e = (provider: string, in_use?: boolean | null): BudgetUsageCapState[number] => ({ account: provider, provider, limits: [], ...(in_use === undefined ? {} : { in_use }) });
+    const { live, older } = splitAccounts([e("a", true), e("b", false), e("c", null), e("d")]);
+    expect(live.map((x) => x.provider)).toEqual(["a", "c", "d"]);
+    expect(older.map((x) => x.provider)).toEqual(["b"]);
+  });
+
+  it("extra windows are the event's windows with no row of their own, still live", () => {
+    const entry: BudgetUsageCapState[number] = {
+      account: "x",
+      provider: "cli-login",
+      limits: [window({ rate_limit_type: "seven_day" })],
+      windows: {
+        read_at: READ,
+        list: [
+          { rate_limit_type: "seven_day", utilization: 0.5, resets_at: LATER, status: "allowed" },
+          { rate_limit_type: "seven_day_overage_included", utilization: 0.1, resets_at: LATER, status: "allowed" },
+          { rate_limit_type: "seven_day_opus", utilization: 0.1, resets_at: PAST, status: "allowed" },
+        ],
+      },
+    };
+    expect(extraWindows(entry, NOW).map((w) => w.rate_limit_type)).toEqual(["seven_day_overage_included"]);
+    expect(extraWindows({ ...entry, windows: null }, NOW)).toEqual([]);
+  });
+
+  it("the note reads only the accounts in use; only old accounts read as no reading yet", () => {
+    const old: BudgetUsageCapState[number] = { account: "s", provider: "subscription-token", in_use: false, limits: [window({ status: "rejected" })] };
+    expect(capNote([old], NOW)).toBe("No account in use has a reading yet. Studio learns one when a session runs.");
+    expect(capNote([old, { account: "c", provider: "cli-login", in_use: true, limits: [window()] }], NOW)).toBe("No window is rejected, so nothing is parked on the cap.");
   });
 });
