@@ -93,7 +93,7 @@ describe("D145: migration 43 indexes the automate-run steps by session", () => {
     expect([automateRunStepSessionIndex.version, automateRunStepSessionIndex.name]).toEqual([43, "automate_run_step_session_index"]);
     expect(migrations.at(-1)).toBe(automateRunStepSessionIndex);
     const sql = env.store.prepare<[], string>("SELECT sql FROM sqlite_master WHERE name = 'work_steps_automate_run_session'").pluck().get();
-    expect(sql).toContain("WHERE substr(key, -13) = ':automate-run' AND substr(key, 1, 6) = 'event:' AND status = 'done' AND json_valid(result_json)");
+    expect(sql).toContain("WHERE substr(key, -13) = ':automate-run' AND substr(key, 1, 6) = 'event:' AND length(key) >= 19 AND status = 'done' AND json_valid(result_json)");
     // A malformed result is never indexed, so writing one still works.
     expect(() => env.store.prepare("INSERT INTO work_steps (key, status, result_json) VALUES ('event:1:automate-run', 'done', '{bad')").run()).not.toThrow();
   });
@@ -143,8 +143,20 @@ describe("D145: the session-to-run-step reads go through the index, whatever els
   });
 
   it("the shared session-id subquery reads only the index, and its terms are the index's WHERE", () => {
-    expect(AUTOMATE_RUN_STEP_WHERE).toBe("substr(w.key, -13) = ':automate-run' AND substr(w.key, 1, 6) = 'event:' AND w.status = 'done' AND json_valid(w.result_json)");
+    expect(AUTOMATE_RUN_STEP_WHERE).toBe("substr(w.key, -13) = ':automate-run' AND substr(w.key, 1, 6) = 'event:' AND length(w.key) >= 19 AND w.status = 'done' AND json_valid(w.result_json)");
     seedNoise(env.store, 500);
     expectIndexed(env.store, AUTOMATE_RUN_SESSION_IDS, []);
+  });
+
+  it("the key terms select exactly the keys GLOB 'event:*:automate-run' selects, short and odd keys included", () => {
+    const keys = ["event:automate-run", "event::automate-run", "event:1:automate-run", "event:12:automate-run", "event:1:2:automate-run",
+      "EVENT:1:automate-run", "event:1:Automate-run", "event:1automate-run", "trigger:2:automate-run", "event:1:automate-run:x", "event:", ":automate-run"];
+    const step = env.store.prepare("INSERT INTO work_steps (key, status, result_json) VALUES (?, 'done', '{}')");
+    for (const k of keys) step.run(k);
+    const select = (where: string): string[] => env.store.prepare<[], string>(`SELECT w.key FROM work_steps w WHERE ${where} ORDER BY w.key`).pluck().all();
+    const terms = AUTOMATE_RUN_STEP_WHERE.replace(/ AND w\.status.*$/, "");
+    expect(select(terms)).toEqual(select("w.key GLOB 'event:*:automate-run'"));
+    expect(select(terms)).toEqual(["event:12:automate-run", "event:1:2:automate-run", "event:1:automate-run", "event::automate-run"]);
+    expect(select(AUTOMATE_RUN_STEP_WHERE)).not.toContain("event:automate-run");
   });
 });

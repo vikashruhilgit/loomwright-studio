@@ -746,9 +746,9 @@ function liveRunSession(store: EventContext["store"], sessions: EventSessions, a
   // resolves as far as it exists), so a deleted checkout compares lexically instead of wedging the event.
   const want = resolvedPath(checkout);
   // The candidates are scoped in SQL, so the answer never depends on how many other `automate-run` steps exist: the
-  // run sessions this handler started (the steps' stored `session_id`) that are this agent's and have not ended. The
-  // `CASE json_valid` keeps a malformed `result_json` from raising (SQLite does not order AND operands). The cwd
-  // (a realpath compare) and the terminal check are then made on the session row itself.
+  // run sessions this handler started (the steps' stored `session_id`) that are this agent's and have not ended
+  // (`AUTOMATE_RUN_SESSION_IDS`, whose index holds only steps with valid JSON, so a malformed `result_json` is never
+  // parsed). The cwd (a realpath compare) and the terminal check are then made on the session row itself.
   const placeholders = ENDED_STATUSES.map(() => "?").join(", ");
   const ids = store
     .prepare<unknown[], number>(

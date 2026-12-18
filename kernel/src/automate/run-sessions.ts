@@ -23,11 +23,11 @@ export interface RunLaunch {
 /**
  * D145: the terms that select a done `automate-run` step with valid JSON (alias `w`), exactly the WHERE of migration
  * 43's partial index `work_steps_automate_run_session` (keyed by the step's stored `session_id`). A query reads that
- * index, a few hundred rows, only when its WHERE states all four; without them it walks every work step. The key is
- * matched by its suffix and first six characters: a `GLOB 'event:*…'` prefix covers every key, yet the planner ranges
- * the key index on it.
+ * index, a few hundred rows, only when its WHERE states all five; without them it walks every work step. The key is
+ * matched by its suffix, first six characters and a length of at least 19, exactly the keys `GLOB 'event:*:automate-run'`
+ * matches: that GLOB's prefix covers every key, yet the planner ranges the key index on it.
  */
-export const AUTOMATE_RUN_STEP_WHERE = "substr(w.key, -13) = ':automate-run' AND substr(w.key, 1, 6) = 'event:' AND w.status = 'done' AND json_valid(w.result_json)";
+export const AUTOMATE_RUN_STEP_WHERE = "substr(w.key, -13) = ':automate-run' AND substr(w.key, 1, 6) = 'event:' AND length(w.key) >= 19 AND w.status = 'done' AND json_valid(w.result_json)";
 /**
  * D145: an `automate-run` step `w` joined to its queue row `q` by the row's id read from the key (`event:<id>:automate-run`),
  * so the join probes `event_queue` by id rather than building a key for every queue row. The key equality is kept, so a
