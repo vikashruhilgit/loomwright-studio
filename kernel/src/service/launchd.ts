@@ -91,7 +91,7 @@ export const LAUNCHD_ARGUMENT = "--launchd";
  * D146: the plist's `ProcessType`. The kernel backs the app's every screen over HTTP, so `Interactive` ("the same
  * resource limits as apps, that is to say, none", `man launchd.plist`). With no `ProcessType` launchd applies "light
  * resource limits", throttling the kernel's CPU and I/O, and a loaded machine starved it into seconds-long holds the app
- * reported as "Couldn't reach the kernel" (D145). `Adaptive` follows activity over XPC connections, and the app talks to
+ * reported as "Couldn't reach the kernel". `Adaptive` follows activity over XPC connections, and the app talks to
  * the kernel over HTTP on 127.0.0.1, never XPC, so it would never be raised.
  */
 export const PROCESS_TYPE = "Interactive";
