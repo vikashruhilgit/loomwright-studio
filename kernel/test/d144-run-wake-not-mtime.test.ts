@@ -13,7 +13,8 @@ import { allowedToolsForJobs, buildToolCatalogue } from "../src/features/catalog
 import { QUESTION_TOOLS, parseCatalog, setQuestionSettings } from "../src/automate/question-routing.js";
 import type { CatalogRead } from "../src/automate/question-routing.js";
 import { RUN_FILE_SWEEP_MS, resetRunFileSweep, wakeManagersOnRunEvents } from "../src/automate/run-events.js";
-import { RUN_STATES_SEEN_EVENT, runCreatedAt } from "../src/automate/run-states-seen.js";
+import { RUN_STATES_SEEN_EVENT, runCreatedAt, runStateChanges } from "../src/automate/run-states-seen.js";
+import { readRunState } from "../src/automate/run-state.js";
 import { Store } from "../src/store/index.js";
 
 const SET_AT = new Date("2026-12-15T16:48:33.989Z");
@@ -208,6 +209,27 @@ describe("a genuine park or finish still wakes, once", () => {
     clock += 60_000;
     expect(sweep()).toBe(0);
     expect(runWakes()).toEqual([]);
+  });
+});
+
+describe("a kill between the wakes and the record loses no wake (invariant 2, PR #528 review)", () => {
+  it("a read that is never recorded (the sweep died after reading) finds the same change again, and the queue dedupes", () => {
+    runFile(NEW, "2026-12-18T01:00:00Z", "running");
+    sweep();
+    runFile(NEW, "2026-12-18T01:00:00Z", "done");
+    const read = (): readonly string[] => {
+      const r = readRunState(checkout);
+      if (!r.ok) throw new Error(r.reason);
+      return runStateChanges(store, ws, checkout, r.runs, SET_AT.toISOString(), new Date(clock)).changed.map((run) => run.run_id);
+    };
+    // Killed after the read, before any wake or record: nothing was noted.
+    expect(read()).toEqual([NEW]);
+    restart();
+    expect(read()).toEqual([NEW]);
+    // The sweep that runs to the end wakes it once and records it.
+    expect(sweep()).toBe(1);
+    expect(sweep()).toBe(0);
+    expect(runWakes()).toEqual([`lw-manager-run:${ws}:${NEW}:done`]);
   });
 });
 

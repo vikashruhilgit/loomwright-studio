@@ -686,7 +686,8 @@ function wakeRunFiles(store: Store, p: Project, now: Date): number {
   // and done), and its parent's card carries it (#410). Never a park or a finish of its own to wake for (bug 5).
   const own = read.runs.filter((run) => run.lane_of === undefined);
   let n = 0;
-  for (const run of runStateChanges(store, p.workspaceId, p.path, own, p.settings.set_at, now)) {
+  const seen = runStateChanges(store, p.workspaceId, p.path, own, p.settings.set_at, now);
+  for (const run of seen.changed) {
     const what = run.status === "done" ? "finished" : `parked (${run.pause_reason ?? "no reason recorded"})`;
     const ref = run.status === "done" ? `${MANAGER_RUN_REF}:${p.workspaceId}:${run.run_id}:done` : `${MANAGER_RUN_REF}:${p.workspaceId}:${run.run_id}:paused:${run.pause_reason ?? "none"}`;
     const followUps = run.status === "done" ? openPostMergeFollowUps(store, p.workspaceId, run.run_id) : [];
@@ -703,6 +704,9 @@ function wakeRunFiles(store: Store, p: Project, now: Date): number {
     ];
     if (wake(store, p, ref, lines, now)) n++;
   }
+  // Only once every wake is queued (D144): a kill before this leaves the last look as it was, so the next sweep finds
+  // the same changes and the queue dedupes the wakes already queued.
+  seen.record();
   return n;
 }
 

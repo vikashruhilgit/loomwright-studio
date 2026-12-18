@@ -33,8 +33,13 @@
 // stopped, by its creation line being newer than the last look; a run open at the last look, whatever happened to it
 // while the kernel was stopped. Honest limits: the persisted record's time is its last write, so after a restart it
 // may read older than the last look, which only widens "new" to runs created since then (each wakes once, by its
-// dedupe key). A change in the 30 s before the owner saves the settings is not woken for. Reads only, apart from the
-// `run_states_seen` row.
+// dedupe key). A change in the 30 s before the owner saves the settings is not woken for. With no record at all (the
+// first sweep after this was installed, or after the owner first saves the settings), a run created before `set_at`
+// that was never seen open and already reads parked or finished is not woken for: nothing dates its park after
+// `set_at` but its mtime, which is the flaw this replaces. At the install that is only a park in the restart's window,
+// since the old sweep had already woken every park since `set_at` (their `source_ref`s are in the queue); after the
+// settings are first saved, only one in the first 30 s. Reads only, apart from the `run_states_seen` row, which the
+// caller writes (`record`) once its wakes are queued.
 
 import { readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -110,11 +115,20 @@ export function runCreatedAt(file: string): number | undefined {
   return undefined;
 }
 
+/** A sweep's read: the runs to wake, and `record`, which notes what this sweep saw (in process and, when it changed, on disk). */
+export interface RunStateRead {
+  readonly changed: readonly RunFile[];
+  readonly record: () => void;
+}
+
 /**
  * The runs of `runs` (a project's top-level runs, lanes already left out) that parked or finished since the sweep last
- * looked, and records what it saw. `setAt` is the question settings' `set_at`: nothing before it wakes.
+ * looked. `setAt` is the question settings' `set_at`: nothing before it wakes. Nothing is recorded until the caller
+ * calls `record`, after it queued every wake (PR #528 review): a kill between the two leaves the last look as it was,
+ * so the next sweep finds the same changes again and the queue's `source_ref` dedupes the wakes already queued. A
+ * record written first would mark a run seen whose wake never reached the queue, and it would never wake (invariant 2).
  */
-export function runStateChanges(store: Store, workspaceId: number, checkout: string, runs: readonly RunFile[], setAt: string, now: Date): RunFile[] {
+export function runStateChanges(store: Store, workspaceId: number, checkout: string, runs: readonly RunFile[], setAt: string, now: Date): RunStateRead {
   const since = Date.parse(setAt);
   const last = seen.get(workspaceId) ?? persisted(store, workspaceId);
   const states = new Map<string, string>();
@@ -149,10 +163,14 @@ export function runStateChanges(store: Store, workspaceId: number, checkout: str
   }
   // Recorded when the open states changed, and when the record predates the settings, so a restart after the owner
   // saves them reads a record it can date changes against.
-  const record = last === undefined || !datable || JSON.stringify(openOf(states)) !== JSON.stringify(openOf(last.states));
-  seen.set(workspaceId, { states, at: now.getTime() });
-  if (record) appendEvent(store, RUN_STATES_SEEN_EVENT, { sessionId: null, taskId: null }, { workspace_id: workspaceId, seen_at: now.toISOString(), open: openOf(states) }, now.toISOString());
-  return changed;
+  const persist = last === undefined || !datable || JSON.stringify(openOf(states)) !== JSON.stringify(openOf(last.states));
+  return {
+    changed,
+    record: () => {
+      if (persist) appendEvent(store, RUN_STATES_SEEN_EVENT, { sessionId: null, taskId: null }, { workspace_id: workspaceId, seen_at: now.toISOString(), open: openOf(states) }, now.toISOString());
+      seen.set(workspaceId, { states, at: now.getTime() });
+    },
+  };
 }
 
 /** Forget the in-process record (tests; the persisted one stays). */
