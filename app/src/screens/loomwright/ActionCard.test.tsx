@@ -9,7 +9,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { LoomwrightActionMode, LoomwrightCatalogueEntry } from "../../api/contract";
 import { fakeBridge, ok } from "../../store/fake-bridge";
 import type { FakeBridge } from "../../store/fake-bridge";
-import { ActionCard } from "./ActionCard";
+import { ActionCard, runOutcomeWords } from "./ActionCard";
 import { ActionsArea } from "./ActionsArea";
 import { JANITOR_ACT, entry, refused, run, workspace } from "./test-fixtures";
 
@@ -412,3 +412,13 @@ describe("setup's module picker", () => {
   });
 });
 
+
+describe("D136: a settled page start's outcome", () => {
+  it("reads a start the kernel settled in words, never its code", () => {
+    expect(runOutcomeWords("started: run session 735 created its run file")).toBe("The run started (session 735).");
+    expect(runOutcomeWords("start_failed: no_run_file: The run's coordinator stopped before it created the run.")).toBe(
+      "It did not start: The run's coordinator stopped before it created the run. The notification says what to do next.",
+    );
+    expect(runOutcomeWords("queued: run queue 15636, lw-manager's run")).toBe("queued: run queue 15636, lw-manager's run");
+  });
+});
