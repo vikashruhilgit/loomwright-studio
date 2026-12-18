@@ -219,6 +219,18 @@ describe("D136: review of #522", () => {
     expect(notes()[0]?.body).toContain("was cut off when Studio restarted");
   });
 
+  it("a chain followed to its cap is left waiting, never failed on its last followed session", () => {
+    startRow(44, 18100, "2026-12-17T17:00:00.000Z");
+    launched(18100, { session_id: 900 });
+    session(900, "completed", "2026-12-17T17:00:01.000Z", "2026-12-17T17:00:02.000Z");
+    for (let k = 1; k <= 21; k++) {
+      launched(18100 + k, { session_id: 900 + k }, { ...launch, kind: "continue", of: "backlog", session: 900 + k - 1, prompt: "yes" });
+      session(900 + k, k === 21 ? "running" : "completed", "2026-12-17T17:01:00.000Z", k === 21 ? null : "2026-12-17T17:01:01.000Z");
+    }
+    expect(settlePageStarts(store, new Date("2026-12-17T17:03:00.000Z"))).toEqual([]);
+    expect(row(44)?.status).toBe("done");
+  });
+
   it("a refused write of other run state is not a refused start: only a run-file Write is", () => {
     startRow(41, 18001, "2026-12-17T17:00:00.000Z");
     launched(18001, { session_id: 841 });

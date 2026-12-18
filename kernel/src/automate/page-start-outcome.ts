@@ -116,6 +116,8 @@ function chainOf(store: Store, first: number): number[] {
 
 /** Whether the start still has something coming: a live session, a queued continuation, or a pending card of one of its sessions. */
 function pending(store: Store, chain: readonly number[]): boolean {
+  // A chain cut at its cap may have a later session still going: it is left waiting, never failed (review of #522).
+  if (chain.length >= MAX_CHAIN) return true;
   const ids = JSON.stringify(chain);
   // An interrupted session (a kernel restart cut it off) has ended too: nothing reads it as live (D87, `ENDED_STATUSES`).
   const live = store
