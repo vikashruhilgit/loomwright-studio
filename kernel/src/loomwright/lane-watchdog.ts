@@ -26,10 +26,16 @@
 //    waited and why no wake came. A yes queues one coordinator wake (the launch checks the run again); a no leaves it,
 //    and the watchdog asks nothing more for that wait. The card is withdrawn when the wait ends, or (D103,
 //    `../sessions/kernel-cards.ts`) once a coordinator wake of the run is queued or a run session of it starts: its
-//    premise, "no wake coming", is gone. A later period may then ask again, as after a yes.
+//    premise, "no wake coming", is gone. D149: one card a wait. A card settled by a wake (the owner's yes, or that
+//    withdrawal) ends the asking for the wait: the wake left the lane in the same state, and a second card would ask
+//    what it answered. Only a yes that could wake nothing (`not_woken`) leaves the wait open to another card.
 // The Manager stays card-driven: it acts on the lane's own card. The watchdog card is the owner's, since it asks to
-// start a coordinator outside the wake's own rules (the owner's Stop, Manual mode, a failed coordinator). An approved
-// card that wakes and leaves the lane stuck again starts the ladder's card step again after another period.
+// start a coordinator outside the wake's own rules (the owner's Stop, Manual mode, a failed coordinator).
+//
+// D149: a lane that waits on purpose is not stuck, and gets no step: a Serialize hold behind a lane still live, or a
+// merge park whose merge watcher is alive (`laneWaitPurpose`). The watchdog names it (a `waiting` step, once a
+// period) and the Lanes page says it. Live, run automate-2026-12-17-202218: L3 serialized after L1 and L2 waiting for
+// the owner's merge were woken, released and carded (#238, #239), and the cards would have come back each period.
 //
 // Mechanism only (invariant 1): how long, and which action (`wake_or_card`, `card`, `off`), are the owner's setting
 // (`config/lane-watchdog.json`, `PUT /automate/lane-watchdog`, refused to a kernel-started session). Unset, the visible
@@ -39,7 +45,7 @@
 // working, nothing starting or running for it and no card pending gets the owner's card. A lane wait listed here is
 // this module's, so a run with one is never a stall there.
 
-import { readFileSync, rmSync } from "node:fs";
+import { readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { LANE_WATCHDOG_CARD_SOURCE, requestApproval } from "../approvals/store.js";
 import { latestRunSessionOf } from "../automate/run-sessions.js";
@@ -49,13 +55,15 @@ import type { Store } from "../store/store.js";
 import { writeFileAtomic } from "../tools/handoff.js";
 import { runLoginHold } from "../sessions/run-login.js";
 import { WAKE_CAME_OUTCOME, withdrawKernelCard } from "../sessions/kernel-cards.js";
-import { COORDINATOR_WAKE_EVENT, wakeBlock, wakeKeysOf } from "./coordinator-wake.js";
+import { COORDINATOR_WAKE_EVENT, pullUrlOf, wakeBlock, wakeKeysOf } from "./coordinator-wake.js";
 import { backstopYield, requestWake } from "./wake-supervisor.js";
 import type { CoordinatorWakeDeps, WakeDoc } from "./coordinator-wake.js";
 import { openLaneRuns } from "./lane-watch.js";
 import { stepLoopHold } from "../sessions/step-loop.js";
 import { lastCoordinatorMessage } from "./run-stall.js";
 import type { LaneRunRow } from "./lane-watch.js";
+import { psRead } from "./lanes.js";
+import type { PsRead } from "./lanes.js";
 
 /** The owner's setting, under the data dir. */
 export const LANE_WATCHDOG_FILE = join("config", "lane-watchdog.json");
@@ -159,6 +167,75 @@ function partsOfKey(key: string): { readonly lane: string; readonly state: strin
   return { lane, state: rest.join(" ") };
 }
 
+/** D149: the lane states a merge watcher parks a lane in: it waits for the PR's merge, not for its coordinator. */
+export const MERGE_WAIT_STATES: readonly string[] = Object.freeze(["escalated", "awaiting_merge", "ready_for_release"]);
+/** D149: the lane states Loomwright reads as closed out: a Serialize hold behind such a lane is the coordinator's to re-run. */
+export const CLOSED_LANE_STATES: readonly string[] = Object.freeze(["merged", "done", "removed", "abandoned", "gone"]);
+
+/**
+ * D149: the live merge watcher of the lane checked out at `path`, or `undefined`: a `<lane run>.merge-watch` marker under
+ * its `.supervisor/automate` (tab-separated `pid` and `pr_url` lines, as `automate-merge-watch.sh` writes it) whose pid
+ * still runs `automate-merge-watch` for that marker's PR. Loomwright's own liveness rule (`_lanes_live_watchers`): a
+ * recycled pid is not live. A read or `ps` that fails reads as no watcher, toward acting as before D149. Never throws.
+ */
+export function liveMergeWatcherOf(path: string, ps: PsRead): { readonly pid: number; readonly pr: string } | undefined {
+  const dir = join(path, ".supervisor", "automate");
+  let names: string[];
+  try {
+    names = readdirSync(dir).filter((n) => n.endsWith(".merge-watch")).sort();
+  } catch {
+    return undefined;
+  }
+  for (const name of names) {
+    let text: string;
+    try {
+      text = readFileSync(join(dir, name), "utf8").slice(0, 4096);
+    } catch {
+      continue;
+    }
+    const field = (k: string): string | undefined => text.split("\n").find((l) => l.startsWith(`${k}\t`))?.slice(k.length + 1).trim();
+    const pidText = field("pid");
+    const pr = pullUrlOf(field("pr_url"));
+    if (pidText === undefined || !/^[1-9]\d{0,9}$/.test(pidText) || pr === null) continue;
+    const pid = Number(pidText);
+    let command: string | undefined;
+    try {
+      command = ps(pid)?.command;
+    } catch {
+      continue;
+    }
+    if (command !== undefined && command.includes("automate-merge-watch") && command.includes(pr)) return { pid, pr };
+  }
+  return undefined;
+}
+
+/**
+ * D149: why `lane` of `doc` waits on purpose, with nothing for its coordinator to do, or `undefined` when its wait is
+ * the coordinator's (the watchdog's ladder applies). Both are Loomwright's own reads, never a guess:
+ * - a Serialize hold: `scope_hold` with `scope_wait` naming the lane it runs after, which Loomwright does not read as
+ *   released (`ready: false`) and which is still listed and not closed out. Once it is (`ready`, or that lane closed),
+ *   the coordinator must re-run the serialize, so the hold is its again;
+ * - a merge park: a state the merge watcher waits in (`MERGE_WAIT_STATES`) with the lane's merge watcher alive
+ *   (`liveMergeWatcherOf`). The watcher acts on the merge; the coordinator has nothing to do until then.
+ * The words are the kernel's own; lane names are checked and the PR is named only as a github.com pull URL.
+ */
+export function laneWaitPurpose(doc: WakeDoc, lane: string, ps: PsRead): string | undefined {
+  const l = doc.lanes.find((x) => x.lane === lane);
+  if (l === undefined) return undefined;
+  if (l.state === "scope_hold" && l.scope_wait != null && !l.scope_wait.ready) {
+    const after = doc.lanes.find((x) => x.lane === l.scope_wait?.after);
+    if (after !== undefined && after.lane !== lane && !CLOSED_LANE_STATES.includes(after.state)) {
+      return `${after.lane} first: a Serialize answer runs ${lane} after ${after.lane}, and ${after.lane} reads ${after.state}`;
+    }
+    return undefined;
+  }
+  if (MERGE_WAIT_STATES.includes(l.state) && typeof l.path === "string") {
+    const w = liveMergeWatcherOf(l.path, ps);
+    if (w !== undefined) return `the merge of ${w.pr}: its merge watcher (pid ${String(w.pid)}) is running`;
+  }
+  return undefined;
+}
+
 /** The open waits of linked run `laneRun`: key to its start (event id and time), the ledger replayed in order. */
 export function openWaits(store: Store, laneRun: number): Map<string, { readonly id: number; readonly at: string }> {
   const rows = store
@@ -244,7 +321,8 @@ function lastActivityOf(store: Store, run: LaneRunRow, lane: string, wait: { rea
 export interface WatchdogStep {
   readonly lane_run: number;
   readonly key: string;
-  readonly step: "wake" | "release" | "card";
+  /** D149: `waiting` is no step of the ladder: the lane waits on purpose (`laneWaitPurpose`), named once a period. */
+  readonly step: "wake" | "release" | "card" | "waiting";
   readonly queue_id?: number;
   readonly approval_id?: number;
   readonly why: string;
@@ -270,7 +348,7 @@ function withdrawEnded(store: Store, laneRun: number, keys: readonly string[], a
  * brought up to date, then, for each open wait stuck for the owner's period, the next step of the ladder. Answers the
  * steps it took. Exported for the tests; `wakeCoordinators` is the caller.
  */
-export function watchLanes(store: Store, run: LaneRunRow, doc: WakeDoc, deps: Pick<CoordinatorWakeDeps, "getSession" | "killSwitchEngaged" | "now">): WatchdogStep[] {
+export function watchLanes(store: Store, run: LaneRunRow, doc: WakeDoc, deps: Pick<CoordinatorWakeDeps, "getSession" | "killSwitchEngaged" | "now" | "ps">): WatchdogStep[] {
   const now = deps.now();
   const at = now.toISOString();
   const ref = { sessionId: run.coordinator_session, taskId: null };
@@ -305,6 +383,14 @@ export function watchLanes(store: Store, run: LaneRunRow, doc: WakeDoc, deps: Pi
         appendEvent(store, LANE_WATCHDOG_EVENT, ref, { lane_run: run.id, parent_run_id: run.parent_run_id, lane, key, wait: wait.id, step, why, quiet_minutes: minutes, ...extra }, at);
         out.push({ lane_run: run.id, key, step, why, ...extra });
       };
+      // D149: a lane that waits on purpose (a Serialize hold behind a live lane, a merge park with its watcher alive) has
+      // nothing for its coordinator to do: no wake, no release, no card. Recorded once a period (a step resets the quiet
+      // clock), so the event log says why it was left, and a purpose that ends is acted on within one period.
+      const purpose = laneWaitPurpose(doc, lane, deps.ps ?? psRead);
+      if (purpose !== undefined) {
+        record("waiting", purpose, {});
+        continue;
+      }
       const why = block();
       if (setting.action === "wake_or_card" && !taken.includes("wake") && why === undefined) {
         // D124: the backstop's wake, through the supervisor, saying why.
@@ -319,8 +405,11 @@ export function watchLanes(store: Store, run: LaneRunRow, doc: WakeDoc, deps: Pi
         record("release", `no card and no wake for ${lane}'s scope hold for ${minutes} min${why === undefined ? "" : `; no wake: ${why}`}`, {});
         continue;
       }
-      // One card a wait at a time: a decided yes lets a later period ask again (the wake it queued did not move the lane).
-      if (taken.includes("card") && !settledWoke(store, run.id, wait.id, taken.filter((s) => s === "card").length)) continue;
+      // D149: one card a wait. Once a card of it was settled by a wake (the owner's yes, or a wake that came after it,
+      // D103) and the lane still reads the same state, a wake did nothing for it: asking again only repeats a card the
+      // owner can only deny (live: #238 and #239 of run automate-2026-12-17-202218, again each period). A new state is
+      // a new wait, with its own ladder. Only a card whose yes could wake nothing (`not_woken`) may be asked again.
+      if (taken.includes("card") && !settledNoWake(store, run.id, wait.id, taken.filter((s) => s === "card").length)) continue;
       const reason = why ?? (setting.action === "card" ? "the watchdog is set to ask, not wake" : "a wake was already tried for this wait");
       // D95: a converted lane with no wave PR is the coordinator's wave build, which may have stopped asking the owner in
       // plain text (D91's live case): the card carries its last words, as D91's own card does.
@@ -371,12 +460,13 @@ function settledLeft(store: Store, laneRun: number, wait: number): boolean {
 }
 
 /**
- * Whether each of the wait's `cards` cards was settled with a wake (so another may be asked): the owner's yes, or (D103)
- * withdrawn because a wake came after it.
+ * D149: whether each of the wait's `cards` cards was settled with no wake at all (`not_woken`: the owner's yes, but the
+ * run was closed or nothing could be woken), so the card's premise still stands and another may be asked. A card
+ * settled by a wake (`woke`, or D103's withdrawal because a wake came) is not: that wake left the lane where it was.
  */
-function settledWoke(store: Store, laneRun: number, wait: number, cards: number): boolean {
+function settledNoWake(store: Store, laneRun: number, wait: number, cards: number): boolean {
   const outcomes = settledOutcomes(store, laneRun, wait);
-  return outcomes.length >= cards && outcomes.every((o) => o === "woke" || o === "not_woken" || o === WAKE_CAME_OUTCOME);
+  return outcomes.length >= cards && outcomes.every((o) => o === "not_woken");
 }
 
 /**
