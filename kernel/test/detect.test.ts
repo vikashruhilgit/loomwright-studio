@@ -383,6 +383,11 @@ describe("GET /detect", () => {
     expect(forced).toEqual([false, true]);
   });
 
+  it("names the auth provider in use, null without an auth control (D143 pickers)", () => {
+    expect(detectBody(reading).in_use).toBeNull();
+    expect(detectBody(reading, "cli-login").in_use).toBe("cli-login");
+  });
+
   it("refuses a session's Check again: a fresh read is the owner's; a session may still read the cached one (review of #529)", async () => {
     await start(true);
     const refused = await call("POST", "/detect/refresh", { [SESSION_MARKER_HEADER]: "1" });

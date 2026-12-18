@@ -314,7 +314,16 @@ export interface TeamFixtureOptions {
   readonly tracker?: boolean;
   /** The ClickUp tools Mason holds from the start (default none). */
   readonly clickupHeld?: readonly string[];
+  /** D143: `GET /detect` lists this Mac's models and `GET /workspaces` one saved folder, so the form offers pickers. Default false: no answer, typed fields. */
+  readonly detected?: boolean;
 }
+
+/** D143's canned detection: the models an idle session on the login in use is offered, as `GET /detect` answers them. */
+const DETECTED_MODELS = [
+  { value: "default", resolved: null, display_name: "Default (recommended)", description: "Opus 5.5 · Most capable for complex work", effort: ["low", "medium", "high", "xhigh", "max"] },
+  { value: "sonnet", resolved: null, display_name: "Sonnet", description: "Sonnet 5.5 · Best for everyday tasks", effort: ["low", "medium", "high", "max"] },
+  { value: "haiku", resolved: null, display_name: "Haiku", description: "Haiku 5.5 · Fastest for quick answers", effort: [] },
+];
 
 export interface TeamFixture {
   /** Pass to `startFixtureKernel`. */
@@ -489,6 +498,18 @@ export function teamFixture(options: TeamFixtureOptions = {}): TeamFixture {
         "GET /agents": () => ({ status: 200, body: { agents: [wright.entry, ...crew.map((m) => m.entry)] } }),
         "GET /connectors": () => ({ status: 200, body: { connectors: connector === "none" ? [] : [connectorRow(connector)], ...(options.tracker === true ? { mcp_connections: [clickupConnection()] } : {}) } satisfies ConnectorsResponse }),
         "POST /agents/:id/set": set,
+        ...(options.detected === true
+          ? {
+              "GET /detect": () => ({
+                status: 200,
+                body: { checked_at: new Date().toISOString(), shell_ok: true, ai: [], tools: [], env: [], files: [], mcp_servers: [], apps: [], in_use: "cli-login", models: { "cli-login": { status: "ok", read_at: new Date().toISOString(), rows: DETECTED_MODELS } } },
+              }),
+              "GET /workspaces": () => ({
+                status: 200,
+                body: { workspaces: [{ id: 1, path: "/srv/repos/site", repo: "studio-sandbox/site", added_at: "2026-12-01T09:00:00.000Z", last_used_at: "2026-12-17T09:00:00.000Z", state: "ok" }] },
+              }),
+            }
+          : {}),
         "GET /agents/:id": (req) => {
           const id = req.params.id ?? "";
           if (id === "wright") return { status: 409, body: { error: "reserved", message: "wright is the lead agent; its settings are wright.json" } };
