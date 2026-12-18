@@ -269,10 +269,10 @@ test("Overview: the machine settings and each workspace", async ({}, testInfo) =
   for (const id of ["loomwright-run-limit-help", "loomwright-lane-limit-help", "loomwright-watch-help", "loomwright-lane-watchdog-runs"]) await expect(machine.getByTestId(id)).toBeHidden();
   await expect(machine.getByRole("textbox", { name: "Runs at once" })).toHaveValue("2");
   await expect(machine.getByRole("textbox", { name: "Lanes at once" })).toHaveValue("5");
-  // About opens on a click and shows the explanation, unchanged.
-  await machine.getByTestId("loomwright-run-limit").locator("summary").click();
+  // About opens on a click and shows the explanation, unchanged (D139: its button sits beside the row's title).
+  await machine.getByTestId("loomwright-run-limit-about").click();
   await expect(machine.getByTestId("loomwright-run-limit-help")).toBeVisible();
-  await machine.getByTestId("loomwright-run-limit").locator("summary").click();
+  await machine.getByTestId("loomwright-run-limit-about").click();
   await expect(machine.getByTestId("loomwright-run-limit-help")).toBeHidden();
   await screenshots(page, "overview", testInfo);
 });

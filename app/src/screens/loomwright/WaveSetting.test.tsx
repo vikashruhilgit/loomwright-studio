@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { WaveModeView } from "../../api/contract";
 import { type FakeBridge, fakeBridge, ok } from "../../store/fake-bridge";
 import { refused } from "./test-fixtures";
-import { WAVE_WORDS, WaveSetting } from "./WaveSetting";
+import { WAVE_SHORT, WAVE_WORDS, WaveSetting } from "./WaveSetting";
 
 afterEach(cleanup);
 
@@ -28,10 +28,16 @@ const mount = (fake: FakeBridge) => render(<WaveSetting api={fake.bridge} worksp
 describe("the wave PR switch", () => {
   it("shows Loomwright's default as its default, and the consequence of off in the option", async () => {
     mount(kernel(available("on", "default")));
-    expect((await screen.findByTestId("loomwright-settings-wave-now")).textContent).toBe(`acme/widgets: ${WAVE_WORDS.on}. Nothing is set, so this is Loomwright's default.`);
+    // D139: the picker says On or Off; the status says what that does and where it comes from; About names the repo.
+    expect((await screen.findByTestId("loomwright-settings-wave-now")).textContent).toBe("The lanes of each wave are integrated into one wave PR. Loomwright's default.");
     const pick = screen.getByTestId("loomwright-settings-wave-value") as HTMLSelectElement;
-    expect(Array.from(pick.options).map((o) => o.textContent)).toEqual([WAVE_WORDS.on, "Off: each lane gets its own PR; no wave PR; more CI and review runs"]);
+    expect(Array.from(pick.options).map((o) => [o.textContent, o.title])).toEqual([
+      [WAVE_SHORT.on, WAVE_WORDS.on],
+      [WAVE_SHORT.off, "Off: each lane gets its own PR; no wave PR; more CI and review runs"],
+    ]);
+    expect(screen.getByTestId("loomwright-settings-wave").querySelector("[data-testid='loomwright-settings-repo']")?.textContent).toMatch(/for acme\/widgets/);
     expect((screen.getByTestId("loomwright-settings-wave-save") as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByTestId("loomwright-settings-wave-save").closest("[data-shown]")?.getAttribute("data-shown")).toBe("false");
   });
 
   it("saves off only on Save, through the one route, then shows what Loomwright now says", async () => {
@@ -45,12 +51,15 @@ describe("the wave PR switch", () => {
     const pick = (await screen.findByTestId("loomwright-settings-wave-value")) as HTMLSelectElement;
     fireEvent.change(pick, { target: { value: "off" } });
     expect(fake.state.sent).toEqual([]);
+    // The status shows what the pick does, and that it isn't saved; the consequence of off is in view before Save.
     expect(screen.getByTestId("loomwright-settings-wave-unsaved")).toBeTruthy();
+    expect(screen.getByTestId("loomwright-settings-wave-now").textContent).toBe("Each lane gets its own PR; no wave PR; more CI and review runs. Not saved yet.");
     fireEvent.click(screen.getByTestId("loomwright-settings-wave-save"));
     await waitFor(() => expect(screen.getByTestId("loomwright-settings-wave").getAttribute("data-value")).toBe("off"));
     expect(fake.state.sent).toEqual([{ value: "off" }]);
     expect(screen.getByTestId("loomwright-settings-wave-saved").textContent).toMatch(/Runs that start from now use it/);
     expect(screen.getByTestId("loomwright-settings-wave-now").textContent).not.toMatch(/default/);
+    expect(screen.getByTestId("loomwright-settings-wave-now").textContent).toBe("Each lane gets its own PR; no wave PR; more CI and review runs. Set for this repo.");
   });
 
   it("shows Loomwright's refusal in words, and the value stays", async () => {
