@@ -88,7 +88,8 @@ export type RouteOrigin =
   | "d121"
   | "d123"
   | "d133"
-  | "d135";
+  | "d135"
+  | "d143";
 
 export interface ContractRoute {
   readonly method: HttpMethod;
@@ -220,6 +221,8 @@ export const CONTRACT_ROUTES: readonly ContractRoute[] = Object.freeze([
   { method: "PUT", path: "/settings/auth-provider", origin: "d42" },
   { method: "PUT", path: "/settings/runs-auth-provider", origin: "lq8" },
   { method: "PUT", path: "/settings/api-key", origin: "d42" },
+  { method: "GET", path: "/detect", origin: "d143" },
+  { method: "POST", path: "/detect/refresh", origin: "d143" },
   { method: "GET", path: "/connectors/github/app/upgrade", origin: "p8-item-03" },
   { method: "POST", path: "/connectors/mcp/:kind/connect", origin: "p8-item-06" },
   { method: "POST", path: "/connectors/mcp/:kind/connect/cancel", origin: "p8-item-06" },
@@ -2328,6 +2331,8 @@ export interface ContractRouteMap {
   "PUT /settings/auth-provider": Route<NoQuery, AuthProviderChoiceBody, AuthProviderChoiceResponse>;
   "PUT /settings/runs-auth-provider": Route<NoQuery, RunsProviderChoiceBody, RunsProviderChoiceResponse>;
   "PUT /settings/api-key": Route<NoQuery, ApiKeyBody, ApiKeyResponse>;
+  "GET /detect": Route<NoQuery, undefined, DetectResponse>;
+  "POST /detect/refresh": Route<NoQuery, undefined, DetectResponse>;
   "GET /connectors/github/app/upgrade": Route<NoQuery, undefined, GitHubAppUpgradeResponse>;
   "POST /connectors/mcp/:kind/connect": Route<NoQuery, undefined, McpConnectResponse>;
   "POST /connectors/mcp/:kind/connect/cancel": Route<NoQuery, undefined, GitHubAppSetupCancelResponse>;
@@ -4402,6 +4407,49 @@ export interface AppPreferencesBridge {
   set(patch: AppPreferencesPatch): Promise<AppPreferences>;
   /** Opens the main process's own resolved data folder in Finder (it takes no path); `false` if it could not be opened. */
   revealDataDir(): Promise<boolean>;
+}
+
+/** D143: what kind of AI tool a detected CLI is: runs Studio's sessions, a Loomwright routed step, listed only, or a plain tool. */
+export type DetectKind = "anthropic" | "routed" | "listed" | "tool";
+
+/** D143: one CLI the kernel looked for on this Mac, presence-only. `login` is null when Studio runs no login check for it. */
+export interface DetectedCli {
+  readonly id: string;
+  readonly name: string;
+  readonly kind: DetectKind;
+  readonly found: boolean;
+  readonly dir: string | null;
+  readonly version: string | null;
+  readonly login: "logged_in" | "not_logged_in" | "unknown" | null;
+}
+
+/** D143: one model an idle session on a provider is offered (`supportedModels()`), as a picker shows it. */
+export interface DetectedModel {
+  readonly value: string;
+  readonly resolved: string | null;
+  readonly display_name: string;
+  readonly description: string;
+  readonly effort: readonly string[];
+}
+
+/** D143: a provider's model list: `ok`, or `unavailable` (its credential isn't ready, or the list failed) with any earlier list. */
+export type DetectedModels =
+  | { readonly status: "ok"; readonly read_at: string; readonly rows: readonly DetectedModel[] }
+  | { readonly status: "unavailable"; readonly reason: "provider_not_ready" | "list_failed"; readonly read_at: string | null; readonly rows: readonly DetectedModel[] };
+
+/** D143: `GET /detect` and `POST /detect/refresh`: what this Mac has, presence-only. Never a value of a secret. */
+export interface DetectResponse {
+  readonly checked_at: string;
+  /** False when the login shell could not be read: CLIs then read not found and every `env[].set` is null. */
+  readonly shell_ok: boolean;
+  readonly ai: readonly DetectedCli[];
+  readonly tools: readonly DetectedCli[];
+  readonly env: readonly { readonly name: string; readonly set: boolean | null }[];
+  readonly files: readonly { readonly id: string; readonly name: string; readonly present: boolean }[];
+  readonly mcp_servers: readonly { readonly source: string; readonly name: string; readonly found: boolean; readonly servers: readonly string[] }[];
+  readonly apps: readonly { readonly id: string; readonly name: string; readonly present: boolean }[];
+  /** Per auth provider id. */
+  readonly models: Readonly<Record<string, DetectedModels>>;
 }
 
 /** lq8 (D60): `PUT /settings/runs-auth-provider`: the provider Loomwright's runs use, or `null` for Studio's session provider. */

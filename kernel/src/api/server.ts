@@ -15,6 +15,7 @@ import type { AuthControl } from "../auth/choice.js";
 import type { AuthHealth, AuthProvider } from "../auth/types.js";
 import { localDay } from "../budget/index.js";
 import type { ToolCatalogue } from "../features/catalogue.js";
+import type { DetectorView } from "../detect/detector.js";
 import { UNAUTHENTICATED_ROUTE_PATHS, compileRoutePath, matchRoutePath } from "../features/contribution.js";
 import type { ContributedBrowserAnswer, KillSwitchView, OwnedRoute, StatusView } from "../features/contribution.js";
 import { awayState, countsAsOwnerSeen, isAwayWrite, markOwnerSeen, seenClientOf } from "../console/away.js";
@@ -24,6 +25,7 @@ import { isLaneAnswerWrite } from "../loomwright/lane-view.js";
 import { isLaneStopWrite } from "../loomwright/lane-page.js";
 import { isLaneTellWrite } from "../loomwright/lane-note.js";
 import { isReadyRecheck } from "../loomwright/ready-check.js";
+import { isDetectRefresh } from "../gui/detect.js";
 import { isReadyPull } from "../loomwright/ready-pull.js";
 import { isPluginUpdateStart } from "../loomwright/plugin-update.js";
 import { isManagerSlotWrite } from "../loomwright/project-crew.js";
@@ -163,6 +165,8 @@ export interface ApiServerOptions {
   readonly approvalApplier?: ApprovalApplier;
   /** The kernel's tool catalogue, passed on every contributed route request as `catalogue` (`GET /agents/:id` groups a member's tools by job with it). Default none. */
   readonly toolCatalogue?: ToolCatalogue;
+  /** D143: the machine detector, passed on every contributed route request as `detector` (`GET /detect`). Default none. */
+  readonly detector?: DetectorView;
   /**
    * The kernel's whole session manager, passed on every contributed route
    * request as `sessions` (a route that stops or kills one session reads it).
@@ -657,6 +661,8 @@ export async function startApiServer(options: ApiServerOptions, deps: ApiServerD
   const applier = options.approvalApplier === undefined ? {} : { approvalApplier: options.approvalApplier };
   // The same: `catalogue` only when the composition built one (`startKernel` passes null when building it failed).
   const catalogued = options.toolCatalogue === undefined ? {} : { catalogue: options.toolCatalogue };
+  // The same: `detector` only when the composition built one (D143).
+  const detected = options.detector === undefined ? {} : { detector: options.detector };
   // The same: `sessions` only when the composition gave the whole manager.
   const managed = options.sessionManager === undefined ? {} : { sessions: options.sessionManager };
   // The same: `auth` only when the composition wired the auth controls.
@@ -893,6 +899,13 @@ export async function startApiServer(options: ApiServerOptions, deps: ApiServerD
       send(res, 403, { error: "session_refused", message: "Check again is the owner's: a session can read the Ready check but not ask GitHub again" });
       return;
     }
+    if (isDetectRefresh(req.method, path) && seenClientOf(req.headers) === "session") {
+      // D143: a fresh machine reading starts a login shell and an idle SDK session per ready provider, on the owner's
+      // click only; a session reads the cached reading (GET /detect).
+      req.resume();
+      send(res, 403, { error: "session_refused", message: "Check again is the owner's: a session can read what this Mac has but not read it again" });
+      return;
+    }
     if (isReadyPull(req.method, path) && seenClientOf(req.headers) === "session") {
       // D72: the Ready check's Pull moves the checkout's base branch on the owner's click only.
       req.resume();
@@ -1036,6 +1049,7 @@ export async function startApiServer(options: ApiServerOptions, deps: ApiServerD
         ...managed,
         ...applier,
         ...catalogued,
+        ...detected,
         ...authed,
       });
       // The seam's body is JSON: serialized here, so a string answers a JSON

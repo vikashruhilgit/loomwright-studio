@@ -26,6 +26,7 @@ import type { AppliedApproval, ApprovalApplier, ApprovalApplyOutcome } from "../
 // imports only types from this module, so the value import makes no cycle.
 import { TOOL_JOB_IDS, isToolJob } from "./catalogue.js";
 import type { ToolCatalogue, ToolJob } from "./catalogue.js";
+import type { DetectorView } from "../detect/detector.js";
 // Type-only: `integrations/types.ts` holds the connector kinds, and a value
 // import would make a runtime cycle through the feature registry.
 import type { ConnectorKind } from "../integrations/types.js";
@@ -324,6 +325,11 @@ export interface ContributedRouteRequest {
    * a guessed one. Optional in the type for the same reason as `sessions`.
    */
   readonly catalogue?: ToolCatalogue;
+  /**
+   * D143: the machine detector (`../detect/detector.ts`, built by `startKernel`), read by `GET /detect` only. Reads
+   * only, presence-only. Absent in a composition that built none: the route then answers `detect_unavailable`.
+   */
+  readonly detector?: DetectorView;
   /**
    * The API server's own bound loopback origin (`http://127.0.0.1:<port>`),
    * read from its `address()`, never from the request's `Host` header (which a

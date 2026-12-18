@@ -1,0 +1,62 @@
+// D143: the `gui` feature's `detect` part. What this Mac has, so the app offers pickers instead of text boxes.
+// Mechanism only (invariant 1): the answer lists what was found, and nothing is turned on because it was found.
+//
+//   GET  /detect          the cached reading (at most ten minutes old), read now when there is none
+//   POST /detect/refresh  a fresh reading (the owner's Check again; refused to a marked session by the API server)
+//
+// Body: `{checked_at, shell_ok, ai, tools, env, files, mcp_servers, apps, models}`, every value presence-only
+// (`../detect/machine.ts`): a CLI's folder, version and login state; whether an env variable is set (never its value);
+// whether a credential file exists (never its content); the server NAMES in MCP client configs; and, per auth provider
+// whose credential is ready, the models an idle session is offered (`../detect/models.ts`), each with its effort levels.
+// `ai` holds the AI tools (`kind` `anthropic`, `routed` or `listed`); `tools` the rest (`kind` `tool`).
+//
+// The reader is `ContributedRouteRequest.detector`, built by `kernel.ts`: this module imports types only, so the
+// `studio` CLI never loads the SDK. Without a detector the routes refuse `503 {"error":"detect_unavailable"}`.
+import type { DetectReading } from "../detect/detector.js";
+import type { ContributedRoute, ContributedRouteRequest, ContributedRouteResponse } from "../features/contribution.js";
+import type { GuiPart } from "./types.js";
+
+/** The route's body from one reading. Built field by field, so nothing else the reading may hold is sent. */
+export function detectBody(reading: DetectReading): Record<string, unknown> {
+  const m = reading.machine;
+  const cli = (c: (typeof m.clis)[number]) => ({ id: c.id, name: c.name, kind: c.kind, found: c.found, dir: c.dir, version: c.version, login: c.login });
+  return {
+    checked_at: m.checked_at,
+    shell_ok: m.shell_ok,
+    ai: m.clis.filter((c) => c.kind !== "tool").map(cli),
+    tools: m.clis.filter((c) => c.kind === "tool").map(cli),
+    env: m.env.map((e) => ({ name: e.name, set: e.set })),
+    files: m.files.map((f) => ({ id: f.id, name: f.name, present: f.present })),
+    mcp_servers: m.mcp_servers.map((s) => ({ source: s.source, name: s.name, found: s.found, servers: [...s.servers] })),
+    apps: m.apps.map((a) => ({ id: a.id, name: a.name, present: a.present })),
+    models: Object.fromEntries(Object.entries(reading.models)),
+  };
+}
+
+async function answer(req: ContributedRouteRequest, force: boolean): Promise<ContributedRouteResponse> {
+  if (req.detector === undefined) return { status: 503, body: { error: "detect_unavailable" } };
+  try {
+    return { status: 200, body: detectBody(await req.detector.read({ force })) };
+  } catch {
+    return { status: 503, body: { error: "detect_failed" } };
+  }
+}
+
+/** Whether `method path` is the owner's Check again (`POST /detect/refresh`): refused to a marked session by the API server. */
+export function isDetectRefresh(method: string | undefined, path: string): boolean {
+  return method === "POST" && path === "/detect/refresh";
+}
+
+export const detectRoutes: readonly ContributedRoute[] = Object.freeze([
+  Object.freeze({ method: "GET", path: "/detect", handler: (req: ContributedRouteRequest) => answer(req, false) }),
+  Object.freeze({ method: "POST", path: "/detect/refresh", handler: (req: ContributedRouteRequest) => answer(req, true) }),
+]);
+
+export const detectPart: GuiPart = Object.freeze({
+  name: "detect",
+  tools: Object.freeze([]),
+  routes: detectRoutes,
+  subcommands: Object.freeze([]),
+  handlers: Object.freeze({}),
+  dueWork: Object.freeze([]),
+});
