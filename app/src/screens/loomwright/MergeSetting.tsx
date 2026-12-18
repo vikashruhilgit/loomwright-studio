@@ -23,7 +23,7 @@ export const MERGE_WORDS: Readonly<Record<MergeModeValue, string>> = Object.free
 
 /** What each value means, one line under the picker. */
 const MERGE_HELP: Readonly<Record<MergeModeValue, string>> = Object.freeze({
-  auto: "Loomwright's merge gate merges a PR only when every check it runs passes; anything else stays parked for you. In a parallel run a wave PR always stays yours to merge; with wave PRs off, each lane's PR follows this setting.",
+  auto: "Loomwright's merge gate merges a PR only when every check it runs passes; anything else stays parked for you. In a parallel run a wave PR always stays yours to merge; with wave PRs off, each lane's PR follows this setting (Loomwright 18.28.0 or later).",
   never: "Loomwright never merges a PR. You merge each one yourself.",
   ask: "Loomwright parks each PR ready to merge, and you merge it.",
 });

@@ -56,6 +56,8 @@ describe("the merge setting", () => {
     fireEvent.change(await screen.findByTestId("loomwright-settings-merge-value"), { target: { value: "auto" } });
     expect(fake.state.sent).toEqual([]);
     expect(screen.getByTestId("loomwright-settings-merge-help").textContent).toMatch(/merges a PR only when every check it runs passes/);
+    // A per-PR lane reads `merge` at lane-create only from Loomwright 18.28.0 (`_lanes_auto_merge`), so the help names it.
+    expect(screen.getByTestId("loomwright-settings-merge-help").textContent).toMatch(/each lane's PR follows this setting \(Loomwright 18\.28\.0 or later\)/);
     expect(screen.getByTestId("loomwright-settings-merge-unsaved").textContent).toBe("Not saved yet.");
     fireEvent.click(screen.getByTestId("loomwright-settings-merge-save"));
     await waitFor(() => expect(screen.getByTestId("loomwright-settings-merge").getAttribute("data-value")).toBe("auto"));
