@@ -15,7 +15,7 @@ export type DetectKind = "anthropic" | "routed" | "listed" | "tool";
 export type LoginCheck = "claude-auth-status" | "gh-auth-status";
 
 export interface DetectCli {
-  /** Stable id, also the binary's name. Matches `[a-z][a-z0-9-]*`, so it is safe in the probe script. */
+  /** Stable id, also the binary's name. Matches `SHELL_SAFE_CLI_ID`, enforced at module load (`assertShellSafe`). */
   readonly id: string;
   /** The words the app shows. */
   readonly name: string;
@@ -60,6 +60,24 @@ export const DETECT_ENV_NAMES: readonly string[] = Object.freeze([
   "GEMINI_API_KEY",
   "GOOGLE_API_KEY",
 ]);
+
+/** The one shape a name may have to be written into the probe script unquoted: a single word, no shell syntax. */
+export const SHELL_SAFE_CLI_ID = /^[a-z][a-z0-9-]*$/;
+export const SHELL_SAFE_ENV_NAME = /^[A-Z][A-Z0-9_]*$/;
+
+/**
+ * `machine.ts` writes every CLI id and env name into a shell script unquoted, so the rule above is enforced here, at
+ * module load, not only stated: an entry with a space, `;`, `$()` or a backtick throws before any probe can run, and
+ * the kernel's own tests (which load this module) fail on it.
+ */
+export function assertShellSafe(ids: readonly string[], envNames: readonly string[]): void {
+  for (const id of ids) if (!SHELL_SAFE_CLI_ID.test(id)) throw new Error(`detect catalog: CLI id ${JSON.stringify(id)} is not one shell-safe word (${SHELL_SAFE_CLI_ID})`);
+  for (const name of envNames) if (!SHELL_SAFE_ENV_NAME.test(name)) throw new Error(`detect catalog: env name ${JSON.stringify(name)} is not one shell-safe word (${SHELL_SAFE_ENV_NAME})`);
+}
+assertShellSafe(
+  DETECT_CLIS.map((c) => c.id),
+  DETECT_ENV_NAMES,
+);
 
 /** Credential files whose existence (never content) the probe reports, relative to the home folder. */
 export const DETECT_FILES: readonly { readonly id: string; readonly name: string; readonly path: string }[] = Object.freeze([

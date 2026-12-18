@@ -14,7 +14,7 @@ import { SelectField } from "../../components/Input/Input";
 import { safe } from "../settings/model";
 import { readMachineWatch, replyProblem, send, setMachineWatch, usePolledRead } from "./cockpit-api";
 import { timeText } from "./model";
-import { About, Note } from "./parts";
+import { Note, SettingRow } from "./parts";
 
 /** The tool as the owner reads it: its short name. */
 export const toolName = (tool: string): string => tool.replace(/^mcp__kernel__/, "");
@@ -27,21 +27,31 @@ type Link = { readonly href: string; readonly label: string };
 
 const approvalLink = (id: number | null, what: string): Link | undefined => (id === null ? undefined : { href: `#/approvals/${id}`, label: `Review ${what} in Approvals (#${id})` });
 
-/** The state line, in words, and the approval link when a charter change waits for the owner. */
+/**
+ * The state line, in words, and the approval link when a charter change waits for the owner. D139: short, since the
+ * picker beside it names the watcher; the tool and the wake rule are in About.
+ */
 export function watchLine(v: MachineWatchResponse, nameOf: (id: string) => string = safe): { readonly text: string; readonly link?: Link } {
-  const tool = toolName(v.tool);
   const watcher = v.watcher === null ? "" : nameOf(v.watcher);
   const link = approvalLink(v.pending_approval, "the charter change");
   switch (v.state) {
     case "watching":
-      return { text: `On: ${watcher} watches this machine, may propose with ${tool}, and is woken once per crossing of your hold rule.` };
+      return { text: `${watcher} is woken once per crossing of your hold rule.` };
     case "awaiting_approval":
       return link === undefined
-        ? { text: `On, but not watching yet: ${watcher}'s charter doesn't grant ${tool}. Wright has been asked to draft that change; it appears in Approvals for you to approve.` }
-        : { text: `On, but not watching yet: ${watcher}'s charter change (adding ${tool}) waits for your approval.`, link };
+        ? { text: `On, but not watching yet: Wright has been asked to draft ${watcher}'s charter change; it appears in Approvals for you to approve.` }
+        : { text: `On, but not watching yet: ${watcher}'s charter change waits for your approval.`, link };
     case "off":
-      return { text: "Off: no crew member is woken for the machine." };
+      // The picker reads "Off: nobody watches", so the line says nothing more about it.
+      return { text: "" };
   }
+}
+
+/** D139: the hold rule in a few words, for the status line; `ruleLine` says it in full, in About. */
+export function ruleShort(v: MachineWatchResponse): string {
+  if (v.rule === null) return "No hold rule is set.";
+  const crossing = v.crossing === null ? "" : v.crossing.latched ? ` Crossed at ${timeText(v.crossing.at)}; not back below it yet.` : ` Last crossed at ${timeText(v.crossing.at)}.`;
+  return `Hold rule: ${safe(v.rule)}.${crossing}`;
 }
 
 /** A line per former watcher that still holds the tool, with its removal's approval link. */
@@ -83,24 +93,38 @@ function LineWithLink({ line, testId, className }: { readonly line: { readonly t
   );
 }
 
+/** The picker's value for "nobody watches". A crew member's id is never empty. */
+const OFF = "";
+
 export function MachineWatch({ api, pollMs }: { readonly api: StudioBridge; readonly pollMs: number }) {
   const { read, reload } = usePolledRead("machine-watch", () => readMachineWatch(api), () => false, pollMs);
   const roster = usePolledRead("machine-watch-roster", () => send<{ readonly agents: readonly RosterEntry[] }>(api, { method: "GET", path: "/agents" }), () => false, pollMs);
   const view = read.lastOk;
-  const [picked, setPicked] = useState("");
+  // The owner's pick in the one picker: a crew member's id, OFF, or null for "what is stored".
+  const [picked, setPicked] = useState<string | null>(null);
   // The change the owner is confirming: a crew member's id to name, or null to turn off.
   const [confirming, setConfirming] = useState<string | null | undefined>(undefined);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  const help = (v: MachineWatchResponse | undefined) => (
+    <>
+      <p data-testid="loomwright-watch-help">{WATCH_HELP}</p>
+      {v === undefined ? null : <p data-testid="loomwright-watch-rule">{ruleLine(v)}</p>}
+      {v === undefined ? null : <p>{`The watcher proposes with ${toolName(v.tool)}, the one tool its charter gains.`}</p>}
+    </>
+  );
   if (view === undefined) {
     const latest = read.latest;
-    return <Note testId="loomwright-watch-state">{latest === undefined || latest.kind === "ok" ? "Reading the machine watch…" : `The machine watch can't be read: ${replyProblem("GET /loomwright/machine-watch", latest)}.`}</Note>;
+    return (
+      <SettingRow title="Watch this machine" testId="loomwright-watch" status={<Note testId="loomwright-watch-state">{latest === undefined || latest.kind === "ok" ? "Reading the machine watch…" : `The machine watch can't be read: ${replyProblem("GET /loomwright/machine-watch", latest)}.`}</Note>} about={help(undefined)} />
+    );
   }
   // Wright is never the watcher (the kernel refuses it); every other crew member is offered and the kernel checks it.
   const crew = (roster.read.lastOk?.agents ?? []).filter((a) => a.id !== WRIGHT_ID);
   const nameOf = (id: string): string => safe(crew.find((a) => a.id === id)?.display_name ?? id);
-  const others = crew.filter((a) => a.id !== view.watcher);
-  const choice = others.some((a) => a.id === picked) ? picked : (others[0]?.id ?? "");
+  const stored = view.watcher ?? OFF;
+  const choice = picked !== null && (picked === OFF || crew.some((a) => a.id === picked)) ? picked : stored;
+  const changed = choice !== stored && confirming === undefined;
   const tool = toolName(view.tool);
   const save = async (watcher: string | null): Promise<void> => {
     setBusy(true);
@@ -108,44 +132,59 @@ export function MachineWatch({ api, pollMs }: { readonly api: StudioBridge; read
     const reply = await setMachineWatch(api, watcher);
     setBusy(false);
     setConfirming(undefined);
+    setPicked(null);
     if (reply.kind === "refused") setProblem(safe(reply.message ?? reply.error));
     else if (reply.kind !== "ok") setProblem(replyProblem("PUT /loomwright/machine-watch", reply));
     reload();
   };
+  const line = watchLine(view, nameOf);
+  const noCrew = crew.length === 0 && roster.read.lastOk !== undefined && view.watcher === null;
   return (
-    <section className="loomwright-setting" aria-label="Watch this machine" data-testid="loomwright-watch" data-state={view.state}>
-      <div className="loomwright-setting-text">
-        <h3 className="loomwright-setting-title">Watch this machine</h3>
-        <LineWithLink line={watchLine(view, nameOf)} testId="loomwright-watch-line" className="loomwright-setting-now" />
-        <p className="loomwright-quiet" data-testid="loomwright-watch-rule">
-          {ruleLine(view)}
+    <SettingRow
+      title="Watch this machine"
+      testId="loomwright-watch"
+      state={view.state}
+      status={
+        <p className="loomwright-setting-now" data-testid="loomwright-watch-line">
+          {[line.text, ruleShort(view)].filter((t) => t !== "").join(" ")}
+          {line.link === undefined ? null : (
+            <>
+              {" "}
+              <a href={line.link.href} data-testid="loomwright-watch-line-link">
+                {line.link.label}
+              </a>
+            </>
+          )}
         </p>
-      </div>
-      <div className="loomwright-setting-control">
-        {others.length === 0 ? null : (
-          <>
-            <SelectField label={view.watcher === null ? "Watcher" : "Change to"} value={choice} disabled={busy} onChange={(e) => setPicked(e.target.value)} data-testid="loomwright-watch-pick">
-              {others.map((a) => (
-                <option key={a.id} value={a.id}>
-                  {`${safe(a.display_name)}${a.status === "active" ? "" : ` (${safe(a.status)})`}`}
-                </option>
-              ))}
-            </SelectField>
-            <Button size="row" variant="secondary" disabled={busy || choice === ""} onClick={() => setConfirming(choice)} data-testid="loomwright-watch-name">
-              {view.watcher === null ? "Turn on" : "Change watcher"}
-            </Button>
-          </>
-        )}
-        {view.watcher === null ? null : (
-          <Button size="row" variant="ghost" disabled={busy} onClick={() => setConfirming(null)} data-testid="loomwright-watch-off">
+      }
+      control={
+        <SelectField label="Watcher" value={choice} disabled={busy || confirming !== undefined} onChange={(e) => setPicked(e.target.value)} data-testid="loomwright-watch-pick">
+          <option value={OFF}>Off: nobody watches</option>
+          {crew.map((a) => (
+            <option key={a.id} value={a.id}>
+              {`${safe(a.display_name)}${a.status === "active" ? "" : ` (${safe(a.status)})`}`}
+            </option>
+          ))}
+        </SelectField>
+      }
+      actionShown={changed}
+      action={
+        choice === OFF ? (
+          <Button variant="primary" disabled={busy || !changed} onClick={() => setConfirming(null)} data-testid="loomwright-watch-off">
             Turn off
           </Button>
-        )}
-      </div>
-      {holderLines(view, nameOf).map((line, i) => (
-        <LineWithLink key={view.holders[i]?.agent ?? i} line={line} testId="loomwright-watch-holder" />
+        ) : (
+          <Button variant="primary" disabled={busy || !changed} onClick={() => setConfirming(choice)} data-testid="loomwright-watch-name">
+            {view.watcher === null ? "Turn on" : "Change"}
+          </Button>
+        )
+      }
+      about={help(view)}
+    >
+      {holderLines(view, nameOf).map((h, i) => (
+        <LineWithLink key={view.holders[i]?.agent ?? i} line={h} testId="loomwright-watch-holder" />
       ))}
-      {others.length === 0 && roster.read.lastOk !== undefined && view.watcher === null ? <Note testId="loomwright-watch-none">No crew member to name yet. Ask Wright to draft one.</Note> : null}
+      {noCrew ? <Note testId="loomwright-watch-none">No crew member to name yet. Ask Wright to draft one.</Note> : null}
       {confirming === undefined ? null : (
         <div className="loomwright-setting-confirm" role="group" aria-label="Charter change" data-testid="loomwright-watch-confirm">
           <p data-testid="loomwright-watch-change">
@@ -157,7 +196,16 @@ export function MachineWatch({ api, pollMs }: { readonly api: StudioBridge; read
             <Button size="row" variant="primary" loading={busy} onClick={() => void save(confirming)} data-testid="loomwright-watch-confirm-go">
               {confirming === null ? "Turn off" : "Name the watcher and ask for the charter change"}
             </Button>
-            <Button size="row" variant="ghost" disabled={busy} onClick={() => setConfirming(undefined)} data-testid="loomwright-watch-confirm-cancel">
+            <Button
+              size="row"
+              variant="ghost"
+              disabled={busy}
+              onClick={() => {
+                setConfirming(undefined);
+                setPicked(null);
+              }}
+              data-testid="loomwright-watch-confirm-cancel"
+            >
               Cancel
             </Button>
           </div>
@@ -168,9 +216,6 @@ export function MachineWatch({ api, pollMs }: { readonly api: StudioBridge; read
           {problem}
         </p>
       )}
-      <About>
-        <p data-testid="loomwright-watch-help">{WATCH_HELP}</p>
-      </About>
-    </section>
+    </SettingRow>
   );
 }
