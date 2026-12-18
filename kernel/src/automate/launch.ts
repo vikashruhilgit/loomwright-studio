@@ -145,7 +145,7 @@ import type { FixCommentOutcome, FixCommentRef } from "./owner-comment.js";
 
 // The payload key that marks a `message` event as a kernel-started Loomwright run (any kind); it lives in the
 // SQL-only leaf `./run-sessions.ts` so the approvals store can name it without importing this module.
-import { AUTOMATE_RUN_KEY, isStopAnswerPayload, lastSessionMessage, laterRunSessionOf, laterRunSessionsOf, queuedStopAnswerOf, retargetedAnswerPrompt, runLaunchOf } from "./run-sessions.js";
+import { AUTOMATE_RUN_KEY, AUTOMATE_RUN_SESSION_IDS, isStopAnswerPayload, lastSessionMessage, laterRunSessionOf, laterRunSessionsOf, queuedStopAnswerOf, retargetedAnswerPrompt, runLaunchOf } from "./run-sessions.js";
 import type { RunLaunch } from "./run-sessions.js";
 import { stepWakeNote } from "../sessions/run-steps.js";
 import { continueWakeNote, recoveryWakeNote } from "../loomwright/coordinator-recovery.js";
@@ -746,15 +746,14 @@ function liveRunSession(store: EventContext["store"], sessions: EventSessions, a
   // resolves as far as it exists), so a deleted checkout compares lexically instead of wedging the event.
   const want = resolvedPath(checkout);
   // The candidates are scoped in SQL, so the answer never depends on how many other `automate-run` steps exist: the
-  // run sessions this handler started (the steps' stored `session_id`) that are this agent's and have not ended. The
-  // `CASE json_valid` keeps a malformed `result_json` from raising (SQLite does not order AND operands). The cwd
-  // (a realpath compare) and the terminal check are then made on the session row itself.
+  // run sessions this handler started (the steps' stored `session_id`) that are this agent's and have not ended
+  // (`AUTOMATE_RUN_SESSION_IDS`, whose index holds only steps with valid JSON, so a malformed `result_json` is never
+  // parsed). The cwd (a realpath compare) and the terminal check are then made on the session row itself.
   const placeholders = ENDED_STATUSES.map(() => "?").join(", ");
   const ids = store
     .prepare<unknown[], number>(
       `SELECT s.id FROM sessions s WHERE s.agent = ? AND s.status NOT IN (${placeholders}) AND s.id IN (
-         SELECT CASE WHEN json_valid(w.result_json) THEN json_extract(w.result_json, '$.session_id') END
-         FROM work_steps w WHERE w.key LIKE 'event:%:automate-run' AND w.status = 'done' AND w.result_json IS NOT NULL)
+         ${AUTOMATE_RUN_SESSION_IDS})
        ORDER BY s.id DESC`,
     )
     .pluck()

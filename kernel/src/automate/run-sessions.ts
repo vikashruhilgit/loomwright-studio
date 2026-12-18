@@ -20,12 +20,29 @@ export interface RunLaunch {
   readonly run: Readonly<Record<string, unknown>>;
 }
 
+/**
+ * D145: the terms that select a done `automate-run` step with valid JSON (alias `w`), exactly the WHERE of migration
+ * 43's partial index `work_steps_automate_run_session` (keyed by the step's stored `session_id`). A query reads that
+ * index, a few hundred rows, only when its WHERE states all five; without them it walks every work step. The key is
+ * matched by its suffix, first six characters and a length of at least 19, exactly the keys `GLOB 'event:*:automate-run'`
+ * matches: that GLOB's prefix covers every key, yet the planner ranges the key index on it.
+ */
+export const AUTOMATE_RUN_STEP_WHERE = "substr(w.key, -13) = ':automate-run' AND substr(w.key, 1, 6) = 'event:' AND length(w.key) >= 19 AND w.status = 'done' AND json_valid(w.result_json)";
+/**
+ * D145: an `automate-run` step `w` joined to its queue row `q` by the row's id read from the key (`event:<id>:automate-run`),
+ * so the join probes `event_queue` by id rather than building a key for every queue row. The key equality is kept, so a
+ * key with more `:` parts that the cast reads as some queue id never matches.
+ */
+export const AUTOMATE_RUN_QUEUE_JOIN = "q.id = CAST(substr(w.key, 7, length(w.key) - 19) AS INTEGER) AND w.key = 'event:' || q.id || ':automate-run'";
+/** D145: the session ids the done `automate-run` steps stored, read from migration 43's index (for `s.id IN (...)`). */
+export const AUTOMATE_RUN_SESSION_IDS = `SELECT json_extract(w.result_json, '$.session_id') FROM work_steps w WHERE ${AUTOMATE_RUN_STEP_WHERE}`;
+
 /** The launch that started `sessionId`, or `undefined` when no kernel run step started it. */
 export function runLaunchOf(store: Store, sessionId: number): RunLaunch | undefined {
   const row = store
     .prepare<[number], { payload_json: string }>(
-      `SELECT q.payload_json FROM work_steps w JOIN event_queue q ON w.key = 'event:' || q.id || ':automate-run'
-        WHERE w.status = 'done' AND json_valid(w.result_json) AND json_extract(w.result_json, '$.session_id') = ?
+      `SELECT q.payload_json FROM work_steps w JOIN event_queue q ON ${AUTOMATE_RUN_QUEUE_JOIN}
+        WHERE ${AUTOMATE_RUN_STEP_WHERE} AND json_extract(w.result_json, '$.session_id') = ?
           AND json_valid(q.payload_json)
         ORDER BY q.id DESC LIMIT 1`,
     )
@@ -72,8 +89,8 @@ export function laterRunSessionOf(store: Store, sessionId: number, launch: RunLa
  * the cast reads as some queue id never matches.
  */
 export const LATER_RUN_SESSIONS_SQL = `SELECT json_extract(w.result_json, '$.session_id') AS session_id, q.payload_json
-     FROM work_steps w JOIN event_queue q ON q.id = CAST(substr(w.key, 7, length(w.key) - 19) AS INTEGER) AND w.key = 'event:' || q.id || ':automate-run'
-    WHERE w.key GLOB 'event:*:automate-run' AND w.status = 'done' AND json_valid(w.result_json) AND json_valid(q.payload_json)
+     FROM work_steps w JOIN event_queue q ON ${AUTOMATE_RUN_QUEUE_JOIN}
+    WHERE ${AUTOMATE_RUN_STEP_WHERE} AND json_valid(q.payload_json)
       AND json_type(w.result_json, '$.session_id') = 'integer' AND json_extract(w.result_json, '$.session_id') > ?
     ORDER BY session_id`;
 
@@ -187,8 +204,8 @@ export function latestRunSessionOf(store: Store, checkout: string, runId: string
   const rows = store
     .prepare<[], { session_id: number; payload_json: string }>(
       `SELECT json_extract(w.result_json, '$.session_id') AS session_id, q.payload_json
-         FROM work_steps w JOIN event_queue q ON w.key = 'event:' || q.id || ':automate-run'
-        WHERE w.status = 'done' AND json_valid(w.result_json) AND json_valid(q.payload_json)
+         FROM work_steps w JOIN event_queue q ON ${AUTOMATE_RUN_QUEUE_JOIN}
+        WHERE ${AUTOMATE_RUN_STEP_WHERE} AND json_valid(q.payload_json)
           AND json_type(w.result_json, '$.session_id') = 'integer'
         ORDER BY session_id DESC`,
     )
