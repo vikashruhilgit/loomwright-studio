@@ -181,7 +181,7 @@ describe("a waiting lane nobody acts on gets a wake or a card within one period"
     expect(store.prepare("SELECT json_extract(payload_json, '$.outcome') FROM events WHERE kind = ?").pluck().all(LANE_WATCHDOG_SETTLED_EVENT)).toEqual(["withdrawn"]);
   });
 
-  it("the owner's yes on the card queues one coordinator wake; a no leaves the lane, and the watchdog asks nothing more for that wait", () => {
+  it("the owner's yes on the card queues one coordinator wake; the same wait is not asked about again (D149)", () => {
     const run = coordinator();
     manualMode();
     const lanes = [["L11", "stalled"]] as const;
@@ -193,12 +193,22 @@ describe("a waiting lane nobody acts on gets a wake or a card within one period"
     expect(settleWatchdogCards(store, at(23))).toEqual([]);
     expect(queuedRuns(store)).toEqual([expect.objectContaining({ kind: "resume" })]);
 
+    // D149: the wake ran and L11 still reads stalled: a second card would ask the same question the wake answered.
     store.prepare("UPDATE event_queue SET status = 'done'").run();
-    watchLanes(store, run, doc(lanes), deps(at(60)));
-    const second = pendingCards()[0]?.id as number;
-    expect(second).toBeGreaterThan(id);
-    store.prepare("UPDATE approvals SET status = 'denied', decision = 'deny', decided_by = 'owner', decided_at = ? WHERE id = ?").run(at(61).toISOString(), second);
-    expect(settleWatchdogCards(store, at(62))).toEqual([{ approval_id: second, outcome: "left" }]);
+    expect(watchLanes(store, run, doc(lanes), deps(at(60)))).toEqual([]);
+    expect(watchLanes(store, run, doc(lanes), deps(at(200)))).toEqual([]);
+    expect(pendingCards()).toEqual([]);
+  });
+
+  it("a no leaves the lane, and the watchdog asks nothing more for that wait", () => {
+    const run = coordinator();
+    manualMode();
+    const lanes = [["L11", "stalled"]] as const;
+    watchLanes(store, run, doc(lanes), deps(T0));
+    watchLanes(store, run, doc(lanes), deps(at(20)));
+    const id = pendingCards()[0]?.id as number;
+    store.prepare("UPDATE approvals SET status = 'denied', decision = 'deny', decided_by = 'owner', decided_at = ? WHERE id = ?").run(at(21).toISOString(), id);
+    expect(settleWatchdogCards(store, at(22))).toEqual([{ approval_id: id, outcome: "left" }]);
     expect(watchLanes(store, run, doc(lanes), deps(at(200)))).toEqual([]);
     expect(pendingCards()).toEqual([]);
   });

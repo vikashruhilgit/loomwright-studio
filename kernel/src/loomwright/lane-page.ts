@@ -39,7 +39,9 @@ import type { LaneTellState } from "./lane-note.js";
 import type { LaneQuestionView, LaneViewDeps } from "./lane-view.js";
 import { CONTINUABLE_LANE_STATES, continueLane } from "./coordinator-recovery.js";
 import type { ContinueOutcome } from "./coordinator-recovery.js";
-import { queuedLaunchOf } from "./coordinator-wake.js";
+import { parseWakeDoc, queuedLaunchOf } from "./coordinator-wake.js";
+import type { WakeDoc } from "./coordinator-wake.js";
+import { laneWaitPurpose } from "./lane-watchdog.js";
 import { requestWake } from "./wake-supervisor.js";
 import { liveRunSessions } from "../automate/run-queue.js";
 import { isSlotHold } from "../automate/lane-slots.js";
@@ -143,6 +145,11 @@ export interface LaneDetail {
   readonly tell: LaneTellState;
   /** D123: set only for a lane Loomwright reads `stalled` or `died`: whether the owner's Continue acts now. */
   readonly continue: LaneContinueView | null;
+  /**
+   * D149: what the lane waits for on purpose, in the kernel's words, when the stuck-lane watchdog leaves it alone (a
+   * Serialize hold behind a live lane, a merge park with its merge watcher running); null otherwise or unread.
+   */
+  readonly waiting_for: string | null;
 }
 
 /** The Lanes page of one run. */
@@ -430,6 +437,7 @@ export async function lanePage(store: Store, checkout: string, parentRunId: stri
   const kernel = readLanesOf(r.checkout, r.parent_run_id, deps.ps ?? psRead, deps.nowMs?.() ?? Date.now());
   const usage = new Map(laneUsageOf(store, r.id).map((u) => [u.lane, u]));
   let detail: ReturnType<typeof parseLaneStatusDetail>;
+  let wakeDoc: WakeDoc | undefined;
   let questions: LaneQuestionView[] = [];
   let readError: string | null = kernel === undefined ? "where each lane stands can't be read now (its lane table, inbox or process)" : null;
   const install = deps.installOf(r.coordinator_session);
@@ -444,6 +452,7 @@ export async function lanePage(store: Store, checkout: string, parentRunId: stri
       laneInbox(run, install, r.checkout, r.parent_run_id),
     ]);
     detail = parseLaneStatusDetail(status.stdout);
+    wakeDoc = parseWakeDoc(status.stdout);
     if (detail === undefined) readError = readError ?? `lane_status_unreadable: ${firstLine(status.stdout) || firstLine(status.stderr) || `exit ${String(status.code)}`}`;
     if (inbox.ok) questions = await questionViews(store, run, install, r, inbox.questions, answersScopeQuestion(install) && answersScopeQuestion((deps.answerInstallOf ?? deps.installOf)(r.coordinator_session)));
     else readError = readError ?? inbox.reason;
@@ -501,6 +510,8 @@ export async function lanePage(store: Store, checkout: string, parentRunId: stri
       tell: laneTellState(kernelStates.get(name) ?? null, r.settled_at !== null, noteSupported),
       // D123: a lane Loomwright reads stalled (its process gone, its work kept) gets the owner's Continue.
       continue: lw !== undefined && r.settled_at === null && lw.state !== null && CONTINUABLE_LANE_STATES.includes(lw.state) ? (resumeNow ??= continueStateOf(store, r)) : null,
+      // D149: the watchdog's own rule, on the same read: the owner sees why a waiting lane is left alone.
+      waiting_for: wakeDoc === undefined || r.settled_at !== null ? null : (laneWaitPurpose(wakeDoc, name, deps.ps ?? psRead) ?? null),
     };
   });
   return {

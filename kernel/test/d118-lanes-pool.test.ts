@@ -92,6 +92,35 @@ afterEach(() => {
 });
 
 
+describe("D149: the Lanes page says what a lane waits for on purpose (the watchdog's own rule)", () => {
+  it("a Serialize hold behind a live lane and a merge park with its watcher running are named; a plain wait is not", async () => {
+    const pr = "https://github.com/o/r/pull/1233";
+    mkdirSync(join(laneDir("L2"), ".supervisor", "automate"), { recursive: true });
+    writeFileSync(join(laneDir("L2"), ".supervisor", "automate", `${RUN}-L2.merge-watch`), `pid\t9001\npr_url\t${pr}\nstarted\t2026-12-08T17:15:00Z\n`);
+    status = {
+      ...STATUS,
+      waves: [],
+      next_wave: null,
+      wave_mode: "off",
+      lanes: [
+        { ...STATUS.lanes[0], state: "running", path: laneDir("L1"), scope_wait: null },
+        { lane: "L2", path: laneDir("L2"), item: "x", run_id: `${RUN}-L2`, state: "escalated", reason: "parked", pr, scope_wait: null, timeline: null, questions: [] },
+        { lane: "L3", path: laneDir("L3"), item: "y", run_id: `${RUN}-L3`, state: "scope_hold", reason: "re-run the serialize once L1 reads ready_for_release or closes out", pr: null, scope_wait: { after: "L1", ready: false }, timeline: null, questions: [] },
+      ],
+    };
+    const watcher: PsRead = (p) => (p === 9001 ? { lstart: START, command: `bash /lw/scripts/automate-merge-watch.sh /x/run.md req.md ${pr}` } : ps(p));
+    const view = await lanePage(env.store, env.checkout, RUN, { ...deps, ps: watcher });
+    expect(view?.lanes.map((l) => [l.lane, l.waiting_for])).toEqual([
+      ["L1", null],
+      ["L2", `the merge of ${pr}: its merge watcher (pid 9001) is running`],
+      ["L3", "L1 first: a Serialize answer runs L3 after L1, and L1 reads running"],
+    ]);
+    // The watcher gone: L2's wait is the coordinator's again, and the page says nothing of a purpose.
+    const gone = await lanePage(env.store, env.checkout, RUN, deps);
+    expect(gone?.lanes.find((l) => l.lane === "L2")?.waiting_for).toBeNull();
+  });
+});
+
 /** Loomwright's fill record (`docs/result-schemas/lane-status-json.md`, `fill`), as `lane-fill --write` writes it. */
 const FILL = {
   schema_version: 1,
