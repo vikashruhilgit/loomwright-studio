@@ -145,7 +145,7 @@ import type { FixCommentOutcome, FixCommentRef } from "./owner-comment.js";
 
 // The payload key that marks a `message` event as a kernel-started Loomwright run (any kind); it lives in the
 // SQL-only leaf `./run-sessions.ts` so the approvals store can name it without importing this module.
-import { AUTOMATE_RUN_KEY, isStopAnswerPayload, lastSessionMessage, laterRunSessionOf, laterRunSessionsOf, queuedStopAnswerOf, retargetedAnswerPrompt, runLaunchOf } from "./run-sessions.js";
+import { AUTOMATE_RUN_KEY, AUTOMATE_RUN_SESSION_IDS, isStopAnswerPayload, lastSessionMessage, laterRunSessionOf, laterRunSessionsOf, queuedStopAnswerOf, retargetedAnswerPrompt, runLaunchOf } from "./run-sessions.js";
 import type { RunLaunch } from "./run-sessions.js";
 import { stepWakeNote } from "../sessions/run-steps.js";
 import { continueWakeNote, recoveryWakeNote } from "../loomwright/coordinator-recovery.js";
@@ -753,8 +753,7 @@ function liveRunSession(store: EventContext["store"], sessions: EventSessions, a
   const ids = store
     .prepare<unknown[], number>(
       `SELECT s.id FROM sessions s WHERE s.agent = ? AND s.status NOT IN (${placeholders}) AND s.id IN (
-         SELECT CASE WHEN json_valid(w.result_json) THEN json_extract(w.result_json, '$.session_id') END
-         FROM work_steps w WHERE w.key LIKE 'event:%:automate-run' AND w.status = 'done' AND w.result_json IS NOT NULL)
+         ${AUTOMATE_RUN_SESSION_IDS})
        ORDER BY s.id DESC`,
     )
     .pluck()

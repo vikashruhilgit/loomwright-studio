@@ -79,15 +79,16 @@ describe("laterRunSessionOf", () => {
 
 // D122: the Manager stop wake asks this for up to 20 stops twice on every 1 s tick. On the owner's 15k-row queue the old
 // join scanned every queue row, building its step key, about 10 ms a call (20% of the main thread in a replay's profile).
-describe("D122: later run sessions read through the step key index", () => {
+describe("D122, D145: later run sessions read through migration 43's automate-run step index", () => {
   const RUN = { kind: "resume", run_id: "automate-2026-12-16-001", repo: "o/r", checkout: "/w/sandbox" };
 
-  it("searches work_steps by its key index and the queue by id, never scanning the queue", () => {
+  it("searches work_steps by migration 43's index (its stored session id) and the queue by id, never scanning either", () => {
     const plan = store
       .prepare<[number], { detail: string }>(`EXPLAIN QUERY PLAN ${LATER_RUN_SESSIONS_SQL}`)
       .all(0)
       .map((r) => r.detail);
-    expect(plan.some((d) => /SEARCH w USING INDEX .*\(key>\? AND key<\?\)/.test(d))).toBe(true);
+    expect(plan.some((d) => /SEARCH w USING INDEX work_steps_automate_run_session \(<expr>>\?\)/.test(d))).toBe(true);
+    expect(plan.some((d) => /^SCAN w\b/.test(d))).toBe(false);
     expect(plan.some((d) => /SEARCH q USING INTEGER PRIMARY KEY/.test(d))).toBe(true);
     expect(plan.some((d) => /^SCAN q\b/.test(d))).toBe(false);
   });
