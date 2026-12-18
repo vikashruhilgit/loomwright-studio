@@ -93,14 +93,16 @@ const CHECK_LINE = "Before it saves, Loomwright checks each installed AI tool wi
 const REMOVE_LINE = "Remove, on this project's AI routing tab, takes it back in one click.";
 
 /**
- * The card lines that say what an Allow sends where, for a start of `routing.grant` or `routing.grant-write` with its
- * checked `input`; null for any other action (or an input that names no provider), which is not held for this reason.
- * `startCockpitAction` holds every owner start for which this answers lines. Only checked names reach the text.
+ * The card lines that say what an Allow sends where, for a start of `routing.grant` or `routing.grant-write`; null for
+ * any other action. The hold keys on the action alone: an input this file cannot read (no provider, a name outside
+ * PROVIDER_RE, a write grant with no `seat=provider`) still gets lines, saying what is sent where is unknown, so no
+ * grant start ever runs without the owner's click (review of #535). `startCockpitAction` holds every owner start for
+ * which this answers lines. Only checked names reach the text.
  */
 export function grantCardLines(action: string, input: Readonly<Record<string, string>>, project: string): string[] | null {
   if (action === GRANT_ACTION) {
     const provider = input.provider ?? "";
-    if (!PROVIDER_RE.test(provider)) return null;
+    if (!PROVIDER_RE.test(provider)) return unreadGrantLines(project);
     const name = providerWords(provider);
     return [
       `Allow ${name} to receive this project's prompts (${project}).`,
@@ -111,7 +113,7 @@ export function grantCardLines(action: string, input: Readonly<Record<string, st
   }
   if (action === GRANT_WRITE_ACTION) {
     const [seat, provider] = (input.write_grant ?? "").split("=");
-    if (seat === undefined || provider === undefined || !/^[a-z0-9_]{1,64}$/.test(seat) || !PROVIDER_RE.test(provider)) return null;
+    if (seat === undefined || provider === undefined || !/^[a-z0-9_]{1,64}$/.test(seat) || !PROVIDER_RE.test(provider)) return unreadGrantLines(project);
     const name = providerWords(provider);
     const step = WRITE_STEP_WORDS[seat];
     return [
@@ -122,6 +124,16 @@ export function grantCardLines(action: string, input: Readonly<Record<string, st
     ];
   }
   return null;
+}
+
+/** The card for a grant start whose input names no provider this file can read: held all the same. */
+function unreadGrantLines(project: string): string[] {
+  return [
+    `A provider grant for ${project}, but Studio cannot read which provider or step it names.`,
+    "What is sent where: unknown. Deny this unless you started it; Loomwright refuses a provider name it does not know.",
+    CHECK_LINE,
+    REMOVE_LINE,
+  ];
 }
 
 /** One start of a guarded action with its input. */

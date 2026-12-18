@@ -452,10 +452,11 @@ describe("grantCardLines: an Allow's card says what is sent where", () => {
     expect(write?.[1]).toContain("edits are applied to this project's checkout");
   });
 
-  it("is null for any other action and for an input that names no provider", () => {
+  it("is null for any other action; a grant input it cannot read still gets a card that says so", () => {
     for (const a of ["routing.revoke-grant", "routing.set-seats", "janitor-act"]) expect(grantCardLines(a, { provider: "grok" }, "w")).toBeNull();
-    expect(grantCardLines("routing.grant", { provider: "a b" }, "w")).toBeNull();
-    expect(grantCardLines("routing.grant-write", { write_grant: "drain_fix" }, "w")).toBeNull();
+    for (const [a, input] of [["routing.grant", { provider: "a b" }], ["routing.grant", {}], ["routing.grant-write", { write_grant: "drain_fix" }]] as const) {
+      expect(grantCardLines(a, input, "w")?.join("\n")).toContain("What is sent where: unknown");
+    }
   });
 });
 
@@ -615,6 +616,29 @@ describe("POST /loomwright/workspaces/:id/ai-routing/grants (Allow, Remove)", ()
     const start = handler("POST", "/loomwright/workspaces/:id/actions/:action/start");
     const res = await start({ params: { id: String(id), action: "routing.grant-write" }, query: {}, body: { input: { write_grant: "drain_fix=grok" } }, store, now: () => T0 } as unknown as ContributedRouteRequest);
     expect(res.body).toMatchObject({ mode: "ask", run: { status: "awaiting_approval" } });
+    expect(lw.calls).toEqual([]);
+  });
+
+  it("a grant start whose input Studio cannot read is still held, never run: the hold keys on the action, not on parsing", async () => {
+    const lw = lwOf();
+    const id = await ready(lw);
+    const start = handler("POST", "/loomwright/workspaces/:id/actions/:action/start");
+    const cases: [string, Record<string, string>][] = [
+      ["routing.grant", { provider: "foo.bar" }],
+      ["routing.grant-write", { write_grant: "drain_fix" }],
+      ["routing.grant-write", { write_grant: "drain_fix=a:b" }],
+    ];
+    for (const [action, input] of cases) {
+      const res = await start({ params: { id: String(id), action }, query: {}, body: { input }, store, now: () => T0 } as unknown as ContributedRouteRequest);
+      const b = res.body as { mode?: string; run?: { status: string; approval_id: number } };
+      expect(b, `${action} ${JSON.stringify(input)}`).toMatchObject({ mode: "ask", run: { status: "awaiting_approval" } });
+      const row = getApproval(store, b.run!.approval_id);
+      if (row === undefined) throw new Error("no card");
+      expect(approvalView(store, row).display).toContain("What is sent where: unknown");
+    }
+    // An input with no provider word at all is refused before any start.
+    const none = await start({ params: { id: String(id), action: "routing.grant" }, query: {}, body: { input: {} }, store, now: () => T0 } as unknown as ContributedRouteRequest);
+    expect(none.body).toMatchObject({ error: "invalid_input" });
     expect(lw.calls).toEqual([]);
   });
 
