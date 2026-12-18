@@ -14,6 +14,7 @@ import { useEffect, useMemo, useState } from "react";
 import type { AiRoutingWriteResponse, DetectResponse, LoomwrightActionRun, RoutingSeat, RoutingStatus, RoutingWrites, StudioBridge } from "../../api/contract";
 import { Badge } from "../../components/Badge/Badge";
 import { Button } from "../../components/Button/Button";
+import { countText } from "../../components/format";
 import { SelectField } from "../../components/Input/Input";
 import type { Reply } from "../schedules/model";
 import { safe } from "../settings/model";
@@ -77,7 +78,7 @@ function ProviderRow({ line, acts }: { readonly line: ProviderLine; readonly act
       <span className="loomwright-routing-provider-name">{line.name}</span>
       <span className="loomwright-quiet">
         {login === null ? mac : `${mac} · ${login}`}
-        {line.id === "grok" && line.installed === true ? ` · about ${GROK_OVERHEAD_TOKENS.toLocaleString("en-US")} tokens per step before it reads anything` : null}
+        {line.id === "grok" && line.installed === true ? ` · about ${countText(GROK_OVERHEAD_TOKENS)} tokens per step before it reads anything` : null}
       </span>
       <span className="loomwright-routing-provider-grant">
         {line.allowed === "always" ? (

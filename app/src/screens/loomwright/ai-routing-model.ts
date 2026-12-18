@@ -3,6 +3,7 @@
 // seat runs where it does (Loomwright's own SOURCE / REASON, never a reason Studio made up). A seat or reason this
 // file doesn't know is still shown, under "Other steps" or in Loomwright's own word, never dropped.
 import type { DetectResponse, RoutingSeat, RoutingStatus } from "../../api/contract";
+import { countText } from "../../components/format";
 
 export interface StageDef {
   readonly id: string;
@@ -304,7 +305,7 @@ export function saveCheckNote(base: RoutingDraft, draft: RoutingDraft, detect: D
   const grok = detect === undefined || detect.ai.find((a) => a.id === "grok")?.found === true;
   return [
     "Saving checks each installed AI tool once, with one short test prompt that holds no repo content, so it uses a little of each one's usage.",
-    grok ? `On Grok each prompt, the test included, costs about ${GROK_OVERHEAD_TOKENS.toLocaleString("en-US")} tokens before it reads anything (measured 2026-12-18).` : null,
+    grok ? `On Grok each prompt, the test included, costs about ${countText(GROK_OVERHEAD_TOKENS)} tokens before it reads anything (measured 2026-12-18).` : null,
   ]
     .filter((l): l is string => l !== null)
     .join(" ");

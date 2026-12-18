@@ -89,7 +89,8 @@ export type RouteOrigin =
   | "d123"
   | "d133"
   | "d143"
-  | "d147";
+  | "d147"
+  | "d148";
 
 export interface ContractRoute {
   readonly method: HttpMethod;
@@ -306,8 +307,8 @@ export const CONTRACT_ROUTES: readonly ContractRoute[] = Object.freeze([
   { method: "GET", path: "/loomwright/workspaces/:id/merge-mode", origin: "d119" },
   { method: "PUT", path: "/loomwright/workspaces/:id/merge-mode", origin: "d119" },
   { method: "GET", path: "/loomwright/workspaces/:id/ai-routing", origin: "d147" },
-  { method: "PUT", path: "/loomwright/workspaces/:id/ai-routing", origin: "d147" },
-  { method: "POST", path: "/loomwright/workspaces/:id/ai-routing/grants", origin: "d147" },
+  { method: "PUT", path: "/loomwright/workspaces/:id/ai-routing", origin: "d148" },
+  { method: "POST", path: "/loomwright/workspaces/:id/ai-routing/grants", origin: "d148" },
   { method: "GET", path: "/health", origin: "d70" },
   { method: "GET", path: "/health/summary", origin: "d70" },
   { method: "POST", path: "/health/kill", origin: "d70" },

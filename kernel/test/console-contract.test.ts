@@ -265,8 +265,8 @@ const EXPECTED_ROUTES: readonly ContractEntry[] = [
   { method: "GET", path: "/loomwright/workspaces/:id/merge-mode", origin: "d119" },
   { method: "PUT", path: "/loomwright/workspaces/:id/merge-mode", origin: "d119" },
   { method: "GET", path: "/loomwright/workspaces/:id/ai-routing", origin: "d147" },
-  { method: "PUT", path: "/loomwright/workspaces/:id/ai-routing", origin: "d147" },
-  { method: "POST", path: "/loomwright/workspaces/:id/ai-routing/grants", origin: "d147" },
+  { method: "PUT", path: "/loomwright/workspaces/:id/ai-routing", origin: "d148" },
+  { method: "POST", path: "/loomwright/workspaces/:id/ai-routing/grants", origin: "d148" },
   { method: "GET", path: "/health", origin: "d70" },
   { method: "GET", path: "/health/summary", origin: "d70" },
   { method: "POST", path: "/health/kill", origin: "d70" },
@@ -332,7 +332,8 @@ describe("the app contract's routes (app/src/api/contract.ts, read as text)", ()
     ]);
     expect(existing.filter((r) => r.origin === "d121").map(key)).toEqual(["GET /loomwright/workspaces/:id/automate-runs/:run_id/metrics"]);
     expect(existing.filter((r) => r.origin === "d143").map(key)).toEqual(["GET /detect", "POST /detect/refresh"]);
-    expect(existing.filter((r) => r.origin === "d147").map(key)).toEqual(["GET /loomwright/workspaces/:id/ai-routing", "PUT /loomwright/workspaces/:id/ai-routing", "POST /loomwright/workspaces/:id/ai-routing/grants"]);
+    expect(existing.filter((r) => r.origin === "d147").map(key)).toEqual(["GET /loomwright/workspaces/:id/ai-routing"]);
+    expect(existing.filter((r) => r.origin === "d148").map(key)).toEqual(["PUT /loomwright/workspaces/:id/ai-routing", "POST /loomwright/workspaces/:id/ai-routing/grants"]);
     expect(existing.filter((r) => r.origin === "d93").map(key)).toEqual(["POST /loomwright/plugin-update/hold", "POST /loomwright/plugin-update/hold/cancel", "POST /loomwright/plugin-update/hold/stop"]);
     expect(existing.filter((r) => r.origin === "d87").map(key)).toEqual(["GET /automate/lane-watchdog", "PUT /automate/lane-watchdog"]);
     expect(existing.filter((r) => r.origin === "d77").map(key)).toEqual([
@@ -454,7 +455,7 @@ describe("the app contract's routes (app/src/api/contract.ts, read as text)", ()
     expect(lc2.filter((k) => servedByLoomwright.has(k))).toEqual(lc2);
     expect(routes.filter((r) => r.origin === "lc-6").map(key)).toEqual(["GET /loomwright/workspaces/:id/automate-runs"]);
     expect(routes.filter((r) => r.origin === "lc-9").map(key)).toEqual(["GET /loomwright/workspaces/:id/automate-runs/:run_id"]);
-    const cockpit = routes.filter((r) => r.origin === "lc-1" || r.origin === "lc-2" || r.origin === "lw-catchup" || r.origin === "lc-6" || r.origin === "lc-9" || r.origin === "lq2" || r.origin === "lq3" || (r.origin === "lq8" && r.path.startsWith("/loomwright/")) || r.origin === "d61" || r.origin === "d72" || r.origin === "d62" || r.origin === "d66" || r.origin === "d93" || (r.origin === "d70" && r.path.startsWith("/loomwright/")) || r.origin === "d80" || r.origin === "d99" || r.origin === "d116" || r.origin === "d121" || r.origin === "d123" || (r.origin === "d119" && r.path.startsWith("/loomwright/")) || r.origin === "d147").map(key);
+    const cockpit = routes.filter((r) => r.origin === "lc-1" || r.origin === "lc-2" || r.origin === "lw-catchup" || r.origin === "lc-6" || r.origin === "lc-9" || r.origin === "lq2" || r.origin === "lq3" || (r.origin === "lq8" && r.path.startsWith("/loomwright/")) || r.origin === "d61" || r.origin === "d72" || r.origin === "d62" || r.origin === "d66" || r.origin === "d93" || (r.origin === "d70" && r.path.startsWith("/loomwright/")) || r.origin === "d80" || r.origin === "d99" || r.origin === "d116" || r.origin === "d121" || r.origin === "d123" || (r.origin === "d119" && r.path.startsWith("/loomwright/")) || r.origin === "d147" || r.origin === "d148").map(key);
     expect(cockpit).toHaveLength(52);
     expect(LOOMWRIGHT_COCKPIT_ROUTES.map(key)).toEqual(cockpit);
     expect(merged.routes.filter((r) => r.owner === "console" && servedByLoomwright.has(key(r))).map(key)).toEqual(cockpit);
