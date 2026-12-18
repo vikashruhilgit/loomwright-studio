@@ -275,6 +275,16 @@ describe("D150: an approved card continues its command run", () => {
     expect(fake.started).toHaveLength(0);
   });
 
+  it.each(["orphaned", "abandoned"])("an asking session %s closes the not_continuable run too (review: orphaned waited forever)", (status) => {
+    const { deps, fake } = cockpitEnv();
+    relayedCard(fake, "once", status);
+    const [run] = continueRelayedCockpitRuns(deps);
+    expect(run).toMatchObject({ status: "failed" });
+    expect(run!.outcome).toContain(`is ${status}`);
+    expect(continueRelayedCockpitRuns(deps)).toEqual([]);
+    expect(fake.started).toHaveLength(0);
+  });
+
   it("an approval the brain never relayed (one from before this change) starts nothing", () => {
     const { deps, fake } = cockpitEnv();
     const { approvalId } = heldActionCard();
