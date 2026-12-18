@@ -51,10 +51,18 @@ describe("D138: engine lane run files are their parent's", () => {
     put("automate-2026-12-09-005520-L21.md", laneFile("automate-2026-12-09-005520", 21));
     put("automate-2026-12-09-005520-L22.md", laneFile("automate-2026-12-09-005520", 22));
     const state = read();
-    expect(state.runs.find((r) => r.run_id === "automate-2026-12-09-005520-L21")?.lane_of).toEqual({ parent_run_id: "automate-2026-12-09-005520", lane: "L21" });
-    expect(state.runs.find((r) => r.run_id === "automate-2026-12-09-005520-L22")?.lane_of).toEqual({ parent_run_id: "automate-2026-12-09-005520", lane: "L22" });
+    // D154: tied to a done parent, they leave the read altogether (`withoutSettledLanes`).
+    expect(state.runs.map((r) => r.run_id)).toEqual(["automate-2026-12-09-005520"]);
     expect(pausedRuns(state)).toEqual([]);
     expect(summarizeRuns(state).parked).toEqual([]);
+  });
+
+  it("ties a lane file to its parent while the parent is paused", () => {
+    put("automate-2026-12-09-005520.md", "# Automate Run: automate-2026-12-09-005520 — all open items\n## Status: paused\n");
+    put("automate-2026-12-09-005520-L21.md", laneFile("automate-2026-12-09-005520", 21));
+    const state = read();
+    expect(state.runs.find((r) => r.run_id === "automate-2026-12-09-005520-L21")?.lane_of).toEqual({ parent_run_id: "automate-2026-12-09-005520", lane: "L21" });
+    expect(pausedRuns(state).map((r) => r.run_id)).toEqual(["automate-2026-12-09-005520"]);
   });
 
   it("skips an engine-minted lane id even with no parent file beside it", () => {

@@ -427,7 +427,7 @@ export function readRunState(checkout: string, opts: { readonly ps?: PsRead; rea
       laneFiles.set(runId, laneFolderFiles(checkout, runId, table, lanes.states));
       runs.push({ ...run, ...(lanes.live.length === 0 ? {} : { lanes: lanes.live }), ...(lanes.counts === null ? {} : { lane_counts: lanes.counts }) });
     }
-    return { ok: true, runs: withLanes(runs, tables, kernelStates, laneFiles, ownLaneRunId(checkout)), lock: readLock(checkout) };
+    return { ok: true, runs: withoutSettledLanes(withLanes(runs, tables, kernelStates, laneFiles, ownLaneRunId(checkout))), lock: readLock(checkout) };
   } catch {
     return { ok: false, reason: "run_state_unreadable" };
   }
@@ -504,6 +504,20 @@ export function laneByName(titleId: string, titleIds: ReadonlySet<string>, ownLa
   const parent = m[1] as string;
   if (!ENGINE_LANE_ID.test(titleId) && !titleIds.has(parent)) return undefined;
   return { parent_run_id: parent, lane: m[2] as string };
+}
+
+/**
+ * D154: `runs` without a lane's own run file whose parent run in the same read is gone for good: `done`, or (through
+ * `ignored`, the caller's retired runs) retired. Such a file can still read `running` (a lane that ended without its
+ * done stamp: live, `automate-2026-10-20-112616-L2` and `automate-2026-11-01-042119-L9` in the Studio checkout, both
+ * parents done for weeks, no process), and every reader that counts `running` would call the workspace live. It is
+ * not a run of its own (`lane_of`, single drain) and its parent says the run is over, so no reader sees it. A lane
+ * whose parent is absent from the read is kept: nothing here says that run is over. Pure.
+ */
+export function withoutSettledLanes(runs: readonly RunFile[], ignored: ReadonlySet<string> = new Set()): RunFile[] {
+  const over = new Set<string>(ignored);
+  for (const run of runs) if (run.status === "done") for (const id of [run.run_id, titleRunIdOf(run)]) over.add(id);
+  return runs.filter((run) => run.lane_of === undefined || !over.has(run.lane_of.parent_run_id));
 }
 
 /**

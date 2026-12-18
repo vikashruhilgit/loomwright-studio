@@ -29,7 +29,7 @@ import { resolve } from "node:path";
 import { NO_REF, appendEvent } from "../loop/internal.js";
 import type { Store } from "../store/store.js";
 import type { LoomwrightRetire } from "../loomwright/run-close.js";
-import { isRunId, readRunState } from "./run-state.js";
+import { isRunId, readRunState, withoutSettledLanes } from "./run-state.js";
 import type { RunStateRead } from "./run-state.js";
 import { MAX_BACKLOG_ITEMS, isItemName } from "./tickets-to-items.js";
 
@@ -140,7 +140,7 @@ export function readActiveRunState(store: Store, checkout: string, opts: Paramet
   if (!read.ok) return read;
   const retired = retiredRunIds(store, checkout);
   if (retired.size === 0) return read;
-  return { ...read, runs: read.runs.filter((r) => !retired.has(r.run_id)) };
+  return { ...read, runs: withoutSettledLanes(read.runs.filter((r) => !retired.has(r.run_id)), retired) };
 }
 
 /**
