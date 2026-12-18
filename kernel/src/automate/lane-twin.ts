@@ -16,8 +16,10 @@
 // lane card's decision; unanswered counts as pending). SQL and a realpath only (no process, no Loomwright), so the brain
 // handler may import it.
 
-import { askedWhilePending, notifiedQuestions } from "../loomwright/lane-view.js";
-import { looseLabel, mirroredPartsOf, offersLabelsOf, relayedOf } from "../loomwright/lane-mirror.js";
+import { OWNER_QUESTION_RELAYS_EVENT, askedWhilePending, notifiedQuestions } from "../loomwright/lane-view.js";
+import { looseLabel, mirroredPartsOf, offersLabelsOf, partsOf, relayedOf } from "../loomwright/lane-mirror.js";
+import type { LaneQuestionPart } from "../loomwright/lane-mirror.js";
+import { SCOPE_HOLD_ID } from "../loomwright/lanes.js";
 import { resolvedPath } from "../protected-paths.js";
 import { ownerQuestionsOf } from "../sessions/owner-question.js";
 import type { OwnerQuestion, OwnerQuestionOption } from "../sessions/owner-question.js";
@@ -133,8 +135,35 @@ export interface Relabeled {
   readonly lane_run: number;
   readonly lane: string;
   readonly tool_use_id: string;
+  /** D140: the part (0-based) of a several-part lane question this card question relays; absent for a one-part question. */
+  readonly part?: number;
+  /** D140: the hold a held lane's question (`scope_hold`) asks about (`scopeHoldKeyOf`). */
+  readonly hold_key?: string;
   readonly offered: readonly string[];
   readonly labels: readonly string[];
+}
+
+/** D140: the lane question one card question relays, recorded when the card is held (`owner_question_relays`). */
+export interface RelayTarget {
+  readonly question: number;
+  readonly lane_run: number;
+  readonly lane: string;
+  readonly tool_use_id: string;
+  readonly part?: number;
+  readonly hold_key?: string;
+}
+
+/**
+ * D140: a held lane's question pending in a linked run's lane inbox when a card is held: the kernel records no text of a
+ * hold the coordinator re-gates (D63), so the hold reads the inbox for it (`../loomwright/lane-view.ts` `heldScopesOf`).
+ */
+export interface HeldScope {
+  readonly lane_run: number;
+  readonly lane: string;
+  readonly hold_key: string;
+  readonly header: string | null;
+  readonly question: string | null;
+  readonly options: readonly string[];
 }
 
 /** The description to keep for lane label `label`: the card option it loosely names, one-to-one (the same words, or one's words leading the other's), else none. Pure. */
@@ -148,6 +177,9 @@ function descriptionFor(label: string, options: readonly OwnerQuestionOption[], 
   return only.description;
 }
 
+/** One lane question part a card question may relay: a notified question's part, or a held lane's question. */
+type Candidate = LaneQuestionPart & { readonly lane_run: number; readonly lane: string; readonly tool_use_id: string; readonly part?: number; readonly hold_key?: string; readonly notified_at?: string };
+
 /**
  * D132: a run session's `AskUserQuestion` held as a card (28o) offers, for each question that relays one lane question
  * the kernel notified for the session's run (`relayedOf`: its header and its text, whatever labels it offers), exactly that
@@ -159,34 +191,62 @@ function descriptionFor(label: string, options: readonly OwnerQuestionOption[], 
  * closes with the lane's answer. The lane question is the one source of the labels: the coordinator's wording of a label
  * is dropped, its description kept where it plainly names the same option (`descriptionFor`). A question that relays two
  * lane questions, one asked before the lane asked it or after its first answer (`askedWhilePending`), or a multi-select
- * question keeps its own labels. Reads only; the caller records `owner_question_relabeled`.
+ * question keeps its own labels.
+ *
+ * D140: every question of a card is read on its own, so a card relaying several lanes' questions (live, card #231: L2's
+ * LP-RULE-OVR and the AUT-OVERLAP holds of L3 and L1) has each part relabelled from its own lane question. A held lane's
+ * question (`held`, read from the inbox by the caller) is a candidate too, and so is each part of a several-part lane
+ * question (item 3: its labels are the part's, the ones `lane-answer` takes for it). `relays` lists, for every question
+ * that relays exactly one lane question, which one, relabelled or not: the card's record of what it relays, read again
+ * when its lanes settle (`../loomwright/lane-view.ts`). Reads only; the caller records `owner_question_relabeled` and
+ * `owner_question_relays`.
  */
-export function relabelLaneCopies(store: Store, sessionId: number, questions: readonly OwnerQuestion[], at: Date): { readonly questions: OwnerQuestion[]; readonly relabeled: Relabeled[] } {
+export function relabelLaneCopies(
+  store: Store,
+  sessionId: number,
+  questions: readonly OwnerQuestion[],
+  at: Date,
+  held: readonly HeldScope[] = [],
+): { readonly questions: OwnerQuestion[]; readonly relabeled: Relabeled[]; readonly relays: RelayTarget[] } {
   const runs = linkedRunsOf(store, sessionId);
   const out: OwnerQuestion[] = [];
   const relabeled: Relabeled[] = [];
+  const relays: RelayTarget[] = [];
   const asked = at.toISOString();
+  const candidates: Candidate[] = [
+    ...runs.flatMap((r) =>
+      notifiedQuestions(store, r).flatMap((q) => {
+        const parts = partsOf(q);
+        return parts.map((p, k) => ({ ...p, lane_run: r.id, lane: q.lane, tool_use_id: q.tool_use_id, notified_at: q.notified_at, ...(parts.length > 1 ? { part: k } : {}) }));
+      }),
+    ),
+    ...held.filter((h) => runs.some((r) => r.id === h.lane_run)).map((h) => ({ header: h.header, question: h.question, options: h.options, lane_run: h.lane_run, lane: h.lane, tool_use_id: SCOPE_HOLD_ID, hold_key: h.hold_key })),
+  ];
   for (const [i, card] of questions.entries()) {
-    if (card.multiSelect || runs.length === 0) {
+    const found = card.multiSelect ? [] : relayedOf(card, candidates);
+    const q = found.length === 1 ? found[0] : undefined;
+    if (q === undefined || new Set(q.options).size !== q.options.length) {
       out.push(card);
       continue;
     }
-    const found = runs.flatMap((r) => relayedOf(card, notifiedQuestions(store, r).filter((q) => q.parts === undefined || q.parts.length <= 1)).map((q) => ({ r, q })));
-    const only = found.length === 1 ? found[0] : undefined;
-    if (only === undefined || offersLabelsOf(card, only.q) || new Set(only.q.options).size !== only.q.options.length) {
+    // A held lane's question is pending now (read from the inbox at this hold); a notified one must be.
+    if (q.notified_at !== undefined && !askedWhilePending(asked, q.notified_at, firstAnswerAt(store, q.lane_run, q.lane, q.tool_use_id) ?? asked)) {
       out.push(card);
       continue;
     }
-    const { r, q } = only;
-    if (!askedWhilePending(asked, q.notified_at, firstAnswerAt(store, r.id, q.lane, q.tool_use_id) ?? asked)) {
+    const where = { lane_run: q.lane_run, lane: q.lane, tool_use_id: q.tool_use_id, ...(q.part === undefined ? {} : { part: q.part }), ...(q.hold_key === undefined ? {} : { hold_key: q.hold_key }) };
+    relays.push({ question: i, ...where });
+    if (offersLabelsOf(card, q)) {
       out.push(card);
       continue;
     }
     out.push({ ...card, options: q.options.map((label) => ({ label, description: descriptionFor(label, card.options, q.options) })) });
-    relabeled.push({ question: i, lane_run: r.id, lane: q.lane, tool_use_id: q.tool_use_id, offered: card.options.map((o) => o.label), labels: q.options });
+    relabeled.push({ question: i, ...where, offered: card.options.map((o) => o.label), labels: q.options });
   }
-  return { questions: out, relabeled };
+  return { questions: out, relabeled, relays };
 }
 
 /** D132: the event the kernel records when a held card's labels were the lane question's (`relabelLaneCopies`). */
 export const OWNER_QUESTION_RELABELED_EVENT = "owner_question_relabeled";
+
+export { OWNER_QUESTION_RELAYS_EVENT };

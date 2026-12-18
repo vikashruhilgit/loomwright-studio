@@ -17,8 +17,8 @@ import type {
 import { holdForLaneSlot } from "../automate/lane-slots.js";
 import { KERNEL_APPLIED_ACTIONS, MAX_APPROVAL_SUBJECT, getApproval, holdOrUseGrant, ownerAnswersOf, requestApproval } from "../approvals/store.js";
 import { relayWithdrawText, withdrawOwnerQuestions, withdrawnNote } from "../approvals/replace.js";
-import { OWNER_QUESTION_RELABELED_EVENT, laneCardOfTwin, relabelLaneCopies } from "../automate/lane-twin.js";
-import type { Relabeled } from "../automate/lane-twin.js";
+import { OWNER_QUESTION_RELABELED_EVENT, OWNER_QUESTION_RELAYS_EVENT, laneCardOfTwin, relabelLaneCopies } from "../automate/lane-twin.js";
+import type { HeldScope, Relabeled, RelayTarget } from "../automate/lane-twin.js";
 import {
   DECLINED_TEXT,
   OWNER_QUESTION_TOOL,
@@ -64,7 +64,8 @@ import { SESSION_COMPACTED_EVENT, SESSION_CONTEXT_EVENT, contextTokensOf, contex
 import { readScopeVerdict, scopedGithubToolNames, searchToolOptIn } from "./read-scope.js";
 import { ALWAYS_HELD_TOOLS, boundaryDecision, boundaryDenyReason, classifyToolCall, decideToolUse, freezePolicy, mayCreateRunFile, NEVER_CATEGORIES, runGateView, runSystemPrompt, safeRunFileCreation, shellCommandOf, writeToolPath } from "./policy.js";
 import type { NeverCategory, ToolCallClass, ToolDecisionReason } from "./policy.js";
-import { laneAnswerRelayOf, recordLaneAnswerRelay } from "./lane-answer-relay.js";
+import { laneAnswerRelayOf, recordLaneAnswerRelay, relayedCardOf } from "./lane-answer-relay.js";
+import { QUESTION_NOTICE_DEFER_MS, managerAnswersInAutoMode } from "../automate/question-routing.js";
 import type { LaneAnswerRelay } from "./lane-answer-relay.js";
 import { ownerHoldText } from "../approvals/hold.js";
 import { recordNotification } from "../notifications/record.js";
@@ -157,7 +158,7 @@ function toolDecisionPayload(
 class OwnerHoldDeny extends Error {}
 
 /** The gate-local `tool_decision` reasons, beside the public `ToolDecisionReason` (`policy.ts`). */
-type GateReason = ToolDecisionReason | "kernel_gate_error" | "dry_run" | "held_refused" | "owner_hold" | "kernel_step";
+type GateReason = ToolDecisionReason | "kernel_gate_error" | "dry_run" | "held_refused" | "owner_hold" | "kernel_step" | "kernel_relay";
 // D94 adds `not_gated`, recorded outside the gate (`#trackToolCalls`) for a call the CLI never asked the gate about.
 
 /**
@@ -1010,6 +1011,8 @@ export class SessionManager {
   readonly #heldToolCheck: HeldToolCheck | undefined;
   readonly #runSteps: SessionManagerOptions["runSteps"];
   readonly #questionAnswered: SessionManagerOptions["questionAnswered"];
+  readonly #relayCardAnswer: SessionManagerOptions["relayCardAnswer"];
+  readonly #heldScopesOf: SessionManagerOptions["heldScopesOf"];
   readonly #connectorsFor: SessionManagerOptions["connectorsFor"];
   readonly #mcpProxyToolsFor: SessionManagerOptions["mcpProxyToolsFor"];
   readonly #githubWriteFor: SessionManagerOptions["githubWriteFor"];
@@ -1065,6 +1068,8 @@ export class SessionManager {
     this.#heldToolCheck = options.heldToolCheck;
     this.#runSteps = options.runSteps;
     this.#questionAnswered = options.questionAnswered;
+    this.#relayCardAnswer = options.relayCardAnswer;
+    this.#heldScopesOf = options.heldScopesOf;
     this.#connectorsFor = options.connectorsFor;
     this.#mcpProxyToolsFor = options.mcpProxyToolsFor;
 
@@ -3420,20 +3425,34 @@ export class SessionManager {
       let approvalId: number;
       try {
         // D132: a question that relays a lane's question offers that lane question's labels, the ones Loomwright takes.
-        const at = this.#now();
-        let held: { readonly questions: readonly OwnerQuestion[]; readonly relabeled: readonly Relabeled[] } = { questions: read.questions, relabeled: [] };
+        // D140: a held lane's question is read from the inbox (the kernel records none while the coordinator re-gates it).
+        let scopes: readonly HeldScope[] = [];
         try {
-          held = relabelLaneCopies(this.#store, live.id, read.questions, at);
+          // Only a session that coordinates an open linked run reads an inbox (and waits for it).
+          const reading = this.#heldScopesOf?.(live.id);
+          if (reading !== undefined) scopes = await reading;
+        } catch {
+          // No inbox read: the kernel's own records only.
+        }
+        const at = this.#now();
+        let held: { readonly questions: readonly OwnerQuestion[]; readonly relabeled: readonly Relabeled[]; readonly relays: readonly RelayTarget[] } = { questions: read.questions, relabeled: [], relays: [] };
+        try {
+          held = relabelLaneCopies(this.#store, live.id, read.questions, at, scopes);
         } catch {
           // A read that fails holds the question as asked, as before D132.
         }
         approvalId = this.#store.transaction(() => {
           const id = requestApproval(
             this.#store,
-            { agent: this.getSession(live.id)?.agent ?? null, sessionId: live.id, action: questionAction(held.questions), payload: questionPayload(held.questions), source: "rail", fold: (cardId) => laneCardOfTwin(this.#store, cardId) },
+            {
+              agent: this.getSession(live.id)?.agent ?? null, sessionId: live.id, action: questionAction(held.questions), payload: questionPayload(held.questions), source: "rail", fold: (cardId) => laneCardOfTwin(this.#store, cardId),
+              // D140: a card the Manager answers in auto mode notifies the owner only if it is still pending after the deferral.
+              ...(managerAnswersInAutoMode(this.#store, live.id) ? { noticeAfter: new Date(at.getTime() + QUESTION_NOTICE_DEFER_MS) } : {}),
+            },
             at,
           ).id;
           if (held.relabeled.length > 0) this.#appendEvent(OWNER_QUESTION_RELABELED_EVENT, live.id, { approval_id: id, relabeled: held.relabeled }, at.toISOString());
+          if (held.relays.length > 0) this.#appendEvent(OWNER_QUESTION_RELAYS_EVENT, live.id, { approval_id: id, questions: held.questions.length, relays: held.relays }, at.toISOString());
           return id;
         });
       } catch {
@@ -3648,6 +3667,20 @@ export class SessionManager {
             refusal = `owner_hold: ${ownerHoldText(relay.held)}. Leave lane ${relay.target.lane}'s question for the owner, and end your turn if it is all that is left.`;
             throw new OwnerHoldDeny();
           }
+          // D140: a relay of a decided card's answer is that card's decider's choice: the kernel sends it, as them.
+          if (relay !== undefined && this.#relayCardAnswer !== undefined && live.dryRun === undefined) {
+            const card = relayedCardOf(this.#store, live.id, relay);
+            if (card !== undefined) {
+              const labels = relay.call.labels ?? [];
+              refusal = await this.#relayCardAnswer(live.id, {
+                lane_run: relay.target.lane_run, parent_run_id: relay.target.parent_run_id, lane: relay.target.lane, tool_use_id: relay.call.id, labels,
+                approval_id: card.approval_id, decided_by: card.decided_by, answered_by: card.answered_by, questions: card.questions,
+              });
+              decision = "deny";
+              reason = "kernel_relay";
+              throw new OwnerHoldDeny();
+            }
+          }
           // The rail applies only after the policy allowed: it never widens a policy. A Monitor's command is railed as Bash (25c).
           const railCall = command !== undefined && input.tool_name === "Monitor" ? { name: "Bash", input: { command } } : { name: input.tool_name, input: input.tool_input };
           const rail: ToolCallClass =
@@ -3816,7 +3849,7 @@ export class SessionManager {
           permissionDecisionReason:
             reason === "dry_run"
               ? DRY_RUN_DENY_MESSAGE
-              : reason === "held_refused" || reason === "owner_hold" || reason === "kernel_step" || reason === "read_scope"
+              : reason === "held_refused" || reason === "owner_hold" || reason === "kernel_step" || reason === "kernel_relay" || reason === "read_scope"
                 ? (refusal ?? reason)
                 : reason === "agent_boundary" && category !== undefined
                   ? boundaryDenyReason(category)
