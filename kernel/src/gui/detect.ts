@@ -4,7 +4,7 @@
 //   GET  /detect          the cached reading (at most ten minutes old), read now when there is none
 //   POST /detect/refresh  a fresh reading (the owner's Check again)
 //
-// Body: `{checked_at, shell_ok, ai, tools, env, files, mcp_servers, apps, models}`, every value presence-only
+// Body: `{checked_at, shell_ok, ai, tools, env, files, mcp_servers, apps, models, in_use}`, every value presence-only
 // (`../detect/machine.ts`): a CLI's folder, version and login state; whether an env variable is set (never its value);
 // whether a credential file exists (never its content); the server NAMES in MCP client configs; and, per auth provider
 // whose credential is ready, the models an idle session is offered (`../detect/models.ts`), each with its effort levels.
@@ -16,8 +16,12 @@ import type { DetectReading } from "../detect/detector.js";
 import type { ContributedRoute, ContributedRouteRequest, ContributedRouteResponse } from "../features/contribution.js";
 import type { GuiPart } from "./types.js";
 
-/** The route's body from one reading. Built field by field, so nothing else the reading may hold is sent. */
-export function detectBody(reading: DetectReading): Record<string, unknown> {
+/**
+ * The route's body from one reading. Built field by field, so nothing else the reading may hold is sent. `in_use` is
+ * the auth provider this kernel's sessions run on (null when the composition has no auth control), so a picker shows
+ * that provider's models.
+ */
+export function detectBody(reading: DetectReading, inUse: string | null = null): Record<string, unknown> {
   const m = reading.machine;
   const cli = (c: (typeof m.clis)[number]) => ({ id: c.id, name: c.name, kind: c.kind, found: c.found, dir: c.dir, version: c.version, login: c.login });
   return {
@@ -30,13 +34,14 @@ export function detectBody(reading: DetectReading): Record<string, unknown> {
     mcp_servers: m.mcp_servers.map((s) => ({ source: s.source, name: s.name, found: s.found, servers: [...s.servers] })),
     apps: m.apps.map((a) => ({ id: a.id, name: a.name, present: a.present })),
     models: Object.fromEntries(Object.entries(reading.models)),
+    in_use: inUse,
   };
 }
 
 async function answer(req: ContributedRouteRequest, force: boolean): Promise<ContributedRouteResponse> {
   if (req.detector === undefined) return { status: 503, body: { error: "detect_unavailable" } };
   try {
-    return { status: 200, body: detectBody(await req.detector.read({ force })) };
+    return { status: 200, body: detectBody(await req.detector.read({ force }), req.auth?.inUse ?? null) };
   } catch {
     return { status: 503, body: { error: "detect_failed" } };
   }

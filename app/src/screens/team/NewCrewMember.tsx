@@ -14,13 +14,14 @@
 // - Limits are tokens and sessions, never dollars (D24).
 //
 // Every value the owner types is sent as text and shown as React text only.
-import { type ChangeEvent, type FormEvent, type KeyboardEvent, type TextareaHTMLAttributes, useEffect, useId, useRef, useState } from "react";
+import { type ChangeEvent, type FormEvent, type KeyboardEvent, useEffect, useId, useRef, useState } from "react";
 import type { StudioBridge } from "../../api/contract";
 import { Avatar } from "../../components/Avatar/Avatar";
 import { Button } from "../../components/Button/Button";
 import { Dialog } from "../../components/Dialog/Dialog";
 import { SelectField, TextField } from "../../components/Input/Input";
 import { askWright, createAgent } from "./actions";
+import { PickField, TextArea, WorkspacePicker, effortOptions, modelOptions, useDetectedModels, useSavedWorkspaces } from "./pickers";
 import { AVATAR_HUES, AVATAR_SHAPES, type CharterForm, EMPTY_FORM, NEVER_CATEGORIES, PERMISSION_MODES, charterOf, linesOf, toolsOf } from "./model";
 
 export interface NewCrewMemberProps {
@@ -28,31 +29,6 @@ export interface NewCrewMemberProps {
   readonly onCancel: () => void;
   /** Called after `201`; the card itself arrives from the feed. */
   readonly onCreated: (displayName: string) => void;
-}
-
-interface TextAreaProps extends Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, "id"> {
-  readonly label: string;
-  readonly hint?: string;
-}
-
-/** A multi-line field in the Input primitives' look (`field-group`, `field-label`, `field`). */
-function TextArea({ label, hint, className, ...rest }: TextAreaProps) {
-  const id = useId();
-  return (
-    <div className="field-group team-textarea">
-      <label className="field-label" htmlFor={id}>
-        {label}
-      </label>
-      <div className="field">
-        <textarea {...rest} id={id} className={className ? `field-control ${className}` : "field-control"} aria-describedby={hint ? `${id}-hint` : undefined} />
-      </div>
-      {hint ? (
-        <div className="field-hint" id={`${id}-hint`}>
-          {hint}
-        </div>
-      ) : null}
-    </div>
-  );
 }
 
 /** The tool picker's draft: edited inside the dialog, kept only on "Use these". */
@@ -91,6 +67,13 @@ export function NewCrewMember({ api, onCancel, onCreated }: NewCrewMemberProps) 
       const value = event.target.value;
       setForm((f) => ({ ...f, [key]: value }));
     };
+  // D143: the pickers hand back a value, not an event.
+  const pick =
+    (key: "model" | "effort" | "workspaces") =>
+    (value: string): void =>
+      setForm((f) => ({ ...f, [key]: value }));
+  const models = useDetectedModels(api);
+  const saved = useSavedWorkspaces(api);
 
   // Escape cancels the form, but never while a picker dialog is open: the
   // dialog's own Escape closes the dialog (its events bubble here through the portal).
@@ -218,8 +201,8 @@ export function NewCrewMember({ api, onCancel, onCreated }: NewCrewMemberProps) 
         <fieldset className="team-new-group">
           <legend className="team-new-legend">Model</legend>
           <div className="team-new-row team-new-row-3">
-            <TextField label="Model" value={form.model} onChange={set("model")} autoComplete="off" />
-            <TextField label="Effort" value={form.effort} onChange={set("effort")} hint="Optional" autoComplete="off" />
+            <PickField label="Model" value={form.model} onChange={pick("model")} options={modelOptions(models ?? [])} blank="Pick a model" testId="team-model" />
+            <PickField label="Effort" value={form.effort} onChange={pick("effort")} options={effortOptions(models ?? [], form.model)} blank="Default" hint="Optional" testId="team-effort" />
             <SelectField label="Permission mode" value={form.permissionMode} onChange={set("permissionMode")} data-testid="team-permission-mode">
               <option value="">Pick a mode</option>
               {PERMISSION_MODES.map((m) => (
@@ -251,7 +234,7 @@ export function NewCrewMember({ api, onCancel, onCreated }: NewCrewMemberProps) 
           <p className="team-new-hint">Limits are tokens and sessions, not dollars. The kernel parks this crew member at its daily limit.</p>
         </fieldset>
 
-        <TextArea label="Workspaces" rows={2} value={form.workspaces} onChange={set("workspaces")} hint="One absolute folder per line" />
+        <WorkspacePicker value={form.workspaces} onChange={pick("workspaces")} saved={saved} />
 
         {refusal === undefined ? null : (
           <p className="team-insp-error" role="alert" data-testid="team-create-error">

@@ -485,6 +485,28 @@ test("AC6 + AC9: create by keyboard alone calls POST /agents once; the card appe
   expect(await pointer(), "no pointer input").toBe(0);
 });
 
+test("D143: with detection, Model, Effort and Workspaces are pickers of what this Mac offers, each keeping Other…; Create sends what was picked", async ({}, testInfo) => {
+  const team = teamFixture({ detected: true });
+  const page = await openTeam(team);
+  await page.getByRole("button", { name: "New crew member" }).click();
+  const form = page.getByTestId("team-new");
+  const model = form.getByRole("combobox", { name: "Model", exact: true });
+  await expect(model.locator("option")).toHaveText(["Pick a model", "Default (recommended) · default", "Sonnet · sonnet", "Haiku · haiku", "Other…"]);
+  await model.selectOption("sonnet");
+  const effort = form.getByRole("combobox", { name: "Effort", exact: true });
+  await expect(effort.locator("option")).toHaveText(["Default", "low", "medium", "high", "max", "Other…"]);
+  await effort.selectOption("high");
+  await form.getByRole("checkbox", { name: "studio-sandbox/site · /srv/repos/site" }).check();
+  await form.getByRole("textbox", { name: "Id", exact: true }).fill("scout");
+  await form.getByRole("textbox", { name: "Name", exact: true }).fill("Scout");
+  await screenshots(page, "new-crew-member-pickers", testInfo);
+  await form.getByTestId("team-workspaces").scrollIntoViewIfNeeded();
+  await screenshots(page, "new-crew-member-workspaces", testInfo);
+  await form.getByRole("button", { name: "Create" }).click();
+  await expect.poll(() => team.creates.length).toBe(1);
+  expect(team.creates[0]).toMatchObject({ model: "sonnet", effort: "high", workspaces: ["/srv/repos/site"] });
+});
+
 test("AC9: rename by keyboard alone calls POST /agents/:id/rename, and the card takes the name from the feed", async () => {
   const team = teamFixture();
   const page = await openTeam(team);

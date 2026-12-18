@@ -319,6 +319,11 @@ describe("GET /detect", () => {
     expect(forced).toEqual([false, true]);
   });
 
+  it("names the auth provider in use, null without an auth control (D143 pickers)", () => {
+    expect(detectBody(reading).in_use).toBeNull();
+    expect(detectBody(reading, "cli-login").in_use).toBe("cli-login");
+  });
+
   it("refuses detect_unavailable when the composition built no detector", async () => {
     await start(false);
     const res = await call("GET", "/detect");

@@ -1528,3 +1528,80 @@ describe("the screen module", () => {
     }
   });
 });
+
+// ---- D143: pickers in place of typed fields -----------------------------------------------------------------------
+
+describe("D143: the model, effort and workspace pickers", () => {
+  const model = (value: string, display_name: string, effort: string[]) => ({ value, resolved: null, display_name, description: `${display_name} model`, effort });
+  const DETECT = {
+    checked_at: "2026-12-18T10:00:00.000Z",
+    shell_ok: true,
+    ai: [],
+    tools: [],
+    env: [],
+    files: [],
+    mcp_servers: [],
+    apps: [],
+    in_use: "cli-login",
+    models: {
+      "api-key": { status: "unavailable", reason: "provider_not_ready", read_at: null, rows: [model("stale", "Stale", [])] },
+      "cli-login": { status: "ok", read_at: "2026-12-18T10:00:00.000Z", rows: [model("opus", "Opus", ["low", "medium", "high", "max"]), model("haiku", "Haiku", [])] },
+    },
+  };
+  const SAVED = { workspaces: [{ id: 1, path: "/Users/o/code/notes", repo: "o/notes", added_at: "2026-12-01T00:00:00.000Z", last_used_at: "2026-12-01T00:00:00.000Z", state: "ok" }] };
+
+  it("the crew form offers the provider in use's models, the chosen model's effort levels and the saved workspaces; Create sends what was picked", async () => {
+    const kernel = await startTeam();
+    kernel.fake.route("GET /detect", () => ok(DETECT));
+    kernel.fake.route("GET /workspaces", () => ok(SAVED));
+    kernel.fake.route("POST /agents", () => ({ ok: true, status: 201, body: { agent: { id: "scout" }, files: [], files_error: null } }));
+    const form = await openNewForm();
+    const modelSelect = (await within(form).findByTestId("team-model")) as HTMLSelectElement;
+    expect([...modelSelect.options].map((o) => o.textContent)).toEqual(["Pick a model", "Opus · opus", "Haiku · haiku", "Other…"]);
+    fireEvent.change(modelSelect, { target: { value: "opus" } });
+    const effort = within(form).getByTestId("team-effort") as HTMLSelectElement;
+    expect([...effort.options].map((o) => o.value)).toEqual(["", "low", "medium", "high", "max", "\u0000other"]);
+    fireEvent.change(effort, { target: { value: "high" } });
+    // Haiku has no levels: the effort field is the typed one.
+    fireEvent.change(modelSelect, { target: { value: "haiku" } });
+    expect(within(form).getByTestId("team-effort").tagName).toBe("INPUT");
+    fireEvent.change(modelSelect, { target: { value: "opus" } });
+
+    fireEvent.click(within(form).getByRole("checkbox", { name: "o/notes · /Users/o/code/notes" }));
+    type(form, "Other folders", "/Users/o/code/extra");
+    type(form, "Id", "scout");
+    fireEvent.click(within(form).getByRole("button", { name: "Create" }));
+    await waitFor(() => expect(requests(kernel, "POST /agents")).toHaveLength(1));
+    expect(requests(kernel, "POST /agents")[0]?.body).toMatchObject({ model: "opus", effort: "high", workspaces: ["/Users/o/code/notes", "/Users/o/code/extra"] });
+  });
+
+  it("Other… opens a typed field for a model Studio didn't list", async () => {
+    const kernel = await startTeam();
+    kernel.fake.route("GET /detect", () => ok(DETECT));
+    kernel.fake.route("GET /workspaces", () => ok({ workspaces: [] }));
+    kernel.fake.route("POST /agents", () => ({ ok: true, status: 201, body: { agent: { id: "scout" }, files: [], files_error: null } }));
+    const form = await openNewForm();
+    fireEvent.change(await within(form).findByTestId("team-model"), { target: { value: "\u0000other" } });
+    fireEvent.change(within(form).getByTestId("team-model-other"), { target: { value: "claude-opus-4-8" } });
+    // No saved workspace: the plain one-per-line field.
+    type(form, "Workspaces", "/Users/o/code/notes");
+    type(form, "Id", "scout");
+    fireEvent.click(within(form).getByRole("button", { name: "Create" }));
+    await waitFor(() => expect(requests(kernel, "POST /agents")).toHaveLength(1));
+    expect(requests(kernel, "POST /agents")[0]?.body).toMatchObject({ model: "claude-opus-4-8", workspaces: ["/Users/o/code/notes"] });
+  });
+
+  it("the inspector's Set offers the models for Model, and the levels plus Clear for Effort", async () => {
+    const kernel = await startTeam();
+    kernel.fake.route("GET /detect", () => ok(DETECT));
+    kernel.fake.route("POST /agents/:id/set", () => ok({ agent: {}, field: "effort", old: null, new: null, changed: true }));
+    const inspector = await openInspector("Mason");
+    await waitFor(() => expect([...(within(inspector).getByTestId("team-set-value") as HTMLSelectElement).options].map((o) => o.value)).toEqual(["", "opus", "haiku", "\u0000other"]));
+    fireEvent.change(within(inspector).getByLabelText("Field"), { target: { value: "effort" } });
+    const effort = within(inspector).getByTestId("team-set-value") as HTMLSelectElement;
+    expect([...effort.options].map((o) => o.textContent)).toEqual(["Pick a level", "Clear: no value", "low", "medium", "high", "max", "Other…"]);
+    fireEvent.change(effort, { target: { value: "none" } });
+    fireEvent.click(within(inspector).getByRole("button", { name: "Set" }));
+    await waitFor(() => expect(requests(kernel, "POST /agents/:id/set")[0]).toMatchObject({ body: { field: "effort", value: "none" } }));
+  });
+});
