@@ -218,9 +218,29 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
           : `${lane} no longer asks the question it relayed`;
       return `The kernel withdrew ${g("id") === undefined ? "a question card" : `approval ${g("id")}`}: ${why}${withText(g("action"), " · ")}.`;
     }
+    // D140: a run session's card withdrawn because every lane question it relayed was settled.
+    if (g("withdrawn_question") === "relayed_lane_questions_settled") {
+      const lanes = Array.isArray(fields(p).relayed_lanes) ? (fields(p).relayed_lanes as unknown[]) : [];
+      const each = lanes
+        .map((l) => {
+          const x = reader(l);
+          const lane = x("lane") ?? "a lane";
+          return x("label") === undefined ? `${lane} no longer asks` : `${lane} answered ${x("label") ?? ""}${withText(x("by"), " by ")}`;
+        })
+        .join("; ");
+      return `The kernel withdrew ${g("id") === undefined ? "a question card" : `approval ${g("id")}`}: every lane question it relayed is settled${each === "" ? "" : ` (${each})`}${withText(g("action"), " · ")}.`;
+    }
     const chose = answeredByClause(fields(p).answered_by);
     const by = chose !== undefined && !chose.startsWith("by you") ? ` ${chose}` : withText(g("by"), " by ");
     return `${numbered("approval", g("id"))} was ${g("decision") ?? "decided"}${by}${withText(g("client"), " in ")}${withText(g("action"), " · ")}.`;
+  },
+  // D140: a question card held for the Manager in auto mode, still pending after its deferral (`kernel/src/approvals/store.ts`).
+  approval_notice_released: (p) => {
+    const g = reader(p);
+    const card = g("id") === undefined ? "A question card" : `Question card ${g("id")}`;
+    return g("skipped") === "escalated"
+      ? `${card} was still waiting after the Manager's time to answer it; the Manager had already handed it back to you, so no second notice was sent.`
+      : `${card} was still waiting after the Manager's time to answer it, so you were notified.`;
   },
   // D90: the owner's "Leave for me" on a question card, and its lift (`kernel/src/approvals/hold.ts`).
   approval_held: (p) => {
@@ -369,6 +389,12 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     const g = reader(p);
     const lanes = Array.isArray(fields(p).relabeled) ? (fields(p).relabeled as unknown[]).map((x) => reader(x)("lane")) : [];
     return `${numbered("approval", g("id") ?? g("approval_id"))} offers the labels of ${listed(lanes) ?? "a lane"}'s own question, which it relays, so Loomwright takes its answer.`;
+  },
+  // D140: which lane question each question of a run session's held card relays, recorded with the card.
+  owner_question_relays: (p) => {
+    const g = reader(p);
+    const lanes = Array.isArray(fields(p).relays) ? (fields(p).relays as unknown[]).map((x) => reader(x)("lane")) : [];
+    return `${numbered("approval", g("approval_id"))} relays the question${lanes.length === 1 ? "" : "s"} of ${listed(lanes) ?? "a lane"}; Studio withdraws it once ${lanes.length === 1 ? "that lane is" : "they are all"} settled.`;
   },
   pause_engaged: (p, r) => {
     const g = reader(p);

@@ -52,8 +52,8 @@ import type { SessionTokenMint } from "./sessions/github-session-auth.js";
 import { SessionManager } from "./sessions/manager.js";
 import type { AdmissionDecision, AdmissionRequest, SessionManagerDeps, SessionManagerOptions } from "./sessions/types.js";
 import { Store, resolveDataDir } from "./store/store.js";
-import { cardDeliveryNote, deliverCardAnswer, recoverCardDeliveries } from "./loomwright/lane-card.js";
-import { installOfSession } from "./loomwright/lane-view.js";
+import { cardDeliveryNote, deliverCardAnswer, recoverCardDeliveries, relaySentNote, sendRelayedCardAnswer } from "./loomwright/lane-card.js";
+import { coordinatesOpenLaneRun, heldScopesOf, installOfSession } from "./loomwright/lane-view.js";
 import { KERNEL_MCP_SERVER_NAME, approvalApplierOf, assertKernelToolsList, createKernelMcpServer, heldToolCheckOf, kernelToolCatalogue } from "./tools/server.js";
 import { writeFileAtomic } from "./tools/handoff.js";
 
@@ -577,6 +577,12 @@ export async function startKernel(options: KernelOptions = {}, deps: KernelDeps 
         // own path, with the coordinator's lane command env), and the waiting session is told so.
         questionAnswered: async (_sessionId, approvalId) =>
           cardDeliveryNote(await deliverCardAnswer(store, approvalId, { installOf: (id) => installOfSession(store, id), envOf: (id) => manager.laneCommandEnv(id), now })),
+        // D140: the held lanes' questions a coordinator's question may relay, read from the lane inbox when it is held.
+        heldScopesOf: (sessionId) =>
+          coordinatesOpenLaneRun(store, sessionId) ? heldScopesOf(store, sessionId, { installOf: (id) => installOfSession(store, id) }) : undefined,
+        // D140: a session's `lane-answer` relay of a decided card's answer is sent by the kernel, as the card's decider.
+        relayCardAnswer: async (sessionId, relay) =>
+          relaySentNote(relay, await sendRelayedCardAnswer(store, sessionId, relay, { installOf: (id) => installOfSession(store, id), envOf: (id) => manager.laneCommandEnv(id), now })),
       },
       { now, ...deps.sessionDeps },
     );

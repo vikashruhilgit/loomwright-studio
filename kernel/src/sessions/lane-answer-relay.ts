@@ -9,15 +9,28 @@
 // So the session gate reads every such call before it runs: on a question held for the owner (`../approvals/hold.ts`) it is
 // refused `owner_hold`; otherwise the kernel records who ran it (`lane_answer_relayed`, with Studio's `answered_by`), so
 // the card it closes says who chose. Everything read from the command is untrusted text: matched, never run here.
+//
+// D140: a call that carries a decided card's answer (`relayedCardOf`: a card this session asked, approved, whose question
+// relays this lane question and was answered with these labels) is that card's decider's choice, not the session's.
+// Live, run automate-2026-12-17-202218: the owner answered coordinator 740's card #233 "Save" at 15:30:20Z, 740 ran
+// `lane-answer … L4 … --answer 'Save'` six seconds later, and `lane_answer_relayed` (event 133503) credited the Manager
+// in auto mode. So such a relay is credited to whoever decided the card (`approval_id` names it), and where the kernel
+// can, it sends the answer itself through the owner's lane path (`../loomwright/lane-card.ts` `sendRelayedCardAnswer`),
+// so Loomwright gets Studio's `--via` and `--answered-by` for that decider, never the session's own flags.
 
 import { basename, resolve } from "node:path";
 import { answeredByName, managerAutoMode } from "../approvals/provenance.js";
+import type { AnsweredBy } from "../approvals/provenance.js";
 import { laneQuestionHold } from "../approvals/hold.js";
+import { approvalView, getApproval, ownerAnswersOf } from "../approvals/store.js";
 import { appendEvent } from "../loop/internal.js";
-import { LANE_ANSWER_RELAYED_EVENT } from "../loomwright/lane-view.js";
-import { isLaneName, lanesRootOf } from "../loomwright/lanes.js";
+import { looseLabel, namesLane, partsOf, relayedOf } from "../loomwright/lane-mirror.js";
+import { LANE_ANSWER_RELAYED_EVENT, notifiedQuestions, recordedRelays } from "../loomwright/lane-view.js";
+import { SCOPE_HOLD_ID, isLaneName, lanesRootOf } from "../loomwright/lanes.js";
 import { resolvedPath } from "../protected-paths.js";
 import type { Store } from "../store/store.js";
+import { ownerQuestionsOf } from "./owner-question.js";
+import type { OwnerQuestion } from "./owner-question.js";
 import { LANE_ANSWER_SCRIPTS, laneAnswerStdinCall, pipelineStages } from "./pipelines.js";
 import { parseBashCommand } from "./shell-words.js";
 
@@ -27,6 +40,8 @@ export interface LaneAnswerCall {
   readonly id: string;
   /** The chosen label(s) when the command carries them (`--answer`, or the stdin JSON's `answers`), joined with " / ". */
   readonly label: string | null;
+  /** D140: the chosen labels one by one (one per part of a several-part question), when the command carries them. */
+  readonly labels: readonly string[] | null;
   readonly via: string | null;
 }
 
@@ -47,7 +62,7 @@ function optionOf(words: readonly string[], name: string): string | undefined {
 export function laneAnswerCallOf(command: string): LaneAnswerCall | undefined {
   const stages = pipelineStages(command);
   let call = command;
-  let stdinLabel: string | null = null;
+  let stdinLabels: string[] | null = null;
   if (stages !== undefined) {
     const second = laneAnswerStdinCall(stages);
     if (second === undefined) return undefined;
@@ -56,9 +71,9 @@ export function laneAnswerCallOf(command: string): LaneAnswerCall | undefined {
     try {
       const answers = (JSON.parse(literal ?? "{}") as { answers?: Record<string, unknown> }).answers ?? {};
       const labels = Object.values(answers).filter((v): v is string => typeof v === "string");
-      stdinLabel = labels.length === 0 ? null : labels.join(" / ");
+      stdinLabels = labels.length === 0 ? null : labels;
     } catch {
-      stdinLabel = null;
+      stdinLabels = null;
     }
   }
   const parsed = parseBashCommand(call);
@@ -67,7 +82,9 @@ export function laneAnswerCallOf(command: string): LaneAnswerCall | undefined {
   if (program !== "bash" || path === undefined || !LANE_ANSWER_SCRIPTS.has(basename(path)) || sub !== "lane-answer") return undefined;
   if (dir === undefined || id === undefined || dir.startsWith("-") || id.startsWith("-")) return undefined;
   if (parsed.words.includes("--deliver-pending")) return undefined;
-  return { dir, id, label: optionOf(parsed.words, "--answer") ?? stdinLabel, via: optionOf(parsed.words, "--via") ?? null };
+  const answer = optionOf(parsed.words, "--answer");
+  const labels = answer !== undefined ? [answer] : stdinLabels;
+  return { dir, id, label: labels === null ? null : labels.join(" / "), labels, via: optionOf(parsed.words, "--via") ?? null };
 }
 
 /** The open linked run and lane whose directory is `dir` (`<checkout>-lanes/<run>/L<n>`), or `undefined`. */
@@ -111,16 +128,121 @@ export function laneAnswerRelayOf(store: Store, command: string): LaneAnswerRela
   return { call, target, ...(held === undefined ? {} : { held }) };
 }
 
-/** Record an allowed relay: session `sessionId` of crew member `agent` ran `lane-answer` itself. */
+/** D140: the decided card a relay carries the answer of (`relayedCardOf`). */
+export interface RelayedCard {
+  readonly approval_id: number;
+  /** The card's `decided_by`: `owner`, or the Manager that answered it. */
+  readonly decided_by: string;
+  /** Who chose, as the card's decision recorded it (D90), else read from `decided_by`. */
+  readonly answered_by: AnsweredBy | undefined;
+  /** The card's questions (0-based) whose answers the call carries, in order. */
+  readonly questions: readonly number[];
+}
+
+/** How far back a session's decided cards are read for the one a relay carries. */
+const RELAY_CARD_LOOKBACK = 20;
+
+type Part = { readonly header: string | null; readonly question: string | null; readonly options: readonly string[] };
+
+/**
+ * Whether card question `q` relays part `part` of lane `lane`'s question: for a held lane (`scope_hold`, whose text the
+ * kernel records nowhere while the coordinator re-gates it, D63) the question names the lane (`namesLane`); otherwise
+ * it relays that part (`relayedOf`: its header and text, whatever labels), or has the part's header and names the lane. Pure.
+ */
+function relaysPart(q: OwnerQuestion, lane: string, toolUseId: string, part: Part | undefined): boolean {
+  if (q.multiSelect) return false;
+  if (toolUseId === SCOPE_HOLD_ID) return namesLane(q.question, lane);
+  if (part === undefined) return false;
+  return relayedOf(q, [part]).length > 0 || (part.header === q.header && namesLane(q.question, lane));
+}
+
+/**
+ * D140: the card whose answer the relay `relay` of session `sessionId` carries. Each of the call's labels (one per part
+ * of the lane question) is matched to the latest card this session asked and had approved that has a question relaying
+ * that part answered with that label (as `looseLabel` reads it). Which part a question relays is what the hold recorded
+ * for the card (`owner_question_relays`), or for a card with no such record (held before D140) `relaysPart`. Every label must be matched, and every
+ * match must be one card, or cards all decided by one decider (S10's parts relayed on separate cards, D140 item 3): the
+ * latest of them is the card. `undefined` when the call carries no labels, a label matches nothing among the session's
+ * last `RELAY_CARD_LOOKBACK` decided cards, or the parts were decided by different deciders: the call is then credited
+ * to the session itself. Reads only.
+ */
+export function relayedCardOf(store: Store, sessionId: number, relay: Pick<LaneAnswerRelay, "call" | "target">): RelayedCard | undefined {
+  const labels = relay.call.labels;
+  if (labels === null || labels.length === 0) return undefined;
+  const notified = relay.call.id === SCOPE_HOLD_ID ? undefined : notifiedQuestions(store, { id: relay.target.lane_run }).find((n) => n.lane === relay.target.lane && n.tool_use_id === relay.call.id);
+  const parts: readonly (Part | undefined)[] = notified === undefined ? [] : partsOf(notified);
+  if (notified !== undefined && parts.length !== labels.length) return undefined;
+  const ids = store
+    .prepare<[number, number], number>(
+      `SELECT id FROM approvals WHERE requesting_session = ? AND status = 'approved' AND decided_by IS NOT NULL AND json_valid(payload_json)
+         AND json_extract(payload_json, '$.kind') = 'owner_question' ORDER BY decided_at DESC, id DESC LIMIT ?`,
+    )
+    .pluck()
+    .all(sessionId, RELAY_CARD_LOOKBACK);
+  const cards = ids.flatMap((id) => {
+    const row = getApproval(store, id);
+    if (row === undefined || row.decided_by === null) return [];
+    let payload: unknown;
+    try {
+      payload = JSON.parse(row.payload_json);
+    } catch {
+      return [];
+    }
+    const questions = ownerQuestionsOf(payload);
+    const answers = ownerAnswersOf(store, id)?.answers;
+    // A card held since D140 recorded which lane question each of its questions relays: that record decides.
+    const recorded = recordedRelays(store, id)?.relays;
+    return questions === undefined || answers === undefined ? [] : [{ row, questions, answers, recorded }];
+  });
+  const relays = (c: (typeof cards)[number], q: OwnerQuestion, i: number, k: number): boolean => {
+    if (c.recorded === undefined) return relaysPart(q, relay.target.lane, relay.call.id, parts[k]);
+    const r = c.recorded.find((x) => x.question === i);
+    return r !== undefined && r.lane_run === relay.target.lane_run && r.lane === relay.target.lane && r.tool_use_id === relay.call.id && (r.part ?? 0) === k;
+  };
+  const matches = labels.map((label, k) => {
+    for (const c of cards) {
+      const i = c.questions.findIndex((q, j) => relays(c, q, j, k) && c.answers[q.question] !== undefined && looseLabel(c.answers[q.question] as string) === looseLabel(label));
+      if (i >= 0) return { c, i };
+    }
+    return undefined;
+  });
+  if (matches.some((m) => m === undefined)) return undefined;
+  const found = matches as { c: (typeof cards)[number]; i: number }[];
+  const deciders = new Set(found.map((m) => m.c.row.decided_by));
+  const [latest] = [...found].sort((a, b) => ids.indexOf(a.c.row.id) - ids.indexOf(b.c.row.id));
+  if (deciders.size !== 1 || latest === undefined) return undefined;
+  const row = latest.c.row;
+  return {
+    approval_id: row.id,
+    decided_by: row.decided_by as string,
+    answered_by: approvalView(store, row).answered_by ?? answeredByName(store, row.decided_by),
+    questions: found.filter((m) => m.c.row.id === row.id).map((m) => m.i),
+  };
+}
+
+/**
+ * Record an allowed relay: session `sessionId` of crew member `agent` ran `lane-answer` itself. D140: when the call
+ * carries a decided card's answer (`relayedCardOf`), it is credited to that card's decider (the owner, or the Manager
+ * and its mode), with `approval_id`; else to the session's agent, as before.
+ */
 export function recordLaneAnswerRelay(store: Store, sessionId: number, agent: string | null, relay: LaneAnswerRelay, at: string): void {
-  const auto = agent !== null && managerAutoMode(store, agent);
-  const answeredBy = answeredByName(store, agent, agent === null ? null : auto ? "auto" : "allowed_kinds", sessionId);
+  const card = relayedCardOf(store, sessionId, relay);
+  let by = agent;
+  let answeredBy: AnsweredBy | undefined;
+  if (card !== undefined) {
+    by = card.decided_by;
+    const chose = card.answered_by;
+    answeredBy = chose === undefined ? undefined : { ...chose, session: sessionId };
+  } else {
+    const auto = agent !== null && managerAutoMode(store, agent);
+    answeredBy = answeredByName(store, agent, agent === null ? null : auto ? "auto" : "allowed_kinds", sessionId);
+  }
   appendEvent(
     store,
     LANE_ANSWER_RELAYED_EVENT,
     { sessionId, taskId: null },
     {
-      by: agent, session: sessionId, ...(answeredBy === undefined ? {} : { answered_by: answeredBy }),
+      by, session: sessionId, ...(answeredBy === undefined ? {} : { answered_by: answeredBy }), ...(card === undefined ? {} : { approval_id: card.approval_id }),
       lane_run: relay.target.lane_run, parent_run_id: relay.target.parent_run_id, lane: relay.target.lane, tool_use_id: relay.call.id,
       label: relay.call.label, via: relay.call.via,
     },
