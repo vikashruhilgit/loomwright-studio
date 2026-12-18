@@ -1,4 +1,5 @@
 import { basename, resolve } from "node:path";
+import { OWNER_WORDING_RULE } from "../automate/owner-words.js";
 import { clip } from "../loop/internal.js";
 import { firmlinkForms, withoutFirmlink } from "../protected-paths.js";
 import { admittedScriptsNote, matchLoomwrightScript } from "./loomwright-scripts.js";
@@ -546,7 +547,8 @@ export function fencedData(lines: readonly string[]): string {
  * (`admittedScriptsNote`; a coordinator resume that never tried that form gave up, 2026-12-11), else none.
  * With `declaredChecks` (a kernel run launched as `backlog`, `resume` or `review_pr`) a paragraph is appended that
  * lists the admitted commands and the base commit they were read at (`declaredChecksBase`), or, when there are none,
- * `NO_DECLARED_CHECKS_NOTE`. The commands are the repository's own text, listed as data. Pure.
+ * `NO_DECLARED_CHECKS_NOTE`. The commands are the repository's own text, listed as data. D137: a session that runs
+ * Loomwright scripts also gets `OWNER_WORDING_RULE` (how to word what the owner reads). Pure.
  */
 export function runSystemPrompt(policy: ToolPolicy): string | undefined {
   const ticket = mayCreateRunFile(policy) ? TICKET_RUN_SYSTEM_NOTE : undefined;
@@ -554,7 +556,11 @@ export function runSystemPrompt(policy: ToolPolicy): string | undefined {
   const joined = ticket === undefined ? scripts : scripts === undefined ? ticket : `${ticket}\n\n${scripts}`;
   // D114: a coordinator woken by a failed or STOPPED kernel step reads why, the step's line wrapped as data.
   const wake = policy.runWakeNote;
-  const base = wake === undefined ? joined : joined === undefined ? wake : `${joined}\n\n${wake}`;
+  const woken = wake === undefined ? joined : joined === undefined ? wake : `${joined}\n\n${wake}`;
+  // D137: a session that runs Loomwright (a kernel run, a page start, a cockpit command) is told how to word what the
+  // owner reads: outcome and decision, never a command, path or tool name to run or check.
+  const owner = (policy.loomwrightScripts ?? []).length > 0 ? OWNER_WORDING_RULE : undefined;
+  const base = owner === undefined ? woken : woken === undefined ? owner : `${woken}\n\n${owner}`;
   const checks = policy.declaredChecks;
   if (checks === undefined) return base;
   let paragraph: string;

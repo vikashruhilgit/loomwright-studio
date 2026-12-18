@@ -46,6 +46,7 @@
 // exact, and anything else (an unknown or cut line, another code or run) still counts. A refusal is no link of any chain:
 // it neither feeds one nor ends one.
 
+import { ownerMessage } from "../automate/owner-words.js";
 import { STEP_LOOP_CARD_SOURCE, requestApproval } from "../approvals/store.js";
 import { AUTOMATE_RUN_KEY } from "../automate/run-sessions.js";
 import { appendEvent } from "../loop/internal.js";
@@ -366,13 +367,13 @@ function displayOf(run: LaneRunRow, loop: StepLoop, message: ReturnType<typeof l
   ];
   const tail = [
     loop.chain === "failed"
-      ? "Approve (Resume it): the kernel queues one resume of the run's coordinator. Do first whatever the lines above ask a person to do."
+      ? "Approve (Resume it): the kernel queues one resume of the run's coordinator. Merge first any pull request the report says the run waits on."
       : "Approve (Resume it): the kernel queues one resume of the run's coordinator. The lines above are the step's report to its coordinator (Loomwright's words), which no coordinator acted on.",
     "Deny (Leave it): the run stays as it is, on the Tasks page, and nothing more is asked about this step. To retire the run, use Retire on its card there.",
   ];
-  const label = message === undefined ? "The coordinator left no report Studio can read." : `Session ${message.from === "kernel_session" ? String(message.session) : "(Loomwright's resumer)"}'s report, in its own words (Studio hasn't checked it):`;
+  const label = message === undefined ? "The coordinator left no report Studio can read." : `Session ${message.from === "kernel_session" ? String(message.session) : "(Loomwright's resumer)"}'s report, in plain words (Studio hasn't checked it, and leaves out commands, file paths and tool names):`;
   const fixed = [...head, label, ...tail].join("\n").length + 2;
-  const body = message === undefined ? [] : [oneLine(message.text, Math.max(200, MAX_DISPLAY - fixed))];
+  const body = message === undefined ? [] : [oneLine(ownerMessage(message.text), Math.max(200, MAX_DISPLAY - fixed))];
   return [...head, label, ...body, ...tail].join("\n").slice(0, MAX_DISPLAY);
 }
 

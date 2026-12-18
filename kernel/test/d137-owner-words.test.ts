@@ -1,0 +1,91 @@
+// D137: an agent's words reach the owner with kernel internals left out. Fixtures are the live 2026-12-17 messages
+// (sessions 730, 733 and 734, `studio.db`, read-only), shortened, with the home folder renamed.
+import { describe, expect, it } from "vitest";
+import { OWNER_WORDING_RULE, droppedNote, isInternal, ownerMessage, ownerWords } from "../src/automate/owner-words.js";
+
+const SESSION_730 = `The run is waiting on you to merge two PRs. Nothing else can move until then.
+
+- **PR 1221:** open, from lane L21 ("reviewer checks what a changed contract breaks").
+- **PR 1222:** open, from lane L22 ("selvedge setup scout learns the app").
+
+Once you merge one or both PRs, run \`/loomwright:automate --resume automate-2026-12-09-005520\` again. That closes out the merged lanes.
+
+I wrote nothing to the run file in this pass.
+
+**Details**
+- Loop step: \`automate-next-step --resume\` answered \`coordinator_run\` (parallel 3).
+- \`fleet-closeout\` printed \`waiting — L21 awaiting_merge\`.`;
+
+const SESSION_733 = `\`/automate\` stopped before intake. Nothing was created: no run file, no lock, no lanes.
+
+The metadata-branch pull failed. Two requirement files conflict with the remote copy:
+
+- \`.supervisor/requirements/2026-11-02-170050-reviewer-checks-what-a-changed-contract-breaks.md\`
+
+**What you need to do**
+1. For each of the two files, make the local copy agree with the remote. The skill's recipe is \`git show origin/<branch>:<path> > <path>\`, merging any local edit in by hand. \`<branch>\` is what \`bash /Users/owner/.claude/plugins/cache/atelier/loomwright/18.28.0/scripts/setup-memory.sh mode\` prints.
+2. Re-run \`/loomwright:automate --backlog /Users/owner/studio-work/loomwright/.supervisor/requirements/_BACKLOG.md --limit 43 --parallel 5\`.`;
+
+const SESSION_734 = `The run did not start. Writing its run file was refused, so nothing has been queued or launched.
+
+**What failed**
+- That \`Write\` was refused with \`PreToolUse:Write hook error: loomwright_run_state\` and no reason.
+
+**What I need from you**
+- Check what \`loomwright_run_state\` rejects.
+- Or tell me whether to retry with the Current block trimmed.`;
+
+describe("D137: ownerWords", () => {
+  it("drops the slash command the owner was told to run, and the Details log (session 730)", () => {
+    const w = ownerWords(SESSION_730);
+    expect(w.text).toContain("The run is waiting on you to merge two PRs.");
+    expect(w.text).toContain("**PR 1221:** open, from lane L21");
+    expect(w.text).toContain("That closes out the merged lanes.");
+    expect(w.text).not.toMatch(/loomwright:automate|--resume|fleet-closeout|coordinator_run|Details/);
+    expect(w.dropped).toBeGreaterThanOrEqual(4);
+  });
+
+  it("drops hand-fix recipes, script paths and re-run commands, keeping the outcome (session 733)", () => {
+    const w = ownerWords(SESSION_733);
+    expect(w.text).toContain("Nothing was created: no run file, no lock, no lanes.");
+    expect(w.text).toContain("Two requirement files conflict with the remote copy:");
+    // A relative path in a code span keeps only its file name.
+    expect(w.text).toContain("2026-11-02-170050-reviewer-checks-what-a-changed-contract-breaks.md");
+    expect(w.text).not.toMatch(/\.supervisor\/|git show|setup-memory|Re-run|\/Users\/|\/loomwright:/);
+  });
+
+  it("drops hook and tool names the owner was asked to check (session 734)", () => {
+    const w = ownerWords(SESSION_734);
+    expect(w.text).toContain("The run did not start.");
+    expect(w.text).toContain("Or tell me whether to retry with the Current block trimmed.");
+    expect(w.text).not.toMatch(/loomwright_run_state|PreToolUse/);
+  });
+
+  it("keeps plain text untouched and counts nothing", () => {
+    expect(ownerWords("Two PRs wait for your merge. Merge them and the run carries on.")).toEqual({ text: "Two PRs wait for your merge. Merge them and the run carries on.", dropped: 0 });
+    expect(ownerWords("Lane `L4` asks about the `/verify` row.").text).toBe("Lane L4 asks about the /verify row.");
+  });
+
+  it("drops a fenced block whole", () => {
+    expect(ownerWords("Do this:\n```\nbash x.sh\n```\nThen wait.")).toEqual({ text: "Do this:\nThen wait.", dropped: 1 });
+  });
+
+  it("classifies internals", () => {
+    for (const s of ["/loomwright:automate --resume x", "bash scripts/a.sh", "loomwright_run_state", "kernel_notify", "PreToolUse:Write", "/Users/x/y", "~/x", "lane-status", "meta-entry", "--parallel 5"]) expect(isInternal(s), s).toBe(true);
+    for (const s of ["L21", "PR 1221", "Resume", "safe", "awaiting merge", "item-10.md", "/verify"]) expect(isInternal(s), s).toBe(false);
+  });
+
+  it("notes what it left out, and stands in when nothing is left", () => {
+    expect(droppedNote(0)).toBe("");
+    expect(droppedNote(2)).toContain("left out 2 technical lines");
+    expect(ownerMessage(SESSION_734)).toMatch(/left out \d+ technical lines/);
+    expect(ownerMessage("`bash a.sh`")).toContain("Only technical details");
+    expect(ownerMessage("")).toBe("");
+  });
+
+  it("the wording rule asks for outcome and decision and forbids handing the owner internals", () => {
+    expect(OWNER_WORDING_RULE).toContain("what happened and what decision is needed, in plain words");
+    expect(OWNER_WORDING_RULE).toMatch(/never give them a command, script, flag, hook or tool name, or file path/);
+    expect(OWNER_WORDING_RULE).toContain("Retry, Resume, Reply");
+  });
+});

@@ -19,6 +19,7 @@
 // The unit half drives `handleAutomateRun` through the real `EventLoop` with a recording `EventSessions`; the
 // tool half calls the real tools through the tool server's handler over `FakeGitHubClient`; the manager half
 // is a real `SessionManager` over the fake spawner. Never the real SDK, a model, a network or a real Loomwright.
+import { OWNER_WORDING_RULE } from "../src/automate/owner-words.js";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { dirname, join } from "node:path";
@@ -752,7 +753,8 @@ describe("through a real session manager", () => {
       };
       const merge = await gateFor({ ...MERGE_PARKED_RUN_POLICY, loomwrightRunId: PARKED_RUN_ID });
       // Item 23e: only the ticket run gets the first-run-file note as its system prompt (this merge install admits no script).
-      expect(fakes.calls[fakes.calls.length - 1]?.options.systemPrompt).toBeUndefined();
+      // D137: the merge run is still told how to word what the owner reads, and nothing about run files.
+      expect(fakes.calls[fakes.calls.length - 1]?.options.systemPrompt).toBe(OWNER_WORDING_RULE);
       for (const file of ["automate-2099-01-01-000000.md", `${PARKED_RUN_ID}-new.md`]) {
         expect(await merge(file), file).toMatchObject({ permissionDecision: "deny", permissionDecisionReason: "loomwright_run_state" });
       }
