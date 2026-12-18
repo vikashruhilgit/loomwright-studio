@@ -9,7 +9,8 @@
 // the list can still be set.
 //
 // The `studio` CLI and every feature module must not import the SDK (kernel/test/feature-seams.test.ts): only
-// `kernel.ts` imports this file, and routes reach it through `ContributedRouteRequest.detector`.
+// `detector.ts` imports this file, and only `kernel.ts` imports `detector.ts` by value (every other module takes its
+// types alone); routes reach it through `ContributedRouteRequest.detector`.
 import { query } from "@anthropic-ai/claude-agent-sdk";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
