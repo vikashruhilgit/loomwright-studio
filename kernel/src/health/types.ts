@@ -52,6 +52,8 @@ export type ProcessOwner =
   | { readonly kind: "checkout"; readonly checkout: string; readonly worktree: string | null }
   | { readonly kind: "loomwright"; readonly detail: string }
   | { readonly kind: "host_session" }
+  /** Studio itself: its kernel daemon, or the app and its Electron helpers. Never a leftover; quit Studio to stop it. */
+  | { readonly kind: "studio"; readonly part: "kernel" | "app" }
   | { readonly kind: "other" };
 
 /** Whether the kill card is offered for a process, and why (or why not), in words the page shows. */

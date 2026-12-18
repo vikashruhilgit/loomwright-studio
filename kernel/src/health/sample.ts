@@ -8,7 +8,7 @@ import { spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { cpus, freemem, homedir, loadavg, platform, tmpdir, totalmem } from "node:os";
 import { join, resolve } from "node:path";
-import { type LiveStudioSession, attributeProcesses, topPids } from "./attribute.js";
+import { type LiveStudioSession, type StudioSelf, attributeProcesses, topPids } from "./attribute.js";
 import { readLoomwrightMachine } from "./loomwright-sample.js";
 import { PS_ARGS, parseDf, parseLsofCwd, parseMeminfo, parsePressureLevel, parsePs, parseSwapUsage } from "./parse.js";
 import type { PsRow } from "./parse.js";
@@ -40,6 +40,8 @@ export interface ExecResult {
 export interface ExecOptions {
   /** The time limit; default `TOOL_TIMEOUT_MS`. */
   readonly timeoutMs?: number;
+  /** Variables added to the inherited environment (a cleanup's PATH, so `npm`'s `#!/usr/bin/env node` finds node). */
+  readonly env?: Readonly<Record<string, string>>;
 }
 
 /** Runs one program with arguments (never a shell). Resolves always; a failure is `ok: false`. */
@@ -66,7 +68,7 @@ export const realExec: ExecFn = (file, args, options) =>
     };
     let child: ReturnType<typeof spawn>;
     try {
-      child = spawn(file, [...args], { detached: true, stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, LC_ALL: "C", TZ: "UTC" } });
+      child = spawn(file, [...args], { detached: true, stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, ...options?.env, LC_ALL: "C", TZ: "UTC" } });
     } catch (e) {
       done({ ok: false, stdout: "", message: e instanceof Error ? e.message : String(e) });
       return;
@@ -145,6 +147,8 @@ export const REAL_DEPS: HealthDeps = {
 export interface HealthContext {
   readonly checkouts: readonly string[];
   readonly sessions: readonly LiveStudioSession[];
+  /** Studio itself (its kernel's pid and data dir), so its own processes read as Studio's and are never offered a kill. */
+  readonly studio?: StudioSelf;
   /** The active install's folder and version, or why there is none. */
   readonly loomwright: { readonly status: "ok"; readonly install_path: string; readonly version: string } | { readonly status: "absent" | "error"; readonly message: string };
   /** Leave the process table out. `readHealth` honours it; the shared `HealthSampler` always reads the full table, so the Dock's summary and the page are one sample. */
@@ -248,7 +252,7 @@ async function kernelProcesses(deps: HealthDeps, ctx: HealthContext): Promise<{ 
   const exclude = new Set(table.filter((r) => r.ppid === deps.selfPid && /(^|\/)(ps|lsof|df|sysctl)(\s|$)/.test(r.args)).map((r) => r.pid));
   const pids = topPids(table, PROCESS_TOP_N, exclude);
   const cwds = await readCwds(deps, pids);
-  return { processes: attributeProcesses({ table, pids, cwds, checkouts: ctx.checkouts, sessions: ctx.sessions, nowMs: deps.now().getTime() }), note: null };
+  return { processes: attributeProcesses({ table, pids, cwds, checkouts: ctx.checkouts, sessions: ctx.sessions, nowMs: deps.now().getTime(), ...(ctx.studio === undefined ? {} : { studio: ctx.studio }) }), note: null };
 }
 
 /** One reading. Never throws. */

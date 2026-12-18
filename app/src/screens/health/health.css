@@ -40,7 +40,7 @@
 }
 .health-stats {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: var(--space-3);
 }
 .health-stat,
@@ -97,9 +97,6 @@
   border-radius: inherit;
   background: var(--ink-tertiary);
 }
-.health-limits {
-  max-width: 72ch;
-}
 .health-problem {
   margin: 0 var(--space-5) var(--space-3);
   padding: var(--space-2) var(--space-3);
@@ -135,9 +132,24 @@
   color: var(--ink);
   white-space: nowrap;
 }
+/* One compact owner word; the full owner line is the row's details and its tooltip. */
 .health-owner {
+  display: inline-block;
+  max-width: 100%;
   margin-right: var(--space-1);
-  color: var(--ink);
+  padding: 0 var(--space-2);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  vertical-align: middle;
+  font-size: var(--type-caption-size);
+  line-height: var(--type-body-line);
+  color: var(--ink-secondary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.health-owner-cell {
+  white-space: nowrap;
 }
 
 .health-table {
@@ -156,24 +168,31 @@
   text-transform: uppercase;
   color: var(--ink-tertiary);
 }
-/* The PID column fits a 7-digit PID and its Copy control. */
+/* Process, Owner, then three right-aligned numbers and the action. The numbers are fixed so they line up row to row. */
 .health-table th:nth-child(1) {
-  width: 96px;
+  width: auto;
 }
 .health-table th:nth-child(2) {
-  width: 34%;
+  width: 26%;
 }
+.health-table th:nth-child(3),
 .health-table th:nth-child(4),
-.health-table th:nth-child(5),
+.health-table th:nth-child(5) {
+  width: 84px;
+}
 .health-table th:nth-child(6) {
-  width: 72px;
+  width: 96px;
+}
+.health-table .health-th-num,
+.health-table td.health-num {
+  text-align: right;
 }
 .health-table td {
   box-sizing: border-box;
   padding: var(--space-2);
   overflow: hidden;
   border-bottom: 1px solid var(--hairline);
-  vertical-align: top;
+  vertical-align: middle;
   font-size: var(--type-body-size);
   line-height: var(--type-body-line);
 }
@@ -233,4 +252,202 @@
 }
 .health-storage th:nth-child(3) {
   width: auto;
+}
+/* D133: Disk free is a full-width card under the three stats, the way in to the disk detail page: the headline and
+   bar, then each volume, then the link at its right edge. */
+.health-stat-disk {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: minmax(180px, 1fr) minmax(0, 2fr) auto;
+  align-items: center;
+  gap: var(--space-5);
+}
+.health-stat-disk .health-bar {
+  max-width: 280px;
+  margin-bottom: 0;
+}
+.health-disk-volumes {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.health-disk-volumes .health-detail {
+  max-width: 64ch;
+}
+.health-disk-mount {
+  font-size: var(--type-caption-size);
+  color: var(--ink-secondary);
+}
+.health-glyph {
+  flex: none;
+  width: 14px;
+  height: 14px;
+}
+.health-disk-link {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  max-width: 22ch;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-md);
+  font-size: var(--type-body-size);
+  line-height: var(--type-body-line);
+  font-weight: var(--type-label-weight);
+  text-decoration: none;
+}
+.health-disk-link:hover {
+  background: var(--surface-sunken);
+}
+.health-disk-link-glyph {
+  flex: none;
+  transform: rotate(180deg);
+}
+
+/* A process row leads with its short name and PID; the chevron opens the full command, folder, owner and reason. */
+.health-proc {
+  white-space: nowrap;
+}
+.health-proc-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  max-width: calc(100% - 8ch);
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  font-weight: var(--type-label-weight);
+  text-align: left;
+  vertical-align: middle;
+  cursor: pointer;
+}
+.health-proc-toggle:focus-visible {
+  border-radius: var(--radius-sm);
+}
+.health-proc-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.health-proc-chevron {
+  flex: none;
+  color: var(--ink-tertiary);
+  transform: rotate(180deg);
+}
+.health-row[data-open="yes"] .health-proc-chevron {
+  transform: rotate(270deg);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .health-proc-chevron {
+    transition: transform var(--duration-fast) var(--ease-enter);
+  }
+}
+.health-proc-pid {
+  margin-left: var(--space-2);
+  font-family: var(--type-mono-family);
+  font-size: var(--type-caption-size);
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-tertiary);
+  vertical-align: middle;
+}
+.health-act {
+  text-align: right;
+}
+.health-act .health-kill {
+  justify-content: flex-end;
+  margin-top: 0;
+}
+.health-row[data-open="yes"] td {
+  border-bottom-color: transparent;
+}
+.health-row-details td {
+  padding: 0 var(--space-2) var(--space-3) calc(var(--space-2) + 14px + var(--space-1));
+  background: var(--surface);
+}
+.health-table tbody tr.health-row-details:hover td {
+  background: var(--surface);
+}
+
+/* Label-and-text pairs: Pausing and holding, and a process's details. */
+.health-facts {
+  display: grid;
+  grid-template-columns: minmax(96px, max-content) minmax(0, 1fr);
+  column-gap: var(--space-4);
+  row-gap: var(--space-3);
+  margin: 0;
+}
+.health-facts dt {
+  font-size: var(--type-body-size);
+  line-height: var(--type-body-line);
+  font-weight: var(--type-label-weight);
+  color: var(--ink);
+}
+.health-facts dd {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+  margin: 0;
+}
+.health-facts-compact {
+  row-gap: var(--space-1);
+  padding-top: var(--space-2);
+}
+.health-facts-compact dt {
+  font-size: var(--type-caption-size);
+  line-height: var(--type-body-line);
+  color: var(--ink-tertiary);
+}
+.health-facts-compact .copyvalue-text {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+/* An explanation, said once, behind "About …". */
+.health-section-head {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+.health-about > summary {
+  width: max-content;
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-line);
+  color: var(--ink-tertiary);
+  cursor: pointer;
+}
+.health-about > summary:hover {
+  color: var(--ink-secondary);
+}
+.health-about[open] {
+  flex-basis: 100%;
+}
+.health-about > p {
+  margin-top: var(--space-1);
+}
+.health-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.health-limits {
+  max-width: 72ch;
+}
+@media (max-width: 900px) {
+  .health-stats {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .health-stat-disk {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-3);
+  }
 }

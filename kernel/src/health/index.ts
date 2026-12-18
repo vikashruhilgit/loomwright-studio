@@ -19,7 +19,7 @@ import type { HealthReading, HealthSummary, MemoryPressure, ProcessReading } fro
 export type { AdmissionReading, DiskReading, HealthReading, HealthSource, HealthSummary, KillOffer, LoadReading, LoomwrightHealthCapability, MemoryPressure, MemoryReading, ProcessOwner, ProcessReading } from "./types.js";
 export type { LiveStudioSession } from "./attribute.js";
 export type { ExecFn, ExecResult, HealthContext, HealthDeps, OsView } from "./sample.js";
-export { attributeProcesses, commandHash, isHostSessionCommand, isHostSessionProgram, ownerOfCwd, topPids } from "./attribute.js";
+export { attributeProcesses, commandHash, studioPartOf, isHostSessionCommand, isHostSessionProgram, ownerOfCwd, topPids } from "./attribute.js";
 export { MACHINE_HEALTH_TIMEOUT_MS, PROCESS_TOP_N, REAL_DEPS, loomwrightCapability, readHealth, realExec } from "./sample.js";
 export { SingleFlight } from "./single-flight.js";
 export type { ReadOutcome, Served, SingleFlightOptions } from "./single-flight.js";
@@ -37,7 +37,7 @@ export function healthContextOf(store: Store, loomwright: LoomwrightAdapterStatu
       : loomwright.status === "ok"
         ? { status: "ok", install_path: loomwright.install_path, version: loomwright.plugin_version }
         : { status: "error", message: loomwright.message };
-  return { checkouts, sessions, loomwright: lw, withoutProcesses };
+  return { checkouts, sessions, loomwright: lw, withoutProcesses, studio: { selfPid: process.pid, dataDir: store.dataDir } };
 }
 
 export function summaryOf(reading: HealthReading): HealthSummary {
@@ -125,6 +125,8 @@ export function machineOwnerOf(p: ProcessReading): string {
       return `registered:${o.detail}`;
     case "host_session":
       return "host_session";
+    case "studio":
+      return `studio:${o.part}`;
     case "other":
       return "other";
   }

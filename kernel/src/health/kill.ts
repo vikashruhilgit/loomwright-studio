@@ -72,7 +72,7 @@ export async function recheck(target: KillTarget, ctx: HealthContext, deps: Heal
     return { ok: false, outcome: "changed", text: `Process ${target.pid} is not the one on the card: its start time or command changed, so the pid was reused. Nothing was signalled.` };
   }
   const lsof = await deps.exec("/usr/sbin/lsof", ["-a", "-d", "cwd", "-Fn", "-p", String(target.pid)]);
-  const [process] = attributeProcesses({ table, pids: [target.pid], cwds: parseLsofCwd(lsof.stdout), checkouts: ctx.checkouts, sessions: ctx.sessions, nowMs: deps.now().getTime() });
+  const [process] = attributeProcesses({ table, pids: [target.pid], cwds: parseLsofCwd(lsof.stdout), checkouts: ctx.checkouts, sessions: ctx.sessions, nowMs: deps.now().getTime(), ...(ctx.studio === undefined ? {} : { studio: ctx.studio }) });
   if (process === undefined) return { ok: false, outcome: "gone", text: `Process ${target.pid} is no longer running.` };
   if (!process.kill.offered) return { ok: false, outcome: "not_offered", text: `Process ${target.pid} is no longer a leftover: ${process.kill.why}` };
   return { ok: true, process };

@@ -45,6 +45,13 @@ const proc = (over: Partial<HealthProcess>): HealthProcess => ({
   ...over,
 });
 
+const STUDIO_APP = "/Users/owner/Applications/Loomwright Studio.app/Contents/Frameworks";
+const STUDIO_ROWS: HealthProcess[] = [
+  proc({ pid: 27833, cpu_pct: 8.9, rss_mb: 182, age_s: 90_000, command: "/Users/owner/.nvm/versions/node/v24.11.1/bin/node /Users/owner/.loomwright-studio/app/0.0.0/dist/daemon.js --launchd", cwd: "/", owner: { kind: "studio", part: "kernel" }, kill: { offered: false, why: "Studio's own kernel: never killed from here. Quit Studio from its menu to stop it." } }),
+  proc({ pid: 2456, cpu_pct: 6.1, rss_mb: 240, age_s: 90_000, command: `${STUDIO_APP}/Loomwright Studio Helper.app/Contents/MacOS/Loomwright Studio Helper --type=gpu-process --user-data-dir=/Users/owner/Library/Application Support/Loomwright Studio --gpu-preferences=UAAAAAAAAAAgAAAEAAAAAAAAAAAAAAAAAABgAAEAAAA4AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA`, cwd: "/", owner: { kind: "studio", part: "app" }, kill: { offered: false, why: "Part of the Studio app: never killed from here. Quit Studio to stop it." } }),
+  proc({ pid: 2458, cpu_pct: 4.7, rss_mb: 310, age_s: 90_000, command: `${STUDIO_APP}/Loomwright Studio Helper (Renderer).app/Contents/MacOS/Loomwright Studio Helper (Renderer) --type=renderer --user-data-dir=/Users/owner/Library/Application Support/Loomwright Studio --app-path=/Users/owner/Applications/Loomwright Studio.app/Contents/Resources/app.asar`, cwd: "/", owner: { kind: "studio", part: "app" }, kill: { offered: false, why: "Part of the Studio app: never killed from here. Quit Studio to stop it." } }),
+];
+
 const READING: HealthReading = {
   schema_version: 1,
   at: "2026-12-10T13:53:00.000Z",
@@ -93,6 +100,8 @@ const READING: HealthReading = {
       session_on_chain: true,
       kill: { offered: false, why: "Studio session 412's process: stop it from that session." },
     }),
+    // The live case (2026-12-17): Studio's own kernel and app helpers, with their full command lines.
+    ...STUDIO_ROWS,
   ],
   processes_note: null,
   admission: { state: "overloaded", reason: "its defaults: busy at load 24, overloaded at 36" },
@@ -180,14 +189,24 @@ test("System health: the Dock's first icon says the machine's numbers and opens 
   await expect(page.getByTestId("health-admission")).toContainText("Loomwright is holding new lanes: overloaded");
   await expect(page.getByTestId("health-pause")).toContainText("does not touch Loomwright's lanes");
   const rows = page.getByTestId("health-process");
-  await expect(rows).toHaveCount(5);
+  await expect(rows).toHaveCount(8);
   await expect(rows.nth(0)).toHaveAttribute("data-leftover", "yes");
   await expect(rows.nth(2)).toHaveAttribute("data-leftover", "no");
   // Only the two leftovers offer Kill…; nothing is measured or held until the owner asks.
   await expect(page.getByRole("button", { name: /kill/i })).toHaveCount(2);
   await expect(page.getByTestId("health-storage-row")).toHaveCount(0);
   await expect(page.getByTestId("health-holds")).toHaveCount(0);
+  // The live case (2026-12-17): Studio's own kernel and app helpers read as Studio's, short-named, with no Kill….
+  const kernel = page.locator('[data-testid="health-process"][data-pid="27833"]');
+  await expect(kernel).toHaveAttribute("data-owner", "studio");
+  await expect(kernel.getByTestId("health-process-toggle")).toHaveText("node daemon.js");
+  await expect(kernel).toContainText("Studio kernel");
+  await expect(page.locator('[data-testid="health-process"][data-pid="2458"]').getByTestId("health-process-toggle")).toHaveText("Loomwright Studio Helper (Renderer)");
   await screenshots(page, "page", testInfo);
+  // A row opens on its name: the full command, folder, owner and the kernel's reason.
+  await kernel.getByTestId("health-process-toggle").click();
+  await expect(page.getByTestId("health-process-why").nth(5)).toHaveText("Studio's own kernel: never killed from here. Quit Studio from its menu to stop it.");
+  await screenshots(page, "row-open", testInfo);
 });
 
 test("System health's actions: Kill… asks for an approval card, Optimise measures storage on request, and Hold shows when Loomwright has automate-hold.sh", async ({}, testInfo) => {

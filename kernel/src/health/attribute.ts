@@ -29,6 +29,38 @@ export interface AttributionInput {
   readonly checkouts: readonly string[];
   readonly sessions: readonly LiveStudioSession[];
   readonly nowMs: number;
+  /** How the kernel knows Studio's own processes; absent, only the app bundle's path is recognised. */
+  readonly studio?: StudioSelf;
+}
+
+/** What the kernel knows about Studio itself: its own pid, and the data dir whose `app/<version>/dist/daemon.js` it runs from. */
+export interface StudioSelf {
+  readonly selfPid: number;
+  readonly dataDir: string;
+}
+
+/** The app's bundle name (`productName` in app/package.json), and its Electron helpers inside it. */
+const STUDIO_APP = /\/Loomwright Studio\.app\/Contents\/(MacOS\/Loomwright Studio(\s|$)|Frameworks\/Loomwright Studio Helper[^/]*\.app\/Contents\/MacOS\/)/;
+
+const escapeRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/**
+ * Whether a process is Studio itself (live case 2026-12-17: its kernel and app helpers read "Not Studio's or
+ * Loomwright's"). The kernel: the reading kernel's own pid, or a node running `<dataDir>/app/<version>/dist/daemon.js`
+ * (the launchd copy). The app: a program inside `Loomwright Studio.app`. A dev kernel built in a checkout is not it.
+ */
+/** Why Studio's own process is never offered a kill. */
+export function studioKillWhy(part: "kernel" | "app"): string {
+  return part === "kernel" ? "Studio's own kernel: never killed from here. Quit Studio from its menu to stop it." : "Part of the Studio app: never killed from here. Quit Studio to stop it.";
+}
+
+export function studioPartOf(pid: number, args: string, studio: StudioSelf | undefined): "kernel" | "app" | null {
+  if (studio !== undefined) {
+    if (pid === studio.selfPid) return "kernel";
+    const root = studio.dataDir.replace(/\/+$/, "");
+    if (new RegExp(`(^|\\s)${escapeRe(root)}/app/[^/\\s]+/dist/daemon\\.js(\\s|$)`).test(args)) return "kernel";
+  }
+  return STUDIO_APP.test(args) ? "app" : null;
 }
 
 /** The longest command kept. */
@@ -92,6 +124,8 @@ function killOffer(owner: ProcessOwner, sessionOnChain: boolean): KillOffer {
       return { offered: false, why: `Studio session ${owner.session_id}'s process: stop it from that session.` };
     case "host_session":
       return { offered: false, why: "A Claude Code session: report only. Close it in its own window." };
+    case "studio":
+      return { offered: false, why: studioKillWhy(owner.part) };
     case "loomwright":
       return { offered: false, why: "Loomwright's: stop it through Loomwright (Cleanup tab, or lane-remove --stop for a lane)." };
     case "other":
@@ -132,7 +166,9 @@ export function attributeProcesses(input: AttributionInput): ProcessReading[] {
     const cwd = input.cwds.get(pid) ?? null;
     const { session, host } = chain(row);
     let owner: ProcessOwner;
-    if (session !== undefined) owner = { kind: "studio_session", session_id: session.session_id, agent: session.agent };
+    const part = studioPartOf(row.pid, row.args, input.studio);
+    if (part !== null) owner = { kind: "studio", part };
+    else if (session !== undefined) owner = { kind: "studio_session", session_id: session.session_id, agent: session.agent };
     else owner = (cwd === null ? undefined : ownerOfCwd(cwd, input.checkouts)) ?? (isHostSessionProgram(row.args) ? { kind: "host_session" } : { kind: "other" });
     out.push({
       pid: row.pid,

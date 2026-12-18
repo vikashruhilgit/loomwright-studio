@@ -10,7 +10,7 @@
 // Studio adds only what Loomwright can't know (D70): its own sessions. A process Loomwright calls `host_session` or
 // `other` whose parent chain holds a Studio session's group reads as that session. A kill is offered only when
 // Loomwright says `checkout_orphan` AND the kernel's own parent-chain read finds no live session: both must agree.
-import { type LiveStudioSession, COMMAND_MAX, commandHash, isHostSessionCommand, ownerOfCwd } from "./attribute.js";
+import { type LiveStudioSession, COMMAND_MAX, commandHash, isHostSessionCommand, ownerOfCwd, studioKillWhy, studioPartOf } from "./attribute.js";
 import { parseLstart } from "./parse.js";
 import type { PsRow } from "./parse.js";
 import type { HealthContext, HealthDeps } from "./sample.js";
@@ -157,10 +157,13 @@ function readProcesses(j: Obj, table: readonly PsRow[], ctx: HealthContext, nowM
     const cwd = str(row, "cwd");
     const read = readOwner(str(row, "owner"), cwd, ctx.checkouts);
     const ours = table.length === 0 ? { session: undefined, host: true } : chain(pid);
-    const owner: ProcessOwner = ours.session !== undefined ? { kind: "studio_session", session_id: ours.session.session_id, agent: ours.session.agent } : read.owner;
-    // Offered only when the kernel's own ps has the pid too: the kill's re-check needs that same read.
-    const offered = read.orphan && mine !== undefined && !ours.host && started !== null;
-    const kill: KillOffer = offered
+    const part = studioPartOf(pid, fullCommand, ctx.studio);
+    const owner: ProcessOwner = part !== null ? { kind: "studio", part } : ours.session !== undefined ? { kind: "studio_session", session_id: ours.session.session_id, agent: ours.session.agent } : read.owner;
+    // Offered only when the kernel's own ps has the pid too: the kill's re-check needs that same read. Never for Studio itself.
+    const offered = part === null && read.orphan && mine !== undefined && !ours.host && started !== null;
+    const kill: KillOffer = owner.kind === "studio"
+      ? { offered: false, why: studioKillWhy(owner.part) }
+      : offered
       ? { offered: true, why: `No live session on its parent chain (Loomwright's checkout_orphan, re-read by the kernel): a leftover in ${owner.kind === "checkout" ? (owner.worktree ?? owner.checkout) : owner.kind === "lane" ? `lane ${owner.lane}` : "a checkout"}.` }
       : owner.kind === "studio_session"
         ? { offered: false, why: `Studio session ${owner.session_id}'s process: stop it from that session.` }
