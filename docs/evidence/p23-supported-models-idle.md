@@ -27,3 +27,21 @@ opens (`settingSources: []`, a fake API key, no turn), waited 2 s for the CLI ch
 In three runs out of three the child (`pgrep -P <parent>`) was gone within 1.2 s: its stdin closes with the parent
 and it exits by itself. So a kernel killed while it lists models leaves no process behind, and invariant 2 holds
 without tracking the listing as a session. The listing runs no turn and holds no lock or file a reap would need to clear.
+
+## `initializationResult().models` carries the full rows (2026-12-18, review of #531)
+
+The kernel builds its rows from `initializationResult().models` (`kernel/src/detect/models.ts`). Before this check,
+the probe had logged only that list's count, and took its fields from a separate `supportedModels()` call. With
+`PROBE_WAIT_INIT=1` the probe now logs `initializationResult().models`' own `value`, `resolvedModel`, `displayName` and
+`supportedEffortLevels`, and compares them with `supportedModels()`'s, field for field
+(`initFieldsEqualSupported`).
+
+| Run | Rows | Equal field for field | Rows with effort levels | Turn messages |
+|---|---|---|---|---|
+| Fake key (`PROBE_FAKE_KEY=1`) | 5 | true | 4 of 5 (Haiku has none) | 0 |
+| Stored login | 5 | true | 4 of 5 | 0 |
+
+Both lists also carry the same keys: `value`, `resolvedModel`, `displayName`, `description`,
+`supportedEffortLevels`, `supportsEffort`, `supportsAdaptiveThinking`, `supportsAutoMode` and `supportsFastMode`. So
+the Effort picker gets the same levels whichever call it reads. The count of 5 here, against 11 earlier on the same
+login, is the variation recorded above, which `ModelCache` absorbs by keeping the longest list.
