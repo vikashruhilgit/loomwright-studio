@@ -20,7 +20,7 @@ import type { OwnerQuestion } from "../sessions/owner-question.js";
 import { mirroredPartsOf, partsOf, relayedOf } from "./lane-mirror.js";
 import { checkFindings, joinPicks, pickOptions, picksFindings } from "./answer-picks.js";
 import { closeAnsweredLaneCard, withdrawLaneCards, withdrawRelayCard, withdrawRelaysCard } from "../approvals/replace.js";
-import { LANE_QUESTION_CARD_SOURCE, requestApproval } from "../approvals/store.js";
+import { LANE_QUESTION_CARD_SOURCE, canonicalJson, requestApproval } from "../approvals/store.js";
 import { OWNER_ANSWERED_BY, answeredByName, answeredByOf, answeredByWords, managerModeOf, viaFor } from "../approvals/provenance.js";
 import type { AnsweredBy } from "../approvals/provenance.js";
 import { appendEvent } from "../loop/internal.js";
@@ -716,6 +716,68 @@ function laneCardExists(store: Store, laneRun: number, lane: string, toolUseId: 
   );
 }
 
+/**
+ * D153: the event that records a pending lane card brought up to the shape `laneCardPayload` builds now for its question
+ * (`refreshLaneCard`). Its `approval_` prefix makes the app refetch Approvals, as for any card change.
+ */
+export const LANE_CARD_REFRESHED_EVENT = "approval_refreshed";
+
+/** The pending lane card rows asking lane question (`laneRun`, `lane`, `toolUseId`): one, by the dedupe key. Not a held lane's. */
+function pendingLaneCardRows(store: Store, laneRun: number, lane: string, toolUseId: string): { readonly id: number; readonly action: string; readonly payload_json: string }[] {
+  return store
+    .prepare<[string, number, string, string], { id: number; action: string; payload_json: string }>(
+      `SELECT id, action, payload_json FROM approvals WHERE status = 'pending' AND requesting_session IS NULL AND json_valid(payload_json)
+         AND json_extract(payload_json, '$.source') = ? AND json_extract(payload_json, '$.lane_run') = ? AND json_extract(payload_json, '$.lane') = ?
+         AND json_extract(payload_json, '$.tool_use_id') = ? ORDER BY id`,
+    )
+    .all(LANE_QUESTION_CARD_SOURCE, laneRun, lane, toolUseId);
+}
+
+/**
+ * D153: the questions of the pending card asking lane question (`laneRun`, `lane`, `toolUseId`), as the card shows them
+ * now, or `undefined` with none. The Manager's lane wake reads a part's multi-select mark here first: a question notified
+ * before D152 has no mark on its `lane_question_notified` event, while its card is refreshed to the lane's own shape.
+ */
+export function pendingLaneCardQuestions(store: Store, laneRun: number, lane: string, toolUseId: string): readonly OwnerQuestion[] | undefined {
+  if (toolUseId === SCOPE_HOLD_ID) return undefined;
+  const [row] = pendingLaneCardRows(store, laneRun, lane, toolUseId);
+  return row === undefined ? undefined : ownerQuestionsOf(JSON.parse(row.payload_json) as unknown);
+}
+
+/**
+ * D153: bring the pending card of lane question `q` up to `fresh`, the payload `laneCardPayload` builds for it now, when
+ * the questions it stores differ (a multi-select mark, an option, a text): live card #244 was raised before D152 with
+ * `multiSelect: false` and kept it, so the owner could tick one of the three fixes lane L3 asked for. Updated in place,
+ * so its id, its dedupe key, its lane target, the notification and events that name it, and an owner hold on it (D90)
+ * all stay; only `questions` (and the action, from the header) change, and every other stored field is kept. One
+ * `approval_refreshed` event records the questions it had. A decided card is never touched (`status = 'pending'` guard),
+ * nor a held lane's (its card is withdrawn when its hold changes), nor one Studio is answering now. Returns how many it
+ * refreshed. Called in the inbox pass's transaction.
+ */
+function refreshLaneCard(store: Store, r: Pick<LaneRunRow, "id" | "parent_run_id">, q: LaneQuestion, fresh: Record<string, unknown>, at: string): number {
+  if (q.tool_use_id === SCOPE_HOLD_ID || answerInFlight(store, r.id, q.lane, q.tool_use_id)) return 0;
+  const want = canonicalJson(fresh.questions);
+  let n = 0;
+  for (const row of pendingLaneCardRows(store, r.id, q.lane, q.tool_use_id)) {
+    const stored = JSON.parse(row.payload_json) as Record<string, unknown>;
+    if (canonicalJson(stored.questions) === want) continue;
+    const action = `Lane ${q.lane} asks: ${q.header ?? "a question"}`.slice(0, 200);
+    const changed = store
+      .prepare("UPDATE approvals SET payload_json = ?, action = ? WHERE id = ? AND status = 'pending'")
+      .run(canonicalJson({ ...stored, questions: fresh.questions }), action, row.id).changes;
+    if (changed !== 1) continue;
+    appendEvent(
+      store,
+      LANE_CARD_REFRESHED_EVENT,
+      { sessionId: null, taskId: null },
+      { id: row.id, action, reason: "lane_question_reshaped", lane_run: r.id, parent_run_id: r.parent_run_id, lane: q.lane, tool_use_id: q.tool_use_id, before: stored.questions ?? null },
+      at,
+    );
+    n += 1;
+  }
+  return n;
+}
+
 /** The notification's text for question `q` of `run`. Every part from Loomwright is untrusted text, shown, never run. */
 export function laneQuestionNotice(run: Pick<LaneRunRow, "parent_run_id">, q: LaneQuestion, card = false): { readonly title: string; readonly body: string } {
   if (q.tool_use_id === SCOPE_HOLD_ID) {
@@ -1090,6 +1152,8 @@ export async function notifyLaneQuestions(
           // S5: the question's Approvals card, once per question, ever (also for one notified before cards existed).
           const payload = laneCardPayload(r, q, scopeAnswers, introduced);
           const card = payload !== undefined && !laneCardExists(store, r.id, q.lane, q.tool_use_id, q.tool_use_id === SCOPE_HOLD_ID ? scopeHoldKeyOf(q) : undefined);
+          // D153: a card already raised keeps up with its question's shape (live #244: raised before D152, multi-select false).
+          if (payload !== undefined && !card) refreshLaneCard(store, r, q, payload, at.toISOString());
           if (notified && !card) return false;
           const approvalId = card
             ? requestApproval(store, { agent: r.agent, sessionId: null, action: `${q.tool_use_id === SCOPE_HOLD_ID ? `Lane ${q.lane} is held` : `Lane ${q.lane} asks`}: ${q.header ?? "a question"}`.slice(0, 200), payload, source: "tool", notify: false }, at).id

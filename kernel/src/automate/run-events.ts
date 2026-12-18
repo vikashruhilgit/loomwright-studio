@@ -60,7 +60,7 @@ import { OWNER_WORDING_RULE } from "./owner-words.js";
 import { ownerQuestionsOf } from "../sessions/owner-question.js";
 import { CONTINUABLE_STATUSES } from "../sessions/types.js";
 import type { Store } from "../store/index.js";
-import { LANE_QUESTION_NOTIFIED_EVENT } from "../loomwright/lane-view.js";
+import { LANE_QUESTION_NOTIFIED_EVENT, pendingLaneCardQuestions } from "../loomwright/lane-view.js";
 import { resolvedPath } from "../protected-paths.js";
 import {
   RUN_STOP_QUESTION,
@@ -564,8 +564,12 @@ function wakeLaneQuestions(store: Store, p: Project, catalog: CatalogRead, now: 
     if (typeof kind !== "string") continue;
     // S10: a question with several parts is answered all at once, one option per part, each part its own gate.
     // D152: a one-part question's multi-select mark is on the event itself.
-    const own = notifiedParts(e.parts);
-    const parts = laneParts({ tool_use_id: toolUseId, question, options, parts: own.length > 0 ? own : [{ header: typeof e.header === "string" ? e.header : null, question, options, multiSelect: e.multiSelect === true }] }, kind, auto);
+    const recorded = notifiedParts(e.parts);
+    const asked = recorded.length > 0 ? recorded : [{ header: typeof e.header === "string" ? e.header : null, question, options, multiSelect: e.multiSelect === true }];
+    // D153: the pending card's mark wins, refreshed to the lane's own shape (an event recorded before D152 has none).
+    const card = pendingLaneCardQuestions(store, row.lane_run, e.lane, toolUseId);
+    const own = card !== undefined && card.length === asked.length ? asked.map((part, i) => ({ ...part, multiSelect: card[i]?.multiSelect === true })) : asked;
+    const parts = laneParts({ tool_use_id: toolUseId, question, options, parts: own }, kind, auto);
     if ("ok" in parts) continue;
     // Already answered (by the owner on the Lanes page or its card, or by the Manager) with Loomwright's acceptance, or
     // its card closed: nothing to wake for. A scope hold's id repeats, so only an answer after this hold counts (D78:
