@@ -9,7 +9,7 @@ import { defaultWrightSettingsJson, readWrightSettings, wrightSettingsPath } fro
 import { EventLoop } from "../src/loop/loop.js";
 import type { EventSessions } from "../src/loop/types.js";
 import { decideToolUse } from "../src/sessions/policy.js";
-import { ACTION_RELAY_EVENT, COCKPIT_RUN_SOURCE, cockpitActionsOf, continueRelayedCockpitRuns, getCockpitRun, relayCockpitDecision } from "../src/loomwright/actions.js";
+import { ACTION_CONTINUED_EVENT, ACTION_RELAY_EVENT, COCKPIT_RUN_SOURCE, cockpitActionsOf, continueRelayedCockpitRuns, getCockpitRun, relayCockpitDecision } from "../src/loomwright/actions.js";
 import type { CockpitActionDeps, CockpitTarget } from "../src/loomwright/actions.js";
 import { cockpitStartPolicy } from "../src/loomwright/action-policy.js";
 import { PINNED_COCKPIT_CONTRACTS, resolveCockpitContract } from "../src/loomwright/cockpit-contract.js";
@@ -129,8 +129,8 @@ function cockpitEnv(over: Partial<CockpitActionDeps> = {}) {
   return { deps, fake, checkout, policy: cockpitStartPolicy(decl, []).policy };
 }
 
-/** A command run of `ACTION` whose session `sessionStatus` held `COMMAND`, the card decided `decision` and relayed. */
-function relayedCard(fake: ReturnType<typeof fakeEventSessions>, decision: "once" | "deny" = "once", sessionStatus = "completed"): { runId: number; sessionId: number; approvalId: number } {
+/** A command run of `ACTION` whose session ended `sessionStatus`. */
+function askingRun(fake: ReturnType<typeof fakeEventSessions>, sessionStatus = "completed"): { runId: number; sessionId: number } {
   const sessionId = Number(store.prepare("INSERT INTO sessions (agent, status, model) VALUES ('wright', ?, ?)").run(sessionStatus, MODEL).lastInsertRowid);
   fake.rows.set(sessionId, { id: sessionId, agent: "wright", status: sessionStatus } as unknown as SessionRow);
   const at = NOW.toISOString();
@@ -140,11 +140,24 @@ function relayedCard(fake: ReturnType<typeof fakeEventSessions>, decision: "once
       .prepare("INSERT INTO loomwright_action_runs (workspace_id, action, args, started_by, mode_at_start, approval_id, session_id, status, outcome, started_at, finished_at) VALUES (1, ?, ?, 'owner', 'manual', NULL, ?, 'done', 'completed: waiting for your approval', ?, ?)")
       .run(ACTION, envelope, sessionId, at, at).lastInsertRowid,
   );
-  const held = requestApproval(store, { agent: "wright", sessionId, action: "loomwright_step setup-statusline.sh apply: it writes settings", payload: { tool: "Bash", input: { command: COMMAND } }, source: "tool" }, NOW);
+  return { runId, sessionId };
+}
+
+/** Session `sessionId` held `command`; the owner decided its card `decision`, and the brain relayed it. */
+function decidedCard(sessionId: number, decision: "once" | "deny" = "once", command = COMMAND): number {
+  const held = requestApproval(store, { agent: "wright", sessionId, action: `loomwright_step ${command.split(" ").slice(1).join(" ").replace(/^.*\//, "")}: it writes settings`, payload: { tool: "Bash", input: { command } }, source: "tool" }, NOW);
   decideApproval(store, { id: held.id, decision, by: "owner" }, NOW);
   expect(relayCockpitDecision(store, `approval:${held.id}`, NOW)).toBe(true);
-  return { runId, sessionId, approvalId: held.id };
+  return held.id;
 }
+
+/** A command run of `ACTION` whose session `sessionStatus` held `COMMAND`, the card decided `decision` and relayed. */
+function relayedCard(fake: ReturnType<typeof fakeEventSessions>, decision: "once" | "deny" = "once", sessionStatus = "completed"): { runId: number; sessionId: number; approvalId: number } {
+  const { runId, sessionId } = askingRun(fake, sessionStatus);
+  return { runId, sessionId, approvalId: decidedCard(sessionId, decision) };
+}
+
+const SECOND = "bash /opt/lw/scripts/right-size.sh notes";
 
 describe("D150: an approved card continues its command run", () => {
   it("starts one new run of the action, continuing the asking session under the command's policy, to run the approved command", async () => {
@@ -167,6 +180,45 @@ describe("D150: an approved card continues its command run", () => {
     await flush();
     expect(getCockpitRun(store, run!.id)?.status).toBe("done");
     expect(fake.started).toHaveLength(1);
+  });
+
+  it("two cards of one run share ONE continuation that runs both commands (live: the second failed, its session in use)", async () => {
+    const { deps, fake } = cockpitEnv();
+    const { sessionId } = askingRun(fake);
+    const first = decidedCard(sessionId);
+    const second = decidedCard(sessionId, "once", SECOND);
+    const runs = continueRelayedCockpitRuns(deps);
+    expect(runs).toHaveLength(1);
+    expect(runs[0]).toMatchObject({ status: "running", approval_id: first });
+    await flush();
+    expect(fake.started).toHaveLength(1);
+    expect(fake.started[0]).toMatchObject({ continueFrom: sessionId });
+    expect(fake.started[0]!.prompt).toContain(COMMAND);
+    expect(fake.started[0]!.prompt).toContain(SECOND);
+    const taken = store.prepare("SELECT payload_json FROM events WHERE kind = ? ORDER BY id").pluck().all(ACTION_CONTINUED_EVENT) as string[];
+    expect(taken.map((j) => JSON.parse(j).approval_id)).toEqual([first, second]);
+    expect(continueRelayedCockpitRuns(deps)).toEqual([]);
+  });
+
+  it("a card decided while the chain's continuation runs waits for it, then continues the newest session", async () => {
+    const { deps, fake } = cockpitEnv();
+    const { sessionId } = askingRun(fake);
+    decidedCard(sessionId);
+    const [cont] = continueRelayedCockpitRuns(deps);
+    await flush();
+    const second = decidedCard(sessionId, "once", SECOND);
+    expect(continueRelayedCockpitRuns(deps)).toEqual([]);
+    fake.end(500, "completed");
+    await flush();
+    await flush();
+    expect(getCockpitRun(store, cont!.id)?.status).toBe("done");
+    const [next] = continueRelayedCockpitRuns(deps);
+    expect(next).toMatchObject({ status: "running", approval_id: second });
+    await flush();
+    expect(fake.started).toHaveLength(2);
+    expect(fake.started[1]).toMatchObject({ continueFrom: 500 });
+    expect(fake.started[1]!.prompt).toContain(SECOND);
+    expect(fake.started[1]!.prompt).not.toContain(COMMAND);
   });
 
   it("waits while the asking session still runs, and starts once it has ended", async () => {

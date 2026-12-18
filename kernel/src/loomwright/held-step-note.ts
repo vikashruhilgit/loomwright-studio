@@ -14,9 +14,9 @@ export function heldCommandOf(payloadJson: string | null): string | null {
   }
 }
 
-/** The note for an approved held step: run that exact command once more. */
-export function approvedStepNote(action: string, command: string | null, then: string): string {
-  return `The owner approved this held step in Studio: ${action}.${command === null ? "" : ` Run exactly this command again now, unchanged; it is allowed once:\n${command}`}\n${then}`;
+/** The note for an approved held step: run that exact command once more, then `then` when given. */
+export function approvedStepNote(action: string, command: string | null, then?: string): string {
+  return `The owner approved this held step in Studio: ${action}.${command === null ? "" : ` Run exactly this command again now, unchanged; it is allowed once:\n${command}`}${then === undefined ? "" : `\n${then}`}`;
 }
 
 /** The note for a declined held step. */

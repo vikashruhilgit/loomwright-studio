@@ -1041,12 +1041,14 @@ function launch(deps: CockpitActionDeps, target: CockpitTarget, action: CockpitA
 // A command run's session that calls a held step gets the rail's `approval_required` and ends its turn; the run then
 // closes from that session. The owner's decision on the card belongs to that run, not to Wright's chat (whose policy
 // would refuse the very step): the brain's message handler hands it here (`relayCockpitDecision`), which records it
-// once as an event. An approval becomes a NEW run of the same action (`continueRelayedCockpitRuns`, the due work), once
-// the asking session has ended: it continues that session (`continueFrom`) under the same command policy, its prompt
-// the kernel's note to run the approved command once more (`approvedStepNote`), and its `approval_id` is the card
-// whose approval started it (so a card continues at most once). A denial continues nothing: the run already said what
-// it left undone, and the card shows the decision. The record is what scopes the drain: only a decision relayed here
-// can start a run, never an older approval.
+// once as an event. Approvals become a NEW run of the same action (`continueRelayedCockpitRuns`, the due work): one run
+// for every approved card of a chain not yet taken up, once no run of the chain is still going. A chain is a run and
+// the runs that took up its cards (`chainTipOf`), so two cards of one run share one continuation, and a card decided
+// while a continuation runs waits for it and then continues the newest session, never one already resumed. The run
+// continues that session (`continueFrom`) under the same command policy, its prompt the kernel's note to run each
+// approved command once more (`approvedStepNote`); `ACTION_CONTINUED_EVENT` records each card it took up, so a card is
+// taken up once, and its `approval_id` is the first of them. A denial continues nothing: the run already said what it
+// left undone, and the card shows the decision. Only a decision relayed here can start a run, never an older approval.
 
 /** The event recording that a decision on a command run's card was relayed to that run (`relayCockpitDecision`). */
 export const ACTION_RELAY_EVENT = "loomwright_action_relayed";
@@ -1072,43 +1074,77 @@ export function relayCockpitDecision(store: Store, sourceRef: string | null | un
   return true;
 }
 
+/** The event recording which run took up a relayed card (`continueRelayedCockpitRuns`): `{approval_id, from_run, run_id}`. */
+export const ACTION_CONTINUED_EVENT = "loomwright_action_continued";
+
 /**
- * The due work's half of D150: start the continuation run of every relayed approval that has none yet and whose
- * asking session has ended (one still running is left for the next tick). Answers the runs it started or closed.
+ * The newest run of the chain that starts at run `runId`: the run itself, or the newest run that took up one of its
+ * cards and has a session, followed to its own newest such run. Decisions on one run's cards are one conversation.
+ */
+function chainTipOf(store: Store, runId: number): LoomwrightActionRunRow | undefined {
+  let tip = getCockpitRun(store, runId);
+  for (let hops = 0; tip !== undefined && hops < 1000; hops++) {
+    const next = store
+      .prepare<[string, number], number>(
+        `SELECT r.id FROM events e JOIN loomwright_action_runs r ON r.id = json_extract(e.payload_json, '$.run_id')
+          WHERE e.kind = ? AND json_extract(e.payload_json, '$.from_run') = ? AND r.session_id IS NOT NULL ORDER BY r.id DESC LIMIT 1`,
+      )
+      .pluck()
+      .get(ACTION_CONTINUED_EVENT, tip.id);
+    if (next === undefined) return tip;
+    tip = getCockpitRun(store, next);
+  }
+  return tip;
+}
+
+/**
+ * The due work's half of D150: for each chain of runs (`chainTipOf`) with approved relayed cards no run has taken up,
+ * start ONE run continuing the chain's newest session with every such card, once no run of the chain is still going
+ * (a chain still running is left for the next tick). Answers the runs it started or closed.
  */
 export function continueRelayedCockpitRuns(deps: CockpitActionDeps): LoomwrightActionRunRow[] {
   const store = deps.store;
   const relayed = store
-    .prepare<[string], { approval_id: number; run_id: number }>(
+    .prepare<[string, string], { approval_id: number; run_id: number }>(
       `SELECT json_extract(e.payload_json, '$.approval_id') AS approval_id, json_extract(e.payload_json, '$.run_id') AS run_id FROM events e
         WHERE e.kind = ? AND json_extract(e.payload_json, '$.decision') = 'approved'
-          AND NOT EXISTS (SELECT 1 FROM loomwright_action_runs r WHERE r.approval_id = json_extract(e.payload_json, '$.approval_id'))
+          AND NOT EXISTS (SELECT 1 FROM events c WHERE c.kind = ? AND json_extract(c.payload_json, '$.approval_id') = json_extract(e.payload_json, '$.approval_id'))
         ORDER BY e.id`,
     )
-    .all(ACTION_RELAY_EVENT);
-  const out: LoomwrightActionRunRow[] = [];
+    .all(ACTION_RELAY_EVENT, ACTION_CONTINUED_EVENT);
+  const chains = new Map<number, { tip: LoomwrightActionRunRow; approvals: number[] }>();
   for (const r of relayed) {
-    const row = continueRelayed(deps, r.approval_id, r.run_id);
+    const tip = chainTipOf(store, r.run_id);
+    if (tip === undefined) continue;
+    const chain = chains.get(tip.id) ?? { tip, approvals: [] };
+    chain.approvals.push(r.approval_id);
+    chains.set(tip.id, chain);
+  }
+  const out: LoomwrightActionRunRow[] = [];
+  for (const { tip, approvals } of chains.values()) {
+    const row = continueChain(deps, tip, approvals);
     if (row !== undefined) out.push(row);
   }
   return out;
 }
 
-function continueRelayed(deps: CockpitActionDeps, approvalId: number, runId: number): LoomwrightActionRunRow | undefined {
+function continueChain(deps: CockpitActionDeps, tip: LoomwrightActionRunRow, approvalIds: readonly number[]): LoomwrightActionRunRow | undefined {
   const store = deps.store;
-  const asking = getCockpitRun(store, runId);
-  const card = getApproval(store, approvalId);
-  if (asking === undefined || asking.session_id === null || card === undefined) return undefined;
-  const session = deps.sessions.getSession(asking.session_id);
+  if (tip.session_id === null || tip.status === "running" || tip.status === "awaiting_approval") return undefined;
+  const session = deps.sessions.getSession(tip.session_id);
   if (session !== undefined && !hasEnded(session.status)) return undefined;
-  const envelope = envelopeOf(asking.args);
-  if (envelope === undefined) return undefined;
+  const cards = approvalIds.map((id) => getApproval(store, id)).filter((c): c is NonNullable<typeof c> => c !== undefined);
+  const envelope = envelopeOf(tip.args);
+  if (cards.length === 0 || envelope === undefined) return undefined;
   const at = deps.now().toISOString();
-  // One run per card, claimed in one transaction with its row; a closed row (`finished`) records why nothing ran.
+  // Each card is taken up once, claimed with the run's row in one transaction; a closed row records why nothing ran.
   const begin = (status: LoomwrightActionRunStatus, outcome?: string): number | undefined =>
     store.transaction(() => {
-      if (store.prepare<[number], number>("SELECT 1 FROM loomwright_action_runs WHERE approval_id = ?").pluck().get(approvalId) !== undefined) return undefined;
-      return insertRun(store, { workspaceId: asking.workspace_id, action: asking.action, envelope, startedBy: "owner", mode: asking.mode_at_start, status, approvalId, at, ...(outcome === undefined ? {} : { outcome, finished: true }) });
+      const taken = store.prepare<[string, number], number>("SELECT 1 FROM events WHERE kind = ? AND json_extract(payload_json, '$.approval_id') = ? LIMIT 1").pluck();
+      if (cards.some((c) => taken.get(ACTION_CONTINUED_EVENT, c.id) !== undefined)) return undefined;
+      const id = insertRun(store, { workspaceId: tip.workspace_id, action: tip.action, envelope, startedBy: "owner", mode: tip.mode_at_start, status, approvalId: cards[0]!.id, at, ...(outcome === undefined ? {} : { outcome, finished: true }) });
+      for (const c of cards) appendEvent(store, ACTION_CONTINUED_EVENT, { sessionId: tip.session_id, taskId: null }, { approval_id: c.id, from_run: tip.id, run_id: id }, at);
+      return id;
     });
   const closed = (status: LoomwrightActionRunStatus, outcome: string): LoomwrightActionRunRow | undefined => {
     const id = begin(status, outcome);
@@ -1118,17 +1154,18 @@ function continueRelayed(deps: CockpitActionDeps, approvalId: number, runId: num
     return row;
   };
   if (session === undefined || session.status === "interrupted" || session.status === "orphaned") {
-    return closed("failed", `not_continuable: the session that asked (${asking.session_id}) is ${session?.status ?? "gone"}, so the approved step did not run; start ${asking.action} again`);
+    return closed("failed", `not_continuable: the session that asked (${tip.session_id}) is ${session?.status ?? "gone"}, so the approved step did not run; start ${tip.action} again`);
   }
-  const target = deps.targetOf(asking.workspace_id);
+  const target = deps.targetOf(tip.workspace_id);
   if ("error" in target) return closed("inert", `${target.error}: ${target.message}`);
-  const action = cockpitActionsOf(target.contract).find((a) => a.name === asking.action);
+  const action = cockpitActionsOf(target.contract).find((a) => a.name === tip.action);
   if (action === undefined || action.kind !== "command" || envelope.kind !== "command") return closed("inert", "action_unknown: the installed Loomwright no longer lists this command; the approved step did not run");
   const refused = runRefusal(deps, target, action, envelope.args);
   if (refused !== undefined) return closed("refused", `${refused.error}: ${refused.message}`);
   const id = begin("running");
   if (id === undefined) return undefined;
-  void launch(deps, target, action, id, envelope, { prompt: approvedStepNote(card.action, heldCommandOf(card.payload_json), "Then carry on with the command's work and report as you would have."), continueFrom: asking.session_id });
+  const prompt = [...cards.map((c) => approvedStepNote(c.action, heldCommandOf(c.payload_json))), "Then carry on with the command's work and report as you would have."].join("\n\n");
+  void launch(deps, target, action, id, envelope, { prompt, continueFrom: tip.session_id });
   return getCockpitRun(store, id);
 }
 
