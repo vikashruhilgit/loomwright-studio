@@ -192,6 +192,37 @@ describe("the overview", () => {
     expect(screen.getByTestId("loomwright-notice").textContent).toContain("Left out: backlog (scripts/automate-helpers.sh).");
   });
 
+  it("D141: Loomwright's kept-for-later follow-ups read as a signal, not as needing the owner; only undecided drafts do", async () => {
+    // The two backlog signals as vikashruhilgit/loomwright#1240 declares them (`docs/cockpit.json`), relayed unchanged.
+    const keptForLater = signal("backlog-follow-up", {
+      report: "backlog",
+      severity: "info",
+      source: "contract",
+      explain: "Review findings are kept for later as follow-up drafts. Nothing waits on you: /backlog --state follow_up lists them; bundle the ones you want into one work item with followup-bundle, or drop the rest.",
+      resolve: { command: "backlog", args: ["--state", "follow_up"] },
+    });
+    const undecided = signal("backlog-undecided-drafts", {
+      report: "backlog",
+      source: "contract",
+      explain: "Some review findings still need your call: /backlog --state proposed lists them (the --dismissed- drafts). Keep each for later or drop it with dismissed-decide.",
+      resolve: { command: "backlog", args: ["--state", "proposed"] },
+    });
+    const fake = kernel(() => [row(1, { reports: [report("backlog")], signals: [keptForLater] }), row(2, { reports: [report("backlog")], signals: [keptForLater, undecided] })]);
+    const rows = await open(fake);
+    // Only kept-for-later drafts: the section is "Signals", never "Needs you", and the row sorts after one that needs the owner.
+    expect(rows.map((r) => r.getAttribute("data-id"))).toEqual(["2", "1"]);
+    const quiet = within(rows[1] as HTMLElement);
+    expect(quiet.getByRole("heading", { level: 3 }).textContent).toBe("Signals");
+    expect(quiet.getByTestId("loomwright-attention").textContent).toBe("1 info");
+    expect(quiet.getByTestId("loomwright-explain").textContent).not.toMatch(/waiting for a decision/);
+    // Undecided drafts are what needs the owner.
+    const busy = within(rows[0] as HTMLElement);
+    expect(busy.getByRole("heading", { level: 3 }).textContent).toBe("Needs you");
+    expect(busy.getByTestId("loomwright-attention").textContent).toBe("1 attention · 1 info");
+    const lines = busy.getAllByTestId("loomwright-signal");
+    expect(lines.map((l) => `${l.getAttribute("data-signal")}=${l.getAttribute("data-severity")}`)).toEqual(["backlog-follow-up=info", "backlog-undecided-drafts=attention"]);
+  });
+
   it("D131: the card leads with what needs the owner, says a quiet workspace is quiet, and folds every report", async () => {
     const fake = kernel(() => [
       row(1, {
