@@ -10,14 +10,17 @@ import { Button } from "../../components/Button/Button";
 import { SelectField, TextField } from "../../components/Input/Input";
 import { safe } from "../settings/model";
 import { readLaneWatchdog, replyProblem, setLaneWatchdog, usePolledRead } from "./cockpit-api";
-import { Note } from "./parts";
+import { About, Note } from "./parts";
 import { useOwnerDraft, wholeOrEmpty } from "./ProjectSettings";
 
 /** The section around the control: a machine group, as "Runs at once" is. */
-function wrap(body: ReactNode): ReactNode {
+function wrap(now: ReactNode, body?: ReactNode): ReactNode {
   return (
-    <section id="lane-watchdog" className="loomwright-group" aria-label="Stuck lanes" data-testid="loomwright-lane-watchdog">
-      <h3 className="loomwright-label">Stuck lanes, all projects</h3>
+    <section id="lane-watchdog" className="loomwright-setting" aria-label="Stuck lanes" data-testid="loomwright-lane-watchdog">
+      <div className="loomwright-setting-text">
+        <h3 className="loomwright-setting-title">Stuck lanes</h3>
+        {now}
+      </div>
       {body}
     </section>
   );
@@ -65,15 +68,11 @@ export function LaneWatchdog({ api, pollMs }: { readonly api: StudioBridge; read
       ? `Set: after ${setting.effective.after_minutes} min. ${WATCHDOG_ACTION_WORDS[setting.effective.action]}.`
       : `${setting.state === "invalid" ? "The setting file can't be read, so the default runs" : "Not set, so the default runs"}: after ${def.after_minutes} min. ${WATCHDOG_ACTION_WORDS[def.action]}.`;
   return wrap(
-    <div data-testid="loomwright-lane-watchdog-form" data-state={setting.state}>
-      <p data-testid="loomwright-lane-watchdog-now">{now}</p>
-      <p className="loomwright-quiet">
-        {"When a lane of a parallel run waits for its coordinator (held, stalled, held for load) with no card in Approvals and no wake coming, Studio acts after this many minutes, on this machine, across every project; no project has its own. A held lane's own question goes to Approvals first, where the Manager can answer it."}
-      </p>
-      <p className="loomwright-quiet" data-testid="loomwright-lane-watchdog-runs">
-        {"The same period covers a whole run that has gone still: not finished, no lane working, nothing starting or running for it, and no card pending. Studio then asks you in Approvals, with the coordinator's last message. Your own Stop is never a stall. Off turns this off too."}
-      </p>
-      <div className="loomwright-queue-start-row">
+    <p className="loomwright-setting-now" data-testid="loomwright-lane-watchdog-now">
+      {now}
+    </p>,
+    <div className="loomwright-setting-body" data-testid="loomwright-lane-watchdog-form" data-state={setting.state}>
+      <div className="loomwright-setting-fields">
         <TextField label="Minutes" hint={`1 to ${WATCHDOG_MINUTES_MAX}.`} inputMode="numeric" value={shown.minutes} error={valid ? undefined : `A whole number from 1 to ${WATCHDOG_MINUTES_MAX}.`} disabled={busy} onChange={(e) => form.edit({ ...shown, minutes: e.target.value })} data-testid="loomwright-lane-watchdog-minutes" />
         <SelectField label="Then" value={shown.action} disabled={busy} onChange={(e) => form.edit({ ...shown, action: e.target.value as LaneWatchdogAction })} data-testid="loomwright-lane-watchdog-action">
           {(Object.keys(WATCHDOG_ACTION_WORDS) as LaneWatchdogAction[]).map((a) => (
@@ -82,10 +81,8 @@ export function LaneWatchdog({ api, pollMs }: { readonly api: StudioBridge; read
             </option>
           ))}
         </SelectField>
-      </div>
-      <div className="loomwright-queue-start-row">
-        <Button size="row" variant="secondary" loading={busy} disabled={!valid || !dirty} onClick={() => void (valid ? write({ after_minutes: minutes, action: shown.action }) : undefined)} data-testid="loomwright-lane-watchdog-save">
-          Save stuck-lane setting
+        <Button size="row" variant="secondary" loading={busy} disabled={!valid || !dirty} onClick={() => void (valid ? write({ after_minutes: minutes, action: shown.action }) : undefined)} aria-label="Save stuck-lane setting" data-testid="loomwright-lane-watchdog-save">
+          Save
         </Button>
         {setting.state === "unset" ? null : (
           <Button size="row" variant="ghost" disabled={busy} onClick={() => void write(null)} data-testid="loomwright-lane-watchdog-default">
@@ -98,6 +95,14 @@ export function LaneWatchdog({ api, pollMs }: { readonly api: StudioBridge; read
           {problem}
         </p>
       )}
-    </div>
+      <About>
+        <p>
+          {"When a lane of a parallel run waits for its coordinator (held, stalled, held for load) with no card in Approvals and no wake coming, Studio acts after this many minutes, on this machine, across every project; no project has its own. A held lane's own question goes to Approvals first, where the Manager can answer it."}
+        </p>
+        <p data-testid="loomwright-lane-watchdog-runs">
+          {"The same period covers a whole run that has gone still: not finished, no lane working, nothing starting or running for it, and no card pending. Studio then asks you in Approvals, with the coordinator's last message. Your own Stop is never a stall. Off turns this off too."}
+        </p>
+      </About>
+    </div>,
   );
 }

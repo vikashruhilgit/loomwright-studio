@@ -29,6 +29,7 @@ import { isPluginUpdateStart } from "../loomwright/plugin-update.js";
 import { isManagerSlotWrite } from "../loomwright/project-crew.js";
 import { isAgentWorkspaceAdd } from "../agents/charter-reach.js";
 import { isMachineWatchWrite } from "../automate/machine-watch.js";
+import { isDiskActionWrite } from "../console/disk.js";
 import { isHealthActionWrite } from "../console/health.js";
 import { isMergeOverlapPolicyWrite } from "../loomwright/merge-overlap.js";
 import { isWaveModeWrite } from "../loomwright/wave-mode.js";
@@ -853,6 +854,12 @@ export async function startApiServer(options: ApiServerOptions, deps: ApiServerD
       // D70: a kill or a run hold is the owner's command from System health; a kernel-started session never sends one.
       req.resume();
       send(res, 403, { error: "session_refused", message: "kill and hold are the owner's commands from System health: a session can't send them" });
+      return;
+    }
+    if (isDiskActionWrite(req.method, path) && seenClientOf(req.headers) === "session") {
+      // D133: a disk cleanup is the owner's command from the disk page; a kernel-started session never asks for one.
+      req.resume();
+      send(res, 403, { error: "session_refused", message: "a disk cleanup is the owner's command from the disk page: a session can't ask for one" });
       return;
     }
     if (isLaneAnswerWrite(req.method, path) && seenClientOf(req.headers) === "session") {

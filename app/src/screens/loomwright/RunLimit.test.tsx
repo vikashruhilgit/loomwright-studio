@@ -39,7 +39,9 @@ describe("the overview's run limit", () => {
   it("is a machine section that says it applies to every project, and reads unset as one at a time", async () => {
     mount(kernel());
     const section = screen.getByRole("region", { name: "Runs at once" });
-    expect(section.textContent).toContain("Runs at once, all projects");
+    // D130: the row's title is "Runs at once"; its state line and its explanation (behind About) say it is machine-wide.
+    expect(section.querySelector("h3")?.textContent).toBe("Runs at once");
+    expect(section.querySelector("details.loomwright-about")?.contains(screen.getByTestId("loomwright-run-limit-help"))).toBe(true);
     expect(screen.getByTestId("loomwright-run-limit-help").textContent).toMatch(/It applies to every project; no project has its own\./);
     expect(screen.getByTestId("loomwright-run-limit-help").textContent).toMatch(/not Loomwright's --limit/);
     await waitFor(() => expect(now()).toBe("Not set: one run at a time, across every project."));

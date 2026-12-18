@@ -10,7 +10,7 @@ import { Button } from "../../components/Button/Button";
 import { TextField } from "../../components/Input/Input";
 import { safe } from "../settings/model";
 import { readRunQueue, replyProblem, setRunLimit, usePolledRead } from "./cockpit-api";
-import { Note } from "./parts";
+import { About, Note } from "./parts";
 import { useOwnerDraft, wholeOrEmpty } from "./ProjectSettings";
 
 /** The run limit's bounds (`PUT /automate/run-queue/limit`). */
@@ -38,10 +38,11 @@ export function RunLimit({ api, pollMs }: { readonly api: StudioBridge; readonly
   const box = useOwnerDraft<string>(polled);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
-  let body;
+  let now;
+  let control = null;
   if (limit === undefined) {
     const latest = read.latest;
-    body = <Note testId="loomwright-run-limit-state">{latest === undefined || latest.kind === "ok" ? "Reading the run limit…" : `The run limit can't be read: ${replyProblem("GET /automate/run-queue", latest)}.`}</Note>;
+    now = <Note testId="loomwright-run-limit-state">{latest === undefined || latest.kind === "ok" ? "Reading the run limit…" : `The run limit can't be read: ${replyProblem("GET /automate/run-queue", latest)}.`}</Note>;
   } else {
     const text = box.draft ?? (limit.runs_at_once === null ? "" : String(limit.runs_at_once));
     const value = wholeOrEmpty(text, 1, RUN_LIMIT_MAX);
@@ -56,30 +57,35 @@ export function RunLimit({ api, pollMs }: { readonly api: StudioBridge; readonly
       else box.saved();
       reload();
     };
-    body = (
-      <>
-        <p data-testid="loomwright-run-limit-now">{runLimitLine(limit)}</p>
-        <div className="loomwright-queue-start-row">
-          <TextField label="Runs at once" hint={`1 to ${RUN_LIMIT_MAX}; empty is not set (one at a time).`} inputMode="numeric" value={text} error={value === undefined ? `A whole number from 1 to ${RUN_LIMIT_MAX}, or empty.` : undefined} onChange={(e) => box.edit(e.target.value)} data-testid="loomwright-run-limit-input" />
-          <Button size="row" variant="secondary" loading={busy} disabled={value === undefined || value === limit.runs_at_once || box.settling} onClick={() => void save()} data-testid="loomwright-run-limit-save">
-            Save run limit
+    now = (
+      <p className="loomwright-setting-now" data-testid="loomwright-run-limit-now">
+        {runLimitLine(limit)}
+      </p>
+    );
+    control = (
+      <div className="loomwright-setting-control">
+          <TextField label="Runs at once" hint={`1 to ${RUN_LIMIT_MAX}; empty is one at a time.`} inputMode="numeric" value={text} error={value === undefined ? `A whole number from 1 to ${RUN_LIMIT_MAX}, or empty.` : undefined} onChange={(e) => box.edit(e.target.value)} data-testid="loomwright-run-limit-input" />
+          <Button size="row" variant="secondary" loading={busy} disabled={value === undefined || value === limit.runs_at_once || box.settling} onClick={() => void save()} aria-label="Save run limit" data-testid="loomwright-run-limit-save">
+            Save
           </Button>
-        </div>
-      </>
+      </div>
     );
   }
   return (
-    <section id="run-limit" className="loomwright-group" aria-label="Runs at once" data-testid="loomwright-run-limit" data-state={limit?.state}>
-      <h3 className="loomwright-label">Runs at once, all projects</h3>
-      <p className="loomwright-quiet" data-testid="loomwright-run-limit-help">
-        {RUN_LIMIT_HELP}
-      </p>
-      {body}
+    <section id="run-limit" className="loomwright-setting" aria-label="Runs at once" data-testid="loomwright-run-limit" data-state={limit?.state}>
+      <div className="loomwright-setting-text">
+        <h3 className="loomwright-setting-title">Runs at once</h3>
+        {now}
+      </div>
+      {control}
       {problem === null ? null : (
         <p className="loomwright-problem" role="alert" data-testid="loomwright-run-limit-problem">
           {problem}
         </p>
       )}
+      <About>
+        <p data-testid="loomwright-run-limit-help">{RUN_LIMIT_HELP}</p>
+      </About>
     </section>
   );
 }

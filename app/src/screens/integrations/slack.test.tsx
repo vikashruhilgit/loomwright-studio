@@ -68,6 +68,11 @@ describe("Slack in one click (D76)", () => {
     select(IDS.mcpConnect);
     await waitFor(() => expect(screen.getByTestId(IDS.mcpRefused).getAttribute("data-refusal")).toBe("client_unavailable"));
     expect(screen.getByTestId(IDS.mcpRefused).textContent).toContain("Slack isn't available in this build");
+    // Said once: the app's words, never the kernel's message after them (D134).
+    const said = screen.getByTestId(IDS.mcpRefused).textContent ?? "";
+    expect(said.match(/carries no/g)).toHaveLength(1);
+    expect(said).not.toContain("carries no app for this service");
+    expect(screen.queryByTestId(IDS.mcpRefusedMessage)).toBeNull();
     // It can never succeed in this build, so there is no Try again.
     expect(screen.queryByTestId(IDS.mcpRetry)).toBeNull();
     expect(screen.getByTestId(IDS.mcpRefused).textContent).not.toContain("choose Allow");

@@ -27,6 +27,9 @@ function build(distribution: boolean): string {
   const env: Record<string, string | undefined> = { ...process.env };
   delete env["STUDIO_DISTRIBUTION"];
   if (distribution) env["STUDIO_DISTRIBUTION"] = "1";
+  // D134: a personal build reads the owner's build values file; never the owner's own in a test.
+  env["STUDIO_SLACK_CLIENT_ID"] = "";
+  env["STUDIO_BUILD_CONFIG"] = join(out, "no-build-values.json");
   execFileSync(process.execPath, [BUILD_SCRIPT, "--out-dir", out], {
     cwd: KERNEL_DIR,
     env,

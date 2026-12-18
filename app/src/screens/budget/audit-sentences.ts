@@ -480,6 +480,19 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     const g = reader(p);
     return `Kill of leftover process${withText(g("pid"), " ")} ended ${words(g("outcome")) ?? "unrecorded"}${withText(g("text"), ": ")}`.replace(/([^.])$/, "$1.");
   },
+  // D133: a cleanup from the disk page. The card is the approval; these say what the kernel did.
+  disk_clean_requested: (p) => {
+    const g = reader(p);
+    return `You asked for a disk cleanup${withText(g("action_id"), " (")}${g("action_id") === undefined ? "" : ")"} from the disk page${withText(g("approval_id"), "; card #")} holds it for your approval.`;
+  },
+  disk_clean_started: (p) => {
+    const g = reader(p);
+    return `After its re-check, the kernel started the disk cleanup${withText(g("action_id"), " ")}${paren(withText(g("approval_id"), "card #") || undefined)}.`;
+  },
+  disk_clean_settled: (p) => {
+    const g = reader(p);
+    return `Disk cleanup${withText(g("action_id"), " ")} ended ${words(g("outcome")) ?? "unrecorded"}${withText(g("text"), ": ")}`.replace(/([^.])$/, "$1.");
+  },
   playbook_created: (p, r) => {
     const g = reader(p);
     return `Playbook ${playbookOf(p, r) ?? "unknown"} was created${withText(g("by"), " by ")}.`;

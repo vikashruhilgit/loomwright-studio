@@ -664,45 +664,85 @@ function TellLane({ api, workspace, parentRunId, lane, tell, onSent, pollMs }: {
   // "Working" is the pre-check before Send. Once this box's note resumed the lane, it is what the note did.
   const resumedByNote = said?.tone === "sent" && tell === "working";
   const why = ready || busy || resumedByNote ? null : TELL_LANE_WHY[tell];
+  // D130: the box starts folded while there is nothing to send to (the lane works, waits on its own question, or is
+  // closed) and no draft; the reason stays in view on the fold, quietly, since it is a state, not an error. It opens by
+  // itself when the lane can be told, or with a draft, a send or its answer, and the owner can open it to draft early.
+  // D116: a lane read only ever opens it. Once open it stays open, whatever the lane reads next, so a racy read never
+  // hides a box the owner has clicked into; only the owner's own click on the summary folds it again. The owner's fold
+  // holds until a new reason to open arrives (the lane becomes tellable again, a send starts, or its answer comes), so
+  // state and the native <details> never disagree and a send's answer is never left inside a folded box.
+  const wants = ready || text !== "" || busy || said !== null;
+  const reason = wants ? `${ready}|${text !== ""}|${busy}|${said === null ? "" : `${said.tone}:${said.text}`}` : "";
+  const [stays, setStays] = useState(wants);
+  const [folded, setFolded] = useState(false);
+  const [seen, setSeen] = useState(reason);
+  if (reason !== seen) {
+    setSeen(reason);
+    if (wants) setFolded(false);
+  }
+  if (wants && !stays) setStays(true);
+  const open = !folded && (wants || stays);
   return (
-    <section className="loomwright-area" aria-label={`Tell ${safe(lane)}`} data-testid="lanes-tell" data-tell={tell}>
-      <label className="loomwright-label" htmlFor={id}>
-        Tell this lane
-      </label>
-      <textarea
-        ref={box}
-        id={id}
-        className="field-control"
-        rows={2}
-        value={text}
-        readOnly={busy}
-        aria-readonly={busy ? "true" : undefined}
-        onChange={(e) => edit(e.target.value)}
-        aria-describedby={`${id}-why`}
-        data-testid="lanes-tell-text"
-      />
-      <Button variant="secondary" size="row" disabled={!ready || blank || tooLong} loading={busy} onClick={() => void send()} data-testid="lanes-tell-send">
-        Send to lane
-      </Button>
-      {why === null ? (
-        <p id={`${id}-why`} className={tooLong ? "loomwright-problem" : "loomwright-quiet"} data-testid="lanes-tell-size">
-          {tooLong
-            ? `${bytes} bytes; Loomwright takes at most ${TELL_LANE_MAX_BYTES} (8 KiB).`
-            : resumedByNote
-              ? `${safe(lane)} is working on your note; you can tell it more once it parks.`
-              : "Loomwright resumes the lane with your note. Plain text; no home-folder paths, e-mail addresses or tokens."}
-        </p>
-      ) : (
-        <p id={`${id}-why`} className="loomwright-problem" role="status" data-tone="attention" data-testid="lanes-tell-status">
-          {why}
-        </p>
-      )}
-      {said === null ? null : (
-        <p className={said.tone === "problem" ? "loomwright-problem" : "loomwright-quiet"} role={said.tone === "problem" ? "alert" : "status"} data-testid="lanes-tell-said" data-said={said.tone}>
-          {said.text}
-        </p>
-      )}
-    </section>
+    <details
+      className="loomwright-tell"
+      open={open}
+      // The browser fires toggle for React's own opening too; only the owner's own open or close differs from `open`.
+      onToggle={(e) => {
+        const now = e.currentTarget.open;
+        if (now === open) return;
+        setFolded(!now);
+        if (now) setStays(true);
+      }}
+      aria-label={`Tell ${safe(lane)}`}
+      data-testid="lanes-tell"
+      data-tell={tell}
+    >
+      <summary>
+        <Chevron />
+        <span className="loomwright-tell-title">Tell this lane</span>
+        {why === null ? null : (
+          <span id={`${id}-why`} className="loomwright-quiet" role="status" data-tone="attention" data-testid="lanes-tell-status">
+            {why}
+          </span>
+        )}
+      </summary>
+      <div className="loomwright-tell-body">
+        <label className="loomwright-sr-only" htmlFor={id}>
+          Tell this lane
+        </label>
+        <textarea
+          ref={box}
+          id={id}
+          className="field-control"
+          rows={2}
+          value={text}
+          readOnly={busy}
+          aria-readonly={busy ? "true" : undefined}
+          onChange={(e) => edit(e.target.value)}
+          aria-describedby={`${id}-why`}
+          data-testid="lanes-tell-text"
+        />
+        <div className="loomwright-ready-foot">
+          <Button variant="secondary" size="row" disabled={!ready || blank || tooLong} loading={busy} onClick={() => void send()} data-testid="lanes-tell-send">
+            Send to lane
+          </Button>
+          {why !== null ? null : (
+            <span id={`${id}-why`} className={tooLong ? "loomwright-problem" : "loomwright-quiet"} data-testid="lanes-tell-size">
+              {tooLong
+                ? `${bytes} bytes; Loomwright takes at most ${TELL_LANE_MAX_BYTES} (8 KiB).`
+                : resumedByNote
+                  ? `${safe(lane)} is working on your note; you can tell it more once it parks.`
+                  : "Loomwright resumes the lane with your note. Plain text; no home-folder paths, e-mail addresses or tokens."}
+            </span>
+          )}
+        </div>
+        {said === null ? null : (
+          <p className={said.tone === "problem" ? "loomwright-problem" : "loomwright-quiet"} role={said.tone === "problem" ? "alert" : "status"} data-testid="lanes-tell-said" data-said={said.tone}>
+            {said.text}
+          </p>
+        )}
+      </div>
+    </details>
   );
 }
 

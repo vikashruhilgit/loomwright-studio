@@ -12,7 +12,7 @@
 //
 // Refresh (per row) and Refresh all send `POST /loomwright/workspaces/:id/refresh`; the screen reads the overview again
 // while a report runs. Every kernel and report string renders as a React text child.
-import { useState } from "react";
+import { useId, useState } from "react";
 import type { LoomwrightOverviewResponse, LoomwrightSignalHit, LoomwrightWorkspaceOverview } from "../../api/contract";
 import { Badge } from "../../components/Badge/Badge";
 import { Button } from "../../components/Button/Button";
@@ -69,7 +69,7 @@ export function attentionText(row: Pick<LoomwrightWorkspaceOverview, "signals">)
 }
 
 /**
- * D131: the catch-up button's words. It re-runs the reports on the Loomwright already installed and picks up what that
+ * D130: the catch-up button's words. It re-runs the reports on the Loomwright already installed and picks up what that
  * version adds; it installs nothing, so it never reads "Catch up Loomwright <version>" (the owner took that for an
  * update). Pure.
  */
@@ -77,7 +77,7 @@ export function catchUpLabel(version: string): string {
   return `Refresh reports on ${version}`;
 }
 
-/** D131: what the catch-up does, in full, as the button's tooltip. Pure. */
+/** D130: what the catch-up does, in full, as the button's tooltip. Pure. */
 export function catchUpTitle(version: string, pending: readonly { readonly name: string }[]): string {
   const names = pending.map((p) => safe(p.name)).join(", ");
   return `Loomwright ${version} is already installed. This picks up what it adds that Studio has not read yet (${names}) and re-runs the reports of every project on it. It installs nothing.`;
@@ -301,6 +301,7 @@ function StatusLine({ row, problem, version, reportsRunning, live, view }: { rea
 
 /** One workspace's facts: the overview row, and the head of its own page. */
 export function WorkspaceSummary({ row, refreshing, catching, offline, onRefresh, onCatchUp, linked, showCatchUpNote }: WorkspaceSummaryProps) {
+  const catchUpWhyId = useId();
   const name = workspaceName(row);
   const problem = loomwrightProblem(row);
   const version = pluginVersion(row);
@@ -334,10 +335,16 @@ export function WorkspaceSummary({ row, refreshing, catching, offline, onRefresh
             disabled={offline || refreshing}
             onClick={onCatchUp}
             title={catchUpTitle(catchUpVersion, pending)}
+            aria-describedby={catchUpWhyId}
             data-testid="loomwright-catch-up"
           >
             {catchUpLabel(catchUpVersion)}
           </Button>
+        )}
+        {pending.length === 0 || catchUpVersion === null || catchUpVersion === undefined ? null : (
+          <span id={catchUpWhyId} className="loomwright-sr-only" data-testid="loomwright-catch-up-why">
+            {catchUpTitle(catchUpVersion, pending)}
+          </span>
         )}
         <Button size="row" variant="secondary" loading={refreshing} disabled={offline || catching} onClick={onRefresh} data-testid="loomwright-refresh" aria-label={`Refresh ${name}`}>
           Refresh

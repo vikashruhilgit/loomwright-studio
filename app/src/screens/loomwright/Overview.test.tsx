@@ -169,10 +169,15 @@ describe("the overview", () => {
       }),
     );
     const rows = await open(fake);
-    // D131: it re-runs reports on the installed version, as a secondary button whose tooltip says it installs nothing.
-    expect(within(rows[0] as HTMLElement).getByTestId("loomwright-catch-up").textContent).toBe("Refresh reports on 18.11.0");
-    expect(within(rows[0] as HTMLElement).getByTestId("loomwright-catch-up").getAttribute("data-variant")).toBe("secondary");
-    expect(within(rows[0] as HTMLElement).getByTestId("loomwright-catch-up").getAttribute("title")).toMatch(/It installs nothing\.$/);
+    // D130: it re-runs reports on the installed version and installs nothing, so it never reads like an update, and it
+    // is not the row's primary action.
+    const button = within(rows[0] as HTMLElement).getByTestId("loomwright-catch-up");
+    expect(button.textContent).toBe("Refresh reports on 18.11.0");
+    expect(button.getAttribute("data-variant")).toBe("secondary");
+    expect(button.getAttribute("title")).toContain("It installs nothing.");
+    // The explanation is not hover-only: the button is described by it, so a screen reader reads it on focus.
+    const why = document.getElementById(button.getAttribute("aria-describedby") ?? "");
+    expect(why?.textContent).toContain("It installs nothing.");
     expect(screen.getAllByTestId("loomwright-catch-up-note")).toHaveLength(1);
     expect(within(rows[1] as HTMLElement).queryByTestId("loomwright-catch-up-note")).toBeNull();
     expect(within(rows[2] as HTMLElement).queryByTestId("loomwright-catch-up")).toBeNull();

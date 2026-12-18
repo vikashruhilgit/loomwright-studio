@@ -8,7 +8,7 @@ import { Button } from "../../components/Button/Button";
 import { safe } from "../settings/model";
 import { replyProblem, send, usePolledRead } from "./cockpit-api";
 import { timeText } from "./model";
-import { Note } from "./parts";
+import { About, Note } from "./parts";
 import type { TabProps } from "./ProjectTabs";
 
 export function StandingAnswers({ api, workspace, pollMs }: Pick<TabProps, "api" | "workspace" | "pollMs">) {
@@ -37,9 +37,6 @@ export function StandingAnswers({ api, workspace, pollMs }: Pick<TabProps, "api"
   };
   return (
     <div data-testid="loomwright-settings-standing">
-      <p className="loomwright-quiet">
-        Studio answers each kind below with your answer, before the Manager is asked, on every card of this project (or only one playbook's runs). Options that stop, drop, discard, waive or dismiss work, and the ones Loomwright marks yours alone, are never standing. Make one from a question card in Approvals ("Always answer … this way").
-      </p>
       {live.length === 0 ? (
         <p data-testid="loomwright-settings-standing-none">No standing answers: every question goes to the Manager or to you.</p>
       ) : (
@@ -66,6 +63,11 @@ export function StandingAnswers({ api, workspace, pollMs }: Pick<TabProps, "api"
           </ul>
         </details>
       )}
+      <About>
+        <p>
+          Studio answers each kind listed here with your answer, before the Manager is asked, on every card of this project (or only one playbook's runs). Options that stop, drop, discard, waive or dismiss work, and the ones Loomwright marks yours alone, are never standing. Make one from a question card in Approvals ("Always answer … this way").
+        </p>
+      </About>
     </div>
   );
 }

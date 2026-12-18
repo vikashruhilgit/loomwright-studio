@@ -115,6 +115,30 @@ describe("whose a process is", () => {
     expect(by.get(20)).toMatchObject({ owner: { kind: "host_session" }, kill: { offered: false } });
   });
 
+  // The live case (2026-12-17, the owner's screenshot): Studio's own kernel and the installed app's Electron helpers were
+  // labelled "Not Studio's or Loomwright's". The command lines are the live ones, with the home folder renamed.
+  const LIVE_KERNEL = "/Users/owner/.nvm/versions/node/v24.11.1/bin/node /Users/owner/.loomwright-studio/app/0.0.0/dist/daemon.js --launchd";
+  const LIVE_APP = "/Users/owner/code/loomwright-studio/app/release/mac-arm64/Loomwright Studio.app";
+  const LIVE_GPU = `${LIVE_APP}/Contents/Frameworks/Loomwright Studio Helper.app/Contents/MacOS/Loomwright Studio Helper --type=gpu-process --user-data-dir=/Users/owner/Library/Application Support/Loomwright Studio`;
+  const LIVE_RENDERER = `${LIVE_APP}/Contents/Frameworks/Loomwright Studio Helper (Renderer).app/Contents/MacOS/Loomwright Studio Helper (Renderer) --type=renderer --user-data-dir=/Users/owner/Library/Application Support/Loomwright Studio`;
+
+  it("labels Studio's own kernel and app processes Studio's, never a leftover to kill (live case: pids 27833, 2456, 2458)", () => {
+    const table: PsRow[] = [row(27833, 1, LIVE_KERNEL), row(2450, 1, `${LIVE_APP}/Contents/MacOS/Loomwright Studio`), row(2456, 2450, LIVE_GPU), row(2458, 2450, LIVE_RENDERER), row(900, 1, "node /Users/owner/code/loomwright-studio/kernel/dist/daemon.js")];
+    // The app was opened from a saved checkout's release folder: its cwd alone would read as a checkout leftover.
+    const cwds = new Map<number, string>([[2456, "/Users/owner/code/loomwright-studio/app"], [2458, "/Users/owner/code/loomwright-studio/app"], [27833, "/"], [900, "/Users/owner/code/loomwright-studio/kernel"]]);
+    const out = attributeProcesses({ table, pids: [27833, 2456, 2458, 900], cwds, checkouts: ["/Users/owner/code/loomwright-studio"], sessions: [], nowMs: NOW, studio: { selfPid: 27833, dataDir: "/Users/owner/.loomwright-studio" } });
+    const by = new Map(out.map((p) => [p.pid, p]));
+    expect(by.get(27833)).toMatchObject({ owner: { kind: "studio", part: "kernel" }, kill: { offered: false } });
+    expect(by.get(2456)).toMatchObject({ owner: { kind: "studio", part: "app" }, kill: { offered: false } });
+    expect(by.get(2458)).toMatchObject({ owner: { kind: "studio", part: "app" }, kill: { offered: false } });
+    // A dev kernel built in a checkout is not the running Studio: it keeps the checkout's rule.
+    expect(by.get(900)).toMatchObject({ owner: { kind: "checkout" } });
+    // Found by its install path alone, too, when the kernel reading it is another one.
+    const [other] = attributeProcesses({ table, pids: [27833], cwds, checkouts: [], sessions: [], nowMs: NOW, studio: { selfPid: 1, dataDir: "/Users/owner/.loomwright-studio" } });
+    expect(other).toMatchObject({ owner: { kind: "studio", part: "kernel" }, kill: { offered: false } });
+    expect(machineOwnerOf(by.get(2456)!)).toBe("studio:app");
+  });
+
   it("picks the top by CPU and by RSS, merged, heaviest CPU first", () => {
     const table = [row(1, 0, "a", { cpu_pct: 5, rss_kb: 10 }), row(2, 0, "b", { cpu_pct: 90, rss_kb: 1 }), row(3, 0, "c", { cpu_pct: 0, rss_kb: 9_000_000 }), row(4, 0, "d", { cpu_pct: 1, rss_kb: 2 })];
     expect(topPids(table, 1)).toEqual([2, 3]);
@@ -277,6 +301,18 @@ describe("readHealth", () => {
     expect(parsed.ok && parsed.reading.processes[0]?.kill).toMatchObject({ offered: false, why: expect.stringContaining("live session") });
     const none = parseLoomwrightMachine(JSON.stringify(MACHINE), [], ctx(), NOW, 1);
     expect(none.ok && none.reading.processes[0]?.kill.offered).toBe(false);
+  });
+
+  it("reads Studio's own kernel and app helpers as Studio's when Loomwright says other or checkout_orphan (live case)", () => {
+    const daemon = "/Users/owner/.nvm/versions/node/v24.11.1/bin/node /Users/owner/.loomwright-studio/app/0.0.0/dist/daemon.js --launchd";
+    const gpu = "/Users/owner/code/s/Loomwright Studio.app/Contents/Frameworks/Loomwright Studio Helper.app/Contents/MacOS/Loomwright Studio Helper --type=gpu-process";
+    const live = { ...MACHINE, top: { by_cpu: [{ pid: 27833, ppid: 1, lstart: "Wed Dec  9 17:00:00 2026", cpu_pct: 9, rss_mb: 90, command: daemon, cwd: "/", owner: "other" }, { pid: 2456, ppid: 1, lstart: "Wed Dec  9 17:00:00 2026", cpu_pct: 4, rss_mb: 200, command: gpu, cwd: CHECKOUT, owner: `checkout_orphan:${CHECKOUT}` }], by_rss: [] }, orphans: [] };
+    const table = parsePs(`27833     1 27833   9.0 92160 Wed Dec  9 17:00:00 2026     ${daemon}\n 2456     1  2456   4.0 204800 Wed Dec  9 17:00:00 2026     ${gpu}`);
+    const parsed = parseLoomwrightMachine(JSON.stringify(live), table, ctx({ studio: { selfPid: 1, dataDir: "/Users/owner/.loomwright-studio" } }), NOW, 1);
+    expect(parsed.ok && parsed.reading.processes.map((p) => [p.pid, p.owner, p.kill.offered])).toEqual([
+      [27833, { kind: "studio", part: "kernel" }, false],
+      [2456, { kind: "studio", part: "app" }, false],
+    ]);
   });
 
   it("reads host_session:<pid> as a Claude Code session, and refuses a schema it doesn't read", () => {
