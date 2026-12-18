@@ -3,7 +3,7 @@
 // member whose settings list it as a workspace, and Loomwright's run-file
 // fixtures (this folder's scenario subfolders) copied into the checkout. Nothing
 // here touches the network, the Keychain or a real Loomwright.
-import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -44,6 +44,21 @@ export function installRunFiles(checkout: string, ...scenarios: readonly Scenari
   const dest = join(checkout, ".supervisor", "automate");
   mkdirSync(dest, { recursive: true });
   for (const s of scenarios) cpSync(join(FIXTURE_DIR, s), dest, { recursive: true });
+}
+
+/**
+ * Copies `scenario`'s run files in as still running (`## Status: running`), so a sweep sees the run open before
+ * `installRunFiles` lands its park or finish. D144: the Manager's run wake is dated by the kernel's own record of the
+ * state it last saw, so a test of a park or finish shows the sweep the run before it, as a live run is.
+ */
+export function installRunFilesOpen(checkout: string, scenario: Scenario): void {
+  installRunFiles(checkout, scenario);
+  const dest = join(checkout, ".supervisor", "automate");
+  for (const name of readdirSync(join(FIXTURE_DIR, scenario))) {
+    if (!name.endsWith(".md")) continue;
+    const file = join(dest, name);
+    writeFileSync(file, readFileSync(file, "utf8").replace(/^## Status: \w+$/m, "## Status: running"));
+  }
 }
 
 /** Writes `.supervisor/run.lock/meta` as `run-lock.sh` does (tab-separated), naming `pid` as the holder. */
