@@ -38,6 +38,7 @@ import type { Store } from "../store/store.js";
 import { cockpitStartPolicy, startEffect } from "./action-policy.js";
 import { COCKPIT_RUN_AGENT, cockpitActionsOf } from "./actions.js";
 import type { CockpitActionDeps } from "./actions.js";
+import { approvedStepNote, declinedStepNote, heldCommandOf } from "./held-step-note.js";
 import { checkoutSnapshot, isRequirementPath, walkCheckoutRequirements } from "./requirements.js";
 import { metaReadOf } from "./meta-mirror.js";
 
@@ -364,22 +365,12 @@ export function relayRequirementDecision(store: Store, sourceRef: string | null 
   if (row.status !== "approved" && row.status !== "denied") return false;
   store
     .prepare<[number, number, string, string, string | null, string]>("INSERT OR IGNORE INTO requirement_relays (approval_id, thread_id, decision, action, command, decided_at) VALUES (?, ?, ?, ?, ?, ?)")
-    .run(approvalId, threadId, row.status, row.action.slice(0, 500), commandOf(row.payload_json), at.toISOString());
+    .run(approvalId, threadId, row.status, row.action.slice(0, 500), heldCommandOf(row.payload_json), at.toISOString());
   const deps = RELAY_DEPS.get(store)?.();
   if (deps !== undefined) void drainRequirementRelays(deps, threadId).catch(() => undefined);
   return true;
 }
 
-/** The Bash command a rail approval's payload holds, clipped, or null. */
-function commandOf(payloadJson: string | null): string | null {
-  if (payloadJson === null) return null;
-  try {
-    const p = JSON.parse(payloadJson) as { input?: { command?: unknown } };
-    return typeof p.input?.command === "string" ? p.input.command.slice(0, 4000) : null;
-  } catch {
-    return null;
-  }
-}
 
 /** Thread `threadId`'s decisions not yet told to it, oldest first. */
 function pendingRelays(store: Store, threadId: number): RequirementRelayRow[] {
@@ -393,13 +384,7 @@ function markRelayed(store: Store, rows: readonly RequirementRelayRow[], turnId:
 
 /** The kernel's words to the session for decisions `rows` (the actions and commands are the session's own, as data). */
 function relayNote(rows: readonly RequirementRelayRow[]): string {
-  return rows
-    .map((r) =>
-      r.decision === "approved"
-        ? `The owner approved this held step in Studio: ${r.action}.${r.command === null ? "" : ` Run exactly this command again now, unchanged; it is allowed once:\n${r.command}`}\nThen say what it printed.`
-        : `The owner declined this held step in Studio: ${r.action}. Don't run it; say what that leaves undone.`,
-    )
-    .join("\n\n");
+  return rows.map((r) => (r.decision === "approved" ? approvedStepNote(r.action, r.command, "Then say what it printed.") : declinedStepNote(r.action))).join("\n\n");
 }
 
 /** The owner's bubble for an approval-relay turn. */
