@@ -1,0 +1,91 @@
+// D142: the kernel's event-loop lag guard. One Node event loop serves the
+// app's HTTP API and runs every periodic job, so a job that holds the loop
+// (synchronous SQLite reads over a growing table) makes the app's requests
+// time out ("Couldn't reach the kernel") while the kernel looks alive. This
+// watch samples the loop's delay and, when it went past a threshold in the
+// last window, writes one line naming how long, the slowest loop tick and
+// the slowest loop step of that window, so the next stall names itself in
+// the kernel's log.
+import { monitorEventLoopDelay } from "node:perf_hooks";
+
+/** The longest the loop may be held before the watch reports it. */
+export const LOOP_LAG_THRESHOLD_MS = 500;
+/** How often the watch reads (and resets) its histogram. */
+export const LOOP_LAG_WINDOW_MS = 10_000;
+
+/** The slowest step the main loop timed in a window: a due-work contributor or an event kind, with its wall time. */
+export interface SlowStep {
+  readonly name: string;
+  readonly ms: number;
+}
+
+/**
+ * What the main loop timed in a window. A tick's due work and events await promises that are mostly already settled, so
+ * a whole tick can run without yielding to the API: the stall is the tick, and its slowest step is the likeliest cause.
+ */
+export interface LoopTimings {
+  /** The longest tick's wall time, when a tick ended in the window. */
+  readonly tickMs?: number;
+  readonly step?: SlowStep;
+}
+
+/** The part of `perf_hooks`' `IntervalHistogram` the watch reads; values are in nanoseconds. */
+export interface LagHistogram {
+  readonly max: number;
+  percentile(p: number): number;
+  enable(): void;
+  disable(): void;
+  reset(): void;
+}
+
+export interface LoopLagWatchOptions {
+  /** The main loop's timings of the window, taken (and so reset) on each read. */
+  readonly timings?: () => LoopTimings;
+  readonly thresholdMs?: number;
+  readonly windowMs?: number;
+}
+
+export interface LoopLagWatchDeps {
+  /** Default: `monitorEventLoopDelay` at a 20 ms resolution. */
+  readonly histogram?: LagHistogram;
+  /** Where the report line goes. Default `console.error` (the kernel's stderr log). */
+  readonly log?: (line: string) => void;
+  /** Default: an unref'd `setInterval`, so the watch never keeps the process alive. */
+  readonly every?: (fn: () => void, ms: number) => () => void;
+}
+
+const defaultEvery = (fn: () => void, ms: number): (() => void) => {
+  const timer = setInterval(fn, ms);
+  timer.unref();
+  return () => clearInterval(timer);
+};
+
+const msOf = (ns: number): number => Math.round(ns / 1e6);
+
+/** The report line for a window whose loop delay peaked at `maxMs`, or `undefined` when it stayed under `thresholdMs`. */
+export function loopLagLine(maxMs: number, p99Ms: number, thresholdMs: number, windowMs: number, timings: LoopTimings = {}): string | undefined {
+  if (!(maxMs > thresholdMs)) return undefined;
+  const tick = timings.tickMs === undefined ? "no loop tick ended" : `slowest loop tick ${Math.round(timings.tickMs)} ms`;
+  const step = timings.step === undefined ? "no loop step was timed" : `slowest loop step ${timings.step.name} (${Math.round(timings.step.ms)} ms)`;
+  return `kernel event loop held up to ${maxMs} ms (p99 ${p99Ms} ms) in the last ${Math.round(windowMs / 1000)} s; ${tick}; ${step} (wall times)`;
+}
+
+/** Start the watch; the returned function stops it. */
+export function startLoopLagWatch(options: LoopLagWatchOptions = {}, deps: LoopLagWatchDeps = {}): () => void {
+  const thresholdMs = options.thresholdMs ?? LOOP_LAG_THRESHOLD_MS;
+  const windowMs = options.windowMs ?? LOOP_LAG_WINDOW_MS;
+  const histogram = deps.histogram ?? monitorEventLoopDelay({ resolution: 20 });
+  const log = deps.log ?? ((line: string) => console.error(line));
+  histogram.enable();
+  const cancel = (deps.every ?? defaultEvery)(() => {
+    // Taken every window, so a step from a quiet window is never blamed for a later stall.
+    const timings = options.timings?.();
+    const line = loopLagLine(msOf(histogram.max), msOf(histogram.percentile(99)), thresholdMs, windowMs, timings);
+    histogram.reset();
+    if (line !== undefined) log(line);
+  }, windowMs);
+  return () => {
+    cancel();
+    histogram.disable();
+  };
+}

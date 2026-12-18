@@ -302,10 +302,14 @@ test("Runs at once: one control on the overview beside Watch this machine; the Q
   await expect(section).toBeVisible();
   await expect(section.getByTestId("loomwright-run-limit-help")).toContainText("It applies to every project; no project has its own.");
   await expect(page.getByTestId("loomwright-watch")).toBeVisible();
-  await expect(section.getByTestId("loomwright-run-limit-now")).toHaveText("Not set: one run at a time, across every project.");
+  // D139: the box shows the limit; the status says only what it doesn't, and Save shows once the box differs.
+  await expect(section.getByTestId("loomwright-run-limit-now")).toHaveText("Not set, so one at a time. None running now, 3 waiting to start.");
+  await expect(section.getByTestId("loomwright-run-limit-save")).toBeHidden();
   await section.getByLabel("Runs at once").fill("2");
   await section.getByTestId("loomwright-run-limit-save").click();
-  await expect(section.getByTestId("loomwright-run-limit-now")).toHaveText("2 runs at once, across every project.");
+  await expect(section).toHaveAttribute("data-state", "set");
+  await expect(section.getByLabel("Runs at once")).toHaveValue("2");
+  await expect(section.getByTestId("loomwright-run-limit-now")).toHaveText("None running now, 3 waiting to start.");
   expect(s.limits).toEqual([{ runs_at_once: 2 }]);
   await screenshots(page, "run-limit-overview", testInfo);
 });

@@ -10,7 +10,8 @@ import { Button } from "../../components/Button/Button";
 import { SelectField } from "../../components/Input/Input";
 import { safe } from "../settings/model";
 import { readMergeMode, replyProblem, setMergeMode, usePolledRead } from "./cockpit-api";
-import { About, Note } from "./parts";
+import { Note, SettingRow } from "./parts";
+import { repoLine, sourceWords } from "./WaveSetting";
 import { useOwnerDraft } from "./ProjectSettings";
 
 /** Each value in the owner's words: who merges the project's PRs. */
@@ -31,6 +32,28 @@ const ORDER: readonly MergeModeValue[] = ["auto", "never", "ask"];
 
 const isMergeValue = (v: string): v is MergeModeValue => v === "auto" || v === "ask" || v === "never";
 
+/** D139: each value as the picker names it; `MERGE_WORDS` says it in full, in the option's tooltip and About. */
+export const MERGE_SHORT: Readonly<Record<MergeModeValue, string>> = Object.freeze({
+  auto: "Merge when green",
+  never: "I merge by hand",
+  ask: "Park ready for me",
+});
+
+const mergeAbout = (repo: string | null) => (
+  <>
+    <p>One setting for this project: a run reads it at its next item, and each lane of a parallel run when the lane is created.</p>
+    <ul className="loomwright-about-list">
+      {ORDER.map((v) => (
+        <li key={v}>
+          <strong>{MERGE_SHORT[v]}</strong>
+          {`: ${MERGE_WORDS[v]}. ${MERGE_HELP[v]}`}
+        </li>
+      ))}
+    </ul>
+    {repoLine(repo)}
+  </>
+);
+
 export function MergeSetting({ api, workspace, pollMs }: { readonly api: StudioBridge; readonly workspace: number; readonly pollMs: number }) {
   const polled = usePolledRead(`settings-merge:${workspace}`, () => readMergeMode(api, workspace), (r) => r.merge.state === "reading", pollMs);
   const { read, reload } = polled;
@@ -39,19 +62,26 @@ export function MergeSetting({ api, workspace, pollMs }: { readonly api: StudioB
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [said, setSaid] = useState<string | null>(null);
-  if (merge === undefined) {
+  if (merge === undefined || merge.state === "reading") {
     const latest = read.latest;
-    return <Note testId="loomwright-settings-merge-state">{latest === undefined || latest.kind === "ok" ? "Reading the merge setting…" : `The merge setting can't be read: ${replyProblem("GET /loomwright/workspaces/:id/merge-mode", latest)}.`}</Note>;
+    const text = merge !== undefined ? "Reading Loomwright's merge setting…" : latest === undefined || latest.kind === "ok" ? "Reading the merge setting…" : `The merge setting can't be read: ${replyProblem("GET /loomwright/workspaces/:id/merge-mode", latest)}.`;
+    return <SettingRow title="Merging" testId="loomwright-settings-merge-row" status={<Note testId="loomwright-settings-merge-state">{text}</Note>} about={mergeAbout(null)} />;
   }
-  if (merge.state === "reading") return <Note testId="loomwright-settings-merge-state">Reading Loomwright's merge setting…</Note>;
   if (merge.state === "absent")
     return (
-      <div data-testid="loomwright-settings-merge-absent">
-        <Note testId="loomwright-settings-merge-why">{safe(merge.why)}</Note>
-        <Button size="row" variant="ghost" onClick={() => void readMergeMode(api, workspace, true).then(() => reload())} data-testid="loomwright-settings-merge-refresh">
-          Read it again
-        </Button>
-      </div>
+      <SettingRow
+        title="Merging"
+        testId="loomwright-settings-merge-absent"
+        status={
+          <p className="loomwright-setting-now" data-testid="loomwright-settings-merge-why">
+            {safe(merge.why)}{" "}
+            <button type="button" className="loomwright-inline-action" onClick={() => void readMergeMode(api, workspace, true).then(() => reload())} data-testid="loomwright-settings-merge-refresh">
+              Read it again
+            </button>
+          </p>
+        }
+        about={mergeAbout(null)}
+      />
     );
   const shown = form.draft ?? merge.value;
   const dirty = !form.settling && shown !== merge.value;
@@ -72,12 +102,23 @@ export function MergeSetting({ api, workspace, pollMs }: { readonly api: StudioB
     reload();
   };
   return (
-    <div data-testid="loomwright-settings-merge" data-value={merge.value} data-source={merge.source}>
-      <p data-testid="loomwright-settings-merge-now">
-        {`${merge.repo === null ? "" : `${safe(merge.repo)}: `}${MERGE_WORDS[merge.value]}.${merge.source === "default" ? " Nothing is set, so this is Loomwright's default." : ""}`}
-      </p>
-      {merge.advisory === null ? null : <Note testId="loomwright-settings-merge-advisory">{`Loomwright: ${safe(merge.advisory)}`}</Note>}
-      <div className="loomwright-queue-start-row loomwright-merge-row">
+    <SettingRow
+      title="Merging"
+      testId="loomwright-settings-merge"
+      data={{ "data-value": merge.value, "data-source": merge.source }}
+      status={
+        <p className="loomwright-setting-now" data-testid="loomwright-settings-merge-now">
+          <span data-testid="loomwright-settings-merge-help">{`${MERGE_HELP[shown]} Studio itself never merges.`}</span>{" "}
+          {dirty ? (
+            <span role="status" data-testid="loomwright-settings-merge-unsaved">
+              Not saved yet.
+            </span>
+          ) : (
+            sourceWords(merge.source)
+          )}
+        </p>
+      }
+      control={
         <SelectField
           label="Merging"
           value={shown}
@@ -89,37 +130,31 @@ export function MergeSetting({ api, workspace, pollMs }: { readonly api: StudioB
           data-testid="loomwright-settings-merge-value"
         >
           {ORDER.map((v) => (
-            <option key={v} value={v}>
-              {MERGE_WORDS[v]}
+            <option key={v} value={v} title={MERGE_WORDS[v]}>
+              {MERGE_SHORT[v]}
             </option>
           ))}
         </SelectField>
-      </div>
-      <p className="loomwright-quiet" data-testid="loomwright-settings-merge-help">
-        {`${MERGE_HELP[shown]} Studio itself never merges.`}
-      </p>
-      <div className="loomwright-queue-start-row">
-        <Button size="row" variant="primary" loading={busy} disabled={!dirty} onClick={() => void save()} data-testid="loomwright-settings-merge-save">
-          Save merge setting
+      }
+      actionShown={dirty || busy}
+      action={
+        <Button variant="primary" loading={busy} disabled={!dirty} onClick={() => void save()} aria-label="Save merge setting" data-testid="loomwright-settings-merge-save">
+          Save
         </Button>
-      </div>
-      <About>
-        <p>One setting for this project: a run reads it at its next item, and each lane of a parallel run when the lane is created.</p>
-      </About>
-      {said !== null ? (
+      }
+      about={mergeAbout(merge.repo)}
+    >
+      {merge.advisory === null ? null : <Note testId="loomwright-settings-merge-advisory">{`Loomwright: ${safe(merge.advisory)}`}</Note>}
+      {said === null ? null : (
         <p className="loomwright-note" role="status" data-testid="loomwright-settings-merge-saved">
           {said}
         </p>
-      ) : dirty ? (
-        <p className="loomwright-note" role="status" data-testid="loomwright-settings-merge-unsaved">
-          You have unsaved changes.
-        </p>
-      ) : null}
+      )}
       {problem === null ? null : (
         <p className="loomwright-problem" role="alert" data-testid="loomwright-settings-merge-problem">
           {problem}
         </p>
       )}
-    </div>
+    </SettingRow>
   );
 }
