@@ -259,6 +259,31 @@ export function runContextOf(store: Store, sessionId: number): RunContext | { re
 }
 
 /**
+ * D140: how long a run session's question card the Manager answers in auto mode waits before it notifies the owner.
+ * Live (studio.db, to 2026-12-17), the Manager decided each of the 19 coordinator cards it answered 15 to 84 seconds after
+ * it was held (median 28 s, 90th percentile 43 s), and the owner answered theirs about an hour after on average: two
+ * minutes covers every live Manager answer, and delays a card the Manager doesn't answer by less than the owner's own
+ * reaction time.
+ */
+export const QUESTION_NOTICE_DEFER_MS = 120_000;
+
+/**
+ * D140: whether session `sessionId`'s question cards are the project Manager's to answer in auto mode now: the session
+ * is a run of a saved Loomwright project whose Manager has auto mode on (D65) and holds every answer tool (a Manager
+ * missing one is never woken, `managerGrantMissing`). The question hold defers such a card's notification
+ * (`QUESTION_NOTICE_DEFER_MS`). Reads only; never throws (a failed read is `false`: the card notifies at once).
+ */
+export function managerAnswersInAutoMode(store: Store, sessionId: number): boolean {
+  try {
+    const ctx = runContextOf(store, sessionId);
+    if ("error" in ctx) return false;
+    return questionSettings(store, ctx.workspaceId)?.auto_mode === true && managerGrantMissing(store, ctx.manager).length === 0;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * The run in `checkout` a question belongs to: the one run file reading `running` (single drain: at most one), else
  * the one `paused`, else `undefined` (several paused, or none: the answer can't be recorded against a run, so the Manager escalates).
  */

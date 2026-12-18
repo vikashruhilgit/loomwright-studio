@@ -1,0 +1,84 @@
+{
+  "_about": "Scrubbed from the owner's studio.db (read only), run automate-2026-12-17-202218, 2026-12-17: the owner's decision on coordinator 740's card #233, 740's own lane-answer relay of it six seconds later, and the relay record that credited the Manager. Machine paths replaced by <install>/<lanes>/<checkout>. See docs/DECISIONS.md D140.",
+  "owner_decided_233": {
+    "event_id": 133499,
+    "kind": "approval_decided",
+    "at": "2026-12-17T15:30:20.148Z",
+    "payload": {
+      "id": 233,
+      "decision": "once",
+      "by": "owner",
+      "client": "app",
+      "action": "Question: LP-SAVE-NOTE",
+      "answers": {
+        "L4: PR scorecard brief (item 10) passed Plan Review on attempt 3/3, but one MEDIUM note is still open: the edge case where a PR is joined only through a `pr_created` event has no pin-mutation row. Its rubric row must read `unavailable (no session_end)`, not `no rubric`. The acceptance criterion (AC9) does test this case; only the matching mutation check is missing. All review attempts are used, so the brief can only be saved as it is (this note carried as deferred) or discarded. The brief: 2 subtasks (builder + contract, then suite), 8 files, and the /verify row always `unavailable` per your earlier answer. Save it?": "Save"
+      }
+    }
+  },
+  "relay_tool_decision_233": {
+    "event_id": 133502,
+    "kind": "tool_decision",
+    "at": "2026-12-17T15:30:26.413Z",
+    "payload": {
+      "tool": "Bash",
+      "decision": "allow",
+      "reason": "bash_prefix_allowed",
+      "command": "bash <install>/scripts/automate-lanes.sh lane-answer <lanes>/automate-2026-12-17-202218/L4 toolu_01TSqHLoCn5h4ehT1YmTr42H --owner-command '/loomwright:automate --resume automate-2026-12-17-202218' --answer 'Save'",
+      "tool_use_id": "toolu_0185MEVv1NHJpSzKxonYyAdh"
+    }
+  },
+  "relay_recorded_233": {
+    "event_id": 133503,
+    "kind": "lane_answer_relayed",
+    "at": "2026-12-17T15:30:26.413Z",
+    "payload": {
+      "by": "lw-manager",
+      "session": 740,
+      "answered_by": {
+        "role": "manager",
+        "agent": "lw-manager",
+        "mode": "auto",
+        "session": 740
+      },
+      "lane_run": 3,
+      "parent_run_id": "automate-2026-12-17-202218",
+      "lane": "L4",
+      "tool_use_id": "toolu_01TSqHLoCn5h4ehT1YmTr42H",
+      "label": "Save",
+      "via": null
+    }
+  },
+  "relay_tool_decision_L3": {
+    "event_id": 133330,
+    "kind": "tool_decision",
+    "at": "2026-12-17T15:18:50.416Z",
+    "payload": {
+      "tool": "Bash",
+      "decision": "allow",
+      "reason": "bash_prefix_allowed",
+      "command": "bash <install>/scripts/automate-lanes.sh lane-answer <lanes>/automate-2026-12-17-202218/L3 scope_hold --owner-command '/loomwright:automate --resume automate-2026-12-17-202218' --answer 'Serialize'",
+      "tool_use_id": "toolu_011tMG6L52y8vK9dyqeJTAXL"
+    }
+  },
+  "relay_recorded_L3": {
+    "event_id": 133331,
+    "kind": "lane_answer_relayed",
+    "at": "2026-12-17T15:18:50.427Z",
+    "payload": {
+      "by": "lw-manager",
+      "session": 740,
+      "answered_by": {
+        "role": "manager",
+        "agent": "lw-manager",
+        "mode": "auto",
+        "session": 740
+      },
+      "lane_run": 3,
+      "parent_run_id": "automate-2026-12-17-202218",
+      "lane": "L3",
+      "tool_use_id": "scope_hold",
+      "label": "Serialize",
+      "via": null
+    }
+  }
+}
