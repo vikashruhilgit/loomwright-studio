@@ -55,10 +55,13 @@ const PROSE_HELPER = /^(?:lane-(?:status|launch|answer|remove|info|wait|fill|bas
 const PROSE_TOOL = /^(?:loomwright|kernel|lane|run|meta|automate|studio|mcp)_[a-z0-9_]+$/;
 
 /**
- * A slash command given as an instruction: right after a verb that tells someone to run it ("Run /automate again",
- * "re-run `/automate`"), backticks or not. A slash word that is only mentioned ("the /verify row") stays.
+ * A slash command given as an instruction: a verb that tells someone to run something (in any of its forms: "Run",
+ * "re-running", "launches", "Try") anywhere before a slash command in the same sentence ("Run /automate again", "You
+ * should launch a new `/automate` run", "Try running `/automate` again"), backticks or not. A slash word only mentioned,
+ * with no such verb before it ("the /verify row"), stays. Leaning to leave out: an owner never needs a slash command.
  */
-const COMMAND_INSTRUCTION = /\b(?:run|re-run|rerun|type|enter|invoke|execute|call|use|try|issue|launch|start)\s+(?:the\s+|it\s+with\s+)?`?\/[a-z][\w-]*/i;
+const COMMAND_INSTRUCTION =
+  /\b(?:re-?run|run|type|enter|invoke|execute|call|use|try|tries|tried|issue|launch|start|kick\s+off)(?:s|es|ning|ing|ed|d)?\b.*?(?:^|[\s`("'])\/[a-z][\w-]*(?![\w/])/i;
 
 /** Whether one bare prose token (punctuation trimmed) is an internal. Pure. */
 export function proseInternal(token: string): boolean {

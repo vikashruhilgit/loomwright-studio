@@ -83,6 +83,11 @@ describe("D137: ownerWords", () => {
       "Run /automate again to retry.",
       "Then re-run `/automate` again.",
       "Try /loomwright:review-pr on it.",
+      // Round 5: words between the verb and the command, and other verb forms.
+      "You should launch a new `/automate` run to fix this.",
+      "Try running `/automate` again.",
+      "You could launch a /automate run to retry this.",
+      "Re-running /review-pr would clear it.",
       "Run node tools/fix first.",
     ]) {
       expect(ownerWords(text), text).toEqual({ text: "", dropped: 1 });
