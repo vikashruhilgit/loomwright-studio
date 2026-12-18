@@ -11,6 +11,8 @@ that day: 2 runs at once, no lane limit with 3 lanes running, nobody watching th
 | This machine, Runs at once edited and Watch's About open | | [light](after-machine-editing-light.png) · [dark](after-machine-editing-dark.png) |
 | This machine in a narrow window, an out-of-range lane limit | | [light](after-machine-narrow-light.png) · [dark](after-machine-narrow-dark.png) |
 | A project's Run settings | [light](before-run-settings-light.png) · [dark](before-run-settings-dark.png) | [light](after-run-settings-light.png) · [dark](after-run-settings-dark.png) |
+| System health's machine cards, Disk free | [light](before-disk-card-light.png) · [dark](before-disk-card-dark.png) | [light](after-disk-card-light.png) · [dark](after-disk-card-dark.png) |
+| Disk free with About open | | [light](after-disk-card-about-light.png) · [dark](after-disk-card-about-dark.png) |
 
 ## The row pattern
 
@@ -39,6 +41,22 @@ A setting that isn't one value (Questions, Standing answers, the Manager's answe
 | Stuck lanes: uppercase MINUTES / THEN labels, a full-width select repeating the status | `[20] min [Wake, then ask me]` in the control column. Status: "Not set, so the default runs." or "Set by you. Use the default". Each action's full words are in About |
 | Run settings: Manager, Wave PR, Merging and merge overlaps as stacked forms with grey "Save … setting" buttons | Four rows in a "This project" list: the same pattern, the repo named in About |
 
+## The Disk free card (System health)
+
+The owner, on the same day, of D133's card: "what is this big button, here it should be a detail button with an info
+icon for the detail description". The card had a full-width link button, "/" and "/System/Volumes/Data" listed twice
+with the same numbers (one APFS container), the raw temp path inline, and the low-disk warning text always shown.
+
+| Before | After |
+|---|---|
+| A full-width "What is using the space, and what is safe to clean ›" button | A compact "Details ›" link in the card's header (same route, `#/health/disk`); the sentence is its tooltip and the first line of About |
+| Two rows, "62.8 GB free of 460 GB" for "/" and again for the Data volume | One figure, "62.8 GB free", a bar like Memory's, and one line: "of 460 GB · / and Data volume · your home and temp files". Volumes that read different numbers get a line each |
+| "holds /Users/…, /var/folders/…/T/" inline | "your home and temp files"; every volume with its full paths (home as `~`) is in About |
+| The low-disk warning explanation, always shown | In About, word for word |
+
+The card now has the CPU, Memory and Swap cards' shape: a label, a big figure, a quiet line. The four sit in one row
+(two below 900px, one below 560px).
+
 ## Regenerate
 
 ```bash
@@ -47,3 +65,7 @@ cd app && npm run build && SETTINGS_ROWS_SHOTS=../docs/design/evidence/loomwrigh
 
 That writes `<view>-<theme>.png`. Rename them with an `after-` prefix. The `before` set came from `aa0c37f8` (main,
 after D130) with the first two tests of the same spec.
+
+The Disk free shots come from `e2e/system-health.spec.ts` ("System health's Disk free card…") with
+`HEALTH_SHOTS=<dir>`, which writes `system-health-disk-card[-about]-<theme>.png`; rename with an `after-` prefix. The
+`before` pair came from the first screenshot of that test, run against `11e8b741`'s Health screen.

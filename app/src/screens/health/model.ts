@@ -13,6 +13,9 @@ export const HEALTH_TEST_IDS = {
   swap: "health-swap",
   warnings: "health-warnings",
   diskWarning: "health-disk-warning",
+  diskAbout: "health-disk-about",
+  diskGroup: "health-disk-group",
+  diskVolume: "health-disk-volume",
   disks: "health-disks",
   admission: "health-admission",
   pause: "health-pause",
@@ -172,6 +175,56 @@ export function sourceText(reading: HealthReading): string {
 export function diskWarningText(reading: HealthReading): string {
   if (reading.source === "loomwright") return "A low-disk warning is Loomwright's, at its own level; it shows here when Loomwright raises one.";
   return "A low-disk warning comes from Loomwright's machine-health.sh, which this install doesn't have: Studio shows the numbers only.";
+}
+
+/** D139: the Details link's one-line description, said in the Disk card's info and its tooltip. */
+export const DISK_DETAILS_TEXT = "What is using the space, and what is safe to clean.";
+
+/** A volume by a short name: the APFS Data volume as "Data volume", anything else by its mount. */
+export function volumeName(mount: string): string {
+  return mount === "/System/Volumes/Data" ? "Data volume" : mount;
+}
+
+/** One folder a volume holds, in a few words: the kernel's labels (home, tmp, root) or Loomwright's paths. */
+export function folderWords(folder: string, home: string | undefined): string {
+  const root = home?.replace(/\/+$/, "");
+  if (folder === "home" || (root !== undefined && root !== "" && folder.replace(/\/+$/, "") === root)) return "your home";
+  if (folder === "tmp" || /^\/(private\/)?tmp(\/|$)/.test(folder) || /^\/(private\/)?var\/folders\//.test(folder)) return "temp files";
+  if (folder === "root" || folder === "/") return "the system";
+  return folder;
+}
+
+/** Volumes that read the same free and total (one APFS container), said once, in the reading's order. */
+export interface DiskGroup {
+  readonly free_mb: number;
+  readonly total_mb: number;
+  readonly mounts: readonly string[];
+  readonly holds: readonly string[];
+}
+
+export function diskGroups(disks: HealthReading["disks"]): DiskGroup[] {
+  const groups: { free_mb: number; total_mb: number; mounts: string[]; holds: string[] }[] = [];
+  for (const d of disks) {
+    const g = groups.find((x) => x.free_mb === d.free_mb && x.total_mb === d.total_mb);
+    if (g === undefined) groups.push({ free_mb: d.free_mb, total_mb: d.total_mb, mounts: [d.mount], holds: [...d.holds] });
+    else {
+      g.mounts.push(d.mount);
+      for (const h of d.holds) if (!g.holds.includes(h)) g.holds.push(h);
+    }
+  }
+  return groups;
+}
+
+/** A group's line under the figure: its total, its volumes by short name, and what it holds in a few words. */
+export function diskGroupLine(g: DiskGroup, home: string | undefined, withFree: boolean): string {
+  const names = g.mounts.map(volumeName);
+  const words: string[] = [];
+  for (const h of g.holds) {
+    const w = folderWords(h, home);
+    if (w !== "the system" && !words.includes(w)) words.push(w);
+  }
+  const head = withFree ? `${formatMb(g.free_mb)} free of ${formatMb(g.total_mb)}` : `of ${formatMb(g.total_mb)}`;
+  return `${head} · ${names.join(" and ")}${words.length === 0 ? "" : ` · ${words.join(" and ")}`}`;
 }
 
 /** The OS's memory-pressure word, said as the OS's. */
