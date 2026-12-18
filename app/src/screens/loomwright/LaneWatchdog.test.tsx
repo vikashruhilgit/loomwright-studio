@@ -48,8 +48,10 @@ describe("the overview's stuck lanes", () => {
     fake.route("PUT /automate/lane-watchdog", () => refused(403, "session_refused", "only the owner sets this"));
     mount(fake);
     const section = await screen.findByTestId("loomwright-lane-watchdog");
-    expect(section.textContent).toContain("Stuck lanes, all projects");
-    expect(section.textContent).toContain("across every project; no project has its own");
+    // D130: the row's title is "Stuck lanes"; the machine section's header says it applies to every project, and the
+    // explanation (behind About) still says so in full.
+    expect(section.querySelector("h3")?.textContent).toBe("Stuck lanes");
+    expect(section.querySelector("details.loomwright-about")?.textContent).toContain("across every project; no project has its own");
     // D91: the same period covers a whole run that has gone still, and says so.
     expect(screen.getByTestId("loomwright-lane-watchdog-runs").textContent).toContain("a whole run that has gone still");
     fireEvent.change(await screen.findByTestId("loomwright-lane-watchdog-minutes"), { target: { value: "30" } });

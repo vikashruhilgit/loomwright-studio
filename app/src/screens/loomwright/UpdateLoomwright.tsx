@@ -14,6 +14,7 @@ import { Badge } from "../../components/Badge/Badge";
 import { Button } from "../../components/Button/Button";
 import { cancelUpdateHold, readPluginUpdate, replyProblem, setUnattendedUpdate, startPluginUpdate, startUpdateHold, stopForUpdateHold, usePolledRead } from "./cockpit-api";
 import { cockpitText } from "./cockpit-text";
+import { About } from "./parts";
 import { workspaceLink } from "./route";
 
 export { cockpitText } from "./cockpit-text";
@@ -271,16 +272,21 @@ export function UpdateLoomwright({ api, pollMs, onUpdated }: UpdateLoomwrightPro
           {holdLastText(body.hold.last)}
         </p>
       ) : null}
-      <label className="loomwright-quiet" data-testid="loomwright-update-unattended-label">
-        <input
-          type="checkbox"
-          checked={body.unattended.enabled}
-          disabled={switching}
-          onChange={(e) => void toggleUnattended(e.currentTarget.checked)}
-          data-testid="loomwright-update-unattended"
-        />{" "}
-        Install newer versions on its own, when nothing is running. Studio runs the same two commands as Update Loomwright, installs only a newer version, and notifies you of each one. Off until you turn it on.
-      </label>
+      <div className="loomwright-update-unattended">
+        <label data-testid="loomwright-update-unattended-label">
+          <input
+            type="checkbox"
+            checked={body.unattended.enabled}
+            disabled={switching}
+            onChange={(e) => void toggleUnattended(e.currentTarget.checked)}
+            data-testid="loomwright-update-unattended"
+          />{" "}
+          Install newer versions on its own, when nothing is running
+        </label>
+        <About>
+          <p>Studio runs the same two commands as Update Loomwright, installs only a newer version, and notifies you of each one. Off until you turn it on.</p>
+        </About>
+      </div>
       {noBinary ? (
         <p className="loomwright-problem" data-testid="loomwright-update-nobinary">
           No claude command was found on this Mac, so Studio can't run the update.
@@ -394,10 +400,10 @@ function HoldStatus({ view, blockers, sending, onStop, onCancel }: HoldStatusPro
       {hold.stopped.length === 0 ? null : (
         <p data-testid="loomwright-update-hold-stopped">Resumes after the update: {hold.stopped.map((x) => `${x.run_id} (session #${x.session})`).join(", ")}.</p>
       )}
-      <p className="loomwright-quiet">{HOLD_HOLDS_TEXT}</p>
-      <p className="loomwright-quiet" data-testid="loomwright-update-hold-keeps">
-        {HOLD_KEEPS_RUNNING_TEXT}
-      </p>
+      <About label="What the hold stops, and what keeps running">
+        <p>{HOLD_HOLDS_TEXT}</p>
+        <p data-testid="loomwright-update-hold-keeps">{HOLD_KEEPS_RUNNING_TEXT}</p>
+      </About>
       {installing ? null : (
         <div className="loomwright-ready-foot">
           <Button size="row" variant="ghost" loading={sending === "cancel"} onClick={onCancel} data-testid="loomwright-update-hold-cancel">

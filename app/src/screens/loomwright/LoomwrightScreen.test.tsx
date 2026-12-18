@@ -142,7 +142,11 @@ describe("LoomwrightScreen", () => {
   it("the overview has the stuck-lane watchdog (D87), a machine setting", async () => {
     window.location.hash = "#/loomwright";
     render(<LoomwrightScreen api={kernel().bridge} registry={createCommandRegistry()} pollMs={10} />);
-    expect(screen.getByTestId("loomwright-lane-watchdog").textContent).toContain("Stuck lanes, all projects");
+    // D130: one "This machine" section holds every machine-wide setting, and its header says it applies to every project.
+    const machine = screen.getByTestId("loomwright-machine");
+    expect(within(machine).getByRole("heading", { name: "This machine" })).toBeTruthy();
+    expect(machine.textContent).toContain("Applies to every project");
+    expect(within(machine).getByTestId("loomwright-lane-watchdog").textContent).toContain("Stuck lanes");
   });
 
   it("follows the hash: a deep link opens the workspace's Actions area on its card, and a hash change moves to another tab", async () => {

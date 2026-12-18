@@ -9,7 +9,7 @@ import { Button } from "../../components/Button/Button";
 import { TextField } from "../../components/Input/Input";
 import { safe } from "../settings/model";
 import { readLaneLimit, replyProblem, setLaneLimit, usePolledRead } from "./cockpit-api";
-import { Note } from "./parts";
+import { About, Note } from "./parts";
 import { useOwnerDraft, wholeOrEmpty } from "./ProjectSettings";
 
 /** The limit as a line, with what the kernel last saw in flight. */
@@ -32,10 +32,11 @@ export function LaneLimit({ api, pollMs }: { readonly api: StudioBridge; readonl
   const box = useOwnerDraft<string>(polled);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
-  let body;
+  let now;
+  let body = null;
   if (view === undefined) {
     const latest = read.latest;
-    body = <Note testId="loomwright-lane-limit-state">{latest === undefined || latest.kind === "ok" ? "Reading the lane limit…" : `The lane limit can't be read: ${replyProblem("GET /automate/lane-limit", latest)}.`}</Note>;
+    now = <Note testId="loomwright-lane-limit-state">{latest === undefined || latest.kind === "ok" ? "Reading the lane limit…" : `The lane limit can't be read: ${replyProblem("GET /automate/lane-limit", latest)}.`}</Note>;
   } else {
     const max = view.max;
     const text = box.draft ?? (view.limit.lanes_at_once === null ? "" : String(view.limit.lanes_at_once));
@@ -52,13 +53,17 @@ export function LaneLimit({ api, pollMs }: { readonly api: StudioBridge; readonl
       reload();
     };
     const held = view.seen?.held ?? [];
+    now = (
+      <p className="loomwright-setting-now" data-testid="loomwright-lane-limit-now">
+        {laneLimitLine(view)}
+      </p>
+    );
     body = (
       <>
-        <p data-testid="loomwright-lane-limit-now">{laneLimitLine(view)}</p>
-        <div className="loomwright-queue-start-row">
+        <div className="loomwright-setting-control">
           <TextField label="Lanes at once" hint={`1 to ${max}; empty is no limit.`} inputMode="numeric" value={text} error={value === undefined ? `A whole number from 1 to ${max}, or empty.` : undefined} onChange={(e) => box.edit(e.target.value)} data-testid="loomwright-lane-limit-input" />
-          <Button size="row" variant="secondary" loading={busy} disabled={value === undefined || value === view.limit.lanes_at_once || box.settling} onClick={() => void save()} data-testid="loomwright-lane-limit-save">
-            Save lane limit
+          <Button size="row" variant="secondary" loading={busy} disabled={value === undefined || value === view.limit.lanes_at_once || box.settling} onClick={() => void save()} aria-label="Save lane limit" data-testid="loomwright-lane-limit-save">
+            Save
           </Button>
         </div>
         {held.length === 0 ? null : (
@@ -77,17 +82,20 @@ export function LaneLimit({ api, pollMs }: { readonly api: StudioBridge; readonl
     );
   }
   return (
-    <section id="lane-limit" className="loomwright-group" aria-label="Lanes at once" data-testid="loomwright-lane-limit" data-state={view?.limit.state}>
-      <h3 className="loomwright-label">Lanes at once, all runs</h3>
-      <p className="loomwright-quiet" data-testid="loomwright-lane-limit-help">
-        {LANE_LIMIT_HELP}
-      </p>
+    <section id="lane-limit" className="loomwright-setting" aria-label="Lanes at once" data-testid="loomwright-lane-limit" data-state={view?.limit.state}>
+      <div className="loomwright-setting-text">
+        <h3 className="loomwright-setting-title">Lanes at once</h3>
+        {now}
+      </div>
       {body}
       {problem === null ? null : (
         <p className="loomwright-problem" role="alert" data-testid="loomwright-lane-limit-problem">
           {problem}
         </p>
       )}
+      <About>
+        <p data-testid="loomwright-lane-limit-help">{LANE_LIMIT_HELP}</p>
+      </About>
     </section>
   );
 }

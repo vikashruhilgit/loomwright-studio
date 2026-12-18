@@ -39,7 +39,7 @@ import { RunMetrics } from "./RunMetrics";
 import type { Reply } from "../schedules/model";
 import { agoText, boardStates, matchesSearch, planView, searchTerms, stateWords, timeText } from "./model";
 import type { PlanView } from "./model";
-import { Chevron, Note } from "./parts";
+import { About, Chevron, Note } from "./parts";
 import { AnswerItem } from "./ProjectSettings";
 import { answeredByWords } from "../approvals/QuestionCard";
 import { StartButton, StartNote, useStartContext } from "./PageStart";
@@ -559,7 +559,11 @@ export function BacklogsSection({ workspace, plans: allPlans, board, query, star
       <h3 className="loomwright-label" data-testid="loomwright-backlogs-state">
         {heading}
       </h3>
-      {plans.length === 0 ? null : <p className="loomwright-quiet" data-testid="loomwright-backlogs-legend">{PLAN_BADGE_LEGEND}</p>}
+      {plans.length === 0 ? null : (
+        <About label="What the badges mean">
+          <p data-testid="loomwright-backlogs-legend">{PLAN_BADGE_LEGEND}</p>
+        </About>
+      )}
       {start === undefined ? null : <StartNote ctx={start} />}
       {states === null && plans.length > 0 ? <Note testId="loomwright-backlogs-no-board">{"The backlog report hasn't been read, so items show each plan's own check marks."}</Note> : null}
       {!searching && !all && plans.length > 0 && open.length === 0 ? <Note testId="loomwright-backlogs-none">No plan doc has work still to do.</Note> : null}
