@@ -33,7 +33,7 @@ import { isManagerSlotWrite, setProjectManager } from "../src/loomwright/project
 import { questionAction, questionPayload } from "../src/sessions/owner-question.js";
 import type { OwnerQuestion } from "../src/sessions/owner-question.js";
 import { Store } from "../src/store/index.js";
-import { LIVE_RUN_ID, installRunFiles, makeCheckout } from "./fixtures/loomwright-run-files/harness.js";
+import { LIVE_RUN_ID, installRunFiles, installRunFilesOpen, makeCheckout } from "./fixtures/loomwright-run-files/harness.js";
 import { writeManagerSettings } from "./fixtures/manager-settings.js";
 
 const T0 = new Date("2026-12-06T10:00:00.000Z");
@@ -304,6 +304,10 @@ describe("wakes (the kernel's, never the Manager's loop)", () => {
 
   it("a run that finished after the settings wakes the Manager once, to suggest what runs next", () => {
     allow([], new Date("2026-12-06T00:00:00.000Z"));
+    // D144: the sweep sees the run running first; its finish is what changed since that look.
+    installRunFilesOpen(checkout, "done");
+    wakeManagersOnRunEvents(store, new Date(), CATALOG);
+    resetRunFileSweep();
     installRunFiles(checkout, "done");
     const n = wakeManagersOnRunEvents(store, new Date(), CATALOG);
     const refs = store.prepare("SELECT source_ref FROM event_queue WHERE source_ref LIKE 'lw-manager-run:%'").pluck().all() as string[];

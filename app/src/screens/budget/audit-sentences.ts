@@ -660,6 +660,14 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     const count = lanes === undefined ? "" : ` (${lanes} lane${lanes === 1 ? "" : "s"})`;
     return `The kernel saw run${withText(g("parent_run_id"), " ")}'s lanes change state${count}.`;
   },
+  // D144 (`kernel/src/automate/run-states-seen.ts`): the Manager's run sweep's record of each open run's state, kept so a
+  // park or finish is dated by what the kernel saw, never by a run file's mtime. `{workspace_id, seen_at, open: {<run_id>: <state>}}`.
+  run_states_seen: (p) => {
+    const f = fields(p);
+    const runs = typeof f.open === "object" && f.open !== null && !Array.isArray(f.open) ? Object.keys(f.open as Record<string, unknown>).length : undefined;
+    const count = runs === undefined ? "" : ` (${runs} open run${runs === 1 ? "" : "s"})`;
+    return `The kernel noted where a project's Loomwright runs stand${count}, so it wakes the Manager only for a park or finish that is new.`;
+  },
   // D102 (`kernel/src/sessions/run-login.ts`): a run session failed to sign in with the Mac's Claude login (`cli-login`).
   // `run_login_expired` `{session, run_id, checkout, lane_run, approval_id, card: "raised" | "pending" | "superseded"}`;
   // `run_login_settled` `{approval_id, outcome: "retried" | "left" | "login_works", session, runs}`.
