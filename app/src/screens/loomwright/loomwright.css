@@ -1537,3 +1537,254 @@ button.loomwright-link:focus-visible {
 .loomwright-tell > summary .loomwright-chevron {
   align-self: center;
 }
+
+/* ---- D131: the overview's workspace card ---------------------------------------------------------------------
+   Read top to bottom: the name and its two refresh buttons; the folder; one status line; what runs now (an accent
+   panel, the only tinted block); what needs the owner, one row per signal with its link on the right; then every
+   report, folded. Tokens only, so light and dark follow the theme. */
+.loomwright-row:has(.loomwright-ws-status) {
+  gap: var(--space-3);
+}
+.loomwright-ws-path {
+  margin: calc(-1 * var(--space-2)) 0 0;
+  font-family: var(--type-mono-small-family);
+  font-size: var(--type-mono-small-size);
+  line-height: var(--type-mono-small-line);
+}
+.loomwright-ws-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-family: var(--type-caption-family);
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-line);
+  color: var(--ink-secondary);
+}
+.loomwright-ws-status > li {
+  display: inline-flex;
+  align-items: center;
+}
+/* A small dot between items, drawn, never a typed character a screen reader would read. */
+.loomwright-ws-status > li + li::before {
+  content: "";
+  width: 3px;
+  height: 3px;
+  margin: 0 var(--space-2);
+  border-radius: var(--radius-full);
+  background: var(--ink-tertiary);
+}
+.loomwright-ws-status > li[data-tone="danger"] {
+  color: var(--danger);
+}
+.loomwright-ws-status > li[data-tone="ok"] {
+  color: var(--ok);
+}
+.loomwright-ws-now {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--space-1) var(--space-3);
+  align-items: baseline;
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--accent-soft);
+}
+.loomwright-ws-now > .status {
+  font-family: var(--type-label-family);
+  font-size: var(--type-label-size);
+  line-height: var(--type-label-line);
+  font-weight: var(--type-label-weight);
+  letter-spacing: var(--type-label-tracking);
+  color: var(--ink);
+}
+.loomwright-ws-now[data-state="problem"] {
+  display: block;
+  background: var(--danger-soft);
+}
+.loomwright-ws-now-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.loomwright-ws-run,
+.loomwright-ws-lanes {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--space-2);
+  min-width: 0;
+}
+.loomwright-ws-run-title {
+  font-family: var(--type-body-strong-family);
+  font-size: var(--type-body-strong-size);
+  line-height: var(--type-body-strong-line);
+  font-weight: var(--type-body-strong-weight);
+  text-decoration: none;
+}
+.loomwright-ws-run-title:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.loomwright-ws-run-id {
+  font-family: var(--type-mono-small-family);
+  font-size: var(--type-mono-small-size);
+  line-height: var(--type-mono-small-line);
+}
+.loomwright-ws-section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2);
+}
+.loomwright-ws-section-head > .loomwright-quiet,
+.loomwright-ws-reports > summary > .loomwright-quiet {
+  font-family: var(--type-caption-family);
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-line);
+}
+.loomwright-ws-section-title {
+  margin: 0;
+  font-family: var(--type-body-strong-family);
+  font-size: var(--type-body-strong-size);
+  line-height: var(--type-body-strong-line);
+  font-weight: var(--type-body-strong-weight);
+  color: var(--ink);
+}
+.loomwright-ws-needs {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+.loomwright-ws-signals {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-top: 1px solid var(--hairline);
+}
+.loomwright-ws-signal {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+  gap: var(--space-3);
+  align-items: baseline;
+  padding: var(--space-2) 0;
+  border-bottom: 1px solid var(--hairline);
+}
+.loomwright-ws-sev {
+  justify-self: center;
+  width: 8px;
+  height: 8px;
+  border-radius: var(--radius-full);
+  background: var(--ink-tertiary);
+  transform: translateY(-1px);
+}
+.loomwright-ws-sev[data-severity="attention"] {
+  background: var(--attention);
+}
+.loomwright-ws-sev[data-severity="blocked"] {
+  background: var(--danger);
+}
+.loomwright-ws-signal-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.loomwright-ws-open {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  white-space: nowrap;
+  text-decoration: none;
+}
+.loomwright-ws-open:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.loomwright-ws-arrow {
+  flex: none;
+  transition: transform var(--duration-fast) var(--ease-standard);
+}
+.loomwright-ws-open:hover .loomwright-ws-arrow,
+.loomwright-ws-open:focus-visible .loomwright-ws-arrow {
+  transform: translateX(2px);
+}
+.loomwright-ws-reports > summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2);
+  width: fit-content;
+  cursor: pointer;
+  list-style: none;
+}
+.loomwright-ws-reports > summary::-webkit-details-marker {
+  display: none;
+}
+.loomwright-ws-reports > summary > .loomwright-chevron {
+  align-self: center;
+}
+.loomwright-ws-reports[open] > summary > .loomwright-chevron {
+  transform: rotate(90deg);
+}
+.loomwright-ws-reports > summary:hover > .loomwright-ws-section-title {
+  color: var(--accent);
+}
+.loomwright-ws-reports-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--surface-sunken);
+  font-family: var(--type-caption-family);
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-line);
+}
+.loomwright-ws-report-lines {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.loomwright-ws-report-lines > .loomwright-report[data-tone="quiet"] {
+  color: var(--ink-secondary);
+}
+.loomwright-ws-report-lines > .loomwright-report[data-tone="danger"] {
+  color: var(--danger);
+}
+.loomwright-ws-quiet-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-2);
+}
+.loomwright-ws-quiet-names {
+  display: contents;
+}
+.loomwright-ws-quiet-names > li {
+  list-style: none;
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-full);
+  background: var(--surface);
+  color: var(--ink-secondary);
+}
+@media (prefers-reduced-motion: reduce) {
+  .loomwright-ws-arrow {
+    transition: none;
+  }
+}
+.loomwright-row-name > .loomwright-link {
+  text-decoration: none;
+}
+.loomwright-row-name > .loomwright-link:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}

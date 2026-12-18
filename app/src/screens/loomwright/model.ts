@@ -244,9 +244,9 @@ export function reportFailed(report: Pick<LoomwrightReportState, "status">): boo
 }
 
 /** A report's failure in words: "backlog failed: <reason>". */
-export function reportFailure(report: Pick<LoomwrightReportState, "report" | "status" | "reason">): string {
+export function reportFailure(report: Pick<LoomwrightReportState, "report" | "status" | "reason">, name: string = safe(report.report)): string {
   const word = report.status === "timeout" ? "timed out" : report.status === "unreadable" ? "answered something unreadable" : "failed";
-  return `${safe(report.report)} ${word}: ${report.reason === null ? "no reason recorded" : safe(report.reason)}`;
+  return `${name} ${word}: ${report.reason === null ? "no reason recorded" : safe(report.reason)}`;
 }
 
 /**
@@ -275,8 +275,8 @@ export function staleWords(report: Pick<LoomwrightReportState, "age_seconds"> | 
   return report?.age_seconds == null ? "the last refresh failed" : `the last refresh failed ${agoText(report.age_seconds)}`;
 }
 
-export function reportView(report: LoomwrightReportState, signals: readonly Pick<LoomwrightSignalHit, "report">[]): ReportView {
-  const name = safe(report.report);
+/** `name` is the words the line opens with: the report's own name unless a caller passes its plain name (`plainReportName`). */
+export function reportView(report: LoomwrightReportState, signals: readonly Pick<LoomwrightSignalHit, "report">[], name: string = safe(report.report)): ReportView {
   if (report.running) return { kind: "running", text: `${name}: running` };
   // The count decides first: a failed report has none (`reportCount` is null), so it can only ever show its reason.
   const count = reportCount(report, signals);
@@ -288,7 +288,7 @@ export function reportView(report: LoomwrightReportState, signals: readonly Pick
   }
   if (reportFailed(report)) {
     const stale = report.stale && report.has_result ? ` (stale: ${staleWords(report)}; an earlier good result is kept)` : "";
-    return { kind: "failed", text: `${reportFailure(report)}${stale}` };
+    return { kind: "failed", text: `${reportFailure(report, name)}${stale}` };
   }
   if (report.host_mode_unsafe) return { kind: "never", text: `${name}: not run (unsafe with the host switch on)` };
   return { kind: "never", text: `${name}: no result yet` };
@@ -368,6 +368,74 @@ export function runningText(view: RunningView): string {
   parts.push(...view.sessions);
   if (parts.length === 0) return view.state === "parked" ? "Nothing running (a run is parked)" : "Nothing running";
   return parts.join("; ");
+}
+
+// ---- The overview's workspace card (D131) --------------------------------------------------------------------
+
+/**
+ * A report's name in plain words for the overview card: "automation-profile.get" reads "Automation profile",
+ * "feature-scorecard" reads "Feature scorecard". The kernel name stays the card's `data-report` and tooltip. Pure.
+ */
+export function plainReportName(name: string): string {
+  const words = safe(name)
+    .replace(/\.(get|read|status|list)$/i, "")
+    .split(/[-_.\s]+/)
+    .filter((w) => w !== "");
+  if (words.length === 0) return safe(name);
+  const text = words.join(" ");
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+const RUN_STAMP = /^([a-z][a-z0-9]*(?:-[a-z][a-z0-9]*)*)-(\d{4})-(\d{2})-(\d{2})-(\d{2})(\d{2})(\d{2})$/;
+
+/**
+ * A Loomwright run id as a title the owner reads: "automate-2026-12-17-202218" is "Automate run" started
+ * "20:22, 17 Dec" (the id's stamp is the machine's wall clock). An id in any other shape is its own title, with no
+ * start. Pure.
+ */
+export function runTitle(id: string): { readonly title: string; readonly started: string | null } {
+  const m = RUN_STAMP.exec(id);
+  if (m === null) return { title: safe(id), started: null };
+  const [, kind, y, mo, d, h, mi, se] = m as unknown as [string, string, string, string, string, string, string, string];
+  const at = new Date(Number(y), Number(mo) - 1, Number(d), Number(h), Number(mi), Number(se));
+  const valid = !Number.isNaN(at.getTime()) && at.getMonth() === Number(mo) - 1 && at.getDate() === Number(d) && Number(h) < 24 && Number(mi) < 60 && Number(se) < 60;
+  const name = kind.replace(/-/g, " ");
+  return { title: `${name.charAt(0).toUpperCase()}${name.slice(1)} run`, started: valid ? timeText(at.toISOString()) : null };
+}
+
+/** A lane id ("automate-9-L2") as its parent run and its lane ("L2"); null for an id that is no lane. Pure. */
+export function laneOf(id: string): { readonly run: string; readonly lane: string } | null {
+  const m = /^(.+)-(L[0-9]+)$/.exec(id);
+  return m === null ? null : { run: m[1] as string, lane: m[2] as string };
+}
+
+/** The overview card's reports, folded: the ones worth a line, the quiet ones by age, and the ones with no result. */
+export interface ReportGroups {
+  /** Signals found, failed, stale, or running now: each gets its own line. */
+  readonly surfaced: readonly LoomwrightReportState[];
+  /** Ran fine and found nothing, grouped by how long ago ("4 d ago"), newest group first. */
+  readonly quiet: readonly { readonly age: string; readonly reports: readonly LoomwrightReportState[] }[];
+  /** Never ran (or not run, unsafe with the host switch on). */
+  readonly never: readonly LoomwrightReportState[];
+}
+
+export function reportGroups(reports: readonly LoomwrightReportState[], signals: readonly Pick<LoomwrightSignalHit, "report">[]): ReportGroups {
+  const surfaced: LoomwrightReportState[] = [];
+  const never: LoomwrightReportState[] = [];
+  const quiet = new Map<string, { age: string; seconds: number; reports: LoomwrightReportState[] }>();
+  for (const r of reports) {
+    const view = reportView(r, signals);
+    if (view.kind === "never") never.push(r);
+    else if (view.kind === "ok" && !view.stale && reportCount(r, signals) === 0) {
+      const age = r.age_seconds === null ? "" : agoText(r.age_seconds);
+      const group = quiet.get(age) ?? { age, seconds: r.age_seconds ?? Number.POSITIVE_INFINITY, reports: [] };
+      group.seconds = Math.min(group.seconds, r.age_seconds ?? Number.POSITIVE_INFINITY);
+      group.reports.push(r);
+      quiet.set(age, group);
+    } else surfaced.push(r);
+  }
+  const groups = [...quiet.values()].sort((a, b) => a.seconds - b.seconds).map(({ age, reports: rs }) => ({ age, reports: rs }));
+  return { surfaced, quiet: groups, never };
 }
 
 /**
