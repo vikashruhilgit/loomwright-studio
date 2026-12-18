@@ -64,6 +64,7 @@ describe("D152 picks (pure)", () => {
 
   it("a label holding a comma is one cut; two readings are ambiguous, as Loomwright's _lanes_validate_answers reads them", () => {
     expect(pickOptions(["Keep a, b", "Drop c"], "Keep a, b,Drop c", true)).toEqual({ labels: ["Keep a, b", "Drop c"] });
+    // A whole label wins before any cut, as in Loomwright 18.28.0 `_lanes_validate_answers` (`elif any($labels[]; . == $a)`).
     expect(pickOptions(["a", "b", "a,b"], "a,b", true)).toEqual({ labels: ["a,b"] });
     expect(pickOptions(["a", "b", "a,b", "c"], "a,b,c", true)).toEqual({ error: "ambiguous_option" });
   });

@@ -129,6 +129,9 @@ export function pickOptions(options: readonly string[], given: string | readonly
     }
     return new Set(labels).size === labels.length ? { labels } : { error: "repeated_option" };
   }
+  // A text that is one option's label whole is that option, before any cut is tried: Loomwright 18.28.0's
+  // `_lanes_validate_answers` does the same (`elif any($labels[]; . == $a) then [$a]` precedes `split(",") | cuts`), so
+  // counting the whole text as one more cut here would refuse as ambiguous an answer Loomwright accepts.
   const whole = pickOption(options, given);
   if (!("error" in whole)) return { labels: [whole.label] };
   if (!multiSelect || !given.includes(",")) return whole;
