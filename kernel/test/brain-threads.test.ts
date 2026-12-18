@@ -252,13 +252,13 @@ describe("migration 22: thread_continuity", () => {
   const cols = (store: Store, t: string) => store.prepare<[string], string>("SELECT name FROM pragma_table_info(?)").pluck().all(t);
 
   it("sits directly below 23 (playbook_jobs), 24 (saved_workspaces), 25 (playbook_target_repo), 26 (auth_provider_rejection) and 27 (loomwright_cockpit) and 28 (loomwright_mode_reset, the last migration), creates the two thread tables with their columns, leaves brain_messages and sessions alone, and creates no SQL trigger", () => {
-    expect(migrations.at(-21)).toBe(threadContinuity);
-    expect(migrations.at(-20)).toBe(playbookJobs);
-    expect(migrations.at(-19)).toBe(savedWorkspaces);
-    expect(migrations.at(-18)).toBe(playbookTargetRepo);
-    expect(migrations.at(-17)).toBe(authProviderRejection);
-    expect(migrations.at(-16)).toBe(loomwrightCockpit);
-    expect(migrations.at(-15)).toBe(loomwrightModeReset);
+    expect(migrations.at(-22)).toBe(threadContinuity);
+    expect(migrations.at(-21)).toBe(playbookJobs);
+    expect(migrations.at(-20)).toBe(savedWorkspaces);
+    expect(migrations.at(-19)).toBe(playbookTargetRepo);
+    expect(migrations.at(-18)).toBe(authProviderRejection);
+    expect(migrations.at(-17)).toBe(loomwrightCockpit);
+    expect(migrations.at(-16)).toBe(loomwrightModeReset);
     expect([threadContinuity.version, threadContinuity.name]).toEqual([22, "thread_continuity"]);
     const store = openStore();
     expect(cols(store, "brain_threads")).toEqual(["id", "agent", "title", "summarized_into", "continued_from", "created_at", "updated_at"]);

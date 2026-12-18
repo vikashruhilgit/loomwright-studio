@@ -91,10 +91,10 @@ const columnsOf = (s: Store): string[] => s.prepare<[], string>("SELECT name FRO
 
 describe("migration 25: playbooks.target_repo (AC1)", () => {
   it("is version 25, named playbook_target_repo, below 26 (auth_provider_rejection) and 27 (loomwright_cockpit) and 28 (loomwright_mode_reset, the last migration), and adds one nullable TEXT column with no default, no *_set_by and no trigger", () => {
-    expect(migrations.at(-18)).toBe(playbookTargetRepo);
-    expect(migrations.at(-17)).toBe(authProviderRejection);
-    expect(migrations.at(-16)).toBe(loomwrightCockpit);
-    expect(migrations.at(-15)).toBe(loomwrightModeReset);
+    expect(migrations.at(-19)).toBe(playbookTargetRepo);
+    expect(migrations.at(-18)).toBe(authProviderRejection);
+    expect(migrations.at(-17)).toBe(loomwrightCockpit);
+    expect(migrations.at(-16)).toBe(loomwrightModeReset);
     expect([playbookTargetRepo.version, playbookTargetRepo.name]).toEqual([25, "playbook_target_repo"]);
     expect(store.appliedMigrations().map((m) => [m.version, m.name]).at(-1)).toEqual([43, "requirement_threads"]);
     const cols = columnsOf(store);
@@ -122,7 +122,7 @@ describe("migration 25: playbooks.target_repo (AC1)", () => {
     db.exec("DELETE FROM schema_migrations WHERE version >= 25");
     db.close();
     const rerun = new Store({ dataDir: dir });
-    expect(rerun.appliedMigrations().map((m) => m.version).at(-1)).toBe(42);
+    expect(rerun.appliedMigrations().map((m) => m.version).at(-1)).toBe(43);
     expect(columnsOf(rerun).filter((c) => c === "target_repo")).toEqual(["target_repo"]);
     expect(rerun.prepare("SELECT slug, target_repo FROM playbooks").all()).toEqual([{ slug: "review", target_repo: null }]);
     rerun.close();
