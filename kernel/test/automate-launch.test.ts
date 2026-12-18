@@ -1670,6 +1670,87 @@ describe.skipIf(!notifierGuardInstalled())("the kernel starts the run (AC3, AC4,
     expect(r.store.prepare("SELECT status FROM approvals WHERE id = ?").pluck().get(held.id)).toBe("approved");
   });
 
+  // D140, live (card #231, run automate-2026-12-17-202218): one card relayed L2's LP-RULE-OVR and the AUT-OVERLAP holds of
+  // L3 and L1. Nothing recorded which lane each question was, so once every lane was settled nothing withdrew the card.
+  it("D140: a card relaying several lanes' questions has each part relabelled from its own lane question, records what it relays, and is withdrawn once every one is settled", async () => {
+    const live = JSON.parse(readFileSync(join(import.meta.dirname, "fixtures", "owner-questions", "2026-12-17-run-202218-relays.json"), "utf8")) as {
+      run_id: string;
+      lane_notified: Record<string, { payload: Record<string, unknown> }>;
+      session_740_held: { card_231: { questions: { question: string; header: string; multiSelect: boolean; options: { label: string; description: string }[] }[] } };
+    };
+    const r = await rig();
+    // A Loomwright that answers a held lane's question (18.15.0+) and takes --answered-by (18.28.0+), as live.
+    writeFileSync(join(r.pluginDir, ".claude-plugin", "plugin.json"), '{"name":"loomwright","version":"18.28.0"}\n');
+    const l = await launch(r, "mason");
+    const RUN_ID = live.run_id;
+    const checkout = sessionRow(r, l.runId)?.cwd as string;
+    const laneRun = Number(
+      r.store
+        .prepare("INSERT INTO lane_runs (checkout, parent_run_id, coordinator_session, agent, owner_command, linked_at) VALUES (?, ?, ?, 'mason', '/loomwright:automate --resume automate-2026-12-17-202218', ?)")
+        .run(realpathSync(checkout), RUN_ID, l.runId, START).lastInsertRowid,
+    );
+    const L2 = live.lane_notified["L2_LP-RULE-OVR"]?.payload as { tool_use_id: string; question: string; header: string; options: string[] };
+    r.store
+      .prepare("INSERT INTO events (at, kind, actor, session_id, payload_json) VALUES (?, 'lane_question_notified', 'kernel', ?, ?)")
+      .run(START, l.runId, JSON.stringify({ ...L2, lane_run: laneRun, parent_run_id: RUN_ID }));
+    const asked = live.session_740_held.card_231;
+    const [q1, q2, q3] = asked.questions as [(typeof asked.questions)[number], (typeof asked.questions)[number], (typeof asked.questions)[number]];
+    // The holds as Loomwright lists them; the coordinator's copy of L1's words "Continue in parallel" as "Continue".
+    const holdOf = (lane: string, q: (typeof asked.questions)[number]) => ({ lane, tool_use_id: "scope_hold", question: q.question, header: q.header, asked_at: "2026-12-17T15:14:47Z", options: q.options.map((o) => o.label) });
+    const pending = [{ lane: "L2", tool_use_id: L2.tool_use_id, question: L2.question, header: L2.header, asked_at: START, options: L2.options }, holdOf("L3", q2), holdOf("L1", q3)];
+    const script = (questions: unknown[]): void => {
+      const inbox = JSON.stringify({ schema_version: 1, parent_run_id: RUN_ID, questions }).replace(/'/g, "'\\''");
+      writeFileSync(join(r.pluginDir, "scripts", "automate-lanes.sh"), `#!/bin/bash\ncase "$1" in\n  lane-status) echo '${inbox}' ;;\n  *) exit 1 ;;\nesac\n`);
+    };
+    script(pending);
+    const input = { questions: [q1, q2, { ...q3, options: q3.options.map((o) => (o.label === "Continue in parallel" ? { ...o, label: "Continue" } : o)) }] };
+    await gateOf(l.run)("AskUserQuestion", input);
+    const waiting = (canOf(l.run) as CanUseTool)("AskUserQuestion", input, SIGNAL());
+    const held = await approvalRow(r.store);
+    // Each part offers its own lane question's labels: L1's "Continue in parallel" is back.
+    expect(JSON.parse(held.payload_json).questions[2].options.map((o: { label: string }) => o.label)).toEqual(["Serialize", "Continue in parallel", "Defer to next wave", "Revise"]);
+    const holdKey = (q: (typeof asked.questions)[number]): string => ["2026-12-17T15:14:47Z", q.header, ...q.options.map((o) => o.label)].join("|");
+    expect(events(r.store, "owner_question_relays").map((e) => e.payload)).toEqual([
+      {
+        approval_id: held.id,
+        questions: 3,
+        relays: [
+          { question: 0, lane_run: laneRun, lane: "L2", tool_use_id: L2.tool_use_id },
+          { question: 1, lane_run: laneRun, lane: "L3", tool_use_id: "scope_hold", hold_key: holdKey(q2) },
+          { question: 2, lane_run: laneRun, lane: "L1", tool_use_id: "scope_hold", hold_key: holdKey(q3) },
+        ],
+      },
+    ]);
+    expect(events(r.store, "owner_question_relabeled").map((e) => e.payload)).toEqual([
+      { approval_id: held.id, relabeled: [{ question: 2, lane_run: laneRun, lane: "L1", tool_use_id: "scope_hold", hold_key: holdKey(q3), offered: ["Serialize", "Continue", "Defer to next wave", "Revise"], labels: ["Serialize", "Continue in parallel", "Defer to next wave", "Revise"] }] },
+    ]);
+    // L2 is answered (the Manager's lane wake); L3 and L1 still held: the card stays.
+    const answers = join(lanesRootOf(realpathSync(checkout), RUN_ID), "L2", ".supervisor", "inbox", "answers");
+    mkdirSync(answers, { recursive: true });
+    writeFileSync(join(answers, `${L2.tool_use_id}.json`), JSON.stringify({ answers: { [L2.question]: "honor-rule (Recommended)" }, note: null, source: "human", via: "studio-manager", at: START }));
+    r.store
+      .prepare("INSERT INTO events (at, kind, actor, session_id, payload_json) VALUES (?, 'lane_answered', 'kernel', ?, ?)")
+      .run(START, l.runId, JSON.stringify({ by: "lw-manager", via: "studio-manager", lane_run: laneRun, parent_run_id: RUN_ID, lane: "L2", tool_use_id: L2.tool_use_id, label: "honor-rule (Recommended)", ok: true }));
+    script(pending.slice(1));
+    await notifyLaneQuestions(r.store, { installOf: () => r.pluginDir, now: () => new Date(START) });
+    expect(r.store.prepare("SELECT status FROM approvals WHERE id = ?").pluck().get(held.id)).toBe("pending");
+    // Both holds decided elsewhere (the owner on the Lanes tab): every relayed question is settled, so the card goes.
+    for (const [lane, label] of [["L3", "Serialize"], ["L1", "Continue in parallel"]] as const) {
+      r.store
+        .prepare("INSERT INTO events (at, kind, actor, session_id, payload_json) VALUES (?, 'lane_answered', 'kernel', ?, ?)")
+        .run(START, l.runId, JSON.stringify({ by: "owner", via: "lane-answer", lane_run: laneRun, parent_run_id: RUN_ID, lane, tool_use_id: "scope_hold", label, ok: true }));
+    }
+    script([]);
+    await notifyLaneQuestions(r.store, { installOf: () => r.pluginDir, now: () => new Date(START) });
+    const got = (await waiting) as { behavior: string; message: string };
+    expect(got.behavior).toBe("deny");
+    expect(got.message).toBe(
+      `Every question on this card relayed a lane's question, and each is settled, so Studio withdrew this card: question 1 relayed lane L2's question ${L2.tool_use_id}, already answered with "honor-rule (Recommended)" by lw-manager; question 2 relayed lane L3's question scope_hold, already answered with "Serialize" by owner; question 3 relayed lane L1's question scope_hold, already answered with "Continue in parallel" by owner. The lanes have their answers or no longer ask: don't ask these again and don't run lane-answer for them; read a lane's state again before asking about one that no longer asks.`,
+    );
+    expect(r.store.prepare("SELECT status, decided_by FROM approvals WHERE id = ?").get(held.id)).toEqual({ status: "denied", decided_by: "kernel" });
+    expect(events(r.store, "approval_decided").at(-1)?.payload).toMatchObject({ id: held.id, withdrawn_question: "relayed_lane_questions_settled", relayed_lanes: [{ question: 1, lane: "L2" }, { question: 2, lane: "L3" }, { question: 3, lane: "L1" }] });
+  });
+
   it("S1: a card that mirrors a lane's question reaches that lane through lane-answer, with its note, before the session gets the answer, which tells it so", async () => {
     const r = await rig();
     const l = await launch(r, "mason");

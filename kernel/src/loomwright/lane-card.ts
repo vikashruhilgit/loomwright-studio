@@ -41,6 +41,7 @@ import { MAX_NOTIFICATION_BODY, MAX_NOTIFICATION_TITLE, recordNotification } fro
 import { resolvedPath } from "../protected-paths.js";
 import { ownerQuestionsOf } from "../sessions/owner-question.js";
 import type { OwnerQuestion } from "../sessions/owner-question.js";
+import type { AnsweredBy } from "../approvals/provenance.js";
 import type { Store } from "../store/store.js";
 import { answerLane, answeredBefore, answersScopeQuestion, cardAsks, scopeGateOf, scopeWaitOf, laneCardTargetOf, laneCardsOf, notifiedQuestions } from "./lane-view.js";
 import { mirroredPartsOf } from "./lane-mirror.js";
@@ -504,6 +505,94 @@ async function deliverSplit(store: Store, x: SplitInput): Promise<CardDelivery> 
           body: failed.map((f) => `Question ${f.question} (${f.header}) for lane ${f.lane}: ${f.message.slice(0, 300)}`).join("\n") + "\nAnswer them again on the Loomwright page, Lanes tab, if the lanes still ask.",
         };
   return record(store, approvalId, sessionId, { kind: "split", parent_run_id: r.parent_run_id, parts }, deps.now(), notice);
+}
+
+/** D140: what the kernel did with a session's `lane-answer` call that carried a decided card's answer (`sendRelayedCardAnswer`). */
+export type RelaySent =
+  | { readonly kind: "delivered"; readonly line: string }
+  | { readonly kind: "already_answered"; readonly by: string | null; readonly label: string | null }
+  | { readonly kind: "failed"; readonly message: string };
+
+/** D140: the relay the kernel sends for a session: the lane question its call names, the labels, and the card it carries. */
+export interface CardRelay {
+  readonly lane_run: number;
+  readonly parent_run_id: string;
+  readonly lane: string;
+  readonly tool_use_id: string;
+  readonly labels: readonly string[];
+  readonly approval_id: number;
+  readonly decided_by: string;
+  readonly answered_by: AnsweredBy | undefined;
+  /** The card's questions (0-based) whose answers the call carries. */
+  readonly questions: readonly number[];
+}
+
+/**
+ * D140: send a decided card's answer that a run session tried to relay with its own `lane-answer` (`../sessions/lane-
+ * answer-relay.ts` `relayedCardOf`) through the owner's lane path (`answerLane`), as the card's decider: `--via studio`
+ * for the owner, `--via studio-manager` and (a scope answer on 18.28.0+) `--answered-by` for the Manager, with the card's
+ * note and its `approval_id` on `lane_answered`. Live (run automate-2026-12-17-202218): coordinator 740 relayed the
+ * owner's "Save" on card #233 with its own flags, and Studio credited the Manager. The session's call is denied and told
+ * the outcome (`relaySentNote`). A refusal other than "no longer pending" notifies the owner. Never throws for
+ * Loomwright's sake.
+ */
+export async function sendRelayedCardAnswer(store: Store, sessionId: number, relay: CardRelay, deps: CardDeliveryDeps): Promise<RelaySent> {
+  const r = laneRunById(store, relay.lane_run);
+  if (r === undefined || r.settled_at !== null) return { kind: "failed", message: "the run was closed before the answer could be sent" };
+  const payload = (() => {
+    try {
+      return JSON.parse(getApproval(store, relay.approval_id)?.payload_json ?? "null") as unknown;
+    } catch {
+      return null;
+    }
+  })();
+  const cards = (ownerQuestionsOf(payload) ?? []).filter((_, i) => relay.questions.includes(i));
+  const note = relay.tool_use_id === SCOPE_HOLD_ID ? undefined : cardNote(cards, ownerAnswersOf(store, relay.approval_id)?.notes);
+  const client = clientOf(store, relay.approval_id);
+  const [first] = relay.labels;
+  if (first === undefined) return { kind: "failed", message: "the call carries no answer" };
+  const answered = await answerLane(
+    store,
+    r.checkout,
+    { parent_run_id: relay.parent_run_id, lane: relay.lane, tool_use_id: relay.tool_use_id, label: first, ...(relay.labels.length > 1 ? { labels: relay.labels } : {}), ...(note === undefined ? {} : { note }) },
+    { ...deps, by: relay.decided_by, approvalId: relay.approval_id, ...(client === undefined ? {} : { client }), ...(relay.answered_by === undefined ? {} : { answeredBy: relay.answered_by }) },
+  );
+  if (answered.ok) return { kind: "delivered", line: answered.line };
+  if (answered.error === "question_not_pending") {
+    const before = answeredBefore(store, r.id, relay.lane, relay.tool_use_id, { kept: true, relayed: true });
+    return { kind: "already_answered", by: before?.by ?? null, label: before?.label ?? null };
+  }
+  const message = answered.message.slice(0, 600);
+  try {
+    recordNotification(
+      store,
+      {
+        source: LANE_CARD_SOURCE,
+        title: `The answer on card #${relay.approval_id} didn't reach lane ${relay.lane}`.slice(0, MAX_NOTIFICATION_TITLE),
+        body: `Session ${sessionId} relayed the "${relay.labels.join(" / ")}" answer on card #${relay.approval_id} to lane ${relay.lane} of run ${relay.parent_run_id}; Studio sent it itself, and Loomwright refused it: ${message.slice(0, 400)}. Answer it again on the Loomwright page, Lanes tab, if the lane still asks.`.slice(0, MAX_NOTIFICATION_BODY),
+        sessionId,
+      },
+      deps.now(),
+    );
+  } catch {
+    // The session is still told; a lost notice is not a lost answer.
+  }
+  return { kind: "failed", message };
+}
+
+/** D140: what the session whose `lane-answer` call the kernel sent instead is told (its call's deny text). Pure. */
+export function relaySentNote(relay: Pick<CardRelay, "lane" | "tool_use_id" | "approval_id" | "decided_by">, sent: RelaySent): string {
+  const which = `lane ${relay.lane}'s question ${relay.tool_use_id}`;
+  const whose = relay.decided_by === "owner" ? "the owner's" : `${relay.decided_by}'s`;
+  const head = `kernel_relay: this lane-answer carries ${whose} answer on card #${relay.approval_id}, so Studio sent it to ${which} itself, as ${whose} choice; your command did not run.`;
+  switch (sent.kind) {
+    case "delivered":
+      return `${head} Loomwright took it (${sent.line}). Don't run lane-answer for it again.`;
+    case "already_answered":
+      return `${head} The question was already answered${sent.label === null ? "" : ` ("${sent.label}"${sent.by === null ? "" : `, by ${sent.by}`})`}, so nothing was sent. Don't run lane-answer for it.`;
+    case "failed":
+      return `${head} Loomwright refused it: ${sent.message}. The owner was told. Don't run lane-answer for it.`;
+  }
 }
 
 /** Linked run `id`, settled or not. */
