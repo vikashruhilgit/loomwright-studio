@@ -109,9 +109,9 @@ const PUBLISH: Approval = {
   id: 92,
   requesting_agent: "wright",
   requesting_session: 72,
-  action: "Bash",
-  payload: { tool: "Bash", input: { command: `bash ~/.claude/plugins/loomwright/scripts/automate-helpers.sh meta-publish --paths-from /tmp/tmp.Ab12 --root ${CHECKOUT}` } },
-  display: "Publish .supervisor/requirements/05-tags.md to loomwright-meta (automate-helpers.sh meta-publish)",
+  // The shape a live run's held publish has (docs/evidence/requirements-tab/live.md): a loomwright_step, no display.
+  action: "loomwright_step automate-helpers.sh meta-publish: it sends data off this Mac; it writes to the project's memory branch",
+  payload: { tool: "Bash", input: { command: `bash /Users/owner/.claude/plugins/cache/atelier/loomwright/18.28.0/scripts/automate-helpers.sh meta-publish --paths-from /tmp/tmp.Ab12 --root ${CHECKOUT}` } },
   requested_at: AT,
   status: "pending",
   decision: null,

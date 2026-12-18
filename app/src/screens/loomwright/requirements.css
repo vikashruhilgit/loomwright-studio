@@ -425,6 +425,17 @@
   transform: translateY(2px);
   accent-color: var(--accent);
 }
+.lw-md-details {
+  margin: var(--space-2) 0;
+}
+.lw-md-details > summary {
+  cursor: pointer;
+  color: var(--ink-secondary);
+  width: fit-content;
+}
+.lw-md-details[open] > summary {
+  margin-bottom: var(--space-2);
+}
 .lw-md blockquote {
   padding-left: var(--space-3);
   border-left: 1px solid var(--hairline);
