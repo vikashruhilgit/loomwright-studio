@@ -37,7 +37,7 @@
 // through the feed (`agent_*` events refetch `agents`), never a local edit.
 // Every kernel string is a React text child (invariant 3).
 import { type FormEvent, type KeyboardEvent, type ReactNode, type RefObject, useEffect, useId, useRef, useState } from "react";
-import type { AgentDetailResponse, AgentSetField, McpCapability, McpConnectionKind, RosterEntry, StudioBridge, WorkspaceMismatch, WrightSetField } from "../../api/contract";
+import type { AgentDetailResponse, AgentSetField, DetectedModel, McpCapability, McpConnectionKind, RosterEntry, StudioBridge, WorkspaceMismatch, WrightSetField } from "../../api/contract";
 import { Avatar } from "../../components/Avatar/Avatar";
 import type { AvatarState } from "../../components/Avatar/Avatar";
 import { Badge } from "../../components/Badge/Badge";
@@ -46,6 +46,7 @@ import { formatTokens } from "../../components/Card/Card";
 import { SelectField, TextField } from "../../components/Input/Input";
 import { UsageBadge } from "../../components/UsageBadge";
 import { addAgentWorkspace, archiveAgent, setAgentField, turnAgent } from "./actions";
+import { PickField, effortOptions, modelOptions, useDetectedModels } from "./pickers";
 import { Connectors, type GithubLevel, changeCapabilityGrant, changeGithubGrant, changeMcpGrant, githubLevel, mcpGrantRows } from "./Connectors";
 import {
   CLEAR_VALUE,
@@ -343,8 +344,11 @@ function SetField({
   busy,
   onSet,
   selectRef,
+  models,
 }: {
   readonly fields: readonly AgentSetField[];
+  /** D143: the models this Mac's provider offers, for the Model and Effort values; none: typed fields. */
+  readonly models: readonly DetectedModel[];
   readonly busy: boolean;
   readonly onSet: (field: AgentSetField, value: string) => Promise<boolean>;
   readonly selectRef: RefObject<HTMLSelectElement | null>;
@@ -384,6 +388,18 @@ function SetField({
             </option>
           ))}
         </SelectField>
+      ) : field === "model" || field === "effort" ? (
+        <PickField
+          key={field}
+          label="Value"
+          value={value}
+          onChange={setValue}
+          options={field === "model" ? modelOptions(models) : effortOptions(models, "")}
+          blank={field === "model" ? "Pick a model" : "Pick a level"}
+          extra={clears ? [{ value: CLEAR_VALUE, label: "Clear: no value" }] : []}
+          hint={clears ? `${CLEAR_VALUE} clears it` : undefined}
+          testId="team-set-value"
+        />
       ) : (
         <TextField
           label="Value"
@@ -408,6 +424,7 @@ export function Inspector({ api, agent, avatar, detail, wrightSet, connectors, o
   const selectRef = useRef<HTMLSelectElement>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<Notice>(undefined);
+  const models = useDetectedModels(api);
 
   // On open, focus moves into the inspector: its Set a field control when a command asked for it, else its heading.
   useEffect(() => {
@@ -616,7 +633,7 @@ export function Inspector({ api, agent, avatar, detail, wrightSet, connectors, o
           ) : null}
         </dl>
         {agent.settings_error === null ? null : <p className="team-insp-error">Settings: {agent.settings_error}</p>}
-        <SetField fields={lead ? WRIGHT_SET_FIELDS : CREW_SET_FIELDS} busy={busy} onSet={onSet} selectRef={selectRef} />
+        <SetField fields={lead ? WRIGHT_SET_FIELDS : CREW_SET_FIELDS} busy={busy} onSet={onSet} selectRef={selectRef} models={models ?? []} />
       </Section>
 
       <Section title="Connectors" note="granted per agent" testId="team-insp-connectors">

@@ -8,7 +8,9 @@
 // word in a neutral tone and the time the kernel last recorded it (`updated_at`), never "resets {past time}".
 // An older kernel sends no `updated_at`, and the caption then says the time is unknown.
 import type { BudgetCapState, BudgetUsageCapState } from "../../api/contract";
-import { capStatusView, resetLabel, safe, utilizationPercent } from "./model";
+import { capStatusView, resetLabel, safe, utilizationPercent, windowLabel } from "./model";
+
+export { windowLabel };
 import type { CapStatusView } from "./model";
 
 /** One account's cap entry as `GET /budget/usage` answers it. */
@@ -25,13 +27,15 @@ export function isStale(window: Pick<UsageCapWindow, "resets_at">, now: Date): b
 }
 
 /**
- * The line under a live window's meter: "41% used · resets today 17:00". No utilization reads "usage not reported"
+ * The line under a live window's meter: "41% used · resets today 17:00". No utilization reads "no figure in the last reading"
  * (and the window draws no meter); no reset time reads "no reset time"; a reset the kernel could only recheck reads
  * "reset unknown · rechecked <time>".
  */
 export function capCaption(window: Pick<UsageCapWindow, "utilization" | "resets_at" | "reset_source">, now: Date): string {
   const percent = utilizationPercent(window.utilization);
-  const used = percent === null ? "usage not reported" : `${percent}% used`;
+  // D143: a window's figure comes from the event's own `utilization` or its `unifiedWindows`; none means the kernel's
+  // last reading of this window carried no figure (or no session has run on the account yet).
+  const used = percent === null ? "no figure in the last reading" : `${percent}% used`;
   let reset: string;
   if (window.reset_source === "recheck") reset = window.resets_at === null ? "reset unknown" : `reset unknown · rechecked ${resetLabel(window.resets_at, now)}`;
   else if (window.resets_at === null) reset = "no reset time";
@@ -61,11 +65,50 @@ export function capWindowView(window: UsageCapWindow, now: Date): CapWindowView 
   return { stale: false, status, percent: utilizationPercent(window.utilization), caption: capCaption(window, now) };
 }
 
-/** A provider's display name when the status resource labels it with nothing better (item 18's Settings rule). */
+/** A provider's display name when the status resource labels it with nothing better (item 18's Settings rule; D143 adds the CLI login). */
 const PROVIDER_NAMES: Readonly<Record<string, string>> = {
-  "subscription-token": "personal subscription",
-  "api-key": "API key",
+  "cli-login": "This Mac's Claude login",
+  "subscription-token": "Subscription token",
+  "api-key": "Anthropic API key",
 };
+
+const HOUR_MS = 3_600_000;
+const DAY_MS = 24 * HOUR_MS;
+
+/** D143: how long a window runs, known only from its id: the 5-hour window, and every weekly window. */
+function windowLength(type: string): { readonly ms: number; readonly unit: "hour" | "day"; readonly count: number } | undefined {
+  if (type === "five_hour") return { ms: 5 * HOUR_MS, unit: "hour", count: 5 };
+  if (type === "seven_day" || type.startsWith("seven_day_")) return { ms: 7 * DAY_MS, unit: "day", count: 7 };
+  return undefined;
+}
+
+/**
+ * D143: where now falls in a live window: "day 4 of 7", "hour 2 of 5". Arithmetic on a reset the kernel read and a
+ * length known from the window's id, never an estimate of use. Null when the reset is unknown, past or only a recheck
+ * time, or the length isn't known.
+ */
+export function paceText(window: { readonly rate_limit_type: string; readonly resets_at: string | null; readonly reset_source?: string | null }, now: Date): string | null {
+  const length = windowLength(window.rate_limit_type);
+  // A recheck time is when the kernel looks again, not the window's reset, so no pace is drawn from it.
+  if (length === undefined || window.resets_at === null || window.reset_source === "recheck") return null;
+  const reset = Date.parse(window.resets_at);
+  if (!Number.isFinite(reset) || reset <= now.getTime()) return null;
+  const elapsed = now.getTime() - (reset - length.ms);
+  if (elapsed < 0) return null;
+  const step = length.unit === "hour" ? HOUR_MS : DAY_MS;
+  return `${length.unit} ${Math.min(length.count, Math.floor(elapsed / step) + 1)} of ${length.count}`;
+}
+
+/** D143: the accounts in use first, as they came, then the accounts not in use (`in_use: false`), folded by the screen. */
+export function splitAccounts(cap: BudgetUsageCapState): { readonly live: BudgetUsageCapState; readonly older: BudgetUsageCapState } {
+  return { live: cap.filter((e) => e.in_use !== false), older: cap.filter((e) => e.in_use === false) };
+}
+
+/** D143: the windows the newest event named that have no row of their own (`seven_day_overage_included`), still live. */
+export function extraWindows(entry: UsageCapEntry, now: Date): NonNullable<UsageCapEntry["windows"]>["list"] {
+  const rows = new Set(entry.limits.map((w) => w.rate_limit_type));
+  return (entry.windows?.list ?? []).filter((w) => !rows.has(w.rate_limit_type) && !isStale(w, now));
+}
 
 /**
  * The account shown over a cap entry. `GET /status` labels `account` from the auth provider, so the live store's
@@ -80,9 +123,10 @@ export function capAccountLabel(entry: Pick<UsageCapEntry, "account" | "provider
   return safe(Object.hasOwn(PROVIDER_NAMES, entry.provider) ? (PROVIDER_NAMES[entry.provider] ?? entry.provider) : entry.provider);
 }
 
-/** The note under the windows: only an unexpired `rejected` window parks work. */
-export function capNote(cap: BudgetUsageCapState, now: Date): string {
-  if (cap.length === 0) return "No cap state has been reported yet.";
+/** The note under the windows: only an unexpired `rejected` window parks work. D143: read over the accounts in use. */
+export function capNote(all: BudgetUsageCapState, now: Date): string {
+  const cap = splitAccounts(all).live;
+  if (cap.length === 0) return all.length === 0 ? "No cap state has been reported yet." : "No account in use has a reading yet. Studio learns one when a session runs.";
   const rejected = cap.flatMap((entry) => entry.limits.filter((w) => w.status === "rejected"));
   if (rejected.some((w) => !isStale(w, now))) return "A window is rejected, so sessions wait on the cap until it resets.";
   if (rejected.length > 0) return "A rejected window has ended, so nothing is parked on the cap.";

@@ -3,15 +3,16 @@
 // machine's numbers ("System health · working · load 44/12, swap 2.8 GB"). No threshold ships, so its colour is the
 // kernel word's only, never a judgement of the numbers. The kernel word stays a status ("Kernel: idle") beside it.
 // The kernel word stays the status name ("Kernel: idle"). Dollars, when a usage read has them,
-// are today's estimate and this calendar month so far, always "at API rates" (D24), never a limit.
-// The month is the day of the month (1–31), inside the kernel's 1–90 day ceiling. The budget
-// screen keeps its own 7-day read.
+// are today's estimate and this calendar month so far, always "at API rates" (D24), never a limit; D143 puts both on
+// one icon. The month is the day of the month (1–31), inside the kernel's 1–90 day ceiling. The budget
+// screen keeps its own 7-day read. D143: each budget icon opens its own section of the budget page.
 import type { ReactNode } from "react";
-import type { StatusBody, StudioBridge, ThemePreference } from "../api/contract";
+import type { BudgetUsageCapState, StatusBody, StudioBridge, ThemePreference } from "../api/contract";
 import { formatEstimate } from "../components/formatEstimate";
 import { Glyph } from "../components/Glyph";
 import { actionEnabled, menubarActions } from "../screens/menubar/MenubarHost";
-import { daySeries } from "../screens/budget/model";
+import { daySeries, utilizationPercent } from "../screens/budget/model";
+import { isStale, splitAccounts } from "../screens/budget/cap";
 import { usePreferences } from "../screens/settings/useSettings";
 import { useUsageRead } from "../screens/budget/useUsage";
 import { useLiveStore, useResource } from "../store/react";
@@ -37,12 +38,41 @@ function tokensToday(status: StatusBody | undefined): number | undefined {
   return status.tokens_today.agents.reduce((sum, agent) => sum + (Number.isFinite(agent.counted_tokens) ? agent.counted_tokens : 0), 0);
 }
 
-/** No recorded subscription cap reads as none. A rejected limit is the cap. Anything else is in use. */
-export function weeklyLimitTip(status: StatusBody | undefined): string {
+/**
+ * D143: the in-use account's weekly window, from the usage read when there is one: "Weekly limit · 54% · resets Mon".
+ * Accounts not in use and ended windows are left out. Without a usage read, the live status as before: no recorded cap
+ * reads as none, a rejected limit is the cap, anything else is in use.
+ */
+export function weeklyLimitTip(status: StatusBody | undefined, cap?: BudgetUsageCapState, now: Date = new Date()): string {
+  const weekly = cap === undefined ? undefined : liveWeekly(cap, now);
+  if (weekly !== undefined) {
+    const percent = utilizationPercent(weekly.utilization);
+    const reset = weekly.resets_at === null ? null : resetDay(weekly.resets_at, now);
+    return ["Weekly limit", weekly.status === "rejected" ? "at cap" : percent === null ? null : `${percent}%`, reset === null ? null : `resets ${reset}`].filter((p): p is string => p !== null).join(" · ");
+  }
   if (status === undefined) return "Weekly limit";
   const limits = status.cap_state.flatMap((account) => account.limits);
   if (limits.length === 0) return "Weekly limit · None";
   return limits.some((limit) => limit.status === "rejected") ? "Weekly limit · at cap" : "Weekly limit · in use";
+}
+
+function liveWeekly(cap: BudgetUsageCapState, now: Date): { readonly utilization: number | null; readonly resets_at: string | null; readonly status: string | null } | undefined {
+  for (const entry of splitAccounts(cap).live) {
+    const row = entry.limits.find((w) => w.rate_limit_type === "seven_day" && !isStale(w, now));
+    const listed = entry.windows?.list.find((w) => w.rate_limit_type === "seven_day" && !isStale(w, now));
+    if (row !== undefined) return { utilization: row.utilization ?? listed?.utilization ?? null, resets_at: row.reset_source === "recheck" ? (listed?.resets_at ?? null) : row.resets_at, status: row.status };
+    if (listed !== undefined) return listed;
+  }
+  return undefined;
+}
+
+const DAY_NAMES = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const;
+
+/** The reset as a weekday, or "today"; null when it isn't a date. */
+function resetDay(iso: string, now: Date): string | null {
+  const at = new Date(iso);
+  if (Number.isNaN(at.getTime())) return null;
+  return at.toDateString() === now.toDateString() ? "today" : (DAY_NAMES[at.getDay()] ?? null);
 }
 
 function themeLabel(theme: ThemePreference): string {
@@ -112,8 +142,13 @@ export function Dock({ api, onGo }: DockProps) {
   const figures = usage.read.lastOk === undefined ? undefined : daySeries(usage.read.lastOk.rows, now, monthDays);
   const todayCost = figures?.[0]?.cost ?? null;
   const monthCost = figures === undefined ? null : figures.reduce<number | null>((sum, day) => (day.cost === null ? sum : (sum ?? 0) + day.cost), null);
-  const todayEstimate = todayCost === null ? null : formatEstimate(todayCost);
-  const monthEstimate = monthCost === null ? null : formatEstimate(monthCost);
+  // One icon for both figures, each its own "≈$… at API rates" estimate (D24): "Spend · ≈$2.63 today at API rates · …".
+  const todayEstimate = todayCost === null ? null : formatEstimate(todayCost, " today");
+  const monthEstimate = monthCost === null ? null : formatEstimate(monthCost, " this month");
+  const costTip = todayEstimate === null && monthEstimate === null ? "Spend at API rates" : ["Spend", todayEstimate, monthEstimate].filter((p): p is string => p !== null).join(" · ");
+  const goBudget = (section: "tokens" | "limits" | "spend") => (): void => {
+    window.location.hash = `#/budget/${section}`;
+  };
   const tokenCount = tokensToday(status);
   const health = useHealthSummary(api, connection.state === "live");
 
@@ -146,10 +181,9 @@ export function Dock({ api, onGo }: DockProps) {
         <DockButton tip="Command palette  ⌘K" label="Command palette" onClick={requestPalette} icon={<><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></>} />
       </div>
       <div className="dock-group" role="group" aria-label="Budget">
-        <DockButton tip={tokenCount === undefined ? "Tokens today" : `Tokens today · ${TOKEN_FORMAT.format(tokenCount)}`} label="Tokens today" onClick={() => onGo("budget")} icon={<><path d="M12 2 2 7l10 5 10-5-10-5Z" /><path d="m2 12 10 5 10-5" /><path d="m2 17 10 5 10-5" /></>} />
-        <DockButton tip={weeklyLimitTip(status)} label="Weekly limit" onClick={() => onGo("budget")} icon={<><rect x="3" y="4" width="18" height="18" rx="2" /><path d="M16 2v4M8 2v4M3 10h18" /></>} />
-        <DockButton tip={todayEstimate === null ? "API rates today" : `API rates today · ${todayEstimate}`} label="API rates today" onClick={() => onGo("budget")} icon={API_RATES_ICON} />
-        <DockButton tip={monthEstimate === null ? "API rates this month" : `API rates this month · ${monthEstimate}`} label="API rates this month" onClick={() => onGo("budget")} icon={<path d="M4 20V10M10 20V4M16 20v-6M22 20H2" />} />
+        <DockButton tip={tokenCount === undefined ? "Tokens today" : `Tokens today · ${TOKEN_FORMAT.format(tokenCount)}`} label="Tokens today" onClick={goBudget("tokens")} icon={<><path d="M12 2 2 7l10 5 10-5-10-5Z" /><path d="m2 12 10 5 10-5" /><path d="m2 17 10 5 10-5" /></>} />
+        <DockButton tip={weeklyLimitTip(status, usage.read.lastOk?.cap_state, now)} label="Weekly limit" onClick={goBudget("limits")} icon={<><rect x="3" y="4" width="18" height="18" rx="2" /><path d="M16 2v4M8 2v4M3 10h18" /></>} />
+        <DockButton tip={costTip} label="Spend at API rates" onClick={goBudget("spend")} icon={API_RATES_ICON} />
       </div>
       <div className="dock-end">
         <DockButton tip={`Theme · ${themeLabel(theme)}`} label={`Theme · ${themeLabel(theme)}`} disabled={preferences.prefs === undefined} onClick={nextTheme} icon={themeIcon(theme)} />

@@ -469,3 +469,30 @@
   line-height: var(--type-caption-line);
   cursor: pointer;
 }
+
+/* D143: pickers in place of typed fields. Other… opens a typed field under its select. */
+.team-pick {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.team-pick-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.team-pick-check {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.team-pick-check input {
+  flex: none;
+  margin: 0;
+}

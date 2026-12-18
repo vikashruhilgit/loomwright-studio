@@ -511,13 +511,13 @@ describe("the subscription cap", () => {
   it("each window shows its type, its status badge and 'N% used · resets <time>'", async () => {
     await start();
     expect(windows().map((w) => w.getAttribute("data-window"))).toEqual(["five_hour", "seven_day"]);
-    expect(texts(IDS.capText)).toEqual(["41% used · resets today 17:00", "83% used · resets Mon 2 Nov 09:00"]);
+    expect(texts(IDS.capText)).toEqual(["41% used · resets today 17:00 · hour 3 of 5", "83% used · resets Mon 2 Nov 09:00 · day 5 of 7"]);
     const badges = screen.getAllByTestId(IDS.capStatus).map((el) => el.querySelector(".badge"));
     expect(badges.map((b) => [b?.textContent, b?.getAttribute("data-tone")])).toEqual([
       ["allowed", "ok"],
       ["warning", "attention"],
     ]);
-    expect(within(windows()[0] as HTMLElement).getByRole("img", { name: "41 percent of the five_hour window used" })).toBeTruthy();
+    expect(within(windows()[0] as HTMLElement).getByRole("img", { name: "5-hour session: 41 percent used" })).toBeTruthy();
     expect(screen.getByTestId(IDS.cap).textContent).toContain("No window is rejected, so nothing is parked on the cap.");
   });
 
@@ -570,7 +570,7 @@ describe("the subscription cap", () => {
         ],
       },
     });
-    expect(texts(IDS.capText)).toEqual(["50% used · reset unknown · rechecked today 17:00", "50% used · no reset time", "usage not reported · resets today 17:00"]);
+    expect(texts(IDS.capText)).toEqual(["50% used · reset unknown · rechecked today 17:00", "50% used · no reset time", "no figure in the last reading · resets today 17:00"]);
     expect(within(windows()[2] as HTMLElement).queryByRole("img")).toBeNull();
     expect(within(windows()[0] as HTMLElement).getByRole("img")).toBeTruthy();
   });

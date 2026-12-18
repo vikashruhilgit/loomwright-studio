@@ -56,6 +56,7 @@ import {
   waitingAgents,
 } from "./model";
 import type { AuditFilter } from "./model";
+import { BUDGET_SECTION_HEADINGS, budgetSectionFromHash } from "./model";
 import { heldUsage, holdUsage } from "./last-usage";
 import { HistoryGlyph, Skeleton, WarnGlyph } from "./parts";
 import { setSubtitleState } from "./subtitle-state";
@@ -211,6 +212,23 @@ export function BudgetScreen({ api, registry = commandRegistry, now = () => new 
     const focused = document.activeElement;
     if (focused === null || focused === document.body) root.current?.focus({ preventScroll: true });
   }, [shown]);
+
+  // D143: `#/budget/<section>` (the Dock's icons) scrolls that section into view and focuses its heading, once the
+  // overview has data to show; a hash change while the page is open does the same.
+  const [hash, setHash] = useState(() => window.location.hash);
+  useEffect(() => {
+    const onChange = (): void => setHash(window.location.hash);
+    window.addEventListener("hashchange", onChange);
+    return () => window.removeEventListener("hashchange", onChange);
+  }, []);
+  const section = budgetSectionFromHash(hash);
+  useEffect(() => {
+    if (section === undefined || !shown || view !== "overview") return;
+    const heading = document.getElementById(BUDGET_SECTION_HEADINGS[section]);
+    if (heading === null) return;
+    if (typeof heading.scrollIntoView === "function") heading.scrollIntoView({ block: "start" });
+    heading.focus({ preventScroll: true });
+  }, [section, shown, view]);
 
   // The title bar's count line: the overview's figure for today (once there is usage to count), or the audit view's name.
   const todayTokens = usage === undefined ? null : (daySeries(usage.rows, nowDate)[0]?.counted ?? 0);

@@ -45,6 +45,12 @@ export interface BudgetFixtureOptions {
    * the cap card falls back to the provider's display name.
    */
   readonly statusAccount?: string;
+  /**
+   * D143: the cap as a kernel with this Mac's Claude login in use answers it: that account's week at 54%, with an
+   * extra "overage included" window from the event's `unifiedWindows`, then the old subscription token, not in use,
+   * whose rows ended weeks ago. Default false.
+   */
+  readonly inUseCap?: boolean;
 }
 
 export interface BudgetFixture {
@@ -198,6 +204,39 @@ function makeCap(state: BudgetState, stale: boolean): BudgetUsageResponse["cap_s
   ];
 }
 
+/** D143's cap: this Mac's Claude login in use, the old subscription token folded away. */
+function makeInUseCap(): BudgetUsageResponse["cap_state"] {
+  const now = new Date();
+  const at = (days: number, h: number, m: number): Date => new Date(now.getFullYear(), now.getMonth(), now.getDate() + days, h, m);
+  const weekReset = at(3, 22, 30).toISOString();
+  const read = new Date(now.getTime() - 6 * MINUTE).toISOString();
+  return [
+    {
+      account: "cli-login",
+      provider: "cli-login",
+      in_use: true,
+      limits: [{ rate_limit_type: "seven_day", status: "allowed", resets_at: weekReset, utilization: 0.54, reset_source: null, updated_at: read }],
+      windows: {
+        read_at: read,
+        list: [
+          { rate_limit_type: "seven_day", utilization: 0.54, resets_at: weekReset, status: "allowed" },
+          { rate_limit_type: "seven_day_overage_included", utilization: 0.12, resets_at: weekReset, status: "allowed" },
+        ],
+      },
+    },
+    {
+      account: "subscription-token",
+      provider: "subscription-token",
+      in_use: false,
+      limits: [
+        { rate_limit_type: "five_hour", status: "allowed", resets_at: at(-60, 4, 0).toISOString(), utilization: null, reset_source: null, updated_at: at(-60, 1, 10).toISOString() },
+        { rate_limit_type: "seven_day", status: "allowed_warning", resets_at: at(-30, 9, 0).toISOString(), utilization: 0.89, reset_source: null, updated_at: at(-31, 18, 40).toISOString() },
+      ],
+      windows: null,
+    },
+  ];
+}
+
 /** The first audit id; the log holds 20 events, ids 381 to 400, and a live one is 401. */
 const FIRST_ID = 400;
 
@@ -252,6 +291,7 @@ function makeEvents(state: BudgetState): AuditEvent[] {
 export function budgetFixture(options: BudgetFixtureOptions = {}): BudgetFixture {
   const state = options.state ?? "populated";
   const staleCap = options.staleCap ?? false;
+  const inUseCap = options.inUseCap ?? false;
   const statusAccount = options.statusAccount ?? "personal subscription";
   let rows = makeRows(state, state === "waiting");
   let events = makeEvents(state);
@@ -269,7 +309,7 @@ export function budgetFixture(options: BudgetFixtureOptions = {}): BudgetFixture
     const days = Number(req.query.days ?? 7);
     const oldest = dayOf(days - 1);
     const inWindow = rows.filter((r) => r.day >= oldest);
-    return { status: 200, body: { rows: inWindow, limits: makeLimits(state, rows), cap_state: makeCap(state, staleCap) } satisfies BudgetUsageResponse };
+    return { status: 200, body: { rows: inWindow, limits: makeLimits(state, rows), cap_state: inUseCap ? makeInUseCap() : makeCap(state, staleCap) } satisfies BudgetUsageResponse };
   };
 
   const payloadOf = (e: EventFrame): { agent?: unknown; playbook?: unknown } => (typeof e.payload === "object" && e.payload !== null ? (e.payload as { agent?: unknown; playbook?: unknown }) : {});

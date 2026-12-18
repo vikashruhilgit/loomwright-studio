@@ -6,7 +6,9 @@
 //
 //   GET /budget/usage[?days=]   {rows, limits, cap_state}: tokens per day, agent
 //                               and playbook, every limit against today's use,
-//                               and the subscription cap's windows
+//                               and the subscription cap's windows (D143: each
+//                               account's `in_use`, its `windows` from the event's
+//                               `unifiedWindows`, and each row's figure filled from them)
 //   GET /audit[?kind=&agent=&playbook=&since=&until=&before=&limit=]
 //                               {events, next_before, matching, total}: events,
 //                               newest first, each with the `actor` that did it
@@ -79,6 +81,53 @@ interface CapRow {
   readonly updated_at: string;
 }
 
+/** A row as read, with the event's `unifiedWindows` as stored (migration 006), before it is turned into figures. */
+interface CapRowRead extends CapRow {
+  readonly unified_windows_json: string | null;
+}
+
+/** D143: one window the event's `unifiedWindows` named, with its own figure, reset and status (each null when not sent). */
+export interface CapWindowReading {
+  readonly rate_limit_type: string;
+  readonly utilization: number | null;
+  readonly resets_at: string | null;
+  readonly status: string | null;
+}
+
+/** A window id as the SDK names one (`seven_day`, `seven_day_overage_included`, …); anything else is dropped. */
+const WINDOW_ID = /^[a-z][a-z0-9_]{0,63}$/;
+const WINDOW_STATUS = /^[a-z][a-z_]{0,31}$/;
+
+/**
+ * D143: the windows of one stored `unifiedWindows` (untyped SDK data, invariant 3: read field by field, never trusted).
+ * `utilization` is a fraction 0 to 1 and kept only in that range; `resetsAt` is epoch seconds. A value that is not that
+ * shape reads null; JSON that is not an object of objects reads as no windows. Never throws.
+ */
+export function unifiedWindowsOf(json: string | null): CapWindowReading[] {
+  if (json === null) return [];
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(json);
+  } catch {
+    return [];
+  }
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return [];
+  const out: CapWindowReading[] = [];
+  for (const [type, raw] of Object.entries(parsed as Record<string, unknown>)) {
+    if (!WINDOW_ID.test(type) || typeof raw !== "object" || raw === null || Array.isArray(raw)) continue;
+    const w = raw as Record<string, unknown>;
+    const utilization = typeof w.utilization === "number" && Number.isFinite(w.utilization) && w.utilization >= 0 && w.utilization <= 1 ? w.utilization : null;
+    const resetsAt = typeof w.resetsAt === "number" && Number.isFinite(w.resetsAt) && w.resetsAt > 0 ? new Date(w.resetsAt * 1000) : null;
+    out.push({
+      rate_limit_type: type,
+      utilization,
+      resets_at: resetsAt === null || !Number.isFinite(resetsAt.getTime()) ? null : resetsAt.toISOString(),
+      status: typeof w.status === "string" && WINDOW_STATUS.test(w.status) ? w.status : null,
+    });
+  }
+  return out.sort((a, b) => a.rate_limit_type.localeCompare(b.rate_limit_type));
+}
+
 interface PlaybookRow {
   readonly id: number;
   readonly slug: string;
@@ -145,18 +194,56 @@ function limitsOf(req: ContributedRouteRequest, now: Date): LimitUsage[] {
 /**
  * The cap windows grouped by `account` (which holds the provider id since migration 9), as `readStatus` groups them,
  * each with `updated_at`: when the kernel last recorded it (`GET /status` does not carry it).
+ *
+ * D143, two additions the app's provider panels read:
+ * - A row's `utilization` is the event's top-level figure when it sent one (only past a warning threshold), else the
+ *   same window's figure in that event's `unifiedWindows`, which every event carries (845 of 845 on the owner's Mac,
+ *   2026-12-18). Before this, a row read "usage not reported" while the kernel held its figure.
+ * - `windows`: every window the account's newest event named in `unifiedWindows`, including ones with no row of their
+ *   own (`seven_day_overage_included`), with `read_at`, the time of that event's row.
+ * - `in_use`: whether the account is a provider this kernel's sessions or Loomwright's runs use now (`req.auth`'s
+ *   `inUse` and `runsInUse`), so the app folds an old account's readings instead of mixing them in; `null` when the
+ *   composition wired no auth controls and that is unknown.
  */
-function capStateOf(req: ContributedRouteRequest): { account: string; provider: string; limits: Omit<CapRow, "account">[] }[] {
+function capStateOf(req: ContributedRouteRequest): {
+  account: string;
+  provider: string;
+  in_use: boolean | null;
+  windows: { read_at: string; list: CapWindowReading[] } | null;
+  limits: Omit<CapRow, "account">[];
+}[] {
   const rows = req.store
-    .prepare<[], CapRow>("SELECT account, rate_limit_type, status, resets_at, utilization, reset_source, updated_at FROM cap_state ORDER BY account, rate_limit_type")
+    .prepare<[], CapRowRead>("SELECT account, rate_limit_type, status, resets_at, utilization, reset_source, updated_at, unified_windows_json FROM cap_state ORDER BY account, rate_limit_type")
     .all();
-  const byKey = new Map<string, Omit<CapRow, "account">[]>();
-  for (const { account: key, ...limit } of rows) {
-    const list = byKey.get(key) ?? [];
-    list.push(limit);
-    byKey.set(key, list);
+  const inUse = inUseProviders(req);
+  const byKey = new Map<string, { limits: Omit<CapRow, "account">[]; newest: { at: string; json: string } | null }>();
+  for (const { account: key, unified_windows_json: json, ...limit } of rows) {
+    const entry = byKey.get(key) ?? { limits: [], newest: null };
+    const own = unifiedWindowsOf(json).find((w) => w.rate_limit_type === limit.rate_limit_type);
+    entry.limits.push({ ...limit, utilization: limit.utilization ?? own?.utilization ?? null });
+    if (json !== null && (entry.newest === null || limit.updated_at > entry.newest.at)) entry.newest = { at: limit.updated_at, json };
+    byKey.set(key, entry);
   }
-  return [...byKey].map(([key, limits]) => ({ account: key, provider: key, limits }));
+  return [...byKey].map(([key, { limits, newest }]) => ({
+    account: key,
+    provider: key,
+    in_use: inUse === null ? null : inUse.has(key),
+    windows: newest === null ? null : { read_at: newest.at, list: unifiedWindowsOf(newest.json) },
+    limits,
+  }));
+}
+
+/**
+ * The provider ids this kernel's sessions and Loomwright's runs use now; null (unknown) when the composition wired no
+ * auth controls, or left `runsInUse` absent (`AuthControl`: "Absent: unknown"), so an account runs may use is never
+ * folded away as not in use.
+ */
+function inUseProviders(req: ContributedRouteRequest): Set<string> | null {
+  const auth = req.auth;
+  if (auth === undefined || auth.runsInUse === undefined) return null;
+  const ids = new Set([auth.inUse]);
+  if (typeof auth.runsInUse === "string") ids.add(auth.runsInUse);
+  return ids;
 }
 
 function usage(req: ContributedRouteRequest): Promise<ContributedRouteResponse> {
