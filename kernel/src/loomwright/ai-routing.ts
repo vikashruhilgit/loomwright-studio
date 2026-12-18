@@ -69,7 +69,11 @@ const clip = (v: unknown, max: number): string | null => {
   return s === "" ? null : s;
 };
 /** Loomwright's own name rules: a seat id `[a-z0-9_]+`, a provider `[A-Za-z0-9_-]+`, a model `[A-Za-z0-9._/@+:-]+`. */
-const SEAT_RE = /^[a-z0-9_]{1,64}$/;
+/**
+ * A seat id: lower-case words. "__proto__" matches the pattern but is never one: the ids key plain objects here and
+ * downstream (the write grants, a Save's cells), where that key would set the object's prototype instead of a row.
+ */
+const SEAT_RE = /^(?!__proto__$)[a-z0-9_]{1,64}$/;
 const PROVIDER_RE = /^[A-Za-z0-9_-]{1,64}$/;
 const CELL_RE = /^[A-Za-z0-9_-]{1,64}(:[A-Za-z0-9._/@+:-]{1,128})?$/;
 const MODEL_RE = /^[A-Za-z0-9._/@+:-]{1,128}$/;
