@@ -26,6 +26,7 @@ import { PINNED_COCKPIT_CONTRACTS, resolveCockpitContract } from "../src/loomwri
 import { parseLoomwrightContract } from "../src/loomwright/contract.js";
 import { classifyToolCall, decideToolUse, LOOMWRIGHT_STEP_ACTION } from "../src/sessions/policy.js";
 import { SessionManager } from "../src/sessions/index.js";
+import { publishHeld } from "../src/loomwright/requirement-threads.js";
 import { Store } from "../src/store/index.js";
 import { fakeSessions, makePluginDir, startParams, stubProvider } from "./session-fakes.js";
 
@@ -355,6 +356,38 @@ describe("end to end: a flagged step in a real session is held as one approval c
     const actions = store.prepare("SELECT action FROM approvals").pluck().all() as string[];
     expect(actions).toHaveLength(1);
     expect(actions[0]).toMatch(/^loomwright_step setup-statusline\.sh/);
+    await manager.stopAll();
+  });
+});
+
+describe("D135: the Requirements tab's publish, released only as a held step", () => {
+  it("a released meta-publish is held as one card in a real session; the manager refuses a release nothing holds", async () => {
+    const store = new Store({ dataDir: join(tmp, "data") });
+    stores.push(store);
+    const plugin = makePluginDir(tmp);
+    const script = join(plugin, "scripts", "automate-helpers.sh");
+    writeFileSync(script, "#!/bin/bash\nexit 0\n");
+    chmodSync(script, 0o755);
+    const fakes = fakeSessions();
+    const manager = new SessionManager({ store, authProvider: stubProvider(), loomwrightPath: plugin, stopGraceMs: 10, baseEnv: { PATH: "/usr/bin" } }, fakes.deps);
+    const base = { allowedTools: ["Bash"], allowedBashPrefixes: [], loomwrightScripts: ["automate-helpers.sh"] };
+    // A release the same policy does not hold is refused before any row.
+    await expect(manager.startSession(startParams(tmp, { policy: { ...base, releasedLoomwrightSubcommands: [{ script: "automate-helpers.sh", subcommand: "meta-publish" }] } }))).rejects.toMatchObject({ code: "invalid_params" });
+    const policy = publishHeld({ ...base, heldLoomwrightSteps: [{ script: "automate-helpers.sh", except: ["backlog", "item-state"], why: "egress" }] });
+    const handle = await manager.startSession(startParams(tmp, { policy }));
+    await vi.waitFor(() => expect(manager.getSession(handle.id)?.status).toBe("running"));
+    const hook = fakes.calls[0]!.options.hooks?.PreToolUse?.[0]?.hooks[0] as HookCallback;
+    const gate = async (command: string) => {
+      const input = { hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: { command }, tool_use_id: "toolu_1", session_id: "s", transcript_path: "/dev/null", cwd: tmp } as unknown as HookInput;
+      return ((await hook(input, "toolu_1", { signal: new AbortController().signal })) as { hookSpecificOutput: { permissionDecision: string; permissionDecisionReason: string } }).hookSpecificOutput;
+    };
+    const held = await gate(`bash ${script} meta-publish --paths-from ${join(tmp, "p.txt")} --root ${tmp}`);
+    expect(held.permissionDecision).toBe("deny");
+    expect(held.permissionDecisionReason).toMatch(/^approval_required: held as approval \d+/);
+    expect(store.prepare("SELECT action FROM approvals").pluck().all()).toEqual(["loomwright_step automate-helpers.sh meta-publish: egress"]);
+    // Every other refused subcommand stays refused, with no card.
+    expect((await gate(`bash ${script} trail-pr`)).permissionDecisionReason).toMatch(/^bash_prefix_not_allowed/);
+    expect(store.prepare("SELECT count(*) FROM approvals").pluck().get()).toBe(1);
     await manager.stopAll();
   });
 });

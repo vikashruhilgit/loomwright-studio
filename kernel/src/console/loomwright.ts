@@ -86,6 +86,7 @@
 // (`kernel/test/feature-seams.test.ts` pins the module graph).
 import type { BaseEnv } from "../auth/types.js";
 import type { ContributedRoute, ContributedRouteRequest, ContributedRouteResponse, DueWorkFn } from "../features/contribution.js";
+import { registerRequirementRelay } from "../loomwright/requirement-threads.js";
 import { isKillSwitchEngaged } from "../api/kill-switch.js";
 import type { DueWorkContext, EventSessions, LoomwrightInstallSettings } from "../loop/types.js";
 import { resolveLoomwrightInstall } from "../loomwright/active-install.js";
@@ -349,6 +350,8 @@ export function registerLoomwrightCockpit(store: Store, deps: LoomwrightCockpitD
   });
   const engine: Engine = { store, deps, reports, actions, resolveInstall, signalsSeen: new Map(), overlapReads: { lanes: new SlowReads(), pr: new SlowReads() } };
   ENGINES.set(store, engine);
+  // D135: an owner decision on a Requirements conversation's card continues that conversation on this engine.
+  const unregisterRelay = registerRequirementRelay(store, () => cockpitEngineFor(store));
   const unregisterTools = registerCockpitToolEngine(store, {
     overview: () => listSavedWorkspaces(store).map((ws) => overviewRow(engine, ws, undefined, { bodies: cachedReportBodies(store, ws) })),
     workspace: (id) => {
@@ -405,6 +408,7 @@ export function registerLoomwrightCockpit(store: Store, deps: LoomwrightCockpitD
     }
     unregisterTools();
     unregisterReadiness();
+    unregisterRelay();
   };
 }
 
@@ -449,6 +453,22 @@ function withEngine(handler: (engine: Engine, req: ContributedRouteRequest) => P
   return async (req) => {
     const engine = ENGINES.get(req.store);
     return engine === undefined ? UNAVAILABLE : handler(engine, req);
+  };
+}
+
+/**
+ * D135: the cockpit's action deps for `store` and its meta-mirror fetch by workspace id, for the Requirements part
+ * (`./requirements.ts`): the same engine, never a second one. `undefined` with no engine (the `studio` CLI).
+ */
+export function cockpitEngineFor(store: Store): { readonly actions: CockpitActionDeps; readonly metaFetch: (workspaceId: number) => void } | undefined {
+  const engine = ENGINES.get(store);
+  if (engine === undefined) return undefined;
+  return {
+    actions: engine.actions,
+    metaFetch: (workspaceId) => {
+      const ws = getSavedWorkspace(store, workspaceId);
+      if (ws !== undefined) metaFetchOf(engine, ws)?.catch(() => undefined);
+    },
   };
 }
 

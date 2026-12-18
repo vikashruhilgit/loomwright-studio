@@ -12,6 +12,8 @@
 //                                                        one parallel run's Lanes page and the lane it opens on (no
 //                                                        run: what runs now, then the finished runs)
 //   #/loomwright/<workspace id>/queue                    lq5: the live or parked run's queue and the run queue
+//   #/loomwright/<workspace id>/requirements[?thread=<id>]  D135: requirement files and /product-owner conversations,
+//                                                        and the conversation that opens
 //
 // `<workspace id>` is a saved workspace's id (`SavedWorkspace.id`, a positive integer). Every segment and query
 // value is URL-encoded by `actionLink` and decoded here. A hash this screen can't read is the overview, so a
@@ -19,7 +21,7 @@
 // looks up in the resolved contract; nothing here runs anything.
 
 /** The project tabs and the Actions area, in the order the tab strip shows them. */
-export const LOOMWRIGHT_TABS = ["backlog", "runs", "automate-runs", "queue", "lanes", "run-settings", "ai-routing", "cleanup", "setup", "insights", "actions"] as const;
+export const LOOMWRIGHT_TABS = ["backlog", "requirements", "runs", "automate-runs", "queue", "lanes", "run-settings", "ai-routing", "cleanup", "setup", "insights", "actions"] as const;
 
 export type LoomwrightTab = (typeof LOOMWRIGHT_TABS)[number];
 

@@ -11,6 +11,7 @@ import { ActionsArea } from "./ActionsArea";
 import { AiRoutingTab } from "./AiRoutingTab";
 import { AutomateRunsTab } from "./AutomateRunsTab";
 import { BacklogTab } from "./BacklogTab";
+import { RequirementsTab } from "./RequirementsTab";
 import { CleanupTab } from "./CleanupTab";
 import { InsightsTab } from "./InsightsTab";
 import { LanesTab } from "./LanesTab";
@@ -54,6 +55,7 @@ interface TabEntry {
 /** The project tabs (lq5 adds Queue and Run settings), then the Actions area: the strip's entries, in order. */
 export const PROJECT_TABS: readonly TabEntry[] = Object.freeze([
   { id: "backlog", label: "Backlog", Component: BacklogTab },
+  { id: "requirements", label: "Requirements", Component: RequirementsTab },
   { id: "runs", label: "Runs", Component: RunsTab },
   { id: "automate-runs", label: "Automate runs", Component: AutomateRunsTab },
   { id: "queue", label: "Queue", Component: RunQueueTab, noSearch: true },
