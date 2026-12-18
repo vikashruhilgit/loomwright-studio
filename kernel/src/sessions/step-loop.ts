@@ -367,7 +367,7 @@ function displayOf(run: LaneRunRow, loop: StepLoop, message: ReturnType<typeof l
   ];
   const tail = [
     loop.chain === "failed"
-      ? "Approve (Resume it): the kernel queues one resume of the run's coordinator. Merge first any pull request the report says the run waits on."
+      ? "Approve (Resume it): the kernel queues one resume of the run's coordinator. Do first whatever the report above says the run waits on."
       : "Approve (Resume it): the kernel queues one resume of the run's coordinator. The lines above are the step's report to its coordinator (Loomwright's words), which no coordinator acted on.",
     "Deny (Leave it): the run stays as it is, on the Tasks page, and nothing more is asked about this step. To retire the run, use Retire on its card there.",
   ];

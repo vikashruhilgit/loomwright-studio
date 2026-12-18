@@ -329,7 +329,7 @@ function displayOf(run: LaneRunRow, doc: WakeDoc, minutes: number, period: numbe
     `Lanes: ${lanes}`,
   ];
   const tail = [
-    "Approve: the kernel queues one resume of the run's coordinator (merge first any pull request it says the run waits on). The launch checks the run again.",
+    "Approve: the kernel queues one resume of the run's coordinator (do first whatever its message above says it waits on). The launch checks the run again.",
     "Deny: the run is left as it is, and nothing more is asked about this stop.",
     "To answer the coordinator in words, use Reply on the run's card in Tasks.",
   ];
