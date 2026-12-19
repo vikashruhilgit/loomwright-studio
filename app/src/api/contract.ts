@@ -1986,10 +1986,39 @@ export interface BudgetCapWindowReading {
   readonly status: string | null;
 }
 
+/**
+ * D160: why a session started. `unknown` is a session from before the kernel recorded it (or a budget row with no
+ * session); the kernel never backfills one.
+ */
+export type BudgetStartReason = "owner_chat" | "playbook_trigger" | "run_work" | "coordinator_wake" | "manager_check" | "message" | "other" | "unknown";
+
+/** D160: one start reason's use over a window. `cost_estimate_usd` is an "≈ at API rates" estimate only (D24). */
+export interface BudgetStartReasonRow {
+  /** A `BudgetStartReason`; a later kernel's kind reads as text. */
+  readonly reason: string;
+  /** The kernel's coordination (wakes, Manager checks, messages), not work the owner asked for. */
+  readonly overhead: boolean;
+  readonly sessions: number;
+  readonly counted_tokens: number;
+  readonly cache_read_tokens: number;
+  readonly cost_estimate_usd: number | null;
+}
+
+/** D160: a window's rows, in the kernel's order, then its overhead and total counted tokens. */
+export interface BudgetStartReasonWindow {
+  readonly first_day: string;
+  readonly last_day: string;
+  readonly rows: readonly BudgetStartReasonRow[];
+  readonly overhead_tokens: number;
+  readonly counted_tokens: number;
+}
+
 export interface BudgetUsageResponse {
   readonly rows: readonly BudgetUsageRow[];
   readonly limits: readonly BudgetLimitUsage[];
   readonly cap_state: BudgetUsageCapState;
+  /** D160: where the tokens went, today and the 7 local days to today. Optional: an older kernel sends none. */
+  readonly start_reasons?: { readonly today: BudgetStartReasonWindow; readonly week: BudgetStartReasonWindow };
 }
 
 export interface AuditQuery {

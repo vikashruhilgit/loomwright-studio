@@ -231,7 +231,7 @@ async function runTurn(deps: RequirementThreadDeps, thread: RequirementThreadRow
   }
   let handle: SessionHandle;
   try {
-    handle = await deps.actions.sessions.startSession({ ...shape.params, prompt, ...(continueFrom === null ? {} : { continueFrom }) });
+    handle = await deps.actions.sessions.startSession({ ...shape.params, prompt, ...(continueFrom === null ? {} : { continueFrom }), startReason: { kind: "owner_chat", detail: { via: "requirements" } } });
   } catch (err) {
     const code = typeof (err as { code?: unknown }).code === "string" ? `${(err as { code: string }).code}: ` : "";
     const message = `${code}${errorMessage(err)}`;

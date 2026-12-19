@@ -340,6 +340,7 @@ describe("handleAutomateRun starts one run session (AC3)", () => {
       expect(u.starts).toEqual([
         {
           agent: "mason",
+          startReason: { kind: "run_work", detail: { run_kind: "backlog" } },
           prompt: `/loomwright:automate --backlog ${u.backlog} --inline-phases`,
           // The calling session's model (the playbook version's), never the crew member's settings model.
           model: PLAYBOOK_MODEL,

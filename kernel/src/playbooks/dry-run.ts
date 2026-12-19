@@ -96,6 +96,7 @@ import type { DedupeKeyResult } from "./runs.js";
 import { PlaybookError, getPlaybook, linkedTriggerOf, refuseIfOwnerTurnedOff } from "./store.js";
 import type { PlaybookRow } from "./store.js";
 import type { PlaybookPart } from "./types.js";
+import { playbookStartReason } from "../sessions/start-reason.js";
 
 export const DRY_RUN_TOOL_NAME = "kernel_playbook_dry_run";
 
@@ -637,6 +638,7 @@ const dryRunTool = defineTool({
             ...(plan === undefined ? {} : { forceDraft: true }),
             playbook: row.id,
             playbookVersion: row.version,
+            startReason: playbookStartReason(row.id, { dry_run: true }),
           });
           phase = "started";
           return finishRun(ctx, row, trigger, handle, fit, plan?.poll);

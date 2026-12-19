@@ -7,7 +7,7 @@
 // `kernel/test/gui-budget-audit.test.ts`; the built app by `e2e/budget.spec.ts`.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { ApiRequest, ApiResult, AuditEvent, BudgetCapState, BudgetLimitUsage, BudgetUsageResponse, BudgetUsageRow, PlaybookListing, RosterEntry, StatusBody } from "../../api/contract";
+import type { ApiRequest, ApiResult, AuditEvent, BudgetCapState, BudgetStartReasonRow, BudgetStartReasonWindow, BudgetLimitUsage, BudgetUsageResponse, BudgetUsageRow, PlaybookListing, RosterEntry, StatusBody } from "../../api/contract";
 import { createCommandRegistry } from "../../commands/registry";
 import type { CommandRegistry } from "../../commands/registry";
 import { fakeBridge, ok } from "../../store/fake-bridge";
@@ -1138,5 +1138,51 @@ describe("the ⌘K commands", () => {
     await waitFor(() => expect(screen.getByTestId(IDS.summary).textContent).toContain("last known"));
     expect(command(kernel, "budget.open-audit").enabled?.()).toBe(false);
     expect(command(kernel, "budget.show-refused").enabled?.()).toBe(false);
+  });
+});
+
+// ---- D160: where the tokens went --------------------------------------------------------------------------------
+
+describe("Where the tokens went (D160)", () => {
+  const reasonWindow = (rows: BudgetStartReasonRow[], first: string): BudgetStartReasonWindow => {
+    const counted = rows.reduce((n, r) => n + r.counted_tokens, 0);
+    return { first_day: first, last_day: "2026-10-30", rows, overhead_tokens: rows.filter((r) => r.overhead).reduce((n, r) => n + r.counted_tokens, 0), counted_tokens: counted };
+  };
+  const reason = (r: string, overhead: boolean, counted: number, sessions: number, cost: number | null): BudgetStartReasonRow => ({ reason: r, overhead, sessions, counted_tokens: counted, cache_read_tokens: 0, cost_estimate_usd: cost });
+  const withReasons = (): BudgetUsageResponse => ({
+    ...populatedUsage(),
+    start_reasons: {
+      today: reasonWindow([reason("coordinator_wake", true, 1_851_000, 2, 9.25), reason("run_work", false, 1_000, 1, 1), reason("manager_check", true, 50_000, 1, 0.25)], "2026-10-30"),
+      week: reasonWindow([reason("owner_chat", false, 900_000, 40, 6), reason("coordinator_wake", true, 125_000_000, 132, 900), reason("unknown", false, 10, 1, null)], "2026-10-24"),
+    },
+  });
+
+  it("shows today's tokens by why each session started, work first and overhead apart, tokens before the one estimate", async () => {
+    await start({ usage: withReasons() });
+    const rows = screen.getAllByTestId(IDS.reasonRow);
+    expect(rows.map((r) => r.dataset.reason)).toEqual(["run_work", "coordinator_wake", "manager_check"]);
+    expect(rows.map((r) => r.dataset.overhead ?? null)).toEqual([null, "true", "true"]);
+    expect(rows[1]?.dataset.firstOverhead).toBe("true");
+    expect(rows[1]?.textContent).toContain("Coordinator wakes");
+    expect(rows[1]?.textContent).toContain("1,851,000");
+    expect(rows[1]?.textContent).toContain("≈$9.25 at API rates");
+    expect(rows[1]?.textContent?.indexOf("1,851,000")).toBeLessThan(rows[1]?.textContent?.indexOf("≈$9.25") ?? -1);
+    expect(screen.getByTestId(IDS.reasonOverhead).textContent).toBe("Overhead (wakes, Manager checks, messages): 1,901,000 tokens, 100% of 1,902,000.");
+  });
+
+  it("switches to this week, where sessions from before the record read Not recorded", async () => {
+    await start({ usage: withReasons() });
+    fireEvent.click(within(screen.getByTestId(IDS.reasonWindow)).getByText("This week"));
+    const rows = screen.getAllByTestId(IDS.reasonRow);
+    expect(rows.map((r) => r.dataset.reason)).toEqual(["owner_chat", "unknown", "coordinator_wake"]);
+    expect(rows[1]?.textContent).toContain("Not recorded");
+    expect(rows[1]?.textContent).not.toContain("at API rates");
+    expect(screen.getByTestId(IDS.reasonOverhead).textContent).toContain("99% of 125,900,010");
+  });
+
+  it("is left out for an older kernel that sends no start reasons", async () => {
+    await start();
+    expect(screen.queryByTestId(IDS.reasonTable)).toBeNull();
+    expect(screen.queryByTestId(IDS.reasonOverhead)).toBeNull();
   });
 });

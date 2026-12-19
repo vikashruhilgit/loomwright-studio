@@ -233,6 +233,17 @@
 .budget-c-day {
   width: 190px;
 }
+/* D160: the work/overhead split in "Where the tokens went". */
+.budget-seg {
+  display: flex;
+  gap: var(--space-1);
+}
+.budget-table tbody tr[data-first-overhead="true"] td {
+  border-top: 2px solid var(--hairline);
+}
+.budget-reason-est {
+  display: block;
+}
 .budget-c-cache {
   width: 190px;
 }

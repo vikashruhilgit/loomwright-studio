@@ -1275,6 +1275,8 @@ async function runCommand(deps: CockpitActionDeps, target: CockpitTarget, action
       // 28p: a run-policy command carries the repo's claim holder, as 28g's playbook run does, so a later session of
       // either kind can continue the run (Loomwright refuses `claim_holder_not_in_session` otherwise).
       ...(runsUnderRunPolicy(effectOfStart(action, envelope.args)) && typeof target.workspace.repo === "string" ? { claimHolder: studioClaimHolder(target.workspace.repo, hostname()) } : {}),
+      // D160: a cockpit command the owner ran (or its continuation) is run work.
+      startReason: { kind: "run_work", detail: { via: "cockpit_command", command: action.name, ...(cont === undefined ? {} : { continues: cont.continueFrom }) } },
     });
   } catch (err) {
     // An admission refusal (budget, cap), a Loomwright refusal (no install, unreadable scripts) or any other: no session.

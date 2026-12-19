@@ -343,6 +343,7 @@ describe("handleAutomateRun starts the review-pr and merge-parked sessions", () 
     expect(r.starts).toEqual([
       {
         agent: "mason",
+        startReason: { kind: "run_work", detail: { run_kind: "review_pr" } },
         prompt: FIX_PROMPT,
         model: PLAYBOOK_MODEL,
         permissionMode: "acceptEdits",

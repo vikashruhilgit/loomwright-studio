@@ -135,7 +135,8 @@ import { deadLockOf, releaseKernelLock } from "../loomwright/run-lock.js";
 import { discardRunningIn } from "./discard-guard.js";
 import { RUN_QUEUE_RECHECK_MS, RUN_QUEUED, checkoutBusy, queueGate } from "./run-queue.js";
 import { committedReads } from "../loomwright/run-state-checkout.js";
-import { wakeReasonNote } from "../loomwright/coordinator-wake.js";
+import { wakeReasonNote, wakeStartReason } from "../loomwright/coordinator-wake.js";
+import type { StartReason } from "../sessions/start-reason.js";
 import { pageRunRefusal } from "../loomwright/project-crew.js";
 import { declaredCheckWords, readDeclaredChecks, unrunnableDeclaredChecks } from "./declared-checks.js";
 import type { DeclaredChecksRead } from "./declared-checks.js";
@@ -1197,6 +1198,15 @@ async function startRun(ctx: EventContext, run: Run, queuedContinuation?: Contin
   // so the owner's latest value applies to a resume or continuation too. A page run has no playbook: no scope set.
   const claimOff = played === undefined ? undefined : claimOffOf(store, played.playbook);
   const claimOwners = claimOff === undefined ? {} : { claimOwners: CLAIM_OFF_OWNERS };
+  // D160: why this session starts. A wake's resume names the wake's keys and owners; every other launch is run work.
+  const startReason: StartReason =
+    continuation === undefined && run.kind === "resume" && run.coordinator_wake !== undefined
+      ? wakeStartReason(store, ctx.event.id, run.coordinator_wake, run.run_id, {
+          ...(run.wake_step === undefined ? {} : { wake_step: run.wake_step }),
+          ...(run.wake_recovery === undefined ? {} : { wake_recovery: run.wake_recovery }),
+          ...(run.wake_continue === undefined ? {} : { wake_continue: run.wake_continue }),
+        })
+      : { kind: "run_work", detail: { run_kind: run.kind, ...("run_id" in run && typeof run.run_id === "string" ? { run_id: run.run_id } : {}), ...(continuation === undefined ? {} : { via: "continue", continues: continuation.session }) } };
   try {
     handle = resumeInterrupted && continuation !== undefined
       ? await sessions.resumeSession(continuation.session, { prompt, permissionMode: settings.permissionMode, cwd: checkout, policy, ...playbookOf, ...playbookVersion, claimHolder, ...claimOwners })
@@ -1215,6 +1225,7 @@ async function startRun(ctx: EventContext, run: Run, queuedContinuation?: Contin
       authUse: "run",
       ...(taskId === null ? {} : { task: taskId }),
       ...(continuation === undefined ? {} : { continueFrom: continuation.session }),
+      startReason,
     });
   } catch (err) {
     if (isLoomwrightRefusal(err)) return skip(`loomwright_unresolved: ${err.code}: ${err.message}`);

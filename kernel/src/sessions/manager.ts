@@ -69,6 +69,7 @@ import { laneAnswerRelayOf, optoutRelayDenial, recordLaneAnswerRelay, relayedCar
 import { QUESTION_NOTICE_DEFER_MS, managerAnswersInAutoMode } from "../automate/question-routing.js";
 import type { LaneAnswerRelay } from "./lane-answer-relay.js";
 import { ownerHoldText } from "../approvals/hold.js";
+import { storedStartReason } from "./start-reason.js";
 import { recordNotification } from "../notifications/record.js";
 import {
   KILL_GROUP_DEADLINE_MS,
@@ -1244,6 +1245,8 @@ export class SessionManager {
     if (!isNonEmptyString(params.prompt)) throw new SessionError("invalid_params", "prompt is required");
     if (params.task !== undefined && !Number.isInteger(params.task)) throw new SessionError("invalid_params", "task must be an integer id");
     this.#checkPlaybookParams(params);
+    // D160: a malformed start reason is refused here, before admission or any row.
+    storedStartReason(params.startReason);
     const policy = checkPolicy(params.policy);
     // A continuation (`continueFrom`): the earlier session's checks, before Loomwright, admission or any row.
     const from = params.continueFrom === undefined ? undefined : this.#continuableRow(params);
@@ -4059,10 +4062,11 @@ export class SessionManager {
     at: string,
     auth: AuthProvider = this.#auth,
   ): number {
+    const reason = storedStartReason(params.startReason);
     const info = this.#store
       .prepare(
-        `INSERT INTO sessions (agent, task_id, sdk_session_id, status, model, auth_account, auth_provider, loomwright_path, playbook, playbook_version, cwd, started_at, ended_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO sessions (agent, task_id, sdk_session_id, status, model, auth_account, auth_provider, loomwright_path, playbook, playbook_version, cwd, start_reason, start_detail_json, started_at, ended_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         params.agent,
@@ -4077,6 +4081,9 @@ export class SessionManager {
         params.playbookVersion ?? null,
         // The realpath, in the insert that creates the row (never a later UPDATE): a kill right after it still finds it.
         resolvedPath(params.cwd),
+        // D160: why the kernel started it, in the insert that creates the row (absent reads `other`).
+        reason.kind,
+        reason.detail_json,
         at,
         isTerminalStatus(status) ? at : null,
         at,

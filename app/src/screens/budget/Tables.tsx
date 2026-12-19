@@ -6,7 +6,8 @@
 // refetch that changes a figure changes text inside a row and moves nothing. The first row of each
 // table is the one tab stop; J and K move between the rest (`BudgetScreen.tsx`'s key handler).
 // Every name, slug and payload string is untrusted: a React text child, never markup.
-import type { BudgetCapState, BudgetLimitUsage, BudgetUsageCapState, PlaybookListing, RosterEntry } from "../../api/contract";
+import { useState } from "react";
+import type { BudgetCapState, BudgetLimitUsage, BudgetStartReasonWindow, BudgetUsageCapState, PlaybookListing, RosterEntry } from "../../api/contract";
 import { Avatar } from "../../components/Avatar/Avatar";
 import type { AvatarState } from "../../components/Avatar/Avatar";
 import { Badge } from "../../components/Badge/Badge";
@@ -27,7 +28,8 @@ import {
   whenText,
   windowLabel,
 } from "./model";
-import type { AuditRow, DayFigure } from "./model";
+import type { AuditRow, DayFigure, ReasonWindowId } from "./model";
+import { overheadPercent, reasonRowsInOrder, startReasonLabel } from "./model";
 import { capAccountLabel, capNote, capWindowView, extraWindows, paceText, splitAccounts } from "./cap";
 import type { UsageCapEntry } from "./cap";
 import { LimitCell, Meter } from "./parts";
@@ -74,6 +76,93 @@ export function DayTable({ days }: { readonly days: readonly DayFigure[] }) {
           ))}
         </tbody>
       </table>
+    </section>
+  );
+}
+
+/**
+ * D160: "Where the tokens went": counted tokens by why each session started, today or this week, work first and the
+ * kernel's overhead (wakes, Manager checks, messages) apart below it. Tokens lead; dollars appear only as the one
+ * "≈ at API rates" estimate per row (D24).
+ */
+export function ReasonTable({ windows }: { readonly windows: { readonly today: BudgetStartReasonWindow; readonly week: BudgetStartReasonWindow } }) {
+  const [shown, setShown] = useState<ReasonWindowId>("today");
+  const w = windows[shown];
+  const rows = reasonRowsInOrder(w.rows);
+  const busiest = Math.max(0, ...rows.map((r) => r.counted_tokens));
+  const share = overheadPercent(w.overhead_tokens, w.counted_tokens);
+  const firstOverhead = rows.findIndex((r) => r.overhead);
+  return (
+    <section className="budget-blk" aria-labelledby="budget-reason-h" id="budget-reasons">
+      <div className="budget-sech">
+        <h2 className="budget-label" id="budget-reason-h" tabIndex={-1}>
+          Where the tokens went
+        </h2>
+        <span className="budget-spacer" />
+        <div className="budget-seg" role="group" aria-label="Window" data-testid={IDS.reasonWindow}>
+          {(["today", "week"] as const).map((id) => (
+            <Button key={id} size="row" variant={shown === id ? "secondary" : "ghost"} aria-pressed={shown === id} onClick={() => setShown(id)} data-window={id}>
+              {id === "today" ? "Today" : "This week"}
+            </Button>
+          ))}
+        </div>
+      </div>
+      <p className="budget-cap" data-testid={IDS.reasonOverhead}>
+        {w.counted_tokens === 0
+          ? "No tokens counted in this window yet."
+          : `Overhead (wakes, Manager checks, messages): ${formatTokens(w.overhead_tokens)} tokens, ${share}% of ${formatTokens(w.counted_tokens)}.`}
+      </p>
+      {rows.length === 0 ? null : (
+        <table className="budget-table budget-day" data-testid={IDS.reasonTable} data-nav-group="reasons">
+          <caption className="budget-sr-only">Counted tokens by why each session started</caption>
+          <colgroup>
+            <col className="budget-c-day" />
+            <col />
+            <col className="budget-c-name" />
+          </colgroup>
+          <thead>
+            <tr>
+              <th scope="col">Why it started</th>
+              <th scope="col">Counted tokens</th>
+              <th scope="col">Sessions · estimate</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((r, index) => {
+              const label = startReasonLabel(r.reason);
+              const pct = busiestShare(r.counted_tokens, busiest);
+              const estimate = r.cost_estimate_usd === null ? null : formatEstimate(r.cost_estimate_usd);
+              return (
+                <tr
+                  key={r.reason}
+                  data-testid={IDS.reasonRow}
+                  data-reason={r.reason}
+                  data-overhead={r.overhead ? "true" : undefined}
+                  data-first-overhead={index === firstOverhead ? "true" : undefined}
+                  data-nav-row=""
+                  tabIndex={rowTab(index === 0)}
+                  title={label.note}
+                >
+                  <td>
+                    <span className="budget-clip">{label.name}</span>
+                    {r.overhead ? <span className="budget-cap"> overhead</span> : null}
+                  </td>
+                  <td>
+                    <span className="budget-tn">
+                      <b>{formatTokens(r.counted_tokens)}</b>
+                    </span>
+                    <Meter percent={pct} label={busiestMeterLabel(pct)} />
+                  </td>
+                  <td className="budget-tn budget-dim">
+                    {`${formatTokens(r.sessions)} ${r.sessions === 1 ? "session" : "sessions"}`}
+                    {estimate === null ? null : <span className="budget-cap budget-reason-est">{estimate}</span>}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      )}
     </section>
   );
 }

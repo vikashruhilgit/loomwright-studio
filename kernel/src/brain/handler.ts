@@ -125,6 +125,7 @@ import {
 } from "./threads.js";
 import type { Continuation } from "./threads.js";
 import { maybeQueueRolloverSummary, tryRollover } from "./rollover.js";
+import { brainStartReason } from "../sessions/start-reason.js";
 
 export interface BrainHandlerDeps {
   /** Defaults to `() => new Date()`. */
@@ -486,6 +487,8 @@ export function brainMessageHandler(deps: BrainHandlerDeps = {}): EventHandler {
     // D78: a Manager wake is admitted beside the Manager's own run sessions (its coordinator), not queued behind them.
     const managerWake = isManagerWakeRef(event.sourceRef);
     const beside = managerWake ? { besideRuns: true as const } : {};
+    // D160: why this session starts, from the kernel-written queue ref and the row's source.
+    const startReason = brainStartReason({ sourceRef: event.sourceRef, source: row.source, managerWake, agent });
     // D96: a Manager wake reads only its projects' runs (checkouts, lane folders, Loomwright's state, its memory) and
     // their PRs through the kernel's GitHub read tools; the scope is the kernel's, not the charter's.
     // It fails closed: with no project the scope names no root, so every read is refused.
@@ -497,7 +500,7 @@ export function brainMessageHandler(deps: BrainHandlerDeps = {}): EventHandler {
       started = await ctx.runStepAsync("start-session", async () => {
         if (continuing && plan?.replay !== undefined) {
           // A continuation: the resume, else (a precondition refused) the one replay. An admission refusal parks either.
-          const base = { agent, ...(event.taskId === null ? {} : { task: event.taskId }), model, permissionMode, cwd, policy, ...beside };
+          const base = { agent, ...(event.taskId === null ? {} : { task: event.taskId }), model, permissionMode, cwd, policy, ...beside, startReason };
           if (plan.resumeFrom !== undefined) {
             try {
               handle = await sessions.startSession({ ...base, prompt: contextOf({ resumed: true, ...refs }), continueFrom: plan.resumeFrom });
@@ -518,7 +521,7 @@ export function brainMessageHandler(deps: BrainHandlerDeps = {}): EventHandler {
         const resumeId = interruptedAgentSession(store, agent, event.taskId);
         handle =
           resumeId === undefined
-            ? await sessions.startSession({ agent, ...(event.taskId === null ? {} : { task: event.taskId }), prompt, model, permissionMode, cwd, policy, ...beside })
+            ? await sessions.startSession({ agent, ...(event.taskId === null ? {} : { task: event.taskId }), prompt, model, permissionMode, cwd, policy, ...beside, startReason })
             : await sessions.resumeSession(resumeId, { prompt, permissionMode, cwd, policy, ...beside });
         return { session_id: handle.id };
       });

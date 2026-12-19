@@ -42,6 +42,7 @@ import { standingAnswers } from "./041_standing_answers.js";
 import { eventsByKindIndex } from "./042_events_by_kind_index.js";
 import { automateRunStepSessionIndex } from "./043_automate_run_step_session_index.js";
 import { requirementThreads } from "./044_requirement_threads.js";
+import { sessionStartReason } from "./045_session_start_reason.js";
 import type { Migration } from "./types.js";
 
 export type { Migration } from "./types.js";
@@ -92,4 +93,5 @@ export const migrations: readonly Migration[] = [
   eventsByKindIndex,
   automateRunStepSessionIndex,
   requirementThreads,
+  sessionStartReason,
 ];

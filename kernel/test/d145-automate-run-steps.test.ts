@@ -91,7 +91,7 @@ function expectIndexed(store: Store, sql: string, args: readonly unknown[]): voi
 describe("D145: migration 43 indexes the automate-run steps by session", () => {
   it("sits directly below 44 (requirement_threads, the last migration) and adds a partial index over the done automate-run steps with valid JSON only", () => {
     expect([automateRunStepSessionIndex.version, automateRunStepSessionIndex.name]).toEqual([43, "automate_run_step_session_index"]);
-    expect(migrations.at(-2)).toBe(automateRunStepSessionIndex);
+    expect(migrations.at(-3)).toBe(automateRunStepSessionIndex);
     const sql = env.store.prepare<[], string>("SELECT sql FROM sqlite_master WHERE name = 'work_steps_automate_run_session'").pluck().get();
     expect(sql).toContain("WHERE substr(key, -13) = ':automate-run' AND substr(key, 1, 6) = 'event:' AND length(key) >= 19 AND status = 'done' AND json_valid(result_json)");
     // A malformed result is never indexed, so writing one still works.
@@ -109,11 +109,11 @@ describe("D145: migration 43 indexes the automate-run steps by session", () => {
     const before = v42.prepare(ROWS).all();
     v42.close();
     const store = env.restart();
-    expect(store.appliedMigrations().map((m) => [m.version, m.name]).slice(-2)).toEqual([[43, "automate_run_step_session_index"], [44, "requirement_threads"]]);
+    expect(store.appliedMigrations().map((m) => [m.version, m.name]).slice(-2)).toEqual([[44, "requirement_threads"], [45, "session_start_reason"]]);
     expect(store.prepare(ROWS).all()).toEqual(before);
     store.prepare("DELETE FROM schema_migrations WHERE version >= 43").run();
     const rerun = env.restart();
-    expect(rerun.appliedMigrations().map((m) => m.version).at(-1)).toBe(44);
+    expect(rerun.appliedMigrations().map((m) => m.version).at(-1)).toBe(45);
     expect(rerun.prepare(ROWS).all()).toEqual(before);
   });
 });
