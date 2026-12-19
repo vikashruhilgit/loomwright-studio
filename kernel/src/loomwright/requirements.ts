@@ -28,6 +28,7 @@ import { lstatSync, readdirSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { isInsideResolved } from "../protected-paths.js";
 import type { Store } from "../store/store.js";
+import { parsePlanDoc } from "../automate/run-history.js";
 import { readBounded } from "./bounded-read.js";
 import { metaReadOf } from "./meta-mirror.js";
 import type { MetaFreshness } from "./meta-mirror.js";
@@ -196,6 +197,23 @@ export interface RequirementFile {
   readonly size: number;
   /** The board's word on it, or null when the board has no row for it (or no board has been read). */
   readonly board: BoardState | null;
+  /**
+   * A plan doc's checklist items (`parsePlanDoc`, the Automate runs tab's read), so the tab counts a plan by its items'
+   * board states: the board tracks items, never a plan doc. Absent on any other file, and when the text wasn't read.
+   */
+  readonly plan_items?: readonly PlanItem[];
+}
+
+/** One plan doc checklist item: its repo path and the plan's own check mark. */
+export interface PlanItem {
+  readonly path: string;
+  readonly checked: boolean;
+}
+
+/** `plan_items` for a plan doc whose text was read, else nothing (spread into a `RequirementFile`). */
+function planItemsOf(path: string, text: string | undefined): { readonly plan_items?: readonly PlanItem[] } {
+  if (!isPlanDoc(path) || text === undefined) return {};
+  return { plan_items: parsePlanDoc(path, text, "checkout").items.map((i) => ({ path: i.path, checked: i.checked })) };
 }
 
 /** The tab's read. */
@@ -252,7 +270,7 @@ export function requirementsView(store: Store, workspace: { readonly id: number;
   const base = { workspace_id: workspace.id, checkout_error: walk.ok ? null : walk.reason, truncated: walk.ok && walk.truncated, board_read: board.size > 0 };
   if (read === undefined) {
     // Not in branch mode: the checkout's folder is where the requirements are.
-    const files = checkout.map((f): RequirementFile => ({ path: f.path, title: titleOf(f.path, f.text), place: "checkout", local: null, size: f.size, board: boardOf(f.path) }));
+    const files = checkout.map((f): RequirementFile => ({ path: f.path, title: titleOf(f.path, f.text), place: "checkout", local: null, size: f.size, board: boardOf(f.path), ...planItemsOf(f.path, f.text) }));
     return { ...base, meta: null, requirements: files.filter((f) => !isPlanDoc(f.path) && !isProposed(f.path)), plans: files.filter((f) => isPlanDoc(f.path)), proposed: files.filter((f) => isProposed(f.path)), drafts: [] };
   }
   const metaFiles = read.ok ? metaFilesOf(read.meta) : { error: read.reason };
@@ -262,7 +280,7 @@ export function requirementsView(store: Store, workspace: { readonly id: number;
     for (const e of metaFiles.entries.values()) {
       const mine = local.get(e.path);
       const copy: LocalCopy = mine === undefined ? "none" : idFor(mine, e.id.length) === e.id ? "same" : "changed_here";
-      onMeta.push({ path: e.path, title: titleOf(e.path, metaFiles.texts.get(e.path)), place: "meta", local: copy, size: e.size, board: boardOf(e.path) });
+      onMeta.push({ path: e.path, title: titleOf(e.path, metaFiles.texts.get(e.path)), place: "meta", local: copy, size: e.size, board: boardOf(e.path), ...planItemsOf(e.path, metaFiles.texts.get(e.path)) });
     }
   }
   const metaPaths = new Set(onMeta.map((f) => f.path));
@@ -270,7 +288,7 @@ export function requirementsView(store: Store, workspace: { readonly id: number;
   const localProposed: RequirementFile[] = [];
   for (const f of checkout) {
     const entry = "error" in metaFiles ? undefined : metaFiles.entries.get(f.path);
-    const file = (copy: LocalCopy): RequirementFile => ({ path: f.path, title: titleOf(f.path, f.text), place: "checkout", local: copy, size: f.size, board: boardOf(f.path) });
+    const file = (copy: LocalCopy): RequirementFile => ({ path: f.path, title: titleOf(f.path, f.text), place: "checkout", local: copy, size: f.size, board: boardOf(f.path), ...planItemsOf(f.path, f.text) });
     if (isProposed(f.path)) {
       if (!metaPaths.has(f.path)) localProposed.push(file("only_here"));
       continue;

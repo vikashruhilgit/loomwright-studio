@@ -207,9 +207,83 @@ describe("parsePlanDoc", () => {
     ]);
   });
 
-  it("reads the title, status, index mark and checklist, and only `.md` checklist paths", () => {
+  it("reads the title, status, index mark and every checklist line under any heading, and only `.md` checklist paths", () => {
     const plan = parsePlanDoc("p/_BACKLOG.md", "# T\n## Status: done (index document)\n## Order\n- [ ] not/this.md\n## Checklist\n- [ ] a/01.md\n- [x] a/02.md\n- [ ] not a path\n## Next\n", "checkout");
-    expect(plan).toEqual({ kind: "plan", path: "p/_BACKLOG.md", origin: "checkout", title: "T", status: "done (index document)", index: true, items: [{ path: ".supervisor/requirements/a/01.md", checked: false }, { path: ".supervisor/requirements/a/02.md", checked: true }] });
+    expect(plan).toEqual({
+      kind: "plan",
+      path: "p/_BACKLOG.md",
+      origin: "checkout",
+      title: "T",
+      status: "done (index document)",
+      index: true,
+      items: [
+        { path: ".supervisor/requirements/not/this.md", checked: false },
+        { path: ".supervisor/requirements/a/01.md", checked: false },
+        { path: ".supervisor/requirements/a/02.md", checked: true },
+      ],
+    });
+  });
+
+  // The live case (workspace 3, 2026-12-19): this plan doc lists its items under `## Order`, not `## Checklist`, and is
+  // stamped `done (index document …)`. Studio read no items, so the Automate runs tab called it Settled while
+  // Loomwright's board read its 5 unchecked items open. `resolve-backlog` (Loomwright 18.29.0, `automate-helpers.d/intake.sh`)
+  // run on this doc queues exactly the 5 unchecked paths below; the findings table's item ids are not checklist lines.
+  it("reads a plan doc's items listed under `## Order` as Loomwright's resolve-backlog does (routing A/B plan doc)", () => {
+    const R = ".supervisor/requirements";
+    const doc = [
+      "# Backlog: routed write seats, and what the Claude-vs-Grok A/B found",
+      "",
+      "## Status: done (index document — nothing to implement)",
+      "",
+      "One tracked list for every issue the A/B surfaced.",
+      "",
+      "## Order (run top to bottom)",
+      "",
+      `- [x] ${R}/2026-12-05-203000-routed-write-seats-run-or-say-blocked-and-the-provider-writes-the-code.md`,
+      `- [x] ${R}/2026-12-06-073000-hooks-write-to-the-checkout-the-session-works-in.md`,
+      `- [ ] ${R}/2026-12-06-090001-review-loop-honours-the-repos-routing.md`,
+      `- [ ] ${R}/2026-12-06-090002-review-loop-can-read-ci-and-run-tests.md`,
+      `- [ ] ${R}/2026-12-05-203001-routed-edit-runs-in-the-background-with-a-configurable-time-limit.md`,
+      `- [ ] ${R}/2026-12-06-090003-routing-needs-a-real-end-to-end-run.md`,
+      `- [ ] ${R}/2026-12-06-090004-provider-check-gives-the-same-answer-twice.md`,
+      "",
+      "## Findings → item",
+      "",
+      "| # | Finding | Caused by | Item | State (2026-12-06) |",
+      "|---|---|---|---|---|",
+      "| 6 | The detached review-and-fix loop pushed Claude-written fixes onto the Grok PR | Loomwright | 090001 | pending |",
+      "",
+      "## After the fixes land",
+      "Re-run the A/B on the same 4 plans from a fresh base.",
+    ].join("\n");
+    const plan = parsePlanDoc(`${R}/_BACKLOG-2026-12-06-090000-routing-and-ab-findings.md`, doc, "checkout");
+    expect(plan.index).toBe(true);
+    expect(plan.items.filter((i) => i.checked)).toHaveLength(2);
+    expect(plan.items.filter((i) => !i.checked).map((i) => i.path)).toEqual([
+      `${R}/2026-12-06-090001-review-loop-honours-the-repos-routing.md`,
+      `${R}/2026-12-06-090002-review-loop-can-read-ci-and-run-tests.md`,
+      `${R}/2026-12-05-203001-routed-edit-runs-in-the-background-with-a-configurable-time-limit.md`,
+      `${R}/2026-12-06-090003-routing-needs-a-real-end-to-end-run.md`,
+      `${R}/2026-12-06-090004-provider-check-gives-the-same-answer-twice.md`,
+    ]);
+  });
+
+  // Observed 2026-12-19: Loomwright 18.29.0's `automate-helpers.sh resolve-backlog`, run on exactly this doc (saved as
+  // `.supervisor/requirements/_BACKLOG.md`, each item file `## Status: pending`), queued exactly a/01.md and a/05.md: the
+  // indented line is no item, the ✅ and `# Status: done` lines are done, 01 is queued from its unchecked line though
+  // another line checks it, and 04 (checked twice) is not queued. The unchecked items below are those two.
+  it("reads checklist lines as Loomwright does: column 0 only, a done marker checks a line, a repeated path is one item", () => {
+    const A = ".supervisor/requirements/a";
+    const doc = ["## Order", `- [x] ${A}/01.md`, `  - [ ] ${A}/indented.md`, `- [ ] ${A}/02.md ✅`, `- [ ] ${A}/03.md  # Status: done`, "## Checklist", `- [ ] ${A}/01.md`, `- [x] ${A}/04.md`, `- [x] ${A}/04.md`, `- [ ] ${A}/05.md`].join("\n");
+    const items = parsePlanDoc(".supervisor/requirements/_BACKLOG.md", doc, "meta").items;
+    expect(items).toEqual([
+      { path: `${A}/01.md`, checked: false },
+      { path: `${A}/02.md`, checked: true },
+      { path: `${A}/03.md`, checked: true },
+      { path: `${A}/04.md`, checked: true },
+      { path: `${A}/05.md`, checked: false },
+    ]);
+    expect(items.filter((i) => !i.checked).map((i) => i.path)).toEqual([`${A}/01.md`, `${A}/05.md`]);
   });
 });
 

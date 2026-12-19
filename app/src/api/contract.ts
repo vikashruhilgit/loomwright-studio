@@ -5111,6 +5111,8 @@ export interface RequirementFile {
   readonly local: RequirementLocalCopy | null;
   readonly size: number;
   readonly board: RequirementBoardState | null;
+  /** A plan doc's checklist items (the board tracks items, never a plan doc); absent on other files and from an older kernel. */
+  readonly plan_items?: readonly { readonly path: string; readonly checked: boolean }[];
 }
 
 export interface RequirementMetaFreshness {
