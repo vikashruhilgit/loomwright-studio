@@ -133,7 +133,7 @@ describe("requirementsView: what the tab lists", () => {
     publishMeta({
       [`${R}/2026-12-01-000000-same.md`]: same,
       [`${R}/2026-12-02-000000-edited.md`]: "# Edited\n\nold\n",
-      [`${R}/_BACKLOG-2026-12-02-plan.md`]: "# The plan\n",
+      [`${R}/_BACKLOG-2026-12-02-plan.md`]: `# The plan\n## Status: done (index document — nothing to implement)\n## Order (run top to bottom)\n- [x] ${R}/2026-12-01-000000-same.md\n- [ ] ${R}/2026-12-02-000000-edited.md\n`,
       [`${R}/proposed/idea.md`]: "# An idea\n",
     });
     writeLocal(`${R}/2026-12-01-000000-same.md`, same);
@@ -151,6 +151,12 @@ describe("requirementsView: what the tab lists", () => {
     expect(v.requirements[0]?.board).toEqual({ state: "in_flight", evidence: "lane L2", pr: 12, pr_state: "OPEN" });
     expect(v.requirements[1]?.board).toBeNull();
     expect(v.plans.map((f) => f.path)).toEqual([`${R}/_BACKLOG-2026-12-02-plan.md`]);
+    // A plan doc carries its checklist items (read under any heading), so the tab counts it by its items' states.
+    expect(v.plans[0]?.plan_items).toEqual([
+      { path: `${R}/2026-12-01-000000-same.md`, checked: true },
+      { path: `${R}/2026-12-02-000000-edited.md`, checked: false },
+    ]);
+    expect(v.requirements[0]?.plan_items).toBeUndefined();
     expect(v.proposed.map((f) => [f.path, f.place])).toEqual([
       [`${R}/proposed/idea.md`, "meta"],
       [`${R}/proposed/local-idea.md`, "checkout"],
@@ -165,11 +171,12 @@ describe("requirementsView: what the tab lists", () => {
   it("outside branch mode, the checkout's own folder is the list and nothing is a draft", () => {
     writeFileSync(join(checkout, ".gitignore"), ".supervisor/\n");
     writeLocal(`${R}/a.md`, "# A\n");
-    writeLocal(`${R}/_BACKLOG-x.md`, "# plan\n");
+    writeLocal(`${R}/_BACKLOG-x.md`, "# plan\n- [ ] a.md\n");
     const v = requirementsView(store, { id: saveRow(), path: checkout });
     expect(v.meta).toBeNull();
     expect(v.requirements.map((f) => [f.path, f.place, f.local])).toEqual([[`${R}/a.md`, "checkout", null]]);
     expect(v.plans.map((f) => f.path)).toEqual([`${R}/_BACKLOG-x.md`]);
+    expect(v.plans[0]?.plan_items).toEqual([{ path: `${R}/a.md`, checked: false }]);
     expect(v.drafts).toEqual([]);
   });
 

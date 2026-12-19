@@ -8,12 +8,12 @@
 // "New requirement" and "Discuss" start a kernel-owned session in the owner's name (the kernel refuses a session's
 // start); nothing here writes a file or the meta branch.
 import { useId, useState } from "react";
-import type { RequirementFile, RequirementThreadSummary, RequirementsResponse, StudioBridge } from "../../api/contract";
+import type { LoomwrightBacklogPlan, RequirementFile, RequirementThreadSummary, RequirementsResponse, StudioBridge } from "../../api/contract";
 import { Badge, type BadgeTone } from "../../components/Badge/Badge";
 import { Button } from "../../components/Button/Button";
 import { Icon } from "../../components/icons";
 import { replyProblem, usePolledRead } from "./cockpit-api";
-import { matchesSearch, searchTerms, stateWords, timeText } from "./model";
+import { boardKey, matchesSearch, planView, searchTerms, stateWords, timeText } from "./model";
 import { NoMatch, Note } from "./parts";
 import type { TabProps } from "./ProjectTabs";
 import { MAX_REQUIREMENT_TEXT, RequirementPreview } from "./RequirementPreview";
@@ -51,6 +51,33 @@ export function localWords(f: RequirementFile): string | null {
   return null;
 }
 
+/**
+ * A plan doc's state line. The board tracks items, never a plan doc, so a plan is counted by its checklist items'
+ * board states with the Automate runs tab's own `planView`: "Plan · 5 of 7 items still to do". Null for any other file,
+ * or from a kernel that sends no `plan_items`.
+ */
+export function planWords(file: RequirementFile, states: ReadonlyMap<string, string>): string | null {
+  if (file.plan_items === undefined) return null;
+  const n = file.plan_items.length;
+  if (n === 0) return "Plan · no checklist items";
+  const plan: LoomwrightBacklogPlan = { kind: "plan", path: file.path, origin: file.place === "meta" ? "meta" : "checkout", title: file.title, status: null, index: false, items: file.plan_items, runs: [] };
+  const { pending } = planView(plan, states);
+  const items = n === 1 ? "item" : "items";
+  return pending === 0 ? `Plan · nothing left to do (${n} ${items})` : `Plan · ${pending} of ${n} ${items} still to do`;
+}
+
+/** Each listed file's board state by the board's item name (`boardKey`), the map `planView` reads. */
+export function itemStates(files: readonly RequirementFile[]): ReadonlyMap<string, string> {
+  const out = new Map<string, string>();
+  for (const f of files) if (f.board !== null) out.set(boardKey(f.path), f.board.state);
+  return out;
+}
+
+/** A list's empty line: the true empty state, or, when a search left it empty, that nothing matches. */
+export function emptyWords(searching: boolean, total: number, empty: string, kind: string): string {
+  return searching && total > 0 ? `No ${kind} matches this search.` : empty;
+}
+
 /** The deep link to a conversation. */
 export function threadLink(workspace: number, thread: number): string {
   return `${workspaceLink(workspace, "requirements")}?thread=${thread}`;
@@ -62,12 +89,15 @@ interface FileRowProps {
   readonly workspace: number;
   readonly file: RequirementFile;
   readonly onDiscuss?: (file: RequirementFile) => void;
+  /** The board's item states (`itemStates`), for a plan doc's count. */
+  readonly states?: ReadonlyMap<string, string>;
 }
 
-function FileRow({ api, workspace, file, onDiscuss }: FileRowProps) {
+function FileRow({ api, workspace, file, onDiscuss, states }: FileRowProps) {
   const [open, setOpen] = useState(false);
   const previewId = useId();
   const local = localWords(file);
+  const plan = planWords(file, states ?? new Map());
   return (
     <li className="lw-req-file" data-testid="lw-req-file" data-path={file.path} data-open={open ? "true" : undefined}>
       <div className="lw-req-file-row">
@@ -76,7 +106,11 @@ function FileRow({ api, workspace, file, onDiscuss }: FileRowProps) {
           <span className="loomwright-mono loomwright-quiet">{file.path}</span>
         </div>
         <div className="lw-req-file-state">
-          {file.board === null ? (
+          {plan !== null && file.board === null ? (
+            <span className="loomwright-quiet" data-testid="lw-req-plan-count" title="The /backlog board tracks items, not plan docs: this counts the plan's checklist items by their board states">
+              {plan}
+            </span>
+          ) : file.board === null ? (
             <span className="loomwright-quiet" title="The /backlog board has no row for this file">
               Not on the board
             </span>
@@ -248,6 +282,8 @@ function RequirementsList({ api, workspace, pollMs, query = "" }: TabProps) {
   const closed = threads.filter((t) => t.status === "closed");
   const discuss = (file: RequirementFile): void => setForm({ refines: file });
   const where = data.meta === null ? "this checkout's .supervisor/requirements (not in branch mode)" : `${data.meta.branch}${data.meta.freshness?.fetched_at == null ? "" : `, fetched ${timeText(data.meta.freshness.fetched_at)}`}`;
+  const searching = terms.length > 0;
+  const states = itemStates([...data.requirements, ...data.drafts, ...data.proposed]);
   const nothing = terms.length > 0 && requirements.length + drafts.length + proposed.length + plans.length + threads.length === 0;
   return (
     <div className="loomwright-area lw-req" data-testid="lw-req">
@@ -304,15 +340,15 @@ function RequirementsList({ api, workspace, pollMs, query = "" }: TabProps) {
           )}
         </section>
       )}
-      {data.meta === null ? null : <FileList label="Not published" files={drafts} empty="Nothing here waits to be published." api={api} workspace={workspace} onDiscuss={discuss} />}
-      <FileList label="Requirements" files={requirements} empty={data.meta === null ? "This checkout has no requirement files yet." : `${data.meta.branch} has no requirement files yet.`} api={api} workspace={workspace} onDiscuss={discuss} />
+      {data.meta === null ? null : <FileList label="Not published" files={drafts} empty={emptyWords(searching, data.drafts.length, "Nothing here waits to be published.", "draft")} api={api} workspace={workspace} onDiscuss={discuss} />}
+      <FileList label="Requirements" files={requirements} empty={emptyWords(searching, data.requirements.length, data.meta === null ? "This checkout has no requirement files yet." : `${data.meta.branch} has no requirement files yet.`, "requirement")} api={api} workspace={workspace} onDiscuss={discuss} />
       <details className="lw-req-more" data-testid="lw-req-proposed">
         <summary>{`Proposed (${proposed.length})`}</summary>
-        <FileList label="Proposed" files={proposed} empty="No proposed items." api={api} workspace={workspace} onDiscuss={discuss} />
+        <FileList label="Proposed" files={proposed} empty={emptyWords(searching, data.proposed.length, "No proposed items.", "proposed item")} api={api} workspace={workspace} onDiscuss={discuss} />
       </details>
       <details className="lw-req-more" data-testid="lw-req-plans">
         <summary>{`Plans (${plans.length})`}</summary>
-        <FileList label="Plans" files={plans} empty="No plan docs." api={api} workspace={workspace} />
+        <FileList label="Plans" files={plans} empty={emptyWords(searching, data.plans.length, "No plan docs.", "plan doc")} api={api} workspace={workspace} states={states} />
       </details>
     </div>
   );

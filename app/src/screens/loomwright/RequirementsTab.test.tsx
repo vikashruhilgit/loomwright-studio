@@ -8,7 +8,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, describe, expect, it } from "vitest";
 import type { Approval, RequirementFile, RequirementThreadResponse, RequirementThreadSummary, RequirementTurn, RequirementsResponse } from "../../api/contract";
 import { type FakeBridge, fakeBridge, ok } from "../../store/fake-bridge";
-import { RequirementsTab, localWords, threadState, waitingSessions } from "./RequirementsTab";
+import { RequirementsTab, localWords, planWords, threadState, waitingSessions } from "./RequirementsTab";
 import { threadApprovals, turnEndWords } from "./RequirementThread";
 import { AT, refused, workspace } from "./test-fixtures";
 
@@ -186,6 +186,46 @@ describe("the Requirements list", () => {
     render(<RequirementsTab api={kernel().bridge} workspace={5} data={workspace(5)} reload={() => undefined} action={null} args={{}} pollMs={10_000} query="login" />);
     await screen.findByTestId("lw-req-summary");
     expect(screen.getAllByTestId("lw-req-file").map((r) => r.getAttribute("data-path"))).toEqual([".supervisor/requirements/01-login.md"]);
+  });
+
+  // The live case (workspace 3, 2026-12-19): searching the routing A/B plan doc's path matched only the plan, and the
+  // Requirements list said "loomwright-meta has no requirement files yet" under "485 requirements". A search that leaves
+  // a list empty says so; the true empty state stays for a list that really is empty.
+  it("says nothing matches when a search leaves a list empty, and keeps the true empty state", async () => {
+    const R = ".supervisor/requirements";
+    const PLAN = `${R}/_BACKLOG-2026-12-06-090000-routing-and-ab-findings.md`;
+    const body = view({ plans: [file(PLAN, { title: "Backlog: routed write seats", board: null, plan_items: [] })], proposed: [] });
+    render(<RequirementsTab api={kernel(body).bridge} workspace={5} data={workspace(5)} reload={() => undefined} action={null} args={{}} pollMs={10_000} query={PLAN} />);
+    await screen.findByTestId("lw-req-summary");
+    expect(within(screen.getByRole("region", { name: "Requirements" })).getByText("No requirement matches this search.")).toBeTruthy();
+    expect(screen.queryByText(/has no requirement files yet/)).toBeNull();
+    // Proposed is truly empty here, so it keeps its own words.
+    expect(within(screen.getByRole("region", { name: "Proposed" })).getByText("No proposed items.")).toBeTruthy();
+    cleanup();
+    mount(kernel(view({ requirements: [] })));
+    expect(await screen.findByText("loomwright-meta has no requirement files yet.")).toBeTruthy();
+  });
+
+  // The same plan doc's row said "Not on the board": the board tracks items, never a plan doc. Its row counts its
+  // checklist items by their board states instead, with the Automate runs tab's planView (2 checked and done, 5 open).
+  it("counts a plan doc by its items' board states, not as off the board (routing A/B plan doc)", async () => {
+    const R = ".supervisor/requirements";
+    const ids = ["203000-a", "073000-b", "090001-c", "090002-d", "203001-e", "090003-f", "090004-g"].map((n) => `${R}/2026-12-06-${n}.md`);
+    const items = ids.map((path, i) => ({ path, checked: i < 2 }));
+    const requirements = ids.map((path, i) => file(path, { board: { state: i < 2 ? "done" : "open", evidence: "", pr: null, pr_state: null } }));
+    const PLAN = `${R}/_BACKLOG-2026-12-06-090000-routing-and-ab-findings.md`;
+    mount(kernel(view({ requirements, plans: [file(PLAN, { title: "Backlog: routed write seats", board: null, plan_items: items })] })));
+    await screen.findByTestId("lw-req-summary");
+    const row = screen.getAllByTestId("lw-req-file").find((r) => r.getAttribute("data-path") === PLAN) as HTMLElement;
+    expect(within(row).getByTestId("lw-req-plan-count").textContent).toBe("Plan · 5 of 7 items still to do");
+    expect(within(row).queryByText("Not on the board")).toBeNull();
+  });
+
+  it("says a plan doc's items are all settled, or that it has none", () => {
+    const states = new Map([["a/01", "done"]]);
+    expect(planWords(file(".supervisor/requirements/_BACKLOG.md", { board: null, plan_items: [{ path: ".supervisor/requirements/a/01.md", checked: true }] }), states)).toBe("Plan · nothing left to do (1 item)");
+    expect(planWords(file(".supervisor/requirements/_BACKLOG.md", { board: null, plan_items: [] }), states)).toBe("Plan · no checklist items");
+    expect(planWords(file(".supervisor/requirements/01-a.md"), states)).toBeNull();
   });
 
   it("says why the list can't be read", async () => {
