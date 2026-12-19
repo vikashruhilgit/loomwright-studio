@@ -10,8 +10,8 @@
 // - D155: at most `REPORT_RUN_CONCURRENCY` report runs go on at once in this kernel, across every workspace; the rest
 //   wait their turn (in order, a refresh that names its reports ahead of a whole-workspace one) and count as running.
 //   A run's `started_at` is when it got its turn. A `timeout` row is retried by the due work (`runDueReportRetries`)
-//   `REPORT_RETRY_BASE_MS × 2^n` after it finished, at most `REPORT_RETRY_MAX` times, and only while Loomwright's own
-//   `machine-load` report reads `ok`; a `failed` or `unreadable` row is never retried.
+//   `REPORT_RETRY_BASE_MS × 2^n` after it finished, at most `REPORT_RETRY_MAX` times, and not while Loomwright's own
+//   `machine-load` report reads `busy` or `overloaded`; a `failed` or `unreadable` row is never retried.
 // - A good run's JSON is written atomically (temp file + rename, `writeFileAtomic`) to
 //   `<dataDir>/loomwright-reports/<workspace_id>/<report>.json` and its `loomwright_report_results` row reads `ok`. A
 //   run that exits non-zero is `failed`, one that hits the timeout is `timeout`, and one that prints what is not JSON
@@ -1018,6 +1018,12 @@ export function runDueReportRefreshes(deps: DueReportDeps): DueRefreshTick {
 
 // ---- D155: retrying a timed-out report ------------------------------------------------------------------------------
 
+/**
+ * The `machine-load` states that hold a retry. Any other (`ok`, `unknown`, a word a later Loomwright adds) lets it run:
+ * `machine-load.sh`'s own header says every caller treats `unknown` as `ok`, so a broken reader never stalls work.
+ */
+const BUSY_LOAD_STATES: ReadonlySet<string> = new Set(["busy", "overloaded"]);
+
 /** One timed-out report's retry state in this kernel: tries spent, and the `finished_at` of the last one it ran. */
 interface RetryState {
   tries: number;
@@ -1096,8 +1102,8 @@ export interface RetryPass {
  * D155, one due-work tick of the timed-out retries: nothing while the kill switch is engaged; otherwise each saved
  * workspace that reads `ready` and has a `timeout` row due (`REPORT_RETRY_BASE_MS × 2^tries` after it finished, at most
  * `REPORT_RETRY_MAX` tries, not running now) gets one pass, unless its last pass is still going. A pass first runs
- * Loomwright's own `machine-load` report (when the install declares it) and goes on only when its `state` reads `ok`;
- * a busy machine holds every due retry `REPORT_RETRY_BUSY_WAIT_MS` without spending a try. An install without that
+ * Loomwright's own `machine-load` report (when the install declares it) and goes on unless its `state` reads `busy` or
+ * `overloaded` (`unknown` reads as `ok`, as every Loomwright caller treats it); a busy machine holds every due retry `REPORT_RETRY_BUSY_WAIT_MS` without spending a try. An install without that
  * report, or one whose answer can't be read, has no load to wait for, and the retry runs (the tries cap it). A
  * `failed` or `unreadable` row is never retried: running the same script again would answer the same. Starts the
  * passes and returns; never awaits them. The owner's schedule is not needed: it is a repair, not a refresh interval.
@@ -1130,7 +1136,7 @@ async function retryPass(deps: ReportsDeps, workspace: ReportWorkspace, due: rea
   const { store } = deps;
   try {
     const load = await machineLoadState(deps, workspace, due);
-    if (load !== null && load !== "ok") {
+    if (load !== null && BUSY_LOAD_STATES.has(load)) {
       const until = deps.now().getTime() + REPORT_RETRY_BUSY_WAIT_MS;
       for (const name of due) {
         const row = readReportResults(store, workspace.id).find((r) => r.report === name);
@@ -1147,10 +1153,22 @@ async function retryPass(deps: ReportsDeps, workspace: ReportWorkspace, due: rea
       return row !== undefined && at !== undefined && at <= now && !isReportRunning(store, workspace.id, name);
     });
     if (still.length === 0) return { retried: [], held: null, load };
-    for (const name of still) triesSpent(store, rows.get(name)!).tries += 1;
-    const answer = refreshReports(deps, workspace, still);
-    if (!answer.ok) return { retried: [], held: null, load };
-    await answer.done;
+    // One refresh per report, so a report the install no longer declares (refused `unknown_report`) holds up no other.
+    const started: string[] = [];
+    const waits: Promise<void>[] = [];
+    for (const name of still) {
+      const answer = refreshReports(deps, workspace, [name]);
+      if (!answer.ok) continue;
+      // A try is spent only by a run that started: one the refresh skipped (unsafe now) or joined keeps its tries.
+      for (const ran of answer.started) {
+        const row = rows.get(ran);
+        if (row !== undefined) triesSpent(store, row).tries += 1;
+        started.push(ran);
+      }
+      waits.push(answer.done);
+    }
+    await Promise.all(waits);
+    const answer = { started };
     if (!store.isOpen) return { retried: answer.started, held: null, load };
     // Keep each retried report's ladder on the row its retry wrote, so the next tick knows the try was spent.
     const after = new Map(readReportResults(store, workspace.id).map((r) => [r.report, r]));

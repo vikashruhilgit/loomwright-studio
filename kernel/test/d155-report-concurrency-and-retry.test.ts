@@ -358,6 +358,43 @@ describe("D155: a timed-out report is retried on its own, with backoff and a cap
     }
   });
 
+  it("machine-load's unknown reads as ok (Loomwright's own rule): the retry runs", async () => {
+    const ws = saveWorkspace();
+    const flaky = { on: false };
+    const r = heldRunner(answerer(flaky, { state: "unknown" }));
+    const d = due(contract(["backlog", "machine-load"]), r.run, ws);
+    const live = liveCase(d, ws, flaky);
+    while (r.pending.length > 0 || r.started.length < 4) await r.releaseAll();
+    await live;
+    flaky.on = false;
+    clock = at(REPORT_RETRY_BASE_MS);
+    const pass = runDueReportRetries(d).passes[0]!;
+    while (!(await Promise.race([pass.done.then(() => true), new Promise<boolean>((res) => setTimeout(() => res(false), 0))]))) await r.releaseAll();
+    await expect(pass.done).resolves.toEqual({ retried: ["backlog"], held: null, load: "unknown" });
+    expect(readReportResults(store, ws.id).find((row) => row.report === "backlog")).toMatchObject({ status: "ok" });
+  });
+
+  it("a report the install no longer declares spends no try and holds up no other; a skipped one spends none either", async () => {
+    const ws = saveWorkspace();
+    const flaky = { on: false };
+    const r = heldRunner(answerer(flaky, { state: "ok" }));
+    const d = due(contract(LIVE), r.run, ws);
+    const live = liveCase(d, ws, flaky);
+    while (r.pending.length > 0 || r.started.length < 2 * LIVE.length) await r.releaseAll();
+    await live;
+    // A Loomwright update drops setup-status: its timeout row stays, but it can't run.
+    const dropped = due(contract(LIVE.filter((n) => n !== "setup-status")), r.run, ws);
+    for (let n = 0; n < REPORT_RETRY_MAX + 2; n++) {
+      clock = at(REPORT_RETRY_BASE_MS * 2 ** (n + 1));
+      const pass = runDueReportRetries(dropped).passes[0];
+      if (pass === undefined) break;
+      while (!(await Promise.race([pass.done.then(() => true), new Promise<boolean>((res) => setTimeout(() => res(false), 0))]))) await r.releaseAll();
+      if (n === 0) await expect(pass.done).resolves.toMatchObject({ retried: ["backlog"] });
+    }
+    const view = workspaceReportsView(store, ws, resolveCockpitContract(contract(LIVE)), clock).reports.find((v) => v.report === "setup-status")!;
+    expect(view.retry).toMatchObject({ tries_left: REPORT_RETRY_MAX });
+  });
+
   it("an install without a machine-load report retries without a load check (the tries cap it)", async () => {
     const ws = saveWorkspace();
     const flaky = { on: false };
