@@ -2762,7 +2762,10 @@ export interface LaneGuardOffResponse {
 export interface LaneGuardOff {
   readonly at: string;
   readonly by: "owner";
-  readonly form: "continue" | "resume_run";
+  /** D156's manual relaunch (`continue`, `resume_run`), or D158's answer to Loomwright's AUT-OPTOUT question (`aut_optout`). */
+  readonly form: "continue" | "resume_run" | "aut_optout";
+  /** D158: Loomwright kept the answer until the run's load allows the relaunch. */
+  readonly kept?: boolean;
 }
 
 export interface LaneTellResponse {

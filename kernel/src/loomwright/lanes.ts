@@ -217,6 +217,13 @@ export interface LaneQuestionPart {
    * there: `lane-status --inbox --json` does not carry it in Loomwright 18.28.0). Absent or false: one label.
    */
   readonly multiSelect?: boolean;
+  /**
+   * D158: the options no automatic answer may pick, as `lane-status --inbox --json` marks them from the gate catalog
+   * (Loomwright 18.30.0+: every option of AUT-OPTOUT). Absent on an older Loomwright or an unmarked part.
+   */
+  readonly ownerOnly?: readonly string[];
+  /** D158: one fixed option id or `null` per option, in `options` order (18.30.0+ `option_ids`). Absent before 18.30.0. */
+  readonly optionIds?: readonly (string | null)[];
 }
 
 /**
@@ -251,7 +258,13 @@ export function parseLaneInbox(out: string): LaneQuestion[] | undefined {
     const r = raw as Record<string, unknown>;
     if (!isLaneName(r.lane) || !isToolUseId(r.tool_use_id)) continue;
     const options = Array.isArray(r.options) ? r.options.map((o) => text(o, 200)).filter((o): o is string => o !== null) : [];
-    const part: LaneQuestionPart = { question: text(r.question, 2000), header: text(r.header, 60), options };
+    // D158: Loomwright's marks, read as data: only labels the part offers, and ids aligned with its options.
+    const ownerOnly = Array.isArray(r.owner_only) ? r.owner_only.filter((o): o is string => typeof o === "string" && options.includes(o)) : undefined;
+    const optionIds = Array.isArray(r.option_ids) && r.option_ids.length === options.length ? r.option_ids.map((o) => (typeof o === "string" && /^[a-z0-9_]{1,60}$/.test(o) ? o : null)) : undefined;
+    const part: LaneQuestionPart = {
+      question: text(r.question, 2000), header: text(r.header, 60), options,
+      ...(ownerOnly === undefined || ownerOnly.length === 0 ? {} : { ownerOnly }), ...(optionIds === undefined ? {} : { optionIds }),
+    };
     // S10: a later entry of the same lane and id is the question's next part.
     const key = `${r.lane}\u0000${r.tool_use_id}`;
     const known = parts.get(key);
@@ -713,10 +726,13 @@ export async function laneAnswer(
   env: NodeJS.ProcessEnv,
   note?: string,
   via?: string,
+  answeredBy?: string,
 ): Promise<{ readonly ok: boolean; readonly kept: boolean; readonly line: string }> {
   const answers = Object.fromEntries(labels.map((l, i) => [String(i), l]));
   // D90: `--via` names who sent it (`studio`, `studio-manager`); Loomwright 18.18.0 keeps `source: "human"` whatever it is.
-  const r = await run(laneScriptOf(installPath), ["lane-answer", laneDir, toolUseId, "--owner-command", ownerCommand, ...(via === undefined ? [] : ["--via", via])], {
+  // D158: `--answered-by` only on an AUT-OPTOUT answer (18.30.0 refuses it on any other lane question, and requires `owner` there).
+  const by = answeredBy === undefined ? [] : ["--answered-by", answeredBy];
+  const r = await run(laneScriptOf(installPath), ["lane-answer", laneDir, toolUseId, "--owner-command", ownerCommand, ...(via === undefined ? [] : ["--via", via]), ...by], {
     cwd: checkout,
     env,
     input: JSON.stringify(note === undefined || note.trim() === "" ? { answers } : { answers, note }),

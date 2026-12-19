@@ -58,7 +58,7 @@ import { ApprovalError, decideApproval, getApproval } from "../approvals/store.j
 import { KERNEL_TOOL_PREFIX } from "../features/catalogue.js";
 import { defineTool } from "../features/contribution.js";
 import type { ContributedTool } from "../features/contribution.js";
-import { catalogLabel, labelsMatch, offeredLabel, ownerOnlyOption, pickRefusal, policyAnswerable, readGateCatalog } from "../loomwright/gate-catalog.js";
+import { catalogLabel, labelsMatch, offeredLabel, ownerOnlyPick, pickRefusal, policyAnswerable, readGateCatalog } from "../loomwright/gate-catalog.js";
 import { FIX_SELECTED_LABEL, MAX_FINDINGS, checkFindings, findingsNote, joinPicks, picksFindings, pickOptions } from "../loomwright/answer-picks.js";
 import type { CatalogRead } from "../loomwright/gate-catalog.js";
 import { requestEscalationCard } from "./escalation-card.js";
@@ -864,7 +864,7 @@ function laneIntroduced(store: Store, laneRun: number, lane: string, toolUseId: 
 /** D92: the wake line naming the options of `kind` the catalog marks owner-only among `options` (none: `undefined`). Pure. */
 export function ownerOnlyWakeLine(catalog: CatalogRead, kind: string, options: readonly string[]): string | undefined {
   const row = catalog.ok ? catalog.rows.find((r) => r.code === kind) : undefined;
-  const marked = options.filter((o) => ownerOnlyOption(row, o)).map(offeredLabel);
+  const marked = options.filter((o) => ownerOnlyPick(kind, row, o)).map(offeredLabel);
   if (marked.length === 0) return undefined;
   return `Loomwright marks ${marked.map((m) => JSON.stringify(m)).join(" and ")} owner-only: never pick ${marked.length === 1 ? "it" : "them"} (the kernel would not apply it and would hold the card for the owner). Pick another option if the sources back one; otherwise escalate.`;
 }
@@ -935,7 +935,7 @@ function answerCard(store: Store, callerSession: number, agent: string, approval
   const fix = fixSelectedOf(questions.map((q, i) => ({ kind: kinds[i] as string, question: q.question })), labels, input);
   if ("ok" in fix) return fix;
   // D92: an option the catalog marks owner-only, on any question, is never applied: the whole card is held for the owner.
-  const marked = questions.findIndex((_q, i) => ownerOnlyOption(rows[i], labels[i] as string));
+  const marked = questions.findIndex((_q, i) => ownerOnlyPick(kinds[i], rows[i], labels[i] as string));
   if (marked >= 0) {
     const mq = questions[marked] as OwnerQuestion;
     return holdOwnerOnly(store, { agent, sessionId: session, workspaceId: ctx.workspaceId, runId: g.runId, kind: kinds[marked] as string, option: offeredLabel(labels[marked] as string), card: approvalId, ref: { approval_id: approvalId }, question: mq.question, input }, now);
@@ -1109,6 +1109,8 @@ interface LanePart {
   readonly options: readonly string[];
   /** D152: whether the part takes several of its labels (the lane's question file says so). */
   readonly multiSelect: boolean;
+  /** D158: the options Loomwright's inbox marks owner-only (`owner_only`), when it marks any. */
+  readonly ownerOnly?: readonly string[];
 }
 
 /**
@@ -1117,12 +1119,13 @@ interface LanePart {
  * Live, automate-2026-12-09-005520 L11 (approval 147): part 1 LP-NO-GO and part 2 LP-CLARIFY, each with its own options.
  */
 export function laneParts(q: { readonly tool_use_id: string; readonly parts: readonly LaneQuestionPart[]; readonly question: string | null; readonly options: readonly string[] }, kind: string, auto: boolean): readonly LanePart[] | ManagerResult {
-  if (q.tool_use_id === SCOPE_HOLD_ID || q.parts.length <= 1) return [{ kind, question: q.question, options: q.options, multiSelect: q.tool_use_id !== SCOPE_HOLD_ID && q.parts[0]?.multiSelect === true }];
+  const marks = (p: LaneQuestionPart | undefined): { readonly ownerOnly?: readonly string[] } => (p?.ownerOnly === undefined ? {} : { ownerOnly: p.ownerOnly });
+  if (q.tool_use_id === SCOPE_HOLD_ID || q.parts.length <= 1) return [{ kind, question: q.question, options: q.options, multiSelect: q.tool_use_id !== SCOPE_HOLD_ID && q.parts[0]?.multiSelect === true, ...(q.tool_use_id === SCOPE_HOLD_ID ? {} : marks(q.parts[0])) }];
   const out: LanePart[] = [];
   for (const [i, p] of q.parts.entries()) {
     const header = p.header?.trim() ?? "";
     if (i > 0 && header === "" && !auto) return no("not_a_gate_code", `part ${i + 1} of the question has no header, so it is the owner's`);
-    out.push({ kind: i === 0 ? kind : header === "" ? LANE_NO_HEADER : header, question: p.question, options: p.options, multiSelect: p.multiSelect === true });
+    out.push({ kind: i === 0 ? kind : header === "" ? LANE_NO_HEADER : header, question: p.question, options: p.options, multiSelect: p.multiSelect === true, ...marks(p) });
   }
   return out;
 }
@@ -1223,13 +1226,15 @@ async function answerClaimedLaneQuestion(
     picked.push(got.labels);
   }
   const labels = picked.map((ls) => ls.join(", "));
-  const marked = parts.findIndex((p, i) => (picked[i] ?? []).some((l) => ownerOnlyOption(rows[i], l)));
+  // D158: Loomwright's own inbox marks count too, and AUT-OPTOUT is pinned (`ownerOnlyPick`), so an unreadable catalog never lets one through.
+  const lanePick = (i: number, l: string): boolean => ownerOnlyPick((parts[i] as LanePart).kind, rows[i], l) || ((parts[i] as LanePart).ownerOnly ?? []).includes(l);
+  const marked = parts.findIndex((_p, i) => (picked[i] ?? []).some((l) => lanePick(i, l)));
   if (marked >= 0) {
     const part = parts[marked] as LanePart;
     return holdOwnerOnly(
       store,
       {
-        agent, sessionId: lr.coordinator_session, workspaceId, runId: lr.parent_run_id, kind: part.kind, option: offeredLabel((picked[marked] ?? []).find((l) => ownerOnlyOption(rows[marked], l)) ?? (labels[marked] as string)), card: pendingLaneCard(store, lr.id, q.lane, q.tool_use_id),
+        agent, sessionId: lr.coordinator_session, workspaceId, runId: lr.parent_run_id, kind: part.kind, option: offeredLabel((picked[marked] ?? []).find((l) => lanePick(marked, l)) ?? (labels[marked] as string)), card: pendingLaneCard(store, lr.id, q.lane, q.tool_use_id),
         ref: { lane: q.lane, tool_use_id: q.tool_use_id }, lane: q.lane, question: part.question ?? q.question ?? "", input,
       },
       deps.now(),

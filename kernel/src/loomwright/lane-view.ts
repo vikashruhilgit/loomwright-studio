@@ -29,6 +29,7 @@ import { readSessionLoomwright } from "../sessions/loomwright-path.js";
 import { SCOPE_HOLD_ID, isLaneName, isToolUseId, laneAnswer, laneInbox, laneScopeAnswer, laneScopeCheck, laneStatus, lanesRootOf, readLaneAnswer, runScript } from "./lanes.js";
 import type { LaneQuestion, LaneRow, ScopeDecision, ScriptRun } from "./lanes.js";
 import { installedVersionAt } from "./auto-resume.js";
+import { LANE_GUARD_OFF_EVENT, OPTOUT_ANSWER_FORM, OPTOUT_GATE, OPTOUT_GATE_MIN_VERSION, OPTOUT_RELAUNCH_ID, isOptoutGate } from "./gate-optout-env.js";
 import { laneUsageOf } from "../automate/lane-usage.js";
 import { LANE_STOP_EVENT, LANE_WATCH_MS, nonCliLoginSessions, openLaneRuns } from "./lane-watch.js";
 import type { LaneRunRow } from "./lane-watch.js";
@@ -440,6 +441,13 @@ export async function answerLane(store: Store, checkout: string, input: LaneAnsw
       if ("error" in checked) return { ok: false, error: checked.error, message: `${checked.message}. On the Lanes tab, write the numbers alone as the note (for example 1, 3).` };
     }
   }
+  // D158: AUT-OPTOUT is the owner's alone. Anyone else (the Manager, a card it decided, a standing answer) is refused
+  // here, before Loomwright runs; the owner's answer names itself (`--answered-by owner`), which Loomwright requires.
+  const optout = optoutAnswerOf(q, sent);
+  if (optout !== undefined) {
+    const refused = optoutRefusal(install, deps);
+    if (refused !== undefined) return refused;
+  }
   let env: NodeJS.ProcessEnv;
   try {
     env = deps.envOf(r.coordinator_session);
@@ -454,7 +462,7 @@ export async function answerLane(store: Store, checkout: string, input: LaneAnsw
   flight.set(key, (flight.get(key) ?? 0) + 1);
   let answered: Awaited<ReturnType<typeof laneAnswer>>;
   try {
-    answered = await laneAnswer(run, install, r.checkout, laneDir, input.tool_use_id, sent, r.owner_command, env, input.note, viaFor(deps.by));
+    answered = await laneAnswer(run, install, r.checkout, laneDir, input.tool_use_id, sent, r.owner_command, env, input.note, viaFor(deps.by), optout === undefined ? undefined : OWNER_ANSWERED_BY.role);
   } finally {
     const n = (flight.get(key) ?? 1) - 1;
     if (n > 0) flight.set(key, n);
@@ -473,12 +481,49 @@ export async function answerLane(store: Store, checkout: string, input: LaneAnsw
     },
     deps.now().toISOString(),
   );
+  // D158: the owner's AUT-OPTOUT relaunch, which Loomwright's lane-answer ran itself (the opt-out in that child only),
+  // is recorded for the Lanes page, as D156's manual relaunch is. A kept one relaunches when Loomwright delivers it.
+  if (optout?.relaunch === true && (answered.ok || answered.kept)) {
+    appendEvent(
+      store,
+      LANE_GUARD_OFF_EVENT,
+      { sessionId: r.coordinator_session, taskId: null },
+      {
+        by: "owner", ...(deps.client === undefined ? {} : { client: deps.client }), ...(deps.approvalId === undefined ? {} : { approval_id: deps.approvalId }),
+        lane_run: r.id, parent_run_id: r.parent_run_id, lane: input.lane, form: OPTOUT_ANSWER_FORM, tool_use_id: input.tool_use_id, ok: true,
+        ...(answered.kept ? { kept: true } : {}), line: answered.line,
+      },
+      deps.now().toISOString(),
+    );
+  }
   // S4: a kept answer is not a refusal. The question stays pending in Loomwright's inbox (so `ok` stays false on the
   // record) until the coordinator's poll delivers it; the coordinator wake starts that poll (`./coordinator-wake.ts`).
   if (answered.kept) {
     return { ok: true, status: "kept", line: `Loomwright kept your answer for ${input.lane}. It relaunches the lane once the run's load allows; nothing else to do. (${answered.line})`.slice(0, 600) };
   }
   return answered.ok ? { ok: true, line: answered.line } : { ok: false, error: "lane_answer_refused", message: answered.line || "Loomwright's lane-answer did not succeed" };
+}
+
+/**
+ * D158: whether lane question `q` asks AUT-OPTOUT on any part, and whether the answer `sent` (one label per part) picks
+ * its relaunch, read off Loomwright's fixed option id (`option_ids`), never the label text. `undefined`: no such part. Pure.
+ */
+export function optoutAnswerOf(q: Pick<LaneQuestion, "parts">, sent: readonly string[]): { readonly part: number; readonly relaunch: boolean } | undefined {
+  const part = q.parts.findIndex((p) => isOptoutGate(p.header));
+  if (part < 0) return undefined;
+  const p = q.parts[part] as LaneQuestion["parts"][number];
+  const at = p.options.indexOf(sent[part] ?? "");
+  return { part, relaunch: at >= 0 && p.optionIds?.[at] === OPTOUT_RELAUNCH_ID };
+}
+
+/** D158: why an answer to AUT-OPTOUT can't be sent: it is not the owner's, or the install predates the gate. Reads only. */
+function optoutRefusal(install: string, deps: Pick<LaneAnswerDeps, "by" | "answeredBy">): LaneAnswerResult | undefined {
+  const owner = (deps.by === undefined || deps.by === "owner") && (deps.answeredBy === undefined || (deps.answeredBy.role === OWNER_ANSWERED_BY.role && deps.answeredBy.standing === undefined));
+  if (!owner) return { ok: false, error: "owner_only_gate", message: `${OPTOUT_GATE} is yours alone: whether a lane runs with the test-integrity guard off is never answered for you. Answer it on the Lanes tab or its card.` };
+  if (!versionAtLeast(installedVersionAt(install), OPTOUT_GATE_MIN_VERSION)) {
+    return { ok: false, error: "needs_loomwright", message: `Answering ${OPTOUT_GATE} in Studio needs Loomwright ${OPTOUT_GATE_MIN_VERSION} or later, and this run's coordinator runs ${installedVersionAt(install) ?? "a version Studio can't read"}.` };
+  }
+  return undefined;
 }
 
 /**
