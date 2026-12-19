@@ -16,6 +16,7 @@ import {
   LANE_QUESTION_NOTIFIED_EVENT,
   answerLane,
   answersScopeQuestion,
+  asksOwner,
   laneAnswerInputOf,
   laneQuestionNotice,
   notifyLaneQuestions,
@@ -233,6 +234,44 @@ describe("the lanes view: a held lane's header, whether Studio can answer it, an
     inbox = [held({ header: "scope_clear", options: [] })];
     const [clear] = await workspaceLanes(env.store, env.checkout, deps());
     expect(clear?.questions[0]?.scope).toMatchObject({ gate: "scope_clear", answerable: false });
+  });
+});
+
+/** L6's entry verbatim from Loomwright 18.29.0's `lane-status --inbox --json`, run automate-2026-12-17-202218, 2026-12-19. */
+const LIVE_L6_WAIT = {
+  lane: "L6",
+  tool_use_id: "scope_hold",
+  question: "L6 waits for L5 (Serialize): no owner question — the coordinator re-runs lane-scope-decide L6 serialize --after L5 --gate AUT-OVERLAP --owner-command <cmd> once L5 reads ready_for_release or closes out",
+  asked_at: "2026-12-19T03:52:22Z",
+  header: "scope_wait",
+  options: [],
+  multiSelect: false,
+};
+
+describe("a lane that waits for another lane asks the owner nothing (live 2026-12-19, L6 after L5)", () => {
+  it("its inbox entry stays listed, read as a wait for L5, and is not counted as a question", async () => {
+    inbox = [LIVE_L6_WAIT];
+    const [view] = await workspaceLanes(env.store, env.checkout, deps());
+    expect(view?.questions[0]?.scope).toMatchObject({ gate: "scope_wait", answerable: false, waits_for: "L5" });
+    expect(view?.lanes.find((l) => l.lane === "L6")?.questions).toBe(0);
+  });
+
+  it("a hold that asks a decision, and a lane's own question, still count", async () => {
+    inbox = [held(), { lane: "L9", tool_use_id: "toolu_01ABC", question: "Which base?", asked_at: null, header: "Base", options: ["main", "dev"] }];
+    const [view] = await workspaceLanes(env.store, env.checkout, deps());
+    expect(view?.lanes.map((l) => [l.lane, l.questions])).toEqual([
+      ["L6", 1],
+      ["L9", 1],
+    ]);
+  });
+
+  it("asksOwner: only a scope_clear or scope_wait hold, or a decided Serialize, asks nothing", () => {
+    expect(asksOwner(LIVE_L6_WAIT)).toBe(false);
+    expect(asksOwner(held({ header: "scope_clear", options: [] }))).toBe(false);
+    expect(asksOwner(held({ header: null, options: [], question: "L6 waits for L2 (Serialize): re-run …" }))).toBe(false);
+    expect(asksOwner(held())).toBe(true);
+    expect(asksOwner(held({ header: "AUT-OVERLAP", options: AUT_OVERLAP_OPTIONS }))).toBe(true);
+    expect(asksOwner({ ...LIVE_L6_WAIT, tool_use_id: "toolu_01ABC" })).toBe(true);
   });
 });
 

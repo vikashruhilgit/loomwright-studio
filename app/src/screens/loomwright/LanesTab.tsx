@@ -54,7 +54,7 @@ import { safe } from "../settings/model";
 import { durationText } from "../sessions/model";
 import { RunReply, SessionReport, laneSummary, replyToRun, sessionReportHead } from "../tasks/ParkedRunCard";
 import { continueOneLane, relaunchGuardOff, readLanePage, readLanes, readTellStatus, replyProblem, send, stopOneLane, tellOneLane, usePolledRead } from "./cockpit-api";
-import { PrLink, QuestionRow, ScopeHoldRow, ScopeOutcomeNote, tokenWords } from "./LaneRuns";
+import { PrLink, QuestionRow, ScopeHoldRow, ScopeOutcomeNote, asksOwner, laneWaitsFor, tokenWords } from "./LaneRuns";
 import type { ScopeOutcome } from "./LaneRuns";
 import { timeText } from "./model";
 import { Chevron, Note } from "./parts";
@@ -356,11 +356,14 @@ function StopLane({ api, workspace, parentRunId, lane, onStopped }: { readonly a
 /**
  * A lane's state badge. From a read that failed since (`staleAt`, the good read's time) the state is that read's,
  * labelled with its time and never toned as if current. When the kernel could not read where the lanes stand
- * (`lane_states_read` false), "can't be read now", never "stopped" or "not on the lane table".
+ * (`lane_states_read` false), "can't be read now", never "stopped" or "not on the lane table". A lane held after a
+ * Serialize answer waits for another lane on purpose: "waiting for L5", never "stopped" (live 2026-12-19, L6).
  */
 function LaneStateBadge({ lane, statesRead, staleAt }: { readonly lane: LaneDetail; readonly statesRead: boolean; readonly staleAt: string | null }) {
   // D123: never "stopped" for a lane Loomwright reads stalled: its process is gone and its work waits for Continue.
   if (laneStalled(lane) && staleAt === null) return <Badge tone="attention">stalled</Badge>;
+  const waits = laneWaitsFor(lane.questions);
+  if (waits !== null && staleAt === null) return <Badge tone="parked">{`waiting for ${safe(waits)}`}</Badge>;
   if (lane.kernel_state === null) return <Badge tone="neutral">{statesRead ? "not on the lane table" : "can't be read now"}</Badge>;
   const ks = KERNEL_STATE[lane.kernel_state];
   const words = ks?.words ?? safe(lane.kernel_state);
@@ -964,6 +967,9 @@ function RunningRun({ api, workspace, runId, pollMs }: { readonly api: TabProps[
         <ul className="loomwright-items" aria-label={`Lanes working in ${safe(runId)}`}>
           {live.map((l) => {
             const step = currentStep(l);
+            // Only what asks the owner: a lane waiting for another lane (a decided Serialize) has nothing to answer.
+            const asks = l.questions.filter(asksOwner);
+            const waits = laneWaitsFor(l.questions);
             const latest = l.progress.length === 0 ? null : l.progress[l.progress.length - 1];
             return (
               <li key={l.lane} className="loomwright-item" data-testid="lanes-now-lane" data-lane={l.lane}>
@@ -973,11 +979,16 @@ function RunningRun({ api, workspace, runId, pollMs }: { readonly api: TabProps[
                   </a>
                   <LaneStateBadge lane={l} statesRead={run.lane_states_read !== false} staleAt={null} />
                   {step === null || laneStalled(l) ? null : <span data-testid="lanes-now-step">{`Step: ${safe(step)}`}</span>}
-                  {l.questions.length === 0 ? null : (
-                    <Badge tone="attention">{l.questions.length === 1 ? "A question waits" : `${l.questions.length} questions wait`}</Badge>
+                  {asks.length === 0 ? null : (
+                    <Badge tone="attention">{asks.length === 1 ? "A question waits" : `${asks.length} questions wait`}</Badge>
                   )}
                 </span>
                 {l.item === null ? null : <span className="loomwright-mono loomwright-quiet loomwright-item-evidence">{safe(l.item)}</span>}
+                {waits === null ? null : (
+                  <span className="loomwright-item-evidence" data-testid="lanes-now-waits">
+                    {`${safe(l.lane)} waits for ${safe(waits)} (you chose Serialize). It goes on once ${safe(waits)} is ready for release or finished. Nothing to answer.`}
+                  </span>
+                )}
                 {l.next == null ? null : (
                   <span className="loomwright-quiet loomwright-item-evidence" data-testid="lanes-now-next">
                     {`Next: ${safe(l.next.words)}`}
@@ -992,7 +1003,7 @@ function RunningRun({ api, workspace, runId, pollMs }: { readonly api: TabProps[
                 ) : latest === undefined || latest === null ? null : (
                   <ClippedValue value={printable(latest.text, false)} what="log line" className="loomwright-quiet" testId="lanes-now-log" />
                 )}
-                {l.questions.length === 0 ? null : <WaitingQuestion api={api} workspace={workspace} runId={runId} lane={l.lane} onAnswered={reload} />}
+                {asks.length === 0 ? null : <WaitingQuestion api={api} workspace={workspace} runId={runId} lane={l.lane} onAnswered={reload} />}
               </li>
             );
           })}

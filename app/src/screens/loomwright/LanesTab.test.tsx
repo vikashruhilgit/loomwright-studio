@@ -843,6 +843,36 @@ describe("Running now and History (2026-12-11)", () => {
     expect(link.getAttribute("href")).toBe(`#/loomwright/5/lanes?run=${RUN}&lane=L2`);
   });
 
+  // Live 2026-12-19, run automate-2026-12-17-202218: L6 waited for L5 after the Manager answered AUT-OVERLAP with
+  // Serialize. Loomwright 18.29.0 listed the wait in the inbox ("no owner question"); the row said "stopped", "A question
+  // waits" and "Answer L6's question". The entry below is that inbox entry, with the kernel's scope view.
+  it("a lane that waits for another lane after Serialize: waiting for L5, no question and no answer link", async () => {
+    const wait = {
+      lane: "L6",
+      tool_use_id: "scope_hold",
+      question: "L6 waits for L5 (Serialize): no owner question — the coordinator re-runs lane-scope-decide L6 serialize --after L5 --gate AUT-OVERLAP --owner-command <cmd> once L5 reads ready_for_release or closes out",
+      asked_at: "2026-12-19T03:52:22Z",
+      header: "scope_wait",
+      options: [],
+      scope: { gate: "scope_wait", answerable: false, in_approvals: false, waits_for: "L5", check: null },
+    };
+    const l6 = lane({ lane: "L6", kernel_state: "stopped", state: "scope_hold", pr: null, ci: null, steps: [], wave: null, progress: [], questions: [wait], next: { who: "coordinator", words: "Loomwright's coordinator: it decides whether the lane may go on" } });
+    const fake = fakeBridge();
+    fake.route("GET /loomwright/workspaces/:id/lanes", () => ok({ workspace_id: 5, runs: [listed(RUN, false)] }));
+    fake.route("GET /loomwright/workspaces/:id/lanes/:run_id", () => ok({ workspace_id: 5, run: page({ lanes: [lane(), l6] }) }));
+    fake.route("GET /approvals", () => ok({ approvals: [] }));
+    render(<LanesTab {...props(fake.bridge, {})} />);
+    const now = await screen.findByTestId("lanes-now");
+    await waitFor(() => expect(within(now).getAllByTestId("lanes-now-lane")).toHaveLength(2));
+    const row = within(now).getAllByTestId("lanes-now-lane")[1] as HTMLElement;
+    expect(row.textContent).not.toContain("question waits");
+    expect(row.textContent).not.toContain("stopped");
+    expect(within(row).queryByTestId("lanes-now-answer-link")).toBeNull();
+    expect(within(row).getByText("waiting for L5")).toBeTruthy();
+    expect(within(row).getByTestId("lanes-now-waits").textContent).toBe("L6 waits for L5 (you chose Serialize). It goes on once L5 is ready for release or finished. Nothing to answer.");
+    expect(within(row).getByTestId("lanes-now-next").textContent).toBe("Next: Loomwright's coordinator: it decides whether the lane may go on");
+  });
+
   it("says so when nothing runs now, or nothing has finished yet", async () => {
     const fake = fakeBridge();
     fake.route("GET /loomwright/workspaces/:id/lanes", () => ok({ workspace_id: 5, runs: [listed(RUN, true, 1)] }));
