@@ -30,6 +30,12 @@ export type { Read, Reply, Tone } from "../schedules/model";
 
 /** The ids the unit tests and the e2e spec target. */
 export const BUDGET_TEST_IDS = {
+  unusual: "budget-unusual",
+  unusualRow: "budget-unusual-row",
+  unusualNone: "budget-unusual-none",
+  unusualProposal: "budget-unusual-proposal",
+  unusualUse: "budget-unusual-use",
+  unusualNotice: "budget-unusual-notice",
   screen: "screen-budget",
   summary: "budget-summary",
   notice: "budget-notice",
@@ -329,17 +335,17 @@ export function windowLabel(type: string): string {
   return Object.hasOwn(WINDOW_NAMES, type) ? (WINDOW_NAMES[type] ?? type) : `${safe(type)} (new kind)`;
 }
 
-/** D143: the Dock's three budget icons open these sections: `#/budget/tokens`, `#/budget/limits`, `#/budget/spend`. */
-export type BudgetSection = "tokens" | "limits" | "spend";
+/** D143: the Dock's budget icons open these sections: `#/budget/tokens`, `#/budget/limits`, `#/budget/spend`, and (D161) `#/budget/unusual`. */
+export type BudgetSection = "tokens" | "limits" | "spend" | "unusual";
 
 /** The section a `#/budget/<section>` hash names, or undefined for the bare page and anything else. */
 export function budgetSectionFromHash(hash: string): BudgetSection | undefined {
-  const id = /^#\/budget\/(tokens|limits|spend)(?:$|[/?#])/.exec(hash)?.[1];
-  return id === "tokens" || id === "limits" || id === "spend" ? id : undefined;
+  const id = /^#\/budget\/(tokens|limits|spend|unusual)(?:$|[/?#])/.exec(hash)?.[1];
+  return id === "tokens" || id === "limits" || id === "spend" || id === "unusual" ? id : undefined;
 }
 
 /** Each section's heading, which takes focus when the section is opened. */
-export const BUDGET_SECTION_HEADINGS: Readonly<Record<BudgetSection, string>> = { tokens: "budget-day-h", limits: "budget-cap-h", spend: "budget-now-h" };
+export const BUDGET_SECTION_HEADINGS: Readonly<Record<BudgetSection, string>> = { tokens: "budget-day-h", limits: "budget-cap-h", spend: "budget-now-h", unusual: "budget-unusual-h" };
 
 export function capMeterLabel(type: string, percent: number): string {
   return `${windowLabel(type)}: ${percent} percent used`;
@@ -608,3 +614,46 @@ export function reasonRowsInOrder<T extends { readonly overhead: boolean }>(rows
   return [...rows.filter((r) => !r.overhead), ...rows.filter((r) => r.overhead)];
 }
 
+
+// ---- D161: unusual use -----------------------------------------------------------------------------------------
+
+/** Each rule in the owner's words. */
+export const USAGE_RULE_LABELS: Readonly<Record<string, string>> = {
+  heavy_session: "Heavy session",
+  repeat_wake: "Repeating wake",
+  overhead_share: "Overhead share",
+  idle_burn: "Spend while idle",
+  rate_spike: "Rate spike",
+};
+
+export function usageRuleLabel(rule: string): string {
+  return USAGE_RULE_LABELS[rule] ?? rule;
+}
+
+/** One rule of the owner's checks (or Wright's draft) as a line: "Repeating wake: 3 wakes in 30 min". */
+export function usageRuleLine(rule: string, value: unknown): string {
+  const v = (value ?? {}) as Record<string, number | undefined>;
+  const n = (x: number | undefined): string => (x === undefined ? "?" : new Intl.NumberFormat("en-US").format(x));
+  switch (rule) {
+    case "heavy_session":
+      return [v.p90_multiple === undefined ? null : `over ${v.p90_multiple} × its kind's 90th percentile`, v.max_tokens === undefined ? null : `over ${n(v.max_tokens)} tokens`].filter((p) => p !== null).join(", or ");
+    case "repeat_wake":
+      return `${n(v.times)} wakes of one key in ${n(v.within_minutes)} min, the run unchanged`;
+    case "overhead_share":
+      return `overhead at ${n(v.percent)}% of the day, once it has ${n(v.min_tokens)} tokens`;
+    case "idle_burn":
+      return `${n(v.tokens)} tokens while no lane builds`;
+    case "rate_spike":
+      return `an hour at ${v.multiple ?? "?"} × a normal hour and ${n(v.min_tokens_per_hour)} tokens`;
+    default:
+      return "";
+  }
+}
+
+/** The Dock's unusual-use badge: none at rest, amber while alerts are open, red while one names a running session. */
+export function unusualBadge(summary: { readonly open: number; readonly burning: number; readonly newest: { readonly title: string } | null } | undefined): { readonly count: number; readonly tone: "attention" | "danger"; readonly tip: string } | undefined {
+  if (summary === undefined || summary.open <= 0) return undefined;
+  const tone = summary.burning > 0 ? "danger" : "attention";
+  const lead = summary.open === 1 ? "Unusual use" : `Unusual use, ${summary.open} open`;
+  return { count: summary.open, tone, tip: summary.newest === null ? lead : `${lead} · ${summary.newest.title}` };
+}

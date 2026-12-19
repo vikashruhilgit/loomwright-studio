@@ -69,6 +69,15 @@ import { SessionOutputReader } from "./output";
 import type { OutputSnapshot } from "./output";
 import "./sessions.css";
 
+const SESSION_ROUTE = /^#\/sessions\/([1-9][0-9]{0,15})$/;
+
+/** D161: the session a `#/sessions/<id>` route names, or `undefined`. */
+export function sessionIdFromHash(hash: string): number | undefined {
+  const match = SESSION_ROUTE.exec(hash);
+  const id = match === null ? Number.NaN : Number(match[1]);
+  return Number.isSafeInteger(id) ? id : undefined;
+}
+
 /** The command ids this screen registers (owner `sessions`). Never `screens.sessions`: that is the shell's. */
 export const SESSION_COMMANDS = {
   stop: "sessions.stop",
@@ -270,7 +279,7 @@ function SessionsView({ api, registry }: { readonly api: StudioBridge; readonly 
   const store = liveStoreFor(api);
   const readerFor = useOutputReaders(api);
 
-  const [selectedId, setSelectedId] = useState<number | null>(null);
+  const [selectedId, setSelectedId] = useState<number | null>(() => sessionIdFromHash(window.location.hash) ?? null);
   /** The open lane session (a read-only row nested under its coordinator), or null. */
   const [laneSel, setLaneSel] = useState<string | null>(null);
   const [controls, setControls] = useState<ReadonlyMap<number, ControlState>>(new Map());
@@ -333,6 +342,16 @@ function SessionsView({ api, registry }: { readonly api: StudioBridge; readonly 
   const found = ordered.find((s) => s.id === selectedId);
   const selected = found ?? (selectedId === null ? ordered[0] : undefined);
   const goneId = selectedId !== null && found === undefined ? selectedId : null;
+  // D161: a `#/sessions/<id>` route (an unusual-use alert's "Open session") selects that session, on each hashchange too.
+  // Selection only; an id not in the list takes the gone path.
+  useEffect(() => {
+    const selectFromHash = (): void => {
+      const id = sessionIdFromHash(window.location.hash);
+      if (id !== undefined) setSelectedId(id);
+    };
+    window.addEventListener("hashchange", selectFromHash);
+    return () => window.removeEventListener("hashchange", selectFromHash);
+  }, []);
   useEffect(() => {
     if (selectedId === null && selected !== undefined) setSelectedId(selected.id);
   }, [selected, selectedId]);

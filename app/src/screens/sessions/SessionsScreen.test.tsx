@@ -24,7 +24,7 @@ import { createCommandRegistry } from "../../commands/registry";
 import type { CommandRegistry } from "../../commands/registry";
 import { fakeBridge, ok } from "../../store/fake-bridge";
 import type { FakeBridge } from "../../store/fake-bridge";
-import { EMPTY_TITLE, SESSION_COMMANDS, SESSION_OUTPUT_APPENDED, SessionsScreen } from "./SessionsScreen";
+import { EMPTY_TITLE, SESSION_COMMANDS, SESSION_OUTPUT_APPENDED, SessionsScreen, sessionIdFromHash } from "./SessionsScreen";
 import { screen as sessionsScreen } from "./index";
 
 const ESC = "\u001b";
@@ -1009,5 +1009,14 @@ describe("a parallel run's lane sessions", () => {
     fireEvent.click(await screen.findByTestId("lane-session-row-s-1"));
     expect((await screen.findByTestId("lane-session-error")).textContent).toMatch(/can't be read now/);
     expect(screen.getByTestId("lane-session-readonly").textContent).toMatch(/Stop the lane from its project's Lanes page/);
+  });
+});
+
+describe("the #/sessions/<id> route (D161)", () => {
+  it("names a session by its id, and nothing else", () => {
+    expect(sessionIdFromHash("#/sessions/920")).toBe(920);
+    expect(sessionIdFromHash("#/sessions")).toBeUndefined();
+    expect(sessionIdFromHash("#/sessions/0")).toBeUndefined();
+    expect(sessionIdFromHash("#/sessions/9x")).toBeUndefined();
   });
 });

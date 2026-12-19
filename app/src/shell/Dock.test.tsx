@@ -5,7 +5,7 @@
 // The status is the live store's, read over a fake bridge in fake time, as the frame tests do.
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Approval, StatusBody } from "../api/contract";
+import type { Approval, BudgetUsageResponse, StatusBody } from "../api/contract";
 import { menubarActions } from "../screens/menubar/MenubarHost";
 import { fakeBridge, ok } from "../store/fake-bridge";
 import type { FakeBridge } from "../store/fake-bridge";
@@ -229,5 +229,36 @@ describe("the dock's jumps", () => {
     expect(hashes).toEqual(["#/budget/tokens", "#/budget/limits", "#/budget/spend"]);
     expect(screen.queryByRole("button", { name: "API rates today" })).toBeNull();
     expect(screen.queryByRole("button", { name: "API rates this month" })).toBeNull();
+  });
+});
+
+describe("the dock's unusual-use badge (D161)", () => {
+  const usage = (alerts: BudgetUsageResponse["alerts"]): BudgetUsageResponse => ({ rows: [], limits: [], cap_state: [], ...(alerts === undefined ? {} : { alerts }) });
+  const withUsage = (body: BudgetUsageResponse): FakeBridge => {
+    const fake = kernel();
+    fake.route("GET /budget/usage", () => ok(body));
+    return fake;
+  };
+
+  it("shows no badge at rest, and opens the Unusual use section", async () => {
+    await renderDock(withUsage(usage({ open: 0, burning: 0, newest: null })));
+    const b = button("Unusual use");
+    expect(b.querySelector(".dock-badge")).toBeNull();
+    expect(b.dataset.tip).toBe("Unusual use · nothing open");
+    fireEvent.click(b);
+    expect(window.location.hash).toBe("#/budget/unusual");
+  });
+
+  it("counts the open alerts in amber, and the tooltip names the newest in one line", async () => {
+    await renderDock(withUsage(usage({ open: 2, burning: 0, newest: { id: 7, rule: "repeat_wake", title: '"state L7 stalled" woke the coordinator 9 times', opened_at: "2026-10-22T09:00:00Z" } })));
+    const b = button("Unusual use, 2 open");
+    expect(b.querySelector(".dock-badge")?.textContent).toBe("2");
+    expect(b.querySelector<HTMLElement>(".dock-badge")?.dataset.tone).toBe("attention");
+    expect(b.dataset.tip).toBe('Unusual use, 2 open · "state L7 stalled" woke the coordinator 9 times');
+  });
+
+  it("turns red while an alert names a running session", async () => {
+    await renderDock(withUsage(usage({ open: 1, burning: 1, newest: { id: 7, rule: "heavy_session", title: "Session 200 used 12,000,000 tokens", opened_at: "2026-10-22T09:00:00Z" } })));
+    expect(button("Unusual use, 1 open").querySelector<HTMLElement>(".dock-badge")?.dataset.tone).toBe("danger");
   });
 });
