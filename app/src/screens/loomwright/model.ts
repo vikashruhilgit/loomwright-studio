@@ -275,6 +275,18 @@ export function staleWords(report: Pick<LoomwrightReportState, "age_seconds"> | 
   return report?.age_seconds == null ? "the last refresh failed" : `the last refresh failed ${agoText(report.age_seconds)}`;
 }
 
+/**
+ * D155: what Studio does next about a timed-out report, as one sentence after its line: when it tries again on its
+ * own, or that it has no tries left. Empty for any other report, or a kernel that does not say.
+ */
+export function retryWords(report: Pick<LoomwrightReportState, "status" | "retry">): string {
+  const retry = report.retry;
+  if (report.status !== "timeout" || retry === undefined || retry === null) return "";
+  if (retry.next_in_seconds === null) return `. Studio tried it again ${retry.max_tries} times on its own; refresh to run it again`;
+  const when = retry.next_in_seconds < 60 ? "shortly" : `in ${ageText(retry.next_in_seconds)}`;
+  return `. Studio tries it again on its own ${when}, when the machine is not busy (${retry.tries_left} of ${retry.max_tries} tries left)`;
+}
+
 /** `name` is the words the line opens with: the report's own name unless a caller passes its plain name (`plainReportName`). */
 export function reportView(report: LoomwrightReportState, signals: readonly Pick<LoomwrightSignalHit, "report">[], name: string = safe(report.report)): ReportView {
   if (report.running) return { kind: "running", text: `${name}: running` };
@@ -288,7 +300,7 @@ export function reportView(report: LoomwrightReportState, signals: readonly Pick
   }
   if (reportFailed(report)) {
     const stale = report.stale && report.has_result ? ` (stale: ${staleWords(report)}; an earlier good result is kept)` : "";
-    return { kind: "failed", text: `${reportFailure(report, name)}${stale}` };
+    return { kind: "failed", text: `${reportFailure(report, name)}${stale}${retryWords(report)}` };
   }
   if (report.host_mode_unsafe) return { kind: "never", text: `${name}: not run (unsafe with the host switch on)` };
   return { kind: "never", text: `${name}: no result yet` };
