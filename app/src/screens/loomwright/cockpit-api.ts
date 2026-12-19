@@ -30,6 +30,7 @@ import type {
   LaneStopBody,
   LaneStopResponse,
   LaneContinueResponse,
+  LaneGuardOffResponse,
   LaneTellBody,
   LaneTellResponse,
   LaneTellStatusResponse,
@@ -238,6 +239,10 @@ export const stopOneLane = (api: StudioBridge, id: number, body: LaneStopBody): 
 /** D123: the owner's Continue on one stalled lane: one wake of the run's coordinator, through the kernel. */
 export const continueOneLane = (api: StudioBridge, id: number, body: LaneStopBody): Promise<Reply<LaneContinueResponse>> =>
   send(api, { method: "POST", path: "/loomwright/workspaces/:id/lanes/continue", params: { id }, body });
+
+/** D156: the owner's one-shot relaunch of one stalled lane with Loomwright's test-integrity guard off, through the kernel. */
+export const relaunchGuardOff = (api: StudioBridge, id: number, body: LaneStopBody): Promise<Reply<LaneGuardOffResponse>> =>
+  send(api, { method: "POST", path: "/loomwright/workspaces/:id/lanes/guard-off-relaunch", params: { id }, body });
 
 /** The owner's note to one parked lane (Loomwright's `lane-launch --resume-run --owner-note-file`, through the kernel). */
 export const tellOneLane = (api: StudioBridge, id: number, body: LaneTellBody): Promise<Reply<LaneTellResponse>> =>

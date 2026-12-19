@@ -931,6 +931,37 @@ describe("a stalled lane (D123)", () => {
     expect((block.getByTestId("lanes-continue-button") as HTMLButtonElement).disabled).toBe(true);
   });
 
+  it("D156: Continue once with the guard off asks first, sends nothing on Cancel, and relaunches once on the owner's yes", async () => {
+    const fake = fakeBridge();
+    fake.route("GET /loomwright/workspaces/:id/lanes/:run_id", () => ok({ workspace_id: 5, run: page({ lanes: [stalled()] }) }));
+    fake.route("POST /loomwright/workspaces/:id/lanes/guard-off-relaunch", (req) => {
+      expect(req.body).toEqual({ parent_run_id: RUN, lane: "L21" });
+      return ok({ ok: true, form: "continue", line: "lane-launch: launched L21 (pid 9001, session s) continue" });
+    });
+    render(<LanesTab {...props(fake.bridge, { run: RUN })} />);
+    const block = within((await screen.findAllByTestId("lanes-lane"))[0] as HTMLElement);
+    fireEvent.click(block.getByTestId("lanes-guard-off-ask"));
+    expect(block.getByTestId("lanes-guard-off-question").textContent).toContain("Its later resumes, Continue included, run with the guard on.");
+    fireEvent.click(block.getByText("Cancel"));
+    expect(fake.requestsTo("POST /loomwright/workspaces/:id/lanes/guard-off-relaunch")).toHaveLength(0);
+    fireEvent.click(block.getByTestId("lanes-guard-off-ask"));
+    fireEvent.click(block.getByTestId("lanes-guard-off-confirm"));
+    await waitFor(() => expect(block.getByTestId("lanes-guard-off-said").textContent).toContain("L21 was relaunched once with the test-integrity guard off"));
+    expect(fake.requestsTo("POST /loomwright/workspaces/:id/lanes/guard-off-relaunch")).toHaveLength(1);
+    expect((block.getByTestId("lanes-guard-off-ask") as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("D156: a lane relaunched with the guard off says so, and that it was the owner's choice; a working lane offers no relaunch", async () => {
+    const fake = fakeBridge();
+    fake.route("GET /loomwright/workspaces/:id/lanes/:run_id", () =>
+      ok({ workspace_id: 5, run: page({ lanes: [lane({ lane: "L21", guard_off: { at: "2026-12-19T05:10:00Z", by: "owner", form: "continue" } })] }) }),
+    );
+    render(<LanesTab {...props(fake.bridge, { run: RUN })} />);
+    const block = within((await screen.findAllByTestId("lanes-lane"))[0] as HTMLElement);
+    expect(block.getByTestId("lanes-guard-off-note").textContent).toMatch(/^L21 was relaunched with the test-integrity guard off at .+: your choice, for that one launch\. Its later resumes run with the guard on\.$/);
+    expect(block.queryByTestId("lanes-guard-off-ask")).toBeNull();
+  });
+
   it("is off with the kernel's reason while something will move the run anyway, and shows a refusal in the kernel's words", async () => {
     const fake = fakeBridge();
     fake.route("GET /loomwright/workspaces/:id/lanes/:run_id", () =>

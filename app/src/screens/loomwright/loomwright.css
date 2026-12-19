@@ -1190,6 +1190,21 @@ a.loomwright-item-main:focus-visible {
   align-items: center;
   gap: var(--space-2);
 }
+/* D156: the owner's one-shot guard-off relaunch of a stalled lane, and the note a relaunched lane keeps. */
+.lanes-guard-off {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+.lanes-guard-off > p {
+  flex-basis: 100%;
+  margin: 0;
+}
+.lanes-guard-off-note {
+  margin: 0;
+  color: var(--attention);
+}
 .lanes-visually-hidden {
   position: absolute;
   width: 1px;

@@ -126,6 +126,7 @@ import type { RunStateRead } from "../automate/run-state.js";
 import { answerLane, installOfSession, laneAnswerInputOf, laneQuestionsDue, laneReadInstallOf, workspaceLanes } from "../loomwright/lane-view.js";
 import { continueOneLane, lanePage, laneStopInputOf, stopOneLane } from "../loomwright/lane-page.js";
 import { isClientNoteId, laneNoteInputOf, laneNoteStatus, tellLane } from "../loomwright/lane-note.js";
+import { guardOffInputOf, relaunchLaneGuardOff } from "../loomwright/lane-guard-off.js";
 import { isClaudeSessionId, laneSessionLog, laneSessionRows } from "../loomwright/lane-log.js";
 import type { LaneSessionRow } from "../loomwright/lane-log.js";
 import { resolvedPath } from "../protected-paths.js";
@@ -195,6 +196,7 @@ export const LOOMWRIGHT_COCKPIT_ROUTES: readonly { readonly method: ContributedR
   { method: "POST", path: "/loomwright/workspaces/:id/lanes/continue" },
   { method: "POST", path: "/loomwright/workspaces/:id/lanes/tell" },
   { method: "GET", path: "/loomwright/workspaces/:id/lanes/tell/:note" },
+  { method: "POST", path: "/loomwright/workspaces/:id/lanes/guard-off-relaunch" },
   { method: "GET", path: "/loomwright/lane-sessions" },
   { method: "GET", path: "/loomwright/lane-sessions/:session/log" },
   { method: "GET", path: "/loomwright/workspaces/:id/ready-check" },
@@ -1363,6 +1365,28 @@ const laneTellRoute = withEngine(async (engine, req) => {
 });
 
 /**
+ * D156: the owner's one-shot relaunch of one stalled lane with Loomwright's test-integrity guard off
+ * (`../loomwright/lane-guard-off.ts`: Loomwright's own `lane-launch --continue` / `--resume-run`, with the opt-out in
+ * that one child's env). The API server refuses it to a session; no Manager tool reaches it.
+ */
+const laneGuardOffRoute = withEngine(async (engine, req) => {
+  const ws = workspaceParam(req);
+  if (isResponse(ws)) return ws;
+  const lanes = engine.deps.lanes;
+  if (lanes === undefined) return UNAVAILABLE;
+  const input = guardOffInputOf(req.body);
+  if ("error" in input) return refusal(input.error, input.message);
+  const out = await relaunchLaneGuardOff(req.store, ws.path, input, {
+    activeInstall: () => engine.resolveInstall(ws.path).installPath,
+    envOf: lanes.laneCommandEnv,
+    killSwitchEngaged: engine.actions.killSwitchEngaged ?? (() => isKillSwitchEngaged(engine.store)),
+    now: engine.deps.now,
+    ...(req.caller === undefined ? {} : { client: req.caller.client }),
+  });
+  return out.ok ? { status: 200, body: { ok: true, form: out.form, line: out.line } } : refusal(out.error, out.message, out.line === undefined ? {} : { line: out.line });
+});
+
+/**
  * D116: where one note the app sent stands, by its client id (`?parent_run_id=&lane=`): the app asks this when its send
  * timed out or failed in transit, before it says the note was not sent. A pure read; it never launches anything.
  */
@@ -1524,6 +1548,7 @@ const HANDLERS: Readonly<Record<string, ContributedRoute["handler"]>> = Object.f
   "POST /loomwright/workspaces/:id/lanes/stop": laneStopRoute,
   "POST /loomwright/workspaces/:id/lanes/continue": laneContinueRoute,
   "POST /loomwright/workspaces/:id/lanes/tell": laneTellRoute,
+  "POST /loomwright/workspaces/:id/lanes/guard-off-relaunch": laneGuardOffRoute,
   "GET /loomwright/workspaces/:id/lanes/tell/:note": laneTellStatusRoute,
   "GET /loomwright/lane-sessions": laneSessionsRoute,
   "GET /loomwright/lane-sessions/:session/log": laneSessionLogRoute,

@@ -92,7 +92,8 @@ export type RouteOrigin =
   | "d143"
   | "d147"
   | "d148"
-  | "d151";
+  | "d151"
+  | "d156";
 
 export interface ContractRoute {
   readonly method: HttpMethod;
@@ -289,6 +290,7 @@ export const CONTRACT_ROUTES: readonly ContractRoute[] = Object.freeze([
   { method: "POST", path: "/loomwright/workspaces/:id/lanes/continue", origin: "d123" },
   { method: "POST", path: "/loomwright/workspaces/:id/lanes/tell", origin: "lq8" },
   { method: "GET", path: "/loomwright/workspaces/:id/lanes/tell/:note", origin: "d116" },
+  { method: "POST", path: "/loomwright/workspaces/:id/lanes/guard-off-relaunch", origin: "d156" },
   { method: "GET", path: "/loomwright/lane-sessions", origin: "lq8" },
   { method: "GET", path: "/loomwright/lane-sessions/:session/log", origin: "lq8" },
   { method: "GET", path: "/loomwright/workspaces/:id/ready-check", origin: "d61" },
@@ -2426,6 +2428,7 @@ export interface ContractRouteMap {
   "POST /loomwright/workspaces/:id/lanes/continue": Route<NoQuery, LaneStopBody, LaneContinueResponse>;
   "POST /loomwright/workspaces/:id/lanes/tell": Route<NoQuery, LaneTellBody, LaneTellResponse>;
   "GET /loomwright/workspaces/:id/lanes/tell/:note": Route<LaneTellStatusQuery, undefined, LaneTellStatusResponse>;
+  "POST /loomwright/workspaces/:id/lanes/guard-off-relaunch": Route<NoQuery, LaneStopBody, LaneGuardOffResponse>;
   "GET /loomwright/lane-sessions": Route<NoQuery, undefined, LaneSessionsResponse>;
   "GET /loomwright/lane-sessions/:session/log": Route<NoQuery, undefined, LaneSessionLogResponse>;
   "GET /loomwright/workspaces/:id/ready-check": Route<NoQuery, undefined, ReadyCheckResponse>;
@@ -2648,6 +2651,8 @@ export interface LaneDetail {
    * older kernel: read as null.
    */
   readonly waiting_for?: string | null;
+  /** D156: the lane's newest relaunch with the test-integrity guard off (the owner's choice, once); absent from an older kernel. */
+  readonly guard_off?: LaneGuardOff | null;
 }
 
 /** D118: who acts next on a lane. */
@@ -2740,6 +2745,25 @@ export type LaneTellStatusResponse = { readonly client_note_id: string } & (
   | { readonly state: "not_sent"; readonly error: string; readonly message: string; readonly line: string }
   | { readonly state: "none" }
 );
+
+/**
+ * D156: the owner's one-shot relaunch of one stalled lane with Loomwright's test-integrity guard off: the resume its
+ * Loomwright reason names (`continue` = `lane-launch --continue`, `resume_run` = `--resume-run`), with the opt-out in
+ * that one launch's env only.
+ */
+export interface LaneGuardOffResponse {
+  readonly ok: true;
+  readonly form: "continue" | "resume_run";
+  /** Loomwright's `lane-launch: launched <lane> …` line. */
+  readonly line: string;
+}
+
+/** D156: a lane's newest relaunch with the test-integrity guard off: when, that the owner chose it, and which resume ran. */
+export interface LaneGuardOff {
+  readonly at: string;
+  readonly by: "owner";
+  readonly form: "continue" | "resume_run";
+}
 
 export interface LaneTellResponse {
   readonly ok: true;
