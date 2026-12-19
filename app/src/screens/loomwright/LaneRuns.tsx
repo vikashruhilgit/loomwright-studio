@@ -80,6 +80,21 @@ export function PrLink({ api, pr }: { readonly api: StudioBridge; readonly pr: s
 /** The longest note the kernel takes with a lane answer (an approval card's own bound). */
 export const LANE_NOTE_MAX = 2000;
 
+/** D158: Loomwright's gate whether a launch runs with the test-integrity guard's opt-out. Every option is the owner's. */
+export const OPTOUT_GATE = "AUT-OPTOUT";
+
+/** D158: whether a lane question's header is that gate. Pure. */
+export const isOptoutGate = (header: string | null | undefined): boolean => typeof header === "string" && header.trim() === OPTOUT_GATE;
+
+/** D158: the line under an AUT-OPTOUT question: it is the owner's alone, and what relaunching with the opt-out does. */
+export function OptoutOwnerLine() {
+  return (
+    <p className="lanes-guard-off" role="note" data-testid="lanes-optout-owner-only">
+      Only you answer this: the Manager never does. Relaunching with the opt-out runs this lane once with the test-integrity guard off. Its later launches run with the guard on.
+    </p>
+  );
+}
+
 /**
  * One pending lane question with its options as buttons: the one answer path (the Queue tab and the Lanes page).
  * S2: an optional note, typed before an option is chosen, goes with the answer to Loomwright's `lane-answer`, which
@@ -110,6 +125,7 @@ function OnePartQuestionRow({ api, workspace, parentRunId, q, onAnswered }: { re
         {q.header === null ? null : <span className="loomwright-mono">{` ${safe(q.header)}`}</span>}
         {` ${q.question === null ? "(the question can't be read)" : safe(q.question)}`}
       </span>
+      {isOptoutGate(q.header) ? <OptoutOwnerLine /> : null}
       <span className="loomwright-start">
         {q.options.length === 0 ? null : (
           <span className="loomwright-lane-note">

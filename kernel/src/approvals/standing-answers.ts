@@ -38,6 +38,7 @@ import type { AnsweredBy } from "./provenance.js";
 import { ApprovalError, decideApproval, getApproval } from "./store.js";
 import type { ContributedRoute, ContributedRouteRequest, ContributedRouteResponse } from "../features/contribution.js";
 import { offeredLabel, ownerOnlyOption, readGateCatalog } from "../loomwright/gate-catalog.js";
+import { OPTOUT_GATE, isOptoutGate } from "../loomwright/gate-optout-env.js";
 import type { CatalogRead } from "../loomwright/gate-catalog.js";
 import { appendEvent } from "../loop/internal.js";
 import type { DueWorkContext } from "../loop/types.js";
@@ -86,6 +87,8 @@ export function standingRefusal(kind: string, answer: string, catalog: CatalogRe
   // Fail closed: with no catalog the kernel can't tell an owner-only option (D92) from a routine one, so nothing is
   // made standing and nothing standing is applied (the card stays the owner's) until it reads again. As question-routing's
   // `catalog_unreadable`.
+  // D158: AUT-OPTOUT is the owner's on every card, catalog or not.
+  if (isOptoutGate(k)) return { error: "owner_only_option", message: `Loomwright makes ${OPTOUT_GATE} yours alone (whether a launch runs with the test-integrity guard off): you choose it on each card` };
   if (!catalog.ok) return { error: "catalog_unreadable", message: `Loomwright's gate catalog can't be read (${catalog.reason}), so Studio can't tell whether an option is yours alone: you answer it on each card` };
   const label = offeredLabel(answer);
   const row = catalog.rows.find((r) => r.code === k);

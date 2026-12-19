@@ -65,7 +65,7 @@ import { SESSION_COMPACTED_EVENT, SESSION_CONTEXT_EVENT, contextTokensOf, contex
 import { readScopeVerdict, scopedGithubToolNames, searchToolOptIn } from "./read-scope.js";
 import { ALWAYS_HELD_TOOLS, boundaryDecision, boundaryDenyReason, classifyToolCall, decideToolUse, freezePolicy, mayCreateRunFile, NEVER_CATEGORIES, runFileWrite, runGateView, runSystemPrompt, safeRunFileCreation, shellCommandOf, writeToolPath } from "./policy.js";
 import type { NeverCategory, ToolCallClass, ToolDecisionReason } from "./policy.js";
-import { laneAnswerRelayOf, recordLaneAnswerRelay, relayedCardOf } from "./lane-answer-relay.js";
+import { laneAnswerRelayOf, optoutRelayDenial, recordLaneAnswerRelay, relayedCardOf } from "./lane-answer-relay.js";
 import { QUESTION_NOTICE_DEFER_MS, managerAnswersInAutoMode } from "../automate/question-routing.js";
 import type { LaneAnswerRelay } from "./lane-answer-relay.js";
 import { ownerHoldText } from "../approvals/hold.js";
@@ -3675,6 +3675,14 @@ export class SessionManager {
             decision = "deny";
             reason = "owner_hold";
             refusal = `owner_hold: ${ownerHoldText(relay.held)}. Leave lane ${relay.target.lane}'s question for the owner, and end your turn if it is all that is left.`;
+            throw new OwnerHoldDeny();
+          }
+          // D158: on AUT-OPTOUT only the owner's decided card is sent (by the kernel, below, as the owner); any other call is refused.
+          const optoutDenied = relay === undefined ? undefined : optoutRelayDenial(this.#store, live.id, relay, this.#relayCardAnswer !== undefined && live.dryRun === undefined);
+          if (optoutDenied !== undefined) {
+            decision = "deny";
+            reason = "owner_hold";
+            refusal = optoutDenied;
             throw new OwnerHoldDeny();
           }
           // D140: a relay of a decided card's answer is that card's decider's choice: the kernel sends it, as them.

@@ -18,12 +18,14 @@
 // can, it sends the answer itself through the owner's lane path (`../loomwright/lane-card.ts` `sendRelayedCardAnswer`),
 // so Loomwright gets Studio's `--via` and `--answered-by` for that decider, never the session's own flags.
 
-import { basename, resolve } from "node:path";
+import { readFileSync } from "node:fs";
+import { basename, join, resolve } from "node:path";
 import { answeredByName, managerAutoMode } from "../approvals/provenance.js";
 import type { AnsweredBy } from "../approvals/provenance.js";
 import { laneQuestionHold } from "../approvals/hold.js";
 import { approvalView, getApproval, ownerAnswersOf } from "../approvals/store.js";
 import { appendEvent } from "../loop/internal.js";
+import { OPTOUT_GATE, isOptoutGate } from "../loomwright/gate-optout-env.js";
 import { looseLabel, namesLane, partsOf, relayedOf } from "../loomwright/lane-mirror.js";
 import { LANE_ANSWER_RELAYED_EVENT, notifiedQuestions, recordedRelays } from "../loomwright/lane-view.js";
 import { SCOPE_HOLD_ID, isLaneName, lanesRootOf } from "../loomwright/lanes.js";
@@ -126,6 +128,44 @@ export function laneAnswerRelayOf(store: Store, command: string): LaneAnswerRela
   if (target === undefined) return undefined;
   const held = laneQuestionHold(store, target.lane_run, target.lane, call.id);
   return { call, target, ...(held === undefined ? {} : { held }) };
+}
+
+/**
+ * D158: whether the relay `relay` answers an AUT-OPTOUT question: the question as the kernel notified it, or else the
+ * lane's own question file (`<lane>/.supervisor/inbox/questions/<id>.json`, read-only; the path is built from the open
+ * run's recorded checkout, never from the command). Loomwright's `lane-answer` reads a call with no `--answered-by` as
+ * the owner's, so a run session's own call on it must never run as the session wrote it. Reads only; never throws.
+ */
+export function relaysOptoutQuestion(store: Store, relay: Pick<LaneAnswerRelay, "call" | "target">): boolean {
+  if (relay.call.id === SCOPE_HOLD_ID || !/^[A-Za-z0-9_-]{1,120}$/.test(relay.call.id)) return false;
+  const notified = notifiedQuestions(store, { id: relay.target.lane_run }).find((n) => n.lane === relay.target.lane && n.tool_use_id === relay.call.id);
+  if (notified !== undefined && partsOf(notified).some((p) => isOptoutGate(p.header))) return true;
+  try {
+    const checkout = store.prepare<[number], string>("SELECT checkout FROM lane_runs WHERE id = ?").pluck().get(relay.target.lane_run);
+    if (typeof checkout !== "string") return false;
+    const file = join(lanesRootOf(checkout, relay.target.parent_run_id), relay.target.lane, ".supervisor", "inbox", "questions", `${relay.call.id}.json`);
+    const doc = JSON.parse(readFileSync(file, "utf8")) as { questions?: unknown };
+    return Array.isArray(doc.questions) && doc.questions.some((q) => typeof q === "object" && q !== null && isOptoutGate((q as { header?: unknown }).header as string | undefined));
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * D158: the session gate's reading of a run session's own `lane-answer` on AUT-OPTOUT: refused (the text the call is
+ * told) unless it carries a card the owner decided by hand (not a standing answer), which the kernel then sends itself
+ * as the owner (D140, `canSend`). `undefined`: not an AUT-OPTOUT question, or the owner's card. Reads only.
+ */
+export function optoutRelayDenial(store: Store, sessionId: number, relay: Pick<LaneAnswerRelay, "call" | "target">, canSend: boolean): string | undefined {
+  if (!relaysOptoutQuestion(store, relay)) return undefined;
+  const card = canSend ? relayedCardOf(store, sessionId, relay) : undefined;
+  const owners = card?.decided_by === "owner" && (card.answered_by === undefined || (card.answered_by.role === "owner" && card.answered_by.standing === undefined));
+  return owners ? undefined : optoutRelayRefusal(relay.target.lane);
+}
+
+/** D158: what a run session is told when its own `lane-answer` on AUT-OPTOUT is refused. Pure. */
+export function optoutRelayRefusal(lane: string): string {
+  return `owner_only_gate: lane ${lane}'s question is ${OPTOUT_GATE}, which only the owner answers (whether the lane relaunches with the test-integrity guard off). Studio sends the owner's answer itself; don't run lane-answer for it. Leave it for the owner, and end your turn if it is all that is left.`;
 }
 
 /** D140: the decided card a relay carries the answer of (`relayedCardOf`). */

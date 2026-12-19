@@ -606,7 +606,9 @@ export function GuardOffRelaunch({ api, workspace, parentRunId, lane, onRelaunch
 export function GuardOffNote({ lane, guardOff }: { readonly lane: string; readonly guardOff: LaneGuardOff }) {
   return (
     <p className="lanes-guard-off-note" role="note" data-testid="lanes-guard-off-note">
-      {`${safe(lane)} was relaunched with the test-integrity guard off at ${timeText(guardOff.at)}: your choice, for that one launch. Its later resumes run with the guard on.`}
+      {guardOff.kept === true
+        ? `You chose at ${timeText(guardOff.at)} to relaunch ${safe(lane)} once with the test-integrity guard off. Loomwright kept the answer and relaunches it that way when the run's load allows. Its later resumes run with the guard on.`
+        : `${safe(lane)} was relaunched with the test-integrity guard off at ${timeText(guardOff.at)}: your choice, for that one launch. Its later resumes run with the guard on.`}
     </p>
   );
 }

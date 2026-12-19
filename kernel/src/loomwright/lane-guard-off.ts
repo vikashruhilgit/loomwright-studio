@@ -24,7 +24,7 @@
 // - one `lane_guard_off_relaunch` event with the outcome, which the Lanes page shows on the lane (`guardOffOf`).
 
 import { appendEvent } from "../loop/internal.js";
-import { GATE_OPTOUT_ENV, withoutGateOptout } from "./gate-optout-env.js";
+import { GATE_OPTOUT_ENV, LANE_GUARD_OFF_EVENT, OPTOUT_ANSWER_FORM, withoutGateOptout } from "./gate-optout-env.js";
 import { resolvedPath } from "../protected-paths.js";
 import type { Store } from "../store/store.js";
 import { isRunId } from "../automate/run-state.js";
@@ -33,10 +33,7 @@ import { isLaneDirOf, isLaneName, laneScriptOf, parentRunFileOf, parseLaneStatus
 import type { PsRead, ScriptRun } from "./lanes.js";
 import type { LaneRunRow } from "./lane-watch.js";
 
-/** The event the owner's guard-off relaunch of one lane records. */
-export const LANE_GUARD_OFF_EVENT = "lane_guard_off_relaunch";
-
-export { GATE_OPTOUT_ENV, withoutGateOptout };
+export { GATE_OPTOUT_ENV, LANE_GUARD_OFF_EVENT, withoutGateOptout };
 
 /** Whether `method path` is the owner's guard-off relaunch of a lane: refused to a marked session by the API server. */
 export function isLaneGuardOffWrite(method: string | undefined, path: string): boolean {
@@ -198,7 +195,10 @@ async function relaunchOnce(store: Store, r: LaneRunRow, input: GuardOffInput, d
 export interface GuardOffView {
   readonly at: string;
   readonly by: "owner";
-  readonly form: GuardOffResume["form"];
+  /** D156's manual relaunch (`continue`, `resume_run`), or D158's answer to Loomwright's AUT-OPTOUT question (`aut_optout`). */
+  readonly form: GuardOffResume["form"] | typeof OPTOUT_ANSWER_FORM;
+  /** D158: Loomwright kept the answer until the run's load allows the relaunch, which then runs with the guard off once. */
+  readonly kept?: boolean;
 }
 
 /**
@@ -221,7 +221,8 @@ export function guardOffOf(store: Store, laneRun: number): Map<string, GuardOffV
       continue;
     }
     if (p === null || typeof p !== "object" || p.lane_run !== laneRun || p.ok !== true || p.by !== "owner" || typeof p.lane !== "string" || out.has(p.lane)) continue;
-    out.set(p.lane, { at: row.at, by: "owner", form: p.form === "resume_run" ? "resume_run" : "continue" });
+    const form = p.form === "resume_run" ? "resume_run" : p.form === OPTOUT_ANSWER_FORM ? OPTOUT_ANSWER_FORM : "continue";
+    out.set(p.lane, { at: row.at, by: "owner", form, ...(p.kept === true ? { kept: true } : {}) });
   }
   return out;
 }

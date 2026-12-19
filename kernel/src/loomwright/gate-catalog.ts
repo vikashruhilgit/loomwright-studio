@@ -5,6 +5,7 @@
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { resolveLoomwrightInstall } from "./active-install.js";
+import { isOptoutGate } from "./gate-optout-env.js";
 import { looseLabel } from "./lane-mirror.js";
 
 /**
@@ -56,6 +57,14 @@ export function ownerOnlyOption(row: CatalogRow | undefined, answer: string): bo
   if (row === undefined) return false;
   const picked = offeredLabel(answer);
   return row.owner_only.some((label) => fits(picked, label));
+}
+
+/**
+ * D158: whether the pick `answer` on a question of gate `kind` is the owner's alone: every option of AUT-OPTOUT (pinned,
+ * so a catalog Studio can't read, or one that predates the row, still marks it), else `ownerOnlyOption`. Pure.
+ */
+export function ownerOnlyPick(kind: string | null | undefined, row: CatalogRow | undefined, answer: string): boolean {
+  return isOptoutGate(kind) || ownerOnlyOption(row, answer);
 }
 
 let cached: { readonly key: string; readonly at: number; readonly read: CatalogRead } | undefined;

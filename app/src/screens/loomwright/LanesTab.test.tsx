@@ -962,6 +962,34 @@ describe("a stalled lane (D123)", () => {
     expect(block.queryByTestId("lanes-guard-off-ask")).toBeNull();
   });
 
+  it("D158: an AUT-OPTOUT question says it is the owner's alone, and the owner's answer goes on the Lanes tab's own path", async () => {
+    const fake = fakeBridge();
+    const options = ["Relaunch with the opt-out", "Go on without it", "Abort the item"];
+    fake.route("GET /loomwright/workspaces/:id/lanes/:run_id", () =>
+      ok({ workspace_id: 5, run: page({ lanes: [lane({ lane: "L7", questions: [{ lane: "L7", tool_use_id: "toolu_7", question: "Relaunch with the guard's opt-out?", header: "AUT-OPTOUT", options, asked_at: null }] })] }) }),
+    );
+    fake.route("POST /loomwright/workspaces/:id/lanes/answer", (req) => {
+      expect(req.body).toEqual({ parent_run_id: RUN, lane: "L7", tool_use_id: "toolu_7", label: "Relaunch with the opt-out" });
+      return ok({ ok: true, line: "lane-launch: launched L7 (pid 9001)" });
+    });
+    render(<LanesTab {...props(fake.bridge, { run: RUN })} />);
+    const block = within((await screen.findAllByTestId("lanes-lane"))[0] as HTMLElement);
+    expect(block.getByTestId("lanes-optout-owner-only").textContent).toBe("Only you answer this: the Manager never does. Relaunching with the opt-out runs this lane once with the test-integrity guard off. Its later launches run with the guard on.");
+    fireEvent.click(block.getByText("Relaunch with the opt-out"));
+    await waitFor(() => expect(fake.requestsTo("POST /loomwright/workspaces/:id/lanes/answer")).toHaveLength(1));
+  });
+
+  it("D158: another lane question carries no owner-only line; a kept AUT-OPTOUT relaunch says it waits for the run's load", async () => {
+    const fake = fakeBridge();
+    fake.route("GET /loomwright/workspaces/:id/lanes/:run_id", () =>
+      ok({ workspace_id: 5, run: page({ lanes: [lane({ lane: "L7", guard_off: { at: "2026-12-19T09:30:00Z", by: "owner", form: "aut_optout", kept: true } })] }) }),
+    );
+    render(<LanesTab {...props(fake.bridge, { run: RUN })} />);
+    const block = within((await screen.findAllByTestId("lanes-lane"))[0] as HTMLElement);
+    expect(block.queryByTestId("lanes-optout-owner-only")).toBeNull();
+    expect(block.getByTestId("lanes-guard-off-note").textContent).toMatch(/^You chose at .+ to relaunch L7 once with the test-integrity guard off\. Loomwright kept the answer and relaunches it that way when the run's load allows\. Its later resumes run with the guard on\.$/);
+  });
+
   it("is off with the kernel's reason while something will move the run anyway, and shows a refusal in the kernel's words", async () => {
     const fake = fakeBridge();
     fake.route("GET /loomwright/workspaces/:id/lanes/:run_id", () =>
