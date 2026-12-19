@@ -426,6 +426,34 @@ describe("D155: a timed-out report is retried on its own, with backoff and a cap
     expect(readReportResults(store, ws.id).map((row) => row.status)).toEqual(["ok", "ok"]);
   });
 
+  it("a due retry that can't start (dropped report) waits a backoff step: back-to-back ticks start no pass and no machine-load run", async () => {
+    const ws = saveWorkspace();
+    const flaky = { on: false };
+    const r = heldRunner(answerer(flaky, { state: "ok" }));
+    const d = due(contract(["backlog", "machine-load"]), r.run, ws);
+    const live = liveCase(d, ws, flaky);
+    while (r.pending.length > 0 || r.started.length < 4) await r.releaseAll();
+    await live;
+    const dropped = due(contract(["machine-load"]), r.run, ws);
+    clock = at(REPORT_RETRY_BASE_MS);
+    const pass = runDueReportRetries(dropped).passes[0]!;
+    while (!(await Promise.race([pass.done.then(() => true), new Promise<boolean>((res) => setTimeout(() => res(false), 0))]))) await r.releaseAll();
+    await expect(pass.done).resolves.toMatchObject({ retried: [] });
+    const runs = r.started.length;
+    // The kernel's due tick comes every second: none of the next ticks within the backoff step starts anything.
+    for (let t = 1; t < 60; t++) {
+      clock = at(REPORT_RETRY_BASE_MS + t * 1_000);
+      expect(runDueReportRetries(dropped).passes).toEqual([]);
+    }
+    expect(r.started.length).toBe(runs);
+    const view = workspaceReportsView(store, ws, resolveCockpitContract(contract(["backlog", "machine-load"])), clock).reports.find((v) => v.report === "backlog")!;
+    expect(view.retry).toMatchObject({ tries_left: REPORT_RETRY_MAX, next_in_seconds: REPORT_RETRY_BASE_MS / 1000 - 59 });
+    // One step later it is due again (still capped by nothing it spent, and still one pass per step).
+    clock = at(2 * REPORT_RETRY_BASE_MS);
+    expect(runDueReportRetries(dropped).passes).toHaveLength(1);
+    while (r.pending.length > 0) await r.releaseAll();
+  });
+
   it("an install without a machine-load report retries without a load check (the tries cap it)", async () => {
     const ws = saveWorkspace();
     const flaky = { on: false };

@@ -1156,9 +1156,21 @@ async function retryPass(deps: ReportsDeps, workspace: ReportWorkspace, due: rea
     // One refresh per report, so a report the install no longer declares (refused `unknown_report`) holds up no other.
     const started: string[] = [];
     const waits: Promise<void>[] = [];
+    // A due report that does not start (refused, skipped, joined) waits one backoff step before it is due again, so a
+    // report a Loomwright update dropped or marked unsafe never brings a pass (and a machine-load run) every tick.
+    const notStarted = (name: string): void => {
+      const row = rows.get(name);
+      if (row === undefined) return;
+      const state = triesSpent(store, row);
+      state.notBefore = now + REPORT_RETRY_BASE_MS * 2 ** state.tries;
+    };
     for (const name of still) {
       const answer = refreshReports(deps, workspace, [name]);
-      if (!answer.ok) continue;
+      if (!answer.ok) {
+        notStarted(name);
+        continue;
+      }
+      if (!answer.started.includes(name)) notStarted(name);
       // A try is spent only by a run that started: one the refresh skipped (unsafe now) or joined keeps its tries.
       for (const ran of answer.started) {
         const row = rows.get(ran);
