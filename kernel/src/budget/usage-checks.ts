@@ -147,14 +147,22 @@ export function writeUsageChecks(store: Store, value: unknown, at: Date): UsageC
     if (!c.ok) throw new RangeError(c.reason);
     writeFileAtomic(path, `${JSON.stringify(c.checks, null, 2)}\n`);
   }
-  appendEvent(store, USAGE_CHECKS_SET_EVENT, { sessionId: null, taskId: null }, { checks: value }, at.toISOString());
   const setting = readUsageChecks(store.dataDir);
-  // A rule the owner turned off or muted has no open alert left: the owner acted on it.
-  const active = activeRules(setting);
+  // The record and the clearing are one transaction; a kill after the file write is healed by the next pass, which
+  // clears the same alerts (`clearInactive`).
   store.transaction(() => {
-    for (const a of openAlerts(store)) if (!active.includes(a.rule as UsageRule)) clearAlert(store, a.id, "owner_muted", at);
+    appendEvent(store, USAGE_CHECKS_SET_EVENT, { sessionId: null, taskId: null }, { checks: value }, at.toISOString());
+    clearInactive(store, setting, at);
   });
   return setting;
+}
+
+/** A rule the owner turned off or muted keeps no open alert: the owner acted on it. Returns how many cleared. */
+function clearInactive(store: Store, setting: UsageChecksSetting, at: Date): number {
+  const active = activeRules(setting);
+  let n = 0;
+  for (const a of openAlerts(store)) if (!active.includes(a.rule as UsageRule) && clearAlert(store, a.id, "owner_muted", at)) n++;
+  return n;
 }
 
 /** Whether `method path` is the owner's write of the checks or of an alert: refused to a kernel-started session. */
@@ -448,7 +456,17 @@ function idleBurn(store: Store, c: NonNullable<UsageChecks["idle_burn"]>): Findi
       if (building(s.lanes)) break;
       idleSince = s.at;
     }
-    const ids = store.prepare<[string, string], number>("SELECT DISTINCT b.session_id FROM budget b JOIN sessions s ON s.id = b.session_id WHERE s.agent = ? AND b.recorded_at >= ?").pluck().all(run.agent, idleSince);
+    // The run's own sessions only: those in its checkout, and the Manager checks of those (their cwd is the Manager's
+    // memory). An agent can coordinate two runs at once, so its name alone would count the other run's work.
+    const ids = store
+      .prepare<[string, string, string], number>(
+        `SELECT DISTINCT b.session_id FROM budget b JOIN sessions s ON s.id = b.session_id
+          WHERE b.recorded_at >= ?
+            AND (s.cwd = ? OR (s.start_reason = 'manager_check' AND json_valid(s.start_detail_json)
+                 AND json_extract(s.start_detail_json, '$.of_session') IN (SELECT id FROM sessions WHERE cwd = ?)))`,
+      )
+      .pluck()
+      .all(idleSince, run.checkout, run.checkout);
     const use = tokensOf(store, ids, idleSince);
     if (use.tokens < c.tokens) continue;
     out.push({
@@ -532,6 +550,8 @@ export function runUsageChecks(store: Store, now: Date): { readonly opened: numb
   let opened = 0;
   let cleared = 0;
   store.transaction(() => {
+    // A setting written without its clearing (killed between the two) is settled here.
+    if (setting.state !== "invalid") cleared += clearInactive(store, setting, now);
     const open = new Map(openAlerts(store).map((a) => [a.key, a]));
     const found = new Set<string>();
     for (const f of findings) {

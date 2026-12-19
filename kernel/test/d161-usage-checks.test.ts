@@ -5,7 +5,7 @@
 // Between two wakes the lane watch recorded L7 `running` then `stalled` again (`lane_states_seen` 140724 → 140754), but
 // at every wake the run read L1..L6 `removed`, L7 `stalled`. Each wake started a coordinator (918, 920, …) and each
 // coordinator's end a Manager stop judge (919, 921, …).
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -50,8 +50,8 @@ afterEach(() => {
 const event = (when: Date, kind: string, payload: unknown, session: number | null = null): number =>
   Number(store.prepare("INSERT INTO events (at, kind, actor, session_id, payload_json) VALUES (?, ?, 'kernel', ?, ?)").run(when.toISOString(), kind, session, JSON.stringify(payload)).lastInsertRowid);
 const states = (when: Date, lanes: Record<string, string>): number => event(when, "lane_states_seen", { lane_run: 3, parent_run_id: RUN, run_status: "running", lanes, waves: {} });
-function session(id: number, reason: string, when: Date, tokens: number, cost: number, detail: unknown = null, status = "completed"): void {
-  store.prepare("INSERT INTO sessions (id, agent, status, cwd, start_reason, start_detail_json, started_at) VALUES (?, 'lw-manager', ?, ?, ?, ?, ?)").run(id, status, CHECKOUT, reason, detail === null ? null : JSON.stringify(detail), when.toISOString());
+function session(id: number, reason: string, when: Date, tokens: number, cost: number, detail: unknown = null, status = "completed", cwd = CHECKOUT): void {
+  store.prepare("INSERT INTO sessions (id, agent, status, cwd, start_reason, start_detail_json, started_at) VALUES (?, 'lw-manager', ?, ?, ?, ?, ?)").run(id, status, cwd, reason, detail === null ? null : JSON.stringify(detail), when.toISOString());
   store.prepare("INSERT INTO budget (day, session_id, agent, model, input_tokens, cost_usd, recorded_at) VALUES (?, ?, 'lw-manager', 'm', ?, ?, ?)").run(localDay(when), id, tokens, cost, when.toISOString());
 }
 
@@ -166,6 +166,16 @@ describe("repeat wake: the live L7 sequence (D161)", () => {
     expect(store.prepare("SELECT cleared_by FROM usage_alerts").pluck().get()).toBe("owner_muted");
     expect(runUsageChecks(store, at(14))).toEqual({ opened: 0, cleared: 0 });
   });
+
+  it("a setting written without its clearing (killed between the two) is settled by the next pass", () => {
+    set({ every_minutes: 5, repeat_wake: { times: 3, within_minutes: 30 } });
+    runUsageChecks(store, at(12));
+    // The owner's new file landed, but the kernel died before the alerts were cleared.
+    writeFileSync(join(store.dataDir, USAGE_CHECKS_FILE), JSON.stringify({ every_minutes: 5, repeat_wake: { times: 3, within_minutes: 30 }, muted: ["repeat_wake"] }));
+    expect(openAlerts(store)).toHaveLength(1);
+    expect(runUsageChecks(store, at(13))).toEqual({ opened: 0, cleared: 1 });
+    expect(store.prepare("SELECT cleared_by FROM usage_alerts").pluck().get()).toBe("owner_muted");
+  });
 });
 
 describe("the other rules (D161)", () => {
@@ -195,10 +205,17 @@ describe("the other rules (D161)", () => {
     states(at(0), RELAUNCHED);
     states(at(1), { ...IDLE, L7: "awaiting_go" });
     session(10, "coordinator_wake", at(2), 300_000, 1);
-    session(11, "manager_check", at(3), 300_000, 1);
+    // The Manager's check of 10 runs in the Manager's memory, not the checkout: it is still this run's.
+    session(11, "manager_check", at(3), 300_000, 1, { judge: "stop", of_session: 10 }, "completed", "/Users/o/.loomwright-studio/memory/lw-manager");
+    // The same agent coordinating another run in another checkout: never this run's spend.
+    session(12, "coordinator_wake", at(3), 5_000_000, 20, null, "running", "/Users/o/studio-work/other");
     set({ every_minutes: 5, idle_burn: { tokens: 500_000 } });
     runUsageChecks(store, at(4));
     expect(openAlerts(store).map((a) => a.rule)).toEqual(["idle_burn"]);
+    const ev = JSON.parse(openAlerts(store)[0]?.evidence_json as string) as { sessions: number[]; tokens: number };
+    expect(ev.sessions.sort()).toEqual([10, 11]);
+    expect(ev.tokens).toBe(600_000);
+    expect(alertSummaryOf(store).burning).toBe(0);
     states(at(5), RELAUNCHED);
     expect(runUsageChecks(store, at(6))).toEqual({ opened: 0, cleared: 1 });
   });

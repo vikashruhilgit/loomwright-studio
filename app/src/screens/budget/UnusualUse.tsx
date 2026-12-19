@@ -19,8 +19,8 @@ function alertTime(iso: string): string {
 
 const CLEARED_BY: Readonly<Record<string, string>> = { owner_dismissed: "dismissed", owner_muted: "rule muted", cause_stopped: "cause stopped" };
 
-/** `refreshKey`: the usage read's alert summary; a change (an alert opened or cleared) reads the alerts again. */
-export function UnusualUse({ api, refreshKey }: { readonly api: StudioBridge; readonly refreshKey: string }) {
+/** `refreshKey`: the screen's last usage answer; each new one (a live read, the kernel back) reads the alerts again. */
+export function UnusualUse({ api, refreshKey }: { readonly api: StudioBridge; readonly refreshKey: unknown }) {
   const [data, setData] = useState<UsageAlertsResponse | undefined>(undefined);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -38,7 +38,9 @@ export function UnusualUse({ api, refreshKey }: { readonly api: StudioBridge; re
         setNotice(null);
         setAbsent(false);
       } else if (reply.kind === "refused" && reply.status === 404) setAbsent(true);
-      else setNotice("Couldn't read the unusual-use alerts. What is shown is the last read.");
+      // A kernel that is unreachable, or a bridge call that failed, is the shell's band (the screen draws none of its
+      // own); the last read stays, with no notice. Only a kernel that answered and refused is said here.
+      else if (reply.kind === "refused") setNotice(`Couldn't read the unusual-use alerts (${reply.error}). What is shown is the last read.`);
     });
   }, [api]);
 
@@ -55,7 +57,8 @@ export function UnusualUse({ api, refreshKey }: { readonly api: StudioBridge; re
     });
   };
 
-  if (absent) return null;
+  // Nothing until the first answer: a kernel older than D161, or one not reached yet, shows no empty section.
+  if (absent || (data === undefined && notice === null)) return null;
   const setting = data?.setting;
   const alerts = data?.alerts ?? [];
   return (

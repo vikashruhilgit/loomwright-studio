@@ -577,6 +577,21 @@ test("D143: Usage limits shows the account in use with plain window names and pa
   await screenshots(page, "limits", testInfo);
 });
 
+test("D161: the Dock's Unusual use badge counts the open alert and opens the section, whose row carries its evidence and links to the session", async () => {
+  const { page } = await openPopulated({ unusual: true });
+  const dock = page.getByRole("button", { name: "Unusual use, 1 open" });
+  await expect(dock).toHaveAttribute("data-tip", 'Unusual use · "state L7 stalled" woke the coordinator 9 times with nothing changing');
+  await expect(dock.locator(".dock-badge")).toHaveAttribute("data-tone", "attention");
+  await dock.click();
+  await expect(page.locator("#budget-unusual-h")).toBeFocused();
+  const row = byId(page, "budget-unusual-row");
+  await expect(row).toHaveCount(1);
+  await expect(row).toContainText('key "state L7 stalled"');
+  await expect(row).toContainText("3,960,000 tokens, ≈$7.20 at API rates");
+  await row.getByRole("button", { name: "Open session" }).click();
+  expect(await page.evaluate(() => window.location.hash)).toBe("#/sessions/920");
+});
+
 // ---- The keyboard ------------------------------------------------------------------------------------------------------
 
 test("keyboard: the audit log is walked by Tab, Enter, Space, type-ahead, J, K and Escape, and focus returns to the control that opened it", async () => {

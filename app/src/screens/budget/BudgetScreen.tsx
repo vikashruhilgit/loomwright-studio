@@ -344,7 +344,7 @@ export function BudgetScreen({ api, registry = commandRegistry, now = () => new 
           <div className="budget-scroll">
             <div className="budget-pad">
               {/* D161: the kernel's open usage alerts, first: they are what may need the owner now. */}
-              <UnusualUse api={api} refreshKey={`${usage.alerts?.open ?? 0}:${usage.alerts?.burning ?? 0}:${usage.alerts?.newest?.id ?? 0}`} />
+              <UnusualUse api={api} refreshKey={usage} />
               <DayTable days={days} />
               {usage.start_reasons === undefined ? null : <ReasonTable windows={usage.start_reasons} />}
               <AgentTable limits={agentLimits(usage)} roster={roster} />

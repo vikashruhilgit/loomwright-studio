@@ -93,7 +93,8 @@ export type RouteOrigin =
   | "d147"
   | "d148"
   | "d151"
-  | "d156";
+  | "d156"
+  | "d161";
 
 export interface ContractRoute {
   readonly method: HttpMethod;
@@ -221,6 +222,10 @@ export const CONTRACT_ROUTES: readonly ContractRoute[] = Object.freeze([
   { method: "DELETE", path: "/memory/file", origin: "d52" },
   { method: "GET", path: "/budget/usage", origin: "p7-item-07" },
   { method: "GET", path: "/audit", origin: "p7-item-07" },
+  { method: "GET", path: "/budget/alerts", origin: "d161" },
+  { method: "PUT", path: "/budget/usage-checks", origin: "d161" },
+  { method: "POST", path: "/budget/alerts/:id/dismiss", origin: "d161" },
+  { method: "POST", path: "/budget/alerts/:id/mute", origin: "d161" },
   { method: "GET", path: "/settings", origin: "p7-item-08" },
   { method: "PUT", path: "/settings/auth-provider", origin: "d42" },
   { method: "PUT", path: "/settings/runs-auth-provider", origin: "lq8" },
@@ -2447,6 +2452,10 @@ export interface ContractRouteMap {
   "PUT /memory/file": Route<NoQuery, MemoryWriteBody, MemoryWriteResponse>;
   "DELETE /memory/file": Route<NoQuery, MemoryDeleteBody, MemoryDeleteResponse>;
   "GET /budget/usage": Route<BudgetUsageQuery, undefined, BudgetUsageResponse>;
+  "GET /budget/alerts": Route<NoQuery, undefined, UsageAlertsResponse>;
+  "PUT /budget/usage-checks": Route<NoQuery, { readonly checks: UsageChecks | null }, { readonly setting: UsageAlertsResponse["setting"] }>;
+  "POST /budget/alerts/:id/dismiss": Route<NoQuery, undefined, { readonly alert: UsageAlert }>;
+  "POST /budget/alerts/:id/mute": Route<NoQuery, undefined, { readonly setting: UsageAlertsResponse["setting"] }>;
   "GET /audit": Route<AuditQuery, undefined, AuditResponse>;
   "GET /settings": Route<NoQuery, undefined, SettingsResponse>;
   "PUT /settings/auth-provider": Route<NoQuery, AuthProviderChoiceBody, AuthProviderChoiceResponse>;
