@@ -101,7 +101,8 @@ button.loomwright-link {
 button.loomwright-link + button.loomwright-link {
   margin-left: var(--space-2);
 }
-button.loomwright-link:focus-visible {
+button.loomwright-link:focus-visible,
+a.loomwright-item-main:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }

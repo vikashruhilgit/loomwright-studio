@@ -89,6 +89,11 @@ export function workspaceLink(workspace: number, tab: LoomwrightTab = DEFAULT_LO
   return `#/loomwright/${encodeURIComponent(String(workspace))}/${tab}`;
 }
 
+/** 2026-12-19: one /automate run's page, the Automate runs tab with that run open: `#/loomwright/<id>/automate-runs?run=<run id>`. */
+export function automateRunLink(workspace: number, runId: string): string {
+  return `${workspaceLink(workspace, "automate-runs")}?run=${encodeURIComponent(runId)}`;
+}
+
 /** The Lanes page of parallel run `runId` in `workspace`: `#/loomwright/<id>/lanes?run=<run id>`. */
 export function lanesLink(workspace: number, runId: string): string {
   return `${workspaceLink(workspace, "lanes")}?run=${encodeURIComponent(runId)}`;

@@ -359,6 +359,16 @@ export interface RunningView {
 }
 
 const LANE = /-L[0-9]+$/;
+const LANE_PARTS = /^(.+)-(L[0-9]+)$/;
+
+/**
+ * 2026-12-19: a lane run id split into its parent run id and its lane name, as Loomwright names lane runs
+ * (`automate-2026-12-09-005520-L1` is lane `L1` of `automate-2026-12-09-005520`); null for an id that is not one.
+ */
+export function laneOfRunId(id: string): { readonly runId: string; readonly lane: string } | null {
+  const match = LANE_PARTS.exec(id);
+  return match === null ? null : { runId: match[1] as string, lane: match[2] as string };
+}
 
 export function runningView(running: LoomwrightWorkspaceRunning | undefined): RunningView {
   if (running === undefined) return { problem: null, state: null, runs: [], lanes: [], sessions: [] };
