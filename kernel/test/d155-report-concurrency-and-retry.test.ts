@@ -395,6 +395,37 @@ describe("D155: a timed-out report is retried on its own, with backoff and a cap
     expect(view.retry).toMatchObject({ tries_left: REPORT_RETRY_MAX });
   });
 
+  it("when machine-load itself timed out, its pass has no load to read: it retries with the others, without a gate", async () => {
+    const ws = saveWorkspace();
+    const flaky = { on: false };
+    let loadTimesOut = false;
+    const base = answerer(flaky, { state: "busy" });
+    const r = heldRunner((name) => (name === "machine-load" && loadTimesOut ? timedOut() : base(name)));
+    const d = due(contract(["backlog", "machine-load"]), r.run, ws);
+    flaky.on = false;
+    clock = at(-3_600_000);
+    const first = refreshReports(d, ws);
+    while (r.pending.length > 0) await r.releaseAll();
+    if (first.ok) await first.done;
+    flaky.on = true;
+    loadTimesOut = true;
+    clock = T0;
+    const second = refreshReports(d, ws);
+    while (r.pending.length > 0) await r.releaseAll();
+    if (second.ok) await second.done;
+    flaky.on = false;
+    loadTimesOut = false;
+    clock = at(REPORT_RETRY_BASE_MS);
+    const before = r.started.length;
+    const pass = runDueReportRetries(d).passes[0]!;
+    expect(pass.due).toEqual(["backlog", "machine-load"]);
+    while (!(await Promise.race([pass.done.then(() => true), new Promise<boolean>((res) => setTimeout(() => res(false), 0))]))) await r.releaseAll();
+    // Its old body says busy, but a timed-out reader is no verdict: no gate run first, both retried once.
+    await expect(pass.done).resolves.toEqual({ retried: ["backlog", "machine-load"], held: null, load: null });
+    expect(r.started.slice(before)).toEqual(["backlog", "machine-load"]);
+    expect(readReportResults(store, ws.id).map((row) => row.status)).toEqual(["ok", "ok"]);
+  });
+
   it("an install without a machine-load report retries without a load check (the tries cap it)", async () => {
     const ws = saveWorkspace();
     const flaky = { on: false };
