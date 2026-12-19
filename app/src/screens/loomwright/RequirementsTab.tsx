@@ -340,7 +340,7 @@ function RequirementsList({ api, workspace, pollMs, query = "" }: TabProps) {
           )}
         </section>
       )}
-      {data.meta === null ? null : <FileList label="Not published" files={drafts} empty={emptyWords(searching, data.drafts.length, "Nothing here waits to be published.", "draft")} api={api} workspace={workspace} onDiscuss={discuss} />}
+      {data.meta === null ? null : <FileList label="Not published" files={drafts} empty={emptyWords(searching, data.drafts.length, "Nothing here waits to be published.", "draft")} api={api} workspace={workspace} onDiscuss={discuss} states={states} />}
       <FileList label="Requirements" files={requirements} empty={emptyWords(searching, data.requirements.length, data.meta === null ? "This checkout has no requirement files yet." : `${data.meta.branch} has no requirement files yet.`, "requirement")} api={api} workspace={workspace} onDiscuss={discuss} />
       <details className="lw-req-more" data-testid="lw-req-proposed">
         <summary>{`Proposed (${proposed.length})`}</summary>

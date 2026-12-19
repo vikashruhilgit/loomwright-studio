@@ -288,7 +288,7 @@ export function requirementsView(store: Store, workspace: { readonly id: number;
   const localProposed: RequirementFile[] = [];
   for (const f of checkout) {
     const entry = "error" in metaFiles ? undefined : metaFiles.entries.get(f.path);
-    const file = (copy: LocalCopy): RequirementFile => ({ path: f.path, title: titleOf(f.path, f.text), place: "checkout", local: copy, size: f.size, board: boardOf(f.path) });
+    const file = (copy: LocalCopy): RequirementFile => ({ path: f.path, title: titleOf(f.path, f.text), place: "checkout", local: copy, size: f.size, board: boardOf(f.path), ...planItemsOf(f.path, f.text) });
     if (isProposed(f.path)) {
       if (!metaPaths.has(f.path)) localProposed.push(file("only_here"));
       continue;

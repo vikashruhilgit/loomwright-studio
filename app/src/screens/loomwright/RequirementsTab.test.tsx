@@ -221,6 +221,17 @@ describe("the Requirements list", () => {
     expect(within(row).queryByText("Not on the board")).toBeNull();
   });
 
+  it("counts a plan doc drafted in the checkout and not yet published by its items' board states", async () => {
+    const R = ".supervisor/requirements";
+    const DRAFT = `${R}/_BACKLOG-2026-12-18-draft-plan.md`;
+    const requirements = [file(`${R}/a.md`, { board: { state: "open", evidence: "", pr: null, pr_state: null } }), file(`${R}/b.md`, { board: { state: "done", evidence: "", pr: null, pr_state: null } })];
+    const drafts = [file(DRAFT, { title: "A draft plan", place: "checkout", local: "only_here", board: null, plan_items: [{ path: `${R}/a.md`, checked: true }, { path: `${R}/b.md`, checked: false }] })];
+    mount(kernel(view({ requirements, drafts })));
+    const section = await screen.findByRole("region", { name: "Not published" });
+    // The board is the authority: a is open though checked, b is done though unchecked.
+    expect(within(section).getByTestId("lw-req-plan-count").textContent).toBe("Plan · 1 of 2 items still to do");
+  });
+
   it("says a plan doc's items are all settled, or that it has none", () => {
     const states = new Map([["a/01", "done"]]);
     expect(planWords(file(".supervisor/requirements/_BACKLOG.md", { board: null, plan_items: [{ path: ".supervisor/requirements/a/01.md", checked: true }] }), states)).toBe("Plan · nothing left to do (1 item)");

@@ -139,6 +139,7 @@ describe("requirementsView: what the tab lists", () => {
     writeLocal(`${R}/2026-12-01-000000-same.md`, same);
     writeLocal(`${R}/2026-12-02-000000-edited.md`, "# Edited\n\nnew\n");
     writeLocal(`${R}/2026-12-18-100000-fresh.md`, "# Fresh draft\n");
+    writeLocal(`${R}/_BACKLOG-2026-12-18-draft-plan.md`, `# A draft plan\n## Order\n- [ ] ${R}/2026-12-18-100000-fresh.md\n`);
     writeLocal(`${R}/proposed/local-idea.md`, "# A local idea\n");
     const id = saveRow();
     board(id, [{ path: `${R}/2026-12-01-000000-same.md`, state: "in_flight", evidence: "lane L2", pr: 12, pr_state: "OPEN" }, { path: "../evil.md", state: "done" }]);
@@ -164,7 +165,11 @@ describe("requirementsView: what the tab lists", () => {
     expect(v.drafts.map((f) => [f.path, f.local, f.title])).toEqual([
       [`${R}/2026-12-02-000000-edited.md`, "changed_here", "Edited"],
       [`${R}/2026-12-18-100000-fresh.md`, "only_here", "Fresh draft"],
+      [`${R}/_BACKLOG-2026-12-18-draft-plan.md`, "only_here", "A draft plan"],
     ]);
+    // A plan doc not yet published is a draft, and it carries its items too, so its row counts them.
+    expect(v.drafts.find((f) => f.path.endsWith("draft-plan.md"))?.plan_items).toEqual([{ path: `${R}/2026-12-18-100000-fresh.md`, checked: false }]);
+    expect(v.drafts.find((f) => f.path.endsWith("fresh.md"))?.plan_items).toBeUndefined();
     expect(v.board_read).toBe(true);
   });
 
