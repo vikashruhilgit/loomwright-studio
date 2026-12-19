@@ -443,3 +443,8 @@ Each of these needs a probe of the real SDK or CLI, with the finding recorded.
   - **The launch that follows the hold.** That a coordinator's `lane-launch` admitted right after the gate's hold reads `HELD` (exit 4), and that the lane's table row then says `held_for_load` together with that row `hold`, so the wake reads it `held_for_slot`. The temp checkout never launched, so its row stayed `created`.
   - **The way back.** That the tick's `release` lets lane-wait's `load_cleared` path plain-launch a lane that never started; `hold_released`'s `--continue` can't.
 - **How to verify:** set Lanes at once below a live parallel run's `--parallel`. Watch for a `lane_slot_held` event, then the lane's row in the Lanes tab, then `lane_slot_released` and the lane starting.
+
+### D157: the add-to-run contract (NEEDS VERIFICATION once Loomwright ships it)
+
+- **What is written, not yet shipped (2026-12-19):** D157's command shape, `automate-queue.sh add <runfile> --item <item>… --by owner --owner-command <cmd> --json`, and its cockpit action `automate-queue-add` (`manual_only: true`) come from Loomwright's requirement `parallel-automate/26` and its open build PR. No released Loomwright declares them yet.
+- **How to verify:** once a release declares `automate-queue-add`, read its `args` and `needs_input` from the installed `capabilities.json` and pin them in a kernel test against the real script (as `d119-lane-slots.test.ts` does for `automate-hold.sh`). Then, on a live per-PR parallel run, add one item and check the run's `fill:` line before and after, and its one `queue-add:` line. Until then, the Studio requirement (lq9) stays parked.
