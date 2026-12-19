@@ -268,18 +268,22 @@ describe("parsePlanDoc", () => {
     ]);
   });
 
-  // Observed 2026-12-19: Loomwright 18.29.0's `automate-helpers.sh resolve-backlog`, run on this doc with each item file
-  // `## Status: pending` (full `.supervisor/requirements/a/…` paths), queued exactly 01 and 05 (here 05 is left out):
-  // the indented line is no item, the ✅ and `# Status: done` lines are done, 01 is queued from its unchecked line
-  // though another line checks it, and 04 (checked twice) is not queued.
+  // Observed 2026-12-19: Loomwright 18.29.0's `automate-helpers.sh resolve-backlog`, run on exactly this doc (saved as
+  // `.supervisor/requirements/_BACKLOG.md`, each item file `## Status: pending`), queued exactly a/01.md and a/05.md: the
+  // indented line is no item, the ✅ and `# Status: done` lines are done, 01 is queued from its unchecked line though
+  // another line checks it, and 04 (checked twice) is not queued. The unchecked items below are those two.
   it("reads checklist lines as Loomwright does: column 0 only, a done marker checks a line, a repeated path is one item", () => {
-    const doc = ["## Order", "- [x] a/01.md", "  - [ ] a/indented.md", "- [ ] a/02.md ✅", "- [ ] a/03.md  # Status: done", "## Checklist", "- [ ] a/01.md", "- [x] a/04.md", "- [x] a/04.md"].join("\n");
-    expect(parsePlanDoc("p/_BACKLOG.md", doc, "meta").items).toEqual([
-      { path: ".supervisor/requirements/a/01.md", checked: false },
-      { path: ".supervisor/requirements/a/02.md", checked: true },
-      { path: ".supervisor/requirements/a/03.md", checked: true },
-      { path: ".supervisor/requirements/a/04.md", checked: true },
+    const A = ".supervisor/requirements/a";
+    const doc = ["## Order", `- [x] ${A}/01.md`, `  - [ ] ${A}/indented.md`, `- [ ] ${A}/02.md ✅`, `- [ ] ${A}/03.md  # Status: done`, "## Checklist", `- [ ] ${A}/01.md`, `- [x] ${A}/04.md`, `- [x] ${A}/04.md`, `- [ ] ${A}/05.md`].join("\n");
+    const items = parsePlanDoc(".supervisor/requirements/_BACKLOG.md", doc, "meta").items;
+    expect(items).toEqual([
+      { path: `${A}/01.md`, checked: false },
+      { path: `${A}/02.md`, checked: true },
+      { path: `${A}/03.md`, checked: true },
+      { path: `${A}/04.md`, checked: true },
+      { path: `${A}/05.md`, checked: false },
     ]);
+    expect(items.filter((i) => !i.checked).map((i) => i.path)).toEqual([`${A}/01.md`, `${A}/05.md`]);
   });
 });
 
