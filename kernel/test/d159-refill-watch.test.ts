@@ -92,7 +92,8 @@ function loomwright(opts: { readonly status?: string; readonly starts?: string |
     calls.push([...args]);
     if (args[0] === "lane-status") return { code: 0, stdout: opts.status ?? statusJson(), stderr: "" };
     if (args[0] === "lane-fill" && args.includes("--starts")) {
-      if (opts.starts === "refused") return { code: 2, stdout: "", stderr: "automate-lanes.sh: usage: lane-fill <parent_runfile> [--max N] [--write] — unknown option --starts\n" };
+      // Loomwright 18.31.0's own refusal, probed 2026-12-19 on a scratch copy of the live run file: exit 1, stderr only.
+      if (opts.starts === "refused") return { code: 1, stdout: "", stderr: "automate-lanes: usage: lane-fill <parent_runfile> [--max N] [--write] — unknown option --starts\n" };
       return { code: 0, stdout: opts.starts ?? FILL_STARTS, stderr: "" };
     }
     if (args[0] === "lane-fill") return { code: 0, stdout: opts.plain ?? FILL_PLAIN, stderr: "" };
