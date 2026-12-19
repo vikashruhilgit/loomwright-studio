@@ -79,6 +79,7 @@ import { autoResumeLines, autoResumeScriptOf } from "./auto-resume.js";
 import { settleWatchdogCards, watchLanes, watchdogReleased } from "./lane-watchdog.js";
 import { stepLoopHold } from "../sessions/step-loop.js";
 import { settleStallCards, watchRunStall } from "./run-stall.js";
+import { watchRunRefill } from "./run-refill.js";
 import { recoveryKeyOf, recoveryOf } from "./coordinator-recovery.js";
 import { openRunStepsOf } from "../sessions/run-steps.js";
 import { RUN_LOGIN_BLOCK, runLoginHold } from "../sessions/run-login.js";
@@ -143,6 +144,8 @@ export interface WakeDocLane {
   readonly pr?: string | null;
   readonly scope_wait?: { readonly after: string; readonly ready: boolean } | null;
   readonly path?: string | null;
+  /** D159: the lane's Queue item, so the refill watch knows which items hold a lane; absent in fixtures that predate it. */
+  readonly item?: string | null;
 }
 
 /** What the wake reads from `lane-status --json`. */
@@ -181,7 +184,7 @@ export function parseWakeDoc(out: string): WakeDoc | undefined {
     // Loomwright's fail-safe read is `unknown`; an unreadable state is one too, and wakes (toward a wake, as lane-wait).
     const state = oneLine(r.state, 60) ?? "unknown";
     // D119: the kernel's own slot hold (its reason is the slot marker) is the kernel's to release, not the coordinator's.
-    lanes.push({ lane: r.lane, state: state === "held_for_load" && isSlotHold(r.hold) ? LANE_SLOT_HELD_STATE : state, pr: pullUrlOf(r.pr), ...optional("scope_wait", scopeWaitOf(r.scope_wait)), ...optional("path", lanePathOf(r.path)) });
+    lanes.push({ lane: r.lane, state: state === "held_for_load" && isSlotHold(r.hold) ? LANE_SLOT_HELD_STATE : state, pr: pullUrlOf(r.pr), ...optional("scope_wait", scopeWaitOf(r.scope_wait)), ...optional("path", lanePathOf(r.path)), ...optional("item", oneLine(r.item, 500)) });
   }
   const waves: { pr: string; state: string | null; lanes: string[] }[] = [];
   for (const raw of Array.isArray(d.waves) ? d.waves : []) {
@@ -926,6 +929,13 @@ export async function wakeCoordinators(store: Store, deps: CoordinatorWakeDeps):
         } catch {
           // Tried again on a later pass.
         }
+      }
+      try {
+        // D159: the same read, for a per-PR run's free lane: a coordinator that ended with an item able to start is
+        // woken once for that set of items. After the lane watch's wake (a wake it queued joins this one).
+        await watchRunRefill(store, r, doc, install, deps, run);
+      } catch {
+        // Tried again on a later pass.
       }
     } catch {
       // A run that can't be read or recorded now is tried again on a later pass; it never fails the due work.
