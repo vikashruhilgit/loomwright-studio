@@ -739,11 +739,26 @@ export function parsePlanDoc(path: string, text: string, origin: RunOrigin): Omi
   const lines = text.split(/\r?\n/);
   const titleLine = lines.find((l) => l.startsWith("# "));
   const statusLine = lines.find((l) => l.startsWith("## Status:")) ?? null;
+  // Every checklist line in the doc, under any heading, as Loomwright's `resolve_backlog` (`automate-helpers.d/intake.sh`)
+  // reads a backlog-doc source: a line that starts `- [ ] ` or `- [x] `, in file order. Reading only a `## Checklist`
+  // section left a plan written under `## Order` with no items, so it showed as settled while the board read its items
+  // open. An unchecked line carrying `✅` or `# Status: done` is done there, so it is checked here. A path named twice is
+  // one item, checked only when every line naming it is (Loomwright queues it from any unchecked line).
   const items: BacklogPlanItem[] = [];
-  for (const line of section(lines, "Checklist") ?? []) {
-    const m = CHECKLIST_LINE.exec(line.trim());
+  const at = new Map<string, number>();
+  for (const line of lines) {
+    const m = CHECKLIST_LINE.exec(line);
     const item = m === null ? undefined : checklistPath(path, clean(m[2] as string));
-    if (m !== null && item !== undefined && items.length < 200) items.push({ path: item, checked: m[1] !== " " });
+    if (m === null || item === undefined) continue;
+    const checked = m[1] !== " " || line.includes("\u2705") || line.includes("# Status: done");
+    const seen = at.get(item);
+    if (seen !== undefined) {
+      if (!checked) items[seen] = { path: item, checked: false };
+      continue;
+    }
+    if (items.length >= 200) continue;
+    at.set(item, items.length);
+    items.push({ path: item, checked });
   }
   return {
     kind: "plan",
