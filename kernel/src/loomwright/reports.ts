@@ -7,6 +7,11 @@
 //   the data dir) and no credential variable, a timeout of `typical_seconds × 3` clamped to [60 s, 600 s] (600 s when
 //   the source does not say), and stdout bounded to `REPORT_MAX_OUTPUT_BYTES`.
 // - One run per workspace and report: a second refresh while one runs joins it (no second process).
+// - D155: at most `REPORT_RUN_CONCURRENCY` report runs go on at once in this kernel, across every workspace; the rest
+//   wait their turn (in order, a refresh that names its reports ahead of a whole-workspace one) and count as running.
+//   A run's `started_at` is when it got its turn. A `timeout` row is retried by the due work (`runDueReportRetries`)
+//   `REPORT_RETRY_BASE_MS × 2^n` after it finished, at most `REPORT_RETRY_MAX` times, and only while Loomwright's own
+//   `machine-load` report reads `ok`; a `failed` or `unreadable` row is never retried.
 // - A good run's JSON is written atomically (temp file + rename, `writeFileAtomic`) to
 //   `<dataDir>/loomwright-reports/<workspace_id>/<report>.json` and its `loomwright_report_results` row reads `ok`. A
 //   run that exits non-zero is `failed`, one that hits the timeout is `timeout`, and one that prints what is not JSON
@@ -68,6 +73,22 @@ export const LOOMWRIGHT_REPORTS_STATE_DIR = join("loomwright-state", "reports");
 export const REPORT_MIN_TIMEOUT_MS = 60_000;
 /** A report run's longest timeout (600 s), and the timeout of a report whose `typical_seconds` is unknown. */
 export const REPORT_MAX_TIMEOUT_MS = 600_000;
+
+/**
+ * D155: the most report runs that go on at once in one kernel, across every workspace (a mechanism bound, invariant 1:
+ * it decides nothing about what a report means). Live case 2026-12-18: nine reports started together under load ~144,
+ * and two timed out.
+ */
+export const REPORT_RUN_CONCURRENCY = 3;
+
+/** D155: a timed-out report's first automatic retry is due this long after the run finished; each later one doubles. */
+export const REPORT_RETRY_BASE_MS = 10 * 60_000;
+/** D155: the most automatic retries of one timed-out report (10, 20 and 40 minutes after); then it waits for a refresh. */
+export const REPORT_RETRY_MAX = 3;
+/** D155: while the machine reads busy, a due retry waits this long before it looks again (no try is spent). */
+export const REPORT_RETRY_BUSY_WAIT_MS = 5 * 60_000;
+/** D155: Loomwright's own load report, whose `state` gates a retry (`ok` only). */
+export const MACHINE_LOAD_REPORT = "machine-load";
 
 /** The most stdout a report run may print; more is `unreadable`. */
 export const REPORT_MAX_OUTPUT_BYTES = 8 * 1024 * 1024;
@@ -342,6 +363,8 @@ export interface ReportsDeps {
   readonly unsafeReports?: Readonly<Record<string, readonly string[]>>;
   /** One line per unexpected engine error (a run whose row could not be written); default stderr. */
   readonly warn?: (line: string) => void;
+  /** D155: the most runs at once in this kernel; default `REPORT_RUN_CONCURRENCY`. */
+  readonly concurrency?: number;
 }
 
 /** Why a refresh started nothing. */
@@ -378,6 +401,69 @@ function inFlightOf(store: Store): Map<string, Promise<void>> {
 
 const flightKey = (workspaceId: number, report: string): string => `${workspaceId}\0${report}`;
 
+/** D155: the report runs going on now and those waiting their turn, per store (one kernel). */
+interface RunQueue {
+  active: number;
+  readonly waiting: (() => void)[];
+}
+const RUN_QUEUES = new WeakMap<Store, RunQueue>();
+
+function runQueueOf(store: Store): RunQueue {
+  let queue = RUN_QUEUES.get(store);
+  if (queue === undefined) {
+    queue = { active: 0, waiting: [] };
+    RUN_QUEUES.set(store, queue);
+  }
+  return queue;
+}
+
+/** The waiting turns of refreshes that named their reports (they go ahead of whole-workspace ones). */
+const NAMED = new WeakSet<() => void>();
+
+function boundOf(deps: Pick<ReportsDeps, "concurrency">): number {
+  const n = deps.concurrency ?? REPORT_RUN_CONCURRENCY;
+  return Number.isInteger(n) && n >= 1 ? n : REPORT_RUN_CONCURRENCY;
+}
+
+/**
+ * Run `start` when a seat is free: at once (synchronously) when fewer than the bound run now, else when a run ends.
+ * `front` waits ahead of every whole-workspace refresh already waiting. The seat is given back when `start` settles.
+ */
+function withSeat(deps: ReportsDeps, front: boolean, start: () => Promise<void>): Promise<void> {
+  const queue = runQueueOf(deps.store);
+  const go = (): Promise<void> =>
+    start().finally(() => {
+      queue.active -= 1;
+      const next = queue.waiting.shift();
+      if (next !== undefined) {
+        queue.active += 1;
+        next();
+      }
+    });
+  if (queue.active < boundOf(deps)) {
+    queue.active += 1;
+    return go();
+  }
+  return new Promise<void>((done) => {
+    const turn = (): void => void go().then(done, done);
+    if (front) {
+      // Ahead of the whole-workspace runs, behind earlier named ones (FIFO among the named).
+      const at = queue.waiting.findIndex((w) => !NAMED.has(w));
+      NAMED.add(turn);
+      if (at === -1) queue.waiting.push(turn);
+      else queue.waiting.splice(at, 0, turn);
+    } else {
+      queue.waiting.push(turn);
+    }
+  });
+}
+
+/** D155: how many report runs go on now and wait their turn in this kernel. */
+export function reportRunLoad(store: Store): { readonly running: number; readonly waiting: number } {
+  const queue = runQueueOf(store);
+  return { running: queue.active, waiting: queue.waiting.length };
+}
+
 /** Whether report `report` of `workspaceId` is running now (in this kernel process). */
 export function isReportRunning(store: Store, workspaceId: number, report: string): boolean {
   return inFlightOf(store).has(flightKey(workspaceId, report));
@@ -396,7 +482,8 @@ const messageOf = (err: unknown): string => clipReportReason(err instanceof Erro
 
 /**
  * Run `workspace`'s reports now: those named in `names`, or (`undefined`) every report its install resolves. Each
- * starts asynchronously; one already running is joined, never started twice. Refused before anything starts:
+ * starts asynchronously when it gets one of the kernel's `REPORT_RUN_CONCURRENCY` seats (D155); one already running or
+ * waiting is joined, never started twice. Refused before anything starts:
  * `loomwright_unavailable` (no install resolves for the workspace), `no_host_switch` (Studio runs Loomwright only in
  * host mode, D32) and `unknown_report` (a name the install does not resolve). A report that is host-mode unsafe
  * (`isHostModeUnsafe`) or whose name can't be a file name is skipped, never run. Never throws.
@@ -441,13 +528,16 @@ export function refreshReports(deps: ReportsDeps, workspace: ReportWorkspace, na
       waits.push(running);
       continue;
     }
-    const startedAt = deps.now().toISOString();
-    try {
-      markStarted(deps.store, workspace.id, report.name, startedAt);
-    } catch (err) {
-      (deps.warn ?? defaultWarn)(`loomwright report ${report.name} for workspace ${workspace.id}: start not marked: ${messageOf(err)}`);
-    }
-    const run = runOne(deps, workspace, install, hostSwitch, cockpit.plugin_version, report, startedAt).finally(() => {
+    // D155: the run starts when it gets a seat (at once while fewer than the bound run); its start is marked then.
+    const run = withSeat(deps, names !== undefined, () => {
+      const startedAt = deps.now().toISOString();
+      try {
+        if (deps.store.isOpen) markStarted(deps.store, workspace.id, report.name, startedAt);
+      } catch (err) {
+        (deps.warn ?? defaultWarn)(`loomwright report ${report.name} for workspace ${workspace.id}: start not marked: ${messageOf(err)}`);
+      }
+      return runOne(deps, workspace, install, hostSwitch, cockpit.plugin_version, report, startedAt);
+    }).finally(() => {
       if (inFlight.get(key) === run) inFlight.delete(key);
     });
     inFlight.set(key, run);
@@ -563,6 +653,16 @@ export interface ReportView {
   readonly host_mode_unsafe: boolean;
   /** Whether the install resolves it now (a stored row of a dropped report reads `false`). */
   readonly declared: boolean;
+  /** D155: a timed-out report's automatic retry; `null` for any other status or while it runs. */
+  readonly retry: ReportRetryView | null;
+}
+
+/** D155: when a timed-out report is retried on its own, and how many tries are left. */
+export interface ReportRetryView {
+  /** Whole seconds until the next retry is due (0: due now, waiting for the machine or the next tick); `null` with no tries left. */
+  readonly next_in_seconds: number | null;
+  readonly tries_left: number;
+  readonly max_tries: number;
 }
 
 /** One signal against its report's last good body. */
@@ -705,6 +805,7 @@ function readWorkspace(store: Store, workspace: ReportWorkspace, cockpit: Resolv
       running: isReportRunning(store, workspace.id, name),
       host_mode_unsafe: declared !== undefined && cockpit !== null && isHostModeUnsafe(declared, cockpit.plugin_version, unsafe),
       declared: declared !== undefined,
+      retry: row === undefined || isReportRunning(store, workspace.id, name) ? null : retryView(store, row, now),
     };
   });
   return { views, bodies };
@@ -913,4 +1014,174 @@ export function runDueReportRefreshes(deps: DueReportDeps): DueRefreshTick {
     refreshed.push({ workspace_id: workspace.id, answer: refreshReports(deps, { id: workspace.id, path: workspace.path }) });
   }
   return { refreshed };
+}
+
+// ---- D155: retrying a timed-out report ------------------------------------------------------------------------------
+
+/** One timed-out report's retry state in this kernel: tries spent, and the `finished_at` of the last one it ran. */
+interface RetryState {
+  tries: number;
+  lastFinishedAt: string | null;
+  /** While the machine read busy: not before this (ms). */
+  notBefore: number;
+}
+
+/** Per store: `<workspace_id>\0<report>` → its retry state. In memory: a kernel restart starts each ladder again. */
+const RETRIES = new WeakMap<Store, Map<string, RetryState>>();
+/** Per store: the workspaces whose retry pass is going on (one at a time per workspace). */
+const RETRY_PASSES = new WeakMap<Store, Set<number>>();
+
+function retriesOf(store: Store): Map<string, RetryState> {
+  let map = RETRIES.get(store);
+  if (map === undefined) {
+    map = new Map();
+    RETRIES.set(store, map);
+  }
+  return map;
+}
+
+function retryPassesOf(store: Store): Set<number> {
+  let set = RETRY_PASSES.get(store);
+  if (set === undefined) {
+    set = new Set();
+    RETRY_PASSES.set(store, set);
+  }
+  return set;
+}
+
+/**
+ * The tries a `timeout` row has spent: its stored state, or none when the row's last run is not one a retry ran (a
+ * refresh someone else started timed out afresh, so the ladder starts again).
+ */
+function triesSpent(store: Store, row: Pick<ReportResultRow, "workspace_id" | "report" | "finished_at">): RetryState {
+  const key = flightKey(row.workspace_id, row.report);
+  const map = retriesOf(store);
+  const state = map.get(key);
+  if (state !== undefined && state.lastFinishedAt === row.finished_at) return state;
+  const fresh: RetryState = { tries: 0, lastFinishedAt: row.finished_at, notBefore: state?.notBefore ?? 0 };
+  map.set(key, fresh);
+  return fresh;
+}
+
+/** When `row`'s next retry is due (ms), or `undefined`: not a finished `timeout`, or no tries left. */
+function retryDueAt(store: Store, row: ReportResultRow): number | undefined {
+  if (row.status !== "timeout" || row.finished_at === null) return undefined;
+  const finished = Date.parse(row.finished_at);
+  if (!Number.isFinite(finished)) return undefined;
+  const state = triesSpent(store, row);
+  if (state.tries >= REPORT_RETRY_MAX) return undefined;
+  return Math.max(finished + REPORT_RETRY_BASE_MS * 2 ** state.tries, state.notBefore);
+}
+
+function retryView(store: Store, row: ReportResultRow, now: Date): ReportRetryView | null {
+  if (row.status !== "timeout" || row.finished_at === null) return null;
+  const due = retryDueAt(store, row);
+  const left = REPORT_RETRY_MAX - triesSpent(store, row).tries;
+  return { next_in_seconds: due === undefined ? null : Math.max(0, Math.ceil((due - now.getTime()) / 1000)), tries_left: Math.max(0, left), max_tries: REPORT_RETRY_MAX };
+}
+
+/** Why a due retry did not run this tick. */
+export type RetryHeld = "machine_busy";
+
+/** What one retry pass did for one workspace. */
+export interface RetryPass {
+  readonly workspace_id: number;
+  /** The timed-out reports due for a retry. */
+  readonly due: readonly string[];
+  /** Settles (never rejects) with the reports it ran again, or why it held them. */
+  readonly done: Promise<{ readonly retried: readonly string[]; readonly held: RetryHeld | null; readonly load: string | null }>;
+}
+
+/**
+ * D155, one due-work tick of the timed-out retries: nothing while the kill switch is engaged; otherwise each saved
+ * workspace that reads `ready` and has a `timeout` row due (`REPORT_RETRY_BASE_MS × 2^tries` after it finished, at most
+ * `REPORT_RETRY_MAX` tries, not running now) gets one pass, unless its last pass is still going. A pass first runs
+ * Loomwright's own `machine-load` report (when the install declares it) and goes on only when its `state` reads `ok`;
+ * a busy machine holds every due retry `REPORT_RETRY_BUSY_WAIT_MS` without spending a try. An install without that
+ * report, or one whose answer can't be read, has no load to wait for, and the retry runs (the tries cap it). A
+ * `failed` or `unreadable` row is never retried: running the same script again would answer the same. Starts the
+ * passes and returns; never awaits them. The owner's schedule is not needed: it is a repair, not a refresh interval.
+ */
+export function runDueReportRetries(deps: DueReportDeps): { readonly passes: readonly RetryPass[] } {
+  const { store } = deps;
+  if (isKillSwitchEngaged(store)) return { passes: [] };
+  const now = deps.now().getTime();
+  const passing = retryPassesOf(store);
+  const passes: RetryPass[] = [];
+  for (const workspace of deps.listWorkspaces(store)) {
+    if (workspace.state !== "ready" || passing.has(workspace.id)) continue;
+    const due = readReportResults(store, workspace.id)
+      .filter((row) => !isReportRunning(store, workspace.id, row.report))
+      .filter((row) => {
+        const at = retryDueAt(store, row);
+        return at !== undefined && at <= now;
+      })
+      .map((row) => row.report);
+    if (due.length === 0) continue;
+    passing.add(workspace.id);
+    const ws: ReportWorkspace = { id: workspace.id, path: workspace.path };
+    const done = retryPass(deps, ws, due).finally(() => passing.delete(workspace.id));
+    passes.push({ workspace_id: workspace.id, due, done });
+  }
+  return { passes };
+}
+
+async function retryPass(deps: ReportsDeps, workspace: ReportWorkspace, due: readonly string[]): Promise<{ retried: readonly string[]; held: RetryHeld | null; load: string | null }> {
+  const { store } = deps;
+  try {
+    const load = await machineLoadState(deps, workspace, due);
+    if (load !== null && load !== "ok") {
+      const until = deps.now().getTime() + REPORT_RETRY_BUSY_WAIT_MS;
+      for (const name of due) {
+        const row = readReportResults(store, workspace.id).find((r) => r.report === name);
+        if (row !== undefined) triesSpent(store, row).notBefore = until;
+      }
+      return { retried: [], held: "machine_busy", load };
+    }
+    // Re-read: a refresh may have run one of them meanwhile (the machine-load run takes a seat and some time).
+    const rows = new Map(readReportResults(store, workspace.id).map((r) => [r.report, r]));
+    const now = deps.now().getTime();
+    const still = due.filter((name) => {
+      const row = rows.get(name);
+      const at = row === undefined ? undefined : retryDueAt(store, row);
+      return row !== undefined && at !== undefined && at <= now && !isReportRunning(store, workspace.id, name);
+    });
+    if (still.length === 0) return { retried: [], held: null, load };
+    for (const name of still) triesSpent(store, rows.get(name)!).tries += 1;
+    const answer = refreshReports(deps, workspace, still);
+    if (!answer.ok) return { retried: [], held: null, load };
+    await answer.done;
+    if (!store.isOpen) return { retried: answer.started, held: null, load };
+    // Keep each retried report's ladder on the row its retry wrote, so the next tick knows the try was spent.
+    const after = new Map(readReportResults(store, workspace.id).map((r) => [r.report, r]));
+    for (const name of answer.started) {
+      const key = flightKey(workspace.id, name);
+      const row = after.get(name);
+      const state = retriesOf(store).get(key);
+      if (row === undefined || state === undefined) continue;
+      if (row.status === "timeout") state.lastFinishedAt = row.finished_at;
+      else retriesOf(store).delete(key);
+    }
+    return { retried: answer.started, held: null, load };
+  } catch (err) {
+    (deps.warn ?? defaultWarn)(`loomwright report retry for workspace ${workspace.id}: ${messageOf(err)}`);
+    return { retried: [], held: null, load: null };
+  }
+}
+
+/**
+ * Loomwright's own `machine-load` verdict (`state`: `ok`, `busy`, `overloaded`), run fresh for this pass; `null` when
+ * the install declares no such report, it is itself one of the due retries, or its answer can't be read.
+ */
+async function machineLoadState(deps: ReportsDeps, workspace: ReportWorkspace, due: readonly string[]): Promise<string | null> {
+  if (due.includes(MACHINE_LOAD_REPORT)) return null;
+  const answer = refreshReports(deps, workspace, [MACHINE_LOAD_REPORT]);
+  if (!answer.ok) return null;
+  await answer.done;
+  if (!deps.store.isOpen) return null;
+  const row = readReportResults(deps.store, workspace.id).find((r) => r.report === MACHINE_LOAD_REPORT);
+  if (row === undefined || row.status !== "ok") return null;
+  const cached = readCachedReportBody(deps.store.dataDir, row);
+  const state = cached === undefined ? undefined : readJsonPointer(cached.body, "/state");
+  return typeof state === "string" ? clipReportReason(state) : null;
 }

@@ -3775,6 +3775,14 @@ export type LoomwrightActionRunStatus = "awaiting_approval" | "running" | "done"
  */
 export type LoomwrightForcedManual = "manual_only" | "never_from_host" | "secret_input" | "policy_blocked";
 
+/** D155: when a timed-out report is retried on its own, and how many tries are left. */
+export interface LoomwrightReportRetry {
+  /** Whole seconds until the next retry is due (0: due now); null with no tries left. */
+  readonly next_in_seconds: number | null;
+  readonly tries_left: number;
+  readonly max_tries: number;
+}
+
 /** One report's latest run for a workspace; `status` null when it has never run. */
 export interface LoomwrightReportState {
   readonly report: string;
@@ -3797,6 +3805,11 @@ export interface LoomwrightReportState {
   readonly host_mode_unsafe: boolean;
   /** Whether the installed Loomwright declares it now. */
   readonly declared: boolean;
+  /**
+   * D155: a timed-out report's automatic retry (`runDueReportRetries`); null for any other status or while it runs.
+   * Optional: a kernel from before D155 leaves it out.
+   */
+  readonly retry?: LoomwrightReportRetry | null;
   /**
    * The report's declared scope (`project`, …) as the resolved contract holds it (lc-3, read only); null when the
    * contract does not say (every pinned 18.3.0 report) or no longer declares the report. Untrusted text: compared,

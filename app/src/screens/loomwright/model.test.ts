@@ -3,6 +3,7 @@
 // janitor bodies (shapes taken from a real 18.3.0 run of each report, trimmed).
 import { describe, expect, it } from "vitest";
 import {
+  retryWords,
   EFFECT_WORDS,
   ageText,
   agoText,
@@ -86,6 +87,18 @@ describe("a report's line", () => {
     const r = report("backlog", { status: "failed", reason: "exit 1", stale: true, has_result: true, age_seconds: 600 });
     expect(reportView(r, []).text).toBe("backlog failed: exit 1 (stale: the last refresh failed 10 min ago; an earlier good result is kept)");
     expect(staleWords({ age_seconds: null })).toBe("the last refresh failed");
+  });
+
+  it("D155: a timed-out report says when Studio retries it on its own, or that its tries are spent; other failures say nothing more", () => {
+    const live = report("backlog", { status: "timeout", reason: "timed out", stale: true, has_result: true, age_seconds: 86_400 });
+    expect(reportView({ ...live, retry: { next_in_seconds: 600, tries_left: 3, max_tries: 3 } }, []).text).toBe(
+      "backlog timed out: timed out (stale: the last refresh failed 1 d ago; an earlier good result is kept). Studio tries it again on its own in 10 min, when the machine is not busy (3 of 3 tries left)",
+    );
+    expect(reportView({ ...live, retry: { next_in_seconds: 0, tries_left: 1, max_tries: 3 } }, []).text).toContain("Studio tries it again on its own shortly, when the machine is not busy (1 of 3 tries left)");
+    expect(reportView({ ...live, retry: { next_in_seconds: null, tries_left: 0, max_tries: 3 } }, []).text).toContain(". Studio tried it again 3 times on its own; refresh to run it again");
+    // A kernel from before D155 sends no retry; a failed run is never retried.
+    expect(reportView(live, []).text).toBe("backlog timed out: timed out (stale: the last refresh failed 1 d ago; an earlier good result is kept)");
+    expect(retryWords({ status: "failed", retry: { next_in_seconds: 0, tries_left: 3, max_tries: 3 } })).toBe("");
   });
 
   it("an age under a minute reads 'just now', never 'just now ago'", () => {

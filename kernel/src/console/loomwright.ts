@@ -109,7 +109,7 @@ import { PINNED_SETUP_STATUS, readinessFixActions, readinessOf, registerReadines
 import type { GhRunner, ReadinessDeps } from "../loomwright/readiness.js";
 import { cockpitSignalValue, registerCockpitToolEngine } from "../loomwright/cockpit-tools.js";
 import type { CockpitToolBody } from "../loomwright/cockpit-tools.js";
-import { cachedReportBodies, isReportRunning, parseReportScheduleInput, readCachedReportBody, readJsonPointer, readReportResults, refreshReports, runDueReportRefreshes, setReportSchedule, workspaceReportsView } from "../loomwright/reports.js";
+import { cachedReportBodies, isReportRunning, parseReportScheduleInput, readCachedReportBody, readJsonPointer, readReportResults, refreshReports, runDueReportRefreshes, runDueReportRetries, setReportSchedule, workspaceReportsView } from "../loomwright/reports.js";
 import { WAVE_PROFILE_ACTION, WAVE_PROFILE_REPORT, WAVE_SPEC, profileKeyView, waveWriteOf } from "../loomwright/wave-mode.js";
 import { ROUTING_REPORT, aiRoutingView } from "../loomwright/ai-routing.js";
 import { grantConfirmed, grantWriteOf, providerWords, saveUnconfirmed, saveWriteOf } from "../loomwright/ai-routing-write.js";
@@ -1687,6 +1687,9 @@ async function cockpitDueWork(ctx: DueWorkContext): Promise<void> {
   }
   await settleCockpitApprovals(engine.actions);
   const due = runDueReportRefreshes({ ...engine.reports, listWorkspaces: listSavedWorkspaces });
+  // D155: a report whose last run timed out runs again on its own (backoff, capped, only while Loomwright's machine-load
+  // reads ok). Not awaited: the loop tick never waits on a report run.
+  for (const pass of runDueReportRetries({ ...engine.reports, listWorkspaces: listSavedWorkspaces }).passes) pass.done.catch(() => undefined);
   // 28r: a scheduled refresh fetches the meta branch too (not awaited: the loop tick never waits on the network).
   for (const { workspace_id } of due.refreshed) {
     const ws = getSavedWorkspace(engine.store, workspace_id);
