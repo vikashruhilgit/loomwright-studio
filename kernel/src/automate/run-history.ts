@@ -739,8 +739,11 @@ export function parsePlanDoc(path: string, text: string, origin: RunOrigin): Omi
   const lines = text.split(/\r?\n/);
   const titleLine = lines.find((l) => l.startsWith("# "));
   const statusLine = lines.find((l) => l.startsWith("## Status:")) ?? null;
-  // Every checklist line in the doc, under any heading, as Loomwright's `resolve_backlog` (`automate-helpers.d/intake.sh`)
-  // reads a backlog-doc source: a line that starts `- [ ] ` or `- [x] `, in file order. Reading only a `## Checklist`
+  // Every checklist line in the doc, under any heading, as Loomwright's `automate-helpers.sh resolve-backlog` (the
+  // `resolve_backlog` function in `automate-helpers.d/intake.sh`) reads a backlog-doc source: a line that starts
+  // `- [ ] ` or `- [x] ` at column 0, in file order. Observed, not only read off the script: Loomwright 18.29.0's
+  // resolve-backlog run on the fixture in `automate-run-history-meta.test.ts` (2026-12-19) queued exactly the lines
+  // this parser leaves unchecked. Reading only a `## Checklist`
   // section left a plan written under `## Order` with no items, so it showed as settled while the board read its items
   // open. An unchecked line carrying `✅` or `# Status: done` is done there, so it is checked here. A path named twice is
   // one item, checked only when every line naming it is (Loomwright queues it from any unchecked line).

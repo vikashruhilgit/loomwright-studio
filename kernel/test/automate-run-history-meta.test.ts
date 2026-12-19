@@ -226,7 +226,7 @@ describe("parsePlanDoc", () => {
 
   // The live case (workspace 3, 2026-12-19): this plan doc lists its items under `## Order`, not `## Checklist`, and is
   // stamped `done (index document …)`. Studio read no items, so the Automate runs tab called it Settled while
-  // Loomwright's board read its 5 unchecked items open. `resolve-backlog` (Loomwright 18.11, `automate-helpers.d/intake.sh`)
+  // Loomwright's board read its 5 unchecked items open. `resolve-backlog` (Loomwright 18.29.0, `automate-helpers.d/intake.sh`)
   // run on this doc queues exactly the 5 unchecked paths below; the findings table's item ids are not checklist lines.
   it("reads a plan doc's items listed under `## Order` as Loomwright's resolve-backlog does (routing A/B plan doc)", () => {
     const R = ".supervisor/requirements";
@@ -268,6 +268,10 @@ describe("parsePlanDoc", () => {
     ]);
   });
 
+  // Observed 2026-12-19: Loomwright 18.29.0's `automate-helpers.sh resolve-backlog`, run on this doc with each item file
+  // `## Status: pending` (full `.supervisor/requirements/a/…` paths), queued exactly 01 and 05 (here 05 is left out):
+  // the indented line is no item, the ✅ and `# Status: done` lines are done, 01 is queued from its unchecked line
+  // though another line checks it, and 04 (checked twice) is not queued.
   it("reads checklist lines as Loomwright does: column 0 only, a done marker checks a line, a repeated path is one item", () => {
     const doc = ["## Order", "- [x] a/01.md", "  - [ ] a/indented.md", "- [ ] a/02.md ✅", "- [ ] a/03.md  # Status: done", "## Checklist", "- [ ] a/01.md", "- [x] a/04.md", "- [x] a/04.md"].join("\n");
     expect(parsePlanDoc("p/_BACKLOG.md", doc, "meta").items).toEqual([
