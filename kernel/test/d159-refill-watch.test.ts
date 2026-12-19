@@ -9,7 +9,12 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { laneWaitStepOf, stalledLine } from "../src/automate/run-events.js";
+import { resumeComing } from "../src/loomwright/coordinator-wake.js";
+import { openRunStepsOf, startRunStep } from "../src/sessions/run-steps.js";
+import type { RunStepProcs } from "../src/sessions/run-steps.js";
+import { isProcessGroupAlive, killGroupUntilGone, spawnDetachedToFd } from "../src/sessions/spawner.js";
 import { agentSettingsPath } from "../src/agents/index.js";
 import { AUTOMATE_RUN_KEY } from "../src/automate/launch.js";
 import { queuedRuns } from "../src/automate/run-queue.js";
@@ -103,8 +108,8 @@ function writeRunFile(text = runFileText()): void {
 }
 
 /** The run's coordinator session (pid 34063's turn), its kernel launch, ended `status` at `endedAt`, linked to the run. */
-function coordinator(status = "completed", endedAt = at(-60)): LaneRunRow {
-  const run = { repo: "vikashruhilgit/loomwright", backlog: join(checkout, ".supervisor", "requirements", "_BACKLOG.md"), checkout, playbook: 5, playbook_version: 2, task: null, source_session: 210, flags: { limit: 43, parallel: 5 } };
+function coordinator(status = "completed", endedAt = at(-60), resume = false): LaneRunRow {
+  const run = { ...(resume ? { kind: "resume", run_id: RUN } : {}), repo: "vikashruhilgit/loomwright", backlog: join(checkout, ".supervisor", "requirements", "_BACKLOG.md"), checkout, playbook: 5, playbook_version: 2, task: null, source_session: 210, flags: { limit: 43, parallel: 5 } };
   const q = enqueueEvent(store, { kind: "message", payload: { agent: "mason", [AUTOMATE_RUN_KEY]: run } }, at(-3600)).id;
   store.prepare("UPDATE event_queue SET status = 'done' WHERE id = ?").run(q);
   store.prepare("INSERT INTO sessions (id, agent, status, cwd, ended_at) VALUES (?, 'mason', ?, ?, ?)").run(COORD, status, checkout, endedAt.toISOString());
@@ -150,7 +155,8 @@ beforeEach(() => {
   writeRunFile();
 });
 
-afterEach(() => {
+afterEach(async () => {
+  for (const pgid of groups.splice(0)) await killGroupUntilGone(pgid);
   store.close();
   rmSync(tmp, { recursive: true, force: true });
 });
@@ -268,5 +274,56 @@ describe("no wake", () => {
     await watchRunRefill(store, run, docOf(), install, deps(T0), loomwright({ starts: "" }));
     expect(await watchRunRefill(store, run, docOf(), install, deps(at(15)), loomwright({ starts: "" }))).toMatchObject({ woke: false, why: "refill_read_recent" });
     expect(fills()).toHaveLength(1);
+  });
+});
+
+// The second sighting, on Loomwright 18.31.0: the owner merged L6's PR #1253 at 15:52:30Z. Coordinator session 902 ran
+// lane-status, fleet-closeout (L6 `awaiting_go` on its merge watcher), relaunched L7, armed `lane-wait` as a kernel step
+// (20261219T155345259Z-c4d6db) and ended. At 16:00Z Loomwright's lane-fill read "running 0 of 5 lanes" and slot 3,
+// archive-approved/02, "can start now". The Manager's stop wake then said "This run is not stalled: a kernel run step of
+// it still runs …, and its end wakes the coordinator", and the Manager ended its turn: a lane-wait never ends for a free
+// lane, so that line read a run with no lane building as healthy.
+const groups: number[] = [];
+const sleepProcs: RunStepProcs = {
+  spawnDetached: (_args, cwd, _env, outFd) => {
+    const pgid = spawnDetachedToFd("/bin/sleep", ["600"], cwd, { PATH: "/usr/bin:/bin" }, outFd);
+    groups.push(pgid);
+    return pgid;
+  },
+  readLeader: async () => ({ status: "present", command: "/bin/sleep", startedAtMs: Date.parse("2026-12-19T15:53:45.259Z") }),
+  isGroupAlive: isProcessGroupAlive,
+  killGroup: (pgid) => killGroupUntilGone(pgid),
+};
+/** Session 902's own lane-wait call, as the live step marker records it (Loomwright 18.31.0). */
+const LANE_WAIT = (lw: string): string => `bash ${lw}/scripts/automate-lanes.sh lane-wait ${checkout}/.supervisor/automate/${RUN}.md`;
+const LANES_1552 = LANES.map(([lane, item, state, pr]) => [lane, item, lane === "L6" ? "awaiting_go" : lane === "L7" ? "stalled" : state, pr] as const);
+
+describe("the 15:52Z case: a lane-wait step runs, no lane builds, archive-approved/02 can start", () => {
+  it("the open lane-wait step does not hold the refill wake back", async () => {
+    coordinator("running", at(-60), true);
+    const step = await startRunStep(store, { sessionId: COORD, command: LANE_WAIT(install), cwd: checkout, env: {} }, at(-30), sleepProcs);
+    store.prepare("UPDATE sessions SET status = 'completed' WHERE id = ?").run(COORD);
+    sessionStatus.set(COORD, "completed");
+    expect(openRunStepsOf(store, checkout, RUN).map((s) => s.step)).toEqual([step.step]);
+    await wakeCoordinators(store, deps(T0, { run: loomwright({ status: statusJson({ lanes: LANES_1552 }) }) }));
+    expect(refillWakes()).toHaveLength(1);
+    expect(refillWakes()[0]).toMatchObject({ owner: "refill_watch", items: [ITEM2] });
+  });
+
+  it("the Manager's stop line no longer says a lane-wait's end covers the run; it names the refill watch", async () => {
+    coordinator("running", at(-60), true);
+    const step = await startRunStep(store, { sessionId: COORD, command: LANE_WAIT(install), cwd: checkout, env: {} }, at(-30), sleepProcs);
+    store.prepare("UPDATE sessions SET status = 'completed' WHERE id = ?").run(COORD);
+    sessionStatus.set(COORD, "completed");
+    await vi.waitFor(() => expect(isProcessGroupAlive(step.pgid)).toBe(true));
+    const coming = resumeComing(store, checkout, RUN);
+    expect(coming).toBe(`kernel_step_live: step ${step.step} (pid ${String(step.pid)})`);
+    expect(laneWaitStepOf(store, checkout, RUN, coming)).toBe(true);
+    const line = stalledLine(coming, laneWaitStepOf(store, checkout, RUN, coming));
+    expect(line).not.toContain("its end wakes the coordinator (D95)");
+    expect(line).toContain("That step never ends because a lane is free");
+    expect(line).toContain("the kernel's refill watch wakes the coordinator once for those items (D159)");
+    // Any other step (a wave-build) keeps its D95 line: its end does wake the coordinator.
+    expect(stalledLine(coming, false)).toContain("and its end wakes the coordinator (D95)");
   });
 });

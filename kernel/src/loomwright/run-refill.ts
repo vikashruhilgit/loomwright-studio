@@ -10,9 +10,10 @@
 // - the coordinator's own `lane-wait` step was open, so the lane watchdog yielded to it (D113's `backstopYield`), and a
 //   `lane-wait` waits for lane events, never for a free slot;
 // - the run stall net (D91) needs no lane working, and L6 and L7 were working.
-// Loomwright now owns the refill (its Stop guard holds the coordinator's turn end while `lane-fill --starts` names an
-// item, and `fleet-closeout` ends with a `refill —` line), so this is the kernel's backstop for a coordinator that ended
-// anyway, or one on an install from before that guard.
+// Not yet shipped (2026-12-19): loomwright#1257, open, makes Loomwright own the refill (its Stop guard holds the
+// coordinator's turn end while `lane-fill --starts` names an item, and `fleet-closeout` ends with a `refill —` line). No
+// released Loomwright has it, so today this watch is the only refill path after a partial close-out on every install.
+// Once #1257 ships it becomes the backstop for a coordinator that ended anyway, or one on an older install.
 //
 // The rule (generic, invariant 1: Loomwright's planner decides what can start, the kernel only asks it): in each lane-watch
 // pass, from the same `lane-status --json` read, a linked run whose document reads `wave_mode: off` and `running`, whose run

@@ -83,7 +83,8 @@ import {
 } from "./question-routing.js";
 import type { CatalogRead, ManagerResult, QuestionSettings } from "./question-routing.js";
 import { endReason, resumeComing } from "../loomwright/coordinator-wake.js";
-import { sessionWorkFacts } from "../sessions/run-steps.js";
+import { openRunStepsOf, sessionWorkFacts } from "../sessions/run-steps.js";
+import { stepKind } from "../sessions/step-loop.js";
 import { HOLD_STOP_REASON } from "../loomwright/update-hold.js";
 import { settleEscalationCards } from "./escalation-card.js";
 import { laneTwinOf } from "./lane-twin.js";
@@ -494,7 +495,7 @@ function wakeStops(store: Store, p: Project, catalog: CatalogRead, now: Date, bl
       `A run in project ${p.path} stopped: session ${id} ended its turn with no held call, and its run is not done. Its last words:`,
       fence(last ?? "(nothing)"),
       ...workFactLines(store, id),
-      stalledLine(coming),
+      stalledLine(coming, laneWaitStepOf(store, p.path, typeof ctx.launch.run.run_id === "string" ? ctx.launch.run.run_id : runId, coming)),
       ...ownerHeld,
       `If it asks a question: ${standing(store, p, RUN_STOP_QUESTION, catalog, `and session_id ${id}`)} Name it by session_id ${id}.`,
       ...priorLines(store, p, runId, { kind: RUN_STOP_QUESTION, lanes: lanesNamed(last) }),
@@ -676,7 +677,18 @@ function workFactLines(store: Store, id: number): string[] {
  * continue until the run is resumed" while the coordinator's resume was queued and the lane watcher armed; the wake now
  * says which, and the Manager may call the run stalled only when the kernel says nothing will resume it.
  */
-function stalledLine(coming: string | undefined): string {
+/**
+ * D159: whether the open kernel step `coming` names is a `lane-wait`. That step ends on a lane event, never because a lane
+ * is free, so "its end wakes the coordinator" does not cover a free lane with an item that can start. Session 902
+ * (2026-12-19 15:53Z) ended with its `lane-wait` running, no lane building and an item able to start, and the stop
+ * wake told the Manager the run was not stalled because that step ran. Reads only.
+ */
+export function laneWaitStepOf(store: Store, checkout: string, runId: string, coming: string | undefined): boolean {
+  if (coming === undefined || !coming.startsWith("kernel_step_live")) return false;
+  return openRunStepsOf(store, checkout, runId).some((s) => coming.includes(s.step) && stepKind(s.command) === "automate-lanes.sh lane-wait");
+}
+
+export function stalledLine(coming: string | undefined, laneWait = false): string {
   if (coming === undefined) {
     return (
       "Nothing is set to resume this run without the owner: no coordinator is running or queued, its run lock is free and no lane watcher is armed. If its last words ask nothing, you may tell the owner it is stalled. " +
@@ -688,6 +700,8 @@ function stalledLine(coming: string | undefined): string {
     ? `its coordinator's CLI died mid-turn, and the kernel wakes the coordinator once on its next lane pass (${coming.slice(coming.indexOf(":") + 2)}; D123)`
     : coming.startsWith("coordinator_live")
     ? `a run session is live in its checkout (${coming.slice(coming.indexOf(":") + 2)})`
+    : coming.startsWith("kernel_step_live") && laneWait
+      ? `a kernel lane-wait step of it still runs (${coming.slice(coming.indexOf(":") + 2)}), and it wakes the coordinator on a lane event (D95). That step never ends because a lane is free: when a lane is free and a queued item can start, the kernel's refill watch wakes the coordinator once for those items (D159), so a lane-wait with no lane building is not by itself a stall`
     : coming.startsWith("kernel_step_live")
       ? `a kernel run step of it still runs (${coming.slice(coming.indexOf(":") + 2)}), and its end wakes the coordinator (D95)`
       : coming.startsWith("resume_queued")
