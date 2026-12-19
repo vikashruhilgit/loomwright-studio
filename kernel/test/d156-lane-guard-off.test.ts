@@ -142,7 +142,11 @@ describe("the owner's yes relaunches the lane once, with the opt-out in that chi
     const { run } = script(statusJson({ L7: { state: "stalled", reason: CONTINUE_REASON } }));
     await relaunchLaneGuardOff(env.store, env.checkout, { parent_run_id: RUN, lane: "L7" }, deps(run));
     expect(await page()).toEqual([["L5", null], ["L6", null], ["L7", { at: expect.any(String), by: "owner", form: "continue" }]]);
-    expect(guardOffOf(env.store, COORD, 999).size).toBe(0);
+    expect(guardOffOf(env.store, 999).size).toBe(0);
+    // A later coordinator session relinks the run (an owner Resume, a wake, a recovery): the note stays (review of #545).
+    env.store.prepare("INSERT INTO sessions (id, agent, status, cwd) VALUES (?, 'lw-manager', 'running', ?)").run(COORD + 1, env.checkout);
+    env.store.prepare("UPDATE lane_runs SET coordinator_session = ?").run(COORD + 1);
+    expect(await page()).toEqual([["L5", null], ["L6", null], ["L7", { at: expect.any(String), by: "owner", form: "continue" }]]);
   });
 });
 

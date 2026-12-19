@@ -471,7 +471,7 @@ export async function lanePage(store: Store, checkout: string, parentRunId: stri
   const noteSupported = noteInstall !== undefined && supportsOwnerNote(noteInstall);
   const table = readLaneTable(r.checkout, r.parent_run_id) ?? [];
   let resumeNow: LaneContinueView | undefined;
-  const guardOff = guardOffOf(store, r.coordinator_session, r.id);
+  const guardOff = guardOffOf(store, r.id);
   const names = [...new Set([...table.map((t) => t.lane), ...(detail?.lanes ?? []).map((l) => l.lane), ...usage.keys()])].sort((a, b) => Number(a.slice(1)) - Number(b.slice(1)));
   const lanes: LaneDetail[] = names.map((name) => {
     const lw = detail?.lanes.find((l) => l.lane === name);

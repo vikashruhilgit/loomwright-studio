@@ -201,11 +201,17 @@ export interface GuardOffView {
   readonly form: GuardOffResume["form"];
 }
 
-/** The newest successful guard-off relaunch of each lane of linked run `laneRun`, by lane. A pure read. */
-export function guardOffOf(store: Store, coordinatorSession: number, laneRun: number): Map<string, GuardOffView> {
+/**
+ * The newest successful guard-off relaunch of each lane of linked run `laneRun`, by lane. A pure read. Scoped by the
+ * event's `lane_run` (which never changes), never by its session: `lane_runs.coordinator_session` moves to each newer
+ * coordinator session (an owner Resume, a wake, a recovery), and the note must outlive that.
+ */
+export function guardOffOf(store: Store, laneRun: number): Map<string, GuardOffView> {
   const rows = store
-    .prepare<[number, string], { payload_json: string | null; at: string }>("SELECT payload_json, at FROM events WHERE session_id = ? AND kind = ? ORDER BY id DESC")
-    .all(coordinatorSession, LANE_GUARD_OFF_EVENT);
+    .prepare<[string, number], { payload_json: string | null; at: string }>(
+      "SELECT payload_json, at FROM events WHERE kind = ? AND json_valid(payload_json) AND json_extract(payload_json, '$.lane_run') = ? ORDER BY id DESC",
+    )
+    .all(LANE_GUARD_OFF_EVENT, laneRun);
   const out = new Map<string, GuardOffView>();
   for (const row of rows) {
     let p: Record<string, unknown>;
