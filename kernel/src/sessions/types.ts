@@ -18,6 +18,7 @@ import type { SessionTokenMint } from "./github-session-auth.js";
 import type { LoomwrightDriverProfile } from "./loomwright-scripts.js";
 import type { NeverCategory } from "./policy.js";
 import type { ReadScope } from "./read-scope.js";
+import type { StartReason } from "./start-reason.js";
 
 /**
  * A session row's `status`. `failed:auth` is its own status so an auth failure
@@ -340,6 +341,12 @@ export interface StartSessionParams {
   readonly authUse?: "run";
   /** D78: admit beside the agent's live run sessions (`AdmissionRequest.besideRuns`). Only a Manager wake passes it. */
   readonly besideRuns?: boolean;
+  /**
+   * D160: why the kernel starts this session (`./start-reason.ts`), written on the row as `sessions.start_reason` and
+   * `sessions.start_detail_json` in the insert that creates it. Absent reads `other`; a malformed one is `invalid_params`.
+   * A resume keeps the row's reason.
+   */
+  readonly startReason?: StartReason;
 }
 
 export interface ResumeSessionParams {

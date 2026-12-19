@@ -60,7 +60,7 @@ import { BUDGET_SECTION_HEADINGS, budgetSectionFromHash } from "./model";
 import { heldUsage, holdUsage } from "./last-usage";
 import { HistoryGlyph, Skeleton, WarnGlyph } from "./parts";
 import { setSubtitleState } from "./subtitle-state";
-import { AgentTable, DayTable, Inspector, Latest, PlaybookTable } from "./Tables";
+import { AgentTable, DayTable, Inspector, Latest, PlaybookTable, ReasonTable } from "./Tables";
 import { useAudit } from "./useAudit";
 import { useFeedRefetch, useUsageRead } from "./useUsage";
 import "./budget.css";
@@ -343,6 +343,7 @@ export function BudgetScreen({ api, registry = commandRegistry, now = () => new 
           <div className="budget-scroll">
             <div className="budget-pad">
               <DayTable days={days} />
+              {usage.start_reasons === undefined ? null : <ReasonTable windows={usage.start_reasons} />}
               <AgentTable limits={agentLimits(usage)} roster={roster} />
               <PlaybookTable limits={playbookLimits(usage)} playbooks={playbooks} roster={roster} />
               <Latest rows={auditRows(latestView.shown?.page, playbooks, roster, nowDate).slice(0, LATEST_COUNT)} loading={latestView.shown === undefined} offline={offline} now={nowDate} onOpen={() => openAudit()} />

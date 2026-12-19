@@ -104,6 +104,7 @@ import { deferralCount, deferralOf } from "./deferral.js";
 import { getPlaybook } from "./store.js";
 import { DEDUPE_KEY_FIELDS, PLAYBOOK_RUN_KINDS } from "./types.js";
 import type { DedupeKeyField, PlaybookPart, PlaybookPriority, PlaybookRunKind, PlaybookVerb } from "./types.js";
+import { playbookStartReason } from "../sessions/start-reason.js";
 
 /**
  * `playbook_runs.status` (closed here, not in `./types.ts`; migration 13 has
@@ -755,6 +756,7 @@ async function startCrewSession(ctx: EventContext, deps: PlaybookRunDeps, c: Cre
     policy: { ...s.policy, ...(s.never !== undefined ? { never: s.never } : {}) },
     playbook: e.playbook,
     playbookVersion: e.version,
+    startReason: playbookStartReason(e.playbook),
   });
   return { started: { session_id: handle.id }, handle };
 }
@@ -837,6 +839,7 @@ export async function handlePlaybookMessage(ctx: EventContext, deps: PlaybookRun
         policy,
         playbook: e.playbook,
         playbookVersion: e.version,
+        startReason: playbookStartReason(e.playbook),
       });
       return { session_id: handle.id };
     });

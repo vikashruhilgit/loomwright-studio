@@ -43,6 +43,10 @@ export const BUDGET_TEST_IDS = {
   band: "budget-band",
   openTeam: "budget-open-team",
   auditButton: "budget-audit-button",
+  reasonTable: "budget-reason-table",
+  reasonRow: "budget-reason-row",
+  reasonWindow: "budget-reason-window",
+  reasonOverhead: "budget-reason-overhead",
   dayTable: "budget-day-table",
   dayRow: "budget-day-row",
   agentTable: "budget-agent-table",
@@ -573,3 +577,34 @@ export function whenText(iso: string, now: Date): string {
 export function newestEventId(eventLog: readonly { readonly id: number }[]): number {
   return eventLog[eventLog.length - 1]?.id ?? 0;
 }
+
+// ---- D160: where the tokens went ----------------------------------------------------------------------------------
+
+/** Each start reason's name and what it covers, in the owner's words. A kind a later kernel adds reads as itself. */
+export const START_REASON_LABELS: Readonly<Record<string, { readonly name: string; readonly note: string }>> = Object.freeze({
+  owner_chat: { name: "Your chats", note: "Your messages to Wright and the crew, and your answers on cards" },
+  playbook_trigger: { name: "Playbooks", note: "Playbook runs from their triggers or a manual run" },
+  run_work: { name: "Run work", note: "Loomwright runs you started, drains, merges, your Resume and Continue" },
+  coordinator_wake: { name: "Coordinator wakes", note: "The kernel woke a run's coordinator for a lane event, a step's end, the watchdog or a refill" },
+  manager_check: { name: "Manager checks", note: "A Manager's look after a run session ended, or at a question, card or run state" },
+  message: { name: "Crew messages", note: "A message from one session or crew member to another" },
+  other: { name: "Other", note: "Anything else the kernel started" },
+  unknown: { name: "Not recorded", note: "Sessions from before Studio recorded why a session started" },
+});
+
+export function startReasonLabel(reason: string): { readonly name: string; readonly note: string } {
+  return START_REASON_LABELS[reason] ?? { name: reason, note: "" };
+}
+
+export type ReasonWindowId = "today" | "week";
+
+/** A window's overhead as a share of its tokens: a whole percent, 0 when nothing was used. */
+export function overheadPercent(overhead: number, total: number): number {
+  return total <= 0 ? 0 : Math.round((overhead / total) * 100);
+}
+
+/** Work rows first, then overhead, each in the kernel's order. */
+export function reasonRowsInOrder<T extends { readonly overhead: boolean }>(rows: readonly T[]): T[] {
+  return [...rows.filter((r) => !r.overhead), ...rows.filter((r) => r.overhead)];
+}
+

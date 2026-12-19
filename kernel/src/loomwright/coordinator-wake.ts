@@ -75,6 +75,7 @@ import { AUTOMATE_RUN_KEY, latestRunSessionOf, runLaunchOf } from "../automate/r
 import { liveRunSessions } from "../automate/run-queue.js";
 import { resolvedPath } from "../protected-paths.js";
 import { hasEnded } from "../sessions/types.js";
+import type { StartReason } from "../sessions/start-reason.js";
 import { autoResumeLines, autoResumeScriptOf } from "./auto-resume.js";
 import { settleWatchdogCards, watchLanes, watchdogReleased } from "./lane-watchdog.js";
 import { stepLoopHold } from "../sessions/step-loop.js";
@@ -301,6 +302,29 @@ export function wakeReasonNote(store: Store, queueId: number, opts: { readonly e
   }
   if (reasons.length === 0) return undefined;
   return `Why this session was started (the kernel's record): ${reasons.slice(0, 20).join("; ")}. Reconcile the run as Loomwright's protocol says for these events.`.slice(0, 2_000);
+}
+
+/**
+ * D160: the start reason of the coordinator session a wake's queued resume starts (`../automate/launch.ts`): every
+ * `coordinator_wake` event recorded against queue row `queueId` (the one that queued it and any that joined it), their
+ * keys and owners in record order, deduplicated. `owner` is the wake owner D124 names (`lane_watch`, `watchdog`,
+ * `run_step`, `refill`, `recovery`, `stall`, …); an event from before D124 that names none reads `lane_watch`, which was
+ * then the only one.
+ */
+export function wakeStartReason(store: Store, queueId: number, laneRun: number, runId: string, extra: Readonly<Record<string, string | number>> = {}): StartReason {
+  const rows = store
+    .prepare<[string, number], string>("SELECT payload_json FROM events WHERE kind = ? AND json_valid(payload_json) AND json_extract(payload_json, '$.queue_id') = ? ORDER BY id")
+    .pluck()
+    .all(COORDINATOR_WAKE_EVENT, queueId);
+  const keys: string[] = [];
+  const owners: string[] = [];
+  for (const raw of rows) {
+    const p = JSON.parse(raw) as { keys?: unknown; owner?: unknown };
+    if (Array.isArray(p.keys)) for (const k of p.keys) if (typeof k === "string" && !keys.includes(k)) keys.push(k);
+    const owner = typeof p.owner === "string" && p.owner !== "" ? p.owner : "lane_watch";
+    if (!owners.includes(owner)) owners.push(owner);
+  }
+  return { kind: "coordinator_wake", detail: { lane_run: laneRun, run_id: runId, keys, owners, ...extra } };
 }
 
 /** One `fire --trigger wave_closed` call's ceiling (it reads the PR, `lane-status` and the run lock). */

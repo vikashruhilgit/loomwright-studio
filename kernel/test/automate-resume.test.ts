@@ -230,6 +230,7 @@ describe("handleAutomateRun starts a resume run (23j)", () => {
     expect(starts).toEqual([
       {
         agent: "mason",
+        startReason: { kind: "run_work", detail: { run_kind: "resume", run_id: RUN_ID } },
         prompt: `/loomwright:automate --resume ${RUN_ID} --inline-phases`,
         model: CALLER.model,
         permissionMode: "default",

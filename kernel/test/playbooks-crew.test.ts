@@ -420,6 +420,7 @@ describe("a crew playbook's dry run and enable (AC2, AC3, AC4)", () => {
     expect(h.started).toEqual([
       {
         agent: "mason",
+        startReason: { kind: "playbook_trigger", detail: { playbook: id, dry_run: true } },
         prompt: DAILY.intent,
         model: PLAYBOOK_MODEL,
         permissionMode: "acceptEdits",

@@ -4,11 +4,12 @@
 // gui route is an owner route that needs the API token: none sets
 // `unauthenticated`. Both routes are read-only: nothing is written.
 //
-//   GET /budget/usage[?days=]   {rows, limits, cap_state}: tokens per day, agent
+//   GET /budget/usage[?days=]   {rows, limits, cap_state, start_reasons}: tokens per day, agent
 //                               and playbook, every limit against today's use,
 //                               and the subscription cap's windows (D143: each
 //                               account's `in_use`, its `windows` from the event's
-//                               `unifiedWindows`, and each row's figure filled from them)
+//                               `unifiedWindows`, and each row's figure filled from them), and
+//                               D160's tokens by why each session started, today and this week
 //   GET /audit[?kind=&agent=&playbook=&since=&until=&before=&limit=]
 //                               {events, next_before, matching, total}: events,
 //                               newest first, each with the `actor` that did it
@@ -37,6 +38,7 @@ import type { EventRow } from "../console/events.js";
 import type { ContributedRoute, ContributedRouteRequest, ContributedRouteResponse } from "../features/contribution.js";
 import { normalizeInstant } from "../loop/internal.js";
 import { limitOf, positiveIntegerOf } from "./query.js";
+import { START_REASON_KINDS, UNKNOWN_START_REASON, isOverheadReason, readStartReason } from "../sessions/start-reason.js";
 import type { GuiPart } from "./types.js";
 
 /** `GET /budget/usage`'s `days`: default and ceiling. */
@@ -246,13 +248,89 @@ function inUseProviders(req: ContributedRouteRequest): Set<string> | null {
   return ids;
 }
 
+// ---- D160: where the tokens went --------------------------------------------------------------------------------------
+
+/** One start reason's use over a window, as the contract's `BudgetStartReasonRow`. */
+export interface StartReasonRow {
+  /** One of `START_REASON_KINDS`, or `unknown` (a session from before migration 45, or a budget row with no session). */
+  readonly reason: string;
+  /** The kernel's coordination (wakes, Manager checks, messages), not work the owner asked for. */
+  readonly overhead: boolean;
+  readonly sessions: number;
+  readonly counted_tokens: number;
+  readonly cache_read_tokens: number;
+  /** `SUM(cost_usd)`: an "≈ at API rates" estimate, null when no row had one (D24). */
+  readonly cost_estimate_usd: number | null;
+}
+
+/** Each window's rows, then the window's overhead and total counted tokens. */
+export interface StartReasonWindow {
+  readonly first_day: string;
+  readonly last_day: string;
+  readonly rows: readonly StartReasonRow[];
+  readonly overhead_tokens: number;
+  readonly counted_tokens: number;
+}
+
+/** How many local days "this week" covers, today included. */
+export const START_REASON_WEEK_DAYS = 7;
+
+/**
+ * D160: counted tokens by why their session started, over the local days `first`..`last`. Each `budget` row is joined
+ * to its session's `start_reason`; a row with no session, or whose session predates migration 45, reads `unknown`.
+ * Rows come in `START_REASON_KINDS` order with `unknown` last; a reason with no use in the window is left out.
+ */
+export function startReasonWindow(store: ContributedRouteRequest["store"], first: string, last: string): StartReasonWindow {
+  const read = store
+    .prepare<[string, string], { reason: string | null; sessions: number; counted_tokens: number; cache_read_tokens: number; cost_estimate_usd: number | null }>(
+      `SELECT s.start_reason AS reason, COUNT(DISTINCT b.session_id) AS sessions,
+              SUM(b.counted_tokens) AS counted_tokens, SUM(b.cache_read_tokens) AS cache_read_tokens, SUM(b.cost_usd) AS cost_estimate_usd
+         FROM budget b LEFT JOIN sessions s ON s.id = b.session_id
+        WHERE b.day >= ? AND b.day <= ?
+        GROUP BY s.start_reason`,
+    )
+    .all(first, last);
+  // A damaged stored kind reads `unknown`, so two groups can fold into one.
+  const merged = new Map<string, { sessions: number; counted_tokens: number; cache_read_tokens: number; cost_estimate_usd: number | null }>();
+  for (const r of read) {
+    const reason = readStartReason(r.reason, null).kind;
+    const at = merged.get(reason);
+    merged.set(
+      reason,
+      at === undefined
+        ? { sessions: r.sessions, counted_tokens: r.counted_tokens, cache_read_tokens: r.cache_read_tokens, cost_estimate_usd: r.cost_estimate_usd }
+        : {
+            sessions: at.sessions + r.sessions,
+            counted_tokens: at.counted_tokens + r.counted_tokens,
+            cache_read_tokens: at.cache_read_tokens + r.cache_read_tokens,
+            cost_estimate_usd: at.cost_estimate_usd === null && r.cost_estimate_usd === null ? null : (at.cost_estimate_usd ?? 0) + (r.cost_estimate_usd ?? 0),
+          },
+    );
+  }
+  const order: readonly string[] = [...START_REASON_KINDS, UNKNOWN_START_REASON];
+  const rows = order.flatMap((reason): StartReasonRow[] => {
+    const m = merged.get(reason);
+    return m === undefined ? [] : [{ reason, overhead: isOverheadReason(reason), ...m }];
+  });
+  return {
+    first_day: first,
+    last_day: last,
+    rows,
+    overhead_tokens: rows.filter((r) => r.overhead).reduce((n, r) => n + r.counted_tokens, 0),
+    counted_tokens: rows.reduce((n, r) => n + r.counted_tokens, 0),
+  };
+}
+
 function usage(req: ContributedRouteRequest): Promise<ContributedRouteResponse> {
   const days = limitOf(req.query.days, DEFAULT_DAYS, MAX_DAYS);
   if (days === undefined) return Promise.resolve(refusal("invalid_days"));
   const now = req.now();
+  const today = localDay(now);
   // Today and the `days - 1` local days before it; `YYYY-MM-DD` compares as text with `budget.day`.
-  const rows = usageRows(req, dayBefore(now, days - 1), localDay(now));
-  return Promise.resolve({ status: 200, body: { rows, limits: limitsOf(req, now), cap_state: capStateOf(req) } });
+  const rows = usageRows(req, dayBefore(now, days - 1), today);
+  // D160: where the tokens went, today and this week (whatever `days` asks for).
+  const start_reasons = { today: startReasonWindow(req.store, today, today), week: startReasonWindow(req.store, dayBefore(now, START_REASON_WEEK_DAYS - 1), today) };
+  return Promise.resolve({ status: 200, body: { rows, limits: limitsOf(req, now), cap_state: capStateOf(req), start_reasons } });
 }
 
 // ---- GET /audit --------------------------------------------------------------------
