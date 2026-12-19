@@ -999,6 +999,15 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     if (f.ok === true) return `You told ${lane} of run ${g("parent_run_id") ?? ""} something; Loomwright queued your note${withText(g("note_id"), " ")} and resumed the lane.`;
     return `You tried to tell ${lane} of run ${g("parent_run_id") ?? ""} something, and it was not sent${withText(g("error"), " (")}${g("error") === undefined ? "" : ")"}${withText(g("line"), "; Loomwright said: ")}.`;
   },
+  // D156: the owner's one-shot relaunch of a stalled lane with Loomwright's test-integrity guard off
+  // (`kernel/src/loomwright/lane-guard-off.ts`): `{by: "owner", lane, parent_run_id, form, ok, error?, message?, line}`.
+  lane_guard_off_relaunch: (p) => {
+    const f = fields(p);
+    const g = reader(p);
+    const lane = g("lane") ?? "a lane";
+    if (f.ok === true) return `You relaunched ${lane} of run ${g("parent_run_id") ?? ""} once with Loomwright's test-integrity guard off${withText(g("line"), "; Loomwright said: ")}. Its later resumes run with the guard on.`;
+    return `You tried to relaunch ${lane} of run ${g("parent_run_id") ?? ""} with the test-integrity guard off, and it was not relaunched${withText(g("error"), " (")}${g("error") === undefined ? "" : ")"}${withText(g("line"), "; Loomwright said: ")}.`;
+  },
   // D136: a page start settled from what its session did (`kernel/src/automate/page-start-outcome.ts`):
   // `{run_id, workspace_id, outcome: "started" | "failed", why?, skip?, notification_id}`.
   page_start_settled: (p) => {

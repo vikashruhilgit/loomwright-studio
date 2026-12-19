@@ -35,6 +35,8 @@ import type { LaneLogLine } from "./lane-log.js";
 import type { LaneRunRow } from "./lane-watch.js";
 import { answersScopeQuestion, questionViews } from "./lane-view.js";
 import { laneTellState, supportsOwnerNote } from "./lane-note.js";
+import { guardOffOf } from "./lane-guard-off.js";
+import type { GuardOffView } from "./lane-guard-off.js";
 import type { LaneTellState } from "./lane-note.js";
 import type { LaneQuestionView, LaneViewDeps } from "./lane-view.js";
 import { CONTINUABLE_LANE_STATES, continueLane } from "./coordinator-recovery.js";
@@ -150,6 +152,8 @@ export interface LaneDetail {
    * Serialize hold behind a live lane, a merge park with its merge watcher running); null otherwise or unread.
    */
   readonly waiting_for: string | null;
+  /** D156: the lane's newest relaunch with the test-integrity guard off (the owner's choice, once), or null when none. */
+  readonly guard_off: GuardOffView | null;
 }
 
 /** The Lanes page of one run. */
@@ -467,6 +471,7 @@ export async function lanePage(store: Store, checkout: string, parentRunId: stri
   const noteSupported = noteInstall !== undefined && supportsOwnerNote(noteInstall);
   const table = readLaneTable(r.checkout, r.parent_run_id) ?? [];
   let resumeNow: LaneContinueView | undefined;
+  const guardOff = guardOffOf(store, r.coordinator_session, r.id);
   const names = [...new Set([...table.map((t) => t.lane), ...(detail?.lanes ?? []).map((l) => l.lane), ...usage.keys()])].sort((a, b) => Number(a.slice(1)) - Number(b.slice(1)));
   const lanes: LaneDetail[] = names.map((name) => {
     const lw = detail?.lanes.find((l) => l.lane === name);
@@ -512,6 +517,7 @@ export async function lanePage(store: Store, checkout: string, parentRunId: stri
       continue: lw !== undefined && r.settled_at === null && lw.state !== null && CONTINUABLE_LANE_STATES.includes(lw.state) ? (resumeNow ??= continueStateOf(store, r)) : null,
       // D149: the watchdog's own rule, on the same read: the owner sees why a waiting lane is left alone.
       waiting_for: wakeDoc === undefined || r.settled_at !== null ? null : (laneWaitPurpose(wakeDoc, name, deps.ps ?? psRead) ?? null),
+      guard_off: guardOff.get(name) ?? null,
     };
   });
   return {

@@ -43,6 +43,7 @@ import { AuthProviderError } from "../auth/types.js";
 import type { AuthProvider, BaseEnv, ChildEnv } from "../auth/types.js";
 import { isProtectedPath, protectedLocationsText, resolvedPath } from "../protected-paths.js";
 import { loomwrightAdapterStatus } from "../loomwright/active-install.js";
+import { withoutGateOptout } from "../loomwright/gate-optout-env.js";
 import { checkoutConfinement, refTracksRunState, writeTargetInGitConfig, writeTargetInGitDir } from "../loomwright/run-state-checkout.js";
 import { refoldRunsRepoCode } from "../loomwright/release-refold-gate.js";
 import { coordinatorLaneMerge } from "../loomwright/lane-integration-gate.js";
@@ -1056,7 +1057,9 @@ export class SessionManager {
     this.#runAuth = options.runAuthProvider !== undefined && options.runAuthProvider.id !== options.authProvider.id ? options.runAuthProvider : undefined;
     this.#configuredLoomwrightPath = options.loomwrightPath;
     this.#installedPluginsPath = options.installedPluginsPath;
-    this.#baseEnv = options.baseEnv ?? process.env;
+    // D156: Loomwright's test-integrity guard opt-out never reaches a session or a lane command from the kernel's own
+    // environment; only the owner's one-shot guard-off relaunch sets it, in that one child's env (`lane-guard-off.ts`).
+    this.#baseEnv = withoutGateOptout(options.baseEnv ?? process.env);
     this.#stopGraceMs = options.stopGraceMs ?? DEFAULT_STOP_GRACE_MS;
     this.#authTimeoutMs = options.authTimeoutMs ?? 30_000;
     this.#backgroundWaitCeilingMs = options.backgroundWaitCeilingMs ?? BACKGROUND_WAIT_CEILING_MS;

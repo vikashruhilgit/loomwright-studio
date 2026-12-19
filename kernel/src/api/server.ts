@@ -24,6 +24,7 @@ import { isLaneWatchdogWrite } from "../loomwright/lane-watchdog.js";
 import { isLaneAnswerWrite } from "../loomwright/lane-view.js";
 import { isLaneStopWrite } from "../loomwright/lane-page.js";
 import { isLaneTellWrite } from "../loomwright/lane-note.js";
+import { isLaneGuardOffWrite } from "../loomwright/lane-guard-off.js";
 import { isReadyRecheck } from "../loomwright/ready-check.js";
 import { isDetectRefresh } from "../gui/detect.js";
 import { isReadyPull } from "../loomwright/ready-pull.js";
@@ -905,6 +906,13 @@ export async function startApiServer(options: ApiServerOptions, deps: ApiServerD
       // The owner's note to a parked lane from the Lanes page; a kernel-started session never relaunches a lane through this route.
       req.resume();
       send(res, 403, { error: "session_refused", message: "telling a lane something from the Lanes page is the owner's: a session can't send a lane a note through this route" });
+      return;
+    }
+    if (isLaneGuardOffWrite(req.method, path) && seenClientOf(req.headers) === "session") {
+      // D156: lifting Loomwright's test-integrity guard for one relaunch is the owner's explicit yes alone; a kernel-started
+      // session (the Manager included) never reaches it.
+      req.resume();
+      send(res, 403, { error: "session_refused", message: "relaunching a lane with the test-integrity guard off is the owner's: a session can't do it through this route" });
       return;
     }
     if (isReadyRecheck(req.method, path) && seenClientOf(req.headers) === "session") {

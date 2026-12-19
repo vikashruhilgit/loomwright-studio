@@ -394,6 +394,12 @@ describe("the sentences", () => {
     expect(auditSentence("lane_note_sent", { lane: "L1", parent_run_id: "r", note: "x", ok: false, error: "note_lane_running", line: "lane-launch: NOTE_UNDELIVERED — L1 — lane_running" }, refs())).toBe(
       "You tried to tell L1 of run r something, and it was not sent (note_lane_running); Loomwright said: lane-launch: NOTE_UNDELIVERED — L1 — lane_running.",
     );
+    expect(auditSentence("lane_guard_off_relaunch", { by: "owner", lane: "L7", parent_run_id: "automate-2026-12-17-202218", form: "continue", ok: true, line: "lane-launch: launched L7 (pid 1, session s) continue" }, refs())).toBe(
+      "You relaunched L7 of run automate-2026-12-17-202218 once with Loomwright's test-integrity guard off; Loomwright said: lane-launch: launched L7 (pid 1, session s) continue. Its later resumes run with the guard on.",
+    );
+    expect(auditSentence("lane_guard_off_relaunch", { by: "owner", lane: "L7", parent_run_id: "r", form: "continue", ok: false, error: "lane_launch_held", line: "lane-launch: HELD — L7 — load busy" }, refs())).toBe(
+      "You tried to relaunch L7 of run r with the test-integrity guard off, and it was not relaunched (lane_launch_held); Loomwright said: lane-launch: HELD — L7 — load busy.",
+    );
     expect(auditSentence("lane_card_delivery", { approval_id: 108, kind: "delivered", lane: "L3", line: "ok" }, refs())).toBe("The kernel sent the answer on card #108 to L3's question; Loomwright said: ok.");
     expect(auditSentence("lane_card_delivery", { approval_id: 108, kind: "already_answered", lane: "L3" }, refs())).toBe("L3's question was already answered, so the answer on card #108 was not sent again.");
     expect(auditSentence("lane_card_delivery", { approval_id: 108, kind: "ambiguous", lanes: ["L2", "L3"] }, refs())).toBe("Several lanes ask the question on card #108, so the kernel sent its answer to none.");

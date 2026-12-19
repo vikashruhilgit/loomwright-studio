@@ -42,7 +42,7 @@
 // and the logs renders as React text only; PR links only for github.com URLs. The page never merges, never edits a lane
 // or a run file, and the kernel refuses its Stop and its notes to a kernel-started session.
 import { useEffect, useId, useRef, useState } from "react";
-import type { LaneContinueResponse, LaneContinueState, LaneDetail, LaneFill, LaneFillSlot, LaneLogLine, LanePageView, LaneStopResponse, LaneTellState, PausedRunsResponse } from "../../api/contract";
+import type { LaneContinueResponse, LaneContinueState, LaneDetail, LaneGuardOff, LaneGuardOffResponse, LaneFill, LaneFillSlot, LaneLogLine, LanePageView, LaneStopResponse, LaneTellState, PausedRunsResponse } from "../../api/contract";
 import type { Reply } from "../schedules/model";
 import { Badge } from "../../components/Badge/Badge";
 import type { BadgeTone } from "../../components/Badge/Badge";
@@ -53,7 +53,7 @@ import { useResource } from "../../store/react";
 import { safe } from "../settings/model";
 import { durationText } from "../sessions/model";
 import { RunReply, SessionReport, laneSummary, replyToRun, sessionReportHead } from "../tasks/ParkedRunCard";
-import { continueOneLane, readLanePage, readLanes, readTellStatus, replyProblem, send, stopOneLane, tellOneLane, usePolledRead } from "./cockpit-api";
+import { continueOneLane, relaunchGuardOff, readLanePage, readLanes, readTellStatus, replyProblem, send, stopOneLane, tellOneLane, usePolledRead } from "./cockpit-api";
 import { PrLink, QuestionRow, ScopeHoldRow, ScopeOutcomeNote, tokenWords } from "./LaneRuns";
 import type { ScopeOutcome } from "./LaneRuns";
 import { timeText } from "./model";
@@ -499,6 +499,8 @@ function LaneBlock({
           </div>
         </dl>
         {laneStalled(lane) ? <StalledNote lane={lane} /> : lane.reason === null ? null : <p className="loomwright-quiet" data-testid="lanes-reason">{safe(lane.reason)}</p>}
+        {lane.guard_off == null ? null : <GuardOffNote lane={lane.lane} guardOff={lane.guard_off} />}
+        {laneStalled(lane) && !run.settled ? <GuardOffRelaunch api={api} workspace={workspace} parentRunId={run.parent_run_id} lane={lane.lane} onRelaunched={onChanged} /> : null}
         {/* D149: a wait the stuck-lane watchdog leaves alone, and why: it is not stuck. */}
         {lane.waiting_for === undefined || lane.waiting_for === null ? null : <p className="loomwright-quiet" data-testid="lanes-waiting-for">{`Waiting on purpose for ${safe(lane.waiting_for)}. The stuck-lane watchdog leaves it alone.`}</p>}
         <LaneFiles overlap={overlap} />
@@ -544,6 +546,65 @@ function StalledNote({ lane }: { readonly lane: Pick<LaneDetail, "lane" | "reaso
         </p>
       )}
     </div>
+  );
+}
+
+/** D156: what the guard-off relaunch said, by the kernel's answer. */
+function guardOffSaid(lane: string, reply: Reply<LaneGuardOffResponse>): { readonly text: string; readonly problem: boolean } {
+  if (reply.kind === "ok") return { text: `${safe(lane)} was relaunched once with the test-integrity guard off (${safe(reply.body.line)}).`, problem: false };
+  if (reply.kind === "refused") return { text: safe(reply.message ?? reply.error), problem: true };
+  return { text: replyProblem("POST …/lanes/guard-off-relaunch", reply), problem: true };
+}
+
+/**
+ * D156: the owner's one-shot relaunch of a stalled lane with Loomwright's test-integrity guard off. It always asks first,
+ * because it lifts a safety guard: the kernel runs Loomwright's own resume for the lane once, with the opt-out in that
+ * launch's environment only. Nothing stores it, so the lane's later resumes (Continue included) run with the guard on.
+ */
+export function GuardOffRelaunch({ api, workspace, parentRunId, lane, onRelaunched }: { readonly api: TabProps["api"]; readonly workspace: number; readonly parentRunId: string; readonly lane: string; readonly onRelaunched: () => void }) {
+  const [phase, setPhase] = useState<"idle" | "asking" | "busy">("idle");
+  const [said, setSaid] = useState<{ readonly text: string; readonly problem: boolean } | null>(null);
+  const go = async (): Promise<void> => {
+    setPhase("busy");
+    const reply = await relaunchGuardOff(api, workspace, { parent_run_id: parentRunId, lane });
+    setPhase("idle");
+    setSaid(guardOffSaid(lane, reply));
+    onRelaunched();
+  };
+  return (
+    <div className="lanes-guard-off" data-testid="lanes-guard-off">
+      {phase === "asking" ? (
+        <>
+          <p data-testid="lanes-guard-off-question">
+            {`Relaunch ${safe(lane)} once with Loomwright's test-integrity guard off? The guard stops a lane from editing the files that check its own work (tests, hooks, guards). Use this only when the lane's task has to change those files, as the lane asked. Studio runs Loomwright's own resume for ${safe(lane)} one time, with the guard off for that launch only. Its later resumes, Continue included, run with the guard on.`}
+          </p>
+          <Button size="row" variant="danger" onClick={() => void go()} data-testid="lanes-guard-off-confirm">
+            {`Relaunch ${safe(lane)} with the guard off`}
+          </Button>
+          <Button size="row" variant="ghost" onClick={() => setPhase("idle")}>
+            Cancel
+          </Button>
+        </>
+      ) : (
+        <Button size="row" variant="secondary" loading={phase === "busy"} disabled={phase === "busy" || (said !== null && !said.problem)} onClick={() => setPhase("asking")} data-testid="lanes-guard-off-ask">
+          Continue once with the guard off
+        </Button>
+      )}
+      {said === null ? null : (
+        <span className={said.problem ? "loomwright-problem" : "loomwright-quiet"} role={said.problem ? "alert" : "status"} data-testid="lanes-guard-off-said">
+          {said.text}
+        </span>
+      )}
+    </div>
+  );
+}
+
+/** D156: a lane that was relaunched with the test-integrity guard off says so plainly, and that it was the owner's choice. */
+export function GuardOffNote({ lane, guardOff }: { readonly lane: string; readonly guardOff: LaneGuardOff }) {
+  return (
+    <p className="lanes-guard-off-note" role="note" data-testid="lanes-guard-off-note">
+      {`${safe(lane)} was relaunched with the test-integrity guard off at ${timeText(guardOff.at)}: your choice, for that one launch. Its later resumes run with the guard on.`}
+    </p>
   );
 }
 
