@@ -2486,6 +2486,7 @@ export interface LaneView {
   readonly state: string;
   readonly reason: string | null;
   readonly pr: string | null;
+  /** Its questions that ask the owner: a held lane that waits for another lane, or continues by itself, asks none. */
   readonly questions: number;
   readonly counted_tokens: number;
   /** Some of its usage came from a session that ended with no result: a lower bound. */

@@ -237,6 +237,27 @@ function scopeHoldWords(q: LaneQuestion, scope: ScopeHoldView): string {
   return `${q.lane} saved its plan and is held before it writes code.`;
 }
 
+/** A held lane's question that takes no answer: the run's coordinator continues it, or it waits for another lane. */
+const SCOPE_NO_ANSWER: ReadonlySet<string> = new Set(["scope_clear", "scope_wait"]);
+
+/**
+ * Whether a lane's inbox entry asks the owner anything (the kernel's `asksOwner`): every lane question does, and so does
+ * a held lane's, except a hold that takes no answer (`scope_clear`, or a decided Serialize waiting for another lane).
+ * Live 2026-12-19: L6 waited for L5 after a Serialize answer and the Lanes tab said "A question waits".
+ */
+export function asksOwner(q: LaneQuestion): boolean {
+  if (q.tool_use_id !== "scope_hold") return true;
+  if (q.scope !== undefined && q.scope.waits_for !== null) return false;
+  const gate = q.scope?.gate ?? q.header;
+  return gate === null || !SCOPE_NO_ANSWER.has(gate);
+}
+
+/** The lane a held lane waits for after a Serialize answer (`waits_for`), or `null` when it waits for none. */
+export function laneWaitsFor(questions: readonly LaneQuestion[]): string | null {
+  for (const q of questions) if (q.scope !== undefined && q.scope.waits_for !== null) return q.scope.waits_for;
+  return null;
+}
+
 /** Why a held lane shows no buttons, or `null` when it does. */
 function scopeReadOnlyWords(q: LaneQuestion, scope: ScopeHoldView): string | null {
   if (scope.answerable) return null;

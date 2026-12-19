@@ -53,6 +53,7 @@ export interface LaneView {
   readonly state: string;
   readonly reason: string | null;
   readonly pr: string | null;
+  /** The lane's questions that ask the owner (`asksOwner`): a hold that waits for another lane is not one. */
   readonly questions: number;
   readonly counted_tokens: number;
   readonly partial: boolean;
@@ -199,7 +200,8 @@ export async function workspaceLanes(store: Store, checkout: string, deps: LaneV
         state: row?.state ?? (r.settled_at !== null ? "closed" : "unknown"),
         reason: row?.reason ?? null,
         pr: row?.pr ?? null,
-        questions: questions.filter((q) => q.lane === name).length,
+        // Only what asks the owner: a hold that waits for another lane, or continues by itself, is no question.
+        questions: questions.filter((q) => q.lane === name && asksOwner(q)).length,
         counted_tokens: u?.counted_tokens ?? 0,
         partial: u?.partial ?? false,
       };
@@ -240,6 +242,17 @@ export function scopeWaitOf(q: Pick<LaneQuestion, "lane" | "question">): string 
 
 /** The headers of a held lane's question that take no answer (Loomwright 18.15.0: the coordinator continues it, or it waits for another lane). */
 const SCOPE_NO_ANSWER = new Set(["scope_clear", "scope_wait"]);
+
+/**
+ * Whether an inbox entry asks the owner anything: every lane question does, and so does a held lane's question, except
+ * a hold that takes no answer (`scope_clear`, or a decided Serialize waiting for another lane, `scope_wait`). Live
+ * 2026-12-19, run automate-2026-12-17-202218: L6 waited for L5 after a Serialize answer, Loomwright listed the wait in
+ * the inbox ("no owner question"), and Studio counted it as a question waiting. Pure.
+ */
+export function asksOwner(q: Pick<LaneQuestion, "tool_use_id" | "lane" | "header" | "question">): boolean {
+  if (q.tool_use_id !== SCOPE_HOLD_ID) return true;
+  return !(q.header !== null && SCOPE_NO_ANSWER.has(q.header)) && scopeWaitOf(q) === null;
+}
 
 /** The gate a held lane's question answers: its header, when it takes an answer (`LP-SCOPE`, `AUT-OVERLAP`, …). Pure. */
 export function scopeGateOf(q: Pick<LaneQuestion, "header" | "options">): string | null {
