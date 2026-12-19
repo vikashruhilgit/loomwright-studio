@@ -96,12 +96,36 @@ describe("Runs", () => {
     });
     const panel = within(show("runs", data));
     expect(panel.getByTestId("loomwright-runs-state").textContent).toBe("A Loomwright run is live.");
-    expect(panel.getByTestId("loomwright-live-run").textContent).toBe("Run automate-1");
-    expect(panel.getByTestId("loomwright-live-lane").textContent).toBe("Lane automate-1-L2");
+    const liveRun = panel.getByTestId("loomwright-live-run");
+    expect(within(liveRun).getByRole("link", { name: "Open run automate-1" }).textContent).toBe("Run automate-1");
+    expect(within(liveRun).getByRole("link", { name: "Open run automate-1" }).getAttribute("href")).toBe("#/loomwright/1/automate-runs?run=automate-1");
+    expect(within(liveRun).getByRole("link", { name: "Open the lanes of automate-1" }).getAttribute("href")).toBe("#/loomwright/1/lanes?run=automate-1");
+    const liveLane = panel.getByTestId("loomwright-live-lane");
+    expect(liveLane.textContent).toBe("Lane automate-1-L2");
+    expect(within(liveLane).getByRole("link", { name: "Open lane automate-1-L2" }).getAttribute("href")).toBe("#/loomwright/1/lanes?run=automate-1&lane=L2");
     const session = panel.getByTestId("loomwright-live-session");
     expect(session.textContent).toContain("session 3 (wright, running)");
     expect(within(session).getByRole("link", { name: "Open in Sessions" }).getAttribute("href")).toBe("#/sessions");
     expect(panel.getAllByTestId("loomwright-recent-run").map((r) => r.textContent?.split(" · ")[0])).toEqual(["janitor-act", "backlog"]);
+  });
+});
+
+describe("Runs, live row links", () => {
+  it("opens a live run's page with its id encoded, and gives a run with no live lane no Lanes link", () => {
+    const id = "automate 2026&x=<b>";
+    const data = workspace(3, { running: { loomwright: { state: "live", run_ids: [id] }, sessions: [] } });
+    const row = within(within(show("runs", data)).getByTestId("loomwright-live-run"));
+    const link = row.getByRole("link", { name: `Open run ${id}` });
+    expect(link.getAttribute("href")).toBe("#/loomwright/1/automate-runs?run=automate%202026%26x%3D%3Cb%3E");
+    expect(link.textContent).toBe(`Run ${id}`);
+    expect(link.querySelector("b")).toBeNull();
+    expect(row.queryByRole("link", { name: /lanes/ })).toBeNull();
+  });
+
+  it("opens a live lane's block on its parent run's Lanes page", () => {
+    const data = workspace(3, { running: { loomwright: { state: "live", run_ids: ["automate-2026-12-17-202218-L3"] }, sessions: [] } });
+    const lane = within(within(show("runs", data)).getByTestId("loomwright-live-lane"));
+    expect(lane.getByRole("link", { name: "Open lane automate-2026-12-17-202218-L3" }).getAttribute("href")).toBe("#/loomwright/1/lanes?run=automate-2026-12-17-202218&lane=L3");
   });
 });
 

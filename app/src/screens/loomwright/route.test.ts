@@ -1,7 +1,7 @@
 // The Loomwright screen's routes (lc-1): `#/loomwright` and `#/loomwright/<workspace id>[/<tab>][?action=<name>]`
 // parsed by `parseLoomwrightHash`, and the deep links `workspaceLink` and `actionLink` build, URL-encoded.
 import { describe, expect, it } from "vitest";
-import { DEFAULT_LOOMWRIGHT_TAB, LOOMWRIGHT_TABS, actionLink, parseLoomwrightHash, workspaceLink } from "./route";
+import { DEFAULT_LOOMWRIGHT_TAB, LOOMWRIGHT_TABS, actionLink, automateRunLink, parseLoomwrightHash, workspaceLink } from "./route";
 
 describe("parseLoomwrightHash", () => {
   it("reads #/loomwright (with or without a trailing slash) as the overview", () => {
@@ -73,5 +73,13 @@ describe("workspaceLink and actionLink", () => {
   it("refuses a workspace that is not a positive integer id, and args holding `action`", () => {
     for (const bad of [0, -1, 1.5, Number.NaN]) expect(() => actionLink(bad, "x"), String(bad)).toThrow(RangeError);
     expect(() => actionLink(1, "x", { action: "y" })).toThrow(/may not hold `action`/);
+  });
+});
+
+describe("automateRunLink", () => {
+  it("opens the Automate runs tab on the run, its id URL-encoded, and parses back to that run", () => {
+    const link = automateRunLink(3, "automate 1&x=#y");
+    expect(link).toBe("#/loomwright/3/automate-runs?run=automate%201%26x%3D%23y");
+    expect(parseLoomwrightHash(link)).toEqual({ kind: "workspace", workspace: 3, tab: "automate-runs", action: null, args: { run: "automate 1&x=#y" } });
   });
 });

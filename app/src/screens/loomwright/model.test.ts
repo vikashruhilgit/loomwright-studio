@@ -36,6 +36,7 @@ import {
   reportView,
   routeArgs,
   runningText,
+  laneOfRunId,
   runningView,
   sortOverview,
   staleWords,
@@ -163,6 +164,12 @@ describe("ages and what is running", () => {
     expect(runningText(view)).toBe("run automate-1; lane automate-1-L2; session 7 (wright, running)");
     expect(runningText(runningView({ loomwright: { state: "idle", run_ids: [] }, sessions: [] }))).toBe("Nothing running");
     expect(runningText(runningView({ loomwright: { error: "run_state_unreadable", message: "bad file" }, sessions: [] }))).toBe("Run state can't be read: bad file");
+  });
+
+  it("splits a lane run id into its parent run id and lane name, and nothing else", () => {
+    expect(laneOfRunId("automate-2026-12-17-202218-L3")).toEqual({ runId: "automate-2026-12-17-202218", lane: "L3" });
+    expect(laneOfRunId("automate-1-L12")).toEqual({ runId: "automate-1", lane: "L12" });
+    expect([laneOfRunId("automate-1"), laneOfRunId("-L1"), laneOfRunId("automate-1-L")]).toEqual([null, null, null]);
   });
 });
 
