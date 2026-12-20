@@ -484,6 +484,12 @@
 .budget-unusual-head {
   justify-content: space-between;
 }
+.budget-unusual-staterow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
 .budget-unusual-state {
   margin: 0;
   color: var(--ink-secondary);

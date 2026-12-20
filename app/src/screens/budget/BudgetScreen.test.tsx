@@ -1222,6 +1222,26 @@ describe("Unusual use (D161)", () => {
     await waitFor(() => expect(kernel.fake.requestsTo("GET /budget/alerts").length).toBeGreaterThanOrEqual(3));
   });
 
+  it("D165: with two or more open, Dismiss all clears them through one owner route; one alone has no Dismiss all", async () => {
+    const kernel = createKernel();
+    kernel.fake.route("GET /budget/alerts", () => ok(answer({ alerts: [{ ...alert(2, "unusual"), title: "Session 884 used 4,004,588 tokens" }, alert(3, "unusual")] })));
+    kernel.fake.route("POST /budget/alerts/dismiss-all", () => ok({ cleared: 2 }));
+    await mount(kernel);
+    const rows = await screen.findAllByTestId(IDS.unusualRow);
+    expect(rows[0]?.textContent).toContain("Session 884 used 4M tokens");
+    fireEvent.click(screen.getByTestId("budget-unusual-dismiss-all"));
+    expect(screen.getByTestId("budget-unusual-dismiss-all").textContent).toBe("Dismiss all 2");
+    await waitFor(() => expect(kernel.fake.requestsTo("POST /budget/alerts/dismiss-all")).toHaveLength(1));
+  });
+
+  it("D165: a single open alert shows no Dismiss all", async () => {
+    const kernel = createKernel();
+    kernel.fake.route("GET /budget/alerts", () => ok(answer({ alerts: [alert(2, "unusual")] })));
+    await mount(kernel);
+    await screen.findByTestId(IDS.unusualRow);
+    expect(screen.queryByTestId("budget-unusual-dismiss-all")).toBeNull();
+  });
+
   it("with no checks set, says none runs and offers Wright's draft, saved only when the owner uses it", async () => {
     const kernel = createKernel();
     kernel.fake.route("GET /budget/alerts", () => ok(answer({ setting: { state: "unset", checks: null } })));

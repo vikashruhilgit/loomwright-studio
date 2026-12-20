@@ -10,8 +10,11 @@
 // the draft as the owner's file.
 //
 // The rules:
-// - `heavy_session`: a session whose counted tokens are over `p90_multiple` × the 90th percentile of the sessions with
-//   its start reason over 7 days (with at least `MIN_SESSIONS_FOR_P90` of them), or over `max_tokens`.
+// - `heavy_session`: a session whose own counted tokens are over `p90_multiple` × the 90th percentile of the own use of
+//   the sessions with its start reason over 7 days (with at least `MIN_SESSIONS_FOR_P90` of them, and a known reason),
+//   or whose counted tokens with the lane builds it records are over `max_tokens`. D165: a coordinator records its
+//   lanes' Loomwright phases (`lane_usage`) under its own session, so its own use and its lanes' are told apart; and
+//   only a session with use since the owner turned the checks on is judged (`checksOnSince`), never the week before.
 // - `repeat_wake`: one coordinator wake key woke a run's coordinator `times` times within `within_minutes`, the run's
 //   lane and wave states the same at each wake (`../loomwright/wake-repeats.ts`).
 // - `overhead_share`: today's overhead (D160: coordinator wakes, Manager checks, messages) is at least `percent` of
@@ -32,10 +35,12 @@ import { appendEvent } from "../loop/internal.js";
 import { recordNotification } from "../notifications/record.js";
 import type { Store } from "../store/store.js";
 import { writeFileAtomic } from "../tools/handoff.js";
-import { OVERHEAD_START_REASONS, readStartReason } from "../sessions/start-reason.js";
+import { OVERHEAD_START_REASONS, UNKNOWN_START_REASON, readStartReason } from "../sessions/start-reason.js";
 import { LANE_STATES_EVENT, wakeKeysSince, wakeRepeat } from "../loomwright/wake-repeats.js";
 import { localDay } from "./internal.js";
 
+/** D165: the owner's Dismiss of every open alert at once. */
+export const DISMISS_ALL_PATH = "/budget/alerts/dismiss-all";
 /** The owner's file, under the data dir. */
 export const USAGE_CHECKS_FILE = join("config", "usage-checks.json");
 /** The notification source of an alert. */
@@ -169,7 +174,7 @@ function clearInactive(store: Store, setting: UsageChecksSetting, at: Date): num
 /** Whether `method path` is the owner's write of the checks or of an alert: refused to a kernel-started session. */
 export function isUsageChecksWrite(method: string | undefined, path: string): boolean {
   if (method === "PUT" && path === "/budget/usage-checks") return true;
-  return method === "POST" && /^\/budget\/alerts\/[^/]+\/(dismiss|mute)$/.test(path);
+  return method === "POST" && (path === DISMISS_ALL_PATH || /^\/budget\/alerts\/[^/]+\/(dismiss|mute)$/.test(path));
 }
 
 /** The rules the setting runs: set and not muted. */
@@ -200,21 +205,52 @@ interface SessionUse {
   readonly reason: string;
   readonly cwd: string | null;
   readonly counted: number;
+  /** `counted` less the lane builds the session records (D165). */
+  readonly own: number;
   readonly cost: number | null;
   readonly last_at: string;
 }
 
-/** Every session with counted use on the 7 local days to today, with its total. */
+/**
+ * Every session with counted use on the 7 local days to today, with its total and its own part: the total less the
+ * lane builds it records (`lane_usage` rows naming its budget rows, D165).
+ */
 function weekSessions(store: Store, now: Date): SessionUse[] {
   return store
-    .prepare<[string], { id: number; agent: string | null; status: string | null; start_reason: string | null; cwd: string | null; counted: number; cost: number | null; last_at: string }>(
-      `SELECT s.id, s.agent, s.status, s.start_reason, s.cwd, SUM(b.counted_tokens) AS counted, SUM(b.cost_usd) AS cost, MAX(b.recorded_at) AS last_at
+    .prepare<[string], { id: number; agent: string | null; status: string | null; start_reason: string | null; cwd: string | null; counted: number; own: number; cost: number | null; last_at: string }>(
+      `SELECT s.id, s.agent, s.status, s.start_reason, s.cwd, SUM(b.counted_tokens) AS counted,
+              SUM(CASE WHEN lu.budget_id IS NULL THEN b.counted_tokens ELSE 0 END) AS own, SUM(b.cost_usd) AS cost, MAX(b.recorded_at) AS last_at
          FROM budget b JOIN sessions s ON s.id = b.session_id
+         LEFT JOIN (SELECT DISTINCT budget_id FROM lane_usage WHERE budget_id IS NOT NULL) lu ON lu.budget_id = b.id
         WHERE b.day >= ?
         GROUP BY s.id`,
     )
     .all(dayBefore(now, WEEK_DAYS - 1))
-    .map((r) => ({ id: r.id, agent: r.agent, status: r.status ?? "", reason: readStartReason(r.start_reason, null).kind, cwd: r.cwd, counted: r.counted, cost: r.cost, last_at: r.last_at }));
+    .map((r) => ({ id: r.id, agent: r.agent, status: r.status ?? "", reason: readStartReason(r.start_reason, null).kind, cwd: r.cwd, counted: r.counted, own: r.own, cost: r.cost, last_at: r.last_at }));
+}
+
+/** The lane builds session `id` recorded since `day`: each lane's counted tokens, largest first. */
+function laneBuildsOf(store: Store, id: number, day: string): { readonly lane: string; readonly tokens: number }[] {
+  return store
+    .prepare<[number, string], { lane: string; tokens: number }>(
+      `SELECT lu.lane, SUM(lu.counted_tokens) AS tokens FROM lane_usage lu JOIN budget b ON b.id = lu.budget_id
+        WHERE b.session_id = ? AND b.day >= ? GROUP BY lu.lane ORDER BY tokens DESC, lu.lane`,
+    )
+    .all(id, day);
+}
+
+/**
+ * D165: when the owner's checks last went on (the first `usage_checks_set` with checks after the last one without):
+ * a heavy session is judged only on use since then, so turning the checks on never alerts on the week before.
+ * `undefined` when no write is recorded (a file the owner's route did not write): the whole week is read.
+ */
+export function checksOnSince(store: Store): string | undefined {
+  let since: string | undefined;
+  const rows = store
+    .prepare<[string], { at: string; is_on: number }>("SELECT at, json_extract(payload_json, '$.checks') IS NOT NULL AS is_on FROM events WHERE kind = ? AND json_valid(payload_json) ORDER BY id")
+    .all(USAGE_CHECKS_SET_EVENT);
+  for (const r of rows) since = r.is_on === 1 ? (since ?? r.at) : undefined;
+  return since;
 }
 
 /** The hourly counted tokens over the 7 days before `end` (ms), hours with use only. */
@@ -316,24 +352,35 @@ export interface Finding {
 const fmt = (n: number): string => Math.round(n).toLocaleString("en-US");
 
 function heavySessions(store: Store, c: NonNullable<UsageChecks["heavy_session"]>, now: Date): Finding[] {
-  // Every session with use in the week, however long ago it ended: a heavy session is a fact the owner sees once and
-  // clears; one the owner already cleared is not opened again (`runUsageChecks`).
+  // A heavy session is a fact the owner sees once and clears; one the owner already cleared is not opened again
+  // (`runUsageChecks`). D165: judged only with use since the checks went on; the week before is only the baseline.
   const week = weekSessions(store, now);
+  const since = checksOnSince(store);
+  // D165: the baseline is each reason's own use (a coordinator's lane builds are not its own), and a session whose
+  // reason was never recorded (before D160) has no peers: only `max_tokens` judges it.
   const byReason = new Map<string, number[]>();
-  for (const s of week) byReason.set(s.reason, [...(byReason.get(s.reason) ?? []), s.counted]);
+  for (const s of week) if (s.reason !== UNKNOWN_START_REASON) byReason.set(s.reason, [...(byReason.get(s.reason) ?? []), s.own]);
   const out: Finding[] = [];
   for (const s of week) {
+    if (since !== undefined && s.last_at < since) continue;
     const peers = byReason.get(s.reason) ?? [];
     const p90 = peers.length >= MIN_SESSIONS_FOR_P90 ? quantile(peers, 0.9) : undefined;
-    const overP90 = c.p90_multiple !== undefined && p90 !== undefined && p90 > 0 && s.counted > p90 * c.p90_multiple;
+    const overP90 = c.p90_multiple !== undefined && p90 !== undefined && p90 > 0 && s.own > p90 * c.p90_multiple;
     const overMax = c.max_tokens !== undefined && s.counted > c.max_tokens;
     if (!overP90 && !overMax) continue;
-    const threshold = overMax ? `over ${fmt(c.max_tokens as number)} tokens` : `over ${c.p90_multiple} × the ${s.reason} p90 (${fmt(p90 as number)})`;
+    const reason = s.reason === UNKNOWN_START_REASON ? "" : s.reason.replace(/_/g, " ");
+    const threshold = overMax ? `over ${fmt(c.max_tokens as number)} tokens` : `its own use over ${c.p90_multiple} × the ${reason} p90 (${fmt(p90 as number)})`;
+    const lanes = s.own < s.counted ? laneBuildsOf(store, s.id, dayBefore(now, WEEK_DAYS - 1)) : [];
+    const who = `${s.agent ?? "a session"}${reason === "" ? "" : ` (${reason})`}`;
+    const detail =
+      lanes.length === 0
+        ? who
+        : `${who}: ${fmt(s.own)} of its own, ${fmt(s.counted - s.own)} from the Loomwright build of ${lanes.length === 1 ? "lane" : "lanes"} ${lanes.map((l) => l.lane).join(", ")}, which it records`;
     out.push({
       rule: "heavy_session",
       key: `heavy_session:${s.id}`,
       title: `Session ${s.id} used ${fmt(s.counted)} tokens`,
-      evidence: { sessions: [s.id], tokens: s.counted, cost_usd: s.cost, reason: s.reason, threshold, detail: `${s.agent ?? "a session"} (${s.reason}), ${threshold}` },
+      evidence: { sessions: [s.id], tokens: s.counted, cost_usd: s.cost, reason: s.reason, threshold, detail },
     });
   }
   return out;
@@ -538,6 +585,15 @@ export function clearAlert(store: Store, id: number, by: "owner_dismissed" | "ow
   const changed = store.prepare("UPDATE usage_alerts SET status = 'cleared', cleared_at = ?, cleared_by = ?, updated_at = ? WHERE id = ? AND status = 'open'").run(at.toISOString(), by, at.toISOString(), id).changes;
   if (changed > 0) appendEvent(store, USAGE_ALERT_CLEARED_EVENT, { sessionId: null, taskId: null }, { alert: id, by }, at.toISOString());
   return changed > 0;
+}
+
+/** D165: the owner dismissed every open alert at once (each as its own Dismiss). Returns how many cleared. */
+export function dismissAll(store: Store, at: Date): number {
+  let n = 0;
+  store.transaction(() => {
+    for (const a of openAlerts(store)) if (clearAlert(store, a.id, "owner_dismissed", at)) n++;
+  });
+  return n;
 }
 
 /**

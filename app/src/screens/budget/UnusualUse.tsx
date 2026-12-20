@@ -100,9 +100,17 @@ export function UnusualUse({ api, refreshKey }: { readonly api: StudioBridge; re
         <About testId="budget-unusual-about">{ABOUT}</About>
       </div>
       {status === null ? null : (
-        <p className="budget-unusual-state" data-state={set === null ? "off" : alerts.length > 0 ? "alerts" : "on"} data-testid={IDS.unusualNone}>
-          {status}
-        </p>
+        <div className="budget-unusual-staterow">
+          <p className="budget-unusual-state" data-state={set === null ? "off" : alerts.length > 0 ? "alerts" : "on"} data-testid={IDS.unusualNone}>
+            {status}
+          </p>
+          {/* D165: one Dismiss for every open alert, once there is more than one. */}
+          {alerts.length < 2 ? null : (
+            <Button size="row" variant="ghost" disabled={busy} onClick={() => act("/budget/alerts/dismiss-all", "POST")} data-testid="budget-unusual-dismiss-all">
+              {`Dismiss all ${alerts.length}`}
+            </Button>
+          )}
+        </div>
       )}
       {notice === null ? null : (
         <p className="budget-notice" data-tone="danger" role="alert" data-testid={IDS.unusualNotice}>
@@ -249,7 +257,7 @@ function AlertRow({ alert, busy, onDismiss, onMute }: { readonly alert: UsageAle
     <li className="budget-alert" data-testid={IDS.unusualRow} data-rule={alert.rule} data-severity={alert.severity}>
       <div className="budget-alert-head">
         <Badge tone={burning ? "danger" : "attention"}>{burning ? "Burning now" : "Unusual"}</Badge>
-        <span className="budget-alert-title">{alert.title}</span>
+        <span className="budget-alert-title">{compactNumbersIn(alert.title)}</span>
         <span className="budget-alert-meta">
           {ev === null ? null : `${compactTokens(ev.tokens)} tokens${estimate === null ? "" : ` · ${estimate}`}`}
         </span>

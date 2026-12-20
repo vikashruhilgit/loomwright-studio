@@ -8,13 +8,16 @@
 //   PUT  /budget/usage-checks           {checks}: the owner's checks (null: unset, no check runs)
 //   POST /budget/alerts/:id/dismiss     the owner acted on the alert: it clears
 //   POST /budget/alerts/:id/mute        mute the alert's rule (in the owner's file): its open alerts clear
+//   POST /budget/alerts/dismiss-all     D165: the owner dismissed every open alert at once ({cleared: n})
 //
 // Its due work is the periodic pass (`usageChecksDue`). It imports no SDK (the `studio` CLI loads the gui feature).
 import type { ContributedRoute, ContributedRouteRequest, ContributedRouteResponse } from "../features/contribution.js";
 import type { DueWorkContext } from "../loop/types.js";
 import {
+  DISMISS_ALL_PATH,
   USAGE_RULES,
   clearAlert,
+  dismissAll,
   isBurning,
   openAlerts,
   proposeUsageChecks,
@@ -116,6 +119,10 @@ function dismiss(req: ContributedRouteRequest): Promise<ContributedRouteResponse
   return Promise.resolve({ status: 200, body: { alert: viewOf(req.store, req.store.prepare<[number], UsageAlertRow>("SELECT * FROM usage_alerts WHERE id = ?").get(a.id) as UsageAlertRow) } });
 }
 
+function dismissEvery(req: ContributedRouteRequest): Promise<ContributedRouteResponse> {
+  return Promise.resolve({ status: 200, body: { cleared: dismissAll(req.store, req.now()) } });
+}
+
 function mute(req: ContributedRouteRequest): Promise<ContributedRouteResponse> {
   const a = alertOf(req);
   if (a === undefined) return Promise.resolve({ status: 404, body: { error: "not_found" } });
@@ -130,6 +137,7 @@ export const usageAlertRoutes: readonly ContributedRoute[] = Object.freeze([
   { method: "PUT", path: "/budget/usage-checks", handler: put },
   { method: "POST", path: "/budget/alerts/:id/dismiss", handler: dismiss },
   { method: "POST", path: "/budget/alerts/:id/mute", handler: mute },
+  { method: "POST", path: DISMISS_ALL_PATH, handler: dismissEvery },
 ]);
 
 export const usageAlertsPart: GuiPart = Object.freeze({
