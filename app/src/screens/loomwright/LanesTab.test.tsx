@@ -972,10 +972,10 @@ describe("a stalled lane (D123)", () => {
     );
     render(<LanesTab {...props(fake.bridge, { run: RUN })} />);
     const [l6, l7, l8, l9] = (await screen.findAllByTestId("lanes-lane")).map((b) => within(b));
-    expect(l6?.getByTestId("lanes-network-said").textContent).toBe("L6 stopped: network — GitHub could not be reached (pr-claim.sh renew-if-due). Loomwright retries it on its own once GitHub answers (1 of 3 automatic retries used). Retry now runs that retry yourself.");
+    expect(l6?.getByTestId("lanes-network-said").textContent).toBe("L6 stopped: network — GitHub could not be reached (pr-claim.sh renew-if-due). Loomwright retries it on its own once GitHub answers (1 of 3 retries used). Retry now runs that retry yourself.");
     expect(l6?.getByTestId("lanes-network-error").textContent).toBe(`Loomwright: ${ERR}`);
-    expect(l7?.getByTestId("lanes-network-said").textContent).toBe("L7 stopped: network — GitHub could not be reached (pr-claim.sh renew-if-due), and Loomwright's 3 automatic retries are used up. Retry once GitHub is reachable again.");
-    expect(l8?.getByTestId("lanes-network-said").textContent).toBe("L8 is retrying: GitHub answers again, and Loomwright is re-running its review drain (automatic retry 2 of 3).");
+    expect(l7?.getByTestId("lanes-network-said").textContent).toBe("L7 stopped: network — GitHub could not be reached (pr-claim.sh renew-if-due), and all 3 of Loomwright's retries are used, so it will not retry on its own. Retry once GitHub is reachable again.");
+    expect(l8?.getByTestId("lanes-network-said").textContent).toBe("L8 is retrying: GitHub could not be reached earlier, and Loomwright is re-running its review drain (retry 2 of 3).");
     expect(l6?.queryByTestId("lanes-network-retry-go")).not.toBeNull();
     expect(l7?.queryByTestId("lanes-network-retry-go")).not.toBeNull();
     // Re-draining now, or no network state at all: no Retry.

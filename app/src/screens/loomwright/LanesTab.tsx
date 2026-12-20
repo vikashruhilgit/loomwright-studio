@@ -626,10 +626,10 @@ export function NetworkNote({ lane, network }: { readonly lane: string; readonly
   const step = network.step === null ? "" : ` (${safe(network.step)})`;
   const text =
     network.state === "retrying"
-      ? `${safe(lane)} is retrying: GitHub answers again, and Loomwright is re-running its review drain (automatic retry ${network.used} of ${network.max}).`
+      ? `${safe(lane)} is retrying: GitHub could not be reached earlier, and Loomwright is re-running its review drain (retry ${network.used} of ${network.max}).`
       : network.state === "waiting"
-        ? `${safe(lane)} stopped: network — GitHub could not be reached${step}. Loomwright retries it on its own once GitHub answers (${network.used} of ${network.max} automatic retries used). Retry now runs that retry yourself.`
-        : `${safe(lane)} stopped: network — GitHub could not be reached${step}, and Loomwright's ${network.max} automatic retries are used up. Retry once GitHub is reachable again.`;
+        ? `${safe(lane)} stopped: network — GitHub could not be reached${step}. Loomwright retries it on its own once GitHub answers (${network.used} of ${network.max} retries used). Retry now runs that retry yourself.`
+        : `${safe(lane)} stopped: network — GitHub could not be reached${step}, and all ${network.max} of Loomwright's retries are used, so it will not retry on its own. Retry once GitHub is reachable again.`;
   return (
     <div className="lanes-network" role="note" data-testid="lanes-network">
       <p data-testid="lanes-network-said">{text}</p>
