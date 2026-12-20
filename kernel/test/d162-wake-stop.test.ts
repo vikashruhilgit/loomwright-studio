@@ -125,6 +125,15 @@ describe("the live L7 sequence (D162)", () => {
     expect(held()).toBe(0);
   });
 
+  it("a fresh key bundled with an exhausted one still wakes: a killed coordinator's recovery beside the repeating L7 key", () => {
+    writeWakeStop(store, { times: 3 }, at(0));
+    for (let n = 1; n <= 3; n++) pastWake(n);
+    expect(laneWatch(4)).toMatchObject({ why: "repeat_held" });
+    const w = requestWake(store, run, { owner: "lane_watch", keys: ["coordinator 77 killed", KEY], reasons: ["the coordinator was killed", "L7 reads stalled"], now: at(5) });
+    expect(w).not.toMatchObject({ why: "repeat_held" });
+    expect(held()).toBe(1);
+  });
+
   it("does not hold below the owner's count", () => {
     for (let n = 1; n <= 2; n++) pastWake(n);
     expect(laneWatch(3)).not.toMatchObject({ why: "repeat_held" });

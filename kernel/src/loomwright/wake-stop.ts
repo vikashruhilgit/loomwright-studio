@@ -1,7 +1,7 @@
 // D162: the owner's limit on a repeating coordinator wake. Every wake owner (D124) wakes a run's coordinator through
 // `requestWake`, so this is the one shared limit for every wake that carries lane or wave keys (today the lane watch's
-// and the watchdog's; a run step's or refill's wake carries only its transition, already woken for once): when one
-// wake key has already woken the coordinator `times` times in a row with the run's lane and wave states the same at
+// and the watchdog's; a run step's or refill's wake carries only its transition, already woken for once): when every
+// key of a wake has already woken the coordinator `times` times in a row with the run's lane and wave states the same at
 // each wake and the same now (`./wake-repeats.ts`), the kernel does not wake it again for that key and raises one owner
 // notification. A change in the run's states re-arms the key on its own: the next repeat counts from one.
 //
@@ -93,8 +93,10 @@ interface RunRef {
 }
 
 /**
- * The first of `keys` the owner's limit holds for `run` now, recorded (and, the first time for that key and those
- * states, notified once), or undefined: no limit set, or no key has repeated `times` times with the states unchanged.
+ * The hold for `run` now, recorded (and, the first time for that key and those states, notified once), or undefined:
+ * no limit set, or some key of the wake has not repeated `times` times with the states unchanged. A wake is held only
+ * when every one of its keys is at the limit, so a fresh key bundled with a repeating one (a killed coordinator's
+ * recovery key beside "state L7 stalled") always wakes the coordinator.
  */
 export function holdRepeatWake(store: Store, run: RunRef, keys: readonly string[], owner: string, now: Date): WakeHeld | undefined {
   if (keys.length === 0) return undefined;
@@ -102,33 +104,36 @@ export function holdRepeatWake(store: Store, run: RunRef, keys: readonly string[
   if (setting.times === null) return undefined;
   const current = statesNow(store, run.id);
   if (current === undefined) return undefined;
+  // The whole run's history: a repeat is broken by a change in states, never by its age.
+  let held: { readonly key: string; readonly wakes: number } | undefined;
   for (const key of keys) {
-    // The whole run's history: a repeat is broken by a change in states, never by its age.
     const rep = wakeRepeat(store, run.id, key, "");
-    if (rep === undefined || rep.states !== current || rep.wakes.length < setting.times) continue;
-    // One notification per key and states: a later hold of the same repeat is recorded, not notified again.
-    const told = store
-      .prepare<[string, number, string, string], number>(
-        "SELECT COUNT(*) FROM events WHERE kind = ? AND json_valid(payload_json) AND json_extract(payload_json, '$.lane_run') = ? AND json_extract(payload_json, '$.key') = ? AND json_extract(payload_json, '$.states') = ?",
-      )
-      .pluck()
-      .get(WAKE_STOPPED_EVENT, run.id, key, current) as number;
-    const at = now.toISOString();
-    // The record's own id is the answer's `event`.
-    const event = appendEvent(store, WAKE_STOPPED_EVENT, { sessionId: run.coordinator_session, taskId: null }, { lane_run: run.id, parent_run_id: run.parent_run_id, checkout: run.checkout, key, owner, wakes: rep.wakes.length, times: setting.times, states: current, notified: told === 0 }, at);
-    if (told === 0) {
-      recordNotification(
-        store,
-        {
-          source: WAKE_STOP_SOURCE,
-          title: `Stopped waking run ${run.parent_run_id} for "${key}"`.slice(0, 200),
-          body: `"${key}" woke the run's coordinator ${rep.wakes.length} times with its lanes unchanged, your limit of ${setting.times}. The kernel won't wake it for that again until a lane or wave changes. Nothing was stopped: open the run's Lanes page to look, Continue a lane, or Stop the run.`.slice(0, 4000),
-          ...(run.coordinator_session === null ? {} : { sessionId: run.coordinator_session }),
-        },
-        now,
-      );
-    }
-    return { key, wakes: rep.wakes.length, event };
+    if (rep === undefined || rep.states !== current || rep.wakes.length < setting.times) return undefined;
+    held ??= { key, wakes: rep.wakes.length };
   }
-  return undefined;
+  if (held === undefined) return undefined;
+  const { key, wakes } = held;
+  // One notification per key and states: a later hold of the same repeat is recorded, not notified again.
+  const told = store
+    .prepare<[string, number, string, string], number>(
+      "SELECT COUNT(*) FROM events WHERE kind = ? AND json_valid(payload_json) AND json_extract(payload_json, '$.lane_run') = ? AND json_extract(payload_json, '$.key') = ? AND json_extract(payload_json, '$.states') = ?",
+    )
+    .pluck()
+    .get(WAKE_STOPPED_EVENT, run.id, key, current) as number;
+  const at = now.toISOString();
+  // The record's own id is the answer's `event`.
+  const event = appendEvent(store, WAKE_STOPPED_EVENT, { sessionId: run.coordinator_session, taskId: null }, { lane_run: run.id, parent_run_id: run.parent_run_id, checkout: run.checkout, key, owner, wakes: wakes, times: setting.times, states: current, notified: told === 0 }, at);
+  if (told === 0) {
+    recordNotification(
+      store,
+      {
+        source: WAKE_STOP_SOURCE,
+        title: `Stopped waking run ${run.parent_run_id} for "${key}"`.slice(0, 200),
+        body: `"${key}" woke the run's coordinator ${wakes} times with its lanes unchanged, your limit of ${setting.times}. The kernel won't wake it for that again until a lane or wave changes. Nothing was stopped: open the run's Lanes page to look, Continue a lane, or Stop the run.`.slice(0, 4000),
+        ...(run.coordinator_session === null ? {} : { sessionId: run.coordinator_session }),
+      },
+      now,
+    );
+  }
+  return { key, wakes, event };
 }
