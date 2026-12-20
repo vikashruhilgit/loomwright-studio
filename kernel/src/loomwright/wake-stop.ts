@@ -1,5 +1,6 @@
-// D162: the owner's limit on a repeating coordinator wake. Every wake owner (D124: the lane watch, the watchdog, run
-// steps, refill, the cards) wakes a run's coordinator through `requestWake`, so this is the one shared limit: when one
+// D162: the owner's limit on a repeating coordinator wake. Every wake owner (D124) wakes a run's coordinator through
+// `requestWake`, so this is the one shared limit for every wake that carries lane or wave keys (today the lane watch's
+// and the watchdog's; a run step's or refill's wake carries only its transition, already woken for once): when one
 // wake key has already woken the coordinator `times` times in a row with the run's lane and wave states the same at
 // each wake and the same now (`./wake-repeats.ts`), the kernel does not wake it again for that key and raises one owner
 // notification. A change in the run's states re-arms the key on its own: the next repeat counts from one.
@@ -113,11 +114,8 @@ export function holdRepeatWake(store: Store, run: RunRef, keys: readonly string[
       .pluck()
       .get(WAKE_STOPPED_EVENT, run.id, key, current) as number;
     const at = now.toISOString();
-    // The record's own id is the answer's `event` (`appendEvent` returns nothing), so this inserts the row itself.
-    const payload = { lane_run: run.id, parent_run_id: run.parent_run_id, checkout: run.checkout, key, owner, wakes: rep.wakes.length, times: setting.times, states: current, notified: told === 0 };
-    const event = Number(
-      store.prepare("INSERT INTO events (at, kind, actor, task_id, session_id, payload_json) VALUES (?, ?, 'kernel', NULL, ?, ?)").run(at, WAKE_STOPPED_EVENT, run.coordinator_session, JSON.stringify(payload)).lastInsertRowid,
-    );
+    // The record's own id is the answer's `event`.
+    const event = appendEvent(store, WAKE_STOPPED_EVENT, { sessionId: run.coordinator_session, taskId: null }, { lane_run: run.id, parent_run_id: run.parent_run_id, checkout: run.checkout, key, owner, wakes: rep.wakes.length, times: setting.times, states: current, notified: told === 0 }, at);
     if (told === 0) {
       recordNotification(
         store,

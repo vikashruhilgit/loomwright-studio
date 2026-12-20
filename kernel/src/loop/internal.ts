@@ -12,11 +12,13 @@ export interface EventRef {
 
 export const NO_REF: EventRef = { sessionId: null, taskId: null };
 
-/** Append one `actor 'kernel'` audit row to `events`. */
-export function appendEvent(store: Store, kind: string, ref: EventRef, payload: Record<string, unknown>, at: string): void {
-  store
-    .prepare("INSERT INTO events (at, kind, actor, task_id, session_id, payload_json) VALUES (?, ?, 'kernel', ?, ?, ?)")
-    .run(at, kind, ref.taskId, ref.sessionId, JSON.stringify(payload));
+/** Append one `actor 'kernel'` audit row to `events`; returns its id (D162's hold answers it). */
+export function appendEvent(store: Store, kind: string, ref: EventRef, payload: Record<string, unknown>, at: string): number {
+  return Number(
+    store
+      .prepare("INSERT INTO events (at, kind, actor, task_id, session_id, payload_json) VALUES (?, ?, 'kernel', ?, ?, ?)")
+      .run(at, kind, ref.taskId, ref.sessionId, JSON.stringify(payload)).lastInsertRowid,
+  );
 }
 
 export function errorMessage(err: unknown): string {
