@@ -202,7 +202,9 @@ function WakeStop({ api }: { readonly api: StudioBridge }) {
   return (
     <div className="budget-wake-stop" data-testid={IDS.wakeStop}>
       <p className="budget-cap" data-testid={IDS.wakeStopState}>
-        {setting.times === null
+        {setting.state === "invalid"
+          ? `Repeating wakes: your limit file can't be read (${setting.reason ?? "invalid"}), so there is no limit. Save a count, or No limit to remove the file.`
+          : setting.times === null
           ? "Repeating wakes: no limit. A key that keeps waking a run's coordinator with nothing changing goes on waking it."
           : `Repeating wakes: after ${setting.times} wakes of one key with the run unchanged, the kernel stops waking for it and tells you once.`}
       </p>
@@ -218,7 +220,7 @@ function WakeStop({ api }: { readonly api: StudioBridge }) {
       <Button size="row" variant="secondary" disabled={busy || !valid} onClick={() => save(n)} data-testid={IDS.wakeStopSave}>
         Save
       </Button>
-      {setting.times === null ? null : (
+      {setting.state === "unset" ? null : (
         <Button size="row" variant="ghost" disabled={busy} onClick={() => save(null)} data-testid={IDS.wakeStopOff}>
           No limit
         </Button>

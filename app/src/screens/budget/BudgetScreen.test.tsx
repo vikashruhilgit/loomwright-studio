@@ -1249,6 +1249,21 @@ describe("Unusual use (D161)", () => {
     expect((screen.getByTestId(IDS.wakeStopSave) as HTMLButtonElement).disabled).toBe(true);
   });
 
+  it("D162: an unreadable limit file reads as such, with its reason, never as a chosen no-limit; No limit removes it", async () => {
+    const kernel = createKernel();
+    kernel.fake.route("GET /budget/alerts", () => ok(answer({})));
+    kernel.fake.route("GET /automate/wake-stop", () => ok({ setting: { state: "invalid", times: null, reason: "times must be 2 to 100" } }));
+    kernel.fake.route("PUT /automate/wake-stop", () => ok({ setting: { state: "unset", times: null } }));
+    await mount(kernel);
+    const line = (await screen.findByTestId(IDS.wakeStopState)).textContent ?? "";
+    expect(line).toContain("can't be read (times must be 2 to 100)");
+    expect(line).not.toContain("Repeating wakes: no limit.");
+    fireEvent.click(screen.getByTestId(IDS.wakeStopOff));
+    await waitFor(() => expect(kernel.fake.requestsTo("PUT /automate/wake-stop").map((r) => r.req.body)).toEqual([{ times: null }]));
+    await waitFor(() => expect(screen.getByTestId(IDS.wakeStopState).textContent).toContain("Repeating wakes: no limit."));
+    expect(screen.queryByTestId(IDS.wakeStopOff)).toBeNull();
+  });
+
   it("is left out for a kernel older than D161", async () => {
     await start();
     await waitFor(() => expect(screen.queryByTestId(IDS.unusual)).toBeNull());
