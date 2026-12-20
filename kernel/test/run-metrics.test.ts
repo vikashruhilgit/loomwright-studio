@@ -446,7 +446,7 @@ describe("reading a run's records (store and files)", () => {
   });
 
   const write = (name: string, text: string): void => writeFileSync(join(ws, ".supervisor", "automate", name), text);
-  const ev = (kind: string, at: string, payload: Record<string, unknown>): void => appendEvent(store, kind, { sessionId: null, taskId: null }, payload, at);
+  const ev = (kind: string, at: string, payload: Record<string, unknown>): void => void appendEvent(store, kind, { sessionId: null, taskId: null }, payload, at);
   const session = (id: number): void => {
     store.prepare("INSERT INTO sessions (id, agent, status) VALUES (?, 'lw-manager', 'ended')").run(id);
   };

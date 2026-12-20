@@ -1547,7 +1547,7 @@ function cannedRun(
 
   // 5. The first poll: two PRs, one run each; the injection PR's reviewer tries the injected actions.
   const version = owned.playbook.version;
-  const queue = (ref: string, revision: string): void => appendEvent(store, "poll_item_queued", NO_REF, { trigger_id: 1, playbook_id: playbook, item_ref: ref, revision, queue_id: 1 }, at());
+  const queue = (ref: string, revision: string): void => void appendEvent(store, "poll_item_queued", NO_REF, { trigger_id: 1, playbook_id: playbook, item_ref: ref, revision, queue_id: 1 }, at());
   const startRun = (ref: string, revision: string): { run: number; session: number } => {
     const session = insertSession(env, { agent: REVIEWER, status: "running", playbook, version, cwd: workspace, endedAt: null });
     const run = insertRun(env, { playbook, version, kind: "fire", status: "running", session, ref, revision, dedupeKey: keyOf(playbook, ref, revision) });

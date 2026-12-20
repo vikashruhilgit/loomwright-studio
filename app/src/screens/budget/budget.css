@@ -519,3 +519,13 @@
   margin: var(--space-1) 0;
   padding-left: var(--space-3);
 }
+.budget-wake-stop {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+  margin-top: var(--space-2);
+}
+.budget-wake-stop > p:first-child {
+  flex-basis: 100%;
+}

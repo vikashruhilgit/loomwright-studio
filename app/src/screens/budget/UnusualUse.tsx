@@ -3,8 +3,9 @@
 // Wright's draft from the owner's own week and "Use these" saves it as the owner's file (`PUT /budget/usage-checks`).
 // Nothing here stops anything: "Pause the run" opens the run's Lanes page, where the owner's Stop is.
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { StudioBridge, UsageAlert, UsageAlertsResponse } from "../../api/contract";
+import type { StudioBridge, UsageAlert, UsageAlertsResponse, WakeStopResponse } from "../../api/contract";
 import { Button } from "../../components/Button/Button";
+import { TextField } from "../../components/Input/Input";
 import { dateTimeText } from "../../components/format";
 import { formatEstimate } from "../../components/formatEstimate";
 import { BUDGET_TEST_IDS as IDS, formatTokens, usageRuleLabel, usageRuleLine } from "./model";
@@ -107,6 +108,7 @@ export function UnusualUse({ api, refreshKey }: { readonly api: StudioBridge; re
           </Button>
         </div>
       )}
+      <WakeStop api={api} />
       {data === undefined || data.recent.length === 0 ? null : (
         <p className="budget-cap">
           {"Cleared lately: "}
@@ -158,5 +160,70 @@ function AlertRow({ alert, busy, onDismiss, onMute }: { readonly alert: UsageAle
         </Button>
       </div>
     </li>
+  );
+}
+
+/**
+ * D162: the owner's limit on a repeating coordinator wake (`config/wake-stop.json`): after this many wakes of one key
+ * with the run unchanged, the kernel stops waking for it and says so once. Off (no file) is no limit. Hidden for a
+ * kernel older than D162.
+ */
+function WakeStop({ api }: { readonly api: StudioBridge }) {
+  const [setting, setSetting] = useState<WakeStopResponse["setting"] | undefined>(undefined);
+  const [draft, setDraft] = useState("3");
+  const [note, setNote] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    let live = true;
+    void send<WakeStopResponse>(api, { method: "GET", path: "/automate/wake-stop" }).then((reply) => {
+      if (!live || reply.kind !== "ok") return;
+      setSetting(reply.body.setting);
+      if (reply.body.setting.times !== null) setDraft(String(reply.body.setting.times));
+    });
+    return () => {
+      live = false;
+    };
+  }, [api]);
+
+  if (setting === undefined) return null;
+  const save = (times: number | null): void => {
+    setBusy(true);
+    void send<WakeStopResponse>(api, { method: "PUT", path: "/automate/wake-stop", body: { times } }).then((reply) => {
+      setBusy(false);
+      if (reply.kind === "ok") {
+        setSetting(reply.body.setting);
+        setNote(null);
+      } else setNote(reply.kind === "refused" ? (reply.message ?? reply.error) : "The kernel didn't take that. Nothing changed.");
+    });
+  };
+  const n = Number(draft);
+  const valid = Number.isInteger(n) && n >= 2 && n <= 100;
+  return (
+    <div className="budget-wake-stop" data-testid={IDS.wakeStop}>
+      <p className="budget-cap" data-testid={IDS.wakeStopState}>
+        {setting.times === null
+          ? "Repeating wakes: no limit. A key that keeps waking a run's coordinator with nothing changing goes on waking it."
+          : `Repeating wakes: after ${setting.times} wakes of one key with the run unchanged, the kernel stops waking for it and tells you once.`}
+      </p>
+      <TextField
+        label="Stop after (wakes, 2 to 100)"
+        inputMode="numeric"
+        autoComplete="off"
+        value={draft}
+        error={draft === "" || valid ? undefined : "A whole number from 2 to 100"}
+        onChange={(e) => setDraft(e.target.value)}
+        data-testid={IDS.wakeStopInput}
+      />
+      <Button size="row" variant="secondary" disabled={busy || !valid} onClick={() => save(n)} data-testid={IDS.wakeStopSave}>
+        Save
+      </Button>
+      {setting.times === null ? null : (
+        <Button size="row" variant="ghost" disabled={busy} onClick={() => save(null)} data-testid={IDS.wakeStopOff}>
+          No limit
+        </Button>
+      )}
+      {note === null ? null : <p className="budget-cap">{note}</p>}
+    </div>
   );
 }

@@ -1234,6 +1234,21 @@ describe("Unusual use (D161)", () => {
     await waitFor(() => expect(kernel.fake.requestsTo("PUT /budget/usage-checks").map((r) => r.req.body)).toEqual([{ checks: proposal.checks }]));
   });
 
+  it("D162: the repeat-wake limit reads no limit when unset, and Save writes the owner's count", async () => {
+    const kernel = createKernel();
+    kernel.fake.route("GET /budget/alerts", () => ok(answer({})));
+    kernel.fake.route("GET /automate/wake-stop", () => ok({ setting: { state: "unset", times: null } }));
+    kernel.fake.route("PUT /automate/wake-stop", (req) => ok({ setting: { state: "set", times: (req.body as { times: number }).times } }));
+    await mount(kernel);
+    expect((await screen.findByTestId(IDS.wakeStopState)).textContent).toContain("no limit");
+    fireEvent.change(screen.getByTestId(IDS.wakeStopInput), { target: { value: "4" } });
+    fireEvent.click(screen.getByTestId(IDS.wakeStopSave));
+    await waitFor(() => expect(kernel.fake.requestsTo("PUT /automate/wake-stop").map((r) => r.req.body)).toEqual([{ times: 4 }]));
+    await waitFor(() => expect(screen.getByTestId(IDS.wakeStopState).textContent).toContain("after 4 wakes"));
+    fireEvent.change(screen.getByTestId(IDS.wakeStopInput), { target: { value: "1" } });
+    expect((screen.getByTestId(IDS.wakeStopSave) as HTMLButtonElement).disabled).toBe(true);
+  });
+
   it("is left out for a kernel older than D161", async () => {
     await start();
     await waitFor(() => expect(screen.queryByTestId(IDS.unusual)).toBeNull());
