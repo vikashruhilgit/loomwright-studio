@@ -1201,7 +1201,7 @@ describe("Unusual use (D161)", () => {
     expect(row.dataset.severity).toBe("burning");
     expect(row.textContent).toContain("Burning now");
     expect(row.textContent).toContain('key "state L7 stalled"');
-    expect(row.textContent).toContain("3,960,000 tokens, ≈$7.20 at API rates");
+    expect(row.textContent).toContain("3.96M tokens · ≈$7.20 at API rates");
     fireEvent.click(within(row).getByText("Open session"));
     expect(window.location.hash).toBe("#/sessions/920");
     fireEvent.click(within(row).getByText("Pause the run"));
@@ -1227,7 +1227,7 @@ describe("Unusual use (D161)", () => {
     kernel.fake.route("GET /budget/alerts", () => ok(answer({ setting: { state: "unset", checks: null } })));
     kernel.fake.route("PUT /budget/usage-checks", () => ok({}));
     await mount(kernel);
-    expect((await screen.findByTestId(IDS.unusualNone)).textContent).toBe("No usage checks are set, so none runs.");
+    expect((await screen.findByTestId(IDS.unusualNone)).textContent).toBe("Off. No checks are set, so none runs.");
     expect(screen.getByTestId(IDS.unusualProposal).textContent).toContain("385 sessions");
     expect(kernel.fake.requestsTo("PUT /budget/usage-checks")).toHaveLength(0);
     fireEvent.click(screen.getByTestId(IDS.unusualUse));
@@ -1240,11 +1240,12 @@ describe("Unusual use (D161)", () => {
     kernel.fake.route("GET /automate/wake-stop", () => ok({ setting: { state: "unset", times: null } }));
     kernel.fake.route("PUT /automate/wake-stop", (req) => ok({ setting: { state: "set", times: (req.body as { times: number }).times } }));
     await mount(kernel);
-    expect((await screen.findByTestId(IDS.wakeStopState)).textContent).toContain("no limit");
+    expect((await screen.findByTestId(IDS.wakeStopState)).textContent).toContain("No limit");
     fireEvent.change(screen.getByTestId(IDS.wakeStopInput), { target: { value: "4" } });
     fireEvent.click(screen.getByTestId(IDS.wakeStopSave));
     await waitFor(() => expect(kernel.fake.requestsTo("PUT /automate/wake-stop").map((r) => r.req.body)).toEqual([{ times: 4 }]));
-    await waitFor(() => expect(screen.getByTestId(IDS.wakeStopState).textContent).toContain("after 4 wakes"));
+    await waitFor(() => expect(screen.getByTestId(IDS.wakeStopState).textContent).toContain("stops waking for a key after this many wakes"));
+    expect((screen.getByTestId(IDS.wakeStopInput) as HTMLInputElement).value).toBe("4");
     fireEvent.change(screen.getByTestId(IDS.wakeStopInput), { target: { value: "1" } });
     expect((screen.getByTestId(IDS.wakeStopSave) as HTMLButtonElement).disabled).toBe(true);
   });
@@ -1257,11 +1258,63 @@ describe("Unusual use (D161)", () => {
     await mount(kernel);
     const line = (await screen.findByTestId(IDS.wakeStopState)).textContent ?? "";
     expect(line).toContain("can't be read (times must be 2 to 100)");
-    expect(line).not.toContain("Repeating wakes: no limit.");
+    expect(line).not.toContain("No limit:");
     fireEvent.click(screen.getByTestId(IDS.wakeStopOff));
     await waitFor(() => expect(kernel.fake.requestsTo("PUT /automate/wake-stop").map((r) => r.req.body)).toEqual([{ times: null }]));
-    await waitFor(() => expect(screen.getByTestId(IDS.wakeStopState).textContent).toContain("Repeating wakes: no limit."));
+    await waitFor(() => expect(screen.getByTestId(IDS.wakeStopState).textContent).toContain("No limit: a key"));
     expect(screen.queryByTestId(IDS.wakeStopOff)).toBeNull();
+  });
+
+  it("D164: the owner edits a check's numbers in place, in millions of tokens, and a wrong number blocks the save", async () => {
+    const kernel = createKernel();
+    const draft: UsageAlertsResponse["proposal"] = { checks: { every_minutes: 5, heavy_session: { p90_multiple: 3, max_tokens: 5_600_000 }, repeat_wake: { times: 3, within_minutes: 30 } }, basis: [{ rule: "heavy_session", basis: "385 sessions this week; the 99th percentile used 5,560,971 tokens" }], sessions_read: 385 };
+    kernel.fake.route("GET /budget/alerts", () => ok(answer({ setting: { state: "unset", checks: null }, proposal: draft })));
+    kernel.fake.route("PUT /budget/usage-checks", () => ok({}));
+    await mount(kernel);
+    const heavy = await screen.findByTestId("budget-check-heavy_session");
+    expect(heavy.textContent).toContain("Your week: 385 sessions this week; the 99th percentile used 5.56M tokens.");
+    expect(heavy.textContent).toContain("past its kind's usual top by this many times");
+    expect((screen.getByTestId("budget-check-heavy_session-max_tokens") as HTMLInputElement).value).toBe("5.6");
+    expect(screen.getByTestId(IDS.unusualProposal).textContent).toContain("proposed");
+    fireEvent.change(screen.getByTestId("budget-check-heavy_session-max_tokens"), { target: { value: "abc" } });
+    expect((screen.getByTestId(IDS.unusualUse) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(screen.getByTestId("budget-check-heavy_session-max_tokens"), { target: { value: "8" } });
+    fireEvent.change(screen.getByTestId("budget-check-repeat_wake-times"), { target: { value: "" } });
+    fireEvent.change(screen.getByTestId("budget-check-repeat_wake-within_minutes"), { target: { value: "" } });
+    expect(screen.getByTestId("budget-check-repeat_wake").textContent).toContain("Off. Fill in a value to turn it on.");
+    fireEvent.click(screen.getByTestId(IDS.unusualUse));
+    await waitFor(() => expect(kernel.fake.requestsTo("PUT /budget/usage-checks").map((r) => r.req.body)).toEqual([{ checks: { every_minutes: 5, heavy_session: { p90_multiple: 3, max_tokens: 8_000_000 } } }]));
+  });
+
+  it("D164: with checks set, Save changes waits for an edit, Discard puts the stored numbers back, and Turn all checks off saves none", async () => {
+    const kernel = createKernel();
+    kernel.fake.route("GET /budget/alerts", () => ok(answer({})));
+    kernel.fake.route("PUT /budget/usage-checks", () => ok({}));
+    await mount(kernel);
+    const save = (await screen.findByTestId("budget-unusual-save")) as HTMLButtonElement;
+    expect(save.disabled).toBe(true);
+    expect(screen.getByTestId(IDS.unusualNone).textContent).toBe("On, every 5 min. Nothing unusual right now.");
+    fireEvent.change(screen.getByTestId("budget-check-repeat_wake-times"), { target: { value: "5" } });
+    expect(save.disabled).toBe(false);
+    fireEvent.click(screen.getByTestId("budget-unusual-discard"));
+    expect((screen.getByTestId("budget-check-repeat_wake-times") as HTMLInputElement).value).toBe("3");
+    expect(screen.queryByTestId("budget-unusual-discard")).toBeNull();
+    fireEvent.change(screen.getByTestId("budget-check-repeat_wake-times"), { target: { value: "5" } });
+    fireEvent.click(save);
+    await waitFor(() => expect(kernel.fake.requestsTo("PUT /budget/usage-checks").map((r) => r.req.body)).toEqual([{ checks: { every_minutes: 5, repeat_wake: { times: 5, within_minutes: 30 } } }]));
+    fireEvent.click(screen.getByTestId("budget-unusual-off"));
+    await waitFor(() => expect(kernel.fake.requestsTo("PUT /budget/usage-checks").map((r) => r.req.body)[1]).toEqual({ checks: null }));
+  });
+
+  it("D164: a muted rule says so and Unmute saves the checks without it", async () => {
+    const kernel = createKernel();
+    kernel.fake.route("GET /budget/alerts", () => ok(answer({ setting: { state: "set", checks: { every_minutes: 5, repeat_wake: { times: 3, within_minutes: 30 }, muted: ["repeat_wake"] } } })));
+    kernel.fake.route("PUT /budget/usage-checks", () => ok({}));
+    await mount(kernel);
+    const row = await screen.findByTestId("budget-check-repeat_wake");
+    expect(row.textContent).toContain("Muted.");
+    fireEvent.click(screen.getByTestId("budget-check-repeat_wake-unmute"));
+    await waitFor(() => expect(kernel.fake.requestsTo("PUT /budget/usage-checks").map((r) => r.req.body)).toEqual([{ checks: { every_minutes: 5, repeat_wake: { times: 3, within_minutes: 30 } } }]));
   });
 
   it("is left out for a kernel older than D161", async () => {

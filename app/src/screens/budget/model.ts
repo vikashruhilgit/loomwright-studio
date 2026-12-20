@@ -635,26 +635,6 @@ export function usageRuleLabel(rule: string): string {
   return USAGE_RULE_LABELS[rule] ?? rule;
 }
 
-/** One rule of the owner's checks (or Wright's draft) as a line: "Repeating wake: 3 wakes in 30 min". */
-export function usageRuleLine(rule: string, value: unknown): string {
-  const v = (value ?? {}) as Record<string, number | undefined>;
-  const n = (x: number | undefined): string => (x === undefined ? "?" : new Intl.NumberFormat("en-US").format(x));
-  switch (rule) {
-    case "heavy_session":
-      return [v.p90_multiple === undefined ? null : `over ${v.p90_multiple} × its kind's 90th percentile`, v.max_tokens === undefined ? null : `over ${n(v.max_tokens)} tokens`].filter((p) => p !== null).join(", or ");
-    case "repeat_wake":
-      return `${n(v.times)} wakes of one key in ${n(v.within_minutes)} min, the run unchanged`;
-    case "overhead_share":
-      return `overhead at ${n(v.percent)}% of the day, once it has ${n(v.min_tokens)} tokens`;
-    case "idle_burn":
-      return `${n(v.tokens)} tokens while no lane builds`;
-    case "rate_spike":
-      return `an hour at ${v.multiple ?? "?"} × a normal hour and ${n(v.min_tokens_per_hour)} tokens`;
-    default:
-      return "";
-  }
-}
-
 /** The Dock's unusual-use badge: none at rest, amber while alerts are open, red while one names a running session. */
 export function unusualBadge(summary: { readonly open: number; readonly burning: number; readonly newest: { readonly title: string } | null } | undefined): { readonly count: number; readonly tone: "attention" | "danger"; readonly tip: string } | undefined {
   if (summary === undefined || summary.open <= 0) return undefined;
