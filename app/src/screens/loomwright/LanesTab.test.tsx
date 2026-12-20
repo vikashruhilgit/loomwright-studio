@@ -962,6 +962,51 @@ describe("a stalled lane (D123)", () => {
     expect(block.queryByTestId("lanes-guard-off-ask")).toBeNull();
   });
 
+  it("D163: a lane stopped on the network says so plainly in each state, and offers Retry only when parked", async () => {
+    const ERR = "pr-claim.sh renew-if-due exited 12: unreadable reason=error connecting to api.github.com";
+    const parked = (state: "waiting" | "exhausted", used: number) =>
+      lane({ lane: "L6", kernel_state: "stopped", state: "escalated", reason: "claim_lost", network: { state, used, max: 3, step: "pr-claim.sh renew-if-due", error: ERR } });
+    const fake = fakeBridge();
+    fake.route("GET /loomwright/workspaces/:id/lanes/:run_id", () =>
+      ok({ workspace_id: 5, run: page({ lanes: [parked("waiting", 1), { ...parked("exhausted", 3), lane: "L7" }, lane({ lane: "L8", network: { state: "retrying", used: 2, max: 3, step: null, error: null } }), lane({ lane: "L9" })] }) }),
+    );
+    render(<LanesTab {...props(fake.bridge, { run: RUN })} />);
+    const [l6, l7, l8, l9] = (await screen.findAllByTestId("lanes-lane")).map((b) => within(b));
+    expect(l6?.getByTestId("lanes-network-said").textContent).toBe("L6 stopped: network — GitHub could not be reached (pr-claim.sh renew-if-due). Loomwright retries it on its own once GitHub answers (1 of 3 automatic retries used). Retry now runs that retry yourself.");
+    expect(l6?.getByTestId("lanes-network-error").textContent).toBe(`Loomwright: ${ERR}`);
+    expect(l7?.getByTestId("lanes-network-said").textContent).toBe("L7 stopped: network — GitHub could not be reached (pr-claim.sh renew-if-due), and Loomwright's 3 automatic retries are used up. Retry once GitHub is reachable again.");
+    expect(l8?.getByTestId("lanes-network-said").textContent).toBe("L8 is retrying: GitHub answers again, and Loomwright is re-running its review drain (automatic retry 2 of 3).");
+    expect(l6?.queryByTestId("lanes-network-retry-go")).not.toBeNull();
+    expect(l7?.queryByTestId("lanes-network-retry-go")).not.toBeNull();
+    // Re-draining now, or no network state at all: no Retry.
+    expect(l8?.queryByTestId("lanes-network-retry-go")).toBeNull();
+    expect(l9?.queryByTestId("lanes-network")).toBeNull();
+    expect(l9?.queryByTestId("lanes-network-retry-go")).toBeNull();
+    expect(screen.queryByText(/Claude Code/)).toBeNull();
+  });
+
+  it("D163: Retry now sends one request for the lane and says what Loomwright did; a refusal shows its words", async () => {
+    const fake = fakeBridge();
+    const net = { state: "exhausted" as const, used: 3, max: 3, step: "gh pr view", error: null };
+    fake.route("GET /loomwright/workspaces/:id/lanes/:run_id", () =>
+      ok({ workspace_id: 5, run: page({ lanes: [lane({ lane: "L6", kernel_state: "stopped", state: "escalated", network: net }), lane({ lane: "L7", kernel_state: "stopped", state: "escalated", network: net })] }) }),
+    );
+    fake.route("POST /loomwright/workspaces/:id/lanes/network-retry", (req) => {
+      const body = req.body as { lane: string };
+      expect(req.body).toEqual({ parent_run_id: RUN, lane: body.lane });
+      return body.lane === "L6" ? ok({ ok: true, line: "lane-launch: launched L6 (pid 9101, session s) resume" }) : refused(409, "lane_launch_held", "L7 was not retried: Loomwright held the launch (HELD — L7 — memory_pressure). Try again once it clears.");
+    });
+    render(<LanesTab {...props(fake.bridge, { run: RUN })} />);
+    const [l6, l7] = (await screen.findAllByTestId("lanes-lane")).map((b) => within(b));
+    fireEvent.click(l6?.getByTestId("lanes-network-retry-go") as HTMLElement);
+    await waitFor(() => expect(l6?.getByTestId("lanes-network-retry-said").textContent).toBe("L6 is retrying: Loomwright retook its PR and is re-running its review drain (lane-launch: launched L6 (pid 9101, session s) resume)."));
+    expect((l6?.getByTestId("lanes-network-retry-go") as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(l7?.getByTestId("lanes-network-retry-go") as HTMLElement);
+    await waitFor(() => expect(l7?.getByTestId("lanes-network-retry-said").textContent).toContain("Loomwright held the launch"));
+    expect((l7?.getByTestId("lanes-network-retry-go") as HTMLButtonElement).disabled).toBe(false);
+    expect(fake.requestsTo("POST /loomwright/workspaces/:id/lanes/network-retry")).toHaveLength(2);
+  });
+
   it("D158: an AUT-OPTOUT question says it is the owner's alone, and the owner's answer goes on the Lanes tab's own path", async () => {
     const fake = fakeBridge();
     const options = ["Relaunch with the opt-out", "Go on without it", "Abort the item"];

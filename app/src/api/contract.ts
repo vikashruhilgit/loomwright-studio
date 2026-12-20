@@ -299,6 +299,7 @@ export const CONTRACT_ROUTES: readonly ContractRoute[] = Object.freeze([
   { method: "POST", path: "/loomwright/workspaces/:id/lanes/tell", origin: "lq8" },
   { method: "GET", path: "/loomwright/workspaces/:id/lanes/tell/:note", origin: "d116" },
   { method: "POST", path: "/loomwright/workspaces/:id/lanes/guard-off-relaunch", origin: "d156" },
+  { method: "POST", path: "/loomwright/workspaces/:id/lanes/network-retry", origin: "d163" },
   { method: "GET", path: "/loomwright/lane-sessions", origin: "lq8" },
   { method: "GET", path: "/loomwright/lane-sessions/:session/log", origin: "lq8" },
   { method: "GET", path: "/loomwright/workspaces/:id/ready-check", origin: "d61" },
@@ -2537,6 +2538,7 @@ export interface ContractRouteMap {
   "POST /loomwright/workspaces/:id/lanes/tell": Route<NoQuery, LaneTellBody, LaneTellResponse>;
   "GET /loomwright/workspaces/:id/lanes/tell/:note": Route<LaneTellStatusQuery, undefined, LaneTellStatusResponse>;
   "POST /loomwright/workspaces/:id/lanes/guard-off-relaunch": Route<NoQuery, LaneStopBody, LaneGuardOffResponse>;
+  "POST /loomwright/workspaces/:id/lanes/network-retry": Route<NoQuery, LaneStopBody, LaneNetworkRetryResponse>;
   "GET /loomwright/lane-sessions": Route<NoQuery, undefined, LaneSessionsResponse>;
   "GET /loomwright/lane-sessions/:session/log": Route<NoQuery, undefined, LaneSessionLogResponse>;
   "GET /loomwright/workspaces/:id/ready-check": Route<NoQuery, undefined, ReadyCheckResponse>;
@@ -2761,6 +2763,27 @@ export interface LaneDetail {
   readonly waiting_for?: string | null;
   /** D156: the lane's newest relaunch with the test-integrity guard off (the owner's choice, once); absent from an older kernel. */
   readonly guard_off?: LaneGuardOff | null;
+  /**
+   * D163: a lane whose drain stopped because GitHub could not be reached, and where Loomwright's own retries stand
+   * (`laneNetworkOf` in `kernel/src/loomwright/lane-network-retry.ts`); null for every other lane and on a Loomwright
+   * that reports no network cause. Absent from an older kernel.
+   */
+  readonly network?: LaneNetwork | null;
+  /** D163: the lane's newest owner Retry of such a park; absent from an older kernel. */
+  readonly network_retry?: { readonly at: string; readonly by: "owner" } | null;
+}
+
+/**
+ * D163: Loomwright's network state of a lane: `retrying` — it is re-draining now; `waiting` — parked, Loomwright retries
+ * on its own when GitHub answers; `exhausted` — parked, its automatic retries are used up. `step` and `error` are
+ * Loomwright's words for the GitHub call that failed.
+ */
+export interface LaneNetwork {
+  readonly state: "retrying" | "waiting" | "exhausted";
+  readonly used: number;
+  readonly max: number;
+  readonly step: string | null;
+  readonly error: string | null;
 }
 
 /** D118: who acts next on a lane. */
@@ -2862,6 +2885,13 @@ export type LaneTellStatusResponse = { readonly client_note_id: string } & (
 export interface LaneGuardOffResponse {
   readonly ok: true;
   readonly form: "continue" | "resume_run";
+  /** Loomwright's `lane-launch: launched <lane> …` line. */
+  readonly line: string;
+}
+
+/** D163: the owner's Retry of a lane parked on the network: Loomwright's own resume, which re-drains it once. */
+export interface LaneNetworkRetryResponse {
+  readonly ok: true;
   /** Loomwright's `lane-launch: launched <lane> …` line. */
   readonly line: string;
 }

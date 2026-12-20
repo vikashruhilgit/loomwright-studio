@@ -42,7 +42,7 @@
 // and the logs renders as React text only; PR links only for github.com URLs. The page never merges, never edits a lane
 // or a run file, and the kernel refuses its Stop and its notes to a kernel-started session.
 import { useEffect, useId, useRef, useState } from "react";
-import type { LaneContinueResponse, LaneContinueState, LaneDetail, LaneGuardOff, LaneGuardOffResponse, LaneFill, LaneFillSlot, LaneLogLine, LanePageView, LaneStopResponse, LaneTellState, PausedRunsResponse } from "../../api/contract";
+import type { LaneContinueResponse, LaneContinueState, LaneDetail, LaneGuardOff, LaneGuardOffResponse, LaneNetwork, LaneNetworkRetryResponse, LaneFill, LaneFillSlot, LaneLogLine, LanePageView, LaneStopResponse, LaneTellState, PausedRunsResponse } from "../../api/contract";
 import type { Reply } from "../schedules/model";
 import { Badge } from "../../components/Badge/Badge";
 import type { BadgeTone } from "../../components/Badge/Badge";
@@ -53,7 +53,7 @@ import { useResource } from "../../store/react";
 import { safe } from "../settings/model";
 import { durationText } from "../sessions/model";
 import { RunReply, SessionReport, laneSummary, replyToRun, sessionReportHead } from "../tasks/ParkedRunCard";
-import { continueOneLane, relaunchGuardOff, readLanePage, readLanes, readTellStatus, replyProblem, send, stopOneLane, tellOneLane, usePolledRead } from "./cockpit-api";
+import { continueOneLane, relaunchGuardOff, retryLaneNetwork, readLanePage, readLanes, readTellStatus, replyProblem, send, stopOneLane, tellOneLane, usePolledRead } from "./cockpit-api";
 import { PrLink, QuestionRow, ScopeHoldRow, ScopeOutcomeNote, asksOwner, laneWaitsFor, tokenWords } from "./LaneRuns";
 import type { ScopeOutcome } from "./LaneRuns";
 import { timeText } from "./model";
@@ -503,6 +503,9 @@ function LaneBlock({
         </dl>
         {laneStalled(lane) ? <StalledNote lane={lane} /> : lane.reason === null ? null : <p className="loomwright-quiet" data-testid="lanes-reason">{safe(lane.reason)}</p>}
         {lane.guard_off == null ? null : <GuardOffNote lane={lane.lane} guardOff={lane.guard_off} />}
+        {/* D163: stopped because GitHub could not be reached, where Loomwright's own retries stand, and the owner's Retry. */}
+        {lane.network == null ? null : <NetworkNote lane={lane.lane} network={lane.network} />}
+        {networkRetryable(lane) && !run.settled ? <NetworkRetry api={api} workspace={workspace} parentRunId={run.parent_run_id} lane={lane.lane} onRetried={onChanged} /> : null}
         {laneStalled(lane) && !run.settled ? <GuardOffRelaunch api={api} workspace={workspace} parentRunId={run.parent_run_id} lane={lane.lane} onRelaunched={onChanged} /> : null}
         {/* D149: a wait the stuck-lane watchdog leaves alone, and why: it is not stuck. */}
         {lane.waiting_for === undefined || lane.waiting_for === null ? null : <p className="loomwright-quiet" data-testid="lanes-waiting-for">{`Waiting on purpose for ${safe(lane.waiting_for)}. The stuck-lane watchdog leaves it alone.`}</p>}
@@ -610,6 +613,64 @@ export function GuardOffNote({ lane, guardOff }: { readonly lane: string; readon
         ? `You chose at ${timeText(guardOff.at)} to relaunch ${safe(lane)} once with the test-integrity guard off. Loomwright kept the answer and relaunches it that way when the run's load allows. Its later resumes run with the guard on.`
         : `${safe(lane)} was relaunched with the test-integrity guard off at ${timeText(guardOff.at)}: your choice, for that one launch. Its later resumes run with the guard on.`}
     </p>
+  );
+}
+
+/** D163: a lane parked on the network that nothing runs now: the owner's Retry acts (the kernel checks again). */
+export function networkRetryable(lane: Pick<LaneDetail, "network" | "kernel_state">): boolean {
+  return lane.network != null && lane.network.state !== "retrying" && lane.kernel_state === "stopped";
+}
+
+/** D163: why the lane stopped and what happens next, plainly; Loomwright's failing call and error line under it. */
+export function NetworkNote({ lane, network }: { readonly lane: string; readonly network: LaneNetwork }) {
+  const step = network.step === null ? "" : ` (${safe(network.step)})`;
+  const text =
+    network.state === "retrying"
+      ? `${safe(lane)} is retrying: GitHub answers again, and Loomwright is re-running its review drain (automatic retry ${network.used} of ${network.max}).`
+      : network.state === "waiting"
+        ? `${safe(lane)} stopped: network — GitHub could not be reached${step}. Loomwright retries it on its own once GitHub answers (${network.used} of ${network.max} automatic retries used). Retry now runs that retry yourself.`
+        : `${safe(lane)} stopped: network — GitHub could not be reached${step}, and Loomwright's ${network.max} automatic retries are used up. Retry once GitHub is reachable again.`;
+  return (
+    <div className="lanes-network" role="note" data-testid="lanes-network">
+      <p data-testid="lanes-network-said">{text}</p>
+      {network.error === null ? null : <p className="loomwright-quiet" data-testid="lanes-network-error">{`Loomwright: ${safe(network.error)}`}</p>}
+    </div>
+  );
+}
+
+/** D163: what the Retry said, by the kernel's answer. */
+function networkRetrySaid(lane: string, reply: Reply<LaneNetworkRetryResponse>): { readonly text: string; readonly problem: boolean } {
+  if (reply.kind === "ok") return { text: `${safe(lane)} is retrying: Loomwright retook its PR and is re-running its review drain (${safe(reply.body.line)}).`, problem: false };
+  if (reply.kind === "refused") return { text: safe(reply.message ?? reply.error), problem: true };
+  return { text: replyProblem("POST …/lanes/network-retry", reply), problem: true };
+}
+
+/**
+ * D163: the owner's Retry of a lane parked because GitHub could not be reached. The kernel runs Loomwright's own resume
+ * for the lane (`lane-launch --resume-run`), whose RECONCILE re-drains it once — never a second drain: it acts only on
+ * a lane nothing runs now.
+ */
+export function NetworkRetry({ api, workspace, parentRunId, lane, onRetried }: { readonly api: TabProps["api"]; readonly workspace: number; readonly parentRunId: string; readonly lane: string; readonly onRetried: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [said, setSaid] = useState<{ readonly text: string; readonly problem: boolean } | null>(null);
+  const go = async (): Promise<void> => {
+    setBusy(true);
+    const reply = await retryLaneNetwork(api, workspace, { parent_run_id: parentRunId, lane });
+    setBusy(false);
+    setSaid(networkRetrySaid(lane, reply));
+    onRetried();
+  };
+  return (
+    <div className="lanes-network-retry" data-testid="lanes-network-retry">
+      <Button size="row" variant="secondary" loading={busy} disabled={busy || (said !== null && !said.problem)} onClick={() => void go()} data-testid="lanes-network-retry-go">
+        Retry now
+      </Button>
+      {said === null ? null : (
+        <span className={said.problem ? "loomwright-problem" : "loomwright-quiet"} role={said.problem ? "alert" : "status"} data-testid="lanes-network-retry-said">
+          {said.text}
+        </span>
+      )}
+    </div>
   );
 }
 

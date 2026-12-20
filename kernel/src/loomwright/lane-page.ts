@@ -36,6 +36,8 @@ import type { LaneRunRow } from "./lane-watch.js";
 import { answersScopeQuestion, questionViews } from "./lane-view.js";
 import { laneTellState, supportsOwnerNote } from "./lane-note.js";
 import { guardOffOf } from "./lane-guard-off.js";
+import { laneNetworkOf, networkRetryOf } from "./lane-network-retry.js";
+import type { LaneNetworkView, NetworkRetryView } from "./lane-network-retry.js";
 import type { GuardOffView } from "./lane-guard-off.js";
 import type { LaneTellState } from "./lane-note.js";
 import type { LaneQuestionView, LaneViewDeps } from "./lane-view.js";
@@ -154,7 +156,15 @@ export interface LaneDetail {
   readonly waiting_for: string | null;
   /** D156: the lane's newest relaunch with the test-integrity guard off (the owner's choice, once), or null when none. */
   readonly guard_off: GuardOffView | null;
+  /**
+   * D163: a lane whose drain stopped because GitHub could not be reached (Loomwright's `escalation_cause: network`), and
+   * where its own retries stand; null for every other lane and on a Loomwright that reports neither field.
+   */
+  readonly network: LaneNetworkView | null;
+  /** D163: the lane's newest owner Retry of such a park, or null when none. */
+  readonly network_retry: NetworkRetryView | null;
 }
+
 
 /** The Lanes page of one run. */
 export interface LanePageView {
@@ -206,6 +216,8 @@ interface LoomwrightLane {
   readonly steps: readonly LaneStep[];
   /** D119: the lane's own `hold` on its row is the kernel's slot hold (`isSlotHold`), not Loomwright's load hold. */
   readonly slot_held: boolean;
+  /** D163: `laneNetworkOf` of the lane object. */
+  readonly network: LaneNetworkView | null;
 }
 
 /** The parts of a `lane-status --json` document the page shows. Pure; `undefined` when it does not parse. */
@@ -242,6 +254,7 @@ export function parseLaneStatusDetail(out: string): { readonly generated_at: str
       ended_at: text(r.ended_at, 40),
       steps: steps.filter((s) => s.name !== ""),
       slot_held: isSlotHold(r.hold),
+      network: laneNetworkOf(r),
     };
   });
   const lanesOf = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => isLaneName(x)) : []);
@@ -472,6 +485,7 @@ export async function lanePage(store: Store, checkout: string, parentRunId: stri
   const table = readLaneTable(r.checkout, r.parent_run_id) ?? [];
   let resumeNow: LaneContinueView | undefined;
   const guardOff = guardOffOf(store, r.id);
+  const networkRetries = networkRetryOf(store, r.id);
   const names = [...new Set([...table.map((t) => t.lane), ...(detail?.lanes ?? []).map((l) => l.lane), ...usage.keys()])].sort((a, b) => Number(a.slice(1)) - Number(b.slice(1)));
   const lanes: LaneDetail[] = names.map((name) => {
     const lw = detail?.lanes.find((l) => l.lane === name);
@@ -518,6 +532,8 @@ export async function lanePage(store: Store, checkout: string, parentRunId: stri
       // D149: the watchdog's own rule, on the same read: the owner sees why a waiting lane is left alone.
       waiting_for: wakeDoc === undefined || r.settled_at !== null ? null : (laneWaitPurpose(wakeDoc, name, deps.ps ?? psRead) ?? null),
       guard_off: guardOff.get(name) ?? null,
+      network: lw?.network ?? null,
+      network_retry: networkRetries.get(name) ?? null,
     };
   });
   return {

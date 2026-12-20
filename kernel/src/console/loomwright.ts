@@ -127,6 +127,7 @@ import { answerLane, installOfSession, laneAnswerInputOf, laneQuestionsDue, lane
 import { continueOneLane, lanePage, laneStopInputOf, stopOneLane } from "../loomwright/lane-page.js";
 import { isClientNoteId, laneNoteInputOf, laneNoteStatus, tellLane } from "../loomwright/lane-note.js";
 import { guardOffInputOf, relaunchLaneGuardOff } from "../loomwright/lane-guard-off.js";
+import { networkRetryInputOf, retryLaneNetwork } from "../loomwright/lane-network-retry.js";
 import { isClaudeSessionId, laneSessionLog, laneSessionRows } from "../loomwright/lane-log.js";
 import type { LaneSessionRow } from "../loomwright/lane-log.js";
 import { resolvedPath } from "../protected-paths.js";
@@ -197,6 +198,7 @@ export const LOOMWRIGHT_COCKPIT_ROUTES: readonly { readonly method: ContributedR
   { method: "POST", path: "/loomwright/workspaces/:id/lanes/tell" },
   { method: "GET", path: "/loomwright/workspaces/:id/lanes/tell/:note" },
   { method: "POST", path: "/loomwright/workspaces/:id/lanes/guard-off-relaunch" },
+  { method: "POST", path: "/loomwright/workspaces/:id/lanes/network-retry" },
   { method: "GET", path: "/loomwright/lane-sessions" },
   { method: "GET", path: "/loomwright/lane-sessions/:session/log" },
   { method: "GET", path: "/loomwright/workspaces/:id/ready-check" },
@@ -1387,6 +1389,28 @@ const laneGuardOffRoute = withEngine(async (engine, req) => {
 });
 
 /**
+ * D163: the owner's Retry of one lane parked because GitHub could not be reached (`../loomwright/lane-network-retry.ts`:
+ * Loomwright's own `lane-launch --resume-run`, whose RECONCILE re-drains it once). The API server refuses it to a
+ * session; no Manager tool reaches it.
+ */
+const laneNetworkRetryRoute = withEngine(async (engine, req) => {
+  const ws = workspaceParam(req);
+  if (isResponse(ws)) return ws;
+  const lanes = engine.deps.lanes;
+  if (lanes === undefined) return UNAVAILABLE;
+  const input = networkRetryInputOf(req.body);
+  if ("error" in input) return refusal(input.error, input.message);
+  const out = await retryLaneNetwork(req.store, ws.path, input, {
+    activeInstall: () => engine.resolveInstall(ws.path).installPath,
+    envOf: lanes.laneCommandEnv,
+    killSwitchEngaged: engine.actions.killSwitchEngaged ?? (() => isKillSwitchEngaged(engine.store)),
+    now: engine.deps.now,
+    ...(req.caller === undefined ? {} : { client: req.caller.client }),
+  });
+  return out.ok ? { status: 200, body: { ok: true, line: out.line } } : refusal(out.error, out.message, out.line === undefined ? {} : { line: out.line });
+});
+
+/**
  * D116: where one note the app sent stands, by its client id (`?parent_run_id=&lane=`): the app asks this when its send
  * timed out or failed in transit, before it says the note was not sent. A pure read; it never launches anything.
  */
@@ -1549,6 +1573,7 @@ const HANDLERS: Readonly<Record<string, ContributedRoute["handler"]>> = Object.f
   "POST /loomwright/workspaces/:id/lanes/continue": laneContinueRoute,
   "POST /loomwright/workspaces/:id/lanes/tell": laneTellRoute,
   "POST /loomwright/workspaces/:id/lanes/guard-off-relaunch": laneGuardOffRoute,
+  "POST /loomwright/workspaces/:id/lanes/network-retry": laneNetworkRetryRoute,
   "GET /loomwright/workspaces/:id/lanes/tell/:note": laneTellStatusRoute,
   "GET /loomwright/lane-sessions": laneSessionsRoute,
   "GET /loomwright/lane-sessions/:session/log": laneSessionLogRoute,
