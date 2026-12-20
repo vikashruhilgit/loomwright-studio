@@ -479,3 +479,43 @@
 .budget-pad > .budget-skels {
   padding: 0;
 }
+
+/* D161: Unusual use. */
+.budget-alerts {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--space-2);
+}
+.budget-alert {
+  padding: var(--space-2);
+  border: 1px solid var(--hairline);
+  border-left: 2px solid var(--attention);
+  border-radius: var(--radius-xs);
+}
+.budget-alert[data-severity="burning"] {
+  border-left-color: var(--danger);
+}
+.budget-alert-head {
+  display: flex;
+  gap: var(--space-2);
+  align-items: baseline;
+}
+.budget-alert-sev {
+  color: var(--attention);
+  font-size: var(--type-caption-size);
+}
+.budget-alert[data-severity="burning"] .budget-alert-sev {
+  color: var(--danger);
+}
+.budget-alert-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  margin-top: var(--space-1);
+}
+.budget-proposal ul {
+  margin: var(--space-1) 0;
+  padding-left: var(--space-3);
+}

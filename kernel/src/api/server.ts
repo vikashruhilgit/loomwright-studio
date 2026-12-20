@@ -21,6 +21,7 @@ import type { ContributedBrowserAnswer, KillSwitchView, OwnedRoute, StatusView }
 import { awayState, countsAsOwnerSeen, isAwayWrite, markOwnerSeen, seenClientOf } from "../console/away.js";
 import { isRunQueueWrite } from "../automate/run-queue.js";
 import { isLaneWatchdogWrite } from "../loomwright/lane-watchdog.js";
+import { isUsageChecksWrite } from "../budget/usage-checks.js";
 import { isLaneAnswerWrite } from "../loomwright/lane-view.js";
 import { isLaneStopWrite } from "../loomwright/lane-page.js";
 import { isLaneTellWrite } from "../loomwright/lane-note.js";
@@ -810,6 +811,12 @@ export async function startApiServer(options: ApiServerOptions, deps: ApiServerD
       // D87: the lane watchdog's period and action are the owner's policy (invariant 1); Wright may only propose them.
       req.resume();
       send(res, 403, { error: "session_refused", message: "the lane watchdog's setting is the owner's: a session can't change it (Wright may propose one)" });
+      return;
+    }
+    if (isUsageChecksWrite(req.method, path) && seenClientOf(req.headers) === "session") {
+      // D161: the usage checks and their alerts are the owner's (invariant 1); Wright may only propose values in a draft.
+      req.resume();
+      send(res, 403, { error: "session_refused", message: "the usage checks are the owner's: a session can't set them or act on an alert (Wright may propose values)" });
       return;
     }
     if (isAgentWorkspaceAdd(req.method, path) && seenClientOf(req.headers) === "session") {

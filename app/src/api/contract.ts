@@ -93,7 +93,8 @@ export type RouteOrigin =
   | "d147"
   | "d148"
   | "d151"
-  | "d156";
+  | "d156"
+  | "d161";
 
 export interface ContractRoute {
   readonly method: HttpMethod;
@@ -221,6 +222,10 @@ export const CONTRACT_ROUTES: readonly ContractRoute[] = Object.freeze([
   { method: "DELETE", path: "/memory/file", origin: "d52" },
   { method: "GET", path: "/budget/usage", origin: "p7-item-07" },
   { method: "GET", path: "/audit", origin: "p7-item-07" },
+  { method: "GET", path: "/budget/alerts", origin: "d161" },
+  { method: "PUT", path: "/budget/usage-checks", origin: "d161" },
+  { method: "POST", path: "/budget/alerts/:id/dismiss", origin: "d161" },
+  { method: "POST", path: "/budget/alerts/:id/mute", origin: "d161" },
   { method: "GET", path: "/settings", origin: "p7-item-08" },
   { method: "PUT", path: "/settings/auth-provider", origin: "d42" },
   { method: "PUT", path: "/settings/runs-auth-provider", origin: "lq8" },
@@ -2019,6 +2024,66 @@ export interface BudgetUsageResponse {
   readonly cap_state: BudgetUsageCapState;
   /** D160: where the tokens went, today and the 7 local days to today. Optional: an older kernel sends none. */
   readonly start_reasons?: { readonly today: BudgetStartReasonWindow; readonly week: BudgetStartReasonWindow };
+  /** D161: the open unusual-use alerts, for the Dock's badge. Absent from a kernel older than D161. */
+  readonly alerts?: BudgetAlertSummary;
+}
+
+/** D161: the Dock's summary of the open alerts: how many, how many name a running session, and the newest. */
+export interface BudgetAlertSummary {
+  readonly open: number;
+  readonly burning: number;
+  readonly newest: { readonly id: number; readonly rule: string; readonly title: string; readonly opened_at: string } | null;
+}
+
+/** D161: the owner's unusual-use rules. */
+export type UsageRule = "heavy_session" | "repeat_wake" | "overhead_share" | "idle_burn" | "rate_spike";
+
+/** D161: the owner's checks, as `config/usage-checks.json` holds them. A rule left out does not run. */
+export interface UsageChecks {
+  readonly every_minutes: number;
+  readonly heavy_session?: { readonly p90_multiple?: number; readonly max_tokens?: number };
+  readonly repeat_wake?: { readonly times: number; readonly within_minutes: number };
+  readonly overhead_share?: { readonly percent: number; readonly min_tokens: number };
+  readonly idle_burn?: { readonly tokens: number };
+  readonly rate_spike?: { readonly multiple: number; readonly min_tokens_per_hour: number };
+  readonly muted?: readonly UsageRule[];
+}
+
+/** D161: what an alert rests on, as the kernel recorded it. */
+export interface UsageAlertEvidence {
+  readonly sessions: readonly number[];
+  readonly tokens: number;
+  readonly cost_usd: number | null;
+  readonly wake_key?: string;
+  readonly lane_run?: number;
+  readonly run_id?: string;
+  readonly checkout?: string;
+  readonly reason?: string;
+  readonly threshold: string;
+  readonly detail: string;
+}
+
+export interface UsageAlert {
+  readonly id: number;
+  readonly rule: string;
+  readonly title: string;
+  readonly status: "open" | "cleared";
+  readonly severity: "unusual" | "burning";
+  readonly evidence: UsageAlertEvidence | null;
+  /** The saved project of the alert's checkout, for "Pause the run"; null when none. */
+  readonly workspace_id: number | null;
+  readonly opened_at: string;
+  readonly cleared_at: string | null;
+  readonly cleared_by: "owner_dismissed" | "owner_muted" | "cause_stopped" | null;
+}
+
+/** `GET /budget/alerts` (D161). */
+export interface UsageAlertsResponse {
+  readonly setting: { readonly state: "set" | "unset" | "invalid"; readonly checks: UsageChecks | null; readonly reason?: string };
+  /** Wright's draft from the owner's week: never saved unless the owner saves it. */
+  readonly proposal: { readonly checks: UsageChecks; readonly basis: readonly { readonly rule: UsageRule; readonly basis: string }[]; readonly sessions_read: number };
+  readonly alerts: readonly UsageAlert[];
+  readonly recent: readonly UsageAlert[];
 }
 
 export interface AuditQuery {
@@ -2387,6 +2452,10 @@ export interface ContractRouteMap {
   "PUT /memory/file": Route<NoQuery, MemoryWriteBody, MemoryWriteResponse>;
   "DELETE /memory/file": Route<NoQuery, MemoryDeleteBody, MemoryDeleteResponse>;
   "GET /budget/usage": Route<BudgetUsageQuery, undefined, BudgetUsageResponse>;
+  "GET /budget/alerts": Route<NoQuery, undefined, UsageAlertsResponse>;
+  "PUT /budget/usage-checks": Route<NoQuery, { readonly checks: UsageChecks | null }, { readonly setting: UsageAlertsResponse["setting"] }>;
+  "POST /budget/alerts/:id/dismiss": Route<NoQuery, undefined, { readonly alert: UsageAlert }>;
+  "POST /budget/alerts/:id/mute": Route<NoQuery, undefined, { readonly setting: UsageAlertsResponse["setting"] }>;
   "GET /audit": Route<AuditQuery, undefined, AuditResponse>;
   "GET /settings": Route<NoQuery, undefined, SettingsResponse>;
   "PUT /settings/auth-provider": Route<NoQuery, AuthProviderChoiceBody, AuthProviderChoiceResponse>;

@@ -18,10 +18,11 @@ describe("CONTRACT_ROUTES", () => {
     }
   });
 
-  it("holds a PUT only on the memory write, the two Settings auth writes (D42), the away setting's write (D51), the Loomwright cockpit's mode write (lc-1) and its refresh schedule write (lc-2), the run queue's limit (lq1), a project's Manager slot (lq2), its question routing (lq3), the run provider (lq8), the unattended-update switch (D66), the machine-watch switch (D70), a project's merge-overlap policy (D80), a project's wave PR switch (D99), a gateway channel's text mode (D77), the lane watchdog's setting (D87), D119's lane limit and project merge setting, a project's AI routing Save (D148), and D151's project cleanup setting", () => {
+  it("holds a PUT only on the memory write, the two Settings auth writes (D42), the away setting's write (D51), the Loomwright cockpit's mode write (lc-1) and its refresh schedule write (lc-2), the run queue's limit (lq1), a project's Manager slot (lq2), its question routing (lq3), the run provider (lq8), the unattended-update switch (D66), the machine-watch switch (D70), a project's merge-overlap policy (D80), a project's wave PR switch (D99), a gateway channel's text mode (D77), the lane watchdog's setting (D87), D119's lane limit and project merge setting, a project's AI routing Save (D148), D151's project cleanup setting, and D161's usage checks", () => {
     const puts = CONTRACT_ROUTES.filter((r) => r.method === "PUT");
     expect(puts.map((r) => `${r.method} ${r.path} ${r.origin}`)).toEqual([
       "PUT /memory/file p7-item-06",
+      "PUT /budget/usage-checks d161",
       "PUT /settings/auth-provider d42",
       "PUT /settings/runs-auth-provider lq8",
       "PUT /settings/api-key d42",

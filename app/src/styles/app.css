@@ -290,6 +290,10 @@ input[type="range"],
   font-size: var(--type-caption-size);
   line-height: 16px;
 }
+.dock-badge[data-tone="danger"] {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
 .dock-end {
   margin-left: auto;
 }

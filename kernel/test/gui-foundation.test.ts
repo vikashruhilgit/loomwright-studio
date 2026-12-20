@@ -11,7 +11,7 @@ import type { GuiPart } from "../src/gui/index.js";
 
 // Phase 8 item 23j added `paused-runs` (the owner's Resume); item 23s `discard-attempt` (the owner's Discard), last.
 // lq1 added `run-queue` (the owner's run queue); D143 added `detect` (what this Mac has), last.
-const PART_NAMES = ["tasks", "playbook-history", "schedules", "memory", "budget-audit", "settings", "paused-runs", "discard-attempt", "run-queue", "detect"];
+const PART_NAMES = ["tasks", "playbook-history", "schedules", "memory", "budget-audit", "settings", "paused-runs", "discard-attempt", "run-queue", "detect", "usage-alerts"];
 
 describe("the gui feature (phase 7 foundation)", () => {
   it("is tenth in the registry, after integrations and before gateway and automate (last), and merges with no conflict", () => {
@@ -24,23 +24,22 @@ describe("the gui feature (phase 7 foundation)", () => {
     expect(mergeContributions(SHIPPED_CONTRIBUTIONS, PHASE1_RESERVED).contributors.at(-3)).toBe("gui");
   });
 
-  it("names its ten parts in a fixed order: tasks, playbook-history, schedules, memory, budget-audit, settings, paused-runs, discard-attempt, run-queue, detect", () => {
+  it("names its eleven parts in a fixed order: tasks, playbook-history, schedules, memory, budget-audit, settings, paused-runs, discard-attempt, run-queue, detect, usage-alerts", () => {
     expect(GUI_NAME).toBe("gui");
     expect(GUI_PARTS.map((p) => p.name)).toEqual(PART_NAMES);
     expect(Object.isFrozen(GUI_PARTS)).toBe(true);
     for (const part of GUI_PARTS) expect(Object.isFrozen(part)).toBe(true);
   });
 
-  it("holds no tools, subcommands, handlers or due work in any part: gui parts serve routes only", () => {
+  it("holds no tools, subcommands or handlers in any part, and due work only in usage-alerts (D161's periodic pass)", () => {
     for (const part of GUI_PARTS) {
       expect(part.tools, part.name).toEqual([]);
       expect(part.subcommands ?? [], part.name).toEqual([]);
       expect(part.handlers, part.name).toEqual({});
-      expect(part.dueWork ?? [], part.name).toEqual([]);
+      expect((part.dueWork ?? []).length, part.name).toBe(part.name === "usage-alerts" ? 1 : 0);
     }
-    // The merged contribution carries its name, and `routes` only once some part has one.
-    const anyRoute = GUI_PARTS.some((part) => part.routes.length > 0);
-    expect(Object.keys(guiContribution)).toEqual(anyRoute ? ["name", "routes"] : ["name"]);
+    // The merged contribution carries its name, its routes and the one due-work entry.
+    expect(Object.keys(guiContribution)).toEqual(["name", "routes", "dueWork"]);
     expect(guiContribution.name).toBe("gui");
     expect(Object.isFrozen(guiContribution)).toBe(true);
   });

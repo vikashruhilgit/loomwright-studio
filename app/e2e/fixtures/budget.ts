@@ -24,7 +24,7 @@
 // would answer; every audit payload follows the shape the kernel writes, so the screen's sentences read them.
 //
 // Every value here is fixture data: no real repo, account or task.
-import type { AuditEvent, AuditResponse, BudgetLimitUsage, BudgetUsageResponse, BudgetUsageRow, EventFrame, PlaybookListing, RosterEntry, RouteKey } from "../../src/api/contract";
+import type { AuditEvent, AuditResponse, BudgetLimitUsage, BudgetUsageResponse, BudgetUsageRow, EventFrame, PlaybookListing, RosterEntry, RouteKey, UsageAlert, UsageAlertsResponse } from "../../src/api/contract";
 import type { FixtureAnswer, FixtureKernel, FixtureKernelOptions, FixtureRequest, FixtureRoute } from "../fixture-kernel";
 import { cannedStatus } from "../fixture-kernel";
 
@@ -51,6 +51,8 @@ export interface BudgetFixtureOptions {
    * whose rows ended weeks ago. Default false.
    */
   readonly inUseCap?: boolean;
+  /** D161: the kernel has one open unusual-use alert (the 2026-12-19 L7 repeat) and answers `GET /budget/alerts`. Default false. */
+  readonly unusual?: boolean;
 }
 
 export interface BudgetFixture {
@@ -292,6 +294,19 @@ export function budgetFixture(options: BudgetFixtureOptions = {}): BudgetFixture
   const state = options.state ?? "populated";
   const staleCap = options.staleCap ?? false;
   const inUseCap = options.inUseCap ?? false;
+  const unusual = options.unusual ?? false;
+  const alert: UsageAlert = {
+    id: 1,
+    rule: "repeat_wake",
+    title: '"state L7 stalled" woke the coordinator 9 times with nothing changing',
+    status: "open",
+    severity: "unusual",
+    evidence: { sessions: [918, 919, 920], tokens: 3_960_000, cost_usd: 7.2, wake_key: "state L7 stalled", lane_run: 3, run_id: "automate-2026-12-17-202218", checkout: "/w/lw", threshold: "3 wakes within 30 min", detail: "9 wakes since 17:01 (lane_watch)" },
+    workspace_id: 4,
+    opened_at: "2026-12-19T17:12:00.000Z",
+    cleared_at: null,
+    cleared_by: null,
+  };
   const statusAccount = options.statusAccount ?? "personal subscription";
   let rows = makeRows(state, state === "waiting");
   let events = makeEvents(state);
@@ -309,7 +324,7 @@ export function budgetFixture(options: BudgetFixtureOptions = {}): BudgetFixture
     const days = Number(req.query.days ?? 7);
     const oldest = dayOf(days - 1);
     const inWindow = rows.filter((r) => r.day >= oldest);
-    return { status: 200, body: { rows: inWindow, limits: makeLimits(state, rows), cap_state: inUseCap ? makeInUseCap() : makeCap(state, staleCap) } satisfies BudgetUsageResponse };
+    return { status: 200, body: { rows: inWindow, limits: makeLimits(state, rows), cap_state: inUseCap ? makeInUseCap() : makeCap(state, staleCap), ...(unusual ? { alerts: { open: 1, burning: 0, newest: { id: alert.id, rule: alert.rule, title: alert.title, opened_at: alert.opened_at } } } : {}) } satisfies BudgetUsageResponse };
   };
 
   const payloadOf = (e: EventFrame): { agent?: unknown; playbook?: unknown } => (typeof e.payload === "object" && e.payload !== null ? (e.payload as { agent?: unknown; playbook?: unknown }) : {});
@@ -338,6 +353,12 @@ export function budgetFixture(options: BudgetFixtureOptions = {}): BudgetFixture
   const routes: Partial<Record<RouteKey, FixtureRoute>> = {
     "GET /status": () => ({ status: 200, body: cannedStatus({ cap_state: [{ account: statusAccount, provider: "subscription-token", limits: [] }] }) }),
     "GET /budget/usage": usage,
+    // D161: with `unusual`, one open alert; otherwise the kernel reads as one older than D161 (the section is left out,
+    // so every other spec's screen is as it was).
+    "GET /budget/alerts": () =>
+      unusual
+        ? { status: 200, body: { setting: { state: "set", checks: { every_minutes: 5, repeat_wake: { times: 3, within_minutes: 30 } } }, proposal: { checks: { every_minutes: 5 }, basis: [], sessions_read: 0 }, alerts: [alert], recent: [] } satisfies UsageAlertsResponse }
+        : { status: 404, body: { error: "not_found" } },
     "GET /audit": audit,
     "GET /agents": () => ({ status: 200, body: { agents: ROSTER } }),
     "GET /playbooks": () => ({ status: 200, body: { playbooks: PLAYBOOKS } }),

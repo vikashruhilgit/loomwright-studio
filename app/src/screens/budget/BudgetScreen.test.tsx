@@ -7,14 +7,14 @@
 // `kernel/test/gui-budget-audit.test.ts`; the built app by `e2e/budget.spec.ts`.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { ApiRequest, ApiResult, AuditEvent, BudgetCapState, BudgetStartReasonRow, BudgetStartReasonWindow, BudgetLimitUsage, BudgetUsageResponse, BudgetUsageRow, PlaybookListing, RosterEntry, StatusBody } from "../../api/contract";
+import type { ApiRequest, ApiResult, AuditEvent, BudgetCapState, BudgetStartReasonRow, BudgetStartReasonWindow, BudgetLimitUsage, BudgetUsageResponse, BudgetUsageRow, PlaybookListing, RosterEntry, StatusBody, UsageAlert, UsageAlertsResponse } from "../../api/contract";
 import { createCommandRegistry } from "../../commands/registry";
 import type { CommandRegistry } from "../../commands/registry";
 import { fakeBridge, ok } from "../../store/fake-bridge";
 import type { FakeBridge } from "../../store/fake-bridge";
 import { BudgetScreen } from "./BudgetScreen";
 import { BUDGET_OWNER } from "./commands";
-import { BUDGET_TEST_IDS as IDS } from "./model";
+import { BUDGET_SECTION_HEADINGS, BUDGET_TEST_IDS as IDS, budgetSectionFromHash } from "./model";
 import { Subtitle } from "./Subtitle";
 
 afterEach(() => {
@@ -1184,5 +1184,63 @@ describe("Where the tokens went (D160)", () => {
     await start();
     expect(screen.queryByTestId(IDS.reasonTable)).toBeNull();
     expect(screen.queryByTestId(IDS.reasonOverhead)).toBeNull();
+  });
+});
+
+describe("Unusual use (D161)", () => {
+  const evidence = { sessions: [918, 919, 920], tokens: 3_960_000, cost_usd: 7.2, wake_key: "state L7 stalled", lane_run: 3, run_id: "automate-2026-12-17-202218", checkout: "/w/lw", threshold: "3 wakes within 30 min", detail: "9 wakes since 17:01 (lane_watch)" };
+  const alert = (id: number, severity: "unusual" | "burning", rule = "repeat_wake"): UsageAlert => ({ id, rule, title: `alert ${id}`, status: "open", severity, evidence, workspace_id: 4, opened_at: "2026-10-30T17:01:00.000Z", cleared_at: null, cleared_by: null });
+  const proposal: UsageAlertsResponse["proposal"] = { checks: { every_minutes: 5, repeat_wake: { times: 3, within_minutes: 30 } }, basis: [{ rule: "repeat_wake", basis: "three wakes of one key in 30 minutes" }], sessions_read: 385 };
+  const answer = (over: Partial<UsageAlertsResponse>): UsageAlertsResponse => ({ setting: { state: "set", checks: { every_minutes: 5, repeat_wake: { times: 3, within_minutes: 30 } } }, proposal, alerts: [], recent: [], ...over });
+
+  it("shows each open alert with its evidence and the owner's actions, and opens its session and its run's lanes", async () => {
+    const kernel = createKernel();
+    kernel.fake.route("GET /budget/alerts", () => ok(answer({ alerts: [alert(2, "burning")] })));
+    await mount(kernel);
+    const row = await screen.findByTestId(IDS.unusualRow);
+    expect(row.dataset.severity).toBe("burning");
+    expect(row.textContent).toContain("Burning now");
+    expect(row.textContent).toContain('key "state L7 stalled"');
+    expect(row.textContent).toContain("3,960,000 tokens, ≈$7.20 at API rates");
+    fireEvent.click(within(row).getByText("Open session"));
+    expect(window.location.hash).toBe("#/sessions/920");
+    fireEvent.click(within(row).getByText("Pause the run"));
+    expect(window.location.hash).toBe("#/loomwright/4/lanes?run=automate-2026-12-17-202218");
+  });
+
+  it("dismisses and mutes through the owner's routes, and reads again", async () => {
+    const kernel = createKernel();
+    kernel.fake.route("GET /budget/alerts", () => ok(answer({ alerts: [alert(2, "unusual")] })));
+    kernel.fake.route("POST /budget/alerts/2/dismiss", () => ok({}));
+    kernel.fake.route("POST /budget/alerts/2/mute", () => ok({}));
+    await mount(kernel);
+    const row = await screen.findByTestId(IDS.unusualRow);
+    fireEvent.click(within(row).getByText("Dismiss"));
+    await waitFor(() => expect(kernel.fake.requestsTo("POST /budget/alerts/2/dismiss")).toHaveLength(1));
+    fireEvent.click(within(await screen.findByTestId(IDS.unusualRow)).getByText("Mute this rule"));
+    await waitFor(() => expect(kernel.fake.requestsTo("POST /budget/alerts/2/mute")).toHaveLength(1));
+    await waitFor(() => expect(kernel.fake.requestsTo("GET /budget/alerts").length).toBeGreaterThanOrEqual(3));
+  });
+
+  it("with no checks set, says none runs and offers Wright's draft, saved only when the owner uses it", async () => {
+    const kernel = createKernel();
+    kernel.fake.route("GET /budget/alerts", () => ok(answer({ setting: { state: "unset", checks: null } })));
+    kernel.fake.route("PUT /budget/usage-checks", () => ok({}));
+    await mount(kernel);
+    expect((await screen.findByTestId(IDS.unusualNone)).textContent).toBe("No usage checks are set, so none runs.");
+    expect(screen.getByTestId(IDS.unusualProposal).textContent).toContain("385 sessions");
+    expect(kernel.fake.requestsTo("PUT /budget/usage-checks")).toHaveLength(0);
+    fireEvent.click(screen.getByTestId(IDS.unusualUse));
+    await waitFor(() => expect(kernel.fake.requestsTo("PUT /budget/usage-checks").map((r) => r.req.body)).toEqual([{ checks: proposal.checks }]));
+  });
+
+  it("is left out for a kernel older than D161", async () => {
+    await start();
+    await waitFor(() => expect(screen.queryByTestId(IDS.unusual)).toBeNull());
+  });
+
+  it("names the section in the hash", () => {
+    expect(budgetSectionFromHash("#/budget/unusual")).toBe("unusual");
+    expect(BUDGET_SECTION_HEADINGS.unusual).toBe("budget-unusual-h");
   });
 });

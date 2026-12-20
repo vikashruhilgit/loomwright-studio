@@ -6,7 +6,7 @@
 // `paused-runs.ts` (the owner's Resume) and item 23s `discard-attempt.ts`
 // (the owner's Discard attempt), and lq1 `run-queue.ts` (the owner's run
 // queue); D143 added `detect.ts` (what this Mac has: AI tools, logins, credential
-// presence, MCP names and models). A part is empty until its item
+// presence, MCP names and models), and D161 `usage-alerts.ts` (the owner's unusual-use checks and alerts). A part is empty until its item
 // fills it in. Every gui route is an owner route that needs the API token:
 // none sets `unauthenticated`. Mechanism only (invariant 1). `startKernel`
 // and `runCli` merge it through `SHIPPED_CONTRIBUTIONS`
@@ -28,13 +28,14 @@ import { playbookHistoryPart } from "./playbook-history.js";
 import { schedulesPart } from "./schedules.js";
 import { settingsPart } from "./settings.js";
 import { tasksPart } from "./tasks.js";
+import { usageAlertsPart } from "./usage-alerts.js";
 import type { GuiPart } from "./types.js";
 
 /** The contribution's name. */
 export const GUI_NAME = "gui";
 
 /** Every part, in merge order: tools, routes, subcommands and due work keep this order. */
-export const GUI_PARTS: readonly GuiPart[] = Object.freeze([tasksPart, playbookHistoryPart, schedulesPart, memoryPart, budgetAuditPart, settingsPart, pausedRunsPart, discardAttemptPart, runQueuePart, detectPart]);
+export const GUI_PARTS: readonly GuiPart[] = Object.freeze([tasksPart, playbookHistoryPart, schedulesPart, memoryPart, budgetAuditPart, settingsPart, pausedRunsPart, discardAttemptPart, runQueuePart, detectPart, usageAlertsPart]);
 
 /**
  * The contribution `parts` make: `name` always, and only the non-empty keys
@@ -52,6 +53,7 @@ export const guiContribution: FeatureContribution = guiContributionOf(GUI_PARTS)
 
 export { budgetAuditPart, budgetAuditRoutes } from "./budget-audit.js";
 export { detectPart, detectRoutes } from "./detect.js";
+export { usageAlertsPart, usageAlertRoutes } from "./usage-alerts.js";
 export { discardAttemptPart, discardAttemptRoutes } from "./discard-attempt.js";
 export { memoryPart, memoryRoutes } from "./memory.js";
 export { playbookHistoryPart, playbookHistoryRoutes } from "./playbook-history.js";

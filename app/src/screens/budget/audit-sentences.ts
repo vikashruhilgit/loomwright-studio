@@ -1141,6 +1141,18 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     const g = reader(p);
     return `${sessionNo(r)} started as a run's coordinator, but its link to the run could not be written${withText(g("error"), ": ")}; the lane watch links it on its next pass.`;
   },
+  // D161: the owner set (or unset) the usage checks: `{checks}`.
+  usage_checks_set: (p) => (fields(p).checks === null ? "You turned the usage checks off; none runs." : "You set the usage checks (config/usage-checks.json)."),
+  // D161: a usage check opened an alert: `{alert, rule, key}`. It stops nothing.
+  usage_alert_opened: (p) => {
+    const g = reader(p);
+    return `A usage check (${g("rule") ?? "a rule"}) found unusual use and opened an alert; nothing was stopped.`;
+  },
+  // D161: an alert cleared: `{alert, by}` (owner_dismissed, owner_muted or cause_stopped).
+  usage_alert_cleared: (p) => {
+    const by = reader(p)("by");
+    return `An unusual-use alert cleared: ${by === "owner_dismissed" ? "you dismissed it" : by === "owner_muted" ? "you muted its rule" : "its cause stopped"}.`;
+  },
   coordinator_wake_cleared: (p) => {
     const f = fields(p);
     const g = reader(p);

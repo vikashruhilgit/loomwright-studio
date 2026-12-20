@@ -19,6 +19,7 @@ import {
 import type { Clock, EventRef } from "./internal.js";
 import { DEFAULT_BUDGET_CONFIG, validateBudgetConfig } from "./types.js";
 import type { AgentLimitsLookup, BudgetAuth, BudgetConfig, BudgetDeps, BudgetOptions, UsageTotals } from "./types.js";
+import { usageChecksOnMeter } from "./usage-checks.js";
 
 /** The token components compared to tell a running total from a fresh baseline. */
 const MONOTONIC_KEYS = ["inputTokens", "outputTokens", "cacheCreationInputTokens", "cacheReadInputTokens"] as const;
@@ -251,6 +252,8 @@ export class BudgetMeter {
       if (row.agent !== null) this.#checkLimit(row.agent, day, now, ref, at);
       if (row.playbook !== null) this.#checkPlaybookLimit(row.playbook, day, now, ref, at);
     });
+    // D161: the owner's usage checks, live on the meter for a running session (throttled; never fails the result).
+    usageChecksOnMeter(this.#store, now);
   }
 
   /**

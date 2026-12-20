@@ -11,7 +11,7 @@ import type { BudgetUsageCapState, StatusBody, StudioBridge, ThemePreference } f
 import { formatEstimate } from "../components/formatEstimate";
 import { Glyph } from "../components/Glyph";
 import { actionEnabled, menubarActions } from "../screens/menubar/MenubarHost";
-import { daySeries, utilizationPercent } from "../screens/budget/model";
+import { daySeries, unusualBadge, utilizationPercent } from "../screens/budget/model";
 import { isStale, splitAccounts } from "../screens/budget/cap";
 import { usePreferences } from "../screens/settings/useSettings";
 import { useUsageRead } from "../screens/budget/useUsage";
@@ -122,6 +122,14 @@ const API_RATES_ICON = (
   </>
 );
 
+/** D161: a gauge with its needle far right: use running unusually high. */
+const UNUSUAL_ICON = (
+  <>
+    <path d="M3.5 17a8.5 8.5 0 1 1 17 0" />
+    <path d="m12 17 5-6" />
+  </>
+);
+
 export interface DockProps {
   readonly api: StudioBridge;
   readonly onGo: (id: string) => void;
@@ -146,7 +154,9 @@ export function Dock({ api, onGo }: DockProps) {
   const todayEstimate = todayCost === null ? null : formatEstimate(todayCost, " today");
   const monthEstimate = monthCost === null ? null : formatEstimate(monthCost, " this month");
   const costTip = todayEstimate === null && monthEstimate === null ? "Spend at API rates" : ["Spend", todayEstimate, monthEstimate].filter((p): p is string => p !== null).join(" · ");
-  const goBudget = (section: "tokens" | "limits" | "spend") => (): void => {
+  // D161: no badge at rest; a count while unusual-use alerts are open, red while one names a running session.
+  const unusual = unusualBadge(usage.read.lastOk?.alerts);
+  const goBudget = (section: "tokens" | "limits" | "spend" | "unusual") => (): void => {
     window.location.hash = `#/budget/${section}`;
   };
   const tokenCount = tokensToday(status);
@@ -184,6 +194,7 @@ export function Dock({ api, onGo }: DockProps) {
         <DockButton tip={tokenCount === undefined ? "Tokens today" : `Tokens today · ${TOKEN_FORMAT.format(tokenCount)}`} label="Tokens today" onClick={goBudget("tokens")} icon={<><path d="M12 2 2 7l10 5 10-5-10-5Z" /><path d="m2 12 10 5 10-5" /><path d="m2 17 10 5 10-5" /></>} />
         <DockButton tip={weeklyLimitTip(status, usage.read.lastOk?.cap_state, now)} label="Weekly limit" onClick={goBudget("limits")} icon={<><rect x="3" y="4" width="18" height="18" rx="2" /><path d="M16 2v4M8 2v4M3 10h18" /></>} />
         <DockButton tip={costTip} label="Spend at API rates" onClick={goBudget("spend")} icon={API_RATES_ICON} />
+        <DockButton tip={unusual?.tip ?? "Unusual use · nothing open"} label={unusual === undefined ? "Unusual use" : `Unusual use, ${unusual.count} open`} onClick={goBudget("unusual")} badge={unusual?.count} badgeTone={unusual?.tone} icon={UNUSUAL_ICON} />
       </div>
       <div className="dock-end">
         <DockButton tip={`Theme · ${themeLabel(theme)}`} label={`Theme · ${themeLabel(theme)}`} disabled={preferences.prefs === undefined} onClick={nextTheme} icon={themeIcon(theme)} />
@@ -194,11 +205,11 @@ export function Dock({ api, onGo }: DockProps) {
   );
 }
 
-function DockButton({ tip, label, disabled, onClick, icon, badge }: { readonly tip: string; readonly label: string; readonly disabled?: boolean; readonly onClick: () => void; readonly icon: ReactNode; readonly badge?: number }) {
+function DockButton({ tip, label, disabled, onClick, icon, badge, badgeTone }: { readonly tip: string; readonly label: string; readonly disabled?: boolean; readonly onClick: () => void; readonly icon: ReactNode; readonly badge?: number; readonly badgeTone?: "attention" | "danger" }) {
   return (
     <button type="button" className={badge === undefined ? "dock-btn" : "dock-btn dock-btn-badge"} data-tip={tip} aria-label={label} disabled={disabled} onClick={onClick}>
       <Glyph className="dock-glyph">{icon}</Glyph>
-      {badge === undefined ? null : <span className="dock-badge">{badge}</span>}
+      {badge === undefined ? null : <span className="dock-badge" data-tone={badgeTone}>{badge}</span>}
     </button>
   );
 }
