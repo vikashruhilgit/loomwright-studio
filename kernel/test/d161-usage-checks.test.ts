@@ -13,6 +13,7 @@ import { localDay } from "../src/budget/internal.js";
 import {
   USAGE_CHECKS_FILE,
   checkUsageChecks,
+  clearAlert,
   isUsageChecksWrite,
   openAlerts,
   proposeUsageChecks,
@@ -190,6 +191,35 @@ describe("the other rules (D161)", () => {
     store.prepare("UPDATE sessions SET status = 'completed' WHERE id = 200").run();
     expect(runUsageChecks(store, at(60 * 30))).toEqual({ opened: 0, cleared: 0 });
     expect(alertSummaryOf(store)).toMatchObject({ open: 1, burning: 0 });
+  });
+
+  it("heavy session: one that ended days ago still opens once; the owner's Dismiss holds, never reopened by a later pass", () => {
+    session(500, "coordinator_wake", at(-3 * 24 * 60), 12_000_000, 60);
+    set({ every_minutes: 5, heavy_session: { max_tokens: 5_000_000 } });
+    expect(runUsageChecks(store, at(0))).toEqual({ opened: 1, cleared: 0 });
+    const [a] = openAlerts(store);
+    expect(a?.key).toBe("heavy_session:500");
+    store.transaction(() => clearAlert(store, a?.id as number, "owner_dismissed", at(1)));
+    expect(runUsageChecks(store, at(2))).toEqual({ opened: 0, cleared: 0 });
+    expect(runUsageChecks(store, at(60))).toEqual({ opened: 0, cleared: 0 });
+    expect(notifications()).toHaveLength(1);
+  });
+
+  it("a dismissed live alert stays cleared while its cause holds, and opens again only after the cause stopped and came back", () => {
+    for (let h = 2; h < 30; h++) session(300 + h, "owner_chat", new Date(T0 - h * 3_600_000), 100_000, 0.5);
+    session(400, "coordinator_wake", at(-10), 2_000_000, 10);
+    set({ every_minutes: 5, rate_spike: { multiple: 3, min_tokens_per_hour: 500_000 } });
+    runUsageChecks(store, at(0));
+    const [a] = openAlerts(store);
+    store.transaction(() => clearAlert(store, a?.id as number, "owner_dismissed", at(1)));
+    // Still spiking: the owner's Dismiss holds.
+    expect(runUsageChecks(store, at(5))).toEqual({ opened: 0, cleared: 0 });
+    // The spike passed: the key is released.
+    expect(runUsageChecks(store, at(70))).toEqual({ opened: 0, cleared: 0 });
+    expect(store.prepare("SELECT released_at FROM usage_alerts WHERE id = ?").pluck().get(a?.id)).toBe(at(70).toISOString());
+    // A new spike opens a new alert.
+    session(401, "coordinator_wake", at(75), 3_000_000, 15);
+    expect(runUsageChecks(store, at(80))).toEqual({ opened: 1, cleared: 0 });
   });
 
   it("overhead share: today's wakes, checks and messages over the owner's percent", () => {

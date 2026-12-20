@@ -601,3 +601,14 @@ describe("D140: relays of a decided card, several-lane relay cards and deferred 
     expect(AUDIT_SENTENCES.approval_notice_released!({ id: 233, skipped: "escalated" }, r)).toContain("no second notice");
   });
 });
+
+describe("D161's usage-check sentences", () => {
+  it("say the owner's setting, an alert opened (nothing stopped), and why one cleared", () => {
+    expect(auditSentence("usage_checks_set", { checks: { every_minutes: 5 } }, refs())).toBe("You set the usage checks (config/usage-checks.json).");
+    expect(auditSentence("usage_checks_set", { checks: null }, refs())).toBe("You turned the usage checks off; none runs.");
+    expect(auditSentence("usage_alert_opened", { alert: 4, rule: "repeat_wake", key: "repeat_wake:3:state L7 stalled" }, refs())).toBe("A usage check (repeat_wake) found unusual use and opened an alert; nothing was stopped.");
+    expect(auditSentence("usage_alert_cleared", { alert: 4, by: "owner_dismissed" }, refs())).toBe("An unusual-use alert cleared: you dismissed it.");
+    expect(auditSentence("usage_alert_cleared", { alert: 4, by: "owner_muted" }, refs())).toBe("An unusual-use alert cleared: you muted its rule.");
+    expect(auditSentence("usage_alert_cleared", { alert: 4, by: "cause_stopped" }, refs())).toBe("An unusual-use alert cleared: its cause stopped.");
+  });
+});

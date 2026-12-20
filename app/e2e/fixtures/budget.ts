@@ -353,14 +353,12 @@ export function budgetFixture(options: BudgetFixtureOptions = {}): BudgetFixture
   const routes: Partial<Record<RouteKey, FixtureRoute>> = {
     "GET /status": () => ({ status: 200, body: cannedStatus({ cap_state: [{ account: statusAccount, provider: "subscription-token", limits: [] }] }) }),
     "GET /budget/usage": usage,
-    ...(unusual
-      ? {
-          "GET /budget/alerts": () => ({
-            status: 200,
-            body: { setting: { state: "set", checks: { every_minutes: 5, repeat_wake: { times: 3, within_minutes: 30 } } }, proposal: { checks: { every_minutes: 5 }, basis: [], sessions_read: 0 }, alerts: [alert], recent: [] } satisfies UsageAlertsResponse,
-          }),
-        }
-      : {}),
+    // D161: with `unusual`, one open alert; otherwise the kernel reads as one older than D161 (the section is left out,
+    // so every other spec's screen is as it was).
+    "GET /budget/alerts": () =>
+      unusual
+        ? { status: 200, body: { setting: { state: "set", checks: { every_minutes: 5, repeat_wake: { times: 3, within_minutes: 30 } } }, proposal: { checks: { every_minutes: 5 }, basis: [], sessions_read: 0 }, alerts: [alert], recent: [] } satisfies UsageAlertsResponse }
+        : { status: 404, body: { error: "not_found" } },
     "GET /audit": audit,
     "GET /agents": () => ({ status: 200, body: { agents: ROSTER } }),
     "GET /playbooks": () => ({ status: 200, body: { playbooks: PLAYBOOKS } }),

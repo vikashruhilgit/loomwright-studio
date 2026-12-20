@@ -23,7 +23,8 @@
 //
 // An alert clears only when the owner acts on it (Dismiss, or Mute this rule) or its cause stops, never by age: a live
 // rule's alert (`repeat_wake`, `idle_burn`, `rate_spike`) clears when a pass finds its condition no longer holds; a
-// heavy session or a day's overhead share is a fact that does not stop, so only the owner clears it.
+// heavy session or a day's overhead share is a fact that does not stop, so only the owner clears it. The owner's Dismiss or
+// Mute holds for its key: a fact never reopens, a live rule's key only after a pass found its cause gone.
 
 import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -315,13 +316,13 @@ export interface Finding {
 const fmt = (n: number): string => Math.round(n).toLocaleString("en-US");
 
 function heavySessions(store: Store, c: NonNullable<UsageChecks["heavy_session"]>, now: Date): Finding[] {
+  // Every session with use in the week, however long ago it ended: a heavy session is a fact the owner sees once and
+  // clears; one the owner already cleared is not opened again (`runUsageChecks`).
   const week = weekSessions(store, now);
   const byReason = new Map<string, number[]>();
   for (const s of week) byReason.set(s.reason, [...(byReason.get(s.reason) ?? []), s.counted]);
-  const since = new Date(now.getTime() - 24 * HOUR_MS).toISOString();
   const out: Finding[] = [];
   for (const s of week) {
-    if (s.last_at < since && s.status !== "running" && s.status !== "starting") continue;
     const peers = byReason.get(s.reason) ?? [];
     const p90 = peers.length >= MIN_SESSIONS_FOR_P90 ? quantile(peers, 0.9) : undefined;
     const overP90 = c.p90_multiple !== undefined && p90 !== undefined && p90 > 0 && s.counted > p90 * c.p90_multiple;
@@ -528,6 +529,7 @@ export interface UsageAlertRow {
   readonly updated_at: string;
   readonly cleared_at: string | null;
   readonly cleared_by: string | null;
+  readonly released_at: string | null;
 }
 
 export const openAlerts = (store: Store): UsageAlertRow[] => store.prepare<[], UsageAlertRow>("SELECT * FROM usage_alerts WHERE status = 'open' ORDER BY id DESC").all();
@@ -553,9 +555,16 @@ export function runUsageChecks(store: Store, now: Date): { readonly opened: numb
     // A setting written without its clearing (killed between the two) is settled here.
     if (setting.state !== "invalid") cleared += clearInactive(store, setting, now);
     const open = new Map(openAlerts(store).map((a) => [a.key, a]));
-    const found = new Set<string>();
+    const found = new Set<string>(findings.map((f) => f.key));
+    // The owner's Dismiss or Mute holds for its key: a fact rule's key never reopens; a live rule's key reopens only
+    // after a pass found its cause gone (`released_at`), so a dismissed alert does not come back while nothing changed.
+    const held = new Set<string>();
+    for (const c of store.prepare<[], UsageAlertRow>("SELECT * FROM usage_alerts WHERE status = 'cleared' AND cleared_by IN ('owner_dismissed', 'owner_muted') AND released_at IS NULL").all()) {
+      if ((LIVE_RULES as readonly string[]).includes(c.rule) && !found.has(c.key)) store.prepare("UPDATE usage_alerts SET released_at = ? WHERE id = ?").run(at, c.id);
+      else held.add(c.key);
+    }
     for (const f of findings) {
-      found.add(f.key);
+      if (held.has(f.key) && !open.has(f.key)) continue;
       const evidence = JSON.stringify(f.evidence);
       const was = open.get(f.key);
       if (was !== undefined) {

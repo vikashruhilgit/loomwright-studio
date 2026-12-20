@@ -100,6 +100,7 @@ export const PHASE_7_EXIT_ROUTE_KEYS = [
   "PUT /memory/file",
   // Budget & audit.
   "GET /budget/usage",
+  "GET /budget/alerts",
   "GET /audit",
   // Integrations.
   "GET /connectors",
@@ -235,6 +236,7 @@ export function phase7ExitFixture(init: Phase7ExitInit = {}): Phase7ExitFixture 
     "PUT /memory/file": m("PUT /memory/file"),
     // Budget & audit.
     "GET /budget/usage": b("GET /budget/usage"),
+    "GET /budget/alerts": b("GET /budget/alerts"),
     "GET /audit": b("GET /audit"),
     // Integrations.
     "GET /connectors": i("GET /connectors"),
