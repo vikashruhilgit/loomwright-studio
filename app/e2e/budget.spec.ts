@@ -577,7 +577,7 @@ test("D143: Usage limits shows the account in use with plain window names and pa
   await screenshots(page, "limits", testInfo);
 });
 
-test("D161: the Dock's Unusual use badge counts the open alert and opens the section, whose row carries its evidence and links to the session", async () => {
+test("D161: the Dock's Unusual use badge counts the open alert and opens the section, whose row carries its evidence and links to the session", async ({}, testInfo) => {
   const { page } = await openPopulated({ unusual: true });
   const dock = page.getByRole("button", { name: "Unusual use, 1 open" });
   await expect(dock).toHaveAttribute("data-tip", 'Unusual use · "state L7 stalled" woke the coordinator 9 times with nothing changing');
@@ -587,7 +587,16 @@ test("D161: the Dock's Unusual use badge counts the open alert and opens the sec
   const row = byId(page, "budget-unusual-row");
   await expect(row).toHaveCount(1);
   await expect(row).toContainText('key "state L7 stalled"');
-  await expect(row).toContainText("3,960,000 tokens, ≈$7.20 at API rates");
+  await expect(row).toContainText("3.96M tokens · ≈$7.20 at API rates");
+  // D164: the section's checks are setting rows the owner edits in place, with the wake limit under Repeating wake.
+  await expect(byId(page, "budget-check-repeat_wake")).toBeVisible();
+  await expect(byId(page, "budget-wake-stop")).toBeVisible();
+  await page.setViewportSize({ width: 1280, height: 2200 });
+  for (const theme of THEMES) {
+    await setTheme(page, theme);
+    await settle(page);
+    await page.locator("#budget-unusual").screenshot({ path: testInfo.outputPath(`budget-unusual-${theme}.png`), animations: "disabled" });
+  }
   await row.getByRole("button", { name: "Open session" }).click();
   expect(await page.evaluate(() => window.location.hash)).toBe("#/sessions/920");
 });

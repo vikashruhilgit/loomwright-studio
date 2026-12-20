@@ -357,8 +357,10 @@ export function budgetFixture(options: BudgetFixtureOptions = {}): BudgetFixture
     // so every other spec's screen is as it was).
     "GET /budget/alerts": () =>
       unusual
-        ? { status: 200, body: { setting: { state: "set", checks: { every_minutes: 5, repeat_wake: { times: 3, within_minutes: 30 } } }, proposal: { checks: { every_minutes: 5 }, basis: [], sessions_read: 0 }, alerts: [alert], recent: [] } satisfies UsageAlertsResponse }
+        ? { status: 200, body: { setting: { state: "set", checks: { every_minutes: 5, heavy_session: { p90_multiple: 3, max_tokens: 5_600_000 }, repeat_wake: { times: 3, within_minutes: 30 }, overhead_share: { percent: 50, min_tokens: 1_800_000 }, rate_spike: { multiple: 3, min_tokens_per_hour: 4_500_000 } } }, proposal: { checks: { every_minutes: 5 }, basis: [], sessions_read: 0 }, alerts: [alert], recent: [] } satisfies UsageAlertsResponse }
         : { status: 404, body: { error: "not_found" } },
+    // D162: with `unusual`, the owner's repeat-wake limit is set to 5.
+    "GET /automate/wake-stop": () => (unusual ? { status: 200, body: { setting: { state: "set", times: 5 } } } : { status: 404, body: { error: "not_found" } }),
     "GET /audit": audit,
     "GET /agents": () => ({ status: 200, body: { agents: ROSTER } }),
     "GET /playbooks": () => ({ status: 200, body: { playbooks: PLAYBOOKS } }),

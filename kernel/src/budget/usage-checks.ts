@@ -265,7 +265,7 @@ export function proposeUsageChecks(store: Store, now: Date): UsageChecksProposal
     basis.push({ rule: "heavy_session", basis: `${sessions.length} sessions this week; the 99th percentile used ${p99.toLocaleString("en-US")} tokens` });
   }
   checks.repeat_wake = { times: 3, within_minutes: 30 };
-  basis.push({ rule: "repeat_wake", basis: "three wakes of one key in 30 minutes with the run's lanes unchanged" });
+  basis.push({ rule: "repeat_wake", basis: "a starting value, not sized from your week" });
   const days = store
     .prepare<[string], number>("SELECT SUM(counted_tokens) FROM budget WHERE day >= ? GROUP BY day")
     .pluck()

@@ -1,17 +1,20 @@
 // Budget & audit's "Unusual use" section (D161), `#/budget/unusual`: the kernel's open usage alerts, each with its
-// evidence and the owner's actions, and the owner's checks. The checks are the owner's: with none set the section shows
-// Wright's draft from the owner's own week and "Use these" saves it as the owner's file (`PUT /budget/usage-checks`).
+// evidence and the owner's actions, and the owner's checks. The checks are the owner's: with none set the rows hold
+// Wright's draft from the owner's own week, marked as proposed, and "Turn these on" saves them as the owner's file
+// (`PUT /budget/usage-checks`). D164: each check is one setting row (D139) whose numbers the owner edits in place, the
+// repeat-wake limit (D162) sits under the rule it answers, and the explanation is behind About (D130).
 // Nothing here stops anything: "Pause the run" opens the run's Lanes page, where the owner's Stop is.
-import { useCallback, useEffect, useRef, useState } from "react";
-import type { StudioBridge, UsageAlert, UsageAlertsResponse, WakeStopResponse } from "../../api/contract";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { StudioBridge, UsageAlert, UsageAlertsResponse, UsageChecks, UsageRule, WakeStopResponse } from "../../api/contract";
+import { Badge } from "../../components/Badge/Badge";
 import { Button } from "../../components/Button/Button";
 import { TextField } from "../../components/Input/Input";
 import { dateTimeText } from "../../components/format";
 import { formatEstimate } from "../../components/formatEstimate";
-import { BUDGET_TEST_IDS as IDS, formatTokens, usageRuleLabel, usageRuleLine } from "./model";
+import { About, SettingRow } from "../loomwright/parts";
+import { BUDGET_TEST_IDS as IDS, usageRuleLabel } from "./model";
+import { USAGE_FIELDS, USAGE_RULE_ORDER, checksFromDraft, compactNumbersIn, compactTokens, draftFromChecks, readRule, RULE_MEANING, sameDraft, type UsageDraft } from "./usage-form";
 import { send } from "./useUsage";
-
-const RULE_ORDER = ["heavy_session", "repeat_wake", "overhead_share", "idle_burn", "rate_spike"] as const;
 
 function alertTime(iso: string): string {
   const at = new Date(iso);
@@ -19,6 +22,20 @@ function alertTime(iso: string): string {
 }
 
 const CLEARED_BY: Readonly<Record<string, string>> = { owner_dismissed: "dismissed", owner_muted: "rule muted", cause_stopped: "cause stopped" };
+
+const ABOUT = (
+  <>
+    <p>
+      Studio's kernel runs these checks on your numbers, with no model involved. An alert opens here, as the badge on the dock&apos;s Budget group, and as a
+      notification. It clears when you act on it or when its cause stops, never just with time.
+    </p>
+    <p>An alert never stops, pauses or kills anything. To stop a run, use Pause the run on the alert, which opens the run's Lanes page.</p>
+    <p>
+      Overhead is the tokens spent on coordinator wakes, Manager checks and messages between sessions, as opposed to the work itself. Your checks are kept in
+      config/usage-checks.json and the wake limit in config/wake-stop.json, in Studio&apos;s data folder, where you can read them.
+    </p>
+  </>
+);
 
 /** `refreshKey`: the screen's last usage answer; each new one (a live read, the kernel back) reads the alerts again. */
 export function UnusualUse({ api, refreshKey }: { readonly api: StudioBridge; readonly refreshKey: unknown }) {
@@ -53,7 +70,7 @@ export function UnusualUse({ api, refreshKey }: { readonly api: StudioBridge; re
     setBusy(true);
     void send(api, { method, path, ...(body === undefined ? {} : { body }) }).then((reply) => {
       setBusy(false);
-      if (reply.kind !== "ok") setNotice("The kernel didn't take that. Nothing changed.");
+      if (reply.kind !== "ok") setNotice(reply.kind === "refused" && typeof reply.message === "string" ? `The kernel didn't take that: ${reply.message}. Nothing changed.` : "The kernel didn't take that. Nothing changed.");
       load();
     });
   };
@@ -62,53 +79,44 @@ export function UnusualUse({ api, refreshKey }: { readonly api: StudioBridge; re
   if (absent || (data === undefined && notice === null)) return null;
   const setting = data?.setting;
   const alerts = data?.alerts ?? [];
+  const set = setting?.state === "set" && setting.checks !== null ? setting.checks : null;
+  const burning = alerts.filter((a) => a.severity === "burning").length;
+  const status =
+    setting === undefined
+      ? null
+      : setting.state === "invalid"
+      ? `Your usage checks file can't be read (${setting.reason ?? "invalid"}), so no check runs. Save the checks below to replace it.`
+      : set === null
+      ? "Off. No checks are set, so none runs."
+      : alerts.length === 0
+      ? `On, every ${set.every_minutes} min. Nothing unusual right now.`
+      : `On, every ${set.every_minutes} min. ${alerts.length} open${burning > 0 ? `, ${burning} burning now` : ""}.`;
   return (
-    <section className="budget-blk" aria-labelledby="budget-unusual-h" id="budget-unusual" data-testid={IDS.unusual}>
-      <div className="budget-sech">
+    <section className="budget-blk budget-unusual" aria-labelledby="budget-unusual-h" id="budget-unusual" data-testid={IDS.unusual}>
+      <div className="budget-sech budget-unusual-head">
         <h2 className="budget-label" id="budget-unusual-h" tabIndex={-1}>
           Unusual use
         </h2>
+        <About testId="budget-unusual-about">{ABOUT}</About>
       </div>
+      {status === null ? null : (
+        <p className="budget-unusual-state" data-state={set === null ? "off" : alerts.length > 0 ? "alerts" : "on"} data-testid={IDS.unusualNone}>
+          {status}
+        </p>
+      )}
       {notice === null ? null : (
         <p className="budget-notice" data-tone="danger" role="alert" data-testid={IDS.unusualNotice}>
           {notice}
         </p>
       )}
-      {data === undefined ? null : alerts.length === 0 ? (
-        <p className="budget-cap" data-testid={IDS.unusualNone}>
-          {setting?.state === "set" ? "Nothing unusual right now." : setting?.state === "invalid" ? `Your usage checks file can't be read (${setting.reason ?? "invalid"}), so no check runs.` : "No usage checks are set, so none runs."}
-        </p>
-      ) : (
-        <ul className="budget-alerts">
+      {alerts.length === 0 ? null : (
+        <ul className="budget-alerts" aria-label="Open alerts">
           {alerts.map((a) => (
             <AlertRow key={a.id} alert={a} busy={busy} onDismiss={() => act(`/budget/alerts/${a.id}/dismiss`, "POST")} onMute={() => act(`/budget/alerts/${a.id}/mute`, "POST")} />
           ))}
         </ul>
       )}
-      {data === undefined ? null : setting?.state === "set" && setting.checks !== null ? (
-        <p className="budget-cap">
-          {"Your checks, every "}
-          {setting.checks.every_minutes}
-          {" min: "}
-          {RULE_ORDER.filter((r) => setting.checks?.[r] !== undefined)
-            .map((r) => `${usageRuleLabel(r)}${setting.checks?.muted?.includes(r) === true ? " (muted)" : ""}: ${usageRuleLine(r, setting.checks?.[r])}`)
-            .join(" · ") || "no rule"}
-          {". Alerts never stop anything."}
-        </p>
-      ) : (
-        <div className="budget-proposal" data-testid={IDS.unusualProposal}>
-          <p className="budget-cap">{`Wright's draft from your last 7 days (${data.proposal.sessions_read} sessions). Nothing runs until you save it; edit config/usage-checks.json after to change any value.`}</p>
-          <ul className="budget-cap">
-            {data.proposal.basis.map((b) => (
-              <li key={b.rule}>{`${usageRuleLabel(b.rule)}: ${usageRuleLine(b.rule, data.proposal.checks[b.rule])} (${b.basis})`}</li>
-            ))}
-          </ul>
-          <Button size="row" variant="secondary" disabled={busy} onClick={() => act("/budget/usage-checks", "PUT", { checks: data.proposal.checks })} data-testid={IDS.unusualUse}>
-            Use these
-          </Button>
-        </div>
-      )}
-      <WakeStop api={api} />
+      {data === undefined ? null : <Checks data={data} busy={busy} onSave={(checks) => act("/budget/usage-checks", "PUT", { checks })} api={api} />}
       {data === undefined || data.recent.length === 0 ? null : (
         <p className="budget-cap">
           {"Cleared lately: "}
@@ -122,34 +130,146 @@ export function UnusualUse({ api, refreshKey }: { readonly api: StudioBridge; re
   );
 }
 
+/** The five checks as setting rows: the owner's numbers when set, else Wright's draft, marked proposed (D4). */
+function Checks({ data, busy, onSave, api }: { readonly data: UsageAlertsResponse; readonly busy: boolean; readonly onSave: (checks: UsageChecks | null) => void; readonly api: StudioBridge }) {
+  const stored = data.setting.state === "set" ? data.setting.checks : null;
+  const base: UsageChecks = stored ?? data.proposal.checks;
+  const origin = useMemo(() => draftFromChecks(base), [base]);
+  const [draft, setDraft] = useState<UsageDraft>(origin);
+  // A new read of the stored checks (a save, a mute) resets the boxes to it.
+  useEffect(() => setDraft(origin), [origin]);
+  const proposed = stored === null;
+  const basis = new Map(data.proposal.basis.map((b) => [b.rule, b.basis]));
+  const dirty = !sameDraft(draft, origin);
+  const built = checksFromDraft(draft, base);
+  const muted = new Set(stored?.muted ?? []);
+  const edit = (rule: UsageRule, key: string, text: string): void => setDraft((d) => ({ ...d, [rule]: { ...d[rule], [key]: text } }));
+  const unmute = (rule: UsageRule): void => {
+    if (stored === null) return;
+    const rest = (stored.muted ?? []).filter((r) => r !== rule);
+    const { muted: _drop, ...without } = stored;
+    onSave(rest.length > 0 ? { ...without, muted: rest } : without);
+  };
+
+  return (
+    <div className="budget-checks" data-testid={proposed ? IDS.unusualProposal : "budget-unusual-checks"}>
+      <p className="budget-checks-head">
+        {proposed ? (
+          <>
+            <Badge tone="accent">proposed</Badge>
+            {` Wright's draft from your last 7 days (${data.proposal.sessions_read} sessions): Studio would alert you when any of these happens. Change any number, then turn them on.`}
+          </>
+        ) : (
+          "Studio alerts you when any of these happens. Empty a rule's boxes to turn it off."
+        )}
+      </p>
+      <div className="budget-checks-rows">
+        {USAGE_RULE_ORDER.map((rule) => {
+          const read = readRule(rule, draft[rule]);
+          const why = basis.get(rule);
+          const isMuted = muted.has(rule);
+          return (
+            <div key={rule} className="budget-check-wrap">
+              <SettingRow
+                title={usageRuleLabel(rule)}
+                testId={`budget-check-${rule}`}
+                state={read.value === undefined ? "off" : isMuted ? "muted" : "on"}
+                status={
+                  <p className="budget-check-now">
+                    {isMuted ? (
+                      <>
+                        {"Muted. "}
+                        <button type="button" className="loomwright-inline-action" disabled={busy} onClick={() => unmute(rule)} data-testid={`budget-check-${rule}-unmute`}>
+                          Unmute
+                        </button>
+                        {" · "}
+                      </>
+                    ) : null}
+                    {read.value === undefined && Object.keys(read.errors).length === 0 ? "Off. Fill in a value to turn it on." : RULE_MEANING[rule]}
+                    {proposed && why !== undefined ? <span className="budget-check-basis">{`Your week: ${compactNumbersIn(why)}.`}</span> : null}
+                  </p>
+                }
+                control={
+                  <div className="loomwright-setting-pair budget-check-fields">
+                    {USAGE_FIELDS[rule].map((f) => (
+                      <span key={f.key} className="loomwright-setting-unit">
+                        <TextField
+                          label={f.label}
+                          inputMode="decimal"
+                          autoComplete="off"
+                          value={draft[rule][f.key] ?? ""}
+                          error={read.errors[f.key]}
+                          onChange={(e) => edit(rule, f.key, e.target.value)}
+                          data-testid={`budget-check-${rule}-${f.key}`}
+                        />
+                        <span aria-hidden="true">{f.unit}</span>
+                      </span>
+                    ))}
+                  </div>
+                }
+              />
+              {rule === "repeat_wake" ? <WakeStop api={api} /> : null}
+            </div>
+          );
+        })}
+      </div>
+      <div className="budget-checks-actions">
+        {proposed ? (
+          <Button variant="primary" disabled={busy || built === undefined} onClick={() => built !== undefined && onSave(built)} data-testid={IDS.unusualUse}>
+            Turn these on
+          </Button>
+        ) : (
+          <>
+            <Button variant="primary" disabled={busy || !dirty || built === undefined} onClick={() => built !== undefined && onSave(built)} data-testid="budget-unusual-save">
+              Save changes
+            </Button>
+            {dirty ? (
+              <Button variant="ghost" disabled={busy} onClick={() => setDraft(origin)} data-testid="budget-unusual-discard">
+                Discard
+              </Button>
+            ) : null}
+            <span className="budget-spacer" />
+            <Button variant="ghost" disabled={busy} onClick={() => onSave(null)} data-testid="budget-unusual-off">
+              Turn all checks off
+            </Button>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
 function AlertRow({ alert, busy, onDismiss, onMute }: { readonly alert: UsageAlert; readonly busy: boolean; readonly onDismiss: () => void; readonly onMute: () => void }) {
   const ev = alert.evidence;
   const session = ev?.sessions.at(-1);
   const estimate = ev === null || ev.cost_usd === null ? null : formatEstimate(ev.cost_usd);
   const lanes = alert.workspace_id === null || ev?.run_id === undefined ? null : `#/loomwright/${alert.workspace_id}/lanes?run=${encodeURIComponent(ev.run_id)}`;
+  const burning = alert.severity === "burning";
   return (
     <li className="budget-alert" data-testid={IDS.unusualRow} data-rule={alert.rule} data-severity={alert.severity}>
       <div className="budget-alert-head">
-        <span className="budget-alert-sev">{alert.severity === "burning" ? "Burning now" : "Unusual"}</span>
+        <Badge tone={burning ? "danger" : "attention"}>{burning ? "Burning now" : "Unusual"}</Badge>
         <span className="budget-alert-title">{alert.title}</span>
+        <span className="budget-alert-meta">
+          {ev === null ? null : `${compactTokens(ev.tokens)} tokens${estimate === null ? "" : ` · ${estimate}`}`}
+        </span>
       </div>
       <p className="budget-cap">
         {usageRuleLabel(alert.rule)}
         {" · since "}
         {alertTime(alert.opened_at)}
-        {ev === null ? null : ` · ${formatTokens(ev.tokens)} tokens${estimate === null ? "" : `, ${estimate}`}`}
         {ev?.wake_key === undefined ? null : ` · key "${ev.wake_key}"`}
       </p>
-      {ev === null ? null : <p className="budget-cap">{`${ev.detail}. Rule: ${ev.threshold}.${ev.sessions.length > 0 ? ` Sessions: ${ev.sessions.slice(-12).join(", ")}${ev.sessions.length > 12 ? " …" : ""}.` : ""}`}</p>}
+      {ev === null ? null : <p className="budget-cap">{`${compactNumbersIn(ev.detail)}. Rule: ${compactNumbersIn(ev.threshold)}.${ev.sessions.length > 0 ? ` Sessions: ${ev.sessions.slice(-12).join(", ")}${ev.sessions.length > 12 ? " …" : ""}.` : ""}`}</p>}
       <div className="budget-alert-actions">
+        {lanes === null ? null : (
+          <Button size="row" variant="secondary" onClick={() => { window.location.hash = lanes; }}>
+            Pause the run
+          </Button>
+        )}
         {session === undefined ? null : (
           <Button size="row" variant="ghost" onClick={() => { window.location.hash = `#/sessions/${session}`; }}>
             Open session
-          </Button>
-        )}
-        {lanes === null ? null : (
-          <Button size="row" variant="ghost" onClick={() => { window.location.hash = lanes; }}>
-            Pause the run
           </Button>
         )}
         <Button size="row" variant="ghost" disabled={busy} onClick={onMute}>
@@ -166,11 +286,11 @@ function AlertRow({ alert, busy, onDismiss, onMute }: { readonly alert: UsageAle
 /**
  * D162: the owner's limit on a repeating coordinator wake (`config/wake-stop.json`): after this many wakes of one key
  * with the run unchanged, the kernel stops waking for it and says so once. Off (no file) is no limit. Hidden for a
- * kernel older than D162.
+ * kernel older than D162. D164: one setting row under Repeating wake, with Save beside its box while it differs.
  */
 function WakeStop({ api }: { readonly api: StudioBridge }) {
   const [setting, setSetting] = useState<WakeStopResponse["setting"] | undefined>(undefined);
-  const [draft, setDraft] = useState("3");
+  const [draft, setDraft] = useState("");
   const [note, setNote] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -179,7 +299,7 @@ function WakeStop({ api }: { readonly api: StudioBridge }) {
     void send<WakeStopResponse>(api, { method: "GET", path: "/automate/wake-stop" }).then((reply) => {
       if (!live || reply.kind !== "ok") return;
       setSetting(reply.body.setting);
-      if (reply.body.setting.times !== null) setDraft(String(reply.body.setting.times));
+      setDraft(reply.body.setting.times === null ? "" : String(reply.body.setting.times));
     });
     return () => {
       live = false;
@@ -193,39 +313,58 @@ function WakeStop({ api }: { readonly api: StudioBridge }) {
       setBusy(false);
       if (reply.kind === "ok") {
         setSetting(reply.body.setting);
+        setDraft(reply.body.setting.times === null ? "" : String(reply.body.setting.times));
         setNote(null);
       } else setNote(reply.kind === "refused" ? (reply.message ?? reply.error) : "The kernel didn't take that. Nothing changed.");
     });
   };
   const n = Number(draft);
-  const valid = Number.isInteger(n) && n >= 2 && n <= 100;
+  const valid = draft.trim() !== "" && Number.isInteger(n) && n >= 2 && n <= 100;
+  const changed = draft.trim() !== (setting.times === null ? "" : String(setting.times));
   return (
-    <div className="budget-wake-stop" data-testid={IDS.wakeStop}>
-      <p className="budget-cap" data-testid={IDS.wakeStopState}>
-        {setting.state === "invalid"
-          ? `Repeating wakes: your limit file can't be read (${setting.reason ?? "invalid"}), so there is no limit. Save a count, or No limit to remove the file.`
-          : setting.times === null
-          ? "Repeating wakes: no limit. A key that keeps waking a run's coordinator with nothing changing goes on waking it."
-          : `Repeating wakes: after ${setting.times} wakes of one key with the run unchanged, the kernel stops waking for it and tells you once.`}
-      </p>
-      <TextField
-        label="Stop after (wakes, 2 to 100)"
-        inputMode="numeric"
-        autoComplete="off"
-        value={draft}
-        error={draft === "" || valid ? undefined : "A whole number from 2 to 100"}
-        onChange={(e) => setDraft(e.target.value)}
-        data-testid={IDS.wakeStopInput}
-      />
-      <Button size="row" variant="secondary" disabled={busy || !valid} onClick={() => save(n)} data-testid={IDS.wakeStopSave}>
-        Save
-      </Button>
-      {setting.state === "unset" ? null : (
-        <Button size="row" variant="ghost" disabled={busy} onClick={() => save(null)} data-testid={IDS.wakeStopOff}>
-          No limit
-        </Button>
-      )}
+    <SettingRow
+      title="Stop a repeating wake"
+      testId={IDS.wakeStop}
+      state={setting.state}
+      status={
+        <p className="budget-check-now" data-testid={IDS.wakeStopState}>
+          {setting.state === "invalid"
+            ? `Your limit file can't be read (${setting.reason ?? "invalid"}), so there is no limit. Save a count, or `
+            : setting.times === null
+            ? "No limit: a key that keeps waking a run with nothing changing goes on waking it."
+            : "The kernel stops waking for a key after this many wakes with the run unchanged, and tells you once. "}
+          {setting.state === "unset" ? null : (
+            <button type="button" className="loomwright-inline-action" disabled={busy} onClick={() => save(null)} data-testid={IDS.wakeStopOff}>
+              {setting.state === "invalid" ? "remove the file" : "No limit"}
+            </button>
+          )}
+          {setting.state === "invalid" ? "." : null}
+        </p>
+      }
+      control={
+        <span className="budget-check-fields budget-wake-stop-control">
+          <span className="loomwright-setting-unit">
+          <TextField
+            label="Stop after this many wakes, 2 to 100"
+            inputMode="numeric"
+            autoComplete="off"
+            placeholder="off"
+            value={draft}
+            error={draft.trim() === "" || valid ? undefined : "A whole number, 2 to 100"}
+            onChange={(e) => setDraft(e.target.value)}
+            data-testid={IDS.wakeStopInput}
+          />
+          <span aria-hidden="true">wakes</span>
+          </span>
+          {changed ? (
+            <Button size="standalone" variant="secondary" disabled={busy || !valid} onClick={() => save(n)} data-testid={IDS.wakeStopSave}>
+              Save
+            </Button>
+          ) : null}
+        </span>
+      }
+    >
       {note === null ? null : <p className="budget-cap">{note}</p>}
-    </div>
+    </SettingRow>
   );
 }
