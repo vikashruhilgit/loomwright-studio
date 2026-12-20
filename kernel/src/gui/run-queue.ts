@@ -30,6 +30,7 @@ import { LANE_WATCHDOG_ACTIONS, MAX_WATCHDOG_MINUTES, MIN_WATCHDOG_MINUTES, isWa
 import type { LaneWatchdogSetting } from "../loomwright/lane-watchdog.js";
 import { MAX_LANES_AT_ONCE, isLaneLimit, laneSlotsView, writeLaneLimit } from "../automate/lane-slots.js";
 import type { GuiPart } from "./types.js";
+import { MAX_WAKE_STOP_TIMES, MIN_WAKE_STOP_TIMES, readWakeStop, writeWakeStop } from "../loomwright/wake-stop.js";
 
 function isBodyObject(body: unknown): body is Record<string, unknown> {
   return typeof body === "object" && body !== null && !Array.isArray(body);
@@ -74,6 +75,18 @@ function watchdogBody(setting: LaneWatchdogSetting): Record<string, unknown> {
 }
 
 /** `PUT /automate/lane-watchdog {after_minutes, action} | {setting: null}`: 200 the setting as read back, or 400 `invalid_body`. */
+/** `PUT /automate/wake-stop {times}` (or `{times: null}`: no limit): 200 the setting; 400 a bad body. */
+async function wakeStopRoute(req: ContributedRouteRequest): Promise<ContributedRouteResponse> {
+  const body = req.body;
+  if (!isBodyObject(body) || Object.keys(body).length !== 1 || !("times" in body)) return { status: 400, body: { error: "invalid_body", message: `the body is {times}: a whole number from ${MIN_WAKE_STOP_TIMES} to ${MAX_WAKE_STOP_TIMES}, or null for no limit` } };
+  try {
+    return { status: 200, body: { setting: writeWakeStop(req.store, body.times === null ? null : { times: body.times as number }, req.now()) } };
+  } catch (err) {
+    if (err instanceof RangeError) return { status: 400, body: { error: "invalid_body", message: err.message } };
+    throw err;
+  }
+}
+
 async function watchdogRoute(req: ContributedRouteRequest): Promise<ContributedRouteResponse> {
   const body = req.body;
   const reset = isBodyObject(body) && Object.keys(body).length === 1 && "setting" in body && body.setting === null;
@@ -123,6 +136,9 @@ export const runQueueRoutes: readonly ContributedRoute[] = Object.freeze([
   { method: "PUT", path: "/automate/lane-watchdog", handler: watchdogRoute },
   { method: "GET", path: "/automate/lane-limit", handler: async (req: ContributedRouteRequest) => ({ status: 200, body: laneSlotsView(req.store) }) },
   { method: "PUT", path: "/automate/lane-limit", handler: laneLimitRoute },
+  // D162: the owner's limit on a repeating coordinator wake.
+  { method: "GET", path: "/automate/wake-stop", handler: async (req: ContributedRouteRequest) => ({ status: 200, body: { setting: readWakeStop(req.store.dataDir) } }) },
+  { method: "PUT", path: "/automate/wake-stop", handler: wakeStopRoute },
 ]);
 
 /** The run-queue part (lq1): one read and three owner writes, D87's lane watchdog read and owner write, and D119's lane limit read and owner write; no tool, no handler. */

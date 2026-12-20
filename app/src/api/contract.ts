@@ -94,7 +94,8 @@ export type RouteOrigin =
   | "d148"
   | "d151"
   | "d156"
-  | "d161";
+  | "d161"
+  | "d162";
 
 export interface ContractRoute {
   readonly method: HttpMethod;
@@ -226,6 +227,8 @@ export const CONTRACT_ROUTES: readonly ContractRoute[] = Object.freeze([
   { method: "PUT", path: "/budget/usage-checks", origin: "d161" },
   { method: "POST", path: "/budget/alerts/:id/dismiss", origin: "d161" },
   { method: "POST", path: "/budget/alerts/:id/mute", origin: "d161" },
+  { method: "GET", path: "/automate/wake-stop", origin: "d162" },
+  { method: "PUT", path: "/automate/wake-stop", origin: "d162" },
   { method: "GET", path: "/settings", origin: "p7-item-08" },
   { method: "PUT", path: "/settings/auth-provider", origin: "d42" },
   { method: "PUT", path: "/settings/runs-auth-provider", origin: "lq8" },
@@ -2077,6 +2080,11 @@ export interface UsageAlert {
   readonly cleared_by: "owner_dismissed" | "owner_muted" | "cause_stopped" | null;
 }
 
+/** `GET`/`PUT /automate/wake-stop` (D162): the owner's limit on a repeating coordinator wake; no file, no limit. */
+export interface WakeStopResponse {
+  readonly setting: { readonly state: "set" | "unset" | "invalid"; readonly times: number | null; readonly reason?: string };
+}
+
 /** `GET /budget/alerts` (D161). */
 export interface UsageAlertsResponse {
   readonly setting: { readonly state: "set" | "unset" | "invalid"; readonly checks: UsageChecks | null; readonly reason?: string };
@@ -2456,6 +2464,8 @@ export interface ContractRouteMap {
   "PUT /budget/usage-checks": Route<NoQuery, { readonly checks: UsageChecks | null }, { readonly setting: UsageAlertsResponse["setting"] }>;
   "POST /budget/alerts/:id/dismiss": Route<NoQuery, undefined, { readonly alert: UsageAlert }>;
   "POST /budget/alerts/:id/mute": Route<NoQuery, undefined, { readonly setting: UsageAlertsResponse["setting"] }>;
+  "GET /automate/wake-stop": Route<NoQuery, undefined, WakeStopResponse>;
+  "PUT /automate/wake-stop": Route<NoQuery, { readonly times: number | null }, WakeStopResponse>;
   "GET /audit": Route<AuditQuery, undefined, AuditResponse>;
   "GET /settings": Route<NoQuery, undefined, SettingsResponse>;
   "PUT /settings/auth-provider": Route<NoQuery, AuthProviderChoiceBody, AuthProviderChoiceResponse>;

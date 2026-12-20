@@ -69,6 +69,7 @@ import { askedEventOf, wakeSince } from "../sessions/kernel-cards.js";
 import type { Store } from "../store/store.js";
 import { COORDINATOR_WAKE_EVENT, queueCoordinatorWake, queuedLaunchOf } from "./coordinator-wake.js";
 import type { LaneRunRow } from "./lane-watch.js";
+import { holdRepeatWake } from "./wake-stop.js";
 
 /** Who may wake a run's coordinator, each for its own transition. */
 export type WakeOwner = "lane_watch" | "run_step" | "watchdog" | "watchdog_card" | "run_stall_card" | "step_loop_card" | "run_login_card" | "owner_continue" | "refill_watch";
@@ -133,7 +134,9 @@ export type WakeAnswer =
   | { readonly woke: false; readonly why: "duplicate"; readonly event: number }
   | { readonly woke: false; readonly why: "joined"; readonly queue_id: number }
   | { readonly woke: false; readonly why: "covered"; readonly by: string }
-  | { readonly woke: false; readonly why: "no_kernel_launch" };
+  | { readonly woke: false; readonly why: "no_kernel_launch" }
+  /** D162: the owner's limit held a key that keeps waking the coordinator with the run unchanged. */
+  | { readonly woke: false; readonly why: "repeat_held"; readonly key: string; readonly event: number };
 
 /** The first wake event of linked run `laneRun` that names `transition`, or `undefined`. Reads only. */
 export function wokenFor(store: Store, laneRun: number, transition: string): number | undefined {
@@ -189,6 +192,11 @@ export function requestWake(store: Store, run: LaneRunRow, req: WakeRequest): Wa
       appendEvent(store, COORDINATOR_WAKE_EVENT, ref, { ...record, covered: came, joined: true }, at);
       return { woke: false, why: "covered", by: came };
     }
+  }
+  // D162: the owner's one limit for every owner's wake. The owner's own wake (Continue, a decided card) is never held.
+  if (req.owner !== "owner_continue" && req.card === undefined) {
+    const held = holdRepeatWake(store, run, keys, req.owner, req.now);
+    if (held !== undefined) return { woke: false, why: "repeat_held", key: held.key, event: held.event };
   }
   const q = queueCoordinatorWake(store, run, keys, req.now, Object.fromEntries(Object.entries(record).filter(([k]) => !["lane_run", "parent_run_id", "checkout", "keys"].includes(k))), { ...req.opts, ...(req.wakeStep === undefined ? {} : { wakeStep: req.wakeStep }) });
   return q === undefined ? { woke: false, why: "no_kernel_launch" } : { woke: true, queue_id: q };

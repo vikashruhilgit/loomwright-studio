@@ -1141,6 +1141,16 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     const g = reader(p);
     return `${sessionNo(r)} started as a run's coordinator, but its link to the run could not be written${withText(g("error"), ": ")}; the lane watch links it on its next pass.`;
   },
+  // D162: the owner set (or removed) the repeat-wake limit: `{times}`.
+  wake_stop_set: (p) => {
+    const t = fields(p).times;
+    return typeof t === "number" ? `You set the repeat-wake limit: a key that wakes a run's coordinator ${t} times with the run unchanged stops waking it.` : "You removed the repeat-wake limit.";
+  },
+  // D162: the owner's limit held a wake: `{lane_run, parent_run_id, key, owner, wakes, times, states, notified}`.
+  coordinator_wake_stopped: (p) => {
+    const g = reader(p);
+    return `The kernel did not wake run ${g("parent_run_id") ?? ""}'s coordinator for "${g("key") ?? "a key"}" again: it had woken it ${g("wakes") ?? "several"} times with the lanes unchanged, your limit. A lane or wave change re-arms it.`;
+  },
   // D161: the owner set (or unset) the usage checks: `{checks}`.
   usage_checks_set: (p) => (fields(p).checks === null ? "You turned the usage checks off; none runs." : "You set the usage checks (config/usage-checks.json)."),
   // D161: a usage check opened an alert: `{alert, rule, key}`. It stops nothing.
