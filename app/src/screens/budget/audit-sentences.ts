@@ -1008,6 +1008,15 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     if (f.ok === true) return `You relaunched ${lane} of run ${g("parent_run_id") ?? ""} once with Loomwright's test-integrity guard off${withText(g("line"), "; Loomwright said: ")}. Its later resumes run with the guard on.`;
     return `You tried to relaunch ${lane} of run ${g("parent_run_id") ?? ""} with the test-integrity guard off, and it was not relaunched${withText(g("error"), " (")}${g("error") === undefined ? "" : ")"}${withText(g("line"), "; Loomwright said: ")}.`;
   },
+  // D163: the owner's Retry of a lane parked because GitHub could not be reached (`kernel/src/loomwright/lane-network-retry.ts`):
+  // `{by: "owner", lane, parent_run_id, state, used, max, ok, error?, message?, line}`.
+  lane_network_retry: (p) => {
+    const f = fields(p);
+    const g = reader(p);
+    const lane = g("lane") ?? "a lane";
+    if (f.ok === true) return `You retried ${lane} of run ${g("parent_run_id") ?? ""}, which stopped because GitHub could not be reached; Loomwright re-ran its review drain${withText(g("line"), " and said: ")}.`;
+    return `You tried to retry ${lane} of run ${g("parent_run_id") ?? ""}, which stopped because GitHub could not be reached, and it was not retried${withText(g("error"), " (")}${g("error") === undefined ? "" : ")"}${withText(g("line"), "; Loomwright said: ")}.`;
+  },
   // D136: a page start settled from what its session did (`kernel/src/automate/page-start-outcome.ts`):
   // `{run_id, workspace_id, outcome: "started" | "failed", why?, skip?, notification_id}`.
   page_start_settled: (p) => {

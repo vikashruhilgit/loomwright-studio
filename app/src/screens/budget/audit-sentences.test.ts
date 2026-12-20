@@ -400,6 +400,12 @@ describe("the sentences", () => {
     expect(auditSentence("lane_guard_off_relaunch", { by: "owner", lane: "L7", parent_run_id: "r", form: "continue", ok: false, error: "lane_launch_held", line: "lane-launch: HELD — L7 — load busy" }, refs())).toBe(
       "You tried to relaunch L7 of run r with the test-integrity guard off, and it was not relaunched (lane_launch_held); Loomwright said: lane-launch: HELD — L7 — load busy.",
     );
+    expect(auditSentence("lane_network_retry", { by: "owner", lane: "L6", parent_run_id: "automate-2026-12-17-202218", state: "exhausted", used: 3, max: 3, ok: true, line: "lane-launch: launched L6 (pid 1, session s) resume" }, refs())).toBe(
+      "You retried L6 of run automate-2026-12-17-202218, which stopped because GitHub could not be reached; Loomwright re-ran its review drain and said: lane-launch: launched L6 (pid 1, session s) resume.",
+    );
+    expect(auditSentence("lane_network_retry", { by: "owner", lane: "L6", parent_run_id: "r", state: "waiting", used: 1, max: 3, ok: false, error: "lane_launch_held", line: "lane-launch: HELD — L6 — load busy" }, refs())).toBe(
+      "You tried to retry L6 of run r, which stopped because GitHub could not be reached, and it was not retried (lane_launch_held); Loomwright said: lane-launch: HELD — L6 — load busy.",
+    );
     expect(auditSentence("lane_card_delivery", { approval_id: 108, kind: "delivered", lane: "L3", line: "ok" }, refs())).toBe("The kernel sent the answer on card #108 to L3's question; Loomwright said: ok.");
     expect(auditSentence("lane_card_delivery", { approval_id: 108, kind: "already_answered", lane: "L3" }, refs())).toBe("L3's question was already answered, so the answer on card #108 was not sent again.");
     expect(auditSentence("lane_card_delivery", { approval_id: 108, kind: "ambiguous", lanes: ["L2", "L3"] }, refs())).toBe("Several lanes ask the question on card #108, so the kernel sent its answer to none.");
