@@ -82,6 +82,10 @@ describe("the live L7 sequence (D162)", () => {
     for (let n = 1; n <= 3; n++) pastWake(n);
     const w = laneWatch(4);
     expect(w).toMatchObject({ woke: false, why: "repeat_held", key: KEY });
+    // The answer names the record it wrote.
+    const recorded = store.prepare<[string], number>("SELECT id FROM events WHERE kind = ? ORDER BY id DESC LIMIT 1").pluck().get(WAKE_STOPPED_EVENT);
+    expect(Number.isInteger(recorded)).toBe(true);
+    expect((w as { event: number }).event).toBe(recorded);
     expect(notices()).toEqual([`Stopped waking run ${RUN} for "${KEY}"`]);
     // The lane watch keeps asking: each is held and recorded, never notified again, never queued.
     expect(laneWatch(5)).toMatchObject({ why: "repeat_held" });

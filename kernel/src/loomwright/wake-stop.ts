@@ -113,8 +113,10 @@ export function holdRepeatWake(store: Store, run: RunRef, keys: readonly string[
       .pluck()
       .get(WAKE_STOPPED_EVENT, run.id, key, current) as number;
     const at = now.toISOString();
+    // The record's own id is the answer's `event` (`appendEvent` returns nothing), so this inserts the row itself.
+    const payload = { lane_run: run.id, parent_run_id: run.parent_run_id, checkout: run.checkout, key, owner, wakes: rep.wakes.length, times: setting.times, states: current, notified: told === 0 };
     const event = Number(
-      appendEvent(store, WAKE_STOPPED_EVENT, { sessionId: run.coordinator_session, taskId: null }, { lane_run: run.id, parent_run_id: run.parent_run_id, checkout: run.checkout, key, owner, wakes: rep.wakes.length, times: setting.times, states: current, notified: told === 0 }, at),
+      store.prepare("INSERT INTO events (at, kind, actor, task_id, session_id, payload_json) VALUES (?, ?, 'kernel', NULL, ?, ?)").run(at, WAKE_STOPPED_EVENT, run.coordinator_session, JSON.stringify(payload)).lastInsertRowid,
     );
     if (told === 0) {
       recordNotification(
