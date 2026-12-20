@@ -141,7 +141,7 @@ export const runQueueRoutes: readonly ContributedRoute[] = Object.freeze([
   { method: "PUT", path: "/automate/wake-stop", handler: wakeStopRoute },
 ]);
 
-/** The run-queue part (lq1): one read and three owner writes, D87's lane watchdog read and owner write, and D119's lane limit read and owner write; no tool, no handler. */
+/** The run-queue part (lq1): one read and three owner writes, D87's lane watchdog read and owner write, D119's lane limit read and owner write, and D162's repeat-wake limit read and owner write; no tool, no handler. */
 export const runQueuePart: GuiPart = Object.freeze({
   name: "run-queue",
   tools: Object.freeze([]),

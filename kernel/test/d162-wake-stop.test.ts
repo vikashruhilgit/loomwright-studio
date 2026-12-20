@@ -11,7 +11,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { openLaneRuns } from "../src/loomwright/lane-watch.js";
 import type { LaneRunRow } from "../src/loomwright/lane-watch.js";
 import { WAKE_STOPPED_EVENT, WAKE_STOP_FILE, WAKE_STOP_SOURCE, isWakeStopWrite, readWakeStop, writeWakeStop } from "../src/loomwright/wake-stop.js";
-import { requestWake } from "../src/loomwright/wake-supervisor.js";
+import { OWNER_DECIDED_WAKES, requestWake } from "../src/loomwright/wake-supervisor.js";
 import { Store } from "../src/store/index.js";
 
 const RUN = "automate-2026-12-17-202218";
@@ -109,6 +109,16 @@ describe("the live L7 sequence (D162)", () => {
     for (let n = 1; n <= 3; n++) pastWake(n);
     const w = requestWake(store, run, { owner: "owner_continue", transition: "continue 9", keys: [KEY], reasons: ["the owner chose Continue on lane L7"], now: at(4), extra: { continue_event: 9, lane: "L7" } });
     expect(w).not.toMatchObject({ why: "repeat_held" });
+  });
+
+  it("never holds any owner-decided wake, by its owner: a yes on a step-loop card or a Retry on a run-login card, even carrying the key", () => {
+    expect([...OWNER_DECIDED_WAKES].sort()).toEqual(["owner_continue", "run_login_card", "run_stall_card", "step_loop_card", "watchdog_card"]);
+    for (let n = 1; n <= 3; n++) pastWake(n);
+    for (const owner of ["step_loop_card", "run_login_card"] as const) {
+      const w = requestWake(store, run, { owner, transition: `card ${owner}`, keys: [KEY], reasons: [`the owner's decision on a ${owner}`], now: at(4) });
+      expect(w, owner).not.toMatchObject({ why: "repeat_held" });
+    }
+    expect(held()).toBe(0);
   });
 
   it("does not hold below the owner's count", () => {

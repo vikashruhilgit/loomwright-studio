@@ -100,6 +100,9 @@ const BY: Readonly<Record<WakeOwner, string | undefined>> = Object.freeze({
   refill_watch: "refill_watch",
 });
 
+/** D162: the wake owners that carry the owner's own decision (Continue, or a yes or Retry on a card): never held. */
+export const OWNER_DECIDED_WAKES: ReadonlySet<WakeOwner> = new Set<WakeOwner>(["owner_continue", "watchdog_card", "run_stall_card", "step_loop_card", "run_login_card"]);
+
 /** A step kind whose well end only reports lane events, which the lane watch owns. */
 export const LANE_EVENT_STEP_KINDS: readonly string[] = Object.freeze(["automate-lanes.sh lane-wait"]);
 
@@ -193,8 +196,9 @@ export function requestWake(store: Store, run: LaneRunRow, req: WakeRequest): Wa
       return { woke: false, why: "covered", by: came };
     }
   }
-  // D162: the owner's one limit for every owner's wake. The owner's own wake (Continue, a decided card) is never held.
-  if (req.owner !== "owner_continue" && req.card === undefined) {
+  // D162: the owner's one limit for every owner's wake. The owner's own wake (Continue, or a decision on any card) is
+  // never held: it goes by the owner, not by whether the request names a card.
+  if (!OWNER_DECIDED_WAKES.has(req.owner)) {
     const held = holdRepeatWake(store, run, keys, req.owner, req.now);
     if (held !== undefined) return { woke: false, why: "repeat_held", key: held.key, event: held.event };
   }

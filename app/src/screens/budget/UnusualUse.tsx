@@ -5,6 +5,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { StudioBridge, UsageAlert, UsageAlertsResponse, WakeStopResponse } from "../../api/contract";
 import { Button } from "../../components/Button/Button";
+import { TextField } from "../../components/Input/Input";
 import { dateTimeText } from "../../components/format";
 import { formatEstimate } from "../../components/formatEstimate";
 import { BUDGET_TEST_IDS as IDS, formatTokens, usageRuleLabel, usageRuleLine } from "./model";
@@ -205,11 +206,15 @@ function WakeStop({ api }: { readonly api: StudioBridge }) {
           ? "Repeating wakes: no limit. A key that keeps waking a run's coordinator with nothing changing goes on waking it."
           : `Repeating wakes: after ${setting.times} wakes of one key with the run unchanged, the kernel stops waking for it and tells you once.`}
       </p>
-      <label className="budget-cap">
-        {"Stop after "}
-        <input type="number" min={2} max={100} value={draft} onChange={(e) => setDraft(e.target.value)} aria-label="Wakes before stopping" data-testid={IDS.wakeStopInput} />
-        {" wakes "}
-      </label>
+      <TextField
+        label="Stop after (wakes, 2 to 100)"
+        inputMode="numeric"
+        autoComplete="off"
+        value={draft}
+        error={draft === "" || valid ? undefined : "A whole number from 2 to 100"}
+        onChange={(e) => setDraft(e.target.value)}
+        data-testid={IDS.wakeStopInput}
+      />
       <Button size="row" variant="secondary" disabled={busy || !valid} onClick={() => save(n)} data-testid={IDS.wakeStopSave}>
         Save
       </Button>

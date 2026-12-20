@@ -529,6 +529,3 @@
 .budget-wake-stop > p:first-child {
   flex-basis: 100%;
 }
-.budget-wake-stop input {
-  width: 4em;
-}
