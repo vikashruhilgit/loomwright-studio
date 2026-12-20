@@ -13,7 +13,9 @@ import { localDay } from "../src/budget/internal.js";
 import {
   USAGE_CHECKS_FILE,
   checkUsageChecks,
+  checksOnSince,
   clearAlert,
+  dismissAll,
   isUsageChecksWrite,
   openAlerts,
   proposeUsageChecks,
@@ -193,14 +195,14 @@ describe("the other rules (D161)", () => {
     expect(alertSummaryOf(store)).toMatchObject({ open: 1, burning: 0 });
   });
 
-  it("heavy session: one that ended days ago still opens once; the owner's Dismiss holds, never reopened by a later pass", () => {
-    session(500, "coordinator_wake", at(-3 * 24 * 60), 12_000_000, 60);
+  it("heavy session: a session with use since the checks went on opens once; the owner's Dismiss holds, never reopened by a later pass", () => {
     set({ every_minutes: 5, heavy_session: { max_tokens: 5_000_000 } });
-    expect(runUsageChecks(store, at(0))).toEqual({ opened: 1, cleared: 0 });
+    session(500, "coordinator_wake", at(10), 12_000_000, 60);
+    expect(runUsageChecks(store, at(11))).toEqual({ opened: 1, cleared: 0 });
     const [a] = openAlerts(store);
     expect(a?.key).toBe("heavy_session:500");
-    store.transaction(() => clearAlert(store, a?.id as number, "owner_dismissed", at(1)));
-    expect(runUsageChecks(store, at(2))).toEqual({ opened: 0, cleared: 0 });
+    store.transaction(() => clearAlert(store, a?.id as number, "owner_dismissed", at(12)));
+    expect(runUsageChecks(store, at(13))).toEqual({ opened: 0, cleared: 0 });
     expect(runUsageChecks(store, at(60))).toEqual({ opened: 0, cleared: 0 });
     expect(notifications()).toHaveLength(1);
   });
@@ -271,5 +273,75 @@ describe("the other rules (D161)", () => {
     expect(openAlerts(store)).toHaveLength(0);
     usageChecksDue(store, at(8));
     expect(openAlerts(store)).toHaveLength(1);
+  });
+});
+
+describe("turning the checks on, lane builds and Dismiss all (D165)", () => {
+  /** A budget row of `session` recorded from lane `lane`'s Loomwright build (`lane_usage`). */
+  function laneBuild(sessionId: number, lane: string, when: Date, tokens: number, cost: number): void {
+    const id = Number(store.prepare("INSERT INTO budget (day, session_id, agent, model, input_tokens, cost_usd, recorded_at) VALUES (?, ?, 'lw-manager', 'm', ?, ?, ?)").run(localDay(when), sessionId, tokens, cost, when.toISOString()).lastInsertRowid);
+    store.prepare("INSERT INTO lane_usage (key, lane_run, lane, source, model, counted_tokens, budget_id, recorded_at) VALUES (?, 3, ?, 'phase:supervisor', 'm', ?, ?, ?)").run(`k${id}`, lane, tokens, id, when.toISOString());
+  }
+
+  it("the live case: turning the checks on opens nothing for the week before, only for use from then on", () => {
+    // Sessions 829 to 884's shape: run coordinators of the days before, each recording a lane's build of millions.
+    for (let d = 1; d <= 4; d++) {
+      session(800 + d, "unknown", at(-d * 24 * 60), 150_000, 1);
+      laneBuild(800 + d, `L${d}`, at(-d * 24 * 60 + 5), 4_000_000, 40);
+    }
+    set({ every_minutes: 5, heavy_session: { p90_multiple: 3, max_tokens: 5_600_000 } });
+    expect(checksOnSince(store)).toBe(at(0).toISOString());
+    expect(runUsageChecks(store, at(1))).toEqual({ opened: 0, cleared: 0 });
+    // One with use after the checks went on is judged.
+    session(900, "unknown", at(30), 200_000, 1);
+    laneBuild(900, "L9", at(31), 6_000_000, 60);
+    expect(runUsageChecks(store, at(32))).toEqual({ opened: 1, cleared: 0 });
+    const [a] = openAlerts(store);
+    const ev = JSON.parse(a?.evidence_json ?? "{}") as { detail: string; threshold: string };
+    expect(ev.detail).toBe("lw-manager: 200,000 of its own, 6,000,000 from the Loomwright build of lane L9, which it records");
+    expect(ev.threshold).toBe("over 5,600,000 tokens");
+  });
+
+  it("turned off and on again: judged from the second time on", () => {
+    set({ every_minutes: 5, heavy_session: { max_tokens: 1_000_000 } });
+    writeUsageChecks(store, null, at(5));
+    expect(checksOnSince(store)).toBeUndefined();
+    writeUsageChecks(store, { every_minutes: 5, heavy_session: { max_tokens: 1_000_000 } }, at(20));
+    // Changing a value while on keeps the first time.
+    writeUsageChecks(store, { every_minutes: 5, heavy_session: { max_tokens: 2_000_000 } }, at(25));
+    expect(checksOnSince(store)).toBe(at(20).toISOString());
+    session(700, "owner_chat", at(10), 3_000_000, 10);
+    session(701, "owner_chat", at(21), 3_000_000, 10);
+    runUsageChecks(store, at(30));
+    expect(openAlerts(store).map((a) => a.key)).toEqual(["heavy_session:701"]);
+  });
+
+  it("the p90 compares a session's own use, never its lane builds; a session of unknown reason has no p90", () => {
+    set({ every_minutes: 5, heavy_session: { p90_multiple: 3 } });
+    // Twelve coordinators of 100k own use each, some recording a lane build of millions: their own p90 is 100k.
+    for (let i = 0; i < 12; i++) {
+      session(100 + i, "coordinator_wake", at(i), 100_000, 1);
+      if (i % 2 === 0) laneBuild(100 + i, `L${i}`, at(i), 4_000_000, 40);
+    }
+    // Over 3 × the own p90 on its own use: opens; a lane build alone never does.
+    session(200, "coordinator_wake", at(20), 500_000, 3);
+    // Twelve sessions of unknown reason: no baseline, so none opens on a p90.
+    for (let i = 0; i < 12; i++) session(300 + i, "unknown", at(i), i === 11 ? 9_000_000 : 50_000, 1);
+    runUsageChecks(store, at(21));
+    expect(openAlerts(store).map((a) => a.key)).toEqual(["heavy_session:200"]);
+    const ev = JSON.parse(openAlerts(store)[0]?.evidence_json ?? "{}") as { detail: string; threshold: string };
+    expect(ev.threshold).toBe("its own use over 3 × the coordinator wake p90 (100,000)");
+    expect(ev.detail).toBe("lw-manager (coordinator wake)");
+  });
+
+  it("Dismiss all clears every open alert as the owner's Dismiss, and none reopens", () => {
+    set({ every_minutes: 5, heavy_session: { max_tokens: 1_000_000 } });
+    for (let i = 0; i < 3; i++) session(600 + i, "owner_chat", at(1 + i), 2_000_000, 5);
+    expect(runUsageChecks(store, at(5))).toEqual({ opened: 3, cleared: 0 });
+    expect(dismissAll(store, at(6))).toBe(3);
+    expect(openAlerts(store)).toHaveLength(0);
+    expect(store.prepare("SELECT DISTINCT cleared_by FROM usage_alerts").pluck().all()).toEqual(["owner_dismissed"]);
+    expect(runUsageChecks(store, at(10))).toEqual({ opened: 0, cleared: 0 });
+    expect(isUsageChecksWrite("POST", "/budget/alerts/dismiss-all")).toBe(true);
   });
 });
