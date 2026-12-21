@@ -95,13 +95,14 @@ export function supportsOwnerNote(installPath: string): boolean {
  * Whether the owner can tell a lane something now, for the Lanes page. `ready`: the box is on. Otherwise why not:
  * `needs_loomwright` (the active install has no note path, or can't be resolved), `working` (it runs or is resuming),
  * `waiting_question` (it waits on its own question; the answer carries a note), `closed` (the run finished or the
- * lane is done, abandoned or not on the table).
+ * lane is done, closing (D168), abandoned or not on the table).
  */
 export type LaneTellState = "ready" | "needs_loomwright" | "working" | "waiting_question" | "closed";
 
 /** The tell state of one lane. Pure. */
 export function laneTellState(kernelState: LaneKernelState | null, settled: boolean, supported: boolean): LaneTellState {
-  if (settled || kernelState === null || kernelState === "done" || kernelState === "abandoned") return "closed";
+  // D168: a closing lane's work is finished; only its close-out is left, so there is nothing to tell it.
+  if (settled || kernelState === null || kernelState === "done" || kernelState === "closing" || kernelState === "abandoned") return "closed";
   if (kernelState === "running" || kernelState === "resuming") return "working";
   if (kernelState === "awaiting_input") return "waiting_question";
   return supported ? "ready" : "needs_loomwright";
@@ -306,10 +307,11 @@ async function tellOnce(store: Store, r: LaneRunRow, input: LaneNoteInput, deps:
   if (row.run_id === null || !isRunId(row.run_id)) return { ok: false, error: "lane_run_id_unknown", message: `the lane table records no run id for ${input.lane}` };
   const states = readLanesOf(r.checkout, r.parent_run_id, deps.ps ?? psRead, deps.nowMs?.() ?? Date.now());
   if (states === undefined) return { ok: false, error: "lane_table_unreadable", message: "the run's lane table or a lane's inbox can't be read now" };
-  const state = laneTellState(states.states.find((s) => s.lane === input.lane)?.state ?? null, false, true);
+  const kernelState = states.states.find((s) => s.lane === input.lane)?.state ?? null;
+  const state = laneTellState(kernelState, false, true);
   if (state === "working") return { ok: false, error: "lane_working", message: `${input.lane} is working; it can be told once it parks.` };
   if (state === "waiting_question") return { ok: false, error: "lane_waiting_question", message: `${input.lane} is waiting on its own question: answer it, and add your note to the answer.` };
-  if (state === "closed") return { ok: false, error: "lane_not_live", message: `${input.lane} is already ${row.state}` };
+  if (state === "closed") return { ok: false, error: "lane_not_live", message: kernelState === "closing" ? `${input.lane}'s work is finished; Loomwright is closing it out.` : `${input.lane} is already ${row.state}` };
   let env: NodeJS.ProcessEnv;
   try {
     env = deps.envOf(r.coordinator_session);

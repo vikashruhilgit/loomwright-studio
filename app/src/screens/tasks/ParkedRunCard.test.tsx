@@ -113,6 +113,19 @@ describe("the card's fields", () => {
     expect(resumeButton().disabled).toBe(true);
   });
 
+  it("D168: counts a lane whose work finished and waits for its close-out as closing out, never stopped (the L8 case)", () => {
+    draw(
+      run({
+        stranded: false,
+        blocked: "lanes_running",
+        lanes: [{ lane: "L7", state: "running" }],
+        lane_counts: { total: 9, running: 1, waiting: 0, done: 6, closing: 1, abandoned: 0, stopped: 1 },
+        workspace_id: 3,
+      }),
+    );
+    expect(screen.getByTestId("parked-run-lanes").textContent).toBe("9 lanes: 1 running, 0 waiting on you, 6 done, 1 closing out, 1 stopped");
+  });
+
   it("does not highlight 0 waiting, and is text when the checkout is no saved workspace", () => {
     draw(run({ blocked: "lanes_running", lanes: [{ lane: "L1", state: "running" }], lane_counts: { total: 1, running: 1, waiting: 0, done: 0, abandoned: 0, stopped: 0 }, workspace_id: null }));
     const summary = screen.getByTestId("parked-run-lanes");

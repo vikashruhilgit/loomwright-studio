@@ -340,6 +340,9 @@ export function laneNextOf(state: string | null, mode: "wave" | "per_pr" | null,
     case "ready_for_release":
       return { who: "coordinator", words: "Loomwright's coordinator: it builds the wave PR once the wave's lanes are ready" };
     case "merged":
+    // D168: `done` is a lane still on the table whose run file reads done (closed out after its merge): the
+    // coordinator's next `fleet-closeout` removes it. Only `removed` and `abandoned` are finished for good.
+    case "done":
       return mode === "per_pr"
         ? { who: "coordinator", words: "Loomwright's coordinator: it closes the lane out and fills the free slot" }
         : { who: "coordinator", words: "Loomwright's coordinator: it closes the lane out" };
@@ -352,7 +355,6 @@ export function laneNextOf(state: string | null, mode: "wave" | "per_pr" | null,
     case "lost_to_reset":
     case "gone":
       return { who: "coordinator", words: "Loomwright's coordinator: it looks at the lane on its next turn, and asks you if it needs you" };
-    case "done":
     case "removed":
     case "abandoned":
       return { who: "none", words: "Nobody: the lane is finished" };

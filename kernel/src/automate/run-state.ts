@@ -43,7 +43,7 @@
 import { closeSync, lstatSync, openSync, readFileSync, readSync, readdirSync } from "node:fs";
 import type { BigIntStats } from "node:fs";
 import { join } from "node:path";
-import { isLaneDirOf, psRead, readLaneTable, readLanesOf } from "../loomwright/lanes.js";
+import { isLaneDirOf, isRunId, psRead, readLaneTable, readLanesOf } from "../loomwright/lanes.js";
 import type { LaneCounts, LaneKernelState, LaneTableRow, LiveLane, PsRead } from "../loomwright/lanes.js";
 import { oneLine } from "./text-rules.js";
 
@@ -56,13 +56,9 @@ export const MAX_RUN_FILE_BYTES = 1024 * 1024;
 /** The longest value kept from a run file's line. */
 const MAX_VALUE = 300;
 
-/** A run id the kernel will put in an invocation: Loomwright's ids are a date, a time and a slug. */
-const RUN_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
-
-/** Whether `id` is usable as a run id in an invocation. */
-export function isRunId(id: unknown): id is string {
-  return typeof id === "string" && RUN_ID.test(id);
-}
+// `isRunId` lives in `../loomwright/lanes.ts` (D168: a lane's run file is found by it there, and this module imports
+// that one); it is re-exported here for every existing caller.
+export { isRunId };
 
 /** `## Status:` of a run file. `unknown` for any other word. */
 export type RunStatus = "running" | "paused" | "done" | "unknown";

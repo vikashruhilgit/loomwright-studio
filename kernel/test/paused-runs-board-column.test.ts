@@ -68,7 +68,7 @@ describe("the live case: a running parallel run whose 4 lanes work on (D129)", (
         pause_reason: null,
         blocked: "lanes_running",
         lanes: LANES.map(([lane]) => ({ lane, state: "running" })),
-        lane_counts: { total: 4, running: 4, waiting: 0, done: 0, abandoned: 0, stopped: 0 },
+        lane_counts: { total: 4, running: 4, waiting: 0, done: 0, closing: 0, abandoned: 0, stopped: 0 },
       }),
     ]);
   });
