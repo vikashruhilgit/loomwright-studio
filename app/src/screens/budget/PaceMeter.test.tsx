@@ -24,6 +24,14 @@ describe("PaceMeter", () => {
     expect([over.style.left, over.style.width]).toEqual(["70%", "20%"]);
   });
 
+  it("the mark at now is outside the clipped track, so its ends can run past it onto the surface", () => {
+    const { container } = render(<PaceMeter percent={90} time={{ percent: 70, steps: 7 }} label="week" />);
+    const now = container.querySelector(".budget-pace-now") as HTMLElement;
+    expect(now.closest(".budget-pace-track")).toBeNull();
+    expect(now.parentElement?.classList.contains("budget-pace")).toBe(true);
+    expect(now.style.left).toBe("70%");
+  });
+
   it("with no time known it is the plain meter", () => {
     const { container } = render(<PaceMeter percent={50} time={null} label="week" />);
     expect(container.querySelector(".budget-pace")).toBeNull();
