@@ -65,6 +65,8 @@ import { requestEscalationCard } from "./escalation-card.js";
 import { prsAskedOf, settledPrsMessage, settledPrsOf, trackedSettledPrsOf } from "./escalation-prs.js";
 import type { PullStateRead, SettledPr } from "./escalation-prs.js";
 import type { GitHubClient } from "../integrations/types.js";
+import { createResolvingGitHubClient } from "../integrations/github/connector.js";
+import { requireReach } from "../integrations/github/tools.js";
 import { ownerStepIn } from "./owner-words.js";
 import { DISMISS_FLAGGED, DISMISS_HEADER, flaggedFindings, flaggedText, leftUnfixed } from "../loomwright/dismiss-guard.js";
 import type { FlaggedFinding } from "../loomwright/dismiss-guard.js";
@@ -1468,7 +1470,8 @@ function escalationRepo(store: Store, callerSession: number, input: EscalationIn
   const sessionId = input.approval_id !== undefined ? getApproval(store, input.approval_id)?.requesting_session : input.session_id;
   if (sessionId === undefined || sessionId === null) return null;
   const ctx = runContextOf(store, sessionId);
-  return "error" in ctx ? null : repoOf(store, ctx.workspaceId);
+  // Only the project's Manager escalates (`escalateRunQuestion` refuses anyone else), so no one else's call reads GitHub.
+  return "error" in ctx || ctx.manager !== agent ? null : repoOf(store, ctx.workspaceId);
 }
 
 /**
@@ -1489,7 +1492,6 @@ export async function escalateRunQuestionChecked(store: Store, callerSession: nu
 function githubPullStates(store: Store): PullStateRead {
   let client: GitHubClient | undefined;
   return async (repo, number) => {
-    const [{ requireReach }, { createResolvingGitHubClient }] = await Promise.all([import("../integrations/github/tools.js"), import("../integrations/github/connector.js")]);
     requireReach(store, repo);
     client ??= createResolvingGitHubClient();
     const res = await client.getPull(repo, number);
