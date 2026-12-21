@@ -66,6 +66,11 @@ const NON_TEXT: readonly (readonly [string, string, string])[] = [
   ["accent", "surface-sunken", "a meter's bar against its track"],
   ["attention", "surface-sunken", "a full meter (at limit) against its track"],
   ["focus", "surface", "the focus ring"],
+  // The pace bar's mark at now is ink inside a 1px halo of surface, so what it meets is surface, never a fill: the
+  // ink against the halo, and the halo against the fills and the gone band it cuts through.
+  ["ink", "surface", "the pace bar's mark at now, inside its halo"],
+  ["accent", "surface", "the pace bar's used fill against the mark's halo and the day cells"],
+  ["attention", "surface", "the pace bar's ahead fill against the mark's halo and the day cells"],
   ["border", "surface", "a select field's resting edge"],
 ];
 

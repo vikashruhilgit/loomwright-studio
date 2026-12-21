@@ -421,6 +421,11 @@ function CapAccount({ entry, statusCap, lastKnown, now, onReadNow, reads }: { re
             <span className="budget-cap budget-tn" data-testid={IDS.capText}>
               {parts.join(" · ")}
             </span>
+            {time === null || percent === null ? null : (
+              <span className="budget-cap" data-testid={IDS.capPace}>
+                {paceLine(w.rate_limit_type, percent, time.percent)}
+              </span>
+            )}
           </div>
         );
       })}
