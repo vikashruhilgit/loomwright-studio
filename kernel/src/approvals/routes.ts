@@ -7,7 +7,9 @@
 //                                     a held kernel_agent_create / kernel_agent_update (item 21b); mode only with "once", for a held
 //                                     kernel_playbook_enable (D50: the owner's Draft / Live choice on the enable card);
 //                                     answers?: {<question text>: "<label>" | ["<label>", ...]}, notes?: {<question text>: "<note>"}
-//                                     only with "once", and required then, for an owner question (28o: a run's AskUserQuestion)
+//                                     only with "once", and required then, for an owner question (28o: a run's AskUserQuestion);
+//                                     recommended?: true (D169) when those answers are the card's "Use recommended" click: taken
+//                                     only if they equal the one-click recommendation and it still passes D105 and D120's words
 //   POST /approvals/:id/deny
 //   POST /approvals/:id/hold          {approval}: D90, the owner keeps a pending question card ("Leave for me"); no automatic
 //                                     answer path answers it while held. 409 not_a_question for an approval card
@@ -33,7 +35,9 @@
 // `404 no_such_approval`,
 // `409 approval_not_pending` (with the current `status`),
 // `409 always_not_supported` (with a message saying which condition failed),
+// `409 recommendation_refused` (D169: a "Use recommended" click that is not, or no longer is, the one-click recommendation),
 // `404 no_such_grant`, `409 grant_revoked`.
+import { recommendedClickProblem } from "../automate/card-advice.js";
 import type { ContributedRoute, ContributedRouteRequest, ContributedRouteResponse } from "../features/contribution.js";
 import { parseConnectorsGrant } from "../agents/settings.js";
 import { isMcpKind } from "../integrations/mcp/rows.js";
@@ -134,11 +138,19 @@ function decide(approve: boolean): (req: ContributedRouteRequest) => Promise<Con
     // Likewise only an approve reads the owner's mode (D50); a deny reads none.
     const chosen = approve ? ownerModeOf(req.body) : {};
     if ("message" in chosen) return { status: 400, body: { error: "invalid_body", message: chosen.message } };
+    // D169: "Use recommended" is the owner's own answer, taken only when it is exactly the card's one-click recommendation
+    // and that still passes D105 and D120's words now (`recommendedClickProblem`); otherwise nothing is decided.
+    const recommended = approve && (req.body as { recommended?: unknown } | undefined)?.recommended === true;
+    if (recommended) {
+      const problem = recommendedClickProblem(req.store, id, answersOf(req.body));
+      if (problem !== undefined) return { status: 409, body: { error: "recommendation_refused", message: `Nothing was sent: ${problem}.` } };
+    }
     try {
       const input = {
         id,
         decision,
         by: OWNER,
+        ...(recommended ? { via: "recommended" as const } : {}),
         // D65: the channel it came in on, recorded on `approval_decided` (a session's request never reaches here).
         ...(req.caller === undefined ? {} : { client: req.caller.client }),
         ...(owner.grant === undefined ? {} : { ownerGrant: owner.grant }),

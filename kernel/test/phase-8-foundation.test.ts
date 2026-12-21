@@ -574,6 +574,8 @@ describe("the automate feature (phase_8_foundation)", () => {
       "kernel_run_question_answer",
       "kernel_run_question_escalate",
       "kernel_run_next_suggest",
+      // D169: the advise wake's one tool, beside the Manager's three.
+      "kernel_card_advise",
       // D70: the machine-watch part's one always-held proposal tool.
       "kernel_health_propose",
     ]);
@@ -588,7 +590,7 @@ describe("the automate feature (phase_8_foundation)", () => {
       "automate GET /automate/tiers/:run_id",
     ]);
     expect(withIt.subcommands.map((c) => c.name)).toEqual(without.subcommands.map((c) => c.name));
-    expect(withIt.dueWork.map((d) => d.run)).toEqual([...without.dueWork.map((d) => d.run), trackerPart.dueWork?.[0], standingAnswersPart.dueWork?.[0], questionsPart.dueWork?.[0], machineWatchPart.dueWork?.[0], finishedRunSessionsPart.dueWork?.[0], pageStartOutcomePart.dueWork?.[0]]);
+    expect(withIt.dueWork.map((d) => d.run)).toEqual([...without.dueWork.map((d) => d.run), trackerPart.dueWork?.[0], standingAnswersPart.dueWork?.[0], questionsPart.dueWork?.[0], questionsPart.dueWork?.[1], machineWatchPart.dueWork?.[0], finishedRunSessionsPart.dueWork?.[0], pageStartOutcomePart.dueWork?.[0]]);
     expect(withIt.dueWork.at(-1)?.owner).toBe("automate");
   });
 

@@ -262,3 +262,44 @@ export function ownerStepIn(text: string): { readonly kind: OwnerStepKind; reado
   }
   return undefined;
 }
+
+/**
+ * D169: the plain-words bar for what a held card's advice tells the owner (its summary, each option's line, the reason
+ * and a note): stricter than `ownerWords`, which only leaves internals out of a run's text. Advice is written for the
+ * owner alone, so it may name none of them, and it may not name a file, a test or requirement id, a phase number, a
+ * gate code or a commit, either (live, card 276: "Phase 4.5", "pin row 14 (AC13) is green on its own mutant",
+ * "hooks.json"). Each rule is mechanical; a model can always say the same thing in plain words. Pure.
+ */
+const PLAIN_RULES: readonly { readonly re: RegExp; readonly what: string }[] = [
+  { re: /`/, what: "a code span" },
+  { re: /\b[\w-]+\.(?:jsonl?|sh|bash|zsh|ts|tsx|js|jsx|mjs|cjs|md|mdx|ya?ml|py|rb|go|rs|toml|txt|lock|env|cfg|ini|sql|db|plist|xml|html|css|log)\b/i, what: "a file name" },
+  { re: /(?:^|[\s(])(?:~|\.{1,2})?\/[\w.-]+\//, what: "a path" },
+  { re: /\bphase\s+\d/i, what: "a phase number" },
+  { re: /\b(?:AC|TC|REQ|US|FR|NFR)[-\s]?\d+\b/, what: "a test or requirement id" },
+  { re: /\brow\s+\d+\b/i, what: "a test row" },
+  { re: /\b[A-Z]{2,}(?:-[A-Z0-9]+)+\b/, what: "a gate code" },
+  { re: /\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+\b|\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b/, what: "a setting or tool name" },
+  { re: /(?<![0-9A-Za-z#])(?=[0-9a-f]*[a-f])(?=[0-9a-f]*\d)[0-9a-f]{7,40}(?![0-9A-Za-z])/, what: "a commit id" },
+  { re: /(?:^|\s)--?[a-z][\w-]*/, what: "a command flag" },
+  { re: /\b(?:mutants?|mutation|regex(?:es)?|stdin|stdout|stderr|worktrees?|rebased?|frontmatter|payloads?|schemas?|hooks?)\b/i, what: "a technical word" },
+];
+
+/** Why `text` is not in plain words for the owner (the rule and the words that broke it), or `undefined`. Pure. */
+export function plainWordsProblem(text: string): string | undefined {
+  const w = ownerWords(text);
+  if (w.dropped > 0) return "it names a command, script, tool or path";
+  for (const r of PLAIN_RULES) {
+    const m = r.re.exec(text);
+    if (m !== null) return `it names ${r.what} ("${m[0].trim()}")`;
+  }
+  return undefined;
+}
+
+/** `text`'s sentences (a sentence ends at . ! or ? before a space and a capital, digit or quote). Pure. */
+export function sentencesOf(text: string): string[] {
+  return text
+    .replace(/\s+/g, " ")
+    .trim()
+    .split(/(?<=[.!?])\s+(?=[A-Z0-9"'(])/)
+    .filter((s) => s.trim() !== "");
+}

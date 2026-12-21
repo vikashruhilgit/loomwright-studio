@@ -24,6 +24,7 @@ import type { FeatureContribution } from "../features/contribution.js";
 import { healthProposeTool } from "./health-propose.js";
 import { machineWatchDue } from "./machine-watch.js";
 import { QUESTION_TOOLS } from "./question-routing.js";
+import { CARD_ADVICE_TOOLS, adviseHeldCardsDueWork } from "./card-advice.js";
 import { routingPart } from "./routing.js";
 import { wakeManagersDueWork } from "./run-events.js";
 import { runnerPart } from "./runner.js";
@@ -71,10 +72,11 @@ export { routingPart };
  */
 export const questionsPart: AutomatePart = Object.freeze({
   name: "questions",
-  tools: QUESTION_TOOLS,
+  // D169: plus the advise wake's own tool and the due work that wakes the Manager once to advise a card held for the owner.
+  tools: Object.freeze([...QUESTION_TOOLS, ...CARD_ADVICE_TOOLS]),
   routes: Object.freeze([]),
   handlers: Object.freeze({}),
-  dueWork: Object.freeze([wakeManagersDueWork]),
+  dueWork: Object.freeze([wakeManagersDueWork, adviseHeldCardsDueWork]),
 });
 
 /**

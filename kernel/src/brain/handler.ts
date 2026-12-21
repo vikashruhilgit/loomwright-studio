@@ -92,6 +92,7 @@ import type { AgentSettingsRefusal } from "../agents/settings.js";
 import { AUTOMATE_RUN_KEY, handleAutomateRun } from "../automate/launch.js";
 import { managerReadScope, managesAProject } from "../automate/manager-reads.js";
 import { isManagerWakeRef, staleManagerWake } from "../automate/stale-run-wake.js";
+import { ADVISE_MODEL, adviseCardOf, advisePolicyTools } from "../automate/card-advice.js";
 import type { LoomwrightAdapterStatus } from "../loomwright/active-install.js";
 import { messageOf } from "../loop/internal.js";
 import { enqueueEvent } from "../loop/queue.js";
@@ -493,7 +494,12 @@ export function brainMessageHandler(deps: BrainHandlerDeps = {}): EventHandler {
     // their PRs through the kernel's GitHub read tools; the scope is the kernel's, not the charter's.
     // It fails closed: with no project the scope names no root, so every read is refused.
     const readScope = managerWake ? managerReadScope(store, agent, cwd) : undefined;
-    const policy = readScope === undefined ? session.policy : { ...session.policy, readScope };
+    // D169: an advise wake reads and advises only: the charter's file reads plus the advise tool, no shell, on the
+    // smallest model, and always a fresh session (never a resume of the agent's interrupted one, whose tools differ).
+    const advise = managerWake && adviseCardOf(event.sourceRef) !== undefined;
+    const scoped = readScope === undefined ? session.policy : { ...session.policy, readScope };
+    const policy = advise ? { ...scoped, allowedTools: advisePolicyTools(session.policy.allowedTools), allowedBashPrefixes: [] } : scoped;
+    const wakeModel = advise ? ADVISE_MODEL : model;
     let handle: SessionHandle | undefined;
     let started: { session_id: number; continuation?: Continuation } | { refused: string };
     try {
@@ -518,10 +524,10 @@ export function brainMessageHandler(deps: BrainHandlerDeps = {}): EventHandler {
           handle = await sessions.startSession({ ...base, prompt: contextOf(refs) });
           return { session_id: handle.id };
         }
-        const resumeId = interruptedAgentSession(store, agent, event.taskId);
+        const resumeId = advise ? undefined : interruptedAgentSession(store, agent, event.taskId);
         handle =
           resumeId === undefined
-            ? await sessions.startSession({ agent, ...(event.taskId === null ? {} : { task: event.taskId }), prompt, model, permissionMode, cwd, policy, ...beside, startReason })
+            ? await sessions.startSession({ agent, ...(event.taskId === null ? {} : { task: event.taskId }), prompt, model: wakeModel, permissionMode, cwd, policy, ...beside, startReason })
             : await sessions.resumeSession(resumeId, { prompt, permissionMode, cwd, policy, ...beside });
         return { session_id: handle.id };
       });

@@ -470,7 +470,8 @@ describe("AC4 + AC7: a gap is named, closed through kernel_agent_update, and gat
     // Nor 28d's kernel_run_defer: one more tool listed twice took the display past this case's 50-character margin.
     // Nor the Wright-only tools (lc-4): no charter can list them. Nor lq3's three Manager tools (answer_run_questions): a fourth job line takes it past the cut likewise.
     // Nor D70's machine-watcher tool (watch_machine), for the same reason.
-    const answers = CATALOGUE.tools.filter((t) => t.job === "answer_run_questions" || t.job === "watch_machine").map((t) => `${K}${t.name}`);
+    // Nor D169's advise tool (advise_held_cards), for the same reason.
+    const answers = CATALOGUE.tools.filter((t) => t.job === "answer_run_questions" || t.job === "watch_machine" || t.job === "advise_held_cards").map((t) => `${K}${t.name}`);
     const rest = CATALOGUE.tools.filter((t) => !WRIGHT_ONLY_TOOLS.has(t.name)).map((t) => `${K}${t.name}`).filter((t) => !merge.includes(t) && !lookups.includes(t) && t !== `${K}kernel_run_defer` && !answers.includes(t));
     expect(rest.length).toBeGreaterThanOrEqual(30);
     addMember(rest, "mason", [short]);

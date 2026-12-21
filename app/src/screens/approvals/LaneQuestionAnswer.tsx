@@ -18,6 +18,7 @@ import { liveStoreFor, useResource } from "../../store/react";
 import { send } from "../loomwright/cockpit-api";
 import { EMPTY_DRAFT, QUESTION_INCOMPLETE, QuestionCard, laneQuestionOf, ownerQuestionsOf, questionBody, questionComplete } from "./QuestionCard";
 import type { QuestionDraft } from "./QuestionCard";
+import { CardAdvicePanel } from "./CardAdvice";
 import { printable } from "./printable";
 
 /** The pending lane question cards of run `run` (and of lane `lane`, when given), oldest first. */
@@ -44,9 +45,12 @@ export function LaneQuestionAnswer({ api, approval, onAnswered }: { readonly api
   const inFlight = useRef(false);
   if (questions === undefined) return null;
   const complete = questionComplete(questions, draft);
-  const decide = async (decision: "answer" | "decline"): Promise<void> => {
+  // D169: `answer` is a draft sent in place of the form's (a click on the card's advice), `recommended` when it is the
+  // card's one-click recommendation (the kernel checks it again).
+  const decide = async (decision: "answer" | "decline", answer?: { readonly draft: QuestionDraft; readonly recommended: boolean }): Promise<void> => {
     if (inFlight.current) return;
-    if (decision === "answer" && !complete) {
+    const sent = answer?.draft ?? draft;
+    if (decision === "answer" && !questionComplete(questions, sent)) {
       setProblem(QUESTION_INCOMPLETE);
       return;
     }
@@ -56,7 +60,7 @@ export function LaneQuestionAnswer({ api, approval, onAnswered }: { readonly api
     const params = { id: approval.id };
     const reply =
       decision === "answer"
-        ? await send<unknown>(api, { method: "POST", path: "/approvals/:id/approve", params, body: { decision: "once", ...questionBody(questions, draft) } })
+        ? await send<unknown>(api, { method: "POST", path: "/approvals/:id/approve", params, body: { decision: "once", ...questionBody(questions, sent), ...(answer?.recommended === true ? { recommended: true } : {}) } })
         : await send<unknown>(api, { method: "POST", path: "/approvals/:id/deny", params });
     inFlight.current = false;
     setBusy(null);
@@ -75,7 +79,9 @@ export function LaneQuestionAnswer({ api, approval, onAnswered }: { readonly api
   };
   return (
     <div className="lane-question-answer" data-testid="lane-question-answer" data-approval={approval.id}>
-      <QuestionCard approval={approval} questions={questions} draft={draft} onChange={setDraft} disabled={busy !== null} />
+      <CardAdvicePanel approval={approval} questions={questions} onSend={(d, recommended) => void decide("answer", { draft: d, recommended })} onDraft={setDraft} busy={busy === "answer"} disabled={busy !== null}>
+        <QuestionCard approval={approval} questions={questions} draft={draft} onChange={setDraft} disabled={busy !== null} />
+      </CardAdvicePanel>
       <div className="lane-question-answer-actions">
         <Button variant="primary" size="row" loading={busy === "answer"} disabled={!complete || busy === "decline"} onClick={() => void decide("answer")} data-testid="lane-question-answer-send">
           Answer

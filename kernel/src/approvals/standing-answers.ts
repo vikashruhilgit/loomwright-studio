@@ -57,7 +57,7 @@ export const STANDING_ANSWER_APPLIED_EVENT = "standing_answer_applied";
 export const STANDING_ANSWER_SKIPPED_EVENT = "standing_answer_skipped";
 
 /** An option that stops, drops or discards work: never standing, whatever the catalog says. */
-const STOPS_WORK = /\b(stop|stopped|halt|kill|abort|cancel|discard|drop|skip)\b/i;
+export const STOPS_WORK = /\b(stop|stopped|halt|kill|abort|cancel|discard|drop|skip)\b/i;
 export const MAX_KIND = 64;
 export const MAX_ANSWER = 200;
 

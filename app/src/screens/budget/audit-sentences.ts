@@ -896,6 +896,14 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     const g = reader(p);
     return `${g("by") ?? "The Manager"} answered ${g("kind") ?? "a run question"} for you${withText(g("run_id"), " in run ")}: ${g("answer") ?? ""}.`;
   },
+  // D169: a held card's advice (`kernel/src/approvals/advice.ts`): `{approval_id, by: "manager" | "loomwright", manager,
+  // one_click: {ok, why?}, ...}`. The advice is shown on the card; the owner still answers it.
+  card_advice_recorded: (p) => {
+    const g = reader(p);
+    const who = g("by") === "loomwright" ? "Loomwright's own recommendation" : `${g("manager") ?? "The Manager"}'s advice`;
+    const oneClick = (fields(p).one_click as { ok?: unknown } | undefined)?.ok === true ? "with a one-click Use recommended" : "without a one-click button";
+    return `${who} was put on ${numbered("card", g("approval_id")).replace(/^Card /, "card #")}, ${oneClick}.`;
+  },
   run_question_escalated: (p) => {
     const g = reader(p);
     return `${g("by") ?? "The Manager"} left a run question to you${withText(g("reason"), ": ")}.`;
