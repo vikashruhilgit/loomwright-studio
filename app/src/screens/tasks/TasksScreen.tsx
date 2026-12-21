@@ -61,7 +61,8 @@ import type { Board, BoardCard } from "./model";
 import { getLastBoard, setLastBoard } from "./lastKnown";
 import { setSubtitleLine } from "./subtitle";
 import { useOpenCard } from "./useOpenCard";
-import { NO_FILTER, filterBoard, hasOther, kindCounts, stateCounts } from "./filter";
+import { NO_FILTER, boardTally, filterBoard, hasOther, kindCounts, stateCounts } from "./filter";
+import type { BoardTally } from "./filter";
 import type { FilterSource, TaskFilter } from "./filter";
 import { TasksFilterBar, TasksNoMatch } from "./TasksFilterBar";
 import type { OpenTarget } from "./useOpenCard";
@@ -134,14 +135,16 @@ interface SubtitleInput {
   /** The open card (or, before its row is known, its target). */
   readonly open: { readonly kind: keyof typeof KIND_LABEL; readonly id: number } | undefined;
   readonly board: Board | undefined;
+  /** The board's counts with its run cards (`boardTally`): the same numbers the chips show unnarrowed. */
+  readonly tally: BoardTally | undefined;
 }
 
 /** The line the title bar shows: the mockup's count line, or the open card's name; " · last known" while the kernel is away. */
-function subtitleOf({ loaded, failed, offline, open, board }: SubtitleInput): string {
-  if (!loaded || board === undefined) return failed ? "tasks" : "";
+function subtitleOf({ loaded, failed, offline, open, board, tally }: SubtitleInput): string {
+  if (!loaded || board === undefined || tally === undefined) return failed ? "tasks" : "";
   if (open !== undefined) return withLastKnown(`${KIND_LABEL[open.kind]} #${open.id}`, offline);
-  if (board.total === 0) return "0 tasks";
-  return withLastKnown(`${board.total} ${board.total === 1 ? "card" : "cards"} · ${board.working} working`, offline);
+  if (tally.total === 0) return "0 tasks";
+  return withLastKnown(`${tally.total} ${tally.total === 1 ? "card" : "cards"} · ${tally.working} working`, offline);
 }
 
 // ---- the screen -----------------------------------------------------------------------------------
@@ -225,6 +228,8 @@ export function TasksScreen({ api, registry = commandRegistry }: TasksScreenProp
   const offline = reach.offline || readError?.kind === "connection";
   const filterSource = useMemo((): FilterSource | undefined => (board === undefined ? undefined : { board, pausedRuns, unclosedRuns, titles, roster }), [board, pausedRuns, unclosedRuns, titles, roster]);
   const filtered = useMemo(() => (filterSource === undefined ? undefined : filterBoard(filterSource, filter)), [filterSource, filter]);
+  // One tally for the title bar's line and the attention band, from the same card sets the chips count (`boardTally`).
+  const tally = useMemo(() => (filterSource === undefined ? undefined : boardTally(filterSource)), [filterSource]);
   const chipCounts = useMemo(() => (filterSource === undefined ? undefined : { state: stateCounts(filterSource, filter), kind: kindCounts(filterSource, filter) }), [filterSource, filter]);
   const boardItem = open === null ? undefined : board === undefined ? undefined : cardOrder(board).find((c) => c.item.kind === open.kind && c.item.id === open.id)?.item;
   const card = useOpenCard(api, open, boardItem, eventLog, feedMark, refetch);
@@ -444,7 +449,7 @@ export function TasksScreen({ api, registry = commandRegistry }: TasksScreenProp
 
   // ---- the title bar's count line -------------------------------------------------------------------------
 
-  const subtitle = subtitleOf({ loaded: data !== undefined && board !== undefined, failed: readError !== undefined, offline, open: open === null ? undefined : (openItem ?? open), board });
+  const subtitle = subtitleOf({ loaded: data !== undefined && board !== undefined, failed: readError !== undefined, offline, open: open === null ? undefined : (openItem ?? open), board, tally });
   useLayoutEffect(() => {
     setSubtitleLine(subtitle);
   }, [subtitle]);
@@ -539,10 +544,10 @@ export function TasksScreen({ api, registry = commandRegistry }: TasksScreenProp
   return (
     <TasksFrame state="populated" rootRef={rootRef}>
       {band}
-      {board.waiting > 0 ? (
+      {tally !== undefined && tally.waiting > 0 ? (
         <div className="tasks-band" role="status" data-testid="tasks-attention-band">
           <span className="tasks-band-dot" aria-hidden="true" />
-          <span>{board.waiting === 1 ? "1 thing waits on you." : `${board.waiting} things wait on you.`}</span>
+          <span>{tally.waiting === 1 ? "1 thing waits on you." : `${tally.waiting} things wait on you.`}</span>
         </div>
       ) : null}
       {stale}
