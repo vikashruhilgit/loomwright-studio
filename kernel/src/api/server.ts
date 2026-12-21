@@ -22,6 +22,7 @@ import { awayState, countsAsOwnerSeen, isAwayWrite, markOwnerSeen, seenClientOf 
 import { isRunQueueWrite } from "../automate/run-queue.js";
 import { isLaneWatchdogWrite } from "../loomwright/lane-watchdog.js";
 import { isUsageChecksWrite } from "../budget/usage-checks.js";
+import { isCapReadWrite } from "../budget/cap-read.js";
 import { isWakeStopWrite } from "../loomwright/wake-stop.js";
 import { isLaneAnswerWrite } from "../loomwright/lane-view.js";
 import { isLaneStopWrite } from "../loomwright/lane-page.js";
@@ -825,6 +826,12 @@ export async function startApiServer(options: ApiServerOptions, deps: ApiServerD
       // D161: the usage checks and their alerts are the owner's (invariant 1); Wright may only propose values in a draft.
       req.resume();
       send(res, 403, { error: "session_refused", message: "the usage checks are the owner's: a session can't set them or act on an alert (Wright may propose values)" });
+      return;
+    }
+    if (isCapReadWrite(req.method, path) && seenClientOf(req.headers) === "session") {
+      // D166: a usage read spends the owner's limit, so only the owner starts one.
+      req.resume();
+      send(res, 403, { error: "session_refused", message: "a usage read is the owner's: a session can't start one" });
       return;
     }
     if (isAgentWorkspaceAdd(req.method, path) && seenClientOf(req.headers) === "session") {

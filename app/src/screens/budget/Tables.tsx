@@ -30,7 +30,7 @@ import {
 } from "./model";
 import type { AuditRow, DayFigure, ReasonWindowId } from "./model";
 import { overheadPercent, reasonRowsInOrder, startReasonLabel } from "./model";
-import { capAccountLabel, capNote, capWindowView, extraWindows, paceText, splitAccounts } from "./cap";
+import { capAccountLabel, capNote, capWindowView, extraWindows, paceText, readingAge, splitAccounts } from "./cap";
 import type { UsageCapEntry } from "./cap";
 import { LimitCell, Meter } from "./parts";
 import { ClippedValue } from "../../components/CopyValue/CopyValue";
@@ -333,13 +333,50 @@ function lastRead(entry: UsageCapEntry): string | null {
 }
 
 /** One account's windows: each row the kernel keeps, then any window its newest event named with no row of its own. */
-function CapAccount({ entry, statusCap, lastKnown, now }: { readonly entry: UsageCapEntry; readonly statusCap: BudgetCapState | undefined; readonly lastKnown: boolean; readonly now: Date }) {
+/** D166: the providers whose usage limit a Read now can refresh (the kernel's `CAP_PROVIDERS`). */
+const READABLE_PROVIDERS: readonly string[] = ["cli-login", "subscription-token"];
+
+/** One account's Read now: in flight, and what the kernel answered. */
+export interface CapReadState {
+  readonly busy: boolean;
+  readonly note: string | null;
+}
+
+interface CapReadProps {
+  /** Read the account of `provider` now (D166). */
+  readonly onReadNow?: (provider: string) => void;
+  /** Each account's read, by provider. */
+  readonly reads?: Readonly<Record<string, CapReadState>>;
+}
+
+function CapAccount({ entry, statusCap, lastKnown, now, onReadNow, reads }: { readonly entry: UsageCapEntry; readonly statusCap: BudgetCapState | undefined; readonly lastKnown: boolean; readonly now: Date } & CapReadProps) {
   const read = lastRead(entry);
+  const age = read === null ? null : readingAge(read, now);
+  const readable = onReadNow !== undefined && READABLE_PROVIDERS.includes(entry.provider);
+  const mine = reads?.[entry.provider];
   return (
     <div className="budget-blk" data-testid={IDS.capAccount} data-provider={entry.provider}>
-      <span className="budget-cap">
-        {`${capAccountLabel(entry, statusCap)}${read === null ? "" : ` · read ${resetLabel(read, now)}`}${lastKnown ? " · last known" : ""}`}
-      </span>
+      <div className="budget-cap-read">
+        <span className="budget-cap" data-testid={IDS.capReadAt}>
+          {`${capAccountLabel(entry, statusCap)}${read === null ? "" : ` · read ${resetLabel(read, now)}${age === null ? "" : ` (${age})`}`}${lastKnown ? " · last known" : ""}`}
+        </span>
+        {readable ? (
+          <Button size="row" variant="secondary" disabled={mine?.busy === true} onClick={() => onReadNow(entry.provider)} data-testid={IDS.capReadNow}>
+            Read now
+          </Button>
+        ) : null}
+      </div>
+      {/* D166: a reading only Studio's own sessions update; the owner's use of the login elsewhere is not in it. */}
+      {readable && age !== null ? (
+        <span className="budget-cap" data-testid={IDS.capStaleNote}>
+          Only Studio's sessions on this login update this reading, so use elsewhere (Claude Code, claude.ai) since then isn't in it. Read now spends one short turn of it.
+        </span>
+      ) : null}
+      {readable && mine !== undefined && mine.note !== null ? (
+        <span className="budget-cap" role="status" data-testid={IDS.capReadNote}>
+          {mine.note}
+        </span>
+      ) : null}
       {entry.limits.map((w) => {
         const view = capWindowView(w, now);
         const pace = view.stale ? null : paceText(w, now);
@@ -393,7 +430,9 @@ export function Inspector({
   todayCacheReads,
   lastKnown,
   now,
-}: {
+  onReadNow,
+  reads,
+}: CapReadProps & {
   readonly cap: BudgetUsageCapState;
   readonly statusCap: BudgetCapState | undefined;
   readonly todayTokens: number;
@@ -414,7 +453,7 @@ export function Inspector({
           </h2>
         </div>
         {split.live.map((entry) => (
-          <CapAccount key={`${entry.provider}:${entry.account}`} entry={entry} statusCap={statusCap} lastKnown={lastKnown} now={now} />
+          <CapAccount key={`${entry.provider}:${entry.account}`} entry={entry} statusCap={statusCap} lastKnown={lastKnown} now={now} onReadNow={onReadNow} reads={reads} />
         ))}
         <span className="budget-cap">{capNote(cap, now)}</span>
         {split.older.length === 0 ? null : (

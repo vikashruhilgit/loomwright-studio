@@ -173,8 +173,8 @@ test("populated: seven days today first with zero days, the agents and playbooks
   await expect(byId(page, IDS.capWindow)).toHaveCount(2);
   expect(await texts(page, IDS.capStatus)).toEqual(["allowed", "warning"]);
   const caps = await texts(page, IDS.capText);
-  expect(caps[0]).toMatch(/^41% used · resets (today 17:00|[A-Z][a-z]{2} \d{1,2} [A-Z][a-z]{2} 17:00)( · hour [1-5] of 5)?$/);
-  expect(caps[1]).toMatch(/^83% used · resets [A-Z][a-z]{2} \d{1,2} [A-Z][a-z]{2} 09:00 · day [1-7] of 7$/);
+  expect(caps[0]).toMatch(/^41% used · 59% left · resets (today 17:00|[A-Z][a-z]{2} \d{1,2} [A-Z][a-z]{2} 17:00)(, in (\d+d( \d+h)?|\d+h \d{2}m|\d+m))?( · hour [1-5] of 5)?$/);
+  expect(caps[1]).toMatch(/^83% used · 17% left · resets [A-Z][a-z]{2} \d{1,2} [A-Z][a-z]{2} 09:00(, in (\d+d( \d+h)?|\d+h \d{2}m|\d+m))? · day [1-7] of 7$/);
   await expect(byId(page, IDS.cap)).toContainText("personal subscription");
   await expect(byId(page, IDS.cap)).toContainText("No window is rejected");
   await expect(byId(page, IDS.capStale)).toHaveCount(0);
@@ -515,7 +515,7 @@ test("AC6: a cap window whose reset has passed reads stale with its last-read ti
   // The live window is as before.
   await expect(five).not.toHaveAttribute("data-stale", "true");
   await expect(five.getByTestId(IDS.capStale)).toHaveCount(0);
-  await expect(five.getByTestId(IDS.capText)).toHaveText(/^41% used · resets (today 17:00|[A-Z][a-z]{2} \d{1,2} [A-Z][a-z]{2} 17:00)( · hour [1-5] of 5)?$/);
+  await expect(five.getByTestId(IDS.capText)).toHaveText(/^41% used · 59% left · resets (today 17:00|[A-Z][a-z]{2} \d{1,2} [A-Z][a-z]{2} 17:00)(, in (\d+d( \d+h)?|\d+h \d{2}m|\d+m))?( · hour [1-5] of 5)?$/);
   // The ended window keeps its last-read word in a neutral tone with an "ended" mark, and says when it was read.
   await expect(seven).toHaveAttribute("data-stale", "true");
   await expect(seven.getByTestId(IDS.capStatus)).toHaveText("warning");
@@ -558,7 +558,7 @@ test("D143: Usage limits shows the account in use with plain window names and pa
   const live = accounts.first();
   await expect(live).toHaveAttribute("data-provider", "cli-login");
   await expect(live).toContainText("This Mac's Claude login");
-  await expect(live.locator('[data-window="seven_day"]').getByTestId(IDS.capText)).toHaveText(/^54% used · resets [A-Z][a-z]{2} \d{1,2} [A-Z][a-z]{2} 22:30 · day [1-7] of 7$/);
+  await expect(live.locator('[data-window="seven_day"]').getByTestId(IDS.capText)).toHaveText(/^54% used · 46% left · resets [A-Z][a-z]{2} \d{1,2} [A-Z][a-z]{2} 22:30(, in (\d+d( \d+h)?|\d+h \d{2}m|\d+m))? · day [1-7] of 7$/);
   await expect(live.locator('[data-window="seven_day_overage_included"]')).toContainText("This week, extra usage included");
   await expect(byId(page, IDS.cap)).not.toContainText("seven_day");
   await expect(byId(page, IDS.cap)).not.toContainText("usage not reported");

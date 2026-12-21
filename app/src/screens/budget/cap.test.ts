@@ -50,23 +50,23 @@ describe("a window past its reset is stale", () => {
 
   it("a live window reads as before: its tone, a meter and 'N% used · resets <time>'", () => {
     const view = capWindowView(window({ status: "allowed_warning" }), NOW);
-    expect(view).toEqual({ stale: false, status: { label: "warning", tone: "attention" }, percent: 41, caption: "41% used · resets today 17:00" });
+    expect(view).toEqual({ stale: false, status: { label: "warning", tone: "attention" }, percent: 41, caption: "41% used · 59% left · resets today 17:00, in 2h 38m" });
   });
 });
 
 describe("the live caption", () => {
   it("'N% used · resets <time>'", () => {
-    expect(capCaption(window(), NOW)).toBe("41% used · resets today 17:00");
+    expect(capCaption(window(), NOW)).toBe("41% used · 59% left · resets today 17:00, in 2h 38m");
   });
 
   it("a recheck reads 'reset unknown · rechecked <time>'", () => {
-    expect(capCaption(window({ reset_source: "recheck" }), NOW)).toBe("41% used · reset unknown · rechecked today 17:00");
-    expect(capCaption(window({ reset_source: "recheck", resets_at: null }), NOW)).toBe("41% used · reset unknown");
+    expect(capCaption(window({ reset_source: "recheck" }), NOW)).toBe("41% used · 59% left · reset unknown · rechecked today 17:00");
+    expect(capCaption(window({ reset_source: "recheck", resets_at: null }), NOW)).toBe("41% used · 59% left · reset unknown");
   });
 
   it("no reset time and no utilization say so", () => {
-    expect(capCaption(window({ resets_at: null }), NOW)).toBe("41% used · no reset time");
-    expect(capCaption(window({ utilization: null }), NOW)).toBe("no figure in the last reading · resets today 17:00");
+    expect(capCaption(window({ resets_at: null }), NOW)).toBe("41% used · 59% left · no reset time");
+    expect(capCaption(window({ utilization: null }), NOW)).toBe("no figure in the last reading · resets today 17:00, in 2h 38m");
   });
 });
 

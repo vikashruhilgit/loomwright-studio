@@ -63,7 +63,8 @@ import { setSubtitleState } from "./subtitle-state";
 import { AgentTable, DayTable, Inspector, Latest, PlaybookTable, ReasonTable } from "./Tables";
 import { useAudit } from "./useAudit";
 import { UnusualUse } from "./UnusualUse";
-import { useFeedRefetch, useUsageRead } from "./useUsage";
+import { send, useFeedRefetch, useUsageRead } from "./useUsage";
+import type { CapReadState } from "./Tables";
 import "./budget.css";
 
 type View = "overview" | "audit";
@@ -94,6 +95,22 @@ export function BudgetScreen({ api, registry = commandRegistry, now = () => new 
   const playbooks = playbooksRes?.data?.playbooks;
 
   const [view, setView] = useState<View>("overview");
+  // D166: the owner's Read now of the usage limits; its session's end reaches the feed, which reads the usage again.
+  // The read is of the account it was pressed for (its provider): each account keeps its own in-flight state and note,
+  // so a read of one login never changes what the other's row shows.
+  const [capReads, setCapReads] = useState<Readonly<Record<string, CapReadState>>>({});
+  const readCapNow = useCallback(
+    (provider: string) => {
+      const put = (state: CapReadState): void => setCapReads((prev) => ({ ...prev, [provider]: state }));
+      put({ busy: true, note: null });
+      void send<{ session: number }>(api, { method: "POST", path: "/budget/usage/read-now", body: { provider } }).then((reply) => {
+        if (reply.kind === "ok") put({ busy: false, note: `Reading now (session ${reply.body.session}). The card updates when it ends, in about half a minute.` });
+        else if (reply.kind === "refused") put({ busy: false, note: `The kernel didn't start a read: ${reply.message ?? reply.error}.` });
+        else put({ busy: false, note: "The kernel could not be reached, so no read started." });
+      });
+    },
+    [api],
+  );
   const [filter, setFilter] = useState<AuditFilter>(NO_FILTER);
   const latestView = useAudit(api, { enabled: view === "overview", key: "latest", build: latestBuild });
 
@@ -360,6 +377,8 @@ export function BudgetScreen({ api, registry = commandRegistry, now = () => new 
             todayCacheReads={today?.cacheReads ?? 0}
             lastKnown={offline}
             now={nowDate}
+            onReadNow={readCapNow}
+            reads={capReads}
           />
         </div>
       </>

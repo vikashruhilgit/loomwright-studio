@@ -511,7 +511,7 @@ describe("the subscription cap", () => {
   it("each window shows its type, its status badge and 'N% used · resets <time>'", async () => {
     await start();
     expect(windows().map((w) => w.getAttribute("data-window"))).toEqual(["five_hour", "seven_day"]);
-    expect(texts(IDS.capText)).toEqual(["41% used · resets today 17:00 · hour 3 of 5", "83% used · resets Mon 2 Nov 09:00 · day 5 of 7"]);
+    expect(texts(IDS.capText)).toEqual(["41% used · 59% left · resets today 17:00, in 2h 38m · hour 3 of 5", "83% used · 17% left · resets Mon 2 Nov 09:00, in 2d 18h · day 5 of 7"]);
     const badges = screen.getAllByTestId(IDS.capStatus).map((el) => el.querySelector(".badge"));
     expect(badges.map((b) => [b?.textContent, b?.getAttribute("data-tone")])).toEqual([
       ["allowed", "ok"],
@@ -525,6 +525,63 @@ describe("the subscription cap", () => {
     await start();
     await waitFor(() => expect(screen.getByTestId(IDS.cap).textContent).toContain("personal subscription"));
     expect(screen.getByTestId(IDS.cap).textContent).not.toContain("subscription-token");
+  });
+
+  it("D166: a login's reading says how old it is and what it misses; Read now asks the kernel for one and says what happened", async () => {
+    const usage = populatedUsage();
+    const readAt = new Date(NOW.getTime() - 43 * 3_600_000).toISOString();
+    const kernel = await start({
+      usage: {
+        ...usage,
+        cap_state: [{ account: "cli-login", provider: "cli-login", in_use: true, limits: [{ rate_limit_type: "seven_day", status: "allowed_warning", resets_at: SEVEN_DAY_RESET, utilization: 0.85, reset_source: null, updated_at: readAt }] }],
+      },
+    });
+    kernel.fake.route("POST /budget/usage/read-now", () => ({ ok: true, status: 202, body: { session: 931 } }));
+    expect(screen.getByTestId(IDS.capReadAt).textContent).toContain("(1d 19h ago)");
+    expect(screen.getByTestId(IDS.capStaleNote).textContent).toContain("use elsewhere (Claude Code, claude.ai) since then isn't in it");
+    expect(texts(IDS.capText)[0]).toContain("85% used · 15% left · resets ");
+    fireEvent.click(screen.getByTestId(IDS.capReadNow));
+    await waitFor(() => expect(reads(kernel, "POST /budget/usage/read-now")).toHaveLength(1));
+    expect(reads(kernel, "POST /budget/usage/read-now")[0]?.body).toEqual({ provider: "cli-login" });
+    expect((await screen.findByTestId(IDS.capReadNote)).textContent).toBe("Reading now (session 931). The card updates when it ends, in about half a minute.");
+  });
+
+  it("D166: with two logins in use, each Read now names its own account, and the note shows under that account only", async () => {
+    const usage = populatedUsage();
+    const win = { rate_limit_type: "seven_day", status: "allowed", resets_at: SEVEN_DAY_RESET, utilization: 0.5, reset_source: null };
+    const kernel = await start({
+      usage: { ...usage, cap_state: [{ account: "cli-login", provider: "cli-login", in_use: true, limits: [win] }, { account: "subscription-token", provider: "subscription-token", in_use: true, limits: [win] }] },
+    });
+    // Each answer is held, so both reads are in flight at once; the first to answer changes only its own row.
+    const answers: ((v: unknown) => void)[] = [];
+    kernel.fake.route("POST /budget/usage/read-now", () => new Promise((resolve) => { answers.push(resolve); }) as never);
+    const accounts = screen.getAllByTestId(IDS.capAccount);
+    const button = (i: number): HTMLButtonElement => within(accounts[i] as HTMLElement).getByTestId(IDS.capReadNow) as HTMLButtonElement;
+    fireEvent.click(button(1));
+    await waitFor(() => expect(button(1).disabled).toBe(true));
+    expect(button(0).disabled).toBe(false);
+    fireEvent.click(button(0));
+    await waitFor(() => expect(answers).toHaveLength(2));
+    expect(reads(kernel, "POST /budget/usage/read-now").map((r) => r.body)).toEqual([{ provider: "subscription-token" }, { provider: "cli-login" }]);
+    act(() => answers[0]?.({ ok: true, status: 202, body: { session: 932 } }));
+    expect((await within(accounts[1] as HTMLElement).findByTestId(IDS.capReadNote)).textContent).toContain("session 932");
+    // The other account's read is still in flight: its button stays disabled and it shows no note.
+    expect(button(0).disabled).toBe(true);
+    expect(within(accounts[0] as HTMLElement).queryByTestId(IDS.capReadNote)).toBeNull();
+    act(() => answers[1]?.({ ok: true, status: 202, body: { session: 933 } }));
+    expect((await within(accounts[0] as HTMLElement).findByTestId(IDS.capReadNote)).textContent).toContain("session 933");
+    expect(within(accounts[1] as HTMLElement).getByTestId(IDS.capReadNote).textContent).toContain("session 932");
+  });
+
+  it("D166: a refused read says why; an API key's account has no Read now", async () => {
+    const usage = populatedUsage();
+    const kernel = await start({ usage: { ...usage, cap_state: [{ account: "cli-login", provider: "cli-login", in_use: true, limits: [{ rate_limit_type: "seven_day", status: "allowed", resets_at: SEVEN_DAY_RESET, utilization: 0.5, reset_source: null }] }] } });
+    kernel.fake.route("POST /budget/usage/read-now", () => refused(409, { error: "kill_switch", message: "the kill switch is engaged, so no session starts" }));
+    fireEvent.click(screen.getByTestId(IDS.capReadNow));
+    expect((await screen.findByTestId(IDS.capReadNote)).textContent).toBe("The kernel didn't start a read: the kill switch is engaged, so no session starts.");
+    cleanup();
+    await start({ usage: { ...usage, cap_state: [{ account: "api-key", provider: "api-key", in_use: true, limits: [] }] } });
+    expect(screen.queryByTestId(IDS.capReadNow)).toBeNull();
   });
 
   it("a rejected window is a danger badge; an unknown status is shown verbatim and neutral", async () => {
@@ -570,7 +627,7 @@ describe("the subscription cap", () => {
         ],
       },
     });
-    expect(texts(IDS.capText)).toEqual(["50% used · reset unknown · rechecked today 17:00", "50% used · no reset time", "no figure in the last reading · resets today 17:00"]);
+    expect(texts(IDS.capText)).toEqual(["50% used · 50% left · reset unknown · rechecked today 17:00", "50% used · 50% left · no reset time", "no figure in the last reading · resets today 17:00, in 2h 38m"]);
     expect(within(windows()[2] as HTMLElement).queryByRole("img")).toBeNull();
     expect(within(windows()[0] as HTMLElement).getByRole("img")).toBeTruthy();
   });

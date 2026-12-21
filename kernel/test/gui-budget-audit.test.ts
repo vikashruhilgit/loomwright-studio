@@ -110,12 +110,12 @@ function cap(account: string, type: string, status: string, resetsAt: string | n
 }
 
 describe("the budget-audit part (phase 7 item 07)", () => {
-  it("is the fifth gui part, holds exactly the two owner routes, and none is unauthenticated", () => {
+  it("is the fifth gui part, holds exactly its owner routes (D166 adds Read now), and none is unauthenticated", () => {
     expect(GUI_PARTS[4]).toBe(budgetAuditPart);
     expect(budgetAuditPart.name).toBe("budget-audit");
     expect(budgetAuditPart.routes).toBe(budgetAuditRoutes);
     expect(Object.isFrozen(budgetAuditRoutes)).toBe(true);
-    expect(budgetAuditRoutes.map((r) => `${r.method} ${r.path}`)).toEqual(["GET /budget/usage", "GET /audit"]);
+    expect(budgetAuditRoutes.map((r) => `${r.method} ${r.path}`)).toEqual(["GET /budget/usage", "GET /audit", "POST /budget/usage/read-now"]);
     expect(budgetAuditRoutes.filter((r) => r.unauthenticated === true)).toEqual([]);
   });
 

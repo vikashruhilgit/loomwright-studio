@@ -351,7 +351,7 @@ describe("the subscription cap card", () => {
     // A live window is unchanged.
     const live = windows[2] as HTMLElement;
     expect(within(live).queryByTestId(IDS.capStale)).toBeNull();
-    expect(within(live).getByTestId(IDS.capText).textContent).toContain("20% used · resets");
+    expect(within(live).getByTestId(IDS.capText).textContent).toContain("20% used · 80% left · resets");
     // Nothing is parked on a stale warning.
     expect(screen.getByTestId(IDS.cap).textContent).toContain("No window is rejected, so nothing is parked on the cap.");
   });
