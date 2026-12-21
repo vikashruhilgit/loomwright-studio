@@ -399,6 +399,35 @@ describe("the output", () => {
     expect(screen.getByTestId("session-cwd").textContent).toBe("cwd unknown");
     expect(screen.getByTestId("session-model").textContent).toBe("opus");
   });
+
+  it("2026-12-21: the header says when the session started, how long it ran, its tokens and its ≈$ at API rates", async () => {
+    await mount({ sessions: [session(4, { tokens: 4_004_588, cost_usd: 41.19 })] });
+    const facts = screen.getByTestId("session-facts").textContent ?? "";
+    expect(facts).toMatch(/^Started Oct 22, \d{1,2}:\d{2} (AM|PM) · ran 14m 00s · /);
+    expect(facts).toContain("≈$41.19 at API rates");
+  });
+
+  it("2026-12-21: an older kernel's session with no cost shows no estimate", async () => {
+    await mount({ sessions: [session(4)] });
+    expect(screen.getByTestId("session-facts").textContent).not.toContain("$");
+  });
+
+  it("2026-12-21: the selected row is scrolled into view, so a session opened from elsewhere is shown in the list", async () => {
+    const seen: string[] = [];
+    const proto = HTMLElement.prototype as { scrollIntoView?: unknown };
+    const was = proto.scrollIntoView;
+    proto.scrollIntoView = function (this: HTMLElement) {
+      seen.push(this.getAttribute("data-key") ?? "");
+    };
+    try {
+      window.location.hash = "#/sessions/2";
+      await mount({ sessions: [session(3), session(2), session(1)] });
+      expect(seen.length).toBeGreaterThan(0);
+      expect(seen.at(-1)).toContain("2");
+    } finally {
+      proto.scrollIntoView = was;
+    }
+  });
 });
 
 describe("stop", () => {

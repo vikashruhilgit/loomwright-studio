@@ -1260,6 +1260,8 @@ export interface SessionSummary {
   readonly started: IsoTime | null;
   readonly ended: IsoTime | null;
   readonly tokens: number | null;
+  /** The meter's ≈$ at API rates for the session's counted use (an estimate, never a limit). Absent from an older kernel. */
+  readonly cost_usd?: number | null;
   readonly cwd: string | null;
   readonly playbook: number | null;
   /**

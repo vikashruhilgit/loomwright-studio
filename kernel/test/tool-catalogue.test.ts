@@ -122,7 +122,7 @@ describe("the catalogue covers every registered tool (AC1, AC6)", () => {
     const job = CATALOGUE.jobs.find((j) => j.id === "look_up_studio");
     expect(job?.label).toBe("Look up Studio details");
     expect(job?.tools.map((t) => [t.name, t.purpose])).toEqual([
-      ["kernel_session_list", "List sessions newest first, each with its agent, status, model, start and end, tokens and title (read only)."],
+      ["kernel_session_list", "List sessions newest first, each with its agent, status, model, start, end, tokens, cost, title (read only)."],
       [
         "kernel_session_get",
         "Read one session: how it ended (its status, end time, its last SDK result and the kernel's last status change with any error text) and its most recent output rows (read only).",

@@ -106,6 +106,15 @@ export function tokensText(tokens: number | null): string {
   return tokens === null ? "—" : `${countText(tokens)} tokens`;
 }
 
+const STARTED = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+
+/** When a session started, in the owner's local time: `Dec 19, 12:49 PM`; `null` when unknown. */
+export function startedText(iso: string | null): string | null {
+  if (iso === null) return null;
+  const t = Date.parse(iso);
+  return Number.isFinite(t) ? STARTED.format(t) : null;
+}
+
 /** A duration: `4m 07s` under an hour, `1h 02m` from there; `—` when unknown. */
 export function durationText(ms: number): string {
   if (!Number.isFinite(ms) || ms < 0) return "—";

@@ -375,13 +375,14 @@ const cursorShape = z.number().int().positive().optional();
 /** `GET /sessions`' projection (`listSessions`, `../console/output.ts`), over the alias `s`. */
 const SESSION_COLUMNS = `s.id, s.agent, s.status, s.model, s.started_at AS started, s.ended_at AS ended,
        (SELECT sum(b.counted_tokens) FROM budget b WHERE b.session_id = s.id) AS tokens,
+       (SELECT sum(b.cost_usd) FROM budget b WHERE b.session_id = s.id) AS cost_usd,
        s.cwd, s.playbook`;
 
 const sessionList = defineTool({
   name: "kernel_session_list",
   job: "look_up_studio",
   description:
-    "Read-only. List sessions newest first, each with its agent, status, model, start and end, tokens and title. " +
+    "Read-only. List sessions newest first, each with its agent, status, model, start, end, tokens, cost, title. " +
     "Filters: agent, status (" +
     SESSION_STATUS_FILTERS.join(", ") +
     "), since and until (ISO 8601 times with a zone, on the start time). " +

@@ -225,7 +225,7 @@ describe("kernel_session_list (AC1)", () => {
     expect(rows).toEqual(routed);
     expect(rows.map((r) => r.id)).toEqual([done, 3, 2, 1].sort((x, y) => (y as number) - (x as number)));
     const row = rows.find((r) => r.id === done) as Record<string, unknown>;
-    expect(Object.keys(row)).toEqual(["id", "agent", "status", "model", "started", "ended", "tokens", "cwd", "playbook", "title"]);
+    expect(Object.keys(row)).toEqual(["id", "agent", "status", "model", "started", "ended", "tokens", "cost_usd", "cwd", "playbook", "title"]);
     expect(row.tokens).toBe(1_500);
     expect(row.title).toBe(`Session #${done}`);
   });

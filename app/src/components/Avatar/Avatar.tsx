@@ -77,8 +77,9 @@ export interface AvatarProps {
   /**
    * The avatar shows an agent's CURRENT state (a crew row, a Team card, the inspector) for an agent that is on. Only
    * then does `idle` sway: an idle avatar anywhere else (a finished card, a chat message, a folder mark, a picker, a
-   * crew member that is off) is still, its thread's shape alone carrying the state, as under reduced motion. The
-   * other states keep their motion wherever they are drawn: it says something is happening.
+   * crew member that is off) is still, its thread's shape alone carrying the state, as under reduced motion. So is
+   * `done`, a one-shot spin that would otherwise replay on every mount of a finished row (2026-12-21). The other
+   * states keep their motion wherever they are drawn: it says something is happening.
    */
   readonly live?: boolean;
 }
@@ -90,7 +91,9 @@ export interface AvatarProps {
  * So the number of moving avatars follows what is happening, never the length of a list.
  */
 export function avatarIsStill(state: AvatarState, live: boolean | undefined): boolean {
-  return state === "idle" && live !== true;
+  // 2026-12-21 (owner): `done` is a one-shot spin that replayed on every mount, so a list of finished sessions spun
+  // each time it opened. Like `idle`, it moves only on an avatar showing a live agent.
+  return (state === "idle" || state === "done") && live !== true;
 }
 
 /** One observer for every avatar: an avatar out of the viewport gets `data-offscreen`, which pauses its animations (CSS). */
