@@ -302,6 +302,43 @@
   background: var(--surface-sunken);
 }
 
+/* A limit window's one bar: the window's days or hours as cells, the time gone as a faint band with a mark at now,
+   and the limit used as the fill; use past the mark is drawn in the attention colour. */
+.budget-meter.budget-pace {
+  position: relative;
+  height: 10px;
+}
+/* The cell dividers sit over the band and the fill, so the days read across the whole bar; the cell width is set
+   inline from the window's step count. */
+.budget-pace .budget-pace-cells {
+  right: 0;
+  pointer-events: none;
+  background-image: linear-gradient(to left, var(--surface) 1px, transparent 1px);
+  background-repeat: repeat-x;
+}
+.budget-pace > span,
+.budget-pace > i {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+}
+.budget-pace .budget-pace-gone {
+  background: var(--accent-soft);
+}
+.budget-pace i.budget-pace-used {
+  background: var(--accent);
+}
+.budget-pace i.budget-pace-over {
+  background: var(--attention);
+}
+.budget-pace .budget-pace-now {
+  z-index: 1;
+  width: 2px;
+  margin-left: -1px;
+  background: var(--ink);
+}
+
 /* The three latest events (the mockup's `evc` cards). */
 .budget-evs {
   display: flex;

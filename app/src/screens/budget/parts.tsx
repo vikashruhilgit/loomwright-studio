@@ -3,7 +3,7 @@
 // these wrappers pin the `budget` class prefix). The glyphs are decorative (`aria-hidden`): the text beside each one
 // names the thing. Every meter is in tokens (a share of a limit, the busiest day or a cap window),
 // never in dollars, and carries `role="img"` with an `aria-label` that says what it measures.
-import type { ReactNode } from "react";
+import type { CSSProperties, ReactNode } from "react";
 import { Badge } from "../../components/Badge/Badge";
 import { Glyph, WarnGlyph as SharedWarnGlyph } from "../../components/Glyph";
 import { Skeleton as SharedSkeleton } from "../../components/Skeleton";
@@ -25,6 +25,26 @@ export function Meter({ percent, label, full = false }: { readonly percent: numb
   return (
     <div className="budget-meter" role="img" aria-label={label} data-full={full ? "true" : undefined}>
       <i style={{ width: `${percent}%` }} />
+    </div>
+  );
+}
+
+/**
+ * A limit window's one bar: use against time. The faint band is how much of the window has gone, cut into its days or
+ * hours, with a mark at now; the solid fill is the share of the limit used. Use past the mark (ahead of an even pace)
+ * is drawn in the attention colour, so being ahead reads at a glance. With no time known it is a plain meter.
+ */
+export function PaceMeter({ percent, time, label }: { readonly percent: number; readonly time: { readonly percent: number; readonly steps: number } | null; readonly label: string }) {
+  if (time === null) return <Meter percent={percent} label={label} />;
+  const ahead = percent > time.percent;
+  const onPace = Math.min(percent, time.percent);
+  return (
+    <div className="budget-meter budget-pace" role="img" aria-label={label} data-ahead={ahead ? "true" : "false"} data-steps={time.steps}>
+      <span className="budget-pace-gone" style={{ width: `${time.percent}%` }} />
+      <i className="budget-pace-used" style={{ width: `${onPace}%` }} />
+      {ahead ? <i className="budget-pace-over" style={{ left: `${time.percent}%`, width: `${percent - time.percent}%` }} /> : null}
+      <span className="budget-pace-now" style={{ left: `${time.percent}%` }} />
+      <span className="budget-pace-cells" style={{ backgroundSize: `${100 / time.steps}% 100%` } satisfies CSSProperties} />
     </div>
   );
 }

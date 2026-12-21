@@ -77,6 +77,7 @@ export const BUDGET_TEST_IDS = {
   capStale: "budget-cap-stale",
   capAccount: "budget-cap-account",
   capOlder: "budget-cap-older",
+  capPace: "budget-cap-pace",
   capReadAt: "budget-cap-read-at",
   capReadNow: "budget-cap-read-now",
   capReadNote: "budget-cap-read-note",
@@ -356,8 +357,10 @@ export function budgetSectionFromHash(hash: string): BudgetSection | undefined {
 /** Each section's heading, which takes focus when the section is opened. */
 export const BUDGET_SECTION_HEADINGS: Readonly<Record<BudgetSection, string>> = { tokens: "budget-day-h", limits: "budget-cap-h", spend: "budget-now-h", unusual: "budget-unusual-h" };
 
-export function capMeterLabel(type: string, percent: number): string {
-  return `${windowLabel(type)}: ${percent} percent used`;
+export function capMeterLabel(type: string, percent: number, gone?: number | null): string {
+  const used = `${windowLabel(type)}: ${percent} percent used`;
+  if (gone === undefined || gone === null) return used;
+  return `${used}, ${Math.round(gone)} percent of the window gone, ${percent > gone ? "ahead of" : "within"} an even pace`;
 }
 
 // ---- The audit log ---------------------------------------------------------------------------------------------

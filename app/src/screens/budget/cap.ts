@@ -108,16 +108,43 @@ function windowLength(type: string): { readonly ms: number; readonly unit: "hour
  * length known from the window's id, never an estimate of use. Null when the reset is unknown, past or only a recheck
  * time, or the length isn't known.
  */
-export function paceText(window: { readonly rate_limit_type: string; readonly resets_at: string | null; readonly reset_source?: string | null }, now: Date): string | null {
+export function paceText(window: PacedWindow, now: Date): string | null {
+  const at = windowElapsed(window, now);
+  if (at === null) return null;
+  const step = at.length.unit === "hour" ? HOUR_MS : DAY_MS;
+  return `${at.length.unit} ${Math.min(at.length.count, Math.floor(at.ms / step) + 1)} of ${at.length.count}`;
+}
+
+type PacedWindow = { readonly rate_limit_type: string; readonly resets_at: string | null; readonly reset_source?: string | null };
+
+function windowElapsed(window: PacedWindow, now: Date): { readonly ms: number; readonly length: NonNullable<ReturnType<typeof windowLength>> } | null {
   const length = windowLength(window.rate_limit_type);
   // A recheck time is when the kernel looks again, not the window's reset, so no pace is drawn from it.
   if (length === undefined || window.resets_at === null || window.reset_source === "recheck") return null;
   const reset = Date.parse(window.resets_at);
   if (!Number.isFinite(reset) || reset <= now.getTime()) return null;
-  const elapsed = now.getTime() - (reset - length.ms);
-  if (elapsed < 0) return null;
-  const step = length.unit === "hour" ? HOUR_MS : DAY_MS;
-  return `${length.unit} ${Math.min(length.count, Math.floor(elapsed / step) + 1)} of ${length.count}`;
+  const ms = now.getTime() - (reset - length.ms);
+  return ms < 0 ? null : { ms, length };
+}
+
+/**
+ * The words under the one bar: "60% of the week gone: use is ahead of an even pace." Within pace says so too.
+ * Arithmetic on the reading and the clock; how fast to spend is the owner's, so it names no target.
+ */
+export function paceLine(type: string, percent: number, gone: number): string {
+  const span = type === "five_hour" ? "the 5 hours" : "the week";
+  return `${Math.round(gone)}% of ${span} gone: use is ${percent > gone ? "ahead of" : "within"} an even pace.`;
+}
+
+/**
+ * How much of a live window has gone, for the one bar that shows use against time: `percent` of the window's length
+ * (0 to 100, one decimal) and `steps`, its days or hours, drawn as cells. Null when `paceText` is null: no time is
+ * drawn from an unknown, past or recheck reset.
+ */
+export function windowTime(window: PacedWindow, now: Date): { readonly percent: number; readonly steps: number; readonly unit: "hour" | "day" } | null {
+  const at = windowElapsed(window, now);
+  if (at === null) return null;
+  return { percent: Math.min(100, Math.round((at.ms / at.length.ms) * 1000) / 10), steps: at.length.count, unit: at.length.unit };
 }
 
 /** D143: the accounts in use first, as they came, then the accounts not in use (`in_use: false`), folded by the screen. */

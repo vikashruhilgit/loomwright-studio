@@ -759,7 +759,7 @@ test("names: every select, button, meter, badge, table and group has an accessib
   expect(meters.length, "every meter and avatar is an image with a name").toBeGreaterThan(10);
   for (const meter of meters) await expect(meter).toHaveAccessibleName(/\S/);
   await expect(root.getByRole("img", { name: /percent of the busiest day$/ })).toHaveCount(7);
-  await expect(root.getByRole("img", { name: /^(5-hour session|This week): \d+ percent used$/ })).toHaveCount(2);
+  await expect(root.getByRole("img", { name: /^(5-hour session|This week): \d+ percent used(, \d+ percent of the window gone, (within|ahead of) an even pace)?$/ })).toHaveCount(2);
   for (const time of await root.locator("time").all()) await expect(time).toHaveAttribute("datetime", /^\d{4}-\d\d-\d\dT/);
 
   await openLog(page);
