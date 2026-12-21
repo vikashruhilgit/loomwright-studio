@@ -56,7 +56,7 @@ The screen takes every colour from the design tokens: `app/e2e/budget.spec.ts` f
 | `attention` on `surface-sunken` (non-text, 3:1) | a full meter (at limit) against its track | 4.88 | 10.10 |
 | `focus` on `surface` (non-text, 3:1) | the focus ring | 6.48 | 6.34 |
 | `border` on `surface` (non-text, 3:1) | a select field's resting edge (PR #508) | 3.38 | 3.33 |
-| `ink` on `surface` (non-text, 3:1) | the pace bar's mark at now: its ends run 3px past the track onto the panel, and its 1px halo (PR #559). Where it crosses the used or ahead fill, ink is under 3:1 (2.67 / 3.06 light, 2.22 / 1.58 dark), so the mark does not rely on the fill | 17.29 | 14.08 |
+| `ink` on `surface` (non-text, 3:1) | the pace bar's mark at now: its ends run 3px past the track onto the panel, and its 1px halo (PR #559). Where it crosses the used or ahead fill, ink is under or barely at 3:1 (2.67 / 3.06 light, 2.22 / 1.58 dark), so the mark does not rely on the fill | 17.29 | 14.08 |
 | `ink` on `accent-soft` (non-text, 3:1) | the mark on the gone band, within pace (PR #559) | 14.48 | 11.60 |
 | `ink` on `surface-sunken` (non-text, 3:1) | the mark on the bare track, within pace (PR #559) | 14.95 | 16.00 |
 | `accent` on `surface` (non-text, 3:1) | the used fill against the mark's halo and the day cells (PR #559) | 6.48 | 6.34 |
