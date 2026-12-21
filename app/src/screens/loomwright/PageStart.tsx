@@ -6,12 +6,15 @@
 // from this checkout or from the meta branch: in branch mode the plan and its requirements live on the meta branch,
 // and `/automate` pulls them into the working tree at the start of the run and syncs them back. A folder backlog
 // says why not. Start is off, with the reason, while the project has no Manager. Kernel text renders as React text only.
+// D170: when the checkout's live run is a per-PR parallel run that can take more items, the kernel adds the plan's open
+// items to it instead of queueing a second run; the row says what was added, or why it couldn't join and was queued.
+// That start answers `running` while Loomwright adds the items, so the row reads the start again until it settles.
 import { useId, useState } from "react";
-import type { LoomwrightActionMode, LoomwrightBacklogPlan, LoomwrightWorkspaceResponse, RunQueueResponse, StudioBridge } from "../../api/contract";
+import type { LoomwrightActionMode, LoomwrightActionRun, LoomwrightBacklogPlan, LoomwrightWorkspaceResponse, RunQueueResponse, StudioBridge } from "../../api/contract";
 import { Button } from "../../components/Button/Button";
 import { TextField } from "../../components/Input/Input";
 import { safe } from "../settings/model";
-import { POLL_MS, readManager, readReadyCheck, replyProblem, setMode, startAction, usePolledRead } from "./cockpit-api";
+import { POLL_MS, readActionRun, readManager, readReadyCheck, replyProblem, setMode, startAction, usePolledRead } from "./cockpit-api";
 import { effectiveMode } from "./model";
 import { actionLink, workspaceLink } from "./route";
 
@@ -92,8 +95,29 @@ export function startRefusalText(error: string, message: string | undefined): st
 export type StartShown =
   | { readonly kind: "manual"; readonly text: string }
   | { readonly kind: "ask"; readonly approval: number | null }
-  | { readonly kind: "queued"; readonly queueId: number | null; readonly text: string }
+  | { readonly kind: "queued"; readonly queueId: number | null; readonly text: string; readonly why?: string }
+  /** D170: the start added the plan's items to the live run (the kernel's words, already plain). */
+  | { readonly kind: "added"; readonly text: string }
   | { readonly kind: "problem"; readonly text: string };
+
+/**
+ * A settled page start's run as the row shows it (D170): `added: <words>` is what joined the live run; `queued: run queue
+ * <id>, <manager>'s run — <why>` is a run queued behind the live one, with why it couldn't join; a plain `queued:` is as
+ * before. Any other status is a problem shown as the kernel wrote it. Pure.
+ */
+export function startShownOf(run: Pick<LoomwrightActionRun, "status" | "outcome">): StartShown {
+  const outcome = run.outcome ?? "";
+  if (run.status === "done" && outcome.startsWith("added: ")) return { kind: "added", text: safe(outcome.slice("added: ".length)) };
+  if (run.status === "done") {
+    const dash = outcome.indexOf(" — ");
+    const why = outcome.startsWith("queued: ") && dash > 0 ? safe(outcome.slice(dash + 3)) : undefined;
+    return { kind: "queued", queueId: queuedIdOf(outcome), text: safe(outcome === "" ? "Queued." : outcome), ...(why === undefined || why === "" ? {} : { why }) };
+  }
+  return { kind: "problem", text: `The start ended ${safe(run.status)}${run.outcome === null ? "" : `: ${safe(run.outcome)}`}.` };
+}
+
+/** How long a Start that is adding items to a live run is followed (Loomwright waits up to a minute for the run lock). */
+export const FOLLOW_START_MS = 180_000;
 
 /** The queue id in a page start's outcome (`queued: run queue <id>, <manager>'s run`), or null. */
 export function queuedIdOf(outcome: string | null): number | null {
@@ -120,7 +144,7 @@ export function queuedWords(shown: Extract<StartShown, { kind: "queued" }>, queu
 export const MODE_WORDS: Readonly<Record<LoomwrightActionMode, string>> = Object.freeze({
   manual: "Automate is set to Manual for this project: your own Start queues the Manager's run at once, and Wright or a signal never starts one. To have Wright or a signal start it, set Automate to Ask or Auto.",
   ask: "Automate is set to Ask: each Start first raises an approval card, and the run is queued once you approve it.",
-  auto: "Automate is set to Auto: Start queues the Manager's run at once.",
+  auto: "Automate is set to Auto: Start queues the Manager's run at once, or adds its items to the running run when that run can take them.",
 });
 
 /** Whether Start can be used in this project now, and how it behaves: read once per tab, shared by every row. */
@@ -133,6 +157,19 @@ export interface StartContext {
   /** The queue as last read, for "Queued at position N" (absent: the row links to the Queue tab). */
   readonly queue?: RunQueueResponse;
   readonly onStarted?: () => void;
+  /** How often a running start is read again (D170); default `POLL_MS`. A seam for tests. */
+  readonly pollMs?: number;
+}
+
+/** Read start `run` every `pollMs` until it is no longer `running` (at most `FOLLOW_START_MS`), then show it. */
+async function followStart(api: StudioBridge, run: number, pollMs: number): Promise<StartShown> {
+  const until = Date.now() + FOLLOW_START_MS;
+  for (;;) {
+    await new Promise((done) => setTimeout(done, pollMs));
+    const reply = await readActionRun(api, run);
+    if (reply.kind === "ok" && reply.body.run.status !== "running") return startShownOf(reply.body.run);
+    if (Date.now() >= until) return { kind: "problem", text: "The start is still adding items to the running run. Its outcome shows in Actions once it settles." };
+  }
 }
 
 /** The tab's start context: the `automate` action's mode and whether the project has a Manager. */
@@ -251,8 +288,12 @@ export function StartButton({ ctx, plan, label = "Start" }: { readonly ctx: Star
     else if (reply.kind !== "ok") setShown({ kind: "problem", text: `Nothing started: ${replyProblem("POST …/actions/automate/start", reply)}.` });
     else if (reply.body.mode === "manual") setShown({ kind: "manual", text: safe(reply.body.step) });
     else if (reply.body.run.status === "awaiting_approval") setShown({ kind: "ask", approval: reply.body.run.approval_id });
-    else if (reply.body.run.status === "done") setShown({ kind: "queued", queueId: queuedIdOf(reply.body.run.outcome), text: safe(reply.body.run.outcome ?? "Queued.") });
-    else setShown({ kind: "problem", text: `The start ended ${safe(reply.body.run.status)}${reply.body.run.outcome === null ? "" : `: ${safe(reply.body.run.outcome)}`}.` });
+    else if (reply.body.run.status === "running") {
+      // D170: Loomwright is adding the items to the live run; read the start again until it settles.
+      setBusy(true);
+      setShown(await followStart(ctx.api, reply.body.run.id, ctx.pollMs ?? POLL_MS));
+      setBusy(false);
+    } else setShown(startShownOf(reply.body.run));
     ctx.onStarted?.();
   };
   return (
@@ -293,7 +334,8 @@ export function StartButton({ ctx, plan, label = "Start" }: { readonly ctx: Star
               <a href={`#/approvals/${shown.approval}`} data-testid="loomwright-plan-start-approval">{`Waiting on your approval (#${shown.approval}); once approved it is queued.`}</a>
             )
           ) : null}
-          {shown.kind === "queued" ? queuedWords(shown, ctx.queue) : null}
+          {shown.kind === "queued" ? (shown.why === undefined ? queuedWords(shown, ctx.queue) : `Couldn't join the running run: ${shown.why} ${queuedWords(shown, ctx.queue)}`) : null}
+          {shown.kind === "added" ? shown.text : null}
           {shown.kind === "problem" ? shown.text : null}
         </span>
       )}

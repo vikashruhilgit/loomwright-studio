@@ -343,6 +343,15 @@ describe("the sentences", () => {
     for (const kind of ["constructor", "toString", "__proto__", "hasOwnProperty"]) expect(auditSentence(kind, {}, refs())).toBe(`${kind} · no description yet`);
   });
 
+  it("automate_run_join says whether the owner's start joined the live run (D170)", () => {
+    expect(auditSentence("automate_run_join", { run_id: "automate-1", joined: true, added: [{ item: "a" }, { item: "b" }] }, refs())).toBe(
+      "Your /automate start added 2 items to the running run automate-1 through Loomwright's queue add.",
+    );
+    expect(auditSentence("automate_run_join", { run_id: "automate-1", joined: false, reason: "it is a wave run" }, refs())).toBe(
+      "Your /automate start couldn't join the running run automate-1, so it was queued behind it: it is a wave run.",
+    );
+  });
+
   it("automate_run_retired says whether Loomwright closed the run (28c), and reads a record from before 28c as before", () => {
     const base = { checkout: "/w/s", run_id: "r1", items: ["ticket-a.md"] };
     const old = "You retired run r1 (1 item): it is no longer listed, and no later handover carries its items.";
