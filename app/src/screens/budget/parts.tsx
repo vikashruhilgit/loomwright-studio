@@ -39,7 +39,7 @@ export function PaceMeter({ percent, time, label }: { readonly percent: number; 
   const ahead = percent > time.percent;
   const onPace = Math.min(percent, time.percent);
   return (
-    <div className="budget-meter budget-pace" role="img" aria-label={label} data-ahead={ahead ? "true" : "false"} data-steps={time.steps}>
+    <div className="budget-meter budget-pace" role="img" aria-label={label} data-ahead={ahead ? "true" : "false"}>
       <span className="budget-pace-gone" style={{ width: `${time.percent}%` }} />
       <i className="budget-pace-used" style={{ width: `${onPace}%` }} />
       {ahead ? <i className="budget-pace-over" style={{ left: `${time.percent}%`, width: `${percent - time.percent}%` }} /> : null}
