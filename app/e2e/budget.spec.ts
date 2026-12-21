@@ -759,8 +759,9 @@ test("names: every select, button, meter, badge, table and group has an accessib
   expect(meters.length, "every meter and avatar is an image with a name").toBeGreaterThan(10);
   for (const meter of meters) await expect(meter).toHaveAccessibleName(/\S/);
   await expect(root.getByRole("img", { name: /percent of the busiest day$/ })).toHaveCount(7);
-  // The week's reset is days away, so its pace clause is always there. The 5-hour window's is only once the window has
-  // begun: the fixture resets it today 17:00, so before 12:00 local time no time is drawn and the clause is left out.
+  // The week's reset is days away, so its pace clause is always there. The 5-hour window's is only while its window has
+  // begun: the fixture resets it at 17:00 today (tomorrow from 16:30), so before 12:00 and from 16:30 local time no time
+  // is drawn and the clause is left out.
   await expect(root.getByRole("img", { name: /^This week: \d+ percent used, \d+ percent of the window gone, (within|ahead of) an even pace$/ })).toHaveCount(1);
   await expect(root.getByRole("img", { name: /^5-hour session: \d+ percent used(, \d+ percent of the window gone, (within|ahead of) an even pace)?$/ })).toHaveCount(1);
   await expect(root.locator('[data-window="seven_day"]').getByTestId(IDS.capPace)).toHaveText(/^\d+% of the week gone: use is (within|ahead of) an even pace\.$/);
