@@ -89,7 +89,9 @@ import { HOLD_STOP_REASON } from "../loomwright/update-hold.js";
 import { settleEscalationCards } from "./escalation-card.js";
 import { laneTwinOf } from "./lane-twin.js";
 import { cardHold, heldLanesOf, laneQuestionHold } from "../approvals/hold.js";
-import { lanesNamed, priorAnswers, priorAnswersLines } from "./prior-answers.js";
+import { lanesNamed, optoutGateInstalled, priorAnswers, priorAnswersLines } from "./prior-answers.js";
+import { trackedPrsLine } from "./escalation-prs.js";
+import { OPTOUT_GATE, namesGateOptout } from "../loomwright/gate-optout-env.js";
 import type { QuestionScope } from "./prior-answers.js";
 import { runRulingsLines } from "./run-rulings.js";
 import { readActiveRunState } from "./retired-runs.js";
@@ -497,6 +499,8 @@ function wakeStops(store: Store, p: Project, catalog: CatalogRead, now: Date, bl
       ...workFactLines(store, id),
       stalledLine(coming, laneWaitStepOf(store, p.path, typeof ctx.launch.run.run_id === "string" ? ctx.launch.run.run_id : runId, coming)),
       ...ownerHeld,
+      ...optoutStopLines(store, catalog, last),
+      ...(trackedPrsLineOf(store, p, last) ?? []),
       `If it asks a question: ${standing(store, p, RUN_STOP_QUESTION, catalog, `and session_id ${id}`)} Name it by session_id ${id}.`,
       ...priorLines(store, p, runId, { kind: RUN_STOP_QUESTION, lanes: lanesNamed(last) }),
       lookupGuide(store, p.manager, runEvidence(store, resolvedPath(p.path), activeRunId(store, p.path))),
@@ -504,6 +508,28 @@ function wakeStops(store: Store, p: Project, catalog: CatalogRead, now: Date, bl
     if (wake(store, p, offer.ref, lines, now)) n++;
   }
   return n;
+}
+
+/** D167: the project's repo's tracked PR line for a stop's words, as a one-line list, or `undefined`. */
+function trackedPrsLineOf(store: Store, p: Project, last: string | null): string[] | undefined {
+  const repo = store.prepare<[number], string | null>("SELECT repo FROM saved_workspaces WHERE id = ?").pluck().get(p.workspaceId) ?? null;
+  const line = trackedPrsLine(store, repo, last);
+  return line === undefined ? undefined : [line];
+}
+
+/**
+ * D167: the stop wake's line for a stop about the test-integrity guard's opt-out, on an install that asks it itself
+ * (AUT-OPTOUT, D158): resuming the lane so it can ask is the Manager's to answer; granting the opt-out stays the owner's.
+ * Live (run automate-2026-12-17-202218, Dec 21): three stops in a row said L7 "is stuck on a setting that only you can
+ * turn on" and the Manager escalated each as the owner's, until the owner replied "relaunch it" and L7 asked AUT-OPTOUT.
+ */
+export function optoutStopLines(store: Store, catalog: CatalogRead, last: string | null): string[] {
+  if (!namesGateOptout(last)) return [];
+  const asks = catalog.ok ? catalog.rows.some((r) => r.code === OPTOUT_GATE) : optoutGateInstalled(store);
+  if (!asks) return [];
+  return [
+    `This stop is about the test-integrity guard's opt-out. The installed Loomwright asks for it itself: a lane that needs it stops on its own question ${OPTOUT_GATE}, which only the owner answers, on the Lanes page (D158). So if the run is waiting on whether to resume or relaunch a lane held for the opt-out, that is not the owner's decision: answer the stop yourself, telling the run to resume the lane as it normally would, without the opt-out, so that the lane asks the owner. That grants nothing. Granting the opt-out is the owner's alone, on the lane's ${OPTOUT_GATE} question. Never answer that question, and never recommend setting the opt-out, exporting a setting or variable, or relaunching from a shell or terminal: the kernel refuses such a recommendation (D167).`,
+  ];
 }
 
 /**
