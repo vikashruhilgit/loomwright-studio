@@ -7,7 +7,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { prsAskedOf, settledPrsOf } from "../src/automate/escalation-prs.js";
+import { MAX_PR_READS, prsAskedOf, settledPrsOf } from "../src/automate/escalation-prs.js";
 import { ownerStepIn } from "../src/automate/owner-words.js";
 import { ANSWERED_KIND, OPTOUT_PRIOR_MOOT, checkPriorAcks, optoutGateInstalled, priorAnswers } from "../src/automate/prior-answers.js";
 import type { PriorAnswer } from "../src/automate/prior-answers.js";
@@ -195,6 +195,16 @@ describe("never a card asking to merge or review a merged PR", () => {
     });
     expect(r).toMatchObject({ ok: true, escalated: true });
     expect(await settledPrsOf(store, REPO, [1262], async () => undefined)).toEqual([]);
+  });
+
+  it("reads at most MAX_PR_READS PRs from GitHub per escalation; tracked ones cost no read (review of #560)", async () => {
+    pr(1, "merged");
+    const numbers = Array.from({ length: 40 }, (_, i) => i + 1);
+    let reads = 0;
+    const settled = await settledPrsOf(store, REPO, numbers, async () => (reads++, "merged"));
+    expect(reads).toBe(MAX_PR_READS);
+    expect(settled).toHaveLength(MAX_PR_READS + 1);
+    expect(settled[0]).toEqual({ number: 1, state: "merged", source: "tracked" });
   });
 
   it("the stop wake gives the Manager the tracker's state of each PR the stop names", () => {

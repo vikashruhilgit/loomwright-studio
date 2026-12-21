@@ -64,6 +64,7 @@ import type { CatalogRead } from "../loomwright/gate-catalog.js";
 import { requestEscalationCard } from "./escalation-card.js";
 import { prsAskedOf, settledPrsMessage, settledPrsOf, trackedSettledPrsOf } from "./escalation-prs.js";
 import type { PullStateRead, SettledPr } from "./escalation-prs.js";
+import type { GitHubClient } from "../integrations/types.js";
 import { ownerStepIn } from "./owner-words.js";
 import { DISMISS_FLAGGED, DISMISS_HEADER, flaggedFindings, flaggedText, leftUnfixed } from "../loomwright/dismiss-guard.js";
 import type { FlaggedFinding } from "../loomwright/dismiss-guard.js";
@@ -1481,13 +1482,20 @@ export async function escalateRunQuestionChecked(store: Store, callerSession: nu
   return escalateRunQuestion(store, callerSession, input, now, settled);
 }
 
-/** D167: the kernel's read-only GitHub read of a PR's state, for the project's repo when the connector reaches it. */
-async function githubPullState(store: Store, repo: string, number: number): Promise<"merged" | "closed" | "open" | undefined> {
-  const [{ requireReach }, { createResolvingGitHubClient }] = await Promise.all([import("../integrations/github/tools.js"), import("../integrations/github/connector.js")]);
-  requireReach(store, repo);
-  const res = await createResolvingGitHubClient().getPull(repo, number);
-  if (!res.ok) return undefined;
-  return res.data.merged === true ? "merged" : res.data.state === "closed" ? "closed" : res.data.state === "open" ? "open" : undefined;
+/**
+ * D167: the kernel's read-only GitHub read of a PR's state, for the project's repo when the connector reaches it. One
+ * client per escalation call, built on its first read (as `integrations/github/tools.ts` caches its client).
+ */
+function githubPullStates(store: Store): PullStateRead {
+  let client: GitHubClient | undefined;
+  return async (repo, number) => {
+    const [{ requireReach }, { createResolvingGitHubClient }] = await Promise.all([import("../integrations/github/tools.js"), import("../integrations/github/connector.js")]);
+    requireReach(store, repo);
+    client ??= createResolvingGitHubClient();
+    const res = await client.getPull(repo, number);
+    if (!res.ok) return undefined;
+    return res.data.merged === true ? "merged" : res.data.state === "closed" ? "closed" : res.data.state === "open" ? "open" : undefined;
+  };
 }
 
 /** D96: an escalation's recommendation and evidence, checked, as the card and the event carry them. */
@@ -1693,7 +1701,7 @@ export const QUESTION_TOOLS: readonly ContributedTool[] = Object.freeze([
       recommendation: z.string().max(RUN_REPLY_MAX).optional(),
       evidence: z.array(citationShape).max(MAX_CITATIONS).optional(),
     },
-    handler: async (args, ctx) => result(await escalateRunQuestionChecked(ctx.store, ctx.sessionId, args, ctx.now(), (repo, n) => githubPullState(ctx.store, repo, n))),
+    handler: async (args, ctx) => result(await escalateRunQuestionChecked(ctx.store, ctx.sessionId, args, ctx.now(), githubPullStates(ctx.store))),
   }),
   defineTool({
     name: "kernel_run_next_suggest",

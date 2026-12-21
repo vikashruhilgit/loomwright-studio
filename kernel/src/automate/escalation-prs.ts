@@ -41,6 +41,9 @@ export interface SettledPr {
   readonly source: "tracked" | "github";
 }
 
+/** The most PRs one escalation reads from GitHub (the tracker is read for every one): the stop wake's PR line names as many. */
+export const MAX_PR_READS = 12;
+
 /** Reads one PR of `repo` from GitHub: whether it is merged, closed or open, or `undefined` when it can't. */
 export type PullStateRead = (repo: string, number: number) => Promise<"merged" | "closed" | "open" | undefined>;
 
@@ -52,18 +55,20 @@ function trackedSettled(store: Store, repo: string, n: number): SettledPr | unde
 
 /**
  * The PRs among `numbers` of `repo` that are merged or closed: from the tracker, else from `read` (GitHub) when given.
- * A failed read is not a settled PR. In `numbers` order.
+ * A failed read is not a settled PR, and past `MAX_PR_READS` reads the rest are not read (honest limit). In `numbers` order.
  */
 export async function settledPrsOf(store: Store, repo: string | null, numbers: readonly number[], read?: PullStateRead): Promise<SettledPr[]> {
   if (repo === null || repo === "") return [];
   const out: SettledPr[] = [];
+  let reads = 0;
   for (const n of numbers) {
     const tracked = trackedSettled(store, repo, n);
     if (tracked !== undefined) {
       out.push(tracked);
       continue;
     }
-    if (read === undefined) continue;
+    if (read === undefined || reads >= MAX_PR_READS) continue;
+    reads += 1;
     let state: Awaited<ReturnType<PullStateRead>>;
     try {
       state = await read(repo, n);
@@ -94,7 +99,7 @@ export function settledPrsMessage(settled: readonly SettledPr[]): string {
  */
 export function trackedPrsLine(store: Store, repo: string | null, text: string | null): string | undefined {
   if (repo === null || repo === "" || typeof text !== "string") return undefined;
-  const numbers = [...new Set([...text.matchAll(PR_REF)].map((m) => Number(m[1])))].slice(0, 12);
+  const numbers = [...new Set([...text.matchAll(PR_REF)].map((m) => Number(m[1])))].slice(0, MAX_PR_READS);
   const known = numbers.flatMap((n) => {
     const state = store.prepare<[string, number], string>("SELECT state FROM pr_tracks WHERE lower(repo) = lower(?) AND number = ?").pluck().get(repo, n);
     return state === undefined ? [] : [`#${n} ${state}`];
