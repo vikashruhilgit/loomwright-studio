@@ -576,6 +576,14 @@ export interface LaneCounts {
  */
 export type LaneKernelState = LiveLane["state"] | "done" | "closing" | "abandoned" | "stopped";
 
+/** A run id the kernel will put in an invocation: Loomwright's ids are a date, a time and a slug. */
+const RUN_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+
+/** Whether `id` is usable as a run id in an invocation (re-exported by `../automate/run-state.ts`). */
+export function isRunId(id: unknown): id is string {
+  return typeof id === "string" && RUN_ID.test(id);
+}
+
 /** The most bytes of a lane's run file `laneWorkFinished` reads; a larger file is not read (Studio's run-file cap). */
 const LANE_RUN_FILE_MAX = 1024 * 1024;
 
@@ -589,8 +597,8 @@ const LANE_RUN_FILE_MAX = 1024 * 1024;
  * caller checks the path is a lane directory of this run. Reads only.
  */
 export function laneWorkFinished(row: LaneTableRow): boolean {
-  // The run id shape `../automate/run-state.ts` `isRunId` reads: no path separator, so the file stays in the lane.
-  if (row.run_id === null || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(row.run_id)) return false;
+  // A usable run id has no path separator, so the file stays in the lane.
+  if (!isRunId(row.run_id)) return false;
   const file = join(row.path, ".supervisor", "automate", `${row.run_id}.md`);
   let text: string;
   try {
