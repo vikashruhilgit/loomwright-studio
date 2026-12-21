@@ -35,3 +35,14 @@ export const OPTOUT_GATE_MIN_VERSION = "18.30.0";
 export function isOptoutGate(header: string | null | undefined): boolean {
   return typeof header === "string" && header.trim() === OPTOUT_GATE;
 }
+
+/**
+ * D167: whether `text` is about the guard's opt-out: it names the variable, an "opt-out", or edits to the gate's config
+ * ("the setting that allows edits to the gate and its config", "gate-config opt-out"). Mechanical and leaning to match:
+ * it only decides that an earlier Manager answer about the opt-out no longer binds (the opt-out is the owner's alone on
+ * an install that asks AUT-OPTOUT), and which stop wakes carry the line saying so. Pure.
+ */
+export function namesGateOptout(text: string | null | undefined): boolean {
+  if (typeof text !== "string" || text === "") return false;
+  return text.includes(GATE_OPTOUT_ENV) || /\bopt[- ]?outs?\b|\bgate[- ]config(?:uration)?\b|\bgate and its config|\bedits? to (?:the )?gate\b/i.test(text);
+}

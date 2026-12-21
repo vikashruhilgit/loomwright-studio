@@ -29,10 +29,8 @@ const COMMAND_WORDS =
 /** A hook event name (Claude Code's). */
 const HOOK_NAMES = /\b(?:PreToolUse|PostToolUse|SessionStart|SessionEnd|SubagentStop|UserPromptSubmit|PreCompact)\b/;
 
-/** Whether the inside of a code span (or a bare token) is an internal the owner never handles. Pure. */
-export function isInternal(span: string): boolean {
-  const s = span.trim();
-  if (s === "") return false;
+/** Whether the inside of a code span is a command someone would run: a slash command with a prefix or arguments, a shell command line, a script or a flag. Pure. */
+function isCommandSpan(s: string): boolean {
   if (/^\/[a-z][\w-]*:[\w-]+/.test(s)) return true; // a slash command with a plugin prefix
   if (/^\/[a-z][\w-]*\s+\S/.test(s)) return true; // a slash command with arguments (a bare `/verify` only names a feature)
   if (COMMAND_WORDS.test(s)) return true;
@@ -40,7 +38,14 @@ export function isInternal(span: string): boolean {
   // source file name (`app.ts`) only names a file a question is about, so it stays.
   if (/\.sh\b/.test(s)) return true;
   if (/\.(?:py|js|ts)\b/.test(s) && (s.includes("/") || /\s/.test(s))) return true;
-  if (/(?:^|\s)--[a-z]/.test(s)) return true; // a command flag
+  return /(?:^|\s)--[a-z]/.test(s); // a command flag
+}
+
+/** Whether the inside of a code span (or a bare token) is an internal the owner never handles. Pure. */
+export function isInternal(span: string): boolean {
+  const s = span.trim();
+  if (s === "") return false;
+  if (isCommandSpan(s)) return true;
   if (HOOK_NAMES.test(s)) return true;
   if (/^(?:\/[^\s/]+\/|~\/)/.test(s)) return true; // an absolute or home path
   if (/^[a-z][a-z0-9]*(?:_[a-z0-9]+)+$/.test(s)) return true; // a snake_case tool, reason or hook name
@@ -212,3 +217,48 @@ export function ownerMessage(text: string): string {
  */
 export const OWNER_WORDING_RULE =
   "When you write for the owner (your final report, a question, an escalation's reason or recommendation, a notification), say what happened and what decision is needed, in plain words. The owner uses Studio, never a terminal: never give them a command, script, flag, hook or tool name, or file path to run, paste or check, and never ask them to fix something by hand in the checkout. Name the outcome and the Studio control instead (Retry, Resume, Reply, Approve or Deny on the card, merge the pull request). If something only an engineer can fix is wrong, say plainly that Studio or Loomwright needs a fix and what it blocks; Studio's own records keep the technical detail.";
+
+/** D167: an environment variable's name (`LOOMWRIGHT_ALLOW_GATE_CONFIG_EDITS`): capitals with at least one underscore. */
+const ENV_NAME = /\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+\b/;
+/** D167: an environment assignment (`FOO=1`). */
+const ENV_ASSIGN = /\b[A-Z_][A-Z0-9_]*=\S/;
+/** D167: exporting a setting or variable ("export the setting", "export the gate-config opt-out"). */
+const EXPORT_STEP = /\bexport(?:s|ed|ing)?\s+(?:(?:the|a|an|that|this|your)\s+)?(?:[\w-]+\s+){0,3}?(?:settings?|variables?|env|opt-?outs?|flags?)\b/i;
+/** D167: where only an engineer goes: a shell, a terminal, a command line. */
+const SHELL_PLACE = /\b(?:shells?|terminals?|command[- ]lines?)\b/i;
+/** D167: an environment variable named as such. */
+const ENV_WORDS = /\b(?:environment variables?|env(?:ironment)? vars?)\b/i;
+
+/** D167: what kind of engineer's step a recommendation hands the owner. */
+export type OwnerStepKind = "env" | "shell" | "command";
+
+/** One sentence's engineer's step, or `undefined`. A file path alone is not one here: the run reads the same text. */
+function stepOf(sentence: string): OwnerStepKind | undefined {
+  const prose = sentence.replace(/`[^`\n]*`/g, " ");
+  const spans = [...sentence.matchAll(/`([^`\n]+)`/g)].map((m) => (m[1] as string).trim());
+  if (ENV_NAME.test(sentence) || ENV_ASSIGN.test(sentence) || EXPORT_STEP.test(sentence) || ENV_WORDS.test(sentence) || /\benv\b/i.test(prose)) return "env";
+  if (SHELL_PLACE.test(sentence) || /\bCLI\b/.test(sentence)) return "shell";
+  if (spans.some(isCommandSpan) || COMMAND_INSTRUCTION.test(sentence) || SPAN_INSTRUCTION.test(sentence)) return "command";
+  if (PROSE_COMMAND.test(prose) || PROSE_INSTRUCTION.test(prose) || PROSE_FLAGGED.test(prose)) return "command";
+  const tokens = prose.split(/\s+/).map((t) => t.replace(/^[("'*[]+|[)"'.,;:!?*\]]+$/g, ""));
+  if (tokens.some((t) => /^\/[a-z][\w-]*:[\w-]+/.test(t) || /^--[a-z][\w-]*$/.test(t) || /\.sh$/.test(t) || PROSE_HELPER.test(t))) return "command";
+  return undefined;
+}
+
+/**
+ * D167: the first engineer's step in `text`, a recommendation the owner reads and may send as their own reply: an
+ * environment variable or exporting a setting, a shell, terminal or command line, or a command to run (a slash command
+ * with a prefix or arguments, a shell command line, a script, a flag, a Loomwright helper). `undefined` when there is
+ * none. The owner uses Studio, never a terminal (D137), so the kernel refuses such a recommendation rather than show it.
+ * Leaning to refuse: the Manager can always say it in Studio's words. Pure.
+ */
+export function ownerStepIn(text: string): { readonly kind: OwnerStepKind; readonly sentence: string } | undefined {
+  for (const line of text.replace(/\r\n?/g, "\n").split("\n")) {
+    if (/^\s*```/.test(line)) return { kind: "command", sentence: line.trim() };
+    for (const s of sentences(line.replace(/^\s*(?:[-*]|\d+[.)])\s+/, ""))) {
+      const kind = stepOf(s);
+      if (kind !== undefined) return { kind, sentence: s.trim() };
+    }
+  }
+  return undefined;
+}

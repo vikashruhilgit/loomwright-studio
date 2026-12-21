@@ -62,6 +62,9 @@ import { catalogLabel, labelsMatch, offeredLabel, ownerOnlyPick, pickRefusal, po
 import { FIX_SELECTED_LABEL, MAX_FINDINGS, checkFindings, findingsNote, joinPicks, picksFindings, pickOptions } from "../loomwright/answer-picks.js";
 import type { CatalogRead } from "../loomwright/gate-catalog.js";
 import { requestEscalationCard } from "./escalation-card.js";
+import { prsAskedOf, settledPrsMessage, settledPrsOf, trackedSettledPrsOf } from "./escalation-prs.js";
+import type { PullStateRead, SettledPr } from "./escalation-prs.js";
+import { ownerStepIn } from "./owner-words.js";
 import { DISMISS_FLAGGED, DISMISS_HEADER, flaggedFindings, flaggedText, leftUnfixed } from "../loomwright/dismiss-guard.js";
 import type { FlaggedFinding } from "../loomwright/dismiss-guard.js";
 import { INTRODUCED_FIELD, introducedFactsOf } from "../loomwright/dismiss-introduced.js";
@@ -1345,8 +1348,10 @@ function groundText(ground: EscalationGround | undefined): string {
 export function escalateRunQuestion(
   store: Store,
   callerSession: number,
-  input: { approval_id?: number; session_id?: number; lane?: LaneRef; reason: string; ground?: EscalationGround; recommendation?: string; evidence?: readonly Citation[] },
+  input: EscalationInput,
   now: Date,
+  /** D167: the PRs the escalation asks about that GitHub reads settled (`escalateRunQuestionChecked`); absent: the kernel's tracker alone. */
+  settled?: readonly SettledPr[],
 ): ManagerResult {
   const agent = callerAgent(store, callerSession);
   if (typeof agent !== "string") return agent;
@@ -1357,7 +1362,7 @@ export function escalateRunQuestion(
     if (!isRunId(input.lane.parent_run_id) || !isLaneName(input.lane.lane) || !isToolUseId(input.lane.tool_use_id)) return no("invalid_input", "lane is {parent_run_id, lane (L1 to L99), tool_use_id}");
     const found = laneRunOf(store, input.lane.parent_run_id, agent);
     if ("ok" in found) return found;
-    const refused = groundProblem(store, found.workspaceId, ground, undefined);
+    const refused = groundProblem(store, found.workspaceId, ground, undefined) ?? ownerFacingProblem(store, found.workspaceId, input, settled);
     if (refused !== undefined) return refused;
     const { lane, tool_use_id } = input.lane;
     const reason = input.reason.trim().slice(0, MAX_REASON);
@@ -1381,7 +1386,7 @@ export function escalateRunQuestion(
   if ("error" in ctx) return no(ctx.error, ctx.message);
   if (agent !== ctx.manager) return no("not_the_manager", `only the project's Manager (${ctx.manager}) escalates its runs' questions`);
   const isQuestion = approval === undefined ? undefined : { question: ownerQuestionsOf(JSON.parse(approval.payload_json) as unknown) !== undefined };
-  const refused = groundProblem(store, ctx.workspaceId, ground, isQuestion);
+  const refused = groundProblem(store, ctx.workspaceId, ground, isQuestion) ?? ownerFacingProblem(store, ctx.workspaceId, input, settled);
   if (refused !== undefined) return refused;
   const reason = input.reason.trim().slice(0, MAX_REASON);
   const runId = (typeof ctx.launch.run.run_id === "string" ? ctx.launch.run.run_id : undefined) ?? activeRunId(store, ctx.checkout) ?? "(run unknown)";
@@ -1410,6 +1415,79 @@ export function escalateRunQuestion(
           : `Approval ${input.approval_id} waits in Approvals.`;
   notifyOwner(store, ground === "explain_approval" ? `${agent} explains approval ${input.approval_id} for you` : `${agent} left a run's question for you${why}`, [where, `${ground === "explain_approval" ? "Explanation" : "Why"}: ${reason}`, ...recommendationLines(carried)], now);
   return { ok: true, escalated: true, ...(card === undefined ? {} : { approval_id: card.id, card_created: card.created }) };
+}
+
+/** What `kernel_run_question_escalate` takes. */
+export interface EscalationInput {
+  readonly approval_id?: number;
+  readonly session_id?: number;
+  readonly lane?: LaneRef;
+  readonly reason: string;
+  readonly ground?: EscalationGround;
+  readonly recommendation?: string;
+  readonly evidence?: readonly Citation[];
+}
+
+/** D167: the refusal code of a recommendation that hands the owner an engineer's step. */
+export const OWNER_STEP_REFUSED = "recommendation_owner_step";
+/** D167: the refusal code of an escalation that asks the owner to merge or review a settled PR. */
+export const SETTLED_PR_REFUSED = "pr_already_settled";
+
+/** D167: what each kind of engineer's step is, in the refusal. */
+const STEP_WORDS = { env: "an environment variable or exported setting", shell: "a shell, terminal or command line", command: "a command to run" } as const;
+
+/**
+ * D167: an escalation's owner-facing text checked, or `undefined` when it passes: the recommendation hands the owner no
+ * engineer's step (`ownerStepIn`: the owner uses Studio, never a terminal, D137), and neither it nor the reason asks the
+ * owner to merge or review a PR the kernel reads merged or closed (`settled` from GitHub, else the tracker).
+ */
+function ownerFacingProblem(store: Store, workspaceId: number, input: EscalationInput, settled: readonly SettledPr[] | undefined): ManagerResult | undefined {
+  const step = input.recommendation === undefined ? undefined : ownerStepIn(input.recommendation);
+  if (step !== undefined) {
+    return no(
+      OWNER_STEP_REFUSED,
+      `the recommendation hands the owner ${STEP_WORDS[step.kind]} ("${step.sentence.slice(0, 200)}"). The owner uses Studio, never a terminal: name the Studio control that does it (Reply, Resume, Retry, Approve or Deny on a card, a lane's question on the Lanes page, merge the pull request), or say plainly that Studio or Loomwright needs a fix and what it blocks. A lane that needs the test-integrity guard's opt-out asks the owner for it itself (AUT-OPTOUT, on the Lanes page), so never tell anyone to set it.`,
+    );
+  }
+  const asked = prsAskedOf(input.recommendation, input.reason);
+  const found = settled ?? trackedSettledPrsOf(store, repoOf(store, workspaceId), asked);
+  const named = found.filter((p) => asked.includes(p.number));
+  return named.length === 0 ? undefined : no(SETTLED_PR_REFUSED, settledPrsMessage(named));
+}
+
+/** D167: the project repo an escalation's question belongs to, or `null` (the refusals then come from `escalateRunQuestion`). */
+function escalationRepo(store: Store, callerSession: number, input: EscalationInput): string | null {
+  const agent = callerAgent(store, callerSession);
+  if (typeof agent !== "string") return null;
+  if (input.lane !== undefined) {
+    if (!isRunId(input.lane.parent_run_id)) return null;
+    const found = laneRunOf(store, input.lane.parent_run_id, agent);
+    return "ok" in found ? null : repoOf(store, found.workspaceId);
+  }
+  const sessionId = input.approval_id !== undefined ? getApproval(store, input.approval_id)?.requesting_session : input.session_id;
+  if (sessionId === undefined || sessionId === null) return null;
+  const ctx = runContextOf(store, sessionId);
+  return "error" in ctx ? null : repoOf(store, ctx.workspaceId);
+}
+
+/**
+ * D167: `escalateRunQuestion` after reading, through `read` (GitHub, read-only), the state of each PR its
+ * recommendation or reason asks the owner to merge or review that the kernel's tracker does not hold settled. A failed
+ * read judges nothing (honest limit, `escalation-prs.ts`).
+ */
+export async function escalateRunQuestionChecked(store: Store, callerSession: number, input: EscalationInput, now: Date, read?: PullStateRead): Promise<ManagerResult> {
+  const asked = prsAskedOf(input.recommendation, input.reason);
+  const settled = asked.length === 0 ? [] : await settledPrsOf(store, escalationRepo(store, callerSession, input), asked, read);
+  return escalateRunQuestion(store, callerSession, input, now, settled);
+}
+
+/** D167: the kernel's read-only GitHub read of a PR's state, for the project's repo when the connector reaches it. */
+async function githubPullState(store: Store, repo: string, number: number): Promise<"merged" | "closed" | "open" | undefined> {
+  const [{ requireReach }, { createResolvingGitHubClient }] = await Promise.all([import("../integrations/github/tools.js"), import("../integrations/github/connector.js")]);
+  requireReach(store, repo);
+  const res = await createResolvingGitHubClient().getPull(repo, number);
+  if (!res.ok) return undefined;
+  return res.data.merged === true ? "merged" : res.data.state === "closed" ? "closed" : res.data.state === "open" ? "open" : undefined;
 }
 
 /** D96: an escalation's recommendation and evidence, checked, as the card and the event carry them. */
@@ -1615,7 +1693,7 @@ export const QUESTION_TOOLS: readonly ContributedTool[] = Object.freeze([
       recommendation: z.string().max(RUN_REPLY_MAX).optional(),
       evidence: z.array(citationShape).max(MAX_CITATIONS).optional(),
     },
-    handler: (args, ctx) => result(escalateRunQuestion(ctx.store, ctx.sessionId, args, ctx.now())),
+    handler: async (args, ctx) => result(await escalateRunQuestionChecked(ctx.store, ctx.sessionId, args, ctx.now(), (repo, n) => githubPullState(ctx.store, repo, n))),
   }),
   defineTool({
     name: "kernel_run_next_suggest",
