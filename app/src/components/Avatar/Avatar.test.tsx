@@ -563,7 +563,7 @@ describe("idle motion is opt-in: only an avatar showing a live agent sways", () 
   const MASON: AvatarAgent = { id: "mason", name: "Mason", shape: "crab", hue: "crew-teal" };
   const span = (c: HTMLElement): HTMLElement => c.querySelector(".bot") as HTMLElement;
 
-  it("an idle avatar is still unless live; every other state keeps its motion wherever it is drawn", () => {
+  it("an idle or done avatar is still unless live; every other state keeps its motion wherever it is drawn", () => {
     for (const state of AVATAR_STATES) {
       expect(avatarIsStill(state, undefined), state).toBe(state === "idle" || state === "done");
       expect(avatarIsStill(state, true), state).toBe(false);

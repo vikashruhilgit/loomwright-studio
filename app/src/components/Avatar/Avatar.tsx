@@ -77,8 +77,9 @@ export interface AvatarProps {
   /**
    * The avatar shows an agent's CURRENT state (a crew row, a Team card, the inspector) for an agent that is on. Only
    * then does `idle` sway: an idle avatar anywhere else (a finished card, a chat message, a folder mark, a picker, a
-   * crew member that is off) is still, its thread's shape alone carrying the state, as under reduced motion. The
-   * other states keep their motion wherever they are drawn: it says something is happening.
+   * crew member that is off) is still, its thread's shape alone carrying the state, as under reduced motion. So is
+   * `done`, a one-shot spin that would otherwise replay on every mount of a finished row (2026-12-21). The other
+   * states keep their motion wherever they are drawn: it says something is happening.
    */
   readonly live?: boolean;
 }
