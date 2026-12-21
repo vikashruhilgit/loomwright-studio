@@ -1228,6 +1228,18 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
           : "";
     return `You retired run ${plain(f.run_id) ?? "a run"}${items}: it is no longer listed, and no later handover carries its items.${lw}`;
   },
+  // D170: the owner's page /automate start read a live run (`kernel/src/loomwright/actions.ts`): `{action_run, run_id,
+  // joined, items, added, reason}`. Joined: Loomwright's queue add took `added`; not: the start queued behind it, `reason`.
+  automate_run_join: (p) => {
+    const f = fields(p);
+    const run = plain(f.run_id);
+    if (f.joined === true) {
+      const n = Array.isArray(f.added) ? f.added.length : undefined;
+      const what = n === undefined ? "its items" : `${n} ${n === 1 ? "item" : "items"}`;
+      return `Your /automate start added ${what} to the running run${withText(run, " ")} through Loomwright's queue add.`;
+    }
+    return `Your /automate start couldn't join the running run${withText(run, " ")}, so it was queued behind it${withText(plain(f.reason), ": ")}.`;
+  },
   // lq1 (D55): the owner's run queue (`kernel/src/automate/run-queue.ts`): the limit `{runs_at_once}` (null: unset),
   // a move `{queue_id, from, to}` and a removal `{queue_id, reason, agent, kind, checkout}`.
   automate_run_limit_set: (p) => {

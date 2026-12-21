@@ -14,6 +14,7 @@
 // | `../sessions/step-loop.ts` `settleStepLoopCards` | the owner's yes on a step-loop card (D98, D101, D108) | `step_loop_card` |
 // | `../sessions/run-login.ts` `retryRuns` | the owner's Retry, or a working login, on a run-login card (D102) | `run_login_card` |
 // | `./run-refill.ts` `watchRunRefill` | a per-PR run with a free lane and an item `lane-fill --starts` says can start now, its coordinator ended (D159) | `refill_watch` |
+// | `./actions.ts` `joinLiveRun` | the owner's start added items to a live run and Loomwright's `queue_added` fire resumed its coordinator under its claim, with the kernel as host launcher (D170) | `queue_add` |
 //
 // Outside the kernel's wakes, the owner's Resume and Reply (`../gui/paused-runs.ts`, `../automate/escalation-card.ts`)
 // and the update hold's resume (`./update-hold.ts`) queue their own launches. They are the owner's or the hold's, not a
@@ -45,6 +46,9 @@
 // - **A free lane with items that can start now** (D159) belongs to the refill watch, and only after the coordinator ended
 //   (`wakeBlock`). It does not yield to an open `lane-wait` step: that step waits for lane events, never a free slot. Its
 //   transition is the set of items, so an unchanged set wakes once.
+// - **The owner's start that joined a live run** (D170) belongs to the start. Loomwright's own `queue_added` fire decides
+//   the resume (it probes the run lock and takes its claim); the kernel is only its host launcher, one wake per start
+//   (`queue-add <cockpit run>`), and it is the owner's own action, so D162's limit never holds it.
 // - **The owner's Continue on a stalled lane** (D123) belongs to the Lanes page's route. Each click is its own
 //   transition (`continue <event>`), so it is never a duplicate of a lane state the lane watch already saw. A coordinator
 //   whose process died mid-turn is a lane-watch key (`coordinator <id> killed`), so the lane watch owns that wake.
@@ -72,7 +76,7 @@ import type { LaneRunRow } from "./lane-watch.js";
 import { holdRepeatWake } from "./wake-stop.js";
 
 /** Who may wake a run's coordinator, each for its own transition. */
-export type WakeOwner = "lane_watch" | "run_step" | "watchdog" | "watchdog_card" | "run_stall_card" | "step_loop_card" | "run_login_card" | "owner_continue" | "refill_watch";
+export type WakeOwner = "lane_watch" | "run_step" | "watchdog" | "watchdog_card" | "run_stall_card" | "step_loop_card" | "run_login_card" | "owner_continue" | "refill_watch" | "queue_add";
 
 /** The transitions, each with its one owner, what it is, and whether a wake that came after it covers it. */
 export const WAKE_OWNERS: Readonly<Record<WakeOwner, { readonly transition: string; readonly covered_by_later_wake: boolean }>> = Object.freeze({
@@ -85,6 +89,7 @@ export const WAKE_OWNERS: Readonly<Record<WakeOwner, { readonly transition: stri
   run_login_card: { transition: "the owner's Retry on a run-login card (D102)", covered_by_later_wake: false },
   owner_continue: { transition: "the owner's Continue on a stalled lane (D123), one per click", covered_by_later_wake: false },
   refill_watch: { transition: "a per-PR run's free lane with items Loomwright's planner can start now, its coordinator ended (D159), once per set of items", covered_by_later_wake: false },
+  queue_add: { transition: "the owner's start added items to a live run and Loomwright's queue_added fire resumed its coordinator (D170), once per start", covered_by_later_wake: false },
 });
 
 /** The `by` each owner's wake records (unchanged by D124); the lane watch's wakes have none. */
@@ -98,10 +103,11 @@ const BY: Readonly<Record<WakeOwner, string | undefined>> = Object.freeze({
   run_login_card: "run_login_card",
   owner_continue: "owner_continue",
   refill_watch: "refill_watch",
+  queue_add: "queue_add",
 });
 
 /** D162: the wake owners that carry the owner's own decision (Continue, or a yes or Retry on a card): never held. */
-export const OWNER_DECIDED_WAKES: ReadonlySet<WakeOwner> = new Set<WakeOwner>(["owner_continue", "watchdog_card", "run_stall_card", "step_loop_card", "run_login_card"]);
+export const OWNER_DECIDED_WAKES: ReadonlySet<WakeOwner> = new Set<WakeOwner>(["owner_continue", "queue_add", "watchdog_card", "run_stall_card", "step_loop_card", "run_login_card"]);
 
 /** A step kind whose well end only reports lane events, which the lane watch owns. */
 export const LANE_EVENT_STEP_KINDS: readonly string[] = Object.freeze(["automate-lanes.sh lane-wait"]);

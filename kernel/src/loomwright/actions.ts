@@ -70,12 +70,18 @@
 //
 // Mechanism only (invariant 1): every mode is the owner's; this module ships none. It imports no Agent SDK and no
 // session manager (the start function is injected, `deps.sessions`), so the CLI-safe console part may import it.
-import { lstatSync } from "node:fs";
+import { lstatSync, readFileSync } from "node:fs";
 import { homedir, hostname } from "node:os";
 import { basename, isAbsolute, join, resolve } from "node:path";
 import { KERNEL_HELD_CARD_SOURCE, requestApproval, getApproval } from "../approvals/store.js";
 import { readActiveRunState } from "../automate/retired-runs.js";
-import { summarizeRuns } from "../automate/run-state.js";
+import { MAX_RUN_FILE_BYTES, summarizeRuns } from "../automate/run-state.js";
+import { runLaunchOf } from "../automate/run-sessions.js";
+import { COORDINATOR_WAKE_UNLAUNCHED_EVENT, HOST_LAUNCHER, wakeBlock } from "./coordinator-wake.js";
+import { openLaneRuns } from "./lane-watch.js";
+import { requestWake } from "./wake-supervisor.js";
+import { QUEUE_ADD_ACTION, QUEUE_ADD_TIMEOUT_MS, addedWords, joinPlanOf, ownerCommandOf, parseQueueAddJson, queueAddArgs, queueAddedResumed, refusalWords } from "./run-join.js";
+import type { JoinPlan, LiveRunRead } from "./run-join.js";
 import { readBacklogPlans } from "../automate/run-history.js";
 import { metaReadOf } from "./meta-mirror.js";
 import { grantCardLines } from "./ai-routing-write.js";
@@ -96,8 +102,8 @@ import type { CommandDeclaration } from "./action-policy.js";
 import { actJanitor, readJanitor, runJanitorScript } from "./attempt-leftovers.js";
 import { pageRunTarget, queuePageRun } from "./project-crew.js";
 import { approvedStepNote, heldCommandOf } from "./held-step-note.js";
-import { initCheck } from "./lanes.js";
-import type { InitCheck } from "./lanes.js";
+import { firstLine, initCheck, runScript } from "./lanes.js";
+import type { InitCheck, ScriptRun } from "./lanes.js";
 import { PARALLEL_AUTH_PROVIDER, PARALLEL_MIN_OPEN_ITEMS, isParallel, openItemCount, parseRunFlagArgs } from "../automate/run-flags.js";
 import type { RunFlags } from "../automate/run-flags.js";
 import type { PageRunAttribution } from "./project-crew.js";
@@ -407,6 +413,11 @@ interface RunEnvelope {
    * reads the signal as not holding after this run started: the hit episode it ran for is over.
    */
   readonly signal?: { readonly id: string; readonly fingerprint: string; readonly episode_ended_at?: string };
+  /**
+   * D170: the page `/automate` start came from the owner's own request (the start route, from the app or the owner's
+   * `studio` CLI, never a kernel-started session's). Only such a start may join a live run; set by the kernel alone.
+   */
+  readonly owner_join?: true;
 }
 
 function envelopeOf(json: string | null): RunEnvelope | undefined {
@@ -478,6 +489,10 @@ export interface CockpitActionDeps {
   readonly runAuthProviderId?: () => string | undefined;
   /** lq8 (D60): Loomwright's `init-check --parallel N` (install, checkout, N). Default: `initCheck` (`./lanes.ts`). */
   readonly parallelInitCheck?: (installPath: string, checkout: string, n: number) => InitCheck;
+  /** D170: runs Loomwright's `automate-queue.sh add` for a start that joins a live run. Default: `runScript` (`./lanes.ts`). */
+  readonly queueAddRunner?: ScriptRun;
+  /** D170: the lane command env of a run's coordinator session (`SessionManager.laneCommandEnv`). Absent: a start never joins. */
+  readonly laneCommandEnv?: (sessionId: number) => NodeJS.ProcessEnv;
 }
 
 /**
@@ -512,6 +527,11 @@ export interface CockpitStartRequest {
   readonly input?: Readonly<Record<string, string>>;
   /** For a `signal` start: the signal and its fingerprint (`signalFingerprint`: the evaluated field, not the whole body). */
   readonly signal?: { readonly id: string; readonly fingerprint: string };
+  /**
+   * D170: the start is the owner's own request: only the start route sets it, and only for a request from the app or
+   * the owner's `studio` CLI (never a kernel-started session's). A page `/automate` start with it may join a live run.
+   */
+  readonly ownerJoin?: boolean;
 }
 
 /** What a start did. `done` settles when the run it started ends (immediately for a card, a refusal or a dedupe). */
@@ -686,7 +706,7 @@ export function pageRunPlan(
   deps: Pick<CockpitActionDeps, "store" | "runAuthProviderId" | "parallelInitCheck">,
   target: CockpitTarget,
   args: readonly string[],
-): { readonly manager: string; readonly attribution: PageRunAttribution; readonly backlog: string; readonly flags: RunFlags } | { readonly error: string; readonly message: string } {
+): { readonly manager: string; readonly attribution: PageRunAttribution; readonly backlog: string; readonly flags: RunFlags; readonly items: readonly string[] } | { readonly error: string; readonly message: string } {
   if (args.length < 2 || args[0] !== "--backlog") return { error: "invalid_input", message: "a page start of /automate is --backlog <a listed plan doc> [--limit N] [--parallel N] [--max-tokens T]; resume a paused run from its card" };
   // lq8 (D60): Loomwright's own flags, each at most once within its bounds; no Studio default (invariant 1).
   const parsed = parseRunFlagArgs(args.slice(2));
@@ -713,7 +733,7 @@ export function pageRunPlan(
     const check = (deps.parallelInitCheck ?? initCheck)(target.installPath, ws, flags.parallel as number);
     if (!check.ok) return { error: "parallel_refused", message: `Loomwright refuses --parallel ${flags.parallel as number}: ${check.reason}` };
   }
-  return { manager: page.manager, attribution: page.attribution, backlog: want, flags };
+  return { manager: page.manager, attribution: page.attribution, backlog: want, flags, items: plan.items.filter((i) => !i.checked).map((i) => i.path) };
 }
 
 /**
@@ -846,6 +866,7 @@ export async function startCockpitAction(deps: CockpitActionDeps, req: CockpitSt
     args: words.args,
     input: { ...words.input },
     ...(req.startedBy === "signal" && req.signal !== undefined ? { signal: { id: req.signal.id, fingerprint: req.signal.fingerprint } } : {}),
+    ...(req.ownerJoin === true && req.startedBy === "owner" && isPageRunAction(action) ? { owner_join: true as const } : {}),
   };
   const at = deps.now().toISOString();
   const store = deps.store;
@@ -1038,7 +1059,7 @@ function launch(deps: CockpitActionDeps, target: CockpitTarget, action: CockpitA
   let run: Promise<LoomwrightActionRunRow>;
   let control: GuardedControl | undefined;
   if (isPageRunAction(action)) {
-    run = Promise.resolve(queuePage(deps, target, id, envelope));
+    run = startPageRun(deps, target, id, envelope);
   } else if (action.kind === "command") {
     run = runCommand(deps, target, action, id, envelope, cont);
   } else {
@@ -1244,11 +1265,147 @@ const SESSION_OUTCOME: Partial<Record<SessionStatus, string>> = { stopped: "the 
  * when its turn comes, under the frozen run policy, as the Manager, on its model and limits. The plan is read again
  * (the Manager or the plan doc may have changed since an Ask card was shown).
  */
-function queuePage(deps: CockpitActionDeps, target: CockpitTarget, id: number, envelope: RunEnvelope): LoomwrightActionRunRow {
-  const plan = pageRunPlan(deps, target, envelope.args);
-  if ("error" in plan) return finish(deps, id, "failed", `${plan.error}: ${plan.message}`);
+function queuePage(deps: CockpitActionDeps, target: CockpitTarget, id: number, plan: Exclude<ReturnType<typeof pageRunPlan>, { readonly error: string }>, why?: string): LoomwrightActionRunRow {
   const queueId = queuePageRun(deps.store, target.workspace.id, plan.manager, plan.attribution, plan.backlog, deps.now(), plan.flags);
-  return finish(deps, id, "done", `queued: run queue ${queueId}, ${plan.manager}'s run`);
+  return finish(deps, id, "done", `queued: run queue ${queueId}, ${plan.manager}'s run${why === undefined ? "" : ` — ${why}`}`);
+}
+
+/** D170: the event a page start that read a live run appends: what it decided and why, Loomwright's answer when it ran. */
+export const RUN_JOIN_EVENT = "automate_run_join";
+
+/**
+ * A page start (D170, amending lq2/D56 and D55): when the checkout's live run takes added items (`joinPlanOf`), the
+ * owner's start adds the plan's open items to it through Loomwright's own `automate-queue.sh add`; otherwise, or when
+ * Loomwright refuses, it queues the Manager's run as before (`queuePage`) and its outcome says why it couldn't join.
+ * Synchronous unless the add runs, so a start with nothing live answers `done` at once, as before.
+ */
+function startPageRun(deps: CockpitActionDeps, target: CockpitTarget, id: number, envelope: RunEnvelope): Promise<LoomwrightActionRunRow> {
+  const plan = pageRunPlan(deps, target, envelope.args);
+  if ("error" in plan) return Promise.resolve(finish(deps, id, "failed", `${plan.error}: ${plan.message}`));
+  const ws = target.workspace.path;
+  const read = (deps.readRunState ?? ((c: string) => readActiveRunState(deps.store, c)))(ws);
+  // An unreadable run state is no live run to join: the start is queued and the queue's own launch reads it again (D55).
+  const state = read.ok ? summarizeRuns(read).state : "idle";
+  const running = read.ok ? read.runs.find((r) => r.status === "running" && r.lane_of === undefined) : undefined;
+  const live = running === undefined ? undefined : liveRunOf(deps.store, ws, running.run_id);
+  const queueAdd = cockpitActionsOf(target.contract).find((a) => a.name === QUEUE_ADD_ACTION && a.kind === "action");
+  const decided = joinPlanOf({
+    ownerStart: envelope.owner_join === true,
+    state,
+    run: live,
+    action: queueAdd === undefined ? undefined : { args_template: queueAdd.args_template, script: queueAdd.script },
+    manager: plan.manager,
+    flags: plan.flags,
+    items: plan.items,
+  });
+  const ref = { sessionId: null, taskId: null };
+  if (decided.kind === "none") return Promise.resolve(queuePage(deps, target, id, plan));
+  if (decided.kind === "fallback") {
+    appendEvent(deps.store, RUN_JOIN_EVENT, ref, { action_run: id, workspace_id: target.workspace.id, run_id: running?.run_id ?? null, joined: false, reason: decided.reason }, deps.now().toISOString());
+    return Promise.resolve(queuePage(deps, target, id, plan, decided.reason));
+  }
+  return joinLiveRun(deps, target, id, envelope, plan, decided, queueAdd as CockpitActionDef);
+}
+
+/** The live run the join reads: its run file's text and the coordinator Studio linked it to. `undefined`: unreadable. */
+function liveRunOf(store: Store, checkout: string, runId: string): LiveRunRead | undefined {
+  const text = boundedRunFile(join(checkout, ".supervisor", "automate", `${runId}.md`));
+  if (text === undefined) return undefined;
+  const row = store
+    .prepare<[string, string, string], { coordinator_session: number; agent: string }>(
+      "SELECT coordinator_session, agent FROM lane_runs WHERE parent_run_id = ? AND checkout IN (?, ?) AND settled_at IS NULL ORDER BY coordinator_session DESC LIMIT 1",
+    )
+    .get(runId, checkout, resolve(checkout));
+  if (row === undefined) return { run_id: runId, text };
+  const launched = runLaunchOf(store, row.coordinator_session);
+  // A playbook run's launch names its playbook by id (a number); a page run's names none (`null`).
+  const named = launched?.run.playbook;
+  const playbook = named === undefined || named === null || named === "" ? null : String(named);
+  return { run_id: runId, text, linked: { agent: row.agent, coordinator_session: row.coordinator_session, playbook } };
+}
+
+/** A run file's text, at most `MAX_RUN_FILE_BYTES`; `undefined` when it can't be read as a regular file. */
+function boundedRunFile(path: string): string | undefined {
+  try {
+    const st = lstatSync(path);
+    if (!st.isFile() || st.size > MAX_RUN_FILE_BYTES) return undefined;
+    return readFileSync(path, "utf8");
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Run Loomwright's add for a start that joins (D170). Its answer settles the start: `added: …` (done) in the owner's
+ * words, or the fallback queue with Loomwright's refusal as the reason. When Loomwright's own `queue_added` fire
+ * resumed the coordinator under its claim with the kernel as host launcher, the kernel queues that one resume (wake
+ * owner `queue_add`), unless a wake block stands (then it records the unused claim, as the lane watch does).
+ */
+async function joinLiveRun(
+  deps: CockpitActionDeps,
+  target: CockpitTarget,
+  id: number,
+  envelope: RunEnvelope,
+  plan: Exclude<ReturnType<typeof pageRunPlan>, { readonly error: string }>,
+  decided: Extract<JoinPlan, { kind: "join" }>,
+  action: CockpitActionDef,
+): Promise<LoomwrightActionRunRow> {
+  const ws = target.workspace.path;
+  const at = (): string => deps.now().toISOString();
+  const ref = { sessionId: null, taskId: null };
+  const record = (extra: Record<string, unknown>): void => {
+    appendEvent(deps.store, RUN_JOIN_EVENT, ref, { action_run: id, workspace_id: target.workspace.id, run_id: decided.run_id, items: decided.items, skipped: decided.skipped, ...extra }, at());
+  };
+  const fallBack = (reason: string, extra: Record<string, unknown> = {}): LoomwrightActionRunRow => {
+    record({ joined: false, reason, ...extra });
+    return queuePage(deps, target, id, plan, reason);
+  };
+  const script = scriptPathOf(target.installPath, action.script as string);
+  if (script === undefined) return fallBack("Studio couldn't find this Loomwright's add script, so the new run waits its turn.");
+  const runfile = join(ws, ".supervisor", "automate", `${decided.run_id}.md`);
+  const args = queueAddArgs(action.args_template, { runfile, items: decided.items, owner_command: ownerCommandOf(envelope.args) });
+  if (args === undefined) return fallBack("This Loomwright's add takes an input Studio doesn't fill yet, so the new run waits its turn.");
+  let env: NodeJS.ProcessEnv;
+  try {
+    if (deps.laneCommandEnv === undefined) return fallBack("Studio can't run commands for the running run here, so the new run waits its turn.");
+    env = { ...deps.laneCommandEnv(decided.coordinator_session), LOOMWRIGHT_AUTO_RESUME_LAUNCHER: HOST_LAUNCHER };
+  } catch (err) {
+    return fallBack(`Studio couldn't build the running run's command env (${firstLine(errorMessage(err))}), so the new run waits its turn.`);
+  }
+  const res = await (deps.queueAddRunner ?? runScript)(script, args, { cwd: ws, env, timeoutMs: QUEUE_ADD_TIMEOUT_MS });
+  const answer = parseQueueAddJson(res.stdout);
+  if (answer === undefined) {
+    const said = firstLine(res.stderr) || firstLine(res.stdout) || `exit ${String(res.code)}`;
+    return fallBack(`Loomwright's add gave no answer Studio can read (${said}), so the new run waits its turn.`, { exit: res.code });
+  }
+  if (res.code !== 0 || answer.refused.length > 0 || answer.added.length === 0) {
+    return fallBack(refusalWords(answer.refused.length > 0 ? answer : { ...answer, refused: [{ item: "run", code: "no_items", words: "" }] }), { exit: res.code, refused: answer.refused });
+  }
+  const words = addedWords(answer, decided.skipped);
+  const woke = wakeAfterAdd(deps, id, decided, answer.woke);
+  record({ joined: true, added: answer.added, limit: answer.limit, woke: answer.woke, wake: woke });
+  return finish(deps, id, "done", `added: ${words}`);
+}
+
+/**
+ * Loomwright's `queue_added` fire answered "resumed the coordinator" with the kernel's host launcher: queue that resume
+ * (D118's path) through the wake supervisor, once per start, unless a wake block stands. Anything else (`held` while a
+ * driver is live, whose lane-wait reports the add) wakes nothing. Answers what happened, for the record.
+ */
+function wakeAfterAdd(deps: CockpitActionDeps, actionRun: number, decided: Extract<JoinPlan, { kind: "join" }>, woke: string | null): string {
+  if (!queueAddedResumed(woke)) return woke === null ? "no_fire" : "loomwright_held";
+  const store = deps.store;
+  return store.transaction((): string => {
+    const run = openLaneRuns(store).find((r) => r.parent_run_id === decided.run_id && r.coordinator_session === decided.coordinator_session);
+    if (run === undefined) return "run_not_linked";
+    const block = wakeBlock(store, run, { run_status: "running", lanes: [], waves: [] }, { getSession: (sid) => deps.sessions.getSession(sid), ...(deps.killSwitchEngaged === undefined ? {} : { killSwitchEngaged: deps.killSwitchEngaged }) });
+    if (block !== undefined) {
+      appendEvent(store, COORDINATOR_WAKE_UNLAUNCHED_EVENT, { sessionId: run.coordinator_session, taskId: null }, { lane_run: run.id, parent_run_id: run.parent_run_id, checkout: run.checkout, why: block, lines: [woke] }, deps.now().toISOString());
+      return `blocked: ${block}`;
+    }
+    const w = requestWake(store, run, { owner: "queue_add", transition: `queue-add ${actionRun}`, reasons: ["the owner's start added items to this run's Queue; Loomwright's queue_added fire resumed the coordinator to plan them at its next fill"], now: deps.now(), extra: { via: "loomwright_auto_resume", lines: [woke], action_run: actionRun } });
+    return w.woke ? `woke: queue ${w.queue_id}` : w.why;
+  });
 }
 
 /** D150: a command run that continues an earlier run's session, with the kernel's note as its prompt. */

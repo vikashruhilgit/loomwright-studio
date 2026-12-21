@@ -10,6 +10,7 @@
 //   GET  /loomwright/workspaces/:id/modes                 each action's mode (absent: manual)
 //   PUT  /loomwright/workspaces/:id/modes                 the owner sets one action's mode ({action, mode})
 //   POST /loomwright/workspaces/:id/actions/:action/start start an action in its mode ({args?, input?}), as the owner
+//     (D170: the page `/automate` start may join the checkout's live run; refused 403 to a kernel-started session)
 //   GET  /loomwright/action-runs/:id                      one action run
 //   POST /loomwright/action-runs/:id/stop                 the owner's Stop of one guarded run (SIGTERM, then SIGKILL)
 //   POST /loomwright/action-runs/:id/kill                 the owner's Kill of one guarded run (SIGKILL now)
@@ -268,6 +269,8 @@ export interface LoomwrightCockpitDeps {
   };
   /** D80: runs Loomwright's merge-overlap commands; a seam for tests. Default `runScript`. */
   readonly overlapRunner?: ScriptRun;
+  /** D170: runs Loomwright's `automate-queue.sh add` for a page start that joins a live run; a seam for tests. Default `runScript`. */
+  readonly queueAddRunner?: ScriptRun;
   /** D80: the GitHub client the Lanes page lists open PRs through; a seam for tests. Default the stored connector's. */
   readonly githubClient?: () => GitHubClient;
 }
@@ -331,6 +334,9 @@ export function registerLoomwrightCockpit(store: Store, deps: LoomwrightCockpitD
     ...(deps.readRunState === undefined ? {} : { readRunState: deps.readRunState }),
     ...(deps.janitorRunner === undefined ? {} : { janitorRunner: deps.janitorRunner }),
     ...(deps.guardedRunner === undefined ? {} : { guardedRunner: deps.guardedRunner }),
+    // D170: a page start that joins a live run runs Loomwright's add with the run's coordinator's lane command env.
+    ...(deps.lanes === undefined ? {} : { laneCommandEnv: deps.lanes.laneCommandEnv }),
+    ...(deps.queueAddRunner === undefined ? {} : { queueAddRunner: deps.queueAddRunner }),
     // AC12: a run of an action the workspace's last readiness offered as a fix ends → readiness runs again.
     onRunEnd: (run) => {
       const ws = getSavedWorkspace(store, run.workspace_id);
@@ -665,6 +671,9 @@ const startRoute = withEngine(async (engine, req) => {
     workspaceId: id,
     action: req.params.action ?? "",
     startedBy: "owner",
+    // D170: only the owner's own request (the app, or the owner's `studio` CLI) may join a live run; the API server
+    // refuses a kernel-started session's page start before it gets here (`isPageRunStart`), and this is the second lock.
+    ownerJoin: req.caller !== undefined && req.caller.client !== "session",
     ...(args === undefined ? {} : { args: args as readonly string[] }),
     ...(input === undefined ? {} : { input: input as Readonly<Record<string, string>> }),
   });

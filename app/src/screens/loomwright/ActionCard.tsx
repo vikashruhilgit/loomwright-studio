@@ -68,13 +68,16 @@ const statusWords = (status: string): string => RUN_STATUS_WORDS[status] ?? safe
 /**
  * D136: a page start's outcome, once the kernel settled it from its session, in words: `started: run session N …` reads
  * "The run started (session N)", and `start_failed: <code>: <why>` reads "It did not start: <why>" (the code stays in
- * the kernel's record). Any other outcome is shown as the kernel wrote it. Pure.
+ * the kernel's record). D170: `added: <words>` (the start joined the live run) reads as its words. Any other outcome is
+ * shown as the kernel wrote it. Pure.
  */
 export function runOutcomeWords(outcome: string): string {
   const started = /^started: run session (\d+)\b/.exec(outcome);
   if (started !== null) return `The run started (session ${started[1] as string}).`;
   const failed = /^start_failed: [a-z_]+: (.+)$/s.exec(outcome);
   if (failed !== null) return `It did not start: ${safe(failed[1] as string)} The notification says what to do next.`;
+  // D170: a start that joined the checkout's live run says what it added, in the kernel's plain words.
+  if (outcome.startsWith("added: ")) return safe(outcome.slice("added: ".length));
   return safe(outcome);
 }
 
