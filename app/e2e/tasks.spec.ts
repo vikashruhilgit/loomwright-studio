@@ -1412,7 +1412,21 @@ test("a card from an earlier day shows its date with the time, so it never reads
 
 const SEARCH_EVIDENCE = process.env.TASKS_SEARCH_EVIDENCE === "1";
 const SEARCH_DIR = fileURLToPath(new URL("../../docs/evidence/tasks-search/", import.meta.url));
-const SEARCH_SHOTS = ["search", "chips", "no-match"] as const;
+const SEARCH_SHOTS = ["search", "chips", "no-match", "counts"] as const;
+
+/**
+ * A Loomwright run whose lanes work on: a Working run card (D129). The board's rows do not hold it, `GET
+ * /automate/paused-runs` does, so it is the case where the title bar's line once disagreed with the chips.
+ */
+const WORKING_RUN = {
+  "GET /automate/paused-runs": {
+    status: 200,
+    body: {
+      runs: [{ agent: "mason", checkout: "/work/sandbox", repo: "o/r", run_id: "automate-2026-12-21-101500", title: "Tickets to PRs", pause_reason: null, item: null, pr: null, stranded: false, blocked: "lanes_running", resume_at: null, board_column: "working", lanes: [{ lane: "L1", state: "running" }] }],
+      unreadable: [],
+    },
+  },
+} as const;
 
 /** The WCAG contrast of each matched element's resting edge (its top border) against what it sits on. */
 async function edgeRows(page: Page, selector: string): Promise<{ readonly what: string; readonly ratio: number }[]> {
@@ -1482,6 +1496,48 @@ test("D126: the search box and chips narrow the board, Esc clears, ⌘F returns 
   await expect(search).toHaveValue("j");
 });
 
+// The owner's screenshot, 2026-12-21: "36 cards · 0 working" over "All · 37" and "Working · 1". The line counted only
+// the kernel's rows; the chips and the column badges count the run cards too. Now one tally feeds them all.
+test("D126: the title bar's line, the band, the chips and the column badges count the same cards, a Working run card included", async () => {
+  const { fixture: started } = await startKernel(reviewInit(waitingItems()), WORKING_RUN);
+  const page = await openWith(started);
+  await expect(page.getByTestId("parked-run-automate-2026-12-21-101500")).toBeVisible();
+  const count = (id: string) => page.getByTestId(`tasks-chip-${id}`).locator(".tasks-chip-count");
+  await expect(page.getByTestId("tasks-subtitle")).toHaveText("11 cards · 4 working");
+  await expect(count("state-all")).toHaveText("11");
+  await expect(count("kind-all")).toHaveText("11");
+  await expect(count("state-work")).toHaveText("4");
+  await expect(count("state-wait")).toHaveText("2");
+  await expect(count("kind-loomwright_run")).toHaveText("1");
+  await expect(page.getByTestId("tasks-attention-band")).toHaveText("2 things wait on you.");
+  await expect(column(page, "work").locator(".tasks-col-head .badge")).toHaveText("4");
+});
+
+// The label column puts the search box and both chip rows on one left edge, and the box runs to the board's right edge.
+test("D126: the search box and the chip rows share one left edge, the box spans the board's width, and each row is labelled", async () => {
+  const { fixture: started } = await startKernel(reviewInit(waitingItems()));
+  const page = await openWith(started);
+  // Classic scrollbars, as Linux draws them (macOS overlays them, taking no width): the board keeps their room, and the
+  // bar must keep the same, or the box overshoots the last column by the scrollbar's width (seen on CI for #561).
+  await page.evaluate(() => {
+    const sheet = new CSSStyleSheet();
+    sheet.replaceSync("::-webkit-scrollbar { width: 15px; height: 15px; } ::-webkit-scrollbar-thumb { background: #888; }");
+    document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+  });
+  const box = async (sel: string) => (await page.locator(sel).first().boundingBox())!;
+  const field = await box(".tasks-filter .field");
+  const states = await box('[data-testid="tasks-state-chips"]');
+  const kinds = await box('[data-testid="tasks-kind-chips"]');
+  const lastColumn = await box('[data-testid="tasks-col-done"]');
+  expect(Math.round(states.x)).toBe(Math.round(field.x));
+  expect(Math.round(kinds.x)).toBe(Math.round(field.x));
+  expect(Math.abs(field.x + field.width - (lastColumn.x + lastColumn.width))).toBeLessThanOrEqual(1);
+  await expect(page.locator(".tasks-filter .field-label")).toHaveText(["Search tasks", "State", "Kind"]);
+  // Needs you holds two cards: the attention tone. Pull requests holds none: no fill.
+  await expect(page.getByTestId("tasks-chip-state-wait")).toHaveAttribute("data-alert", "true");
+  await expect(page.getByTestId("tasks-chip-kind-pr")).toHaveAttribute("data-empty", "true");
+});
+
 test("D126: every chip and the search box show their edge at rest (3:1) and their text at 4.5:1, in both themes", async () => {
   const { fixture: started } = await startKernel(reviewInit(waitingItems()));
   const page = await openWith(started);
@@ -1536,6 +1592,13 @@ test("D126: the search and filter states, in light and dark", async ({}, testInf
   await expect(page.getByTestId("tasks-no-match")).toBeVisible();
   await blur(page);
   await shootSearch(page, "no-match");
+  await closeAll(started);
+  // Counts: a Working run card on the board; the title bar's line and the chips agree.
+  const { fixture: withRun } = await startKernel(reviewInit(waitingItems()), WORKING_RUN);
+  const runPage = await openWith(withRun);
+  await expect(runPage.getByTestId("tasks-subtitle")).toHaveText("11 cards · 4 working");
+  await blur(runPage);
+  await shootSearch(runPage, "counts");
   expect(shots.sort()).toEqual(SEARCH_SHOTS.flatMap((s) => THEMES.map((t) => `tasks-${s}-${t}.png`)).sort());
 });
 
