@@ -90,7 +90,9 @@ export interface AvatarProps {
  * So the number of moving avatars follows what is happening, never the length of a list.
  */
 export function avatarIsStill(state: AvatarState, live: boolean | undefined): boolean {
-  return state === "idle" && live !== true;
+  // 2026-12-21 (owner): `done` is a one-shot spin that replayed on every mount, so a list of finished sessions spun
+  // each time it opened. Like `idle`, it moves only on an avatar showing a live agent.
+  return (state === "idle" || state === "done") && live !== true;
 }
 
 /** One observer for every avatar: an avatar out of the viewport gets `data-offscreen`, which pauses its animations (CSS). */

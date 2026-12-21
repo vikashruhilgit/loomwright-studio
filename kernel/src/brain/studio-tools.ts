@@ -375,6 +375,7 @@ const cursorShape = z.number().int().positive().optional();
 /** `GET /sessions`' projection (`listSessions`, `../console/output.ts`), over the alias `s`. */
 const SESSION_COLUMNS = `s.id, s.agent, s.status, s.model, s.started_at AS started, s.ended_at AS ended,
        (SELECT sum(b.counted_tokens) FROM budget b WHERE b.session_id = s.id) AS tokens,
+       (SELECT sum(b.cost_usd) FROM budget b WHERE b.session_id = s.id) AS cost_usd,
        s.cwd, s.playbook`;
 
 const sessionList = defineTool({

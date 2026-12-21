@@ -40,6 +40,7 @@ import { isComposingKey, isEditableTarget } from "../../commands/keyboard";
 import { commandRegistry } from "../../commands/registry";
 import type { CommandRegistry } from "../../commands/registry";
 import { Avatar } from "../../components/Avatar/Avatar";
+import { formatEstimate } from "../../components/formatEstimate";
 import type { AvatarAgent, AvatarState } from "../../components/Avatar/Avatar";
 import { Badge } from "../../components/Badge/Badge";
 import { Button } from "../../components/Button/Button";
@@ -63,6 +64,7 @@ import {
   sessionTitle,
   statusLine,
   statusView,
+  startedText,
   tokensText,
 } from "./model";
 import { SessionOutputReader } from "./output";
@@ -799,6 +801,13 @@ function SessionList({ groups, rowFor, selectedId, waitingNote, watchRow, onSele
     else rowRefs.current.set(id, node);
   }, []);
 
+  // The selected row is in view: a session opened from elsewhere (an alert's Open session, a link) is shown in the list.
+  useLayoutEffect(() => {
+    if (selectedId === null) return;
+    const row = rowRefs.current.get(selectedId);
+    if (row !== undefined && typeof row.scrollIntoView === "function") row.scrollIntoView({ block: "nearest" });
+  }, [selectedId]);
+
   useLayoutEffect(() => {
     const list = listRef.current;
     if (list === null || selectedId === null || !list.contains(document.activeElement)) return;
@@ -990,6 +999,16 @@ function SessionDetail({ row, control, output, lines, abandonable, abandonDisabl
           </>
         ) : null}
       </div>
+      <p className="sessions-detail-facts" data-testid="session-facts">
+        {[
+          startedText(session.started) === null ? null : `Started ${startedText(session.started) as string}`,
+          row.elapsed === "—" ? null : `ran ${row.elapsed}`,
+          row.tokens === "—" ? null : row.tokens,
+          formatEstimate(session.cost_usd ?? undefined),
+        ]
+          .filter((x): x is string => x !== null)
+          .join(" · ")}
+      </p>
       {row.waitingOn === undefined || !isLive(session.status) ? null : (
         <p className="sessions-waiting" data-testid="session-waiting" ref={watch}>
           <Badge tone="attention">waiting on you</Badge>

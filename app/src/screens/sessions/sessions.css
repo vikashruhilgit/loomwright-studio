@@ -178,6 +178,15 @@
   min-width: 0;
   min-height: 0;
 }
+/* The session's facts: when it started, how long it ran, its tokens and ≈$ at API rates. */
+.sessions-detail-facts {
+  flex: none;
+  margin: 0;
+  color: var(--ink-secondary);
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-line);
+  font-variant-numeric: tabular-nums;
+}
 .sessions-detail-meta {
   display: flex;
   flex: none;

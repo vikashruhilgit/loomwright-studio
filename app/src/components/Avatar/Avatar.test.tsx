@@ -565,7 +565,7 @@ describe("idle motion is opt-in: only an avatar showing a live agent sways", () 
 
   it("an idle avatar is still unless live; every other state keeps its motion wherever it is drawn", () => {
     for (const state of AVATAR_STATES) {
-      expect(avatarIsStill(state, undefined), state).toBe(state === "idle");
+      expect(avatarIsStill(state, undefined), state).toBe(state === "idle" || state === "done");
       expect(avatarIsStill(state, true), state).toBe(false);
     }
     const { container: plain } = render(<Avatar agent={MASON} state="idle" />);

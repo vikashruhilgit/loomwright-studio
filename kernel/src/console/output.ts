@@ -664,6 +664,8 @@ export interface SessionSummary {
   readonly started: string | null;
   readonly ended: string | null;
   readonly tokens: number | null;
+  /** The meter's ≈$ at API rates for the session's counted use (D24: an estimate, never a limit); null with none. */
+  readonly cost_usd: number | null;
   readonly cwd: string | null;
   readonly playbook: number | null;
   /** The session's title, derived at read time by `../brain/titles.ts` (the owner's thread rename wins); one line, untrusted text. */
@@ -702,6 +704,7 @@ async function listSessions(req: ContributedRouteRequest): Promise<ContributedRo
     .prepare<unknown[], Omit<SessionSummary, "title">>(
       `SELECT s.id, s.agent, s.status, s.model, s.started_at AS started, s.ended_at AS ended,
               (SELECT sum(b.counted_tokens) FROM budget b WHERE b.session_id = s.id) AS tokens,
+              (SELECT sum(b.cost_usd) FROM budget b WHERE b.session_id = s.id) AS cost_usd,
               s.cwd, s.playbook
          FROM sessions s ${status === undefined ? "" : "WHERE s.status = ?"}
         ORDER BY s.id DESC LIMIT ?`,
