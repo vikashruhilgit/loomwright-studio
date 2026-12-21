@@ -70,6 +70,8 @@ const KERNEL_STATE: Readonly<Record<string, { readonly words: string; readonly t
   awaiting_input: { words: "waiting on you", tone: "attention" },
   resuming: { words: "resuming from your answer", tone: "accent" },
   done: { words: "done", tone: "ok" },
+  // D168: its work is finished (merged, closed out by its own run file); only the coordinator's close-out is left.
+  closing: { words: "finished — Loomwright is closing it out", tone: "ok" },
   abandoned: { words: "abandoned", tone: "neutral" },
   stopped: { words: "stopped", tone: "parked" },
 });
@@ -140,21 +142,31 @@ export function ContinueLane({ api, workspace, parentRunId, lane, state, onConti
   );
 }
 
-/** Whether the lane may still be stopped: on the table and neither removed nor abandoned. */
+/** Whether a lane's work is over for the owner: removed (done), closing out (D168), or abandoned. Nothing to stop or tell. */
+const laneFinished = (state: LaneDetail["kernel_state"]): boolean => state === "done" || state === "closing" || state === "abandoned";
+
+/** Whether the lane may still be stopped: on the table and neither finished (D168: closing included) nor abandoned. */
 function stoppable(lane: LaneDetail, settled: boolean): boolean {
-  return !settled && lane.kernel_state !== null && lane.kernel_state !== "done" && lane.kernel_state !== "abandoned";
+  return !settled && lane.kernel_state !== null && !laneFinished(lane.kernel_state);
 }
 
 /** Whether `text` is Loomwright's or GitHub's "merged", in any case. */
 const isMerged = (text: string | null): boolean => text !== null && text.toLowerCase() === "merged";
 
 /**
+ * D168: whether what was read says the lane's PR merged: Loomwright's `merged`, or its `done` for a lane with a PR
+ * (Loomwright counts a `done` lane as landed: closed out after its merge), the PR state, or its built wave's state.
+ */
+const laneMerged = (lane: Pick<LaneDetail, "state" | "pr" | "pr_state" | "wave">): boolean =>
+  isMerged(lane.state) || (lane.state === "done" && lane.pr !== null) || isMerged(lane.pr_state) || (lane.wave !== null && lane.wave.pr !== null && isMerged(lane.wave.state));
+
+/**
  * Whether a lane is completed, so it shows as one line until the owner opens it: done (Loomwright removed it),
- * abandoned, or not working with its PR merged. A lane with a pending question never is: the owner must see it.
+ * closing (D168: its work finished, its close-out still to run), abandoned, or not working with its PR merged. A lane with a pending question never is: the owner must see it.
  */
 export function laneCompleted(lane: Pick<LaneDetail, "kernel_state" | "state" | "pr_state" | "questions">): boolean {
   if (lane.questions.length > 0) return false;
-  if (lane.kernel_state === "done" || lane.kernel_state === "abandoned") return true;
+  if (laneFinished(lane.kernel_state)) return true;
   if (lane.kernel_state === "running" || lane.kernel_state === "awaiting_input" || lane.kernel_state === "resuming") return false;
   return isMerged(lane.pr_state) || isMerged(lane.state);
 }
@@ -365,7 +377,7 @@ function LaneStateBadge({ lane, statesRead, staleAt }: { readonly lane: LaneDeta
   const waits = laneWaitsFor(lane.questions);
   if (waits !== null && staleAt === null) return <Badge tone="parked">{`waiting for ${safe(waits)}`}</Badge>;
   if (lane.kernel_state === null) return <Badge tone="neutral">{statesRead ? "not on the lane table" : "can't be read now"}</Badge>;
-  const ks = KERNEL_STATE[lane.kernel_state];
+  const ks = lane.kernel_state === "closing" && laneMerged(lane) ? { words: "merged — Loomwright is closing it out", tone: "ok" as const } : KERNEL_STATE[lane.kernel_state];
   const words = ks?.words ?? safe(lane.kernel_state);
   if (staleAt !== null) return <Badge tone="neutral">{`last read ${staleAt}: ${words}`}</Badge>;
   return ks === undefined ? <Badge tone="neutral">not on the lane table</Badge> : <Badge tone={ks.tone}>{ks.words}</Badge>;
@@ -417,7 +429,9 @@ function LaneBlock({
     <h3 className="loomwright-row-name loomwright-mono">{safe(lane.lane)}</h3>
   );
   const badge = <LaneStateBadge lane={lane} statesRead={run.lane_states_read !== false} staleAt={staleAt} />;
-  const lwState = lane.state === null || lane.state === lane.kernel_state || (laneStalled(lane) && staleAt === null) ? null : <span className="loomwright-quiet" data-testid="lanes-lw-state">{`Loomwright: ${safe(lane.state.replace(/_/g, " "))}`}</span>;
+  // D168: a closing lane's badge already says Loomwright's done or merged.
+  const closingSaid = lane.kernel_state === "closing" && (lane.state === "done" || lane.state === "merged");
+  const lwState = lane.state === null || lane.state === lane.kernel_state || closingSaid || (laneStalled(lane) && staleAt === null) ? null : <span className="loomwright-quiet" data-testid="lanes-lw-state">{`Loomwright: ${safe(lane.state.replace(/_/g, " "))}`}</span>;
   const rowProps = { ref: rowRef, "data-focused": focused ? "true" : undefined, "data-testid": "lanes-lane", "data-lane": lane.lane, "data-state": lane.kernel_state ?? "unknown", "data-stale": staleAt === null ? undefined : "true", "data-collapsed": completed && !opened ? "true" : undefined };
   if (completed && !opened) {
     return (
@@ -533,7 +547,7 @@ function LaneBlock({
           </ul>
         )}
         {outcome === null ? null : <ScopeOutcomeNote outcome={outcome} />}
-        {lane.kernel_state === "done" || lane.kernel_state === "abandoned" ? null : <TellLane api={api} workspace={workspace} parentRunId={run.parent_run_id} lane={lane.lane} tell={lane.tell} onSent={onChanged} pollMs={pollMs} />}
+        {laneFinished(lane.kernel_state) ? null : <TellLane api={api} workspace={workspace} parentRunId={run.parent_run_id} lane={lane.lane} tell={lane.tell} onSent={onChanged} pollMs={pollMs} />}
         <h4 className="loomwright-label">Recent progress</h4>
         <ProgressLines lines={lane.progress} />
       </div>

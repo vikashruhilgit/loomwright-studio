@@ -98,7 +98,7 @@ describe("the Lanes page read (lanePage)", () => {
     env.store.prepare("INSERT INTO pr_tracks (repo, number, head_sha, state, ci_state, owner_kind) VALUES ('o/r', 41, 'abc', 'open', 'pending', 'run')").run();
     const view = await lanePage(env.store, env.checkout, RUN, deps);
     expect(view).toBeDefined();
-    expect(view?.counts).toEqual({ total: 3, running: 1, waiting: 1, done: 1, abandoned: 0, stopped: 0 });
+    expect(view?.counts).toEqual({ total: 3, running: 1, waiting: 1, done: 1, closing: 0, abandoned: 0, stopped: 0 });
     expect(view?.read_error).toBeNull();
     const [l1, l2, l3] = view?.lanes ?? [];
     expect(l1).toMatchObject({

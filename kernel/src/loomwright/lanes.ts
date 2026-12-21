@@ -33,7 +33,7 @@
 // `AbandonProcessGroup`), so a kernel restart or reinstall would kill a lane the owner had just answered.
 
 import { execFileSync, spawn } from "node:child_process";
-import { readFileSync, readdirSync, statSync } from "node:fs";
+import { lstatSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { dirname, join, resolve, sep } from "node:path";
 
 /** Loomwright's lane script under an install. */
@@ -556,30 +556,79 @@ function inboxOf(laneDir: string, nowMs: number): { readonly pending: number; re
 
 /**
  * Every lane of a run counted by where it stands: in flight (`running`, which includes `resuming`, and `waiting` on the
- * owner's answer), `done` (Loomwright removed it: closed out), `abandoned`, and `stopped` (its process ended with no
- * question and no fresh answer: parked for the coordinator, stalled or died).
+ * owner's answer), `done` (Loomwright removed it: closed out), `closing` (D168: its work finished, by its own run file,
+ * and only its close-out is left), `abandoned`, and `stopped` (its process ended with no question, no fresh answer and
+ * no finished work: parked for the coordinator, stalled or died).
  */
 export interface LaneCounts {
   readonly total: number;
   readonly running: number;
   readonly waiting: number;
   readonly done: number;
+  readonly closing: number;
   readonly abandoned: number;
   readonly stopped: number;
 }
 
-/** Where one lane stands, as `readLanesOf` reads it: in flight (`running`, `awaiting_input`, `resuming`) or not (`done`, `abandoned`, `stopped`). */
-export type LaneKernelState = LiveLane["state"] | "done" | "abandoned" | "stopped";
+/**
+ * Where one lane stands, as `readLanesOf` reads it: in flight (`running`, `awaiting_input`, `resuming`) or not (`done`,
+ * `closing`, `abandoned`, `stopped`).
+ */
+export type LaneKernelState = LiveLane["state"] | "done" | "closing" | "abandoned" | "stopped";
+
+/** The most bytes of a lane's run file `laneWorkFinished` reads; a larger file is not read (Studio's run-file cap). */
+const LANE_RUN_FILE_MAX = 1024 * 1024;
+
+/**
+ * D168: whether Loomwright's own record says the lane's work is finished: its run file
+ * (`<lane path>/.supervisor/automate/<lane run_id>.md`, the file Loomwright's `lane-status` reads) reads
+ * `## Status: done` (closed out after its merge: Loomwright's `lane-status` then reads the lane `done`), or its
+ * `## Current` item is parked `merged` (Loomwright's `merged`). The lane then waits only for the coordinator's
+ * `fleet-closeout` to remove it, so it is not stopped. A file that is missing, not a regular file, over the cap, not a
+ * run file, or unreadable reads false: the lane keeps the read it had (`stopped`), never a guessed "finished". The
+ * caller checks the path is a lane directory of this run. Reads only.
+ */
+export function laneWorkFinished(row: LaneTableRow): boolean {
+  // The run id shape `../automate/run-state.ts` `isRunId` reads: no path separator, so the file stays in the lane.
+  if (row.run_id === null || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(row.run_id)) return false;
+  const file = join(row.path, ".supervisor", "automate", `${row.run_id}.md`);
+  let text: string;
+  try {
+    const st = lstatSync(file);
+    if (!st.isFile() || st.size > LANE_RUN_FILE_MAX) return false;
+    text = readFileSync(file, "utf8");
+  } catch {
+    return false;
+  }
+  return runFileWorkFinished(text);
+}
+
+/** `laneWorkFinished` on a run file's text. Pure. */
+export function runFileWorkFinished(text: string): boolean {
+  const lines = text.split(/\r?\n/);
+  if (!(lines[0] ?? "").startsWith("# Automate Run:")) return false;
+  const status = lines.find((l) => l.startsWith("## Status:"));
+  if (status !== undefined && /^## Status:\s*done\s*$/.test(status)) return true;
+  const start = lines.findIndex((l) => l.trim() === "## Current");
+  if (start < 0) return false;
+  for (const line of lines.slice(start + 1)) {
+    if (line.startsWith("## ")) break;
+    if (line.startsWith("- item:")) return /\|\s*status:\s*merged\s*(?:\||$)/.test(line);
+  }
+  return false;
+}
 
 /**
  * The lanes of `parentRunId`, read from its `.lanes` table: those still in flight, each lane's state (`states`, in
  * table order) and the count of all. A lane is in
  * flight when its row is neither `removed` nor `abandoned` (Loomwright's own "the wave is still going" rule) and its
  * `_lane-run` wrapper passes Loomwright's liveness proof, its inbox holds a pending question, or it was answered within
- * the resume grace. A lane whose process ended with no question and no fresh answer (it died, stalled or parked) is
- * not in flight: nothing will move it without the coordinator. `{live: [], counts: null}` with no table or no lane
- * row. `undefined` when the table, an inbox or `ps` can't be read, for the caller to fail closed. Reads only: `ps` and the
- * lane's inbox; never a script.
+ * the resume grace. A lane whose process ended with no question and no fresh answer is not in flight: nothing will move
+ * it without the coordinator. It reads `closing` (D168) when its own run file says its work finished (`laneWorkFinished`:
+ * merged and closed out, the table row not yet removed), else `stopped` (it died, stalled or parked). A pending
+ * question still reads `awaiting_input` first: the owner must see it. `{live: [], counts: null}` with no table or no
+ * lane row. `undefined` when the table, an inbox or `ps` can't be read, for the caller to fail closed. Reads only: `ps`,
+ * the lane's inbox and its run file; never a script.
  */
 export function readLanesOf(
   checkout: string,
@@ -592,6 +641,7 @@ export function readLanesOf(
   const live: LiveLane[] = [];
   const states: { lane: string; state: LaneKernelState }[] = [];
   let done = 0;
+  let closing = 0;
   let abandoned = 0;
   let stopped = 0;
   try {
@@ -612,9 +662,12 @@ export function readLanesOf(
         continue;
       }
       // A path outside this run's lanes folder is never read.
-      const inbox = isLaneDirOf(row.path, checkout, parentRunId) ? inboxOf(row.path, nowMs) : { pending: 0, recentAnswer: false };
-      const state: LaneKernelState = inbox.pending > 0 ? "awaiting_input" : inbox.recentAnswer ? "resuming" : "stopped";
+      const ours = isLaneDirOf(row.path, checkout, parentRunId);
+      const inbox = ours ? inboxOf(row.path, nowMs) : { pending: 0, recentAnswer: false };
+      // D168: Loomwright's own order: a question first, then the run file's finished work, then the answer-relaunch gap.
+      const state: LaneKernelState = inbox.pending > 0 ? "awaiting_input" : ours && laneWorkFinished(row) ? "closing" : inbox.recentAnswer ? "resuming" : "stopped";
       if (state === "stopped") stopped += 1;
+      else if (state === "closing") closing += 1;
       else live.push({ lane: row.lane, state });
       states.push({ lane: row.lane, state });
     }
@@ -623,7 +676,7 @@ export function readLanesOf(
   }
   if (table.length === 0) return { live, states, counts: null };
   const waiting = live.filter((l) => l.state === "awaiting_input").length;
-  return { live, states, counts: { total: table.length, running: live.length - waiting, waiting, done, abandoned, stopped } };
+  return { live, states, counts: { total: table.length, running: live.length - waiting, waiting, done, closing, abandoned, stopped } };
 }
 
 /** The lanes of `parentRunId` still in flight (`readLanesOf`'s `live`); `[]` with no table, `undefined` when unreadable. */

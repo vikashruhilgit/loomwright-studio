@@ -349,7 +349,9 @@ export function laneRowText(l: NonNullable<PausedRunView["lane_runs"]>[number]):
 
 /** The one-line lane summary, in parts so the waiting count can be highlighted: `3 lanes: 2 running, ` `1 waiting on you` `, 0 done`. */
 export function laneSummary(c: LaneCounts): { readonly lead: string; readonly waiting: string; readonly tail: string } {
-  const extra = [c.stopped > 0 ? `${c.stopped} stopped` : "", c.abandoned > 0 ? `${c.abandoned} abandoned` : ""].filter((x) => x !== "");
+  // D168: a lane whose work finished and that waits only for its close-out is "closing out", never "stopped".
+  const closing = c.closing ?? 0;
+  const extra = [closing > 0 ? `${closing} closing out` : "", c.stopped > 0 ? `${c.stopped} stopped` : "", c.abandoned > 0 ? `${c.abandoned} abandoned` : ""].filter((x) => x !== "");
   return {
     lead: `${c.total} ${c.total === 1 ? "lane" : "lanes"}: ${c.running} running, `,
     waiting: `${c.waiting} waiting on you`,

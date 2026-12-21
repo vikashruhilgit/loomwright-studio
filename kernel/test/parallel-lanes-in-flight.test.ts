@@ -120,7 +120,7 @@ describe("which lanes are in flight (liveLanesOf)", () => {
         { lane: "L5", state: "done" },
         { lane: "L6", state: "abandoned" },
       ],
-      counts: { total: 6, running: 2, waiting: 1, done: 1, abandoned: 1, stopped: 1 },
+      counts: { total: 6, running: 2, waiting: 1, done: 1, closing: 0, abandoned: 1, stopped: 1 },
     });
     expect(readLanesOf(env.checkout, RUN, psNone)).toMatchObject({ counts: { running: 1, waiting: 1, stopped: 2 } });
   });
@@ -140,7 +140,7 @@ describe("a running run with lanes in flight is not stranded (bug A)", () => {
     if (!read.ok) throw new Error(read.reason);
     expect(read.lock.held).toBe(false);
     expect(pausedRuns(read)).toEqual([
-      expect.objectContaining({ run_id: RUN, stranded: false, lanes: [{ lane: "L1", state: "awaiting_input" }], lane_counts: { total: 1, running: 0, waiting: 1, done: 0, abandoned: 0, stopped: 0 } }),
+      expect.objectContaining({ run_id: RUN, stranded: false, lanes: [{ lane: "L1", state: "awaiting_input" }], lane_counts: { total: 1, running: 0, waiting: 1, done: 0, closing: 0, abandoned: 0, stopped: 0 } }),
     ]);
     expect(summarizeRuns(read)).toMatchObject({ state: "live", run_id: RUN });
     expect(resumeWouldDoubleDrain(read, RUN)).toBe(true);
@@ -152,7 +152,7 @@ describe("a running run with lanes in flight is not stranded (bug A)", () => {
     const read = readRunState(env.checkout, { ps: psNone });
     if (!read.ok) throw new Error(read.reason);
     expect(pausedRuns(read)).toEqual([
-      expect.objectContaining({ run_id: RUN, stranded: false, lanes: [], parked_lanes: [{ lane: "L1", state: "stopped" }], lane_counts: { total: 1, running: 0, waiting: 0, done: 0, abandoned: 0, stopped: 1 } }),
+      expect.objectContaining({ run_id: RUN, stranded: false, lanes: [], parked_lanes: [{ lane: "L1", state: "stopped" }], lane_counts: { total: 1, running: 0, waiting: 0, done: 0, closing: 0, abandoned: 0, stopped: 1 } }),
     ]);
     expect(resumeWouldDoubleDrain(read, RUN)).toBe(false);
   });

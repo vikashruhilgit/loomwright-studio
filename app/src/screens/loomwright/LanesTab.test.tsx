@@ -1083,3 +1083,56 @@ describe("a lane that waits on purpose (D149)", () => {
     expect(within(l1).queryByTestId("lanes-waiting-for")).toBeNull();
   });
 });
+
+describe("a lane whose work finished and that waits only for its close-out (D168)", () => {
+  // The live case, 2026-12-21: run automate-2026-12-17-202218's L8. PR #1262 merged, its run file read done and
+  // Loomwright read `L8 done`, but its close-out was still to run, so it stayed on the lane table. The page said
+  // "stopped" in the parked tone, as if its work had halted.
+  const PR = "https://github.com/vikashruhilgit/loomwright/pull/1262";
+  const l8 = (over: Partial<LaneDetail> = {}): LaneDetail =>
+    lane({
+      lane: "L8",
+      kernel_state: "closing",
+      state: "done",
+      item: ".supervisor/requirements/archive-approved/02-telemetry-privacy-list-catches-every-github-token-prefix.md",
+      pr: PR,
+      pr_state: null,
+      ci: null,
+      wave: null,
+      ended_at: "2026-12-21T13:32:01Z",
+      tell: "closed",
+      next: { who: "coordinator", words: "Loomwright's coordinator: it closes the lane out and fills the free slot" },
+      ...over,
+    });
+
+  it("the L8 case reads merged and closing out, in the done tone, never stopped; one line, no Stop and no note box", async () => {
+    const fake = fakeBridge();
+    fake.route("GET /loomwright/workspaces/:id/lanes/:run_id", () => ok({ workspace_id: 5, run: page({ lanes: [l8()] }) }));
+    render(<LanesTab {...props(fake.bridge, { run: RUN })} />);
+    const row = (await screen.findAllByTestId("lanes-lane"))[0] as HTMLElement;
+    expect(row.dataset.state).toBe("closing");
+    expect(row.dataset.collapsed).toBe("true");
+    const block = within(row);
+    expect(block.queryByText("stopped")).toBeNull();
+    const badge = block.getByText("merged — Loomwright is closing it out");
+    expect(badge.closest("[data-tone]")?.getAttribute("data-tone") ?? badge.getAttribute("data-tone")).toBe("ok");
+    // The badge already says Loomwright's done: no second "Loomwright: done".
+    expect(block.queryByTestId("lanes-lw-state")).toBeNull();
+    fireEvent.click(block.getByTestId("lanes-lane-toggle"));
+    expect(block.queryByTestId("lanes-stop")).toBeNull();
+    expect(block.queryByTestId("lanes-tell")).toBeNull();
+  });
+
+  it("says finished, not merged, when nothing read says it merged (no PR)", async () => {
+    const fake = fakeBridge();
+    fake.route("GET /loomwright/workspaces/:id/lanes/:run_id", () => ok({ workspace_id: 5, run: page({ lanes: [l8({ pr: null })] }) }));
+    render(<LanesTab {...props(fake.bridge, { run: RUN })} />);
+    const block = within((await screen.findAllByTestId("lanes-lane"))[0] as HTMLElement);
+    expect(block.getByText("finished — Loomwright is closing it out")).toBeTruthy();
+  });
+
+  it("is completed; a genuinely halted lane is not", () => {
+    expect(laneCompleted(l8())).toBe(true);
+    expect(laneCompleted({ kernel_state: "stopped", state: "escalated", pr_state: "open", questions: [] })).toBe(false);
+  });
+});

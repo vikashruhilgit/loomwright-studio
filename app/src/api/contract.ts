@@ -2710,8 +2710,13 @@ export interface LaneLogLine {
   readonly session: string | null;
 }
 
-/** Where a lane stands, as the kernel's `readLanesOf` reads it (the same read as the Tasks card's lane summary). */
-export type LaneKernelState = "running" | "awaiting_input" | "resuming" | "done" | "abandoned" | "stopped";
+/**
+ * Where a lane stands, as the kernel's `readLanesOf` reads it (the same read as the Tasks card's lane summary).
+ * `closing` (D168): its process ended and its own run file says its work finished (merged, closed out), but it is still
+ * on the lane table: the coordinator's next close-out removes it. Not a halt: `stopped` is a lane that ended with no
+ * question, no fresh answer and no finished work.
+ */
+export type LaneKernelState = "running" | "awaiting_input" | "resuming" | "done" | "closing" | "abandoned" | "stopped";
 
 /** One step of a lane's timeline, as Loomwright's `lane-status --json` reports it. */
 export interface LaneStep {
@@ -2827,7 +2832,7 @@ export interface LanePageView {
   readonly coordinator_session: number;
   readonly agent: string;
   readonly settled: boolean;
-  readonly counts: { readonly total: number; readonly running: number; readonly waiting: number; readonly done: number; readonly abandoned: number; readonly stopped: number } | null;
+  readonly counts: { readonly total: number; readonly running: number; readonly waiting: number; readonly done: number; /** D168: finished, waiting for close-out; absent from an older kernel. */ readonly closing?: number; readonly abandoned: number; readonly stopped: number } | null;
   readonly generated_at: string | null;
   readonly run_started_at: string | null;
   readonly lanes: readonly LaneDetail[];
@@ -3477,10 +3482,11 @@ export interface PausedRunView {
   readonly lanes?: readonly { readonly lane: string; readonly state: "running" | "awaiting_input" | "resuming" }[];
   /**
    * Every lane of a parallel run counted by where it stands: in flight (`running`, resuming included, and `waiting` on
-   * the owner), `done` (closed out), `abandoned`, `stopped` (ended with no question: parked, stalled or died). `null`
+   * the owner), `done` (closed out), `closing` (D168: finished, waiting for close-out), `abandoned`, `stopped` (ended
+   * with no question and no finished work: parked, stalled or died). `null`
    * for a run with no lane. Absent from an older kernel.
    */
-  readonly lane_counts?: { readonly total: number; readonly running: number; readonly waiting: number; readonly done: number; readonly abandoned: number; readonly stopped: number } | null;
+  readonly lane_counts?: { readonly total: number; readonly running: number; readonly waiting: number; readonly done: number; /** D168: finished, waiting for close-out; absent from an older kernel. */ readonly closing?: number; readonly abandoned: number; readonly stopped: number } | null;
   /**
    * Every lane of a parallel run, in lane order, shown as rows in the run's own card: a lane's own run file (which
    * Loomwright places beside the parent's once the lane converts) is never a run of its own, so it has no Resume or
