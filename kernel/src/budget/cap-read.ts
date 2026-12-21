@@ -1,12 +1,14 @@
 // D166: the owner's "Read now" of the usage limits. The kernel learns a Claude login's windows only from the
 // `rate_limit_event` its own sessions on that login receive (`./cap.ts`), so with no Studio session on the login the
 // card shows the last reading, however old, and never the owner's use of the same login outside Studio. A read is one
-// short session on the run provider (the login Loomwright's runs use): one tool-less turn on the smallest model,
+// short session on the provider of the account the owner pressed it for: one tool-less turn on the smallest model,
 // metered and listed like any session, whose `rate_limit_event` the cap tracker records as usual. The owner presses it;
 // the kernel never reads on its own (invariant 1: how often is the owner's). It costs a little of the same limit.
 //
-//   POST /budget/usage/read-now   {session}: the read session started (202); refused when no login is in use, the kill
-//                                 switch is engaged, or a read is already running (409)
+//   POST /budget/usage/read-now   {provider}: the account to read, one of the providers in use (the session provider or
+//                                 the run provider). {session}: the read session started on THAT provider (202);
+//                                 refused when it is no login in use, the kill switch is engaged, or a read is running
+//                                 (409), and a body without a provider is a 400
 //
 // Owner only: a kernel-started session is refused (`isCapReadWrite`, `../api/server.ts`).
 import type { ContributedRouteRequest, ContributedRouteResponse } from "../features/contribution.js";
@@ -31,8 +33,12 @@ const refused = (error: string, message: string): ContributedRouteResponse => ({
 export async function readCapNow(req: ContributedRouteRequest): Promise<ContributedRouteResponse> {
   const sessions = req.sessions;
   if (sessions === undefined) return { status: 503, body: { error: "sessions_unavailable", message: "the session manager isn't running, so no read starts" } };
-  const provider = sessions.runAuthProviderId;
-  if (!CAP_PROVIDERS.includes(provider)) return refused("no_login_in_use", "no Claude login is in use for Studio's sessions or runs, so there is no usage limit to read");
+  const provider = (req.body as { provider?: unknown } | null)?.provider;
+  if (typeof provider !== "string" || provider === "") return { status: 400, body: { error: "invalid_body", message: "name the account to read: {provider}" } };
+  // The read runs on the provider the owner pressed it for, never another account's: the run provider (`authUse: "run"`)
+  // or the session provider (no `authUse`). With both the same, either start reads it.
+  const use: "run" | "session" | undefined = provider === sessions.runAuthProviderId ? "run" : provider === sessions.authProviderId ? "session" : undefined;
+  if (use === undefined || !CAP_PROVIDERS.includes(provider)) return refused("no_login_in_use", `${provider} is not a Claude login Studio's sessions or runs use now, so there is no usage limit to read on it`);
   if (isKillSwitchEngaged(req.store)) return refused("kill_switch", "the kill switch is engaged, so no session starts");
   const live = req.store
     .prepare<[string], number>(
@@ -50,7 +56,7 @@ export async function readCapNow(req: ContributedRouteRequest): Promise<Contribu
       cwd: req.store.dataDir,
       policy: { allowedTools: [], allowedBashPrefixes: [] },
       closeInputOnResult: true,
-      authUse: "run",
+      ...(use === "run" ? { authUse: "run" as const } : {}),
       startReason: { kind: "other", detail: { via: CAP_READ_VIA } },
     });
     return { status: 202, body: { session: handle.id } };

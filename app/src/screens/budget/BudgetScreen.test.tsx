@@ -542,7 +542,22 @@ describe("the subscription cap", () => {
     expect(texts(IDS.capText)[0]).toContain("85% used · 15% left · resets ");
     fireEvent.click(screen.getByTestId("budget-cap-read-now"));
     await waitFor(() => expect(reads(kernel, "POST /budget/usage/read-now")).toHaveLength(1));
+    expect(reads(kernel, "POST /budget/usage/read-now")[0]?.body).toEqual({ provider: "cli-login" });
     expect((await screen.findByTestId("budget-cap-read-note")).textContent).toBe("Reading now (session 931). The card updates when it ends, in about half a minute.");
+  });
+
+  it("D166: with two logins in use, each Read now names its own account, and the note shows under that account only", async () => {
+    const usage = populatedUsage();
+    const win = { rate_limit_type: "seven_day", status: "allowed", resets_at: SEVEN_DAY_RESET, utilization: 0.5, reset_source: null };
+    const kernel = await start({
+      usage: { ...usage, cap_state: [{ account: "cli-login", provider: "cli-login", in_use: true, limits: [win] }, { account: "subscription-token", provider: "subscription-token", in_use: true, limits: [win] }] },
+    });
+    kernel.fake.route("POST /budget/usage/read-now", () => ({ ok: true, status: 202, body: { session: 932 } }));
+    const accounts = screen.getAllByTestId(IDS.capAccount);
+    fireEvent.click(within(accounts[1] as HTMLElement).getByTestId("budget-cap-read-now"));
+    await waitFor(() => expect(reads(kernel, "POST /budget/usage/read-now")[0]?.body).toEqual({ provider: "subscription-token" }));
+    await within(accounts[1] as HTMLElement).findByTestId("budget-cap-read-note");
+    expect(within(accounts[0] as HTMLElement).queryByTestId("budget-cap-read-note")).toBeNull();
   });
 
   it("D166: a refused read says why; an API key's account has no Read now", async () => {
