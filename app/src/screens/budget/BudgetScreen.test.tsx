@@ -517,7 +517,7 @@ describe("the subscription cap", () => {
       ["allowed", "ok"],
       ["warning", "attention"],
     ]);
-    expect(within(windows()[0] as HTMLElement).getByRole("img", { name: "5-hour session: 41 percent used" })).toBeTruthy();
+    expect(within(windows()[0] as HTMLElement).getByRole("img", { name: /^5-hour session: 41 percent used, \d+ percent of the window gone, (within|ahead of) an even pace$/ })).toBeTruthy();
     expect(screen.getByTestId(IDS.cap).textContent).toContain("No window is rejected, so nothing is parked on the cap.");
   });
 

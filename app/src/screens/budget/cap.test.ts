@@ -3,7 +3,7 @@
 // Plain vitest, no DOM. The card on screen is covered by `BudgetScreen.test.tsx`.
 import { describe, expect, it } from "vitest";
 import type { BudgetCapState, BudgetUsageCapState } from "../../api/contract";
-import { capAccountLabel, capCaption, capNote, capWindowView, extraWindows, isStale, paceText, splitAccounts, staleCaption, windowLabel } from "./cap";
+import { capAccountLabel, capCaption, capNote, capWindowView, extraWindows, isStale, paceText, splitAccounts, staleCaption, windowLabel, windowTime, paceLine } from "./cap";
 import type { UsageCapWindow } from "./cap";
 
 // Sun 1 Nov 2026, 14:22 local time.
@@ -187,5 +187,25 @@ describe("D143: windows in words, pace, accounts in use", () => {
     const old: BudgetUsageCapState[number] = { account: "s", provider: "subscription-token", in_use: false, limits: [window({ status: "rejected" })] };
     expect(capNote([old], NOW)).toBe("No account in use has a reading yet. Studio learns one when a session runs.");
     expect(capNote([old, { account: "c", provider: "cli-login", in_use: true, limits: [window()] }], NOW)).toBe("No window is rejected, so nothing is parked on the cap.");
+  });
+});
+
+describe("windowTime: the share of a live window gone, for the one bar", () => {
+  it("is the elapsed share of the window's length with its days or hours as steps, and null whenever paceText is", () => {
+    // Reset 5 days and 12 hours away: 1.5 of 7 days gone.
+    const reset = new Date(NOW.getTime() + 5.5 * 86_400_000).toISOString();
+    expect(windowTime({ rate_limit_type: "seven_day", resets_at: reset }, NOW)).toEqual({ percent: 21.4, steps: 7, unit: "day" });
+    const fiveHour = new Date(NOW.getTime() + 2.5 * 3_600_000).toISOString();
+    expect(windowTime({ rate_limit_type: "five_hour", resets_at: fiveHour }, NOW)).toEqual({ percent: 50, steps: 5, unit: "hour" });
+    expect(windowTime({ rate_limit_type: "seven_day", resets_at: null }, NOW)).toBeNull();
+    expect(windowTime({ rate_limit_type: "five_hour", resets_at: fiveHour, reset_source: "recheck" }, NOW)).toBeNull();
+    expect(windowTime({ rate_limit_type: "seven_day", resets_at: new Date(NOW.getTime() - 1000).toISOString() }, NOW)).toBeNull();
+  });
+});
+
+describe("paceLine", () => {
+  it("says the use, the time gone and whether it is ahead of an even pace", () => {
+    expect(paceLine("seven_day", 83, 59.6)).toBe("60% of the week gone: use is ahead of an even pace.");
+    expect(paceLine("five_hour", 20, 50)).toBe("50% of the 5 hours gone: use is within an even pace.");
   });
 });

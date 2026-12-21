@@ -66,6 +66,16 @@ const NON_TEXT: readonly (readonly [string, string, string])[] = [
   ["accent", "surface-sunken", "a meter's bar against its track"],
   ["attention", "surface-sunken", "a full meter (at limit) against its track"],
   ["focus", "surface", "the focus ring"],
+  // The pace bar's mark at now is an ink line. Where it crosses the used or ahead fill, ink is under or barely at 3:1
+  // (about 2.7 and 3.06 in light, 2.2 and 1.6 in dark), so the mark does not rely on what it crosses: it runs 3px past the track
+  // top and bottom, and those ends sit on the panel's surface, with a 1px halo of surface along it besides. Ink on
+  // surface is the pair that makes it visible; the pairs after it hold where it crosses the gone band or the bare track.
+  // The gone band is a tint whose meaning the mark and the pace line carry, so it is not held to 3:1 against the track.
+  ["ink", "surface", "the pace bar's mark at now: its ends past the track, and its halo"],
+  ["ink", "accent-soft", "the pace bar's mark on the gone band (within pace)"],
+  ["ink", "surface-sunken", "the pace bar's mark on the bare track (within pace)"],
+  ["accent", "surface", "the pace bar's used fill against the mark's halo and the day cells"],
+  ["attention", "surface", "the pace bar's ahead fill against the mark's halo and the day cells"],
   ["border", "surface", "a select field's resting edge"],
 ];
 

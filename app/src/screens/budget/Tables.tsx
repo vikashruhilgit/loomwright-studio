@@ -30,9 +30,9 @@ import {
 } from "./model";
 import type { AuditRow, DayFigure, ReasonWindowId } from "./model";
 import { overheadPercent, reasonRowsInOrder, startReasonLabel } from "./model";
-import { capAccountLabel, capNote, capWindowView, extraWindows, paceText, readingAge, splitAccounts } from "./cap";
+import { capAccountLabel, capNote, capWindowView, extraWindows, paceLine, paceText, readingAge, splitAccounts, windowTime } from "./cap";
 import type { UsageCapEntry } from "./cap";
-import { LimitCell, Meter } from "./parts";
+import { LimitCell, Meter, PaceMeter } from "./parts";
 import { ClippedValue } from "../../components/CopyValue/CopyValue";
 
 const rowTab = (first: boolean): number => (first ? 0 : -1);
@@ -380,6 +380,7 @@ function CapAccount({ entry, statusCap, lastKnown, now, onReadNow, reads }: { re
       {entry.limits.map((w) => {
         const view = capWindowView(w, now);
         const pace = view.stale ? null : paceText(w, now);
+        const time = view.stale ? null : windowTime(w, now);
         return (
           <div key={w.rate_limit_type} className="budget-blk budget-window" data-testid={IDS.capWindow} data-window={w.rate_limit_type} data-stale={view.stale ? "true" : undefined}>
             <div className="budget-sech">
@@ -394,26 +395,37 @@ function CapAccount({ entry, statusCap, lastKnown, now, onReadNow, reads }: { re
                 </span>
               ) : null}
             </div>
-            {view.percent === null ? null : <Meter percent={view.percent} label={capMeterLabel(w.rate_limit_type, view.percent)} />}
+            {view.percent === null ? null : <PaceMeter percent={view.percent} time={time} label={capMeterLabel(w.rate_limit_type, view.percent, time?.percent)} />}
             <span className="budget-cap budget-tn" data-testid={IDS.capText}>
               {pace === null ? view.caption : `${view.caption} · ${pace}`}
             </span>
+            {time === null || view.percent === null ? null : (
+              <span className="budget-cap" data-testid={IDS.capPace}>
+                {paceLine(w.rate_limit_type, view.percent, time.percent)}
+              </span>
+            )}
           </div>
         );
       })}
       {extraWindows(entry, now).map((w) => {
         const percent = utilizationPercent(w.utilization);
         const pace = paceText(w, now);
+        const time = windowTime(w, now);
         const parts = [percent === null ? "no figure in the last reading" : `${percent}% used`, w.resets_at === null ? null : `resets ${resetLabel(w.resets_at, now)}`, pace].filter((p): p is string => p !== null);
         return (
           <div key={`extra:${w.rate_limit_type}`} className="budget-blk budget-window" data-testid={IDS.capWindow} data-window={w.rate_limit_type} data-extra="true">
             <div className="budget-sech">
               <b>{windowLabel(w.rate_limit_type)}</b>
             </div>
-            {percent === null ? null : <Meter percent={percent} label={capMeterLabel(w.rate_limit_type, percent)} />}
+            {percent === null ? null : <PaceMeter percent={percent} time={time} label={capMeterLabel(w.rate_limit_type, percent, time?.percent)} />}
             <span className="budget-cap budget-tn" data-testid={IDS.capText}>
               {parts.join(" · ")}
             </span>
+            {time === null || percent === null ? null : (
+              <span className="budget-cap" data-testid={IDS.capPace}>
+                {paceLine(w.rate_limit_type, percent, time.percent)}
+              </span>
+            )}
           </div>
         );
       })}

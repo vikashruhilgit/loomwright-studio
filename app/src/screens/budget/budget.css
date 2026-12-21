@@ -302,6 +302,57 @@
   background: var(--surface-sunken);
 }
 
+/* A limit window's one bar: the window's days or hours as cells, the time gone as a faint band with a mark at now,
+   and the limit used as the fill; use past the mark is drawn in the attention colour. */
+/* The track is the clipped meter; the bar around it leaves 3px above and below for the mark at now. */
+.budget-pace {
+  position: relative;
+  padding: 3px 0;
+}
+.budget-meter.budget-pace-track {
+  display: block;
+  position: relative;
+  height: 10px;
+}
+/* The cell dividers sit over the band and the fill, so the days read across the whole bar; the cell width is set
+   inline from the window's step count. */
+.budget-pace-track .budget-pace-cells {
+  right: 0;
+  pointer-events: none;
+  background-image: linear-gradient(to left, var(--surface) 1px, transparent 1px);
+  background-repeat: repeat-x;
+}
+.budget-pace-track > span,
+.budget-pace-track > i {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+}
+.budget-pace-track .budget-pace-gone {
+  background: var(--accent-soft);
+}
+.budget-pace-track i.budget-pace-used {
+  background: var(--accent);
+}
+.budget-pace-track i.budget-pace-over {
+  background: var(--attention);
+}
+.budget-pace .budget-pace-now {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  z-index: 1;
+  width: 2px;
+  margin-left: -1px;
+  border-radius: 1px;
+  background: var(--ink);
+  /* The mark runs 3px past the track top and bottom, so its ends always sit on the panel's surface (ink on surface
+     holds 3:1 in both themes) whatever fill it crosses; ink on blue or amber does not (contrast.test.ts). The halo of
+     surface also cuts it out of the fills where it crosses them. */
+  box-shadow: 0 0 0 1px var(--surface);
+}
+
 /* The three latest events (the mockup's `evc` cards). */
 .budget-evs {
   display: flex;
