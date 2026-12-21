@@ -1,7 +1,7 @@
 // The Tasks board's search and quick filters (D126): `./filter.ts`.
 import { describe, expect, it } from "vitest";
 import type { PausedRunView, RosterEntry, TaskBoardItem, TaskBoardKind, TaskTicketPr, UnclosedRunView } from "../../api/contract";
-import { NO_FILTER, cardInState, filterBoard, hasOther, isFiltering, kindCounts, pausedRunInState, stateCounts } from "./filter";
+import { NO_FILTER, boardTally, cardInState, filterBoard, hasOther, isFiltering, kindCounts, pausedRunInState, stateCounts } from "./filter";
 import type { FilterSource, TaskFilter } from "./filter";
 import { buildBoard, cardOrder } from "./model";
 
@@ -167,6 +167,25 @@ describe("the state chips", () => {
     expect(out.board.working).toBe(0);
     expect(hasOther(source().board)).toBe(true);
     expect(hasOther(out.board)).toBe(false);
+  });
+});
+
+describe("the page's tally", () => {
+  it("is the All, Working and Needs you chips' counts with nothing narrowing the board: run cards count", () => {
+    const going = paused({ run_id: "going", lanes: [{ lane: "L1", state: "running" }], blocked: "lanes_running", board_column: "working" });
+    const asking = paused({ run_id: "asking", lanes: [{ lane: "L2", state: "awaiting_input" }] });
+    const src = source(ITEMS, [going, asking]);
+    const counts = stateCounts(src, NO_FILTER);
+    expect(boardTally(src)).toEqual({ total: counts.all, working: counts.work, waiting: counts.wait });
+    // The board's own rows count fewer: the line used to read these, and disagreed with the chips.
+    expect(boardTally(src).total).toBe(src.board.total + 2 + src.unclosedRuns.length);
+    expect(boardTally(src).working).toBe(src.board.working + 1);
+    expect(boardTally(src).waiting).toBe(src.board.waiting + 1);
+  });
+
+  it("ignores the filter: it is what the board holds", () => {
+    const src = source();
+    expect(boardTally(src).total).toBe(filterBoard(src, NO_FILTER).total);
   });
 });
 

@@ -521,21 +521,22 @@
 
 /* D126: the search box and the quick filter chips, above the board. Every chip shows its edge at rest (the border
    token, at least 3:1), darkens it on hover, and a pressed chip fills with the accent's soft tone. */
+/* D126, refined: one grid. The label column names each row (Search tasks, State, Kind); the control column holds the
+ * search box and the two chip rows on one left edge, and the box runs to the board's right edge. */
 .tasks-filter {
-  display: flex;
+  display: grid;
   flex: none;
-  flex-direction: column;
-  gap: var(--space-2);
-  padding: var(--space-3) var(--space-5) 0;
-}
-.tasks-search {
-  max-width: 28rem;
-}
-.tasks-chips-row {
-  display: flex;
-  flex-wrap: wrap;
+  grid-template-columns: max-content minmax(0, 1fr);
   align-items: center;
-  gap: var(--space-2) var(--space-5);
+  gap: var(--space-2) var(--space-4);
+  padding: var(--space-4) var(--space-5) 0;
+}
+/* The field's own label and box become the grid's two cells. */
+.tasks-filter .field-group {
+  display: contents;
+}
+.tasks-filter .field-label {
+  margin: 0;
 }
 .tasks-chips {
   display: flex;
@@ -543,33 +544,72 @@
   gap: var(--space-2);
 }
 .tasks-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
   height: var(--row-height);
   padding: 0 var(--space-3);
   border: 1px solid var(--border);
   border-radius: var(--radius-full);
   background: var(--surface);
-  color: var(--ink-secondary);
+  color: var(--ink);
   font: inherit;
   cursor: pointer;
+}
+/* Kind is a different question from State: square corners, no dot. */
+.tasks-chip[data-group="kind"] {
+  border-radius: var(--radius-sm);
+}
+.tasks-chip-count {
+  color: var(--ink-secondary);
+  font-variant-numeric: tabular-nums;
+}
+/* A chip that would show nothing steps back: no fill, no dot, quieter ink. Its edge stays (3:1), so it still reads
+ * as a control and can still be pressed. */
+.tasks-chip[data-empty="true"] {
+  background: transparent;
+  color: var(--ink-tertiary);
+}
+.tasks-chip[data-empty="true"] .tasks-chip-count {
+  color: inherit;
+}
+/* Needs you, holding a card: the attention tone the band and the Waiting on you column wear. */
+.tasks-chip[data-alert="true"] {
+  border-color: var(--attention);
+  background: var(--attention-soft);
+  color: var(--attention);
+  font-weight: 500;
+}
+.tasks-chip[data-alert="true"] .tasks-chip-count {
+  color: inherit;
 }
 .tasks-chip:hover {
   border-color: var(--ink-tertiary);
   color: var(--ink);
 }
-.tasks-chip[aria-pressed="true"] {
+.tasks-chip[data-alert="true"]:hover {
+  border-color: var(--attention);
+  color: var(--attention);
+}
+.tasks-chip[aria-pressed="true"],
+.tasks-chip[aria-pressed="true"]:hover {
   border-color: var(--accent);
   background: var(--accent-soft);
   color: var(--accent);
   font-weight: 500;
 }
+.tasks-chip[aria-pressed="true"] .tasks-chip-count {
+  color: inherit;
+}
 .tasks-chip:focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
-.tasks-chip-count {
-  font-variant-numeric: tabular-nums;
+.tasks-dot[data-column="failed"] {
+  background: var(--danger);
 }
 .tasks-filter-status {
+  grid-column: 2;
   display: flex;
   align-items: center;
   gap: var(--space-2);
@@ -577,6 +617,16 @@
   color: var(--ink-secondary);
   font-size: var(--type-caption-size);
   line-height: var(--type-caption-line);
+}
+
+/* A narrow window: the labels sit above their controls. */
+@media (max-width: 720px) {
+  .tasks-filter {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .tasks-filter-status {
+    grid-column: 1;
+  }
 }
 
 /* D128: the Dismiss row under an interrupted session card (the card itself is one button, so the row is its sibling). */

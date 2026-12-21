@@ -211,6 +211,22 @@ export function kindCounts(src: FilterSource, filter: TaskFilter): Readonly<Reco
   return { all: of("all"), task: of("task"), pr: of("pr"), playbook_run: of("playbook_run"), session: of("session"), loomwright_run: of("loomwright_run") };
 }
 
+/** The page's own counts, unnarrowed: every card the board draws, the ones Working and the ones that need the owner. */
+export interface BoardTally {
+  readonly total: number;
+  readonly working: number;
+  readonly waiting: number;
+}
+
+/**
+ * The counts the title bar's line ("37 cards · 1 working") and the attention band read. They are the All, Working and
+ * Needs you chips' counts with nothing narrowing the board, so the line, the band, the chips and the column badges all
+ * count the same cards: the board's rows and the Working, Parked and Retired run cards (a run card is a card too).
+ */
+export function boardTally(src: FilterSource): BoardTally {
+  return { total: narrow(src, NO_FILTER).shown, working: narrow(src, { ...NO_FILTER, state: "work" }).shown, waiting: narrow(src, { ...NO_FILTER, state: "wait" }).shown };
+}
+
 /** Whether the board holds a card in Other (the Other chip is drawn only then). */
 export function hasOther(board: Board): boolean {
   return board.columns.some((c) => c.column.id === "other" && c.cards.length > 0);

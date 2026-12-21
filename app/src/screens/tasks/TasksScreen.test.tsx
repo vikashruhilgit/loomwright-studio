@@ -1570,8 +1570,8 @@ describe("search and quick filters", () => {
     expect(search().closest(".field")).not.toBeNull();
     expect(search().classList.contains("field-control")).toBe(true);
     const states = screen.getByRole("group", { name: "Filter by state" });
-    expect(within(states).getAllByRole("button").map((b) => b.textContent)).toEqual(["All · 10", "Needs you · 2", "Working · 3", "Parked · 2", "Done today · 3", "Failed · 2"]);
-    expect(within(screen.getByRole("group", { name: "Filter by kind" })).getAllByRole("button").map((b) => b.textContent)).toEqual(["Any kind · 10", "Tasks · 4", "Pull requests · 0", "Playbook runs · 2", "Sessions · 4", "Loomwright runs · 0"]);
+    expect(within(states).getAllByRole("button").map((b) => b.textContent)).toEqual(["All 10", "Needs you 2", "Working 3", "Parked 2", "Done today 3", "Failed 2"]);
+    expect(within(screen.getByRole("group", { name: "Filter by kind" })).getAllByRole("button").map((b) => b.textContent)).toEqual(["Any kind 10", "Tasks 4", "Pull requests 0", "Playbook runs 2", "Sessions 4", "Loomwright runs 0"]);
     expect(chip("state-all").getAttribute("aria-pressed")).toBe("true");
     expect(chip("kind-all").getAttribute("aria-pressed")).toBe("true");
     expect(screen.getByTestId("tasks-filter-status").textContent).toBe("");
@@ -1669,6 +1669,60 @@ describe("search and quick filters", () => {
     expect(shownKeys()).toEqual(["task:9"]);
   });
 
+  it("a chip that would show nothing steps back; Needs you wears the attention tone only while it holds a card; State chips carry their column's dot, Kind chips none", async () => {
+    await mount();
+    expect(chip("kind-pr").dataset.empty).toBe("true");
+    expect(chip("kind-pr").querySelector(".tasks-dot")).toBeNull();
+    expect(chip("state-wait").dataset.alert).toBe("true");
+    expect(chip("state-wait").dataset.empty).toBeUndefined();
+    expect(chip("state-wait").querySelector(".tasks-dot")?.getAttribute("data-column")).toBe("wait");
+    expect(chip("state-failed").querySelector(".tasks-dot")?.getAttribute("data-column")).toBe("failed");
+    expect(chip("state-all").querySelector(".tasks-dot")).toBeNull();
+    for (const kind of ["all", "task", "playbook_run", "session"]) expect(chip(`kind-${kind}`).querySelector(".tasks-dot"), kind).toBeNull();
+    expect(chip("state-wait").dataset.group).toBe("state");
+    expect(chip("kind-task").dataset.group).toBe("kind");
+    // Narrowed to nothing waiting: Needs you steps back like any other empty chip, its alert gone.
+    type("deploy staging");
+    expect(chip("state-wait").textContent).toBe("Needs you 0");
+    expect(chip("state-wait").dataset.empty).toBe("true");
+    expect(chip("state-wait").dataset.alert).toBeUndefined();
+    expect(chip("state-wait").querySelector(".tasks-dot")).toBeNull();
+  });
+
+  // The owner's screenshot, 2026-12-21: the title bar read "36 cards · 0 working" while the chips read "All · 37" and
+  // "Working · 1". The line counted only the kernel's rows; the chips (and the column badges) also count the run cards a
+  // Loomwright run draws. Here a run whose lanes work on (a Working run card) and a task in Other: every count agrees.
+  it("the title bar's line, the attention band, the chips and the column badges count the same cards, run cards included", async () => {
+    const fake = fakeBridge();
+    fake.route(TASKS, () => ok({ groups: groupsOf(board()), next_before: null }));
+    fake.route("GET /agents", () => ok({ agents: [roster("mason")] }));
+    fake.route("GET /status", () => ok({}));
+    fake.route("GET /sessions", () => ok({ sessions: [] }));
+    const base = { agent: "mason", checkout: "/work/sandbox", repo: null, title: "Tickets to PRs", pause_reason: null, item: null, pr: null, stranded: false, resume_at: null };
+    const runs: PausedRunView[] = [
+      { ...base, run_id: "going", blocked: "lanes_running", board_column: "working", lanes: [{ lane: "L1", state: "running" }] },
+      { ...base, run_id: "asking", blocked: null, pause_reason: "lane_question", lanes: [{ lane: "L2", state: "awaiting_input" }] },
+    ] as PausedRunView[];
+    fake.route("GET /automate/paused-runs", () => ok({ runs, unreadable: [] }));
+    setApi(fake.bridge);
+    const Subtitle = tasksScreen.Subtitle as ComponentType;
+    render(
+      <>
+        <Subtitle />
+        <TasksScreen api={fake.bridge} registry={createCommandRegistry()} />
+      </>,
+    );
+    await waitFor(() => expect(screen.getByTestId("parked-run-going")).toBeTruthy());
+    // The board's rows alone: 10 cards, 3 working, 2 waiting. With the two run cards: 12, 4 working, 3 need the owner.
+    await waitFor(() => expect(screen.getByTestId("tasks-subtitle").textContent).toBe("12 cards · 4 working"));
+    expect(chip("state-all").textContent).toBe("All 12");
+    expect(chip("kind-all").textContent).toBe("Any kind 12");
+    expect(chip("state-work").textContent).toBe("Working 4");
+    expect(chip("state-wait").textContent).toBe("Needs you 3");
+    expect(screen.getByTestId("tasks-attention-band").textContent).toBe("3 things wait on you.");
+    expect(column("work").querySelector(".tasks-col-head")?.textContent).toContain("4");
+  });
+
   it("Parked run cards are searched and filtered with the board: Loomwright runs, Parked, and their run id", async () => {
     const fake = fakeBridge();
     fake.route(TASKS, () => ok({ groups: groupsOf(board()), next_before: null }));
@@ -1682,7 +1736,7 @@ describe("search and quick filters", () => {
     setApi(fake.bridge);
     render(<TasksScreen api={fake.bridge} registry={createCommandRegistry()} />);
     await waitFor(() => expect(screen.getByTestId("parked-run-automate-2026-12-09-005520")).toBeTruthy());
-    expect(chip("kind-loomwright_run").textContent).toBe("Loomwright runs · 1");
+    expect(chip("kind-loomwright_run").textContent).toBe("Loomwright runs 1");
     act(() => fireEvent.click(chip("kind-loomwright_run")));
     expect(shownKeys()).toEqual([]);
     expect(screen.getByTestId("parked-run-automate-2026-12-09-005520")).toBeTruthy();
@@ -1743,7 +1797,7 @@ describe("search and quick filters", () => {
     for (const dead of ["parked-run-resume", "parked-run-retire", "discard-attempt-open", "parked-run-blocked"]) expect(within(card).queryByTestId(dead)).toBeNull();
     expect(card.textContent).not.toContain("wait for them to finish");
     // The quick filters agree with the columns: each chip counts what its column's badge counts, the run under Working.
-    const chipCount = (state: string): number => Number(/· (\d+)/.exec(chip(`state-${state}`).textContent ?? "")?.[1]);
+    const chipCount = (state: string): number => Number(chip(`state-${state}`).querySelector(".tasks-chip-count")?.textContent);
     const columnCount = (id: string): number => Number(column(id).querySelector(".tasks-col-head")?.textContent?.replace(/\D/g, ""));
     const cardsIn = (id: string): number => column(id).querySelectorAll("[data-card-key]").length;
     expect(columnCount("work")).toBe(cardsIn("work") + 1);
