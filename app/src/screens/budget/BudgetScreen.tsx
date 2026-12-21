@@ -64,6 +64,7 @@ import { AgentTable, DayTable, Inspector, Latest, PlaybookTable, ReasonTable } f
 import { useAudit } from "./useAudit";
 import { UnusualUse } from "./UnusualUse";
 import { send, useFeedRefetch, useUsageRead } from "./useUsage";
+import type { CapReadState } from "./Tables";
 import "./budget.css";
 
 type View = "overview" | "audit";
@@ -95,15 +96,17 @@ export function BudgetScreen({ api, registry = commandRegistry, now = () => new 
 
   const [view, setView] = useState<View>("overview");
   // D166: the owner's Read now of the usage limits; its session's end reaches the feed, which reads the usage again.
-  // The read is of the account it was pressed for (its provider); the note shows under that account only.
-  const [capRead, setCapRead] = useState<{ readonly busy: boolean; readonly provider: string | null; readonly note: string | null }>({ busy: false, provider: null, note: null });
+  // The read is of the account it was pressed for (its provider): each account keeps its own in-flight state and note,
+  // so a read of one login never changes what the other's row shows.
+  const [capReads, setCapReads] = useState<Readonly<Record<string, CapReadState>>>({});
   const readCapNow = useCallback(
     (provider: string) => {
-      setCapRead({ busy: true, provider, note: null });
+      const put = (state: CapReadState): void => setCapReads((prev) => ({ ...prev, [provider]: state }));
+      put({ busy: true, note: null });
       void send<{ session: number }>(api, { method: "POST", path: "/budget/usage/read-now", body: { provider } }).then((reply) => {
-        if (reply.kind === "ok") setCapRead({ busy: false, provider, note: `Reading now (session ${reply.body.session}). The card updates when it ends, in about half a minute.` });
-        else if (reply.kind === "refused") setCapRead({ busy: false, provider, note: `The kernel didn't start a read: ${reply.message ?? reply.error}.` });
-        else setCapRead({ busy: false, provider, note: "The kernel could not be reached, so no read started." });
+        if (reply.kind === "ok") put({ busy: false, note: `Reading now (session ${reply.body.session}). The card updates when it ends, in about half a minute.` });
+        else if (reply.kind === "refused") put({ busy: false, note: `The kernel didn't start a read: ${reply.message ?? reply.error}.` });
+        else put({ busy: false, note: "The kernel could not be reached, so no read started." });
       });
     },
     [api],
@@ -375,9 +378,7 @@ export function BudgetScreen({ api, registry = commandRegistry, now = () => new 
             lastKnown={offline}
             now={nowDate}
             onReadNow={readCapNow}
-            readBusy={capRead.busy}
-            readNote={capRead.note}
-            readProvider={capRead.provider}
+            reads={capReads}
           />
         </div>
       </>

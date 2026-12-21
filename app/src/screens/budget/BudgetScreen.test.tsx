@@ -552,17 +552,25 @@ describe("the subscription cap", () => {
     const kernel = await start({
       usage: { ...usage, cap_state: [{ account: "cli-login", provider: "cli-login", in_use: true, limits: [win] }, { account: "subscription-token", provider: "subscription-token", in_use: true, limits: [win] }] },
     });
-    // The kernel's answer is held, so the first read is in flight while the other account's button is checked.
-    let answer: (v: unknown) => void = () => undefined;
-    kernel.fake.route("POST /budget/usage/read-now", () => new Promise((resolve) => { answer = resolve; }) as never);
+    // Each answer is held, so both reads are in flight at once; the first to answer changes only its own row.
+    const answers: ((v: unknown) => void)[] = [];
+    kernel.fake.route("POST /budget/usage/read-now", () => new Promise((resolve) => { answers.push(resolve); }) as never);
     const accounts = screen.getAllByTestId(IDS.capAccount);
-    fireEvent.click(within(accounts[1] as HTMLElement).getByTestId("budget-cap-read-now"));
-    await waitFor(() => expect((within(accounts[1] as HTMLElement).getByTestId("budget-cap-read-now") as HTMLButtonElement).disabled).toBe(true));
-    expect((within(accounts[0] as HTMLElement).getByTestId("budget-cap-read-now") as HTMLButtonElement).disabled).toBe(false);
-    act(() => answer({ ok: true, status: 202, body: { session: 932 } }));
-    await waitFor(() => expect(reads(kernel, "POST /budget/usage/read-now")[0]?.body).toEqual({ provider: "subscription-token" }));
-    await within(accounts[1] as HTMLElement).findByTestId("budget-cap-read-note");
+    const button = (i: number): HTMLButtonElement => within(accounts[i] as HTMLElement).getByTestId("budget-cap-read-now") as HTMLButtonElement;
+    fireEvent.click(button(1));
+    await waitFor(() => expect(button(1).disabled).toBe(true));
+    expect(button(0).disabled).toBe(false);
+    fireEvent.click(button(0));
+    await waitFor(() => expect(answers).toHaveLength(2));
+    expect(reads(kernel, "POST /budget/usage/read-now").map((r) => r.body)).toEqual([{ provider: "subscription-token" }, { provider: "cli-login" }]);
+    act(() => answers[0]?.({ ok: true, status: 202, body: { session: 932 } }));
+    expect((await within(accounts[1] as HTMLElement).findByTestId("budget-cap-read-note")).textContent).toContain("session 932");
+    // The other account's read is still in flight: its button stays disabled and it shows no note.
+    expect(button(0).disabled).toBe(true);
     expect(within(accounts[0] as HTMLElement).queryByTestId("budget-cap-read-note")).toBeNull();
+    act(() => answers[1]?.({ ok: true, status: 202, body: { session: 933 } }));
+    expect((await within(accounts[0] as HTMLElement).findByTestId("budget-cap-read-note")).textContent).toContain("session 933");
+    expect(within(accounts[1] as HTMLElement).getByTestId("budget-cap-read-note").textContent).toContain("session 932");
   });
 
   it("D166: a refused read says why; an API key's account has no Read now", async () => {

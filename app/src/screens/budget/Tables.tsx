@@ -336,19 +336,24 @@ function lastRead(entry: UsageCapEntry): string | null {
 /** D166: the providers whose usage limit a Read now can refresh (the kernel's `CAP_PROVIDERS`). */
 const READABLE_PROVIDERS: readonly string[] = ["cli-login", "subscription-token"];
 
+/** One account's Read now: in flight, and what the kernel answered. */
+export interface CapReadState {
+  readonly busy: boolean;
+  readonly note: string | null;
+}
+
 interface CapReadProps {
   /** Read the account of `provider` now (D166). */
   readonly onReadNow?: (provider: string) => void;
-  readonly readBusy?: boolean;
-  readonly readNote?: string | null;
-  /** The provider the last read was pressed for: its note shows under that account only. */
-  readonly readProvider?: string | null;
+  /** Each account's read, by provider. */
+  readonly reads?: Readonly<Record<string, CapReadState>>;
 }
 
-function CapAccount({ entry, statusCap, lastKnown, now, onReadNow, readBusy, readNote, readProvider }: { readonly entry: UsageCapEntry; readonly statusCap: BudgetCapState | undefined; readonly lastKnown: boolean; readonly now: Date } & CapReadProps) {
+function CapAccount({ entry, statusCap, lastKnown, now, onReadNow, reads }: { readonly entry: UsageCapEntry; readonly statusCap: BudgetCapState | undefined; readonly lastKnown: boolean; readonly now: Date } & CapReadProps) {
   const read = lastRead(entry);
   const age = read === null ? null : readingAge(read, now);
   const readable = onReadNow !== undefined && READABLE_PROVIDERS.includes(entry.provider);
+  const mine = reads?.[entry.provider];
   return (
     <div className="budget-blk" data-testid={IDS.capAccount} data-provider={entry.provider}>
       <div className="budget-cap-read">
@@ -356,7 +361,7 @@ function CapAccount({ entry, statusCap, lastKnown, now, onReadNow, readBusy, rea
           {`${capAccountLabel(entry, statusCap)}${read === null ? "" : ` · read ${resetLabel(read, now)}${age === null ? "" : ` (${age})`}`}${lastKnown ? " · last known" : ""}`}
         </span>
         {readable ? (
-          <Button size="row" variant="secondary" disabled={readBusy === true && readProvider === entry.provider} onClick={() => onReadNow(entry.provider)} data-testid="budget-cap-read-now">
+          <Button size="row" variant="secondary" disabled={mine?.busy === true} onClick={() => onReadNow(entry.provider)} data-testid="budget-cap-read-now">
             Read now
           </Button>
         ) : null}
@@ -367,9 +372,9 @@ function CapAccount({ entry, statusCap, lastKnown, now, onReadNow, readBusy, rea
           Only Studio's sessions on this login update this reading, so use elsewhere (Claude Code, claude.ai) since then isn't in it. Read now spends one short turn of it.
         </span>
       ) : null}
-      {readable && readProvider === entry.provider && readNote !== null && readNote !== undefined ? (
+      {readable && mine !== undefined && mine.note !== null ? (
         <span className="budget-cap" role="status" data-testid="budget-cap-read-note">
-          {readNote}
+          {mine.note}
         </span>
       ) : null}
       {entry.limits.map((w) => {
@@ -426,9 +431,7 @@ export function Inspector({
   lastKnown,
   now,
   onReadNow,
-  readBusy,
-  readNote,
-  readProvider,
+  reads,
 }: CapReadProps & {
   readonly cap: BudgetUsageCapState;
   readonly statusCap: BudgetCapState | undefined;
@@ -450,7 +453,7 @@ export function Inspector({
           </h2>
         </div>
         {split.live.map((entry) => (
-          <CapAccount key={`${entry.provider}:${entry.account}`} entry={entry} statusCap={statusCap} lastKnown={lastKnown} now={now} onReadNow={onReadNow} readBusy={readBusy} readNote={readNote} readProvider={readProvider} />
+          <CapAccount key={`${entry.provider}:${entry.account}`} entry={entry} statusCap={statusCap} lastKnown={lastKnown} now={now} onReadNow={onReadNow} reads={reads} />
         ))}
         <span className="budget-cap">{capNote(cap, now)}</span>
         {split.older.length === 0 ? null : (
