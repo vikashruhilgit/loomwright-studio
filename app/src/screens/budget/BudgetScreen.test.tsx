@@ -537,13 +537,13 @@ describe("the subscription cap", () => {
       },
     });
     kernel.fake.route("POST /budget/usage/read-now", () => ({ ok: true, status: 202, body: { session: 931 } }));
-    expect(screen.getByTestId("budget-cap-read-at").textContent).toContain("(1d 19h ago)");
-    expect(screen.getByTestId("budget-cap-stale-note").textContent).toContain("use elsewhere (Claude Code, claude.ai) since then isn't in it");
+    expect(screen.getByTestId(IDS.capReadAt).textContent).toContain("(1d 19h ago)");
+    expect(screen.getByTestId(IDS.capStaleNote).textContent).toContain("use elsewhere (Claude Code, claude.ai) since then isn't in it");
     expect(texts(IDS.capText)[0]).toContain("85% used · 15% left · resets ");
-    fireEvent.click(screen.getByTestId("budget-cap-read-now"));
+    fireEvent.click(screen.getByTestId(IDS.capReadNow));
     await waitFor(() => expect(reads(kernel, "POST /budget/usage/read-now")).toHaveLength(1));
     expect(reads(kernel, "POST /budget/usage/read-now")[0]?.body).toEqual({ provider: "cli-login" });
-    expect((await screen.findByTestId("budget-cap-read-note")).textContent).toBe("Reading now (session 931). The card updates when it ends, in about half a minute.");
+    expect((await screen.findByTestId(IDS.capReadNote)).textContent).toBe("Reading now (session 931). The card updates when it ends, in about half a minute.");
   });
 
   it("D166: with two logins in use, each Read now names its own account, and the note shows under that account only", async () => {
@@ -556,7 +556,7 @@ describe("the subscription cap", () => {
     const answers: ((v: unknown) => void)[] = [];
     kernel.fake.route("POST /budget/usage/read-now", () => new Promise((resolve) => { answers.push(resolve); }) as never);
     const accounts = screen.getAllByTestId(IDS.capAccount);
-    const button = (i: number): HTMLButtonElement => within(accounts[i] as HTMLElement).getByTestId("budget-cap-read-now") as HTMLButtonElement;
+    const button = (i: number): HTMLButtonElement => within(accounts[i] as HTMLElement).getByTestId(IDS.capReadNow) as HTMLButtonElement;
     fireEvent.click(button(1));
     await waitFor(() => expect(button(1).disabled).toBe(true));
     expect(button(0).disabled).toBe(false);
@@ -564,24 +564,24 @@ describe("the subscription cap", () => {
     await waitFor(() => expect(answers).toHaveLength(2));
     expect(reads(kernel, "POST /budget/usage/read-now").map((r) => r.body)).toEqual([{ provider: "subscription-token" }, { provider: "cli-login" }]);
     act(() => answers[0]?.({ ok: true, status: 202, body: { session: 932 } }));
-    expect((await within(accounts[1] as HTMLElement).findByTestId("budget-cap-read-note")).textContent).toContain("session 932");
+    expect((await within(accounts[1] as HTMLElement).findByTestId(IDS.capReadNote)).textContent).toContain("session 932");
     // The other account's read is still in flight: its button stays disabled and it shows no note.
     expect(button(0).disabled).toBe(true);
-    expect(within(accounts[0] as HTMLElement).queryByTestId("budget-cap-read-note")).toBeNull();
+    expect(within(accounts[0] as HTMLElement).queryByTestId(IDS.capReadNote)).toBeNull();
     act(() => answers[1]?.({ ok: true, status: 202, body: { session: 933 } }));
-    expect((await within(accounts[0] as HTMLElement).findByTestId("budget-cap-read-note")).textContent).toContain("session 933");
-    expect(within(accounts[1] as HTMLElement).getByTestId("budget-cap-read-note").textContent).toContain("session 932");
+    expect((await within(accounts[0] as HTMLElement).findByTestId(IDS.capReadNote)).textContent).toContain("session 933");
+    expect(within(accounts[1] as HTMLElement).getByTestId(IDS.capReadNote).textContent).toContain("session 932");
   });
 
   it("D166: a refused read says why; an API key's account has no Read now", async () => {
     const usage = populatedUsage();
     const kernel = await start({ usage: { ...usage, cap_state: [{ account: "cli-login", provider: "cli-login", in_use: true, limits: [{ rate_limit_type: "seven_day", status: "allowed", resets_at: SEVEN_DAY_RESET, utilization: 0.5, reset_source: null }] }] } });
     kernel.fake.route("POST /budget/usage/read-now", () => refused(409, { error: "kill_switch", message: "the kill switch is engaged, so no session starts" }));
-    fireEvent.click(screen.getByTestId("budget-cap-read-now"));
-    expect((await screen.findByTestId("budget-cap-read-note")).textContent).toBe("The kernel didn't start a read: the kill switch is engaged, so no session starts.");
+    fireEvent.click(screen.getByTestId(IDS.capReadNow));
+    expect((await screen.findByTestId(IDS.capReadNote)).textContent).toBe("The kernel didn't start a read: the kill switch is engaged, so no session starts.");
     cleanup();
     await start({ usage: { ...usage, cap_state: [{ account: "api-key", provider: "api-key", in_use: true, limits: [] }] } });
-    expect(screen.queryByTestId("budget-cap-read-now")).toBeNull();
+    expect(screen.queryByTestId(IDS.capReadNow)).toBeNull();
   });
 
   it("a rejected window is a danger badge; an unknown status is shown verbatim and neutral", async () => {

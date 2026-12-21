@@ -357,23 +357,23 @@ function CapAccount({ entry, statusCap, lastKnown, now, onReadNow, reads }: { re
   return (
     <div className="budget-blk" data-testid={IDS.capAccount} data-provider={entry.provider}>
       <div className="budget-cap-read">
-        <span className="budget-cap" data-testid="budget-cap-read-at">
+        <span className="budget-cap" data-testid={IDS.capReadAt}>
           {`${capAccountLabel(entry, statusCap)}${read === null ? "" : ` · read ${resetLabel(read, now)}${age === null ? "" : ` (${age})`}`}${lastKnown ? " · last known" : ""}`}
         </span>
         {readable ? (
-          <Button size="row" variant="secondary" disabled={mine?.busy === true} onClick={() => onReadNow(entry.provider)} data-testid="budget-cap-read-now">
+          <Button size="row" variant="secondary" disabled={mine?.busy === true} onClick={() => onReadNow(entry.provider)} data-testid={IDS.capReadNow}>
             Read now
           </Button>
         ) : null}
       </div>
       {/* D166: a reading only Studio's own sessions update; the owner's use of the login elsewhere is not in it. */}
       {readable && age !== null ? (
-        <span className="budget-cap" data-testid="budget-cap-stale-note">
+        <span className="budget-cap" data-testid={IDS.capStaleNote}>
           Only Studio's sessions on this login update this reading, so use elsewhere (Claude Code, claude.ai) since then isn't in it. Read now spends one short turn of it.
         </span>
       ) : null}
       {readable && mine !== undefined && mine.note !== null ? (
-        <span className="budget-cap" role="status" data-testid="budget-cap-read-note">
+        <span className="budget-cap" role="status" data-testid={IDS.capReadNote}>
           {mine.note}
         </span>
       ) : null}
