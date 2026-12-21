@@ -10,7 +10,7 @@ cd app && npm run build && BUDGET_EVIDENCE=1 npx playwright test e2e/budget.spec
 
 `BUDGET_EVIDENCE=1 npm run e2e` writes the same files, and also rewrites other screens' tracked screenshots, whose pixels change a little on every run; use the command above to regenerate these alone.
 
-Without `BUDGET_EVIDENCE=1` the spec writes its screenshots to Playwright's per-test output directory, so CI never changes these files, and one of its tests fails if any file in this directory is newer than the run's start. Another test fails if this README stops naming a light and a dark file for a state, or if a file here is not named. The spec checks behaviour and never compares pixels, because fonts differ between macOS and the Ubuntu CI run. All 18 files were captured on macOS on 2026-11-01. PR #508 (every text field shows its edge at rest) gave the audit log's select fields a `border` edge on `surface`, so `budget-audit` and `budget-audit-filtered` (four files) were taken again on macOS on 2026-12-17; the other fourteen are unchanged. D143 (plain window and account names, pace, "ended" for a past window, old accounts folded) changed the Usage limits card, so `budget-populated`, `budget-populated-stale`, `budget-waiting` and `budget-unreachable` (eight files) were taken again on macOS on 2026-12-18, and `budget-limits` (two files) was added; the audit, empty, error and loading shots are unchanged.
+Without `BUDGET_EVIDENCE=1` the spec writes its screenshots to Playwright's per-test output directory, so CI never changes these files, and one of its tests fails if any file in this directory is newer than the run's start. Another test fails if this README stops naming a light and a dark file for a state, or if a file here is not named. The spec checks behaviour and never compares pixels, because fonts differ between macOS and the Ubuntu CI run. All 18 files were captured on macOS on 2026-11-01. PR #508 (every text field shows its edge at rest) gave the audit log's select fields a `border` edge on `surface`, so `budget-audit` and `budget-audit-filtered` (four files) were taken again on macOS on 2026-12-17; the other fourteen are unchanged. D143 (plain window and account names, pace, "ended" for a past window, old accounts folded) changed the Usage limits card, so `budget-populated`, `budget-populated-stale`, `budget-waiting` and `budget-unreachable` (eight files) were taken again on macOS on 2026-12-18, and `budget-limits` (two files) was added; the audit, empty, error and loading shots are unchanged. The pace bar (PR #559: one bar per window with its days, a mark at now and use past it in the attention colour, and the pace line under it) and D166 (Read now, the reading's age, what's left and the time to reset) changed the Usage limits card again, so `budget-populated`, `budget-populated-stale`, `budget-waiting`, `budget-unreachable` and `budget-limits` (ten files) were taken again on macOS on 2026-12-21; the audit, empty, error and loading shots are unchanged.
 
 ## Screenshots
 
@@ -31,7 +31,7 @@ The "Mockup view" column names the view of `docs/design/mockups/gui-v2.html` eac
 
 ## Contrast check (AC8)
 
-The screen takes every colour from the design tokens: `app/e2e/budget.spec.ts` fails on a hex colour, a colour function or a named colour in `budget.css`, and `app/src/screens/budget/contrast.test.ts` fails if the stylesheet names a token that does not exist. That test also computes the WCAG 2.1 contrast ratio of each text and background token pair the screen uses, from `app/src/styles/tokens.css`, in both themes (text needs 4.5:1, non-text parts 3:1). All pairs pass in both themes. The ratios on 2026-10-30:
+The screen takes every colour from the design tokens: `app/e2e/budget.spec.ts` fails on a hex colour, a colour function or a named colour in `budget.css`, and `app/src/screens/budget/contrast.test.ts` fails if the stylesheet names a token that does not exist. That test also computes the WCAG 2.1 contrast ratio of each text and background token pair the screen uses, from `app/src/styles/tokens.css`, in both themes (text needs 4.5:1, non-text parts 3:1). All pairs pass in both themes. The ratios on 2026-10-30 (the PR #559 rows on 2026-12-21):
 
 | Pair (text on background) | Used for | Light | Dark |
 |---|---|---|---|
@@ -56,6 +56,11 @@ The screen takes every colour from the design tokens: `app/e2e/budget.spec.ts` f
 | `attention` on `surface-sunken` (non-text, 3:1) | a full meter (at limit) against its track | 4.88 | 10.10 |
 | `focus` on `surface` (non-text, 3:1) | the focus ring | 6.48 | 6.34 |
 | `border` on `surface` (non-text, 3:1) | a select field's resting edge (PR #508) | 3.38 | 3.33 |
+| `ink` on `surface` (non-text, 3:1) | the pace bar's mark at now against its 1px `surface` halo (PR #559) | 17.29 | 14.08 |
+| `ink` on `accent-soft` (non-text, 3:1) | the mark on the gone band, within pace (PR #559) | 14.48 | 11.60 |
+| `ink` on `surface-sunken` (non-text, 3:1) | the mark on the bare track, within pace (PR #559) | 14.95 | 16.00 |
+| `accent` on `surface` (non-text, 3:1) | the used fill against the mark's halo and the day cells (PR #559) | 6.48 | 6.34 |
+| `attention` on `surface` (non-text, 3:1) | the ahead fill against the mark's halo and the day cells (PR #559) | 5.64 | 8.89 |
 
 Every status carries text as well as colour: a badge has its word ("at limit", "allowed", "warning", "rejected", "filtered"), a row at its limit also reads "N of N", and the band has its sentence. Every meter is a `role="img"` with an `aria-label` that says what it measures ("62 percent of the daily token limit", "45 percent of the busiest day", "41 percent of the five_hour window used"). Each table has a caption, each select a `<label>`, and the filters are a group named "Filter the audit log"; the e2e checks each of these with `getByRole`.
 
