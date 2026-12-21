@@ -30,7 +30,7 @@ import {
 } from "./model";
 import type { AuditRow, DayFigure, ReasonWindowId } from "./model";
 import { overheadPercent, reasonRowsInOrder, startReasonLabel } from "./model";
-import { capAccountLabel, capNote, capWindowView, extraWindows, paceText, splitAccounts } from "./cap";
+import { capAccountLabel, capNote, capWindowView, extraWindows, paceText, readingAge, splitAccounts } from "./cap";
 import type { UsageCapEntry } from "./cap";
 import { LimitCell, Meter } from "./parts";
 import { ClippedValue } from "../../components/CopyValue/CopyValue";
@@ -333,13 +333,42 @@ function lastRead(entry: UsageCapEntry): string | null {
 }
 
 /** One account's windows: each row the kernel keeps, then any window its newest event named with no row of its own. */
-function CapAccount({ entry, statusCap, lastKnown, now }: { readonly entry: UsageCapEntry; readonly statusCap: BudgetCapState | undefined; readonly lastKnown: boolean; readonly now: Date }) {
+/** D166: the providers whose usage limit a Read now can refresh (the kernel's `CAP_PROVIDERS`). */
+const READABLE_PROVIDERS: readonly string[] = ["cli-login", "subscription-token"];
+
+interface CapReadProps {
+  readonly onReadNow?: () => void;
+  readonly readBusy?: boolean;
+  readonly readNote?: string | null;
+}
+
+function CapAccount({ entry, statusCap, lastKnown, now, onReadNow, readBusy, readNote }: { readonly entry: UsageCapEntry; readonly statusCap: BudgetCapState | undefined; readonly lastKnown: boolean; readonly now: Date } & CapReadProps) {
   const read = lastRead(entry);
+  const age = read === null ? null : readingAge(read, now);
+  const readable = onReadNow !== undefined && READABLE_PROVIDERS.includes(entry.provider);
   return (
     <div className="budget-blk" data-testid={IDS.capAccount} data-provider={entry.provider}>
-      <span className="budget-cap">
-        {`${capAccountLabel(entry, statusCap)}${read === null ? "" : ` · read ${resetLabel(read, now)}`}${lastKnown ? " · last known" : ""}`}
-      </span>
+      <div className="budget-cap-read">
+        <span className="budget-cap" data-testid="budget-cap-read-at">
+          {`${capAccountLabel(entry, statusCap)}${read === null ? "" : ` · read ${resetLabel(read, now)}${age === null ? "" : ` (${age})`}`}${lastKnown ? " · last known" : ""}`}
+        </span>
+        {readable ? (
+          <Button size="row" variant="secondary" disabled={readBusy === true} onClick={onReadNow} data-testid="budget-cap-read-now">
+            Read now
+          </Button>
+        ) : null}
+      </div>
+      {/* D166: a reading only Studio's own sessions update; the owner's use of the login elsewhere is not in it. */}
+      {readable && age !== null ? (
+        <span className="budget-cap" data-testid="budget-cap-stale-note">
+          Only Studio's sessions on this login update this reading, so use elsewhere (Claude Code, claude.ai) since then isn't in it. Read now spends one short turn of it.
+        </span>
+      ) : null}
+      {readable && readNote !== null && readNote !== undefined ? (
+        <span className="budget-cap" role="status" data-testid="budget-cap-read-note">
+          {readNote}
+        </span>
+      ) : null}
       {entry.limits.map((w) => {
         const view = capWindowView(w, now);
         const pace = view.stale ? null : paceText(w, now);
@@ -393,7 +422,10 @@ export function Inspector({
   todayCacheReads,
   lastKnown,
   now,
-}: {
+  onReadNow,
+  readBusy,
+  readNote,
+}: CapReadProps & {
   readonly cap: BudgetUsageCapState;
   readonly statusCap: BudgetCapState | undefined;
   readonly todayTokens: number;
@@ -414,7 +446,7 @@ export function Inspector({
           </h2>
         </div>
         {split.live.map((entry) => (
-          <CapAccount key={`${entry.provider}:${entry.account}`} entry={entry} statusCap={statusCap} lastKnown={lastKnown} now={now} />
+          <CapAccount key={`${entry.provider}:${entry.account}`} entry={entry} statusCap={statusCap} lastKnown={lastKnown} now={now} onReadNow={onReadNow} readBusy={readBusy} readNote={readNote} />
         ))}
         <span className="budget-cap">{capNote(cap, now)}</span>
         {split.older.length === 0 ? null : (

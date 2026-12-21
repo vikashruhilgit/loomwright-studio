@@ -63,7 +63,7 @@ import { setSubtitleState } from "./subtitle-state";
 import { AgentTable, DayTable, Inspector, Latest, PlaybookTable, ReasonTable } from "./Tables";
 import { useAudit } from "./useAudit";
 import { UnusualUse } from "./UnusualUse";
-import { useFeedRefetch, useUsageRead } from "./useUsage";
+import { send, useFeedRefetch, useUsageRead } from "./useUsage";
 import "./budget.css";
 
 type View = "overview" | "audit";
@@ -94,6 +94,16 @@ export function BudgetScreen({ api, registry = commandRegistry, now = () => new 
   const playbooks = playbooksRes?.data?.playbooks;
 
   const [view, setView] = useState<View>("overview");
+  // D166: the owner's Read now of the usage limits; its session's end reaches the feed, which reads the usage again.
+  const [capRead, setCapRead] = useState<{ readonly busy: boolean; readonly note: string | null }>({ busy: false, note: null });
+  const readCapNow = useCallback(() => {
+    setCapRead({ busy: true, note: null });
+    void send<{ session: number }>(api, { method: "POST", path: "/budget/usage/read-now" }).then((reply) => {
+      if (reply.kind === "ok") setCapRead({ busy: false, note: `Reading now (session ${reply.body.session}). The card updates when it ends, in about half a minute.` });
+      else if (reply.kind === "refused") setCapRead({ busy: false, note: `The kernel didn't start a read: ${reply.message ?? reply.error}.` });
+      else setCapRead({ busy: false, note: "The kernel could not be reached, so no read started." });
+    });
+  }, [api]);
   const [filter, setFilter] = useState<AuditFilter>(NO_FILTER);
   const latestView = useAudit(api, { enabled: view === "overview", key: "latest", build: latestBuild });
 
@@ -360,6 +370,9 @@ export function BudgetScreen({ api, registry = commandRegistry, now = () => new 
             todayCacheReads={today?.cacheReads ?? 0}
             lastKnown={offline}
             now={nowDate}
+            onReadNow={readCapNow}
+            readBusy={capRead.busy}
+            readNote={capRead.note}
           />
         </div>
       </>

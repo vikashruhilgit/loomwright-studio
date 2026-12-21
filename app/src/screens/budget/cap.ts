@@ -35,12 +35,33 @@ export function capCaption(window: Pick<UsageCapWindow, "utilization" | "resets_
   const percent = utilizationPercent(window.utilization);
   // D143: a window's figure comes from the event's own `utilization` or its `unifiedWindows`; none means the kernel's
   // last reading of this window carried no figure (or no session has run on the account yet).
-  const used = percent === null ? "no figure in the last reading" : `${percent}% used`;
+  // 2026-12-21 (owner): what is left beside what is used, and how long until the reset, not only its clock time.
+  const used = percent === null ? "no figure in the last reading" : `${percent}% used · ${Math.max(0, 100 - percent)}% left`;
   let reset: string;
   if (window.reset_source === "recheck") reset = window.resets_at === null ? "reset unknown" : `reset unknown · rechecked ${resetLabel(window.resets_at, now)}`;
   else if (window.resets_at === null) reset = "no reset time";
-  else reset = `resets ${resetLabel(window.resets_at, now)}`;
+  else {
+    const left = Date.parse(window.resets_at) - now.getTime();
+    reset = `resets ${resetLabel(window.resets_at, now)}${Number.isFinite(left) && left > 0 ? `, in ${spanText(left)}` : ""}`;
+  }
   return `${used} · ${reset}`;
+}
+
+/** A span in whole minutes: `12m`, `5h 12m`, `2d 3h`. */
+export function spanText(ms: number): string {
+  const minutes = Math.max(0, Math.floor(ms / 60_000));
+  const days = Math.floor(minutes / 1440);
+  const hours = Math.floor((minutes % 1440) / 60);
+  const mins = minutes % 60;
+  if (days > 0) return hours > 0 ? `${days}d ${hours}h` : `${days}d`;
+  if (hours > 0) return `${hours}h ${String(mins).padStart(2, "0")}m`;
+  return `${mins}m`;
+}
+
+/** How old a reading is, once it is an hour or more: `1d 17h ago`; `null` under an hour (it reads as current). */
+export function readingAge(readIso: string, now: Date): string | null {
+  const age = now.getTime() - Date.parse(readIso);
+  return Number.isFinite(age) && age >= 3_600_000 ? `${spanText(age)} ago` : null;
 }
 
 /** The line under a stale window: "last read Fri 30 Oct 00:30 · window ended Fri 30 Oct 00:30", or "last read time unknown · …" without `updated_at`. */

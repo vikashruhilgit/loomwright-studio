@@ -2,7 +2,7 @@
 // routes behind the Budget & audit screen. Mechanism only (invariant 1): the
 // kernel reports what was used and what happened, and sets no policy. Every
 // gui route is an owner route that needs the API token: none sets
-// `unauthenticated`. Both routes are read-only: nothing is written.
+// `unauthenticated`. The two reads write nothing; D166 adds the owner's Read now (`../budget/cap-read.ts`).
 //
 //   GET /budget/usage[?days=]   {rows, limits, cap_state, start_reasons}: tokens per day, agent
 //                               and playbook, every limit against today's use,
@@ -41,6 +41,7 @@ import { limitOf, positiveIntegerOf } from "./query.js";
 import { alertSummaryOf } from "./usage-alerts.js";
 import { START_REASON_KINDS, UNKNOWN_START_REASON, isOverheadReason, readStartReason } from "../sessions/start-reason.js";
 import type { GuiPart } from "./types.js";
+import { CAP_READ_PATH, readCapNow } from "../budget/cap-read.js";
 
 /** `GET /budget/usage`'s `days`: default and ceiling. */
 const DEFAULT_DAYS = 7;
@@ -452,6 +453,8 @@ function audit(req: ContributedRouteRequest): Promise<ContributedRouteResponse> 
 export const budgetAuditRoutes: readonly ContributedRoute[] = Object.freeze([
   { method: "GET", path: "/budget/usage", handler: usage },
   { method: "GET", path: "/audit", handler: audit },
+  // D166: the owner's Read now of the usage limits (`../budget/cap-read.ts`).
+  { method: "POST", path: CAP_READ_PATH, handler: readCapNow },
 ] satisfies ContributedRoute[]);
 
 export const budgetAuditPart: GuiPart = Object.freeze({

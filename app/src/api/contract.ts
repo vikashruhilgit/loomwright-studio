@@ -97,7 +97,8 @@ export type RouteOrigin =
   | "d161"
   | "d162"
   | "d163"
-  | "d165";
+  | "d165"
+  | "d166";
 
 export interface ContractRoute {
   readonly method: HttpMethod;
@@ -230,6 +231,7 @@ export const CONTRACT_ROUTES: readonly ContractRoute[] = Object.freeze([
   { method: "POST", path: "/budget/alerts/:id/dismiss", origin: "d161" },
   { method: "POST", path: "/budget/alerts/:id/mute", origin: "d161" },
   { method: "POST", path: "/budget/alerts/dismiss-all", origin: "d165" },
+  { method: "POST", path: "/budget/usage/read-now", origin: "d166" },
   { method: "GET", path: "/automate/wake-stop", origin: "d162" },
   { method: "PUT", path: "/automate/wake-stop", origin: "d162" },
   { method: "GET", path: "/settings", origin: "p7-item-08" },
