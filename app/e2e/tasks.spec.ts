@@ -1517,6 +1517,13 @@ test("D126: the title bar's line, the band, the chips and the column badges coun
 test("D126: the search box and the chip rows share one left edge, the box spans the board's width, and each row is labelled", async () => {
   const { fixture: started } = await startKernel(reviewInit(waitingItems()));
   const page = await openWith(started);
+  // Classic scrollbars, as Linux draws them (macOS overlays them, taking no width): the board keeps their room, and the
+  // bar must keep the same, or the box overshoots the last column by the scrollbar's width (seen on CI for #561).
+  await page.evaluate(() => {
+    const sheet = new CSSStyleSheet();
+    sheet.replaceSync("::-webkit-scrollbar { width: 15px; height: 15px; } ::-webkit-scrollbar-thumb { background: #888; }");
+    document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+  });
   const box = async (sel: string) => (await page.locator(sel).first().boundingBox())!;
   const field = await box(".tasks-filter .field");
   const states = await box('[data-testid="tasks-state-chips"]');
