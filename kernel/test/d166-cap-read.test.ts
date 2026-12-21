@@ -44,7 +44,7 @@ describe("Read now (D166)", () => {
     const res = await readCapNow(request(fakeSessions("cli-login", starts)));
     expect(res).toEqual({ status: 202, body: { session: 77 } });
     expect(starts).toHaveLength(1);
-    expect(starts[0]).toMatchObject({ model: CAP_READ_MODEL, authUse: "run", closeInputOnResult: true, policy: { allowedTools: [], allowedBashPrefixes: [] }, startReason: { kind: "other", detail: { via: CAP_READ_VIA } } });
+    expect(starts[0]).toMatchObject({ model: CAP_READ_MODEL, authUse: "run", closeInputOnResult: true, policy: { allowedTools: [], allowedBashPrefixes: [] }, startReason: { kind: "other", detail: { via: CAP_READ_VIA, provider: "cli-login" } } });
   });
 
   it("refuses with no Claude login in use (an API key has no usage limit to read)", async () => {
@@ -57,9 +57,12 @@ describe("Read now (D166)", () => {
 
   it("refuses while the kill switch is engaged, and while a read is already running", async () => {
     const starts: StartSessionParams[] = [];
-    store.prepare("INSERT INTO sessions (id, agent, status, start_reason, start_detail_json, started_at) VALUES (5, 'wright', 'running', 'other', ?, ?)").run(JSON.stringify({ via: CAP_READ_VIA }), "2026-12-21T09:59:00.000Z");
+    store.prepare("INSERT INTO sessions (id, agent, status, start_reason, start_detail_json, started_at) VALUES (5, 'wright', 'running', 'other', ?, ?)").run(JSON.stringify({ via: CAP_READ_VIA, provider: "cli-login" }), "2026-12-21T09:59:00.000Z");
     const busy = await readCapNow(request(fakeSessions("cli-login", starts)));
     expect((busy.body as { error: string }).error).toBe("already_reading");
+    // A read of the other login is not held by it.
+    expect((await readCapNow(request(fakeSessions("cli-login", starts, undefined, "subscription-token"), "subscription-token"))).status).toBe(202);
+    starts.length = 0;
     store.prepare("UPDATE sessions SET status = 'completed' WHERE id = 5").run();
     engageKillSwitch(store, "2026-12-21T10:00:00.000Z");
     const killed = await readCapNow(request(fakeSessions("cli-login", starts)));

@@ -7,8 +7,8 @@
 //
 //   POST /budget/usage/read-now   {provider}: the account to read, one of the providers in use (the session provider or
 //                                 the run provider). {session}: the read session started on THAT provider (202);
-//                                 refused when it is no login in use, the kill switch is engaged, or a read is running
-//                                 (409), and a body without a provider is a 400
+//                                 refused when it is no login in use, the kill switch is engaged, or a read of the same
+//                                 account is running (409), and a body without a provider is a 400
 //
 // Owner only: a kernel-started session is refused (`isCapReadWrite`, `../api/server.ts`).
 import type { ContributedRouteRequest, ContributedRouteResponse } from "../features/contribution.js";
@@ -40,13 +40,14 @@ export async function readCapNow(req: ContributedRouteRequest): Promise<Contribu
   const use: "run" | "session" | undefined = provider === sessions.runAuthProviderId ? "run" : provider === sessions.authProviderId ? "session" : undefined;
   if (use === undefined || !CAP_PROVIDERS.includes(provider)) return refused("no_login_in_use", `${provider} is not a Claude login Studio's sessions or runs use now, so there is no usage limit to read on it`);
   if (isKillSwitchEngaged(req.store)) return refused("kill_switch", "the kill switch is engaged, so no session starts");
+  // One read at a time per account: a read of the other login runs beside it.
   const live = req.store
-    .prepare<[string], number>(
-      "SELECT id FROM sessions WHERE status IN ('starting', 'running') AND start_reason = 'other' AND json_valid(start_detail_json) AND json_extract(start_detail_json, '$.via') = ? LIMIT 1",
+    .prepare<[string, string], number>(
+      "SELECT id FROM sessions WHERE status IN ('starting', 'running') AND start_reason = 'other' AND json_valid(start_detail_json) AND json_extract(start_detail_json, '$.via') = ? AND json_extract(start_detail_json, '$.provider') = ? LIMIT 1",
     )
     .pluck()
-    .get(CAP_READ_VIA);
-  if (live !== undefined) return refused("already_reading", `a read is already running (session ${live})`);
+    .get(CAP_READ_VIA, provider);
+  if (live !== undefined) return refused("already_reading", `a read of ${provider} is already running (session ${live})`);
   try {
     const handle = await sessions.startSession({
       agent: "wright",
@@ -57,7 +58,7 @@ export async function readCapNow(req: ContributedRouteRequest): Promise<Contribu
       policy: { allowedTools: [], allowedBashPrefixes: [] },
       closeInputOnResult: true,
       ...(use === "run" ? { authUse: "run" as const } : {}),
-      startReason: { kind: "other", detail: { via: CAP_READ_VIA } },
+      startReason: { kind: "other", detail: { via: CAP_READ_VIA, provider } },
     });
     return { status: 202, body: { session: handle.id } };
   } catch (err) {
