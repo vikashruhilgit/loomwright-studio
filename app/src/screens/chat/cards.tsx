@@ -15,6 +15,7 @@ import { MEMORY_ALWAYS_REFUSED, isMemoryProposal } from "../approvals/MemoryProp
 import { SKILL_ALWAYS_REFUSED, isSkillProposal } from "../approvals/SkillProposalCard";
 import { EMPTY_DRAFT, QUESTION_INCOMPLETE, QuestionCard, laneQuestionOf, ownerQuestionsOf, questionBody, questionComplete } from "../approvals/QuestionCard";
 import type { OwnerQuestion, QuestionDraft } from "../approvals/QuestionCard";
+import { CardAdvicePanel } from "../approvals/CardAdvice";
 import { HELD_ALWAYS_REFUSED, MERGE_ALWAYS_REFUSED, approvalLink, approvalSourceText, heldChoiceLabels, isMergeApproval } from "../approvals/subject";
 import { Refusal, approvalChanges, useCardAction } from "./cardActions";
 import { focusLost, navigate, rehashIfCurrent, triggerSchedule, triggerState, when, write } from "./model";
@@ -60,13 +61,17 @@ function QuestionApprovalCard({ api, approval, agent, questions }: ApprovalCardP
   const { busy, act } = useCardAction();
   const changes = approvalChanges(agent);
   const params = { id: approval.id };
-  const submit = (): void => {
-    if (!questionComplete(questions, draft)) {
+  // D169: `answer` is a draft sent in place of the form's (a click on the card's advice), `recommended` when it is the
+  // card's one-click recommendation (the kernel checks it again).
+  const submit = (answer?: { readonly draft: QuestionDraft; readonly recommended: boolean }): void => {
+    const sent = answer?.draft ?? draft;
+    if (!questionComplete(questions, sent)) {
       setRefusal(QUESTION_INCOMPLETE);
       return;
     }
     act("once", async () => {
-      const outcome = await write(api, "/approvals/:id/approve", params, { decision: "once", ...questionBody(questions, draft) }, changes);
+      const body = { decision: "once", ...questionBody(questions, sent), ...(answer?.recommended === true ? { recommended: true } : {}) };
+      const outcome = await write(api, "/approvals/:id/approve", params, body, changes);
       setRefusal(outcome.ok ? "" : outcome.text);
     });
   };
@@ -82,12 +87,14 @@ function QuestionApprovalCard({ api, approval, agent, questions }: ApprovalCardP
           <span>{`Waiting on you · ${approval.action}`}</span>
         </div>
         <div className="eventcard-approval-body">
-          <QuestionCard approval={approval} questions={questions} draft={draft} onChange={setDraft} disabled={busy !== null} verb="Submit" />
+          <CardAdvicePanel approval={approval} questions={questions} onSend={(d, recommended) => submit({ draft: d, recommended })} onDraft={setDraft} busy={busy === "once"} disabled={busy !== null}>
+            <QuestionCard approval={approval} questions={questions} draft={draft} onChange={setDraft} disabled={busy !== null} verb="Submit" />
+          </CardAdvicePanel>
           {/* A lane question has no requester in chat: the card's own line names the lane and its run. */}
           {laneQuestionOf(approval) === undefined ? <p className="eventcard-approval-reason">{approvalSourceText(approval)}</p> : null}
         </div>
         <div className="eventcard-approval-actions">
-          <button type="button" className="eventcard-btn eventcard-btn-primary" disabled={busy !== null} onClick={submit}>
+          <button type="button" className="eventcard-btn eventcard-btn-primary" disabled={busy !== null} onClick={() => submit()}>
             Submit
           </button>
           <button type="button" className="eventcard-btn eventcard-btn-danger" disabled={busy !== null} onClick={decline}>

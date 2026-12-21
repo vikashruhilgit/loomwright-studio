@@ -116,7 +116,7 @@ const MANAGER_STOP_PREFIX = "lw-manager-stop";
 export function brainStartReason(input: { readonly sourceRef: string | null; readonly source: string; readonly managerWake: boolean; readonly agent: string }): StartReason {
   const prefix = refPrefixOf(input.sourceRef);
   if (input.managerWake || prefix === "lw-manager-reply") {
-    return { kind: "manager_check", detail: { judge: prefix === MANAGER_STOP_PREFIX ? "stop" : "wake", ref: prefix, ...stopSessionOf(input.sourceRef) } };
+    return { kind: "manager_check", detail: { judge: prefix === MANAGER_STOP_PREFIX ? "stop" : prefix === "lw-manager-advise" ? "advise" : "wake", ref: prefix, ...stopSessionOf(input.sourceRef) } };
   }
   if (input.source.startsWith("agent:")) return { kind: "message", detail: { from: input.source.slice("agent:".length) } };
   if (input.source.startsWith("trigger:")) return { kind: "playbook_trigger", detail: { trigger: input.source.slice("trigger:".length) } };

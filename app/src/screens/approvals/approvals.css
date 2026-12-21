@@ -591,3 +591,54 @@
   flex: 1 1 24rem;
   margin: 0;
 }
+
+/* D169: a held card's advice leads the card: the summary, the kernel's ruling lines, the one-click recommendation, the
+   other options one click away, and the card's own form folded under Details. */
+.approvals-advice {
+  display: grid;
+  gap: var(--space-3);
+}
+.approvals-advice-summary {
+  margin: 0;
+  font-size: var(--type-body-size);
+  line-height: var(--type-body-line);
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.approvals-advice-rulings {
+  margin: 0;
+  padding: var(--space-2) var(--space-3) var(--space-2) var(--space-5);
+  border-radius: var(--radius-sm);
+  background: var(--accent-soft);
+  color: var(--ink);
+}
+.approvals-advice-use {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-1);
+}
+.approvals-advice-reason {
+  margin: 0;
+  color: var(--ink-secondary);
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-line);
+  overflow-wrap: anywhere;
+}
+.approvals-advice-others {
+  display: grid;
+  gap: var(--space-2);
+}
+.approvals-advice-option {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2);
+}
+.approvals-advice-details > summary {
+  cursor: pointer;
+  color: var(--ink-secondary);
+  font-size: var(--type-caption-size);
+}
+.approvals-advice-details[open] > summary {
+  margin-bottom: var(--space-2);
+}

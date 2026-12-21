@@ -46,6 +46,8 @@ import type { LaneAnsweredElsewhere, LaneTwinOf } from "./replace.js";
 import { answeredByName, answeredByOf } from "./provenance.js";
 import type { AnsweredBy } from "./provenance.js";
 import { checkOwnerAnswers, ownerQuestionsOf } from "../sessions/owner-question.js";
+import { shownAdviceOf } from "./advice.js";
+import type { CardAdvice } from "./advice.js";
 import { mirroredPartsOf } from "../loomwright/lane-mirror.js";
 import type { LaneQuestionPart } from "../loomwright/lane-mirror.js";
 import { SCOPE_HOLD_ID } from "../loomwright/lanes.js";
@@ -319,6 +321,12 @@ export interface ApprovalView {
    * the first approves once, the second denies, and no Always. Absent on every other approval.
    */
   readonly choices?: readonly HeldCardChoice[];
+  /**
+   * D169: on a question card, the advice it carries (`./advice.ts`): the Manager's plain summary, a line per option, the
+   * recommended option and whether it may be taken in one click; or only Loomwright's own "(Recommended)" mark. Present
+   * only when there is some.
+   */
+  readonly advice?: CardAdvice;
 }
 
 const COLUMNS = "id, requesting_agent, requesting_session, action, payload_json, requested_at, status, decision, decided_by, decided_at, playbook";
@@ -655,10 +663,12 @@ export function approvalView(store: Store, row: ApprovalRow): ApprovalView {
   // D90: the owner's hold (`./hold.ts`), read here directly (hold.ts imports this module).
   const heldAt = row.status === "pending" ? store.prepare<[number], string | null>("SELECT owner_hold_at FROM approvals WHERE id = ?").pluck().get(row.id) : null;
   const choices = row.status === "pending" ? heldChoicesOf(row) : undefined;
+  const advice = shownAdviceOf(store, row.id);
   return {
     ...rest, payload: parsed(raw), playbook: approvalPlaybook(store, row), ...(display === null ? {} : { display }), ...apply, ...(refused === undefined ? {} : { other_refused: refused }),
     ...(typeof heldAt === "string" ? { owner_hold: { held_at: heldAt } } : {}),
     ...(choices === undefined ? {} : { choices }),
+    ...(advice === undefined ? {} : { advice }),
   };
 }
 
@@ -713,6 +723,8 @@ export interface DecisionInput {
    * answer tool passes the Manager and its mode. Absent: none is recorded (the owner's route records `by: owner`).
    */
   readonly answeredBy?: AnsweredBy;
+  /** D169: the owner took the card's recommendation in one click (`../automate/card-advice.ts`, checked by the route), recorded on `approval_decided` as `via`. */
+  readonly via?: "recommended";
 }
 
 /** The agent the decision's message is addressed to: the requesting session's agent (`null` for a session with none). */
@@ -1142,7 +1154,7 @@ export function decideApproval(store: Store, input: DecisionInput, now: Date, ap
       answered === undefined
         ? {}
         : { answers: answered.answers, ...(answered.notes === undefined ? {} : { notes: answered.notes }), ...(answered.other === undefined ? {} : { other: answered.other }) };
-    appendEvent(store, "approval_decided", { sessionId: row.requesting_session, taskId: null }, { id, decision, by, ...(input.client === undefined ? {} : { client: input.client }), ...(input.answeredBy === undefined ? {} : { answered_by: input.answeredBy }), action: row.action, ...record, ...granted, ...live, ...answers }, at);
+    appendEvent(store, "approval_decided", { sessionId: row.requesting_session, taskId: null }, { id, decision, by, ...(input.client === undefined ? {} : { client: input.client }), ...(input.via === undefined ? {} : { via: input.via }), ...(input.answeredBy === undefined ? {} : { answered_by: input.answeredBy }), action: row.action, ...record, ...granted, ...live, ...answers }, at);
     // 23o: a decision on a kernel run session's held call continues THAT session (`../automate/launch.ts`, kind
     // `continue`), so its Supervisor carries on from the held step; it never wakes the crew member's own thread, whose
     // session would try the run's call itself. lc-2: a kernel-held card (no session) queues nothing: the kernel reads

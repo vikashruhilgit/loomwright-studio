@@ -60,6 +60,8 @@ export const MANAGER_WAKE_PREFIXES: readonly string[] = Object.freeze([
   "lw-manager-approval:",
   "lw-manager-stop:",
   "lw-manager-lane:",
+  // D169: the advise wake of a card held for the owner (`./card-advice.ts`).
+  "lw-manager-advise:",
   `${MANAGER_RUN_REF}:`,
 ]);
 
@@ -152,6 +154,17 @@ export function staleManagerWake(store: Store, ref: string | null): string | und
     if (why !== undefined) return `stale_wake: lane ${lane[2] as string}'s question is no longer pending: ${why}`;
     const holder = laneQuestionHold(store, Number(lane[1]), lane[2] as string, lane[3] as string);
     return holder === undefined ? undefined : `stale_wake: ${ownerHoldText(holder)}`;
+  }
+  // D169: an advise wake whose card was decided, or already advised, starts none.
+  if (sourceRef.startsWith("lw-manager-advise:")) {
+    const id = Number(sourceRef.slice("lw-manager-advise:".length));
+    const status = store.prepare<[number], string>("SELECT status FROM approvals WHERE id = ?").pluck().get(id);
+    if (status !== "pending") return `stale_wake: card ${id} is ${status ?? "gone"}`;
+    const advised = store
+      .prepare<[number], number>("SELECT id FROM events WHERE kind = 'card_advice_recorded' AND json_valid(payload_json) AND json_extract(payload_json, '$.approval_id') = ? AND json_extract(payload_json, '$.by') = 'manager' LIMIT 1")
+      .pluck()
+      .get(id);
+    return advised === undefined ? undefined : `stale_wake: card ${id} already has the Manager's advice`;
   }
   const stop = /^lw-manager-stop:([1-9]\d*)$/.exec(sourceRef);
   if (stop !== null) {

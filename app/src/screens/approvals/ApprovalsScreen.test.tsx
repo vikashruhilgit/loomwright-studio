@@ -1931,6 +1931,32 @@ describe("a lane question's card (S5, item 11) is answered on the Approvals scre
     expect(sent?.body).toEqual({ decision: "once", answers: { [TEXT]: "Fix selected on this PR" }, notes: { [TEXT]: "1, 3" } });
   });
 
+  // D169: with advice, the card leads with the summary and one click sends the recommendation as the owner's answer.
+  it("D169: Use recommended sends the recommendation on the owner route with recommended: true; the form stays under Details", async () => {
+    const advised: Approval = {
+      ...laneCard(),
+      advice: {
+        approval_id: 136,
+        by: "manager",
+        manager: "lw-manager",
+        session: 901,
+        summary: "The review left three small problems. None of them needs fixing now.",
+        questions: [{ question: TEXT, options: OPTIONS.map((label) => ({ label, says: "" })), recommended: { label: "Fix none (follow-up all)" } }],
+        reason: "They are style notes, not bugs.",
+        rulings: [],
+        one_click: { ok: true },
+        at: "2026-12-12T03:03:00.000Z",
+      },
+    };
+    const { fake } = await mount({ approvals: [advised] });
+    fake.route("POST /approvals/:id/approve", () => ok({ approval: { ...advised, status: "approved", decision: "once", decided_by: "owner", decided_at: "2026-12-12T03:04:00.000Z" } }));
+    expect(screen.getByTestId("card-advice-summary").textContent).toBe("The review left three small problems. None of them needs fixing now.");
+    expect(screen.getByTestId("question-card").closest("details")).toBe(screen.getByTestId("card-advice-details"));
+    fireEvent.click(screen.getByTestId("card-advice-use"));
+    await waitFor(() => expect(posts(fake, "POST /approvals/:id/approve")).toHaveLength(1));
+    expect(posts(fake, "POST /approvals/:id/approve")[0]?.body).toEqual({ decision: "once", answers: { [TEXT]: "Fix none (follow-up all)" }, recommended: true });
+  });
+
   // C5: a run's own question (not a lane's card) offers Other…; Answer waits for text and sends it as `other`.
   it("C5: on a run's question, Other… with typed text is sent as other on the owner route, with no pick for that question", async () => {
     const runCard = (): Approval => ({ ...laneCard(137), requesting_agent: "mason", requesting_session: 412, action: "Question: AUT-DISMISS", payload: { ...(laneCard().payload as Record<string, unknown>), source: undefined } });

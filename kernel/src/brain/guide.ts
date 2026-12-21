@@ -35,8 +35,8 @@
 import { KERNEL_TOOL_PREFIX } from "../features/catalogue.js";
 import type { ToolCatalogue } from "../features/catalogue.js";
 
-/** The Wright guide's limit at its largest (every catalogue tool allowed, `MAX_GUIDE_SKILLS` maximal skills listed), in characters, as `buildContext` renders it. */
-export const MAX_WRIGHT_GUIDE_CHARS = 26_500;
+/** The Wright guide's limit at its largest (every catalogue tool allowed, `MAX_GUIDE_SKILLS` maximal skills listed), in characters, as `buildContext` renders it. 26 800 since D169 added the advise job's line. */
+export const MAX_WRIGHT_GUIDE_CHARS = 26_800;
 /** The crew guide's limit at its largest (every catalogue tool allowed, `MAX_GUIDE_SKILLS` maximal skills listed), in characters, as `buildContext` renders it. */
 export const MAX_CREW_GUIDE_CHARS = 20_000;
 

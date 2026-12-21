@@ -88,6 +88,7 @@ import { MEMORY_ALWAYS_REFUSED, MemoryProposalCard, isMemoryProposal, memoryProp
 import { StandingAnswerPanel } from "./StandingAnswer";
 import { EMPTY_DRAFT, QUESTION_ALWAYS_REFUSED, QUESTION_INCOMPLETE, QuestionCard, answeredBySentence, answeredElsewhereSentence, isOwnerQuestion, ownerQuestionsOf, questionBody, questionComplete } from "./QuestionCard";
 import type { QuestionDraft } from "./QuestionCard";
+import { CardAdvicePanel } from "./CardAdvice";
 import { SKILL_ALWAYS_REFUSED, SkillProposalCard, isSkillProposal, skillProposalOf } from "./SkillProposalCard";
 import { payloadText, printable } from "./printable";
 import { HELD_ALWAYS_REFUSED, IN_CHAT, MERGE_ALWAYS_REFUSED, approvalLink, approvalSourceText, approvalSubject, charterDisplayParts, heldChoiceLabels, isCharterApproval, isMergeApproval, mergeApprovalOf } from "./subject";
@@ -404,7 +405,9 @@ function ApprovalsInbox({ api, registry }: { readonly api: StudioBridge; readonl
   }, []);
 
   const decide = useCallback(
-    async (approval: Approval, decision: Decision): Promise<void> => {
+    // D169: `answer` is a draft sent in place of the form's (a click on the card's advice), `recommended` when it is the
+    // card's one-click recommendation (the kernel checks it again).
+    async (approval: Approval, decision: Decision, answer?: { readonly draft: QuestionDraft; readonly recommended: boolean }): Promise<void> => {
       if (approval.status !== "pending" || inFlight.current.has(approval.id)) return;
       // D107: a kernel-held card takes only its own two answers, whichever way `always` got here.
       if (decision === "always" && heldChoiceLabels(approval) !== undefined) {
@@ -427,7 +430,7 @@ function ApprovalsInbox({ api, registry }: { readonly api: StudioBridge; readonl
         setNotice(approval.id, { tone: "attention", text: QUESTION_ALWAYS_REFUSED });
         return;
       }
-      const draft = questionDraftsRef.current.get(approval.id) ?? EMPTY_DRAFT;
+      const draft = answer?.draft ?? questionDraftsRef.current.get(approval.id) ?? EMPTY_DRAFT;
       if (decision === "once" && questions !== undefined && !questionComplete(questions, draft)) {
         setNotice(approval.id, { tone: "attention", text: QUESTION_INCOMPLETE });
         return;
@@ -462,6 +465,7 @@ function ApprovalsInbox({ api, registry }: { readonly api: StudioBridge; readonl
                 ...(ownerGrant === undefined ? { decision } : { decision, owner_grant: ownerGrant }),
                 ...(chosen === "live" ? { mode: chosen } : {}),
                 ...(questions !== undefined && decision === "once" ? questionBody(questions, draft) : {}),
+                ...(questions !== undefined && decision === "once" && answer?.recommended === true ? { recommended: true } : {}),
               },
             };
       const result = await send<ApprovalDecisionResponse>(api, req);
@@ -821,6 +825,7 @@ function ApprovalsInbox({ api, registry }: { readonly api: StudioBridge; readonl
               questionDraft={questionDrafts.get(selected.id) ?? EMPTY_DRAFT}
               onQuestionDraft={(draft) => draftQuestion(selected.id, draft)}
               onDecide={(decision) => void decide(selected, decision)}
+              onAnswer={(draft, recommended) => void decide(selected, "once", { draft, recommended })}
             />
           )}
           {state === "populated" ? grantsSection : null}
@@ -861,6 +866,8 @@ interface ApprovalDetailProps {
   readonly questionDraft: QuestionDraft;
   readonly onQuestionDraft: (draft: QuestionDraft) => void;
   readonly onDecide: (decision: Decision) => void;
+  /** D169: answer a question card with `draft` (a click on its advice); `recommended`: the one-click recommendation. */
+  readonly onAnswer: (draft: QuestionDraft, recommended: boolean) => void;
 }
 
 /**
@@ -916,6 +923,7 @@ function ApprovalDetail({
   questionDraft,
   onQuestionDraft,
   onDecide,
+  onAnswer,
 }: ApprovalDetailProps) {
   const titleId = useId();
   const [trackerOpen, setTrackerOpen] = useState<McpConnectionKind | null>(null);
@@ -1009,7 +1017,12 @@ function ApprovalDetail({
       {merge === undefined ? null : <MergeApprovalCard merge={merge} api={api} live={pending} />}
       {memory === undefined ? null : <MemoryProposalCard proposal={memory} />}
       {skill === undefined ? null : <SkillProposalCard key={a.id} api={api} proposal={skill} live={pending} />}
-      {questions === undefined ? null : <QuestionCard approval={a} questions={questions} draft={questionDraft} onChange={onQuestionDraft} disabled={disabled} />}
+      {questions === undefined ? null : (
+        // D169: the card's advice first (summary, Use recommended, the other options), the form under Details.
+        <CardAdvicePanel approval={a} questions={questions} onSend={onAnswer} onDraft={onQuestionDraft} busy={busyDecision === "once"} disabled={disabled}>
+          <QuestionCard approval={a} questions={questions} draft={questionDraft} onChange={onQuestionDraft} disabled={disabled} />
+        </CardAdvicePanel>
+      )}
       {/* D120: make this kind's answer standing, or let the Manager answer it; each undoable here or in Run settings. */}
       {questions === undefined ? null : <StandingAnswerPanel key={`standing-${a.id}`} api={api} approval={a} questions={questions} draft={questionDraft} />}
 

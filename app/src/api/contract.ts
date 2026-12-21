@@ -741,6 +741,40 @@ export interface Approval {
    * `deny` one denies, and the card takes no Always. Absent on every other approval, which keeps Allow once / Deny.
    */
   readonly choices?: readonly ApprovalChoice[];
+  /**
+   * D169: on a question card held for the owner, the advice it carries: the Manager's plain summary, a plain line per
+   * option, the recommended option and whether it may be taken in one click (`one_click`); or only Loomwright's own
+   * "(Recommended)" mark (`by: "loomwright"`, empty summary). Model text: render as text. Absent when there is none.
+   */
+  readonly advice?: CardAdvice;
+}
+
+/** D169: one option of one question, with what picking it does in plain words (`""` when the advice gives none). */
+export interface CardAdviceOption {
+  readonly label: string;
+  readonly says: string;
+}
+
+/** D169: the recommended answer to one question: a label exactly, its note, and a Fix selected's finding numbers. */
+export interface CardAdvicePick {
+  readonly label: string;
+  readonly note?: string;
+  readonly findings?: readonly number[];
+}
+
+/** D169: a held card's advice (`GET /approvals`'s `advice`). */
+export interface CardAdvice {
+  readonly approval_id: number;
+  readonly by: "manager" | "loomwright";
+  readonly manager: string | null;
+  readonly session: number | null;
+  readonly summary: string;
+  readonly questions: readonly { readonly question: string; readonly options: readonly CardAdviceOption[]; readonly recommended: CardAdvicePick | null }[];
+  readonly reason: string;
+  /** The kernel's own lines shown beside the button (a finding the pick leaves for the owner's ruling). */
+  readonly rulings: readonly string[];
+  readonly one_click: { readonly ok: true } | { readonly ok: false; readonly why: string };
+  readonly at: string;
 }
 
 /** D107: one answer of a kernel-held card: the button's words (kernel text, render as text) and the decision it sends. */
