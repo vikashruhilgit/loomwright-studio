@@ -356,7 +356,7 @@ function CapAccount({ entry, statusCap, lastKnown, now, onReadNow, readBusy, rea
           {`${capAccountLabel(entry, statusCap)}${read === null ? "" : ` · read ${resetLabel(read, now)}${age === null ? "" : ` (${age})`}`}${lastKnown ? " · last known" : ""}`}
         </span>
         {readable ? (
-          <Button size="row" variant="secondary" disabled={readBusy === true} onClick={() => onReadNow(entry.provider)} data-testid="budget-cap-read-now">
+          <Button size="row" variant="secondary" disabled={readBusy === true && readProvider === entry.provider} onClick={() => onReadNow(entry.provider)} data-testid="budget-cap-read-now">
             Read now
           </Button>
         ) : null}

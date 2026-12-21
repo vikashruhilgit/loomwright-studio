@@ -552,9 +552,14 @@ describe("the subscription cap", () => {
     const kernel = await start({
       usage: { ...usage, cap_state: [{ account: "cli-login", provider: "cli-login", in_use: true, limits: [win] }, { account: "subscription-token", provider: "subscription-token", in_use: true, limits: [win] }] },
     });
-    kernel.fake.route("POST /budget/usage/read-now", () => ({ ok: true, status: 202, body: { session: 932 } }));
+    // The kernel's answer is held, so the first read is in flight while the other account's button is checked.
+    let answer: (v: unknown) => void = () => undefined;
+    kernel.fake.route("POST /budget/usage/read-now", () => new Promise((resolve) => { answer = resolve; }) as never);
     const accounts = screen.getAllByTestId(IDS.capAccount);
     fireEvent.click(within(accounts[1] as HTMLElement).getByTestId("budget-cap-read-now"));
+    await waitFor(() => expect((within(accounts[1] as HTMLElement).getByTestId("budget-cap-read-now") as HTMLButtonElement).disabled).toBe(true));
+    expect((within(accounts[0] as HTMLElement).getByTestId("budget-cap-read-now") as HTMLButtonElement).disabled).toBe(false);
+    act(() => answer({ ok: true, status: 202, body: { session: 932 } }));
     await waitFor(() => expect(reads(kernel, "POST /budget/usage/read-now")[0]?.body).toEqual({ provider: "subscription-token" }));
     await within(accounts[1] as HTMLElement).findByTestId("budget-cap-read-note");
     expect(within(accounts[0] as HTMLElement).queryByTestId("budget-cap-read-note")).toBeNull();
