@@ -2149,3 +2149,10 @@ a.loomwright-item-main:focus-visible {
     row-gap: 2px;
   }
 }
+/* D172: a path list is typed one entry per line; paths read best in the code face, and the box grows down, not across. */
+.loomwright-setting-control textarea.loomwright-path-list {
+  font-family: var(--type-mono-family);
+  font-size: var(--type-mono-size);
+  resize: vertical;
+  width: 100%;
+}

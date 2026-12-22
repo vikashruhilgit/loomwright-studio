@@ -487,8 +487,8 @@ describe("GET /loomwright/workspaces/:id and GET /loomwright/overview carry the 
     await route("GET", "/loomwright/workspaces/:id")(req({ id: String(id) }));
     await route("GET", "/loomwright/overview")(req({}));
     expect(writeCounts()).toEqual(before);
-    expect(LOOMWRIGHT_COCKPIT_ROUTES).toHaveLength(56);
-    expect(LOOMWRIGHT_COCKPIT_ROUTES.slice(-44)).toEqual([
+    expect(LOOMWRIGHT_COCKPIT_ROUTES).toHaveLength(60);
+    expect(LOOMWRIGHT_COCKPIT_ROUTES.slice(-48)).toEqual([
       { method: "GET", path: "/loomwright/workspaces/:id/automate-runs" },
       { method: "GET", path: "/loomwright/workspaces/:id/automate-runs/:run_id" },
       { method: "GET", path: "/loomwright/workspaces/:id/automate-runs/:run_id/metrics" },
@@ -530,6 +530,10 @@ describe("GET /loomwright/workspaces/:id and GET /loomwright/overview carry the 
       { method: "PUT", path: "/loomwright/workspaces/:id/merge-mode" },
       { method: "GET", path: "/loomwright/workspaces/:id/cleanup-mode" },
       { method: "PUT", path: "/loomwright/workspaces/:id/cleanup-mode" },
+      { method: "GET", path: "/loomwright/workspaces/:id/risk-paths" },
+      { method: "PUT", path: "/loomwright/workspaces/:id/risk-paths" },
+      { method: "GET", path: "/loomwright/workspaces/:id/append-files" },
+      { method: "PUT", path: "/loomwright/workspaces/:id/append-files" },
       { method: "GET", path: "/loomwright/workspaces/:id/ai-routing" },
       { method: "PUT", path: "/loomwright/workspaces/:id/ai-routing" },
       { method: "POST", path: "/loomwright/workspaces/:id/ai-routing/grants" },

@@ -26,6 +26,10 @@
 //   Cleanup     D151: the project's close-out cleanup setting, Loomwright's automation-profile key `cleanup`
 //               (`./CleanupSetting.tsx`): "Clean up safe leftovers after a merge without asking" (auto) or Loomwright's
 //               default (ask), read and saved as the merge setting is. Loomwright reads it at each close-out.
+//   Path lists  D172: Loomwright's owner-only `risk_paths` ("Paths that make a PR high-risk") and `append_files` ("Files
+//               many items append to") (`./PathListSetting.tsx`), one entry per line, read and saved as the cleanup
+//               setting is. Unset says "Not set: Loomwright's built-in check"; Studio fills in no list. A row shows only
+//               when the active install declares its key.
 //   Overlaps    D80: "When a merge overlaps a live lane": Warn (Loomwright's default), Refuse or Off, and the three
 //               limits of a simple conflict, read with Loomwright's `merge-overlap-policy get` for the project's repo and
 //               saved on the owner's Save through Loomwright's one writer (`merge-overlap-policy set … --owner-command`,
@@ -54,6 +58,7 @@ import { AiRoutingSummaryRow } from "./AiRoutingTab";
 import type { TabProps } from "./ProjectTabs";
 import { MergeSetting } from "./MergeSetting";
 import { CleanupSetting } from "./CleanupSetting";
+import { PathListSetting } from "./PathListSetting";
 import { StandingAnswers } from "./StandingAnswers";
 import { WaveSetting, repoLine, sourceWords } from "./WaveSetting";
 
@@ -585,6 +590,8 @@ export function ProjectSettingsTab({ api, workspace, pollMs }: TabProps) {
         <WaveSetting key={`wave:${workspace}`} api={api} workspace={workspace} pollMs={pollMs} />
         <MergeSetting key={`merge:${workspace}`} api={api} workspace={workspace} pollMs={pollMs} />
         <CleanupSetting key={`cleanup:${workspace}`} api={api} workspace={workspace} pollMs={pollMs} />
+        <PathListSetting key={`risk_paths:${workspace}`} api={api} workspace={workspace} pollMs={pollMs} listKey="risk_paths" />
+        <PathListSetting key={`append_files:${workspace}`} api={api} workspace={workspace} pollMs={pollMs} listKey="append_files" />
         <MergeOverlapSettings key={`overlap:${workspace}`} api={api} workspace={workspace} pollMs={pollMs} />
         <AiRoutingSummaryRow key={`routing:${workspace}`} api={api} workspace={workspace} pollMs={pollMs} />
       </SettingList>
