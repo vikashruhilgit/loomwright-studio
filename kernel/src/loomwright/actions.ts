@@ -77,6 +77,7 @@ import { homedir, hostname } from "node:os";
 import { basename, isAbsolute, join, resolve } from "node:path";
 import { KERNEL_HELD_CARD_SOURCE, requestApproval, getApproval } from "../approvals/store.js";
 import { readActiveRunState } from "../automate/retired-runs.js";
+import { isProfileListInput } from "./path-lists.js";
 import { MAX_RUN_FILE_BYTES, summarizeRuns } from "../automate/run-state.js";
 import { runLaunchOf } from "../automate/run-sessions.js";
 import { COORDINATOR_WAKE_UNLAUNCHED_EVENT, HOST_LAUNCHER, wakeBlock } from "./coordinator-wake.js";
@@ -623,7 +624,11 @@ function wordsOf(action: CockpitActionDef, req: CockpitStartRequest, signalArgs:
   // confirm them afterwards: refuse ids before the script runs, not after.
   if (action.report === null && ids.length > 0) return "this action names no report, so it takes no row ids";
   if (ids.length > MAX_ACTION_ARGS) return `at most ${MAX_ACTION_ARGS} row ids`;
-  for (const id of [...ids, ...action.needs_input.map((n) => input[n] as string)]) {
+  // D172: the one exception to the closed set, a path-list value of the profile set action (`./path-lists.ts`): exactly
+  // the canonical JSON of a list Loomwright's own entry rules pass, given as one argv word.
+  const listValue = isProfileListInput(action.name, input);
+  for (const [n, id] of [...ids.map((i) => ["ids", i] as const), ...action.needs_input.map((n) => [n, input[n] as string] as const)]) {
+    if (listValue && n === "value") continue;
     if (!SAFE_WORD.test(id) || id.startsWith("-")) return "each row id and input must be one word of letters, digits and ._:/@=+,%- not starting with -";
   }
   if (action.args_template.includes("<ids>") && ids.length === 0) return "pick at least one row (input ids)";

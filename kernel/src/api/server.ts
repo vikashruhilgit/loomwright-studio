@@ -44,6 +44,7 @@ import { isMergeOverlapPolicyWrite } from "../loomwright/merge-overlap.js";
 import { isWaveModeWrite } from "../loomwright/wave-mode.js";
 import { isMergeModeWrite } from "../loomwright/merge-mode.js";
 import { isCleanupModeWrite } from "../loomwright/cleanup-mode.js";
+import { isPathListWrite } from "../loomwright/path-lists.js";
 import { isAiRoutingWrite } from "../loomwright/ai-routing-write.js";
 import { isLaneLimitWrite } from "../automate/lane-slots.js";
 import { isStandingAnswerWrite } from "../approvals/standing-answers.js";
@@ -893,6 +894,12 @@ export async function startApiServer(options: ApiServerOptions, deps: ApiServerD
       // D151: a project's close-out cleanup setting is the owner's; a kernel-started session (Wright, the Manager) may only propose it.
       req.resume();
       send(res, 403, { error: "session_refused", message: "the cleanup setting is the owner's to set: a session can only propose a value" });
+      return;
+    }
+    if (isPathListWrite(req.method, path) && seenClientOf(req.headers) === "session") {
+      // D172: a project's risk path list and append-only file list are the owner's; a kernel-started session may only propose one.
+      req.resume();
+      send(res, 403, { error: "session_refused", message: "this list is the owner's to set: a session can only propose one" });
       return;
     }
     if (isLaneLimitWrite(req.method, path) && seenClientOf(req.headers) === "session") {

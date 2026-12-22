@@ -67,6 +67,11 @@ import type {
   CleanupModeBody,
   CleanupModeResponse,
   CleanupModeSaveResponse,
+  AppendFilesResponse,
+  AppendFilesSaveResponse,
+  PathListBody,
+  RiskPathsResponse,
+  RiskPathsSaveResponse,
   AiRoutingSaveBody,
   AiRoutingGrantBody,
   AiRoutingWriteResponse,
@@ -227,6 +232,18 @@ export const readCleanupMode = (api: StudioBridge, id: number, fresh = false): P
 /** D151: the owner's Save of the cleanup setting, through Loomwright's `automation-profile.set`. */
 export const setCleanupMode = (api: StudioBridge, id: number, body: CleanupModeBody): Promise<Reply<CleanupModeSaveResponse>> =>
   send(api, { method: "PUT", path: "/loomwright/workspaces/:id/cleanup-mode", params: { id }, body });
+/** D172: the project's risk path list, Loomwright's owner-only `risk_paths` key. */
+export const readRiskPaths = (api: StudioBridge, id: number, fresh = false): Promise<Reply<RiskPathsResponse>> =>
+  send(api, { method: "GET", path: "/loomwright/workspaces/:id/risk-paths", params: { id }, query: fresh ? { fresh: "1" } : {} });
+/** D172: the owner's Save of the risk path list, through Loomwright's `automation-profile.set`. */
+export const setRiskPaths = (api: StudioBridge, id: number, body: PathListBody): Promise<Reply<RiskPathsSaveResponse>> =>
+  send(api, { method: "PUT", path: "/loomwright/workspaces/:id/risk-paths", params: { id }, body });
+/** D172: the project's append-only file list, Loomwright's owner-only `append_files` key. */
+export const readAppendFiles = (api: StudioBridge, id: number, fresh = false): Promise<Reply<AppendFilesResponse>> =>
+  send(api, { method: "GET", path: "/loomwright/workspaces/:id/append-files", params: { id }, query: fresh ? { fresh: "1" } : {} });
+/** D172: the owner's Save of the append-only file list, through Loomwright's `automation-profile.set`. */
+export const setAppendFiles = (api: StudioBridge, id: number, body: PathListBody): Promise<Reply<AppendFilesSaveResponse>> =>
+  send(api, { method: "PUT", path: "/loomwright/workspaces/:id/append-files", params: { id }, body });
 
 /** D119: the machine's lanes at once across all runs. */
 export const readLaneLimit = (api: StudioBridge): Promise<Reply<LaneLimitResponse>> => send(api, { method: "GET", path: "/automate/lane-limit" });
