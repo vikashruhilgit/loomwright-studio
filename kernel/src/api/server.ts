@@ -29,6 +29,7 @@ import { isLaneStopWrite } from "../loomwright/lane-page.js";
 import { isLaneTellWrite } from "../loomwright/lane-note.js";
 import { isLaneGuardOffWrite } from "../loomwright/lane-guard-off.js";
 import { isLaneNetworkRetryWrite } from "../loomwright/lane-network-retry.js";
+import { isLaneRecheckWrite } from "../loomwright/lane-recheck.js";
 import { isReadyRecheck } from "../loomwright/ready-check.js";
 import { isDetectRefresh } from "../gui/detect.js";
 import { isReadyPull } from "../loomwright/ready-pull.js";
@@ -956,6 +957,13 @@ export async function startApiServer(options: ApiServerOptions, deps: ApiServerD
       // lane through this route (Loomwright's own merge watcher does the automatic retries).
       req.resume();
       send(res, 403, { error: "session_refused", message: "retrying a lane stopped on the network is the owner's: a session can't relaunch a lane through this route" });
+      return;
+    }
+    if (isLaneRecheckWrite(req.method, path) && seenClientOf(req.headers) === "session") {
+      // D174: re-draining a parked lane's moved PR is the owner's press; Wright, the Manager and every other
+      // kernel-started session never relaunch a lane through this route.
+      req.resume();
+      send(res, 403, { error: "session_refused", message: "re-checking a lane's PR is the owner's: a session can't relaunch a lane through this route" });
       return;
     }
     if (isReadyRecheck(req.method, path) && seenClientOf(req.headers) === "session") {

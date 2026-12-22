@@ -1007,6 +1007,79 @@ describe("a stalled lane (D123)", () => {
     expect(fake.requestsTo("POST /loomwright/workspaces/:id/lanes/network-retry")).toHaveLength(2);
   });
 
+  it("D174: a lane whose PR moved since it parked says so plainly and offers Re-check; any other lane offers none", async () => {
+    const PARKED = "9484f12371c9991f580ad383ba6d1c16968a3408";
+    const PUSHED = "1f0c2d3e4a5b6c7d8e9f0a1b2c3d4e5f60718293";
+    const PR = "https://github.com/vikashruhilgit/loomwright/pull/1268";
+    const fake = fakeBridge();
+    fake.route("GET /loomwright/workspaces/:id/lanes/:run_id", () =>
+      ok({
+        workspace_id: 5,
+        run: page({
+          lanes: [
+            lane({ lane: "L9", kernel_state: "stopped", state: "awaiting_merge", pr: PR, recheck: { pr: PR, parked_sha: PARKED, head_sha: PUSHED } }),
+            // Parked at the same head (the kernel sends no recheck), and an older kernel that sends neither field.
+            lane({ lane: "L10", kernel_state: "stopped", state: "awaiting_merge", pr: PR, recheck: null }),
+            lane({ lane: "L11" }),
+          ],
+        }),
+      }),
+    );
+    render(<LanesTab {...props(fake.bridge, { run: RUN })} />);
+    const [l9, l10, l11] = (await screen.findAllByTestId("lanes-lane")).map((b) => within(b));
+    expect(l9?.getByTestId("lanes-recheck-why").textContent).toBe("Its PR changed since it parked (was 9484f12, now 1f0c2d3). Re-check runs Loomwright's review on the new version; it never merges.");
+    expect(l9?.getByTestId("lanes-recheck-go").textContent).toBe("Re-check this PR");
+    expect(l10?.queryByTestId("lanes-recheck-go")).toBeNull();
+    expect(l11?.queryByTestId("lanes-recheck")).toBeNull();
+    expect(screen.queryByText(/Claude Code/)).toBeNull();
+  });
+
+  it("D174: Re-check sends one request for the lane, says what Loomwright did, and shows a refusal in the kernel's words", async () => {
+    const PR = "https://github.com/vikashruhilgit/loomwright/pull/1268";
+    const recheck = { pr: PR, parked_sha: "9484f12371c9991f580ad383ba6d1c16968a3408", head_sha: "1f0c2d3e4a5b6c7d8e9f0a1b2c3d4e5f60718293" };
+    const fake = fakeBridge();
+    fake.route("GET /loomwright/workspaces/:id/lanes/:run_id", () =>
+      ok({ workspace_id: 5, run: page({ lanes: [lane({ lane: "L9", kernel_state: "stopped", state: "awaiting_merge", pr: PR, recheck }), lane({ lane: "L12", kernel_state: "stopped", state: "awaiting_merge", pr: PR, recheck })] }) }),
+    );
+    fake.route("POST /loomwright/workspaces/:id/lanes/recheck", (req) => {
+      const body = req.body as { lane: string };
+      expect(req.body).toEqual({ parent_run_id: RUN, lane: body.lane });
+      return body.lane === "L9"
+        ? ok({ ok: true, line: "lane-launch: launched L9 (pid 9101, session s) resume", parked_sha: recheck.parked_sha, head_sha: recheck.head_sha })
+        : refused(409, "head_unchanged", "L12's PR is still at 9484f12, the version it parked on; there is nothing new to re-check");
+    });
+    render(<LanesTab {...props(fake.bridge, { run: RUN })} />);
+    const [l9, l12] = (await screen.findAllByTestId("lanes-lane")).map((b) => within(b));
+    fireEvent.click(l9?.getByTestId("lanes-recheck-go") as HTMLElement);
+    fireEvent.click(l9?.getByTestId("lanes-recheck-go") as HTMLElement);
+    await waitFor(() => expect(l9?.getByTestId("lanes-recheck-said").textContent).toBe("L9 is being re-checked: Loomwright is reviewing 1f0c2d3 and parks it again for your merge when it is done (lane-launch: launched L9 (pid 9101, session s) resume)."));
+    expect((l9?.getByTestId("lanes-recheck-go") as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(l12?.getByTestId("lanes-recheck-go") as HTMLElement);
+    await waitFor(() => expect(l12?.getByRole("alert").textContent).toBe("L12's PR is still at 9484f12, the version it parked on; there is nothing new to re-check"));
+    expect((l12?.getByTestId("lanes-recheck-go") as HTMLButtonElement).disabled).toBe(false);
+    expect(fake.requestsTo("POST /loomwright/workspaces/:id/lanes/recheck").filter((r) => (r.req.body as { lane: string }).lane === "L9")).toHaveLength(1);
+  });
+
+  it("D174: the lane shows the newest Re-check and how it went", async () => {
+    const fake = fakeBridge();
+    const sha = { parked_sha: "9484f12371c9991f580ad383ba6d1c16968a3408", head_sha: "1f0c2d3e4a5b6c7d8e9f0a1b2c3d4e5f60718293" };
+    fake.route("GET /loomwright/workspaces/:id/lanes/:run_id", () =>
+      ok({
+        workspace_id: 5,
+        run: page({
+          lanes: [
+            lane({ lane: "L9", recheck_last: { at: "2026-12-22T10:40:00Z", ok: true, said: "lane-launch: launched L9", ...sha } }),
+            lane({ lane: "L12", recheck_last: { at: "2026-12-22T10:41:00Z", ok: false, said: "L12 was not re-checked: Loomwright held the launch (HELD — L12 — memory_pressure). Try again once it clears.", ...sha } }),
+          ],
+        }),
+      }),
+    );
+    render(<LanesTab {...props(fake.bridge, { run: RUN })} />);
+    const [l9, l12] = (await screen.findAllByTestId("lanes-lane")).map((b) => within(b));
+    expect(l9?.getByTestId("lanes-recheck-last").textContent).toMatch(/^You re-checked L9's PR at .+ \(9484f12 → 1f0c2d3\): Loomwright started its review on the new version\.$/);
+    expect(l12?.getByTestId("lanes-recheck-last").textContent).toMatch(/^Your re-check of L12's PR at .+ \(9484f12 → 1f0c2d3\) did not start: L12 was not re-checked: Loomwright held the launch/);
+  });
+
   it("D158: an AUT-OPTOUT question says it is the owner's alone, and the owner's answer goes on the Lanes tab's own path", async () => {
     const fake = fakeBridge();
     const options = ["Relaunch with the opt-out", "Go on without it", "Abort the item"];
