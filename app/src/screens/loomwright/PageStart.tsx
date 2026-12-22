@@ -331,7 +331,7 @@ export function StartButton({ ctx, plan, label = "Start" }: { readonly ctx: Star
             shown.approval === null ? (
               "Waiting on your approval card."
             ) : (
-              <a href={`#/approvals/${shown.approval}`} data-testid="loomwright-plan-start-approval">{`Waiting on your approval (#${shown.approval}); once approved it is queued.`}</a>
+              <a href={`#/approvals/${shown.approval}`} data-testid="loomwright-plan-start-approval">{`Waiting on your approval (#${shown.approval}); once approved it starts, or joins the running run.`}</a>
             )
           ) : null}
           {shown.kind === "queued" ? (shown.why === undefined ? queuedWords(shown, ctx.queue) : `Couldn't join the running run: ${shown.why} ${queuedWords(shown, ctx.queue)}`) : null}

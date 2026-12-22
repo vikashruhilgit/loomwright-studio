@@ -327,6 +327,22 @@ export interface ApprovalView {
    * only when there is some.
    */
   readonly advice?: CardAdvice;
+  /**
+   * D171: on a Loomwright cockpit action's Ask card (`KERNEL_HELD_CARD_SOURCE`), who started the run it holds, read
+   * from that run row's `started_by` (`loomwright_action_runs`), never from the card's agent: the owner, Wright or a
+   * report signal. Absent when no run row names the card.
+   */
+  readonly started_by?: CockpitStarter;
+}
+
+/** Who may start a cockpit run (`../loomwright/actions.ts` `LOOMWRIGHT_ACTION_STARTERS`, read here as stored). */
+export type CockpitStarter = "owner" | "wright" | "signal";
+
+/** D171: the starter of the cockpit run whose Ask card is `row`, from the run row; `undefined` for any other card. */
+function cockpitStarterOf(store: Store, row: ApprovalRow, payload: unknown): CockpitStarter | undefined {
+  if (row.requesting_session !== null || typeof payload !== "object" || payload === null || (payload as { source?: unknown }).source !== KERNEL_HELD_CARD_SOURCE) return undefined;
+  const by = store.prepare<[number], string>("SELECT started_by FROM loomwright_action_runs WHERE approval_id = ? ORDER BY id LIMIT 1").pluck().get(row.id);
+  return by === "owner" || by === "wright" || by === "signal" ? by : undefined;
 }
 
 const COLUMNS = "id, requesting_agent, requesting_session, action, payload_json, requested_at, status, decision, decided_by, decided_at, playbook";
@@ -664,11 +680,14 @@ export function approvalView(store: Store, row: ApprovalRow): ApprovalView {
   const heldAt = row.status === "pending" ? store.prepare<[number], string | null>("SELECT owner_hold_at FROM approvals WHERE id = ?").pluck().get(row.id) : null;
   const choices = row.status === "pending" ? heldChoicesOf(row) : undefined;
   const advice = shownAdviceOf(store, row.id);
+  const payload = parsed(raw);
+  const startedBy = cockpitStarterOf(store, row, payload);
   return {
-    ...rest, payload: parsed(raw), playbook: approvalPlaybook(store, row), ...(display === null ? {} : { display }), ...apply, ...(refused === undefined ? {} : { other_refused: refused }),
+    ...rest, payload, playbook: approvalPlaybook(store, row), ...(display === null ? {} : { display }), ...apply, ...(refused === undefined ? {} : { other_refused: refused }),
     ...(typeof heldAt === "string" ? { owner_hold: { held_at: heldAt } } : {}),
     ...(choices === undefined ? {} : { choices }),
     ...(advice === undefined ? {} : { advice }),
+    ...(startedBy === undefined ? {} : { started_by: startedBy }),
   };
 }
 

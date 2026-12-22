@@ -91,7 +91,7 @@ import type { QuestionDraft } from "./QuestionCard";
 import { CardAdvicePanel } from "./CardAdvice";
 import { SKILL_ALWAYS_REFUSED, SkillProposalCard, isSkillProposal, skillProposalOf } from "./SkillProposalCard";
 import { payloadText, printable } from "./printable";
-import { HELD_ALWAYS_REFUSED, IN_CHAT, MERGE_ALWAYS_REFUSED, approvalLink, approvalSourceText, approvalSubject, charterDisplayParts, heldChoiceLabels, isCharterApproval, isMergeApproval, mergeApprovalOf } from "./subject";
+import { HELD_ALWAYS_REFUSED, IN_CHAT, MERGE_ALWAYS_REFUSED, approvalLink, approvalSourceText, approvalSubject, charterDisplayParts, cockpitCardOf, cockpitStarterText, heldChoiceLabels, isCharterApproval, isMergeApproval, mergeApprovalOf } from "./subject";
 import "./approvals.css";
 import { timeText } from "../../components/format";
 import { CopyButton } from "../../components/CopyValue/CopyValue";
@@ -190,13 +190,23 @@ function decisionSentence(a: Approval): string {
   return `${a.decision === "always" ? "Always allowed for this playbook" : "Allowed once"}${by}${at}.`;
 }
 
-/** The cwd the action runs in: the payload's own `cwd`, else the requesting session's, else unknown. Escaped. */
-function cwdOf(a: Approval, sessions: readonly SessionSummary[] | undefined): string {
+/**
+ * The cwd the action runs in: the payload's own `cwd`, else the requesting session's, else unknown. Escaped. A cockpit
+ * card with none (one written before D171) answers `undefined`: the card shows no cwd rather than "cwd unknown".
+ */
+function cwdOf(a: Approval, sessions: readonly SessionSummary[] | undefined): string | undefined {
   const fromPayload = typeof a.payload === "object" && a.payload !== null ? (a.payload as { cwd?: unknown }).cwd : undefined;
   if (typeof fromPayload === "string") return printable(fromPayload);
   const session = a.requesting_session === null ? undefined : sessions?.find((s) => s.id === a.requesting_session);
   if (typeof session?.cwd === "string") return printable(session.cwd);
-  return "cwd unknown";
+  return cockpitCardOf(a) === undefined ? "cwd unknown" : undefined;
+}
+
+/** The list row's who and where: a cockpit card the owner or a signal started names that, else the agent and where it asked. */
+function rowWho(a: Approval): string {
+  if (a.started_by === "owner") return "you";
+  if (a.started_by === "signal") return "a report signal";
+  return `${printable(a.requesting_agent)} · ${a.playbook === null ? IN_CHAT : playbookText(a.playbook)}`;
 }
 
 /** The newest `approval:<id>` brain message: what the agent was told. */
@@ -646,7 +656,7 @@ function ApprovalsInbox({ api, registry }: { readonly api: StudioBridge; readonl
         status: a.status === "pending" ? "waiting" : "idle",
         statusLabel: decisionWord(a),
         subject: printable(a.action),
-        meta: `${printable(a.requesting_agent)} · ${a.playbook === null ? IN_CHAT : playbookText(a.playbook)}${a.status === "pending" ? (a.owner_hold === undefined ? "" : " · held for you") : ` · ${decisionWord(a)}`}`,
+        meta: `${rowWho(a)}${a.status === "pending" ? (a.owner_hold === undefined ? "" : " · held for you") : ` · ${decisionWord(a)}`}`,
         aside: clock(a.requested_at),
       })),
     [rows],
@@ -944,6 +954,10 @@ function ApprovalDetail({
   // A merge approval has no Always button, so no reason for one being off.
   const alwaysRefused = noAlways ? undefined : alwaysRefusalFor(a);
   const pending = a.status === "pending";
+  const starter = cockpitStarterText(a);
+  const cwd = cwdOf(a, sessions);
+  // D171: a cockpit card leads with the kernel's plain summary of what will happen; its display and payload fold under Details.
+  const summary = cockpitCardOf(a)?.summary;
   const sectionRef = useRef<HTMLElement>(null);
   const outcomeRef = useRef<HTMLDivElement>(null);
   // Mounted in place of a pane child that held focus: a decided one focuses its outcome, a pending one itself
@@ -971,6 +985,34 @@ function ApprovalDetail({
   /** Every button but the busy one is disabled while any decision is in flight; the busy one stays focusable. */
   const off = (decision: Decision): boolean => disabled && !busyOn(decision);
 
+  // The display and payload wells: in place, or under Details when a cockpit card leads with its summary (D171).
+  const displayWell = (
+    <div className="approvals-well">
+      <div className="approvals-well-head">
+        <span>Display</span>
+        <span className="approvals-spacer" />
+        <span className="approvals-well-note">untrusted text</span>
+        <CopyButton value={printable(a.display ?? "", true)} what="display text" tipAlign="right" />
+      </div>
+      <pre className="approvals-pre" data-testid="approval-display">
+        {printable(a.display ?? "", true)}
+      </pre>
+    </div>
+  );
+  const payloadWell = (
+    <div className="approvals-well">
+      <div className="approvals-well-head">
+        <span>Payload</span>
+        <span className="approvals-spacer" />
+        <span className="approvals-well-note">exact, untrusted</span>
+        <CopyButton value={payloadText(a.payload)} what="payload" tipAlign="right" />
+      </div>
+      <pre className="approvals-pre" data-testid="approval-payload">
+        {payloadText(a.payload)}
+      </pre>
+    </div>
+  );
+
   return (
     <section className="approvals-detail" aria-labelledby={titleId} data-testid="approval-detail" data-approval-id={a.id} ref={sectionRef} tabIndex={-1}>
       <header className="approvals-head">
@@ -978,25 +1020,32 @@ function ApprovalDetail({
           {printable(a.action)}
         </h2>
         <div className="approvals-meta">
-          <span className="approvals-agent" data-testid="approval-agent">
-            {printable(a.requesting_agent)}
-          </span>
-          <span aria-hidden="true">·</span>
-          <span data-testid="approval-session">{a.requesting_session === null ? "no session" : `session #${a.requesting_session}`}</span>
-          <span aria-hidden="true">·</span>
+          {/* D171: a cockpit card the owner or a signal started names that starter alone, never an agent or "no session". */}
+          {starter !== undefined ? null : (
+            <>
+              <span className="approvals-agent" data-testid="approval-agent">
+                {printable(a.requesting_agent)}
+              </span>
+              <span aria-hidden="true">·</span>
+              <span data-testid="approval-session">{a.requesting_session === null ? "no session" : `session #${a.requesting_session}`}</span>
+              <span aria-hidden="true">·</span>
+            </>
+          )}
           <span data-testid="approval-source">{approvalSourceText(a)}</span>
           <span aria-hidden="true">·</span>
           <span>
             #{a.id} · requested <time dateTime={a.requested_at}>{clock(a.requested_at)}</time>
           </span>
         </div>
-        <div className="approvals-cwd">
-          <span className="approvals-label">cwd</span>
-          <code className="approvals-mono" data-testid="approval-cwd">
-            {cwdOf(a, sessions)}
-          </code>
-          <CopyButton value={cwdOf(a, sessions)} what="folder" />
-        </div>
+        {cwd === undefined ? null : (
+          <div className="approvals-cwd">
+            <span className="approvals-label">cwd</span>
+            <code className="approvals-mono" data-testid="approval-cwd">
+              {cwd}
+            </code>
+            <CopyButton value={cwd} what="folder" />
+          </div>
+        )}
         {/* A link, not a button: it only navigates, and decides nothing. */}
         {link === undefined ? null : (
           <p className="approvals-link-row">
@@ -1014,6 +1063,12 @@ function ApprovalDetail({
         </p>
       )}
 
+      {summary === undefined ? null : (
+        <p className="approvals-will" data-testid="approval-summary">
+          {printable(summary)}
+        </p>
+      )}
+
       {merge === undefined ? null : <MergeApprovalCard merge={merge} api={api} live={pending} />}
       {memory === undefined ? null : <MemoryProposalCard proposal={memory} />}
       {skill === undefined ? null : <SkillProposalCard key={a.id} api={api} proposal={skill} live={pending} />}
@@ -1026,7 +1081,7 @@ function ApprovalDetail({
       {/* D120: make this kind's answer standing, or let the Manager answer it; each undoable here or in Run settings. */}
       {questions === undefined ? null : <StandingAnswerPanel key={`standing-${a.id}`} api={api} approval={a} questions={questions} draft={questionDraft} />}
 
-      {a.display === undefined ? null : charter !== undefined ? (
+      {a.display === undefined || (summary !== undefined && charter === undefined) ? null : charter !== undefined ? (
         // Keyed by approval, so the details' open state never carries over to another approval. A pending one carries
         // the Ask or change box (phase 8 item 18d), posting into the thread Wright drafted it in.
         <CharterDisplay
@@ -1055,30 +1110,19 @@ function ApprovalDetail({
           {pending ? <CharterAsk api={api} approval={a} linkToThread /> : null}
         </CharterDisplay>
       ) : (
-        <div className="approvals-well">
-          <div className="approvals-well-head">
-            <span>Display</span>
-            <span className="approvals-spacer" />
-            <span className="approvals-well-note">untrusted text</span>
-            <CopyButton value={printable(a.display, true)} what="display text" tipAlign="right" />
-          </div>
-          <pre className="approvals-pre" data-testid="approval-display">
-            {printable(a.display, true)}
-          </pre>
-        </div>
+        displayWell
       )}
 
-      <div className="approvals-well">
-        <div className="approvals-well-head">
-          <span>Payload</span>
-          <span className="approvals-spacer" />
-          <span className="approvals-well-note">exact, untrusted</span>
-          <CopyButton value={payloadText(a.payload)} what="payload" tipAlign="right" />
-        </div>
-        <pre className="approvals-pre" data-testid="approval-payload">
-          {payloadText(a.payload)}
-        </pre>
-      </div>
+      {summary === undefined ? (
+        payloadWell
+      ) : (
+        // D171 (after D137/D169): what the exact lines and payload say, one click away; the plain summary is above.
+        <details className="approvals-advice-details" data-testid="approval-details">
+          <summary>Details: the exact lines and payload</summary>
+          {a.display === undefined ? null : displayWell}
+          {payloadWell}
+        </details>
+      )}
 
       {pending ? (
         <div className="approvals-decide">
