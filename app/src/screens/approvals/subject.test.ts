@@ -17,6 +17,8 @@ import {
   CHARTER_UPDATE_HEAD_PREFIX,
   approvalLink,
   approvalSourceText,
+  cockpitCardOf,
+  cockpitStarterText,
   approvalSubject,
   charterDisplayParts,
   isCharterApproval,
@@ -107,6 +109,27 @@ describe("approvalSubject", () => {
 });
 
 describe("approvalSourceText", () => {
+  // D171 (card 279, 2026-12-22): the owner's own Start read "Requested by Wright in chat".
+  const cockpit = (started_by: Approval["started_by"], action = "automate") =>
+    approval({ requesting_agent: "wright", requesting_session: null, playbook: null, started_by, payload: { source: "cockpit", action, project: "loomwright", cwd: "/w", summary: "Start a run of a plan (7 items) in loomwright." } });
+
+  it("D171: a cockpit card names its real starter from the run row; Wright's keeps its wording", () => {
+    expect(approvalSourceText(cockpit("owner"))).toBe("You started this from the Automate runs page");
+    expect(approvalSourceText(cockpit("owner", "backlog"))).toBe("You started this from the project's Loomwright page");
+    expect(approvalSourceText(cockpit("signal"))).toBe("A Loomwright report signal started this");
+    expect(approvalSourceText(cockpit("wright"))).toBe("Requested by Wright in chat");
+    expect(cockpitStarterText(cockpit("wright"))).toBeUndefined();
+    // No starter from the kernel (another card): unchanged.
+    expect(approvalSourceText(cockpit(undefined))).toBe("Requested by Wright in chat");
+  });
+
+  it("D171: only a session-less card whose payload says cockpit is a cockpit card", () => {
+    expect(cockpitCardOf(cockpit("owner"))).toEqual({ cwd: "/w", summary: "Start a run of a plan (7 items) in loomwright.", action: "automate" });
+    expect(cockpitCardOf(approval({ requesting_session: null, payload: { source: "cockpit", cwd: 3 } }))).toEqual({});
+    expect(cockpitCardOf(approval({ requesting_session: null, payload: { source: "lane-question" } }))).toBeUndefined();
+    expect(cockpitCardOf(approval({ requesting_session: 4, payload: { source: "cockpit" } }))).toBeUndefined();
+  });
+
   it("no playbook reads who asked, in chat: Wright by name, another agent by its id", () => {
     expect(approvalSourceText(approval())).toBe("Requested by Wright in chat");
     expect(approvalSourceText(approval({ requesting_agent: "ada" }))).toBe("Requested by ada in chat");

@@ -17,7 +17,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { agentSettingsPath } from "../src/agents/index.js";
 import { startApiServer } from "../src/api/server.js";
 import type { ApiServer } from "../src/api/server.js";
-import { decideApproval } from "../src/approvals/store.js";
+import { approvalView, decideApproval, getApproval } from "../src/approvals/store.js";
 import { AUTOMATE_RUN_KEY } from "../src/automate/launch.js";
 import { queuedRuns } from "../src/automate/run-queue.js";
 import { enqueueEvent } from "../src/loop/queue.js";
@@ -335,6 +335,35 @@ describe("the owner's page start joins the live run (startCockpitAction)", () =>
     const settledRun = await settleCockpitApproval(d, asked.run.id);
     expect(await settledRun?.done).toMatchObject({ status: "done", outcome: expect.stringMatching(/^added: Added 2 items/) });
     expect(r.calls).toHaveLength(1);
+  });
+
+  it("D171: the owner's Ask card says what happens in plain words, and its decision reads owner_join from the run row", async () => {
+    // Pin: a settle that read the join flag from the card (or dropped it) would join after the envelope lost it below.
+    writeRun(runFileText());
+    link();
+    store.prepare("UPDATE loomwright_action_modes SET mode = 'ask' WHERE workspace_id = ?").run(ws);
+    const r = recorder({ added: [{ item: ITEM(2), fill: "start", reason: "r" }, { item: ITEM(3), fill: "wait", reason: "r" }] });
+    const d = deps({ run: r.run });
+    const asked = await start(d);
+    if (!asked.ok || asked.run === null) throw new Error("card");
+    const card = approvalView(store, getApproval(store, asked.run.approval_id as number)!);
+    expect(card).toMatchObject({ started_by: "owner", payload: { cwd: workspace } });
+    expect((card.payload as { summary: string }).summary).toBe("Start a run of p: a plan doc (2 items) in sandbox. If a run is already going here, the items join it when it can take them, or wait their turn behind it. It may push branches and open PRs; it never merges.");
+    // The card carries no join flag of its own: the run row's envelope is the one place it lives.
+    expect(card.payload).not.toHaveProperty("owner_join");
+    expect(JSON.parse(getCockpitRun(store, asked.run.id)!.args as string)).toMatchObject({ owner_join: true });
+    // A Wright start never joins (D170), so its card does not say it might.
+    const wright = await start(d, undefined, { startedBy: "wright" });
+    if (!wright.ok || wright.run === null) throw new Error("wright card");
+    const wrightCard = approvalView(store, getApproval(store, wright.run.approval_id as number)!);
+    expect(wrightCard.started_by).toBe("wright");
+    expect((wrightCard.payload as { summary: string }).summary).toBe("Start a run of p: a plan doc (2 items) in sandbox. It may push branches and open PRs; it never merges.");
+    // The owner's card approved after its run row lost owner_join queues instead of joining: the decision reads the row.
+    store.prepare("UPDATE loomwright_action_runs SET args = json_remove(args, '$.owner_join') WHERE id = ?").run(asked.run.id);
+    decideApproval(store, { id: asked.run.approval_id as number, decision: "once", by: "owner" }, T0);
+    const settledRun = await settleCockpitApproval(d, asked.run.id);
+    expect(await settledRun?.done).toMatchObject({ status: "done", outcome: expect.stringMatching(/^queued: run queue \d+/) });
+    expect(r.calls).toEqual([]);
   });
 
   it("Loomwright's refusal falls back to the queue with its reason; nothing is retried", async () => {

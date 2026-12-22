@@ -395,6 +395,50 @@ describe("the detail", () => {
     expect(screen.queryByTestId("approval-kernel-will")).toBeNull();
   });
 
+  it("D171 (card 279): the owner's Start reads as the owner's, shows the checkout, and leads with plain words; the rest is under Details", async () => {
+    // Card 279's own payload (2026-12-22, read-only studio.db), with what the kernel adds since D171.
+    const payload = {
+      action: "automate",
+      args: ["--backlog", ".supervisor/requirements/_BACKLOG-2026-12-06-090000-routing-and-ab-findings.md"],
+      changes: "It may push branches and open or update pull requests for loomwright on GitHub; it never merges.",
+      effect: "outward",
+      kind: "command",
+      project: "loomwright",
+      rows: [],
+      source: "cockpit",
+      workspace_id: 3,
+    };
+    const summary = "Start a run of Routing and A/B findings (7 items) in loomwright. If a run is already going here, the items join it when it can take them, or wait their turn behind it. It may push branches and open PRs; it never merges.";
+    const card = (id: number, extra: object, started_by?: Approval["started_by"]) =>
+      approval(id, { requesting_agent: "wright", playbook: null, action: "Loomwright automate in loomwright", payload: { ...payload, ...extra }, display: "Project: loomwright\nAction: Loomwright command automate", ...(started_by === undefined ? {} : { started_by }) });
+    await mount({ approvals: [card(279, { cwd: "/Users/o/loomwright", summary }, "owner"), card(280, {}, "owner"), card(281, { cwd: "/w", summary }, "wright")] });
+    await waitFor(() => expect(screen.getByTestId("approval-source").textContent).toBe("You started this from the Automate runs page"));
+    // Never "wright", "no session" or "Requested by Wright in chat" on the owner's own start.
+    expect(screen.queryByTestId("approval-agent")).toBeNull();
+    expect(screen.queryByTestId("approval-session")).toBeNull();
+    expect(screen.getByTestId("approval-cwd").textContent).toBe("/Users/o/loomwright");
+    expect(screen.getByTestId("approval-summary").textContent).toBe(summary);
+    const details = screen.getByTestId("approval-details");
+    expect(details.tagName).toBe("DETAILS");
+    expect(details.hasAttribute("open")).toBe(false);
+    expect(within(details).getByTestId("approval-payload").textContent).toContain('"--backlog"');
+    expect(within(details).getByTestId("approval-display")).toBeTruthy();
+    const meta = (id: number) => screen.queryAllByRole("option").find((r) => r.getAttribute("data-key") === String(id))?.querySelector(".list-meta")?.textContent;
+    expect(meta(279)).toBe("you");
+    // A card written before D171 (no cwd, no summary) shows no cwd at all, never "cwd unknown", and its wells as before.
+    press("j");
+    await waitFor(() => expect(screen.getByTestId("approval-detail").getAttribute("data-approval-id")).toBe("280"));
+    expect(screen.queryByTestId("approval-cwd")).toBeNull();
+    expect(screen.queryByTestId("approval-summary")).toBeNull();
+    expect(screen.queryByTestId("approval-details")).toBeNull();
+    expect(screen.getByTestId("approval-payload")).toBeTruthy();
+    // Wright's start keeps its wording and its agent line.
+    press("j");
+    await waitFor(() => expect(screen.getByTestId("approval-source").textContent).toBe("Requested by Wright in chat"));
+    expect(screen.getByTestId("approval-agent").textContent).toBe("wright");
+    expect(meta(281)).toBe("wright · in chat");
+  });
+
   it("D91: a stalled run's kernel card waits on the owner with the coordinator's last message, as data", async () => {
     const said = "Wave 5's build stopped on a conflict.\nYour decision: settle the clash by hand, or fix it on item 15's own pull request.";
     await mount({

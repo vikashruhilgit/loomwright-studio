@@ -747,6 +747,11 @@ export interface Approval {
    * "(Recommended)" mark (`by: "loomwright"`, empty summary). Model text: render as text. Absent when there is none.
    */
   readonly advice?: CardAdvice;
+  /**
+   * D171: on a Loomwright cockpit action's Ask card (payload `source: "cockpit"`), who started the run it holds, as the
+   * kernel read it from that run row (the kernel's `ApprovalView.started_by`), never the card's agent. Absent otherwise.
+   */
+  readonly started_by?: "owner" | "wright" | "signal";
 }
 
 /** D169: one option of one question, with what picking it does in plain words (`""` when the advice gives none). */

@@ -23,7 +23,9 @@
 // - `manual`: nothing runs and no row is written; the answer is one plain-words step (never a kernel id, a CLI line
 //   or "run it yourself": only what Studio cannot do for the owner, `manualStep`) and any non-secret inputs it needs.
 // - `ask`: one approval card holds the run (`requestApproval` with no session, agent `wright`), naming the project,
-//   the action, its args, its effect class and what it changes; the run row waits `awaiting_approval`.
+//   the action, its args, its effect class and what it changes, led by a plain summary and carrying the checkout as
+//   `cwd` (D171; who started it is the run row's `started_by`, which the approval view reads); the run row waits
+//   `awaiting_approval`.
 //   `settleCockpitApproval` starts it only on the owner's `once`; any other decision ends it `denied`.
 // - `auto`: it starts now, with no card.
 // A `signal` start takes its args from the signal's own `resolve` and is deduped on the signal id and the signal's
@@ -672,7 +674,14 @@ export function singleDrainRefusal(deps: CockpitActionDeps, target: CockpitTarge
 const killSwitchOf = (deps: CockpitActionDeps): (() => boolean) => deps.killSwitchEngaged ?? (() => isKillSwitchEngaged(deps.store));
 
 /** The kill switch, the fixed exceptions and (for an exclusive action) single drain, in that order. */
-function runRefusal(deps: CockpitActionDeps, target: CockpitTarget, action: CockpitActionDef, args: readonly string[], selfRun?: number): { error: string; message: string } | undefined {
+function runRefusal(
+  deps: CockpitActionDeps,
+  target: CockpitTarget,
+  action: CockpitActionDef,
+  args: readonly string[],
+  selfRun?: number,
+  seenPlan?: (plan: Exclude<ReturnType<typeof pageRunPlan>, { readonly error: string }>) => void,
+): { error: string; message: string } | undefined {
   if (killSwitchOf(deps)()) return { error: "kill_switch", message: "the kill switch is engaged; nothing starts until the owner releases it" };
   const fixed = fixedException(deps.store, args, target.workspace.path);
   if (fixed !== undefined) return fixed;
@@ -680,7 +689,9 @@ function runRefusal(deps: CockpitActionDeps, target: CockpitTarget, action: Cock
   // needs a Manager and a listed plan doc instead.
   if (isPageRunAction(action)) {
     const plan = pageRunPlan(deps, target, args);
-    return "error" in plan ? plan : undefined;
+    if ("error" in plan) return plan;
+    seenPlan?.(plan);
+    return undefined;
   }
   if (action.exclusive) return singleDrainRefusal(deps, target, selfRun);
   return undefined;
@@ -706,7 +717,7 @@ export function pageRunPlan(
   deps: Pick<CockpitActionDeps, "store" | "runAuthProviderId" | "parallelInitCheck">,
   target: CockpitTarget,
   args: readonly string[],
-): { readonly manager: string; readonly attribution: PageRunAttribution; readonly backlog: string; readonly flags: RunFlags; readonly items: readonly string[] } | { readonly error: string; readonly message: string } {
+): { readonly manager: string; readonly attribution: PageRunAttribution; readonly backlog: string; readonly title: string; readonly flags: RunFlags; readonly items: readonly string[] } | { readonly error: string; readonly message: string } {
   if (args.length < 2 || args[0] !== "--backlog") return { error: "invalid_input", message: "a page start of /automate is --backlog <a listed plan doc> [--limit N] [--parallel N] [--max-tokens T]; resume a paused run from its card" };
   // lq8 (D60): Loomwright's own flags, each at most once within its bounds; no Studio default (invariant 1).
   const parsed = parseRunFlagArgs(args.slice(2));
@@ -733,7 +744,7 @@ export function pageRunPlan(
     const check = (deps.parallelInitCheck ?? initCheck)(target.installPath, ws, flags.parallel as number);
     if (!check.ok) return { error: "parallel_refused", message: `Loomwright refuses --parallel ${flags.parallel as number}: ${check.reason}` };
   }
-  return { manager: page.manager, attribution: page.attribution, backlog: want, flags, items: plan.items.filter((i) => !i.checked).map((i) => i.path) };
+  return { manager: page.manager, attribution: page.attribution, backlog: want, title: plan.title, flags, items: plan.items.filter((i) => !i.checked).map((i) => i.path) };
 }
 
 /**
@@ -755,6 +766,29 @@ export function changesOf(action: CockpitActionDef, project: string, args: reado
 /** The effect a start of `action` with `args` runs with: a command's per-start effect (`startEffect`), else as declared (`outward` when not). */
 export function effectOfStart(action: CockpitActionDef, args: readonly string[]): CockpitEffect {
   return action.declaration === null ? (action.effect ?? "outward") : startEffect(action.declaration, args);
+}
+
+/**
+ * What an Ask card says will happen, in plain words, first (D171, after D137/D169): no command name, flag or path. A
+ * page start of `/automate` names the plan and how many of its items are still to do (`plan`, `pageRunPlan`), and an
+ * owner start the page may join to the live run says so (`ownerJoin`, D170); any other action names the action and
+ * what it changes (`changesOf`). The plan's title is the plan doc's own text: untrusted, escaped where it is shown.
+ */
+export function cockpitCardSummary(
+  action: CockpitActionDef,
+  project: string,
+  args: readonly string[],
+  opts: { readonly plan?: { readonly title: string; readonly items: readonly string[] }; readonly ownerJoin?: boolean; readonly sends?: boolean } = {},
+): string {
+  const changes = changesOf(action, project, args, opts.sends === true);
+  if (isPageRunAction(action) && opts.plan !== undefined) {
+    const n = opts.plan.items.length;
+    const title = line(opts.plan.title).slice(0, 120) || "this plan";
+    const join = opts.ownerJoin === true ? " If a run is already going here, the items join it when it can take them, or wait their turn behind it." : "";
+    const outward = effectOfStart(action, args) === "outward" ? " It may push branches and open PRs; it never merges." : ` ${changes}`;
+    return `Start a run of ${title} (${n} ${n === 1 ? "item" : "items"}) in ${project}.${join}${outward}`;
+  }
+  return `Run Loomwright's ${action.name} in ${project}. ${changes}`;
 }
 
 /** The card's text: project, action, args, effect class and what it changes. */
@@ -888,12 +922,20 @@ export async function startCockpitAction(deps: CockpitActionDeps, req: CockpitSt
   // exclusive action can't both pass single drain.
   type Opened = { kind: "refused"; row: LoomwrightActionRunRow; error: string; message: string } | { kind: "card"; row: LoomwrightActionRunRow } | { kind: "run"; id: number };
   const opened = store.transaction((): Opened => {
-    const refused = runRefusal(deps, target, action, words.args);
+    let plan: { readonly title: string; readonly items: readonly string[] } | undefined;
+    const refused = runRefusal(deps, target, action, words.args, undefined, (p) => (plan = p));
     if (refused !== undefined) {
       const id = insertRun(store, { workspaceId: target.workspace.id, action: action.name, envelope, startedBy: req.startedBy, mode, status: "refused", outcome: `${refused.error}: ${refused.message}`, at, finished: true });
       return { kind: "refused", row: getCockpitRun(store, id) as LoomwrightActionRunRow, ...refused };
     }
     if (mode === "ask") {
+      // D171: the card leads with what will happen in plain words, and carries the project's checkout as its cwd. Who
+      // started it is the run row's `started_by`, which the approval view reads (`approvalView`), never the card's agent.
+      const summary = cockpitCardSummary(action, project, words.args, {
+        ...(plan === undefined ? {} : { plan }),
+        ownerJoin: envelope.owner_join === true,
+        sends: held !== null,
+      });
       const approval = requestApproval(
         store,
         {
@@ -904,6 +946,8 @@ export async function startCockpitAction(deps: CockpitActionDeps, req: CockpitSt
             source: COCKPIT_RUN_SOURCE,
             workspace_id: target.workspace.id,
             project,
+            cwd: target.workspace.path,
+            summary,
             action: action.name,
             kind: action.kind,
             args: words.args,

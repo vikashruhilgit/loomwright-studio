@@ -8,7 +8,7 @@ import { hostname, tmpdir } from "node:os";
 import { studioClaimHolder } from "../src/sessions/kernel-env.js";
 import { join, relative } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { decideApproval, getApproval, requestApproval } from "../src/approvals/store.js";
+import { approvalView, decideApproval, getApproval, requestApproval } from "../src/approvals/store.js";
 import { engageKillSwitch } from "../src/api/kill-switch.js";
 import type { RunStateRead } from "../src/automate/run-state.js";
 import { loomwrightPart } from "../src/console/loomwright.js";
@@ -353,6 +353,28 @@ describe("AC8: manual, ask and auto", () => {
     expect(none.fake.started[0]!.claimHolder).toBeUndefined();
     none.fake.end(100, "completed");
     await r2.done;
+  });
+
+  it("D171 (card 279): an Ask card names who started it from the run row, carries the checkout as cwd and leads with plain words", async () => {
+    // Pin: before D171 every cockpit card read "Requested by Wright in chat" with "cwd unknown" and only the raw lines.
+    const e = env();
+    setMode("backlog", "ask");
+    const view = async (req: Parameters<typeof start>[1]) => {
+      const r = await start(e, req);
+      if (!r.ok || r.mode !== "ask" || r.run === null) throw new Error(JSON.stringify(r));
+      return approvalView(store, getApproval(store, r.run.approval_id as number)!);
+    };
+    const owner = await view({ action: "backlog", args: ["--state", "follow_up"] });
+    // The agent column is unchanged (a kernel-held card); who started it is the run row's `started_by`.
+    expect(owner).toMatchObject({ requesting_agent: "wright", requesting_session: null, started_by: "owner" });
+    expect(owner.payload).toMatchObject({ cwd: workspace, summary: "Run Loomwright's backlog in my-project. It may push branches and open or update pull requests for my-project on GitHub; it never merges." });
+    const display = store.prepare("SELECT json_extract(payload_json, '$.display') FROM events WHERE kind = 'approval_requested' ORDER BY id DESC").pluck().get() as string;
+    expect(display.startsWith("Project: my-project")).toBe(true);
+    expect((await view({ action: "backlog", startedBy: "wright" })).started_by).toBe("wright");
+    expect((await view({ action: "backlog", startedBy: "signal", signal: { id: "backlog-follow-up", fingerprint: "fp-1" } })).started_by).toBe("signal");
+    // A card that is not a cockpit card names no starter, even with a run row pointing at it.
+    const other = requestApproval(store, { agent: "wright", sessionId: null, action: "x", payload: { source: "elsewhere" }, source: "tool" }, T0);
+    expect(approvalView(store, getApproval(store, other.id)!)).not.toHaveProperty("started_by");
   });
 
   it("ask: a denied card ends the run denied and starts nothing", async () => {

@@ -367,8 +367,35 @@ export function charterDisplayParts(display: string): CharterDisplayParts | unde
 /** Where an approval with no playbook was asked from. The contract has no `source` field: every one reads this. */
 export const IN_CHAT = "in chat";
 
-/** `Requested by Wright in chat`, `Requested by <agent> in chat`, or `Requested by playbook <slug> v<n>`; escaped. */
+/** The Loomwright command the Automate runs page starts (the kernel's `PAGE_RUN_COMMAND`). */
+const PAGE_RUN_COMMAND = "automate";
+
+/** D171: a cockpit Ask card's payload fields the card shows (`cwd`, `summary`, `action`), each only when a string. */
+export function cockpitCardOf(a: Approval): { readonly cwd?: string; readonly summary?: string; readonly action?: string } | undefined {
+  const p = a.payload;
+  if (a.requesting_session !== null || typeof p !== "object" || p === null || (p as { source?: unknown }).source !== "cockpit") return undefined;
+  const str = (k: string): string | undefined => (typeof (p as Record<string, unknown>)[k] === "string" ? ((p as Record<string, unknown>)[k] as string) : undefined);
+  const cwd = str("cwd");
+  const summary = str("summary");
+  const action = str("action");
+  return { ...(cwd === undefined ? {} : { cwd }), ...(summary === undefined ? {} : { summary }), ...(action === undefined ? {} : { action }) };
+}
+
+/**
+ * D171: who started a cockpit Ask card's run, in words (the kernel's `started_by`, read from the run row): the owner
+ * ("You started this from the Automate runs page", or the project's Loomwright page for any other action), a report
+ * signal, or `undefined` for Wright and every other card, which keep `approvalSourceText`'s wording.
+ */
+export function cockpitStarterText(a: Approval): string | undefined {
+  if (a.started_by === "owner") return cockpitCardOf(a)?.action === PAGE_RUN_COMMAND ? "You started this from the Automate runs page" : "You started this from the project's Loomwright page";
+  if (a.started_by === "signal") return "A Loomwright report signal started this";
+  return undefined;
+}
+
+/** `Requested by Wright in chat`, `Requested by <agent> in chat`, or `Requested by playbook <slug> v<n>`; escaped. A cockpit card the owner or a signal started says so instead (`cockpitStarterText`). */
 export function approvalSourceText(a: Approval): string {
+  const starter = cockpitStarterText(a);
+  if (starter !== undefined) return starter;
   if (a.playbook !== null) return `Requested by ${playbookText(a.playbook)}`;
   const agent = a.requesting_agent === "wright" ? "Wright" : printable(a.requesting_agent);
   return `Requested by ${agent} ${IN_CHAT}`;
