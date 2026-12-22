@@ -61,6 +61,35 @@ const OWNER_COMMAND = "/loomwright:automate --resume automate-2026-12-17-202218"
 
 // ---- Loomwright's answers (pure) -----------------------------------------------------------------------------------
 
+
+// D175 evidence: every line below was printed by the real Loomwright 18.34.0 `lane-parallel`, with the real
+// `automate-auto-resume.sh` and `LOOMWRIGHT_AUTO_RESUME_LAUNCHER=/usr/bin/true`, on 2026-12-22, in a throwaway checkout
+// (HOME and the profile dir also throwaway; never a live run). Exit codes as printed. A Loomwright that changes one of
+// these lines breaks this test before it breaks the owner's Change.
+describe("lines a real 18.34.0 lane-parallel printed", () => {
+  const RUNID = "automate-2026-12-22-090000";
+  it("a raise, and the resumer's line the kernel wakes on", () => {
+    const out = `lane-parallel: changed ${RUNID} from 3 to 5 — raised: up to 2 more lane(s) can start at the next fill\nlane-parallel: auto-resume: parallel_raised — resumed the coordinator (pid 99005) — the owner raised how many items run at once\n`;
+    const r = laneParallelOutcome(0, out, "");
+    expect(r).toMatchObject({ ok: true, from: 3, effect: "raised" });
+    expect(r.ok && parallelRaisedResumed(r.woke)).toBe(true);
+  });
+  it("a lower and an unchanged count", () => {
+    expect(laneParallelOutcome(0, `lane-parallel: changed ${RUNID} from 5 to 2 — lowered: running lanes keep running; no new lane starts while 2 or more lanes hold a slot\n`, "")).toMatchObject({ ok: true, from: 5, effect: "lowered", woke: null });
+    expect(laneParallelOutcome(0, `lane-parallel: unchanged — ${RUNID} already runs 5 lanes at once\n`, "")).toMatchObject({ ok: true, effect: "unchanged" });
+  });
+  it("each refusal, by its code", () => {
+    const refusals: [string, string][] = [
+      ["invalid_count", "lane-parallel: refused invalid_count — the lane count must be a whole number 2..10 (--parallel's bound; 1 is single-lane mode), got '11'"],
+      ["wave_run", "lane-parallel: refused wave_run — a wave run's lane count shapes its waves: only a per-PR run (wave_mode: off) can change it live"],
+      ["run_finished", "lane-parallel: refused run_finished — the run's status is done, not running or paused — a finished run takes no new lane count"],
+      ["not_a_run_file", "lane-parallel: refused not_a_run_file — not an /automate run file: /tmp/n/.supervisor/automate/automate-2026-12-22-000000.md"],
+      ["in_run", "lane-parallel: refused in_run — this process runs inside an /automate run or lane (LOOMWRIGHT_RUN_ID is set); only the owner changes a run's lane count"],
+    ];
+    for (const [code, line] of refusals) expect(laneParallelOutcome(3, `${line}\n`, "")).toMatchObject({ ok: false, error: `lane_parallel_${code}` });
+    expect(laneParallelOutcome(3, "lane-parallel: BLOCKED — no owner command — need the owner\n", "")).toMatchObject({ ok: false, error: "lane_parallel_blocked" });
+  });
+});
 describe("parallel-resolve's line, as 18.34.0 prints it", () => {
   it("a count with its source, none with Loomwright's why, anything else unknown", () => {
     expect(parseParallelResolve("parallel-resolve: 3 (source: profile)\n")).toEqual({ kind: "count", value: 3, source: "profile" });

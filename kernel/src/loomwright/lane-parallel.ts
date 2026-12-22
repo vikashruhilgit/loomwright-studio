@@ -11,6 +11,11 @@
 //     resumer's last line as `lane-parallel: auto-resume: …`), `… — lowered: …`, or `lane-parallel: unchanged — …`;
 //     a refusal (exit 3, the run file byte-unchanged) prints one `lane-parallel: refused <code> — <words>` line, and a
 //     blank owner command `lane-parallel: BLOCKED — no owner command — need the owner`.
+//   These lines were read from the 18.34.0 source (`automate-lanes.d/fill.sh`, the resumer's line in
+//   `automate-auto-resume.sh`) and probed on 2026-12-22 by running the real `lane-parallel` with the real resumer and
+//   `LOOMWRIGHT_AUTO_RESUME_LAUNCHER=/usr/bin/true` in a throwaway checkout (never a live run): raise, lower,
+//   unchanged, invalid_count, BLOCKED, wave_run, run_finished, not_a_run_file and in_run each printed the line pinned in
+//   `test/d175-lanes-at-once.test.ts` ("lines a real 18.34.0 lane-parallel printed").
 //
 // What the kernel adds:
 // - Change is offered only when every fact agrees (`laneParallelViewOf`): Loomwright reads the run running or paused,
