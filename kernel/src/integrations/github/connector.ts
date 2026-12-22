@@ -191,6 +191,8 @@ export interface ConnectorView {
   readonly installation_id: number | null;
   /** D176: the App a Disconnect left on GitHub (its slug), until an install lands; `null` when none is known. Not secret. */
   readonly previous_app_slug: string | null;
+  /** D176: whether that App can be reconnected: Studio kept its id too (a failed Keychain read at Disconnect keeps the slug alone). */
+  readonly previous_app_reconnectable: boolean;
   readonly created_at: string;
   readonly updated_at: string;
 }
@@ -331,6 +333,7 @@ export function connectorView(row: ConnectorRow): ConnectorView {
     app_slug: row.app_slug ?? null,
     installation_id: row.installation_id ?? null,
     previous_app_slug: row.previous_app_slug ?? null,
+    previous_app_reconnectable: typeof row.previous_app_slug === "string" && row.previous_app_slug !== "" && typeof row.previous_app_id === "number",
     created_at: row.created_at,
     updated_at: row.updated_at,
   };
@@ -644,7 +647,8 @@ export function createGitHubConnector(deps: GitHubConnectorDeps = {}): GitHubCon
 
   async function disconnect(store: Store, now: () => Date): Promise<ConnectorOutcome> {
     // D176: an App connection's App stays on GitHub; its slug and id are kept as the previous App, read before its
-    // items go. The id is the App's (not secret); a read that fails keeps the slug alone (Reconnect then reads it as unknown).
+    // items go. The id is the App's (not secret); a read that fails keeps the slug alone: the view then reads `previous_app_reconnectable: false`, so the app links the
+    // App's page for deletion but offers no Reconnect (which would refuse `no_previous_app`).
     const before = githubConnectorRow(store);
     const leftSlug = before?.method === "app" && typeof before.app_slug === "string" && before.app_slug !== "" ? before.app_slug : undefined;
     let leftId: number | null = null;

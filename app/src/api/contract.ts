@@ -1527,6 +1527,8 @@ export interface Connector {
   readonly installation_id?: number | null;
   /** D176: the GitHub App a Disconnect left on GitHub, until an install lands; `null` or absent when none is known. */
   readonly previous_app_slug?: string | null;
+  /** D176: whether that App can be reconnected (the kernel kept its id); `false` or absent means link it for deletion only. */
+  readonly previous_app_reconnectable?: boolean;
   /** The repos the token reaches, as `owner/name`, from the last check. */
   readonly reachable_repos: readonly string[] | null;
   readonly expires_at: IsoTime | null;

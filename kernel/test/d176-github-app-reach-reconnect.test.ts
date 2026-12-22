@@ -63,6 +63,8 @@ interface World {
   /** What `GET /app` answers: the App the JWT's `iss` names, unless overridden. */
   appStatus: number;
   appSlug: string;
+  /** Overrides `GET /app`'s `html_url` and `client_id` when set (the parser's shape rules). */
+  appExtra: Record<string, unknown> | undefined;
   installations: Array<{ id: number; account: { login: string } }>;
   installationsStatus: number;
   mintStatus: number;
@@ -91,7 +93,7 @@ function makeWorld(): World {
     if (method === "GET" && url.pathname === "/app") {
       if (world.appStatus !== 200) return json({ message: "no" }, world.appStatus);
       const iss = Number(issOf(bearer));
-      return json({ id: iss, slug: iss === APP_ID ? world.appSlug : "someone-elses-app", name: "n", owner: { login: OWNER }, html_url: `https://github.com/apps/${world.appSlug}`, client_id: "Iv1.abc" }, 200);
+      return json({ id: iss, slug: iss === APP_ID ? world.appSlug : "someone-elses-app", name: "n", owner: { login: OWNER }, html_url: `https://github.com/apps/${world.appSlug}`, client_id: "Iv1.abc", ...(world.appExtra ?? {}) }, 200);
     }
     if (method === "GET" && url.pathname === "/app/installations") {
       return world.installationsStatus === 200 ? json(world.installations, 200) : json({ message: "no" }, world.installationsStatus);
@@ -166,7 +168,7 @@ describe("Disconnect keeps the App it leaves on GitHub (D176)", () => {
     expect(out.ok).toBe(true);
     const row = githubConnectorRow(store());
     expect(row).toMatchObject({ status: "disconnected", app_slug: null, installation_id: null, previous_app_slug: SLUG, previous_app_id: APP_ID });
-    expect(listConnectors(store())[0]).toMatchObject({ previous_app_slug: SLUG });
+    expect(listConnectors(store())[0]).toMatchObject({ previous_app_slug: SLUG, previous_app_reconnectable: true });
     // The id is internal: the view names the slug only.
     expect(listConnectors(store())[0]).not.toHaveProperty("previous_app_id");
     for (const s of [GITHUB_APP_ID_SERVICE, GITHUB_APP_SLUG_SERVICE, GITHUB_APP_KEY_SERVICE, GITHUB_APP_INSTALLATION_SERVICE]) expect(w.keychain.items.has(s)).toBe(false);
@@ -183,6 +185,8 @@ describe("Disconnect keeps the App it leaves on GitHub (D176)", () => {
     w.keychain.items.delete(GITHUB_APP_ID_SERVICE);
     await connector().disconnect(store(), w.env.now);
     expect(githubConnectorRow(store())).toMatchObject({ previous_app_slug: SLUG, previous_app_id: null });
+    // The view says it cannot be reconnected, so the app never offers what the kernel would refuse.
+    expect(listConnectors(store())[0]).toMatchObject({ previous_app_slug: SLUG, previous_app_reconnectable: false });
     expect((await reconnect({ key: PEM })).body).toMatchObject({ error: "no_previous_app" });
   });
 });
@@ -251,6 +255,8 @@ describe("POST /connectors/github/app/reconnect (D176)", () => {
     ["GitHub knows no such App (404)", () => void (w.appStatus = 404), "key_rejected"],
     ["GitHub answers 500", () => void (w.appStatus = 500), "github_unreachable"],
     ["the key is another App's (GET /app names another slug)", () => void (w.appSlug = "loomwright-studio-other1"), "key_mismatch"],
+    ["GET /app names an html_url off github.com", () => void (w.appExtra = { html_url: "https://evil.example/apps/x" }), "github_unreachable"],
+    ["GET /app has an empty client_id", () => void (w.appExtra = { client_id: "" }), "github_unreachable"],
     ["the installations list fails", () => void (w.installationsStatus = 502), "github_unreachable"],
     ["the App is installed nowhere", () => void (w.installations = []), "app_not_installed"],
   ])("%s: %s, nothing stored, the previous App kept", async (_name, arrange, error) => {

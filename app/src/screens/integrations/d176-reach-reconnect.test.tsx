@@ -126,7 +126,18 @@ function chooseFile(text: string, size?: number): void {
 }
 
 describe("Connect offers to reconnect the App a Disconnect left on GitHub", () => {
-  const left = (): Connector => connector("disconnected", { method: "app", app_slug: null, installation_id: null, previous_app_slug: LEFT });
+  const left = (): Connector => connector("disconnected", { method: "app", app_slug: null, installation_id: null, previous_app_slug: LEFT, previous_app_reconnectable: true });
+
+  it("an App Studio cannot reconnect (its id unknown) is named for deletion, with no Reconnect offered", async () => {
+    await startWith({ ...left(), previous_app_reconnectable: false });
+    const note = screen.getByTestId(IDS.emptyLeftApp);
+    expect(note.textContent).toContain(`${LEFT}, the App you disconnected, is still on GitHub. Studio can't reconnect it`);
+    expect(note.textContent).not.toContain("offers to reconnect");
+    fireEvent.click(screen.getByTestId(IDS.emptyConnect));
+    await screen.findByTestId(IDS.choiceApp);
+    expect(screen.queryByTestId(IDS.choiceReconnect)).toBeNull();
+    expect(screen.getByTestId(IDS.choiceApp).textContent).toContain("Install GitHub App");
+  });
 
   it("the empty pane names the App still on GitHub and links its page", async () => {
     const kernel = await startWith(left());

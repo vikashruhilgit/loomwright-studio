@@ -98,8 +98,9 @@ function appOf(json: unknown): GitHubAppConversion | undefined {
   if (typeof slug !== "string" || !SLUG.test(slug)) return undefined;
   if (typeof name !== "string" || name === "" || name.length > 200) return undefined;
   if (typeof login !== "string" || login === "" || login.length > 100) return undefined;
-  if (typeof htmlUrl !== "string" || htmlUrl.length > 300) return undefined;
-  if (typeof clientId !== "string" || clientId.length > 100) return undefined;
+  // The same rules as the manifest conversion's parser (`app-setup.ts`'s `parseConversion`): one shape for one type.
+  if (typeof htmlUrl !== "string" || !htmlUrl.startsWith("https://github.com/") || htmlUrl.length > 300) return undefined;
+  if (typeof clientId !== "string" || clientId === "" || clientId.length > 100) return undefined;
   return { app_id: id, slug, name, owner_login: login, html_url: htmlUrl, client_id: clientId };
 }
 
