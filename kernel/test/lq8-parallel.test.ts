@@ -31,7 +31,10 @@ describe("run flags (D60)", () => {
   it("parses each flag at most once, in any order, within Loomwright's bounds", () => {
     expect(parseRunFlagArgs([])).toEqual({ flags: {} });
     expect(parseRunFlagArgs(["--parallel", "3", "--limit", "2", "--max-tokens", "500000"])).toEqual({ flags: { parallel: 3, limit: 2, max_tokens: 500000 } });
-    expect(parseRunFlagArgs(["--parallel", "0"])).toHaveProperty("error");
+    // D175: `--parallel 0` is one item at a time (Loomwright 18.34.0); `00` and any other spelling are refused.
+    expect(parseRunFlagArgs(["--parallel", "0"])).toEqual({ flags: { parallel: 0 } });
+    expect(parseRunFlagArgs(["--parallel", "00"])).toHaveProperty("error");
+    expect(parseRunFlagArgs(["--limit", "0"])).toHaveProperty("error");
     expect(parseRunFlagArgs(["--parallel", String(PARALLEL_MAX + 1)])).toHaveProperty("error");
     expect(parseRunFlagArgs(["--limit", "2", "--limit", "3"])).toEqual({ error: "--limit is given twice" });
     expect(parseRunFlagArgs(["--limit"])).toHaveProperty("error");

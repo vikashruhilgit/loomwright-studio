@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { LaneDetail, LanePageView, LoomwrightWorkspaceResponse } from "../../api/contract";
 import { fakeBridge, ok } from "../../store/fake-bridge";
 import type { ApiResult } from "../../api/contract";
-import { LanesTab, clockText, laneCompleted, laneElapsed, staleLanesText, waveText } from "./LanesTab";
+import { LanesTab, clockText, lanesAtOnceLastText, lanesAtOnceSaid, laneCompleted, laneElapsed, staleLanesText, waveText } from "./LanesTab";
 import { laneQuestionCard, refused } from "./test-fixtures";
 import { IDLE_POLL_MS } from "./cockpit-api";
 
@@ -1207,5 +1207,57 @@ describe("a lane whose work finished and that waits only for its close-out (D168
   it("is completed; a genuinely halted lane is not", () => {
     expect(laneCompleted(l8())).toBe(true);
     expect(laneCompleted({ kernel_state: "stopped", state: "escalated", pr_state: "open", questions: [] })).toBe(false);
+  });
+});
+
+describe("D175: a live per-PR run's lanes at once", () => {
+  const AT_ONCE = { value: 5, changeable: true, why: null, min: 2, max: 10 };
+
+  it("shows the count and a Change from 2 to 10; a run that can't change says why and offers none", async () => {
+    const fake = fakeBridge();
+    fake.route("GET /loomwright/workspaces/:id/lanes/:run_id", () => ok({ workspace_id: 5, run: page({ lanes_at_once: AT_ONCE }) }));
+    render(<LanesTab {...props(fake.bridge, { run: RUN })} />);
+    const box = await screen.findByTestId("lanes-at-once");
+    expect(within(box).getByTestId("lanes-at-once-value").textContent).toBe("5 lanes at once");
+    const pick = within(box).getByTestId("lanes-at-once-pick") as HTMLSelectElement;
+    expect(Array.from(pick.options).map((o) => o.value)).toEqual(["2", "3", "4", "5", "6", "7", "8", "9", "10"]);
+    expect((within(box).getByTestId("lanes-at-once-change") as HTMLButtonElement).disabled).toBe(true);
+    cleanup();
+    const wave = fakeBridge();
+    wave.route("GET /loomwright/workspaces/:id/lanes/:run_id", () => ok({ workspace_id: 5, run: page({ lanes_at_once: { ...AT_ONCE, changeable: false, why: "A wave run's count can't change while it runs." } }) }));
+    render(<LanesTab {...props(wave.bridge, { run: RUN })} />);
+    expect((await screen.findByTestId("lanes-at-once-why")).textContent).toBe("A wave run's count can't change while it runs.");
+    expect(screen.queryByTestId("lanes-at-once-change")).toBeNull();
+  });
+
+  it("Change sends the run and the new count, says what Loomwright did, and shows a refusal in the kernel's words", async () => {
+    const fake = fakeBridge();
+    fake.route("GET /loomwright/workspaces/:id/lanes/:run_id", () => ok({ workspace_id: 5, run: page({ lanes_at_once: AT_ONCE }) }));
+    const sent: unknown[] = [];
+    fake.route("POST /loomwright/workspaces/:id/lanes/parallel", (req) => {
+      sent.push(req.body);
+      const lanes = (req.body as { lanes: number }).lanes;
+      return lanes === 7
+        ? ok({ ok: true, line: "lane-parallel: changed x from 5 to 7 — raised", from: 5, to: 7, effect: "raised", wake: "woke: queue 12" })
+        : refused(409, "lane_parallel_run_busy", "Loomwright is changing this run's state now; try again in a moment.");
+    });
+    render(<LanesTab {...props(fake.bridge, { run: RUN })} />);
+    const pick = (await screen.findByTestId("lanes-at-once-pick")) as HTMLSelectElement;
+    fireEvent.change(pick, { target: { value: "7" } });
+    fireEvent.click(screen.getByTestId("lanes-at-once-change"));
+    await waitFor(() => expect(screen.getByTestId("lanes-at-once-said").textContent).toBe("Changed to 7 lanes at once (was 5). Loomwright starts lanes in the new free slots at its next fill. Loomwright resumed the run's coordinator to start them."));
+    expect(sent).toEqual([{ parent_run_id: RUN, lanes: 7 }]);
+    fireEvent.change(pick, { target: { value: "3" } });
+    fireEvent.click(screen.getByTestId("lanes-at-once-change"));
+    await waitFor(() => expect(screen.getByTestId("lanes-at-once-said").textContent).toBe("Loomwright is changing this run's state now; try again in a moment."));
+    expect(screen.getByTestId("lanes-at-once-said").getAttribute("role")).toBe("alert");
+  });
+
+  it("words a lower, an unchanged count and the newest Change", () => {
+    const body = { ok: true as const, line: "l", from: 5, to: 3, effect: "lowered" as const, wake: null };
+    expect(lanesAtOnceSaid({ kind: "ok", status: 200, body }).text).toMatch(/^Changed to 3 lanes at once \(was 5\)\. Running lanes keep running/);
+    expect(lanesAtOnceSaid({ kind: "ok", status: 200, body: { ...body, effect: "unchanged", from: null, to: 5 } }).text).toBe("The run already runs 5 lanes at once; nothing changed.");
+    expect(lanesAtOnceLastText({ at: "2026-12-22T10:40:00Z", ok: true, from: 5, to: 7, said: "l" })).toMatch(/^You changed this run to 7 lanes at once at .+ \(was 5\)\.$/);
+    expect(lanesAtOnceLastText({ at: "2026-12-22T10:40:00Z", ok: false, from: null, to: 7, said: "Loomwright refused (run_busy)." })).toMatch(/didn't happen: Loomwright refused \(run_busy\)\.$/);
   });
 });

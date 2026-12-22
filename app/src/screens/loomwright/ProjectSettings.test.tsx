@@ -91,7 +91,7 @@ describe("Run settings", () => {
     // D139: the project's own settings are one list of rows, like "This machine" on the overview.
     const project = screen.getByTestId("loomwright-settings-project");
     expect(within(project).getByRole("heading", { name: "This project" })).toBeTruthy();
-    expect(Array.from(project.querySelectorAll("section.loomwright-setting h3")).map((h) => h.textContent)).toEqual(["Manager", "Wave PR", "Merging", "Cleanup after a merge", "Paths that make a PR high-risk", "Files many items append to", "Merge overlaps a live lane", "AI routing"]);
+    expect(Array.from(project.querySelectorAll("section.loomwright-setting h3")).map((h) => h.textContent)).toEqual(["Manager", "Wave PR", "Merging", "Cleanup after a merge", "Paths that make a PR high-risk", "Files many items append to", "Lanes at once in a new run", "Merge overlaps a live lane", "AI routing"]);
     expect(screen.queryByText(/not set up in Studio yet/)).toBeNull();
     expect((await screen.findByTestId("loomwright-settings-questions-summary")).textContent).toMatch(/answers nothing/);
     expect((await screen.findByTestId("loomwright-settings-answers-none")).textContent).toMatch(/answered no question/);

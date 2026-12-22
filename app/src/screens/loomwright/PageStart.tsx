@@ -9,12 +9,15 @@
 // D170: when the checkout's live run is a per-PR parallel run that can take more items, the kernel adds the plan's open
 // items to it instead of queueing a second run; the row says what was added, or why it couldn't join and was queued.
 // That start answers `running` while Loomwright adds the items, so the row reads the start again until it settles.
-import { useId, useState } from "react";
-import type { LoomwrightActionMode, LoomwrightActionRun, LoomwrightBacklogPlan, LoomwrightWorkspaceResponse, RunQueueResponse, StudioBridge } from "../../api/contract";
+// D175: opening Options reads Loomwright's own `parallel-resolve` once (`GET …/parallel-resolve`): a repo with an
+// owner-set lanes-at-once default prefills Parallel with it, and a Parallel left at that value sends no flag (the same
+// run). "One item at a time" sends `--parallel 0`, Loomwright's sequential run whatever the default says.
+import { useEffect, useId, useState } from "react";
+import type { LoomwrightActionMode, LoomwrightActionRun, LoomwrightBacklogPlan, LoomwrightWorkspaceResponse, ParallelPrefill, RunQueueResponse, StudioBridge } from "../../api/contract";
 import { Button } from "../../components/Button/Button";
 import { TextField } from "../../components/Input/Input";
 import { safe } from "../settings/model";
-import { POLL_MS, readActionRun, readManager, readReadyCheck, replyProblem, setMode, startAction, usePolledRead } from "./cockpit-api";
+import { POLL_MS, readActionRun, readManager, readParallelPrefill, readReadyCheck, replyProblem, setMode, startAction, usePolledRead } from "./cockpit-api";
 import { effectiveMode } from "./model";
 import { actionLink, workspaceLink } from "./route";
 
@@ -39,6 +42,8 @@ const START_REFUSALS: Readonly<Record<string, string>> = Object.freeze({
   // lq8 (D60): lanes inherit the run's credential, so Parallel needs Loomwright runs on the CLI login (Settings, "Loomwright runs bill to").
   parallel_single_item: "Parallel runs only a plan with 2 or more items still to do; leave Parallel empty for this one.",
   parallel_needs_cli_login: "Parallel runs lanes that bill to the run's credential, so Loomwright runs must use the CLI login. Choose it for Loomwright runs in Settings first, or leave Parallel empty.",
+  // D175: the kernel asks Loomwright how many lanes a run without --parallel takes, and starts nothing it can't read.
+  parallel_unresolved: "Studio couldn't read this project's lanes-at-once default from Loomwright, so it started nothing rather than guess. Type a number in Parallel, or tick One item at a time.",
 });
 
 /** lq8 (D60): Loomwright's `--parallel` bounds, as the kernel checks them. */
@@ -58,6 +63,8 @@ export interface StartFlagsText {
   readonly limit: string;
   readonly parallel: string;
   readonly maxTokens: string;
+  /** D175: the owner's "One item at a time": `--parallel 0`, whatever Parallel or the project's default says. */
+  readonly sequential?: boolean;
 }
 
 export const NO_FLAGS: StartFlagsText = Object.freeze({ limit: "", parallel: "", maxTokens: "" });
@@ -70,21 +77,33 @@ function whole(text: string): number | undefined {
 
 /**
  * The words after `--backlog <path>` for `flags` (`--limit`, `--parallel`, `--max-tokens`, each only when set), or each
- * field's problem. No Studio default: an empty field sends nothing (invariant 1). Pure.
+ * field's problem. No Studio default: an empty field sends nothing (invariant 1). D175: `sequential` sends
+ * `--parallel 0`; a Parallel equal to the project's own default (`parallelDefault`, Loomwright's `parallel-resolve`)
+ * sends nothing, since Loomwright runs that count anyway. Pure.
  */
-export function startFlagArgs(flags: StartFlagsText): { readonly args: readonly string[] } | { readonly problems: Readonly<Partial<Record<keyof StartFlagsText, string>>> } {
+export function startFlagArgs(flags: StartFlagsText, parallelDefault: number | null = null): { readonly args: readonly string[] } | { readonly problems: Readonly<Partial<Record<keyof StartFlagsText, string>>> } {
   const problems: Partial<Record<keyof StartFlagsText, string>> = {};
   const args: string[] = [];
   const limit = flags.limit.trim() === "" ? null : whole(flags.limit);
   if (limit === undefined) problems.limit = "A whole number from 1, or empty.";
   else if (limit !== null) args.push("--limit", String(limit));
-  const parallel = flags.parallel.trim() === "" ? null : whole(flags.parallel);
-  if (parallel === undefined || (parallel !== null && parallel > PARALLEL_MAX)) problems.parallel = `A whole number from ${PARALLEL_MIN} to ${PARALLEL_MAX}, or empty.`;
-  else if (parallel !== null) args.push("--parallel", String(parallel));
+  const parallel = flags.sequential === true || flags.parallel.trim() === "" ? null : whole(flags.parallel);
+  if (flags.sequential === true) args.push("--parallel", "0");
+  else if (parallel === undefined || (parallel !== null && parallel > PARALLEL_MAX)) problems.parallel = `A whole number from ${PARALLEL_MIN} to ${PARALLEL_MAX}, or empty.`;
+  else if (parallel !== null && parallel !== parallelDefault) args.push("--parallel", String(parallel));
   const maxTokens = flags.maxTokens.trim() === "" ? null : whole(flags.maxTokens);
   if (maxTokens === undefined) problems.maxTokens = "A whole number of tokens, or empty.";
   else if (maxTokens !== null) args.push("--max-tokens", String(maxTokens));
   return Object.keys(problems).length > 0 ? { problems } : { args };
+}
+
+/** D175: the Parallel hint, from what Loomwright says a run without --parallel takes here. */
+export function parallelHint(prefill: ParallelPrefill | null): string {
+  const lanes = `Lanes at once, ${PARALLEL_MIN} to ${PARALLEL_MAX}. Lanes push and open their own PRs; nothing merges.`;
+  if (prefill?.state === "profile")
+    return `${lanes} Filled from this project's default (${prefill.value}, Run settings); empty also runs ${prefill.value}. Tick One item at a time to run them in this checkout one by one.`;
+  if (prefill?.state === "unreadable") return `${lanes} Studio couldn't read this project's default from Loomwright now; set a number, or tick One item at a time.`;
+  return `${lanes} Empty: one item at a time in this checkout.`;
 }
 
 export function startRefusalText(error: string, message: string | undefined): string {
@@ -268,10 +287,26 @@ export function StartButton({ ctx, plan, label = "Start" }: { readonly ctx: Star
   const [shown, setShown] = useState<StartShown | null>(null);
   const [options, setOptions] = useState(false);
   const [flags, setFlags] = useState<StartFlagsText>(NO_FLAGS);
+  // D175: what Loomwright says a run without --parallel takes here, read once when Options opens; the typed Parallel
+  // replaces the prefill only once the owner edits it.
+  const [prefill, setPrefill] = useState<ParallelPrefill | null>(null);
+  const [parallelTouched, setParallelTouched] = useState(false);
   const own = planStartBlock(plan);
   // D60 (owner, 2026-12-06): a single item never runs in parallel mode, so Parallel is offered only with 2+ items to do.
   const canParallel = parallelOffered(plan.items);
-  const checked = startFlagArgs(canParallel ? flags : { ...flags, parallel: "" });
+  useEffect(() => {
+    if (!options || prefill !== null || !canParallel) return;
+    let live = true;
+    void readParallelPrefill(ctx.api, ctx.workspace).then((reply) => {
+      if (live) setPrefill(reply.kind === "ok" ? reply.body.prefill : { state: "unreadable", why: replyProblem("GET …/parallel-resolve", reply) });
+    });
+    return () => {
+      live = false;
+    };
+  }, [options, prefill, canParallel, ctx.api, ctx.workspace]);
+  const parallelDefault = prefill?.state === "profile" ? prefill.value : null;
+  const parallelShown = parallelTouched || parallelDefault === null ? flags.parallel : String(parallelDefault);
+  const checked = startFlagArgs(canParallel ? { ...flags, parallel: parallelShown } : { ...flags, parallel: "", sequential: false }, parallelDefault);
   const problems = "problems" in checked ? checked.problems : {};
   const why = own ?? ctx.blocked ?? ("problems" in checked ? "Fix the run options first." : null);
   // Why Start is off is never only a tooltip (keyboard, touch and screen readers never see `title`). The row's own
@@ -280,7 +315,10 @@ export function StartButton({ ctx, plan, label = "Start" }: { readonly ctx: Star
   const whyId = useId();
   const whyShown = why !== null && why !== ctx.blocked;
   const name = plan.title === "" ? plan.path.slice(plan.path.lastIndexOf("/") + 1) : plan.title;
-  const set = (key: keyof StartFlagsText) => (e: { readonly target: { readonly value: string } }) => setFlags({ ...flags, [key]: e.target.value });
+  const set = (key: "limit" | "parallel" | "maxTokens") => (e: { readonly target: { readonly value: string } }) => {
+    if (key === "parallel") setParallelTouched(true);
+    setFlags({ ...flags, [key]: e.target.value });
+  };
   const start = async (): Promise<void> => {
     if (!("args" in checked)) return;
     setBusy(true);
@@ -320,7 +358,25 @@ export function StartButton({ ctx, plan, label = "Start" }: { readonly ctx: Star
         <span className="loomwright-start-flags" data-testid="loomwright-plan-start-flags">
           <TextField label="Limit" hint="Items this run processes. Empty: Loomwright's default (5)." inputMode="numeric" value={flags.limit} error={problems.limit} onChange={set("limit")} data-testid="loomwright-start-limit" />
           {canParallel ? (
-            <TextField label="Parallel" hint={`Lanes at once, ${PARALLEL_MIN} to ${PARALLEL_MAX}. Empty: one item at a time in this checkout. Lanes push and open their own PRs; nothing merges.`} inputMode="numeric" value={flags.parallel} error={problems.parallel} onChange={set("parallel")} data-testid="loomwright-start-parallel" />
+            <>
+              <TextField
+                label="Parallel"
+                hint={parallelHint(prefill)}
+                inputMode="numeric"
+                value={flags.sequential === true ? "" : parallelShown}
+                disabled={flags.sequential === true}
+                error={problems.parallel}
+                onChange={set("parallel")}
+                data-testid="loomwright-start-parallel"
+                data-prefill={parallelDefault === null ? undefined : String(parallelDefault)}
+              />
+              {prefill?.state === "unsupported" ? null : (
+                <label data-testid="loomwright-start-sequential-label">
+                  <input type="checkbox" checked={flags.sequential === true} onChange={(e) => setFlags({ ...flags, sequential: e.target.checked })} data-testid="loomwright-start-sequential" />{" "}
+                  One item at a time
+                </label>
+              )}
+            </>
           ) : (
             <span className="loomwright-quiet" data-testid="loomwright-start-parallel-off">Parallel: offered only when the plan has 2 or more items still to do.</span>
           )}

@@ -168,8 +168,8 @@ function kernelLoop(): Loop {
   };
 }
 
-async function pageStart(args: readonly string[] = ["--backlog", PLAN]) {
-  return startCockpitAction(cockpit(), { workspaceId: ws, action: "automate", startedBy: "owner", args });
+async function pageStart(args: readonly string[] = ["--backlog", PLAN], over: Partial<CockpitActionDeps> = {}) {
+  return startCockpitAction({ ...cockpit(), ...over }, { workspaceId: ws, action: "automate", startedBy: "owner", args });
 }
 
 describe("the project's Manager slot (lq2)", () => {
@@ -430,6 +430,59 @@ describe("a page start is the Manager's queued crew run (lq2, D56)", () => {
     await started.done;
     const payload = store.prepare<[], string>("SELECT payload_json FROM event_queue WHERE json_extract(payload_json, '$.automate_run.kind') = 'backlog' ORDER BY id DESC LIMIT 1").pluck().get();
     expect(JSON.parse(payload as string).automate_run.flags).toEqual({ limit: 2, max_tokens: 900 });
+  });
+
+  describe("D175: a start without --parallel takes Loomwright's own answer for the repo's lanes-at-once default", () => {
+    const TWO = ".supervisor/requirements/lw/_BACKLOG-2026-12-22-100000-two.md";
+    const queuedFlags = (): unknown => JSON.parse(store.prepare<[], string>("SELECT payload_json FROM event_queue WHERE json_extract(payload_json, '$.automate_run.kind') = 'backlog' ORDER BY id DESC LIMIT 1").pluck().get() ?? "{}").automate_run?.flags;
+    const profile = (value: number) => ({ parallelResolve: () => ({ kind: "count", value, source: "profile" }) as const, hasParallelResolve: () => true });
+    beforeEach(() => {
+      writeFileSync(join(workspace, TWO), "# two\n\n## Status: pending\n\n## Checklist\n- [ ] .supervisor/requirements/lw/a.md\n- [ ] .supervisor/requirements/lw/b.md\n");
+      setProjectManager(store, ws, "lwm", T0);
+      setMode("auto");
+    });
+
+    it("a profile count becomes the launch's explicit --parallel with every D60 check; the CLI login is still needed", async () => {
+      const resolved: string[] = [];
+      const deps = { ...profile(3), parallelResolve: (install: string, checkout: string) => {
+          resolved.push(`${install} ${checkout}`);
+          return { kind: "count", value: 3, source: "profile" } as const;
+        }, runAuthProviderId: () => "cli-login", parallelInitCheck: () => ({ ok: true }) as const };
+      const started = await pageStart(["--backlog", TWO], deps);
+      if (!started.ok || started.run === null) throw new Error("started");
+      await started.done;
+      expect(queuedFlags()).toEqual({ parallel: 3 });
+      expect(resolved[0]).toBe(`${join(tmp, "lw")} ${workspace}`);
+      // On the API key, the profile's lanes are refused as a typed --parallel is, naming the default and the way out.
+      const refused = await pageStart(["--backlog", TWO], { ...deps, runAuthProviderId: () => "api-key" });
+      expect(refused).toMatchObject({ ok: false, error: "parallel_needs_cli_login" });
+      expect(refused.ok ? "" : refused.message).toMatch(/lanes-at-once default \(3, Run settings\).*tick one item at a time/);
+    });
+
+    it("a one-item plan runs one item at a time (D60), and --parallel 0 is sent as the owner's sequential run with no lane checks", async () => {
+      const started = await pageStart(["--backlog", PLAN], { ...profile(4), runAuthProviderId: () => "api-key" });
+      if (!started.ok || started.run === null) throw new Error("started");
+      await started.done;
+      expect(queuedFlags()).toEqual({ parallel: 0 });
+      const zero = await pageStart(["--backlog", TWO, "--parallel", "0"], { parallelResolve: () => { throw new Error("a typed flag is never resolved"); }, runAuthProviderId: () => "api-key", parallelInitCheck: () => { throw new Error("no lanes, no init-check"); } });
+      if (!zero.ok || zero.run === null) throw new Error("started");
+      await zero.done;
+      expect(queuedFlags()).toEqual({ parallel: 0 });
+    });
+
+    it("none changes nothing; an unreadable answer from an install that has the reader starts nothing; an older install is as before", async () => {
+      const none = await pageStart(["--backlog", TWO], { parallelResolve: () => ({ kind: "none", why: "the profile sets no lanes-at-once default (parallel: 0)" }), hasParallelResolve: () => true });
+      if (!none.ok || none.run === null) throw new Error("started");
+      await none.done;
+      expect(queuedFlags()).toBeUndefined();
+      const before = queuedRuns(store).length;
+      expect(await pageStart(["--backlog", TWO], { parallelResolve: () => ({ kind: "unknown", why: "parallel_resolve_failed: timeout" }), hasParallelResolve: () => true })).toMatchObject({ ok: false, error: "parallel_unresolved" });
+      expect(queuedRuns(store)).toHaveLength(before);
+      const old = await pageStart(["--backlog", TWO], { parallelResolve: () => ({ kind: "unknown", why: "usage" }), hasParallelResolve: () => false });
+      if (!old.ok || old.run === null) throw new Error("started");
+      await old.done;
+      expect(queuedFlags()).toBeUndefined();
+    });
   });
 
   it("with a Manager it is queued (never refused run_live), honouring the action's Ask card, and the kernel starts it as the Manager's session: no playbook, its model, the run policy", async () => {

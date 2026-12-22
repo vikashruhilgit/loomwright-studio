@@ -30,7 +30,7 @@ import { pendingOf, readStream, recordShares } from "../automate/lane-usage.js";
 import { runLaunchOf } from "../automate/run-sessions.js";
 import { liveRunSessions } from "../automate/run-queue.js";
 import { isRunId, parseRunFile } from "../automate/run-state.js";
-import { runFlagWords, runFlagsOf } from "../automate/run-flags.js";
+import { isParallel, runFlagWords, runFlagsOf } from "../automate/run-flags.js";
 import { parallelParents } from "./parallel-parents.js";
 import { linkCoordinator, resumeOwnerCommand } from "./coordinator-link.js";
 
@@ -83,7 +83,7 @@ export function parallelOwnerCommand(run: Readonly<Record<string, unknown>>, par
     } catch {
       return undefined;
     }
-    if (flags.parallel === undefined) return undefined;
+    if (!isParallel(flags)) return undefined;
     return ["/loomwright:automate", "--backlog", run.backlog, ...runFlagWords(flags)].join(" ");
   }
   return undefined;

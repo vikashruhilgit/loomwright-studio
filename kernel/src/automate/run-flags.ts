@@ -3,9 +3,13 @@
 // carries them as checked numbers (`runFlagsOf` re-checks them at launch), and the kernel builds the prompt's words
 // from the numbers alone (`runFlagWords`), never from text. There is no Studio default (invariant 1): an absent flag is
 // not sent, so Loomwright's own default applies (`--limit` 5, no `--parallel`, no ceiling, Loomwright 18.11.0).
+// D175: `--parallel 0` is the owner's "one item at a time" (Loomwright 18.34.0, loomwright#1276: a sequential run even
+// when the repo's profile sets a lanes-at-once default); it is the one value 0 any flag takes.
 
 /** Loomwright's `--parallel` bounds (`automate-lanes.sh init-check`: `parallel_out_of_range`, 18.11.0). */
 export const PARALLEL_MIN = 1;
+/** D175: `--parallel 0`, a sequential run whatever the profile's lanes-at-once default says (Loomwright 18.34.0). */
+export const PARALLEL_SEQUENTIAL = 0;
 export const PARALLEL_MAX = 10;
 
 /** The flags a page run passes on, each absent unless the owner set it. */
@@ -31,6 +35,7 @@ function wholeOf(text: string): number | undefined {
 
 /** Why `value` is not a valid `key`, or `undefined`. */
 function flagProblem(key: FlagKey, value: number): string | undefined {
+  if (key === "parallel" && value === PARALLEL_SEQUENTIAL) return undefined;
   if (!Number.isSafeInteger(value) || value < 1) return `${key} must be a positive whole number`;
   if (key === "parallel" && (value < PARALLEL_MIN || value > PARALLEL_MAX)) return `parallel must be ${PARALLEL_MIN} to ${PARALLEL_MAX} (Loomwright's bounds)`;
   return undefined;
@@ -39,7 +44,8 @@ function flagProblem(key: FlagKey, value: number): string | undefined {
 /**
  * The flags in `words` (what follows `--backlog <path>` in a page start's args): each of `--limit N`,
  * `--parallel N` and `--max-tokens T` at most once, in any order, each value a positive whole number and `--parallel`
- * within Loomwright's 1 to 10. Anything else, a repeat or a missing value is an error naming it. Pure.
+ * within Loomwright's 1 to 10, or exactly `0` (D175: one item at a time). Anything else, a repeat or a missing value is
+ * an error naming it. Pure.
  */
 export function parseRunFlagArgs(words: readonly string[]): { readonly flags: RunFlags } | { readonly error: string } {
   const flags: Partial<Record<FlagKey, number>> = {};
@@ -50,8 +56,8 @@ export function parseRunFlagArgs(words: readonly string[]): { readonly flags: Ru
     const key = entry[1];
     if (flags[key] !== undefined) return { error: `${word} is given twice` };
     const raw = words[i + 1];
-    const value = raw === undefined ? undefined : wholeOf(raw);
-    if (value === undefined) return { error: `${word} needs a positive whole number` };
+    const value = raw === undefined ? undefined : key === "parallel" && raw === "0" ? PARALLEL_SEQUENTIAL : wholeOf(raw);
+    if (value === undefined) return { error: key === "parallel" ? `${word} needs 0 (one item at a time) or a whole number from ${PARALLEL_MIN} to ${PARALLEL_MAX}` : `${word} needs a positive whole number` };
     const problem = flagProblem(key, value);
     if (problem !== undefined) return { error: problem };
     flags[key] = value;
@@ -65,7 +71,7 @@ export function parseRunFlagArgs(words: readonly string[]): { readonly flags: Ru
  */
 export function runFlagsOf(raw: unknown, bad: (what: string) => TypeError): RunFlags {
   if (raw === undefined || raw === null) return {};
-  const what = "flags, absent or an object of limit, parallel and max_tokens, each a positive whole number (parallel 1 to 10)";
+  const what = "flags, absent or an object of limit, parallel and max_tokens, each a positive whole number (parallel 0, or 1 to 10)";
   if (typeof raw !== "object" || Array.isArray(raw)) throw bad(what);
   const out: Partial<Record<FlagKey, number>> = {};
   for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
@@ -113,7 +119,10 @@ export function runFileParallel(text: string): number | null {
   return null;
 }
 
-/** Whether a run with `flags` runs lanes (`--parallel` at any N): its prompt drops `--inline-phases` and its policy is the parallel one. */
+/**
+ * Whether a run with `flags` runs lanes (`--parallel` at any N from 1): its prompt drops `--inline-phases` and its policy
+ * is the parallel one. D175: `--parallel 0` is a sequential run.
+ */
 export function isParallel(flags: RunFlags): boolean {
-  return flags.parallel !== undefined;
+  return flags.parallel !== undefined && flags.parallel >= PARALLEL_MIN;
 }

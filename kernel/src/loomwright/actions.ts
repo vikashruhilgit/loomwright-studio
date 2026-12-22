@@ -105,9 +105,10 @@ import type { CommandDeclaration } from "./action-policy.js";
 import { actJanitor, readJanitor, runJanitorScript } from "./attempt-leftovers.js";
 import { pageRunTarget, queuePageRun } from "./project-crew.js";
 import { approvedStepNote, heldCommandOf } from "./held-step-note.js";
-import { firstLine, initCheck, runScript } from "./lanes.js";
+import { firstLine, hasParallelResolve, initCheck, parallelResolve, runScript } from "./lanes.js";
+import type { ParallelResolve } from "./lanes.js";
 import type { InitCheck, ScriptRun } from "./lanes.js";
-import { PARALLEL_AUTH_PROVIDER, PARALLEL_MIN_OPEN_ITEMS, isParallel, openItemCount, parseRunFlagArgs } from "../automate/run-flags.js";
+import { PARALLEL_AUTH_PROVIDER, PARALLEL_MIN_OPEN_ITEMS, PARALLEL_SEQUENTIAL, isParallel, openItemCount, parseRunFlagArgs } from "../automate/run-flags.js";
 import type { RunFlags } from "../automate/run-flags.js";
 import type { PageRunAttribution } from "./project-crew.js";
 import type { JanitorRunner } from "./attempt-leftovers.js";
@@ -492,6 +493,12 @@ export interface CockpitActionDeps {
   readonly runAuthProviderId?: () => string | undefined;
   /** lq8 (D60): Loomwright's `init-check --parallel N` (install, checkout, N). Default: `initCheck` (`./lanes.ts`). */
   readonly parallelInitCheck?: (installPath: string, checkout: string, n: number) => InitCheck;
+  /**
+   * D175: Loomwright's `parallel-resolve` with no flag (install, checkout): what a run without `--parallel` takes from
+   * the repo's profile, and whether the install has the reader at all. Defaults: `parallelResolve`, `hasParallelResolve`.
+   */
+  readonly parallelResolve?: (installPath: string, checkout: string) => ParallelResolve;
+  readonly hasParallelResolve?: (installPath: string) => boolean;
   /** D170: runs Loomwright's `automate-queue.sh add` for a start that joins a live run. Default: `runScript` (`./lanes.ts`). */
   readonly queueAddRunner?: ScriptRun;
   /** D170: the lane command env of a run's coordinator session (`SessionManager.laneCommandEnv`). Absent: a start never joins. */
@@ -719,15 +726,16 @@ export function isPageRunAction(action: CockpitActionDef): boolean {
  * `no_manager_assigned`, ...).
  */
 export function pageRunPlan(
-  deps: Pick<CockpitActionDeps, "store" | "runAuthProviderId" | "parallelInitCheck">,
+  deps: Pick<CockpitActionDeps, "store" | "runAuthProviderId" | "parallelInitCheck" | "parallelResolve" | "hasParallelResolve">,
   target: CockpitTarget,
   args: readonly string[],
-): { readonly manager: string; readonly attribution: PageRunAttribution; readonly backlog: string; readonly title: string; readonly flags: RunFlags; readonly items: readonly string[] } | { readonly error: string; readonly message: string } {
+): { readonly manager: string; readonly attribution: PageRunAttribution; readonly backlog: string; readonly title: string; readonly flags: RunFlags; readonly owner_flags: RunFlags; readonly items: readonly string[] } | { readonly error: string; readonly message: string } {
   if (args.length < 2 || args[0] !== "--backlog") return { error: "invalid_input", message: "a page start of /automate is --backlog <a listed plan doc> [--limit N] [--parallel N] [--max-tokens T]; resume a paused run from its card" };
   // lq8 (D60): Loomwright's own flags, each at most once within its bounds; no Studio default (invariant 1).
   const parsed = parseRunFlagArgs(args.slice(2));
   if ("error" in parsed) return { error: "invalid_input", message: parsed.error };
-  const flags = parsed.flags;
+  const ownerFlags = parsed.flags;
+  let flags = ownerFlags;
   const ws = target.workspace.path;
   const want = resolve(ws, args[1] as string);
   const meta = metaReadOf(deps.store.dataDir, { id: target.workspace.id, path: ws }).read;
@@ -735,6 +743,18 @@ export function pageRunPlan(
   if (plan === undefined) return { error: "invalid_backlog", message: `${args[1] as string} is not one of this project's listed plan docs` };
   const page = pageRunTarget(deps.store, target.workspace.id);
   if ("error" in page) return page;
+  if (flags.parallel === undefined) {
+    // D175: with no --parallel, Loomwright (18.34.0) runs the repo's owner-set lanes-at-once default. The kernel's
+    // launch (prompt, policy, CLI-login check) must match the run Loomwright makes, so it asks Loomwright's own reader
+    // and carries its answer as an explicit flag; it never guesses from the profile itself.
+    const resolved = (deps.parallelResolve ?? parallelResolve)(target.installPath, ws);
+    if (resolved.kind === "count" && resolved.source === "profile") {
+      // D60 (owner, 2026-12-06): a single item never runs in parallel mode, so a one-item plan runs sequentially.
+      flags = { ...flags, parallel: openItemCount(plan.items) < PARALLEL_MIN_OPEN_ITEMS ? PARALLEL_SEQUENTIAL : resolved.value };
+    } else if (resolved.kind === "unknown" && (deps.hasParallelResolve ?? hasParallelResolve)(target.installPath)) {
+      return { error: "parallel_unresolved", message: `Studio can't read how many lanes this project's runs take by default (${resolved.why}), so it starts nothing rather than guess; set Parallel, or tick one item at a time` };
+    }
+  }
   if (isParallel(flags)) {
     // D60 (owner, 2026-12-06): a single item never runs in parallel mode; --parallel needs two or more items still to do.
     const open = openItemCount(plan.items);
@@ -744,12 +764,13 @@ export function pageRunPlan(
     // the rest (question c: no Studio-only branch-mode rule).
     const provider = deps.runAuthProviderId?.();
     if (provider !== PARALLEL_AUTH_PROVIDER) {
-      return { error: "parallel_needs_cli_login", message: `--parallel runs lanes that bill to the run's credential; Loomwright runs run on ${provider ?? "an unknown provider"}, so choose the CLI login for Loomwright runs in Settings first` };
+      const why = ownerFlags.parallel === undefined ? `this project's lanes-at-once default (${String(flags.parallel)}, Run settings) runs lanes, which bill to the run's credential` : "--parallel runs lanes that bill to the run's credential";
+      return { error: "parallel_needs_cli_login", message: `${why}; Loomwright runs run on ${provider ?? "an unknown provider"}, so choose the CLI login for Loomwright runs in Settings first${ownerFlags.parallel === undefined ? ", or tick one item at a time" : ""}` };
     }
     const check = (deps.parallelInitCheck ?? initCheck)(target.installPath, ws, flags.parallel as number);
     if (!check.ok) return { error: "parallel_refused", message: `Loomwright refuses --parallel ${flags.parallel as number}: ${check.reason}` };
   }
-  return { manager: page.manager, attribution: page.attribution, backlog: want, title: plan.title, flags, items: plan.items.filter((i) => !i.checked).map((i) => i.path) };
+  return { manager: page.manager, attribution: page.attribution, backlog: want, title: plan.title, flags, owner_flags: ownerFlags, items: plan.items.filter((i) => !i.checked).map((i) => i.path) };
 }
 
 /**
@@ -1344,7 +1365,8 @@ function startPageRun(deps: CockpitActionDeps, target: CockpitTarget, id: number
     run: live,
     action: queueAdd === undefined ? undefined : { args_template: queueAdd.args_template, script: queueAdd.script },
     manager: plan.manager,
-    flags: plan.flags,
+    // D175: only the flags the owner typed: a count resolved from the profile is not a difference from the live run.
+    flags: plan.owner_flags,
     items: plan.items,
   });
   const ref = { sessionId: null, taskId: null };
