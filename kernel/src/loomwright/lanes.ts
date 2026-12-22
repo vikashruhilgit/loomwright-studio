@@ -147,6 +147,63 @@ export function initCheck(installPath: string, checkout: string, n: number): Ini
   }
 }
 
+/**
+ * D175: what Loomwright's own reader says a NEW `/automate` run takes (`automate-lanes.sh parallel-resolve`, 18.34.0,
+ * loomwright#1274): `count` with its source (`flag`: the run's own `--parallel`; `profile`: the repo's owner-set
+ * lanes-at-once default, read only while its `wave` key is `off`), `none` with Loomwright's why (no default, a wave
+ * repo, `--parallel 0`), or `unknown` when the answer can't be read (an older install, a failed run).
+ */
+export type ParallelResolve =
+  | { readonly kind: "count"; readonly value: number; readonly source: "flag" | "profile" }
+  | { readonly kind: "none"; readonly why: string }
+  | { readonly kind: "unknown"; readonly why: string };
+
+const RESOLVE_COUNT = /^parallel-resolve: ([1-9]\d?) \(source: (flag|profile)\)$/;
+const RESOLVE_NONE = /^parallel-resolve: none — (.+)$/;
+
+/** Reads `parallel-resolve`'s line. Pure; anything else is `unknown`. */
+export function parseParallelResolve(out: string): ParallelResolve {
+  const line = out.split("\n").map((l) => l.trim()).find((l) => l.startsWith("parallel-resolve: ")) ?? "";
+  const count = RESOLVE_COUNT.exec(line);
+  if (count !== null) {
+    const value = Number(count[1]);
+    if (value <= 10) return { kind: "count", value, source: count[2] as "flag" | "profile" };
+  }
+  const none = RESOLVE_NONE.exec(line);
+  if (none !== null) return { kind: "none", why: (none[1] as string).replace(/[\u0000-\u001f\u007f]+/g, " ").slice(0, 300) };
+  return { kind: "unknown", why: `parallel_resolve_unreadable: ${firstLine(out).slice(0, 200) || "no output"}` };
+}
+
+/** Whether the install's lane script names `parallel-resolve` at all (18.34.0+): an older one has no profile default. */
+export function hasParallelResolve(installPath: string): boolean {
+  try {
+    return readFileSync(laneScriptOf(installPath), "utf8").includes("parallel-resolve");
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * `automate-lanes.sh parallel-resolve [--flag <n>]` in `checkout`, by exact install path. Read-only (it prints one line,
+ * always exit 0, and writes nothing). Synchronous: the cockpit's start check is, as `initCheck`. Never throws.
+ */
+export function parallelResolve(installPath: string, checkout: string, flag?: number): ParallelResolve {
+  try {
+    const out = execFileSync("/bin/bash", [laneScriptOf(installPath), "parallel-resolve", ...(flag === undefined ? [] : ["--flag", String(flag)])], {
+      cwd: checkout,
+      stdio: ["ignore", "pipe", "ignore"],
+      timeout: 15_000,
+      maxBuffer: 65_536,
+      encoding: "utf8",
+    });
+    return parseParallelResolve(out);
+  } catch (err) {
+    const out = (err as { stdout?: unknown }).stdout;
+    if (typeof out === "string" && out.trim() !== "") return parseParallelResolve(out);
+    return { kind: "unknown", why: `parallel_resolve_failed: ${err instanceof Error ? firstLine(err.message) : "unreadable"}` };
+  }
+}
+
 /** A parent run file's path, relative to the checkout (what `lane-status` takes). */
 export function parentRunFileOf(parentRunId: string): string {
   return join(".supervisor", "automate", `${parentRunId}.md`);

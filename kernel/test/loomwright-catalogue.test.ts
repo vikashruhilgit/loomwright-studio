@@ -487,8 +487,8 @@ describe("GET /loomwright/workspaces/:id and GET /loomwright/overview carry the 
     await route("GET", "/loomwright/workspaces/:id")(req({ id: String(id) }));
     await route("GET", "/loomwright/overview")(req({}));
     expect(writeCounts()).toEqual(before);
-    expect(LOOMWRIGHT_COCKPIT_ROUTES).toHaveLength(61);
-    expect(LOOMWRIGHT_COCKPIT_ROUTES.slice(-49)).toEqual([
+    expect(LOOMWRIGHT_COCKPIT_ROUTES).toHaveLength(65);
+    expect(LOOMWRIGHT_COCKPIT_ROUTES.slice(-53)).toEqual([
       { method: "GET", path: "/loomwright/workspaces/:id/automate-runs" },
       { method: "GET", path: "/loomwright/workspaces/:id/automate-runs/:run_id" },
       { method: "GET", path: "/loomwright/workspaces/:id/automate-runs/:run_id/metrics" },
@@ -510,6 +510,7 @@ describe("GET /loomwright/workspaces/:id and GET /loomwright/overview carry the 
       { method: "POST", path: "/loomwright/workspaces/:id/lanes/guard-off-relaunch" },
       { method: "POST", path: "/loomwright/workspaces/:id/lanes/network-retry" },
       { method: "POST", path: "/loomwright/workspaces/:id/lanes/recheck" },
+      { method: "POST", path: "/loomwright/workspaces/:id/lanes/parallel" },
       { method: "GET", path: "/loomwright/lane-sessions" },
       { method: "GET", path: "/loomwright/lane-sessions/:session/log" },
       { method: "GET", path: "/loomwright/workspaces/:id/ready-check" },
@@ -535,6 +536,9 @@ describe("GET /loomwright/workspaces/:id and GET /loomwright/overview carry the 
       { method: "PUT", path: "/loomwright/workspaces/:id/risk-paths" },
       { method: "GET", path: "/loomwright/workspaces/:id/append-files" },
       { method: "PUT", path: "/loomwright/workspaces/:id/append-files" },
+      { method: "GET", path: "/loomwright/workspaces/:id/lane-default" },
+      { method: "PUT", path: "/loomwright/workspaces/:id/lane-default" },
+      { method: "GET", path: "/loomwright/workspaces/:id/parallel-resolve" },
       { method: "GET", path: "/loomwright/workspaces/:id/ai-routing" },
       { method: "PUT", path: "/loomwright/workspaces/:id/ai-routing" },
       { method: "POST", path: "/loomwright/workspaces/:id/ai-routing/grants" },

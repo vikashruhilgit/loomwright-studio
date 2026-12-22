@@ -206,6 +206,7 @@ function routes() {
     "GET /loomwright/workspaces/:id/cleanup-mode": ok({ workspace_id: 1, cleanup: { state: "available", value: "ask", source: "default", repo: REPO, advisory: null, plugin_version: VERSION } }),
     "GET /loomwright/workspaces/:id/risk-paths": ok({ workspace_id: 1, risk_paths: { state: "available", value: [".github/workflows/", "hooks/", "scripts/guard-*"], source: "profile", repo: REPO, advisory: null, plugin_version: VERSION } }),
     "GET /loomwright/workspaces/:id/append-files": ok({ workspace_id: 1, append_files: { state: "available", value: [], source: "default", repo: REPO, advisory: null, plugin_version: VERSION } }),
+    "GET /loomwright/workspaces/:id/lane-default": ok({ workspace_id: 1, parallel: { state: "available", value: 4, source: "profile", repo: REPO, advisory: null, plugin_version: VERSION }, wave: { state: "available", value: "on", source: "default", repo: REPO, advisory: null, plugin_version: VERSION } }),
     "GET /loomwright/workspaces/:id/merge-overlap/policy": ok({ workspace_id: 1, repo: REPO, supported: true, why: null, policy: { mode: "warn", source: "default", note: null, simple: { max_files: 2, max_hunks: 3, max_hunk_lines: 20 } } }),
     "GET /loomwright/workspaces/:id/ready-check": ok({
       workspace_id: 1,

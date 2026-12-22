@@ -41,6 +41,8 @@ import { guardOffOf } from "./lane-guard-off.js";
 import { laneNetworkOf, networkRetryOf } from "./lane-network-retry.js";
 import type { LaneNetworkView, NetworkRetryView } from "./lane-network-retry.js";
 import { cachedPrHead, readParkedHead, recheckLastOf, recheckViewOf } from "./lane-recheck.js";
+import { laneParallelLastOf, laneParallelViewOf, runCountOf } from "./lane-parallel.js";
+import type { LaneParallelLast, LanesAtOnceView } from "./lane-parallel.js";
 import type { LaneRecheckLast, LaneRecheckView, PrHeadRead } from "./lane-recheck.js";
 import type { GuardOffView } from "./lane-guard-off.js";
 import type { LaneTellState } from "./lane-note.js";
@@ -193,6 +195,13 @@ export interface LanePageView {
    * `ps` itself, which fails under heavy load): every `kernel_state` is then null, never a guessed "stopped".
    */
   readonly lane_states_read: boolean;
+  /**
+   * D175: the run's lanes at once as Loomwright reads it now (`lane-status --json` `parallel`) and whether the owner's
+   * Change is offered (Loomwright's `automate-lane-parallel`), with why not. Null when the count is unread.
+   */
+  readonly lanes_at_once: LanesAtOnceView | null;
+  /** D175: the owner's newest Change of the count and its outcome, or null when none. */
+  readonly lanes_at_once_last: LaneParallelLast | null;
 }
 
 /** Text from Loomwright, one line, bounded; `-`, empty or not a string reads `null`. */
@@ -433,6 +442,8 @@ export interface LanePageDeps extends LaneViewDeps {
    */
   readonly redrainDeclared?: () => boolean;
   readonly prHead?: PrHeadRead;
+  /** D175: whether the active install declares `automate-lane-parallel` as Studio can run it. Absent: no Change offered. */
+  readonly laneParallelDeclared?: () => boolean;
 }
 
 /** The Lanes page of linked run `parentRunId` in `checkout`, or `undefined` when no such run is linked. Never throws for a Loomwright read. */
@@ -446,6 +457,7 @@ export async function lanePage(store: Store, checkout: string, parentRunId: stri
   let detail: ReturnType<typeof parseLaneStatusDetail>;
   let wakeDoc: WakeDoc | undefined;
   let questions: LaneQuestionView[] = [];
+  let countRead: ReturnType<typeof runCountOf>;
   let readError: string | null = kernel === undefined ? "where each lane stands can't be read now (its lane table, inbox or process)" : null;
   const install = deps.installOf(r.coordinator_session);
   if (r.settled_at !== null) {
@@ -460,6 +472,7 @@ export async function lanePage(store: Store, checkout: string, parentRunId: stri
     ]);
     detail = parseLaneStatusDetail(status.stdout);
     wakeDoc = parseWakeDoc(status.stdout);
+    countRead = runCountOf(status.stdout);
     if (detail === undefined) readError = readError ?? `lane_status_unreadable: ${firstLine(status.stdout) || firstLine(status.stderr) || `exit ${String(status.code)}`}`;
     if (inbox.ok) questions = await questionViews(store, run, install, r, inbox.questions, answersScopeQuestion(install) && answersScopeQuestion((deps.answerInstallOf ?? deps.installOf)(r.coordinator_session)));
     else readError = readError ?? inbox.reason;
@@ -484,6 +497,12 @@ export async function lanePage(store: Store, checkout: string, parentRunId: stri
     declared = r.settled_at === null && deps.prHead !== undefined && (deps.redrainDeclared?.() ?? false);
   } catch {
     declared = false;
+  }
+  let parallelDeclared = false;
+  try {
+    parallelDeclared = r.settled_at === null && (deps.laneParallelDeclared?.() ?? false);
+  } catch {
+    parallelDeclared = false;
   }
   const recheckViews = new Map<string, LaneRecheckView>();
   if (declared && detail !== undefined) {
@@ -568,6 +587,8 @@ export async function lanePage(store: Store, checkout: string, parentRunId: stri
     pool: detail === undefined || r.settled_at !== null ? null : lanePoolOf(detail.fill, detail.lanes.map((l) => ({ lane: l.lane, item: l.item, state: l.state })), readRunFile(join(r.checkout, parentRunFileOf(r.parent_run_id)))),
     read_error: readError,
     lane_states_read: kernel !== undefined,
+    lanes_at_once: laneParallelViewOf({ read: countRead, settled: r.settled_at !== null, declared: parallelDeclared, ownerCommand: r.owner_command !== "" }),
+    lanes_at_once_last: laneParallelLastOf(store, r.id),
   };
 }
 
