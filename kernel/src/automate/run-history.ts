@@ -211,6 +211,12 @@ export interface BacklogPlanItem {
   readonly run_check?: RunItemCheck | null;
   /** lc-9: the item file's own status (checkout first, else the meta branch; `itemStatusOf`), else null (no file, no line). */
   readonly status?: ItemStatus | null;
+  /**
+   * D170: the newest unfinished run in this checkout (not a lane's run file, not `done`) whose Queue still holds the item
+   * unchecked, else null. A page Start that joined a live run, or any run that queued it, shows here: the plan row says
+   * the item is in that run instead of calling it open, and Start adds nothing twice.
+   */
+  readonly queued_in?: string | null;
 }
 
 /**
@@ -1106,9 +1112,11 @@ export function readBacklogPlans(checkout: string, rows: readonly RunHistoryRow[
         }
         return null;
       };
+      const queuedIn = (path: string): string | null =>
+        runs.find((r) => r.lane === null && r.origin === "checkout" && r.status !== "done" && r.items.some((i) => i.path === path && i.check === "open"))?.run_id ?? null;
       return {
         ...plan,
-        items: plan.items.map((i) => ({ ...i, run_check: runCheck(i.path), status: statuses.get(i.path) ?? null })),
+        items: plan.items.map((i) => ({ ...i, run_check: runCheck(i.path), status: statuses.get(i.path) ?? null, queued_in: queuedIn(i.path) })),
         runs: runs.flatMap((r): BacklogPlanRun[] => {
           // A lane's run file is its parent's lane, never a plan's run (seen live: `-L5` claimed four plans' rows).
           if (r.lane !== null) return [];

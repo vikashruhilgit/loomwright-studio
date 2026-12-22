@@ -657,9 +657,25 @@ export function boardStates(body: unknown): ReadonlyMap<string, string> | null {
   return states;
 }
 
+/**
+ * D170 (2026-12-22, owner): where a plan item stands when the board's state is not settled. `in_run`: an unfinished run
+ * in this checkout still holds it in its Queue (`queued_in`), so it is that run's work, not open. `ticked`: the plan doc
+ * ticks it done while its own file and the board still read open (or unknown), so it is not work to start either.
+ */
+export type PlanItemPlace = "in_run" | "ticked";
+
+/** The two places' words in a plan's counts: "5 in a running run · 2 done in this plan". */
+export const PLAN_PLACE_WORDS: Readonly<Record<PlanItemPlace, string>> = Object.freeze({ in_run: "in a running run", ticked: "done in this plan" });
+
+/** Board states a plan's own tick overrides (the plan says done; nothing on the board says more than "open"). */
+const TICK_OVERRIDES: ReadonlySet<string> = new Set(["open", "unknown"]);
+
 export interface PlanView {
-  /** Each checklist item with the board's state, or null when the board has no row for it (or no board was read). */
-  readonly items: readonly { readonly path: string; readonly state: string | null; readonly pending: boolean }[];
+  /**
+   * Each checklist item with the board's state, or null when the board has no row for it (or no board was read).
+   * `place` (D170) is set when the item is in a running run's Queue or ticked done in the plan; `queued_in` names the run.
+   */
+  readonly items: readonly { readonly path: string; readonly state: string | null; readonly pending: boolean; readonly place: PlanItemPlace | null; readonly queued_in: string | null }[];
   /** Items per board state, in the board's order (`not on the board` last). */
   readonly counts: readonly (readonly [string, number])[];
   /**
@@ -669,11 +685,22 @@ export interface PlanView {
   readonly pending: number;
   /** Items in a waiting state (`WAITING_STATES`): not work a run takes now, and not settled either. */
   readonly waiting: number;
+  /** D170: items an unfinished run's Queue holds (`place: in_run`): its work now, never "still to do" or open. */
+  readonly inRun: number;
+  /** D170: the run ids those items are in, newest first as the kernel names them. */
+  readonly inRunIds: readonly string[];
   /**
    * It has pending items and no run worked on it. A plan doc's own `done (index document …)` stamp does not count:
    * Loomwright stamps every plan doc so (the doc itself is no work item), so the stamp says nothing about its items.
    */
   readonly neverRun: boolean;
+}
+
+/** A plan count's words: a board state's, or a D170 place's (`place:in_run`, `place:ticked`). */
+export function planCountWords(key: string): string {
+  if (key === "place:in_run") return PLAN_PLACE_WORDS.in_run;
+  if (key === "place:ticked") return PLAN_PLACE_WORDS.ticked;
+  return stateWords(key);
 }
 
 /** A plan doc joined to the board's states (`boardStates`); the board is the authority, the checklist mark a fallback. */
@@ -686,12 +713,17 @@ export function planView(plan: LoomwrightBacklogPlan, states: ReadonlyMap<string
     const ran = i.run_check === "done" || i.run_check === "abandoned" ? i.run_check : null;
     const own = i.status ?? null;
     const state = board ?? ran ?? own;
-    const pending = state !== null ? !SETTLED_STATES.has(state) && !WAITING_STATES.has(state) : !i.checked;
-    return { path: i.path, state, pending };
+    const open = state !== null ? !SETTLED_STATES.has(state) && !WAITING_STATES.has(state) : !i.checked;
+    // D170: an open item a running run holds is that run's; one the plan ticks while nothing says more than open is done
+    // in the plan. Neither is still to do, so neither is counted open or offered to Start again.
+    const queuedIn = i.queued_in ?? null;
+    const place: PlanItemPlace | null = !open ? null : queuedIn !== null ? "in_run" : i.checked && (state === null || TICK_OVERRIDES.has(state)) ? "ticked" : null;
+    return { path: i.path, state, pending: open && place === null, place, queued_in: place === "in_run" ? queuedIn : null };
   });
   const tally = new Map<string, number>();
-  for (const i of items) tally.set(i.state ?? "not on the board", (tally.get(i.state ?? "not on the board") ?? 0) + 1);
-  const order = [...BACKLOG_STATE_ORDER, "not on the board"];
+  const keyOf = (i: (typeof items)[number]): string => (i.place !== null ? `place:${i.place}` : (i.state ?? "not on the board"));
+  for (const i of items) tally.set(keyOf(i), (tally.get(keyOf(i)) ?? 0) + 1);
+  const order = ["place:in_run", ...BACKLOG_STATE_ORDER.slice(0, BACKLOG_STATE_ORDER.indexOf("done")), "place:ticked", ...BACKLOG_STATE_ORDER.slice(BACKLOG_STATE_ORDER.indexOf("done")), "not on the board"];
   const counts = [...tally.entries()].sort((a, b) => {
     const ia = order.indexOf(a[0]);
     const ib = order.indexOf(b[0]);
@@ -699,7 +731,9 @@ export function planView(plan: LoomwrightBacklogPlan, states: ReadonlyMap<string
   });
   const pending = items.filter((i) => i.pending).length;
   const waiting = items.filter((i) => i.state !== null && WAITING_STATES.has(i.state)).length;
-  return { items, counts, pending, waiting, neverRun: pending > 0 && plan.runs.length === 0 };
+  const inRunItems = items.filter((i) => i.place === "in_run");
+  const inRunIds = [...new Set(inRunItems.map((i) => i.queued_in).filter((r): r is string => r !== null))];
+  return { items, counts, pending, waiting, inRun: inRunItems.length, inRunIds, neverRun: pending > 0 && plan.runs.length === 0 };
 }
 
 export interface JanitorRow {

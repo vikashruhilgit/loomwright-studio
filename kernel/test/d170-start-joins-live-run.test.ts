@@ -256,7 +256,10 @@ describe("the rule, pure (joinPlanOf)", () => {
     expect(why({ flags: { limit: 5 } })).toBe(`You set a limit of 5; the running run ${RUN} keeps its own (43), so it would ignore yours.`);
     expect(why({ flags: { parallel: 3 } })).toMatch(/a lane count of 3; .* keeps its own \(5\)/);
     expect(why({ flags: { max_tokens: 900 } })).toMatch(/a token ceiling of 900; .* keeps its own \(none\)/);
-    expect(why({ run: live({ queue: [ITEM(2), ITEM(3)] }) })).toBe(`All 2 of this plan's open items are already in the running run ${RUN}.`);
+    // 2026-12-22: a run that already holds every open item is "already", never a fallback that queues them again.
+    expect(joinPlanOf(input({ run: live({ queue: [ITEM(2), ITEM(3)] }) }))).toEqual({ kind: "already", run_id: RUN, words: `All 2 of its open items are already in the running run ${RUN}; nothing new was started.` });
+    // Even a run the start could never join (a wave run) is not given a second run of the same items.
+    expect(joinPlanOf(input({ run: live({ wave: "on (source: profile)", queue: [ITEM(2), ITEM(3)] }) })).kind).toBe("already");
     expect(why({ items: [] })).toBe("This plan has no items still to do.");
     // A merge mode from the repo's profile is what a page start gets too, so it joins.
     expect(joinPlanOf(input({ run: live({ mode: "auto-merge (source: profile)" }) })).kind).toBe("join");

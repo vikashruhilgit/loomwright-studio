@@ -98,6 +98,8 @@ export type StartShown =
   | { readonly kind: "queued"; readonly queueId: number | null; readonly text: string; readonly why?: string }
   /** D170: the start added the plan's items to the live run (the kernel's words, already plain). */
   | { readonly kind: "added"; readonly text: string }
+  /** D170 (2026-12-22): every open item was already in the live run's Queue, so nothing was added or queued. */
+  | { readonly kind: "already"; readonly text: string }
   | { readonly kind: "problem"; readonly text: string };
 
 /**
@@ -108,6 +110,7 @@ export type StartShown =
 export function startShownOf(run: Pick<LoomwrightActionRun, "status" | "outcome">): StartShown {
   const outcome = run.outcome ?? "";
   if (run.status === "done" && outcome.startsWith("added: ")) return { kind: "added", text: safe(outcome.slice("added: ".length)) };
+  if (run.status === "done" && outcome.startsWith("already: ")) return { kind: "already", text: safe(outcome.slice("already: ".length)) };
   if (run.status === "done") {
     const dash = outcome.indexOf(" — ");
     const why = outcome.startsWith("queued: ") && dash > 0 ? safe(outcome.slice(dash + 3)) : undefined;
@@ -335,7 +338,7 @@ export function StartButton({ ctx, plan, label = "Start" }: { readonly ctx: Star
             )
           ) : null}
           {shown.kind === "queued" ? (shown.why === undefined ? queuedWords(shown, ctx.queue) : `Couldn't join the running run: ${shown.why} ${queuedWords(shown, ctx.queue)}`) : null}
-          {shown.kind === "added" ? shown.text : null}
+          {shown.kind === "added" || shown.kind === "already" ? shown.text : null}
           {shown.kind === "problem" ? shown.text : null}
         </span>
       )}

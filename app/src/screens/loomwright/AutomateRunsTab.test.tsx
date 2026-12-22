@@ -408,10 +408,15 @@ describe("AutomateRunsTab, lc-9", () => {
       ],
     };
     mount(() => page([DONE], { plans: [p] }), {}, withBoard([["auth-switch/c", "open"]]));
+    // Nothing is left to do (D170: c is ticked), so the plan waits behind Show all.
+    fireEvent.click(await screen.findByTestId("loomwright-backlogs-all"));
     const row = (await screen.findAllByTestId("loomwright-plan"))[0] as HTMLElement;
     fireEvent.click(within(row).getByRole("button", { name: "Items" }));
     expect(within(row).getAllByTestId("loomwright-plan-item").map((i) => i.getAttribute("data-state"))).toEqual(["done", "abandoned", "open"]);
-    expect(row.getAttribute("data-pending")).toBe("1");
+    // D170 (owner, 2026-12-22): c is ticked in the plan while the board reads it open: done in this plan, not still to
+    // do (before: data-pending 1). Its line keeps the board's word.
+    expect(row.getAttribute("data-pending")).toBe("0");
+    expect(within(row).getAllByTestId("loomwright-plan-item")[2]?.getAttribute("data-place")).toBe("ticked");
   });
 });
 

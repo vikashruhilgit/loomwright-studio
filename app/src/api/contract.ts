@@ -2703,6 +2703,8 @@ export interface LaneRunView {
   readonly read_error: string | null;
   readonly not_cli_login: readonly { readonly lane: string; readonly api_key_source: string | null }[];
   readonly last_stop: { readonly at: string; readonly why: string; readonly lanes: readonly { readonly lane: string; readonly outcome: string; readonly detail: string }[] } | null;
+  /** D170: Loomwright's last lane fill for the run (D118's record), or null; absent from an older kernel. */
+  readonly fill?: LaneFill | null;
 }
 
 export interface WorkspaceLanesResponse {
@@ -4432,7 +4434,11 @@ export interface LoomwrightBacklogPlan {
   /** Its status says it is an index document. */
   readonly index: boolean;
   /** Each checklist item's path and the plan's own check mark (the board's state is the authority). */
-  readonly items: readonly { readonly path: string; readonly checked: boolean; readonly run_check?: LoomwrightRunItemCheck | null; readonly status?: LoomwrightItemStatus | null }[];
+  /**
+   * `queued_in` (D170, 2026-12-22): the newest unfinished run in this checkout whose Queue still holds the item
+   * unchecked, else null; absent from an older kernel (read as none).
+   */
+  readonly items: readonly { readonly path: string; readonly checked: boolean; readonly run_check?: LoomwrightRunItemCheck | null; readonly status?: LoomwrightItemStatus | null; readonly queued_in?: string | null }[];
   /**
    * Its runs, newest first. `parallel` and `waves` (2026-12-11, the Queue row's run state) are absent from an older
    * kernel; `waves` is null for a run with no `- parallel: N`. A lane's run file is never one of them.

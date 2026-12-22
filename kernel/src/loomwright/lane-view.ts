@@ -13,6 +13,8 @@
 // lane inbox records one owner notification (`notifyLaneQuestions`, the cockpit's due work), as a held approval of the
 // coordinator's does. Everything read from Loomwright is data (invariant 3).
 
+import { laneFillOf } from "./lane-fill.js";
+import type { LaneFill } from "./lane-fill.js";
 import { MAX_NOTIFICATION_BODY, MAX_NOTIFICATION_TITLE, recordNotification } from "../notifications/record.js";
 import { resolvedPath } from "../protected-paths.js";
 import { MAX_NOTE, MAX_QUESTIONS, MAX_QUESTION_TEXT, OWNER_QUESTION_KIND, ownerQuestionsOf, parseOwnerQuestions, questionPayload } from "../sessions/owner-question.js";
@@ -121,6 +123,12 @@ export interface LaneRunView {
   readonly read_error: string | null;
   readonly not_cli_login: readonly { readonly lane: string; readonly api_key_source: string | null }[];
   readonly last_stop: { readonly at: string; readonly why: string; readonly lanes: readonly { readonly lane: string; readonly outcome: string; readonly detail: string }[] } | null;
+  /**
+   * D170: Loomwright's last lane fill for the run (`lane-status --json` `fill`, D118's record): why each slot that runs
+   * no lane runs none, naming its item. Null when unread, settled, or Loomwright wrote none. The plan rows read it to
+   * say why an added item hasn't started.
+   */
+  readonly fill: LaneFill | null;
 }
 
 /** What the view needs beyond the store. */
@@ -177,6 +185,7 @@ export async function workspaceLanes(store: Store, checkout: string, deps: LaneV
     let rows: LaneRow[] = [];
     let questions: LaneQuestion[] = [];
     let readError: string | null = null;
+    let fill: LaneFill | null = null;
     const install = deps.installOf(r.coordinator_session);
     if (r.settled_at !== null) {
       // A settled run: its lanes are closed out; the counts are the record.
@@ -185,8 +194,10 @@ export async function workspaceLanes(store: Store, checkout: string, deps: LaneV
     } else {
       // Independent reads, run together.
       const [status, inbox] = await Promise.all([laneStatus(run, install, r.checkout, r.parent_run_id), laneInbox(run, install, r.checkout, r.parent_run_id)]);
-      if (status.ok) rows = status.lanes;
-      else readError = status.reason;
+      if (status.ok) {
+        rows = status.lanes;
+        fill = laneFillOf(status.fill);
+      } else readError = status.reason;
       if (inbox.ok) questions = inbox.questions;
       else readError = readError ?? inbox.reason;
     }
@@ -220,6 +231,7 @@ export async function workspaceLanes(store: Store, checkout: string, deps: LaneV
       read_error: readError,
       not_cli_login: nonCliLoginSessions(store, r.id).map((s) => ({ lane: s.lane, api_key_source: s.api_key_source })),
       last_stop: lastStop(store, r.id),
+      fill,
     });
   }
   return out;
