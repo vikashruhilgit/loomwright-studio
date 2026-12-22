@@ -43,7 +43,7 @@
 // and the logs renders as React text only; PR links only for github.com URLs. The page never merges, never edits a lane
 // or a run file, and the kernel refuses its Stop and its notes to a kernel-started session.
 import { useEffect, useId, useRef, useState } from "react";
-import type { LaneContinueResponse, LaneContinueState, LaneDetail, LaneGuardOff, LaneGuardOffResponse, LaneNetwork, LaneNetworkRetryResponse, LaneFill, LaneFillSlot, LaneLogLine, LanePool, LanePageView, LaneStopResponse, LaneTellState, PausedRunsResponse } from "../../api/contract";
+import type { LaneContinueResponse, LaneContinueState, LaneDetail, LaneGuardOff, LaneGuardOffResponse, LaneNetwork, LaneNetworkRetryResponse, LaneRecheck, LaneRecheckLast, LaneRecheckResponse, LaneFill, LaneFillSlot, LaneLogLine, LanePool, LanePageView, LaneStopResponse, LaneTellState, PausedRunsResponse } from "../../api/contract";
 import type { Reply } from "../schedules/model";
 import { Badge } from "../../components/Badge/Badge";
 import type { BadgeTone } from "../../components/Badge/Badge";
@@ -54,7 +54,7 @@ import { useResource } from "../../store/react";
 import { safe } from "../settings/model";
 import { durationText } from "../sessions/model";
 import { RunReply, SessionReport, laneSummary, replyToRun, sessionReportHead } from "../tasks/ParkedRunCard";
-import { continueOneLane, relaunchGuardOff, retryLaneNetwork, readLanePage, readLanes, readTellStatus, replyProblem, send, stopOneLane, tellOneLane, usePolledRead } from "./cockpit-api";
+import { continueOneLane, recheckLanePr, relaunchGuardOff, retryLaneNetwork, readLanePage, readLanes, readTellStatus, replyProblem, send, stopOneLane, tellOneLane, usePolledRead } from "./cockpit-api";
 import { PrLink, QuestionRow, ScopeHoldRow, ScopeOutcomeNote, asksOwner, laneWaitsFor, tokenWords } from "./LaneRuns";
 import type { ScopeOutcome } from "./LaneRuns";
 import { timeText } from "./model";
@@ -569,6 +569,9 @@ function LaneBlock({
         {/* D163: stopped because GitHub could not be reached, where Loomwright's own retries stand, and the owner's Retry. */}
         {lane.network == null ? null : <NetworkNote lane={lane.lane} network={lane.network} />}
         {networkRetryable(lane) && !run.settled ? <NetworkRetry api={api} workspace={workspace} parentRunId={run.parent_run_id} lane={lane.lane} onRetried={onChanged} /> : null}
+        {/* D174: the lane's PR moved since it parked for the merge: the owner's Re-check runs Loomwright's review on it. */}
+        {lane.recheck == null || run.settled ? null : <RecheckPr api={api} workspace={workspace} parentRunId={run.parent_run_id} lane={lane.lane} recheck={lane.recheck} onRechecked={onChanged} />}
+        {lane.recheck_last == null ? null : <RecheckLastNote lane={lane.lane} last={lane.recheck_last} />}
         {laneStalled(lane) && !run.settled ? <GuardOffRelaunch api={api} workspace={workspace} parentRunId={run.parent_run_id} lane={lane.lane} onRelaunched={onChanged} /> : null}
         {/* D149: a wait the stuck-lane watchdog leaves alone, and why: it is not stuck. */}
         {lane.waiting_for === undefined || lane.waiting_for === null ? null : <p className="loomwright-quiet" data-testid="lanes-waiting-for">{`Waiting on purpose for ${safe(lane.waiting_for)}. The stuck-lane watchdog leaves it alone.`}</p>}
@@ -734,6 +737,63 @@ export function NetworkRetry({ api, workspace, parentRunId, lane, onRetried }: {
         </span>
       )}
     </div>
+  );
+}
+
+/** D174: a commit's short form, as GitHub shows it. */
+const shortSha = (sha: string): string => safe(sha.slice(0, 7));
+
+/** D174: why the Re-check is offered, plainly: the PR changed since the lane parked, and what Re-check does. */
+export function recheckText(recheck: LaneRecheck): string {
+  return `Its PR changed since it parked (was ${shortSha(recheck.parked_sha)}, now ${shortSha(recheck.head_sha)}). Re-check runs Loomwright's review on the new version; it never merges.`;
+}
+
+/** D174: what the Re-check said, by the kernel's answer. */
+function recheckSaid(lane: string, reply: Reply<LaneRecheckResponse>): { readonly text: string; readonly problem: boolean } {
+  if (reply.kind === "ok") return { text: `${safe(lane)} is being re-checked: Loomwright is reviewing ${shortSha(reply.body.head_sha)} and parks it again for your merge when it is done (${safe(reply.body.line)}).`, problem: false };
+  if (reply.kind === "refused") return { text: safe(reply.message ?? reply.error), problem: true };
+  return { text: replyProblem("POST …/lanes/recheck", reply), problem: true };
+}
+
+/**
+ * D174: the owner's "Re-check this PR" on a lane parked for the merge whose PR head moved since it parked. The kernel
+ * checks every fact again and runs Loomwright's declared `automate-lane-redrain`; one press at a time, and never a merge.
+ */
+export function RecheckPr({ api, workspace, parentRunId, lane, recheck, onRechecked }: { readonly api: TabProps["api"]; readonly workspace: number; readonly parentRunId: string; readonly lane: string; readonly recheck: LaneRecheck; readonly onRechecked: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [said, setSaid] = useState<{ readonly text: string; readonly problem: boolean } | null>(null);
+  const go = async (): Promise<void> => {
+    if (busy) return;
+    setBusy(true);
+    const reply = await recheckLanePr(api, workspace, { parent_run_id: parentRunId, lane });
+    setBusy(false);
+    setSaid(recheckSaid(lane, reply));
+    onRechecked();
+  };
+  return (
+    <div className="lanes-recheck" role="note" data-testid="lanes-recheck">
+      <p data-testid="lanes-recheck-why">{recheckText(recheck)}</p>
+      <Button size="row" variant="secondary" loading={busy} disabled={busy || (said !== null && !said.problem)} onClick={() => void go()} data-testid="lanes-recheck-go">
+        Re-check this PR
+      </Button>
+      {said === null ? null : (
+        <span className={said.problem ? "loomwright-problem" : "loomwright-quiet"} role={said.problem ? "alert" : "status"} data-testid="lanes-recheck-said">
+          {said.text}
+        </span>
+      )}
+    </div>
+  );
+}
+
+/** D174: the lane's newest owner Re-check and how it went, from the kernel's event. */
+export function RecheckLastNote({ lane, last }: { readonly lane: string; readonly last: LaneRecheckLast }) {
+  const moved = last.parked_sha === "" || last.head_sha === "" ? "" : ` (${shortSha(last.parked_sha)} → ${shortSha(last.head_sha)})`;
+  return (
+    <p className="loomwright-quiet" role="note" data-testid="lanes-recheck-last">
+      {last.ok
+        ? `You re-checked ${safe(lane)}'s PR at ${timeText(last.at)}${moved}: Loomwright started its review on the new version.`
+        : `Your re-check of ${safe(lane)}'s PR at ${timeText(last.at)}${moved} did not start: ${safe(last.said) || "Loomwright gave no reason"}`}
+    </p>
   );
 }
 

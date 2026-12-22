@@ -99,7 +99,8 @@ export type RouteOrigin =
   | "d163"
   | "d165"
   | "d166"
-  | "d172";
+  | "d172"
+  | "d174";
 
 export interface ContractRoute {
   readonly method: HttpMethod;
@@ -306,6 +307,7 @@ export const CONTRACT_ROUTES: readonly ContractRoute[] = Object.freeze([
   { method: "GET", path: "/loomwright/workspaces/:id/lanes/tell/:note", origin: "d116" },
   { method: "POST", path: "/loomwright/workspaces/:id/lanes/guard-off-relaunch", origin: "d156" },
   { method: "POST", path: "/loomwright/workspaces/:id/lanes/network-retry", origin: "d163" },
+  { method: "POST", path: "/loomwright/workspaces/:id/lanes/recheck", origin: "d174" },
   { method: "GET", path: "/loomwright/lane-sessions", origin: "lq8" },
   { method: "GET", path: "/loomwright/lane-sessions/:session/log", origin: "lq8" },
   { method: "GET", path: "/loomwright/workspaces/:id/ready-check", origin: "d61" },
@@ -2590,6 +2592,7 @@ export interface ContractRouteMap {
   "GET /loomwright/workspaces/:id/lanes/tell/:note": Route<LaneTellStatusQuery, undefined, LaneTellStatusResponse>;
   "POST /loomwright/workspaces/:id/lanes/guard-off-relaunch": Route<NoQuery, LaneStopBody, LaneGuardOffResponse>;
   "POST /loomwright/workspaces/:id/lanes/network-retry": Route<NoQuery, LaneStopBody, LaneNetworkRetryResponse>;
+  "POST /loomwright/workspaces/:id/lanes/recheck": Route<NoQuery, LaneStopBody, LaneRecheckResponse>;
   "GET /loomwright/lane-sessions": Route<NoQuery, undefined, LaneSessionsResponse>;
   "GET /loomwright/lane-sessions/:session/log": Route<NoQuery, undefined, LaneSessionLogResponse>;
   "GET /loomwright/workspaces/:id/ready-check": Route<NoQuery, undefined, ReadyCheckResponse>;
@@ -2833,6 +2836,30 @@ export interface LaneDetail {
   readonly network?: LaneNetwork | null;
   /** D163: the lane's newest owner Retry of such a park; absent from an older kernel. */
   readonly network_retry?: { readonly at: string; readonly by: "owner" } | null;
+  /**
+   * D174: set only for a lane parked for the owner's merge whose PR head moved on GitHub since it parked
+   * (`kernel/src/loomwright/lane-recheck.ts`): the owner's "Re-check this PR" runs Loomwright's re-drain. Absent from an
+   * older kernel.
+   */
+  readonly recheck?: LaneRecheck | null;
+  /** D174: the lane's newest owner Re-check and its outcome; absent from an older kernel. */
+  readonly recheck_last?: LaneRecheckLast | null;
+}
+
+/** D174: the lane's PR moved since it parked: the head it parked on and the head on GitHub now (full shas). */
+export interface LaneRecheck {
+  readonly pr: string;
+  readonly parked_sha: string;
+  readonly head_sha: string;
+}
+
+/** D174: the lane's newest owner Re-check: when, whether Loomwright took it, and its line or why not. */
+export interface LaneRecheckLast {
+  readonly at: string;
+  readonly ok: boolean;
+  readonly said: string;
+  readonly parked_sha: string;
+  readonly head_sha: string;
 }
 
 /**
@@ -2968,6 +2995,15 @@ export interface LaneGuardOffResponse {
   readonly form: "continue" | "resume_run";
   /** Loomwright's `lane-launch: launched <lane> …` line. */
   readonly line: string;
+}
+
+/** D174: the owner's Re-check of a lane's moved PR: Loomwright's declared re-drain started. */
+export interface LaneRecheckResponse {
+  readonly ok: true;
+  /** Loomwright's `lane-launch: launched <lane> …` line. */
+  readonly line: string;
+  readonly parked_sha: string;
+  readonly head_sha: string;
 }
 
 /** D163: the owner's Retry of a lane parked on the network: Loomwright's own resume, which re-drains it once. */

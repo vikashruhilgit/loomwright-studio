@@ -449,6 +449,11 @@ Each of these needs a probe of the real SDK or CLI, with the finding recorded.
   - **The way back.** That the tick's `release` lets lane-wait's `load_cleared` path plain-launch a lane that never started; `hold_released`'s `--continue` can't.
 - **How to verify:** set Lanes at once below a live parallel run's `--parallel`. Watch for a `lane_slot_held` event, then the lane's row in the Lanes tab, then `lane_slot_released` and the lane starting.
 
+### D174: Re-check a parked lane's moved PR (NEEDS VERIFICATION on the live run)
+
+- **Verified 2026-12-22:** the installed Loomwright is 18.32.2 and its `docs/cockpit.json` declares `automate-lane-redrain` as Studio reads it. Its `automate-next-step.sh` `ns_head_moved_due` re-drains only an OPEN, MERGEABLE PR whose head descends from the lane's. `gh pr view …/pull/1268 --json state,headRefOid,mergeable` and `gh api …/compare/A...B` print the shapes Studio parses.
+- **Not verified:** L9 showing the button, and a live press. At this writing #1268 is still at 9484f123 (`CONFLICTING`), so the page correctly shows nothing. **To check once the push lands:** read `GET /loomwright/workspaces/3/lanes/automate-2026-12-17-202218` and confirm L9 carries `recheck` with `parked_sha` 9484f123… and the pushed head; the owner presses it, then confirm one `lane_recheck` event, a `head moved:` line in L9's run file, and a re-park for the merge at the new head.
+
 ### D163: a lane stopped on the network, and the owner's Retry (NEEDS VERIFICATION once installed)
 
 - **Merged, not yet installed (2026-12-20):** Loomwright's side, [loomwright#1258](https://github.com/vikashruhilgit/loomwright/pull/1258) (merged 2026-12-20, 3025a941: cause `network`, `escalation` and `network_retry` per lane in `lane-status --json`, the merge watcher's `network_back` re-drain), is on Loomwright's main but in no installed release. Probed 2026-12-20: the newest install on this Mac, 18.31.0, has no `scripts/net-transient.sh` and no script naming `network_retry`, so Studio's `laneNetworkOf` reads null for every lane and the Lanes page shows nothing new and offers no Retry.

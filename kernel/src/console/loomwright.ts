@@ -140,6 +140,8 @@ import { continueOneLane, lanePage, laneStopInputOf, stopOneLane } from "../loom
 import { isClientNoteId, laneNoteInputOf, laneNoteStatus, tellLane } from "../loomwright/lane-note.js";
 import { guardOffInputOf, relaunchLaneGuardOff } from "../loomwright/lane-guard-off.js";
 import { networkRetryInputOf, retryLaneNetwork } from "../loomwright/lane-network-retry.js";
+import { ghPrHead, recheckInputOf, recheckLane, redrainActionOf } from "../loomwright/lane-recheck.js";
+import type { PrHeadRead } from "../loomwright/lane-recheck.js";
 import { isClaudeSessionId, laneSessionLog, laneSessionRows } from "../loomwright/lane-log.js";
 import type { LaneSessionRow } from "../loomwright/lane-log.js";
 import { resolvedPath } from "../protected-paths.js";
@@ -211,6 +213,7 @@ export const LOOMWRIGHT_COCKPIT_ROUTES: readonly { readonly method: ContributedR
   { method: "GET", path: "/loomwright/workspaces/:id/lanes/tell/:note" },
   { method: "POST", path: "/loomwright/workspaces/:id/lanes/guard-off-relaunch" },
   { method: "POST", path: "/loomwright/workspaces/:id/lanes/network-retry" },
+  { method: "POST", path: "/loomwright/workspaces/:id/lanes/recheck" },
   { method: "GET", path: "/loomwright/lane-sessions" },
   { method: "GET", path: "/loomwright/lane-sessions/:session/log" },
   { method: "GET", path: "/loomwright/workspaces/:id/ready-check" },
@@ -286,6 +289,10 @@ export interface LoomwrightCockpitDeps {
   readonly overlapRunner?: ScriptRun;
   /** D170: runs Loomwright's `automate-queue.sh add` for a page start that joins a live run; a seam for tests. Default `runScript`. */
   readonly queueAddRunner?: ScriptRun;
+  /** D174: runs the lane re-check's Loomwright scripts (`lane-status`, the declared re-drain); a seam for tests. Default `runScript`. */
+  readonly recheckRunner?: ScriptRun;
+  /** D174: GitHub's read of a lane PR's head; a seam for tests. Default `gh pr view`. */
+  readonly prHead?: PrHeadRead;
   /** D80: the GitHub client the Lanes page lists open PRs through; a seam for tests. Default the stored connector's. */
   readonly githubClient?: () => GitHubClient;
 }
@@ -994,7 +1001,17 @@ const lanePageRoute = withEngine(async (engine, req) => {
   const ws = workspaceParam(req);
   if (isResponse(ws)) return ws;
   const runId = req.params.run_id ?? "";
-  const view = await lanePage(req.store, ws.path, runId, { installOf: laneReadInstallOf(req.store, () => engine.resolveInstall(ws.path).installPath), answerInstallOf: (id) => installOfSession(req.store, id), activeInstall: () => activeInstallOf(engine, ws.path) });
+  const view = await lanePage(req.store, ws.path, runId, {
+    installOf: laneReadInstallOf(req.store, () => engine.resolveInstall(ws.path).installPath),
+    answerInstallOf: (id) => installOfSession(req.store, id),
+    activeInstall: () => activeInstallOf(engine, ws.path),
+    // D174: the Re-check shows only on an install that declares the re-drain as Studio can run it.
+    redrainDeclared: () => {
+      const target = engine.actions.targetOf(ws.id);
+      return !("error" in target) && redrainActionOf(cockpitActionsOf(target.contract)) !== undefined;
+    },
+    prHead: engine.deps.prHead ?? ghPrHead(),
+  });
   return view === undefined ? refusal("not_found", `no kernel-started parallel run ${runId} in this workspace`) : { status: 200, body: { workspace_id: ws.id, run: view } };
 });
 
@@ -1474,6 +1491,36 @@ const laneNetworkRetryRoute = withEngine(async (engine, req) => {
 });
 
 /**
+ * D174: the owner's "Re-check this PR" on one lane parked for the merge whose PR head moved since it parked
+ * (`../loomwright/lane-recheck.ts`: Loomwright's declared `automate-lane-redrain`, whose RECONCILE re-drains the PR at
+ * its new head and parks it again; it never merges). Refused to a session here and at the API server; no Manager tool,
+ * wake or answer path reaches it.
+ */
+const laneRecheckRoute = withEngine(async (engine, req) => {
+  if (req.caller?.client === "session") return { status: 403, body: { error: "session_refused", message: "Re-checking a lane's PR is the owner's: a session can't relaunch a lane through this route" } };
+  const ws = workspaceParam(req);
+  if (isResponse(ws)) return ws;
+  const lanes = engine.deps.lanes;
+  if (lanes === undefined) return UNAVAILABLE;
+  const input = recheckInputOf(req.body);
+  if ("error" in input) return refusal(input.error, input.message);
+  const out = await recheckLane(req.store, ws.path, input, {
+    ...(engine.deps.recheckRunner === undefined ? {} : { run: engine.deps.recheckRunner }),
+    target: () => {
+      const target = engine.actions.targetOf(ws.id);
+      if ("error" in target) throw new Error(target.message);
+      return { installPath: target.installPath, actions: cockpitActionsOf(target.contract) };
+    },
+    envOf: lanes.laneCommandEnv,
+    prHead: engine.deps.prHead ?? ghPrHead(),
+    killSwitchEngaged: engine.actions.killSwitchEngaged ?? (() => isKillSwitchEngaged(engine.store)),
+    now: engine.deps.now,
+    ...(req.caller === undefined ? {} : { client: req.caller.client }),
+  });
+  return out.ok ? { status: 200, body: { ok: true, line: out.line, parked_sha: out.parked_sha, head_sha: out.head_sha } } : refusal(out.error, out.message, out.line === undefined ? {} : { line: out.line });
+});
+
+/**
  * D116: where one note the app sent stands, by its client id (`?parent_run_id=&lane=`): the app asks this when its send
  * timed out or failed in transit, before it says the note was not sent. A pure read; it never launches anything.
  */
@@ -1637,6 +1684,7 @@ const HANDLERS: Readonly<Record<string, ContributedRoute["handler"]>> = Object.f
   "POST /loomwright/workspaces/:id/lanes/tell": laneTellRoute,
   "POST /loomwright/workspaces/:id/lanes/guard-off-relaunch": laneGuardOffRoute,
   "POST /loomwright/workspaces/:id/lanes/network-retry": laneNetworkRetryRoute,
+  "POST /loomwright/workspaces/:id/lanes/recheck": laneRecheckRoute,
   "GET /loomwright/workspaces/:id/lanes/tell/:note": laneTellStatusRoute,
   "GET /loomwright/lane-sessions": laneSessionsRoute,
   "GET /loomwright/lane-sessions/:session/log": laneSessionLogRoute,

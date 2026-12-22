@@ -1547,7 +1547,7 @@ function closeFromSession(deps: CockpitActionDeps, id: number, sessionId: number
 }
 
 /** The absolute path of guarded `script` under `installPath` when it is a regular file inside the install, else `undefined`. */
-function scriptPathOf(installPath: string, script: string): string | undefined {
+export function scriptPathOf(installPath: string, script: string): string | undefined {
   if (!isAbsolute(installPath)) return undefined;
   const path = resolve(installPath, script);
   if (!isInsideResolved(path, installPath)) return undefined;

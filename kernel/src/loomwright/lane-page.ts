@@ -11,6 +11,8 @@
 //   (`laneHoldsOf`), so its elapsed time can leave out the hours it waited behind another lane (Serialize);
 // - recent progress: the end of the lane's newest stream log (`./lane-log.ts`), the logs the lane watch reads;
 // - CI: the PR's CI state the kernel's PR tracker last read (`pr_tracks`), only when it tracks that PR; no GitHub read here;
+// - D174: whether a lane parked for the merge has a moved PR (`./lane-recheck.ts`): the page's one GitHub read, `gh` for
+//   only such a lane, reused for 30 s;
 // - pending questions: `lane-status --inbox --json`, a scope hold with the Queue tab's own scope view (`questionViews`),
 //   answered through the existing `POST …/lanes/answer`.
 //
@@ -38,6 +40,8 @@ import { laneTellState, supportsOwnerNote } from "./lane-note.js";
 import { guardOffOf } from "./lane-guard-off.js";
 import { laneNetworkOf, networkRetryOf } from "./lane-network-retry.js";
 import type { LaneNetworkView, NetworkRetryView } from "./lane-network-retry.js";
+import { cachedPrHead, readParkedHead, recheckLastOf, recheckViewOf } from "./lane-recheck.js";
+import type { LaneRecheckLast, LaneRecheckView, PrHeadRead } from "./lane-recheck.js";
 import type { GuardOffView } from "./lane-guard-off.js";
 import type { LaneTellState } from "./lane-note.js";
 import type { LaneQuestionView, LaneViewDeps } from "./lane-view.js";
@@ -151,6 +155,13 @@ export interface LaneDetail {
   readonly network: LaneNetworkView | null;
   /** D163: the lane's newest owner Retry of such a park, or null when none. */
   readonly network_retry: NetworkRetryView | null;
+  /**
+   * D174: set only for a lane parked for the owner's merge whose PR head moved on GitHub since it parked (the head it
+   * parked on, the head now): the owner's "Re-check this PR" runs Loomwright's re-drain. Null whenever any fact is unread.
+   */
+  readonly recheck: LaneRecheckView | null;
+  /** D174: the lane's newest owner Re-check and its outcome, or null when none. */
+  readonly recheck_last: LaneRecheckLast | null;
 }
 
 
@@ -416,6 +427,12 @@ export interface LanePageDeps extends LaneViewDeps {
   readonly activeInstall?: () => string | undefined;
   readonly ps?: PsRead;
   readonly nowMs?: () => number;
+  /**
+   * D174: whether the active install declares `automate-lane-redrain` as Studio can run it, and GitHub's read of a PR's
+   * head. Both absent: no lane offers a Re-check.
+   */
+  readonly redrainDeclared?: () => boolean;
+  readonly prHead?: PrHeadRead;
 }
 
 /** The Lanes page of linked run `parentRunId` in `checkout`, or `undefined` when no such run is linked. Never throws for a Loomwright read. */
@@ -459,6 +476,31 @@ export async function lanePage(store: Store, checkout: string, parentRunId: stri
   let resumeNow: LaneContinueView | undefined;
   const guardOff = guardOffOf(store, r.id);
   const networkRetries = networkRetryOf(store, r.id);
+  const rechecks = recheckLastOf(store, r.id);
+  // D174: GitHub is read only for a lane every other fact already offers a Re-check on (parked for the merge, stopped,
+  // a recorded parked head), the action declared; a page read reuses one PR's answer for 30 s.
+  let declared = false;
+  try {
+    declared = r.settled_at === null && deps.prHead !== undefined && (deps.redrainDeclared?.() ?? false);
+  } catch {
+    declared = false;
+  }
+  const recheckViews = new Map<string, LaneRecheckView>();
+  if (declared && detail !== undefined) {
+    const nowMs = deps.nowMs?.() ?? Date.now();
+    await Promise.all(
+      detail.lanes.map(async (lw) => {
+        const kernelState = kernelStates.get(lw.lane) ?? null;
+        const row = table.find((t) => t.lane === lw.lane);
+        if (lw.state !== "awaiting_merge" || kernelState !== "stopped" || lw.pr === null || row === undefined) return;
+        const parked = readParkedHead(r.checkout, r.parent_run_id, row);
+        if (parked === undefined) return;
+        const head = await cachedPrHead(deps.prHead as PrHeadRead, lw.pr, parked.sha, r.checkout, nowMs);
+        const view = recheckViewOf({ lwState: lw.state, kernelState, settled: false, declared, pr: lw.pr, parked, head });
+        if (view !== null) recheckViews.set(lw.lane, view);
+      }),
+    );
+  }
   const names = [...new Set([...table.map((t) => t.lane), ...(detail?.lanes ?? []).map((l) => l.lane), ...usage.keys()])].sort((a, b) => Number(a.slice(1)) - Number(b.slice(1)));
   const lanes: LaneDetail[] = names.map((name) => {
     const lw = detail?.lanes.find((l) => l.lane === name);
@@ -507,6 +549,8 @@ export async function lanePage(store: Store, checkout: string, parentRunId: stri
       guard_off: guardOff.get(name) ?? null,
       network: lw?.network ?? null,
       network_retry: networkRetries.get(name) ?? null,
+      recheck: recheckViews.get(name) ?? null,
+      recheck_last: rechecks.get(name) ?? null,
     };
   });
   return {
