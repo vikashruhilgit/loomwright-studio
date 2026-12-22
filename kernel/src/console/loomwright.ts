@@ -59,6 +59,13 @@
 //   GET  /loomwright/workspaces/:id/append-files          D172, read only: the project's append-only file list,
 //                                                         Loomwright's owner-only key `append_files`, as risk-paths
 //   PUT  /loomwright/workspaces/:id/append-files          D172: the owner's Save ({value: string[]}), as risk-paths
+//   GET  /loomwright/workspaces/:id/lane-default          D175, read only: the project's lanes-at-once default,
+//                                                         Loomwright's owner-only key `parallel`, read as risk-paths,
+//                                                         with the wave switch it applies under (`wave: off` only)
+//   PUT  /loomwright/workspaces/:id/lane-default          D175: the owner's Save ({value: 0 | 2..10}) through the same
+//                                                         cockpit action, refused to a session
+//   GET  /loomwright/workspaces/:id/parallel-resolve      D175, read only: Loomwright's `automate-lanes.sh
+//                                                         parallel-resolve` in the checkout, the Start page's prefill
 //   GET  /loomwright/workspaces/:id/ai-routing            D147, read only: which AI runs each pipeline seat, why, and the
 //                                                         repo's provider grants, from the cockpit report
 //                                                         `routing-status` (a read starts when none is current)
@@ -141,6 +148,9 @@ import { isClientNoteId, laneNoteInputOf, laneNoteStatus, tellLane } from "../lo
 import { guardOffInputOf, relaunchLaneGuardOff } from "../loomwright/lane-guard-off.js";
 import { networkRetryInputOf, retryLaneNetwork } from "../loomwright/lane-network-retry.js";
 import { ghPrHead, recheckInputOf, recheckLane, redrainActionOf } from "../loomwright/lane-recheck.js";
+import { changeLaneParallel, laneParallelActionOf, laneParallelInputOf, wakeAfterRaise } from "../loomwright/lane-parallel.js";
+import { LANE_DEFAULT_SPEC, laneDefaultView, laneDefaultWriteOf, parallelPrefillOf } from "../loomwright/lane-default.js";
+import type { LaneDefaultView } from "../loomwright/lane-default.js";
 import type { PrHeadRead } from "../loomwright/lane-recheck.js";
 import { isClaudeSessionId, laneSessionLog, laneSessionRows } from "../loomwright/lane-log.js";
 import type { LaneSessionRow } from "../loomwright/lane-log.js";
@@ -168,8 +178,8 @@ import { checkMergeOverlap, isRepoSlug, liveRunRoots, overlapPolicyWriteOf, read
 import type { MergeOverlapCheck, OverlapInstall } from "../loomwright/merge-overlap.js";
 import { SlowReads, lanesOverlapView } from "../loomwright/overlap-view.js";
 import type { GitHubFor, LanesOverlapView, PrOverlapView } from "../loomwright/overlap-view.js";
-import { isLaneName, runScript } from "../loomwright/lanes.js";
-import type { ScriptRun } from "../loomwright/lanes.js";
+import { hasParallelResolve, isLaneName, laneScriptOf, parseParallelResolve, runScript } from "../loomwright/lanes.js";
+import type { ParallelResolve, ScriptRun } from "../loomwright/lanes.js";
 import { connectorView, createResolvingGitHubClient, githubConnectorRow, isCredentialInUse } from "../integrations/github/connector.js";
 import type { GitHubClient } from "../integrations/types.js";
 import type { MetaFetchAnswer } from "../loomwright/meta-mirror.js";
@@ -214,6 +224,7 @@ export const LOOMWRIGHT_COCKPIT_ROUTES: readonly { readonly method: ContributedR
   { method: "POST", path: "/loomwright/workspaces/:id/lanes/guard-off-relaunch" },
   { method: "POST", path: "/loomwright/workspaces/:id/lanes/network-retry" },
   { method: "POST", path: "/loomwright/workspaces/:id/lanes/recheck" },
+  { method: "POST", path: "/loomwright/workspaces/:id/lanes/parallel" },
   { method: "GET", path: "/loomwright/lane-sessions" },
   { method: "GET", path: "/loomwright/lane-sessions/:session/log" },
   { method: "GET", path: "/loomwright/workspaces/:id/ready-check" },
@@ -239,6 +250,9 @@ export const LOOMWRIGHT_COCKPIT_ROUTES: readonly { readonly method: ContributedR
   { method: "PUT", path: "/loomwright/workspaces/:id/risk-paths" },
   { method: "GET", path: "/loomwright/workspaces/:id/append-files" },
   { method: "PUT", path: "/loomwright/workspaces/:id/append-files" },
+  { method: "GET", path: "/loomwright/workspaces/:id/lane-default" },
+  { method: "PUT", path: "/loomwright/workspaces/:id/lane-default" },
+  { method: "GET", path: "/loomwright/workspaces/:id/parallel-resolve" },
   { method: "GET", path: "/loomwright/workspaces/:id/ai-routing" },
   { method: "PUT", path: "/loomwright/workspaces/:id/ai-routing" },
   { method: "POST", path: "/loomwright/workspaces/:id/ai-routing/grants" },
@@ -293,6 +307,10 @@ export interface LoomwrightCockpitDeps {
   readonly recheckRunner?: ScriptRun;
   /** D174: GitHub's read of a lane PR's head; a seam for tests. Default `gh pr view`. */
   readonly prHead?: PrHeadRead;
+  /** D175: runs Loomwright's `parallel-resolve` for the Start page's prefill; a seam for tests. Default `runScript`. */
+  readonly parallelResolveRunner?: ScriptRun;
+  /** D175: runs the declared `automate-lane-parallel` for the owner's Change; a seam for tests. Default `runScript`. */
+  readonly laneParallelRunner?: ScriptRun;
   /** D80: the GitHub client the Lanes page lists open PRs through; a seam for tests. Default the stored connector's. */
   readonly githubClient?: () => GitHubClient;
 }
@@ -1011,6 +1029,11 @@ const lanePageRoute = withEngine(async (engine, req) => {
       return !("error" in target) && redrainActionOf(cockpitActionsOf(target.contract)) !== undefined;
     },
     prHead: engine.deps.prHead ?? ghPrHead(),
+    // D175: the Change shows only on an install that declares automate-lane-parallel as Studio can run it.
+    laneParallelDeclared: () => {
+      const target = engine.actions.targetOf(ws.id);
+      return !("error" in target) && laneParallelActionOf(cockpitActionsOf(target.contract)) !== undefined;
+    },
   });
   return view === undefined ? refusal("not_found", `no kernel-started parallel run ${runId} in this workspace`) : { status: 200, body: { workspace_id: ws.id, run: view } };
 });
@@ -1378,6 +1401,54 @@ const setPathListRoute = (key: PathListKey) =>
     return setProfileKey(engine, ws, pathListSpecOf(key), key, write.value, () => pathListReadOf(key, engine, ws, false));
   });
 
+/** D175: the project's lanes-at-once default as the active install answers it (`undeclared`: the row is not shown). */
+function laneDefaultReadOf(engine: Engine, ws: SavedWorkspace, fresh: boolean): LaneDefaultView {
+  return profileReadVia((c, a, r) => laneDefaultView(c, a, r), engine, ws, fresh);
+}
+
+/** D175: `GET …/lane-default`, with the wave switch it applies under (`?fresh=1`: the owner's Refresh re-reads it). */
+const laneDefaultRoute = withEngine((engine, req) => {
+  const ws = workspaceParam(req);
+  if (isResponse(ws)) return ws;
+  const fresh = req.query.fresh === "1";
+  return { status: 200, body: { workspace_id: ws.id, parallel: laneDefaultReadOf(engine, ws, fresh), wave: profileReadOf(WAVE_SPEC, engine, ws, false) } };
+});
+
+/**
+ * D175: the owner's Save of the lanes-at-once default (`--key parallel --value <N> --by studio`). Refused to a
+ * kernel-started session here and at the API server (`isLaneDefaultWrite`), and by Loomwright itself inside a run or
+ * lane: Wright, a Manager or a lane may only propose a count. Loomwright reads it for each new run (`parallel-resolve`).
+ */
+const setLaneDefaultRoute = withEngine(async (engine, req) => {
+  if (req.caller?.client === "session") return { status: 403, body: { error: "session_refused", message: "The lanes-at-once default is the owner's to set; a session can only propose a value." } };
+  const ws = workspaceParam(req);
+  if (isResponse(ws)) return ws;
+  const write = laneDefaultWriteOf(req.body);
+  if ("error" in write) return refusal("invalid_input", write.error);
+  return setProfileKey(engine, ws, LANE_DEFAULT_SPEC, "parallel", write.value, () => laneDefaultReadOf(engine, ws, false));
+});
+
+/**
+ * D175: the Start page's prefill: Loomwright's own reader of what a new run without `--parallel` takes in this
+ * checkout (`automate-lanes.sh parallel-resolve`, read-only, by exact path in the active install). The page start
+ * resolves it again itself (`pageRunPlan`); this read only fills the form.
+ */
+const parallelResolveRoute = withEngine(async (engine, req) => {
+  const ws = workspaceParam(req);
+  if (isResponse(ws)) return ws;
+  const target = engine.actions.targetOf(ws.id);
+  if ("error" in target) return { status: 200, body: { workspace_id: ws.id, prefill: { state: "unsupported" } } };
+  if (!hasParallelResolve(target.installPath)) return { status: 200, body: { workspace_id: ws.id, prefill: { state: "unsupported" } } };
+  let resolved: ParallelResolve;
+  try {
+    const res = await (engine.deps.parallelResolveRunner ?? runScript)(laneScriptOf(target.installPath), ["parallel-resolve"], { cwd: ws.path, timeoutMs: 15_000 });
+    resolved = parseParallelResolve(res.stdout);
+  } catch (err) {
+    resolved = { kind: "unknown", why: `parallel_resolve_failed: ${(err instanceof Error ? err.message : String(err)).split("\n")[0] ?? ""}` };
+  }
+  return { status: 200, body: { workspace_id: ws.id, prefill: parallelPrefillOf(resolved, true) } };
+});
+
 /** D151: the project's close-out cleanup setting, Loomwright's `cleanup` key (`?fresh=1`: the owner's Refresh re-reads it). */
 const cleanupModeRoute = withEngine((engine, req) => {
   const ws = workspaceParam(req);
@@ -1518,6 +1589,36 @@ const laneRecheckRoute = withEngine(async (engine, req) => {
     ...(req.caller === undefined ? {} : { client: req.caller.client }),
   });
   return out.ok ? { status: 200, body: { ok: true, line: out.line, parked_sha: out.parked_sha, head_sha: out.head_sha } } : refusal(out.error, out.message, out.line === undefined ? {} : { line: out.line });
+});
+
+/**
+ * D175: the owner's Change of a live per-PR run's lanes at once (`../loomwright/lane-parallel.ts`: Loomwright's declared
+ * `automate-lane-parallel`; a raise lets the next fill start lanes, a lower stops none). Refused to a session here and at
+ * the API server; no Manager tool, wake or answer path reaches it.
+ */
+const laneParallelRoute = withEngine(async (engine, req) => {
+  if (req.caller?.client === "session") return { status: 403, body: { error: "session_refused", message: "Changing a run's lanes at once is the owner's: a session can only propose a count" } };
+  const ws = workspaceParam(req);
+  if (isResponse(ws)) return ws;
+  const lanes = engine.deps.lanes;
+  if (lanes === undefined) return UNAVAILABLE;
+  const input = laneParallelInputOf(req.body);
+  if ("error" in input) return refusal(input.error, input.message);
+  const killSwitchEngaged = engine.actions.killSwitchEngaged ?? (() => isKillSwitchEngaged(engine.store));
+  const out = await changeLaneParallel(req.store, ws.path, input, {
+    ...(engine.deps.laneParallelRunner === undefined ? {} : { run: engine.deps.laneParallelRunner }),
+    target: () => {
+      const target = engine.actions.targetOf(ws.id);
+      if ("error" in target) throw new Error(target.message);
+      return { installPath: target.installPath, actions: cockpitActionsOf(target.contract) };
+    },
+    envOf: lanes.laneCommandEnv,
+    killSwitchEngaged,
+    now: engine.deps.now,
+    wake: (run, woke) => wakeAfterRaise(req.store, run, woke, { getSession: (sid) => engine.actions.sessions.getSession(sid), killSwitchEngaged, now: engine.deps.now }),
+    ...(req.caller === undefined ? {} : { client: req.caller.client }),
+  });
+  return out.ok ? { status: 200, body: { ok: true, line: out.line, from: out.from, to: out.to, effect: out.effect, wake: out.wake } } : refusal(out.error, out.message, out.line === undefined ? {} : { line: out.line });
 });
 
 /**
@@ -1685,6 +1786,7 @@ const HANDLERS: Readonly<Record<string, ContributedRoute["handler"]>> = Object.f
   "POST /loomwright/workspaces/:id/lanes/guard-off-relaunch": laneGuardOffRoute,
   "POST /loomwright/workspaces/:id/lanes/network-retry": laneNetworkRetryRoute,
   "POST /loomwright/workspaces/:id/lanes/recheck": laneRecheckRoute,
+  "POST /loomwright/workspaces/:id/lanes/parallel": laneParallelRoute,
   "GET /loomwright/workspaces/:id/lanes/tell/:note": laneTellStatusRoute,
   "GET /loomwright/lane-sessions": laneSessionsRoute,
   "GET /loomwright/lane-sessions/:session/log": laneSessionLogRoute,
@@ -1734,6 +1836,9 @@ const HANDLERS: Readonly<Record<string, ContributedRoute["handler"]>> = Object.f
   "PUT /loomwright/workspaces/:id/risk-paths": setPathListRoute(RISK_PATHS_KEY),
   "GET /loomwright/workspaces/:id/append-files": pathListRoute(APPEND_FILES_KEY),
   "PUT /loomwright/workspaces/:id/append-files": setPathListRoute(APPEND_FILES_KEY),
+  "GET /loomwright/workspaces/:id/lane-default": laneDefaultRoute,
+  "PUT /loomwright/workspaces/:id/lane-default": setLaneDefaultRoute,
+  "GET /loomwright/workspaces/:id/parallel-resolve": parallelResolveRoute,
   "GET /loomwright/workspaces/:id/ai-routing": aiRoutingRoute,
   "PUT /loomwright/workspaces/:id/ai-routing": saveAiRoutingRoute,
   "POST /loomwright/workspaces/:id/ai-routing/grants": aiRoutingGrantRoute,

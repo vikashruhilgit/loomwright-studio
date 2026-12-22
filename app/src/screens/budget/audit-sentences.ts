@@ -1035,6 +1035,20 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     if (f.ok === true) return `You re-checked ${lane} of run ${g("parent_run_id") ?? ""}: ${moved}, and Loomwright started its review on the new version${withText(g("line"), " and said: ")}. It never merges.`;
     return `You tried to re-check ${lane} of run ${g("parent_run_id") ?? ""} (${moved}), and it was not started${withText(g("message"), ": ")}.`;
   },
+  // D175: the owner's Change of a live run's lanes at once (`kernel/src/loomwright/lane-parallel.ts`):
+  // `{by: "owner", action, parent_run_id, from, to, ok, effect?, wake?, error?, message?, line}`.
+  lane_parallel: (p) => {
+    const f = fields(p);
+    const g = reader(p);
+    const run = g("parent_run_id") ?? "";
+    const to = typeof f.to === "number" ? String(f.to) : "?";
+    if (f.ok === true) {
+      if (g("effect") === "unchanged") return `You set run ${run} to ${to} lanes at once; it already ran that many, so nothing changed.`;
+      const was = typeof f.from === "number" ? ` from ${String(f.from)}` : "";
+      return `You changed run ${run}${was} to ${to} lanes at once; Loomwright ${g("effect") === "lowered" ? "stopped no running lane" : "starts lanes in the new free slots at its next fill"}.`;
+    }
+    return `You tried to change run ${run} to ${to} lanes at once, and it didn't change${withText(g("message"), ": ")}.`;
+  },
   // D136: a page start settled from what its session did (`kernel/src/automate/page-start-outcome.ts`):
   // `{run_id, workspace_id, outcome: "started" | "failed", why?, skip?, notification_id}`.
   page_start_settled: (p) => {

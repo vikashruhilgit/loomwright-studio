@@ -43,7 +43,7 @@
 // and the logs renders as React text only; PR links only for github.com URLs. The page never merges, never edits a lane
 // or a run file, and the kernel refuses its Stop and its notes to a kernel-started session.
 import { useEffect, useId, useRef, useState } from "react";
-import type { LaneContinueResponse, LaneContinueState, LaneDetail, LaneGuardOff, LaneGuardOffResponse, LaneNetwork, LaneNetworkRetryResponse, LaneRecheck, LaneRecheckLast, LaneRecheckResponse, LaneFill, LaneFillSlot, LaneLogLine, LanePool, LanePageView, LaneStopResponse, LaneTellState, PausedRunsResponse } from "../../api/contract";
+import type { LaneContinueResponse, LaneContinueState, LaneDetail, LaneGuardOff, LaneGuardOffResponse, LaneNetwork, LaneNetworkRetryResponse, LaneRecheck, LaneRecheckLast, LaneRecheckResponse, LaneParallelResponse, LanesAtOnce, LanesAtOnceLast, LaneFill, LaneFillSlot, LaneLogLine, LanePool, LanePageView, LaneStopResponse, LaneTellState, PausedRunsResponse } from "../../api/contract";
 import type { Reply } from "../schedules/model";
 import { Badge } from "../../components/Badge/Badge";
 import type { BadgeTone } from "../../components/Badge/Badge";
@@ -54,7 +54,7 @@ import { useResource } from "../../store/react";
 import { safe } from "../settings/model";
 import { durationText } from "../sessions/model";
 import { RunReply, SessionReport, laneSummary, replyToRun, sessionReportHead } from "../tasks/ParkedRunCard";
-import { continueOneLane, recheckLanePr, relaunchGuardOff, retryLaneNetwork, readLanePage, readLanes, readTellStatus, replyProblem, send, stopOneLane, tellOneLane, usePolledRead } from "./cockpit-api";
+import { changeLanesAtOnce, continueOneLane, recheckLanePr, relaunchGuardOff, retryLaneNetwork, readLanePage, readLanes, readTellStatus, replyProblem, send, stopOneLane, tellOneLane, usePolledRead } from "./cockpit-api";
 import { PrLink, QuestionRow, ScopeHoldRow, ScopeOutcomeNote, asksOwner, laneWaitsFor, tokenWords } from "./LaneRuns";
 import type { ScopeOutcome } from "./LaneRuns";
 import { timeText } from "./model";
@@ -740,6 +740,80 @@ export function NetworkRetry({ api, workspace, parentRunId, lane, onRetried }: {
   );
 }
 
+/** D175: what the owner's Change said, by the kernel's answer. */
+export function lanesAtOnceSaid(reply: Reply<LaneParallelResponse>): { readonly text: string; readonly problem: boolean } {
+  if (reply.kind === "refused") return { text: safe(reply.message ?? reply.error), problem: true };
+  if (reply.kind !== "ok") return { text: replyProblem("POST …/lanes/parallel", reply), problem: true };
+  const b = reply.body;
+  if (b.effect === "unchanged") return { text: `The run already runs ${b.to} lanes at once; nothing changed.`, problem: false };
+  if (b.effect === "lowered")
+    return { text: `Changed to ${b.to} lanes at once${b.from === null ? "" : ` (was ${b.from})`}. Running lanes keep running; no new lane starts until fewer than ${b.to} hold a slot.`, problem: false };
+  const resumed = b.wake !== null && b.wake.startsWith("woke:") ? " Loomwright resumed the run's coordinator to start them." : "";
+  return { text: `Changed to ${b.to} lanes at once${b.from === null ? "" : ` (was ${b.from})`}. Loomwright starts lanes in the new free slots at its next fill.${resumed}`, problem: false };
+}
+
+/** D175: the owner's newest Change of the count, from the kernel's event. */
+export function lanesAtOnceLastText(last: LanesAtOnceLast): string {
+  const when = timeText(last.at);
+  if (!last.ok) return `Your change to ${last.to} lanes at once at ${when} didn't happen: ${safe(last.said) || "Loomwright gave no reason"}`;
+  return `You changed this run to ${last.to} lanes at once at ${when}${last.from === null ? "" : ` (was ${last.from})`}.`;
+}
+
+/**
+ * D175: a live per-PR run's lanes at once, and the owner's Change: Loomwright's declared `automate-lane-parallel`
+ * (2 to 10). A raise lets Loomwright's next fill start lanes; a lower stops none. Shown with why not when the run
+ * can't change (a wave run, a finished one, an install without the action).
+ */
+export function LanesAtOnceControl({ api, workspace, parentRunId, view, last, onChanged }: { readonly api: TabProps["api"]; readonly workspace: number; readonly parentRunId: string; readonly view: LanesAtOnce; readonly last: LanesAtOnceLast | null; readonly onChanged: () => void }) {
+  const [want, setWant] = useState<number>(view.value);
+  // A new count read from Loomwright (this Change, or one from elsewhere) resets the pick to it.
+  useEffect(() => setWant(view.value), [view.value]);
+  const [busy, setBusy] = useState(false);
+  const [said, setSaid] = useState<{ readonly text: string; readonly problem: boolean } | null>(null);
+  const id = useId();
+  const choices = Array.from({ length: view.max - view.min + 1 }, (_, i) => i + view.min);
+  const go = async (): Promise<void> => {
+    if (busy || want === view.value) return;
+    setBusy(true);
+    const reply = await changeLanesAtOnce(api, workspace, { parent_run_id: parentRunId, lanes: want });
+    setBusy(false);
+    setSaid(lanesAtOnceSaid(reply));
+    onChanged();
+  };
+  return (
+    <div className="loomwright-area lanes-at-once" data-testid="lanes-at-once" data-value={view.value} data-changeable={view.changeable ? "true" : "false"}>
+      <p>
+        <strong data-testid="lanes-at-once-value">{`${view.value} lanes at once`}</strong>
+        <span className="loomwright-quiet">{" in this run"}</span>
+      </p>
+      {view.changeable ? (
+        <p className="loomwright-start-actions">
+          <label htmlFor={id}>Change to</label>{" "}
+          <select id={id} className="field-control" value={String(want)} disabled={busy} onChange={(e) => { setWant(Number(e.target.value)); setSaid(null); }} data-testid="lanes-at-once-pick">
+            {choices.map((n) => (
+              <option key={n} value={String(n)}>
+                {String(n)}
+              </option>
+            ))}
+          </select>{" "}
+          <Button size="row" variant="secondary" loading={busy} disabled={busy || want === view.value} onClick={() => void go()} data-testid="lanes-at-once-change">
+            Change
+          </Button>
+          <span className="loomwright-quiet">{" More lanes start at Loomwright's next fill; fewer stops no running lane."}</span>
+        </p>
+      ) : (
+        <p className="loomwright-quiet" data-testid="lanes-at-once-why">{safe(view.why ?? "")}</p>
+      )}
+      {said === null ? null : (
+        <p className={said.problem ? "loomwright-problem" : "loomwright-note"} role={said.problem ? "alert" : "status"} data-testid="lanes-at-once-said">
+          {said.text}
+        </p>
+      )}
+      {said !== null || last === null ? null : <p className="loomwright-quiet" data-testid="lanes-at-once-last">{lanesAtOnceLastText(last)}</p>}
+    </div>
+  );
+}
+
 /** D174: a commit's short form, as GitHub shows it. */
 const shortSha = (sha: string): string => safe(sha.slice(0, 7));
 
@@ -1079,6 +1153,8 @@ function RunLanesPage({ api, workspace, runId, focusLane, pollMs }: { readonly a
       {failed === undefined || staleAt === null ? null : <Note testId="lanes-stale">{staleLanesText(failed, staleAt)}</Note>}
       {run.read_error === null ? null : <Note testId="lanes-read-error">{`Loomwright's lane state can't be read now (${safe(run.read_error)}); the kernel's own reads still show.`}</Note>}
       {run.settled ? null : <LanePool run={run} />}
+      {/* D175: the run's lanes at once, and the owner's Change through Loomwright's automate-lane-parallel. */}
+      {run.settled || run.lanes_at_once == null ? null : <LanesAtOnceControl api={api} workspace={workspace} parentRunId={run.parent_run_id} view={run.lanes_at_once} last={run.lanes_at_once_last ?? null} onChanged={reload} />}
       {run.settled ? null : <CoordinatorReply api={api} workspace={workspace} runId={run.parent_run_id} pollMs={pollMs} />}
       {run.settled ? null : <OverlapSummary view={overlap.view} reading={overlap.reading} onRefresh={overlap.refresh} problem={overlap.problem} />}
       {run.lanes.length === 0 ? (

@@ -33,6 +33,12 @@ import type {
   LaneGuardOffResponse,
   LaneNetworkRetryResponse,
   LaneRecheckResponse,
+  LaneParallelBody,
+  LaneParallelResponse,
+  LaneDefaultBody,
+  LaneDefaultResponse,
+  LaneDefaultSaveResponse,
+  ParallelResolveResponse,
   LaneTellBody,
   LaneTellResponse,
   LaneTellStatusResponse,
@@ -246,6 +252,16 @@ export const readAppendFiles = (api: StudioBridge, id: number, fresh = false): P
 export const setAppendFiles = (api: StudioBridge, id: number, body: PathListBody): Promise<Reply<AppendFilesSaveResponse>> =>
   send(api, { method: "PUT", path: "/loomwright/workspaces/:id/append-files", params: { id }, body });
 
+/** D175: the project's lanes-at-once default, Loomwright's owner-only `parallel` key, with the wave switch it applies under. */
+export const readLaneDefault = (api: StudioBridge, id: number, fresh = false): Promise<Reply<LaneDefaultResponse>> =>
+  send(api, { method: "GET", path: "/loomwright/workspaces/:id/lane-default", params: { id }, query: fresh ? { fresh: "1" } : {} });
+/** D175: the owner's Save of the lanes-at-once default, through Loomwright's `automation-profile.set`. */
+export const setLaneDefault = (api: StudioBridge, id: number, body: LaneDefaultBody): Promise<Reply<LaneDefaultSaveResponse>> =>
+  send(api, { method: "PUT", path: "/loomwright/workspaces/:id/lane-default", params: { id }, body });
+/** D175: the Start page's Parallel prefill, Loomwright's own `parallel-resolve` in the checkout. */
+export const readParallelPrefill = (api: StudioBridge, id: number): Promise<Reply<ParallelResolveResponse>> =>
+  send(api, { method: "GET", path: "/loomwright/workspaces/:id/parallel-resolve", params: { id } });
+
 /** D119: the machine's lanes at once across all runs. */
 export const readLaneLimit = (api: StudioBridge): Promise<Reply<LaneLimitResponse>> => send(api, { method: "GET", path: "/automate/lane-limit" });
 
@@ -270,6 +286,10 @@ export const retryLaneNetwork = (api: StudioBridge, id: number, body: LaneStopBo
 /** D174: the owner's Re-check of one lane parked for the merge whose PR moved since it parked, through the kernel. */
 export const recheckLanePr = (api: StudioBridge, id: number, body: LaneStopBody): Promise<Reply<LaneRecheckResponse>> =>
   send(api, { method: "POST", path: "/loomwright/workspaces/:id/lanes/recheck", params: { id }, body });
+
+/** D175: the owner's Change of a live per-PR run's lanes at once, through Loomwright's `automate-lane-parallel`. */
+export const changeLanesAtOnce = (api: StudioBridge, id: number, body: LaneParallelBody): Promise<Reply<LaneParallelResponse>> =>
+  send(api, { method: "POST", path: "/loomwright/workspaces/:id/lanes/parallel", params: { id }, body });
 
 /** The owner's note to one parked lane (Loomwright's `lane-launch --resume-run --owner-note-file`, through the kernel). */
 export const tellOneLane = (api: StudioBridge, id: number, body: LaneTellBody): Promise<Reply<LaneTellResponse>> =>

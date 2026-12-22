@@ -1957,8 +1957,10 @@ describe("run-state-checkout.ts runs git only (review iteration 4)", () => {
     expect(lanes.match(/\bspawn\(/g)).toHaveLength(1);
     expect(lanes).toContain('spawn("/bin/bash", [script, ...args], { cwd: opts.cwd, env: opts.env ?? process.env, detached: true, stdio: ["pipe", "pipe", "pipe"] })');
     expect(lanes).not.toMatch(/\bexecFile\(|shell:\s*true/);
-    expect(lanes.match(/\bexecFileSync\(/g)).toHaveLength(2);
+    expect(lanes.match(/\bexecFileSync\(/g)).toHaveLength(3);
     expect(lanes).toContain('execFileSync("/bin/bash", [laneScriptOf(installPath), "init-check", "--parallel", String(n)]');
+    // D175: Loomwright's read-only `parallel-resolve`, the lane count a new run takes (a page start's own check).
+    expect(lanes).toContain('execFileSync("/bin/bash", [laneScriptOf(installPath), "parallel-resolve", ...(flag === undefined ? [] : ["--flag", String(flag)])]');
     // 2026-12-10: one `ps` per pid (it runs on the event loop), reading only a pid's start time and command line.
     expect(lanes).toContain('execFileSync("/bin/ps", [...args], { encoding: "utf8", timeout: PS_TIMEOUT_MS, stdio: ["ignore", "pipe", "ignore"] })');
     expect(lanes).toContain('exec(["-ww", "-o", "lstart=", "-o", "command=", "-p", String(pid)])');

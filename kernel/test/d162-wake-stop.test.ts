@@ -117,7 +117,7 @@ describe("the live L7 sequence (D162)", () => {
 
   it("never holds any owner-decided wake, by its owner: a yes on a step-loop card or a Retry on a run-login card, even carrying the key", () => {
     // D170: the owner's start that joined a live run (`queue_add`) is the owner's own action too.
-    expect([...OWNER_DECIDED_WAKES].sort()).toEqual(["owner_continue", "queue_add", "run_login_card", "run_stall_card", "step_loop_card", "watchdog_card"]);
+    expect([...OWNER_DECIDED_WAKES].sort()).toEqual(["lane_parallel", "owner_continue", "queue_add", "run_login_card", "run_stall_card", "step_loop_card", "watchdog_card"]);
     for (let n = 1; n <= 3; n++) pastWake(n);
     for (const owner of ["step_loop_card", "run_login_card"] as const) {
       const w = requestWake(store, run, { owner, transition: `card ${owner}`, keys: [KEY], reasons: [`the owner's decision on a ${owner}`], now: at(4) });

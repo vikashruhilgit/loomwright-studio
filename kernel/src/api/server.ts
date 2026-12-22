@@ -46,6 +46,8 @@ import { isWaveModeWrite } from "../loomwright/wave-mode.js";
 import { isMergeModeWrite } from "../loomwright/merge-mode.js";
 import { isCleanupModeWrite } from "../loomwright/cleanup-mode.js";
 import { isPathListWrite } from "../loomwright/path-lists.js";
+import { isLaneDefaultWrite } from "../loomwright/lane-default.js";
+import { isLaneParallelWrite } from "../loomwright/lane-parallel.js";
 import { isAiRoutingWrite } from "../loomwright/ai-routing-write.js";
 import { isLaneLimitWrite } from "../automate/lane-slots.js";
 import { isStandingAnswerWrite } from "../approvals/standing-answers.js";
@@ -901,6 +903,18 @@ export async function startApiServer(options: ApiServerOptions, deps: ApiServerD
       // D172: a project's risk path list and append-only file list are the owner's; a kernel-started session may only propose one.
       req.resume();
       send(res, 403, { error: "session_refused", message: "this list is the owner's to set: a session can only propose one" });
+      return;
+    }
+    if (isLaneDefaultWrite(req.method, path) && seenClientOf(req.headers) === "session") {
+      // D175: a project's lanes-at-once default is the owner's; a kernel-started session may only propose a count.
+      req.resume();
+      send(res, 403, { error: "session_refused", message: "the lanes-at-once default is the owner's to set: a session can only propose a value" });
+      return;
+    }
+    if (isLaneParallelWrite(req.method, path) && seenClientOf(req.headers) === "session") {
+      // D175: changing a live run's lanes at once is the owner's; a kernel-started session may only propose a count.
+      req.resume();
+      send(res, 403, { error: "session_refused", message: "changing a run's lanes at once is the owner's: a session can only propose a count" });
       return;
     }
     if (isLaneLimitWrite(req.method, path) && seenClientOf(req.headers) === "session") {

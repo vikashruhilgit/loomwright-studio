@@ -100,7 +100,8 @@ export type RouteOrigin =
   | "d165"
   | "d166"
   | "d172"
-  | "d174";
+  | "d174"
+  | "d175";
 
 export interface ContractRoute {
   readonly method: HttpMethod;
@@ -308,6 +309,7 @@ export const CONTRACT_ROUTES: readonly ContractRoute[] = Object.freeze([
   { method: "POST", path: "/loomwright/workspaces/:id/lanes/guard-off-relaunch", origin: "d156" },
   { method: "POST", path: "/loomwright/workspaces/:id/lanes/network-retry", origin: "d163" },
   { method: "POST", path: "/loomwright/workspaces/:id/lanes/recheck", origin: "d174" },
+  { method: "POST", path: "/loomwright/workspaces/:id/lanes/parallel", origin: "d175" },
   { method: "GET", path: "/loomwright/lane-sessions", origin: "lq8" },
   { method: "GET", path: "/loomwright/lane-sessions/:session/log", origin: "lq8" },
   { method: "GET", path: "/loomwright/workspaces/:id/ready-check", origin: "d61" },
@@ -333,6 +335,9 @@ export const CONTRACT_ROUTES: readonly ContractRoute[] = Object.freeze([
   { method: "PUT", path: "/loomwright/workspaces/:id/risk-paths", origin: "d172" },
   { method: "GET", path: "/loomwright/workspaces/:id/append-files", origin: "d172" },
   { method: "PUT", path: "/loomwright/workspaces/:id/append-files", origin: "d172" },
+  { method: "GET", path: "/loomwright/workspaces/:id/lane-default", origin: "d175" },
+  { method: "PUT", path: "/loomwright/workspaces/:id/lane-default", origin: "d175" },
+  { method: "GET", path: "/loomwright/workspaces/:id/parallel-resolve", origin: "d175" },
   { method: "GET", path: "/loomwright/workspaces/:id/requirements", origin: "d135" },
   { method: "GET", path: "/loomwright/workspaces/:id/requirements/file", origin: "d135" },
   { method: "POST", path: "/loomwright/workspaces/:id/requirements/threads", origin: "d135" },
@@ -2593,6 +2598,7 @@ export interface ContractRouteMap {
   "POST /loomwright/workspaces/:id/lanes/guard-off-relaunch": Route<NoQuery, LaneStopBody, LaneGuardOffResponse>;
   "POST /loomwright/workspaces/:id/lanes/network-retry": Route<NoQuery, LaneStopBody, LaneNetworkRetryResponse>;
   "POST /loomwright/workspaces/:id/lanes/recheck": Route<NoQuery, LaneStopBody, LaneRecheckResponse>;
+  "POST /loomwright/workspaces/:id/lanes/parallel": Route<NoQuery, LaneParallelBody, LaneParallelResponse>;
   "GET /loomwright/lane-sessions": Route<NoQuery, undefined, LaneSessionsResponse>;
   "GET /loomwright/lane-sessions/:session/log": Route<NoQuery, undefined, LaneSessionLogResponse>;
   "GET /loomwright/workspaces/:id/ready-check": Route<NoQuery, undefined, ReadyCheckResponse>;
@@ -2639,6 +2645,9 @@ export interface ContractRouteMap {
   "PUT /loomwright/workspaces/:id/risk-paths": Route<NoQuery, PathListBody, RiskPathsSaveResponse>;
   "GET /loomwright/workspaces/:id/append-files": Route<{ readonly fresh?: "1" }, undefined, AppendFilesResponse>;
   "PUT /loomwright/workspaces/:id/append-files": Route<NoQuery, PathListBody, AppendFilesSaveResponse>;
+  "GET /loomwright/workspaces/:id/lane-default": Route<{ readonly fresh?: "1" }, undefined, LaneDefaultResponse>;
+  "PUT /loomwright/workspaces/:id/lane-default": Route<NoQuery, LaneDefaultBody, LaneDefaultSaveResponse>;
+  "GET /loomwright/workspaces/:id/parallel-resolve": Route<NoQuery, undefined, ParallelResolveResponse>;
   "GET /loomwright/workspaces/:id/requirements": Route<NoQuery, undefined, RequirementsResponse>;
   "GET /loomwright/workspaces/:id/requirements/file": Route<{ readonly path: string; readonly place: RequirementPlace }, undefined, RequirementFileResponse>;
   "POST /loomwright/workspaces/:id/requirements/threads": Route<NoQuery, RequirementThreadStartBody, RequirementTurnResponse>;
@@ -2942,6 +2951,13 @@ export interface LanePageView {
    * read failed (for example `ps` timed out under load): every `kernel_state` is then null, never a guessed "stopped".
    */
   readonly lane_states_read: boolean;
+  /**
+   * D175: the run's lanes at once as Loomwright reads it now and whether the owner's Change is offered (Loomwright's
+   * `automate-lane-parallel`), with why not; absent from an older kernel, null when the count is unread.
+   */
+  readonly lanes_at_once?: LanesAtOnce | null;
+  /** D175: the owner's newest Change of the count and its outcome; absent from an older kernel. */
+  readonly lanes_at_once_last?: LanesAtOnceLast | null;
 }
 
 export interface LanePageResponse {
@@ -2995,6 +3011,40 @@ export interface LaneGuardOffResponse {
   readonly form: "continue" | "resume_run";
   /** Loomwright's `lane-launch: launched <lane> …` line. */
   readonly line: string;
+}
+
+/** D175: a live run's lanes at once and whether the owner's Change is offered (2..10), with why not. */
+export interface LanesAtOnce {
+  readonly value: number;
+  readonly changeable: boolean;
+  readonly why: string | null;
+  readonly min: number;
+  readonly max: number;
+}
+
+/** D175: the owner's newest Change of a run's lanes at once: when, whether Loomwright took it, and its words or why not. */
+export interface LanesAtOnceLast {
+  readonly at: string;
+  readonly ok: boolean;
+  readonly from: number | null;
+  readonly to: number;
+  readonly said: string;
+}
+
+/** `POST …/lanes/parallel`: the owner's Change. 403 from a session. */
+export interface LaneParallelBody {
+  readonly parent_run_id: string;
+  readonly lanes: number;
+}
+
+/** D175: Loomwright changed the count (or it was already that): its line, and whether a raise resumed the coordinator. */
+export interface LaneParallelResponse {
+  readonly ok: true;
+  readonly line: string;
+  readonly from: number | null;
+  readonly to: number;
+  readonly effect: "raised" | "lowered" | "unchanged";
+  readonly wake: string | null;
 }
 
 /** D174: the owner's Re-check of a lane's moved PR: Loomwright's declared re-drain started. */
@@ -5219,6 +5269,55 @@ export type RiskPathsSaveResponse =
 export type AppendFilesSaveResponse =
   | { readonly ok: true; readonly append_files: PathListView }
   | { readonly ok: false; readonly awaiting_approval: true; readonly append_files: PathListView };
+
+/**
+ * D175: the project's lanes-at-once default, Loomwright's owner-only `parallel` key (`kernel/src/loomwright/lane-default.ts`):
+ * `0` not set (a run without --parallel is sequential) or `2`..`10`. `undeclared`: the install has no such key.
+ */
+export type LaneDefaultView =
+  | {
+      readonly state: "available";
+      readonly value: number;
+      readonly source: "profile" | "default";
+      readonly repo: string | null;
+      readonly advisory: string | null;
+      readonly plugin_version: string;
+    }
+  | { readonly state: "reading"; readonly plugin_version: string | null }
+  | { readonly state: "absent"; readonly why: string; readonly plugin_version: string | null }
+  | { readonly state: "undeclared"; readonly why: string; readonly plugin_version: string | null };
+
+/** `GET /loomwright/workspaces/:id/lane-default` (`?fresh=1`: read it again now), with the wave switch it applies under. */
+export interface LaneDefaultResponse {
+  readonly workspace_id: number;
+  readonly parallel: LaneDefaultView;
+  readonly wave: WaveModeView;
+}
+
+/** `PUT …/lane-default`: the owner's Save, through `automation-profile.set`. 403 from a session. */
+export interface LaneDefaultBody {
+  readonly value: number;
+}
+
+/** 200 saved; 202 held on an Approvals card (nothing saved yet), as for the path lists. */
+export type LaneDefaultSaveResponse =
+  | { readonly ok: true; readonly parallel: LaneDefaultView }
+  | { readonly ok: false; readonly awaiting_approval: true; readonly parallel: LaneDefaultView };
+
+/**
+ * D175: the Start page's Parallel prefill, Loomwright's `parallel-resolve` in the checkout: `profile` the project's
+ * default N; `none` no lanes (Loomwright's why); `unsupported` an install before 18.34.0; `unreadable` its answer failed.
+ */
+export type ParallelPrefill =
+  | { readonly state: "profile"; readonly value: number }
+  | { readonly state: "none"; readonly why: string }
+  | { readonly state: "unsupported" }
+  | { readonly state: "unreadable"; readonly why: string };
+
+export interface ParallelResolveResponse {
+  readonly workspace_id: number;
+  readonly prefill: ParallelPrefill;
+}
 
 /** D147: one pipeline seat as Loomwright resolves it for this repo (`kernel/src/loomwright/ai-routing.ts`). */
 export interface RoutingSeat {
