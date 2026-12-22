@@ -26,6 +26,14 @@
 // connection starts on the form. The choice is a view of this one panel, so the
 // focus trap, Escape and the focus return to the opener are the same throughout.
 //
+// Reconnect (D176). Each App setup creates a new App and Disconnect only forgets the key, so the App stays on
+// GitHub. When the kernel knows the App a Disconnect left (`previous_app_slug`), the choice offers "Reconnect
+// <slug>" first, and says that "Install GitHub App" creates another App and leaves that one on GitHub. Reconnect
+// asks for a new private key: GitHub never hands back an existing one, so the owner generates one on the App's page
+// and chooses the downloaded file here. The file input is UNCONTROLLED like the token field: its text is read in the
+// submit handler only, the input is emptied before the request, and the text leaves this module in one call,
+// `reconnectApp`. Only whether a file is chosen is state.
+//
 // Phases (the mockup's `S.sheet`): blank, connecting (field disabled and
 // empty, "Checking with GitHub…", button busy), then a refusal shown inline
 // (`invalid`, `write`, `permissions_unknown`, or the kernel's own message) with the field empty again
@@ -37,11 +45,16 @@ import { Button } from "../../components/Button/Button";
 import "../../components/Dialog/Dialog.css";
 import { useModalFocus } from "../../components/Dialog/useModalFocus";
 import "../../components/Input/Input.css";
-import { connectGithub } from "./actions";
-import { INTEGRATIONS_TEST_IDS as IDS, type Refusal, refusalOf } from "./model";
+import { connectGithub, reconnectApp } from "./actions";
+import { appInstallUrl, appPageUrl } from "./app-setup";
+import { INTEGRATIONS_TEST_IDS as IDS, type Refusal, refusalOf, replyText } from "./model";
+import { ExternalLink } from "./parts";
 import "./integrations.css";
 
-type SheetStep = "choice" | "token";
+type SheetStep = "choice" | "token" | "reconnect";
+
+/** A private key file is a few KB; a bigger file is not one, and is never read. */
+const MAX_KEY_FILE_BYTES = 16 * 1024;
 
 /** Where the owner creates the token. The main process denies every window open, so it is shown as text to copy, not a link. */
 export const TOKEN_PAGE = "github.com/settings/personal-access-tokens/new";
@@ -72,6 +85,8 @@ export interface ConnectSheetProps {
   readonly inFlight?: MutableRefObject<boolean>;
   /** The kernel answered the token (yes or no), whether or not the sheet is still open. */
   readonly onSettled?: () => void;
+  /** D176: the App a Disconnect left on GitHub (a well-formed slug), offered as "Reconnect" on the choice. */
+  readonly previousApp?: string | undefined;
 }
 
 type SheetPhase = { readonly kind: "blank" } | { readonly kind: "connecting" } | { readonly kind: "refused"; readonly refusal: Refusal };
@@ -121,7 +136,10 @@ function KeyGlyph() {
   );
 }
 
-export function ConnectSheet({ api, mode, choice = false, offline = false, onChooseApp, expired = false, onClose, onConnected, onBusyChange, inFlight: screenInFlight, onSettled }: ConnectSheetProps) {
+/** What the reconnect form shows after a try: the kernel's refusal code and its fixed sentence. */
+type ReconnectPhase = { readonly kind: "blank" } | { readonly kind: "sending" } | { readonly kind: "refused"; readonly code: string | undefined; readonly text: string };
+
+export function ConnectSheet({ api, mode, choice = false, offline = false, onChooseApp, expired = false, onClose, onConnected, onBusyChange, inFlight: screenInFlight, onSettled, previousApp }: ConnectSheetProps) {
   const ids = useId();
   const titleId = `${ids}-title`;
   const descId = `${ids}-desc`;
@@ -144,6 +162,10 @@ export function ConnectSheet({ api, mode, choice = false, offline = false, onCho
   const [step, setStep] = useState<SheetStep>(choice ? "choice" : "token");
   const appRef = useRef<HTMLButtonElement>(null);
   const tokenCardRef = useRef<HTMLButtonElement>(null);
+  const reconnectRef = useRef<HTMLButtonElement>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const [fileChosen, setFileChosen] = useState(false);
+  const [reconnectPhase, setReconnectPhase] = useState<ReconnectPhase>({ kind: "blank" });
 
   // The handlers the document listener and the late answer read: the latest props, never stale ones.
   const latest = useRef({ onClose, onConnected, onBusyChange, onSettled, onChooseApp });
@@ -169,7 +191,8 @@ export function ConnectSheet({ api, mode, choice = false, offline = false, onCho
   // On the choice, the suggested card does (the token card when the App is off).
   const phaseKind = phase.kind;
   useEffect(() => {
-    if (step === "choice") (appRef.current !== null && !appRef.current.disabled ? appRef.current : tokenCardRef.current)?.focus();
+    if (step === "choice") (reconnectRef.current !== null && !reconnectRef.current.disabled ? reconnectRef.current : appRef.current !== null && !appRef.current.disabled ? appRef.current : tokenCardRef.current)?.focus();
+    else if (step === "reconnect") fileRef.current?.focus();
     else if (phaseKind === "connecting") cancelRef.current?.focus();
     else inputRef.current?.focus();
   }, [phaseKind, step]);
@@ -198,6 +221,45 @@ export function ConnectSheet({ api, mode, choice = false, offline = false, onCho
     if (mounted.current) setPhase({ kind: "refused", refusal: refusalOf(reply) });
   };
 
+  /** Reconnect: the chosen key file's text, read here only, sent once; the input is emptied before the request. */
+  const submitReconnect = async () => {
+    const input = fileRef.current;
+    if (input === null || inFlight.current || offline) return;
+    const file = input.files?.[0];
+    if (file === undefined) return;
+    if (file.size > MAX_KEY_FILE_BYTES) {
+      input.value = "";
+      setFileChosen(false);
+      setReconnectPhase({ kind: "refused", code: "key_invalid", text: "That file is too big to be a GitHub App private key." });
+      return;
+    }
+    let key: string;
+    try {
+      key = await file.text();
+    } catch {
+      key = "";
+    }
+    input.value = "";
+    setFileChosen(false);
+    if (key.trim() === "") {
+      setReconnectPhase({ kind: "refused", code: "key_invalid", text: "Studio couldn't read that file." });
+      return;
+    }
+    inFlight.current = true;
+    setReconnectPhase({ kind: "sending" });
+    latest.current.onBusyChange?.(true);
+    const reply = await reconnectApp(api, key);
+    inFlight.current = false;
+    latest.current.onSettled?.();
+    if (mounted.current) latest.current.onBusyChange?.(false);
+    if (reply.kind === "ok") {
+      latest.current.onConnected();
+      if (mounted.current) latest.current.onClose();
+      return;
+    }
+    if (mounted.current) setReconnectPhase({ kind: "refused", code: reply.kind === "refused" ? reply.error : undefined, text: replyText(reply) });
+  };
+
   const onFieldKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
     if (event.key === "Enter" && !event.nativeEvent.isComposing) {
       event.preventDefault();
@@ -210,6 +272,85 @@ export function ConnectSheet({ api, mode, choice = false, offline = false, onCho
   const placeholder = connecting ? "Checking with GitHub…" : refusal !== undefined ? "Paste the changed or new token" : "github_pat_…";
   const replaceSentence = mode === "replace" ? (expired ? " The new token replaces the expired one once it passes the check." : " The current token stays in use until the new one passes the check.") : "";
 
+  if (step === "reconnect" && previousApp !== undefined) {
+    const sending = reconnectPhase.kind === "sending";
+    const refused = reconnectPhase.kind === "refused" ? reconnectPhase : undefined;
+    const pageUrl = appPageUrl(previousApp);
+    const installUrl = appInstallUrl(previousApp);
+    return createPortal(
+      <div className="dialog-overlay" data-state="open">
+        <div ref={panelRef} className="dialog-panel integrations-sheet" data-wide="true" role="dialog" aria-modal="true" aria-labelledby={titleId} aria-describedby={descId} tabIndex={-1} data-testid={IDS.reconnect}>
+          <h2 className="dialog-title" id={titleId}>
+            {`Reconnect ${previousApp}`}
+          </h2>
+          <div className="dialog-description" id={descId}>
+            <p>{`Studio uses ${previousApp} again instead of creating another App. GitHub never hands back a key it already gave, so this takes a new private key for it.`}</p>
+          </div>
+          <ol className="integrations-steps">
+            <li>
+              Open the App's page on GitHub. Under <b>Private keys</b>, choose <b>Generate a private key</b>. GitHub downloads a <span className="integrations-mono">.pem</span> file.
+            </li>
+            <li>Choose that file below. Studio reads it once and hands it to the kernel, which keeps it in the macOS Keychain.</li>
+            <li>Then delete the downloaded file. Studio doesn't need it again.</li>
+          </ol>
+          {pageUrl === undefined ? null : (
+            <div className="integrations-links">
+              <ExternalLink api={api} url={pageUrl} testId={IDS.reconnectAppPage}>
+                {`Open ${previousApp} on GitHub`}
+              </ExternalLink>
+            </div>
+          )}
+          <form
+            className="field-group"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void submitReconnect();
+            }}
+          >
+            <label className="field-label" htmlFor={`${ids}-key`}>
+              Private key file
+            </label>
+            <input
+              ref={fileRef}
+              id={`${ids}-key`}
+              type="file"
+              accept=".pem"
+              disabled={sending}
+              aria-describedby={`${ids}-key-hint`}
+              data-testid={IDS.reconnectFile}
+              onChange={(event) => setFileChosen((event.currentTarget.files?.length ?? 0) > 0)}
+            />
+            <div className="field-hint" id={`${ids}-key-hint`}>
+              {sending ? "Sent to the kernel; checking the key with GitHub…" : "The key stays out of view: Studio never shows it, and the file choice clears the moment you press Reconnect."}
+            </div>
+          </form>
+          {refused === undefined ? null : (
+            <div className="integrations-refusal" role="alert" data-testid={IDS.reconnectError}>
+              <p>{refused.text}</p>
+              {refused.code === "app_not_installed" && installUrl !== undefined ? (
+                <ExternalLink api={api} url={installUrl} testId={IDS.reconnectInstall}>
+                  Open the App's install page
+                </ExternalLink>
+              ) : null}
+            </div>
+          )}
+          <p className="integrations-sr-only" role="status">
+            {sending ? "Checking the key with GitHub…" : ""}
+          </p>
+          <div className="dialog-actions">
+            <Button variant="secondary" disabled={sending} onClick={() => setStep("choice")} data-testid={IDS.reconnectBack}>
+              Back
+            </Button>
+            <Button variant="primary" loading={sending} disabled={offline || (!sending && !fileChosen)} title={offline ? "Needs the kernel" : undefined} onClick={() => void submitReconnect()} data-testid={IDS.reconnectSubmit}>
+              {sending ? "Reconnecting" : "Reconnect"}
+            </Button>
+          </div>
+        </div>
+      </div>,
+      document.body,
+    );
+  }
+
   if (step === "choice") {
     return createPortal(
       <div className="dialog-overlay" data-state="open">
@@ -221,16 +362,34 @@ export function ConnectSheet({ api, mode, choice = false, offline = false, onCho
             <p>Choose how Studio gets read access to your repos. Either way it only reads: it can't comment, push or merge.</p>
           </div>
           <div className="integrations-opts">
-            <button ref={appRef} type="button" className="integrations-option" data-suggested="true" disabled={offline} title={offline ? "Needs the kernel" : undefined} onClick={() => latest.current.onChooseApp?.()} data-testid={IDS.choiceApp}>
+            {previousApp === undefined ? null : (
+              <button ref={reconnectRef} type="button" className="integrations-option" data-suggested="true" disabled={offline} title={offline ? "Needs the kernel" : undefined} onClick={() => setStep("reconnect")} data-testid={IDS.choiceReconnect}>
+                <ShieldGlyph />
+                <span className="integrations-option-text">
+                  <span className="integrations-option-head">
+                    <span className="integrations-option-name">{`Reconnect ${previousApp}`}</span>
+                    <span className="integrations-badge" data-tone="neutral">
+                      Suggested
+                    </span>
+                  </span>
+                  <span className="integrations-cap">The App you disconnected is still on GitHub. Reconnect it with a new private key you generate on its page: no new App.</span>
+                </span>
+              </button>
+            )}
+            <button ref={appRef} type="button" className="integrations-option" data-suggested={previousApp === undefined ? "true" : undefined} disabled={offline} title={offline ? "Needs the kernel" : undefined} onClick={() => latest.current.onChooseApp?.()} data-testid={IDS.choiceApp}>
               <ShieldGlyph />
               <span className="integrations-option-text">
                 <span className="integrations-option-head">
-                  <span className="integrations-option-name">Install GitHub App</span>
-                  <span className="integrations-badge" data-tone="neutral">
-                    Suggested
-                  </span>
+                  <span className="integrations-option-name">{previousApp === undefined ? "Install GitHub App" : "Set up a new GitHub App"}</span>
+                  {previousApp === undefined ? (
+                    <span className="integrations-badge" data-tone="neutral">
+                      Suggested
+                    </span>
+                  ) : null}
                 </span>
-                <span className="integrations-cap">GitHub opens in your browser. You click Create, then pick the repos and click Install. Permissions are checked by GitHub, and access renews itself.</span>
+                <span className="integrations-cap">
+                  {`GitHub opens in your browser. You click Create, then pick the repos and click Install. Permissions are checked by GitHub, and access renews itself.${previousApp === undefined ? "" : ` This creates a new App; ${previousApp} stays on GitHub until you delete it there.`}`}
+                </span>
               </span>
             </button>
             <button ref={tokenCardRef} type="button" className="integrations-option" onClick={() => setStep("token")} data-testid={IDS.choiceToken}>

@@ -740,3 +740,34 @@
 .integrations-box[aria-label="Ways to go on"] .integrations-links {
   align-items: flex-end;
 }
+/* D176: the saved workspaces' repos the GitHub App can't reach, each with the owner's next step on GitHub. */
+.integrations-reach {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin-top: var(--space-4);
+  text-align: left;
+}
+.integrations-reach h3 {
+  margin: 0;
+  font-size: var(--type-body-strong-size);
+}
+.integrations-reach-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.integrations-reach-item {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-sm);
+}
+.integrations-reach-item p {
+  margin: 0;
+}

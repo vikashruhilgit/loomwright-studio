@@ -771,6 +771,25 @@ export async function mintInstallationToken(
   }
 }
 
+/**
+ * D176: `GET /app` with the App's JWT: the App's current slug and name as GitHub has them now (an owner may rename the
+ * App on GitHub, which changes its slug). `undefined` for any failure or an answer off shape. Never throws.
+ */
+export async function getAppIdentity(jwt: string, deps: RequestDeps = {}): Promise<{ readonly slug: string; readonly name: string } | undefined> {
+  try {
+    if (!isAppJwtShape(jwt)) return undefined;
+    const answer = await sendRequest(deps, "GET", "/app", "application/vnd.github+json", deps.maxBodyBytes ?? GITHUB_DEFAULT_MAX_BODY_BYTES, jwt);
+    if (answer.kind === "failure" || answer.over) return undefined;
+    const body = record(JSON.parse(Buffer.from(answer.body).toString("utf8")) as unknown);
+    const slug = str(body["slug"]);
+    const name = str(body["name"]);
+    if (!/^[a-z0-9][a-z0-9-]{0,99}$/.test(slug) || name === "" || name.length > 200) return undefined;
+    return { slug, name };
+  } catch {
+    return undefined;
+  }
+}
+
 /** The result of `convertManifest`: the App's non-secret fields and its `pem`, or why there are none. */
 export type ManifestConversionResult =
   | { readonly ok: true; readonly conversion: GitHubAppConversion; readonly pem: string }

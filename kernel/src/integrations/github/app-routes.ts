@@ -10,6 +10,7 @@
 //   GET  /connectors/github/app/start         the page that posts the manifest to github.com
 //   GET  /connectors/github/app/return        GitHub's redirect_url, after Create
 //   GET  /connectors/github/app/installed     GitHub's setup_url, after Install
+//   POST /connectors/github/app/reconnect     {key}: reconnect the App a Disconnect left on GitHub (D176, `app-reconnect.ts`)
 //
 // The port defaults to `githubAppPort` (`app-port.ts`), which the tokens item
 // fills in place; tests pass a fake port to `githubAppRoutes`.
@@ -20,12 +21,14 @@
 import type { ContributedRoute } from "../../features/contribution.js";
 import type { IntegrationsPart } from "../types.js";
 import { githubAppPort } from "./app-port.js";
+import { githubAppReconnectRoutes } from "./app-reconnect.js";
 import { createGitHubAppSetup } from "./app-setup.js";
 import type { GitHubAppSetupDeps } from "./app-setup.js";
 
-/** The five routes, over one setup window (each call builds its own). */
+/** The five setup routes, over one setup window (each call builds its own), and the reconnect route over the same port. */
 export function githubAppRoutes(deps: Partial<GitHubAppSetupDeps> = {}): readonly ContributedRoute[] {
-  return createGitHubAppSetup({ ...deps, port: deps.port ?? githubAppPort }).routes;
+  const full = { ...deps, port: deps.port ?? githubAppPort };
+  return Object.freeze([...createGitHubAppSetup(full).routes, ...githubAppReconnectRoutes(full)]);
 }
 
 export const githubAppRoutesPart: IntegrationsPart = Object.freeze({

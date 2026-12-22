@@ -85,6 +85,7 @@ export type RouteOrigin =
   | "d116"
   | "d119"
   | "d120"
+  | "d176"
   | "d121"
   | "d123"
   | "d133"
@@ -217,6 +218,7 @@ export const CONTRACT_ROUTES: readonly ContractRoute[] = Object.freeze([
   { method: "GET", path: "/drafts/:id", origin: "p6-item-07" },
   { method: "POST", path: "/connectors/github/app/setup", origin: "github-app" },
   { method: "POST", path: "/connectors/github/app/setup/cancel", origin: "github-app" },
+  { method: "POST", path: "/connectors/github/app/reconnect", origin: "d176" },
   { method: "GET", path: "/tasks", origin: "p7-item-03" },
   { method: "GET", path: "/tasks/:kind/:id", origin: "p7-item-03" },
   { method: "GET", path: "/playbooks/:id/runs", origin: "p7-item-04" },
@@ -1523,6 +1525,10 @@ export interface Connector {
   readonly app_slug?: string | null;
   /** The App installation's id, for `method: "app"`; `null` or absent otherwise. */
   readonly installation_id?: number | null;
+  /** D176: the GitHub App a Disconnect left on GitHub, until an install lands; `null` or absent when none is known. */
+  readonly previous_app_slug?: string | null;
+  /** D176: whether that App can be reconnected (the kernel kept its id); `false` or absent means link it for deletion only. */
+  readonly previous_app_reconnectable?: boolean;
   /** The repos the token reaches, as `owner/name`, from the last check. */
   readonly reachable_repos: readonly string[] | null;
   readonly expires_at: IsoTime | null;
@@ -2387,6 +2393,25 @@ export interface RepoPolicy {
 /** `GET /repos/policy`: every reached repo with its detection and set policy. */
 export interface RepoPoliciesResponse {
   readonly repos: readonly RepoPolicy[];
+  /** D176: each saved workspace's repo the GitHub App in use does not reach; absent from a kernel before D176. */
+  readonly unreached?: readonly UnreachedRepo[];
+}
+
+/**
+ * D176: a saved workspace's repo the GitHub App does not reach. `same_account`: its owner is the installation's
+ * account (`true`), another account or org (`false`), or not known (`null`).
+ */
+export interface UnreachedRepo {
+  readonly repo: string;
+  readonly same_account: boolean | null;
+}
+
+/**
+ * `POST /connectors/github/app/reconnect` (D176): the text of the private key file the owner generated on the
+ * previous App's page. Sent by the main process straight to the kernel and never logged; the answer never echoes it.
+ */
+export interface GitHubAppReconnectBody {
+  readonly key: string;
 }
 
 /** `POST /repos/policy/:owner/:repo` (item 08): sets the repo's policy; the owner's, never an agent's. */
@@ -2508,6 +2533,7 @@ export interface ContractRouteMap {
   "GET /drafts/:id": Route<NoQuery, undefined, DraftDetailResponse>;
   "POST /connectors/github/app/setup": Route<NoQuery, undefined, GitHubAppSetupResponse>;
   "POST /connectors/github/app/setup/cancel": Route<NoQuery, undefined, GitHubAppSetupCancelResponse>;
+  "POST /connectors/github/app/reconnect": Route<NoQuery, GitHubAppReconnectBody, ConnectorChangeResponse>;
   "GET /tasks": Route<TasksQuery, undefined, TasksResponse>;
   "GET /tasks/:kind/:id": Route<NoQuery, undefined, TaskHistoryResponse>;
   "GET /playbooks/:id/runs": Route<PlaybookRunsQuery, undefined, PlaybookRunsResponse>;

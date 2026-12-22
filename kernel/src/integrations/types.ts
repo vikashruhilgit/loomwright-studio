@@ -81,6 +81,10 @@ export interface ConnectorRow {
   readonly app_slug?: string | null;
   /** The installation's id, for `method: app` (migration 19); null or absent otherwise. */
   readonly installation_id?: number | null;
+  /** D176: the App a Disconnect left on GitHub (migration 47); null or absent when none is known. */
+  readonly previous_app_slug?: string | null;
+  /** D176: that App's id (migration 47), for Reconnect's JWT; null or absent when unknown. */
+  readonly previous_app_id?: number | null;
   readonly created_at: string;
   readonly updated_at: string;
 }

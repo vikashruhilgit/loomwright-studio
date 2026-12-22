@@ -559,7 +559,7 @@ describe("POST /repos/policy/:owner/:repo (AC6)", () => {
 describe("GET /repos/policy", () => {
   it("is empty with nothing reached and no rows", async () => {
     const res = await list();
-    expect(res).toEqual({ status: 200, body: { repos: [] } });
+    expect(res).toEqual({ status: 200, body: { repos: [], unreached: [] } });
   });
 
   it("is the union of the connector's reachable repos and the stored rows, sorted, each with detected, proposal and the set policy; it makes no GitHub call", async () => {

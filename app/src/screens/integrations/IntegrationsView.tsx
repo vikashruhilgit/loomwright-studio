@@ -233,7 +233,19 @@ function ListPane({ view, connecting, now, rowRef, setup, switching, selected, o
   );
 }
 
-function EmptyDetail({ offline, onConnect }: { readonly offline: boolean; readonly onConnect: () => void }) {
+function EmptyDetail({
+  api,
+  offline,
+  previousApp,
+  reconnectable,
+  onConnect,
+}: {
+  readonly api: StudioBridge;
+  readonly offline: boolean;
+  readonly previousApp: string | undefined;
+  readonly reconnectable: boolean;
+  readonly onConnect: () => void;
+}) {
   return (
     <div className="integrations-detail" data-testid={IDS.detail} data-state="none">
       <div className="integrations-empty" data-testid={IDS.empty}>
@@ -242,6 +254,12 @@ function EmptyDetail({ offline, onConnect }: { readonly offline: boolean; readon
         <Button variant="primary" disabled={offline} title={offline ? "Needs the kernel" : undefined} onClick={onConnect} data-testid={IDS.emptyConnect}>
           Connect GitHub
         </Button>
+        {previousApp === undefined ? null : (
+          <div data-testid={IDS.emptyLeftApp}>
+            <p className="integrations-cap">{`${previousApp}, the App you disconnected, is still on GitHub. ${reconnectable ? "Connect GitHub offers to reconnect it. " : "Studio can't reconnect it (it didn't keep the App's id), so Connect GitHub sets up a new App. "}If you won't use it again, delete it on its page (Advanced, then Delete GitHub App).`}</p>
+            <AppsPageLink api={api} slug={previousApp} />
+          </div>
+        )}
       </div>
     </div>
   );
@@ -692,6 +710,10 @@ export function IntegrationsView({ api, registry = commandRegistry }: Integratio
   );
 
   const row = view.row;
+  // D176: the App a Disconnect left on GitHub. Read from the raw row: `view.row` is undefined once nothing is connected.
+  const previousApp = slugOf(githubRow(read.lastOk)?.previous_app_slug);
+  // Reconnect is offered only when the kernel can do it (it kept the App's id); otherwise the App is named for deletion only.
+  const reconnectable = previousApp !== undefined && githubRow(read.lastOk)?.previous_app_reconnectable === true;
   // The refreshed repos stand until a newer connectors answer lands (which carries the kernel's own copy).
   const repos: RepoList = override !== undefined && override.basis === read.latest ? override : { repos: row?.reachable_repos ?? [], verifiedAt: row?.verified_at ?? null };
   const roster = agents?.data?.agents;
@@ -701,10 +723,11 @@ export function IntegrationsView({ api, registry = commandRegistry }: Integratio
   let githubDetail: ReactNode;
   if (view.phase === "loading") githubDetail = <UnknownDetail loading />;
   else if (unknownNoData) githubDetail = <UnknownDetail loading={false} />;
-  else if (row === undefined) githubDetail = <EmptyDetail offline={offline} onConnect={() => openSheet("connect")} />;
+  else if (row === undefined) githubDetail = <EmptyDetail api={api} offline={offline} previousApp={previousApp} reconnectable={reconnectable} onConnect={() => openSheet("connect")} />;
   else if (appInUse)
     githubDetail = (
       <AppDetail
+        api={api}
         view={view}
         row={row}
         repos={repos}
@@ -761,7 +784,7 @@ export function IntegrationsView({ api, registry = commandRegistry }: Integratio
     ) : selected === "telegram" ? (
       <TelegramPane api={api} read={telegram.read} offline={offline} refetch={telegram.refetch} replace={telegram.replace} />
     ) : selected === "policy" ? (
-      <RepoPolicyPane api={api} read={policies.read} offline={offline} now={now} onUpdated={policies.replace} />
+      <RepoPolicyPane api={api} read={policies.read} offline={offline} now={now} onUpdated={policies.replace} github={row} />
     ) : (
       githubDetail
     );
@@ -795,6 +818,7 @@ export function IntegrationsView({ api, registry = commandRegistry }: Integratio
           choice={sheet.choice}
           offline={offline}
           onChooseApp={startApp}
+          previousApp={reconnectable ? previousApp : undefined}
           expired={view.state === "expired"}
           onClose={() => setSheet(undefined)}
           onConnected={() => {
@@ -830,7 +854,9 @@ export function IntegrationsView({ api, registry = commandRegistry }: Integratio
           cancelLabel="Cancel"
           onCancel={() => setConfirming(false)}
         >
-          <p className="integrations-flush" data-testid={IDS.appConfirm}>Studio can&apos;t remove the App from GitHub. That part stays yours:</p>
+          <p className="integrations-flush" data-testid={IDS.appConfirm}>
+            {`Disconnect only forgets the key: ${slugOf(row?.app_slug) ?? "the App"} stays on GitHub, and Connect can reconnect it later instead of creating another App. Studio can't remove the App from GitHub. That part stays yours:`}
+          </p>
           <ul className="integrations-steps">
             <li>
               <b>Uninstall</b> it, to end its access to your repos.

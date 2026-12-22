@@ -73,7 +73,7 @@ describe("the GitHub pages, refused", () => {
     ["a bare apps page", "https://github.com/settings/apps"],
     ["a bare apps page with a slash", "https://github.com/settings/apps/"],
     ["another settings page", "https://github.com/settings/tokens"],
-    ["an installations sub-path", "https://github.com/settings/installations/123"],
+    ["an installations sub-path under an id", "https://github.com/settings/installations/123/repos"],
     ["an installations trailing slash", "https://github.com/settings/installations/"],
     ["an installations query", "https://github.com/settings/installations?x=1"],
     ["plain http", "http://github.com/settings/installations"],
@@ -347,5 +347,34 @@ describe("D77 build 3: Telegram", () => {
       const state = rememberKernelUrl(NO_KERNEL_URLS, p.request, p.result, NOW);
       expect(state.pairing ?? null).toBeNull();
     }
+  });
+});
+
+describe("D176: the owner's App steps on GitHub", () => {
+  const allowed = [
+    "https://github.com/settings/apps/loomwright-studio-b92b3c/advanced",
+    "https://github.com/apps/loomwright-studio-b92b3c/installations/new",
+    "https://github.com/settings/installations/180170670",
+  ];
+  it.each(allowed)("allows %s", (url) => {
+    expect(isAllowedExternal(url, PORT)).toBe(true);
+  });
+
+  const refused: [string, string][] = [
+    ["an Advanced page with an upper-case slug", "https://github.com/settings/apps/App/advanced"],
+    ["another App settings tab", "https://github.com/settings/apps/app/permissions"],
+    ["an Advanced page with a trailing slash", "https://github.com/settings/apps/app/advanced/"],
+    ["an install page with a query", "https://github.com/apps/app/installations/new?state=x"],
+    ["an install page for a bad slug", "https://github.com/apps/-app/installations/new"],
+    ["the App's public page", "https://github.com/apps/app"],
+    ["another installations path", "https://github.com/apps/app/installations/select_target"],
+    ["an installation id of zero", "https://github.com/settings/installations/0"],
+    ["an installation id with letters", "https://github.com/settings/installations/12a"],
+    ["an installation id with a sub-page", "https://github.com/settings/installations/12/edit"],
+    ["an encoded slash in the id", "https://github.com/settings/installations/1%2F2"],
+    ["another host", "https://github.example.com/settings/installations/12"],
+  ];
+  it.each(refused)("refuses %s", (_name, url) => {
+    expect(isAllowedExternal(url, PORT)).toBe(false);
   });
 });

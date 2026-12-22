@@ -280,10 +280,19 @@ describe("the start page (AC2)", () => {
     expect(page.text).not.toContain("read-only");
     expect(manifest["default_events"]).toEqual([]);
     expect(manifest["public"]).toBe(false);
-    expect(manifest["name"]).toMatch(/^loomwright-studio-[0-9a-f]{6}$/);
+    // D176: nothing was connected in this store, so no login is known: the bare prefix, no random suffix.
+    expect(manifest["name"]).toBe("lw-studio");
+    expect(page.text).toContain("If GitHub says the name is taken, change it on GitHub's page");
     expect(manifest["redirect_url"]).toBe(`${f.origin}${RETURN}`);
     expect(manifest["setup_url"]).toBe(`${f.origin}${INSTALLED}`);
     expect(new URL(manifest["redirect_url"] as string).port).toBe(String(f.api.port));
+  });
+
+  it("names the App lw-studio-<login> from the connector's known account (D176)", async () => {
+    env.store.prepare("INSERT INTO connectors (kind, status, method, account_login, created_at, updated_at) VALUES ('github', 'disconnected', 'app', 'Octo-Owner', 't', 't')").run();
+    const f = await flow(fakePort().port, fakeGitHub());
+    const { startState } = await f.open();
+    expect(formOf(await f.startPage(startState)).manifest["name"]).toBe("lw-studio-octo-owner");
   });
 
   it("builds its return addresses from the server's address, never the Host header", async () => {
@@ -304,7 +313,7 @@ describe("the start page (AC2)", () => {
     expect(manifest["setup_url"]).toBe(`${f.origin}${INSTALLED}`);
   });
 
-  it("draws a different app name on each load, and does not echo the start state", async () => {
+  it("gives the same readable app name on each load (D176: no random suffix), and does not echo the start state", async () => {
     const f = await flow(fakePort().port, fakeGitHub());
     const { startState } = await f.open();
     const names = new Set<unknown>();
@@ -313,7 +322,7 @@ describe("the start page (AC2)", () => {
       expect(page.text).not.toContain(startState);
       names.add(formOf(page).manifest["name"]);
     }
-    expect(names.size).toBeGreaterThan(1);
+    expect([...names]).toEqual(["lw-studio"]);
   });
 
   it("calls nothing on GitHub or the port and writes nothing", async () => {
@@ -978,9 +987,9 @@ describe("the shipped routes", () => {
   // The shipped port is real (`app-port.ts`) and its default Keychain is the
   // real one, so no setup is driven through it here: the flow is pinned above
   // over a fake port, and the port in `integrations-github-app-port.test.ts`.
-  it("are the five routes, the three browser ones without the token", () => {
+  it("are the five routes and the reconnect (D176), the three browser ones without the token", () => {
     const routes = githubAppRoutes();
-    expect(routes.map((r) => `${r.method} ${r.path}`)).toEqual([`POST ${SETUP}`, `POST ${CANCEL}`, `GET ${START}`, `GET ${RETURN}`, `GET ${INSTALLED}`]);
+    expect(routes.map((r) => `${r.method} ${r.path}`)).toEqual([`POST ${SETUP}`, `POST ${CANCEL}`, `GET ${START}`, `GET ${RETURN}`, `GET ${INSTALLED}`, "POST /connectors/github/app/reconnect"]);
     expect(routes.filter((r) => r.unauthenticated === true).map((r) => r.path)).toEqual([START, RETURN, INSTALLED]);
   });
 });

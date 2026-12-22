@@ -13,7 +13,7 @@
 // Everything read from an event or a refusal body is untrusted: the `refused`
 // field is only ever checked against the closed list, `app_slug` against the
 // slug shape the open-external allowlist uses, and nothing here builds markup.
-import type { ApiError, Connector, EventFrame, GitHubAppSetupRefusal, TruncatedEventFrame } from "../../api/contract";
+import type { ApiError, Connector, EventFrame, GitHubAppSetupRefusal, TruncatedEventFrame, UnreachedRepo } from "../../api/contract";
 import { type Reply, type RowDot, writePermissionsOf } from "./model";
 
 // ---- Outcomes ---------------------------------------------------------------------------------
@@ -147,6 +147,57 @@ export const GITHUB_APPS_TEXT = "github.com/settings/apps";
 export function appPageUrl(slug: unknown): string | undefined {
   const valid = slugOf(slug);
   return valid === undefined ? undefined : `https://github.com/settings/apps/${valid}`;
+}
+
+// ---- Reaching more repos, and the App left on GitHub (D176) ------------------------------------------
+
+/** The App's install page, `https://github.com/apps/<slug>/installations/new`: pick an account and its repos. */
+export function appInstallUrl(slug: unknown): string | undefined {
+  const valid = slugOf(slug);
+  return valid === undefined ? undefined : `https://github.com/apps/${valid}/installations/new`;
+}
+
+/** The App's Advanced page, `https://github.com/settings/apps/<slug>/advanced`: Make public, and Delete. */
+export function appAdvancedUrl(slug: unknown): string | undefined {
+  const valid = slugOf(slug);
+  return valid === undefined ? undefined : `https://github.com/settings/apps/${valid}/advanced`;
+}
+
+/** An installation's configure page on a personal account, `https://github.com/settings/installations/<id>`: its repo access. */
+export function installationUrl(id: unknown): string | undefined {
+  return typeof id === "number" && Number.isSafeInteger(id) && id > 0 ? `https://github.com/settings/installations/${id}` : undefined;
+}
+
+/** The App's permissions as GitHub reports them, as words ("pull requests: write"), sorted; `[]` when unknown. */
+export function permissionWords(permissions: Readonly<Record<string, string>> | null | undefined): readonly string[] {
+  if (permissions === null || permissions === undefined || typeof permissions !== "object") return [];
+  return Object.entries(permissions)
+    .filter(([name, level]) => typeof level === "string" && /^[a-z_]{1,60}$/.test(name) && /^[a-z]{1,10}$/.test(level))
+    .map(([name, level]) => `${name.replace(/_/g, " ")}: ${level}`)
+    .sort();
+}
+
+/**
+ * What the owner does on GitHub so the App reaches a saved workspace's repo (D176). Studio never installs the App or
+ * changes its visibility; each kind is the owner's step, with the links built from the connector's own row.
+ *   `same_account`  add the repo to the installation (its configure page, else the install page)
+ *   `other_account` make the App public on its Advanced page, then install it on `owner` (that account's owner approves)
+ *   `unknown`       Studio cannot tell the installation's account: open the install page
+ */
+export type ReachStep =
+  | { readonly kind: "same_account"; readonly repo: string; readonly url: string | undefined }
+  | { readonly kind: "other_account"; readonly repo: string; readonly owner: string; readonly appOwner: string | null; readonly advancedUrl: string | undefined; readonly installUrl: string | undefined }
+  | { readonly kind: "unknown"; readonly repo: string; readonly installUrl: string | undefined };
+
+/** The step for one unreached repo, from the kernel's `same_account` and the GitHub row. Untrusted input: links come only from the slug and id shapes. */
+export function reachStepOf(entry: UnreachedRepo, row: Connector | undefined): ReachStep {
+  const slug = row?.app_slug;
+  const owner = entry.repo.split("/")[0] ?? entry.repo;
+  if (entry.same_account === true) return { kind: "same_account", repo: entry.repo, url: installationUrl(row?.installation_id) ?? appInstallUrl(slug) };
+  if (entry.same_account === false) {
+    return { kind: "other_account", repo: entry.repo, owner, appOwner: row?.account_login ?? null, advancedUrl: appAdvancedUrl(slug), installUrl: appInstallUrl(slug) };
+  }
+  return { kind: "unknown", repo: entry.repo, installUrl: appInstallUrl(slug) };
 }
 
 // ---- The setup window's clock --------------------------------------------------------------------------

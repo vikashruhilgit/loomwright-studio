@@ -189,6 +189,10 @@ export interface ConnectorView {
   readonly app_slug: string | null;
   /** The App installation's id, for `method: app`; `null` otherwise. Not secret. */
   readonly installation_id: number | null;
+  /** D176: the App a Disconnect left on GitHub (its slug), until an install lands; `null` when none is known. Not secret. */
+  readonly previous_app_slug: string | null;
+  /** D176: whether that App can be reconnected: Studio kept its id too (a failed Keychain read at Disconnect keeps the slug alone). */
+  readonly previous_app_reconnectable: boolean;
   readonly created_at: string;
   readonly updated_at: string;
 }
@@ -257,14 +261,16 @@ export interface GitHubConnector {
   setToken(store: Store, token: string, now: () => Date, opts?: SetTokenOptions): Promise<ConnectorOutcome>;
   /** Delete the Keychain item and mark the row `disconnected` (kept, never deleted). Never throws. */
   disconnect(store: Store, now: () => Date): Promise<ConnectorOutcome>;
-  /** Re-read the repos the stored token reaches. Never throws. */
+  /** Re-read the repos the stored token reaches (and, for an App, its current slug: D176). Never throws. */
   refreshRepos(store: Store, now: () => Date): Promise<ConnectorOutcome>;
+  /** D176: re-read an App connection's slug from `GET /app` and record a renamed one. Best effort; never throws. */
+  refreshAppSlug?(store: Store, now: () => Date): Promise<void>;
 }
 
 // ---- The row --------------------------------------------------------------------
 
 const COLUMNS =
-  "id, kind, status, account_login, permissions_json, reachable_repos_json, expires_at, verified_at, permissions_source, permissions_declared_at, method, app_slug, installation_id, created_at, updated_at";
+  "id, kind, status, account_login, permissions_json, reachable_repos_json, expires_at, verified_at, permissions_source, permissions_declared_at, method, app_slug, installation_id, previous_app_slug, previous_app_id, created_at, updated_at";
 
 /** A `connectors` row as SQLite returns it: `method` is null for a row from before migration 19 (never backfilled). */
 type StoredRow = Omit<ConnectorRow, "method"> & { readonly method: string | null };
@@ -326,6 +332,8 @@ export function connectorView(row: ConnectorRow): ConnectorView {
     method: row.method,
     app_slug: row.app_slug ?? null,
     installation_id: row.installation_id ?? null,
+    previous_app_slug: row.previous_app_slug ?? null,
+    previous_app_reconnectable: typeof row.previous_app_slug === "string" && row.previous_app_slug !== "" && typeof row.previous_app_id === "number",
     created_at: row.created_at,
     updated_at: row.updated_at,
   };
@@ -638,6 +646,20 @@ export function createGitHubConnector(deps: GitHubConnectorDeps = {}): GitHubCon
   }
 
   async function disconnect(store: Store, now: () => Date): Promise<ConnectorOutcome> {
+    // D176: an App connection's App stays on GitHub; its slug and id are kept as the previous App, read before its
+    // items go. The id is the App's (not secret); a read that fails keeps the slug alone: the view then reads `previous_app_reconnectable: false`, so the app links the
+    // App's page for deletion but offers no Reconnect (which would refuse `no_previous_app`).
+    const before = githubConnectorRow(store);
+    const leftSlug = before?.method === "app" && typeof before.app_slug === "string" && before.app_slug !== "" ? before.app_slug : undefined;
+    let leftId: number | null = null;
+    if (leftSlug !== undefined) {
+      try {
+        const raw = keychain().read(GITHUB_APP_ID_SERVICE);
+        leftId = raw !== undefined && /^[1-9][0-9]{0,14}$/.test(raw) ? Number(raw) : null;
+      } catch {
+        leftId = null;
+      }
+    }
     // Every GitHub credential item, whichever method is current. Each is tried
     // even after one fails, so a failure leaves as little behind as it can.
     let failed = false;
@@ -655,6 +677,7 @@ export function createGitHubConnector(deps: GitHubConnectorDeps = {}): GitHubCon
     const row = store.transaction(() => {
       const r = githubConnectorRow(store);
       if (r === undefined) return undefined;
+      if (leftSlug !== undefined) store.prepare("UPDATE connectors SET previous_app_slug = ?, previous_app_id = ? WHERE id = ?").run(leftSlug, leftId, r.id);
       store.prepare("UPDATE connectors SET app_slug = NULL, installation_id = NULL WHERE id = ?").run(r.id);
       return changeStatus(store, githubConnectorRow(store) as ConnectorRow, "disconnected", at);
     });
@@ -689,14 +712,42 @@ export function createGitHubConnector(deps: GitHubConnectorDeps = {}): GitHubCon
         .run(JSON.stringify(repos.data.map((r) => r.full_name)), at, at, before.id);
     });
     if (reconcile) applyGitHubAppMintFailure(store, now(), tokens);
+    if (before.method === "app") await refreshAppSlug(store, at);
     const row = githubConnectorRow(store) as ConnectorRow;
     return { ok: true, connector: connectorView(row) };
+  }
+
+  /**
+   * D176: an owner may rename the App on GitHub, which changes its slug; minting needs only the id, installation and
+   * key, so the connection keeps working, but the stored slug (the App's page and install links, and the slug item a
+   * later install reads) would go stale. `GET /app` names the slug GitHub has now; a different one replaces the
+   * Keychain item and the row's `app_slug`, with one `connector_status` event. Best effort: any failure keeps both.
+   */
+  async function refreshAppSlug(store: Store, at: string): Promise<void> {
+    try {
+      const identity = await tokens.appIdentity?.();
+      const row = githubConnectorRow(store);
+      if (identity === undefined || row === undefined || row.method !== "app" || row.app_slug === identity.slug) return;
+      (deleter ??= securityCliKeychainDeleter()).delete(GITHUB_APP_SLUG_SERVICE);
+      (writer ??= securityCliKeychainWriter()).add(GITHUB_APP_SLUG_SERVICE, GITHUB_KEYCHAIN_ACCOUNT, identity.slug);
+      store.transaction(() => {
+        store.prepare("UPDATE connectors SET app_slug = ?, updated_at = ? WHERE id = ?").run(identity.slug, at, row.id);
+        statusEvent(store, githubConnectorRow(store) as ConnectorRow, at);
+      });
+    } catch {
+      // The slug stays as it was; the connection itself is unaffected.
+    }
   }
 
   return {
     setToken: (store, token, now, opts = {}) => exclusive(() => guarded(store, () => setToken(store, token, now, opts))),
     disconnect: (store, now) => exclusive(() => guarded(store, () => disconnect(store, now))),
     refreshRepos: (store, now) => exclusive(() => guarded(store, () => refreshRepos(store, now))),
+    refreshAppSlug: (store, now) =>
+      lock.run(async () => {
+        const row = githubConnectorRow(store);
+        if (row?.method === "app" && isCredentialInUse(row.status)) await refreshAppSlug(store, now().toISOString());
+      }).catch(() => undefined),
   };
 }
 

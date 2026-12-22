@@ -14,12 +14,13 @@
 // Studio never changes branch protection. A link opens only through `openExternalUrl`, with a `false` answer shown as a
 // failure line. Every string from the kernel or GitHub (repo, logins, check names) is untrusted: a React text child.
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { RepoPolicy, RepoPolicyChoice, RepoPolicyKind, StudioBridge } from "../../api/contract";
+import type { Connector, RepoPolicy, RepoPolicyChoice, RepoPolicyKind, StudioBridge, UnreachedRepo } from "../../api/contract";
 import { Button } from "../../components/Button/Button";
 import { Dialog } from "../../components/Dialog/Dialog";
 import { TextField } from "../../components/Input/Input";
 import { REFETCH_THROTTLE_MS } from "../../store/store";
 import { detectRepoPolicy, openExternalUrl, readRepoPolicies, setRepoPolicy } from "./actions";
+import { type ReachStep, permissionWords, reachStepOf } from "./app-setup";
 import { useEscape } from "./McpConnect";
 import {
   BILLING_PLANS_URL,
@@ -36,7 +37,7 @@ import {
   reviewsValid,
   whenText,
 } from "./model";
-import { ExternalGlyph, RefreshGlyph, RepoGlyph } from "./parts";
+import { ExternalGlyph, ExternalLink, RefreshGlyph, RepoGlyph } from "./parts";
 import "./integrations.css";
 
 // ---- Data ----------------------------------------------------------------------------------------
@@ -61,9 +62,10 @@ export function useRepoPolicies(api: StudioBridge, eventId: number, enabled: boo
     void readRepoPolicies(api).then((reply) => {
       if (generation.current !== mine) return;
       if (reply.kind === "ok" && Array.isArray(reply.body.repos)) {
-        setRead({ phase: "ready", repos: reply.body.repos, error: undefined });
+        // D176: `unreached` is read defensively (absent from a kernel before it, and only well-formed entries kept).
+        setRead({ phase: "ready", repos: reply.body.repos, unreached: unreachedOf(reply.body.unreached), error: undefined });
       } else {
-        setRead((prev) => ({ phase: "error", repos: prev.repos, error: reply.kind === "ok" ? "the kernel's answer was not a list of repos" : replyText(reply) }));
+        setRead((prev) => ({ phase: "error", repos: prev.repos, unreached: prev.unreached, error: reply.kind === "ok" ? "the kernel's answer was not a list of repos" : replyText(reply) }));
       }
     });
   }, [api]);
@@ -99,6 +101,101 @@ export function useRepoPolicies(api: StudioBridge, eventId: number, enabled: boo
   }, []);
 
   return { read, replace };
+}
+
+/** The kernel's `unreached`, entry by entry: a repo string and a boolean-or-null `same_account`; anything else dropped. */
+export function unreachedOf(value: unknown): readonly UnreachedRepo[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter(
+    (entry): entry is UnreachedRepo =>
+      typeof entry === "object" &&
+      entry !== null &&
+      typeof (entry as UnreachedRepo).repo === "string" &&
+      /^[^/\s]+\/[^/\s]+$/.test((entry as UnreachedRepo).repo) &&
+      ((entry as UnreachedRepo).same_account === true || (entry as UnreachedRepo).same_account === false || (entry as UnreachedRepo).same_account === null),
+  );
+}
+
+// ---- Repos the App can't reach (D176) -------------------------------------------------------------
+
+/** One unreached repo's next step, in plain words. Every link is the owner's to open; Studio installs and changes nothing. */
+function ReachItem({ api, step, access }: { readonly api: StudioBridge; readonly step: ReachStep; readonly access: readonly string[] }) {
+  return (
+    <li className="integrations-reach-item" data-testid={IDS.reachItem} data-repo={step.repo} data-kind={step.kind}>
+      <p>
+        <b>{step.repo}</b>
+      </p>
+      {step.kind === "same_account" ? (
+        <>
+          <p className="integrations-cap">Your account already has the App installed. Open the installation on GitHub, add this repo under Repository access, and save.</p>
+          {step.url === undefined ? null : (
+            <div className="integrations-links">
+              <ExternalLink api={api} url={step.url} testId={IDS.reachConfigure}>
+                Open the App's installation
+              </ExternalLink>
+            </div>
+          )}
+        </>
+      ) : step.kind === "other_account" ? (
+        <>
+          <p className="integrations-cap">
+            {`${step.owner} is another account. Studio created this App private, and GitHub lets a private App be installed only on the account that owns it${step.appOwner === null ? "" : ` (${step.appOwner})`}. Whether to make it public, and whether ${step.owner} installs it, is your call and theirs.`}
+          </p>
+          <ol className="integrations-steps">
+            <li>Make the App public: on its Advanced page, choose Make public. Anyone can then install it, but only you can change it.</li>
+            <li>{`Open the App's install page and pick ${step.owner}. An owner of ${step.owner} approves the install; if you aren't one, GitHub sends them the request.`}</li>
+          </ol>
+          {access.length === 0 ? null : (
+            <p className="integrations-cap" data-testid={IDS.reachAccess}>
+              {`They will be asked to let the App ${access.length === 1 ? "hold" : `hold these ${access.length} permissions`} on the repos they pick: ${access.join(", ")}.`}
+            </p>
+          )}
+          <div className="integrations-links">
+            {step.advancedUrl === undefined ? null : (
+              <ExternalLink api={api} url={step.advancedUrl} testId={IDS.reachAdvanced}>
+                Open the App's Advanced page
+              </ExternalLink>
+            )}
+            {step.installUrl === undefined ? null : (
+              <ExternalLink api={api} url={step.installUrl} testId={IDS.reachInstall}>
+                Open the install page
+              </ExternalLink>
+            )}
+          </div>
+        </>
+      ) : (
+        <>
+          <p className="integrations-cap">Studio can't tell which account the App is installed on. Open the App's install page and add this repo there.</p>
+          {step.installUrl === undefined ? null : (
+            <div className="integrations-links">
+              <ExternalLink api={api} url={step.installUrl} testId={IDS.reachInstall}>
+                Open the install page
+              </ExternalLink>
+            </div>
+          )}
+        </>
+      )}
+    </li>
+  );
+}
+
+/** The saved workspaces' repos the App can't reach, each with its next step; nothing when every one is reached. */
+export function UnreachedRepos({ api, unreached, github }: { readonly api: StudioBridge; readonly unreached: readonly UnreachedRepo[]; readonly github: Connector | undefined }) {
+  if (unreached.length === 0) return null;
+  const access = permissionWords(github?.permissions);
+  return (
+    <section className="integrations-reach" aria-label="Repos the GitHub App can't reach" data-testid={IDS.reach}>
+      <h3>{`${unreached.length === 1 ? "A saved workspace's repo" : `${unreached.length} saved workspaces' repos`} the App can't reach`}</h3>
+      <p className="integrations-cap">
+        Studio can't read these repos, so their Setup shows what GitHub requires (such as required checks) as Unknown. Studio never installs the App or changes it: each step below is yours, on GitHub. When it's done, refresh the repos on the GitHub pane.
+      </p>
+      <ul className="integrations-reach-list">
+        {unreached.map((entry) => (
+          <ReachItem key={entry.repo} api={api} step={reachStepOf(entry, github)} access={access} />
+        ))}
+      </ul>
+    </section>
+  );
 }
 
 // ---- The card ---------------------------------------------------------------------------------
@@ -536,10 +633,12 @@ export interface RepoPolicyPaneProps {
   readonly offline: boolean;
   readonly now: Date;
   readonly onUpdated: (policy: RepoPolicy) => void;
+  /** D176: the GitHub connector's row, for the unreached repos' links (its App slug, installation and permissions). */
+  readonly github?: Connector | undefined;
 }
 
 /** The "Repo policy" pane: the reached repos as chips, and the selected repo's card. Its read failing never touches the rest of the screen. */
-export function RepoPolicyPane({ api, read, offline, now, onUpdated }: RepoPolicyPaneProps) {
+export function RepoPolicyPane({ api, read, offline, now, onUpdated, github }: RepoPolicyPaneProps) {
   const [chosen, setChosen] = useState<string | undefined>(undefined);
   const repo = read.repos.find((entry) => entry.repo === chosen) ?? read.repos[0];
 
@@ -566,6 +665,7 @@ export function RepoPolicyPane({ api, read, offline, now, onUpdated }: RepoPolic
       <div className="integrations-empty" data-testid={IDS.policyEmpty}>
         <h2>No repos reached yet.</h2>
         <p>Each repo your GitHub App can reach gets a policy card here: what GitHub enforces, the policy Studio proposes, and the policy you set. Install the App on a repo and it appears.</p>
+        <UnreachedRepos api={api} unreached={read.unreached ?? []} github={github} />
       </div>
     );
   } else {
@@ -589,6 +689,7 @@ export function RepoPolicyPane({ api, read, offline, now, onUpdated }: RepoPolic
           ))}
         </div>
         <RepoPolicyCard key={repo.repo} api={api} policy={repo} offline={offline} now={now} onUpdated={onUpdated} />
+        <UnreachedRepos api={api} unreached={read.unreached ?? []} github={github} />
       </>
     );
   }
