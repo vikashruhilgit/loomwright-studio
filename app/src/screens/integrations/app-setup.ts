@@ -186,7 +186,16 @@ export function permissionWords(permissions: Readonly<Record<string, string>> | 
  */
 export type ReachStep =
   | { readonly kind: "same_account"; readonly repo: string; readonly url: string | undefined }
-  | { readonly kind: "other_account"; readonly repo: string; readonly owner: string; readonly appOwner: string | null; readonly advancedUrl: string | undefined; readonly installUrl: string | undefined }
+  | {
+      readonly kind: "other_account";
+      readonly repo: string;
+      readonly owner: string;
+      readonly appOwner: string | null;
+      /** D177: whether the App is public (`true`: only the install step is left), private (`false`) or not known (`null`). */
+      readonly appPublic: boolean | null;
+      readonly advancedUrl: string | undefined;
+      readonly installUrl: string | undefined;
+    }
   | { readonly kind: "unknown"; readonly repo: string; readonly installUrl: string | undefined };
 
 /** The step for one unreached repo, from the kernel's `same_account` and the GitHub row. Untrusted input: links come only from the slug and id shapes. */
@@ -195,7 +204,8 @@ export function reachStepOf(entry: UnreachedRepo, row: Connector | undefined): R
   const owner = entry.repo.split("/")[0] ?? entry.repo;
   if (entry.same_account === true) return { kind: "same_account", repo: entry.repo, url: installationUrl(row?.installation_id) ?? appInstallUrl(slug) };
   if (entry.same_account === false) {
-    return { kind: "other_account", repo: entry.repo, owner, appOwner: row?.account_login ?? null, advancedUrl: appAdvancedUrl(slug), installUrl: appInstallUrl(slug) };
+    const appPublic = row?.app_public === true ? true : row?.app_public === false ? false : null;
+    return { kind: "other_account", repo: entry.repo, owner, appOwner: row?.account_login ?? null, appPublic, advancedUrl: appAdvancedUrl(slug), installUrl: appInstallUrl(slug) };
   }
   return { kind: "unknown", repo: entry.repo, installUrl: appInstallUrl(slug) };
 }

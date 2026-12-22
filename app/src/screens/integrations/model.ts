@@ -154,6 +154,7 @@ export const INTEGRATIONS_TEST_IDS = {
   reachAdvanced: "integrations-reach-advanced",
   reachInstall: "integrations-reach-install",
   reachAccess: "integrations-reach-access",
+  reachPublic: "integrations-reach-public",
   choiceReconnect: "integrations-choice-reconnect",
   reconnect: "integrations-reconnect",
   reconnectAppPage: "integrations-reconnect-app-page",

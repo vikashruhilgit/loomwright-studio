@@ -195,6 +195,7 @@ function rowNow(): Record<string, unknown> | undefined {
 
 const CONNECTOR_KEYS = [
   "account_login",
+  "app_public",
   "app_slug",
   "created_at",
   "expires_at",

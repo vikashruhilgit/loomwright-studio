@@ -53,6 +53,7 @@ describe("the link builders and the step model", () => {
       repo: "vendsy/hub",
       owner: "vendsy",
       appOwner: "octo-owner",
+      appPublic: null,
       advancedUrl: `https://github.com/settings/apps/${APP_SLUG}/advanced`,
       installUrl: `https://github.com/apps/${APP_SLUG}/installations/new`,
     });
@@ -106,6 +107,33 @@ describe("Repo policy lists the saved workspaces' repos the App can't reach", ()
     );
     // Only reads: no request but GETs went to the kernel.
     expect(kernel.fake.requests.map((r) => r.req.method).filter((m) => m !== "GET")).toEqual([]);
+  });
+
+  it("D177: once GitHub says the App is public, another account's step is the install alone, with Refresh after", async () => {
+    expect(reachStepOf(UNREACHED[1] as UnreachedRepo, appConnector("connected", { app_public: true }))).toMatchObject({ kind: "other_account", appPublic: true });
+    expect(reachStepOf(UNREACHED[1] as UnreachedRepo, appConnector("connected", { app_public: false }))).toMatchObject({ appPublic: false });
+    const kernel = await startWith(appConnector("connected", { app_public: true }));
+    fireEvent.click(screen.getByTestId(IDS.rowPolicy));
+    const reach = await screen.findByTestId(IDS.reach);
+    const other = within(reach).getAllByTestId(IDS.reachItem)[1] as HTMLElement;
+    expect(within(other).getByTestId(IDS.reachPublic).textContent).toContain("The App is public, so vendsy can install it");
+    expect(other.textContent).not.toContain("private");
+    expect(other.textContent).not.toContain("Make public");
+    expect(other.textContent).toContain('pick vendsy, then hub under "Only select repositories"');
+    expect(other.textContent).toContain("press Refresh on the GitHub card");
+    expect(within(other).queryByTestId(IDS.reachAdvanced)).toBeNull();
+    fireEvent.click(within(other).getByTestId(IDS.reachInstall));
+    await waitFor(() => expect(kernel.opened).toEqual([`https://github.com/apps/${APP_SLUG}/installations/new`]));
+  });
+
+  it("D177: a private App says so plainly, and keeps both steps", async () => {
+    await startWith(appConnector("connected", { app_public: false }));
+    fireEvent.click(screen.getByTestId(IDS.rowPolicy));
+    const reach = await screen.findByTestId(IDS.reach);
+    const other = within(reach).getAllByTestId(IDS.reachItem)[1] as HTMLElement;
+    expect(other.textContent).toContain("The App is private");
+    expect(within(other).getByTestId(IDS.reachAdvanced)).toBeTruthy();
+    expect(screen.queryByTestId(IDS.reachPublic)).toBeNull();
   });
 
   it("shows nothing extra when every saved workspace is reached, or the kernel sends no unreached", async () => {

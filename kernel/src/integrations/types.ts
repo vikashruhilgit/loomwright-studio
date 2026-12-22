@@ -85,6 +85,8 @@ export interface ConnectorRow {
   readonly previous_app_slug?: string | null;
   /** D176: that App's id (migration 47), for Reconnect's JWT; null or absent when unknown. */
   readonly previous_app_id?: number | null;
+  /** D177: whether the App is public (migration 48): 1 public, 0 private, null or absent when not known. */
+  readonly app_public?: number | null;
   readonly created_at: string;
   readonly updated_at: string;
 }

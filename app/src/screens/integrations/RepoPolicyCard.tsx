@@ -136,14 +136,37 @@ function ReachItem({ api, step, access }: { readonly api: StudioBridge; readonly
             </div>
           )}
         </>
+      ) : step.kind === "other_account" && step.appPublic === true ? (
+        <>
+          <p className="integrations-cap" data-testid={IDS.reachPublic}>
+            {`${step.owner} is another account. The App is public, so ${step.owner} can install it. Whether they do is their call.`}
+          </p>
+          <ol className="integrations-steps">
+            <li>{`Open the App's install page and pick ${step.owner}, then ${step.repo.slice(step.owner.length + 1)} under "Only select repositories". An owner of ${step.owner} can install it there themselves (send them the link); if you aren't one, GitHub sends them your request.`}</li>
+            <li>Once it is installed, press Refresh on the GitHub card. Studio then reaches this repo with the same App.</li>
+          </ol>
+          {access.length === 0 ? null : (
+            <p className="integrations-cap" data-testid={IDS.reachAccess}>
+              {`They will be asked to let the App ${access.length === 1 ? "hold" : `hold these ${access.length} permissions`} on the repos they pick: ${access.join(", ")}.`}
+            </p>
+          )}
+          {step.installUrl === undefined ? null : (
+            <div className="integrations-links">
+              <ExternalLink api={api} url={step.installUrl} testId={IDS.reachInstall}>
+                Open the install page
+              </ExternalLink>
+            </div>
+          )}
+        </>
       ) : step.kind === "other_account" ? (
         <>
           <p className="integrations-cap">
-            {`${step.owner} is another account. Studio created this App private, and GitHub lets a private App be installed only on the account that owns it${step.appOwner === null ? "" : ` (${step.appOwner})`}. Whether to make it public, and whether ${step.owner} installs it, is your call and theirs.`}
+            {`${step.owner} is another account. ${step.appPublic === false ? "The App is private" : "Studio created this App private"}, and GitHub lets a private App be installed only on the account that owns it${step.appOwner === null ? "" : ` (${step.appOwner})`}. Whether to make it public, and whether ${step.owner} installs it, is your call and theirs.`}
           </p>
           <ol className="integrations-steps">
             <li>Make the App public: on its Advanced page, choose Make public. Anyone can then install it, but only you can change it.</li>
             <li>{`Open the App's install page and pick ${step.owner}. An owner of ${step.owner} approves the install; if you aren't one, GitHub sends them the request.`}</li>
+            <li>Once it is installed, press Refresh on the GitHub card. Studio then reaches this repo with the same App.</li>
           </ol>
           {access.length === 0 ? null : (
             <p className="integrations-cap" data-testid={IDS.reachAccess}>
