@@ -10,7 +10,8 @@
 // connected"). The wording of the failure is still Team's `outcomeOf`.
 //
 // The pasted token appears in this module once: as the `body` of
-// `connectGithub`'s request. It is never logged, stored or put in an error.
+// `connectGithub`'s request; the App's private key (D176) once, as the `body` of
+// `reconnectApp`'s. Neither is ever logged, stored or put in an error.
 import type {
   AgentDetailResponse,
   ApiRequest,
@@ -67,6 +68,14 @@ export function fetchRepos(api: StudioBridge, refresh: boolean): Promise<Reply<C
     ? { method: "GET", path: "/connectors/github/repos", query: { refresh: "1" } }
     : { method: "GET", path: "/connectors/github/repos" };
   return send<ConnectorReposResponse>(api, request);
+}
+
+/**
+ * `POST /connectors/github/app/reconnect` (D176): the private key file's text, to the kernel by way of the main
+ * process, exactly as a pasted token travels. The answer is the row after the change, never the key.
+ */
+export function reconnectApp(api: StudioBridge, key: string): Promise<Reply<ConnectorChangeResponse>> {
+  return send<ConnectorChangeResponse>(api, { method: "POST", path: "/connectors/github/app/reconnect", body: { key } });
 }
 
 /**

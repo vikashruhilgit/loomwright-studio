@@ -23,6 +23,7 @@ import type {
   RepoPolicyProposal,
   RepoPolicySetBody,
   RosterEntry,
+  UnreachedRepo,
 } from "../../api/contract";
 import { acceptedSettings, githubGranted, isRecord, isWright, MCP_KIND_LABELS, mcpToolsHeld, orderRoster, outcomeOf } from "../team/model";
 
@@ -145,6 +146,21 @@ export const INTEGRATIONS_TEST_IDS = {
   upgradeScope: "integrations-upgrade-scope",
   policy: "integrations-policy",
   policyEmpty: "integrations-policy-empty",
+  emptyLeftApp: "integrations-empty-left-app",
+  reach: "integrations-reach",
+  reachItem: "integrations-reach-item",
+  reachConfigure: "integrations-reach-configure",
+  reachAdvanced: "integrations-reach-advanced",
+  reachInstall: "integrations-reach-install",
+  reachAccess: "integrations-reach-access",
+  choiceReconnect: "integrations-choice-reconnect",
+  reconnect: "integrations-reconnect",
+  reconnectAppPage: "integrations-reconnect-app-page",
+  reconnectFile: "integrations-reconnect-file",
+  reconnectSubmit: "integrations-reconnect-submit",
+  reconnectBack: "integrations-reconnect-back",
+  reconnectError: "integrations-reconnect-error",
+  reconnectInstall: "integrations-reconnect-install",
   policyError: "integrations-policy-error",
   policyChip: "integrations-policy-chip",
   policyCard: "integrations-policy-card",
@@ -776,6 +792,8 @@ export interface PolicyRead {
   /** `idle`: not read yet (the pane has not been opened); `loading`: the first read is out. */
   readonly phase: "idle" | "loading" | "ready" | "error";
   readonly repos: readonly RepoPolicy[];
+  /** D176: each saved workspace's repo the GitHub App does not reach (the kernel's `unreached`); absent until read. */
+  readonly unreached?: readonly UnreachedRepo[];
   /** The latest read failed: the list stays, with this beside it. */
   readonly error: string | undefined;
 }

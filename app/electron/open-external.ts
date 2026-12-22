@@ -14,6 +14,9 @@
 //      window is live, the App upgrade `url`, or a Telegram pairing `link` (D77 build 3) until its code expires;
 //      an https string byte-equal to the remembered one
 //   7. exactly `https://t.me/BotFather`, where the owner makes the gateway's Telegram bot (D77 build 3)
+//   8. D176, the owner's own steps to reach more repos and to reuse or delete an App: an App's Advanced page
+//      `https://github.com/settings/apps/<slug>/advanced`, its install page `https://github.com/apps/<slug>/installations/new`,
+//      and an installation's page `https://github.com/settings/installations/<id>` (`<id>` a positive integer in digits)
 //
 // The address is untrusted text (it comes from the renderer, which renders
 // untrusted text), so it is parsed here and must also be byte-for-byte what
@@ -180,7 +183,16 @@ function isGitHubPage(parsed: URL): boolean {
   if (parsed.hostname !== GITHUB_HOST || parsed.port !== "" || parsed.search !== "") return false;
   if (parsed.pathname === INSTALLATIONS_PATH || parsed.pathname === BILLING_PLANS_PATH) return true;
   if (parsed.pathname.startsWith(APP_PAGE_PREFIX) && SLUG.test(parsed.pathname.slice(APP_PAGE_PREFIX.length))) return true;
+  if (isAppOwnerStep(parsed.pathname)) return true;
   return isRepoSettings(parsed.pathname) || isPullRequest(parsed.pathname);
+}
+
+/** D176: `/settings/apps/<slug>/advanced`, `/apps/<slug>/installations/new`, or `/settings/installations/<digits>`. */
+function isAppOwnerStep(pathname: string): boolean {
+  const parts = pathname.split("/");
+  if (parts.length === 5 && parts[0] === "" && parts[1] === "settings" && parts[2] === "apps" && SLUG.test(parts[3] ?? "") && parts[4] === "advanced") return true;
+  if (parts.length === 5 && parts[0] === "" && parts[1] === "apps" && SLUG.test(parts[2] ?? "") && parts[3] === "installations" && parts[4] === "new") return true;
+  return parts.length === 4 && parts[0] === "" && parts[1] === "settings" && parts[2] === "installations" && /^[1-9][0-9]{0,14}$/.test(parts[3] ?? "");
 }
 
 /** lc-6: `/<owner>/<repo>/pull/<number>`, a PR a run file names: four segments, owner and repo strict names, a plain number. */
