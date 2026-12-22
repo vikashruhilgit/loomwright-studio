@@ -1025,6 +1025,16 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     if (f.ok === true) return `You retried ${lane} of run ${g("parent_run_id") ?? ""}, which stopped because GitHub could not be reached; Loomwright re-ran its review drain${withText(g("line"), " and said: ")}.`;
     return `You tried to retry ${lane} of run ${g("parent_run_id") ?? ""}, which stopped because GitHub could not be reached, and it was not retried${withText(g("error"), " (")}${g("error") === undefined ? "" : ")"}${withText(g("line"), "; Loomwright said: ")}.`;
   },
+  // D174: the owner's Re-check of a lane parked for the merge whose PR moved since it parked
+  // (`kernel/src/loomwright/lane-recheck.ts`): `{by: "owner", action, lane, parent_run_id, pr, parked_sha, head_sha, ok, error?, message?, line}`.
+  lane_recheck: (p) => {
+    const f = fields(p);
+    const g = reader(p);
+    const lane = g("lane") ?? "a lane";
+    const moved = `its PR changed since it parked (was ${(g("parked_sha") ?? "?").slice(0, 7)}, now ${(g("head_sha") ?? "?").slice(0, 7)})`;
+    if (f.ok === true) return `You re-checked ${lane} of run ${g("parent_run_id") ?? ""}: ${moved}, and Loomwright started its review on the new version${withText(g("line"), " and said: ")}. It never merges.`;
+    return `You tried to re-check ${lane} of run ${g("parent_run_id") ?? ""} (${moved}), and it was not started${withText(g("message"), ": ")}.`;
+  },
   // D136: a page start settled from what its session did (`kernel/src/automate/page-start-outcome.ts`):
   // `{run_id, workspace_id, outcome: "started" | "failed", why?, skip?, notification_id}`.
   page_start_settled: (p) => {

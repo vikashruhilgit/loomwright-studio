@@ -32,6 +32,7 @@ import type {
   LaneContinueResponse,
   LaneGuardOffResponse,
   LaneNetworkRetryResponse,
+  LaneRecheckResponse,
   LaneTellBody,
   LaneTellResponse,
   LaneTellStatusResponse,
@@ -265,6 +266,10 @@ export const relaunchGuardOff = (api: StudioBridge, id: number, body: LaneStopBo
 /** D163: the owner's Retry of one lane parked because GitHub could not be reached, through the kernel. */
 export const retryLaneNetwork = (api: StudioBridge, id: number, body: LaneStopBody): Promise<Reply<LaneNetworkRetryResponse>> =>
   send(api, { method: "POST", path: "/loomwright/workspaces/:id/lanes/network-retry", params: { id }, body });
+
+/** D174: the owner's Re-check of one lane parked for the merge whose PR moved since it parked, through the kernel. */
+export const recheckLanePr = (api: StudioBridge, id: number, body: LaneStopBody): Promise<Reply<LaneRecheckResponse>> =>
+  send(api, { method: "POST", path: "/loomwright/workspaces/:id/lanes/recheck", params: { id }, body });
 
 /** The owner's note to one parked lane (Loomwright's `lane-launch --resume-run --owner-note-file`, through the kernel). */
 export const tellOneLane = (api: StudioBridge, id: number, body: LaneTellBody): Promise<Reply<LaneTellResponse>> =>
