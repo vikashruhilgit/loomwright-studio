@@ -82,7 +82,7 @@ import { runLaunchOf } from "../automate/run-sessions.js";
 import { COORDINATOR_WAKE_UNLAUNCHED_EVENT, HOST_LAUNCHER, wakeBlock } from "./coordinator-wake.js";
 import { openLaneRuns } from "./lane-watch.js";
 import { requestWake } from "./wake-supervisor.js";
-import { QUEUE_ADD_ACTION, QUEUE_ADD_TIMEOUT_MS, addedWords, joinPlanOf, ownerCommandOf, parseQueueAddJson, queueAddArgs, queueAddedResumed, refusalWords } from "./run-join.js";
+import { QUEUE_ADD_ACTION, QUEUE_ADD_TIMEOUT_MS, START_DRIVEN_WORDS, isStartDrivenAction, addedWords, joinPlanOf, ownerCommandOf, parseQueueAddJson, queueAddArgs, queueAddedResumed, refusalWords } from "./run-join.js";
 import type { JoinPlan, LiveRunRead } from "./run-join.js";
 import { readBacklogPlans } from "../automate/run-history.js";
 import { metaReadOf } from "./meta-mirror.js";
@@ -842,7 +842,7 @@ export function endSignalEpisode(store: Store, workspaceId: number, signalId: st
 
 /**
  * Start `req.action` in its workspace, in its mode (AC8). Never throws for a refusal: it answers `{ok: false}`
- * (`workspace_unknown` and the like from `targetOf`, `action_unknown`, `invalid_input`, and, with a `refused` row,
+ * (`workspace_unknown` and the like from `targetOf`, `action_unknown`, `action_start_driven` (D170), `invalid_input`, and, with a `refused` row,
  * `kill_switch`, `merge_refused`, `force_unlock_refused`, `protected_kernel_path`, `run_live`, `run_state_unreadable`).
  */
 export async function startCockpitAction(deps: CockpitActionDeps, req: CockpitStartRequest): Promise<CockpitStartResult> {
@@ -852,6 +852,8 @@ export async function startCockpitAction(deps: CockpitActionDeps, req: CockpitSt
   // Resolved against the contract, never against stored mode rows: a dropped action is inert whatever is stored.
   const action = cockpitActionsOf(target.contract).find((a) => a.name === req.action);
   if (action === undefined) return refusal("action_unknown", "the installed Loomwright does not list this action, so it does nothing");
+  // D170: the page Start drives the queue add; it never runs as an action of its own, whoever starts it.
+  if (isStartDrivenAction(action.name)) return refusal("action_start_driven", START_DRIVEN_WORDS);
 
   let signalArgs: readonly string[] | undefined;
   if (req.startedBy === "signal") {

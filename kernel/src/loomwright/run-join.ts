@@ -38,6 +38,18 @@ import type { RunFlags } from "../automate/run-flags.js";
 /** The contract action that adds items to a live run (Loomwright 18.31.0+, loomwright#1254). */
 export const QUEUE_ADD_ACTION = "automate-queue-add";
 
+/**
+ * D170: whether `name` is an action the owner's page Start drives itself, so the Actions area lists no card for it
+ * and no start of it by name runs (`action_start_driven`). Only Loomwright's queue add: as a card it would take a
+ * hand-typed run file, items and owner command, and skip every check `joinPlanOf` makes. Pure.
+ */
+export function isStartDrivenAction(name: string): boolean {
+  return name === QUEUE_ADD_ACTION;
+}
+
+/** The words a start of a start-driven action by name is refused with. */
+export const START_DRIVEN_WORDS = "Loomwright's queue add runs only as part of an /automate Start from a page, which adds the items to the running run when it can take them";
+
 /** The inputs this build fills in the action's `args` template. */
 export const QUEUE_ADD_INPUTS: readonly string[] = Object.freeze(["runfile", "items", "owner_command"]);
 

@@ -3949,7 +3949,8 @@ export interface DiscardResponse {
 // `action_unknown`; 409 for a state that refuses now (`workspace_unavailable`,
 // `loomwright_unavailable`, `no_host_switch`, `kill_switch`, `schedules_unreadable`, and a start's
 // `merge_refused`, `force_unlock_refused`, `protected_kernel_path`, `run_live`,
-// `run_state_unreadable`, which also carry the `refused` run).
+// `run_state_unreadable`, which also carry the `refused` run; D170: `action_start_driven` for a start of the
+// queue add by name, which only a page Start runs).
 
 /** lc-1's stub answer (`501 {error: "not_built", message}`); since lc-2 no route answers it. Kept for the name. */
 export interface LoomwrightNotBuiltError extends ApiError {

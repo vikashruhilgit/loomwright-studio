@@ -31,6 +31,7 @@ import type { CockpitActionDef, CockpitActionDeps, CockpitTarget, ForcedManualRe
 import { COCKPIT_COMMAND_MODULE_SCRIPT_NEEDS, SETUP_MODULE_ALIASES, startEffect } from "./action-policy.js";
 import type { CockpitEffect, CockpitSource } from "./cockpit-contract.js";
 import type { LoomwrightContractEntry } from "./contract.js";
+import { isStartDrivenAction } from "./run-join.js";
 
 // ---- The action catalogue -----------------------------------------------------------------------------------------
 
@@ -103,7 +104,8 @@ export function cockpitCatalogueOf(
   target: CockpitTarget,
   commands: readonly Pick<LoomwrightContractEntry, "name" | "description">[],
 ): CockpitCatalogueEntry[] {
-  const actions = cockpitActionsOf(target.contract);
+  // D170: an action the page Start drives (the queue add) has no card of its own.
+  const actions = cockpitActionsOf(target.contract).filter((a) => !isStartDrivenAction(a.name));
   const modes = new Map(cockpitModesOf(deps.store, target.contract, target.workspace.id).map((m) => [m.action, m] as const));
   const descriptions = new Map(commands.map((c) => [c.name, c.description] as const));
   const latest = new Map(

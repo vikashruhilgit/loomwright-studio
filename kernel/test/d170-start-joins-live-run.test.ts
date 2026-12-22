@@ -30,6 +30,7 @@ import type { CockpitActionDeps, CockpitTarget } from "../src/loomwright/actions
 import { PINNED_COCKPIT_CONTRACTS, resolveCockpitContract } from "../src/loomwright/cockpit-contract.js";
 import type { ResolvedCockpitContract } from "../src/loomwright/cockpit-contract.js";
 import { readLoomwrightContract } from "../src/loomwright/contract.js";
+import { cockpitCatalogueOf } from "../src/loomwright/catalogue.js";
 import { COORDINATOR_WAKE_EVENT, COORDINATOR_WAKE_UNLAUNCHED_EVENT, HOST_LAUNCHER } from "../src/loomwright/coordinator-wake.js";
 import { runScript } from "../src/loomwright/lanes.js";
 import type { ScriptResult, ScriptRun } from "../src/loomwright/lanes.js";
@@ -196,6 +197,38 @@ afterEach(async () => {
   for (const c of cleanups.splice(0)) c();
   if (store.isOpen) store.close();
   rmSync(tmp, { recursive: true, force: true });
+});
+
+describe("the queue add has no card of its own: only the page Start runs it", () => {
+  it("the Actions area lists no automate-queue-add, though the contract declares it", () => {
+    const d = deps();
+    const target = d.targetOf(ws);
+    if ("error" in target) throw new Error("no target");
+    expect(target.contract.actions.some((a) => a.name === QUEUE_ADD_ACTION)).toBe(true);
+    const names = cockpitCatalogueOf(d, target, []).map((e) => e.name);
+    expect(names).not.toContain(QUEUE_ADD_ACTION);
+    expect(names).toContain("automate");
+  });
+
+  it("a start of it by name is refused for every starter, and the script never runs", async () => {
+    const { run, calls } = recorder({ added: [{ item: ITEM(2), fill: "queued", reason: "" }] });
+    const d = deps({ run });
+    for (const startedBy of ["owner", "wright"] as const) {
+      const s = await startCockpitAction(d, { workspaceId: ws, action: QUEUE_ADD_ACTION, startedBy, input: { runfile: "x.md", items: ITEM(2), owner_command: "/loomwright:automate" } });
+      expect(s).toMatchObject({ ok: false, error: "action_start_driven" });
+    }
+    expect(calls).toHaveLength(0);
+    expect(store.prepare("SELECT count(*) FROM loomwright_action_runs").pluck().get()).toBe(0);
+  });
+
+  it("the page Start still finds the action and adds through it", async () => {
+    writeRun(runFileText());
+    link();
+    const { run, calls } = recorder({ added: [{ item: ITEM(2), fill: "queued", reason: "" }, { item: ITEM(3), fill: "queued", reason: "" }] });
+    const row = await settled(deps({ run }));
+    expect(row.outcome).toMatch(/^added: Added 2 items to the running run/);
+    expect(calls).toHaveLength(1);
+  });
 });
 
 describe("the rule, pure (joinPlanOf)", () => {
