@@ -374,6 +374,9 @@ describe("AC8: manual, ask and auto", () => {
     expect((await view({ action: "backlog", startedBy: "signal", signal: { id: "backlog-follow-up", fingerprint: "fp-1" } })).started_by).toBe("signal");
     // A card that is not a cockpit card names no starter, even with a run row pointing at it.
     const other = requestApproval(store, { agent: "wright", sessionId: null, action: "x", payload: { source: "elsewhere" }, source: "tool" }, T0);
+    store
+      .prepare("INSERT INTO loomwright_action_runs (workspace_id, action, args, started_by, mode_at_start, status, approval_id, started_at) VALUES (?, 'backlog', NULL, 'owner', 'ask', 'awaiting_approval', ?, ?)")
+      .run(WS, other.id, T0.toISOString());
     expect(approvalView(store, getApproval(store, other.id)!)).not.toHaveProperty("started_by");
   });
 
