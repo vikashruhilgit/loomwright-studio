@@ -2862,6 +2862,23 @@ export interface LaneFill {
   readonly slots: readonly LaneFillSlot[];
 }
 
+/** D172: one plain-words group of a run's unchecked Queue items. */
+export interface LanePoolGroup {
+  readonly key: string;
+  readonly words: string;
+  readonly count: number;
+}
+
+/** D172: the lane pool now: lanes running from the live lane states, Loomwright's plan slots that still hold, the queue grouped. */
+export interface LanePool {
+  readonly running: number;
+  readonly max: number | null;
+  readonly plan_at: string | null;
+  readonly slots: readonly LaneFillSlot[];
+  readonly dropped: number;
+  readonly queue: { readonly left: number; readonly groups: readonly LanePoolGroup[] } | null;
+}
+
 /** Why "Tell this lane" is on or off for one lane. */
 export type LaneTellState = "ready" | "needs_loomwright" | "working" | "waiting_question" | "closed";
 
@@ -2879,6 +2896,8 @@ export interface LanePageView {
   readonly mode?: "wave" | "per_pr" | null;
   /** D118: Loomwright's last lane fill, or null when Loomwright reports none (an older install, or no fill recorded yet). */
   readonly fill?: LaneFill | null;
+  /** D172: the pool led by the live lane states; absent from an older kernel (the page then shows `fill` as before). */
+  readonly pool?: LanePool | null;
   readonly read_error: string | null;
   /**
    * Whether the kernel read where each lane stands now (its lane table, each lane's process and inbox). False when that

@@ -23,9 +23,10 @@
 // is one line by default: lane, state, item, PR and its state. The owner opens it to see the full block. Live, parked
 // and questioned lanes are always full, so a run's finished lanes don't push its working ones down the page.
 //
-// D118: above the lanes, the run's lane pool: a per-PR run (`wave: off`) says each lane's PR merges on its own, and
-// Loomwright's last fill (`lane-status --json` `fill`), when it reports one, reads "Running K of N lanes" with one line
-// per slot that runs no lane, in Loomwright's words, saying whether the owner can free it. Without a fill, nothing.
+// D118: above the lanes, the run's lane pool: a per-PR run (`wave: off`) says each lane's PR merges on its own.
+// D172: the pool reads "Running K of N lanes now" from the live lane states and "17 items left: 3 running, 7 waiting
+// on files L11 is changing, …"; Loomwright's last fill (`lane-status --json` `fill`) follows as "Loomwright's plan at
+// <time>", one line per slot that still holds, in Loomwright's words, saying whether the owner can free it.
 //
 // Above the lanes, the run's coordinator: its newest session's last message and, once that turn has ended, the Tasks
 // card's own reply box (`RunReply`, `POST /automate/paused-runs/:run_id/reply`), which continues that session. The
@@ -42,7 +43,7 @@
 // and the logs renders as React text only; PR links only for github.com URLs. The page never merges, never edits a lane
 // or a run file, and the kernel refuses its Stop and its notes to a kernel-started session.
 import { useEffect, useId, useRef, useState } from "react";
-import type { LaneContinueResponse, LaneContinueState, LaneDetail, LaneGuardOff, LaneGuardOffResponse, LaneNetwork, LaneNetworkRetryResponse, LaneFill, LaneFillSlot, LaneLogLine, LanePageView, LaneStopResponse, LaneTellState, PausedRunsResponse } from "../../api/contract";
+import type { LaneContinueResponse, LaneContinueState, LaneDetail, LaneGuardOff, LaneGuardOffResponse, LaneNetwork, LaneNetworkRetryResponse, LaneFill, LaneFillSlot, LaneLogLine, LanePool, LanePageView, LaneStopResponse, LaneTellState, PausedRunsResponse } from "../../api/contract";
 import type { Reply } from "../schedules/model";
 import { Badge } from "../../components/Badge/Badge";
 import type { BadgeTone } from "../../components/Badge/Badge";
@@ -225,17 +226,65 @@ export function fillSlotText(slot: LaneFillSlot): string {
 }
 
 /**
- * D118: the run's lane pool above its lanes. A per-PR run says its lane PRs merge on their own; Loomwright's last fill,
- * when it reports one, shows running K of N and one line per slot that runs no lane. Nothing when Loomwright reports
- * neither: no count or reason is made up.
+ * D172: the pool's head from the live lane states: `Running 3 of 5 lanes`, or `3 lanes running` when the run's limit
+ * doesn't read. Never Loomwright's fill record's own K, which is written only at a fill and goes stale.
+ */
+export function poolHead(pool: LanePool): string {
+  if (pool.max === null) return `${pool.running} ${pool.running === 1 ? "lane" : "lanes"} running`;
+  return `Running ${pool.running} of ${pool.max} ${pool.max === 1 ? "lane" : "lanes"}`;
+}
+
+/** D172: `17 items left: 3 running, 7 waiting on files L11 is changing, …`, or that the queue is empty. */
+export function poolQueueText(queue: NonNullable<LanePool["queue"]>): string {
+  if (queue.left === 0) return "No item is left in the queue.";
+  const parts = queue.groups.map((g) => `${g.count} ${safe(g.words)}`);
+  return `${queue.left} ${queue.left === 1 ? "item" : "items"} left: ${parts.join(", ")}.`;
+}
+
+/** D172: the label of Loomwright's last fill record, which the pool now shows as its plan at that time. */
+export function planHead(pool: LanePool): string {
+  const at = pool.plan_at === null ? "Loomwright's plan" : `Loomwright's plan at ${timeText(pool.plan_at)}`;
+  const dropped = pool.dropped === 0 ? "" : ` (${pool.dropped} of its slots left out: their items run or started since)`;
+  return `${at}, for the slots it found free then${dropped}:`;
+}
+
+/**
+ * D118, D172: the run's lane pool above its lanes. A per-PR run says its lane PRs merge on their own. The pool leads
+ * with the lanes running now (the live lane states, the same read as each lane below) and every queued item grouped by
+ * why it waits. Loomwright's last fill record follows as its plan at that time, without the slots that no longer hold:
+ * Loomwright writes it only when it fills its slots, so lanes that start later never rewrite it. An older kernel sends
+ * no `pool`, and the page shows the record as before. Nothing is shown that Loomwright and the kernel did not report.
  */
 function LanePool({ run }: { readonly run: LanePageView }) {
   const fill = run.fill ?? null;
-  if (run.mode !== "per_pr" && fill === null) return null;
+  const pool = run.pool ?? null;
+  if (run.mode !== "per_pr" && fill === null && pool === null) return null;
   return (
     <div className="loomwright-area" data-testid="lanes-pool">
       {run.mode === "per_pr" ? <p data-testid="lanes-mode">Each lane's PR merges on its own: this run builds no wave PR.</p> : null}
-      {fill === null ? null : (
+      {pool !== null ? (
+        <>
+          <p data-testid="lanes-fill">
+            <strong>{poolHead(pool)}</strong>
+            <span className="loomwright-quiet">{" now"}</span>
+          </p>
+          {pool.queue === null ? null : <p data-testid="lanes-queue">{poolQueueText(pool.queue)}</p>}
+          {pool.slots.length === 0 ? null : (
+            <>
+              <p className="loomwright-quiet" data-testid="lanes-plan-head">
+                {planHead(pool)}
+              </p>
+              <ul className="loomwright-items" aria-label="Loomwright's plan for its free slots">
+                {pool.slots.map((sl) => (
+                  <li key={sl.slot} className="loomwright-item" data-testid="lanes-fill-slot" data-slot={sl.slot}>
+                    {fillSlotText(sl)}
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+        </>
+      ) : fill === null ? null : (
         <>
           <p data-testid="lanes-fill">
             <strong>{fillHead(fill)}</strong>
@@ -1035,7 +1084,7 @@ function RunningRun({ api, workspace, runId, pollMs }: { readonly api: TabProps[
           {safe(runId)}
         </a>
         <span className="loomwright-quiet" data-testid="lanes-now-count">
-          {run.fill == null ? `${live.length} ${live.length === 1 ? "lane" : "lanes"} working${done > 0 ? `, ${done} finished` : ""}` : `${fillHead(run.fill)}${done > 0 ? `, ${done} finished` : ""}`}
+          {run.pool != null ? `${poolHead(run.pool)}${done > 0 ? `, ${done} finished` : ""}` : run.fill == null ? `${live.length} ${live.length === 1 ? "lane" : "lanes"} working${done > 0 ? `, ${done} finished` : ""}` : `${fillHead(run.fill)}${done > 0 ? `, ${done} finished` : ""}`}
         </span>
       </div>
       {live.length === 0 ? (

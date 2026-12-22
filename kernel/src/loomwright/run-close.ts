@@ -196,7 +196,7 @@ export function parseFleetCloseout(res: ScriptResult): RunClose {
 }
 
 /** The run file's text, or `undefined` when it is not a regular file within `MAX_RUN_FILE_BYTES`. Reads only. */
-function readRunFile(path: string): string | undefined {
+export function readRunFile(path: string): string | undefined {
   try {
     const st = lstatSync(path);
     if (!st.isFile() || st.size > MAX_RUN_FILE_BYTES) return undefined;

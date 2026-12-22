@@ -50,6 +50,9 @@ import { requestWake } from "./wake-supervisor.js";
 import { liveRunSessions } from "../automate/run-queue.js";
 import { isSlotHold } from "../automate/lane-slots.js";
 import { openRunStepsOf } from "../sessions/run-steps.js";
+import { lanePoolOf } from "./lane-pool.js";
+import type { LanePoolView } from "./lane-pool.js";
+import { readRunFile } from "./run-close.js";
 
 /** The event the owner's Stop on one lane records (never `lane_stop`: see the module comment). */
 export const LANE_STOP_OWNER_EVENT = "lane_stop_owner";
@@ -182,6 +185,11 @@ export interface LanePageView {
   readonly mode: "wave" | "per_pr" | null;
   /** D118: Loomwright's last lane fill (`lane-status --json` `fill`), or null when it reports none (an older install, no fill yet). */
   readonly fill: LaneFill | null;
+  /**
+   * D172: the pool as it stands now: lanes running from the live lane states, the record's slots that still hold, and
+   * every unchecked Queue item grouped in plain words. Null when lane-status did not read, or the run is settled.
+   */
+  readonly pool: LanePoolView | null;
   /** Why Loomwright's lane state or inbox could not be read now (the kernel's own reads still show). */
   readonly read_error: string | null;
   /**
@@ -550,6 +558,7 @@ export async function lanePage(store: Store, checkout: string, parentRunId: stri
     lanes,
     mode: detail?.mode ?? null,
     fill: detail?.fill ?? null,
+    pool: detail === undefined || r.settled_at !== null ? null : lanePoolOf(detail.fill, detail.lanes.map((l) => ({ lane: l.lane, item: l.item, state: l.state })), readRunFile(join(r.checkout, parentRunFileOf(r.parent_run_id)))),
     read_error: readError,
     lane_states_read: kernel !== undefined,
   };
