@@ -152,6 +152,16 @@ describe("lanePoolOf (pure)", () => {
     expect(pool?.queue?.groups.find((g) => g.key === "owner")).toEqual({ key: "owner", words: "waiting for you", count: 1 });
   });
 
+  it("a held slot whose lane has since merged or died is dropped; one whose lane is still held stays (review of #569)", () => {
+    const pool = lanePoolOf(fill, lanes([["L11", CLAIM, "merged"], ["L12", PROVIDER, "died"]]), RUN_FILE);
+    expect(pool?.slots.map((s) => s.slot)).toEqual([3, 4]);
+    expect(pool?.dropped).toBe(2);
+    expect(pool?.queue?.groups.find((g) => g.key === "closing")).toEqual({ key: "closing", words: "merged, closing out", count: 1 });
+    const owner: LaneFill = { ...fill, slots: [{ slot: 1, kind: "owner_card", text: "L11 waits on your answer", fixable: true, fix: "answer it", item: CLAIM, lane: "L11" }, { slot: 2, kind: "brand_new_kind", text: "said by Loomwright", fixable: false, fix: null, item: PROVIDER, lane: "L12" }] };
+    expect(lanePoolOf(owner, lanes([["L11", CLAIM, "awaiting_input"], ["L12", PROVIDER, "merged"]]), RUN_FILE)?.slots.map((s) => s.slot)).toEqual([1, 2]);
+    expect(lanePoolOf(owner, lanes([["L11", CLAIM, "merged"]]), RUN_FILE)?.slots.map((s) => s.slot)).toEqual([2]);
+  });
+
   it("with no record the limit is the run file's parallel and every unplaced item has no reason yet", () => {
     const pool = lanePoolOf(null, lanes([["L11", CLAIM, "running"]]), RUN_FILE);
     expect(pool).toMatchObject({ running: 1, max: 5, plan_at: null, slots: [], dropped: 0 });

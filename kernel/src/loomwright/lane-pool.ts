@@ -12,7 +12,8 @@
 // - `max`: the record's N, else the run file's `## Run Config` `- parallel: N`;
 // - `slots`: the record's slots that still hold, each kept as Loomwright's plan at its time. A slot about an item that
 //   now has a lane which runs (its own lane started) is dropped, and so is a free-slot reason for an item that has any
-//   lane now (it started). A slot naming a *companion* lane (`same_files`, `waiting_on_item`) is kept: it waits on that
+//   lane now (it started), and a lane-held reason (`hold`, `owner_card`, `closing`, `lane_parked`) once that lane has
+//   moved to a state the reason no longer describes (held, then merged). A slot naming a *companion* lane (`same_files`, `waiting_on_item`) is kept: it waits on that
 //   lane, which running does not change;
 // - `queue`: every unchecked `## Queue` item, grouped in plain words: by its lane's live state when it has a lane, by
 //   the record's reason when the record names it, and otherwise as "no reason from Loomwright yet".
@@ -77,13 +78,28 @@ export function runConfigParallel(runFile: string): number | null {
   return null;
 }
 
+/**
+ * The lane states in which a lane-held slot kind still describes its own lane (Loomwright's `fill.slots[].kind`). A
+ * free-slot kind has none: an item that has a lane has started, so its "not started because" reason no longer holds.
+ * Review of #569: a `hold` slot whose lane has since merged or died must go too, not only one whose lane runs.
+ */
+const KIND_HOLDS_IN: Readonly<Record<string, readonly string[]>> = {
+  hold: ["held_for_load"],
+  owner_card: ["awaiting_input", "blocked_launch", "awaiting_merge", "escalated", "scope_hold"],
+  closing: ["merged"],
+  lane_parked: ["escalated", "failed", "drain_died", "died", "stalled", "lost_to_reset", "missing", "no_pr_stop", "scope_hold"],
+};
+
 /** Whether a record slot no longer holds, given each item's lane now. */
 function slotStale(slot: LaneFillSlot, laneOfItem: ReadonlyMap<string, PoolLane>): boolean {
   if (slot.item === null) return false;
   const own = laneOfItem.get(slot.item);
   if (own === undefined) return false;
   if (own.state !== null && RUNNING_LANE_STATES.includes(own.state)) return true;
-  return FREE_SLOT_KINDS.includes(slot.kind);
+  if (FREE_SLOT_KINDS.includes(slot.kind)) return true;
+  const holdsIn = KIND_HOLDS_IN[slot.kind];
+  // An unknown kind is kept (Loomwright's words, with the plan's time); a known one only while its lane is still there.
+  return holdsIn !== undefined && (own.state === null || !holdsIn.includes(own.state));
 }
 
 /** A laned item's group, from its lane's live state. */
