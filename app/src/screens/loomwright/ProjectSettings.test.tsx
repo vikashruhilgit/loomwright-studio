@@ -50,6 +50,8 @@ function kernel(): FakeBridge & { state: { manager: string | null; settings: Pro
   fake.route("GET /loomwright/workspaces/:id/manager/answers", () => ok({ workspace_id: 5, answers: fake.state.answers }));
   fake.route("GET /loomwright/workspaces/:id/merge-mode", () => ok({ workspace_id: 5, merge: { state: "available", value: "ask", source: "default", repo: "acme/widgets", advisory: null, plugin_version: "18.24.2" } }));
   fake.route("GET /loomwright/workspaces/:id/cleanup-mode", () => ok({ workspace_id: 5, cleanup: { state: "available", value: "ask", source: "default", repo: "acme/widgets", advisory: null, plugin_version: "18.24.2" } }));
+  fake.route("GET /loomwright/workspaces/:id/risk-paths", () => ok({ workspace_id: 5, risk_paths: { state: "available", value: [], source: "default", repo: "acme/widgets", advisory: null, plugin_version: "19.0.0" } }));
+  fake.route("GET /loomwright/workspaces/:id/append-files", () => ok({ workspace_id: 5, append_files: { state: "available", value: [], source: "default", repo: "acme/widgets", advisory: null, plugin_version: "19.0.0" } }));
   return fake;
 }
 
@@ -89,7 +91,7 @@ describe("Run settings", () => {
     // D139: the project's own settings are one list of rows, like "This machine" on the overview.
     const project = screen.getByTestId("loomwright-settings-project");
     expect(within(project).getByRole("heading", { name: "This project" })).toBeTruthy();
-    expect(Array.from(project.querySelectorAll("section.loomwright-setting h3")).map((h) => h.textContent)).toEqual(["Manager", "Wave PR", "Merging", "Cleanup after a merge", "Merge overlaps a live lane", "AI routing"]);
+    expect(Array.from(project.querySelectorAll("section.loomwright-setting h3")).map((h) => h.textContent)).toEqual(["Manager", "Wave PR", "Merging", "Cleanup after a merge", "Paths that make a PR high-risk", "Files many items append to", "Merge overlaps a live lane", "AI routing"]);
     expect(screen.queryByText(/not set up in Studio yet/)).toBeNull();
     expect((await screen.findByTestId("loomwright-settings-questions-summary")).textContent).toMatch(/answers nothing/);
     expect((await screen.findByTestId("loomwright-settings-answers-none")).textContent).toMatch(/answered no question/);

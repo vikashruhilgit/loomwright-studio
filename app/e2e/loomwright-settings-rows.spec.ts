@@ -204,6 +204,8 @@ function routes() {
     "GET /loomwright/workspaces/:id/wave-mode": ok({ workspace_id: 1, wave: { state: "available", value: "on", source: "default", repo: REPO, advisory: null, plugin_version: VERSION } }),
     "GET /loomwright/workspaces/:id/merge-mode": ok({ workspace_id: 1, merge: { state: "available", value: "ask", source: "default", repo: REPO, advisory: null, plugin_version: VERSION } }),
     "GET /loomwright/workspaces/:id/cleanup-mode": ok({ workspace_id: 1, cleanup: { state: "available", value: "ask", source: "default", repo: REPO, advisory: null, plugin_version: VERSION } }),
+    "GET /loomwright/workspaces/:id/risk-paths": ok({ workspace_id: 1, risk_paths: { state: "available", value: [".github/workflows/", "hooks/", "scripts/guard-*"], source: "profile", repo: REPO, advisory: null, plugin_version: VERSION } }),
+    "GET /loomwright/workspaces/:id/append-files": ok({ workspace_id: 1, append_files: { state: "available", value: [], source: "default", repo: REPO, advisory: null, plugin_version: VERSION } }),
     "GET /loomwright/workspaces/:id/merge-overlap/policy": ok({ workspace_id: 1, repo: REPO, supported: true, why: null, policy: { mode: "warn", source: "default", note: null, simple: { max_files: 2, max_hunks: 3, max_hunk_lines: 20 } } }),
     "GET /loomwright/workspaces/:id/ready-check": ok({
       workspace_id: 1,
@@ -266,6 +268,9 @@ test("Run settings: the project's settings", async ({}, testInfo) => {
   const page = await open("#/loomwright/1/run-settings");
   const panel = page.getByTestId("loomwright-panel-run-settings");
   await expect(panel.getByTestId("loomwright-settings-merge-now")).toBeVisible();
+  // D172: the two path lists, one set by the owner and one not set.
+  await expect(panel.getByTestId("loomwright-settings-risk-source")).toHaveText("Set for this repo: 3 entries.");
+  await expect(panel.getByTestId("loomwright-settings-append-source")).toHaveText("Not set: Loomwright's built-in check.");
   await shots(page, panel, "run-settings", testInfo);
 });
 

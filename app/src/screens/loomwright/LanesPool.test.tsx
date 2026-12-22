@@ -178,7 +178,7 @@ describe("the fill's words", () => {
   });
 });
 
-// D172, the live case (run automate-2026-12-17-202218, 2026-12-22 09:10): Loomwright's fill record from 02:13 read
+// D173, the live case (run automate-2026-12-17-202218, 2026-12-22 09:10): Loomwright's fill record from 02:13 read
 // "running 1 of 5" and held L11 and L12 for load; lane-status read both running. The kernel's `pool` leads now.
 const STALE_FILL: LaneFill = {
   at: "2026-12-22T02:13:05Z",
@@ -206,7 +206,7 @@ const LIVE_POOL: LanePool = {
   },
 };
 
-describe("D172: the pool is led by the live lane states, not Loomwright's last fill record", () => {
+describe("D173: the pool is led by the live lane states, not Loomwright's last fill record", () => {
   it("reads the live count and the whole queue, and shows the record as Loomwright's plan at its time without the stale slot", async () => {
     const fake = fakeBridge();
     fake.route("GET /loomwright/workspaces/:id/lanes/:run_id", () => ok({ workspace_id: 5, run: perPrPage({ fill: STALE_FILL, pool: LIVE_POOL }) }));

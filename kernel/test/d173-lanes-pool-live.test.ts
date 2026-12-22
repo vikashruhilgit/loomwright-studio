@@ -1,4 +1,4 @@
-// D172: the Lanes page's pool is led by the live lane states, never by Loomwright's last fill record alone. Live case
+// D173: the Lanes page's pool is led by the live lane states, never by Loomwright's last fill record alone. Live case
 // (run automate-2026-12-17-202218, workspace 3, 2026-12-22 09:10 local): the record, written at 02:13:05Z, read
 // "running 1 of 5" and held L11 and L12 for load, though lane-status read both running since 02:15Z and 02:16Z. The
 // record below is that file's own slots (item paths shortened); lane-status is a fake. Never a real Loomwright.
@@ -100,7 +100,7 @@ afterEach(() => {
   status = STATUS;
 });
 
-describe("D172: the live case, a stale fill record beside running lanes", () => {
+describe("D173: the live case, a stale fill record beside running lanes", () => {
   it("leads with the live count, drops the held slots of lanes now running, keeps the companion waits, and groups the queue", async () => {
     const view = await lanePage(env.store, env.checkout, RUN, deps);
     // The record itself is still passed on unchanged (an older app reads it).

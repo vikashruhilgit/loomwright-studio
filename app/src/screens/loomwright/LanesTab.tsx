@@ -24,7 +24,7 @@
 // and questioned lanes are always full, so a run's finished lanes don't push its working ones down the page.
 //
 // D118: above the lanes, the run's lane pool: a per-PR run (`wave: off`) says each lane's PR merges on its own.
-// D172: the pool reads "Running K of N lanes now" from the live lane states and "17 items left: 3 running, 7 waiting
+// D173: the pool reads "Running K of N lanes now" from the live lane states and "17 items left: 3 running, 7 waiting
 // on files L11 is changing, …"; Loomwright's last fill (`lane-status --json` `fill`) follows as "Loomwright's plan at
 // <time>", one line per slot that still holds, in Loomwright's words, saying whether the owner can free it.
 //
@@ -226,7 +226,7 @@ export function fillSlotText(slot: LaneFillSlot): string {
 }
 
 /**
- * D172: the pool's head from the live lane states: `Running 3 of 5 lanes`, or `3 lanes running` when the run's limit
+ * D173: the pool's head from the live lane states: `Running 3 of 5 lanes`, or `3 lanes running` when the run's limit
  * doesn't read. Never Loomwright's fill record's own K, which is written only at a fill and goes stale.
  */
 export function poolHead(pool: LanePool): string {
@@ -234,14 +234,14 @@ export function poolHead(pool: LanePool): string {
   return `Running ${pool.running} of ${pool.max} ${pool.max === 1 ? "lane" : "lanes"}`;
 }
 
-/** D172: `17 items left: 3 running, 7 waiting on files L11 is changing, …`, or that the queue is empty. */
+/** D173: `17 items left: 3 running, 7 waiting on files L11 is changing, …`, or that the queue is empty. */
 export function poolQueueText(queue: NonNullable<LanePool["queue"]>): string {
   if (queue.left === 0) return "No item is left in the queue.";
   const parts = queue.groups.map((g) => `${g.count} ${safe(g.words)}`);
   return `${queue.left} ${queue.left === 1 ? "item" : "items"} left: ${parts.join(", ")}.`;
 }
 
-/** D172: the label of Loomwright's last fill record, which the pool now shows as its plan at that time. */
+/** D173: the label of Loomwright's last fill record, which the pool now shows as its plan at that time. */
 export function planHead(pool: LanePool): string {
   const at = pool.plan_at === null ? "Loomwright's plan" : `Loomwright's plan at ${timeText(pool.plan_at)}`;
   const dropped = pool.dropped === 0 ? "" : ` (${pool.dropped} of its slots left out: their items run or started since)`;
@@ -249,7 +249,7 @@ export function planHead(pool: LanePool): string {
 }
 
 /**
- * D118, D172: the run's lane pool above its lanes. A per-PR run says its lane PRs merge on their own. The pool leads
+ * D118, D173: the run's lane pool above its lanes. A per-PR run says its lane PRs merge on their own. The pool leads
  * with the lanes running now (the live lane states, the same read as each lane below) and every queued item grouped by
  * why it waits. Loomwright's last fill record follows as its plan at that time, without the slots that no longer hold:
  * Loomwright writes it only when it fills its slots, so lanes that start later never rewrite it. An older kernel sends

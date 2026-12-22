@@ -1,4 +1,4 @@
-// D172: the Lanes tab's lane pool, led by the live lane states, never by Loomwright's last fill record alone.
+// D173: the Lanes tab's lane pool, led by the live lane states, never by Loomwright's last fill record alone.
 //
 // Live case (run automate-2026-12-17-202218, workspace 3, 2026-12-22 09:10 local). The header read "12 lanes: 3
 // running" while the pool read "Running 1 of 5 lanes at Loomwright's last fill, 07:43" and listed L11 and L12 as "held:

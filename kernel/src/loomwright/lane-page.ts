@@ -186,7 +186,7 @@ export interface LanePageView {
   /** D118: Loomwright's last lane fill (`lane-status --json` `fill`), or null when it reports none (an older install, no fill yet). */
   readonly fill: LaneFill | null;
   /**
-   * D172: the pool as it stands now: lanes running from the live lane states, the record's slots that still hold, and
+   * D173: the pool as it stands now: lanes running from the live lane states, the record's slots that still hold, and
    * every unchecked Queue item grouped in plain words. Null when lane-status did not read, or the run is settled.
    */
   readonly pool: LanePoolView | null;
