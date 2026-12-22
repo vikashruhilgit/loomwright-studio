@@ -4,9 +4,9 @@
 // slot that runs no lane; each lane says who acts next. A run Loomwright reports no fill for shows no count or reason.
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
-import type { LaneDetail, LaneFill, LanePageView, LoomwrightWorkspaceResponse } from "../../api/contract";
+import type { LaneDetail, LaneFill, LaneFillSlot, LanePageView, LanePool, LoomwrightWorkspaceResponse } from "../../api/contract";
 import { fakeBridge, ok } from "../../store/fake-bridge";
-import { LanesTab, fillHead, fillSlotText } from "./LanesTab";
+import { LanesTab, fillHead, fillSlotText, planHead, poolHead, poolQueueText } from "./LanesTab";
 
 afterEach(cleanup);
 
@@ -175,5 +175,64 @@ describe("the fill's words", () => {
   it("reads K of N in the owner's words and names who can free a slot", () => {
     expect(fillHead({ ...FILL, max: 1, running: 0 })).toBe("Running 0 of 1 lane");
     expect(fillSlotText({ slot: 1, kind: "hold", text: "held for load", fixable: false, fix: null, item: null, lane: null })).toBe("Slot 1: held for load");
+  });
+});
+
+// D173, the live case (run automate-2026-12-17-202218, 2026-12-22 09:10): Loomwright's fill record from 02:13 read
+// "running 1 of 5" and held L11 and L12 for load; lane-status read both running. The kernel's `pool` leads now.
+const STALE_FILL: LaneFill = {
+  at: "2026-12-22T02:13:05Z",
+  running: 1,
+  max: 5,
+  slots: [
+    { slot: 1, kind: "hold", text: "L11 (claim.md) is held: load overloaded", fixable: false, fix: "it starts itself once the load drops", item: "claim.md", lane: "L11" },
+    { slot: 3, kind: "waiting_on_item", text: "budget.md: waiting on claim.md (L11)", fixable: false, fix: "it starts once claim.md merges", item: "budget.md", lane: "L11" },
+  ],
+};
+const LIVE_POOL: LanePool = {
+  running: 3,
+  max: 5,
+  plan_at: "2026-12-22T02:13:05Z",
+  slots: [STALE_FILL.slots[1] as LaneFillSlot],
+  dropped: 1,
+  queue: {
+    left: 17,
+    groups: [
+      { key: "running", words: "running", count: 3 },
+      { key: "same_files:L11", words: "waiting on files L11 is changing", count: 7 },
+      { key: "waiting_on_item", words: "waiting on an item that hasn't merged", count: 6 },
+      { key: "no_reason", words: "with no reason from Loomwright yet", count: 1 },
+    ],
+  },
+};
+
+describe("D173: the pool is led by the live lane states, not Loomwright's last fill record", () => {
+  it("reads the live count and the whole queue, and shows the record as Loomwright's plan at its time without the stale slot", async () => {
+    const fake = fakeBridge();
+    fake.route("GET /loomwright/workspaces/:id/lanes/:run_id", () => ok({ workspace_id: 5, run: perPrPage({ fill: STALE_FILL, pool: LIVE_POOL }) }));
+    render(<LanesTab {...props(fake.bridge, { run: RUN })} />);
+    const pool = await screen.findByTestId("lanes-pool");
+    expect(within(pool).getByTestId("lanes-fill").textContent).toBe("Running 3 of 5 lanes now");
+    expect(within(pool).getByTestId("lanes-queue").textContent).toBe("17 items left: 3 running, 7 waiting on files L11 is changing, 6 waiting on an item that hasn't merged, 1 with no reason from Loomwright yet.");
+    expect(within(pool).getByTestId("lanes-plan-head").textContent).toMatch(/^Loomwright's plan at .+, for the slots it found free then \(1 of its slots left out: their items run or started since\):$/);
+    expect(within(pool).getAllByTestId("lanes-fill-slot").map((s) => s.textContent)).toEqual(["Slot 3: budget.md: waiting on claim.md (L11) (clears when: it starts once claim.md merges)"]);
+    // Neither the record's K nor a held running lane shows anywhere.
+    expect(pool.textContent).not.toMatch(/Running 1 of 5|last fill|held: load overloaded/);
+  });
+
+  it("Running now uses the live count too", async () => {
+    const fake = fakeBridge();
+    fake.route("GET /loomwright/workspaces/:id/lanes", () => ok({ workspace_id: 5, runs: [listed(RUN)] }));
+    fake.route("GET /loomwright/workspaces/:id/lanes/:run_id", () => ok({ workspace_id: 5, run: perPrPage({ fill: STALE_FILL, pool: LIVE_POOL }) }));
+    render(<LanesTab {...props(fake.bridge, {})} />);
+    const now = await screen.findByTestId("lanes-now");
+    await waitFor(() => expect(within(now).getByTestId("lanes-now-count").textContent).toMatch(/^Running 3 of 5 lanes/));
+  });
+
+  it("the words: no limit reads lanes running; an empty queue says so; a plan with nothing dropped names no left-out slots", () => {
+    expect(poolHead({ ...LIVE_POOL, max: null, running: 1 })).toBe("1 lane running");
+    expect(poolQueueText({ left: 0, groups: [] })).toBe("No item is left in the queue.");
+    expect(poolQueueText({ left: 1, groups: [{ key: "running", words: "running", count: 1 }] })).toBe("1 item left: 1 running.");
+    expect(planHead({ ...LIVE_POOL, dropped: 0, plan_at: null })).toBe("Loomwright's plan, for the slots it found free then:");
   });
 });
