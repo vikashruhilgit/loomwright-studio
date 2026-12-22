@@ -229,3 +229,12 @@ describe("Disconnect says the App stays on GitHub", () => {
     expect(screen.getByTestId(IDS.appConfirmApps)).toBeTruthy();
   });
 });
+
+describe("the App card names the App and links its rename on GitHub", () => {
+  it("shows the current slug and opens the App's page", async () => {
+    const kernel = await startWith(appConnector("connected", { app_slug: "lw-studio" }));
+    expect(screen.getByTestId(IDS.appName).textContent).toBe("lw-studio");
+    fireEvent.click(screen.getByTestId(IDS.appRename));
+    await waitFor(() => expect(kernel.opened).toEqual(["https://github.com/settings/apps/lw-studio"]));
+  });
+});

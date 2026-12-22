@@ -22,7 +22,7 @@ import {
 } from "../src/integrations/github/app-token.js";
 import type { GitHubAppTokens } from "../src/integrations/github/app-token.js";
 import { createGitHubClient } from "../src/integrations/github/client.js";
-import { createGitHubConnector, githubConnectorRow, listConnectors } from "../src/integrations/github/connector.js";
+import { createGitHubConnector, createResolvingGitHubClient, githubConnectorRow, listConnectors } from "../src/integrations/github/connector.js";
 import { REPO_POLICY_LIST_PATH, repoPolicyRoutes, unreachedWorkspaceRepos } from "../src/integrations/github/repo-policy-routes.js";
 import type { GitHubAppConversion, GitHubAppPort } from "../src/integrations/types.js";
 import { events, loopEnv } from "./loop-helpers.js";
@@ -126,7 +126,14 @@ afterEach(() => {
 });
 
 const store = (): LoopEnv["store"] => w.env.store;
-const connector = () => createGitHubConnector({ keychain: w.keychain, writer: w.keychain, deleter: w.keychain, tokens: w.tokens, clientFor: () => createGitHubClient({ fetch: w.fetch, now: w.env.now }) });
+const connector = () =>
+  createGitHubConnector({
+    keychain: w.keychain,
+    writer: w.keychain,
+    deleter: w.keychain,
+    tokens: w.tokens,
+    clientFor: (_readToken, keychain) => createResolvingGitHubClient({ keychain, fetch: w.fetch, now: w.env.now }, w.tokens),
+  });
 
 async function installApp(): Promise<void> {
   expect((await w.port.storeApp(store(), CONVERSION, PEM, w.env.now)).ok).toBe(true);
@@ -327,5 +334,57 @@ describe("GET /repos/policy answers unreached (D176)", () => {
     store().prepare("UPDATE connectors SET account_login = NULL").run();
     saveWorkspace("/w/hub", "vendsy/hub");
     expect(unreachedWorkspaceRepos(store())).toEqual([{ repo: "vendsy/hub", same_account: null }]);
+  });
+});
+
+describe("the App's name and its rename on GitHub (D176)", () => {
+  it("names the App lw-studio-<login>: lowercased, at most 34 characters, no trailing hyphen, no random suffix", async () => {
+    const { githubAppName } = await import("../src/integrations/github/app-setup.js");
+    expect(githubAppName("VikashRuhilGit")).toBe("lw-studio-vikashruhilgit");
+    expect(githubAppName("a".repeat(39))).toBe(`lw-studio-${"a".repeat(24)}`);
+    expect(githubAppName("a".repeat(39)).length).toBe(34);
+    expect(githubAppName(`${"b".repeat(23)}-cd`)).toBe(`lw-studio-${"b".repeat(23)}`);
+    expect(githubAppName(null)).toBe("lw-studio");
+    expect(githubAppName("bad/login")).toBe("lw-studio");
+  });
+
+  it("a verify (refresh) records the slug GitHub has now after a rename, in the row and the Keychain, with one event", async () => {
+    await installApp();
+    w.appSlug = "lw-studio";
+    const before = events(store(), "connector_status").length;
+    const out = await connector().refreshRepos(store(), w.env.now);
+    expect(out.ok).toBe(true);
+    expect(githubConnectorRow(store())?.app_slug).toBe("lw-studio");
+    expect(w.keychain.items.get(GITHUB_APP_SLUG_SERVICE)).toBe("lw-studio");
+    expect(events(store(), "connector_status").length).toBe(before + 1);
+    // The connection itself is unchanged: same installation, still connected.
+    expect(githubConnectorRow(store())).toMatchObject({ status: "connected", installation_id: INSTALLATION });
+    expectNoSecret(out);
+  });
+
+  it("an unchanged slug, or GET /app failing, changes nothing", async () => {
+    await installApp();
+    const before = events(store(), "connector_status").length;
+    await connector().refreshRepos(store(), w.env.now);
+    expect(events(store(), "connector_status").length).toBe(before);
+    w.appStatus = 500;
+    w.appSlug = "lw-studio";
+    await connector().refreshRepos(store(), w.env.now);
+    expect(githubConnectorRow(store())?.app_slug).toBe(SLUG);
+    expect(w.keychain.items.get(GITHUB_APP_SLUG_SERVICE)).toBe(SLUG);
+  });
+
+  it("Re-detect calls the injected slug refresh; the shipped refresh is a no-op with no App in use", async () => {
+    const seen: string[] = [];
+    const routes = repoPolicyRoutes({
+      client: () => ({ getRepoInfo: async () => ({ ok: false }) }) as never,
+      refreshAppSlug: async () => void seen.push("refresh"),
+    });
+    const r = route(routes, "POST", "/repos/policy/:owner/:repo/detect");
+    const res = await r.handler({ store: store(), now: w.env.now, body: undefined, query: {}, params: { owner: OWNER, repo: "studio-sandbox" } } as never);
+    expect(res.status).toBe(200);
+    expect(seen).toEqual(["refresh"]);
+    await connector().refreshAppSlug?.(store(), w.env.now);
+    expect(w.calls).toEqual([]);
   });
 });

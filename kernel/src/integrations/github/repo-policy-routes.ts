@@ -22,7 +22,7 @@
 import type { ContributedRoute, ContributedRouteRequest, ContributedRouteResponse } from "../../features/contribution.js";
 import type { Store } from "../../store/store.js";
 import type { IntegrationsPart } from "../types.js";
-import { connectorView, githubConnectorRow, isCredentialInUse } from "./connector.js";
+import { connectorView, githubConnector, githubConnectorRow, isCredentialInUse } from "./connector.js";
 import { detectRepoPolicy, isRepoName, listRepoPolicies, parseRepoPolicyBody, setRepoPolicy } from "./repo-policy.js";
 import type { RepoPolicyDeps, RepoPolicyView } from "./repo-policy.js";
 
@@ -91,8 +91,13 @@ function untouched(repo: string): RepoPolicyView {
   return { repo, kind: null, required_reviews: null, trust_unprotected: false, detected: null, proposal: null, set_by: null, set_at: null };
 }
 
+/** What the routes take beyond the policy reads: D176's slug refresh on Re-detect (the shipped part passes the connector's). */
+export interface RepoPolicyRouteDeps extends RepoPolicyDeps {
+  readonly refreshAppSlug?: (store: Store, now: () => Date) => Promise<void>;
+}
+
 /** The three routes; tests pass `deps` (a fake GitHub client, a clock), the shipped part uses the defaults. */
-export function repoPolicyRoutes(deps: RepoPolicyDeps = {}): readonly ContributedRoute[] {
+export function repoPolicyRoutes(deps: RepoPolicyRouteDeps = {}): readonly ContributedRoute[] {
   return Object.freeze([
     {
       method: "GET",
@@ -112,6 +117,9 @@ export function repoPolicyRoutes(deps: RepoPolicyDeps = {}): readonly Contribute
         total(async () => {
           const named = repoOf(req);
           if ("refused" in named) return named.refused;
+          // D176: Re-detect also re-reads the App's slug, so a rename on GitHub keeps its links working. Injected, so
+          // a test's routes never reach the real Keychain; best effort, so it never changes the answer.
+          await deps.refreshAppSlug?.(req.store, deps.now ?? req.now).catch(() => undefined);
           return { status: 200, body: await detectRepoPolicy(req.store, named.repo, { ...deps, now: deps.now ?? req.now }) };
         }),
     },
@@ -137,7 +145,7 @@ export function repoPolicyRoutes(deps: RepoPolicyDeps = {}): readonly Contribute
 export const repoPolicyPart: IntegrationsPart = Object.freeze({
   name: "repo-policy",
   tools: Object.freeze([]),
-  routes: repoPolicyRoutes(),
+  routes: repoPolicyRoutes({ refreshAppSlug: async (store, now) => githubConnector.refreshAppSlug?.(store, now) }),
   subcommands: Object.freeze([]),
   handlers: Object.freeze({}),
   dueWork: Object.freeze([]),

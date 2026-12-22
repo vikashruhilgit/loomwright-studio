@@ -147,6 +147,7 @@ export const INTEGRATIONS_TEST_IDS = {
   policy: "integrations-policy",
   policyEmpty: "integrations-policy-empty",
   emptyLeftApp: "integrations-empty-left-app",
+  appRename: "integrations-app-rename",
   reach: "integrations-reach",
   reachItem: "integrations-reach-item",
   reachConfigure: "integrations-reach-configure",

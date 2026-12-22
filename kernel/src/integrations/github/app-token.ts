@@ -23,7 +23,7 @@
 import { createPrivateKey, createSign } from "node:crypto";
 import { securityCliKeychain, WRITE_ARG } from "../../auth/keychain.js";
 import type { KeychainReader } from "../../auth/keychain.js";
-import { mintInstallationToken } from "./client.js";
+import { getAppIdentity, mintInstallationToken } from "./client.js";
 import type { GitHubAppTokenSource, GitHubClientDeps, InstallationTokenScope } from "./client.js";
 
 // The Keychain items (generic passwords, account `GITHUB_KEYCHAIN_ACCOUNT`).
@@ -259,6 +259,11 @@ export interface GitHubAppTokens extends GitHubAppTokenSource {
   readonly lastReportedPermissions: Readonly<Record<string, string>> | undefined;
   /** Forgets `lastMintFailure` (once the connector has acted on it). */
   clearMintFailure(): void;
+  /**
+   * D176: the App's current slug and name, from `GET /app` with a fresh App JWT (the stored id and key); `undefined`
+   * when the App is not stored or GitHub does not answer. Optional, so a test's own holder need not have it.
+   */
+  appIdentity?(): Promise<{ readonly slug: string; readonly name: string } | undefined>;
 }
 
 export type GitHubAppTokenDeps = Pick<GitHubClientDeps, "fetch" | "timeoutMs" | "maxBodyBytes" | "now"> & {
@@ -428,6 +433,15 @@ export function createGitHubAppTokens(deps: GitHubAppTokenDeps = {}): GitHubAppT
 
     clearMintFailure(): void {
       failure = undefined;
+    },
+
+    async appIdentity(): Promise<{ readonly slug: string; readonly name: string } | undefined> {
+      try {
+        const signed = appJwt();
+        return signed.ok ? await getAppIdentity(signed.jwt, deps) : undefined;
+      } catch {
+        return undefined;
+      }
     },
   };
 }

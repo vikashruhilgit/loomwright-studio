@@ -16,13 +16,16 @@
 // `Connector` carries no App name, so the App row shows the slug in the name's place
 // (the mockup shows both). Every value from the kernel or GitHub is untrusted text.
 import { type ReactNode, useId } from "react";
-import type { Connector, RosterEntry } from "../../api/contract";
+import type { Connector, RosterEntry, StudioBridge } from "../../api/contract";
 import { Button } from "../../components/Button/Button";
 import { INTEGRATIONS_TEST_IDS as IDS, type IntegrationsView as View, isOffline, permissionLines, whenText } from "./model";
-import { CheckGlyph, GitHubMark, GrantSection, RefreshGlyph, RepoGlyph, WarnGlyph } from "./parts";
+import { appPageUrl } from "./app-setup";
+import { CheckGlyph, ExternalLink, GitHubMark, GrantSection, RefreshGlyph, RepoGlyph, WarnGlyph } from "./parts";
 import "./integrations.css";
 
 export interface AppDetailProps {
+  /** D176: for the "Rename on GitHub" link; without it the link is not drawn. */
+  readonly api?: StudioBridge;
   readonly view: View;
   readonly row: Connector;
   readonly repos: { readonly repos: readonly string[]; readonly verifiedAt: string | null };
@@ -38,7 +41,7 @@ export interface AppDetailProps {
   readonly upgrade?: ReactNode;
 }
 
-export function AppDetail({ view, row, repos, roster, rosterError, refreshing, now, onSetUpAgain, onDisconnect, onRefresh, upgrade }: AppDetailProps) {
+export function AppDetail({ api, view, row, repos, roster, rosterError, refreshing, now, onSetUpAgain, onDisconnect, onRefresh, upgrade }: AppDetailProps) {
   const ids = useId();
   const offline = isOffline(view);
   const revoked = view.state === "revoked";
@@ -108,6 +111,14 @@ export function AppDetail({ view, row, repos, roster, rosterError, refreshing, n
           <span className="integrations-mono" data-testid={IDS.appName}>
             {slug}
           </span>
+          {api === undefined || appPageUrl(row.app_slug) === undefined ? null : (
+            <>
+              <ExternalLink api={api} url={appPageUrl(row.app_slug) as string} testId={IDS.appRename}>
+                Rename on GitHub
+              </ExternalLink>
+              <span className="integrations-cap">The name shows on the App&apos;s PR comments and checks. Studio picks up a rename on the next Refresh.</span>
+            </>
+          )}
         </dd>
         <dt>Installation</dt>
         <dd>

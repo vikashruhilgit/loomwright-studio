@@ -713,6 +713,7 @@ export function IntegrationsView({ api, registry = commandRegistry }: Integratio
   else if (appInUse)
     githubDetail = (
       <AppDetail
+        api={api}
         view={view}
         row={row}
         repos={repos}

@@ -66,6 +66,23 @@ const INSTALLATION_ID = /^[1-9][0-9]{0,14}$/;
 /** An App slug, as GitHub makes it (used to build the install page's address). */
 const SLUG = /^[A-Za-z0-9][A-Za-z0-9-]{0,99}$/;
 
+/** GitHub's limit on an App's name. */
+export const GITHUB_APP_NAME_MAX = 34;
+/** The name's prefix: Loomwright Studio's, short enough to leave room for the login (branding: never "Claude Code"). */
+export const GITHUB_APP_NAME_PREFIX = "lw-studio";
+
+/**
+ * D176: the name the manifest gives the App, `lw-studio-<github-login>`: lowercased, cut to GitHub's 34 characters,
+ * with no trailing hyphen and no random suffix. App names are unique across GitHub, so the login makes it each owner's
+ * own and readable (`lw-studio-<login>[bot]` on comments and checks). With no login known (nothing was ever
+ * connected) it is the bare prefix. If GitHub still refuses it as taken, the owner edits it on GitHub's create page.
+ */
+export function githubAppName(login: string | null | undefined): string {
+  const clean = typeof login === "string" && /^[A-Za-z0-9-]{1,39}$/.test(login) ? login.toLowerCase() : "";
+  if (clean === "") return GITHUB_APP_NAME_PREFIX;
+  return `${GITHUB_APP_NAME_PREFIX}-${clean}`.slice(0, GITHUB_APP_NAME_MAX).replace(/-+$/, "");
+}
+
 /** The conversion's body is a few KB; anything past this is not GitHub's answer. */
 const MAX_CONVERSION_BYTES = 256 * 1024;
 const CONVERSION_TIMEOUT_MS = 15_000;
@@ -262,7 +279,7 @@ export function createGitHubAppSetup(deps: GitHubAppSetupDeps): GitHubAppSetup {
     const createState = mintState();
     g.win.createState = createState;
     const manifest = {
-      name: `loomwright-studio-${randomBytes(3).toString("hex")}`,
+      name: githubAppName(githubConnectorRow(req.store)?.account_login),
       url: MANIFEST_HOMEPAGE,
       // No `hook_attributes`: GitHub refuses a loopback webhook URL even when inactive (probe p13); Studio polls.
       redirect_url: `${req.origin}${RETURN_PATH}`,
@@ -278,6 +295,7 @@ export function createGitHubAppSetup(deps: GitHubAppSetupDeps): GitHubAppSetup {
       200,
       `<!doctype html><meta charset="utf-8"><title>Set up GitHub for Studio</title><body style="font-family:system-ui;margin:3rem">` +
         `<p>Sending you to GitHub to create Studio's GitHub App. Click Create there, then pick the repos and click Install.</p>` +
+        `<p>The App's name shows on its PR comments and checks. If GitHub says the name is taken, change it on GitHub's page, then click Create.</p>` +
         `<form id="f" method="post" action="${escapeHtml(action)}"><input type="hidden" name="manifest" value="${escapeHtml(JSON.stringify(manifest))}">` +
         `<button type="submit">Continue to GitHub</button></form><script>document.getElementById("f").submit()</script></body>`,
     );
