@@ -81,10 +81,10 @@ describe("the owner and browser routes", () => {
       headers: authorization === undefined ? {} : { Authorization: authorization },
     });
 
-  it("the shipped contribution serves all five under the App part, last in the parts", () => {
+  it("the shipped contribution serves all five and the reconnect (D176) under the App part, last in the parts", () => {
     expect(exportedPart).toBe(githubAppRoutesPart);
     expect(INTEGRATIONS_PARTS.at(-1)).toBe(githubAppRoutesPart);
-    expect(githubAppRoutesPart.routes.map((r) => `${r.method} ${r.path}`)).toEqual([`POST ${SETUP}`, `POST ${CANCEL}`, ...BROWSER.map((p) => `GET ${p}`)]);
+    expect(githubAppRoutesPart.routes.map((r) => `${r.method} ${r.path}`)).toEqual([`POST ${SETUP}`, `POST ${CANCEL}`, ...BROWSER.map((p) => `GET ${p}`), "POST /connectors/github/app/reconnect"]);
     expect(Object.isFrozen(githubAppRoutesPart)).toBe(true);
   });
 

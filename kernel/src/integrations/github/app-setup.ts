@@ -76,7 +76,7 @@ const CONVERSION_TIMEOUT_MS = 15_000;
  * is never buffered whole. `client.ts`'s `readBounded` idiom; that file is the
  * tokens item's, so this is a local copy.
  */
-async function readBoundedText(body: ReadableStream<Uint8Array> | null, max: number): Promise<string | undefined> {
+export async function readBoundedText(body: ReadableStream<Uint8Array> | null, max: number): Promise<string | undefined> {
   if (body === null) return "";
   const reader = body.getReader();
   const chunks: Uint8Array[] = [];

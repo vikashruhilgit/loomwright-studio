@@ -205,6 +205,7 @@ const CONNECTOR_KEYS = [
   "permissions",
   "permissions_declared_at",
   "permissions_source",
+  "previous_app_slug",
   "reachable_repos",
   "status",
   "updated_at",

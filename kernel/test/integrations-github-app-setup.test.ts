@@ -978,9 +978,9 @@ describe("the shipped routes", () => {
   // The shipped port is real (`app-port.ts`) and its default Keychain is the
   // real one, so no setup is driven through it here: the flow is pinned above
   // over a fake port, and the port in `integrations-github-app-port.test.ts`.
-  it("are the five routes, the three browser ones without the token", () => {
+  it("are the five routes and the reconnect (D176), the three browser ones without the token", () => {
     const routes = githubAppRoutes();
-    expect(routes.map((r) => `${r.method} ${r.path}`)).toEqual([`POST ${SETUP}`, `POST ${CANCEL}`, `GET ${START}`, `GET ${RETURN}`, `GET ${INSTALLED}`]);
+    expect(routes.map((r) => `${r.method} ${r.path}`)).toEqual([`POST ${SETUP}`, `POST ${CANCEL}`, `GET ${START}`, `GET ${RETURN}`, `GET ${INSTALLED}`, "POST /connectors/github/app/reconnect"]);
     expect(routes.filter((r) => r.unauthenticated === true).map((r) => r.path)).toEqual([START, RETURN, INSTALLED]);
   });
 });

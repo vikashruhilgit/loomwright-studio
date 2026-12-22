@@ -325,29 +325,29 @@ describe("migration 17: phase_6_foundation (AC1)", () => {
   it("is version 17, and migration 18 (connector_permissions_source, its own tests in integrations-github-declared.test.ts) and 19 (connector_app, in integrations-github-app-migration.test.ts) sit above it, 19 directly below 20 (phase_8_foundation), 21 (playbook_merge_requirement), 22 (thread_continuity), 23 (playbook_jobs), 24 (saved_workspaces), 25 (playbook_target_repo), 26 (auth_provider_rejection) and 27 (loomwright_cockpit, last)", () => {
     expect(migrations.at(16)).toBe(phase6Foundation);
     expect([phase6Foundation.version, phase6Foundation.name]).toEqual([17, "phase_6_foundation"]);
-    expect(migrations.at(-29)).toBe(connectorPermissionsSource);
+    expect(migrations.at(-30)).toBe(connectorPermissionsSource);
     expect([connectorPermissionsSource.version, connectorPermissionsSource.name]).toEqual([18, "connector_permissions_source"]);
-    expect(migrations.at(-28)).toBe(connectorApp);
+    expect(migrations.at(-29)).toBe(connectorApp);
     expect([connectorApp.version, connectorApp.name]).toEqual([19, "connector_app"]);
-    expect(migrations.at(-27)).toBe(phase8Foundation);
+    expect(migrations.at(-28)).toBe(phase8Foundation);
     expect([phase8Foundation.version, phase8Foundation.name]).toEqual([20, "phase_8_foundation"]);
-    expect(migrations.at(-26)).toBe(playbookMergeRequirement);
+    expect(migrations.at(-27)).toBe(playbookMergeRequirement);
     expect([playbookMergeRequirement.version, playbookMergeRequirement.name]).toEqual([21, "playbook_merge_requirement"]);
-    expect(migrations.at(-25)).toBe(threadContinuity);
+    expect(migrations.at(-26)).toBe(threadContinuity);
     expect([threadContinuity.version, threadContinuity.name]).toEqual([22, "thread_continuity"]);
-    expect(migrations.at(-24)).toBe(playbookJobs);
+    expect(migrations.at(-25)).toBe(playbookJobs);
     expect([playbookJobs.version, playbookJobs.name]).toEqual([23, "playbook_jobs"]);
-    expect(migrations.at(-23)).toBe(savedWorkspaces);
-    expect(migrations.at(-22)).toBe(playbookTargetRepo);
-    expect(migrations.at(-21)).toBe(authProviderRejection);
-    expect(migrations.at(-20)).toBe(loomwrightCockpit);
-    expect(migrations.at(-19)).toBe(loomwrightModeReset);
+    expect(migrations.at(-24)).toBe(savedWorkspaces);
+    expect(migrations.at(-23)).toBe(playbookTargetRepo);
+    expect(migrations.at(-22)).toBe(authProviderRejection);
+    expect(migrations.at(-21)).toBe(loomwrightCockpit);
+    expect(migrations.at(-20)).toBe(loomwrightModeReset);
     expect([savedWorkspaces.version, savedWorkspaces.name]).toEqual([24, "saved_workspaces"]);
   });
 
   it("on a fresh store creates connectors and draft_outputs with exactly their columns, and adds playbooks.mode / mode_set_by and playbook_runs.item_ref / item_revision", () => {
     const store = open();
-    expect(store.appliedMigrations().map((m) => [m.version, m.name]).at(-1)).toEqual([46, "usage_alerts"]);
+    expect(store.appliedMigrations().map((m) => [m.version, m.name]).at(-1)).toEqual([47, "connector_previous_app"]);
     // Migration 17's columns, then the two migration 18 adds, then the three migration 19 adds at the end.
     expect(columnsOf(store, "connectors")).toEqual([
       "id",
@@ -365,6 +365,8 @@ describe("migration 17: phase_6_foundation (AC1)", () => {
       "method",
       "app_slug",
       "installation_id",
+      "previous_app_slug",
+      "previous_app_id",
     ]);
     expect(columnsOf(store, "draft_outputs")).toEqual(["id", "session", "agent", "playbook", "playbook_run", "item_ref", "tool", "payload_json", "created_at"]);
     // Migration 17's two columns, then the two migration 21 adds, then migration 23's jobs_json, migration 25's target_repo, migration 29's archived_at and migration 37's pr_claim pair at the end.
@@ -425,7 +427,7 @@ describe("migration 17: phase_6_foundation (AC1)", () => {
     expect(before.tables).not.toContain("draft_outputs");
 
     const store = open();
-    expect(store.appliedMigrations().map((m) => [m.version, m.name]).at(-1)).toEqual([46, "usage_alerts"]);
+    expect(store.appliedMigrations().map((m) => [m.version, m.name]).at(-1)).toEqual([47, "connector_previous_app"]);
     expect(store.prepare("SELECT mode, mode_set_by FROM playbooks WHERE id = 1").get()).toEqual({ mode: "draft", mode_set_by: null });
     expect(store.prepare("SELECT item_ref, item_revision FROM playbook_runs WHERE id = 1").get()).toEqual({ item_ref: null, item_revision: null });
     store.close();
@@ -482,7 +484,7 @@ describe("migration 17: phase_6_foundation (AC1)", () => {
     db.exec("DELETE FROM schema_migrations WHERE version >= 17");
     db.close();
     const rerun = open();
-    expect(rerun.appliedMigrations().map((m) => [m.version, m.name]).at(-1)).toEqual([46, "usage_alerts"]);
+    expect(rerun.appliedMigrations().map((m) => [m.version, m.name]).at(-1)).toEqual([47, "connector_previous_app"]);
     rerun.close();
     expect(snap()).toEqual(before);
   });

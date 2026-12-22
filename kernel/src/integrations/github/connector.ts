@@ -189,6 +189,8 @@ export interface ConnectorView {
   readonly app_slug: string | null;
   /** The App installation's id, for `method: app`; `null` otherwise. Not secret. */
   readonly installation_id: number | null;
+  /** D176: the App a Disconnect left on GitHub (its slug), until an install lands; `null` when none is known. Not secret. */
+  readonly previous_app_slug: string | null;
   readonly created_at: string;
   readonly updated_at: string;
 }
@@ -264,7 +266,7 @@ export interface GitHubConnector {
 // ---- The row --------------------------------------------------------------------
 
 const COLUMNS =
-  "id, kind, status, account_login, permissions_json, reachable_repos_json, expires_at, verified_at, permissions_source, permissions_declared_at, method, app_slug, installation_id, created_at, updated_at";
+  "id, kind, status, account_login, permissions_json, reachable_repos_json, expires_at, verified_at, permissions_source, permissions_declared_at, method, app_slug, installation_id, previous_app_slug, previous_app_id, created_at, updated_at";
 
 /** A `connectors` row as SQLite returns it: `method` is null for a row from before migration 19 (never backfilled). */
 type StoredRow = Omit<ConnectorRow, "method"> & { readonly method: string | null };
@@ -326,6 +328,7 @@ export function connectorView(row: ConnectorRow): ConnectorView {
     method: row.method,
     app_slug: row.app_slug ?? null,
     installation_id: row.installation_id ?? null,
+    previous_app_slug: row.previous_app_slug ?? null,
     created_at: row.created_at,
     updated_at: row.updated_at,
   };
@@ -638,6 +641,19 @@ export function createGitHubConnector(deps: GitHubConnectorDeps = {}): GitHubCon
   }
 
   async function disconnect(store: Store, now: () => Date): Promise<ConnectorOutcome> {
+    // D176: an App connection's App stays on GitHub; its slug and id are kept as the previous App, read before its
+    // items go. The id is the App's (not secret); a read that fails keeps the slug alone (Reconnect then reads it as unknown).
+    const before = githubConnectorRow(store);
+    const leftSlug = before?.method === "app" && typeof before.app_slug === "string" && before.app_slug !== "" ? before.app_slug : undefined;
+    let leftId: number | null = null;
+    if (leftSlug !== undefined) {
+      try {
+        const raw = keychain().read(GITHUB_APP_ID_SERVICE);
+        leftId = raw !== undefined && /^[1-9][0-9]{0,14}$/.test(raw) ? Number(raw) : null;
+      } catch {
+        leftId = null;
+      }
+    }
     // Every GitHub credential item, whichever method is current. Each is tried
     // even after one fails, so a failure leaves as little behind as it can.
     let failed = false;
@@ -655,6 +671,7 @@ export function createGitHubConnector(deps: GitHubConnectorDeps = {}): GitHubCon
     const row = store.transaction(() => {
       const r = githubConnectorRow(store);
       if (r === undefined) return undefined;
+      if (leftSlug !== undefined) store.prepare("UPDATE connectors SET previous_app_slug = ?, previous_app_id = ? WHERE id = ?").run(leftSlug, leftId, r.id);
       store.prepare("UPDATE connectors SET app_slug = NULL, installation_id = NULL WHERE id = ?").run(r.id);
       return changeStatus(store, githubConnectorRow(store) as ConnectorRow, "disconnected", at);
     });

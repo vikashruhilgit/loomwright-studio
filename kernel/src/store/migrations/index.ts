@@ -44,6 +44,7 @@ import { automateRunStepSessionIndex } from "./043_automate_run_step_session_ind
 import { requirementThreads } from "./044_requirement_threads.js";
 import { sessionStartReason } from "./045_session_start_reason.js";
 import { usageAlerts } from "./046_usage_alerts.js";
+import { connectorPreviousApp } from "./047_connector_previous_app.js";
 import type { Migration } from "./types.js";
 
 export type { Migration } from "./types.js";
@@ -96,4 +97,5 @@ export const migrations: readonly Migration[] = [
   requirementThreads,
   sessionStartReason,
   usageAlerts,
+  connectorPreviousApp,
 ];
