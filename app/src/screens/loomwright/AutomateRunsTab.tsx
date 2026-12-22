@@ -28,7 +28,8 @@
 // run says so and links to it.
 //
 // Words: a run is a run, an item is an item. "Job" means only the Launch Pad brief an item's stamp names.
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
+import { Button } from "../../components/Button/Button";
 import type { LoomwrightAutomateRun, LoomwrightBacklogPlan, LoomwrightLaneRunRow, LoomwrightMetaFreshness, LoomwrightMetaState, LoomwrightRunDetailResponse, LoomwrightRunItem, RunQueueResponse } from "../../api/contract";
 import { Badge, type BadgeTone } from "../../components/Badge/Badge";
 import { openExternalUrl } from "../integrations/actions";
@@ -37,13 +38,13 @@ import { readAutomateRuns, readLanes, readManagerAnswers, readRunDetail, readRun
 import { readPausedRuns } from "../tasks/ParkedRunCard";
 import { RunMetrics } from "./RunMetrics";
 import type { Reply } from "../schedules/model";
-import { agoText, boardStates, matchesSearch, planView, searchTerms, stateWords, timeText } from "./model";
+import { agoText, boardStates, matchesSearch, planCountWords, planView, searchTerms, stateWords, timeText } from "./model";
 import type { PlanView } from "./model";
 import { About, Chevron, Note } from "./parts";
 import { AnswerItem } from "./ProjectSettings";
 import { answeredByWords } from "../approvals/QuestionCard";
 import { StartButton, StartNote, useStartContext } from "./PageStart";
-import { planRunState, sharedRunWords, sharedUnfinishedRuns, waveProgressText } from "./planRun";
+import { allInRunWords, itemPlaceWords, planRunState, sharedRunWords, sharedUnfinishedRuns, waveProgressText } from "./planRun";
 import type { PlanRunReads, PlanRunState } from "./planRun";
 import type { StartContext } from "./PageStart";
 import type { TabProps } from "./ProjectTabs";
@@ -407,23 +408,27 @@ const PLAN_SUMMARY_SEP = " · ";
 
 /** A plan's one-line summary: "Never run · 2 open" or its state counts and run count. */
 function planSummary(plan: LoomwrightBacklogPlan, view: PlanView): string {
-  const counts = view.counts.map(([state, n]) => `${n} ${stateWords(state)}`).join(PLAN_SUMMARY_SEP);
+  const counts = view.counts.map(([state, n]) => `${n} ${planCountWords(state)}`).join(PLAN_SUMMARY_SEP);
   if (view.neverRun) return `Never run${PLAN_SUMMARY_SEP}${view.pending} still to do${PLAN_SUMMARY_SEP}${counts}`;
   const runs = plan.runs.length === 0 ? "no run" : `${plan.runs.length} ${plan.runs.length === 1 ? "run" : "runs"}`;
-  return [view.pending === 0 ? "Nothing left to do" : `${view.pending} still to do`, counts, runs].join(PLAN_SUMMARY_SEP);
+  // D170: items a running run holds are that run's work: no "Nothing left to do" while they are, and never "still to do".
+  const todo = view.pending > 0 ? `${view.pending} still to do` : view.inRun > 0 ? null : "Nothing left to do";
+  return [todo, counts, runs].filter((p): p is string => p !== null).join(PLAN_SUMMARY_SEP);
 }
 
 /** A plan's badge: never run, open, waiting (nothing to run, but parked, proposed or follow-up items remain), or settled. */
 function planBadge(view: PlanView): { readonly tone: "attention" | "accent" | "neutral" | "ok"; readonly words: string } {
   if (view.neverRun) return { tone: "attention", words: "Never run" };
   if (view.pending > 0) return { tone: "accent", words: "Open" };
+  // D170: nothing left to start, and a running run works on its items.
+  if (view.inRun > 0) return { tone: "accent", words: "In a running run" };
   if (view.waiting > 0) return { tone: "neutral", words: "Waiting" };
   return { tone: "ok", words: "Settled" };
 }
 
 /** What each plan badge means, said once under the Backlogs heading. */
 export const PLAN_BADGE_LEGEND =
-  "Never run: it has items to do and no /automate run has worked on it yet. Open: a run has worked on it and items are still to do. Waiting: nothing left to start, but items are parked, proposed or follow-ups. Settled: every item is done or closed.";
+  "Never run: it has items to do and no /automate run has worked on it yet. Open: a run has worked on it and items are still to do. In a running run: every item left is in a run that is working on it. Waiting: nothing left to start, but items are parked, proposed or follow-ups. Settled: every item is done or closed.";
 
 /**
  * 2026-12-11 (owner): on the Automate runs tab a plan whose run isn't finished shows that run's state and a link to the
@@ -442,6 +447,34 @@ function QueueLink({ workspace, state }: { readonly workspace: number; readonly 
   );
 }
 
+/**
+ * D170: a plan item ticked done in the plan doc while nothing on the board says more than open. Seen live 2026-12-22:
+ * such a file can carry a `## Status: done` stamp below an older `## Status: pending` line, and the board reads the first.
+ */
+export function tickedWords(state: string | null): string {
+  if (state === "unknown") return "Done in this plan (ticked), but the board can't read its file's status line";
+  if (state === null) return "Done in this plan (ticked); the board has no row for it";
+  return `Done in this plan (ticked), but the board still reads it ${stateWords(state)}`;
+}
+
+/** D170: in place of Start when every item left is already in a running run: says so, links to it, starts nothing. */
+function AllInRun({ workspace, runIds, words }: { readonly workspace: number; readonly runIds: readonly string[]; readonly words: string }) {
+  const id = useId();
+  return (
+    <span className="loomwright-plan-run-head" data-testid="loomwright-plan-all-in-run">
+      <Button size="row" variant="secondary" disabled title={safe(words)} aria-describedby={`${id}-why`} data-testid="loomwright-plan-start-button">
+        Start
+      </Button>
+      <span className="loomwright-quiet" id={`${id}-why`}>{safe(words)}</span>
+      {runIds.map((r) => (
+        <a key={r} className="loomwright-link" href={`#/loomwright/${workspace}/automate-runs?run=${encodeURIComponent(r)}`} data-testid="loomwright-plan-all-in-run-link">
+          {runIds.length === 1 ? "See that run" : `See ${safe(r)}`}
+        </a>
+      ))}
+    </span>
+  );
+}
+
 function PlanRow({ workspace, plan, view, open, toggle, start, reads }: { readonly workspace: number; readonly plan: LoomwrightBacklogPlan; readonly view: PlanView; readonly open: boolean; readonly toggle: () => void; readonly start: StartContext | undefined; readonly reads?: PlanRunReads }) {
   const listId = `loomwright-plan-${plan.path}`;
   const name = plan.path.slice(plan.path.lastIndexOf("/") + 1);
@@ -450,6 +483,7 @@ function PlanRow({ workspace, plan, view, open, toggle, start, reads }: { readon
   const linked = reads === undefined ? undefined : planRunState(plan, reads);
   const progress = linked !== undefined && (linked.kind === "running" || linked.kind === "parked") ? waveProgressText(linked.waves) : null;
   const shared = sharedUnfinishedRuns(plan);
+  const allIn = allInRunWords(view);
   return (
     <li className="loomwright-group loomwright-run" data-testid="loomwright-plan" data-plan={plan.path} data-pending={view.pending} data-never-run={view.neverRun ? "true" : undefined}>
       <div className="loomwright-plan-head">
@@ -457,7 +491,13 @@ function PlanRow({ workspace, plan, view, open, toggle, start, reads }: { readon
           <Badge tone={planBadge(view).tone}>{planBadge(view).words}</Badge>
           <span>{plan.kind === "folder" ? `Folder: ${safe(plan.title)}` : plan.title === "" ? safe(name) : safe(plan.title)}</span>
         </span>
-        {linked !== undefined && linked.kind !== "start" ? <QueueLink workspace={workspace} state={linked} /> : start === undefined ? null : <StartButton ctx={start} plan={plan} />}
+        {linked !== undefined && linked.kind !== "start" ? (
+          <QueueLink workspace={workspace} state={linked} />
+        ) : start === undefined ? null : allIn !== null ? (
+          <AllInRun workspace={workspace} runIds={view.inRunIds} words={allIn} />
+        ) : (
+          <StartButton ctx={start} plan={plan} />
+        )}
       </div>
       <p className="loomwright-quiet" data-testid="loomwright-plan-facts">
         {`${folder === "" ? "" : `${safe(folder)}${PLAN_SUMMARY_SEP}`}${planSummary(plan, view)}${plan.origin === "meta" ? `${PLAN_SUMMARY_SEP}read from the meta branch` : ""}`}
@@ -482,8 +522,16 @@ function PlanRow({ workspace, plan, view, open, toggle, start, reads }: { readon
       {open ? (
         <ul className="loomwright-items" id={listId} aria-label={`Items of ${safe(name)}`}>
           {view.items.map((item, index) => (
-            <li key={`${item.path}-${index}`} className="loomwright-item" data-testid="loomwright-plan-item" data-state={item.state ?? "none"}>
-              <span className="loomwright-quiet">{item.state === null ? "Not on the board" : stateWords(item.state)}</span>
+            <li key={`${item.path}-${index}`} className="loomwright-item" data-testid="loomwright-plan-item" data-state={item.state ?? "none"} data-place={item.place ?? undefined}>
+              <span className="loomwright-quiet" data-testid="loomwright-plan-item-place">
+                {item.place === "in_run" && item.queued_in !== null
+                  ? safe(itemPlaceWords(item.path, item.queued_in, reads?.lanes ?? []))
+                  : item.place === "ticked"
+                    ? tickedWords(item.state)
+                    : item.state === null
+                      ? "Not on the board"
+                      : stateWords(item.state)}
+              </span>
               <span className="loomwright-mono"> {safe(item.path)}</span>
             </li>
           ))}
@@ -510,8 +558,10 @@ function PlanRow({ workspace, plan, view, open, toggle, start, reads }: { readon
  * report's item states (the board is the authority); this only chooses rows, it never counts items itself.
  */
 export function splitBacklogs<T extends { readonly plan: LoomwrightBacklogPlan; readonly view: PlanView }>(views: readonly T[]): { readonly open: readonly T[]; readonly folders: number; readonly settled: number } {
-  const open = views.filter((v) => v.plan.kind === "plan" && v.view.pending > 0);
-  return { open, folders: views.filter((v) => v.plan.kind === "folder").length, settled: views.filter((v) => v.plan.kind === "plan" && v.view.pending === 0).length };
+  // D170: a plan whose items a running run holds stays listed (its row says where they are), as one with work to do.
+  const live = (v: T): boolean => v.view.pending > 0 || v.view.inRun > 0;
+  const open = views.filter((v) => v.plan.kind === "plan" && live(v));
+  return { open, folders: views.filter((v) => v.plan.kind === "folder").length, settled: views.filter((v) => v.plan.kind === "plan" && !live(v)).length };
 }
 
 /** "38 folders and 23 settled plan docs": what Show all would add, or "" when it adds nothing. */

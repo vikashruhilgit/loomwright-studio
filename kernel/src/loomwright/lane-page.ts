@@ -44,6 +44,10 @@ import type { LaneQuestionView, LaneViewDeps } from "./lane-view.js";
 import { CONTINUABLE_LANE_STATES, continueLane } from "./coordinator-recovery.js";
 import type { ContinueOutcome } from "./coordinator-recovery.js";
 import { parseWakeDoc, queuedLaunchOf } from "./coordinator-wake.js";
+import { laneFillOf } from "./lane-fill.js";
+import type { LaneFill } from "./lane-fill.js";
+export { laneFillOf } from "./lane-fill.js";
+export type { LaneFill, LaneFillSlot } from "./lane-fill.js";
 import type { WakeDoc } from "./coordinator-wake.js";
 import { laneWaitPurpose } from "./lane-watchdog.js";
 import { requestWake } from "./wake-supervisor.js";
@@ -91,25 +95,6 @@ export interface LaneNext {
   readonly words: string;
 }
 
-/** D118: one slot of Loomwright's last lane fill (`lane-status --json` `fill.slots[]`) that runs no lane. */
-export interface LaneFillSlot {
-  readonly slot: number;
-  /** Loomwright's kind (`hold`, `owner_card`, `closing`, `same_files`, …), shown only as Loomwright words it. */
-  readonly kind: string;
-  readonly text: string;
-  readonly fixable: boolean;
-  readonly fix: string | null;
-  readonly item: string | null;
-  readonly lane: string | null;
-}
-
-/** D118: Loomwright's last lane fill: running K of N lanes, and why each other slot runs none. */
-export interface LaneFill {
-  readonly at: string | null;
-  readonly running: number;
-  readonly max: number;
-  readonly slots: readonly LaneFillSlot[];
-}
 
 /** One span a lane was held before its Supervisor phase (`scope_hold`), to its release; `to` is null while it is still held. */
 export interface LaneHold {
@@ -295,28 +280,6 @@ export function parseLaneStatusDetail(out: string): { readonly generated_at: str
     waves: numbered,
     next_wave: next,
   };
-}
-
-/**
- * D118: `lane-status --json`'s `fill` (Loomwright's `lane-fill --write` record, schema_version 1), checked; `null` for
- * anything else, so the page shows no K of N and no reason Loomwright did not give. Its words are data. Pure.
- */
-export function laneFillOf(v: unknown): LaneFill | null {
-  const f = rec(v);
-  if (f.schema_version !== 1 || !Array.isArray(f.slots)) return null;
-  const running = intOrNull(f.running);
-  const max = intOrNull(f.max);
-  if (running === null || max === null || max === 0) return null;
-  const slots: LaneFillSlot[] = [];
-  for (const raw of (f.slots as unknown[]).slice(0, 20)) {
-    const o = rec(raw);
-    const slot = intOrNull(o.slot);
-    const kind = text(o.kind, 40);
-    const said = text(o.text, 300);
-    if (slot === null || kind === null || said === null) continue;
-    slots.push({ slot, kind, text: said, fixable: o.fixable === true, fix: text(o.fix, 300), item: text(o.item, 200), lane: isLaneName(o.lane) ? o.lane : null });
-  }
-  return { at: text(f.at, 40), running, max, slots };
 }
 
 /**

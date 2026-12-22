@@ -142,6 +142,8 @@ export interface JoinInput {
 export type JoinPlan =
   | { readonly kind: "none" }
   | { readonly kind: "fallback"; readonly reason: string }
+  /** D170 (2026-12-22): every open item of the plan is already a row of the running run's Queue: nothing is added or queued. */
+  | { readonly kind: "already"; readonly run_id: string; readonly words: string }
   | { readonly kind: "join"; readonly run_id: string; readonly items: readonly string[]; readonly skipped: readonly string[]; readonly coordinator_session: number };
 
 /** The fields a page start may set, each with the run's own value and the owner's word. */
@@ -154,6 +156,11 @@ const FLAG_CHECKS = Object.freeze([
 /** Whether a Run Config source is one a page start shares (the defaults or the repo's profile). */
 const sharedSource = (source: string | null): boolean => source === "default" || source === "profile";
 
+/** "All 5 of its open items are already in run X; nothing new was started." Pure. */
+export function alreadyWords(n: number, runId: string): string {
+  return `${n === 1 ? "Its one open item is" : `All ${n} of its open items are`} already in the running run ${runId}; nothing new was started.`;
+}
+
 /** Decide whether this start joins the live run. Pure. */
 export function joinPlanOf(input: JoinInput): JoinPlan {
   // A start that is not the owner's own request (Wright's tool, a signal) never joins: it is queued as D55 queues it.
@@ -161,6 +168,12 @@ export function joinPlanOf(input: JoinInput): JoinPlan {
   const fallback = (reason: string): JoinPlan => ({ kind: "fallback", reason });
   const run = input.run;
   if (run === undefined) return fallback("Another run is working in this project, but no run file reads running, so Studio can't tell which run to add to.");
+  // Before any join check: a run that already holds every open item is never joined again, and no second run of the
+  // same items is queued behind it (seen live 2026-12-22: the plan row offered Start again after the add).
+  if (input.items.length > 0) {
+    const inRun = queueItemsOf(run.text);
+    if (input.items.every((i) => inRun.has(i))) return { kind: "already", run_id: run.run_id, words: alreadyWords(input.items.length, run.run_id) };
+  }
   if (input.action === undefined || input.action.script === null) return fallback("This project's Loomwright can't add items to a running run (it declares no automate-queue-add), so the new run waits its turn.");
   const unknown = input.action.args_template.map((w) => /^<([^<>]+)>$/.exec(w)?.[1]).filter((n): n is string => n !== undefined && !QUEUE_ADD_INPUTS.includes(n));
   if (unknown.length > 0) return fallback(`This Loomwright's add takes an input Studio doesn't fill yet (${unknown.join(", ")}), so the new run waits its turn.`);
@@ -181,9 +194,7 @@ export function joinPlanOf(input: JoinInput): JoinPlan {
   const inRun = queueItemsOf(run.text);
   const items = input.items.filter((i) => !inRun.has(i));
   const skipped = input.items.filter((i) => inRun.has(i));
-  if (items.length === 0) {
-    return fallback(input.items.length === 0 ? "This plan has no items still to do." : `All ${input.items.length} of this plan's open items are already in the running run ${run.run_id}.`);
-  }
+  if (items.length === 0) return fallback("This plan has no items still to do.");
   return { kind: "join", run_id: run.run_id, items, skipped, coordinator_session: run.linked.coordinator_session };
 }
 

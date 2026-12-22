@@ -1238,6 +1238,7 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
       const what = n === undefined ? "its items" : `${n} ${n === 1 ? "item" : "items"}`;
       return `Your /automate start added ${what} to the running run${withText(run, " ")} through Loomwright's queue add.`;
     }
+    if (f.already === true) return `Your /automate start added nothing: all its open items were already in the running run${withText(run, " ")}.`;
     return `Your /automate start couldn't join the running run${withText(run, " ")}, so it was queued behind it${withText(plain(f.reason), ": ")}.`;
   },
   // lq1 (D55): the owner's run queue (`kernel/src/automate/run-queue.ts`): the limit `{runs_at_once}` (null: unset),

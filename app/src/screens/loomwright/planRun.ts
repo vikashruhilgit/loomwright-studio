@@ -172,3 +172,42 @@ export function queueItems(run: Pick<Extract<LoomwrightAutomateRun, { kind: "run
     return { item, group, lane };
   });
 }
+
+// ---- D170 (2026-12-22, owner): where a plan item a running run holds really is -------------------------------------
+
+/** A lane's PR as the row names it: `PR #1271` from a pull URL or `#1271`, else null. Pure. */
+export function prWords(pr: string | null): string | null {
+  if (pr === null) return null;
+  const m = /(?:\/pull\/|^#?)([1-9][0-9]{0,8})\/?$/.exec(pr.trim());
+  return m === null ? null : `PR #${m[1] as string}`;
+}
+
+/**
+ * Where an item that run `runId` holds in its Queue stands, in the owner's words, from what the tab already reads
+ * (`GET …/lanes`: the run's lanes from Loomwright's `lane-status`, and its last fill): the lane working it ("Running in
+ * L12 (PR #1271)"), else the fill slot that names it ("Queued in run X, waiting: <Loomwright's words>"), else only its
+ * Queue row ("In run X's Queue"). The lane's newest row wins when the item had more than one. Pure.
+ */
+export function itemPlaceWords(path: string, runId: string, lanes: readonly Pick<LaneRunView, "parent_run_id" | "lanes" | "fill">[]): string {
+  const run = lanes.find((l) => l.parent_run_id === runId);
+  const lane = [...(run?.lanes ?? [])].reverse().find((l) => l.item === path);
+  if (lane !== undefined) {
+    const pr = prWords(lane.pr);
+    const state = lane.state.replace(/_/g, " ");
+    const head = lane.state === "running" ? `Running in ${lane.lane}` : `${lane.lane} in run ${runId}: ${state}${lane.reason === null ? "" : ` (${lane.reason})`}`;
+    return pr === null ? head : `${head} (${pr})`;
+  }
+  const slot = (run?.fill?.slots ?? []).find((s) => s.item === path);
+  if (slot !== undefined) return `Queued in run ${runId}, waiting: ${slot.text}`;
+  return `In run ${runId}'s Queue; it starts as a lane frees up`;
+}
+
+/**
+ * Why Start adds nothing now, or null when it may: every item still to do is already in a running run's Queue (the
+ * kernel answers such a start `already:` too, D170). Pure.
+ */
+export function allInRunWords(view: { readonly pending: number; readonly inRun: number; readonly inRunIds: readonly string[] }): string | null {
+  if (view.pending > 0 || view.inRun === 0) return null;
+  const runs = view.inRunIds.length === 1 ? `run ${view.inRunIds[0] as string}` : `runs ${view.inRunIds.join(", ")}`;
+  return `All its items are already in ${runs}; Start adds nothing new.`;
+}

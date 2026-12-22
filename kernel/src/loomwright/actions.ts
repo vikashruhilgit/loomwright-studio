@@ -1349,6 +1349,10 @@ function startPageRun(deps: CockpitActionDeps, target: CockpitTarget, id: number
   });
   const ref = { sessionId: null, taskId: null };
   if (decided.kind === "none") return Promise.resolve(queuePage(deps, target, id, plan));
+  if (decided.kind === "already") {
+    appendEvent(deps.store, RUN_JOIN_EVENT, ref, { action_run: id, workspace_id: target.workspace.id, run_id: decided.run_id, joined: false, already: true }, deps.now().toISOString());
+    return Promise.resolve(finish(deps, id, "done", `already: ${decided.words}`));
+  }
   if (decided.kind === "fallback") {
     appendEvent(deps.store, RUN_JOIN_EVENT, ref, { action_run: id, workspace_id: target.workspace.id, run_id: running?.run_id ?? null, joined: false, reason: decided.reason }, deps.now().toISOString());
     return Promise.resolve(queuePage(deps, target, id, plan, decided.reason));

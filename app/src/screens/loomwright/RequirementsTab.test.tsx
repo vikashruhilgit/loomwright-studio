@@ -228,8 +228,9 @@ describe("the Requirements list", () => {
     const drafts = [file(DRAFT, { title: "A draft plan", place: "checkout", local: "only_here", board: null, plan_items: [{ path: `${R}/a.md`, checked: true }, { path: `${R}/b.md`, checked: false }] })];
     mount(kernel(view({ requirements, drafts })));
     const section = await screen.findByRole("region", { name: "Not published" });
-    // The board is the authority: a is open though checked, b is done though unchecked.
-    expect(within(section).getByTestId("lw-req-plan-count").textContent).toBe("Plan · 1 of 2 items still to do");
+    // The board is the authority for b (done though unchecked). D170 (owner, 2026-12-22): a, ticked in the plan while the
+    // board reads it open, is done in this plan, never still to do (before: "Plan · 1 of 2 items still to do").
+    expect(within(section).getByTestId("lw-req-plan-count").textContent).toBe("Plan · nothing left to do (2 items)");
   });
 
   it("says a plan doc's items are all settled, or that it has none", () => {

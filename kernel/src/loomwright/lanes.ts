@@ -280,10 +280,20 @@ export function parseLaneInbox(out: string): LaneQuestion[] | undefined {
 }
 
 /** `lane-status <parent run file> --json` in `checkout`. */
-export async function laneStatus(run: ScriptRun, installPath: string, checkout: string, parentRunId: string): Promise<{ readonly ok: true; readonly lanes: LaneRow[] } | { readonly ok: false; readonly reason: string }> {
+export async function laneStatus(run: ScriptRun, installPath: string, checkout: string, parentRunId: string): Promise<{ readonly ok: true; readonly lanes: LaneRow[]; readonly fill: unknown } | { readonly ok: false; readonly reason: string }> {
   const r = await run(laneScriptOf(installPath), ["lane-status", parentRunFileOf(parentRunId), "--json"], { cwd: checkout, timeoutMs: 30_000 });
   const lanes = parseLaneStatus(r.stdout);
-  return lanes === undefined ? { ok: false, reason: `lane_status_unreadable: ${firstLine(r.stdout) || firstLine(r.stderr) || `exit ${String(r.code)}`}` } : { ok: true, lanes };
+  return lanes === undefined ? { ok: false, reason: `lane_status_unreadable: ${firstLine(r.stdout) || firstLine(r.stderr) || `exit ${String(r.code)}`}` } : { ok: true, lanes, fill: laneStatusFillOf(r.stdout) };
+}
+
+/** The raw `fill` of a `lane-status --json` answer (D118), unchecked (`laneFillOf` checks it), or undefined. Pure. */
+export function laneStatusFillOf(out: string): unknown {
+  try {
+    const doc: unknown = JSON.parse(out.trim().split("\n").filter((l) => l.startsWith("{")).pop() ?? "");
+    return typeof doc === "object" && doc !== null ? (doc as { fill?: unknown }).fill : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /** `lane-status <parent run file> --inbox --json` in `checkout`. */
