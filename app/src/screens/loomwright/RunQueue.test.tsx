@@ -192,7 +192,7 @@ describe("Start, on the Automate runs tab", () => {
     fireEvent.click(startOf(row));
     expect((await within(row).findByTestId("loomwright-plan-start-approval")).getAttribute("href")).toBe("#/approvals/91");
     // D171: since D170 an approved owner start may join the live run, so the note never says only "queued".
-    expect(within(row).getByTestId("loomwright-plan-start-approval").textContent).toBe("Waiting on your approval (#91); once approved it starts, or joins the running run.");
+    expect(within(row).getByTestId("loomwright-plan-start-approval").textContent).toBe("Waiting on your approval (#91); once approved it starts, joins the running run, or waits its turn behind it.");
     // D73: an owner's Start answers a step only when the action is forced Manual (never for a plain Manual mode).
     answer = ok({ mode: "manual", run: null, step: "automate needs a script the safety kernel never admits.", inputs: [], forced_manual: "policy_blocked" });
     fireEvent.click(startOf(row));

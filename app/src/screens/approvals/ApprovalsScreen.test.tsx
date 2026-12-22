@@ -408,7 +408,7 @@ describe("the detail", () => {
       source: "cockpit",
       workspace_id: 3,
     };
-    const summary = "Start a run of Routing and A/B findings (7 items) in loomwright. If a run is already going here, the items join it. It may push branches and open PRs; it never merges.";
+    const summary = "Start a run of Routing and A/B findings (7 items) in loomwright. If a run is already going here, the items join it when it can take them, or wait their turn behind it. It may push branches and open PRs; it never merges.";
     const card = (id: number, extra: object, started_by?: Approval["started_by"]) =>
       approval(id, { requesting_agent: "wright", playbook: null, action: "Loomwright automate in loomwright", payload: { ...payload, ...extra }, display: "Project: loomwright\nAction: Loomwright command automate", ...(started_by === undefined ? {} : { started_by }) });
     await mount({ approvals: [card(279, { cwd: "/Users/o/loomwright", summary }, "owner"), card(280, {}, "owner"), card(281, { cwd: "/w", summary }, "wright")] });

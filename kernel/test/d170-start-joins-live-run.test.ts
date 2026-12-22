@@ -348,7 +348,7 @@ describe("the owner's page start joins the live run (startCockpitAction)", () =>
     if (!asked.ok || asked.run === null) throw new Error("card");
     const card = approvalView(store, getApproval(store, asked.run.approval_id as number)!);
     expect(card).toMatchObject({ started_by: "owner", payload: { cwd: workspace } });
-    expect((card.payload as { summary: string }).summary).toBe("Start a run of p: a plan doc (2 items) in sandbox. If a run is already going here, the items join it. It may push branches and open PRs; it never merges.");
+    expect((card.payload as { summary: string }).summary).toBe("Start a run of p: a plan doc (2 items) in sandbox. If a run is already going here, the items join it when it can take them, or wait their turn behind it. It may push branches and open PRs; it never merges.");
     // The card carries no join flag of its own: the run row's envelope is the one place it lives.
     expect(card.payload).not.toHaveProperty("owner_join");
     expect(JSON.parse(getCockpitRun(store, asked.run.id)!.args as string)).toMatchObject({ owner_join: true });

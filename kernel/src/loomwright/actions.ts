@@ -784,7 +784,7 @@ export function cockpitCardSummary(
   if (isPageRunAction(action) && opts.plan !== undefined) {
     const n = opts.plan.items.length;
     const title = line(opts.plan.title).slice(0, 120) || "this plan";
-    const join = opts.ownerJoin === true ? " If a run is already going here, the items join it." : "";
+    const join = opts.ownerJoin === true ? " If a run is already going here, the items join it when it can take them, or wait their turn behind it." : "";
     const outward = effectOfStart(action, args) === "outward" ? " It may push branches and open PRs; it never merges." : ` ${changes}`;
     return `Start a run of ${title} (${n} ${n === 1 ? "item" : "items"}) in ${project}.${join}${outward}`;
   }
