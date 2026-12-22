@@ -7,7 +7,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, describe, expect, it } from "vitest";
 import type { LoomwrightBacklogPlan, ParallelPrefill } from "../../api/contract";
 import { type FakeBridge, fakeBridge, ok } from "../../store/fake-bridge";
-import { NO_FLAGS, StartButton, parallelHint, startFlagArgs } from "./PageStart";
+import { NO_FLAGS, StartButton, parallelHint, startFlagArgs, startRefusalText } from "./PageStart";
 import type { StartContext } from "./PageStart";
 import { run } from "./test-fixtures";
 
@@ -41,13 +41,17 @@ describe("a Start's Parallel from the project's default (D175)", () => {
     expect(startFlagArgs({ ...NO_FLAGS, parallel: "12", sequential: true })).toEqual({ args: ["--parallel", "0"] });
     expect(parallelHint({ state: "profile", value: 4 })).toMatch(/Filled from this project's default \(4, Run settings\)/);
     expect(parallelHint({ state: "unreadable", why: "x" })).toMatch(/couldn't read this project's default/);
+    expect(startRefusalText("parallel_zero_unsupported", "x")).toMatch(/older than One item at a time.*Leave Parallel empty/);
   });
 
   it("prefills Parallel with the default, and a Start left at it sends no --parallel", async () => {
     const fake = kernel({ state: "profile", value: 4 });
     mount(fake);
+    // Until the read says the install has the reader, no box: an older install never defined --parallel 0.
+    expect(screen.queryByTestId("loomwright-start-sequential")).toBeNull();
     await waitFor(() => expect(field().value).toBe("4"));
     expect(field().getAttribute("data-prefill")).toBe("4");
+    expect(screen.getByTestId("loomwright-start-sequential")).toBeTruthy();
     fireEvent.click(screen.getByTestId("loomwright-plan-start-button"));
     await waitFor(() => expect(fake.sent).toHaveLength(1));
     expect(fake.sent[0]).toEqual({ args: ["--backlog", "p/_BACKLOG.md"] });

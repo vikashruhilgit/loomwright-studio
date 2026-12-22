@@ -743,6 +743,11 @@ export function pageRunPlan(
   if (plan === undefined) return { error: "invalid_backlog", message: `${args[1] as string} is not one of this project's listed plan docs` };
   const page = pageRunTarget(deps.store, target.workspace.id);
   if ("error" in page) return page;
+  if (flags.parallel === PARALLEL_SEQUENTIAL && !(deps.hasParallelResolve ?? hasParallelResolve)(target.installPath)) {
+    // D175: `--parallel 0` (one item at a time) is Loomwright 18.34.0's; an install without its `parallel-resolve` reader
+    // predates it, so the kernel sends that install no flag it never defined. Without a --parallel it runs sequentially.
+    return { error: "parallel_zero_unsupported", message: "this Loomwright predates --parallel 0 (one item at a time, Loomwright 18.34.0); leave Parallel empty, which already runs one item at a time on it" };
+  }
   if (flags.parallel === undefined) {
     // D175: with no --parallel, Loomwright (18.34.0) runs the repo's owner-set lanes-at-once default. The kernel's
     // launch (prompt, policy, CLI-login check) must match the run Loomwright makes, so it asks Loomwright's own reader

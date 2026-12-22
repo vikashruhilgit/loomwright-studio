@@ -464,10 +464,14 @@ describe("a page start is the Manager's queued crew run (lq2, D56)", () => {
       if (!started.ok || started.run === null) throw new Error("started");
       await started.done;
       expect(queuedFlags()).toEqual({ parallel: 0 });
-      const zero = await pageStart(["--backlog", TWO, "--parallel", "0"], { parallelResolve: () => { throw new Error("a typed flag is never resolved"); }, runAuthProviderId: () => "api-key", parallelInitCheck: () => { throw new Error("no lanes, no init-check"); } });
+      const zero = await pageStart(["--backlog", TWO, "--parallel", "0"], { parallelResolve: () => { throw new Error("a typed flag is never resolved"); }, hasParallelResolve: () => true, runAuthProviderId: () => "api-key", parallelInitCheck: () => { throw new Error("no lanes, no init-check"); } });
       if (!zero.ok || zero.run === null) throw new Error("started");
       await zero.done;
       expect(queuedFlags()).toEqual({ parallel: 0 });
+      // An install older than 18.34.0 (no parallel-resolve) never defined --parallel 0: refused, nothing queued.
+      const old = await pageStart(["--backlog", TWO, "--parallel", "0"], { hasParallelResolve: () => false });
+      expect(old).toMatchObject({ ok: false, error: "parallel_zero_unsupported" });
+      expect(old.ok ? "" : old.message).toMatch(/predates --parallel 0.*leave Parallel empty/);
     });
 
     it("none changes nothing; an unreadable answer from an install that has the reader starts nothing; an older install is as before", async () => {

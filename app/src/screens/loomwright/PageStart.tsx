@@ -43,6 +43,7 @@ const START_REFUSALS: Readonly<Record<string, string>> = Object.freeze({
   parallel_single_item: "Parallel runs only a plan with 2 or more items still to do; leave Parallel empty for this one.",
   parallel_needs_cli_login: "Parallel runs lanes that bill to the run's credential, so Loomwright runs must use the CLI login. Choose it for Loomwright runs in Settings first, or leave Parallel empty.",
   // D175: the kernel asks Loomwright how many lanes a run without --parallel takes, and starts nothing it can't read.
+  parallel_zero_unsupported: "This Loomwright is older than One item at a time (Loomwright 18.34.0). Leave Parallel empty instead: on this install that already runs one item at a time.",
   parallel_unresolved: "Studio couldn't read this project's lanes-at-once default from Loomwright, so it started nothing rather than guess. Type a number in Parallel, or tick One item at a time.",
 });
 
@@ -370,7 +371,7 @@ export function StartButton({ ctx, plan, label = "Start" }: { readonly ctx: Star
                 data-testid="loomwright-start-parallel"
                 data-prefill={parallelDefault === null ? undefined : String(parallelDefault)}
               />
-              {prefill?.state === "unsupported" ? null : (
+              {prefill === null || prefill.state === "unsupported" ? null : (
                 <label data-testid="loomwright-start-sequential-label">
                   <input type="checkbox" checked={flags.sequential === true} onChange={(e) => setFlags({ ...flags, sequential: e.target.checked })} data-testid="loomwright-start-sequential" />{" "}
                   One item at a time
