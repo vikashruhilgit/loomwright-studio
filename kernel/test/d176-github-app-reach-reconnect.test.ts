@@ -68,6 +68,10 @@ interface World {
   installations: Array<{ id: number; account: { login: string } }>;
   installationsStatus: number;
   mintStatus: number;
+  /** D177: GitHub shows the App to anyone (`GET /apps/{slug}` without credentials answers 200). */
+  publicApp: boolean;
+  /** D177: tokens minted for the second installation (5000, on `org`), which reaches `org/hub`. */
+  orgIssued: string[];
 }
 
 let w: World;
@@ -75,7 +79,7 @@ let w: World;
 function makeWorld(): World {
   const env = loopEnv(T0);
   const keychain = new FakeKeychain();
-  const world = { env, keychain, calls: [], bearers: [], issued: [], appStatus: 200, appSlug: SLUG, installations: [{ id: INSTALLATION, account: { login: OWNER } }], installationsStatus: 200, mintStatus: 201 } as unknown as World;
+  const world = { env, keychain, calls: [], bearers: [], issued: [], appStatus: 200, appSlug: SLUG, installations: [{ id: INSTALLATION, account: { login: OWNER } }], installationsStatus: 200, mintStatus: 201, publicApp: false, orgIssued: [] } as unknown as World;
   const json = (body: unknown, status: number): Response => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
   const issOf = (jwt: string): string | undefined => {
     try {
@@ -105,7 +109,17 @@ function makeWorld(): World {
       return json({ token, expires_at: "2026-12-22T13:00:00.000Z", permissions: { ...GITHUB_APP_PERMISSIONS }, repository_selection: "selected" }, 201);
     }
     if (url.pathname === "/installation/repositories" && world.issued.includes(bearer)) {
+      if (world.orgIssued.includes(bearer)) return json({ total_count: 1, repositories: [{ full_name: "org/hub", private: true }] }, 200);
       return json({ total_count: 1, repositories: [{ full_name: `${OWNER}/studio-sandbox`, private: false }] }, 200);
+    }
+    if (method === "POST" && url.pathname === "/app/installations/5000/access_tokens") {
+      const token = `ghs_org${String(world.orgIssued.length + 1).padStart(33, "x")}`;
+      world.orgIssued.push(token);
+      world.issued.push(token);
+      return json({ token, expires_at: "2026-12-22T13:00:00.000Z", permissions: { ...GITHUB_APP_PERMISSIONS }, repository_selection: "selected" }, 201);
+    }
+    if (method === "GET" && url.pathname.startsWith("/apps/")) {
+      return world.publicApp && bearer === "" ? json({ slug: url.pathname.slice(6) }, 200) : json({ message: "Not Found" }, 404);
     }
     return json({ message: "Not Found" }, 404);
   }) as typeof fetch;
@@ -392,5 +406,57 @@ describe("the App's name and its rename on GitHub (D176)", () => {
     expect(seen).toEqual(["refresh"]);
     await connector().refreshAppSlug?.(store(), w.env.now);
     expect(w.calls).toEqual([]);
+  });
+});
+
+describe("D177: the App public, and installed on more than one account", () => {
+  it("a refresh records whether the App is public (GitHub asked without credentials), with no event; the view says so", async () => {
+    await installApp();
+    w.publicApp = true;
+    const before = events(store(), "connector_status").length;
+    expect((await connector().refreshRepos(store(), w.env.now)).ok).toBe(true);
+    expect(githubConnectorRow(store())?.app_public).toBe(1);
+    expect(listConnectors(store()).find((c) => c.kind === "github")?.app_public).toBe(true);
+    expect(events(store(), "connector_status").length).toBe(before);
+    // The public check sent no credential.
+    const i = w.calls.findIndex((c) => c.startsWith("GET /apps/"));
+    expect(i).toBeGreaterThanOrEqual(0);
+    expect(w.bearers[i]).toBe("");
+    // A later refresh that finds it private again records that.
+    w.publicApp = false;
+    await connector().refreshRepos(store(), w.env.now);
+    expect(githubConnectorRow(store())?.app_public).toBe(0);
+    expectNoSecret();
+  });
+
+  it("a private App reads false; Disconnect forgets it", async () => {
+    await installApp();
+    await connector().refreshRepos(store(), w.env.now);
+    expect(listConnectors(store()).find((c) => c.kind === "github")?.app_public).toBe(false);
+    await connector().disconnect(store(), w.env.now);
+    expect(githubConnectorRow(store())?.app_public).toBeNull();
+  });
+
+  it("a refresh reaches every installation's repos: org/hub on the org's installation is reached, and no longer unreached", async () => {
+    await installApp();
+    store().prepare("INSERT INTO saved_workspaces (path, repo, added_at, last_used_at) VALUES (?, ?, ?, ?)").run("/w/hub", "org/hub", T0, T0);
+    expect(unreachedWorkspaceRepos(store()).map((u) => u.repo)).toEqual(["org/hub"]);
+    w.installations = [
+      { id: INSTALLATION, account: { login: OWNER } },
+      { id: 5000, account: { login: "org" } },
+    ];
+    expect((await connector().refreshRepos(store(), w.env.now)).ok).toBe(true);
+    expect(listConnectors(store()).find((c) => c.kind === "github")?.reachable_repos).toEqual([`${OWNER}/studio-sandbox`, "org/hub"]);
+    expect(unreachedWorkspaceRepos(store())).toEqual([]);
+    // The stored installation is unchanged.
+    expect(githubConnectorRow(store())).toMatchObject({ status: "connected", installation_id: INSTALLATION });
+    expectNoSecret();
+  });
+
+  it("when the installations cannot be listed, the stored installation's repos stand", async () => {
+    await installApp();
+    w.installationsStatus = 500;
+    expect((await connector().refreshRepos(store(), w.env.now)).ok).toBe(true);
+    expect(listConnectors(store()).find((c) => c.kind === "github")?.reachable_repos).toEqual([`${OWNER}/studio-sandbox`]);
   });
 });

@@ -1529,6 +1529,8 @@ export interface Connector {
   readonly previous_app_slug?: string | null;
   /** D176: whether that App can be reconnected (the kernel kept its id); `false` or absent means link it for deletion only. */
   readonly previous_app_reconnectable?: boolean;
+  /** D177: whether the App is public, as GitHub last answered; `null` or absent when not known. */
+  readonly app_public?: boolean | null;
   /** The repos the token reaches, as `owner/name`, from the last check. */
   readonly reachable_repos: readonly string[] | null;
   readonly expires_at: IsoTime | null;

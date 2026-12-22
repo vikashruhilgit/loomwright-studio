@@ -193,6 +193,8 @@ export interface ConnectorView {
   readonly previous_app_slug: string | null;
   /** D176: whether that App can be reconnected: Studio kept its id too (a failed Keychain read at Disconnect keeps the slug alone). */
   readonly previous_app_reconnectable: boolean;
+  /** D177: whether the App is public, as GitHub last answered; `null` when not known (or not an App). Not secret. */
+  readonly app_public: boolean | null;
   readonly created_at: string;
   readonly updated_at: string;
 }
@@ -270,7 +272,7 @@ export interface GitHubConnector {
 // ---- The row --------------------------------------------------------------------
 
 const COLUMNS =
-  "id, kind, status, account_login, permissions_json, reachable_repos_json, expires_at, verified_at, permissions_source, permissions_declared_at, method, app_slug, installation_id, previous_app_slug, previous_app_id, created_at, updated_at";
+  "id, kind, status, account_login, permissions_json, reachable_repos_json, expires_at, verified_at, permissions_source, permissions_declared_at, method, app_slug, installation_id, previous_app_slug, previous_app_id, app_public, created_at, updated_at";
 
 /** A `connectors` row as SQLite returns it: `method` is null for a row from before migration 19 (never backfilled). */
 type StoredRow = Omit<ConnectorRow, "method"> & { readonly method: string | null };
@@ -334,6 +336,7 @@ export function connectorView(row: ConnectorRow): ConnectorView {
     installation_id: row.installation_id ?? null,
     previous_app_slug: row.previous_app_slug ?? null,
     previous_app_reconnectable: typeof row.previous_app_slug === "string" && row.previous_app_slug !== "" && typeof row.previous_app_id === "number",
+    app_public: row.method === "app" && (row.app_public === 1 || row.app_public === 0) ? row.app_public === 1 : null,
     created_at: row.created_at,
     updated_at: row.updated_at,
   };
@@ -428,7 +431,7 @@ export function createScopedGitHubClient(
   const holder = holderFor(deps, keychain, tokens);
   const scoped: GitHubAppTokenSource = {
     configured: () => holder.configured(),
-    current: () => holder.mintScoped(scope),
+    current: (repo?: string) => holder.mintScoped(scope, repo),
     // Nothing is held, so there is nothing to forget; the shared holder's own token is left alone.
     invalidate: () => undefined,
   };
@@ -678,7 +681,7 @@ export function createGitHubConnector(deps: GitHubConnectorDeps = {}): GitHubCon
       const r = githubConnectorRow(store);
       if (r === undefined) return undefined;
       if (leftSlug !== undefined) store.prepare("UPDATE connectors SET previous_app_slug = ?, previous_app_id = ? WHERE id = ?").run(leftSlug, leftId, r.id);
-      store.prepare("UPDATE connectors SET app_slug = NULL, installation_id = NULL WHERE id = ?").run(r.id);
+      store.prepare("UPDATE connectors SET app_slug = NULL, installation_id = NULL, app_public = NULL WHERE id = ?").run(r.id);
       return changeStatus(store, githubConnectorRow(store) as ConnectorRow, "disconnected", at);
     });
     if (row === undefined) return failure("no_connector", MESSAGES.no_connector, undefined);
@@ -705,11 +708,16 @@ export function createGitHubConnector(deps: GitHubConnectorDeps = {}): GitHubCon
     // The client resolves the credential itself, fresh on each call: the PAT item, else the App's token.
     const repos = await clientFor(undefined).listReachableRepos();
     if (!repos.ok) return githubFailure(store, repos, now().toISOString(), false);
+    // D177: an App may be installed on more than one account (the owner's, an org's); its reach is every
+    // installation's repos. The stored installation's list (just read, which also proves the credential) is the
+    // fallback when the others cannot be read.
+    const across = before.method === "app" ? await tokens.reachableAcrossInstallations?.().catch(() => undefined) : undefined;
+    const names = across !== undefined && across.length > 0 ? across : repos.data.map((r) => r.full_name);
     const at = now().toISOString();
     store.transaction(() => {
       store
         .prepare("UPDATE connectors SET reachable_repos_json = ?, verified_at = ?, updated_at = ? WHERE id = ?")
-        .run(JSON.stringify(repos.data.map((r) => r.full_name)), at, at, before.id);
+        .run(JSON.stringify(names), at, at, before.id);
     });
     if (reconcile) applyGitHubAppMintFailure(store, now(), tokens);
     if (before.method === "app") await refreshAppSlug(store, at);
@@ -727,7 +735,9 @@ export function createGitHubConnector(deps: GitHubConnectorDeps = {}): GitHubCon
     try {
       const identity = await tokens.appIdentity?.();
       const row = githubConnectorRow(store);
-      if (identity === undefined || row === undefined || row.method !== "app" || row.app_slug === identity.slug) return;
+      if (identity === undefined || row === undefined || row.method !== "app") return;
+      await refreshAppPublic(store, row, identity.slug, at);
+      if (row.app_slug === identity.slug) return;
       (deleter ??= securityCliKeychainDeleter()).delete(GITHUB_APP_SLUG_SERVICE);
       (writer ??= securityCliKeychainWriter()).add(GITHUB_APP_SLUG_SERVICE, GITHUB_KEYCHAIN_ACCOUNT, identity.slug);
       store.transaction(() => {
@@ -736,6 +746,23 @@ export function createGitHubConnector(deps: GitHubConnectorDeps = {}): GitHubCon
       });
     } catch {
       // The slug stays as it was; the connection itself is unaffected.
+    }
+  }
+
+  /**
+   * D177: records whether the App is public (GitHub's unauthenticated `GET /apps/{slug}`), so Repo policy's steps for
+   * another account match the App as it is now. No event: it is not a status change, and the screen reads the row
+   * after a refresh. An unknown answer keeps what was recorded. Best effort; never throws.
+   */
+  async function refreshAppPublic(store: Store, row: ConnectorRow, slug: string, at: string): Promise<void> {
+    try {
+      const isPublic = await tokens.appIsPublic?.(slug);
+      if (isPublic === undefined) return;
+      const value = isPublic ? 1 : 0;
+      if (row.app_public === value) return;
+      store.prepare("UPDATE connectors SET app_public = ?, updated_at = ? WHERE id = ?").run(value, at, row.id);
+    } catch {
+      // What was recorded stays; the connection itself is unaffected.
     }
   }
 

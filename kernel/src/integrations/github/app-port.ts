@@ -305,7 +305,7 @@ export function createGitHubAppPort(deps: GitHubAppPortDeps = {}): GitHubAppPort
         .prepare(
           `UPDATE connectors SET status = ?, account_login = ?, permissions_json = ?, reachable_repos_json = ?,
              expires_at = ?, verified_at = ?, permissions_source = 'reported', permissions_declared_at = NULL,
-             method = 'app', app_slug = ?, installation_id = ?, previous_app_slug = NULL, previous_app_id = NULL, updated_at = ? WHERE id = ?`,
+             method = 'app', app_slug = ?, installation_id = ?, previous_app_slug = NULL, previous_app_id = NULL, app_public = NULL, updated_at = ? WHERE id = ?`,
         )
         .run(status, accountOf(repos.data), JSON.stringify(minted.permissions), JSON.stringify(repos.data.map((x) => x.full_name)), minted.expires_at, at, slug, installationId, at, r.id);
       const updated = githubConnectorRow(store) as ConnectorRow;
@@ -378,7 +378,7 @@ const NO_APP: GitHubSessionTokenResult = Object.freeze({ ok: false, error: "no_c
  * Mints a down-scoped installation token for a session: `POST
  * /app/installations/{id}/access_tokens` with `permissions` exactly
  * `SESSION_TOKEN_PERMISSIONS` and `repositories` the named repos' names (GitHub
- * takes no owner there, so every repo must belong to the row's `account_login`).
+ * takes no owner there, so every repo must share one owner: D177, the mint goes to that account's installation).
  * Nothing is sent unless the row is an App in use, every repo is in its reach
  * list (case-insensitive) and it reports every session permission at write. An
  * empty list is refused (a mint with no `repositories` would reach every repo).
@@ -394,21 +394,27 @@ export function mintSessionToken(store: Store, repos: readonly string[], deps: G
       const row = githubConnectorRow(store);
       if (row === undefined || row.method !== "app" || !isCredentialInUse(row.status)) return NO_APP;
       const view = connectorView(row);
-      const account = view.account_login?.toLowerCase();
+      if (view.account_login === null || view.account_login === "") return NOT_REACHED;
       const reach = new Map((view.reachable_repos ?? []).map((full) => [full.toLowerCase(), full]));
+      // D177: the App may be installed on more than one account, and one token is one installation's, so every repo
+      // must share one owner (an installation is per account); the mint goes to that account's installation.
+      let account: string | undefined;
+      let first: string | undefined;
       const names: string[] = [];
       for (const repo of repos as readonly unknown[]) {
         if (typeof repo !== "string") return NOT_REACHED;
         const parts = FULL_NAME.exec(repo);
         if (parts === null) return NOT_REACHED;
-        const owner = parts[1] as string;
+        const owner = (parts[1] as string).toLowerCase();
         const canonical = reach.get(repo.toLowerCase());
-        if (account === undefined || owner.toLowerCase() !== account || canonical === undefined) return NOT_REACHED;
+        if (canonical === undefined || (account !== undefined && owner !== account)) return NOT_REACHED;
+        account ??= owner;
+        first ??= canonical;
         const name = canonical.slice(canonical.indexOf("/") + 1);
         if (!names.includes(name)) names.push(name);
       }
       if (view.permissions === null || !holdsPermissions(view.permissions, SESSION_TOKEN_PERMISSIONS)) return NEEDS_PERMISSIONS;
-      const res = await holderOf(deps).mintScoped({ repositories: names, permissions: SESSION_TOKEN_PERMISSIONS });
+      const res = await holderOf(deps).mintScoped({ repositories: names, permissions: SESSION_TOKEN_PERMISSIONS }, first);
       return res.ok ? { ok: true, token: res.token, expires_at: res.expires_at } : res.status === undefined ? { ok: false, error: res.error } : { ok: false, error: res.error, status: res.status };
     } catch {
       // Whatever threw, its message is dropped: it may carry a secret.

@@ -202,8 +202,11 @@ export function isAllowedGitHubRequest(method: string, url: string | URL): boole
  */
 export interface GitHubTokenProvider {
   readonly method: ConnectorMethod;
-  token(): Promise<string | undefined>;
-  renew?(): Promise<string | undefined>;
+  /** `repo` (`owner/name`), when the call is about one repo: an App credential picks that repo's installation (D177). */
+  token(repo?: string): Promise<string | undefined>;
+  renew?(repo?: string): Promise<string | undefined>;
+  /** D177: another installation's token for `repo` after a 404 or 403, else `undefined` (see `GitHubAppTokenSource.reroute`). */
+  reroute?(repo: string): Promise<string | undefined>;
 }
 
 /** Picks the provider for one client call, or `undefined` when no credential is stored. Never reads at construction. */
@@ -217,10 +220,19 @@ export type GitHubTokenProviderResolver = () => GitHubTokenProvider | undefined;
 export interface GitHubAppTokenSource {
   /** Whether the App's installation id and key are both in the Keychain. Never throws. */
   configured(): boolean;
-  /** A current installation token, minting one when there is none or it is within the renewal window. Never throws. */
-  current(): Promise<{ readonly ok: true; readonly token: string } | { readonly ok: false }>;
-  /** Forgets the held token, so the next `current()` mints. */
+  /**
+   * A current installation token, minting one when there is none or it is within the renewal window. With `repo`
+   * (`owner/name`), the token is for the installation that holds that repo (D177: the App may be installed on more
+   * than one account); without it, or when GitHub names none, the stored installation's. Never throws.
+   */
+  current(repo?: string): Promise<{ readonly ok: true; readonly token: string } | { readonly ok: false }>;
+  /** Forgets the held tokens, so the next `current()` mints. */
   invalidate(): void;
+  /**
+   * D177: after a call about `repo` found nothing with the token it had, the token of the installation GitHub says
+   * holds that repo, when that is another one; else `undefined`. Optional (a test's holder need not have it). Never throws.
+   */
+  reroute?(repo: string): Promise<{ readonly ok: true; readonly token: string } | { readonly ok: false } | undefined>;
 }
 
 /**
@@ -238,14 +250,18 @@ export function resolveGitHubTokenProvider(keychain: KeychainReader, tokens: Git
       if (!tokens.configured()) return undefined;
       return {
         method: "app",
-        token: async () => {
-          const res = await tokens.current();
+        token: async (repo?: string) => {
+          const res = await tokens.current(repo);
           return res.ok ? res.token : undefined;
         },
-        renew: async () => {
+        renew: async (repo?: string) => {
           tokens.invalidate();
-          const res = await tokens.current();
+          const res = await tokens.current(repo);
           return res.ok ? res.token : undefined;
+        },
+        reroute: async (repo: string) => {
+          const res = await tokens.reroute?.(repo);
+          return res !== undefined && res.ok ? res.token : undefined;
         },
       };
     } catch {
@@ -790,6 +806,72 @@ export async function getAppIdentity(jwt: string, deps: RequestDeps = {}): Promi
   }
 }
 
+/** One installation of the App (D177): its id and the account it is on. */
+export interface GitHubAppInstallation {
+  readonly id: number;
+  readonly account: string;
+}
+
+/**
+ * D177: every installation of the App, from `GET /app/installations` with an App JWT (first 100; an App on more
+ * accounts than that is not this tool's case). Entries off shape are skipped; `undefined` when GitHub does not answer
+ * or the body is not a list. Never throws.
+ */
+export async function listAppInstallations(jwt: string, deps: RequestDeps = {}): Promise<readonly GitHubAppInstallation[] | undefined> {
+  try {
+    if (!isAppJwtShape(jwt)) return undefined;
+    const answer = await sendRequest(deps, "GET", "/app/installations?per_page=100", "application/vnd.github+json", deps.maxBodyBytes ?? GITHUB_DEFAULT_MAX_BODY_BYTES, jwt);
+    if (answer.kind === "failure" || answer.over) return undefined;
+    const body = JSON.parse(Buffer.from(answer.body).toString("utf8")) as unknown;
+    if (!Array.isArray(body)) return undefined;
+    const out: GitHubAppInstallation[] = [];
+    for (const entry of body as unknown[]) {
+      const o = record(entry);
+      const id = o["id"];
+      const account = record(o["account"])["login"];
+      if (typeof id === "number" && Number.isSafeInteger(id) && id > 0 && typeof account === "string" && account !== "" && account.length <= 100) out.push({ id, account });
+    }
+    return out;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * D177: the id of the App installation that holds `repo` (`owner/name`), from `GET /repos/{owner}/{repo}/installation`
+ * with an App JWT. `null` when GitHub answers 404 (the App is not installed on that repo); `undefined` when it does not
+ * answer, or the repo or answer is off shape. Never throws.
+ */
+export async function getRepoInstallationId(repo: string, jwt: string, deps: RequestDeps = {}): Promise<number | null | undefined> {
+  try {
+    const r = repoPath(repo);
+    if (r === undefined || !isAppJwtShape(jwt)) return undefined;
+    const answer = await sendRequest(deps, "GET", `/repos/${r}/installation`, "application/vnd.github+json", deps.maxBodyBytes ?? GITHUB_DEFAULT_MAX_BODY_BYTES, jwt);
+    if (answer.kind === "failure") return answer.failure.error === "http_error" && answer.failure.status === 404 ? null : undefined;
+    if (answer.over) return undefined;
+    const id = record(JSON.parse(Buffer.from(answer.body).toString("utf8")) as unknown)["id"];
+    return typeof id === "number" && Number.isSafeInteger(id) && id > 0 ? id : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * D177: whether the App `slug` is public, from GitHub's unauthenticated `GET /apps/{slug}`: GitHub shows a public App
+ * to anyone and answers 404 for a private one asked without its credentials. `true` (200), `false` (404), `undefined`
+ * (anything else: GitHub did not answer, a rate limit, a bad slug). No credential is sent. Never throws.
+ */
+export async function getAppIsPublic(slug: string, deps: RequestDeps = {}): Promise<boolean | undefined> {
+  try {
+    if (typeof slug !== "string" || !/^[a-z0-9][a-z0-9-]{0,99}$/.test(slug)) return undefined;
+    const answer = await sendRequest(deps, "GET", `/apps/${slug}`, "application/vnd.github+json", deps.maxBodyBytes ?? GITHUB_DEFAULT_MAX_BODY_BYTES, undefined);
+    if (answer.kind === "failure") return answer.failure.error === "http_error" && answer.failure.status === 404 ? false : undefined;
+    return answer.over ? undefined : true;
+  } catch {
+    return undefined;
+  }
+}
+
 /** The result of `convertManifest`: the App's non-secret fields and its `pem`, or why there are none. */
 export type ManifestConversionResult =
   | { readonly ok: true; readonly conversion: GitHubAppConversion; readonly pem: string }
@@ -828,8 +910,24 @@ export async function convertManifest(code: string, deps: RequestDeps = {}): Pro
 /** One client call's credential: the provider picked for it, and the token in use (replaced once, by a renewal). */
 interface Session {
   readonly provider: GitHubTokenProvider;
+  /** The repo (`owner/name`) the call is about, when its path names one: the App's token is that repo's installation's (D177). */
+  readonly repo: string | undefined;
   tok: string;
   renewed: boolean;
+  /** D177: whether this call already asked for another installation's token (at most once). */
+  rerouted?: boolean;
+}
+
+/** The `owner/name` a `/repos/{owner}/{name}/…` path is about, else `undefined` (the path was built by `repoPath`, so both are plain segments). */
+export function repoOfPath(path: string | undefined): string | undefined {
+  if (path === undefined) return undefined;
+  const m = /^\/repos\/([^/?#]+)\/([^/?#]+)/.exec(path);
+  if (m === null) return undefined;
+  try {
+    return `${decodeURIComponent(m[1] as string)}/${decodeURIComponent(m[2] as string)}`;
+  } catch {
+    return undefined;
+  }
 }
 
 /** Builds the real client. Nothing runs (no Keychain read, no request) until a method is called. */
@@ -850,12 +948,13 @@ export function createGitHubClient(deps: GitHubClientDeps = {}): GitHubClient & 
    * usable (no provider, no token, a token not of an acceptable shape, or a
    * source that throws). Never throws.
    */
-  async function begin(): Promise<Session | undefined> {
+  async function begin(path?: string): Promise<Session | undefined> {
     try {
       const provider = deps.tokenProvider !== undefined ? deps.tokenProvider() : patProvider(readPat);
       if (provider === undefined) return undefined;
-      const tok = await provider.token();
-      return isUsableFor(provider.method, tok) ? { provider, tok, renewed: false } : undefined;
+      const repo = repoOfPath(path);
+      const tok = await provider.token(repo);
+      return isUsableFor(provider.method, tok) ? { provider, repo, tok, renewed: false, rerouted: false } : undefined;
     } catch {
       return undefined;
     }
@@ -868,13 +967,33 @@ export function createGitHubClient(deps: GitHubClientDeps = {}): GitHubClient & 
    * carries the same body). Never throws.
    */
   async function send(s: Session, method: GitHubMethod, path: string, accept: string, maxBytes: number, jsonBody?: string): Promise<Answer> {
+    const answer = await sendRenewing(s, method, path, accept, maxBytes, jsonBody);
+    // D177: an App installed on more than one account. A repo the current installation does not hold answers 404 (or
+    // 403); ask once for the installation that holds it, and retry with its token. A repo on the stored installation
+    // never gets here, so it costs no request.
+    const notHeld = answer.kind === "failure" && answer.failure.error === "http_error" && (answer.failure.status === 404 || answer.failure.status === 403);
+    if (!notHeld || s.repo === undefined || s.rerouted === true || s.provider.reroute === undefined) return answer;
+    s.rerouted = true;
+    let other: string | undefined;
+    try {
+      other = await s.provider.reroute(s.repo);
+    } catch {
+      return answer;
+    }
+    if (!isUsableFor(s.provider.method, other) || other === s.tok) return answer;
+    s.tok = other;
+    return sendRequest(deps, method, path, accept, maxBytes, s.tok, jsonBody);
+  }
+
+  /** One request with the session's token; a 401 renews once and retries (see `send`). Never throws. */
+  async function sendRenewing(s: Session, method: GitHubMethod, path: string, accept: string, maxBytes: number, jsonBody?: string): Promise<Answer> {
     const first = await sendRequest(deps, method, path, accept, maxBytes, s.tok, jsonBody);
     const unauthorized = first.kind === "failure" && first.failure.error === "http_error" && first.failure.status === 401;
     if (!unauthorized || s.renewed || s.provider.renew === undefined) return first;
     s.renewed = true;
     let fresh: string | undefined;
     try {
-      fresh = await s.provider.renew();
+      fresh = await s.provider.renew(s.repo);
     } catch {
       return first;
     }
@@ -896,7 +1015,7 @@ export function createGitHubClient(deps: GitHubClientDeps = {}): GitHubClient & 
    * is `unreachable`.
    */
   async function postJson<T>(path: string, body: unknown, map: (body: unknown) => T): Promise<GitHubResponse<T>> {
-    const s = await begin();
+    const s = await begin(path);
     if (s === undefined || s.provider.method !== "app") return unreachable();
     const answer = await send(s, "POST", path, "application/vnd.github+json", maxBodyBytes, JSON.stringify(body));
     if (answer.kind === "failure") return answer.failure;
@@ -919,7 +1038,7 @@ export function createGitHubClient(deps: GitHubClientDeps = {}): GitHubClient & 
 
   /** One JSON GET mapped by `map`. A body over the bound or off the documented shape is `unreachable`. */
   async function getJson<T>(path: string, map: (body: unknown, headers: Headers) => T): Promise<GitHubResponse<T>> {
-    const s = await begin();
+    const s = await begin(path);
     if (s === undefined) return unreachable();
     return getJsonOn(s, path, map);
   }
@@ -955,7 +1074,7 @@ export function createGitHubClient(deps: GitHubClientDeps = {}): GitHubClient & 
     session?: Session,
     failClosed = false,
   ): Promise<GitHubResponse<readonly T[]>> {
-    const s = session ?? (await begin());
+    const s = session ?? (await begin(path));
     if (s === undefined) return unreachable();
     const items: T[] = [];
     let rateLimit: GitHubRateLimit | undefined;
@@ -1024,7 +1143,7 @@ export function createGitHubClient(deps: GitHubClientDeps = {}): GitHubClient & 
     async getPullDiff(repo: string, number: number, maxBytes: number): Promise<GitHubResponse<GitHubPullDiff>> {
       const r = repoPath(repo);
       if (r === undefined || !isPullNumber(number) || !Number.isSafeInteger(maxBytes) || maxBytes < 0) return unreachable();
-      const s = await begin();
+      const s = await begin(`/repos/${r}`);
       if (s === undefined) return unreachable();
       // Never more than the body bound, whatever the caller asks.
       const bound = Math.min(maxBytes, maxBodyBytes);
@@ -1072,7 +1191,7 @@ export function createGitHubClient(deps: GitHubClientDeps = {}): GitHubClient & 
       const r = repoPath(repo);
       if (r === undefined) return unreachable();
       // One session for the whole walk: the token is read once and a renewal happens at most once.
-      const s = await begin();
+      const s = await begin(`/repos/${r}`);
       if (s === undefined) return unreachable();
       const pulls = await getPages(`/repos/${r}/pulls?state=open`, pullSummaryOf, list, s);
       if (!pulls.ok) return pulls;
@@ -1137,7 +1256,7 @@ export function createGitHubClient(deps: GitHubClientDeps = {}): GitHubClient & 
       const r = repoPath(repo);
       if (r === undefined || !isPullNumber(number)) return unreachable();
       // One session for the whole read: the token is read once and a renewal happens at most once.
-      const s = await begin();
+      const s = await begin(`/repos/${r}`);
       if (s === undefined) return unreachable();
       const pull = await getJsonOn(s, `/repos/${r}/pulls/${number}`, (body) => str(record(record(body)["head"])["sha"]));
       if (!pull.ok) return pull;

@@ -23,8 +23,8 @@
 import { createPrivateKey, createSign } from "node:crypto";
 import { securityCliKeychain, WRITE_ARG } from "../../auth/keychain.js";
 import type { KeychainReader } from "../../auth/keychain.js";
-import { getAppIdentity, mintInstallationToken } from "./client.js";
-import type { GitHubAppTokenSource, GitHubClientDeps, InstallationTokenScope } from "./client.js";
+import { createGitHubClient, getAppIdentity, getAppIsPublic, getRepoInstallationId, listAppInstallations, mintInstallationToken } from "./client.js";
+import type { GitHubAppInstallation, GitHubAppTokenSource, GitHubClientDeps, InstallationTokenScope } from "./client.js";
 
 // The Keychain items (generic passwords, account `GITHUB_KEYCHAIN_ACCOUNT`).
 // The PAT's own item is `GITHUB_KEYCHAIN_SERVICE` (`client.ts`).
@@ -252,7 +252,22 @@ export interface GitHubAppTokens extends GitHubAppTokenSource {
    * is refused (`scope_exceeded`). It touches neither `lastMintFailure` nor
    * `lastReportedPermissions`. Never throws.
    */
-  mintScoped(scope: InstallationTokenScope): Promise<GitHubAppTokenResult>;
+  mintScoped(scope: InstallationTokenScope, repo?: string): Promise<GitHubAppTokenResult>;
+  /**
+   * D177: a current token for installation `id` (held and renewed like `current()`'s), for the connector's walk over
+   * every installation's repos. Never throws.
+   */
+  forInstallation?(id: number): Promise<GitHubAppTokenResult>;
+  /** D177: every installation of the App (`GET /app/installations`, App JWT); `undefined` when GitHub does not answer. Never throws. */
+  installations?(): Promise<readonly GitHubAppInstallation[] | undefined>;
+  /**
+   * D177: the repos every installation reaches (each one's `GET /installation/repositories` with its own token), in
+   * installation order; `undefined` when the installations cannot be listed or any one's repos cannot be read (the
+   * caller then keeps the stored installation's list). Never throws.
+   */
+  reachableAcrossInstallations?(): Promise<readonly string[] | undefined>;
+  /** D177: whether the App `slug` is public (GitHub's unauthenticated `GET /apps/{slug}`); `undefined` when unknown. Never throws. */
+  appIsPublic?(slug: string): Promise<boolean | undefined>;
   /** The latest mint answered 401 or 404 and no mint has succeeded since, else `undefined`. */
   readonly lastMintFailure: GitHubAppMintFailure | undefined;
   /** The permissions GitHub reported on the latest successful (unscoped) mint, until `invalidate()` or a rejected mint; else `undefined`. */
@@ -301,8 +316,12 @@ interface Held {
 export function createGitHubAppTokens(deps: GitHubAppTokenDeps = {}): GitHubAppTokens {
   const now = deps.now ?? (() => new Date());
   let keychain: KeychainReader | undefined = deps.keychain;
-  let held: Held | undefined;
-  let inFlight: { readonly installation: number; readonly promise: Promise<GitHubAppTokenResult> } | undefined;
+  // D177: one held token (and one mint in flight) per installation; the stored installation's is the one whose
+  // failures and permissions are recorded (`lastMintFailure`, `lastReportedPermissions`).
+  const held = new Map<number, Held>();
+  const inFlight = new Map<number, Promise<GitHubAppTokenResult>>();
+  // D177: which installation holds a repo (`GET /repos/{o}/{r}/installation`), `null` for none, kept for a while.
+  const repoInstallation = new Map<string, { readonly id: number | null; readonly atMs: number }>();
   let generation = 0;
   let failure: GitHubAppMintFailure | undefined;
   let reported: Readonly<Record<string, string>> | undefined;
@@ -338,7 +357,7 @@ export function createGitHubAppTokens(deps: GitHubAppTokenDeps = {}): GitHubAppT
     return jwt === undefined ? { ok: false, result: BAD_KEY } : { ok: true, jwt };
   }
 
-  async function mint(installation: number, gen: number): Promise<GitHubAppTokenResult> {
+  async function mint(installation: number, gen: number, primary: boolean): Promise<GitHubAppTokenResult> {
     try {
       const signed = appJwt();
       if (!signed.ok) return signed.result;
@@ -346,17 +365,22 @@ export function createGitHubAppTokens(deps: GitHubAppTokenDeps = {}): GitHubAppT
       if (!res.ok) {
         const rejected = res.error === "http_error" && (res.status === 401 || res.status === 404);
         if (rejected && gen === generation) {
-          held = undefined;
-          reported = undefined;
-          failure = { status: res.status as 401 | 404, at: now().toISOString() };
+          held.delete(installation);
+          // Only the stored installation's rejection says the connection is broken; another account's install may simply be gone.
+          if (primary) {
+            reported = undefined;
+            failure = { status: res.status as 401 | 404, at: now().toISOString() };
+          }
         }
         return res.status === undefined ? { ok: false, error: res.error } : { ok: false, error: res.error, status: res.status };
       }
       // The App may write (D39): the token is accepted whatever GitHub reports for it, and what it reports is kept for the connector to compare.
       if (gen === generation) {
-        held = { installation, token: res.token, expires_at: res.expires_at, expiresMs: Date.parse(res.expires_at), permissions: res.permissions };
-        reported = res.permissions;
-        failure = undefined;
+        held.set(installation, { installation, token: res.token, expires_at: res.expires_at, expiresMs: Date.parse(res.expires_at), permissions: res.permissions });
+        if (primary) {
+          reported = res.permissions;
+          failure = undefined;
+        }
       }
       return { ok: true, token: res.token, expires_at: res.expires_at, permissions: res.permissions };
     } catch {
@@ -365,13 +389,81 @@ export function createGitHubAppTokens(deps: GitHubAppTokenDeps = {}): GitHubAppT
     }
   }
 
-  async function mintScopedToken(scope: InstallationTokenScope): Promise<GitHubAppTokenResult> {
+  /** How long a repo's installation lookup is kept (a new install is seen within this, and at once after `invalidate()`). */
+  const REPO_INSTALLATION_TTL_MS = 10 * 60_000;
+
+  /** D177: the installation already known to hold `repo` (from an earlier lookup), else the stored one. No request. */
+  function knownInstallationFor(repo: string | undefined, primary: number): number {
+    if (repo === undefined) return primary;
+    const cached = repoInstallation.get(repo.toLowerCase());
+    return cached !== undefined && now().getTime() - cached.atMs < REPO_INSTALLATION_TTL_MS ? (cached.id ?? primary) : primary;
+  }
+
+  /**
+   * D177: asks GitHub which installation holds `repo` (`GET /repos/{o}/{r}/installation`, App JWT) and keeps the
+   * answer for a while: the id, `null` (the App is not installed on it), or `undefined` (GitHub did not answer, not
+   * kept). Only asked after a call with the stored installation's token found nothing, so a repo on the owner's own
+   * account never costs a request. Never throws.
+   */
+  async function lookupInstallation(repo: string): Promise<number | null | undefined> {
+    try {
+      const key = repo.toLowerCase();
+      const cached = repoInstallation.get(key);
+      if (cached !== undefined && now().getTime() - cached.atMs < REPO_INSTALLATION_TTL_MS) return cached.id;
+      const signed = appJwt();
+      if (!signed.ok) return undefined;
+      const id = await getRepoInstallationId(repo, signed.jwt, deps);
+      if (id !== undefined) repoInstallation.set(key, { id, atMs: now().getTime() });
+      return id;
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** The held token for `installation`, else one mint (shared with any in flight). Never throws. */
+  async function tokenFor(installation: number, primary: boolean): Promise<GitHubAppTokenResult> {
+    const h = held.get(installation);
+    if (h !== undefined && h.expiresMs - now().getTime() > GITHUB_APP_TOKEN_RENEW_MS) {
+      return { ok: true, token: h.token, expires_at: h.expires_at, permissions: h.permissions };
+    }
+    const pending = inFlight.get(installation);
+    if (pending !== undefined) return await pending;
+    const promise = mint(installation, generation, primary);
+    inFlight.set(installation, promise);
+    const clear = (): void => {
+      if (inFlight.get(installation) === promise) inFlight.delete(installation);
+    };
+    promise.then(clear, clear);
+    return await promise;
+  }
+
+  async function forInstallationToken(id: number): Promise<GitHubAppTokenResult> {
+    try {
+      if (!Number.isSafeInteger(id) || id <= 0) return { ok: false, error: "unreachable" };
+      const installation = readId(GITHUB_APP_INSTALLATION_SERVICE);
+      if (!installation.ok) return installation.result;
+      return await tokenFor(id, id === installation.id);
+    } catch {
+      return { ok: false, error: "unreachable" };
+    }
+  }
+
+  async function mintScopedToken(scope: InstallationTokenScope, repo?: string): Promise<GitHubAppTokenResult> {
     try {
       const installation = readId(GITHUB_APP_INSTALLATION_SERVICE);
       if (!installation.ok) return installation.result;
+      let target = knownInstallationFor(repo, installation.id);
       const signed = appJwt();
       if (!signed.ok) return signed.result;
-      const res = await mintInstallationToken(installation.id, signed.jwt, deps, scope);
+      let res = await mintInstallationToken(target, signed.jwt, deps, scope);
+      // D177: a repo the stored installation does not hold answers 422 (or 404); ask which installation holds it, once.
+      if (!res.ok && res.error === "http_error" && (res.status === 422 || res.status === 404) && repo !== undefined) {
+        const other = await lookupInstallation(repo);
+        if (typeof other === "number" && other !== target) {
+          target = other;
+          res = await mintInstallationToken(target, signed.jwt, deps, scope);
+        }
+      }
       if (!res.ok) return res.status === undefined ? { ok: false, error: res.error } : { ok: false, error: res.error, status: res.status };
       // Fail closed: a down-scoped token that reports more than a session may hold is dropped here, never handed out.
       if (exceedsPermissions(res.permissions, SESSION_TOKEN_PERMISSIONS)) return { ok: false, error: "scope_exceeded" };
@@ -391,23 +483,12 @@ export function createGitHubAppTokens(deps: GitHubAppTokenDeps = {}): GitHubAppT
       }
     },
 
-    async current(): Promise<GitHubAppTokenResult> {
+    async current(repo?: string): Promise<GitHubAppTokenResult> {
       try {
         const installation = readId(GITHUB_APP_INSTALLATION_SERVICE);
         if (!installation.ok) return installation.result;
-        const h = held;
-        if (h !== undefined && h.installation === installation.id && h.expiresMs - now().getTime() > GITHUB_APP_TOKEN_RENEW_MS) {
-          return { ok: true, token: h.token, expires_at: h.expires_at, permissions: h.permissions };
-        }
-        if (inFlight !== undefined && inFlight.installation === installation.id) return await inFlight.promise;
-        const promise = mint(installation.id, generation);
-        const mine = { installation: installation.id, promise };
-        inFlight = mine;
-        const clear = (): void => {
-          if (inFlight === mine) inFlight = undefined;
-        };
-        promise.then(clear, clear);
-        return await promise;
+        const target = knownInstallationFor(repo, installation.id);
+        return await tokenFor(target, target === installation.id);
       } catch {
         return { ok: false, error: "unreachable" };
       }
@@ -415,10 +496,76 @@ export function createGitHubAppTokens(deps: GitHubAppTokenDeps = {}): GitHubAppT
 
     mintScoped: mintScopedToken,
 
+    forInstallation: forInstallationToken,
+
+    async reroute(repo: string): Promise<GitHubAppTokenResult | undefined> {
+      try {
+        const installation = readId(GITHUB_APP_INSTALLATION_SERVICE);
+        if (!installation.ok) return undefined;
+        const before = knownInstallationFor(repo, installation.id);
+        const other = await lookupInstallation(repo);
+        if (typeof other !== "number" || other === before) return undefined;
+        return await tokenFor(other, other === installation.id);
+      } catch {
+        return undefined;
+      }
+    },
+
+    async installations(): Promise<readonly GitHubAppInstallation[] | undefined> {
+      try {
+        const signed = appJwt();
+        return signed.ok ? await listAppInstallations(signed.jwt, deps) : undefined;
+      } catch {
+        return undefined;
+      }
+    },
+
+    async reachableAcrossInstallations(): Promise<readonly string[] | undefined> {
+      try {
+        const signed = appJwt();
+        if (!signed.ok) return undefined;
+        const listed = await listAppInstallations(signed.jwt, deps);
+        if (listed === undefined || listed.length === 0) return undefined;
+        const repos: string[] = [];
+        const seen = new Set<string>();
+        for (const inst of listed) {
+          const client = createGitHubClient({
+            ...(deps.fetch !== undefined ? { fetch: deps.fetch } : {}),
+            ...(deps.timeoutMs !== undefined ? { timeoutMs: deps.timeoutMs } : {}),
+            ...(deps.maxBodyBytes !== undefined ? { maxBodyBytes: deps.maxBodyBytes } : {}),
+            ...(deps.now !== undefined ? { now: deps.now } : {}),
+            tokenProvider: () => ({
+              method: "app",
+              token: async () => {
+                const res = await forInstallationToken(inst.id);
+                return res.ok ? res.token : undefined;
+              },
+            }),
+          });
+          const res = await client.listReachableRepos();
+          if (!res.ok) return undefined;
+          for (const r of res.data) {
+            const key = r.full_name.toLowerCase();
+            if (seen.has(key)) continue;
+            seen.add(key);
+            repos.push(r.full_name);
+          }
+        }
+        return repos;
+      } catch {
+        return undefined;
+      }
+    },
+
+    async appIsPublic(slug: string): Promise<boolean | undefined> {
+      return getAppIsPublic(slug, deps);
+    },
+
     invalidate(): void {
       generation += 1;
-      held = undefined;
-      inFlight = undefined;
+      held.clear();
+      inFlight.clear();
+      repoInstallation.clear();
       failure = undefined;
       reported = undefined;
     },
