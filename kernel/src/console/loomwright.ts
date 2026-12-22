@@ -51,6 +51,14 @@
 //                                                         Loomwright's automation-profile key `cleanup`, read as D99 reads `wave`
 //   PUT  /loomwright/workspaces/:id/cleanup-mode          D151: the owner's switch ({value: auto|ask}) through the same
 //                                                         cockpit action, refused to a session
+//   GET  /loomwright/workspaces/:id/risk-paths            D172, read only: the project's risk path list, Loomwright's
+//                                                         owner-only key `risk_paths`, read as D99 reads `wave`
+//                                                         (`undeclared` when the install has no such key)
+//   PUT  /loomwright/workspaces/:id/risk-paths            D172: the owner's Save ({value: string[]}) through the same
+//                                                         cockpit action, refused to a session
+//   GET  /loomwright/workspaces/:id/append-files          D172, read only: the project's append-only file list,
+//                                                         Loomwright's owner-only key `append_files`, as risk-paths
+//   PUT  /loomwright/workspaces/:id/append-files          D172: the owner's Save ({value: string[]}), as risk-paths
 //   GET  /loomwright/workspaces/:id/ai-routing            D147, read only: which AI runs each pipeline seat, why, and the
 //                                                         repo's provider grants, from the cockpit report
 //                                                         `routing-status` (a read starts when none is current)
@@ -117,9 +125,12 @@ import { grantConfirmed, grantWriteOf, providerWords, saveUnconfirmed, saveWrite
 import type { RoutingStart } from "../loomwright/ai-routing-write.js";
 import type { LoomwrightActionRunRow } from "../loomwright/actions.js";
 import type { AiRoutingView } from "../loomwright/ai-routing.js";
-import type { ProfileKeySpec, ProfileKeyView } from "../loomwright/wave-mode.js";
+import type { ProfileKeySpec, ProfileKeyView, WaveReportRead } from "../loomwright/wave-mode.js";
+import type { CockpitActionDef } from "../loomwright/actions.js";
 import { MERGE_SPEC, mergeWriteOf } from "../loomwright/merge-mode.js";
 import { CLEANUP_SPEC, cleanupWriteOf } from "../loomwright/cleanup-mode.js";
+import { APPEND_FILES_KEY, RISK_PATHS_KEY, pathListSpecOf, pathListView, pathListWriteOf } from "../loomwright/path-lists.js";
+import type { PathListKey, PathListView } from "../loomwright/path-lists.js";
 import { laneSlotsDue } from "../automate/lane-slots.js";
 import type { ReportInstall, ReportRunner, ReportsDeps, ServedReportBody } from "../loomwright/reports.js";
 import { isRunId } from "../automate/run-state.js";
@@ -221,6 +232,10 @@ export const LOOMWRIGHT_COCKPIT_ROUTES: readonly { readonly method: ContributedR
   { method: "PUT", path: "/loomwright/workspaces/:id/merge-mode" },
   { method: "GET", path: "/loomwright/workspaces/:id/cleanup-mode" },
   { method: "PUT", path: "/loomwright/workspaces/:id/cleanup-mode" },
+  { method: "GET", path: "/loomwright/workspaces/:id/risk-paths" },
+  { method: "PUT", path: "/loomwright/workspaces/:id/risk-paths" },
+  { method: "GET", path: "/loomwright/workspaces/:id/append-files" },
+  { method: "PUT", path: "/loomwright/workspaces/:id/append-files" },
   { method: "GET", path: "/loomwright/workspaces/:id/ai-routing" },
   { method: "PUT", path: "/loomwright/workspaces/:id/ai-routing" },
   { method: "POST", path: "/loomwright/workspaces/:id/ai-routing/grants" },
@@ -1102,13 +1117,23 @@ const setMergeOverlapPolicyRoute = withEngine(async (engine, req) => {
  * the last read from this version failed: that failure is shown, and only the owner's `fresh` read retries it, so a
  * poll never re-runs a failing script.
  */
-function profileReadOf<V extends string>(spec: ProfileKeySpec<V>, engine: Engine, ws: SavedWorkspace, fresh: boolean): ProfileKeyView<V> {
+function profileReadOf<V>(spec: ProfileKeySpec<V>, engine: Engine, ws: SavedWorkspace, fresh: boolean): ProfileKeyView<V> {
+  return profileReadVia((c, a, r) => profileKeyView(spec, c, a, r), engine, ws, fresh);
+}
+
+/** `profileReadOf` for any view of the profile body (D172's path lists add `undeclared`); the read rules are the same. */
+function profileReadVia<T extends { readonly state: string }>(
+  viewOf: (cockpit: ResolvedCockpitContract | null, actions: readonly CockpitActionDef[], read: WaveReportRead) => T,
+  engine: Engine,
+  ws: SavedWorkspace,
+  fresh: boolean,
+): T | { readonly state: "absent"; readonly why: string; readonly plugin_version: string | null } | { readonly state: "reading"; readonly plugin_version: string | null } {
   const { cockpit } = cockpitOf(engine, ws);
   const actions = cockpit === null ? [] : cockpitActionsOf(cockpit);
   const row = readReportResults(engine.store, ws.id).find((r) => r.report === WAVE_PROFILE_REPORT);
   const body = row === undefined ? undefined : readCachedReportBody(engine.store.dataDir, row)?.body;
   const read = { plugin_version: body === undefined ? null : (row?.plugin_version ?? null), body, running: isReportRunning(engine.store, ws.id, WAVE_PROFILE_REPORT) };
-  const view = profileKeyView(spec, cockpit, actions, read);
+  const view = viewOf(cockpit, actions, read);
   if (cockpit === null || read.running || !cockpit.reports.some((r) => r.name === WAVE_PROFILE_REPORT)) return view;
   const current = body !== undefined && read.plugin_version === cockpit.plugin_version;
   if (current && !fresh) return view;
@@ -1257,17 +1282,18 @@ const waveModeRoute = withEngine((engine, req) => {
  * --by studio`): the owner's start of that `manual_only` action runs now, a run row records it, and the report is read
  * again so the answer is what Loomwright now says. `field` names the view in the body (`wave`, `merge`).
  */
-async function setProfileKey<V extends string>(engine: Engine, ws: SavedWorkspace, spec: ProfileKeySpec<V>, field: string, value: V): Promise<ContributedRouteResponse> {
-  const before = profileReadOf(spec, engine, ws, false);
-  if (before.state !== "available") return refusal("unsupported", before.state === "absent" ? before.why : "Studio is still reading this Loomwright's automation profile; try again in a moment.");
-  const started = await startCockpitAction(engine.actions, { workspaceId: ws.id, action: WAVE_PROFILE_ACTION, startedBy: "owner", input: { key: spec.key, value } });
+async function setProfileKey<V>(engine: Engine, ws: SavedWorkspace, spec: ProfileKeySpec<V>, field: string, value: V, readNow: () => { readonly state: string; readonly why?: string } = () => profileReadOf(spec, engine, ws, false)): Promise<ContributedRouteResponse> {
+  const before = readNow();
+  if (before.state !== "available") return refusal("unsupported", before.state === "reading" ? "Studio is still reading this Loomwright's automation profile; try again in a moment." : (before.why ?? "This Loomwright doesn't take this setting."));
+  const word = spec.wordOf === undefined ? String(value) : spec.wordOf(value);
+  const started = await startCockpitAction(engine.actions, { workspaceId: ws.id, action: WAVE_PROFILE_ACTION, startedBy: "owner", input: { key: spec.key, value: word } });
   if (!started.ok) return refusal(started.error, started.message, started.run === undefined ? {} : { run: started.run });
   if (started.mode === "manual") return refusal("not_started", started.step);
   if (started.mode === "ask") return { status: 202, body: { ok: false, run: started.run, awaiting_approval: true, [field]: before } };
   const run = await started.done;
   const reread = refreshReports(engine.reports, { id: ws.id, path: ws.path }, [WAVE_PROFILE_REPORT]);
   if (reread.ok) await reread.done;
-  const after = profileReadOf(spec, engine, ws, false);
+  const after = readNow();
   if (run.status !== "done") return refusal("refused", `Loomwright didn't save it: ${run.outcome ?? run.status}`, { run, [field]: after });
   return { status: 200, body: { ok: true, run, [field]: after } };
 }
@@ -1306,6 +1332,34 @@ const setMergeModeRoute = withEngine(async (engine, req) => {
   if ("error" in write) return refusal("invalid_input", write.error);
   return setProfileKey(engine, ws, MERGE_SPEC, "merge", write.value);
 });
+
+/** D172: one of the project's two path lists as the active install answers it (`undeclared`: the row is not shown). */
+function pathListReadOf(key: PathListKey, engine: Engine, ws: SavedWorkspace, fresh: boolean): PathListView {
+  return profileReadVia((c, a, r) => pathListView(key, c, a, r), engine, ws, fresh);
+}
+
+/** D172: `GET …/risk-paths` and `GET …/append-files` (`?fresh=1`: the owner's Refresh re-reads it). */
+const pathListRoute = (key: PathListKey) =>
+  withEngine((engine, req) => {
+    const ws = workspaceParam(req);
+    if (isResponse(ws)) return ws;
+    return { status: 200, body: { workspace_id: ws.id, [key]: pathListReadOf(key, engine, ws, req.query.fresh === "1") } };
+  });
+
+/**
+ * D172: the owner's Save of a path list (`--key <key> --value <JSON array> --by studio`). Refused to a kernel-started
+ * session here and at the API server (`isPathListWrite`), and by Loomwright itself inside a run or lane: Wright, a
+ * Manager or a lane may only propose a list. The kernel reads neither list: Loomwright's gate and fill planner do.
+ */
+const setPathListRoute = (key: PathListKey) =>
+  withEngine(async (engine, req) => {
+    if (req.caller?.client === "session") return { status: 403, body: { error: "session_refused", message: "This list is the owner's to set; a session can only propose one." } };
+    const ws = workspaceParam(req);
+    if (isResponse(ws)) return ws;
+    const write = pathListWriteOf(key, req.body);
+    if ("error" in write) return refusal("invalid_input", write.error);
+    return setProfileKey(engine, ws, pathListSpecOf(key), key, write.value, () => pathListReadOf(key, engine, ws, false));
+  });
 
 /** D151: the project's close-out cleanup setting, Loomwright's `cleanup` key (`?fresh=1`: the owner's Refresh re-reads it). */
 const cleanupModeRoute = withEngine((engine, req) => {
@@ -1628,6 +1682,10 @@ const HANDLERS: Readonly<Record<string, ContributedRoute["handler"]>> = Object.f
   "PUT /loomwright/workspaces/:id/merge-mode": setMergeModeRoute,
   "GET /loomwright/workspaces/:id/cleanup-mode": cleanupModeRoute,
   "PUT /loomwright/workspaces/:id/cleanup-mode": setCleanupModeRoute,
+  "GET /loomwright/workspaces/:id/risk-paths": pathListRoute(RISK_PATHS_KEY),
+  "PUT /loomwright/workspaces/:id/risk-paths": setPathListRoute(RISK_PATHS_KEY),
+  "GET /loomwright/workspaces/:id/append-files": pathListRoute(APPEND_FILES_KEY),
+  "PUT /loomwright/workspaces/:id/append-files": setPathListRoute(APPEND_FILES_KEY),
   "GET /loomwright/workspaces/:id/ai-routing": aiRoutingRoute,
   "PUT /loomwright/workspaces/:id/ai-routing": saveAiRoutingRoute,
   "POST /loomwright/workspaces/:id/ai-routing/grants": aiRoutingGrantRoute,

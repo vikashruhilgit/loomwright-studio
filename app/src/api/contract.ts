@@ -98,7 +98,8 @@ export type RouteOrigin =
   | "d162"
   | "d163"
   | "d165"
-  | "d166";
+  | "d166"
+  | "d172";
 
 export interface ContractRoute {
   readonly method: HttpMethod;
@@ -326,6 +327,10 @@ export const CONTRACT_ROUTES: readonly ContractRoute[] = Object.freeze([
   { method: "PUT", path: "/loomwright/workspaces/:id/merge-mode", origin: "d119" },
   { method: "GET", path: "/loomwright/workspaces/:id/cleanup-mode", origin: "d151" },
   { method: "PUT", path: "/loomwright/workspaces/:id/cleanup-mode", origin: "d151" },
+  { method: "GET", path: "/loomwright/workspaces/:id/risk-paths", origin: "d172" },
+  { method: "PUT", path: "/loomwright/workspaces/:id/risk-paths", origin: "d172" },
+  { method: "GET", path: "/loomwright/workspaces/:id/append-files", origin: "d172" },
+  { method: "PUT", path: "/loomwright/workspaces/:id/append-files", origin: "d172" },
   { method: "GET", path: "/loomwright/workspaces/:id/requirements", origin: "d135" },
   { method: "GET", path: "/loomwright/workspaces/:id/requirements/file", origin: "d135" },
   { method: "POST", path: "/loomwright/workspaces/:id/requirements/threads", origin: "d135" },
@@ -2627,6 +2632,10 @@ export interface ContractRouteMap {
   "PUT /loomwright/workspaces/:id/merge-mode": Route<NoQuery, MergeModeBody, MergeModeSaveResponse>;
   "GET /loomwright/workspaces/:id/cleanup-mode": Route<{ readonly fresh?: "1" }, undefined, CleanupModeResponse>;
   "PUT /loomwright/workspaces/:id/cleanup-mode": Route<NoQuery, CleanupModeBody, CleanupModeSaveResponse>;
+  "GET /loomwright/workspaces/:id/risk-paths": Route<{ readonly fresh?: "1" }, undefined, RiskPathsResponse>;
+  "PUT /loomwright/workspaces/:id/risk-paths": Route<NoQuery, PathListBody, RiskPathsSaveResponse>;
+  "GET /loomwright/workspaces/:id/append-files": Route<{ readonly fresh?: "1" }, undefined, AppendFilesResponse>;
+  "PUT /loomwright/workspaces/:id/append-files": Route<NoQuery, PathListBody, AppendFilesSaveResponse>;
   "GET /loomwright/workspaces/:id/requirements": Route<NoQuery, undefined, RequirementsResponse>;
   "GET /loomwright/workspaces/:id/requirements/file": Route<{ readonly path: string; readonly place: RequirementPlace }, undefined, RequirementFileResponse>;
   "POST /loomwright/workspaces/:id/requirements/threads": Route<NoQuery, RequirementThreadStartBody, RequirementTurnResponse>;
@@ -5110,6 +5119,51 @@ export interface CleanupModeBody {
 export type CleanupModeSaveResponse =
   | { readonly ok: true; readonly cleanup: CleanupModeView }
   | { readonly ok: false; readonly awaiting_approval: true; readonly cleanup: CleanupModeView };
+
+/** D172: Loomwright's two owner-only path-list keys, `risk_paths` (loomwright#1269) and `append_files` (loomwright#1270). */
+export type PathListKey = "risk_paths" | "append_files";
+
+/**
+ * D172: one path list, read as D99 reads `wave` (`kernel/src/loomwright/path-lists.ts`). `undeclared`: the active install
+ * has no such key, so the row is not shown. An `available` empty list is "not set": Loomwright's built-in check.
+ */
+export type PathListView =
+  | {
+      readonly state: "available";
+      readonly value: readonly string[];
+      readonly source: "profile" | "default";
+      readonly repo: string | null;
+      readonly advisory: string | null;
+      readonly plugin_version: string;
+    }
+  | { readonly state: "reading"; readonly plugin_version: string | null }
+  | { readonly state: "absent"; readonly why: string; readonly plugin_version: string | null }
+  | { readonly state: "undeclared"; readonly why: string; readonly plugin_version: string | null };
+
+/** `GET /loomwright/workspaces/:id/risk-paths` (`?fresh=1`: read it again now). */
+export interface RiskPathsResponse {
+  readonly workspace_id: number;
+  readonly risk_paths: PathListView;
+}
+
+/** `GET /loomwright/workspaces/:id/append-files` (`?fresh=1`: read it again now). */
+export interface AppendFilesResponse {
+  readonly workspace_id: number;
+  readonly append_files: PathListView;
+}
+
+/** `PUT …/risk-paths` and `PUT …/append-files`: the owner's Save, through `automation-profile.set`. 403 from a session. */
+export interface PathListBody {
+  readonly value: readonly string[];
+}
+
+/** 200 saved; 202 held on an Approvals card (nothing saved yet), as for the cleanup switch. */
+export type RiskPathsSaveResponse =
+  | { readonly ok: true; readonly risk_paths: PathListView }
+  | { readonly ok: false; readonly awaiting_approval: true; readonly risk_paths: PathListView };
+export type AppendFilesSaveResponse =
+  | { readonly ok: true; readonly append_files: PathListView }
+  | { readonly ok: false; readonly awaiting_approval: true; readonly append_files: PathListView };
 
 /** D147: one pipeline seat as Loomwright resolves it for this repo (`kernel/src/loomwright/ai-routing.ts`). */
 export interface RoutingSeat {
