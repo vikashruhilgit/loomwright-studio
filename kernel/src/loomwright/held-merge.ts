@@ -50,6 +50,27 @@ export function isLegacyQuestionHold(payload: { readonly deferred_to?: unknown; 
   return payload.deferred_to === DEFERRED_TO && Array.isArray(payload.lines) && isQuestionHold(payload.lines);
 }
 
+/**
+ * D181: the resumer triggers whose claim never starts a coordinator: their actions relaunch or answer lanes only, and
+ * the claim is released when the action ends (19.0.0 `ar_fire`: only a `coordinator` record, from `wave_closed`,
+ * `queue_added`, `parallel_raised` or a run-wide `hold_released`, hands the claim over). `scan` runs `install` then
+ * `answer`, and the kernel runs `scan` itself (D67), so its own scan holds the claim for a few seconds of every pass.
+ */
+const LANE_ONLY_CLAIM = /^auto-resume: held — claimed by pid \d+ \((install|answer|load_cleared|checks_settled|network_back), since /;
+
+/** D181: whether `fire`'s lines are a hold on a claim no coordinator stands behind (a lane-only trigger's). Pure. */
+export function isLaneOnlyClaim(lines: readonly unknown[]): boolean {
+  return lines.some((l) => typeof l === "string" && LANE_ONLY_CLAIM.test(l));
+}
+
+/**
+ * D181: whether a `coordinator_wake` payload recorded a merge as handed to the resumer when nothing took it over: a
+ * lane-only trigger's claim. It is neither a wake nor a hold: it spends nothing and releases nothing. Pure.
+ */
+export function isLaneOnlyClaimDeferral(payload: { readonly deferred_to?: unknown; readonly lines?: unknown }): boolean {
+  return payload.deferred_to === DEFERRED_TO && Array.isArray(payload.lines) && isLaneOnlyClaim(payload.lines);
+}
+
 /** One merge key the kernel holds for the coordinator. */
 export interface HeldMerge {
   readonly key: string;
@@ -78,6 +99,8 @@ export function heldMerges(store: Store, laneRun: number): HeldMerge[] {
       continue;
     }
     const keys = Array.isArray(p.keys) ? p.keys.filter((k): k is string => typeof k === "string") : [];
+    // D181: a merge recorded as handed to a lane-only claim was taken by no one: the record changes nothing.
+    if (row.kind === WAKE_EVENT && isLaneOnlyClaimDeferral(p)) continue;
     if (row.kind === COORDINATOR_WAKE_HELD_EVENT || (row.kind === WAKE_EVENT && isLegacyQuestionHold(p))) {
       // A pre-D180 record names no PR: a wave key in the same record is the PR its lanes' keys were fired with.
       const pr = typeof p.pr === "string" ? p.pr : (keys.map(waveOf).find((w) => w !== null) ?? null);

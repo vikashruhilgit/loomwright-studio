@@ -91,7 +91,7 @@ import type { LaneRunRow } from "./lane-watch.js";
 import { NOT_MISTAKE_DENY_REASONS } from "../brain/studio-view.js";
 import { isSlotHold } from "../automate/lane-slots.js";
 import { holderAlive } from "./run-lock.js";
-import { COORDINATOR_WAKE_HELD_EVENT, COORDINATOR_WAKE_HELD_RELEASED_EVENT, heldMerges, heldPrOf, isLegacyQuestionHold, isQuestionHold, mootHeld, questionOpen } from "./held-merge.js";
+import { COORDINATOR_WAKE_HELD_EVENT, COORDINATOR_WAKE_HELD_RELEASED_EVENT, heldMerges, heldPrOf, isLaneOnlyClaim, isLaneOnlyClaimDeferral, isLegacyQuestionHold, isQuestionHold, mootHeld, questionOpen } from "./held-merge.js";
 import type { HeldMerge } from "./held-merge.js";
 import { firstLine, isLaneName, laneScriptOf, parentRunFileOf, runScript } from "./lanes.js";
 import type { PsRead } from "./lanes.js";
@@ -443,7 +443,9 @@ export function everWokenKeys(store: Store, laneRun: number, beforeId?: number):
 function legacyHoldRow(row: { readonly deferred_to: unknown; readonly lines: string | null }): boolean {
   if (row.deferred_to === null || row.deferred_to === undefined || row.lines === null) return false;
   try {
-    return isLegacyQuestionHold({ deferred_to: row.deferred_to, lines: JSON.parse(row.lines) as unknown });
+    // D181: likewise a merge recorded as handed to a lane-only claim (the kernel's own scan's), which no one took over.
+    const payload = { deferred_to: row.deferred_to, lines: JSON.parse(row.lines) as unknown };
+    return isLegacyQuestionHold(payload) || isLaneOnlyClaimDeferral(payload);
   } catch {
     return false;
   }
@@ -874,7 +876,7 @@ function ownClaim(lines: readonly string[], alive: (pid: number) => boolean): st
  * one included (a later Loomwright's rewording), is retried: the kernel fails toward the wake, never toward silence.
  */
 const DEFERRING_HOLDS: readonly string[] = Object.freeze([
-  "claimed by pid ",
+  "claimed by pid ", // D181: not when the claim names a lane-only trigger (`isLaneOnlyClaim`, checked first)
   "another resumer is reclaiming the claim",
   "claim taken by another resumer",
   "another driver is live",
@@ -890,6 +892,8 @@ const HELD = "auto-resume: held — ";
 /** Reads `fire`'s lines: resumed, a deferring hold, or `undefined` (retry). Exported for the tests. */
 export function fireAnswer(lines: readonly string[]): "resumed" | "held" | undefined {
   if (lines.some((l) => RESUMED.test(l))) return "resumed";
+  // D181: a claim for a trigger that never starts a coordinator hands the merge to no one: retried.
+  if (isLaneOnlyClaim(lines)) return undefined;
   const held = lines.find((l) => l.startsWith(HELD));
   if (held !== undefined && DEFERRING_HOLDS.some((h) => held.slice(HELD.length).startsWith(h))) return "held";
   return undefined;
