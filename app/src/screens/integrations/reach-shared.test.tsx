@@ -23,11 +23,16 @@ const NEW_REPO = "octo-owner/studio";
 async function reachKernel(row: Connector): Promise<{ readonly kernel: Kernel; readonly install: () => void }> {
   let installed = false;
   let stored = [...START];
+  // The kernel read the reach a while ago (`verified_at`, written only with the list); a re-read dates it now.
+  let verifiedAt = new Date(Date.now() - 2 * 3_600_000).toISOString();
   const kernel = createKernel({
-    connectors: () => ok({ connectors: [{ ...row, reachable_repos: [...stored] }], mcp_connections: [] }),
+    connectors: () => ok({ connectors: [{ ...row, reachable_repos: [...stored], verified_at: verifiedAt }], mcp_connections: [] }),
     repos: (req) => {
-      if (req.query?.refresh === "1") stored = installed ? [...START, NEW_REPO] : [...START];
-      return ok({ repos: [...stored], verified_at: new Date().toISOString() });
+      if (req.query?.refresh === "1") {
+        stored = installed ? [...START, NEW_REPO] : [...START];
+        verifiedAt = new Date().toISOString();
+      }
+      return ok({ repos: [...stored], verified_at: verifiedAt });
     },
   });
   kernel.fake.route(POLICIES, () => {
@@ -119,6 +124,16 @@ describe("Repo policy reads the same reach", () => {
     fireEvent.click(refresh);
     await waitFor(() => expect(chips()).toContain(NEW_REPO));
     expect(refreshes(kernel)).toBe(2);
+  });
+
+  it("re-reads nothing on its own when GitHub was read moments ago", async () => {
+    const kernel = createKernel({ connectors: () => ok({ connectors: [appConnector("connected", { verified_at: new Date().toISOString() })], mcp_connections: [] }) });
+    kernel.fake.route(POLICIES, () => ok({ repos: [], unreached: [] }));
+    await mountScreen(kernel);
+    focusWindow();
+    fireEvent.click(screen.getByTestId(IDS.rowPolicy));
+    await screen.findByTestId(IDS.policyEmpty);
+    expect(refreshes(kernel)).toBe(0);
   });
 
   it("re-reads nothing on its own while the connection is not in use (a revoked App, an expired token)", async () => {

@@ -38,7 +38,7 @@
 // Refresh and the palette. The kernel's `GET /repos/policy` answers from the reach it stored, which only that re-read
 // changes, and the re-read writes no event; so each re-read also reloads the policies. It runs on its own when the Repo
 // policy pane is opened, and when the window comes back to the front with GitHub or Repo policy showing, after the owner
-// opened an install or installation link there (or once the last read is `REACH_STALE_MS` old): an App installed on a new
+// opened an install or installation link there (or once GitHub's last read of it, `verified_at`, is `REACH_STALE_MS` old): an App installed on a new
 // repo or account then shows in both panes without a trip to the GitHub card. A re-read that runs on its own fails quietly
 // (the read time says how old the list is); one the owner pressed says why it failed.
 //
@@ -706,14 +706,21 @@ export function IntegrationsView({ api, registry = commandRegistry }: Integratio
   };
   const refreshOnItsOwn = useRef(refreshRepos);
   refreshOnItsOwn.current = refreshRepos;
+  // How old the reach is: from GitHub's own read time (`verified_at`, or this screen's last re-read), so a list the kernel
+  // read a moment ago is not asked for again, and a failed re-read is not retried on every focus.
+  const reachReadAt = useRef<string | null>(null);
+  const reachIsFresh = (): boolean => {
+    const verified = reachReadAt.current === null ? Number.NaN : Date.parse(reachReadAt.current);
+    const newest = Math.max(lastReachRead.current, Number.isNaN(verified) ? 0 : verified);
+    return Date.now() - newest < REACH_STALE_MS;
+  };
   // A connection whose credential is in use: the only one the kernel re-reads (a revoked App or an expired token is refused).
   const reachable = !offline && (view.state === "connected" || view.state === "expiring");
   const reachPane = selected === "github" || selected === "policy";
 
   // Opening Repo policy re-reads the reach, so the pane shows what GitHub holds now, not the last read the GitHub card made.
   useEffect(() => {
-    if (selected !== "policy" || !reachable) return;
-    if (Date.now() - lastReachRead.current < REACH_STALE_MS) return;
+    if (selected !== "policy" || !reachable || reachIsFresh()) return;
     void refreshOnItsOwn.current(true);
   }, [selected, reachable]);
 
@@ -721,7 +728,7 @@ export function IntegrationsView({ api, registry = commandRegistry }: Integratio
   useEffect(() => {
     if (!reachPane || !reachable) return;
     const onFocus = () => {
-      if (!installOpened.current && Date.now() - lastReachRead.current < REACH_STALE_MS) return;
+      if (!installOpened.current && reachIsFresh()) return;
       void refreshOnItsOwn.current(true);
     };
     window.addEventListener("focus", onFocus);
@@ -763,6 +770,7 @@ export function IntegrationsView({ api, registry = commandRegistry }: Integratio
   const reconnectable = previousApp !== undefined && githubRow(read.lastOk)?.previous_app_reconnectable === true;
   // The refreshed repos stand until a newer connectors answer lands (which carries the kernel's own copy).
   const repos: RepoList = override !== undefined && override.basis === read.latest ? override : { repos: row?.reachable_repos ?? [], verifiedAt: row?.verified_at ?? null };
+  reachReadAt.current = repos.verifiedAt;
   const roster = agents?.data?.agents;
   const rosterError = roster === undefined && agents?.error !== undefined;
   const unknownNoData = read.lastOk === undefined && (view.phase === "error" || view.phase === "unreachable");
