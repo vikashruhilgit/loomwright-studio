@@ -1639,12 +1639,13 @@ async function retryJoin(deps: CockpitActionDeps, p: PendingJoin): Promise<void>
     });
   };
   const queued = (why: string): string => queuedOutcome(p.queue_id, manager ?? "the Manager", why);
+  // Every branch below settles the try: a queued run that started or was removed meanwhile is never touched.
+  if (!pending()) return;
   if ("error" in target || "error" in plan) {
     const why = `Studio can't try the join again (${"error" in plan ? plan.message : ""}), so this run waits its turn.`;
     settle("refused", queued(why), "Your items were not added to the running run", why, { joined: false, reason: why });
     return;
   }
-  if (!pending()) return;
   const { decided, running_run, action } = readJoin(deps, target, envelope, plan);
   const joined = (words: string, prefix: "added" | "already", runId: string, extra: Record<string, unknown>): void => {
     store.transaction(() => {
