@@ -938,8 +938,12 @@ async function mergeDecision(store: Store, r: LaneRunRow, doc: WakeDoc, install:
   // only when a merge is still kept after the pass (a fresh merge this fire held for a question included).
   if (target === undefined) return { decision: undefined, heldWhy: questionOpen(doc) ? "a question to the owner reads open in lane-status" : "Loomwright's lane-status names no PR for the kept merge" };
   const m = await mergeDecisionFor(store, r, doc, install, deps, run, target);
-  // Another merge is fired first; a kept one follows on a later pass.
-  return fresh !== undefined && held.length > 0 ? { decision: m.decision, heldWhy: `another merge is fired first (${fresh.key})` } : m;
+  // Another merge is fired first; a kept one follows on a later pass. When that fresh fire delivered nothing (held for a
+  // question, a retry, a kernel block), its own reason is why the kept one waits too, so it is kept. Only a fire that
+  // resumed the coordinator, or one with no reason, falls back to naming the fresh key (its own text is about that key).
+  if (fresh === undefined || held.length === 0) return m;
+  const firedFirst = `another merge is fired first (${fresh.key})`;
+  return { decision: m.decision, heldWhy: m.decision?.kind === "resumed" ? firedFirst : (m.heldWhy ?? firedFirst) };
 }
 
 /** What a merge fire did for one pass (D182: `heldWhy` says why a kept merge was not delivered, when one was kept). */

@@ -488,4 +488,19 @@ describe("the kept merge's fire and the kernel's own scan, from the same tick (D
     expect(blocked()).toHaveLength(2);
     expect(CLAIM_RETRY_MS).toBeLessThan(FIRE_RETRY_MS);
   });
+
+  it("a fresh merge fired ahead of a kept one and held for the same open question records the question, not 'fired first'", async () => {
+    coordinator();
+    table(["L22", "L24", "L25"]);
+    const L25_PR = "https://github.com/vikashruhilgit/loomwright/pull/1297";
+    // L24's merge is kept from a hold for L22's open question; the question still reads open.
+    store.prepare("INSERT INTO events (at, kind, actor, session_id, payload_json) VALUES (?, 'coordinator_wake_held', 'kernel', ?, ?)").run("2026-12-23T11:30:47.582Z", COORD, JSON.stringify({ lane_run: openLaneRuns(store)[0]?.id, parent_run_id: RUN, checkout, keys: ["state L24 merged"], pr: L24_PR, lines: [`auto-resume: held — a question to the owner is open (L22 ${QUESTION})`] }));
+    // L25's PR merges now, a fresh key: it is fired first, and the resumer holds it for the same question.
+    lanes = [asked, closedInLane, { lane: "L25", state: "merged", pr: L25_PR }];
+    const passR = (iso: string) => wakeCoordinators(store, deps({ run: resumer, installOf: () => install, envOf: env, now: () => at(iso) }));
+    expect(await passR("11:40:00")).toMatchObject([{ woke: false, why: expect.stringMatching(/^loomwright_resumer_held_question: /) }]);
+    expect(fires).toEqual([["fire", `.supervisor/automate/${RUN}.md`, "--trigger", "wave_closed", "--pr", L25_PR]]);
+    expect(blocked().at(-1)).toBe(`the fire for ${L25_PR} answered auto-resume: held — a question to the owner is open (L22 ${QUESTION})`);
+    expect(blocked().some((w) => w.startsWith("another merge is fired first"))).toBe(false);
+  });
 });
