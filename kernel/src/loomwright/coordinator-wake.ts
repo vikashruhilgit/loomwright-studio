@@ -91,7 +91,7 @@ import type { LaneRunRow } from "./lane-watch.js";
 import { NOT_MISTAKE_DENY_REASONS } from "../brain/studio-view.js";
 import { isSlotHold } from "../automate/lane-slots.js";
 import { holderAlive } from "./run-lock.js";
-import { COORDINATOR_WAKE_HELD_EVENT, COORDINATOR_WAKE_HELD_RELEASED_EVENT, heldMerges, heldPrOf, isLaneOnlyClaim, isLaneOnlyClaimDeferral, isLegacyQuestionHold, isQuestionHold, mootHeld, questionOpen } from "./held-merge.js";
+import { COORDINATOR_WAKE_HELD_BLOCKED_EVENT, COORDINATOR_WAKE_HELD_EVENT, COORDINATOR_WAKE_HELD_RELEASED_EVENT, heldBlockWhy, heldMerges, heldPrOf, isLaneOnlyClaim, isLaneOnlyClaimDeferral, isLegacyQuestionHold, isQuestionHold, landedLaneState, lastHeldBlock, mootHeld, questionOpen } from "./held-merge.js";
 import type { HeldMerge } from "./held-merge.js";
 import { firstLine, isLaneName, laneScriptOf, parentRunFileOf, runScript } from "./lanes.js";
 import type { PsRead } from "./lanes.js";
@@ -338,6 +338,16 @@ const FIRE_TIMEOUT_MS = 60_000;
  * appends a line to the run file's `## Progress` (probe, 2026-12-10), so a retry every pass would flood it.
  */
 export const FIRE_RETRY_MS = 300_000;
+/**
+ * D182: the wait after a hold on a lane-only claim (D181): the next lane pass. Such a hold writes nothing (19.0.0
+ * `_ar_claim` answers `held — claimed by pid …` before `_ar_records` runs, so no `## Progress` line), so FIRE_RETRY_MS's
+ * reason does not apply. And it must not be FIRE_RETRY_MS: the kernel's own scan (`./auto-resume.ts`, D67) takes that
+ * claim every AUTO_RESUME_SCAN_MS (also 5 minutes) from the same due-work tick, so a fire retried 5 minutes after it met
+ * the scan meets the next scan too. Live, run automate-2026-12-17-202218 on 2026-12-23: the kernel started at 14:55:36Z
+ * and the scan at 15:26:11.99Z (install, pid 30060) and the kept L24 merge's fire at 15:26:15.98Z, both from the same
+ * tick, with no record, no Progress line and no claim file left; and again at 15:31:15.83Z and 15:31:19.59Z.
+ */
+export const CLAIM_RETRY_MS = LANE_WATCH_MS;
 
 /**
  * What Loomwright's resumer decided for a merged wave (bug 6): it resumed the coordinator under its claim (the kernel
@@ -353,6 +363,20 @@ export type MergeDecision =
 
 /** D180: the plain reason of a merge key that waited for an owner question, the kernel's own words. */
 const HELD_REASON = " (held while a question to the owner was open)";
+
+/**
+ * D182: what a kept merge's reason adds, in the kernel's own words. A lane whose own closeout already ran (`awaiting_go`,
+ * `done`) waits for the coordinator's `fleet-closeout`, which closes out a lane reading `merged`, `awaiting_go` or `done`
+ * (Loomwright's lanes.md "On each `--resume`", 19.0.0). In the live case the coordinator read `awaiting_go` as "waiting for
+ * the owner's merge" and asked the owner to merge a PR that had merged. Studio never runs closeout (invariant 4): the
+ * reason only says what Loomwright's protocol has the coordinator do. Pure.
+ */
+function heldReasonOf(key: string, doc: WakeDoc): string {
+  const state = landedLaneState(key, doc);
+  const lane = /^state (L\d{1,2}) merged$/.exec(key)?.[1];
+  if (state === null || lane === undefined) return HELD_REASON;
+  return `${HELD_REASON}; ${lane} reads ${state}: its PR already merged and its own closeout ran, so fleet-closeout closes it out (lanes.md "On each --resume"), never an owner merge`;
+}
 
 /** A key a merged wave carries: the wave's own and its lanes' `merged` states. */
 const isMergeKey = (k: string): boolean => k.startsWith("wave ") || / merged$/.test(k);
@@ -726,7 +750,7 @@ export function applyWake(store: Store, run: LaneRunRow, doc: WakeDoc, deps: Pic
     let blockRead: { readonly why: string | undefined } | undefined;
     const blockNow = (): string | undefined => (blockRead ??= { why: wakeBlock(store, run, doc, deps) }).why;
     // The kernel's own words for each key; a merge that waited for an owner question says so.
-    const reasonsOf = (ks: readonly string[], heldKeys: readonly string[]): string[] => ks.map((k) => `${wakeReasonsOf([k], doc)[0] ?? k}${heldKeys.includes(k) ? HELD_REASON : ""}`);
+    const reasonsOf = (ks: readonly string[], heldKeys: readonly string[]): string[] => ks.map((k) => `${wakeReasonsOf([k], doc)[0] ?? k}${heldKeys.includes(k) ? heldReasonOf(k, doc) : ""}`);
     if (fresh.length === 0 && retried === undefined) {
       // D81: the keys were spent on a coordinator the kernel's own policy refused; a later kernel may wake it once more.
       // D108: never past a pending step-loop hold: a re-arm re-delivers keys already woken for (D101), so it is no news.
@@ -899,8 +923,8 @@ export function fireAnswer(lines: readonly string[]): "resumed" | "held" | undef
   return undefined;
 }
 
-/** When each store's merged waves last got an answer the kernel retries (`<lane_run> <pr>` to epoch ms); memory only. */
-const retryAfter = new WeakMap<Store, Map<string, number>>();
+/** When each store's merged waves last got an answer the kernel retries (`<lane_run> <pr>` to when, and that answer); memory only. */
+const retryAfter = new WeakMap<Store, Map<string, { readonly until: number; readonly why: string }>>();
 
 /**
  * Bug 6: a merged wave is Loomwright's `wave_closed` trigger, which its own wave watcher (armed by `wave-build`) also
@@ -911,33 +935,56 @@ const retryAfter = new WeakMap<Store, Map<string, number>>();
  * the kernel starts its coordinator only when the script says it resumed one. The claim, handed to the launcher with
  * Loomwright's grace window, then stops the watcher's own fire until the kernel's session holds the run lock.
  *
- * `undefined` (the kernel wakes as before) when no fresh `wave … merged` key, a resume already queued, a kernel block
- * (checked first: the kill switch, Manual mode, the owner's Stop never reach the script), no env, or an install older
- * than the resumer. Never throws.
+ * Its `decision` is `undefined` (the kernel wakes as before) when no fresh `wave … merged` key, a resume already queued,
+ * a kernel block (checked first: the kill switch, Manual mode, the owner's Stop never reach the script), no env, or an
+ * install older than the resumer. D182: when a merge is kept (D180), `heldWhy` says why this pass did not deliver it,
+ * for `recordHeldBlock`. Never throws.
  */
-async function mergeDecision(store: Store, r: LaneRunRow, doc: WakeDoc, install: string, deps: CoordinatorWakeDeps, run: ScriptRun): Promise<MergeDecision | undefined> {
+async function mergeDecision(store: Store, r: LaneRunRow, doc: WakeDoc, install: string, deps: CoordinatorWakeDeps, run: ScriptRun): Promise<MergeCall> {
   const seen = seenKeys(store, r.id);
   const ever = everWokenKeys(store, r.id);
   // D180: a merge held for an open question is fired again only once no question reads open, and never as a fresh one.
   const held = heldMerges(store, r.id).filter((h) => !mootHeld(h, doc));
-  const target = mergeTargetOf(doc, seen, ever, new Set(held.map((h) => h.key))) ?? heldTargetOf(held, doc);
-  if (target === undefined || deps.envOf === undefined) return undefined;
-  if (queuedLaunchOf(store, r.parent_run_id, r.checkout) !== undefined || wakeBlock(store, r, doc, deps) !== undefined) return undefined;
+  const fresh = mergeTargetOf(doc, seen, ever, new Set(held.map((h) => h.key)));
+  const target = fresh ?? heldTargetOf(held, doc);
+  // D182: why a kept merge is not delivered this pass, in the kernel's own words. `recordHeldBlock` records it, once,
+  // only when a merge is still kept after the pass (a fresh merge this fire held for a question included).
+  if (target === undefined) return { decision: undefined, heldWhy: questionOpen(doc) ? "a question to the owner reads open in lane-status" : "Loomwright's lane-status names no PR for the kept merge" };
+  const m = await mergeDecisionFor(store, r, doc, install, deps, run, target);
+  // Another merge is fired first; a kept one follows on a later pass.
+  return fresh !== undefined && held.length > 0 ? { decision: m.decision, heldWhy: `another merge is fired first (${fresh.key})` } : m;
+}
+
+/** What a merge fire did for one pass (D182: `heldWhy` says why a kept merge was not delivered, when one was kept). */
+interface MergeCall {
+  readonly decision: MergeDecision | undefined;
+  readonly heldWhy?: string;
+}
+
+/** The fire for `target`; `heldWhy` names why it delivered nothing (read only when a kept merge exists). Never throws. */
+async function mergeDecisionFor(store: Store, r: LaneRunRow, doc: WakeDoc, install: string, deps: CoordinatorWakeDeps, run: ScriptRun, target: MergeTarget): Promise<MergeCall> {
+  if (deps.envOf === undefined) return { decision: undefined, heldWhy: "this kernel runs no Loomwright resumer (no lane command env)" };
+  const queued = queuedLaunchOf(store, r.parent_run_id, r.checkout);
+  // A queued resume carries a kept merge itself (`applyWake` joins it): nothing to say.
+  if (queued !== undefined) return { decision: undefined };
+  const block = wakeBlock(store, r, doc, deps);
+  if (block !== undefined) return { decision: undefined, heldWhy: `the coordinator may not be woken now: ${block}` };
   const script = autoResumeScriptOf(install);
-  if (!existsSync(script)) return undefined;
-  const ledger = retryAfter.get(store) ?? new Map<string, number>();
+  if (!existsSync(script)) return { decision: undefined, heldWhy: "the coordinator's Loomwright install has no automate-auto-resume.sh" };
+  const ledger = retryAfter.get(store) ?? new Map<string, { readonly until: number; readonly why: string }>();
   retryAfter.set(store, ledger);
   const slot = `${r.id} ${target.pr}`;
   const nowMs = deps.now().getTime();
   const wait = ledger.get(slot);
-  if (wait !== undefined && nowMs < wait) {
+  if (wait !== undefined && nowMs < wait.until) {
+    const why = `the last fire for ${target.pr} (${wait.why}) is retried after ${new Date(wait.until).toISOString()}`;
     // A held merge's keys are not in this read's fresh keys, so there is nothing for a failure to hold back.
-    if (target.retried !== undefined) return undefined;
-    return { kind: "failed", why: `retry_wait: the last answer for ${target.pr} is retried after ${new Date(wait).toISOString()}` };
+    if (target.retried !== undefined) return { decision: undefined, heldWhy: why };
+    return { decision: { kind: "failed", why: `retry_wait: ${why}` }, heldWhy: why };
   }
-  const retry = (why: string): MergeDecision => {
-    ledger.set(slot, nowMs + FIRE_RETRY_MS);
-    return { kind: "failed", why };
+  const retry = (why: string, afterMs = FIRE_RETRY_MS): MergeCall => {
+    ledger.set(slot, { until: nowMs + afterMs, why });
+    return { decision: { kind: "failed", why }, heldWhy: `the fire for ${target.pr} answered ${why}` };
   };
   let env: NodeJS.ProcessEnv;
   try {
@@ -949,16 +996,36 @@ async function mergeDecision(store: Store, r: LaneRunRow, doc: WakeDoc, install:
   const lines = autoResumeLines(res.stdout);
   if (res.code !== 0 || lines.length === 0) return retry(firstLine(res.stderr) || firstLine(res.stdout) || `exit ${String(res.code)}`);
   const answer = fireAnswer(lines);
+  // D182: a lane-only claim (D181) writes nothing, so it is retried on the next pass, never FIRE_RETRY_MS later.
+  if (answer === undefined && isLaneOnlyClaim(lines)) return retry(lines.find((l) => isLaneOnlyClaim([l])) ?? "a lane-only claim", CLAIM_RETRY_MS);
   // Not merged per the script's own PR read, lane status unreadable, an unknown line: retried, nothing recorded.
   if (answer === undefined) return retry(lines[0] ?? "no answer");
   const retried = target.retried === undefined ? {} : { retried: target.retried };
   if (answer === "held" && isQuestionHold(lines)) {
     // D180: kept, and fired again once the question clears; no sooner than FIRE_RETRY_MS (each held fire writes Progress).
-    ledger.set(slot, nowMs + FIRE_RETRY_MS);
-    return { kind: "held", wave: target.key, lanes: target.lanes, lines, pr: target.pr, question: true, ...retried };
+    ledger.set(slot, { until: nowMs + FIRE_RETRY_MS, why: lines[0] ?? "a question to the owner is open" });
+    return { decision: { kind: "held", wave: target.key, lanes: target.lanes, lines, pr: target.pr, question: true, ...retried }, heldWhy: `the fire for ${target.pr} answered ${lines[0] ?? "held"}` };
   }
   ledger.delete(slot);
-  return answer === "resumed" ? { kind: "resumed", lines, ...retried } : { kind: "held", wave: target.key, lanes: target.lanes, lines, pr: target.pr, ...retried };
+  if (answer === "resumed") return { decision: { kind: "resumed", lines, ...retried }, heldWhy: `the fire for ${target.pr} resumed the coordinator, and no wake took the merge` };
+  return { decision: { kind: "held", wave: target.key, lanes: target.lanes, lines, pr: target.pr, ...retried }, heldWhy: `the fire for ${target.pr} answered ${lines[0] ?? "held"}` };
+}
+
+/**
+ * D182: record why `run`'s kept merges were not delivered this pass, once per change of reason or of the kept keys: a
+ * `coordinator_wake_held_blocked` event. Nothing when no merge is kept after the pass (it was delivered, released or
+ * handed over). Call it after `applyWake`. Writes one event at most.
+ */
+export function recordHeldBlock(store: Store, run: LaneRunRow, doc: WakeDoc, why: string | undefined, now: Date): boolean {
+  const keys = heldMerges(store, run.id)
+    .filter((h) => !mootHeld(h, doc))
+    .map((h) => h.key);
+  if (keys.length === 0) return false;
+  const reason = heldBlockWhy(why ?? "no fire was due this pass");
+  const last = lastHeldBlock(store, run.id);
+  if (last !== undefined && last.why === reason && last.keys.length === keys.length && last.keys.every((k, i) => k === keys[i])) return false;
+  appendEvent(store, COORDINATOR_WAKE_HELD_BLOCKED_EVENT, { sessionId: run.coordinator_session, taskId: null }, { lane_run: run.id, parent_run_id: run.parent_run_id, keys, why: reason }, now.toISOString());
+  return true;
 }
 
 /**
@@ -1039,7 +1106,14 @@ export async function wakeCoordinators(store: Store, deps: CoordinatorWakeDeps):
         // Recorded on a later pass.
       }
       try {
-        out.push(applyWake(store, r, doc, deps, await mergeDecision(store, r, doc, install, deps, run)));
+        const merge = await mergeDecision(store, r, doc, install, deps, run);
+        out.push(applyWake(store, r, doc, deps, merge.decision));
+        // D182: a merge the kernel keeps never waits in silence: why it was not delivered, once per change.
+        try {
+          recordHeldBlock(store, r, doc, merge.heldWhy, deps.now());
+        } catch {
+          // Recorded on a later pass.
+        }
         // D87: the same read, for the watchdog: a wait nothing acts on gets a wake or a card within the owner's period.
         watchLanes(store, r, doc, deps);
       } finally {

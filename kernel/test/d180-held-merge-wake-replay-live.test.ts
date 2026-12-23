@@ -16,9 +16,10 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { agentSettingsPath } from "../src/agents/index.js";
 import { AUTOMATE_RUN_KEY } from "../src/automate/launch.js";
-import { COORDINATOR_WAKE_EVENT, FIRE_RETRY_MS, everWokenKeys, fireAnswer, parseWakeDoc, wakeCoordinators } from "../src/loomwright/coordinator-wake.js";
+import { CLAIM_RETRY_MS, COORDINATOR_WAKE_EVENT, FIRE_RETRY_MS, everWokenKeys, fireAnswer, parseWakeDoc, wakeCoordinators, wakeReasonNote } from "../src/loomwright/coordinator-wake.js";
+import { autoResumePass, resetAutoResumeForTests } from "../src/loomwright/auto-resume.js";
 import type { CoordinatorWakeDeps, WakeDoc } from "../src/loomwright/coordinator-wake.js";
-import { openLaneRuns } from "../src/loomwright/lane-watch.js";
+import { LANE_WATCH_MS, openLaneRuns } from "../src/loomwright/lane-watch.js";
 import type { LaneRunRow } from "../src/loomwright/lane-watch.js";
 import { lanesRootOf } from "../src/loomwright/lanes.js";
 import type { ScriptRun } from "../src/loomwright/lanes.js";
@@ -138,6 +139,8 @@ const wakeEvents = (): Record<string, unknown>[] =>
   store.prepare<[string], string>("SELECT payload_json FROM events WHERE kind = ? ORDER BY id").pluck().all(COORDINATOR_WAKE_EVENT).map((p) => JSON.parse(p) as Record<string, unknown>);
 const kindCount = (kind: string): number => store.prepare<[string], number>("SELECT COUNT(*) FROM events WHERE kind = ?").pluck().get(kind) ?? 0;
 const HELD_REASON = `L24's PR ${L24_PR} merged (held while a question to the owner was open)`;
+// D182: the same reason once L24's own closeout ran in the lane (`awaiting_go`): the coordinator is told fleet-closeout closes it out.
+const HELD_REASON_LANDED = `${HELD_REASON}; L24 reads awaiting_go: its PR already merged and its own closeout ran, so fleet-closeout closes it out (lanes.md "On each --resume"), never an owner merge`;
 
 beforeEach(() => {
   install = join(tmp, "lw-19.0.0");
@@ -173,7 +176,7 @@ describe("a merge held for an owner question reaches the coordinator once the qu
     expect(fires).toHaveLength(2);
     expect(fires[1]).toEqual(["fire", `.supervisor/automate/${RUN}.md`, "--trigger", "wave_closed", "--pr", L24_PR]);
     expect(queuedWakes()).toHaveLength(1);
-    expect(wakeEvents()).toEqual([expect.objectContaining({ keys: ["state L22 escalated", "state L24 merged"], via: "loomwright_auto_resume", reasons: ["L22 reads escalated", HELD_REASON] })]);
+    expect(wakeEvents()).toEqual([expect.objectContaining({ keys: ["state L22 escalated", "state L24 merged"], via: "loomwright_auto_resume", reasons: ["L22 reads escalated", HELD_REASON_LANDED] })]);
     // Exactly once: later passes fire nothing more for #1291 and queue no second wake.
     expect(await pass("11:36:10")).toMatchObject([{ woke: false, why: expect.stringMatching(/^(nothing_new|joined_queued)/) }]);
     expect(await pass("11:45:00")).toMatchObject([{ woke: false, why: expect.stringMatching(/^(nothing_new|joined_queued)/) }]);
@@ -188,7 +191,7 @@ describe("a merge held for an owner question reaches the coordinator once the qu
     lanes = [answered, closedInLane];
     expect(await pass("11:34:01")).toMatchObject([{ woke: false, why: "nothing_new" }]);
     expect(await pass("11:36:00")).toMatchObject([{ woke: true, keys: ["state L24 merged"] }]);
-    expect(wakeEvents()).toEqual([expect.objectContaining({ keys: ["state L24 merged"], via: "loomwright_auto_resume", reasons: [HELD_REASON] })]);
+    expect(wakeEvents()).toEqual([expect.objectContaining({ keys: ["state L24 merged"], via: "loomwright_auto_resume", reasons: [HELD_REASON_LANDED] })]);
     expect(await pass("11:42:00")).toMatchObject([{ woke: false }]);
     expect(fires).toHaveLength(2);
     expect(queuedWakes()).toHaveLength(1);
@@ -201,7 +204,7 @@ describe("a merge held for an owner question reaches the coordinator once the qu
     lanes = [escalated, closedInLane];
     expect(await pass("11:32:30")).toMatchObject([{ woke: true, keys: ["state L22 escalated", "state L24 merged"] }]);
     expect(fires).toHaveLength(1);
-    expect(wakeEvents()).toEqual([expect.objectContaining({ keys: ["state L22 escalated", "state L24 merged"], reasons: ["L22 reads escalated", HELD_REASON] })]);
+    expect(wakeEvents()).toEqual([expect.objectContaining({ keys: ["state L22 escalated", "state L24 merged"], reasons: ["L22 reads escalated", HELD_REASON_LANDED] })]);
     await pass("11:40:00");
     expect(fires).toHaveLength(1);
     expect(queuedWakes()).toHaveLength(1);
@@ -285,7 +288,7 @@ describe("a merge held for an owner question reaches the coordinator once the qu
     lanes = [escalated, closedInLane];
     expect(await pass("11:57:24")).toMatchObject([{ woke: true, keys: ["state L22 escalated", "state L24 merged"] }]);
     expect(fires).toEqual([["fire", `.supervisor/automate/${RUN}.md`, "--trigger", "wave_closed", "--pr", L24_PR]]);
-    expect(wakeEvents().at(-1)).toMatchObject({ keys: ["state L22 escalated", "state L24 merged"], reasons: ["L22 reads escalated", HELD_REASON] });
+    expect(wakeEvents().at(-1)).toMatchObject({ keys: ["state L22 escalated", "state L24 merged"], reasons: ["L22 reads escalated", HELD_REASON_LANDED] });
   });
 
   it("reads each lane's unanswered questions from lane-status --json", () => {
@@ -329,15 +332,16 @@ describe("a claim held for a lane-only trigger hands the merge to no one (D181, 
     expect(await passRacing("13:34:07")).toMatchObject([{ woke: false }]);
     expect(wakeEvents()).toEqual([]);
     expect(everWokenKeys(store, r.id).has("state L24 merged")).toBe(false);
-    // Within FIRE_RETRY_MS: no new fire (each held fire writes the run's Progress).
-    expect(await passRacing("13:36:00")).toMatchObject([{ woke: false }]);
-    expect(fires).toHaveLength(2);
-    // Past it, the claim is gone and the resumer resumes: one wake, with its reason.
-    fireOut = `auto-resume: wave_closed — resumed the coordinator (pid 4242) — ${L24_PR} merged\n`;
-    expect(await passRacing("13:39:30")).toMatchObject([{ woke: true, keys: ["state L24 merged"] }]);
-    expect(wakeEvents()).toEqual([expect.objectContaining({ keys: ["state L24 merged"], via: "loomwright_auto_resume", reasons: [HELD_REASON] })]);
-    expect(await passRacing("13:46:00")).toMatchObject([{ woke: false }]);
+    // D182: a claim hold writes nothing (no Progress line), so it is fired again on the next pass, not FIRE_RETRY_MS
+    // later; still held, still kept.
+    expect(await passRacing("13:34:22")).toMatchObject([{ woke: false }]);
     expect(fires).toHaveLength(3);
+    // The claim is gone and the resumer resumes: one wake, with its reason.
+    fireOut = `auto-resume: wave_closed — resumed the coordinator (pid 4242) — ${L24_PR} merged\n`;
+    expect(await passRacing("13:34:37")).toMatchObject([{ woke: true, keys: ["state L24 merged"] }]);
+    expect(wakeEvents()).toEqual([expect.objectContaining({ keys: ["state L24 merged"], via: "loomwright_auto_resume", reasons: [HELD_REASON_LANDED] })]);
+    expect(await passRacing("13:46:00")).toMatchObject([{ woke: false }]);
+    expect(fires).toHaveLength(4);
   });
 
   it("the live rows themselves: 149711's hold and 149897's lane-only claim record still deliver L24's merge", async () => {
@@ -355,11 +359,135 @@ describe("a claim held for a lane-only trigger hands the merge to no one (D181, 
     insert("2026-12-23T11:35:55.565Z", COORDINATOR_WAKE_EVENT, { checkout, keys: ["state L22 escalated"], queue_id: 16078, joined: false, owner: "lane_watch", reasons: ["L22 reads escalated"] });
     expect(await pass("13:45:00")).toMatchObject([{ woke: true, keys: ["state L24 merged"] }]);
     expect(fires).toEqual([["fire", `.supervisor/automate/${RUN}.md`, "--trigger", "wave_closed", "--pr", L24_PR]]);
-    expect(wakeEvents().at(-1)).toMatchObject({ keys: ["state L24 merged"], reasons: [HELD_REASON] });
+    expect(wakeEvents().at(-1)).toMatchObject({ keys: ["state L24 merged"], reasons: [HELD_REASON_LANDED] });
   });
 
   it("a claim for a trigger that can start a coordinator is still a hand-over (D69 unchanged)", () => {
     for (const t of ["wave_closed", "queue_added", "parallel_raised", "hold_released"]) expect(fireAnswer([`auto-resume: held — claimed by pid 7 (${t}, since 2026-12-23T13:34:03Z)`])).toBe("held");
     for (const t of ["install", "answer", "load_cleared", "checks_settled", "network_back"]) expect(fireAnswer([`auto-resume: held — claimed by pid 7 (${t}, since 2026-12-23T13:34:03Z)`])).toBeUndefined();
+  });
+});
+
+// D182, the live case after #583 (same run, 2026-12-23, the owner's store read only; processes watched with ps): the
+// kernel started at 14:55:36Z, so its own auto-resume scan (D67) and the lane watch run from the same due-work tick. At
+// 15:26:11.99Z the scan ran `fire --trigger install` (pid 30060), and at 15:26:15.98Z, in the same pass after its
+// lane-status read, the lane watch fired the kept L24 merge (`wave_closed --pr .../1291`). The install claim was still
+// held, so D181 read a lane-only claim and retried no sooner than FIRE_RETRY_MS (5 minutes), the scan's own period.
+// Every retry met the next scan: no event, no Progress line, no claim file, and L24 stayed `awaiting_go`.
+describe("the kept merge's fire and the kernel's own scan, from the same tick (D182, live 2026-12-23 15:26Z)", () => {
+  const SCAN_PID = 30060;
+  // One resumer, as Loomwright 19.0.0 runs it: a scan's `install` fire holds the O_EXCL claim while it runs, and a
+  // `wave_closed` fire that finds it held answers from `_ar_claim` (no Progress line). Otherwise `_ar_records` decides:
+  // an open question holds, else the coordinator is resumed.
+  let claim: { readonly pid: number; readonly trigger: string; readonly since: string } | null;
+  let scans: number;
+  const scanGate: { release?: () => void } = {};
+  /** The running scan's release (read through a call, so the narrowing after `delete` does not stick). */
+  const releaseOf = (): (() => void) | undefined => scanGate.release;
+  const resumer: ScriptRun = async (sc, args, o) => {
+    if (args[0] === "scan") {
+      scans += 1;
+      claim = { pid: SCAN_PID, trigger: "install", since: new Date(at("15:26:12").getTime()).toISOString().replace(/\.\d+Z$/, "Z") };
+      await new Promise<void>((resolve) => {
+        scanGate.release = resolve;
+      });
+      claim = null;
+      return { code: 0, stdout: "auto-resume: held — nothing to resume (install)\nauto-resume: held — nothing to resume (answer)\n", stderr: "" };
+    }
+    if (args[0] === "fire" && claim !== null) {
+      fires.push(args.slice(0));
+      return { code: 0, stdout: `auto-resume: held — claimed by pid ${claim.pid} (${claim.trigger}, since ${claim.since})\n`, stderr: "" };
+    }
+    if (args[0] === "lane-status" || args[0] === "fire") return run(sc, args, o);
+    return { code: 0, stdout: "", stderr: "" };
+  };
+  const env = (): NodeJS.ProcessEnv => ({ LOOMWRIGHT_HOST_MODE: "1" });
+  /** One due-work tick at `now`, in the kernel's order: the lane watch's pass, then the auto-resume scan's (D67). */
+  const tick = async (now: Date): Promise<Awaited<ReturnType<typeof wakeCoordinators>>> => {
+    delete scanGate.release;
+    const wake = wakeCoordinators(store, deps({ run: resumer, installOf: () => install, envOf: env, now: () => now }));
+    const scan = autoResumePass(store, { run: resumer, now: () => now, activeInstall: () => install, envOf: env, killSwitchEngaged: () => false });
+    const out = await wake;
+    releaseOf()?.();
+    await scan;
+    return out;
+  };
+  const blocked = (): string[] => store.prepare<[], string>("SELECT json_extract(payload_json, '$.why') FROM events WHERE kind = 'coordinator_wake_held_blocked' ORDER BY id").pluck().all();
+
+  beforeEach(() => {
+    claim = null;
+    scans = 0;
+  });
+
+  it("replays the whole chain: held for L22's question, the question answered, a kernel restart, the fire meets the scan, re-sent next pass, the coordinator told to run fleet-closeout, once", async () => {
+    const r = coordinator();
+    // 11:30:47Z: L24's PR merged while L22 asks the owner. The resumer holds for the question: the merge is kept.
+    lanes = [asked, merged];
+    expect(await pass("11:30:47")).toMatchObject([{ woke: false, why: expect.stringMatching(/^loomwright_resumer_held_question: /) }]);
+    expect(kindCount("coordinator_wake_held")).toBe(1);
+    // 11:31:58Z: L24's own closeout ran in the lane; L22 still asks. 11:34:01Z: the owner answered.
+    lanes = [asked, closedInLane];
+    await pass("11:31:58");
+    lanes = [answered, closedInLane];
+    await pass("11:34:01");
+    // Every pass that did not deliver the kept merge says why, once per reason (never in silence).
+    expect(blocked()).toEqual([
+      `the fire for ${L24_PR} answered auto-resume: held — a question to the owner is open (L22 ${QUESTION})`,
+      "a question to the owner reads open in lane-status",
+      `the last fire for ${L24_PR} (auto-resume: held — a question to the owner is open (L22 ${QUESTION})) is retried after <time>`,
+    ]);
+    expect(queuedWakes()).toEqual([]);
+    // 14:55:36Z: the kernel restarts (its memory is gone: a new Store on the same data dir). From then on each tick runs
+    // the lane watch and, when due, the kernel's own scan, as the installed kernel does.
+    const dataDir = store.dataDir;
+    store.close();
+    store = new Store({ dataDir });
+    resetAutoResumeForTests(store);
+    const t0 = at("14:55:36").getTime();
+    const outcomes: Awaited<ReturnType<typeof wakeCoordinators>>[] = [];
+    for (let k = 0; k <= 160; k++) outcomes.push(await tick(new Date(t0 + k * LANE_WATCH_MS)));
+    // The first tick's fire met the scan's install claim (the live 15:26:15.98Z fire); the next pass fired again,
+    // with no scan running, and the resumer resumed the coordinator: one wake, for L24 alone.
+    expect(fires.slice(1, 3)).toEqual([
+      ["fire", `.supervisor/automate/${RUN}.md`, "--trigger", "wave_closed", "--pr", L24_PR],
+      ["fire", `.supervisor/automate/${RUN}.md`, "--trigger", "wave_closed", "--pr", L24_PR],
+    ]);
+    expect(outcomes[0]).toMatchObject([{ woke: false }]);
+    expect(outcomes[1]).toMatchObject([{ woke: true, keys: ["state L24 merged"] }]);
+    expect(outcomes.filter((o) => o[0]?.woke === true)).toHaveLength(1);
+    expect(fires).toHaveLength(3);
+    expect(scans).toBeGreaterThan(5);
+    expect(blocked().at(-1)).toBe(`the fire for ${L24_PR} answered auto-resume: held — claimed by pid (install, since <time>)`);
+    // The coordinator is told: its wake names the merge, why it waited, and that fleet-closeout closes the lane out.
+    const wake = wakeEvents().at(-1) as { keys: string[]; reasons: string[]; queue_id: number; via: string };
+    expect(wake).toMatchObject({ keys: ["state L24 merged"], via: "loomwright_auto_resume" });
+    expect(wake.reasons).toEqual([
+      HELD_REASON_LANDED,
+    ]);
+    expect(wakeReasonNote(store, wake.queue_id)).toContain("L24 reads awaiting_go: its PR already merged and its own closeout ran, so fleet-closeout closes it out");
+    expect(queuedWakes()).toHaveLength(1);
+    expect(everWokenKeys(store, r.id).has("state L24 merged")).toBe(true);
+  });
+
+  it("a lane-only claim is retried on the next pass, not FIRE_RETRY_MS later, and the same claim reason is recorded once", async () => {
+    coordinator();
+    lanes = [answered, closedInLane];
+    store.prepare("INSERT INTO events (at, kind, actor, session_id, payload_json) VALUES (?, 'coordinator_wake_held', 'kernel', ?, ?)").run("2026-12-23T11:30:47.582Z", COORD, JSON.stringify({ lane_run: openLaneRuns(store)[0]?.id, parent_run_id: RUN, checkout, keys: ["state L24 merged"], pr: L24_PR, lines: [`auto-resume: held — a question to the owner is open (L22 ${QUESTION})`] }));
+    const passR = (iso: string) => wakeCoordinators(store, deps({ run: resumer, installOf: () => install, envOf: env, now: () => at(iso) }));
+    claim = { pid: SCAN_PID, trigger: "install", since: "2026-12-23T15:26:12Z" };
+    expect(await passR("15:26:15")).toMatchObject([{ woke: false }]);
+    // The same claim on the next pass: fired again (a claim hold writes nothing), the same reason not recorded twice.
+    expect(await passR(`15:26:${String(15 + LANE_WATCH_MS / 1000)}`)).toMatchObject([{ woke: false }]);
+    claim = { pid: SCAN_PID + 1, trigger: "answer", since: "2026-12-23T15:26:28Z" };
+    expect(await passR(`15:26:${String(15 + (2 * LANE_WATCH_MS) / 1000)}`)).toMatchObject([{ woke: false }]);
+    expect(fires).toHaveLength(3);
+    expect(blocked()).toEqual([
+      `the fire for ${L24_PR} answered auto-resume: held — claimed by pid (install, since <time>)`,
+      `the fire for ${L24_PR} answered auto-resume: held — claimed by pid (answer, since <time>)`,
+    ]);
+    claim = null;
+    expect(await passR("15:27:00")).toMatchObject([{ woke: true, keys: ["state L24 merged"] }]);
+    expect(blocked()).toHaveLength(2);
+    expect(CLAIM_RETRY_MS).toBeLessThan(FIRE_RETRY_MS);
   });
 });
