@@ -328,9 +328,10 @@ export interface StartSessionParams {
   readonly claimHolder?: string;
   /**
    * Loomwright's PR claim scope for this session (phase 8 item 28l), set as `LOOMWRIGHT_CLAIM_OWNERS` in its
-   * environment (`kernel-env.ts`): only `studio.claim-off` (`CLAIM_OFF_OWNERS`), which the run launch passes for a
-   * playbook whose `pr_claim` is `off`. Anything else, or a value without `claimHolder`, is `invalid_params`.
-   * Absent ⇒ the session's environment carries no scope, an inherited one included, so Loomwright's own applies.
+   * environment (`kernel-env.ts`): `studio.claim-off` (`CLAIM_OFF_OWNERS`), which the run launch passes for a
+   * playbook whose `pr_claim` is `off`, or one GitHub login, the run's repo owner, which it passes for `on`
+   * (`claimOwnersFor`). Anything else, or a value without `claimHolder`, is `invalid_params`. Absent ⇒ the session's
+   * environment carries no scope, an inherited one included, which Loomwright 19 reads as out of scope (a page run).
    */
   readonly claimOwners?: string;
   /**

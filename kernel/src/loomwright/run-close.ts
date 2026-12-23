@@ -44,7 +44,7 @@ import { execFile } from "node:child_process";
 import { existsSync, lstatSync, readFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { isAbsolute, join } from "node:path";
-import { CLAIM_HOLDER_ENV, CLAIM_OFF_OWNERS, CLAIM_OWNERS_ENV, isClaimHolder, studioClaimHolder } from "../sessions/kernel-env.js";
+import { CLAIM_HOLDER_ENV, CLAIM_OWNERS_ENV, isClaimHolder, studioClaimHolder } from "../sessions/kernel-env.js";
 import { oneReason } from "./attempt-branch.js";
 
 /** The reason every queue-checkoff writes after `# abandoned:`. */
@@ -293,17 +293,17 @@ export function parseNextStep(res: ScriptResult): RunClose {
 /**
  * Closes `runId` in `checkout` for Loomwright through its abandon path (see the file comment), with the install at
  * `loomwrightPath` (the newest kernel run session's in the checkout, or `null` when none is recorded). `repo`
- * (`owner/name`, or `null` when unknown) names the claim holder when the run file records none. `claimOff` (28l): the
- * run's playbook has its PR claim off, so the scripts run with `LOOMWRIGHT_CLAIM_OWNERS=studio.claim-off`, as its
- * sessions did; `false` when it is on or the playbook is not known (a page run, or no kernel run event names one), and
- * then no value is set (the runner drops an inherited one). Never throws.
+ * (`owner/name`, or `null` when unknown) names the claim holder when the run file records none. `claimOwners` (28l):
+ * the `LOOMWRIGHT_CLAIM_OWNERS` the run's sessions ran with (`claimOwnersFor`: `studio.claim-off` for a playbook with
+ * its PR claim off, the repo owner for on), set for the scripts too; `undefined` when the playbook is not known (a page
+ * run, or no kernel run event names one), and then no value is set (the runner drops an inherited one). Never throws.
  */
 export async function closeRunForLoomwright(
   loomwrightPath: string | null,
   checkout: string,
   runId: string,
   repo: string | null,
-  claimOff = false,
+  claimOwners: string | undefined = undefined,
   run: CloseRunner = runCloseScript,
 ): Promise<LoomwrightRetire> {
   if (loomwrightPath === null) return { abandoned: [], close: { outcome: "unsupported", reason: "no_install: no Loomwright install is recorded for a kernel run session in this checkout" } };
@@ -321,7 +321,7 @@ export async function closeRunForLoomwright(
   const holder = recordedClaimHolder(before) ?? (repo === null ? undefined : studioClaimHolder(repo, hostname()));
   const holderEnv: Readonly<Record<string, string>> = {
     ...(holder === undefined ? {} : { [CLAIM_HOLDER_ENV]: holder }),
-    ...(claimOff ? { [CLAIM_OWNERS_ENV]: CLAIM_OFF_OWNERS } : {}),
+    ...(claimOwners === undefined ? {} : { [CLAIM_OWNERS_ENV]: claimOwners }),
   };
   // `lanes` is the script that closes a `--parallel` run (`null` on a sequential one, which the driver closes).
   const parallel = runParallelOf(before) !== null;

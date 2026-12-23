@@ -120,7 +120,7 @@ describe("Repo policy lists the saved workspaces' repos the App can't reach", ()
     expect(other.textContent).not.toContain("private");
     expect(other.textContent).not.toContain("Make public");
     expect(other.textContent).toContain('pick vendsy, then hub under "Only select repositories"');
-    expect(other.textContent).toContain("press Refresh on the GitHub card");
+    expect(other.textContent).toContain("come back to Studio. It reads GitHub again");
     expect(within(other).queryByTestId(IDS.reachAdvanced)).toBeNull();
     fireEvent.click(within(other).getByTestId(IDS.reachInstall));
     await waitFor(() => expect(kernel.opened).toEqual([`https://github.com/apps/${APP_SLUG}/installations/new`]));

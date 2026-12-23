@@ -19,8 +19,8 @@ import { type ReactNode, useId } from "react";
 import type { Connector, RosterEntry, StudioBridge } from "../../api/contract";
 import { Button } from "../../components/Button/Button";
 import { INTEGRATIONS_TEST_IDS as IDS, type IntegrationsView as View, isOffline, permissionLines, whenText } from "./model";
-import { appPageUrl } from "./app-setup";
-import { CheckGlyph, ExternalLink, GitHubMark, GrantSection, RefreshGlyph, RepoGlyph, WarnGlyph } from "./parts";
+import { appInstallUrl, appPageUrl, installationUrl } from "./app-setup";
+import { CheckGlyph, ExternalLink, GitHubMark, GrantSection, RepoGlyph, WarnGlyph } from "./parts";
 import "./integrations.css";
 
 export interface AppDetailProps {
@@ -37,11 +37,13 @@ export interface AppDetailProps {
   readonly onSetUpAgain: () => void;
   readonly onDisconnect: () => void;
   readonly onRefresh: () => void;
+  /** An installation link was opened: the screen reads GitHub again once the owner is back in the window. */
+  readonly onInstallOpened?: () => void;
   /** The "needs new permissions" view, mounted above the pane's rows; absent for a plain connected App. */
   readonly upgrade?: ReactNode;
 }
 
-export function AppDetail({ api, view, row, repos, roster, rosterError, refreshing, now, onSetUpAgain, onDisconnect, onRefresh, upgrade }: AppDetailProps) {
+export function AppDetail({ api, view, row, repos, roster, rosterError, refreshing, now, onSetUpAgain, onDisconnect, onRefresh, onInstallOpened, upgrade }: AppDetailProps) {
   const ids = useId();
   const offline = isOffline(view);
   const revoked = view.state === "revoked";
@@ -52,6 +54,10 @@ export function AppDetail({ api, view, row, repos, roster, rosterError, refreshi
   const read = stale ? `last read ${verified}` : `read from GitHub ${verified}`;
   const slug = row.app_slug ?? "unknown";
   const installation = row.installation_id === null || row.installation_id === undefined ? "unknown" : String(row.installation_id);
+  // The installation's own page changes this account's repos; the install page adds the App on another account, which
+  // GitHub allows only for a public App (D177), so that link is drawn only when the kernel says it is public.
+  const manageUrl = installationUrl(row.installation_id);
+  const otherUrl = row.app_public === true ? appInstallUrl(row.app_slug) : undefined;
 
   return (
     <div className="integrations-detail" aria-label="GitHub" data-testid={IDS.detail} data-state={view.state} data-method="app">
@@ -178,7 +184,7 @@ export function AppDetail({ api, view, row, repos, roster, rosterError, refreshi
           </h3>
           <span className="integrations-cap">{stale ? `last read ${whenText(repos.verifiedAt, now)}` : `read from GitHub ${whenText(repos.verifiedAt, now)}`}</span>
           <span className="integrations-spacer" />
-          <Button size="row" variant="ghost" icon={<RefreshGlyph />} loading={refreshing} onClick={onRefresh} data-testid={IDS.refresh} {...dis}>
+          <Button size="row" variant="secondary" loading={refreshing} onClick={onRefresh} data-testid={IDS.refresh} {...dis}>
             Refresh
           </Button>
         </div>
@@ -194,7 +200,23 @@ export function AppDetail({ api, view, row, repos, roster, rosterError, refreshi
             ))}
           </ul>
         )}
-        <p className="integrations-cap">Exactly the repos you chose when you installed the App. A poll trigger can name only these. To change them, edit the installation on GitHub, then Refresh.</p>
+        {api === undefined || revoked || (manageUrl === undefined && otherUrl === undefined) ? null : (
+          <div className="integrations-links" data-layout="row">
+            {manageUrl === undefined ? null : (
+              <ExternalLink api={api} url={manageUrl} testId={IDS.appManage} onOpen={onInstallOpened}>
+                Open the App&apos;s installation
+              </ExternalLink>
+            )}
+            {otherUrl === undefined ? null : (
+              <ExternalLink api={api} url={otherUrl} testId={IDS.appInstallOther} onOpen={onInstallOpened}>
+                Install on another account
+              </ExternalLink>
+            )}
+          </div>
+        )}
+        <p className="integrations-cap">
+          Exactly the repos you chose when you installed the App. A poll trigger can name only these. Change them on GitHub: Studio reads them again when you come back to this window, or press Refresh.
+        </p>
       </section>
 
       <GrantSection roster={roster} rosterError={rosterError} />

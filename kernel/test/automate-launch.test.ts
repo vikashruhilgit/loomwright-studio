@@ -413,14 +413,14 @@ describe("handleAutomateRun starts one run session (AC3)", () => {
     }
   });
 
-  it("28l: a playbook with pr_claim on starts its run with no claimOwners (Loomwright's own scope) and records no skip", async () => {
+  it("28l: a playbook with pr_claim on starts its run with claimOwners the run's repo owner (Loomwright 19 has no default scope) and records no skip", async () => {
     const u = unit();
     try {
       u.store.prepare("UPDATE playbooks SET pr_claim = 'on', pr_claim_set_by = 'owner' WHERE id = 5").run();
       u.queue();
       await u.loop.tick();
       expect(u.starts).toHaveLength(1);
-      expect(u.starts[0]).not.toHaveProperty("claimOwners");
+      expect(u.starts[0]?.claimOwners).toBe(REPO.split("/")[0]);
       expect(u.starts[0]?.claimHolder).toBe(studioClaimHolder(REPO, hostname()));
       expect(claimSkipped(u)).toEqual([]);
     } finally {
