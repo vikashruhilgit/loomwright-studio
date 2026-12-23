@@ -551,6 +551,12 @@
   align-items: flex-start;
   gap: var(--space-2);
 }
+/* Links side by side, under the list they change (the GitHub App's installation actions). */
+.integrations-links[data-layout="row"] {
+  flex-direction: row;
+  flex-wrap: wrap;
+  column-gap: var(--space-5);
+}
 .integrations-flush {
   margin: 0;
 }
