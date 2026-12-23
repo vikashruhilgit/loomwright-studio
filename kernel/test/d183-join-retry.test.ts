@@ -287,6 +287,7 @@ describe("a killed add that wrote anyway: never an item twice", () => {
     expect(s.calls).toHaveLength(1);
     expect(getCockpitRun(store, row.id)?.outcome).toMatch(/^already: All 3 of its open items are already in the running run/);
     expect(queuedRuns(store)).toEqual([]);
+    expect(joins().at(-1)).toMatchObject({ retry: "joined", already: true, joined: false });
   });
 });
 

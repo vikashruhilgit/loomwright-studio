@@ -1294,12 +1294,13 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
   automate_run_join: (p) => {
     const f = fields(p);
     const run = plain(f.run_id);
+    // `already` wins over `joined`: an all-already record is never shown as an add, whatever its joined flag says.
+    if (f.already === true) return `Your /automate start added nothing: all its open items were already in the running run${withText(run, " ")}.`;
     if (f.joined === true) {
       const n = Array.isArray(f.added) ? f.added.length : undefined;
       const what = n === undefined ? "its items" : `${n} ${n === 1 ? "item" : "items"}`;
       return `Your /automate start added ${what} to the running run${withText(run, " ")} through Loomwright's queue add.`;
     }
-    if (f.already === true) return `Your /automate start added nothing: all its open items were already in the running run${withText(run, " ")}.`;
     // D183: an add with no answer (or a busy run lock) is tried again; these are the tries' own records.
     if (f.retry === "pending") return `Your /automate start's items aren't in the running run${withText(run, " ")} yet: Loomwright's add gave no answer, so Studio tries again.`;
     if (f.retry === "spent") return `Studio stopped trying to add your /automate start's items to the running run${withText(run, " ")}; its run waits its turn behind it.`;

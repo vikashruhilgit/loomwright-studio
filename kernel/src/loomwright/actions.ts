@@ -1652,7 +1652,7 @@ async function retryJoin(deps: CockpitActionDeps, p: PendingJoin): Promise<void>
       const at = deps.now().toISOString();
       const off = store.prepare("UPDATE event_queue SET status = 'done', done_at = ?, last_error = ? WHERE id = ? AND status = 'pending'").run(at, JOINED_LIVE_RUN, p.queue_id).changes;
       if (off === 1) appendEvent(store, "automate_run_dequeued", { sessionId: null, taskId: null }, { queue_id: p.queue_id, reason: JOINED_LIVE_RUN, agent: plan.manager, kind: "backlog", checkout: target.workspace.path }, at);
-      settle("joined", `${prefix}: ${words}`, `Your items joined the running run ${runId}`, words, { joined: true, dequeued: off === 1, ...extra });
+      settle("joined", `${prefix}: ${words}`, `Your items joined the running run ${runId}`, words, { joined: prefix === "added", dequeued: off === 1, ...extra });
     });
   };
   if (decided.kind === "none") {
