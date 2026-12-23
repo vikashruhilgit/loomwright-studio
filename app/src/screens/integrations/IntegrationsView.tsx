@@ -90,7 +90,7 @@ import {
   viewOf,
   whenText,
 } from "./model";
-import { AppsPageLink, CheckGlyph, ExternalLink, GitHubMark, GrantSection, RefreshGlyph, RepoGlyph, WarnGlyph } from "./parts";
+import { AppsPageLink, CheckGlyph, ExternalLink, GitHubMark, GrantSection, RepoGlyph, WarnGlyph } from "./parts";
 import "./integrations.css";
 
 // ---- Data ------------------------------------------------------------------------------------------
@@ -438,7 +438,7 @@ function TokenDetail({ view, row, repos, roster, rosterError, refreshing, now, o
           </h3>
           <span className="integrations-cap">{state === "expired" || offline ? `last read ${whenText(repos.verifiedAt, now)}` : `read from GitHub ${whenText(repos.verifiedAt, now)}`}</span>
           <span className="integrations-spacer" />
-          <Button size="row" variant="ghost" icon={<RefreshGlyph />} loading={refreshing} onClick={onRefresh} data-testid={IDS.refresh} {...dis}>
+          <Button size="row" variant="secondary" loading={refreshing} onClick={onRefresh} data-testid={IDS.refresh} {...dis}>
             Refresh
           </Button>
         </div>

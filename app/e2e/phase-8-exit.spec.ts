@@ -866,6 +866,10 @@ test("phase 8 exit: tickets become PRs, comments are triaged, the owner is re-re
   await expect(card(page, idB)).toHaveAttribute("data-column", "park");
 
   // ---- 4. PR B under Approve in Studio: the owner changes the repo's policy in Integrations ----
+  // GitHub's read of the reach is as fresh as the walk's clock: the steps since the seed have moved both clocks past
+  // `REACH_STALE_MS`, and opening Repo policy on an older reach re-reads GitHub through the shipped connector route, which
+  // reads the real Keychain (this walk never touches it). The re-read itself is covered by the Integrations specs.
+  store.prepare("UPDATE connectors SET verified_at = ? WHERE kind = 'github'").run(clock.now().toISOString());
   await openScreen(page, "Integrations");
   await page.getByTestId(IDS.rowPolicy).click();
   await expect(page.getByTestId(IDS.policyCurrent)).toContainText("Solo");
