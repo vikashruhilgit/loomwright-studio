@@ -33,6 +33,12 @@
 // **The answer** (`parseQueueAddJson`, Loomwright's `docs/result-schemas/automate-queue-add-json.md`, schema 1) is
 // shown in plain words (`addedWords`, `refusalWords`). A refusal, an exit the kernel can't read, or a timeout falls
 // back to the queue with the reason. Mechanism only (invariant 1): every judgement about an item is Loomwright's.
+//
+// **D183 (amends D170's "nothing is retried").** An add that gave no answer, or met a busy run lock, is not a refusal:
+// the run still waits as the fallback, and the kernel tries the join again on `JOIN_RETRY_DELAYS_MS`, reading the run
+// file first (an add Studio stopped may have written its rows anyway), until it joins, Loomwright refuses, the run ends
+// or the tries are spent (`addVerdictOf`, `retryWords`, `spentWords`; the tries themselves are `actions.ts`
+// `joinRetriesDue`).
 import type { RunFlags } from "../automate/run-flags.js";
 
 /** The contract action that adds items to a live run (Loomwright 18.31.0+, loomwright#1254). */
@@ -41,8 +47,63 @@ export const QUEUE_ADD_ACTION = "automate-queue-add";
 /** The inputs this build fills in the action's `args` template. */
 export const QUEUE_ADD_INPUTS: readonly string[] = Object.freeze(["runfile", "items", "owner_command"]);
 
-/** At most this long for one add (Loomwright waits up to 60 s for the run lock, then the dry fill and the write). */
-export const QUEUE_ADD_TIMEOUT_MS = 150_000;
+/**
+ * At most this long for one add. D183: Loomwright 19.0.0's add checks each item against every other run file in the
+ * checkout (one `is-run-file` per file per item) and runs `lane-status --json` and a dry `plan-waves --fill` BEFORE it
+ * waits up to 60 s for the run lock. With the owner's 939 run files that took 117 s at load 8 on a copy (2026-12-23),
+ * so the 150 s of D170 was spent at load 90. Ten minutes is room for a loaded machine; a run that holds its lock longer
+ * answers `run_busy` itself.
+ */
+export const QUEUE_ADD_TIMEOUT_MS = 600_000;
+
+/**
+ * D183: after an add that gave no answer (it timed out, was killed, or printed nothing readable) or met a busy run lock
+ * (`run_busy`), the kernel tries the join again this long after each try: 1, 5 and 15 minutes, then it stops. Neither
+ * is Loomwright refusing the items, so neither falls back for good on its first try.
+ */
+export const JOIN_RETRY_DELAYS_MS: readonly number[] = Object.freeze([60_000, 300_000, 900_000]);
+
+/** D183: every try of one join, the first included. */
+export const JOIN_TRIES = JOIN_RETRY_DELAYS_MS.length + 1;
+
+/** D183: Loomwright's usage exit: the same command answers the same, so it is never tried again. */
+const USAGE_EXIT = 2;
+
+/** D183: what one add's process said: added, refused for good, or no answer the kernel can act on (try again). */
+export type AddVerdict =
+  | { readonly kind: "added"; readonly answer: QueueAddAnswer }
+  | { readonly kind: "refused"; readonly reason: string; readonly answer?: QueueAddAnswer }
+  | { readonly kind: "unanswered"; readonly reason: string; readonly busy: boolean };
+
+/**
+ * D183: an add's result read as a verdict. No readable answer is `unanswered` (a timeout, a kill, a crash), except
+ * Loomwright's usage exit, which would answer the same again. A `run_busy` refusal and nothing else is `unanswered`
+ * too: Loomwright says "try again in a moment". Every other refusal is Loomwright's for good. Pure.
+ */
+export function addVerdictOf(res: { readonly code: number | null; readonly stdout: string; readonly stderr: string }, firstLineOf: (s: string) => string): AddVerdict {
+  const answer = parseQueueAddJson(res.stdout);
+  if (answer === undefined) {
+    const said = firstLineOf(res.stderr) || firstLineOf(res.stdout) || (res.code === null ? "no answer in time" : `exit ${String(res.code)}`);
+    const reason = `Loomwright's add gave no answer Studio can read (${said})`;
+    return res.code === USAGE_EXIT ? { kind: "refused", reason: `${reason}, so the new run waits its turn.` } : { kind: "unanswered", reason, busy: false };
+  }
+  if (res.code === 0 && answer.refused.length === 0 && answer.added.length > 0) return { kind: "added", answer };
+  if (answer.refused.length > 0 && answer.refused.every((r) => r.code === "run_busy")) return { kind: "unanswered", reason: refusalWords(answer).replace(/\.$/, ""), busy: true };
+  return { kind: "refused", reason: refusalWords(answer.refused.length > 0 ? answer : { ...answer, refused: [{ item: "run", code: "no_items", words: "" }] }), answer };
+}
+
+/** D183: "17:12 UTC". Pure. */
+const clock = (at: Date): string => `${at.toISOString().slice(11, 16)} UTC`;
+
+/** D183: the outcome's reason while a join waits for its next try. Pure. */
+export function retryWords(reason: string, runId: string, nextTry: number, at: Date): string {
+  return `${reason}. That is not a refusal, so Studio tries again to add these items to the running run ${runId} at ${clock(at)} (try ${nextTry} of ${JOIN_TRIES}); until then this run waits its turn behind it.`;
+}
+
+/** D183: the outcome's reason once every try is spent. Pure. */
+export function spentWords(reason: string, runId: string): string {
+  return `${reason}. Studio tried ${JOIN_TRIES} times to add these items to the running run ${runId} and stopped, so this run waits its turn behind it.`;
+}
 
 /** What a live run's `## Run Config` says, as the join reads it. Every field is `null` when the file doesn't say. */
 export interface LiveRunConfig {

@@ -369,14 +369,14 @@ describe("the owner's page start joins the live run (startCockpitAction)", () =>
     expect(r.calls).toEqual([]);
   });
 
-  it("Loomwright's refusal falls back to the queue with its reason; nothing is retried", async () => {
+  it("Loomwright's refusal falls back to the queue with its reason (D183: a busy lock waits for another try, test/d183-join-retry.test.ts)", async () => {
     writeRun(runFileText());
     link();
     for (const [code, words] of [["run_busy", "the run is busy (run_lock_held) — nothing was added; try again in a moment"], ["no_touches", "its ## Touches reads 'absent'"]] as const) {
       const r = recorder({ refused: [{ item: code === "run_busy" ? "run" : ITEM(2), code, words }] }, 3);
       const row = await settled(deps({ run: r.run }));
       expect(row.status).toBe("done");
-      expect(row.outcome).toMatch(code === "run_busy" ? /^queued: run queue \d+, lwm's run — Couldn't add to the running run: the running run stayed busy/ : /^queued: run queue \d+, lwm's run — Couldn't add to the running run, which takes all of a plan's items or none: .*has no ## Touches/);
+      expect(row.outcome).toMatch(code === "run_busy" ? /^queued: run queue \d+, lwm's run — Couldn't add to the running run: the running run stayed busy.* That is not a refusal, so Studio tries again/ : /^queued: run queue \d+, lwm's run — Couldn't add to the running run, which takes all of a plan's items or none: .*has no ## Touches/);
       expect(r.calls).toHaveLength(1);
     }
     expect(queuedRuns(store)).toHaveLength(2);

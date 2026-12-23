@@ -83,7 +83,8 @@ import { runLaunchOf } from "../automate/run-sessions.js";
 import { COORDINATOR_WAKE_UNLAUNCHED_EVENT, HOST_LAUNCHER, wakeBlock } from "./coordinator-wake.js";
 import { openLaneRuns } from "./lane-watch.js";
 import { requestWake } from "./wake-supervisor.js";
-import { QUEUE_ADD_ACTION, QUEUE_ADD_TIMEOUT_MS, addedWords, joinPlanOf, ownerCommandOf, parseQueueAddJson, queueAddArgs, queueAddedResumed, refusalWords } from "./run-join.js";
+import { JOIN_RETRY_DELAYS_MS, JOIN_TRIES, QUEUE_ADD_ACTION, QUEUE_ADD_TIMEOUT_MS, addVerdictOf, addedWords, joinPlanOf, ownerCommandOf, queueAddArgs, queueAddedResumed, queueItemsOf, retryWords, spentWords } from "./run-join.js";
+import { MAX_NOTIFICATION_BODY, MAX_NOTIFICATION_TITLE, recordNotification } from "../notifications/record.js";
 import type { JoinPlan, LiveRunRead } from "./run-join.js";
 import { readBacklogPlans } from "../automate/run-history.js";
 import { metaReadOf } from "./meta-mirror.js";
@@ -1340,23 +1341,31 @@ const SESSION_OUTCOME: Partial<Record<SessionStatus, string>> = { stopped: "the 
  * when its turn comes, under the frozen run policy, as the Manager, on its model and limits. The plan is read again
  * (the Manager or the plan doc may have changed since an Ask card was shown).
  */
-function queuePage(deps: CockpitActionDeps, target: CockpitTarget, id: number, plan: Exclude<ReturnType<typeof pageRunPlan>, { readonly error: string }>, why?: string): LoomwrightActionRunRow {
-  const queueId = queuePageRun(deps.store, target.workspace.id, plan.manager, plan.attribution, plan.backlog, deps.now(), plan.flags);
-  return finish(deps, id, "done", `queued: run queue ${queueId}, ${plan.manager}'s run${why === undefined ? "" : ` — ${why}`}`);
+function queuePage(deps: CockpitActionDeps, target: CockpitTarget, id: number, plan: PagePlan, why?: string): LoomwrightActionRunRow {
+  return finish(deps, id, "done", queuedOutcome(queuePageRun(deps.store, target.workspace.id, plan.manager, plan.attribution, plan.backlog, deps.now(), plan.flags), plan.manager, why));
 }
+
+/** A page start's plan, as `pageRunPlan` answers it when it can start. */
+type PagePlan = Exclude<ReturnType<typeof pageRunPlan>, { readonly error: string }>;
+
+/** The outcome of a queued page start: `queued: run queue N, <manager>'s run[ — <why>]` (the app reads the id and the why). */
+const queuedOutcome = (queueId: number, manager: string, why?: string): string => `queued: run queue ${queueId}, ${manager}'s run${why === undefined ? "" : ` — ${why}`}`;
 
 /** D170: the event a page start that read a live run appends: what it decided and why, Loomwright's answer when it ran. */
 export const RUN_JOIN_EVENT = "automate_run_join";
 
-/**
- * A page start (D170, amending lq2/D56 and D55): when the checkout's live run takes added items (`joinPlanOf`), the
- * owner's start adds the plan's open items to it through Loomwright's own `automate-queue.sh add`; otherwise, or when
- * Loomwright refuses, it queues the Manager's run as before (`queuePage`) and its outcome says why it couldn't join.
- * Synchronous unless the add runs, so a start with nothing live answers `done` at once, as before.
- */
-function startPageRun(deps: CockpitActionDeps, target: CockpitTarget, id: number, envelope: RunEnvelope): Promise<LoomwrightActionRunRow> {
-  const plan = pageRunPlan(deps, target, envelope.args);
-  if ("error" in plan) return Promise.resolve(finish(deps, id, "failed", `${plan.error}: ${plan.message}`));
+/** D183: the notification source of a join the kernel tried again. */
+export const RUN_JOIN_SOURCE = "kernel:run-join";
+
+/** D170: what the join reads for one start: the decision, the running run and the contract's add, read now. */
+interface JoinRead {
+  readonly decided: JoinPlan;
+  readonly running_run: string | null;
+  readonly action: CockpitActionDef | undefined;
+}
+
+/** D170: decide whether this start joins the checkout's live run, from what the kernel reads now (`joinPlanOf`). */
+function readJoin(deps: CockpitActionDeps, target: CockpitTarget, envelope: RunEnvelope, plan: PagePlan): JoinRead {
   const ws = target.workspace.path;
   const read = (deps.readRunState ?? ((c: string) => readActiveRunState(deps.store, c)))(ws);
   // An unreadable run state is no live run to join: the start is queued and the queue's own launch reads it again (D55).
@@ -1374,6 +1383,20 @@ function startPageRun(deps: CockpitActionDeps, target: CockpitTarget, id: number
     flags: plan.owner_flags,
     items: plan.items,
   });
+  return { decided, running_run: running?.run_id ?? null, action: queueAdd };
+}
+
+/**
+ * A page start (D170, amending lq2/D56 and D55): when the checkout's live run takes added items (`joinPlanOf`), the
+ * owner's start adds the plan's open items to it through Loomwright's own `automate-queue.sh add`; otherwise, or when
+ * Loomwright refuses, it queues the Manager's run as before (`queuePage`) and its outcome says why it couldn't join.
+ * D183: an add with no answer (or a busy run lock) queues the run too, and the kernel tries the join again
+ * (`joinRetriesDue`). Synchronous unless the add runs, so a start with nothing live answers `done` at once, as before.
+ */
+function startPageRun(deps: CockpitActionDeps, target: CockpitTarget, id: number, envelope: RunEnvelope): Promise<LoomwrightActionRunRow> {
+  const plan = pageRunPlan(deps, target, envelope.args);
+  if ("error" in plan) return Promise.resolve(finish(deps, id, "failed", `${plan.error}: ${plan.message}`));
+  const { decided, running_run, action } = readJoin(deps, target, envelope, plan);
   const ref = { sessionId: null, taskId: null };
   if (decided.kind === "none") return Promise.resolve(queuePage(deps, target, id, plan));
   if (decided.kind === "already") {
@@ -1381,10 +1404,10 @@ function startPageRun(deps: CockpitActionDeps, target: CockpitTarget, id: number
     return Promise.resolve(finish(deps, id, "done", `already: ${decided.words}`));
   }
   if (decided.kind === "fallback") {
-    appendEvent(deps.store, RUN_JOIN_EVENT, ref, { action_run: id, workspace_id: target.workspace.id, run_id: running?.run_id ?? null, joined: false, reason: decided.reason }, deps.now().toISOString());
+    appendEvent(deps.store, RUN_JOIN_EVENT, ref, { action_run: id, workspace_id: target.workspace.id, run_id: running_run, joined: false, reason: decided.reason }, deps.now().toISOString());
     return Promise.resolve(queuePage(deps, target, id, plan, decided.reason));
   }
-  return joinLiveRun(deps, target, id, envelope, plan, decided, queueAdd as CockpitActionDef);
+  return joinLiveRun(deps, target, id, envelope, plan, decided, action as CockpitActionDef);
 }
 
 /** The live run the join reads: its run file's text and the coordinator Studio linked it to. `undefined`: unreadable. */
@@ -1415,56 +1438,265 @@ function boundedRunFile(path: string): string | undefined {
   }
 }
 
+/** D183: what one try of an add came to. `record` is the `automate_run_join` event's own fields. */
+type JoinTry =
+  | { readonly kind: "joined"; readonly words: string; readonly record: Record<string, unknown> }
+  | { readonly kind: "refused"; readonly reason: string; readonly record: Record<string, unknown> }
+  | { readonly kind: "unanswered"; readonly reason: string; readonly record: Record<string, unknown> };
+
 /**
- * Run Loomwright's add for a start that joins (D170). Its answer settles the start: `added: …` (done) in the owner's
- * words, or the fallback queue with Loomwright's refusal as the reason. When Loomwright's own `queue_added` fire
- * resumed the coordinator under its claim with the kernel as host launcher, the kernel queues that one resume (wake
- * owner `queue_add`), unless a wake block stands (then it records the unused claim, as the lane watch does).
+ * Run Loomwright's add once for a start that joins (D170). Added: the owner's words, and the kernel launches the one
+ * coordinator resume Loomwright's own `queue_added` fire asked for (`wakeAfterAdd`). D183: an add with no answer or a
+ * busy lock is `unanswered`, and before it is called that the run file is read again: an add Studio stopped may still
+ * have written its rows (the timeout ends only the script's own pid, and Loomwright writes all or nothing), and an
+ * item already in the run's Queue is never added twice. All of them there: joined, Loomwright's answer lost. Some:
+ * the next try adds only the rest (`joinPlanOf` skips the rows already there).
  */
-async function joinLiveRun(
-  deps: CockpitActionDeps,
-  target: CockpitTarget,
-  id: number,
-  envelope: RunEnvelope,
-  plan: Exclude<ReturnType<typeof pageRunPlan>, { readonly error: string }>,
-  decided: Extract<JoinPlan, { kind: "join" }>,
-  action: CockpitActionDef,
-): Promise<LoomwrightActionRunRow> {
+async function tryJoin(deps: CockpitActionDeps, target: CockpitTarget, id: number, envelope: RunEnvelope, decided: Extract<JoinPlan, { kind: "join" }>, action: CockpitActionDef): Promise<JoinTry> {
   const ws = target.workspace.path;
-  const at = (): string => deps.now().toISOString();
-  const ref = { sessionId: null, taskId: null };
-  const record = (extra: Record<string, unknown>): void => {
-    appendEvent(deps.store, RUN_JOIN_EVENT, ref, { action_run: id, workspace_id: target.workspace.id, run_id: decided.run_id, items: decided.items, skipped: decided.skipped, ...extra }, at());
-  };
-  const fallBack = (reason: string, extra: Record<string, unknown> = {}): LoomwrightActionRunRow => {
-    record({ joined: false, reason, ...extra });
-    return queuePage(deps, target, id, plan, reason);
-  };
+  const refused = (reason: string, record: Record<string, unknown> = {}): JoinTry => ({ kind: "refused", reason, record });
   const script = scriptPathOf(target.installPath, action.script as string);
-  if (script === undefined) return fallBack("Studio couldn't find this Loomwright's add script, so the new run waits its turn.");
+  if (script === undefined) return refused("Studio couldn't find this Loomwright's add script, so the new run waits its turn.");
   const runfile = join(ws, ".supervisor", "automate", `${decided.run_id}.md`);
   const args = queueAddArgs(action.args_template, { runfile, items: decided.items, owner_command: ownerCommandOf(envelope.args) });
-  if (args === undefined) return fallBack("This Loomwright's add takes an input Studio doesn't fill yet, so the new run waits its turn.");
+  if (args === undefined) return refused("This Loomwright's add takes an input Studio doesn't fill yet, so the new run waits its turn.");
   let env: NodeJS.ProcessEnv;
   try {
-    if (deps.laneCommandEnv === undefined) return fallBack("Studio can't run commands for the running run here, so the new run waits its turn.");
+    if (deps.laneCommandEnv === undefined) return refused("Studio can't run commands for the running run here, so the new run waits its turn.");
     env = { ...deps.laneCommandEnv(decided.coordinator_session), LOOMWRIGHT_AUTO_RESUME_LAUNCHER: HOST_LAUNCHER };
   } catch (err) {
-    return fallBack(`Studio couldn't build the running run's command env (${firstLine(errorMessage(err))}), so the new run waits its turn.`);
+    return refused(`Studio couldn't build the running run's command env (${firstLine(errorMessage(err))}), so the new run waits its turn.`);
   }
   const res = await (deps.queueAddRunner ?? runScript)(script, args, { cwd: ws, env, timeoutMs: QUEUE_ADD_TIMEOUT_MS });
-  const answer = parseQueueAddJson(res.stdout);
-  if (answer === undefined) {
-    const said = firstLine(res.stderr) || firstLine(res.stdout) || `exit ${String(res.code)}`;
-    return fallBack(`Loomwright's add gave no answer Studio can read (${said}), so the new run waits its turn.`, { exit: res.code });
+  const verdict = addVerdictOf(res, firstLine);
+  if (verdict.kind === "refused") return refused(verdict.reason, { exit: res.code, ...(verdict.answer === undefined ? {} : { refused: verdict.answer.refused }) });
+  if (verdict.kind === "added") {
+    const answer = verdict.answer;
+    const woke = wakeAfterAdd(deps, id, decided, answer.woke);
+    return { kind: "joined", words: addedWords(answer, decided.skipped), record: { joined: true, added: answer.added, limit: answer.limit, woke: answer.woke, wake: woke } };
   }
-  if (res.code !== 0 || answer.refused.length > 0 || answer.added.length === 0) {
-    return fallBack(refusalWords(answer.refused.length > 0 ? answer : { ...answer, refused: [{ item: "run", code: "no_items", words: "" }] }), { exit: res.code, refused: answer.refused });
+  const after = boundedRunFile(runfile);
+  const inRun = after === undefined ? new Set<string>() : queueItemsOf(after);
+  const landed = decided.items.filter((i) => inRun.has(i));
+  if (landed.length === decided.items.length) {
+    const n = landed.length;
+    const words = `Added ${n === 1 ? "1 item" : `${n} items`} to the running run ${decided.run_id}; ${n === 1 ? "it starts" : "they start"} as lanes free up. Loomwright's answer was lost, but the run's Queue holds ${n === 1 ? "it" : "them"}.`;
+    return { kind: "joined", words, record: { joined: true, answer_lost: true, exit: res.code, landed } };
   }
-  const words = addedWords(answer, decided.skipped);
-  const woke = wakeAfterAdd(deps, id, decided, answer.woke);
-  record({ joined: true, added: answer.added, limit: answer.limit, woke: answer.woke, wake: woke });
-  return finish(deps, id, "done", `added: ${words}`);
+  return { kind: "unanswered", reason: verdict.reason, record: { exit: res.code, busy: verdict.busy, ...(landed.length > 0 ? { landed } : {}) } };
+}
+
+/**
+ * The first try of a start that joins (D170). Joined: `added: …` (done). Refused: the fallback queue with
+ * Loomwright's refusal as the reason, for good. D183: unanswered: the fallback queue too, whose outcome says when the
+ * kernel tries again, and an `automate_run_join` event naming the queued run and the next try (`retry: pending`).
+ */
+async function joinLiveRun(deps: CockpitActionDeps, target: CockpitTarget, id: number, envelope: RunEnvelope, plan: PagePlan, decided: Extract<JoinPlan, { kind: "join" }>, action: CockpitActionDef): Promise<LoomwrightActionRunRow> {
+  const record = (extra: Record<string, unknown>): void => {
+    appendEvent(deps.store, RUN_JOIN_EVENT, { sessionId: null, taskId: null }, { action_run: id, workspace_id: target.workspace.id, run_id: decided.run_id, items: decided.items, skipped: decided.skipped, ...extra }, deps.now().toISOString());
+  };
+  const tried = await tryJoin(deps, target, id, envelope, decided, action);
+  if (tried.kind === "joined") {
+    record(tried.record);
+    return finish(deps, id, "done", `added: ${tried.words}`);
+  }
+  if (tried.kind === "refused") {
+    record({ joined: false, reason: tried.reason, ...tried.record });
+    return queuePage(deps, target, id, plan, tried.reason);
+  }
+  const now = deps.now();
+  const next = new Date(now.getTime() + (JOIN_RETRY_DELAYS_MS[0] as number));
+  const queueId = queuePageRun(deps.store, target.workspace.id, plan.manager, plan.attribution, plan.backlog, now, plan.flags);
+  const reason = retryWords(tried.reason, decided.run_id, 2, next);
+  record({ joined: false, reason, ...tried.record, retry: "pending", attempt: 1, queue_id: queueId, next_at: next.toISOString() });
+  return finish(deps, id, "done", queuedOutcome(queueId, plan.manager, reason));
+}
+
+/** D183: one queued page run whose join waits for another try, as the events read. */
+interface PendingJoin {
+  readonly queue_id: number;
+  readonly action_run: number;
+  /** The tries spent so far. */
+  readonly tries: number;
+  /** When the next try is due (ms). */
+  readonly due: number;
+}
+
+/** D183: whether a join event reads as a try that waits for another (D183's `retry: pending`, or D170's lost answer). */
+function waitsForTry(e: Record<string, unknown>): boolean {
+  if (e.retry === "pending") return true;
+  if (e.retry !== undefined || e.joined !== false || e.already === true) return false;
+  // Before D183 (live: action run 21, 2026-12-23): an add with no readable answer (`exit: null`) or a busy lock was
+  // the last word. Its queued run is tried again, as one try spent.
+  const busy = Array.isArray(e.refused) && e.refused.length > 0 && e.refused.every((r) => typeof r === "object" && r !== null && (r as { code?: unknown }).code === "run_busy");
+  return ("exit" in e && e.exit === null && e.refused === undefined) || busy;
+}
+
+/**
+ * D183: the queued page runs whose join waits for another try: each pending owner backlog row of the run queue whose
+ * page start's last `automate_run_join` event reads `retry: pending` (it names the row, `queue_id`), or, from before
+ * D183, an add with no readable answer whose start's outcome names the row (`queued: run queue N, …`, the kernel's
+ * own words). Read only.
+ */
+function pendingJoins(store: Store): PendingJoin[] {
+  const rows = store
+    .prepare<[], { id: number }>(
+      "SELECT id FROM event_queue WHERE status = 'pending' AND kind = 'message' AND json_extract(payload_json, '$.automate_run.kind') = 'backlog' AND json_extract(payload_json, '$.automate_run.started_by') = 'owner' ORDER BY id",
+    )
+    .all();
+  const out: PendingJoin[] = [];
+  for (const { id } of rows) {
+    const named = store
+      .prepare<[string, number], number>("SELECT json_extract(payload_json, '$.action_run') FROM events WHERE kind = ? AND json_extract(payload_json, '$.queue_id') = ? ORDER BY id DESC LIMIT 1")
+      .pluck()
+      .get(RUN_JOIN_EVENT, id);
+    const actionRun =
+      named ??
+      store
+        .prepare<[string, string], number>("SELECT id FROM loomwright_action_runs WHERE action = 'automate' AND status = 'done' AND (outcome = ? OR outcome LIKE ?) ORDER BY id DESC LIMIT 1")
+        .pluck()
+        .get(`queued: run queue ${id}`, `queued: run queue ${id},%`);
+    if (typeof actionRun !== "number") continue;
+    const last = store
+      .prepare<[string, number], { at: string; payload_json: string }>("SELECT at, payload_json FROM events WHERE kind = ? AND json_extract(payload_json, '$.action_run') = ? ORDER BY id DESC LIMIT 1")
+      .get(RUN_JOIN_EVENT, actionRun);
+    if (last === undefined) continue;
+    let e: Record<string, unknown>;
+    try {
+      e = JSON.parse(last.payload_json) as Record<string, unknown>;
+    } catch {
+      continue;
+    }
+    if (!waitsForTry(e)) continue;
+    const tries = typeof e.attempt === "number" && Number.isSafeInteger(e.attempt) && e.attempt >= 1 ? e.attempt : 1;
+    if (tries >= JOIN_TRIES) continue;
+    const nextAt = typeof e.next_at === "string" ? Date.parse(e.next_at) : NaN;
+    const due = Number.isFinite(nextAt) ? nextAt : Date.parse(last.at) + (JOIN_RETRY_DELAYS_MS[tries - 1] as number);
+    out.push({ queue_id: id, action_run: actionRun, tries, due });
+  }
+  return out;
+}
+
+/** D183: the joins this process is trying now, per store (one try of a queued run at a time). */
+const joinTries = new WeakMap<Store, Set<number>>();
+
+/**
+ * D183, one due-work tick: each queued page run whose join waits for another try and is due gets one try, unless its
+ * last try is still going. Starts the tries and returns them; never awaits them. The caller holds it off while the
+ * kill switch is engaged or the owner's update hold is on. A try settles every row it is given (`retryJoin`).
+ */
+export function joinRetriesDue(deps: CockpitActionDeps): Promise<void>[] {
+  let busy = joinTries.get(deps.store);
+  if (busy === undefined) {
+    busy = new Set();
+    joinTries.set(deps.store, busy);
+  }
+  const now = deps.now().getTime();
+  const started: Promise<void>[] = [];
+  for (const p of pendingJoins(deps.store)) {
+    if (p.due > now || busy.has(p.queue_id)) continue;
+    const mine = busy;
+    mine.add(p.queue_id);
+    started.push(
+      retryJoin(deps, p)
+        .catch(() => undefined)
+        .finally(() => mine.delete(p.queue_id)),
+    );
+  }
+  return started;
+}
+
+/**
+ * D183: one more try of a queued page run's join, decided again from what the kernel reads now (`readJoin`), as the
+ * first was: the start's own envelope, plan and the live run. The queued run is not started meanwhile only because its
+ * checkout is busy (D55); if the run ended first, the queued run starts on its own and nothing is tried.
+ * - Joined (or every item already in the run's Queue): the queued run is taken off the queue (`joined_live_run`), the
+ *   start's outcome reads `added: …` / `already: …`, and the owner is told.
+ * - Loomwright refuses, the join no longer applies (`fallback`), or the run is no longer live: the queued run waits its
+ *   turn (or starts) as the fallback, the outcome says why, and the owner is told.
+ * - No answer again: another try is due, or, the tries spent, the outcome says so and the owner is told.
+ * Every try is one `automate_run_join` event (`retry`: joined | refused | ended | pending | spent).
+ */
+async function retryJoin(deps: CockpitActionDeps, p: PendingJoin): Promise<void> {
+  const store = deps.store;
+  const tryNo = p.tries + 1;
+  const run = getCockpitRun(store, p.action_run);
+  const envelope = run === undefined ? undefined : envelopeOf(run.args);
+  if (run === undefined || envelope === undefined || envelope.owner_join !== true) return;
+  const base = { action_run: p.action_run, workspace_id: run.workspace_id, queue_id: p.queue_id, attempt: tryNo };
+  const record = (extra: Record<string, unknown>): void => {
+    appendEvent(store, RUN_JOIN_EVENT, { sessionId: null, taskId: null }, { ...base, ...extra }, deps.now().toISOString());
+  };
+  const pending = (): boolean => store.prepare<[number], string>("SELECT status FROM event_queue WHERE id = ?").pluck().get(p.queue_id) === "pending";
+  const target = deps.targetOf(run.workspace_id);
+  const plan = "error" in target ? target : pageRunPlan(deps, target, envelope.args);
+  const manager = "error" in plan ? null : plan.manager;
+  const settle = (retry: string, outcome: string, title: string, body: string, extra: Record<string, unknown>): void => {
+    store.transaction(() => {
+      record({ retry, ...extra });
+      reviseOutcome(store, p.action_run, outcome);
+      recordNotification(store, { source: RUN_JOIN_SOURCE, title: title.slice(0, MAX_NOTIFICATION_TITLE), body: body.slice(0, MAX_NOTIFICATION_BODY) }, deps.now());
+    });
+  };
+  const queued = (why: string): string => queuedOutcome(p.queue_id, manager ?? "the Manager", why);
+  if ("error" in target || "error" in plan) {
+    const why = `Studio can't try the join again (${"error" in plan ? plan.message : ""}), so this run waits its turn.`;
+    settle("refused", queued(why), "Your items were not added to the running run", why, { joined: false, reason: why });
+    return;
+  }
+  if (!pending()) return;
+  const { decided, running_run, action } = readJoin(deps, target, envelope, plan);
+  const joined = (words: string, prefix: "added" | "already", runId: string, extra: Record<string, unknown>): void => {
+    store.transaction(() => {
+      // Taken off the queue only while it still waits: a run that started meanwhile is never marked done.
+      const at = deps.now().toISOString();
+      const off = store.prepare("UPDATE event_queue SET status = 'done', done_at = ?, last_error = ? WHERE id = ? AND status = 'pending'").run(at, JOINED_LIVE_RUN, p.queue_id).changes;
+      if (off === 1) appendEvent(store, "automate_run_dequeued", { sessionId: null, taskId: null }, { queue_id: p.queue_id, reason: JOINED_LIVE_RUN, agent: plan.manager, kind: "backlog", checkout: target.workspace.path }, at);
+      settle("joined", `${prefix}: ${words}`, `Your items joined the running run ${runId}`, words, { joined: true, dequeued: off === 1, ...extra });
+    });
+  };
+  if (decided.kind === "none") {
+    const why = "The running run ended before Studio could add these items, so this run starts on its own.";
+    settle("ended", queued(why), "Your items will run as their own run", why, { joined: false, run_id: running_run, reason: why });
+    return;
+  }
+  if (decided.kind === "already") {
+    joined(decided.words, "already", decided.run_id, { run_id: decided.run_id, already: true });
+    return;
+  }
+  if (decided.kind === "fallback") {
+    settle("refused", queued(decided.reason), "Your items were not added to the running run", decided.reason, { joined: false, run_id: running_run, reason: decided.reason });
+    return;
+  }
+  const tried = await tryJoin(deps, target, p.action_run, envelope, decided, action as CockpitActionDef);
+  const runFields = { run_id: decided.run_id, items: decided.items, skipped: decided.skipped };
+  if (tried.kind === "joined") {
+    joined(tried.words, "added", decided.run_id, { ...runFields, ...tried.record });
+    return;
+  }
+  if (tried.kind === "refused") {
+    settle("refused", queued(tried.reason), "Your items were not added to the running run", tried.reason, { ...runFields, joined: false, reason: tried.reason, ...tried.record });
+    return;
+  }
+  if (tryNo < JOIN_TRIES) {
+    const next = new Date(deps.now().getTime() + (JOIN_RETRY_DELAYS_MS[tryNo - 1] as number));
+    const reason = retryWords(tried.reason, decided.run_id, tryNo + 1, next);
+    store.transaction(() => {
+      record({ retry: "pending", ...runFields, joined: false, reason, ...tried.record, next_at: next.toISOString() });
+      reviseOutcome(store, p.action_run, queued(reason));
+    });
+    return;
+  }
+  const why = spentWords(tried.reason, decided.run_id);
+  settle("spent", queued(why), "Your items were not added to the running run", why, { ...runFields, joined: false, reason: why, ...tried.record });
+}
+
+/** D183: the queue's reason for a queued run whose items joined the live run instead. */
+export const JOINED_LIVE_RUN = "joined_live_run";
+
+/** D183: a settled page start's outcome, revised by a later try of its join (its status and end stay as they were). */
+function reviseOutcome(store: Store, id: number, outcome: string): void {
+  store.prepare("UPDATE loomwright_action_runs SET outcome = ? WHERE id = ? AND status = 'done'").run(line(outcome), id);
 }
 
 /**

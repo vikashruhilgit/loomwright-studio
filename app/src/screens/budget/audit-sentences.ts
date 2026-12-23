@@ -1300,6 +1300,10 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
       return `Your /automate start added ${what} to the running run${withText(run, " ")} through Loomwright's queue add.`;
     }
     if (f.already === true) return `Your /automate start added nothing: all its open items were already in the running run${withText(run, " ")}.`;
+    // D183: an add with no answer (or a busy run lock) is tried again; these are the tries' own records.
+    if (f.retry === "pending") return `Your /automate start's items aren't in the running run${withText(run, " ")} yet: Loomwright's add gave no answer, so Studio tries again.`;
+    if (f.retry === "spent") return `Studio stopped trying to add your /automate start's items to the running run${withText(run, " ")}; its run waits its turn behind it.`;
+    if (f.retry === "ended") return `The running run${withText(run, " ")} ended before Studio could add your /automate start's items, so its run starts on its own.`;
     return `Your /automate start couldn't join the running run${withText(run, " ")}, so it was queued behind it${withText(plain(f.reason), ": ")}.`;
   },
   // lq1 (D55): the owner's run queue (`kernel/src/automate/run-queue.ts`): the limit `{runs_at_once}` (null: unset),
@@ -1314,6 +1318,8 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
   },
   automate_run_dequeued: (p) => {
     const f = fields(p);
+    // D183: a queued run whose items joined the live run on a later try is taken off by the kernel, not the owner.
+    if (f.reason === "joined_live_run") return `Queued run ${plain(f.queue_id) ?? "a run"} left the run queue: its items joined the running run instead.`;
     return `You removed queued run ${plain(f.queue_id) ?? "a run"} from the run queue; it will not start.`;
   },
   // lq2 (D56): the owner's write of a project's Manager slot (`kernel/src/loomwright/project-crew.ts`): `{workspace_id, manager}`.
