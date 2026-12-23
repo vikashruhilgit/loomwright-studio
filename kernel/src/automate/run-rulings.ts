@@ -133,7 +133,7 @@ export interface RunScope {
 }
 
 /** The `lane_runs` rows of `scope`'s run in its checkout (the ids `lane_answered` and lane cards carry as `lane_run`). */
-function laneRunIds(store: Store, scope: RunScope): Set<number> {
+export function laneRunIds(store: Store, scope: Pick<RunScope, "checkout" | "runId">): Set<number> {
   const ids = store.prepare<[string, string], number>("SELECT id FROM lane_runs WHERE checkout = ? AND parent_run_id = ?").pluck().all(resolvedPath(scope.checkout), scope.runId);
   return new Set(ids);
 }
