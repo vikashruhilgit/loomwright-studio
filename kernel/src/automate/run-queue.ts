@@ -257,7 +257,12 @@ export function queueGate(store: Store, queueId: number, checkout: string, now: 
   if (index < 0) return undefined;
   const want = resolvedPath(checkout);
   const ahead = queue.slice(0, index);
-  const sameCheckout = ahead.find((q) => resolvedPath(q.checkout) === want);
+  const self = queue[index] as QueuedRun;
+  // D183 (live 2026-12-23: queue row 16111, run automate-2026-12-17-202218's coordinator wake, waited behind 16110, a
+  // new run that itself waited for that run): a resume of the run that is running in this checkout is that run's own
+  // step, so a queued NEW run that can't start until that run ends never holds it. Any other order stays as it was.
+  const ownStep = self.kind === "resume" && self.run_id !== null && runningRunOf(store, checkout) === self.run_id;
+  const sameCheckout = ahead.find((q) => resolvedPath(q.checkout) === want && !(ownStep && q.kind === "backlog" && checkoutBusy(store, q.checkout, q) !== undefined));
   if (sameCheckout !== undefined) return `behind queued run ${sameCheckout.queue_id} in this checkout`;
   const limit = readRunLimit(store.dataDir);
   const running = new Set(liveRunSessions(store).map((s) => s.checkout));
@@ -280,6 +285,13 @@ export function queueGate(store: Store, queueId: number, checkout: string, now: 
   }
   if (heads.size >= free) return `behind queued run ${first as number}, which starts first`;
   return undefined;
+}
+
+/** D183: the run file that reads `running` in `checkout` (a lane's own run file left out), or `null`. */
+function runningRunOf(store: Store, checkout: string): string | null {
+  const state = readActiveRunState(store, checkout);
+  if (!state.ok) return null;
+  return state.runs.find((r) => r.status === "running" && r.lane_of === undefined)?.run_id ?? null;
 }
 
 /** Wake every run waiting in the queue (its `not_before` cleared), so a changed order, limit or removal applies on the next tick. */
