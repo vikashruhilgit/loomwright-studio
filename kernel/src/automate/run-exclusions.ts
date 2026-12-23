@@ -888,7 +888,8 @@ export interface PastTheRail {
 export const PAST_THE_RAIL: readonly PastTheRail[] = Object.freeze([
   // 28j: the PR claim's own GitHub writes, read off 18.3.0's adapter (not probed on the wire; 25h's probe predates it).
   // The session admits `adapters/pr-claim.sh` allow-only, and these run inside it; in claim scope only (an owner in
-  // LOOMWRIGHT_CLAIM_OWNERS, by default vikashruhilgit), else the script exits before any GitHub call (line 339).
+  // LOOMWRIGHT_CLAIM_OWNERS: 18.x defaulted to vikashruhilgit, 19.0.0 has no default and the kernel sets the run's
+  // repo owner for a playbook with pr_claim on), else the script exits before any GitHub call (line 339).
   {
     id: "claim-take-comment",
     script: "scripts/adapters/orca/pr-claim.sh",

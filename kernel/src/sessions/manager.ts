@@ -54,7 +54,8 @@ import type { LoomwrightHostSwitch } from "../loomwright/contract.js";
 import type { Store } from "../store/store.js";
 import { LoomwrightSessionError, loomwrightSessionErrorCode, readSessionLoomwright, resolveSessionLoomwright } from "./loomwright-path.js";
 import { admittedScriptForm, LANE_SAMPLER, LOOMWRIGHT_DRIVER_PROFILES, LOOMWRIGHT_RUN_ID, loomwrightScriptPaths } from "./loomwright-scripts.js";
-import { CLAIM_HOLDER_ENV, CLAIM_OFF_OWNERS, CLAIM_OWNERS_ENV, STUDIO_SESSION_ENV, TOOL_DEFERRAL_OFF, isClaimHolder, isClaimOwnersValue } from "./kernel-env.js";
+import { CLAIM_HOLDER_ENV, CLAIM_OWNERS_ENV, STUDIO_SESSION_ENV, TOOL_DEFERRAL_OFF, claimOwnersFor, isClaimHolder, isClaimOwnersValue } from "./kernel-env.js";
+import { runLaunchOf } from "../automate/run-sessions.js";
 import { isKillSwitchEngaged } from "../api/kill-switch.js";
 import { GithubSessionAuth, GithubTokenUnavailableError } from "./github-session-auth.js";
 import type { MintedGithubToken, TrackedProcess } from "./github-session-auth.js";
@@ -865,12 +866,12 @@ function checkClaimHolder(value: unknown): string | undefined {
 }
 
 /**
- * A start's or resume's `claimOwners` (28l): absent, or `studio.claim-off` on a run session (one with a `claimHolder`);
- * anything else is `invalid_params`.
+ * A start's or resume's `claimOwners` (28l): absent, or, on a run session (one with a `claimHolder`), `studio.claim-off`
+ * or one GitHub login (the run's repo owner, `claimOwnersFor`); anything else is `invalid_params`.
  */
 function checkClaimOwners(value: unknown, holder: string | undefined): string | undefined {
   if (value === undefined) return undefined;
-  if (!isClaimOwnersValue(value)) throw new SessionError("invalid_params", "claimOwners must be studio.claim-off or absent");
+  if (!isClaimOwnersValue(value)) throw new SessionError("invalid_params", "claimOwners must be studio.claim-off, one GitHub login, or absent");
   if (holder === undefined) throw new SessionError("invalid_params", "claimOwners is only for a run session, which has a claimHolder");
   return value;
 }
@@ -1162,8 +1163,10 @@ export class SessionManager {
    * (`lane-answer`, which resumes a lane's `claude -p`): the env of the provider that session ran on (`#providerOfRow`;
    * for a run on `cli-login`, no credential at all, so the resumed lane uses the CLI's own login, never Studio's key),
    * plus that session's Loomwright host switch and state dir (the coordinator's own, which its lanes inherit), and no claim holder (Loomwright
-   * resolves each lane's own). 28l: `LOOMWRIGHT_CLAIM_OWNERS=studio.claim-off` when the session's playbook has its PR
-   * claim off (read now), else none (a page run's session has no playbook). Throws `SessionError` `not_found` for an unknown session, a Loomwright error for an install
+   * resolves each lane's own). 28l: `LOOMWRIGHT_CLAIM_OWNERS` from the session's playbook's PR claim (read now,
+   * `claimOwnersFor`): `studio.claim-off` when off; when on, the owner of the repo the session's own launch named
+   * (`runLaunchOf`), as its coordinator runs; none for a page run's session (no playbook) or an on with no launch
+   * record. Throws `SessionError` `not_found` for an unknown session, a Loomwright error for an install
    * that no longer reads, and the provider's error when it cannot build the env.
    */
   laneCommandEnv(id: number): ChildEnv {
@@ -1173,8 +1176,10 @@ export class SessionManager {
     const loomwright = readSessionLoomwright(row.loomwright_path);
     // The provider that session ran on (D60: a run on the CLI login gives its lanes no key either).
     const env = this.#providerOfRow(row).buildEnv(withoutHostSwitch(this.#baseEnv, loomwright.hostSwitch));
-    // 28l: a lane of a playbook whose PR claim is off resumes out of the claim's scope too, as its coordinator runs.
-    const owners = row.playbook !== null && this.#storedPrClaim(row.playbook) === "off" ? CLAIM_OFF_OWNERS : undefined;
+    // 28l: a lane resumes in the claim scope its coordinator runs in: off out of it, on in its run's repo owner's.
+    // The launch lookup runs only for on: the lane watch builds this env on every pass.
+    const claim = row.playbook === null ? undefined : this.#storedPrClaim(row.playbook);
+    const owners = claim === undefined ? undefined : claimOwnersFor(claim, claim === "on" ? this.#launchedRepoOf(id) : undefined);
     return withHostSwitch(withClaimHolder(env, undefined, owners), loomwright.hostSwitch, this.#makeLoomwrightStateDir(id));
   }
 
@@ -4197,6 +4202,12 @@ export class SessionManager {
       // Fail closed: no grant, so no connector's tool is listed.
     }
     return [];
+  }
+
+  /** 28l: the `repo` of the kernel run launch that started session `id` (`runLaunchOf`), or `undefined` when none is recorded. */
+  #launchedRepoOf(id: number): string | undefined {
+    const repo = runLaunchOf(this.#store, id)?.run.repo;
+    return typeof repo === "string" ? repo : undefined;
   }
 
   /** 28l: the playbook's stored `pr_claim` as read (`prClaimOf`: null, a missing playbook or anything but `on` reads `off`). */

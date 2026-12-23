@@ -358,11 +358,12 @@ describe("Retire closes the run for Loomwright through its abandon path (28c)", 
   });
 
   // 28l: the close runs out of Loomwright's claim scope when the run's playbook has pr_claim off (unset reads off), as its
-  // sessions did; on sets no value. An inherited value never reaches it.
+  // sessions did; on names the run's repo owner (`o` of `o/r`), since Loomwright 19 has no default scope. An inherited
+  // value never reaches it.
   it.each([
     [null, "studio.claim-off"],
     ["off", "studio.claim-off"],
-    ["on", "unset"],
+    ["on", "o"],
   ] as const)("28l: a playbook with pr_claim %s: the driver runs with LOOMWRIGHT_CLAIM_OWNERS %s, an inherited value dropped", async (value, want) => {
     env.store.prepare("UPDATE playbooks SET pr_claim = ? WHERE id = ?").run(value, live.playbook);
     set("next.out", `${DONE_LINE}\n`);
