@@ -123,7 +123,18 @@ describe("the Lanes page read (lanePage)", () => {
     expect(JSON.stringify(view)).not.toContain("SECRET FILE TEXT");
     expect(l2).toMatchObject({ lane: "L2", kernel_state: "awaiting_input", wave: { wave: 2, state: "working" }, ci: null, ci_slot: { state: "waiting", position: 2 }, steps: [] });
     expect(l2?.questions.map((q) => q.tool_use_id)).toEqual(["toolu_2"]);
-    expect(l3).toMatchObject({ lane: "L3", kernel_state: "done", state: null, progress: [] });
+    expect(l3).toMatchObject({ lane: "L3", kernel_state: "done", state: null, progress: [], end: null });
+    // D179: an install that reports no `end` (the fixture's) leaves every lane's end null.
+    expect(view?.lanes.every((l) => l.end === null)).toBe(true);
+  });
+
+  it("D179: carries Loomwright's end of a lane that left the run without landing", async () => {
+    const end = { outcome: "deferred", reason_code: "AUT-OVERLAP", reason: "Deferred to a later wave", blocker: { lanes: [{ lane: "L1", pr: "https://github.com/o/r/pull/41" }], paths: ["a.ts"], cleared: false }, item_fate: { state: "requeued", lane: null, pr: null }, clears_when: "it frees once L1 merges", salvage: "/x/salvage/L3", source: "record" };
+    const withEnd = { ...STATUS, lanes: [...STATUS.lanes, { lane: "L3", path: "/x/L3", item: ".supervisor/requirements/L3.md", run_id: `${RUN}-L3`, state: "removed", outcome: "removed", end }] };
+    const ended: ScriptRun = async (_s, args) => ({ code: 0, stdout: j(args.includes("--inbox") ? INBOX : withEnd), stderr: "" });
+    const view = await lanePage(env.store, env.checkout, RUN, { ...deps, run: ended });
+    expect(view?.lanes.find((l) => l.lane === "L3")?.end).toEqual({ outcome: "deferred", reason_code: "AUT-OVERLAP", reason: "Deferred to a later wave", blocker: { lanes: [{ lane: "L1", pr: "https://github.com/o/r/pull/41" }], paths: ["a.ts"], paths_total: 1, cleared: false }, item_fate: { state: "requeued", lane: null, pr: null }, clears_when: "it frees once L1 merges" });
+    expect(view?.lanes.find((l) => l.lane === "L1")?.end).toBeNull();
   });
 
   it("gives a lane held scope_hold the Queue tab's own scope view (questionViews), so both answer it the same way", async () => {

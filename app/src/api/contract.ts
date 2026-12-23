@@ -2881,6 +2881,25 @@ export interface LaneDetail {
   readonly recheck?: LaneRecheck | null;
   /** D174: the lane's newest owner Re-check and its outcome; absent from an older kernel. */
   readonly recheck_last?: LaneRecheckLast | null;
+  /**
+   * D179: why a lane that left the run without landing ended, and what became of its item (Loomwright's `lane-status
+   * --json` `end`, `kernel/src/loomwright/lane-end.ts`). Null for every other lane and on a Loomwright that does not
+   * report it; absent from an older kernel. Every string is Loomwright's (data).
+   */
+  readonly end?: LaneEnd | null;
+}
+
+/** D179: Loomwright's `end` of one lane. `outcome` null: one Studio does not know, shown by `reason`. */
+export interface LaneEnd {
+  readonly outcome: "deferred" | "stopped" | "failed" | "superseded" | null;
+  /** The gate or state that ended it (`AUT-OVERLAP`, `LP-SCOPE`, `AUT-DRIFT`, `no_pr_stop`, `pr_closed`, `owner_stop`, …). */
+  readonly reason_code: string | null;
+  readonly reason: string | null;
+  /** The lanes it clashed with and their PRs, the shared files (at most 20 of `paths_total`), and whether the clash cleared. */
+  readonly blocker: { readonly lanes: readonly { readonly lane: string; readonly pr: string | null }[]; readonly paths: readonly string[]; readonly paths_total: number; readonly cleared: boolean } | null;
+  /** `requeued` (lane: the newest later lane on it, null while none started), `done_by` (lane and PR), `dropped`. */
+  readonly item_fate: { readonly state: "requeued" | "done_by" | "dropped"; readonly lane: string | null; readonly pr: string | null } | null;
+  readonly clears_when: string | null;
 }
 
 /** D174: the lane's PR moved since it parked: the head it parked on and the head on GitHub now (full shas). */

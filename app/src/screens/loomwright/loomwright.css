@@ -2317,3 +2317,36 @@ a.loomwright-item-main:focus-visible {
   resize: vertical;
   width: 100%;
 }
+
+/* D179: how a lane that left the run without landing ended, and what became of its item. */
+.lanes-row-fate {
+  flex: none;
+  white-space: nowrap;
+  color: var(--ink-secondary);
+}
+.lanes-end {
+  display: grid;
+  gap: var(--space-2);
+}
+.lanes-end-reason {
+  margin: 0;
+  max-width: 72ch;
+}
+.lanes-end-files summary {
+  cursor: pointer;
+  width: fit-content;
+}
+.lanes-end-paths,
+.lanes-end-repeat-list {
+  margin: var(--space-1) 0 0;
+  padding-left: var(--space-4);
+  display: grid;
+  gap: var(--space-1);
+  overflow-wrap: anywhere;
+}
+.lanes-end-repeats .loomwright-label {
+  margin: 0;
+}
+.lanes-end-retry {
+  margin: 0;
+}
