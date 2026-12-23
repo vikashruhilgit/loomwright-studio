@@ -98,6 +98,10 @@ function percentOf(value: unknown): string | undefined {
 }
 
 const NO_DESCRIPTION = "no description yet";
+// D180/D181: Loomwright's resumer lines in a deferred `coordinator_wake` that mean no one took the merge over. Copied
+// from `kernel/src/loomwright/held-merge.ts` (`QUESTION_HOLD`, `LANE_ONLY_CLAIM`); the app does not import the kernel.
+const QUESTION_HOLD_LINE = "auto-resume: held — a question to the owner is open";
+const LANE_ONLY_CLAIM_LINE = /^auto-resume: held — claimed by pid \d+ \((install|answer|load_cleared|checks_settled|network_back), since /;
 
 /**
  * What failed, for each step a kernel upgrade of a Wright file can fail at: the tool list's (`ProposedToolsUpgradeStep`
@@ -1075,6 +1079,13 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     const keys = Array.isArray(f.keys) ? f.keys.filter((k): k is string => typeof k === "string") : [];
     const what = keys.length === 0 ? "its lanes changed" : keys.join(", ");
     const run = withText(g("parent_run_id"), " of run ");
+    if (f.deferred_to === "loomwright_auto_resume") {
+      const lines = Array.isArray(f.lines) ? f.lines.filter((l): l is string => typeof l === "string") : [];
+      // D180: an older kernel's record of a merge held for an open owner question (`kernel/src/loomwright/held-merge.ts` `isLegacyQuestionHold`).
+      if (lines.some((l) => l.startsWith(QUESTION_HOLD_LINE))) return `The lanes${run} changed (${what}) while a question to you was open; the kernel keeps the merge and tells the run's coordinator once the question is answered.`;
+      // D181: an older kernel's record of a lane-only resumer claim, which no coordinator stands behind (`held-merge.ts` `isLaneOnlyClaimDeferral`).
+      if (lines.some((l) => LANE_ONLY_CLAIM_LINE.test(l))) return `The lanes${run} changed (${what}); Loomwright's resumer was busy with a lane step, which starts no coordinator, so the kernel tries the merge again.`;
+    }
     // D69: a merged wave Loomwright's own resumer holds (`deferred_to`) queues nothing.
     if (f.deferred_to === "loomwright_auto_resume") return `The lanes${run} changed (${what}); Loomwright's own resumer holds the run, so the kernel queued nothing.`;
     const how = f.joined === true ? "joined the resume already queued" : "queued a resume of its coordinator";

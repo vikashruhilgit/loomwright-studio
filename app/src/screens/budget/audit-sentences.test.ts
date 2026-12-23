@@ -440,6 +440,22 @@ describe("the sentences", () => {
     expect(auditSentence("coordinator_wake", { lane_run: 3, parent_run_id: run, keys: ["wave https://x/pull/9 merged"], deferred_to: "loomwright_auto_resume", lines: ["auto-resume: held — claimed by pid 59303"] }, refs())).toBe(
       `The lanes of run ${run} changed (wave https://x/pull/9 merged); Loomwright's own resumer holds the run, so the kernel queued nothing.`,
     );
+    const deferred = { lane_run: 3, parent_run_id: run, keys: ["wave https://x/pull/9 merged"], deferred_to: "loomwright_auto_resume" };
+    // D181: a wave_closed claim is the one that starts a coordinator: still the hand-over.
+    expect(auditSentence("coordinator_wake", { ...deferred, lines: ["auto-resume: held — claimed by pid 7 (wave_closed, since 2026-12-23T13:34:03Z)"] }, refs())).toBe(
+      `The lanes of run ${run} changed (wave https://x/pull/9 merged); Loomwright's own resumer holds the run, so the kernel queued nothing.`,
+    );
+    // D180: an older kernel's record of a merge held for an open owner question (live 149711).
+    expect(auditSentence("coordinator_wake", { ...deferred, lines: ["auto-resume: held — a question to the owner is open (L22 toolu_0157gfYg2ApuFTL4aQnrFpbS)"] }, refs())).toBe(
+      `The lanes of run ${run} changed (wave https://x/pull/9 merged) while a question to you was open; the kernel keeps the merge and tells the run's coordinator once the question is answered.`,
+    );
+    // D181: an older kernel's record of a lane-only claim, which no coordinator stands behind (live 149897).
+    expect(auditSentence("coordinator_wake", { ...deferred, lines: ["auto-resume: held — claimed by pid 96750 (install, since 2026-12-23T13:34:03Z)"] }, refs())).toBe(
+      `The lanes of run ${run} changed (wave https://x/pull/9 merged); Loomwright's resumer was busy with a lane step, which starts no coordinator, so the kernel tries the merge again.`,
+    );
+    expect(auditSentence("coordinator_wake", { ...deferred, lines: "auto-resume: held — a question to the owner is open" }, refs())).toBe(
+      `The lanes of run ${run} changed (wave https://x/pull/9 merged); Loomwright's own resumer holds the run, so the kernel queued nothing.`,
+    );
     expect(auditSentence("coordinator_wake_unlaunched", { lane_run: 3, parent_run_id: run, why: "kill_switch", lines: ["auto-resume: wave_closed — resumed the coordinator (pid 4242) — x"] }, refs())).toBe(
       `Loomwright let the kernel resume run ${run} after a merged wave, but it started nothing (kill_switch); the merge wakes the run again once that clears.`,
     );
