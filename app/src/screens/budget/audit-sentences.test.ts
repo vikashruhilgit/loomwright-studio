@@ -360,7 +360,7 @@ describe("the sentences", () => {
     expect(auditSentence("automate_run_join", { run_id: "automate-1", joined: false, retry: "ended" }, refs())).toBe(
       "The running run automate-1 ended before Studio could add your /automate start's items, so its run starts on its own.",
     );
-    expect(auditSentence("automate_run_join", { run_id: "automate-1", joined: true, already: true, retry: "joined" }, refs())).toBe(
+    expect(auditSentence("automate_run_join", { run_id: "automate-1", joined: false, already: true, retry: "joined" }, refs())).toBe(
       "Your /automate start added nothing: all its open items were already in the running run automate-1.",
     );
     expect(auditSentence("automate_run_dequeued", { queue_id: 16110, reason: "joined_live_run" }, refs())).toBe("Queued run 16110 left the run queue: its items joined the running run instead.");
