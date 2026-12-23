@@ -59,7 +59,20 @@ export const ExternalGlyph = () => (
  * window open and navigation), so the click is handed to the open-external channel
  * and the browser never navigates; the channel re-checks the address against its allowlist.
  */
-export function ExternalLink({ api, url, testId, children }: { readonly api: StudioBridge; readonly url: string; readonly testId?: string; readonly children: ReactNode }) {
+export function ExternalLink({
+  api,
+  url,
+  testId,
+  onOpen,
+  children,
+}: {
+  readonly api: StudioBridge;
+  readonly url: string;
+  readonly testId?: string;
+  /** Called on the click, before the channel answers: an install link tells the screen to read GitHub again when the owner is back. */
+  readonly onOpen?: () => void;
+  readonly children: ReactNode;
+}) {
   return (
     <a
       className="integrations-link"
@@ -67,6 +80,7 @@ export function ExternalLink({ api, url, testId, children }: { readonly api: Stu
       data-testid={testId}
       onClick={(event) => {
         event.preventDefault();
+        onOpen?.();
         void openExternalUrl(api, url);
       }}
     >

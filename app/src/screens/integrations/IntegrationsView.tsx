@@ -33,6 +33,15 @@
 // and survives switching panes), and the `GET /repos/policy` read (made when the Repo policy pane is first opened). The list is
 // one tab stop (the selected row; Up and Down move between the rows), so Tab from GitHub's row still reaches its controls.
 //
+// The GitHub connector's reach (the repos the App's installations or the token can read) has one re-read,
+// `refreshRepos` (`GET /connectors/github/repos?refresh=1`), shared by the GitHub card's Refresh, the Repo policy pane's
+// Refresh and the palette. The kernel's `GET /repos/policy` answers from the reach it stored, which only that re-read
+// changes, and the re-read writes no event; so each re-read also reloads the policies. It runs on its own when the Repo
+// policy pane is opened, and when the window comes back to the front with GitHub or Repo policy showing, after the owner
+// opened an install or installation link there (or once GitHub's last read of it, `verified_at`, is `REACH_STALE_MS` old): an App installed on a new
+// repo or account then shows in both panes without a trip to the GitHub card. A re-read that runs on its own fails quietly
+// (the read time says how old the list is); one the owner pressed says why it failed.
+//
 // Every string from the kernel or GitHub (account, permission names, repo
 // names, refusals) is untrusted data: a React text child, never markup.
 import { type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type Ref, useCallback, useEffect, useId, useRef, useState } from "react";
@@ -81,7 +90,7 @@ import {
   viewOf,
   whenText,
 } from "./model";
-import { AppsPageLink, CheckGlyph, ExternalLink, GitHubMark, GrantSection, RefreshGlyph, RepoGlyph, WarnGlyph } from "./parts";
+import { AppsPageLink, CheckGlyph, ExternalLink, GitHubMark, GrantSection, RepoGlyph, WarnGlyph } from "./parts";
 import "./integrations.css";
 
 // ---- Data ------------------------------------------------------------------------------------------
@@ -429,7 +438,7 @@ function TokenDetail({ view, row, repos, roster, rosterError, refreshing, now, o
           </h3>
           <span className="integrations-cap">{state === "expired" || offline ? `last read ${whenText(repos.verifiedAt, now)}` : `read from GitHub ${whenText(repos.verifiedAt, now)}`}</span>
           <span className="integrations-spacer" />
-          <Button size="row" variant="ghost" icon={<RefreshGlyph />} loading={refreshing} onClick={onRefresh} data-testid={IDS.refresh} {...dis}>
+          <Button size="row" variant="secondary" loading={refreshing} onClick={onRefresh} data-testid={IDS.refresh} {...dis}>
             Refresh
           </Button>
         </div>
@@ -472,6 +481,9 @@ interface RepoOverride extends RepoList {
 
 const TOKEN_PENDING = "GitHub is still checking the last token. Try again once it answers.";
 
+/** A reach read this recent is not re-read on its own (opening Repo policy, the window coming back); Refresh always re-reads. */
+export const REACH_STALE_MS = 30_000;
+
 /** What is open of the Connect sheet: its mode, and whether it starts on the choice between the App and a token. */
 interface SheetState {
   readonly mode: SheetMode;
@@ -508,6 +520,7 @@ export function IntegrationsView({ api, registry = commandRegistry }: Integratio
   const [policyOpened, setPolicyOpened] = useState(false);
   if (selected === "policy" && !policyOpened) setPolicyOpened(true);
   const policies = useRepoPolicies(api, newestConnectorEventId(eventLog), policyOpened);
+  const reloadPolicies = policies.reload;
   // D77 build 3: Telegram's setup, read once on mount (and after each of its writes).
   const telegram = useTelegram(api);
 
@@ -528,6 +541,9 @@ export function IntegrationsView({ api, registry = commandRegistry }: Integratio
   // cannot send a second token while the first is pending: the older answer could land last and win.
   const checkingToken = useRef(false);
   const refreshingNow = useRef(false);
+  // When the reach was last re-read here, and whether the owner has opened an install link since: the window coming back then re-reads it.
+  const lastReachRead = useRef(0);
+  const installOpened = useRef(false);
   const latestRead = useRef(read);
   latestRead.current = read;
 
@@ -672,17 +688,55 @@ export function IntegrationsView({ api, registry = commandRegistry }: Integratio
     }
   };
 
-  const refreshRepos = async () => {
+  /** The one re-read of the connector's reach, for both panes; `quiet` for one that runs on its own (no failure notice). */
+  const refreshRepos = async (quiet = false) => {
     if (offline || refreshingNow.current) return;
     refreshingNow.current = true;
     setRefreshing(true);
-    setNotice(undefined);
+    if (!quiet) setNotice(undefined);
     const reply = await fetchRepos(api, true);
     refreshingNow.current = false;
     setRefreshing(false);
-    if (reply.kind === "ok") setOverride({ repos: reply.body.repos, verifiedAt: reply.body.verified_at, basis: latestRead.current.latest });
-    else setNotice({ text: `Couldn't refresh the repos: ${replyText(reply)}` });
+    lastReachRead.current = Date.now();
+    if (reply.kind === "ok") {
+      installOpened.current = false;
+      setOverride({ repos: reply.body.repos, verifiedAt: reply.body.verified_at, basis: latestRead.current.latest });
+      reloadPolicies();
+    } else if (!quiet) setNotice({ text: `Couldn't refresh the repos: ${replyText(reply)}` });
   };
+  const refreshOnItsOwn = useRef(refreshRepos);
+  refreshOnItsOwn.current = refreshRepos;
+  // How old the reach is: from GitHub's own read time (`verified_at`, or this screen's last re-read), so a list the kernel
+  // read a moment ago is not asked for again, and a failed re-read is not retried on every focus.
+  const reachReadAt = useRef<string | null>(null);
+  const reachIsFresh = (): boolean => {
+    const verified = reachReadAt.current === null ? Number.NaN : Date.parse(reachReadAt.current);
+    const newest = Math.max(lastReachRead.current, Number.isNaN(verified) ? 0 : verified);
+    return Date.now() - newest < REACH_STALE_MS;
+  };
+  // A connection whose credential is in use: the only one the kernel re-reads (a revoked App or an expired token is refused).
+  const reachable = !offline && (view.state === "connected" || view.state === "expiring");
+  const reachPane = selected === "github" || selected === "policy";
+
+  // Opening Repo policy re-reads the reach, so the pane shows what GitHub holds now, not the last read the GitHub card made.
+  useEffect(() => {
+    if (selected !== "policy" || !reachable || reachIsFresh()) return;
+    void refreshOnItsOwn.current(true);
+  }, [selected, reachable]);
+
+  // The owner comes back from GitHub (the window is in front again): re-read if they opened an install link, or the read is old.
+  useEffect(() => {
+    if (!reachPane || !reachable) return;
+    const onFocus = () => {
+      if (!installOpened.current && reachIsFresh()) return;
+      void refreshOnItsOwn.current(true);
+    };
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, [reachPane, reachable]);
+  const onInstallOpened = useCallback(() => {
+    installOpened.current = true;
+  }, []);
 
   /** Jira's and ClickUp's Connect, from the pane's button and the palette alike: the pane, then the one connect call. */
   const connectKind = (kind: McpConnectionKind) => {
@@ -700,7 +754,7 @@ export function IntegrationsView({ api, registry = commandRegistry }: Integratio
     {
       connect: connectHandler,
       disconnect: requestDisconnect,
-      refreshRepos,
+      refreshRepos: () => refreshRepos(),
       switchToApp: switchHandler,
       connectJira: () => connectKind("jira"),
       connectClickup: () => connectKind("clickup"),
@@ -716,6 +770,7 @@ export function IntegrationsView({ api, registry = commandRegistry }: Integratio
   const reconnectable = previousApp !== undefined && githubRow(read.lastOk)?.previous_app_reconnectable === true;
   // The refreshed repos stand until a newer connectors answer lands (which carries the kernel's own copy).
   const repos: RepoList = override !== undefined && override.basis === read.latest ? override : { repos: row?.reachable_repos ?? [], verifiedAt: row?.verified_at ?? null };
+  reachReadAt.current = repos.verifiedAt;
   const roster = agents?.data?.agents;
   const rosterError = roster === undefined && agents?.error !== undefined;
   const unknownNoData = read.lastOk === undefined && (view.phase === "error" || view.phase === "unreachable");
@@ -738,6 +793,7 @@ export function IntegrationsView({ api, registry = commandRegistry }: Integratio
         onSetUpAgain={startApp}
         onDisconnect={requestDisconnect}
         onRefresh={() => void refreshRepos()}
+        onInstallOpened={onInstallOpened}
         upgrade={needsUpgrade(row) ? <AppUpgrade api={api} offline={offline} onCheck={refetch} /> : undefined}
       />
     );
@@ -784,7 +840,15 @@ export function IntegrationsView({ api, registry = commandRegistry }: Integratio
     ) : selected === "telegram" ? (
       <TelegramPane api={api} read={telegram.read} offline={offline} refetch={telegram.refetch} replace={telegram.replace} />
     ) : selected === "policy" ? (
-      <RepoPolicyPane api={api} read={policies.read} offline={offline} now={now} onUpdated={policies.replace} github={row} />
+      <RepoPolicyPane
+        api={api}
+        read={policies.read}
+        offline={offline}
+        now={now}
+        onUpdated={policies.replace}
+        github={row}
+        reach={row === undefined || view.state === "none" ? undefined : { verifiedAt: repos.verifiedAt, refreshing, onRefresh: () => void refreshRepos(), onInstallOpened }}
+      />
     ) : (
       githubDetail
     );
