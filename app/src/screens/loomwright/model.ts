@@ -230,11 +230,14 @@ export function overviewRank(row: Pick<LoomwrightWorkspaceOverview, "signals">):
   return 2;
 }
 
-/** 2026-12-23 (owner): whether a Loomwright run is running in the workspace now (a live run, or its run or lane ids). */
+/**
+ * 2026-12-23 (owner): whether a Loomwright run is running in the workspace now: the kernel's `state` is `live` (a run
+ * file reading `running`, a held run lock, or lanes in flight). A non-empty `run_ids` always comes with `live`.
+ */
 export function runsNow(row: { readonly running?: LoomwrightWorkspaceOverview["running"] | undefined }): boolean {
   const lw = row.running?.loomwright;
   if (lw === undefined || "error" in lw) return false;
-  return lw.state === "live" || (lw.state !== "parked" && lw.run_ids.length > 0);
+  return lw.state === "live";
 }
 
 /**

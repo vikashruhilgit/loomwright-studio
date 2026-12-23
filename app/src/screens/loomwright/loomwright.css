@@ -1231,7 +1231,7 @@ a.loomwright-item-main:focus-visible {
   border-radius: var(--radius-full);
   background: var(--attention);
 }
-/* The rest of the run (pool, slots, lanes at once, coordinator, merge check), folded by default. */
+/* The rest of the run (pool, slots, lanes at once, a coordinator not awaiting a reply, merge check), folded by default. */
 .lanes-details > summary .loomwright-chevron {
   width: 12px;
   height: 12px;

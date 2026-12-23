@@ -424,6 +424,27 @@ describe("the run's coordinator on the Lanes page", () => {
     expect(screen.getByTestId("lanes-coordinator-blocked").textContent).toBe("It is working now, or something else holds the run; you can reply once its turn ends.");
   });
 
+  it("2026-12-23: a coordinator awaiting the owner's reply shows at the top, outside Run details", async () => {
+    const fake = fakeBridge();
+    fake.route("GET /loomwright/workspaces/:id/lanes/:run_id", () => ok({ workspace_id: 5, run: page() }));
+    fake.route("GET /automate/paused-runs", () => ok({ runs: [coordinator()], unreadable: [], unclosed: [] }));
+    render(<LanesTab {...props(fake.bridge, { run: RUN })} />);
+    const section = await screen.findByTestId("lanes-coordinator");
+    expect(screen.getByTestId("lanes-details").contains(section)).toBe(false);
+    expect(within(section).getByTestId("parked-run-reply-text")).toBeTruthy();
+    expect(screen.getByTestId("lanes-details").textContent).not.toContain("coordinator");
+  });
+
+  it("2026-12-23: a coordinator that can't be replied to stays inside Run details", async () => {
+    const fake = fakeBridge();
+    fake.route("GET /loomwright/workspaces/:id/lanes/:run_id", () => ok({ workspace_id: 5, run: page() }));
+    fake.route("GET /automate/paused-runs", () => ok({ runs: [coordinator({ reply_blocked: "run_live" })], unreadable: [], unclosed: [] }));
+    render(<LanesTab {...props(fake.bridge, { run: RUN })} />);
+    const section = await screen.findByTestId("lanes-coordinator");
+    expect(screen.getByTestId("lanes-details").contains(section)).toBe(true);
+    expect(screen.getAllByTestId("lanes-coordinator")).toHaveLength(1);
+  });
+
   it("shows nothing for a run of another project or with no session to reply to", async () => {
     const fake = fakeBridge();
     fake.route("GET /loomwright/workspaces/:id/lanes/:run_id", () => ok({ workspace_id: 5, run: page() }));

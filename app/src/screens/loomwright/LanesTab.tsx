@@ -23,8 +23,9 @@
 // to the full block; done and abandoned lanes start folded, the rest open, and Expand all / Collapse all act on every
 // lane. The list sorts Working first (what waits on the owner, then what runs, then done, then abandoned), Newest
 // first or Oldest first. The page's head is one line: the run, its counts, tokens and lanes at once. What waits on the
-// owner shows under it whatever the sort or folds. The pool, Loomwright's slot plan, lanes at once's Change, the
-// coordinator and the merge check fold behind Run details. The workspace card's Lanes link (`&focus=working`) scrolls
+// owner shows under it whatever the sort or folds, and so does the run's coordinator while it waits on the owner's
+// reply. The pool, Loomwright's slot plan, lanes at once's Change, the coordinator (when it can't be replied to) and
+// the merge check fold behind Run details. The workspace card's Lanes link (`&focus=working`) scrolls
 // the head into view.
 //
 // D118: above the lanes, the run's lane pool: a per-PR run (`wave: off`) says each lane's PR merges on its own.
@@ -57,7 +58,7 @@ import { LaneQuestionAnswers, pendingLaneCards } from "../approvals/LaneQuestion
 import { useResource } from "../../store/react";
 import { safe } from "../settings/model";
 import { durationText } from "../sessions/model";
-import { RunReply, SessionReport, replyToRun, sessionReportHead } from "../tasks/ParkedRunCard";
+import { RunReply, SessionReport, canReply, replyToRun, sessionReportHead } from "../tasks/ParkedRunCard";
 import { changeLanesAtOnce, continueOneLane, recheckLanePr, relaunchGuardOff, retryLaneNetwork, readLanePage, readLanes, readTellStatus, replyProblem, send, stopOneLane, tellOneLane, usePolledRead } from "./cockpit-api";
 import { PrLink, QuestionRow, ScopeHoldRow, ScopeOutcomeNote, asksOwner, laneWaitsFor, tokenWords } from "./LaneRuns";
 import type { ScopeOutcome } from "./LaneRuns";
@@ -1176,10 +1177,16 @@ const REPLY_BLOCK_WORDS: Readonly<Record<string, string>> = Object.freeze({
   kill_switch_engaged: "Everything is stopped; turn the stop off to reply.",
 });
 
-/** The run's coordinator: its last message and the reply box, from the Tasks card's own read (`GET /automate/paused-runs`). */
-function CoordinatorReply({ api, workspace, runId, pollMs }: { readonly api: TabProps["api"]; readonly workspace: number; readonly runId: string; readonly pollMs: number }) {
-  const { read, reload, reading, lastOkAt } = usePolledRead(`lane-coordinator:${workspace}:${runId}`, () => send<PausedRunsResponse>(api, { method: "GET", path: "/automate/paused-runs" }), () => true, pollMs);
-  const run = read.lastOk?.runs.find((r) => r.run_id === runId && r.workspace_id === workspace);
+/** The run's coordinator, from the Tasks card's own read (`GET /automate/paused-runs`); one read for the page. An empty `runId` reads nothing. */
+function useCoordinator(api: TabProps["api"], workspace: number, runId: string, pollMs: number) {
+  const { read, reload, reading, lastOkAt } = usePolledRead(runId === "" ? "" : `lane-coordinator:${workspace}:${runId}`, () => send<PausedRunsResponse>(api, { method: "GET", path: "/automate/paused-runs" }), () => true, pollMs);
+  const run = runId === "" ? undefined : read.lastOk?.runs.find((r) => r.run_id === runId && r.workspace_id === workspace);
+  return { run, reload, reading, lastOkAt };
+}
+
+/** The run's coordinator: its last message and the reply box. */
+function CoordinatorReply({ api, coordinator }: { readonly api: TabProps["api"]; readonly coordinator: ReturnType<typeof useCoordinator> }) {
+  const { run, reload, reading, lastOkAt } = coordinator;
   const last = run?.last_session ?? null;
   if (run === undefined || last === null) return null;
   const blocked = run.reply_blocked;
@@ -1262,10 +1269,10 @@ function NeedsYou({ lanes, onShow }: { readonly lanes: readonly LaneDetail[]; re
   );
 }
 
-/** The Run details fold's summary: how many items are left, then what the fold holds. Pure. */
-export function detailsSummary(run: Pick<LanePageView, "pool">): string {
+/** The Run details fold's summary: how many items are left, then what the fold holds (no coordinator once it waits on the owner above the fold). Pure. */
+export function detailsSummary(run: Pick<LanePageView, "pool">, coordinatorInFold: boolean = true): string {
   const queue = run.pool?.queue ?? null;
-  const holds = "lane slots, coordinator and merge check";
+  const holds = coordinatorInFold ? "lane slots, coordinator and merge check" : "lane slots and merge check";
   if (queue === null) return `${holds.charAt(0).toUpperCase()}${holds.slice(1)}`;
   const left = queue.left === 0 ? "No item left" : `${queue.left} ${queue.left === 1 ? "item" : "items"} left`;
   return `${left} · ${holds}`;
@@ -1279,6 +1286,8 @@ function RunLanesPage({ api, workspace, runId, focusLane, focusWorking, pollMs }
   const live = run !== undefined && !run.settled && run.lanes.some((l) => l.kernel_state === "running" || l.kernel_state === "awaiting_input" || l.kernel_state === "resuming");
   const now = useNow(live);
   const failed = read.latest !== undefined && read.latest.kind !== "ok" ? read.latest : undefined;
+  // Read only while the page has its Run details (an unsettled run), as before the coordinator could move out of it.
+  const coordinator = useCoordinator(api, workspace, run === undefined || run.settled ? "" : run.parent_run_id, pollMs);
   const [sort, setSort] = useState<LaneSort>("working");
   // The owner's own opens and folds, by lane; a lane the owner never touched follows `laneOpenByDefault`.
   const [folds, setFolds] = useState<ReadonlyMap<string, boolean>>(() => new Map());
@@ -1325,6 +1334,8 @@ function RunLanesPage({ api, workspace, runId, focusLane, focusWorking, pollMs }
     setTimeout(() => setShown(lane), 0);
   };
   const hasDetails = !run.settled;
+  // 2026-12-23 (owner): a coordinator waiting on the owner's reply shows at the top, under what waits on you; otherwise it stays in Run details.
+  const coordinatorOnTop = hasDetails && coordinator.run !== undefined && canReply(coordinator.run);
   return (
     <section ref={pageRef} className="loomwright-area lanes-page" aria-label={`Lanes of ${safe(run.parent_run_id)}`} data-testid="lanes-page" data-run={run.parent_run_id}>
       {/* 2026-12-23 (owner): one compact head: the run, its counts, tokens and lanes at once; the rest folds below. */}
@@ -1357,18 +1368,19 @@ function RunLanesPage({ api, workspace, runId, focusLane, focusWorking, pollMs }
       {failed === undefined || staleAt === null ? null : <Note testId="lanes-stale">{staleLanesText(failed, staleAt)}</Note>}
       {run.read_error === null ? null : <Note testId="lanes-read-error">{`Loomwright's lane state can't be read now (${safe(run.read_error)}); the kernel's own reads still show.`}</Note>}
       <NeedsYou lanes={needs} onShow={show} />
+      {coordinatorOnTop ? <CoordinatorReply api={api} coordinator={coordinator} /> : null}
       {hasDetails ? (
         <details className="loomwright-tell lanes-details" data-testid="lanes-details">
           <summary>
             <Chevron />
             <span className="loomwright-tell-title">Run details</span>
-            <span className="loomwright-quiet">{detailsSummary(run)}</span>
+            <span className="loomwright-quiet">{detailsSummary(run, !coordinatorOnTop)}</span>
           </summary>
           <div className="lanes-details-body">
             <LanePool run={run} />
             {/* D175: the run's lanes at once, and the owner's Change through Loomwright's automate-lane-parallel. */}
             {run.lanes_at_once == null ? null : <LanesAtOnceControl api={api} workspace={workspace} parentRunId={run.parent_run_id} view={run.lanes_at_once} last={run.lanes_at_once_last ?? null} onChanged={reload} />}
-            <CoordinatorReply api={api} workspace={workspace} runId={run.parent_run_id} pollMs={pollMs} />
+            {coordinatorOnTop ? null : <CoordinatorReply api={api} coordinator={coordinator} />}
             <OverlapSummary view={overlap.view} reading={overlap.reading} onRefresh={overlap.refresh} problem={overlap.problem} />
           </div>
         </details>

@@ -59,7 +59,7 @@ describe("the overview's sort and counts", () => {
   it("2026-12-23: puts a workspace with a running run first, ahead of blocked and attention rows; a parked run does not count", () => {
     const blocked = row(1, { signals: [signal("s", { severity: "blocked" })] });
     const running = row(2, { running: { loomwright: { state: "live", run_ids: ["automate-1"] }, sessions: [] } });
-    const parked = row(3, { running: { loomwright: { state: "parked", run_ids: ["automate-2"] }, sessions: [] } });
+    const parked = row(3, { running: { loomwright: { state: "parked", run_ids: [] }, sessions: [] } });
     const quiet = row(4);
     expect(sortOverview([blocked, parked, quiet, running]).map((r) => r.workspace_id)).toEqual([2, 1, 3, 4]);
   });
