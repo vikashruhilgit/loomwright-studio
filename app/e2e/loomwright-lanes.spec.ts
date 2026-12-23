@@ -170,26 +170,30 @@ async function screenshots(page: Page, name: string, testInfo: TestInfo): Promis
   }
 }
 
-test("Lanes: wave 1's finished lanes are one line each above wave 2's live lanes, and open to the full block", async ({}, testInfo) => {
+test("Lanes: Working first puts what waits on you and what runs above the finished lanes, each one line that opens to the full block", async ({}, testInfo) => {
   const page = await open();
   const lanes = page.getByTestId("lanes-lane");
+  const byName = (name: string) => page.locator(`[data-testid="lanes-lane"][data-lane="${name}"]`);
   await expect(lanes).toHaveCount(6);
-  for (const [i, collapsed] of [true, true, true, false, false, false].entries()) {
-    if (collapsed) await expect(lanes.nth(i)).toHaveAttribute("data-collapsed", "true");
-    else await expect(lanes.nth(i)).not.toHaveAttribute("data-collapsed", "true");
+  // Working first (the default): L4's question, L5 running, L6 parked, then done newest first, then abandoned.
+  await expect(page.getByTestId("lanes-sort")).toHaveValue("working");
+  await expect.poll(() => lanes.evaluateAll((els) => els.map((el) => el.getAttribute("data-lane")))).toEqual(["L4", "L5", "L6", "L2", "L1", "L3"]);
+  for (const [name, collapsed] of [["L1", true], ["L2", true], ["L3", true], ["L4", false], ["L5", false], ["L6", false]] as const) {
+    if (collapsed) await expect(byName(name)).toHaveAttribute("data-collapsed", "true");
+    else await expect(byName(name)).not.toHaveAttribute("data-collapsed", "true");
   }
   // innerText: the visible words (the PR link's Copy control has a hidden tooltip).
-  await expect(lanes.nth(0).getByTestId("lanes-lane-summary")).toContainText("PR #121 MERGED", { useInnerText: true });
-  await expect(lanes.nth(0).getByTestId("lanes-progress")).toHaveCount(0);
+  await expect(byName("L1").getByTestId("lanes-lane-summary")).toContainText("PR #121 MERGED", { useInnerText: true });
+  await expect(byName("L1").getByTestId("lanes-progress")).toHaveCount(0);
   // A running lane can't be told now; Loomwright refuses a note to a live session (lane_running), so the box says so.
-  await expect(lanes.nth(4).getByTestId("lanes-tell-status")).toHaveText("The lane is working; it can be told once it parks.");
-  await expect(lanes.nth(5).getByTestId("lanes-tell")).toHaveAttribute("data-tell", "ready");
+  await expect(byName("L5").getByTestId("lanes-tell-status")).toHaveText("The lane is working; it can be told once it parks.");
+  await expect(byName("L6").getByTestId("lanes-tell")).toHaveAttribute("data-tell", "ready");
   await screenshots(page, "collapsed", testInfo);
 
-  await lanes.nth(0).getByRole("button", { name: "Show L1 in full" }).click();
-  await expect(lanes.nth(0)).not.toHaveAttribute("data-collapsed", "true");
-  await expect(lanes.nth(0).getByTestId("lanes-progress")).toBeVisible();
-  await expect(lanes.nth(1)).toHaveAttribute("data-collapsed", "true");
+  await byName("L1").getByRole("button", { name: "Show L1 in full" }).click();
+  await expect(byName("L1")).not.toHaveAttribute("data-collapsed", "true");
+  await expect(byName("L1").getByTestId("lanes-progress")).toBeVisible();
+  await expect(byName("L2")).toHaveAttribute("data-collapsed", "true");
   await screenshots(page, "one-opened", testInfo);
 });
 
