@@ -16,8 +16,9 @@
 // (lane question or run card) carries what the kernel read, outside the data fence:
 //  - each lane the question says it shares files with: where it stands and the PR it names, from the run's own lane
 //    files (`readActiveRunState`'s `lane_runs`, the read the run's card uses);
-//  - every earlier Defer of the same item in the same run, from Studio's own `lane_answered` records (who chose it,
-//    when, and Loomwright's own result line), and that the item came back in a new lane after it.
+//  - every earlier Defer of the same item in the same run of the same checkout, from Studio's own `lane_answered`
+//    records matched by their `lane_runs` row (who chose it, when, and Loomwright's own result line), and that the
+//    item came back in a new lane after it.
 // It picks no answer and refuses none. Which option to prefer when the other lane's PR is already open is the owner's
 // policy: the Manager's charter and its `preferences.md` (memory the owner reads and edits, in every Manager wake's
 // context). The wake says so, naming the file; nothing here writes it.
@@ -28,6 +29,7 @@
 // Every text read here is untrusted data: shown as data, never run.
 
 import { readActiveRunState } from "./retired-runs.js";
+import { laneRunIds } from "./run-rulings.js";
 import type { RunLane } from "./run-state.js";
 import type { Store } from "../store/index.js";
 
@@ -101,8 +103,14 @@ interface LaneAnsweredRow {
   readonly payload_json: string;
 }
 
-/** Earlier Defers of `item` in run `runId`, other than `lane`'s own, from Studio's `lane_answered` records (oldest first). */
-export function priorDefersOf(store: Store, runId: string, item: string, lane: string | null): PriorDefer[] {
+/**
+ * Earlier Defers of `item` in run `runId` of `checkout`, other than `lane`'s own, from Studio's `lane_answered` records
+ * (oldest first). A run id is not unique across projects (`lane_runs` is `UNIQUE (checkout, parent_run_id)`), so a
+ * record counts only when its `lane_run` is this checkout's row for the run (`laneRunIds`, as D117's reads).
+ */
+export function priorDefersOf(store: Store, checkout: string, runId: string, item: string, lane: string | null): PriorDefer[] {
+  const lanes = laneRunIds(store, { checkout, runId });
+  if (lanes.size === 0) return [];
   const rows = store
     .prepare<[string], LaneAnsweredRow>(
       `SELECT at, payload_json FROM events
@@ -115,7 +123,8 @@ export function priorDefersOf(store: Store, runId: string, item: string, lane: s
     .all(runId);
   const out: PriorDefer[] = [];
   for (const row of rows) {
-    const p = JSON.parse(row.payload_json) as { lane?: unknown; by?: unknown; line?: unknown };
+    const p = JSON.parse(row.payload_json) as { lane?: unknown; lane_run?: unknown; by?: unknown; line?: unknown };
+    if (typeof p.lane_run !== "number" || !lanes.has(p.lane_run)) continue;
     if (typeof p.lane !== "string" || p.lane === lane || typeof p.line !== "string" || !p.line.includes(item)) continue;
     out.push({ lane: p.lane, at: row.at, by: typeof p.by === "string" ? p.by : "unknown", line: oneLine(p.line) });
   }
@@ -137,7 +146,7 @@ export function overlapFacts(store: Store, input: { readonly checkout: string; r
     const row = lanes.find((l) => l.lane === name);
     return { lane: name, read: row === undefined ? null : { state: row.state, pr: row.pr } };
   });
-  const defers = item === null ? [] : priorDefersOf(store, input.runId, item, lane);
+  const defers = item === null ? [] : priorDefersOf(store, input.checkout, input.runId, item, lane);
   return { lane, item, peers, defers };
 }
 

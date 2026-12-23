@@ -178,14 +178,37 @@ describe("the facts the kernel reads (D178)", () => {
 
   it("lists only accepted defers of the same item in the same run, never the asking lane's own", () => {
     recordDefers("9999");
-    store.prepare("INSERT INTO events (kind, payload_json, at) VALUES ('lane_answered', ?, ?)").run(JSON.stringify({ lane: "L9", parent_run_id: RUN, decision: "defer", ok: true, line: "lane-scope-decide: deferred L9 — .supervisor/requirements/other.md leaves wave 1" }), "2026-12-22T10:00:00Z");
-    store.prepare("INSERT INTO events (kind, payload_json, at) VALUES ('lane_answered', ?, ?)").run(JSON.stringify({ lane: "L8", parent_run_id: "automate-2026-12-01-000000", decision: "defer", ok: true, line: `deferred L8 — ${ITEM}` }), "2026-12-22T10:00:00Z");
-    store.prepare("INSERT INTO events (kind, payload_json, at) VALUES ('lane_answered', ?, ?)").run(JSON.stringify({ lane: "L7", parent_run_id: RUN, decision: "defer", ok: false, line: `refused L7 — ${ITEM}` }), "2026-12-22T10:00:00Z");
-    store.prepare("INSERT INTO events (kind, payload_json, at) VALUES ('lane_answered', ?, ?)").run(JSON.stringify({ lane: "L6", parent_run_id: RUN, decision: "serialize", ok: true, line: `L6 waits for L5 — ${ITEM}` }), "2026-12-22T10:00:00Z");
+    store.prepare("INSERT INTO events (kind, payload_json, at) VALUES ('lane_answered', ?, ?)").run(JSON.stringify({ lane: "L9", lane_run: 1, parent_run_id: RUN, decision: "defer", ok: true, line: "lane-scope-decide: deferred L9 — .supervisor/requirements/other.md leaves wave 1" }), "2026-12-22T10:00:00Z");
+    store.prepare("INSERT INTO events (kind, payload_json, at) VALUES ('lane_answered', ?, ?)").run(JSON.stringify({ lane: "L8", lane_run: 1, parent_run_id: "automate-2026-12-01-000000", decision: "defer", ok: true, line: `deferred L8 — ${ITEM}` }), "2026-12-22T10:00:00Z");
+    store.prepare("INSERT INTO events (kind, payload_json, at) VALUES ('lane_answered', ?, ?)").run(JSON.stringify({ lane: "L7", lane_run: 1, parent_run_id: RUN, decision: "defer", ok: false, line: `refused L7 — ${ITEM}` }), "2026-12-22T10:00:00Z");
+    store.prepare("INSERT INTO events (kind, payload_json, at) VALUES ('lane_answered', ?, ?)").run(JSON.stringify({ lane: "L6", lane_run: 1, parent_run_id: RUN, decision: "serialize", ok: true, line: `L6 waits for L5 — ${ITEM}` }), "2026-12-22T10:00:00Z");
     // All four live defers are recorded: each asking lane sees the other three, never its own.
     expect(LIVE.defers.map((d) => d.payload.lane)).toEqual(["L18", "L19", "L20", "L21"]);
-    expect(priorDefersOf(store, RUN, ITEM, "L22").map((d) => d.lane)).toEqual(["L18", "L19", "L20", "L21"]);
-    expect(priorDefersOf(store, RUN, ITEM, "L20").map((d) => d.lane)).toEqual(["L18", "L19", "L21"]);
+    expect(priorDefersOf(store, resolvedPath(checkout), RUN, ITEM, "L22").map((d) => d.lane)).toEqual(["L18", "L19", "L20", "L21"]);
+    expect(priorDefersOf(store, resolvedPath(checkout), RUN, ITEM, "L20").map((d) => d.lane)).toEqual(["L18", "L19", "L21"]);
+  });
+
+  it("never reads another project's defers under the same run id (run ids are not unique across checkouts)", () => {
+    // A second project whose run Loomwright named the same second: its own lane_runs row (id 2), its own defers.
+    const other = makeCheckout(tmp, "other-project", "https://github.com/o/other.git");
+    const otherRun = Number(
+      store
+        .prepare("INSERT INTO lane_runs (checkout, parent_run_id, coordinator_session, agent, owner_command, linked_at) VALUES (?, ?, ?, ?, ?, ?)")
+        .run(resolvedPath(other), RUN, coord, MANAGER, "/loomwright:automate --backlog b --parallel 5", T0.toISOString()).lastInsertRowid,
+    );
+    for (const d of LIVE.defers.slice(0, 2)) {
+      store.prepare("INSERT INTO events (kind, payload_json, at) VALUES ('lane_answered', ?, ?)").run(JSON.stringify({ ...d.payload, lane_run: otherRun }), d.at);
+    }
+    expect(priorDefersOf(store, resolvedPath(checkout), RUN, ITEM, "L20")).toEqual([]);
+    expect(priorDefersOf(store, resolvedPath(other), RUN, ITEM, "L20").map((d) => d.lane)).toEqual(["L18", "L19"]);
+    // A record with no lane_run can't be placed in a project, so it is never counted.
+    store.prepare("INSERT INTO events (kind, payload_json, at) VALUES ('lane_answered', ?, ?)").run(JSON.stringify({ lane: "L5", parent_run_id: RUN, decision: "defer", ok: true, line: `deferred L5 — ${ITEM}` }), "2026-12-22T10:00:00Z");
+    expect(priorDefersOf(store, resolvedPath(checkout), RUN, ITEM, "L20")).toEqual([]);
+    // A checkout with no lane_runs row for the run reads none.
+    expect(priorDefersOf(store, join(tmp, "nowhere"), RUN, ITEM, "L20")).toEqual([]);
+    // And the wake's facts for this project stay free of the other project's defers.
+    writeRun();
+    expect(overlapFacts(store, { checkout: resolvedPath(checkout), runId: RUN, kind: OVERLAP_HEADER, question: Q20.question, lane: "L20" })?.defers).toEqual([]);
   });
 
   it("says nothing for another gate, an unknown run, or an overlap it can read nothing about", () => {
