@@ -18,8 +18,10 @@
 //   lines are this hold reads the same way, so a merge stranded before the fix is carried too.
 // - Any other `coordinator_wake` carrying a held key releases it: that wake (a resume the resumer allowed, or any lane
 //   watch wake the held keys rode along on) delivered it. Exactly once: the same record is what D106 spends.
-// - `coordinator_wake_held_released` releases keys that became moot: the lane was closed out (`removed`, `abandoned`)
-//   or is no longer listed, or the wave is no longer listed.
+// - `coordinator_wake_held_released` releases keys that became moot: the lane reads closed out (`removed`,
+//   `abandoned`), or the wave is listed and every one of its lanes reads closed out. Only an explicit state releases:
+//   a lane or wave absent from the read is kept, since Loomwright's read can drop an entry for a while (D106: wave
+//   #1206 gone for 107 s mid-closeout) and `parseWakeDoc` skips a lane row that fails its shape check.
 // Reads only; the writes are `./coordinator-wake.ts` `applyWake`'s, inside its transaction.
 
 import type { Store } from "../store/store.js";
@@ -27,7 +29,7 @@ import type { WakeDoc } from "./coordinator-wake.js";
 
 /** D180: a merge Loomwright's resumer held for an open owner question: `{lane_run, parent_run_id, checkout, keys, pr, lines}`. */
 export const COORDINATOR_WAKE_HELD_EVENT = "coordinator_wake_held";
-/** D180: held merge keys that became moot (closed out, or no longer listed): `{lane_run, parent_run_id, keys, why}`. */
+/** D180: held merge keys that became moot (their lane or wave reads closed out): `{lane_run, parent_run_id, keys, why}`. */
 export const COORDINATOR_WAKE_HELD_RELEASED_EVENT = "coordinator_wake_held_released";
 /** The wake event (`./coordinator-wake.ts` `COORDINATOR_WAKE_EVENT`; repeated here so this module imports no values from it). */
 const WAKE_EVENT = "coordinator_wake";
@@ -87,21 +89,25 @@ export function heldMerges(store: Store, laneRun: number): HeldMerge[] {
   return [...held.values()];
 }
 
-/** Whether `doc` shows a held merge with nothing left to carry: its lane closed out or gone, or its wave gone. Pure. */
+/**
+ * Whether `doc` shows a held merge with nothing left to carry: its lane is listed and reads closed out, or its wave is
+ * listed, lists at least one lane, and every one of those lanes is listed and reads closed out. A lane or wave absent
+ * from `doc` is not moot: absence is not proof of closeout (D106 saw a wave drop from the read for 107 s mid-closeout,
+ * and `parseWakeDoc` skips a malformed lane row), so the key stays held and the resumer decides. A key that names
+ * neither a wave nor a lane is moot. Pure.
+ */
 export function mootHeld(h: HeldMerge, doc: WakeDoc): boolean {
+  const closedOut = (name: string): boolean => {
+    const lane = doc.lanes.find((x) => x.lane === name);
+    return lane !== undefined && CLOSED_OUT_STATES.includes(lane.state);
+  };
   const wave = waveOf(h.key);
   if (wave !== null) {
     const w = doc.waves.find((x) => x.pr === wave);
-    if (w === undefined) return true;
-    return w.lanes.length > 0 && w.lanes.every((l) => {
-      const lane = doc.lanes.find((x) => x.lane === l);
-      return lane === undefined || CLOSED_OUT_STATES.includes(lane.state);
-    });
+    return w !== undefined && w.lanes.length > 0 && w.lanes.every(closedOut);
   }
   const name = laneOf(h.key);
-  if (name === null) return true;
-  const lane = doc.lanes.find((l) => l.lane === name);
-  return lane === undefined || CLOSED_OUT_STATES.includes(lane.state);
+  return name === null || closedOut(name);
 }
 
 /**

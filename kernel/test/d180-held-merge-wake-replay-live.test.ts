@@ -238,6 +238,30 @@ describe("a merge held for an owner question reaches the coordinator once the qu
     expect(queuedWakes()).toEqual([]);
   });
 
+  it("a held merge whose lane drops out of one read is kept, not released, and still reaches exactly one wake", async () => {
+    const r = coordinator();
+    lanes = [asked, merged];
+    await pass("11:30:47");
+    // L24 missing from the read (a transient drop, as D106 saw for a wave) is not proof its closeout ran.
+    // No question reads open and the retry wait has passed, so the kept merge is fired again with its recorded PR, and
+    // the resumer (which decides) resumes the coordinator.
+    lanes = [answered];
+    expect(await pass("11:36:00")).toMatchObject([{ woke: true, keys: ["state L24 merged"] }]);
+    expect(kindCount("coordinator_wake_held_released")).toBe(0);
+    expect(fires).toHaveLength(2);
+    expect(fires[1]).toEqual(["fire", `.supervisor/automate/${RUN}.md`, "--trigger", "wave_closed", "--pr", L24_PR]);
+    // The reason's words come from this read, which names no PR for the absent L24.
+    expect(wakeEvents()).toEqual([expect.objectContaining({ keys: ["state L24 merged"], via: "loomwright_auto_resume", reasons: [expect.stringMatching(/^L24's PR .* merged \(held while a question to the owner was open\)$/)] })]);
+    // L24 is listed again: nothing more is fired or woken for #1291.
+    lanes = [answered, closedInLane];
+    expect(await pass("11:42:00")).toMatchObject([{ woke: false, why: "nothing_new" }]);
+    expect(kindCount("coordinator_wake_held_released")).toBe(0);
+    expect(fires).toHaveLength(2);
+    expect(everWokenKeys(store, r.id).has("state L24 merged")).toBe(true);
+    expect(wakeEvents().filter((w) => (w.keys as string[]).includes("state L24 merged"))).toHaveLength(1);
+    expect(queuedWakes()).toHaveLength(1);
+  });
+
   it("a hold that hands the run to another resumer is still recorded as handled (D69 unchanged)", async () => {
     const r = coordinator();
     lanes = [answered, merged];

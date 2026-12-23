@@ -707,7 +707,9 @@ export function applyWake(store: Store, run: LaneRunRow, doc: WakeDoc, deps: Pic
     const seen = seenKeys(store, run.id);
     const cleared = [...seen].filter((k) => !keys.includes(k));
     if (cleared.length > 0) appendEvent(store, COORDINATOR_WAKE_CLEARED_EVENT, ref, { lane_run: run.id, parent_run_id: run.parent_run_id, keys: cleared }, at);
-    // D180: the merges kept for an owner question. One the coordinator's closeout already ran for is released; the rest
+    // D180: the merges kept for an owner question. One whose lane (or every lane of its wave) reads closed out
+    // (`removed`, `abandoned`) is released: the coordinator's closeout already ran. One merely absent from this read is
+    // kept (a read can drop an entry for a while, D106). The rest
     // ride along on any wake this pass queues or joins (its session reconciles every lane), and are fired again once
     // the question clears (`mergeDecision`). Never fresh keys of their own: they would wake outside the resumer's claim.
     const heldNow = heldMerges(store, run.id);
