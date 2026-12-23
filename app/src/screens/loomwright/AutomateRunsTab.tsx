@@ -44,7 +44,7 @@ import { About, Chevron, Note } from "./parts";
 import { AnswerItem } from "./ProjectSettings";
 import { answeredByWords } from "../approvals/QuestionCard";
 import { StartButton, StartNote, useStartContext } from "./PageStart";
-import { allInRunWords, itemPlaceWords, planRunState, sharedRunWords, sharedUnfinishedRuns, waveProgressText } from "./planRun";
+import { allInRunWords, itemPlaceWords, planRunState, unfinishedRun, sharedRunWords, sharedUnfinishedRuns, waveProgressText } from "./planRun";
 import type { PlanRunReads, PlanRunState } from "./planRun";
 import type { StartContext } from "./PageStart";
 import type { TabProps } from "./ProjectTabs";
@@ -80,7 +80,12 @@ export function runUnfinished(run: Pick<Run, "status" | "origin">): boolean {
  * section is left out.
  */
 export function runSections(runs: readonly LoomwrightAutomateRun[]): readonly { readonly key: "in_progress" | "done"; readonly words: string; readonly runs: readonly LoomwrightAutomateRun[] }[] {
-  const inProgress = runs.filter((r) => r.kind === "run" && runUnfinished(r));
+  // 2026-12-23 (owner): a running run first, then the paused ones, each in the kernel's order.
+  const inProgress = runs
+    .filter((r) => r.kind === "run" && runUnfinished(r))
+    .map((r, i) => ({ r, i, live: r.kind === "run" && r.status === "running" ? 0 : 1 }))
+    .sort((a, b) => a.live - b.live || a.i - b.i)
+    .map((x) => x.r);
   const rest = runs.filter((r) => !inProgress.includes(r));
   return [
     { key: "in_progress" as const, words: "In progress", runs: inProgress },
@@ -564,6 +569,16 @@ export function splitBacklogs<T extends { readonly plan: LoomwrightBacklogPlan; 
   return { open, folders: views.filter((v) => v.plan.kind === "folder").length, settled: views.filter((v) => v.plan.kind === "plan" && !live(v)).length };
 }
 
+/** 2026-12-23 (owner): plans whose run is running now first, the rest in their order. Pure. */
+export function runningPlansFirst<T extends { readonly plan: LoomwrightBacklogPlan }>(views: readonly T[], reads: PlanRunReads): T[] {
+  // The plan's own run says "running" before the paused-runs read lands ("Reading its run"), so it ranks at once.
+  const rank = (v: T): number => (unfinishedRun(v.plan)?.status === "running" || planRunState(v.plan, reads).kind === "running" ? 0 : 1);
+  return views
+    .map((v, i) => ({ v, i, r: rank(v) }))
+    .sort((a, b) => a.r - b.r || a.i - b.i)
+    .map((x) => x.v);
+}
+
 /** "38 folders and 23 settled plan docs": what Show all would add, or "" when it adds nothing. */
 export function hiddenWords(folders: number, settled: number): string {
   const parts = [folders === 0 ? "" : `${folders} ${folders === 1 ? "folder" : "folders"}`, settled === 0 ? "" : `${settled} settled plan ${settled === 1 ? "doc" : "docs"}`].filter((w) => w !== "");
@@ -583,7 +598,10 @@ export function BacklogsSection({ workspace, plans: allPlans, board, query, star
   const searching = terms.length > 0;
   const plans = allPlans.filter((p) => matchesSearch(terms, p.path, p.title, ...p.items.map((i) => i.path)));
   const views = plans.map((plan) => ({ plan, view: planView(plan, states) }));
-  const { open, folders, settled } = splitBacklogs(views);
+  const split = splitBacklogs(views);
+  const { folders, settled } = split;
+  // 2026-12-23 (owner): a plan whose run is running now leads the list, ahead of Never run and Open.
+  const open = runningPlansFirst(split.open, reads ?? { paused: [], lanes: [], running: null, known: false });
   const hidden = views.length - open.length;
   // Open plan docs first, then the rest in the kernel's order. While searching, every matching backlog shows, folders
   // and settled ones too: a search must never hide its own match.

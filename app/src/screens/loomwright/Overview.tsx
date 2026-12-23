@@ -20,7 +20,8 @@ import { TextField } from "../../components/Input/Input";
 import { StatusDot } from "../../components/StatusDot/StatusDot";
 import { type Read, failureDetail } from "../schedules/model";
 import { safe } from "../settings/model";
-import { anyRunning } from "./cockpit-api";
+import type { StudioBridge } from "../../api/contract";
+import { anyRunning, readLanes, usePolledRead } from "./cockpit-api";
 import {
   type RunningView,
   agoText,
@@ -46,7 +47,7 @@ import {
   timeText,
 } from "./model";
 import { Chevron, NoMatch, Note, ReportLine, SignalList } from "./parts";
-import { actionLink, laneLink, workspaceLink } from "./route";
+import { actionLink, laneLink, lanesLink, workspaceLink } from "./route";
 
 /** A workspace's name: its repo, else the last folder of its path. */
 export function workspaceName(row: Pick<LoomwrightWorkspaceOverview, "repo" | "path">): string {
@@ -100,6 +101,9 @@ export interface WorkspaceSummaryProps {
   readonly linked: boolean;
   /** The overview shows the catch-up note once per wording; the project page always shows its own. */
   readonly showCatchUpNote: boolean;
+  /** 2026-12-23: for the card's Lanes link on a running parallel run; without it the card shows none. */
+  readonly api?: StudioBridge | undefined;
+  readonly pollMs?: number;
 }
 
 const SEVERITY_WORD: Readonly<Record<string, string>> = { blocked: "blocked", attention: "attention", info: "info" };
@@ -119,7 +123,26 @@ function Arrow() {
  * kernel session is a line. A parked run links to the Queue tab. Nothing renders when nothing runs: the status
  * line says so instead.
  */
-function RunningNow({ workspace, view, live }: { readonly workspace: number; readonly view: RunningView; readonly live: boolean }) {
+/**
+ * 2026-12-23 (owner): a running parallel run's Lanes link on the card, opening its Lanes tab on the working lanes
+ * (`&focus=working`). Shown only when the kernel lists the run as one of its unsettled parallel runs, so a sequential
+ * run never gets a link to an empty page. The lanes list is read on the slow timer: it names runs, not lane states.
+ */
+export function RunLanesLink({ api, workspace, runId, pollMs }: { readonly api: StudioBridge; readonly workspace: number; readonly runId: string; readonly pollMs: number }) {
+  const { read } = usePolledRead(`overview-lanes:${workspace}`, () => readLanes(api, workspace), () => false, pollMs);
+  const run = read.lastOk?.runs.find((r) => r.parent_run_id === runId && !r.settled);
+  if (run === undefined) return null;
+  const asks = run.lanes.reduce((n, l) => n + l.questions, 0);
+  return (
+    <a className="loomwright-link loomwright-ws-open loomwright-ws-lanes-link" href={`${lanesLink(workspace, runId)}&focus=working`} data-testid="loomwright-running-lanes-link">
+      Lanes
+      {asks > 0 ? <span className="loomwright-ws-lanes-asks">{` · ${asks === 1 ? "a question waits" : `${asks} questions wait`}`}</span> : null}
+      <Arrow />
+    </a>
+  );
+}
+
+function RunningNow({ workspace, view, live, api, pollMs }: { readonly workspace: number; readonly view: RunningView; readonly live: boolean; readonly api?: StudioBridge | undefined; readonly pollMs: number }) {
   if (view.problem !== null) {
     return (
       <section className="loomwright-ws-now" data-state="problem" aria-label="Running now" data-testid="loomwright-running">
@@ -142,6 +165,7 @@ function RunningNow({ workspace, view, live }: { readonly workspace: number; rea
               </a>
               {run.started === null ? null : <span className="loomwright-quiet">{`started ${run.started}`}</span>}
               {run.title === safe(id) ? null : <span className="loomwright-quiet loomwright-mono loomwright-ws-run-id">{safe(id)}</span>}
+              {api === undefined ? null : <RunLanesLink api={api} workspace={workspace} runId={id} pollMs={pollMs} />}
             </li>
           );
         })}
@@ -304,7 +328,7 @@ function StatusLine({ row, problem, version, reportsRunning, live, view }: { rea
 }
 
 /** One workspace's facts: the overview row, and the head of its own page. */
-export function WorkspaceSummary({ row, refreshing, catching, offline, onRefresh, onCatchUp, linked, showCatchUpNote }: WorkspaceSummaryProps) {
+export function WorkspaceSummary({ row, refreshing, catching, offline, onRefresh, onCatchUp, linked, showCatchUpNote, api, pollMs = 5000 }: WorkspaceSummaryProps) {
   const catchUpWhyId = useId();
   const name = workspaceName(row);
   const problem = loomwrightProblem(row);
@@ -372,7 +396,7 @@ export function WorkspaceSummary({ row, refreshing, catching, offline, onRefresh
         </p>
         <StatusLine row={row} problem={problem} version={version} reportsRunning={running} live={live} view={view} />
         {noteLine}
-        <RunningNow workspace={row.workspace_id} view={view} live={live} />
+        <RunningNow workspace={row.workspace_id} view={view} live={live} api={api} pollMs={pollMs} />
         <NeedsYou workspace={row.workspace_id} signals={row.signals} />
         <ReportsFold row={row} />
       </>
@@ -454,9 +478,12 @@ export interface OverviewProps {
   readonly notice?: string;
   /** `note` for a catch-up that landed; `problem` for a refusal. */
   readonly noticeTone?: "problem" | "note";
+  /** 2026-12-23: reads each running parallel run's lanes for its card's Lanes link. */
+  readonly api?: StudioBridge;
+  readonly pollMs?: number;
 }
 
-export function Overview({ read, refreshing, catching, offline, onRefresh, onCatchUp, onRefreshAll, notice, noticeTone = "problem" }: OverviewProps) {
+export function Overview({ read, refreshing, catching, offline, onRefresh, onCatchUp, onRefreshAll, notice, noticeTone = "problem", api, pollMs }: OverviewProps) {
   const body = read.lastOk;
   const latest = read.latest;
   // lc-8: a search keeps the saved workspaces whose repo or path matches it.
@@ -498,6 +525,8 @@ export function Overview({ read, refreshing, catching, offline, onRefresh, onCat
                 onCatchUp={() => onCatchUp(row.workspace_id)}
                 linked
                 showCatchUpNote={showCatchUpNote}
+                api={api}
+                {...(pollMs === undefined ? {} : { pollMs })}
               />
             </li>
           );

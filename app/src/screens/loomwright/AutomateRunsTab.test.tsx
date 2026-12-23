@@ -5,7 +5,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { LaneRunView, LoomwrightAutomateRun, LoomwrightAutomateRunsResponse, LoomwrightBacklogPlan, LoomwrightWorkspaceResponse } from "../../api/contract";
 import { fakeBridge, ok } from "../../store/fake-bridge";
-import { AUTOMATE_RUNS_PAGE, AutomateRunsTab, hiddenWords, laneNames, laneSummaryText, metaWords, splitBacklogs, stepAnswerer } from "./AutomateRunsTab";
+import { AUTOMATE_RUNS_PAGE, AutomateRunsTab, hiddenWords, laneNames, laneSummaryText, metaWords, runSections, runningPlansFirst, splitBacklogs, stepAnswerer } from "./AutomateRunsTab";
 import { IDLE_POLL_MS } from "./cockpit-api";
 import { boardStates, planView } from "./model";
 import { entry, workspace } from "./test-fixtures";
@@ -686,3 +686,26 @@ describe("lane words (2026-12-11)", () => {
   });
 });
 
+
+// 2026-12-23 (owner): the running run leads, on the Runs list and among the backlog plans.
+describe("running first (2026-12-23)", () => {
+  it("runSections lists a running run before a paused one inside In progress", () => {
+    const RUNNING: LoomwrightAutomateRun = { ...(PAUSED as Extract<LoomwrightAutomateRun, { kind: "run" }>), run_id: "automate-2026-12-17-202218", status: "running", pause_reason: null };
+    const sections = runSections([PAUSED, RUNNING, DONE]);
+    expect(sections.map((s) => [s.key, s.runs.map((r) => r.run_id)])).toEqual([
+      ["in_progress", ["automate-2026-12-17-202218", "automate-2026-11-30-080000"]],
+      ["done", ["automate-2026-12-03-162227"]],
+    ]);
+  });
+
+  it("runningPlansFirst moves a plan whose run is running ahead of Never run and Open plans, keeping the rest in order", () => {
+    const never = plan(`${RQ}/a/_BACKLOG-never.md`, [[`${RQ}/a/1.md`, false]]);
+    const open = plan(`${RQ}/b/_BACKLOG-open.md`, [[`${RQ}/b/1.md`, false]], [{ run_id: "automate-2026-12-01-000000", status: "done", origin: "meta" }]);
+    const live = plan(`${RQ}/c/_BACKLOG-all.md`, [[`${RQ}/c/1.md`, false]], [{ run_id: "automate-2026-12-17-202218", status: "running", origin: "checkout", own: true }], { title: "All open items, one parallel run" });
+    const reads = { paused: [], lanes: [], running: null, known: true };
+    const order = runningPlansFirst([never, open, live].map((p) => ({ plan: p })), reads).map((v) => v.plan.title);
+    expect(order).toEqual(["All open items, one parallel run", "_BACKLOG-never.md", "_BACKLOG-open.md"]);
+    // Before the paused-runs read lands (the row reads "Reading its run"), the plan's own run already ranks it first.
+    expect(runningPlansFirst([never, open, live].map((p) => ({ plan: p })), { ...reads, known: false }).map((v) => v.plan.title)[0]).toBe("All open items, one parallel run");
+  });
+});

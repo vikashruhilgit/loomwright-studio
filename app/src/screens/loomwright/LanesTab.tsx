@@ -19,9 +19,13 @@
 //     Loomwright's conflict grade (`./MergeOverlap.tsx`). Read on a slow timer with its own "Check merges again", never
 //     on every poll; without a GitHub connection the page says the open PRs can't be read.
 //
-// A completed lane (done, which is Loomwright's `removed`, or abandoned, or one whose PR merged) with no pending question
-// is one line by default: lane, state, item, PR and its state. The owner opens it to see the full block. Live, parked
-// and questioned lanes are always full, so a run's finished lanes don't push its working ones down the page.
+// 2026-12-23 (owner): every lane is one row (lane, state, the item's short title, its step, elapsed, PR, Stop) that opens
+// to the full block; done and abandoned lanes start folded, the rest open, and Expand all / Collapse all act on every
+// lane. The list sorts Working first (what waits on the owner, then what runs, then done, then abandoned), Newest
+// first or Oldest first. The page's head is one line: the run, its counts, tokens and lanes at once. What waits on the
+// owner shows under it whatever the sort or folds. The pool, Loomwright's slot plan, lanes at once's Change, the
+// coordinator and the merge check fold behind Run details. The workspace card's Lanes link (`&focus=working`) scrolls
+// the head into view.
 //
 // D118: above the lanes, the run's lane pool: a per-PR run (`wave: off`) says each lane's PR merges on its own.
 // D173: the pool reads "Running K of N lanes now" from the live lane states and "17 items left: 3 running, 7 waiting
@@ -53,7 +57,7 @@ import { LaneQuestionAnswers, pendingLaneCards } from "../approvals/LaneQuestion
 import { useResource } from "../../store/react";
 import { safe } from "../settings/model";
 import { durationText } from "../sessions/model";
-import { RunReply, SessionReport, laneSummary, replyToRun, sessionReportHead } from "../tasks/ParkedRunCard";
+import { RunReply, SessionReport, replyToRun, sessionReportHead } from "../tasks/ParkedRunCard";
 import { changeLanesAtOnce, continueOneLane, recheckLanePr, relaunchGuardOff, retryLaneNetwork, readLanePage, readLanes, readTellStatus, replyProblem, send, stopOneLane, tellOneLane, usePolledRead } from "./cockpit-api";
 import { PrLink, QuestionRow, ScopeHoldRow, ScopeOutcomeNote, asksOwner, laneWaitsFor, tokenWords } from "./LaneRuns";
 import type { ScopeOutcome } from "./LaneRuns";
@@ -62,6 +66,7 @@ import { Chevron, Note } from "./parts";
 import type { TabProps } from "./ProjectTabs";
 import { laneLink, lanesLink, workspaceLink } from "./route";
 import { ClippedValue } from "../../components/CopyValue/CopyValue";
+import { countText } from "../../components/format";
 import { LaneFiles, OverlapSummary, lanesOverlapOf, useLanesOverlap } from "./MergeOverlap";
 import type { LaneOverlap } from "./MergeOverlap";
 
@@ -432,6 +437,94 @@ function LaneStateBadge({ lane, statesRead, staleAt }: { readonly lane: LaneDeta
   return ks === undefined ? <Badge tone="neutral">not on the lane table</Badge> : <Badge tone={ks.tone}>{ks.words}</Badge>;
 }
 
+/** 2026-12-23 (owner): the lane list's orders. Working first is the default: what needs the owner, then what runs. */
+export type LaneSort = "working" | "newest" | "oldest";
+
+export const LANE_SORTS: readonly { readonly value: LaneSort; readonly words: string }[] = Object.freeze([
+  { value: "working", words: "Working first" },
+  { value: "newest", words: "Newest first" },
+  { value: "oldest", words: "Oldest first" },
+]);
+
+/** A lane's number (`L12` is 12), NaN for a name in another shape. */
+const laneNumber = (lane: Pick<LaneDetail, "lane">): number => {
+  const m = /^L([0-9]+)$/.exec(lane.lane);
+  return m === null ? Number.NaN : Number(m[1]);
+};
+
+/** Newest first: the higher lane number (Loomwright numbers lanes as it starts them), then the later start. */
+function newerFirst(a: Pick<LaneDetail, "lane" | "started_at">, b: Pick<LaneDetail, "lane" | "started_at">): number {
+  const na = laneNumber(a);
+  const nb = laneNumber(b);
+  if (Number.isFinite(na) && Number.isFinite(nb) && na !== nb) return nb - na;
+  const sa = ms(a.started_at);
+  const sb = ms(b.started_at);
+  if (Number.isFinite(sa) && Number.isFinite(sb) && sa !== sb) return sb - sa;
+  return b.lane.localeCompare(a.lane);
+}
+
+/**
+ * Whether the lane waits on the owner now: a question that asks the owner, a stalled lane (Continue), a lane stopped on
+ * the network that nothing retries (Retry), or a PR that moved since it parked (Re-check). Such a lane is never folded
+ * away by default and always heads the page.
+ */
+export function laneNeedsOwner(lane: Pick<LaneDetail, "kernel_state" | "state" | "questions" | "network" | "recheck">): boolean {
+  return lane.questions.some(asksOwner) || lane.kernel_state === "awaiting_input" || laneStalled(lane) || networkRetryable(lane) || lane.recheck != null;
+}
+
+/** Working first: needs the owner, then running, then the rest still open, then done, then abandoned. */
+export function laneWorkRank(lane: LaneDetail): number {
+  if (laneNeedsOwner(lane)) return 0;
+  if (lane.kernel_state === "running" || lane.kernel_state === "resuming") return 1;
+  if (!laneCompleted(lane)) return 2;
+  return lane.kernel_state === "abandoned" ? 4 : 3;
+}
+
+/** The lanes in `sort` order; ties within Working first's bands read newest first. Pure. */
+export function sortLanes(lanes: readonly LaneDetail[], sort: LaneSort): LaneDetail[] {
+  const list = [...lanes];
+  if (sort === "newest") return list.sort(newerFirst);
+  if (sort === "oldest") return list.sort((a, b) => newerFirst(b, a));
+  return list.sort((a, b) => laneWorkRank(a) - laneWorkRank(b) || newerFirst(a, b));
+}
+
+/** Whether a lane opens in full by default: a working, parked or questioned lane does; a done or abandoned one is one row. */
+export const laneOpenByDefault = (lane: Pick<LaneDetail, "kernel_state" | "state" | "pr_state" | "questions">): boolean => !laneCompleted(lane);
+
+/**
+ * A requirement file's path as a short title: `.supervisor/requirements/archive-approved/09-headless-runs-end.md`
+ * reads "Headless runs end", its date stamp or list number dropped. The full path stays the title's tooltip. Pure.
+ */
+export function laneItemTitle(item: string): string {
+  const base = item.slice(item.lastIndexOf("/") + 1).replace(/\.md$/i, "");
+  const words = base
+    .replace(/^[0-9]{4}-[0-9]{2}-[0-9]{2}(?:-[0-9]{4,6})?-/, "")
+    .replace(/^[0-9]+[a-z]?-/, "")
+    .replace(/[-_]+/g, " ")
+    .trim();
+  if (words === "") return safe(item);
+  return safe(`${words.charAt(0).toUpperCase()}${words.slice(1)}`);
+}
+
+/** `101,660,119` as `101.7M`: the header's compact token count (the exact count is its tooltip). Pure. */
+export function compactCount(n: number): string {
+  if (n >= 1e9) return `${(n / 1e9).toFixed(1)}B`;
+  if (n >= 1e6) return `${(n / 1e6).toFixed(1)}M`;
+  if (n >= 1e4) return `${Math.round(n / 1e3)}K`;
+  return countText(n);
+}
+
+/** The step a lane is on as a chip in its row: the step's own mark and tone, as in the step strip. */
+function StepChip({ lane }: { readonly lane: LaneDetail }) {
+  const step = lane.steps.find((st) => st.state === "active" || st.state === "waiting" || st.state === "held" || st.state === "trouble");
+  if (step === undefined || laneCompleted(lane)) return null;
+  return (
+    <span className="lanes-step lanes-row-step" data-state={step.state} data-testid="lanes-row-step" title={`Step: ${safe(step.name)} (${safe(step.state)})`}>
+      <span aria-hidden="true">{STEP_MARK[step.state] ?? "·"}</span> {safe(step.name)}
+    </span>
+  );
+}
+
 function LaneBlock({
   api,
   workspace,
@@ -441,6 +534,8 @@ function LaneBlock({
   onChanged,
   staleAt,
   focused = false,
+  open,
+  onToggle,
   overlap,
   pollMs,
 }: {
@@ -453,6 +548,9 @@ function LaneBlock({
   readonly staleAt: string | null;
   /** 2026-12-11: the lane a `&lane=` link names: opened in full and scrolled to. */
   readonly focused?: boolean;
+  /** 2026-12-23: whether the block shows in full; the page holds it (Expand all, Collapse all). */
+  readonly open: boolean;
+  readonly onToggle: () => void;
   /** D80: its files and the open PRs that share them, when Loomwright's check was read. */
   readonly overlap?: LaneOverlap | undefined;
   /** The page's read interval; a note whose send's answer never arrived is asked about at most this often (D116). */
@@ -460,64 +558,68 @@ function LaneBlock({
 }) {
   const wave = waveText(lane.wave);
   const [outcome, setOutcome] = useState<ScopeOutcome | null>(null);
-  const [opened, setOpened] = useState(focused);
   const rowRef = useRef<HTMLLIElement>(null);
   useEffect(() => {
     if (focused) rowRef.current?.scrollIntoView?.({ block: "start" });
   }, [focused]);
   const bodyId = useId();
-  const completed = laneCompleted(lane);
-  const name = completed ? (
-    <h3 className="loomwright-row-name loomwright-mono">
-      <button type="button" className="loomwright-disclose lanes-disclose" aria-expanded={opened} aria-controls={bodyId} aria-label={`${opened ? "Hide" : "Show"} ${safe(lane.lane)} in full`} onClick={() => setOpened((o) => !o)} data-testid="lanes-lane-toggle">
-        <Chevron />
-        {safe(lane.lane)}
-      </button>
-    </h3>
-  ) : (
-    <h3 className="loomwright-row-name loomwright-mono">{safe(lane.lane)}</h3>
-  );
   const badge = <LaneStateBadge lane={lane} statesRead={run.lane_states_read !== false} staleAt={staleAt} />;
   // D168: a closing lane's badge already says Loomwright's done or merged.
   const closingSaid = lane.kernel_state === "closing" && (lane.state === "done" || lane.state === "merged");
   const lwState = lane.state === null || lane.state === lane.kernel_state || closingSaid || (laneStalled(lane) && staleAt === null) ? null : <span className="loomwright-quiet" data-testid="lanes-lw-state">{`Loomwright: ${safe(lane.state.replace(/_/g, " "))}`}</span>;
-  const rowProps = { ref: rowRef, "data-focused": focused ? "true" : undefined, "data-testid": "lanes-lane", "data-lane": lane.lane, "data-state": lane.kernel_state ?? "unknown", "data-stale": staleAt === null ? undefined : "true", "data-collapsed": completed && !opened ? "true" : undefined };
-  if (completed && !opened) {
+  const rowProps = { ref: rowRef, "data-focused": focused ? "true" : undefined, "data-testid": "lanes-lane", "data-lane": lane.lane, "data-state": lane.kernel_state ?? "unknown", "data-stale": staleAt === null ? undefined : "true", "data-collapsed": open ? undefined : "true" };
+  const elapsed = laneElapsed(lane, now);
+  // One row, open or folded: lane, state, the item's short title, its step, elapsed, PR, and Stop on a live lane.
+  const head = (
+    <div className="lanes-row" data-testid="lanes-lane-summary">
+      <h3 className="lanes-row-name loomwright-mono">
+        <button type="button" className="loomwright-disclose lanes-disclose" aria-expanded={open} aria-controls={bodyId} aria-label={`${open ? "Hide" : "Show"} ${safe(lane.lane)} in full`} onClick={onToggle} data-testid="lanes-lane-toggle">
+          <Chevron />
+          {safe(lane.lane)}
+        </button>
+      </h3>
+      {badge}
+      <span className="lanes-row-title" title={lane.item === null ? undefined : safe(lane.item)} data-testid="lanes-title">
+        {lane.item === null ? <span className="loomwright-quiet">No item read</span> : laneItemTitle(lane.item)}
+      </span>
+      <span className="lanes-row-meta">
+        <StepChip lane={lane} />
+        {elapsed === "—" ? null : (
+          <span className="loomwright-quiet lanes-row-elapsed" data-testid="lanes-elapsed">
+            {elapsed}
+          </span>
+        )}
+        <span className="lanes-row-pr" data-testid="lanes-pr">
+          {lane.pr === null ? <span className="loomwright-quiet">no PR</span> : <PrLink api={api} pr={lane.pr} />}
+          {lane.pr_state === null ? null : <span className="loomwright-quiet">{` ${safe(lane.pr_state)}`}</span>}
+        </span>
+        {stoppable(lane, run.settled) ? <StopLane api={api} workspace={workspace} parentRunId={run.parent_run_id} lane={lane.lane} onStopped={onChanged} /> : null}
+      </span>
+    </div>
+  );
+  if (!open) {
     return (
       <li className="loomwright-row lanes-lane lanes-lane-collapsed" {...rowProps}>
-        <div className="loomwright-row-head lanes-summary-line" data-testid="lanes-lane-summary">
-          {name}
-          {badge}
-          {lwState}
-          {lane.item === null ? null : <span className="loomwright-mono loomwright-quiet lanes-summary-item" data-testid="lanes-item">{safe(lane.item)}</span>}
-          <span className="lanes-summary-pr" data-testid="lanes-pr">
-            {lane.pr === null ? <span className="loomwright-quiet">no PR</span> : <PrLink api={api} pr={lane.pr} />}
-            {lane.pr_state === null ? null : <span className="loomwright-quiet">{` ${safe(lane.pr_state)}`}</span>}
-          </span>
-        </div>
+        {head}
       </li>
     );
   }
   return (
     <li className="loomwright-row lanes-lane" {...rowProps}>
-      <div className="loomwright-row-head">
-        {name}
-        {badge}
-        {lwState}
-        {lane.continue == null || run.settled ? null : <ContinueLane api={api} workspace={workspace} parentRunId={run.parent_run_id} lane={lane.lane} state={lane.continue} onContinued={onChanged} />}
-        {stoppable(lane, run.settled) ? <StopLane api={api} workspace={workspace} parentRunId={run.parent_run_id} lane={lane.lane} onStopped={onChanged} /> : <span />}
-      </div>
+      {head}
       <div id={bodyId} className="lanes-lane-body">
-        {lane.item === null ? null : <p className="loomwright-mono loomwright-quiet" data-testid="lanes-item">{safe(lane.item)}</p>}
+        {lane.item === null && lwState === null && (lane.continue == null || run.settled) ? null : (
+          <p className="lanes-lane-where">
+            {lane.item === null ? null : <span className="loomwright-mono loomwright-quiet lanes-summary-item" data-testid="lanes-item">{safe(lane.item)}</span>}
+            {lwState}
+            {lane.continue == null || run.settled ? null : <ContinueLane api={api} workspace={workspace} parentRunId={run.parent_run_id} lane={lane.lane} state={lane.continue} onContinued={onChanged} />}
+          </p>
+        )}
         <StepStrip lane={lane} />
         <dl className="loomwright-facts">
           <div>
             <dt>Started</dt>
             <dd data-testid="lanes-started">{lane.started_at === null ? "—" : timeText(lane.started_at)}</dd>
-          </div>
-          <div>
-            <dt>Elapsed</dt>
-            <dd data-testid="lanes-elapsed">{laneElapsed(lane, now)}</dd>
           </div>
           <div>
             <dt>Tokens</dt>
@@ -548,13 +650,6 @@ function LaneBlock({
           <div>
             <dt>Branch</dt>
             <dd data-testid="lanes-branch">{lane.branch === null ? "—" : <ClippedValue value={safe(lane.branch)} what="branch" mono />}</dd>
-          </div>
-          <div>
-            <dt>PR</dt>
-            <dd data-testid="lanes-pr">
-              {lane.pr === null ? "—" : <PrLink api={api} pr={lane.pr} />}
-              {lane.pr_state === null ? null : <span className="loomwright-quiet">{` ${safe(lane.pr_state)}`}</span>}
-            </dd>
           </div>
           <div>
             <dt>CI</dt>
@@ -1117,14 +1212,94 @@ function CoordinatorReply({ api, workspace, runId, pollMs }: { readonly api: Tab
   );
 }
 
+/** The header's counts, in the owner's order; zeros left out except running and waiting on you. */
+export function laneCountParts(c: NonNullable<LanePageView["counts"]>): readonly { readonly kind: string; readonly n: number; readonly words: string }[] {
+  const parts = [
+    { kind: "running", n: c.running, words: "running" },
+    { kind: "waiting", n: c.waiting, words: "waiting on you" },
+    { kind: "done", n: c.done, words: "done" },
+    { kind: "closing", n: c.closing ?? 0, words: "closing out" },
+    { kind: "stopped", n: c.stopped, words: "stopped" },
+    { kind: "abandoned", n: c.abandoned, words: "abandoned" },
+  ];
+  return parts.filter((p) => p.n > 0 || p.kind === "running" || p.kind === "waiting");
+}
+
+/** Why a lane needs the owner, in one short line for the page's head. */
+export function needsOwnerWords(lane: LaneDetail): string {
+  const asks = lane.questions.filter(asksOwner).length;
+  if (asks > 0) return asks === 1 ? "asks you a question" : `asks you ${asks} questions`;
+  if (laneStalled(lane)) return "stalled: Continue picks it up";
+  if (networkRetryable(lane)) return "stopped: GitHub could not be reached";
+  if (lane.recheck != null) return "its PR changed since it parked: Re-check it";
+  return "waits on you";
+}
+
+/**
+ * 2026-12-23 (owner): what waits on the owner, at the top whatever the sort or fold: one line per lane, with Show,
+ * which opens the lane's block and scrolls to it, where its own answer, Continue, Retry or Re-check is.
+ */
+function NeedsYou({ lanes, onShow }: { readonly lanes: readonly LaneDetail[]; readonly onShow: (lane: string) => void }) {
+  if (lanes.length === 0) return null;
+  return (
+    <section className="lanes-needs" aria-label="Waiting on you" data-testid="lanes-needs-you">
+      <ul className="lanes-needs-list">
+        {lanes.map((l) => (
+          <li key={l.lane} className="lanes-needs-row" data-lane={l.lane} data-testid="lanes-needs-you-lane">
+            <span className="lanes-needs-mark" aria-hidden="true" />
+            <span>
+              <strong className="loomwright-mono">{safe(l.lane)}</strong>
+              {` ${needsOwnerWords(l)}`}
+              {l.item === null ? null : <span className="loomwright-quiet">{` · ${laneItemTitle(l.item)}`}</span>}
+            </span>
+            <Button size="row" variant="secondary" onClick={() => onShow(l.lane)} data-testid="lanes-needs-you-show">
+              {`Show ${safe(l.lane)}`}
+            </Button>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+/** The Run details fold's summary: how many items are left, then what the fold holds. Pure. */
+export function detailsSummary(run: Pick<LanePageView, "pool">): string {
+  const queue = run.pool?.queue ?? null;
+  const holds = "lane slots, coordinator and merge check";
+  if (queue === null) return `${holds.charAt(0).toUpperCase()}${holds.slice(1)}`;
+  const left = queue.left === 0 ? "No item left" : `${queue.left} ${queue.left === 1 ? "item" : "items"} left`;
+  return `${left} · ${holds}`;
+}
+
 /** One run's Lanes page. */
-function RunLanesPage({ api, workspace, runId, focusLane, pollMs }: { readonly api: TabProps["api"]; readonly workspace: number; readonly runId: string; readonly focusLane: string | null; readonly pollMs: number }) {
+function RunLanesPage({ api, workspace, runId, focusLane, focusWorking, pollMs }: { readonly api: TabProps["api"]; readonly workspace: number; readonly runId: string; readonly focusLane: string | null; readonly focusWorking: boolean; readonly pollMs: number }) {
   const { read, reload, reading, lastOkAt } = usePolledRead(`lane-page:${workspace}:${runId}`, () => readLanePage(api, workspace, runId), (body) => !body.run.settled, pollMs);
   const run = read.lastOk?.run;
   const overlap = useLanesOverlap(api, workspace, runId, pollMs, run !== undefined && !run.settled);
   const live = run !== undefined && !run.settled && run.lanes.some((l) => l.kernel_state === "running" || l.kernel_state === "awaiting_input" || l.kernel_state === "resuming");
   const now = useNow(live);
   const failed = read.latest !== undefined && read.latest.kind !== "ok" ? read.latest : undefined;
+  const [sort, setSort] = useState<LaneSort>("working");
+  // The owner's own opens and folds, by lane; a lane the owner never touched follows `laneOpenByDefault`.
+  const [folds, setFolds] = useState<ReadonlyMap<string, boolean>>(() => new Map());
+  const [shown, setShown] = useState<string | null>(focusLane);
+  // A `&lane=` link followed while the page is open opens and scrolls to that lane too.
+  useEffect(() => setShown(focusLane), [focusLane]);
+  const sortId = useId();
+  const pageRef = useRef<HTMLElement>(null);
+  // The workspace card's Lanes link (`&focus=working`): once the lanes are read, the page's head and its working lanes are in view.
+  const arrived = useRef(false);
+  const hasRun = run !== undefined;
+  useEffect(() => {
+    if (!focusWorking || !hasRun || arrived.current || focusLane !== null) return;
+    arrived.current = true;
+    // The page's head (counts, what waits on you) and the list under it, clear of the sticky tab strip.
+    const head = pageRef.current;
+    if (head === null) return;
+    const tabs = document.querySelector(".loomwright-tabs");
+    head.style.scrollMarginTop = `${Math.ceil(tabs?.getBoundingClientRect().height ?? 0) + 8}px`;
+    head.scrollIntoView?.({ block: "start" });
+  }, [focusWorking, hasRun, focusLane]);
   if (run === undefined) {
     return (
       <>
@@ -1137,34 +1312,111 @@ function RunLanesPage({ api, workspace, runId, focusLane, pollMs }: { readonly a
   }
   const staleAt = failed !== undefined && lastOkAt !== undefined ? clockText(lastOkAt) : null;
   const overlapByLane = run.settled || overlap.view === null || !overlap.view.supported ? undefined : lanesOverlapOf(overlap.view, run.parent_run_id);
-  const counts = run.counts === null ? null : laneSummary(run.counts);
   const tokens = run.lanes.reduce((n, l) => n + l.counted_tokens, 0);
+  const atOnce = run.lanes_at_once?.value ?? run.pool?.max ?? null;
+  const isOpen = (l: LaneDetail): boolean => folds.get(l.lane) ?? (l.lane === shown || laneOpenByDefault(l));
+  const setAll = (open: boolean): void => setFolds(new Map(run.lanes.map((l) => [l.lane, open])));
+  const lanes = sortLanes(run.lanes, sort);
+  const needs = run.settled ? [] : lanes.filter(laneNeedsOwner);
+  const show = (lane: string): void => {
+    setFolds((prev) => new Map([...prev, [lane, true]]));
+    // A new value each time, so a second Show of the same lane scrolls to it again.
+    setShown(null);
+    setTimeout(() => setShown(lane), 0);
+  };
+  const hasDetails = !run.settled;
   return (
-    <section className="loomwright-area" aria-label={`Lanes of ${safe(run.parent_run_id)}`} data-testid="lanes-page" data-run={run.parent_run_id}>
-      <div className="loomwright-bar">
-        <span className="loomwright-mono">{safe(run.parent_run_id)}</span>
+    <section ref={pageRef} className="loomwright-area lanes-page" aria-label={`Lanes of ${safe(run.parent_run_id)}`} data-testid="lanes-page" data-run={run.parent_run_id}>
+      {/* 2026-12-23 (owner): one compact head: the run, its counts, tokens and lanes at once; the rest folds below. */}
+      <header className="lanes-head">
+        <span className="loomwright-mono lanes-head-run">{safe(run.parent_run_id)}</span>
         {run.settled ? <Badge tone="neutral">Finished</Badge> : null}
-        <span className="loomwright-quiet" data-testid="lanes-summary">
-          {counts === null ? "No lane on the table yet." : `${counts.lead}${counts.waiting}${counts.tail}.`}
+        {run.counts === null ? (
+          <span className="loomwright-quiet" data-testid="lanes-summary">
+            No lane on the table yet.
+          </span>
+        ) : (
+          <ul className="lanes-counts" aria-label={`${run.counts.total} ${run.counts.total === 1 ? "lane" : "lanes"}`} data-testid="lanes-summary">
+            {laneCountParts(run.counts).map((p) => (
+              <li key={p.kind} data-kind={p.kind} data-zero={p.n === 0 ? "true" : undefined} data-testid="lanes-count">
+                <strong>{p.n}</strong> {p.words}
+              </li>
+            ))}
+          </ul>
+        )}
+        <span className="loomwright-quiet" title={`${tokenWords(tokens)} across lanes, counted against ${safe(run.agent)}`} data-testid="lanes-total-tokens">
+          {`${compactCount(tokens)} tokens`}
         </span>
-        <span className="loomwright-quiet" data-testid="lanes-total-tokens">{`${tokenWords(tokens)} across lanes, counted against ${safe(run.agent)}`}</span>
+        {atOnce === null || run.settled ? null : (
+          <span className="loomwright-quiet" data-testid="lanes-head-at-once">
+            {`${atOnce} at once`}
+          </span>
+        )}
         <ReadControl reading={reading} lastOkAt={lastOkAt} onRefresh={reload} label="Read the lanes again" testId="lanes-read" />
-      </div>
+      </header>
       {failed === undefined || staleAt === null ? null : <Note testId="lanes-stale">{staleLanesText(failed, staleAt)}</Note>}
       {run.read_error === null ? null : <Note testId="lanes-read-error">{`Loomwright's lane state can't be read now (${safe(run.read_error)}); the kernel's own reads still show.`}</Note>}
-      {run.settled ? null : <LanePool run={run} />}
-      {/* D175: the run's lanes at once, and the owner's Change through Loomwright's automate-lane-parallel. */}
-      {run.settled || run.lanes_at_once == null ? null : <LanesAtOnceControl api={api} workspace={workspace} parentRunId={run.parent_run_id} view={run.lanes_at_once} last={run.lanes_at_once_last ?? null} onChanged={reload} />}
-      {run.settled ? null : <CoordinatorReply api={api} workspace={workspace} runId={run.parent_run_id} pollMs={pollMs} />}
-      {run.settled ? null : <OverlapSummary view={overlap.view} reading={overlap.reading} onRefresh={overlap.refresh} problem={overlap.problem} />}
+      <NeedsYou lanes={needs} onShow={show} />
+      {hasDetails ? (
+        <details className="loomwright-tell lanes-details" data-testid="lanes-details">
+          <summary>
+            <Chevron />
+            <span className="loomwright-tell-title">Run details</span>
+            <span className="loomwright-quiet">{detailsSummary(run)}</span>
+          </summary>
+          <div className="lanes-details-body">
+            <LanePool run={run} />
+            {/* D175: the run's lanes at once, and the owner's Change through Loomwright's automate-lane-parallel. */}
+            {run.lanes_at_once == null ? null : <LanesAtOnceControl api={api} workspace={workspace} parentRunId={run.parent_run_id} view={run.lanes_at_once} last={run.lanes_at_once_last ?? null} onChanged={reload} />}
+            <CoordinatorReply api={api} workspace={workspace} runId={run.parent_run_id} pollMs={pollMs} />
+            <OverlapSummary view={overlap.view} reading={overlap.reading} onRefresh={overlap.refresh} problem={overlap.problem} />
+          </div>
+        </details>
+      ) : null}
       {run.lanes.length === 0 ? (
         <Note testId="lanes-none">No lane has started yet.</Note>
       ) : (
-        <ul className="loomwright-rows" data-testid="lanes-list">
-          {run.lanes.map((l) => (
-            <LaneBlock key={l.lane} api={api} workspace={workspace} run={run} lane={l} now={now} onChanged={reload} staleAt={staleAt} focused={l.lane === focusLane} overlap={overlapByLane?.get(l.lane)} pollMs={pollMs} />
-          ))}
-        </ul>
+        <div className="lanes-list-wrap">
+          <div className="lanes-list-bar" data-testid="lanes-list-bar">
+            <label htmlFor={sortId} className="loomwright-quiet">
+              Sort
+            </label>
+            <select id={sortId} className="field-control lanes-sort" value={sort} onChange={(e) => setSort(e.target.value as LaneSort)} data-testid="lanes-sort">
+              {LANE_SORTS.map((s) => (
+                <option key={s.value} value={s.value}>
+                  {s.words}
+                </option>
+              ))}
+            </select>
+            <span className="lanes-list-bar-end">
+              <Button size="row" variant="ghost" onClick={() => setAll(true)} data-testid="lanes-expand-all">
+                Expand all
+              </Button>
+              <Button size="row" variant="ghost" onClick={() => setAll(false)} data-testid="lanes-collapse-all">
+                Collapse all
+              </Button>
+            </span>
+          </div>
+          <ul className="loomwright-rows lanes-list" data-testid="lanes-list">
+            {lanes.map((l) => (
+              <LaneBlock
+                key={l.lane}
+                api={api}
+                workspace={workspace}
+                run={run}
+                lane={l}
+                now={now}
+                onChanged={reload}
+                staleAt={staleAt}
+                focused={l.lane === shown}
+                open={isOpen(l)}
+                onToggle={() => setFolds((prev) => new Map([...prev, [l.lane, !isOpen(l)]]))}
+                overlap={overlapByLane?.get(l.lane)}
+                pollMs={pollMs}
+              />
+            ))}
+          </ul>
+        </div>
       )}
       <p className="loomwright-quiet">
         Answers and the run's own controls are also on the <a className="loomwright-link" href={workspaceLink(workspace, "queue")}>Queue tab</a>.
@@ -1326,5 +1578,5 @@ function PickRun({ api, workspace, pollMs }: { readonly api: TabProps["api"]; re
 /** The project's Lanes page: `?run=` picks the run, `&lane=` the lane it opens on. */
 export function LanesTab({ api, workspace, args, pollMs }: TabProps) {
   const runId = args.run;
-  return runId === undefined || runId === "" ? <PickRun api={api} workspace={workspace} pollMs={pollMs} /> : <RunLanesPage api={api} workspace={workspace} runId={runId} focusLane={args.lane ?? null} pollMs={pollMs} />;
+  return runId === undefined || runId === "" ? <PickRun api={api} workspace={workspace} pollMs={pollMs} /> : <RunLanesPage api={api} workspace={workspace} runId={runId} focusLane={args.lane ?? null} focusWorking={args.focus === "working"} pollMs={pollMs} />;
 }

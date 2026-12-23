@@ -8,6 +8,10 @@ import type { LaneDetail, LaneFill, LaneFillSlot, LanePageView, LanePool, Loomwr
 import { fakeBridge, ok } from "../../store/fake-bridge";
 import { LanesTab, fillHead, fillSlotText, planHead, poolHead, poolQueueText } from "./LanesTab";
 
+/** The lane blocks by lane number (L1, L2, …): the page lists them in its own sort (Working first by default). */
+const byLaneNumber = (blocks: HTMLElement[]): HTMLElement[] => [...blocks].sort((a, b) => Number((a.dataset.lane ?? "").slice(1)) - Number((b.dataset.lane ?? "").slice(1)));
+
+
 afterEach(cleanup);
 
 const RUN = "automate-2026-12-08-223227";
@@ -123,7 +127,7 @@ describe("a per-PR run's Lanes page (D118)", () => {
       "Slot 2: L2 waits on your answer to toolu_2 (you can free it: answer it)",
       "Slot 3: 03-archive shares kernel/src/x.ts with L1 (clears when: L1 merges)",
     ]);
-    const blocks = await screen.findAllByTestId("lanes-lane");
+    const blocks = byLaneNumber(await screen.findAllByTestId("lanes-lane"));
     expect(blocks.map((b) => within(b).queryByTestId("lanes-wave"))).toEqual([null, null, null]);
     const [l1, l2] = blocks as [HTMLElement, HTMLElement];
     expect(within(l1).getByTestId("lanes-next").textContent).toBe("The lane: it is working");
@@ -155,7 +159,7 @@ describe("a wave run's Lanes page stays readable (D118: the live run is a wave r
     const fake = fakeBridge();
     fake.route("GET /loomwright/workspaces/:id/lanes/:run_id", () => ok({ workspace_id: 5, run: page({ mode: "wave", fill: null }) }));
     render(<LanesTab {...props(fake.bridge, { run: RUN })} />);
-    const blocks = await screen.findAllByTestId("lanes-lane");
+    const blocks = byLaneNumber(await screen.findAllByTestId("lanes-lane"));
     expect(screen.queryByTestId("lanes-pool")).toBeNull();
     expect(within(blocks[1] as HTMLElement).getByTestId("lanes-wave").textContent).toBe("Wave 2, whose PR is not built yet");
     expect(screen.queryByText(/being worked now/)).toBeNull();

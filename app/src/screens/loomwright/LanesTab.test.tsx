@@ -7,9 +7,14 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { LaneDetail, LanePageView, LoomwrightWorkspaceResponse } from "../../api/contract";
 import { fakeBridge, ok } from "../../store/fake-bridge";
 import type { ApiResult } from "../../api/contract";
-import { LanesTab, clockText, lanesAtOnceLastText, lanesAtOnceSaid, laneCompleted, laneElapsed, staleLanesText, waveText } from "./LanesTab";
+import { LanesTab, clockText, compactCount, laneItemTitle, lanesAtOnceLastText, lanesAtOnceSaid, laneCompleted, laneElapsed, sortLanes, staleLanesText, waveText } from "./LanesTab";
+import type { LaneSort } from "./LanesTab";
 import { laneQuestionCard, refused } from "./test-fixtures";
 import { IDLE_POLL_MS } from "./cockpit-api";
+
+/** The lane blocks by lane number (L1, L2, …): the page lists them in its own sort (Working first by default). */
+const byLaneNumber = (blocks: HTMLElement[]): HTMLElement[] => [...blocks].sort((a, b) => Number((a.dataset.lane ?? "").slice(1)) - Number((b.dataset.lane ?? "").slice(1)));
+
 
 afterEach(cleanup);
 
@@ -91,7 +96,7 @@ describe("the Lanes page", () => {
     const openExternal = vi.fn(async () => true);
     fake.route("GET /loomwright/workspaces/:id/lanes/:run_id", () => ok({ workspace_id: 5, run: page() }));
     render(<LanesTab {...props({ ...fake.bridge, openExternal }, { run: RUN })} />);
-    const l1 = within((await screen.findAllByTestId("lanes-lane"))[0] as HTMLElement);
+    const l1 = within(byLaneNumber(await screen.findAllByTestId("lanes-lane"))[0] as HTMLElement);
     fireEvent.click(within(l1.getByTestId("lanes-wave")).getByRole("link", { name: "PR #40" }));
     await waitFor(() => expect(openExternal).toHaveBeenCalledWith("https://github.com/o/r/pull/40"));
     fireEvent.click(within(l1.getByTestId("lanes-pr")).getByRole("link", { name: "PR #41" }));
@@ -105,9 +110,14 @@ describe("the Lanes page", () => {
       return ok({ workspace_id: 5, run: page() });
     });
     render(<LanesTab {...props(fake.bridge, { run: RUN })} />);
-    const blocks = await screen.findAllByTestId("lanes-lane");
+    const blocks = byLaneNumber(await screen.findAllByTestId("lanes-lane"));
     expect(blocks.map((b) => [b.getAttribute("data-lane"), b.getAttribute("data-state")])).toEqual([["L1", "running"], ["L2", "awaiting_input"], ["L3", "done"]]);
-    expect(screen.getByTestId("lanes-summary").textContent).toBe("3 lanes: 1 running, 1 waiting on you, 1 done.");
+    expect(screen.getByTestId("lanes-summary").getAttribute("aria-label")).toBe("3 lanes");
+    expect(screen.getAllByTestId("lanes-count").map((c) => [c.getAttribute("data-kind"), c.textContent])).toEqual([
+      ["running", "1 running"],
+      ["waiting", "1 waiting on you"],
+      ["done", "1 done"],
+    ]);
     const l1 = within(blocks[0] as HTMLElement);
     expect(l1.getAllByTestId("lanes-step").map((s) => [s.textContent, s.getAttribute("data-state")])).toEqual([
       ["✓ Pick (done)", "done"],
@@ -175,7 +185,7 @@ describe("the Lanes page", () => {
       return ok({ ok: true, outcome: { lane: "L1", outcome: "stopped", detail: "lane-remove: refused — dirty working tree" } });
     });
     render(<LanesTab {...props(fake.bridge, { run: RUN })} />);
-    const l1 = within((await screen.findAllByTestId("lanes-lane"))[0] as HTMLElement);
+    const l1 = within(byLaneNumber(await screen.findAllByTestId("lanes-lane"))[0] as HTMLElement);
     fireEvent.click(l1.getByTestId("lanes-stop-ask"));
     expect(fake.requestsTo("POST /loomwright/workspaces/:id/lanes/stop")).toHaveLength(0);
     fireEvent.click(l1.getByTestId("lanes-stop-confirm"));
@@ -193,7 +203,7 @@ describe("the Lanes page", () => {
     fake2.route("GET /loomwright/workspaces/:id/lanes/:run_id", () => ok({ workspace_id: 5, run: page() }));
     fake2.route("POST /loomwright/workspaces/:id/lanes/stop", () => refused(409, "lane_not_live", "L1 is already removed"));
     render(<LanesTab {...props(fake2.bridge, { run: RUN })} />);
-    const l1 = within((await screen.findAllByTestId("lanes-lane"))[0] as HTMLElement);
+    const l1 = within(byLaneNumber(await screen.findAllByTestId("lanes-lane"))[0] as HTMLElement);
     fireEvent.click(l1.getByTestId("lanes-stop-ask"));
     fireEvent.click(l1.getByTestId("lanes-stop-confirm"));
     await waitFor(() => expect(l1.getByRole("alert").textContent).toBe("L1 is already removed"));
@@ -454,7 +464,7 @@ describe("completed lanes collapse to one line (wave 2, 2026-12-10)", () => {
     const fake = fakeBridge();
     fake.route("GET /loomwright/workspaces/:id/lanes/:run_id", () => ok({ workspace_id: 5, run: waves() }));
     render(<LanesTab {...props(fake.bridge, { run: RUN })} />);
-    const blocks = await screen.findAllByTestId("lanes-lane");
+    const blocks = byLaneNumber(await screen.findAllByTestId("lanes-lane"));
     expect(blocks.map((b) => [b.getAttribute("data-lane"), b.getAttribute("data-collapsed")])).toEqual([
       ["L1", "true"],
       ["L2", "true"],
@@ -464,15 +474,18 @@ describe("completed lanes collapse to one line (wave 2, 2026-12-10)", () => {
       ["L6", null],
     ]);
     const l1 = within(blocks[0] as HTMLElement);
-    expect(l1.getByTestId("lanes-lane-summary").textContent).toBe("L1doneLoomwright: removed.supervisor/requirements/one.mdPR #11Copy PR link MERGED");
+    expect(l1.getByTestId("lanes-lane-summary").textContent).toBe("L1doneOnePR #11Copy PR link MERGED");
+    // The short title carries the item's full path as its tooltip; the open block shows the path itself.
+    expect(l1.getByTestId("lanes-title").getAttribute("title")).toBe(".supervisor/requirements/one.md");
     expect(l1.getByRole("button", { name: "Show L1 in full" }).getAttribute("aria-expanded")).toBe("false");
     for (const hidden of ["lanes-steps", "lanes-steps-none", "lanes-progress", "lanes-tokens", "lanes-tell", "lanes-stop"]) expect(l1.queryByTestId(hidden)).toBeNull();
     expect(within(blocks[1] as HTMLElement).getByTestId("lanes-pr").textContent).toBe("no PR");
     expect(within(blocks[2] as HTMLElement).getByTestId("lanes-pr").textContent).toBe("PR #13Copy PR link merged");
-    // Live, parked and questioned lanes: the full block, with no toggle on the live ones.
+    // Live, parked and questioned lanes: the full block.
     expect(within(blocks[3] as HTMLElement).getByTestId("lanes-tell")).toBeTruthy();
     expect(within(blocks[4] as HTMLElement).getByTestId("lanes-progress")).toBeTruthy();
-    expect(within(blocks[4] as HTMLElement).queryByTestId("lanes-lane-toggle")).toBeNull();
+    // 2026-12-23: every lane folds; a live one starts open.
+    expect(within(blocks[4] as HTMLElement).getByTestId("lanes-lane-toggle").getAttribute("aria-expanded")).toBe("true");
     expect(within(blocks[5] as HTMLElement).getByTestId("loomwright-lane-question")).toBeTruthy();
   });
 
@@ -481,21 +494,21 @@ describe("completed lanes collapse to one line (wave 2, 2026-12-10)", () => {
     const openExternal = vi.fn(async () => true);
     fake.route("GET /loomwright/workspaces/:id/lanes/:run_id", () => ok({ workspace_id: 5, run: waves() }));
     render(<LanesTab {...props({ ...fake.bridge, openExternal }, { run: RUN })} />);
-    const first = () => within(screen.getAllByTestId("lanes-lane")[0] as HTMLElement);
+    const first = () => within(byLaneNumber(screen.getAllByTestId("lanes-lane"))[0] as HTMLElement);
     await screen.findAllByTestId("lanes-lane");
     fireEvent.click(within(first().getByTestId("lanes-pr")).getByRole("link", { name: "PR #11" }));
     await waitFor(() => expect(openExternal).toHaveBeenCalledWith("https://github.com/o/r/pull/11"));
     fireEvent.click(first().getByRole("button", { name: "Show L1 in full" }));
-    expect(screen.getAllByTestId("lanes-lane")[0]?.getAttribute("data-collapsed")).toBeNull();
+    expect(byLaneNumber(screen.getAllByTestId("lanes-lane"))[0]?.getAttribute("data-collapsed")).toBeNull();
     const toggle = first().getByRole("button", { name: "Hide L1 in full" });
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
     expect(document.getElementById(toggle.getAttribute("aria-controls") ?? "")).not.toBeNull();
     expect(first().getByTestId("lanes-tokens").textContent).toBe("1,500 tokens");
     expect(first().getByTestId("lanes-progress")).toBeTruthy();
     // Other completed lanes stay folded.
-    expect(screen.getAllByTestId("lanes-lane")[1]?.getAttribute("data-collapsed")).toBe("true");
+    expect(byLaneNumber(screen.getAllByTestId("lanes-lane"))[1]?.getAttribute("data-collapsed")).toBe("true");
     fireEvent.click(toggle);
-    expect(screen.getAllByTestId("lanes-lane")[0]?.getAttribute("data-collapsed")).toBe("true");
+    expect(byLaneNumber(screen.getAllByTestId("lanes-lane"))[0]?.getAttribute("data-collapsed")).toBe("true");
   });
 
   it("which lanes count as completed", () => {
@@ -521,7 +534,7 @@ describe("Tell this lane", () => {
     const fake = fakeBridge();
     fake.route("GET /loomwright/workspaces/:id/lanes/:run_id", () => ok({ workspace_id: 5, run: page() }));
     render(<LanesTab {...props(fake.bridge, { run: RUN })} />);
-    const blocks = await screen.findAllByTestId("lanes-lane");
+    const blocks = byLaneNumber(await screen.findAllByTestId("lanes-lane"));
     const expected = ["The lane is working; it can be told once it parks.", "The lane is waiting on its own question: answer it, and add your note to the answer."];
     blocks.slice(0, 2).forEach((b, i) => {
       const l = within(b);
@@ -543,7 +556,7 @@ describe("Tell this lane", () => {
     let tell: LaneDetail["tell"] = "working";
     fake.route("GET /loomwright/workspaces/:id/lanes/:run_id", () => ok({ workspace_id: 5, run: parked(tell) }));
     render(<LanesTab {...props(fake.bridge, { run: RUN })} pollMs={10} />);
-    const block = (await screen.findAllByTestId("lanes-lane"))[0] as HTMLElement;
+    const block = byLaneNumber(await screen.findAllByTestId("lanes-lane"))[0] as HTMLElement;
     const box = () => within(block).getByTestId("lanes-tell") as HTMLDetailsElement;
     expect(box().open).toBe(false);
     expect(within(block).getByTestId("lanes-tell-status").className).not.toContain("loomwright-problem");
@@ -575,7 +588,7 @@ describe("Tell this lane", () => {
         }),
     );
     render(<LanesTab {...props(fake.bridge, { run: RUN })} pollMs={10} />);
-    const block = (await screen.findAllByTestId("lanes-lane"))[0] as HTMLElement;
+    const block = byLaneNumber(await screen.findAllByTestId("lanes-lane"))[0] as HTMLElement;
     const box = () => within(block).getByTestId("lanes-tell") as HTMLDetailsElement;
     const fold = (to: boolean) => {
       box().open = to;
@@ -606,7 +619,7 @@ describe("Tell this lane", () => {
     let tell: LaneDetail["tell"] = "ready";
     fake.route("GET /loomwright/workspaces/:id/lanes/:run_id", () => ok({ workspace_id: 5, run: parked(tell) }));
     render(<LanesTab {...props(fake.bridge, { run: RUN })} pollMs={10} />);
-    const block = (await screen.findAllByTestId("lanes-lane"))[0] as HTMLElement;
+    const block = byLaneNumber(await screen.findAllByTestId("lanes-lane"))[0] as HTMLElement;
     const box = () => within(block).getByTestId("lanes-tell") as HTMLDetailsElement;
     const area = within(block).getByLabelText("Tell this lane") as HTMLTextAreaElement;
     expect(box().open).toBe(true);
@@ -626,7 +639,7 @@ describe("Tell this lane", () => {
     const fake = fakeBridge();
     fake.route("GET /loomwright/workspaces/:id/lanes/:run_id", () => ok({ workspace_id: 5, run: parked("needs_loomwright") }));
     render(<LanesTab {...props(fake.bridge, { run: RUN })} />);
-    const l = within((await screen.findAllByTestId("lanes-lane"))[0] as HTMLElement);
+    const l = within(byLaneNumber(await screen.findAllByTestId("lanes-lane"))[0] as HTMLElement);
     fireEvent.change(l.getByLabelText("Tell this lane"), { target: { value: "carry on" } });
     expect((l.getByTestId("lanes-tell-send") as HTMLButtonElement).disabled).toBe(true);
     expect(l.getByTestId("lanes-tell-status").textContent).toBe("Can't be sent: telling a lane something needs Loomwright 18.13.0 or later. Update Loomwright, then send it.");
@@ -641,7 +654,7 @@ describe("Tell this lane", () => {
       return ok({ ok: true, note_id: "note-20261210T030559Z-0bd58d72", line: "lane-launch: NOTE_QUEUED — L4 — note-20261210T030559Z-0bd58d72 — queued" });
     });
     render(<LanesTab {...props(fake.bridge, { run: RUN })} />);
-    const l = within((await screen.findAllByTestId("lanes-lane"))[0] as HTMLElement);
+    const l = within(byLaneNumber(await screen.findAllByTestId("lanes-lane"))[0] as HTMLElement);
     const box = l.getByLabelText("Tell this lane") as HTMLTextAreaElement;
     const sendButton = l.getByTestId("lanes-tell-send") as HTMLButtonElement;
     expect(box.disabled).toBe(false);
@@ -662,7 +675,7 @@ describe("Tell this lane", () => {
     fake.route("GET /loomwright/workspaces/:id/lanes/:run_id", () => ok({ workspace_id: 5, run: parked("ready") }));
     fake.route("POST /loomwright/workspaces/:id/lanes/tell", () => refused(409, "note_lane_running", "Not sent to L4: the lane is working now; it can be told once it parks."));
     render(<LanesTab {...props(fake.bridge, { run: RUN })} />);
-    const l = within((await screen.findAllByTestId("lanes-lane"))[0] as HTMLElement);
+    const l = within(byLaneNumber(await screen.findAllByTestId("lanes-lane"))[0] as HTMLElement);
     const box = l.getByLabelText("Tell this lane") as HTMLTextAreaElement;
     const sendButton = l.getByTestId("lanes-tell-send") as HTMLButtonElement;
     fireEvent.change(box, { target: { value: "€".repeat(2731) } });
@@ -686,7 +699,7 @@ describe("Tell this lane: a send whose answer never arrived (D116)", () => {
 
   async function openL19(fake: ReturnType<typeof fakeBridge>, pollMs = 60_000) {
     render(<LanesTab {...{ ...props(fake.bridge, { run: RUN }), pollMs }} />);
-    const block = (await screen.findAllByTestId("lanes-lane"))[0] as HTMLElement;
+    const block = byLaneNumber(await screen.findAllByTestId("lanes-lane"))[0] as HTMLElement;
     const l = within(block);
     return { l, box: l.getByLabelText("Tell this lane") as HTMLTextAreaElement, sendButton: l.getByTestId("lanes-tell-send") as HTMLButtonElement };
   }
@@ -886,10 +899,10 @@ describe("Running now and History (2026-12-11)", () => {
     fake.route("GET /loomwright/workspaces/:id/lanes/:run_id", () => ok({ workspace_id: 5, run: page() }));
     render(<LanesTab {...props(fake.bridge, { run: RUN, lane: "L3" })} />);
     await screen.findAllByTestId("lanes-lane");
-    const l3 = screen.getAllByTestId("lanes-lane").find((l) => l.getAttribute("data-lane") === "L3") as HTMLElement;
+    const l3 = byLaneNumber(screen.getAllByTestId("lanes-lane")).find((l) => l.getAttribute("data-lane") === "L3") as HTMLElement;
     expect(l3.getAttribute("data-focused")).toBe("true");
     expect(l3.getAttribute("data-collapsed")).toBeNull();
-    expect(screen.getAllByTestId("lanes-lane").filter((l) => l.getAttribute("data-focused") === "true")).toHaveLength(1);
+    expect(byLaneNumber(screen.getAllByTestId("lanes-lane")).filter((l) => l.getAttribute("data-focused") === "true")).toHaveLength(1);
   });
 });
 
@@ -919,7 +932,7 @@ describe("a stalled lane (D123)", () => {
       return ok({ ok: true, outcome: "queued", queue_id: 15461, lane: "L21" });
     });
     render(<LanesTab {...props(fake.bridge, { run: RUN })} />);
-    const block = within((await screen.findAllByTestId("lanes-lane"))[0] as HTMLElement);
+    const block = within(byLaneNumber(await screen.findAllByTestId("lanes-lane"))[0] as HTMLElement);
     expect(block.queryByText("stopped")).toBeNull();
     expect(block.getByText("stalled")).toBeTruthy();
     expect(block.getByTestId("lanes-stalled").textContent).toContain("nothing is running it now");
@@ -939,7 +952,7 @@ describe("a stalled lane (D123)", () => {
       return ok({ ok: true, form: "continue", line: "lane-launch: launched L21 (pid 9001, session s) continue" });
     });
     render(<LanesTab {...props(fake.bridge, { run: RUN })} />);
-    const block = within((await screen.findAllByTestId("lanes-lane"))[0] as HTMLElement);
+    const block = within(byLaneNumber(await screen.findAllByTestId("lanes-lane"))[0] as HTMLElement);
     fireEvent.click(block.getByTestId("lanes-guard-off-ask"));
     expect(block.getByTestId("lanes-guard-off-question").textContent).toContain("Its later resumes, Continue included, run with the guard on.");
     fireEvent.click(block.getByText("Cancel"));
@@ -957,7 +970,7 @@ describe("a stalled lane (D123)", () => {
       ok({ workspace_id: 5, run: page({ lanes: [lane({ lane: "L21", guard_off: { at: "2026-12-19T05:10:00Z", by: "owner", form: "continue" } })] }) }),
     );
     render(<LanesTab {...props(fake.bridge, { run: RUN })} />);
-    const block = within((await screen.findAllByTestId("lanes-lane"))[0] as HTMLElement);
+    const block = within(byLaneNumber(await screen.findAllByTestId("lanes-lane"))[0] as HTMLElement);
     expect(block.getByTestId("lanes-guard-off-note").textContent).toMatch(/^L21 was relaunched with the test-integrity guard off at .+: your choice, for that one launch\. Its later resumes run with the guard on\.$/);
     expect(block.queryByTestId("lanes-guard-off-ask")).toBeNull();
   });
@@ -971,7 +984,7 @@ describe("a stalled lane (D123)", () => {
       ok({ workspace_id: 5, run: page({ lanes: [parked("waiting", 1), { ...parked("exhausted", 3), lane: "L7" }, lane({ lane: "L8", network: { state: "retrying", used: 2, max: 3, step: null, error: null } }), lane({ lane: "L9" })] }) }),
     );
     render(<LanesTab {...props(fake.bridge, { run: RUN })} />);
-    const [l6, l7, l8, l9] = (await screen.findAllByTestId("lanes-lane")).map((b) => within(b));
+    const [l6, l7, l8, l9] = byLaneNumber(await screen.findAllByTestId("lanes-lane")).map((b) => within(b));
     expect(l6?.getByTestId("lanes-network-said").textContent).toBe("L6 stopped: network — GitHub could not be reached (pr-claim.sh renew-if-due). Loomwright retries it on its own once GitHub answers (1 of 3 retries used). Retry now runs that retry yourself.");
     expect(l6?.getByTestId("lanes-network-error").textContent).toBe(`Loomwright: ${ERR}`);
     expect(l7?.getByTestId("lanes-network-said").textContent).toBe("L7 stopped: network — GitHub could not be reached (pr-claim.sh renew-if-due), and all 3 of Loomwright's retries are used, so it will not retry on its own. Retry once GitHub is reachable again.");
@@ -997,7 +1010,7 @@ describe("a stalled lane (D123)", () => {
       return body.lane === "L6" ? ok({ ok: true, line: "lane-launch: launched L6 (pid 9101, session s) resume" }) : refused(409, "lane_launch_held", "L7 was not retried: Loomwright held the launch (HELD — L7 — memory_pressure). Try again once it clears.");
     });
     render(<LanesTab {...props(fake.bridge, { run: RUN })} />);
-    const [l6, l7] = (await screen.findAllByTestId("lanes-lane")).map((b) => within(b));
+    const [l6, l7] = byLaneNumber(await screen.findAllByTestId("lanes-lane")).map((b) => within(b));
     fireEvent.click(l6?.getByTestId("lanes-network-retry-go") as HTMLElement);
     await waitFor(() => expect(l6?.getByTestId("lanes-network-retry-said").textContent).toBe("L6 is retrying: Loomwright retook its PR and is re-running its review drain (lane-launch: launched L6 (pid 9101, session s) resume)."));
     expect((l6?.getByTestId("lanes-network-retry-go") as HTMLButtonElement).disabled).toBe(true);
@@ -1026,7 +1039,7 @@ describe("a stalled lane (D123)", () => {
       }),
     );
     render(<LanesTab {...props(fake.bridge, { run: RUN })} />);
-    const [l9, l10, l11] = (await screen.findAllByTestId("lanes-lane")).map((b) => within(b));
+    const [l9, l10, l11] = byLaneNumber(await screen.findAllByTestId("lanes-lane")).map((b) => within(b));
     expect(l9?.getByTestId("lanes-recheck-why").textContent).toBe("Its PR changed since it parked (was 9484f12, now 1f0c2d3). Re-check runs Loomwright's review on the new version; it never merges.");
     expect(l9?.getByTestId("lanes-recheck-go").textContent).toBe("Re-check this PR");
     expect(l10?.queryByTestId("lanes-recheck-go")).toBeNull();
@@ -1049,7 +1062,7 @@ describe("a stalled lane (D123)", () => {
         : refused(409, "head_unchanged", "L12's PR is still at 9484f12, the version it parked on; there is nothing new to re-check");
     });
     render(<LanesTab {...props(fake.bridge, { run: RUN })} />);
-    const [l9, l12] = (await screen.findAllByTestId("lanes-lane")).map((b) => within(b));
+    const [l9, l12] = byLaneNumber(await screen.findAllByTestId("lanes-lane")).map((b) => within(b));
     fireEvent.click(l9?.getByTestId("lanes-recheck-go") as HTMLElement);
     fireEvent.click(l9?.getByTestId("lanes-recheck-go") as HTMLElement);
     await waitFor(() => expect(l9?.getByTestId("lanes-recheck-said").textContent).toBe("L9 is being re-checked: Loomwright is reviewing 1f0c2d3 and parks it again for your merge when it is done (lane-launch: launched L9 (pid 9101, session s) resume)."));
@@ -1075,7 +1088,7 @@ describe("a stalled lane (D123)", () => {
       }),
     );
     render(<LanesTab {...props(fake.bridge, { run: RUN })} />);
-    const [l9, l12] = (await screen.findAllByTestId("lanes-lane")).map((b) => within(b));
+    const [l9, l12] = byLaneNumber(await screen.findAllByTestId("lanes-lane")).map((b) => within(b));
     expect(l9?.getByTestId("lanes-recheck-last").textContent).toMatch(/^You re-checked L9's PR at .+ \(9484f12 → 1f0c2d3\): Loomwright started its review on the new version\.$/);
     expect(l12?.getByTestId("lanes-recheck-last").textContent).toMatch(/^Your re-check of L12's PR at .+ \(9484f12 → 1f0c2d3\) did not start: L12 was not re-checked: Loomwright held the launch/);
   });
@@ -1091,7 +1104,7 @@ describe("a stalled lane (D123)", () => {
       return ok({ ok: true, line: "lane-launch: launched L7 (pid 9001)" });
     });
     render(<LanesTab {...props(fake.bridge, { run: RUN })} />);
-    const block = within((await screen.findAllByTestId("lanes-lane"))[0] as HTMLElement);
+    const block = within(byLaneNumber(await screen.findAllByTestId("lanes-lane"))[0] as HTMLElement);
     expect(block.getByTestId("lanes-optout-owner-only").textContent).toBe("Only you answer this: the Manager never does. Relaunching with the opt-out runs this lane once with the test-integrity guard off. Its later launches run with the guard on.");
     fireEvent.click(block.getByText("Relaunch with the opt-out"));
     await waitFor(() => expect(fake.requestsTo("POST /loomwright/workspaces/:id/lanes/answer")).toHaveLength(1));
@@ -1103,7 +1116,7 @@ describe("a stalled lane (D123)", () => {
       ok({ workspace_id: 5, run: page({ lanes: [lane({ lane: "L7", guard_off: { at: "2026-12-19T09:30:00Z", by: "owner", form: "aut_optout", kept: true } })] }) }),
     );
     render(<LanesTab {...props(fake.bridge, { run: RUN })} />);
-    const block = within((await screen.findAllByTestId("lanes-lane"))[0] as HTMLElement);
+    const block = within(byLaneNumber(await screen.findAllByTestId("lanes-lane"))[0] as HTMLElement);
     expect(block.queryByTestId("lanes-optout-owner-only")).toBeNull();
     expect(block.getByTestId("lanes-guard-off-note").textContent).toMatch(/^You chose at .+ to relaunch L7 once with the test-integrity guard off\. Loomwright kept the answer and relaunches it that way when the run's load allows\. Its later resumes run with the guard on\.$/);
   });
@@ -1115,7 +1128,7 @@ describe("a stalled lane (D123)", () => {
     );
     fake.route("POST /loomwright/workspaces/:id/lanes/continue", () => refused(409, "coordinator_live", "the run's coordinator (session 716) is working now; it reconciles L22 itself"));
     render(<LanesTab {...props(fake.bridge, { run: RUN })} />);
-    const [l21, l22] = (await screen.findAllByTestId("lanes-lane")).map((e) => within(e));
+    const [l21, l22] = byLaneNumber(await screen.findAllByTestId("lanes-lane")).map((e) => within(e));
     expect((l21?.getByTestId("lanes-continue-button") as HTMLButtonElement).disabled).toBe(true);
     expect(l21?.getByTestId("lanes-continue-why").textContent).toBe("A resume of this run is queued; it picks this lane up.");
     fireEvent.click(l22?.getByTestId("lanes-continue-button") as HTMLElement);
@@ -1149,7 +1162,7 @@ describe("a lane that waits on purpose (D149)", () => {
       ok({ workspace_id: 5, run: page({ lanes: [lane({ lane: "L1", state: "running" }), lane({ lane: "L3", state: "scope_hold", waiting_for: words })] }) }),
     );
     render(<LanesTab {...props(fake.bridge, { run: RUN })} />);
-    const blocks = await screen.findAllByTestId("lanes-lane");
+    const blocks = byLaneNumber(await screen.findAllByTestId("lanes-lane"));
     const l3 = blocks.find((b) => b.textContent?.includes("L3")) as HTMLElement;
     const l1 = blocks.find((b) => b !== l3) as HTMLElement;
     expect(within(l3).getByTestId("lanes-waiting-for").textContent).toBe(`Waiting on purpose for ${words}. The stuck-lane watchdog leaves it alone.`);
@@ -1182,7 +1195,7 @@ describe("a lane whose work finished and that waits only for its close-out (D168
     const fake = fakeBridge();
     fake.route("GET /loomwright/workspaces/:id/lanes/:run_id", () => ok({ workspace_id: 5, run: page({ lanes: [l8()] }) }));
     render(<LanesTab {...props(fake.bridge, { run: RUN })} />);
-    const row = (await screen.findAllByTestId("lanes-lane"))[0] as HTMLElement;
+    const row = byLaneNumber(await screen.findAllByTestId("lanes-lane"))[0] as HTMLElement;
     expect(row.dataset.state).toBe("closing");
     expect(row.dataset.collapsed).toBe("true");
     const block = within(row);
@@ -1200,7 +1213,7 @@ describe("a lane whose work finished and that waits only for its close-out (D168
     const fake = fakeBridge();
     fake.route("GET /loomwright/workspaces/:id/lanes/:run_id", () => ok({ workspace_id: 5, run: page({ lanes: [l8({ pr: null })] }) }));
     render(<LanesTab {...props(fake.bridge, { run: RUN })} />);
-    const block = within((await screen.findAllByTestId("lanes-lane"))[0] as HTMLElement);
+    const block = within(byLaneNumber(await screen.findAllByTestId("lanes-lane"))[0] as HTMLElement);
     expect(block.getByText("finished — Loomwright is closing it out")).toBeTruthy();
   });
 
@@ -1259,5 +1272,108 @@ describe("D175: a live per-PR run's lanes at once", () => {
     expect(lanesAtOnceSaid({ kind: "ok", status: 200, body: { ...body, effect: "unchanged", from: null, to: 5 } }).text).toBe("The run already runs 5 lanes at once; nothing changed.");
     expect(lanesAtOnceLastText({ at: "2026-12-22T10:40:00Z", ok: true, from: 5, to: 7, said: "l" })).toMatch(/^You changed this run to 7 lanes at once at .+ \(was 5\)\.$/);
     expect(lanesAtOnceLastText({ at: "2026-12-22T10:40:00Z", ok: false, from: null, to: 7, said: "Loomwright refused (run_busy)." })).toMatch(/didn't happen: Loomwright refused \(run_busy\)\.$/);
+  });
+});
+
+// 2026-12-23 (owner): the live run had 24 lanes, its 3 working ones at the bottom under 16 done and 5 abandoned.
+describe("the lane list's sort and folds (2026-12-23)", () => {
+  const q = { lane: "L4", tool_use_id: "toolu_4", question: "Keep it?", header: null, options: ["Keep"], asked_at: null };
+  const run24 = () =>
+    page({
+      counts: { total: 6, running: 2, waiting: 1, done: 2, abandoned: 1, stopped: 0 },
+      lanes: [
+        lane({ lane: "L1", kernel_state: "done", state: "removed", pr_state: "MERGED", tell: "closed", item: ".supervisor/requirements/2026-11-13-220042-park-notices-say-why.md" }),
+        lane({ lane: "L2", kernel_state: "abandoned", state: "abandoned", pr: null, pr_state: null, tell: "closed" }),
+        lane({ lane: "L3", kernel_state: "running", item: ".supervisor/requirements/archive-approved/01-drain-refuses-to-heal.md" }),
+        lane({ lane: "L4", kernel_state: "awaiting_input", state: "awaiting_input", questions: [q], tell: "waiting_question" }),
+        lane({ lane: "L5", kernel_state: "done", state: "removed", pr_state: "MERGED", tell: "closed" }),
+        lane({ lane: "L6", kernel_state: "running" }),
+      ],
+    });
+  const order = () => screen.getAllByTestId("lanes-lane").map((b) => b.dataset.lane);
+  const folded = () => screen.getAllByTestId("lanes-lane").map((b) => [b.dataset.lane, b.dataset.collapsed === "true"]);
+  const open24 = async () => {
+    const fake = fakeBridge();
+    fake.route("GET /loomwright/workspaces/:id/lanes/:run_id", () => ok({ workspace_id: 5, run: run24() }));
+    render(<LanesTab {...props(fake.bridge, { run: RUN })} />);
+    await screen.findAllByTestId("lanes-lane");
+    return fake;
+  };
+
+  it("sortLanes: Working first puts what waits on you, then what runs, then done, then abandoned, newest first within each", () => {
+    const ids = (sort: LaneSort) => sortLanes(run24().lanes, sort).map((l) => l.lane);
+    expect(ids("working")).toEqual(["L4", "L6", "L3", "L5", "L1", "L2"]);
+    expect(ids("newest")).toEqual(["L6", "L5", "L4", "L3", "L2", "L1"]);
+    expect(ids("oldest")).toEqual(["L1", "L2", "L3", "L4", "L5", "L6"]);
+    // L10 is newer than L9 (by number, never by text).
+    expect(sortLanes([lane({ lane: "L9" }), lane({ lane: "L10" })], "newest").map((l) => l.lane)).toEqual(["L10", "L9"]);
+    // A stalled lane waits on the owner (Continue), so it leads.
+    expect(sortLanes([lane({ lane: "L1" }), lane({ lane: "L2", kernel_state: "stopped", state: "stalled" })], "working").map((l) => l.lane)).toEqual(["L2", "L1"]);
+  });
+
+  it("the page opens on Working first, and the Sort control reorders the list", async () => {
+    await open24();
+    expect((screen.getByTestId("lanes-sort") as HTMLSelectElement).value).toBe("working");
+    expect(order()).toEqual(["L4", "L6", "L3", "L5", "L1", "L2"]);
+    fireEvent.change(screen.getByTestId("lanes-sort"), { target: { value: "oldest" } });
+    expect(order()).toEqual(["L1", "L2", "L3", "L4", "L5", "L6"]);
+    fireEvent.change(screen.getByTestId("lanes-sort"), { target: { value: "newest" } });
+    expect(order()).toEqual(["L6", "L5", "L4", "L3", "L2", "L1"]);
+  });
+
+  it("done and abandoned lanes start folded, working and waiting ones open; each folds on its own and Expand all / Collapse all act on every lane", async () => {
+    await open24();
+    expect(folded()).toEqual([
+      ["L4", false],
+      ["L6", false],
+      ["L3", false],
+      ["L5", true],
+      ["L1", true],
+      ["L2", true],
+    ]);
+    // A folded lane is one row: lane, state, short title, PR. No steps, no log, no note box.
+    const l1 = within(screen.getAllByTestId("lanes-lane")[4] as HTMLElement);
+    expect(l1.getByTestId("lanes-title").textContent).toBe("Park notices say why");
+    expect(l1.queryByTestId("lanes-progress")).toBeNull();
+    // An open running lane's row carries its step and Stop.
+    const l3 = within(screen.getAllByTestId("lanes-lane")[2] as HTMLElement);
+    expect(within(l3.getByTestId("lanes-lane-summary")).getByTestId("lanes-row-step").textContent).toBe("● Plan");
+    expect(within(l3.getByTestId("lanes-lane-summary")).getByTestId("lanes-stop")).toBeTruthy();
+    expect(l3.getByTestId("lanes-title").textContent).toBe("Drain refuses to heal");
+    // The owner folds a running lane.
+    fireEvent.click(l3.getByRole("button", { name: "Hide L3 in full" }));
+    expect(folded().find(([l]) => l === "L3")?.[1]).toBe(true);
+    fireEvent.click(screen.getByTestId("lanes-expand-all"));
+    expect(folded().every(([, f]) => f === false)).toBe(true);
+    fireEvent.click(screen.getByTestId("lanes-collapse-all"));
+    expect(folded().every(([, f]) => f === true)).toBe(true);
+  });
+
+  it("the head is one line of counts, tokens and lanes at once; the pool, coordinator and merge check fold behind Run details", async () => {
+    await open24();
+    expect(screen.getAllByTestId("lanes-count").map((c) => c.textContent)).toEqual(["2 running", "1 waiting on you", "2 done", "1 abandoned"]);
+    expect(screen.getByTestId("lanes-total-tokens").textContent).toBe("9,000 tokens");
+    const details = screen.getByTestId("lanes-details") as HTMLDetailsElement;
+    expect(details.open).toBe(false);
+  });
+
+  it("what waits on you heads the page whatever the sort or folds, and Show opens that lane", async () => {
+    await open24();
+    const needs = screen.getByTestId("lanes-needs-you");
+    expect(within(needs).getAllByTestId("lanes-needs-you-lane").map((r) => r.textContent?.replace(/Show L\d+$/, ""))).toEqual(["L4 asks you a question · A"]);
+    fireEvent.click(screen.getByTestId("lanes-collapse-all"));
+    fireEvent.change(screen.getByTestId("lanes-sort"), { target: { value: "oldest" } });
+    expect(screen.getByTestId("lanes-needs-you")).toBeTruthy();
+    fireEvent.click(within(needs).getByRole("button", { name: "Show L4" }));
+    expect(folded().find(([l]) => l === "L4")?.[1]).toBe(false);
+  });
+
+  it("laneItemTitle drops the folder, date stamp or list number and the extension; compactCount shortens big counts", () => {
+    expect(laneItemTitle(".supervisor/requirements/archive-approved/09-headless-runs-end-with-a-named-outcome.md")).toBe("Headless runs end with a named outcome");
+    expect(laneItemTitle(".supervisor/requirements/2026-12-06-090001-review-loop-honours-the-repos-routing.md")).toBe("Review loop honours the repos routing");
+    expect(laneItemTitle("plain.md")).toBe("Plain");
+    expect(compactCount(101_660_119)).toBe("101.7M");
+    expect(compactCount(9_000)).toBe("9,000");
+    expect(compactCount(45_000)).toBe("45K");
   });
 });
