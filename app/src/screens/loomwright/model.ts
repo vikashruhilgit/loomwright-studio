@@ -230,11 +230,24 @@ export function overviewRank(row: Pick<LoomwrightWorkspaceOverview, "signals">):
   return 2;
 }
 
-/** The overview's rows: `blocked` first, then `attention`, then the rest, each band in the kernel's order. */
-export function sortOverview<T extends Pick<LoomwrightWorkspaceOverview, "signals">>(rows: readonly T[]): T[] {
+/**
+ * 2026-12-23 (owner): whether a Loomwright run is running in the workspace now: the kernel's `state` is `live` (a run
+ * file reading `running`, a held run lock, or lanes in flight). A non-empty `run_ids` always comes with `live`.
+ */
+export function runsNow(row: { readonly running?: LoomwrightWorkspaceOverview["running"] | undefined }): boolean {
+  const lw = row.running?.loomwright;
+  if (lw === undefined || "error" in lw) return false;
+  return lw.state === "live";
+}
+
+/**
+ * The overview's rows: a workspace with a running run first (2026-12-23, owner), then by signals (`blocked`, then
+ * `attention`, then the rest), each band in the kernel's order.
+ */
+export function sortOverview<T extends Pick<LoomwrightWorkspaceOverview, "signals"> & { readonly running?: LoomwrightWorkspaceOverview["running"] | undefined }>(rows: readonly T[]): T[] {
   return rows
-    .map((row, index) => ({ row, index, rank: overviewRank(row) }))
-    .sort((a, b) => a.rank - b.rank || a.index - b.index)
+    .map((row, index) => ({ row, index, live: runsNow(row) ? 0 : 1, rank: overviewRank(row) }))
+    .sort((a, b) => a.live - b.live || a.rank - b.rank || a.index - b.index)
     .map((r) => r.row);
 }
 

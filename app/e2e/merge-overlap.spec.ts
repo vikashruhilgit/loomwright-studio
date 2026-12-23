@@ -217,6 +217,9 @@ test("Lanes without GitHub: the open PRs can't be read, the files still show", a
   const page = await open(`#/loomwright/1/lanes?run=${RUN}`, { "GET /loomwright/workspaces/:id/merge-overlap": ok({ workspace_id: 1, run_id: RUN, overlap: view(true), reading: false }) });
   await expect(page.getByTestId("lanes-overlap-summary")).toHaveText("Merges into the base: GitHub isn't connected in Studio, so the open PRs into the base can't be read.");
   await expect(page.getByTestId("lanes-files")).toHaveCount(2);
+  // The merge check sits in the closed Run details fold; open it so the element screenshot has something to show.
+  await page.getByTestId("lanes-details").locator("summary").click();
+  await expect(page.getByTestId("lanes-overlap")).toBeVisible();
   await screenshots(page, "lanes-no-github", testInfo, "lanes-overlap");
 });
 

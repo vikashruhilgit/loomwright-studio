@@ -311,3 +311,39 @@ describe("untrusted text", () => {
     expect(hrefs.some((h) => h.includes("evil"))).toBe(false);
   });
 });
+
+// 2026-12-23 (owner): a running parallel run's card links to its Lanes tab, opened on the working lanes; a workspace
+// with a running run leads the list.
+describe("the overview's running runs (2026-12-23)", () => {
+  const live = (ids: readonly string[]) => ({ loomwright: { state: "live" as const, run_ids: ids }, sessions: [] });
+  const lanesOf = (fake: FakeBridge, runs: readonly { readonly parent_run_id: string; readonly settled: boolean; readonly questions?: number }[]) =>
+    fake.route("GET /loomwright/workspaces/:id/lanes", (req) =>
+      ok({
+        workspace_id: Number(req.params?.id),
+        runs: runs.map((r, i) => ({ lane_run: i + 1, parent_run_id: r.parent_run_id, coordinator_session: 1, agent: "lw-manager", settled: r.settled, coordinator_tokens: 0, lane_tokens: 0, lanes: [{ lane: "L1", item: null, state: "running", reason: null, pr: null, questions: r.questions ?? 0, counted_tokens: 0, partial: false }], questions: [], read_error: null, not_cli_login: [], last_stop: null })),
+      }),
+    );
+
+  it("a workspace with a running run is listed first, ahead of one with signals", async () => {
+    const fake = kernel(() => [row(1, { signals: [signal("s", { severity: "blocked" })] }), row(2), row(3, { running: live(["automate-2026-12-17-202218"]) })]);
+    const rows = await open(fake);
+    expect(rows.map((r) => r.getAttribute("data-id"))).toEqual(["3", "1", "2"]);
+  });
+
+  it("a running parallel run has a Lanes link to its Lanes tab, focused on the working lanes; a sequential run has none", async () => {
+    const fake = kernel(() => [row(1, { running: live(["automate-2026-12-17-202218", "automate-2026-12-18-101010"]) })]);
+    lanesOf(fake, [
+      { parent_run_id: "automate-2026-12-17-202218", settled: false, questions: 1 },
+      { parent_run_id: "automate-2026-12-01-000000", settled: true },
+    ]);
+    await open(fake);
+    const link = await screen.findByTestId("loomwright-running-lanes-link");
+    expect(link.getAttribute("href")).toBe("#/loomwright/1/lanes?run=automate-2026-12-17-202218&focus=working");
+    expect(link.textContent).toBe("Lanes · a question waits");
+    // One link: the second run is not a parallel run the kernel lists.
+    expect(screen.getAllByTestId("loomwright-running-lanes-link")).toHaveLength(1);
+    const runs = screen.getAllByTestId("loomwright-running-run");
+    expect(within(runs[0] as HTMLElement).queryByTestId("loomwright-running-lanes-link")).not.toBeNull();
+    expect(within(runs[1] as HTMLElement).queryByTestId("loomwright-running-lanes-link")).toBeNull();
+  });
+});

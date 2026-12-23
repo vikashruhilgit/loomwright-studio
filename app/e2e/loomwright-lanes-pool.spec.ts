@@ -175,10 +175,11 @@ test("Lanes, per-PR run: running K of N with each free slot's reason, who acts n
   const lanes = page.getByTestId("lanes-lane");
   await expect(lanes).toHaveCount(3);
   await expect(page.getByTestId("lanes-wave")).toHaveCount(0);
-  await expect(lanes.nth(0).getByTestId("lanes-next")).toHaveText("The lane: it is working");
-  await expect(lanes.nth(1).getByTestId("lanes-next")).toHaveAttribute("data-who", "owner");
-  await lanes.nth(2).getByRole("button", { name: "Show L3 in full" }).click();
-  await expect(lanes.nth(2).getByTestId("lanes-next")).toHaveText("Loomwright's coordinator: it closes the lane out and fills the free slot");
+  const lane = (name: string) => page.locator(`[data-testid="lanes-lane"][data-lane="${name}"]`);
+  await expect(lane("L1").getByTestId("lanes-next")).toHaveText("The lane: it is working");
+  await expect(lane("L2").getByTestId("lanes-next")).toHaveAttribute("data-who", "owner");
+  await lane("L3").getByRole("button", { name: "Show L3 in full" }).click();
+  await expect(lane("L3").getByTestId("lanes-next")).toHaveText("Loomwright's coordinator: it closes the lane out and fills the free slot");
   await expect(page.getByText(/being worked now/)).toHaveCount(0);
   await screenshots(page, "per-pr", testInfo);
 });
@@ -186,10 +187,12 @@ test("Lanes, per-PR run: running K of N with each free slot's reason, who acts n
 test("Lanes, wave run: the wave line stays, without 'being worked now', and no count Loomwright did not give", async ({}, testInfo) => {
   const page = await open(waveRun);
   const lanes = page.getByTestId("lanes-lane");
+  const l1 = page.locator('[data-testid="lanes-lane"][data-lane="L1"]');
+  const l2 = page.locator('[data-testid="lanes-lane"][data-lane="L2"]');
   await expect(lanes).toHaveCount(2);
-  await expect(lanes.nth(0).getByTestId("lanes-wave")).toContainText("Wave 1 (open)", { useInnerText: true });
-  await expect(lanes.nth(1).getByTestId("lanes-wave")).toHaveText("Wave 2, whose PR is not built yet");
-  await expect(lanes.nth(0).getByTestId("lanes-next")).toHaveText("Loomwright's coordinator: it builds the wave PR once the wave's lanes are ready");
+  await expect(l1.getByTestId("lanes-wave")).toContainText("Wave 1 (open)", { useInnerText: true });
+  await expect(l2.getByTestId("lanes-wave")).toHaveText("Wave 2, whose PR is not built yet");
+  await expect(l1.getByTestId("lanes-next")).toHaveText("Loomwright's coordinator: it builds the wave PR once the wave's lanes are ready");
   await expect(page.getByTestId("lanes-pool")).toHaveCount(0);
   await expect(page.getByText(/being worked now/)).toHaveCount(0);
   await screenshots(page, "wave", testInfo);

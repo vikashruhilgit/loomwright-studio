@@ -1163,7 +1163,160 @@ a.loomwright-item-main:focus-visible {
 .lanes-progress-line[data-kind="error"] {
   color: var(--danger);
 }
-/* A completed lane, one line until the owner opens it. */
+/* 2026-12-23 (owner): the run's one-line head: run id, counts, tokens, lanes at once, and Refresh at the end. */
+.lanes-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-4);
+  min-width: 0;
+}
+.lanes-head > :last-child {
+  margin-left: auto;
+}
+.lanes-head-run {
+  color: var(--ink);
+}
+.lanes-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--ink-secondary);
+}
+.lanes-counts strong {
+  color: var(--ink);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.lanes-counts > li[data-kind="running"]:not([data-zero]) strong {
+  color: var(--accent);
+}
+.lanes-counts > li[data-kind="waiting"]:not([data-zero]),
+.lanes-counts > li[data-kind="waiting"]:not([data-zero]) strong {
+  color: var(--attention);
+}
+.lanes-counts > li[data-zero] {
+  color: var(--ink-tertiary);
+}
+.lanes-counts > li[data-zero] strong {
+  color: inherit;
+  font-weight: inherit;
+}
+/* What waits on the owner: always at the top, whatever the sort or the folds. */
+.lanes-needs {
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--attention-soft);
+}
+.lanes-needs-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.lanes-needs-row {
+  display: grid;
+  grid-template-columns: 8px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-3);
+}
+.lanes-needs-mark {
+  width: 8px;
+  height: 8px;
+  border-radius: var(--radius-full);
+  background: var(--attention);
+}
+/* The rest of the run (pool, slots, lanes at once, a coordinator not awaiting a reply, merge check), folded by default. */
+.lanes-details > summary .loomwright-chevron {
+  width: 12px;
+  height: 12px;
+  align-self: center;
+}
+.lanes-details[open] > summary .loomwright-chevron {
+  transform: rotate(90deg);
+}
+.lanes-details-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  margin-top: var(--space-3);
+  padding-left: var(--space-5);
+}
+.lanes-list-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  scroll-margin-top: var(--space-4);
+}
+.lanes-list-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+.lanes-list-bar > select.lanes-sort {
+  width: auto;
+  min-width: 10rem;
+}
+.lanes-list-bar-end {
+  display: inline-flex;
+  gap: var(--space-1);
+  margin-left: auto;
+}
+.lanes-list {
+  gap: var(--space-2);
+}
+/* One lane: one row (lane, state, title, step, elapsed, PR, Stop), and its full block when open. */
+.lanes-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  min-width: 0;
+}
+.lanes-row-name {
+  flex: none;
+  margin: 0;
+  font-size: var(--type-body-size);
+  line-height: var(--type-body-line);
+  font-weight: 600;
+}
+.lanes-row-title {
+  flex: 1 1 14rem;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink);
+}
+.lanes-row-meta {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2) var(--space-3);
+  margin-left: auto;
+}
+.lanes-row-elapsed {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.lanes-row-pr {
+  white-space: nowrap;
+}
+.lanes-lane-where {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+  margin: 0;
+}
+/* A folded lane: its row only. */
 .lanes-lane-collapsed {
   padding-block: var(--space-2);
 }
@@ -1863,6 +2016,14 @@ a.loomwright-item-main:focus-visible {
 .loomwright-ws-open:hover {
   text-decoration: underline;
   text-underline-offset: 2px;
+}
+/* 2026-12-23: a running parallel run's Lanes link sits at the end of its Running now line. */
+.loomwright-ws-lanes-link {
+  margin-left: auto;
+  align-self: center;
+}
+.loomwright-ws-lanes-asks {
+  color: var(--attention);
 }
 .loomwright-ws-arrow {
   flex: none;

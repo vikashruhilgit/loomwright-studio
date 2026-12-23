@@ -10,6 +10,10 @@ import { LanesTab } from "./LanesTab";
 import { MergeApprovalCard } from "../approvals/MergeApprovalCard";
 import { OverlapRow, cardLaneLine, conflictWords, pathList, prLaneLine } from "./MergeOverlap";
 
+/** The lane blocks by lane number (L1, L2, …): the page lists them in its own sort (Working first by default). */
+const byLaneNumber = (blocks: HTMLElement[]): HTMLElement[] => [...blocks].sort((a, b) => Number((a.dataset.lane ?? "").slice(1)) - Number((b.dataset.lane ?? "").slice(1)));
+
+
 afterEach(cleanup);
 
 const RUN = "automate-2026-12-09-005520";
@@ -189,7 +193,7 @@ describe("the Lanes page's merge overlap", () => {
     const asked = mount(view());
     await waitFor(() => expect(screen.getAllByTestId("lanes-files")).toHaveLength(2));
     expect(asked[0]).toEqual({ run: RUN });
-    const [l6, l7] = screen.getAllByTestId("lanes-lane").map((b) => within(b));
+    const [l6, l7] = byLaneNumber(screen.getAllByTestId("lanes-lane")).map((b) => within(b));
     expect(l6!.getByTestId("lanes-files-declared").textContent).toBe("Plans 5 files: a.sh, b.sh, c.sh, d.sh, e.sh");
     expect(l6!.getByTestId("lanes-files-changed").textContent).toBe("Has changed 1 file: a.sh");
     expect(l6!.getByTestId("lanes-overlap-pr").textContent).toBe("PR #1157 (not in this wave) shares 4 files with L6: a.sh, b.sh, c.sh, d.sh, conflict: simple (1 file, 2 hunks, largest 5 lines)");
