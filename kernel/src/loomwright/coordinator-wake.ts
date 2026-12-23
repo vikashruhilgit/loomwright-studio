@@ -91,6 +91,8 @@ import type { LaneRunRow } from "./lane-watch.js";
 import { NOT_MISTAKE_DENY_REASONS } from "../brain/studio-view.js";
 import { isSlotHold } from "../automate/lane-slots.js";
 import { holderAlive } from "./run-lock.js";
+import { COORDINATOR_WAKE_HELD_EVENT, COORDINATOR_WAKE_HELD_RELEASED_EVENT, heldMerges, heldPrOf, isLegacyQuestionHold, isQuestionHold, mootHeld, questionOpen } from "./held-merge.js";
+import type { HeldMerge } from "./held-merge.js";
 import { firstLine, isLaneName, laneScriptOf, parentRunFileOf, runScript } from "./lanes.js";
 import type { PsRead } from "./lanes.js";
 import type { ScriptRun } from "./lanes.js";
@@ -147,6 +149,8 @@ export interface WakeDocLane {
   readonly path?: string | null;
   /** D159: the lane's Queue item, so the refill watch knows which items hold a lane; absent in fixtures that predate it. */
   readonly item?: string | null;
+  /** D180: how many unanswered questions the lane holds (`questions`), absent when none or unread. */
+  readonly questions?: number;
 }
 
 /** What the wake reads from `lane-status --json`. */
@@ -185,7 +189,7 @@ export function parseWakeDoc(out: string): WakeDoc | undefined {
     // Loomwright's fail-safe read is `unknown`; an unreadable state is one too, and wakes (toward a wake, as lane-wait).
     const state = oneLine(r.state, 60) ?? "unknown";
     // D119: the kernel's own slot hold (its reason is the slot marker) is the kernel's to release, not the coordinator's.
-    lanes.push({ lane: r.lane, state: state === "held_for_load" && isSlotHold(r.hold) ? LANE_SLOT_HELD_STATE : state, pr: pullUrlOf(r.pr), ...optional("scope_wait", scopeWaitOf(r.scope_wait)), ...optional("path", lanePathOf(r.path)), ...optional("item", oneLine(r.item, 500)) });
+    lanes.push({ lane: r.lane, state: state === "held_for_load" && isSlotHold(r.hold) ? LANE_SLOT_HELD_STATE : state, pr: pullUrlOf(r.pr), ...optional("scope_wait", scopeWaitOf(r.scope_wait)), ...optional("path", lanePathOf(r.path)), ...optional("item", oneLine(r.item, 500)), ...optional("questions", Array.isArray(r.questions) && r.questions.length > 0 ? r.questions.length : null) });
   }
   const waves: { pr: string; state: string | null; lanes: string[] }[] = [];
   for (const raw of Array.isArray(d.waves) ? d.waves : []) {
@@ -341,9 +345,14 @@ export const FIRE_RETRY_MS = 300_000;
  * could not be run (nothing recorded; the next pass fires again).
  */
 export type MergeDecision =
-  | { readonly kind: "resumed"; readonly lines: readonly string[] }
-  | { readonly kind: "held"; readonly wave: string; readonly lanes: readonly string[]; readonly lines: readonly string[] }
+  | { readonly kind: "resumed"; readonly lines: readonly string[]; readonly retried?: readonly string[] }
+  | { readonly kind: "held"; readonly wave: string; readonly lanes: readonly string[]; readonly lines: readonly string[]; readonly pr: string; readonly question?: true; readonly retried?: readonly string[] }
   | { readonly kind: "failed"; readonly why: string };
+// D180: `retried` names the held merge keys a fire was given again (`./held-merge.ts`), and `question` a hold for an
+// open owner question, which the kernel keeps instead of recording as handled.
+
+/** D180: the plain reason of a merge key that waited for an owner question, the kernel's own words. */
+const HELD_REASON = " (held while a question to the owner was open)";
 
 /** A key a merged wave carries: the wave's own and its lanes' `merged` states. */
 const isMergeKey = (k: string): boolean => k.startsWith("wave ") || / merged$/.test(k);
@@ -382,13 +391,15 @@ export function queuedLaunchOf(store: Store, runId: string, checkout: string): n
  */
 export function seenKeys(store: Store, laneRun: number): Set<string> {
   const rows = store
-    .prepare<[string, string, string, number], { kind: string; keys: string | null }>(
-      `SELECT kind, json_extract(payload_json, '$.keys') AS keys FROM events
+    .prepare<[string, string, string, number], { kind: string; keys: string | null; deferred_to: unknown; lines: string | null }>(
+      `SELECT kind, json_extract(payload_json, '$.keys') AS keys, json_extract(payload_json, '$.deferred_to') AS deferred_to, json_extract(payload_json, '$.lines') AS lines FROM events
         WHERE kind IN (?, ?, ?) AND json_valid(payload_json) AND json_extract(payload_json, '$.lane_run') = ? ORDER BY id`,
     )
     .all(COORDINATOR_WAKE_EVENT, COORDINATOR_WAKE_CLEARED_EVENT, COORDINATOR_WAKE_REARMED_EVENT, laneRun);
   const seen = new Set<string>();
   for (const row of rows) {
+    // D180: a pre-D180 record of a merge held for an open question woke no one; `./held-merge.ts` holds its keys.
+    if (row.kind === COORDINATOR_WAKE_EVENT && legacyHoldRow(row)) continue;
     let keys: unknown;
     try {
       keys = JSON.parse(row.keys ?? "[]");
@@ -409,22 +420,33 @@ export function seenKeys(store: Store, laneRun: number): Set<string> {
  */
 export function everWokenKeys(store: Store, laneRun: number, beforeId?: number): Set<string> {
   const rows = store
-    .prepare<[string, number, number], string | null>(
-      "SELECT json_extract(payload_json, '$.keys') FROM events WHERE kind = ? AND json_valid(payload_json) AND json_extract(payload_json, '$.lane_run') = ? AND id < ? ORDER BY id",
+    .prepare<[string, number, number], { keys: string | null; deferred_to: unknown; lines: string | null }>(
+      "SELECT json_extract(payload_json, '$.keys') AS keys, json_extract(payload_json, '$.deferred_to') AS deferred_to, json_extract(payload_json, '$.lines') AS lines FROM events WHERE kind = ? AND json_valid(payload_json) AND json_extract(payload_json, '$.lane_run') = ? AND id < ? ORDER BY id",
     )
-    .pluck()
     .all(COORDINATOR_WAKE_EVENT, laneRun, beforeId ?? Number.MAX_SAFE_INTEGER);
   const out = new Set<string>();
-  for (const raw of rows) {
+  for (const row of rows) {
+    // D180: a merge held for an open question was never woken for, so it is not spent (D106) until a wake carries it.
+    if (legacyHoldRow(row)) continue;
     let keys: unknown;
     try {
-      keys = JSON.parse(raw ?? "[]");
+      keys = JSON.parse(row.keys ?? "[]");
     } catch {
       continue;
     }
     if (Array.isArray(keys)) for (const k of keys) if (typeof k === "string") out.add(k);
   }
   return out;
+}
+
+/** D180: whether a `coordinator_wake` row (its `deferred_to` and `lines` columns) is a pre-D180 question hold. */
+function legacyHoldRow(row: { readonly deferred_to: unknown; readonly lines: string | null }): boolean {
+  if (row.deferred_to === null || row.deferred_to === undefined || row.lines === null) return false;
+  try {
+    return isLegacyQuestionHold({ deferred_to: row.deferred_to, lines: JSON.parse(row.lines) as unknown });
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -685,13 +707,25 @@ export function applyWake(store: Store, run: LaneRunRow, doc: WakeDoc, deps: Pic
     const seen = seenKeys(store, run.id);
     const cleared = [...seen].filter((k) => !keys.includes(k));
     if (cleared.length > 0) appendEvent(store, COORDINATOR_WAKE_CLEARED_EVENT, ref, { lane_run: run.id, parent_run_id: run.parent_run_id, keys: cleared }, at);
+    // D180: the merges kept for an owner question. One whose lane (or every lane of its wave) reads closed out
+    // (`removed`, `abandoned`) is released: the coordinator's closeout already ran. One merely absent from this read is
+    // kept (a read can drop an entry for a while, D106). The rest
+    // ride along on any wake this pass queues or joins (its session reconciles every lane), and are fired again once
+    // the question clears (`mergeDecision`). Never fresh keys of their own: they would wake outside the resumer's claim.
+    const heldNow = heldMerges(store, run.id);
+    const moot = heldNow.filter((h) => mootHeld(h, doc)).map((h) => h.key);
+    if (moot.length > 0) appendEvent(store, COORDINATOR_WAKE_HELD_RELEASED_EVENT, ref, { lane_run: run.id, parent_run_id: run.parent_run_id, keys: moot, why: "closed_out" }, at);
+    const pending = heldNow.map((h) => h.key).filter((k) => !moot.includes(k));
     const ever = everWokenKeys(store, run.id);
-    let fresh = keys.filter((k) => isFreshKey(k, seen, ever));
+    let fresh = keys.filter((k) => isFreshKey(k, seen, ever) && !pending.includes(k));
+    const retried = merge?.kind === "failed" ? undefined : merge?.retried;
     const queued = queuedLaunchOf(store, run.parent_run_id, run.checkout);
     // `wakeBlock` reads only, and nothing this pass writes before the second site changes what it reads: read it once.
     let blockRead: { readonly why: string | undefined } | undefined;
     const blockNow = (): string | undefined => (blockRead ??= { why: wakeBlock(store, run, doc, deps) }).why;
-    if (fresh.length === 0) {
+    // The kernel's own words for each key; a merge that waited for an owner question says so.
+    const reasonsOf = (ks: readonly string[], heldKeys: readonly string[]): string[] => ks.map((k) => `${wakeReasonsOf([k], doc)[0] ?? k}${heldKeys.includes(k) ? HELD_REASON : ""}`);
+    if (fresh.length === 0 && retried === undefined) {
       // D81: the keys were spent on a coordinator the kernel's own policy refused; a later kernel may wake it once more.
       // D108: never past a pending step-loop hold: a re-arm re-delivers keys already woken for (D101), so it is no news.
       const rearm = queued === undefined && blockNow() === undefined && stepLoopHold(store, run) === undefined ? policyRearm(store, run, doc, keys, deps) : undefined;
@@ -702,8 +736,10 @@ export function applyWake(store: Store, run: LaneRunRow, doc: WakeDoc, deps: Pic
     if (queued !== undefined) {
       // A resume of this run is already waiting: its session reconciles every lane at start, so it carries these too.
       // D124: through the supervisor, so its reasons reach that launch's note.
-      requestWake(store, run, { owner: "lane_watch", keys: fresh, reasons: wakeReasonsOf(fresh, doc), now: deps.now() });
-      return { lane_run: run.id, woke: false, why: `joined_queued: ${queued}`, keys: fresh };
+      const ride = pending.filter((k) => !fresh.includes(k));
+      const all = [...fresh, ...ride];
+      requestWake(store, run, { owner: "lane_watch", keys: all, reasons: reasonsOf(all, ride), now: deps.now() });
+      return { lane_run: run.id, woke: false, why: `joined_queued: ${queued}`, keys: all };
     }
     const block = blockNow();
     if (block !== undefined) {
@@ -716,6 +752,8 @@ export function applyWake(store: Store, run: LaneRunRow, doc: WakeDoc, deps: Pic
     // hold them back, nor `scopeHoldNotice`'s notice with them).
     let wakeKeys: readonly string[] = fresh;
     let notWoken: Omit<Extract<WakeOutcome, { woke: false }>, "lane_run"> | undefined;
+    // D180: the keys of a fresh merge held for an owner question this pass, with the hold's record.
+    let holdNow: { readonly keys: readonly string[]; readonly pr: string; readonly lines: readonly string[] } | undefined;
     if (merge?.kind === "failed") {
       wakeKeys = fresh.filter((k) => !isMergeKey(k));
       notWoken = { woke: false, why: `loomwright_resumer_failed: ${merge.why}`, keys: fresh };
@@ -723,30 +761,49 @@ export function applyWake(store: Store, run: LaneRunRow, doc: WakeDoc, deps: Pic
       // The holder is the kernel's own unused claim (its launcher was /usr/bin/true, so nothing drives the run): not
       // another resumer. Record nothing for the merge; once Loomwright's claim grace runs out, the next fire reclaims it.
       const own = ownClaim(merge.lines, deps.holderAlive ?? ((pid) => holderAlive(pid, null)));
+      // Its lanes' `merged` keys too, when the wave lists them; a wave that lists none credits every lane `merged`
+      // key (recording fewer would let a lane key wake a second coordinator beside the resumer that holds the run).
+      // Only the wave `fire` named: another wave merged in the same read is fired on its own.
+      const ofWave = (k: string): boolean => (merge.lanes.length === 0 ? true : merge.lanes.some((l) => k === `state ${l} merged`));
+      const handled = merge.retried ?? fresh.filter((k) => k === merge.wave || (isMergeKey(k) && !k.startsWith("wave ") && ofWave(k)));
+      wakeKeys = fresh.filter((k) => !isMergeKey(k));
       if (own !== undefined) {
-        wakeKeys = fresh.filter((k) => !isMergeKey(k));
         notWoken = { woke: false, why: `own_claim_grace: ${own}`, keys: [] };
+      } else if (merge.question === true) {
+        // D180: an open owner question hands the run to no one, and Loomwright keeps no held `wave_closed`: the kernel
+        // keeps the merge (a fire given again is already held) for the wake that carries it, at most once.
+        if (merge.retried === undefined) holdNow = { keys: handled, pr: merge.pr, lines: merge.lines };
+        notWoken = { woke: false, why: `loomwright_resumer_held_question: ${merge.lines[0] ?? "held"}`, keys: [] };
       } else {
         // Loomwright's resumer owns the wave close: its claim's holder (or the live driver) reconciles every lane. The
-        // merge keys are recorded as handled, so no later pass wakes a second coordinator for them. Only the wave `fire`
-        // named: another wave merged in the same read is fired on its own.
-        // Its lanes' `merged` keys too, when the wave lists them; a wave that lists none credits every lane `merged`
-        // key (recording fewer would let a lane key wake a second coordinator beside the resumer that holds the run).
-        const ofWave = (k: string): boolean => (merge.lanes.length === 0 ? true : merge.lanes.some((l) => k === `state ${l} merged`));
-        const handled = fresh.filter((k) => k === merge.wave || (isMergeKey(k) && !k.startsWith("wave ") && ofWave(k)));
+        // merge keys are recorded as handled, so no later pass wakes a second coordinator for them.
         appendEvent(store, COORDINATOR_WAKE_EVENT, ref, { lane_run: run.id, parent_run_id: run.parent_run_id, checkout: run.checkout, keys: handled, deferred_to: "loomwright_auto_resume", lines: merge.lines }, at);
-        wakeKeys = fresh.filter((k) => !isMergeKey(k));
         notWoken = { woke: false, why: `loomwright_resumer_held: ${merge.lines[0] ?? "held"}`, keys: handled };
       }
+    } else if (retried !== undefined) {
+      // D180: the resumer resumed the coordinator for a merge the kernel kept: it is this wake's own.
+      wakeKeys = [...fresh, ...retried.filter((k) => !fresh.includes(k))];
     }
-    if (wakeKeys.length === 0) return { lane_run: run.id, ...(notWoken ?? { woke: false, why: "nothing_new", keys: [] }) };
+    const recordHold = (): void => {
+      if (holdNow !== undefined) appendEvent(store, COORDINATOR_WAKE_HELD_EVENT, ref, { lane_run: run.id, parent_run_id: run.parent_run_id, checkout: run.checkout, keys: holdNow.keys, pr: holdNow.pr, lines: holdNow.lines }, at);
+    };
+    if (wakeKeys.length === 0) {
+      recordHold();
+      return { lane_run: run.id, ...(notWoken ?? { woke: false, why: "nothing_new", keys: [] }) };
+    }
+    // D180: a coordinator woken anyway reconciles every lane, so the merges kept for an owner question ride along.
+    const waited = [...pending, ...(holdNow?.keys ?? [])];
+    const ride = waited.filter((k) => !wakeKeys.includes(k));
+    const all = [...wakeKeys, ...ride];
     // D118: the wake carries its reason, the kernel's own words for each key (the woken session reads them too).
     // D124: the lane watch is the one owner of a lane or wave event; the supervisor queues it.
     // D123: a wake that includes a dead coordinator's key names that session, so the launch can say how it died.
-    const recovering = recovery !== undefined && recoveryKey !== undefined && wakeKeys.includes(recoveryKey);
-    const w = requestWake(store, run, { owner: "lane_watch", keys: wakeKeys, reasons: wakeReasonsOf(wakeKeys, doc), now: deps.now(), ...(merge?.kind === "resumed" ? { extra: { via: "loomwright_auto_resume", lines: merge.lines } } : {}), ...(recovering ? { opts: { wakeRecovery: recovery.session } } : {}) });
-    if (!w.woke) return { lane_run: run.id, woke: false, why: w.why === "joined" ? `joined_queued: ${w.queue_id}` : w.why, keys: wakeKeys };
-    return { lane_run: run.id, woke: true, queue_id: w.queue_id, keys: wakeKeys };
+    const recovering = recovery !== undefined && recoveryKey !== undefined && all.includes(recoveryKey);
+    const w = requestWake(store, run, { owner: "lane_watch", keys: all, reasons: reasonsOf(all, waited), now: deps.now(), ...(merge?.kind === "resumed" ? { extra: { via: "loomwright_auto_resume", lines: merge.lines } } : {}), ...(recovering ? { opts: { wakeRecovery: recovery.session } } : {}) });
+    // A wake refused (D162's limit, no kernel launch) recorded no key: a merge held this pass is still kept.
+    if (!w.woke && w.why !== "joined") recordHold();
+    if (!w.woke) return { lane_run: run.id, woke: false, why: w.why === "joined" ? `joined_queued: ${w.queue_id}` : w.why, keys: all };
+    return { lane_run: run.id, woke: true, queue_id: w.queue_id, keys: all };
   });
 }
 
@@ -812,8 +869,9 @@ function ownClaim(lines: readonly string[], alive: (pid: number) => boolean): st
  * `docs/evidence/auto-resume-wave-closed-fire-probe-2026-12-10.md`: probed where a scratch run could reach them, the rest
  * read from the script's source and listed there) that mean the run is in other hands: another
  * resumer's claim, another live driver, or a rule the owner set (`pause_after_wave`, `auto_resume: off`, a token ceiling,
- * an open owner question). Only these record the merge as handled. Every other answer, an unknown one included (a later
- * Loomwright's rewording), is retried: the kernel fails toward the wake, never toward silence.
+ * an open owner question). Only these record the merge as handled, except the open owner question (D180): it hands the
+ * run to no one, so `isQuestionHold` keeps the merge for a later wake (`./held-merge.ts`). Every other answer, an unknown
+ * one included (a later Loomwright's rewording), is retried: the kernel fails toward the wake, never toward silence.
  */
 const DEFERRING_HOLDS: readonly string[] = Object.freeze([
   "claimed by pid ",
@@ -856,7 +914,9 @@ const retryAfter = new WeakMap<Store, Map<string, number>>();
 async function mergeDecision(store: Store, r: LaneRunRow, doc: WakeDoc, install: string, deps: CoordinatorWakeDeps, run: ScriptRun): Promise<MergeDecision | undefined> {
   const seen = seenKeys(store, r.id);
   const ever = everWokenKeys(store, r.id);
-  const target = mergeTargetOf(doc, seen, ever);
+  // D180: a merge held for an open question is fired again only once no question reads open, and never as a fresh one.
+  const held = heldMerges(store, r.id).filter((h) => !mootHeld(h, doc));
+  const target = mergeTargetOf(doc, seen, ever, new Set(held.map((h) => h.key))) ?? heldTargetOf(held, doc);
   if (target === undefined || deps.envOf === undefined) return undefined;
   if (queuedLaunchOf(store, r.parent_run_id, r.checkout) !== undefined || wakeBlock(store, r, doc, deps) !== undefined) return undefined;
   const script = autoResumeScriptOf(install);
@@ -866,7 +926,11 @@ async function mergeDecision(store: Store, r: LaneRunRow, doc: WakeDoc, install:
   const slot = `${r.id} ${target.pr}`;
   const nowMs = deps.now().getTime();
   const wait = ledger.get(slot);
-  if (wait !== undefined && nowMs < wait) return { kind: "failed", why: `retry_wait: the last answer for ${target.pr} is retried after ${new Date(wait).toISOString()}` };
+  if (wait !== undefined && nowMs < wait) {
+    // A held merge's keys are not in this read's fresh keys, so there is nothing for a failure to hold back.
+    if (target.retried !== undefined) return undefined;
+    return { kind: "failed", why: `retry_wait: the last answer for ${target.pr} is retried after ${new Date(wait).toISOString()}` };
+  }
   const retry = (why: string): MergeDecision => {
     ledger.set(slot, nowMs + FIRE_RETRY_MS);
     return { kind: "failed", why };
@@ -883,8 +947,36 @@ async function mergeDecision(store: Store, r: LaneRunRow, doc: WakeDoc, install:
   const answer = fireAnswer(lines);
   // Not merged per the script's own PR read, lane status unreadable, an unknown line: retried, nothing recorded.
   if (answer === undefined) return retry(lines[0] ?? "no answer");
+  const retried = target.retried === undefined ? {} : { retried: target.retried };
+  if (answer === "held" && isQuestionHold(lines)) {
+    // D180: kept, and fired again once the question clears; no sooner than FIRE_RETRY_MS (each held fire writes Progress).
+    ledger.set(slot, nowMs + FIRE_RETRY_MS);
+    return { kind: "held", wave: target.key, lanes: target.lanes, lines, pr: target.pr, question: true, ...retried };
+  }
   ledger.delete(slot);
-  return answer === "resumed" ? { kind: "resumed", lines } : { kind: "held", wave: target.key, lanes: target.lanes, lines };
+  return answer === "resumed" ? { kind: "resumed", lines, ...retried } : { kind: "held", wave: target.key, lanes: target.lanes, lines, pr: target.pr, ...retried };
+}
+
+/**
+ * D180: the held merge to fire again, once `doc` reads no owner question open: the oldest held key whose PR is known,
+ * with every held key fired with the same PR (a wave and its lanes). Pure.
+ */
+function heldTargetOf(held: readonly HeldMerge[], doc: WakeDoc): MergeTarget | undefined {
+  if (held.length === 0 || questionOpen(doc)) return undefined;
+  for (const h of held) {
+    const pr = heldPrOf(h, doc);
+    if (pr === null) continue;
+    return { pr, key: h.key, lanes: [], retried: held.filter((x) => (heldPrOf(x, doc) ?? "") === pr).map((x) => x.key) };
+  }
+  return undefined;
+}
+
+/** What one merge fire names: the PR, the merge key, the wave's lanes, and (D180) the held keys it fires again. */
+interface MergeTarget {
+  readonly pr: string;
+  readonly key: string;
+  readonly lanes: readonly string[];
+  readonly retried?: readonly string[];
 }
 
 /**
@@ -893,11 +985,12 @@ async function mergeDecision(store: Store, r: LaneRunRow, doc: WakeDoc, install:
  * (`automate-merge-watch.sh` "AUTO-RESUME (single-lane and per-PR mode only)"), so it goes under the same claim. A wave
  * run's lane reading `merged` belongs to its wave, and a lane with no named PR keeps D63's direct wake. Pure.
  */
-function mergeTargetOf(doc: WakeDoc, seen: ReadonlySet<string>, ever: ReadonlySet<string>): { readonly pr: string; readonly key: string; readonly lanes: readonly string[] } | undefined {
-  const wave = doc.waves.find((w) => w.state === "merged" && isFreshKey(`wave ${w.pr} merged`, seen, ever));
+function mergeTargetOf(doc: WakeDoc, seen: ReadonlySet<string>, ever: ReadonlySet<string>, held: ReadonlySet<string>): MergeTarget | undefined {
+  const fresh = (k: string): boolean => isFreshKey(k, seen, ever) && !held.has(k);
+  const wave = doc.waves.find((w) => w.state === "merged" && fresh(`wave ${w.pr} merged`));
   if (wave !== undefined) return { pr: wave.pr, key: `wave ${wave.pr} merged`, lanes: wave.lanes };
   if (!isPerPrDoc(doc)) return undefined;
-  const lane = doc.lanes.find((l) => l.state === "merged" && l.pr !== null && l.pr !== undefined && isFreshKey(`state ${l.lane} merged`, seen, ever));
+  const lane = doc.lanes.find((l) => l.state === "merged" && l.pr !== null && l.pr !== undefined && fresh(`state ${l.lane} merged`));
   return lane?.pr == null ? undefined : { pr: lane.pr, key: `state ${lane.lane} merged`, lanes: [lane.lane] };
 }
 

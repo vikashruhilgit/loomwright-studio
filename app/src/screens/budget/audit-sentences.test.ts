@@ -509,6 +509,22 @@ describe("the sentences", () => {
     );
   });
 
+  it("D180: a merge held for an open owner question, and a kept merge dropped because its lane closed out, read as what happened", () => {
+    const run = "automate-2026-12-22-101500";
+    expect(auditSentence("coordinator_wake_held", { lane_run: 4, parent_run_id: run, checkout: "/x", keys: ["wave https://x/pull/9 merged"], pr: "https://x/pull/9", lines: ["auto-resume: held — question open"] }, refs())).toBe(
+      `Loomwright held the resume of run ${run} after wave https://x/pull/9 merged because a question to you was open; the kernel keeps it and tells the run's coordinator once the question is answered.`,
+    );
+    expect(auditSentence("coordinator_wake_held", {}, refs())).toBe(
+      "Loomwright held the resume of a run after a merge because a question to you was open; the kernel keeps it and tells the run's coordinator once the question is answered.",
+    );
+    expect(auditSentence("coordinator_wake_held_released", { lane_run: 4, parent_run_id: run, keys: ["wave https://x/pull/9 merged"], why: "closed_out" }, refs())).toBe(
+      `The kernel dropped a kept merge (wave https://x/pull/9 merged) of run ${run}: its lane was already closed out, so there is nothing left to tell the coordinator.`,
+    );
+    expect(auditSentence("coordinator_wake_held_released", {}, refs())).toBe(
+      "The kernel dropped a kept merge: its lane was already closed out, so there is nothing left to tell the coordinator.",
+    );
+  });
+
   it("D68: a session held open for its background work, and its release, read as what happened", () => {
     const r = refs();
     const held = auditSentence("session_input_held", { tasks: ["b1"], ceiling_ms: 7_200_000 }, r);

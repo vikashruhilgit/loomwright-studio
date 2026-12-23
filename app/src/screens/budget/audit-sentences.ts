@@ -1222,6 +1222,24 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     const session = typeof f.session === "number" && Number.isFinite(f.session) ? `session ${f.session}` : "a session";
     return `The kernel's command policy had refused calls of ${session}${withText(g("parent_run_id"), " of run ")}${denials.length === 0 ? "" : ` (${denials.join(", ")})`}, and its lanes did not move; this kernel started later, so ${keys.length === 0 ? "the same state" : keys.join(", ")} can wake the coordinator once more.`;
   },
+  // D180: Loomwright's resumer held a merged wave or per-PR lane because a question to the owner was open; the kernel
+  // keeps the merge and sends it to the run's coordinator once the question clears, once: `{lane_run, parent_run_id,
+  // checkout, keys, pr, lines}`.
+  coordinator_wake_held: (p) => {
+    const f = fields(p);
+    const g = reader(p);
+    const keys = Array.isArray(f.keys) ? f.keys.filter((k): k is string => typeof k === "string") : [];
+    const run = g("parent_run_id");
+    return `Loomwright held the resume of ${run === undefined ? "a run" : `run ${run}`} after ${keys.length === 0 ? "a merge" : keys.join(", ")} because a question to you was open; the kernel keeps it and tells the run's coordinator once the question is answered.`;
+  },
+  // D180: a kept merge whose lane was already closed out (removed, abandoned, or no longer listed) is dropped:
+  // `{lane_run, parent_run_id, keys, why: "closed_out"}`. Nothing more is sent for it.
+  coordinator_wake_held_released: (p) => {
+    const f = fields(p);
+    const g = reader(p);
+    const keys = Array.isArray(f.keys) ? f.keys.filter((k): k is string => typeof k === "string") : [];
+    return `The kernel dropped a kept merge${keys.length === 0 ? "" : ` (${keys.join(", ")})`}${withText(g("parent_run_id"), " of run ")}: its lane was already closed out, so there is nothing left to tell the coordinator.`;
+  },
   // Loomwright's auto-resume scan, run by the kernel because the plugin's own hook skips under host mode
   // (`kernel/src/loomwright/auto-resume.ts`): `{checkout, parent_run_ids, trigger, installed, lines}`, each line
   // Loomwright's own `auto-resume: …`; and a scan that could not run or end cleanly, `{…, why}`.
