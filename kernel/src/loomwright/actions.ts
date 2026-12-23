@@ -1631,12 +1631,26 @@ async function retryJoin(deps: CockpitActionDeps, p: PendingJoin): Promise<void>
   const target = deps.targetOf(run.workspace_id);
   const plan = "error" in target ? target : pageRunPlan(deps, target, envelope.args);
   const manager = "error" in plan ? null : plan.manager;
-  const settle = (retry: string, outcome: string, title: string, body: string, extra: Record<string, unknown>): void => {
+  // The try's record and outcome commit together (with a dequeue, `settleWith`'s `first`); the notice is told after,
+  // outside that commit, so a notice that fails can never undo the try: the try state always advances.
+  const settleWith = (first: () => Record<string, unknown>, retry: string, outcome: string, title: string, body: string, extra: Record<string, unknown>): void => {
     store.transaction(() => {
-      record({ retry, ...extra });
+      record({ retry, ...first(), ...extra });
       reviseOutcome(store, p.action_run, outcome);
-      recordNotification(store, { source: RUN_JOIN_SOURCE, title: title.slice(0, MAX_NOTIFICATION_TITLE), body: body.slice(0, MAX_NOTIFICATION_BODY) }, deps.now());
     });
+    try {
+      recordNotification(store, { source: RUN_JOIN_SOURCE, title: title.slice(0, MAX_NOTIFICATION_TITLE), body: body.slice(0, MAX_NOTIFICATION_BODY) }, deps.now());
+    } catch (err) {
+      try {
+        // It carries the try's own `retry`, so the last event still reads as the settled try (never a pre-D183 row).
+        record({ retry, notice_failed: err instanceof Error ? err.message : String(err) });
+      } catch {
+        // The try is already recorded; a notice that can't be told nor noted is dropped.
+      }
+    }
+  };
+  const settle = (retry: string, outcome: string, title: string, body: string, extra: Record<string, unknown>): void => {
+    settleWith(() => ({}), retry, outcome, title, body, extra);
   };
   const queued = (why: string): string => queuedOutcome(p.queue_id, manager ?? "the Manager", why);
   // Every branch below settles the try: a queued run that started or was removed meanwhile is never touched.
@@ -1648,13 +1662,15 @@ async function retryJoin(deps: CockpitActionDeps, p: PendingJoin): Promise<void>
   }
   const { decided, running_run, action } = readJoin(deps, target, envelope, plan);
   const joined = (words: string, prefix: "added" | "already", runId: string, extra: Record<string, unknown>): void => {
-    store.transaction(() => {
-      // Taken off the queue only while it still waits: a run that started meanwhile is never marked done.
+    // Taken off the queue only while it still waits: a run that started meanwhile is never marked done. The dequeue,
+    // the record and the outcome commit as one; only the notice is told after.
+    const dequeue = (): Record<string, unknown> => {
       const at = deps.now().toISOString();
       const off = store.prepare("UPDATE event_queue SET status = 'done', done_at = ?, last_error = ? WHERE id = ? AND status = 'pending'").run(at, JOINED_LIVE_RUN, p.queue_id).changes;
       if (off === 1) appendEvent(store, "automate_run_dequeued", { sessionId: null, taskId: null }, { queue_id: p.queue_id, reason: JOINED_LIVE_RUN, agent: plan.manager, kind: "backlog", checkout: target.workspace.path }, at);
-      settle("joined", `${prefix}: ${words}`, `Your items joined the running run ${runId}`, words, { joined: prefix === "added", dequeued: off === 1, ...extra });
-    });
+      return { joined: prefix === "added", dequeued: off === 1 };
+    };
+    settleWith(dequeue, "joined", `${prefix}: ${words}`, `Your items joined the running run ${runId}`, words, extra);
   };
   if (decided.kind === "none") {
     const why = "The running run ended before Studio could add these items, so this run starts on its own.";

@@ -187,6 +187,12 @@ describe("an add with no answer is not a refusal (addVerdictOf, pure)", () => {
     expect(addVerdictOf({ code: 2, stdout: "automate-queue: usage: …", stderr: "" }, first).kind).toBe("refused");
   });
 
+  it("a crashed add's control bytes never reach the reason", () => {
+    const v = addVerdictOf({ code: 1, stdout: "", stderr: "boom\u0000\u0007x" }, first);
+    expect(v).toEqual({ kind: "unanswered", reason: "Loomwright's add gave no answer Studio can read (boom x)", busy: false });
+    expect(v.kind === "unanswered" && /[\u0000-\u001f\u007f]/.test(v.reason)).toBe(false);
+  });
+
   it("gives Loomwright's add room on a loaded machine: 117 s at load 8 on the owner's 939 run files", () => {
     expect(QUEUE_ADD_TIMEOUT_MS).toBeGreaterThanOrEqual(600_000);
     expect(JOIN_TRIES).toBe(JOIN_RETRY_DELAYS_MS.length + 1);
@@ -335,5 +341,32 @@ describe("when the join finally can't happen, the owner is told in plain words",
     const row = await startOwner(d);
     expect(row.outcome).toMatch(/— Loomwright's add gave no answer Studio can read \(automate-queue: usage: …\), so the new run waits its turn\.$/);
     expect(await tick(d, 3_600_000)).toBe(0);
+  });
+
+  it("a retry's crashed add that printed a NUL is told once, NUL-free, and the tries stop", async () => {
+    const s = scripted([{ answer: "timeout" }, { answer: "raw", code: 2, text: "usage\u0000bad" }]);
+    const d = deps(s.run);
+    await startOwner(d);
+    expect(await tick(d, JOIN_RETRY_DELAYS_MS[0] as number)).toBe(1);
+    expect(notes()).toHaveLength(1);
+    expect(notes()[0]?.body).not.toContain("\u0000");
+    expect(notes()[0]?.body).toMatch(/\(usage bad\)/);
+    expect(joins().at(-1)).toMatchObject({ retry: "refused", attempt: 2 });
+    expect(await tick(d, 3_600_000)).toBe(0);
+    expect(s.calls).toHaveLength(2);
+  });
+
+  it("a notice that fails never undoes the try: the try is recorded, the outcome revised, the failure noted, no re-run", async () => {
+    const s = scripted([{ answer: "timeout" }, { answer: "refused", code: "run_not_live" }]);
+    const d = deps(s.run);
+    const row = await startOwner(d);
+    // The notice's insert fails (a test-only trigger on the table; no seam in the kernel).
+    store.prepare("CREATE TRIGGER fail_notice BEFORE INSERT ON notifications BEGIN SELECT RAISE(ABORT, 'notice refused'); END").run();
+    expect(await tick(d, JOIN_RETRY_DELAYS_MS[0] as number)).toBe(1);
+    expect(notes()).toEqual([]);
+    expect(getCockpitRun(store, row.id)?.outcome).toMatch(/— Couldn't add to the running run: the running run no longer takes items/);
+    expect(joins().slice(-2)).toEqual([expect.objectContaining({ retry: "refused", attempt: 2 }), expect.objectContaining({ retry: "refused", attempt: 2, notice_failed: expect.stringMatching(/notice refused/) })]);
+    expect(await tick(d, 3_600_000)).toBe(0);
+    expect(s.calls).toHaveLength(2);
   });
 });

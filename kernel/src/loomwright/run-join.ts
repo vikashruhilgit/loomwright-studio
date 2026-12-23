@@ -83,7 +83,8 @@ export type AddVerdict =
 export function addVerdictOf(res: { readonly code: number | null; readonly stdout: string; readonly stderr: string }, firstLineOf: (s: string) => string): AddVerdict {
   const answer = parseQueueAddJson(res.stdout);
   if (answer === undefined) {
-    const said = firstLineOf(res.stderr) || firstLineOf(res.stdout) || (res.code === null ? "no answer in time" : `exit ${String(res.code)}`);
+    // A crashed add's output can carry control bytes (a NUL); they never reach a reason, an event or a notice.
+    const said = line(firstLineOf(res.stderr)) || line(firstLineOf(res.stdout)) || (res.code === null ? "no answer in time" : `exit ${String(res.code)}`);
     const reason = `Loomwright's add gave no answer Studio can read (${said})`;
     return res.code === USAGE_EXIT ? { kind: "refused", reason: `${reason}, so the new run waits its turn.` } : { kind: "unanswered", reason, busy: false };
   }
