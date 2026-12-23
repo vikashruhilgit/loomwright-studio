@@ -31,6 +31,12 @@ import type { WakeDoc } from "./coordinator-wake.js";
 export const COORDINATOR_WAKE_HELD_EVENT = "coordinator_wake_held";
 /** D180: held merge keys that became moot (their lane or wave reads closed out): `{lane_run, parent_run_id, keys, why}`. */
 export const COORDINATOR_WAKE_HELD_RELEASED_EVENT = "coordinator_wake_held_released";
+/**
+ * D182: why a kept merge was not delivered on a pass: `{lane_run, parent_run_id, keys, why}`, recorded once per change of
+ * `why` (or of the kept keys), so a merge the kernel keeps can never wait in silence. `why` is the kernel's own words
+ * (`heldBlockWhy`), with pids and times taken out so the same cause reads the same on every pass.
+ */
+export const COORDINATOR_WAKE_HELD_BLOCKED_EVENT = "coordinator_wake_held_blocked";
 /** The wake event (`./coordinator-wake.ts` `COORDINATOR_WAKE_EVENT`; repeated here so this module imports no values from it). */
 const WAKE_EVENT = "coordinator_wake";
 /** The deferral a pre-D180 hold recorded on its wake event. */
@@ -140,6 +146,39 @@ export function mootHeld(h: HeldMerge, doc: WakeDoc): boolean {
  */
 export function questionOpen(doc: WakeDoc): boolean {
   return doc.lanes.some((l) => l.state === "awaiting_input" || ((l.questions ?? 0) > 0 && l.state !== "answer_pending"));
+}
+
+/**
+ * D182: a held reason as the kernel records it: one line, at most 300 characters, with every pid and UTC time taken out
+ * (`claimed by pid 30060 (install, since 2026-12-23T15:26:12Z)` reads `claimed by pid (install, since <time>)`), so the
+ * same cause on the next pass is the same reason, recorded once. Pure.
+ */
+export function heldBlockWhy(why: string): string {
+  return why
+    .replace(/[\u0000-\u001f\u007f]+/g, " ")
+    .replace(/\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z/g, "<time>")
+    .replace(/\bpid \d+/g, "pid")
+    .trim()
+    .slice(0, 300);
+}
+
+/**
+ * D182: the last blocked record of linked run `laneRun` (`{why, keys}`), or `undefined` when none was made. A pass
+ * records a new one only when its reason or its kept keys differ from this one. A key is delivered once (D106), so
+ * the same keys never come back after a delivery. Reads only.
+ */
+export function lastHeldBlock(store: Store, laneRun: number): { readonly why: string; readonly keys: readonly string[] } | undefined {
+  const row = store
+    .prepare<[string, number], string>(`SELECT payload_json FROM events WHERE kind = ? AND json_valid(payload_json) AND json_extract(payload_json, '$.lane_run') = ? ORDER BY id DESC LIMIT 1`)
+    .pluck()
+    .get(COORDINATOR_WAKE_HELD_BLOCKED_EVENT, laneRun);
+  if (row === undefined) return undefined;
+  try {
+    const p = JSON.parse(row) as { why?: unknown; keys?: unknown };
+    return { why: typeof p.why === "string" ? p.why : "", keys: Array.isArray(p.keys) ? p.keys.filter((k): k is string => typeof k === "string") : [] };
+  } catch {
+    return undefined;
+  }
 }
 
 /** The PR to fire a held merge with: its recorded PR, else its lane's PR as `doc` names it. Pure. */

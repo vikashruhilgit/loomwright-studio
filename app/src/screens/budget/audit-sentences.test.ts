@@ -539,6 +539,10 @@ describe("the sentences", () => {
     expect(auditSentence("coordinator_wake_held_released", {}, refs())).toBe(
       "The kernel dropped a kept merge: its lane was already closed out, so there is nothing left to tell the coordinator.",
     );
+    expect(auditSentence("coordinator_wake_held_blocked", { lane_run: 4, parent_run_id: run, keys: ["state L24 merged"], why: "the fire for https://x/pull/9 answered auto-resume: held — claimed by pid (install, since <time>)" }, refs())).toBe(
+      `The kernel still keeps state L24 merged of run ${run} and has not told the coordinator yet: the fire for https://x/pull/9 answered auto-resume: held — claimed by pid (install, since <time>).`,
+    );
+    expect(auditSentence("coordinator_wake_held_blocked", {}, refs())).toBe("The kernel still keeps a merge and has not told the coordinator yet.");
   });
 
   it("D68: a session held open for its background work, and its release, read as what happened", () => {

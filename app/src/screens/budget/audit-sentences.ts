@@ -1251,6 +1251,14 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     const keys = Array.isArray(f.keys) ? f.keys.filter((k): k is string => typeof k === "string") : [];
     return `The kernel dropped a kept merge${keys.length === 0 ? "" : ` (${keys.join(", ")})`}${withText(g("parent_run_id"), " of run ")}: its lane was already closed out, so there is nothing left to tell the coordinator.`;
   },
+  // D182: why a kept merge was not sent to the coordinator on a pass, recorded once per change of reason: `{lane_run,
+  // parent_run_id, keys, why}`, `why` the kernel's own words with pids and times taken out.
+  coordinator_wake_held_blocked: (p) => {
+    const f = fields(p);
+    const g = reader(p);
+    const keys = Array.isArray(f.keys) ? f.keys.filter((k): k is string => typeof k === "string") : [];
+    return `The kernel still keeps ${keys.length === 0 ? "a merge" : keys.join(", ")}${withText(g("parent_run_id"), " of run ")} and has not told the coordinator yet${withText(g("why"), ": ")}.`;
+  },
   // Loomwright's auto-resume scan, run by the kernel because the plugin's own hook skips under host mode
   // (`kernel/src/loomwright/auto-resume.ts`): `{checkout, parent_run_ids, trigger, installed, lines}`, each line
   // Loomwright's own `auto-resume: …`; and a scan that could not run or end cleanly, `{…, why}`.
