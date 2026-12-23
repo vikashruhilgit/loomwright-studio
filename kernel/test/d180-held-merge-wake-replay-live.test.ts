@@ -16,7 +16,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { agentSettingsPath } from "../src/agents/index.js";
 import { AUTOMATE_RUN_KEY } from "../src/automate/launch.js";
-import { COORDINATOR_WAKE_EVENT, FIRE_RETRY_MS, everWokenKeys, parseWakeDoc, wakeCoordinators } from "../src/loomwright/coordinator-wake.js";
+import { COORDINATOR_WAKE_EVENT, FIRE_RETRY_MS, everWokenKeys, fireAnswer, parseWakeDoc, wakeCoordinators } from "../src/loomwright/coordinator-wake.js";
 import type { CoordinatorWakeDeps, WakeDoc } from "../src/loomwright/coordinator-wake.js";
 import { openLaneRuns } from "../src/loomwright/lane-watch.js";
 import type { LaneRunRow } from "../src/loomwright/lane-watch.js";
@@ -291,5 +291,75 @@ describe("a merge held for an owner question reaches the coordinator once the qu
   it("reads each lane's unanswered questions from lane-status --json", () => {
     const d = parseWakeDoc(statusJson([asked, merged])) as WakeDoc;
     expect(d.lanes).toEqual([{ lane: "L22", state: "awaiting_input", pr: L22_PR, questions: 1 }, { lane: "L24", state: "merged", pr: L24_PR }]);
+  });
+});
+
+// D181, the live follow-up (same run, 2026-12-23, after #582 was installed at about 13:33Z): the new kernel's first
+// auto-resume scan ran `fire --trigger install` (pid 96750, claim since 13:34:03Z) while the lane watch fired the kept
+// L24 merge again. The resumer answered `held — claimed by pid 96750 (install, …)` and the kernel recorded the merge as
+// handed over (event 149897), releasing 149711's hold. But an `install` claim only ever relaunches lanes and is
+// released in seconds: no coordinator stood behind it, and none was started.
+describe("a claim held for a lane-only trigger hands the merge to no one (D181, live 2026-12-23 13:34Z)", () => {
+  const INSTALL_CLAIM = "auto-resume: held — claimed by pid 96750 (install, since 2026-12-23T13:34:03Z)";
+
+  it("replays the live sequence: the kept merge's fire meets the install scan's claim, and is retried, not spent", async () => {
+    coordinator();
+    lanes = [asked, merged];
+    await pass("11:30:47");
+    lanes = [escalated, closedInLane];
+    const fireOut = `${INSTALL_CLAIM}\n`;
+    const racing: ScriptRun = async (sc, args, o) => (args[0] === "fire" ? (fires.push(args.slice(0)), { code: 0, stdout: fireOut, stderr: "" }) : run(sc, args, o));
+    const passRacing = (iso: string) => wakeCoordinators(store, deps({ run: racing, installOf: () => install, envOf: () => ({}), now: () => at(iso) }));
+    // 13:34:07Z: retried, nothing recorded as handled, the hold kept. L22's escalated park still wakes on its own and
+    // carries the kept merge with it (the coordinator is woken anyway).
+    const out = await passRacing("13:34:07");
+    expect(out).toMatchObject([{ woke: true, keys: ["state L22 escalated", "state L24 merged"] }]);
+    expect(wakeEvents().filter((e) => e.deferred_to !== undefined)).toEqual([]);
+  });
+
+  it("with no other lane event: the merge stays kept through the claim, and the next fire resumes the coordinator once", async () => {
+    const r = coordinator();
+    lanes = [asked, merged];
+    await pass("11:30:47");
+    // L22's own wake already went (as at 11:35:55Z), so only the kept merge is left for this read.
+    lanes = [answered, closedInLane];
+    let fireOut = `${INSTALL_CLAIM}\n`;
+    const racing: ScriptRun = async (sc, args, o) => (args[0] === "fire" ? (fires.push(args.slice(0)), { code: 0, stdout: fireOut, stderr: "" }) : run(sc, args, o));
+    const passRacing = (iso: string) => wakeCoordinators(store, deps({ run: racing, installOf: () => install, envOf: () => ({}), now: () => at(iso) }));
+    expect(await passRacing("13:34:07")).toMatchObject([{ woke: false }]);
+    expect(wakeEvents()).toEqual([]);
+    expect(everWokenKeys(store, r.id).has("state L24 merged")).toBe(false);
+    // Within FIRE_RETRY_MS: no new fire (each held fire writes the run's Progress).
+    expect(await passRacing("13:36:00")).toMatchObject([{ woke: false }]);
+    expect(fires).toHaveLength(2);
+    // Past it, the claim is gone and the resumer resumes: one wake, with its reason.
+    fireOut = `auto-resume: wave_closed — resumed the coordinator (pid 4242) — ${L24_PR} merged\n`;
+    expect(await passRacing("13:39:30")).toMatchObject([{ woke: true, keys: ["state L24 merged"] }]);
+    expect(wakeEvents()).toEqual([expect.objectContaining({ keys: ["state L24 merged"], via: "loomwright_auto_resume", reasons: [HELD_REASON] })]);
+    expect(await passRacing("13:46:00")).toMatchObject([{ woke: false }]);
+    expect(fires).toHaveLength(3);
+  });
+
+  it("the live rows themselves: 149711's hold and 149897's lane-only claim record still deliver L24's merge", async () => {
+    const r = coordinator();
+    const insert = (iso: string, kind: string, p: Record<string, unknown>): void => {
+      store.prepare("INSERT INTO events (at, kind, actor, session_id, payload_json) VALUES (?, ?, 'kernel', ?, ?)").run(iso, kind, COORD, JSON.stringify({ lane_run: r.id, parent_run_id: RUN, ...p }));
+    };
+    insert("2026-12-23T11:30:47.582Z", COORDINATOR_WAKE_EVENT, { checkout, keys: ["state L24 merged"], deferred_to: "loomwright_auto_resume", lines: [`auto-resume: held — a question to the owner is open (L22 ${QUESTION})`] });
+    insert("2026-12-23T11:31:58.432Z", "coordinator_wake_cleared", { keys: ["state L24 merged"] });
+    insert("2026-12-23T13:34:07.702Z", COORDINATOR_WAKE_EVENT, { checkout, keys: ["state L24 merged"], deferred_to: "loomwright_auto_resume", lines: [INSTALL_CLAIM] });
+    insert("2026-12-23T13:34:22.846Z", "coordinator_wake_cleared", { keys: ["state L24 merged"] });
+    expect(everWokenKeys(store, r.id).has("state L24 merged")).toBe(false);
+    lanes = [escalated, closedInLane];
+    // L22's escalated park was woken for at 11:35:55Z (event 149789): only the kept merge is news now.
+    insert("2026-12-23T11:35:55.565Z", COORDINATOR_WAKE_EVENT, { checkout, keys: ["state L22 escalated"], queue_id: 16078, joined: false, owner: "lane_watch", reasons: ["L22 reads escalated"] });
+    expect(await pass("13:45:00")).toMatchObject([{ woke: true, keys: ["state L24 merged"] }]);
+    expect(fires).toEqual([["fire", `.supervisor/automate/${RUN}.md`, "--trigger", "wave_closed", "--pr", L24_PR]]);
+    expect(wakeEvents().at(-1)).toMatchObject({ keys: ["state L24 merged"], reasons: [HELD_REASON] });
+  });
+
+  it("a claim for a trigger that can start a coordinator is still a hand-over (D69 unchanged)", () => {
+    for (const t of ["wave_closed", "queue_added", "parallel_raised", "hold_released"]) expect(fireAnswer([`auto-resume: held — claimed by pid 7 (${t}, since 2026-12-23T13:34:03Z)`])).toBe("held");
+    for (const t of ["install", "answer", "load_cleared", "checks_settled", "network_back"]) expect(fireAnswer([`auto-resume: held — claimed by pid 7 (${t}, since 2026-12-23T13:34:03Z)`])).toBeUndefined();
   });
 });
