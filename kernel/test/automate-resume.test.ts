@@ -673,6 +673,20 @@ describe("an approval held by a run session continues that session (23o)", () =>
     expect(getWorkStep(store, `event:${event?.id}:automate-run`)?.result).toEqual({ session_id: 301 });
   });
 
+  // 28l: a playbook whose PR claim is on: the start and the resume in place both name the run's repo owner (`o` of
+  // `o/r`), read when the decision lands; Loomwright 19 has no default scope, so an absent value would skip the claim.
+  it("a playbook with pr_claim on: the start and the resume in place carry the run's repo owner as claimOwners", async () => {
+    store.prepare("UPDATE playbooks SET pr_claim = 'on', pr_claim_set_by = 'owner' WHERE id = 5").run();
+    const starts: StartSessionParams[] = [];
+    const resumes: { id: number; params: ResumeSessionParams }[] = [];
+    const loop = loopWith(starts, resumes);
+    const id = await heldRunSession(loop, "interrupted");
+    decideApproval(store, { id, decision: "once", by: "owner" }, NOW);
+    expect(await loop.tick()).toMatchObject({ done: 1, failed: 0 });
+    expect(starts[0]?.claimOwners).toBe("o");
+    expect(resumes[0]?.params.claimOwners).toBe("o");
+  });
+
   // 23u (review of PR #294): a resume in place keeps the resumed session's model, so the version it records is paired
   // with that session, not with the run's source session (which never changes along a continuation chain). Live chain:
   // asked under v1/M1, a continuation started on v2/M2, the owner enabled v3/M3, a restart interrupted the continuation,

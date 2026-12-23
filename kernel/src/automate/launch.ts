@@ -127,8 +127,9 @@ import type { EventContext, EventSessions } from "../loop/types.js";
 import { resolvedPath } from "../protected-paths.js";
 import { AdmissionRefusedError, ENDED_STATUSES, RUN_WAKE_NOTE_MAX, SessionError, hasEnded, isContinuableStatus } from "../sessions/types.js";
 import type { SessionHandle, ToolPolicy } from "../sessions/types.js";
-import { CLAIM_OFF_OWNERS, studioClaimHolder } from "../sessions/kernel-env.js";
+import { claimOwnersFor, studioClaimHolder } from "../sessions/kernel-env.js";
 import { prClaimOf } from "../playbooks/types.js";
+import type { PrClaim } from "../playbooks/types.js";
 import { doubleDrainReason, isRunId, pausedRuns, summarizeRuns } from "./run-state.js";
 import { readActiveRunState } from "./retired-runs.js";
 import { deadLockOf, releaseKernelLock } from "../loomwright/run-lock.js";
@@ -1194,10 +1195,13 @@ async function startRun(ctx: EventContext, run: Run, queuedContinuation?: Contin
   const taskId = played?.caller.task_id ?? null;
   // 28g: Loomwright's PR claim holder, which its --inline-phases drain needs in the session's own env (`studioClaimHolder`).
   const claimHolder = studioClaimHolder(run.repo, hostname());
-  // 28l: a playbook whose PR claim is off (the default: unset reads off) runs out of Loomwright's claim scope; read now,
-  // so the owner's latest value applies to a resume or continuation too. A page run has no playbook: no scope set.
-  const claimOff = played === undefined ? undefined : claimOffOf(store, played.playbook);
-  const claimOwners = claimOff === undefined ? {} : { claimOwners: CLAIM_OFF_OWNERS };
+  // 28l: the playbook's PR claim, read now, so the owner's latest value applies to a resume or continuation too. Off
+  // (the default: unset reads off) runs out of Loomwright's claim scope; on names the run's repo owner, since
+  // Loomwright 19 has no default scope (unset is out of scope). A page run has no playbook: no scope set.
+  const claim = played === undefined ? undefined : playbookClaimOf(store, played.playbook);
+  const claimOff = claim?.pr_claim === "off" ? claim : undefined;
+  const owners = claim === undefined ? undefined : claimOwnersFor(claim.pr_claim, run.repo);
+  const claimOwners = owners === undefined ? {} : { claimOwners: owners };
   // D160: why this session starts. A wake's resume names the wake's keys and owners; every other launch is run work.
   const startReason: StartReason =
     continuation === undefined && run.kind === "resume" && run.coordinator_wake !== undefined
@@ -1250,11 +1254,11 @@ async function startRun(ctx: EventContext, run: Run, queuedContinuation?: Contin
 /** 28l: the event a run session started out of Loomwright's PR claim scope appends (its playbook has `pr_claim` off). */
 export const PR_CLAIM_SKIPPED_EVENT = "pr_claim_skipped";
 
-/** The playbook's id and name when its `pr_claim` reads `off` (`prClaimOf`: unset is off), else `undefined` (on, or gone). */
-function claimOffOf(store: Store, playbook: number): { readonly playbook: number; readonly name: string } | undefined {
+/** The playbook's id, name and `pr_claim` as read (`prClaimOf`: unset is off), else `undefined` (gone). */
+function playbookClaimOf(store: Store, playbook: number): { readonly playbook: number; readonly name: string; readonly pr_claim: PrClaim } | undefined {
   const row = store.prepare<[number], { name: string; pr_claim: string | null }>("SELECT name, pr_claim FROM playbooks WHERE id = ?").get(playbook);
-  if (row === undefined || prClaimOf(row.pr_claim) === "on") return undefined;
-  return { playbook, name: row.name };
+  if (row === undefined) return undefined;
+  return { playbook, name: row.name, pr_claim: prClaimOf(row.pr_claim) };
 }
 
 /**

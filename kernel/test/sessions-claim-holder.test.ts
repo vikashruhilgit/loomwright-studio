@@ -11,7 +11,9 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SessionManager } from "../src/sessions/index.js";
 import type { ResumeSessionParams } from "../src/sessions/index.js";
-import { CLAIM_HOLDER_ENV, CLAIM_OFF_OWNERS, CLAIM_OWNERS_ENV, isClaimHolder, isClaimOwnersValue, isKernelSessionEnvVar, studioClaimHolder } from "../src/sessions/kernel-env.js";
+import { CLAIM_HOLDER_ENV, CLAIM_OFF_OWNERS, CLAIM_OWNERS_ENV, claimOwnersFor, isClaimHolder, isClaimOwnersValue, isKernelSessionEnvVar, studioClaimHolder } from "../src/sessions/kernel-env.js";
+import { enqueueEvent } from "../src/loop/queue.js";
+import { AUTOMATE_RUN_KEY } from "../src/automate/run-sessions.js";
 import { Store } from "../src/store/index.js";
 import { fakeSessions, makePluginDir, startParams, stubProvider } from "./session-fakes.js";
 
@@ -110,17 +112,30 @@ describe("the session manager sets the holder", () => {
 });
 
 // Phase 8 item 28l: Loomwright's PR claim scope. A playbook whose pr_claim is off runs out of the claim's scope:
-// `LOOMWRIGHT_CLAIM_OWNERS=studio.claim-off` (Loomwright 18.16.1's `pr-claim.sh scope` answers out_of_scope for a repo
-// whose owner a non-blank list does not name). The launch passes it as `claimOwners`; the manager carries it like the holder.
+// `LOOMWRIGHT_CLAIM_OWNERS=studio.claim-off` (Loomwright's `pr-claim.sh scope` answers out_of_scope for a repo whose
+// owner the list does not name). On, it names the run's repo owner: Loomwright 19.0.0 has no default scope, so unset is
+// out of scope too. The launch passes it as `claimOwners`; the manager carries it like the holder.
 describe("the claim scope name (28l)", () => {
-  it("is LOOMWRIGHT_CLAIM_OWNERS, a kernel-owned session env name, and studio.claim-off is its only value", () => {
+  it("is LOOMWRIGHT_CLAIM_OWNERS, a kernel-owned session env name, and its values are studio.claim-off or one GitHub login", () => {
     expect(CLAIM_OWNERS_ENV).toBe("LOOMWRIGHT_CLAIM_OWNERS");
     expect(isKernelSessionEnvVar(CLAIM_OWNERS_ENV)).toBe(true);
     expect(CLAIM_OFF_OWNERS).toBe("studio.claim-off");
     // No GitHub login has a `.`, so the value can never name a repo's owner.
     expect(CLAIM_OFF_OWNERS).toContain(".");
     expect(isClaimOwnersValue(CLAIM_OFF_OWNERS)).toBe(true);
-    for (const bad of ["", "vikashruhilgit", "studio.claim-off ", "studio.claim-off,vikashruhilgit", undefined, 1]) expect(isClaimOwnersValue(bad)).toBe(false);
+    for (const login of ["vikashruhilgit", "o", "Some-Org9", "a".repeat(39)]) expect(isClaimOwnersValue(login)).toBe(true);
+    // Never a list, a glob, a blank, a padded value or anything a login can't be: one token, the run's own owner.
+    for (const bad of ["", " ", "studio.claim-off ", "studio.claim-off,vikashruhilgit", "a,b", "a b", "*", "-a", "a-", "a--b", "a_b", "a".repeat(40), undefined, 1]) {
+      expect(isClaimOwnersValue(bad)).toBe(false);
+    }
+  });
+
+  it("claimOwnersFor: off is studio.claim-off whatever the repo; on is the repo's owner, or none when the repo names no login owner", () => {
+    expect(claimOwnersFor("off", "vikashruhilgit/studio-sandbox")).toBe(CLAIM_OFF_OWNERS);
+    expect(claimOwnersFor("off", null)).toBe(CLAIM_OFF_OWNERS);
+    expect(claimOwnersFor("on", "vikashruhilgit/studio-sandbox")).toBe("vikashruhilgit");
+    expect(claimOwnersFor("on", "Some-Org/repo.js")).toBe("Some-Org");
+    for (const repo of [null, undefined, "", "noslash", "o/", "/r", "a/b/c", "my_org/r", "o.x/r"]) expect(claimOwnersFor("on", repo)).toBeUndefined();
   });
 });
 
@@ -155,7 +170,18 @@ describe("the session manager sets the claim scope (28l)", () => {
     expect(fakes.calls.map((c) => c.options.env?.[CLAIM_HOLDER_ENV])).toEqual([holder, holder]);
   });
 
-  it("on (no claimOwners) and a session with no holder: the name is unset, an inherited value dropped, on a start and a resume", async () => {
+  it("on: a start and its resume attempt carry the repo owner the launch passes, over an inherited value", async () => {
+    const { manager, fakes } = managerWith({ [CLAIM_OWNERS_ENV]: "studio.claim-off,someone-else" });
+    const handle = await manager.startSession(startParams(tmp, { claimHolder: holder, claimOwners: "vikashruhilgit" }));
+    await vi.waitFor(() => expect(manager.getSession(handle.id)?.status).toBe("running"));
+    await manager.stopAll({ mode: "shutdown" });
+    expect(await handle.done).toBe("interrupted");
+    await manager.resumeSession(handle.id, resume({ claimHolder: holder, claimOwners: "vikashruhilgit" }));
+    await manager.stopAll();
+    expect(owners(fakes)).toEqual(["vikashruhilgit", "vikashruhilgit"]);
+  });
+
+  it("no claimOwners (a page run) and a session with no holder: the name is unset, an inherited value dropped, on a start and a resume", async () => {
     const { manager, fakes } = managerWith({ [CLAIM_OWNERS_ENV]: "studio.claim-off" });
     const run = await manager.startSession(startParams(tmp, { claimHolder: holder }));
     await vi.waitFor(() => expect(manager.getSession(run.id)?.status).toBe("running"));
@@ -169,25 +195,33 @@ describe("the session manager sets the claim scope (28l)", () => {
     expect(owners(fakes)).toEqual(["unset", "unset", "unset"]);
   });
 
-  it("refuses any other value, and a scope on a session with no holder, before any row", async () => {
+  it("refuses a list, a blank or a non-login, and a scope on a session with no holder, before any row", async () => {
     const { manager, fakes, store } = managerWith();
-    await expect(manager.startSession(startParams(tmp, { claimHolder: holder, claimOwners: "vikashruhilgit" }))).rejects.toMatchObject({ code: "invalid_params" });
+    await expect(manager.startSession(startParams(tmp, { claimHolder: holder, claimOwners: "vikashruhilgit,other" }))).rejects.toMatchObject({ code: "invalid_params" });
     await expect(manager.startSession(startParams(tmp, { claimHolder: holder, claimOwners: "" }))).rejects.toMatchObject({ code: "invalid_params" });
     await expect(manager.startSession(startParams(tmp, { claimOwners: CLAIM_OFF_OWNERS }))).rejects.toMatchObject({ code: "invalid_params" });
+    await expect(manager.startSession(startParams(tmp, { claimOwners: "vikashruhilgit" }))).rejects.toMatchObject({ code: "invalid_params" });
     await expect(manager.resumeSession(1, resume({ claimHolder: holder, claimOwners: "studio.claim-on" }))).rejects.toMatchObject({ code: "invalid_params" });
     expect(fakes.calls).toHaveLength(0);
     expect(store.prepare("SELECT COUNT(*) AS n FROM sessions").get()).toEqual({ n: 0 });
   });
 
-  it("a lane command of a run session reads its playbook's pr_claim now: off (or unset) sets studio.claim-off, on and no playbook set none, an inherited value dropped", async () => {
-    const { manager, store } = managerWith({ [CLAIM_OWNERS_ENV]: "vikashruhilgit" });
+  it("a lane command of a run session reads its playbook's pr_claim now: off (or unset) sets studio.claim-off, on its launch's repo owner, no playbook none, an inherited value dropped", async () => {
+    const { manager, store } = managerWith({ [CLAIM_OWNERS_ENV]: "someone-else" });
     store.prepare("INSERT INTO playbooks (id, slug, name, owning_agent, intent) VALUES (1, 'pb', 'pb', 'wright', 'x')").run();
     const played = await manager.startSession(startParams(tmp, { playbook: 1, claimHolder: holder, claimOwners: CLAIM_OFF_OWNERS }));
     expect(manager.laneCommandEnv(played.id)[CLAIM_OWNERS_ENV]).toBe(CLAIM_OFF_OWNERS);
     store.prepare("UPDATE playbooks SET pr_claim = 'off', pr_claim_set_by = 'owner' WHERE id = 1").run();
     expect(manager.laneCommandEnv(played.id)[CLAIM_OWNERS_ENV]).toBe(CLAIM_OFF_OWNERS);
     store.prepare("UPDATE playbooks SET pr_claim = 'on' WHERE id = 1").run();
+    // On with no launch record naming the session's repo: none (Loomwright 19 reads that as out of scope), never a guess.
     expect(manager.laneCommandEnv(played.id)).not.toHaveProperty(CLAIM_OWNERS_ENV);
+    // The kernel run step that started the session names its repo: the lanes run in that owner's scope, as the coordinator.
+    const q = enqueueEvent(store, { kind: "message", payload: { agent: "a", [AUTOMATE_RUN_KEY]: { repo: "vikashruhilgit/studio-sandbox", checkout: tmp, playbook: 1 } } }).id;
+    store.prepare("INSERT INTO work_steps (key, status, result_json) VALUES (?, 'done', ?)").run(`event:${q}:automate-run`, JSON.stringify({ session_id: played.id }));
+    expect(manager.laneCommandEnv(played.id)[CLAIM_OWNERS_ENV]).toBe("vikashruhilgit");
+    store.prepare("UPDATE playbooks SET pr_claim = 'off' WHERE id = 1").run();
+    expect(manager.laneCommandEnv(played.id)[CLAIM_OWNERS_ENV]).toBe(CLAIM_OFF_OWNERS);
     const page = await manager.startSession(startParams(tmp, { claimHolder: holder }));
     expect(manager.laneCommandEnv(page.id)).not.toHaveProperty(CLAIM_OWNERS_ENV);
     await manager.stopAll();

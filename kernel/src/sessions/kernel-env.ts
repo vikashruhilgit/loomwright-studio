@@ -41,8 +41,8 @@ export const STUDIO_SESSION_ENV = "STUDIO_SESSION_ID";
 
 /**
  * Loomwright's PR claim holder (phase 8 item 28g). Loomwright 18.2.0 added a PR
- * claim: in its claim scope (a repo whose owner is in `LOOMWRIGHT_CLAIM_OWNERS`,
- * by default `vikashruhilgit`) an `/automate --inline-phases` run stops at PICK
+ * claim: in its claim scope (a repo whose owner is in `LOOMWRIGHT_CLAIM_OWNERS`;
+ * 18.x defaulted to `vikashruhilgit`, 19.0.0 has no default) an `/automate --inline-phases` run stops at PICK
  * with `claim_holder_not_in_session` unless the session's environment carries
  * this name, because its drain writes PRs from that session and the claim guard
  * admits only the holder it finds there (`scripts/automate-next-step.sh`'s
@@ -87,28 +87,49 @@ export function studioClaimHolder(repo: string, hostname: string): string {
 }
 
 /**
- * Loomwright's PR claim scope (phase 8 item 28l). Loomwright's `pr-claim.sh scope` (18.16.1: `scripts/adapters/orca/pr-claim.sh`)
- * answers `skipped reason=out_of_scope`, before any GitHub call, for a repo whose owner is not in a non-blank
- * `LOOMWRIGHT_CLAIM_OWNERS`, and both its drivers ask that same scope before the take. A playbook whose `pr_claim` is
- * `off` (the default, `../playbooks/types.ts`) gets `CLAIM_OFF_OWNERS` in every kernel session of its runs (a start,
- * each resume attempt and every continuation, `automate/launch.ts`), in its lanes' commands (`SessionManager.laneCommandEnv`)
- * and in the retire close runner when it knows the playbook (`loomwright/run-close.ts`); `on` and a page run (no playbook) get no value, so Loomwright's own scope
- * applies. An inherited value is always dropped, as the holder is. Why: Studio's GitHub App bot comments as
- * `CONTRIBUTOR`, which Loomwright's claim never counts, so with the claim on its drains park `claim_unreadable`.
+ * Loomwright's PR claim scope (phase 8 item 28l). Loomwright's `pr-claim.sh scope` answers `skipped
+ * reason=out_of_scope`, before any GitHub call, for a repo whose owner is not in `LOOMWRIGHT_CLAIM_OWNERS`, and both
+ * its drivers ask that same scope before the take. Since Loomwright 19.0.0 the claim is opt-in: unset or blank lists
+ * no owner, so every repo is out of scope (18.x read unset as its default `vikashruhilgit`; probed on both:
+ * `docs/evidence/phase-8-28l-claim-off-probe.md`). So the kernel sets the value on every kernel session of a
+ * playbook's runs (a start, each resume attempt and every continuation, `automate/launch.ts`), in its lanes' commands
+ * (`SessionManager.laneCommandEnv`) and in the retire close runner when it knows the playbook
+ * (`loomwright/run-close.ts`), from `claimOwnersFor`: `CLAIM_OFF_OWNERS` when the playbook's `pr_claim` is `off` (the
+ * default, `../playbooks/types.ts`), and the run's repo owner (its `owner/name`, the GitHub remote of the workspace the
+ * run works in) when it is `on`. A page run (no playbook) gets no value, which Loomwright 19 reads as out of scope. An
+ * inherited value is always dropped, as the holder is, so only the playbook's policy decides. Why off is the default:
+ * Studio's GitHub App bot comments as `CONTRIBUTOR`, which Loomwright's claim counts only for a bot login the owner
+ * trusts, so with the claim on and no trusted bot its drains park `claim_unreadable`.
  */
 export const CLAIM_OWNERS_ENV = "LOOMWRIGHT_CLAIM_OWNERS";
 
 /**
- * The one value the kernel sets for `CLAIM_OWNERS_ENV`: a name no GitHub owner can have (a login has no `.`), so it
- * puts every repo out of scope, and keeps that meaning when a later Loomwright reads an unset name as "skip". Probed on
- * 18.16.1 (`docs/evidence/phase-8-28l-claim-off-probe.md`: exact, case-insensitive token match, no substring or glob);
- * a later Loomwright that changes `in_scope` needs the probe re-run (`docs/OPEN_QUESTIONS.md`).
+ * The kernel's off value for `CLAIM_OWNERS_ENV`: a name no GitHub owner can have (a login has no `.`), so it puts every
+ * repo out of scope whatever Loomwright reads an unset name as. Probed on 18.16.1 and 19.0.0
+ * (`docs/evidence/phase-8-28l-claim-off-probe.md`: exact, case-insensitive token match, no substring or glob); a later
+ * Loomwright that changes the scope rule needs the probe re-run (`docs/OPEN_QUESTIONS.md`).
  */
 export const CLAIM_OFF_OWNERS = "studio.claim-off";
 
-/** Whether `value` is a claim scope the kernel sets: only `CLAIM_OFF_OWNERS`. */
-export function isClaimOwnersValue(value: unknown): value is typeof CLAIM_OFF_OWNERS {
-  return value === CLAIM_OFF_OWNERS;
+/** A GitHub login: 1-39 letters, digits and single inner hyphens. One token of Loomwright's comma/space-split list. */
+const GITHUB_LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$/;
+
+/** Whether `value` is a claim scope the kernel sets: `CLAIM_OFF_OWNERS`, or one GitHub login (a run's repo owner, `on`). */
+export function isClaimOwnersValue(value: unknown): value is string {
+  return value === CLAIM_OFF_OWNERS || (typeof value === "string" && GITHUB_LOGIN.test(value));
+}
+
+/**
+ * The `CLAIM_OWNERS_ENV` value for a playbook run's kernel sessions (28l): `CLAIM_OFF_OWNERS` for `off`; for `on`, the
+ * owner of `repo` (`owner/name`), the one owner that puts the run's own PRs in scope. `on` with no repo, or one whose
+ * owner is not a GitHub login, is `undefined`: no value, which Loomwright 19 reads as out of scope, so the claim is
+ * skipped rather than widened to an owner the run does not work in.
+ */
+export function claimOwnersFor(prClaim: "off" | "on", repo: string | null | undefined): string | undefined {
+  if (prClaim === "off") return CLAIM_OFF_OWNERS;
+  const parts = typeof repo === "string" ? repo.split("/") : [];
+  const owner = parts.length === 2 && parts[1] !== "" ? parts[0] : undefined;
+  return owner !== undefined && GITHUB_LOGIN.test(owner) ? owner : undefined;
 }
 
 /** The prefix of the git config-from-env family the kernel sets in a live, write-granted session. */
