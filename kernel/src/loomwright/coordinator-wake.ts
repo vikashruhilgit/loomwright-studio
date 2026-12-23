@@ -91,7 +91,7 @@ import type { LaneRunRow } from "./lane-watch.js";
 import { NOT_MISTAKE_DENY_REASONS } from "../brain/studio-view.js";
 import { isSlotHold } from "../automate/lane-slots.js";
 import { holderAlive } from "./run-lock.js";
-import { COORDINATOR_WAKE_HELD_BLOCKED_EVENT, COORDINATOR_WAKE_HELD_EVENT, COORDINATOR_WAKE_HELD_RELEASED_EVENT, heldBlockWhy, heldMerges, heldPrOf, isLaneOnlyClaim, isLaneOnlyClaimDeferral, isLegacyQuestionHold, isQuestionHold, landedLaneState, lastHeldBlock, mootHeld, questionOpen } from "./held-merge.js";
+import { COORDINATOR_WAKE_HELD_BLOCKED_EVENT, COORDINATOR_WAKE_HELD_EVENT, COORDINATOR_WAKE_HELD_RELEASED_EVENT, heldBlockWhy, heldMerges, heldPrOf, isLaneOnlyClaim, isLaneOnlyClaimDeferral, isLegacyQuestionHold, isQuestionHold, lastHeldBlock, mootHeld, questionOpen } from "./held-merge.js";
 import type { HeldMerge } from "./held-merge.js";
 import { firstLine, isLaneName, laneScriptOf, parentRunFileOf, runScript } from "./lanes.js";
 import type { PsRead } from "./lanes.js";
@@ -364,19 +364,6 @@ export type MergeDecision =
 /** D180: the plain reason of a merge key that waited for an owner question, the kernel's own words. */
 const HELD_REASON = " (held while a question to the owner was open)";
 
-/**
- * D182: what a kept merge's reason adds, in the kernel's own words. A lane whose own closeout already ran (`awaiting_go`,
- * `done`) waits for the coordinator's `fleet-closeout`, which closes out a lane reading `merged`, `awaiting_go` or `done`
- * (Loomwright's lanes.md "On each `--resume`", 19.0.0). In the live case the coordinator read `awaiting_go` as "waiting for
- * the owner's merge" and asked the owner to merge a PR that had merged. Studio never runs closeout (invariant 4): the
- * reason only says what Loomwright's protocol has the coordinator do. Pure.
- */
-function heldReasonOf(key: string, doc: WakeDoc): string {
-  const state = landedLaneState(key, doc);
-  const lane = /^state (L\d{1,2}) merged$/.exec(key)?.[1];
-  if (state === null || lane === undefined) return HELD_REASON;
-  return `${HELD_REASON}; ${lane} reads ${state}: its PR already merged and its own closeout ran, so fleet-closeout closes it out (lanes.md "On each --resume"), never an owner merge`;
-}
 
 /** A key a merged wave carries: the wave's own and its lanes' `merged` states. */
 const isMergeKey = (k: string): boolean => k.startsWith("wave ") || / merged$/.test(k);
@@ -750,7 +737,7 @@ export function applyWake(store: Store, run: LaneRunRow, doc: WakeDoc, deps: Pic
     let blockRead: { readonly why: string | undefined } | undefined;
     const blockNow = (): string | undefined => (blockRead ??= { why: wakeBlock(store, run, doc, deps) }).why;
     // The kernel's own words for each key; a merge that waited for an owner question says so.
-    const reasonsOf = (ks: readonly string[], heldKeys: readonly string[]): string[] => ks.map((k) => `${wakeReasonsOf([k], doc)[0] ?? k}${heldKeys.includes(k) ? heldReasonOf(k, doc) : ""}`);
+    const reasonsOf = (ks: readonly string[], heldKeys: readonly string[]): string[] => ks.map((k) => `${wakeReasonsOf([k], doc)[0] ?? k}${heldKeys.includes(k) ? HELD_REASON : ""}`);
     if (fresh.length === 0 && retried === undefined) {
       // D81: the keys were spent on a coordinator the kernel's own policy refused; a later kernel may wake it once more.
       // D108: never past a pending step-loop hold: a re-arm re-delivers keys already woken for (D101), so it is no news.

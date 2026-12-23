@@ -181,18 +181,6 @@ export function lastHeldBlock(store: Store, laneRun: number): { readonly why: st
   }
 }
 
-/**
- * D182: the state a held merge's lane reads when its own closeout already ran in the lane (`awaiting_go`, `done`) and
- * only the coordinator's `fleet-closeout` is left (Loomwright's lanes.md "On each `--resume`": it closes out a lane that
- * reads `merged`, `awaiting_go` or `done`), else null. Pure.
- */
-export function landedLaneState(key: string, doc: WakeDoc): string | null {
-  const name = laneOf(key);
-  if (name === null) return null;
-  const state = doc.lanes.find((l) => l.lane === name)?.state;
-  return state === "awaiting_go" || state === "done" ? state : null;
-}
-
 /** The PR to fire a held merge with: its recorded PR, else its lane's PR as `doc` names it. Pure. */
 export function heldPrOf(h: HeldMerge, doc: WakeDoc): string | null {
   if (h.pr !== null) return h.pr;

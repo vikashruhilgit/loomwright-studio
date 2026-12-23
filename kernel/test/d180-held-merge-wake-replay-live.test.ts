@@ -139,8 +139,6 @@ const wakeEvents = (): Record<string, unknown>[] =>
   store.prepare<[string], string>("SELECT payload_json FROM events WHERE kind = ? ORDER BY id").pluck().all(COORDINATOR_WAKE_EVENT).map((p) => JSON.parse(p) as Record<string, unknown>);
 const kindCount = (kind: string): number => store.prepare<[string], number>("SELECT COUNT(*) FROM events WHERE kind = ?").pluck().get(kind) ?? 0;
 const HELD_REASON = `L24's PR ${L24_PR} merged (held while a question to the owner was open)`;
-// D182: the same reason once L24's own closeout ran in the lane (`awaiting_go`): the coordinator is told fleet-closeout closes it out.
-const HELD_REASON_LANDED = `${HELD_REASON}; L24 reads awaiting_go: its PR already merged and its own closeout ran, so fleet-closeout closes it out (lanes.md "On each --resume"), never an owner merge`;
 
 beforeEach(() => {
   install = join(tmp, "lw-19.0.0");
@@ -176,7 +174,7 @@ describe("a merge held for an owner question reaches the coordinator once the qu
     expect(fires).toHaveLength(2);
     expect(fires[1]).toEqual(["fire", `.supervisor/automate/${RUN}.md`, "--trigger", "wave_closed", "--pr", L24_PR]);
     expect(queuedWakes()).toHaveLength(1);
-    expect(wakeEvents()).toEqual([expect.objectContaining({ keys: ["state L22 escalated", "state L24 merged"], via: "loomwright_auto_resume", reasons: ["L22 reads escalated", HELD_REASON_LANDED] })]);
+    expect(wakeEvents()).toEqual([expect.objectContaining({ keys: ["state L22 escalated", "state L24 merged"], via: "loomwright_auto_resume", reasons: ["L22 reads escalated", HELD_REASON] })]);
     // Exactly once: later passes fire nothing more for #1291 and queue no second wake.
     expect(await pass("11:36:10")).toMatchObject([{ woke: false, why: expect.stringMatching(/^(nothing_new|joined_queued)/) }]);
     expect(await pass("11:45:00")).toMatchObject([{ woke: false, why: expect.stringMatching(/^(nothing_new|joined_queued)/) }]);
@@ -191,7 +189,7 @@ describe("a merge held for an owner question reaches the coordinator once the qu
     lanes = [answered, closedInLane];
     expect(await pass("11:34:01")).toMatchObject([{ woke: false, why: "nothing_new" }]);
     expect(await pass("11:36:00")).toMatchObject([{ woke: true, keys: ["state L24 merged"] }]);
-    expect(wakeEvents()).toEqual([expect.objectContaining({ keys: ["state L24 merged"], via: "loomwright_auto_resume", reasons: [HELD_REASON_LANDED] })]);
+    expect(wakeEvents()).toEqual([expect.objectContaining({ keys: ["state L24 merged"], via: "loomwright_auto_resume", reasons: [HELD_REASON] })]);
     expect(await pass("11:42:00")).toMatchObject([{ woke: false }]);
     expect(fires).toHaveLength(2);
     expect(queuedWakes()).toHaveLength(1);
@@ -204,7 +202,7 @@ describe("a merge held for an owner question reaches the coordinator once the qu
     lanes = [escalated, closedInLane];
     expect(await pass("11:32:30")).toMatchObject([{ woke: true, keys: ["state L22 escalated", "state L24 merged"] }]);
     expect(fires).toHaveLength(1);
-    expect(wakeEvents()).toEqual([expect.objectContaining({ keys: ["state L22 escalated", "state L24 merged"], reasons: ["L22 reads escalated", HELD_REASON_LANDED] })]);
+    expect(wakeEvents()).toEqual([expect.objectContaining({ keys: ["state L22 escalated", "state L24 merged"], reasons: ["L22 reads escalated", HELD_REASON] })]);
     await pass("11:40:00");
     expect(fires).toHaveLength(1);
     expect(queuedWakes()).toHaveLength(1);
@@ -288,7 +286,7 @@ describe("a merge held for an owner question reaches the coordinator once the qu
     lanes = [escalated, closedInLane];
     expect(await pass("11:57:24")).toMatchObject([{ woke: true, keys: ["state L22 escalated", "state L24 merged"] }]);
     expect(fires).toEqual([["fire", `.supervisor/automate/${RUN}.md`, "--trigger", "wave_closed", "--pr", L24_PR]]);
-    expect(wakeEvents().at(-1)).toMatchObject({ keys: ["state L22 escalated", "state L24 merged"], reasons: ["L22 reads escalated", HELD_REASON_LANDED] });
+    expect(wakeEvents().at(-1)).toMatchObject({ keys: ["state L22 escalated", "state L24 merged"], reasons: ["L22 reads escalated", HELD_REASON] });
   });
 
   it("reads each lane's unanswered questions from lane-status --json", () => {
@@ -339,7 +337,7 @@ describe("a claim held for a lane-only trigger hands the merge to no one (D181, 
     // The claim is gone and the resumer resumes: one wake, with its reason.
     fireOut = `auto-resume: wave_closed — resumed the coordinator (pid 4242) — ${L24_PR} merged\n`;
     expect(await passRacing("13:34:37")).toMatchObject([{ woke: true, keys: ["state L24 merged"] }]);
-    expect(wakeEvents()).toEqual([expect.objectContaining({ keys: ["state L24 merged"], via: "loomwright_auto_resume", reasons: [HELD_REASON_LANDED] })]);
+    expect(wakeEvents()).toEqual([expect.objectContaining({ keys: ["state L24 merged"], via: "loomwright_auto_resume", reasons: [HELD_REASON] })]);
     expect(await passRacing("13:46:00")).toMatchObject([{ woke: false }]);
     expect(fires).toHaveLength(4);
   });
@@ -359,7 +357,7 @@ describe("a claim held for a lane-only trigger hands the merge to no one (D181, 
     insert("2026-12-23T11:35:55.565Z", COORDINATOR_WAKE_EVENT, { checkout, keys: ["state L22 escalated"], queue_id: 16078, joined: false, owner: "lane_watch", reasons: ["L22 reads escalated"] });
     expect(await pass("13:45:00")).toMatchObject([{ woke: true, keys: ["state L24 merged"] }]);
     expect(fires).toEqual([["fire", `.supervisor/automate/${RUN}.md`, "--trigger", "wave_closed", "--pr", L24_PR]]);
-    expect(wakeEvents().at(-1)).toMatchObject({ keys: ["state L24 merged"], reasons: [HELD_REASON_LANDED] });
+    expect(wakeEvents().at(-1)).toMatchObject({ keys: ["state L24 merged"], reasons: [HELD_REASON] });
   });
 
   it("a claim for a trigger that can start a coordinator is still a hand-over (D69 unchanged)", () => {
@@ -419,7 +417,7 @@ describe("the kept merge's fire and the kernel's own scan, from the same tick (D
     scans = 0;
   });
 
-  it("replays the whole chain: held for L22's question, the question answered, a kernel restart, the fire meets the scan, re-sent next pass, the coordinator told to run fleet-closeout, once", async () => {
+  it("replays the whole chain: held for L22's question, the question answered, a kernel restart, the fire meets the scan, re-sent next pass, the coordinator told, once", async () => {
     const r = coordinator();
     // 11:30:47Z: L24's PR merged while L22 asks the owner. The resumer holds for the question: the merge is kept.
     lanes = [asked, merged];
@@ -458,13 +456,13 @@ describe("the kept merge's fire and the kernel's own scan, from the same tick (D
     expect(fires).toHaveLength(3);
     expect(scans).toBeGreaterThan(5);
     expect(blocked().at(-1)).toBe(`the fire for ${L24_PR} answered auto-resume: held — claimed by pid (install, since <time>)`);
-    // The coordinator is told: its wake names the merge, why it waited, and that fleet-closeout closes the lane out.
+    // The coordinator is told: its wake names the merge and why it waited.
     const wake = wakeEvents().at(-1) as { keys: string[]; reasons: string[]; queue_id: number; via: string };
     expect(wake).toMatchObject({ keys: ["state L24 merged"], via: "loomwright_auto_resume" });
     expect(wake.reasons).toEqual([
-      HELD_REASON_LANDED,
+      HELD_REASON,
     ]);
-    expect(wakeReasonNote(store, wake.queue_id)).toContain("L24 reads awaiting_go: its PR already merged and its own closeout ran, so fleet-closeout closes it out");
+    expect(wakeReasonNote(store, wake.queue_id)).toContain("held while a question to the owner was open");
     expect(queuedWakes()).toHaveLength(1);
     expect(everWokenKeys(store, r.id).has("state L24 merged")).toBe(true);
   });
