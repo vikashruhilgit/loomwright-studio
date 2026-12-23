@@ -14,7 +14,9 @@
 // - D174: whether a lane parked for the merge has a moved PR (`./lane-recheck.ts`): the page's one GitHub read, `gh` for
 //   only such a lane, reused for 30 s;
 // - pending questions: `lane-status --inbox --json`, a scope hold with the Queue tab's own scope view (`questionViews`),
-//   answered through the existing `POST …/lanes/answer`.
+//   answered through the existing `POST …/lanes/answer`;
+// - D179: why a lane that left the run without landing ended and what became of its item: the lane object's `end`
+//   (`./lane-end.ts`), when the install reports it.
 //
 // The only write is `stopLaneRoute`'s, the owner's Stop on one lane: Loomwright's `lane-remove <lane> --stop` through
 // the existing `stopLane` (never a kill; the lane stays resumable when Loomwright refuses), with one `lane_stop_owner`
@@ -63,6 +65,9 @@ import { openRunStepsOf } from "../sessions/run-steps.js";
 import { lanePoolOf } from "./lane-pool.js";
 import type { LanePoolView } from "./lane-pool.js";
 import { readRunFile } from "./run-close.js";
+import { laneEndOf } from "./lane-end.js";
+import type { LaneEnd } from "./lane-end.js";
+export type { LaneEnd, LaneEndBlocker, LaneEndOutcome, LaneItemFate } from "./lane-end.js";
 
 /** The event the owner's Stop on one lane records (never `lane_stop`: see the module comment). */
 export const LANE_STOP_OWNER_EVENT = "lane_stop_owner";
@@ -164,6 +169,11 @@ export interface LaneDetail {
   readonly recheck: LaneRecheckView | null;
   /** D174: the lane's newest owner Re-check and its outcome, or null when none. */
   readonly recheck_last: LaneRecheckLast | null;
+  /**
+   * D179: why a lane that left the run without landing ended, and what became of its item (Loomwright's `end`,
+   * `./lane-end.ts`); null for every other lane and on a Loomwright that does not report it (18.34.0 and older).
+   */
+  readonly end: LaneEnd | null;
 }
 
 
@@ -231,6 +241,8 @@ interface LoomwrightLane {
   readonly slot_held: boolean;
   /** D163: `laneNetworkOf` of the lane object. */
   readonly network: LaneNetworkView | null;
+  /** D179: `laneEndOf` of the lane object's `end`. */
+  readonly end: LaneEnd | null;
 }
 
 /** The parts of a `lane-status --json` document the page shows. Pure; `undefined` when it does not parse. */
@@ -268,6 +280,7 @@ export function parseLaneStatusDetail(out: string): { readonly generated_at: str
       steps: steps.filter((s) => s.name !== ""),
       slot_held: isSlotHold(r.hold),
       network: laneNetworkOf(r),
+      end: laneEndOf(r.end),
     };
   });
   const lanesOf = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => isLaneName(x)) : []);
@@ -570,6 +583,7 @@ export async function lanePage(store: Store, checkout: string, parentRunId: stri
       network_retry: networkRetries.get(name) ?? null,
       recheck: recheckViews.get(name) ?? null,
       recheck_last: rechecks.get(name) ?? null,
+      end: lw?.end ?? null,
     };
   });
   return {
