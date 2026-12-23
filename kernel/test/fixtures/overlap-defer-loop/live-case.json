@@ -1,0 +1,153 @@
+{
+ "incident": "2026-12-22 AUT-OVERLAP defer loop",
+ "about": "Four lanes of one item each asked AUT-OVERLAP against L15 (escalated, PR #1284 open); the Manager in auto mode answered Defer to next wave each time and the fill relaunched the item (D178).",
+ "source": {
+  "db": "~/.loomwright-studio/studio.db (read-only, 2026-12-23)",
+  "run_file": "{{CHECKOUT}}/.supervisor/automate/automate-2026-12-17-202218.md",
+  "l15_run_file": "{{LANES}}/L15/.supervisor/automate/automate-2026-12-17-202218-L15.md: its title, status and ## Current lines as read 2026-12-23 ~07:25Z (escalated, PR #1284). GitHub: PR #1284 was opened 2026-12-22T14:59:11Z and merged 2026-12-23T02:02:30Z, so it was open for all four questions (L21's defer was at 02:02:02Z, 28 s before the merge). The lane closed out after 07:25Z (status done, awaiting_go) and its folder was removed."
+ },
+ "run": "automate-2026-12-17-202218",
+ "repo": "vikashruhilgit/loomwright",
+ "item": ".supervisor/requirements/2026-12-06-090001-review-loop-honours-the-repos-routing.md",
+ "questions": [
+  {
+   "approval": 310,
+   "action": "Question: AUT-OVERLAP",
+   "requested_at": "2026-12-22T18:48:58.398Z",
+   "decided_by": "lw-manager",
+   "source": "rail",
+   "lane": null,
+   "header": "AUT-OVERLAP",
+   "question": "L18 (.supervisor/requirements/2026-12-06-090001-review-loop-honours-the-repos-routing.md) shares loomwright/scripts/dispatch-pr-review.sh, loomwright/scripts/resolve-routing.sh, loomwright/scripts/test-dispatch-pr-review.sh, loomwright/scripts/test-resolve-routing.sh, loomwright/skills/review-heal/SKILL.md with L15, L19 running beside it. Continue in parallel means each lane opens its own PR changing those files: once one merges, the other is behind the base, and a conflict there parks that lane escalated for you to resolve on its PR branch (per-PR mode: no wave build integrates them, and no shared file is regenerated). It also plans files outside its Touches: docs/evidence/review-loop-honours-routing.md (Continue in parallel or Serialize accepts them). Continue in parallel, defer it (it leaves the running lanes and is planned again when a lane frees), or revise the plan? Note: L19 is running the very same requirement, so L18 looks like a duplicate.",
+   "options": [
+    "Continue in parallel",
+    "Defer to next wave",
+    "Revise"
+   ]
+  },
+  {
+   "approval": 311,
+   "action": "Question: AUT-OVERLAP",
+   "requested_at": "2026-12-22T18:50:52.916Z",
+   "decided_by": "lw-manager",
+   "source": "rail",
+   "lane": null,
+   "header": "AUT-OVERLAP",
+   "question": "AUT-OVERLAP — L19 (review loop honours the repo's routing) shares loomwright/scripts/test-dispatch-pr-review.sh with L15, which is running beside it. Continue in parallel means each lane opens its own PR changing that file: once one merges, the other is behind the base, and a conflict parks that lane escalated for you to resolve on its PR branch (per-PR mode: no wave build integrates them). L19 also plans files outside its declared scope: docs/evidence/review-loop-honours-routing.md and loomwright/docs/PROVIDER_ROUTING.md (Continue in parallel or Serialize accepts them). Serialize after L15, continue in parallel, defer, or revise the plan?",
+   "options": [
+    "Serialize",
+    "Continue in parallel",
+    "Defer to next wave",
+    "Revise"
+   ]
+  },
+  {
+   "approval": 313,
+   "action": "Lane L20 is held: AUT-OVERLAP",
+   "requested_at": "2026-12-23T00:07:16.380Z",
+   "decided_by": "kernel",
+   "source": "lane-question",
+   "lane": "L20",
+   "header": "AUT-OVERLAP",
+   "question": "L20 (.supervisor/requirements/2026-12-06-090001-review-loop-honours-the-repos-routing.md) shares loomwright/scripts/test-dispatch-pr-review.sh with L15 running beside it. Continue in parallel means each lane opens its own PR changing loomwright/scripts/test-dispatch-pr-review.sh: once one merges, the other is behind the base, and a conflict there parks that lane escalated for you to resolve on its PR branch (per-PR mode: no wave build integrates them, and no shared file is regenerated). It also plans files outside its Touches: docs/evidence/review-loop-honours-routing.md, loomwright/docs/prompt-token-budgets.json, loomwright/docs/ARCHITECTURE_CONTRACTS.md, loomwright/docs/loop-inventory/review-heal.md (Continue in parallel or Serialize accepts them). Serialize after L15 (wait for its PR, then take its head first), continue in parallel, defer it (it leaves the running lanes and is planned again when a lane frees), or revise the plan to keep off the shared files?",
+   "options": [
+    "Serialize",
+    "Continue in parallel",
+    "Defer to next wave",
+    "Revise"
+   ]
+  }
+ ],
+ "defers": [
+  {
+   "event": 147066,
+   "at": "2026-12-22T18:49:21.335Z",
+   "payload": {
+    "by": "lw-manager",
+    "lane": "L18",
+    "label": "Defer to next wave",
+    "gate": "AUT-OVERLAP",
+    "decision": "defer",
+    "ok": true,
+    "parent_run_id": "automate-2026-12-17-202218",
+    "tool_use_id": "scope_hold",
+    "line": "lane-scope-decide: deferred L18 — .supervisor/requirements/2026-12-06-090001-review-loop-honours-the-repos-routing.md leaves wave 1 unchecked; the lane is removed (salvage {{LANES}}/salvage/L18-deferred-20261222T184919Z-31789)"
+   }
+  },
+  {
+   "event": 147212,
+   "at": "2026-12-22T18:51:17.408Z",
+   "payload": {
+    "by": "lw-manager",
+    "lane": "L19",
+    "label": "Defer to next wave",
+    "gate": "AUT-OVERLAP",
+    "decision": "defer",
+    "ok": true,
+    "parent_run_id": "automate-2026-12-17-202218",
+    "tool_use_id": "scope_hold",
+    "line": "lane-scope-decide: deferred L19 — .supervisor/requirements/2026-12-06-090001-review-loop-honours-the-repos-routing.md leaves wave 1 unchecked; the lane is removed (salvage {{LANES}}/salvage/L19-deferred-20261222T185115Z-61193)"
+   }
+  },
+  {
+   "event": 147710,
+   "at": "2026-12-23T00:07:46.143Z",
+   "payload": {
+    "by": "lw-manager",
+    "lane": "L20",
+    "label": "Defer to next wave",
+    "gate": "AUT-OVERLAP",
+    "decision": "defer",
+    "ok": true,
+    "parent_run_id": "automate-2026-12-17-202218",
+    "tool_use_id": "scope_hold",
+    "line": "lane-scope-decide: deferred L20 — .supervisor/requirements/2026-12-06-090001-review-loop-honours-the-repos-routing.md leaves wave 1 unchecked; the lane is removed (salvage {{LANES}}/salvage/L20-deferred-20261223T000741Z-27394)"
+   }
+  },
+  {
+   "event": 148076,
+   "at": "2026-12-23T02:02:02.528Z",
+   "payload": {
+    "by": "lw-manager",
+    "lane": "L21",
+    "label": "Defer to next wave",
+    "gate": "AUT-OVERLAP",
+    "decision": "defer",
+    "ok": true,
+    "parent_run_id": "automate-2026-12-17-202218",
+    "tool_use_id": "scope_hold",
+    "line": "lane-scope-decide: deferred L21 — .supervisor/requirements/2026-12-06-090001-review-loop-honours-the-repos-routing.md leaves wave 1 unchecked; the lane is removed (salvage {{LANES}}/salvage/L21-deferred-20261223T020200Z-18769)"
+   }
+  }
+ ],
+ "manager_reasons": [
+  {
+   "event": 147203,
+   "lane": null,
+   "answer": "Defer to next wave",
+   "note": null,
+   "reason": "Same requirement (review loop honours the repo's routing) was deferred as L18 for the same overlap with L15. L19 also plans files outside its declared scope. Deferring avoids a conflicting second PR on test-dispatch-pr-review.sh and gets it re-planned after L15 merges.",
+   "prior_answers": [
+    {
+     "id": 146302,
+     "stance": "unrelated",
+     "why": "A stop question about L16 and open PRs #1282/#1280, a different decision."
+    },
+    {
+     "id": 147056,
+     "stance": "same",
+     "why": "Same AUT-OVERLAP on the same routing requirement against L15; nothing has changed since, so Defer to next wave again."
+    }
+   ]
+  },
+  {
+   "event": 147711,
+   "lane": "L20",
+   "answer": "Defer to next wave",
+   "note": "Same requirement and same shared file with L15 was deferred earlier in this run (L19). Deferring keeps it unchecked and replanned once L15 merges, avoiding a conflict parking the lane.",
+   "reason": "Not abandoned: the item stays unchecked and is planned again in a later wave after L15 merges.",
+   "prior_answers": null
+  }
+ ],
+ "l15_run_file_head": "# Automate Run: automate-2026-12-17-202218-L15 — .supervisor/requirements/generic-claim-budget/2026-12-04-082908-the-usage-budget-answers-from-an-owner-set-command.md\n## Status: paused\n## Current\n- item: .supervisor/requirements/generic-claim-budget/2026-12-04-082908-the-usage-budget-answers-from-an-owner-set-command.md | status: escalated | pr: https://github.com/vikashruhilgit/loomwright/pull/1284 | branch: feature/usage-budget-owner-command\n- pause_reason: escalated\n- escalation_cause: other | check: null | run_id: null | attempt: null | sha: null\n- owned_drain_started: 2026-12-22T18:26:32Z | owned_drain_result: ESCALATED | suppressed_default_dispatch: true\n- pending_decisions: 0 | fix_now_reentered: false\n- ready_sha: a72f3eb850f073274c0380cece48d04546eb3960 | ready_at: 2026-12-22T18:09:40Z | termination_reason: converged\n"
+}

@@ -94,6 +94,7 @@ import { trackedPrsLine } from "./escalation-prs.js";
 import { OPTOUT_GATE, namesGateOptout } from "../loomwright/gate-optout-env.js";
 import type { QuestionScope } from "./prior-answers.js";
 import { runRulingsLines } from "./run-rulings.js";
+import { overlapFactLines, overlapFacts } from "./overlap-facts.js";
 import { readActiveRunState } from "./retired-runs.js";
 import { resetRunStatesSeen, runStateChanges } from "./run-states-seen.js";
 import { blockedStops, latestBlocks, recordBlock, reofferLine, reofferRef, targetKey } from "./question-blocks.js";
@@ -393,6 +394,8 @@ function wakeCards(store: Store, p: Project, catalog: CatalogRead, now: Date, bl
         ...[ownerOnlyWakeLine(catalog, kind, questions[0]?.options.map((o) => o.label) ?? [])].filter((l): l is string => l !== undefined),
         // D105: the AUT-DISMISS findings no automatic answer may leave unfixed.
         ...dismissFlagWake([{ kind, question: questions[0]?.question ?? "" }], (JSON.parse(row.payload_json) as Record<string, unknown>)[INTRODUCED_FIELD], "Question"),
+        // D178: an AUT-OVERLAP's other lanes and earlier defers of the same item, as the kernel read them (facts only).
+        ...overlapFactLines(overlapFacts(store, { checkout: resolvedPath(p.path), runId: activeRunId(store, p.path), kind, question: questions[0]?.question }), p.manager),
         ...priorLines(store, p, activeRunId(store, p.path), { kind, lanes: lanesNamed(kind, questions[0]?.question) }),
         // D117: who answered this gate earlier in the run: only the owner's rulings are the owner's precedent.
         ...runRulingsLines(store, p.workspaceId, p.path, activeRunId(store, p.path), [kind]),
@@ -624,6 +627,8 @@ function wakeLaneQuestions(store: Store, p: Project, catalog: CatalogRead, now: 
       ...dismissFlagWake(parts.map((part) => ({ kind: part.kind, question: part.question ?? "" })), e[INTRODUCED_FIELD], "Part"),
       // D92: the options the catalog marks owner-only, named before the Manager picks.
       ...parts.flatMap((part) => ownerOnlyWakeLine(catalog, part.kind, part.options) ?? []),
+      // D178: an AUT-OVERLAP's other lanes and earlier defers of the same item, as the kernel read them (facts only).
+      ...parts.flatMap((part) => overlapFactLines(overlapFacts(store, { checkout: row.checkout, runId: row.parent_run_id, kind: part.kind, question: part.question, lane: lane.lane }), p.manager)),
       auto
         ? autoStanding(p, row.parent_run_id, `and lane ${JSON.stringify(lane)}, or escalate with the same lane`)
         : `The owner allows you to answer ${kind}. Answer only from text you can quote from the run's backlog item or Launch Pad brief (under ${p.path}/.supervisor/requirements/ or .supervisor/jobs/, or the lane's own under the lane directory) or your memory, with kernel_run_question_answer and lane ${JSON.stringify(lane)}; otherwise call kernel_run_question_escalate with the same lane. Never guess.`,
