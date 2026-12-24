@@ -744,8 +744,7 @@ test("AC1, AC2, AC6: Install GitHub App makes one setup call and opens the setup
   await expect(byId(page, IDS.appName), "the slug stands in the App row, because Connector carries no App name").toHaveText(APP_SLUG);
   await expect(byId(page, IDS.appInstallation)).toHaveText(String(APP_INSTALLATION));
   await expect(byId(page, IDS.appKey)).toContainText("The value is never shown");
-  await expect(byId(page, IDS.appAccess)).toContainText(/expires (today|\d+ \w+) \d\d:\d\d/);
-  await expect(byId(page, IDS.appAccess)).toContainText("renews automatically");
+  await expect(byId(page, IDS.appAccess), "no date: the token renews itself").toHaveText("lasts about an hourrenews automatically");
   await expect(detail.getByRole("heading", { level: 3, name: "Permissions" })).toBeVisible();
   await expect(byId(page, IDS.detailHeader), "only a token is read-only (D39)").not.toContainText("read-only");
   await expect(byId(page, IDS.appChecked)).toHaveText("As GitHub reports them for this App.");
@@ -928,7 +927,7 @@ test("unreachable (App): when the kernel goes away mid-read the last App data st
   await expect(byId(page, IDS.detail)).toHaveAttribute("data-state", "connected");
   await expect(byId(page, IDS.appName)).toHaveText(APP_SLUG);
   await expect(byId(page, IDS.status)).toContainText("Unknown while the kernel is unreachable");
-  await expect(byId(page, IDS.appAccess)).toContainText("last known: expires");
+  await expect(byId(page, IDS.appAccess)).toHaveText("lasts about an hourrenews automatically");
   for (const id of [IDS.disconnect, IDS.refresh]) await expect(byId(page, id)).toBeDisabled();
   await expect(byId(page, IDS.replace)).toHaveCount(0);
   await screenshots(page, "app-unreachable", testInfo);
