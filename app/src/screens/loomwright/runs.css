@@ -1,0 +1,246 @@
+/* D188: the one Runs tab. Tokens only, in loomwright.css's vocabulary: hairline surfaces, quiet facts, and the Tasks
+   board's filter chips. Attention colour is only for what waits on the owner. */
+
+.lw-runs {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+}
+.lw-runs[aria-busy="true"] > .lw-runs-section {
+  opacity: 0.6;
+}
+.lw-runs p {
+  margin: 0;
+}
+.lw-runs-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+  margin-top: var(--space-2);
+  /* A link or a page change scrolls here; the sticky tab strip must not cover the heading. */
+  scroll-margin-top: calc(var(--control-height) + var(--space-5));
+}
+.lw-runs-heading {
+  margin: 0;
+  font-family: var(--type-title-2-family);
+  font-size: var(--type-title-2-size);
+  line-height: var(--type-title-2-line);
+  font-weight: var(--type-title-2-weight);
+  color: var(--ink);
+}
+.lw-runs-count {
+  margin-left: var(--space-1);
+  font-weight: 400;
+  color: var(--ink-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.lw-runs-failed {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+}
+
+/* A live or parked run. */
+.lw-runs-cards {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.lw-runs-card {
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+  padding: var(--space-4);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  scroll-margin-top: calc(var(--control-height) + var(--space-5));
+}
+.lw-runs-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+}
+.lw-runs-name {
+  margin: 0;
+  min-width: 0;
+  font-family: var(--type-body-strong-family);
+  font-size: var(--type-body-strong-size);
+  line-height: var(--type-body-strong-line);
+  font-weight: var(--type-body-strong-weight);
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.lw-runs-badges {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+.lw-runs-links {
+  display: inline-flex;
+  gap: var(--space-3);
+  margin-left: auto;
+}
+.lw-runs-facts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--space-3);
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+}
+.lw-runs-facts .copyvalue-text {
+  color: var(--ink-tertiary);
+}
+.lw-runs-bar {
+  height: var(--space-1);
+  border-radius: var(--radius-full);
+  background: var(--surface-sunken);
+  overflow: hidden;
+}
+.lw-runs-bar > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+}
+.lw-runs-need {
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--attention-soft);
+  color: var(--attention);
+}
+.lw-runs-lanes {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-top: 1px solid var(--hairline);
+}
+.lw-runs-lane {
+  display: grid;
+  grid-template-columns: var(--space-6) minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 0 var(--space-3);
+  padding: var(--space-2) 0;
+  border-bottom: 1px solid var(--hairline);
+}
+.lw-runs-lane-item {
+  overflow-wrap: anywhere;
+}
+.lw-runs-lane-state {
+  display: inline-flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0 var(--space-2);
+  color: var(--ink-secondary);
+}
+.lw-runs-lane[data-needs="true"] .lw-runs-lane-state > span {
+  color: var(--attention);
+  font-weight: 500;
+}
+.lw-runs-lane > .lanes-tries-list {
+  grid-column: 2 / -1;
+}
+.lw-runs-plan,
+.lw-runs-opened {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+/* A finished run or a plan: its name is the disclosure, its facts one line under it. */
+.lw-runs-row {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-0-5);
+  min-width: 0;
+  padding: var(--space-2) var(--space-3);
+  scroll-margin-top: calc(var(--control-height) + var(--space-5));
+}
+.lw-runs-row + .lw-runs-row {
+  border-top: 1px solid var(--hairline);
+}
+.lw-runs-row-toggle {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  justify-self: start;
+  gap: var(--space-2);
+  min-width: 0;
+  min-height: var(--space-6);
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.lw-runs-row-toggle:hover .lw-runs-name {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.lw-runs-row-toggle:focus-visible,
+.lw-runs-fold > summary:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.lw-runs-row-toggle[aria-expanded="true"] .loomwright-chevron {
+  transform: rotate(90deg);
+}
+/* Everything under a row's name starts where the name does. */
+.lw-runs-row > :not(.lw-runs-row-toggle, .loomwright-plan-head) {
+  margin-left: calc(14px + var(--space-2));
+}
+.lw-runs .loomwright-disclose {
+  min-height: var(--space-6);
+  text-align: left;
+}
+.lw-runs-why .loomwright-link {
+  margin-right: var(--space-2);
+}
+.lw-runs-pager {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+}
+.lw-runs-fold {
+  margin-top: var(--space-2);
+}
+.lw-runs-fold > summary {
+  width: fit-content;
+  border-radius: var(--radius-xs);
+  color: var(--ink-secondary);
+  cursor: pointer;
+}
+.lw-runs-fold > summary:hover {
+  color: var(--ink);
+}
+.lw-runs-fold[open] {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+@container (max-width: 520px) {
+  .lw-runs-lane {
+    grid-template-columns: var(--space-6) minmax(0, 1fr);
+  }
+  .lw-runs-lane-state {
+    grid-column: 2;
+    justify-content: flex-start;
+  }
+}

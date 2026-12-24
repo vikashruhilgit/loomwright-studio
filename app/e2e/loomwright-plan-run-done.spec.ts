@@ -1,9 +1,9 @@
 // D186 (2026-12-24, owner), live in workspace 3: every item left in a plan was in the running run, one of its items was
 // already done there, and the saved backlog board, a day old, still read all of them open. The row said "1 still to do"
-// with an active Start. In the built app against the fixture kernel: that row now reads as in a running run, with Start
-// off and a link to the run, and the list says how old the board is. A second plan has work left: its Start waits on an
+// with an active Start. In the built app against the fixture kernel: that plan now waits with those
+// that have nothing to start (D188): no Start, a link to the run, and the page says how old the board is. A second plan has work left: its Start waits on an
 // approval card, the owner leaves the page to approve it, and the row shows the answer when they are back.
-// It writes the Backlogs section's light and dark screenshots to the test's output dir, or to `PLAN_DONE_SHOTS=<dir>`.
+// It writes the Ready to start section's light and dark screenshots to the test's output dir, or to `PLAN_DONE_SHOTS=<dir>`.
 // `PLAN_DONE_LIVE=<json>` ({plans, board}) shows copies of real data in place of the fixture's. Run `npm run build` first.
 import { mkdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
@@ -95,7 +95,7 @@ async function open(data: { readonly plans: readonly LoomwrightBacklogPlan[]; re
   window.on("pageerror", (error) => pageErrors.push(error.message));
   await expect(window.getByTestId("sidebar")).toBeVisible();
   await window.setViewportSize({ width: 1280, height: 1400 });
-  await go(window, "#/loomwright/1/automate-runs");
+  await go(window, "#/loomwright/1/runs");
   return window;
 }
 
@@ -129,14 +129,17 @@ test("a plan whose items are done or queued in the running run: no Start, a link
   const file = process.env.PLAN_DONE_LIVE;
   const data = file === undefined ? { plans, board: boardOf([...ITEMS, DOCS]) } : (JSON.parse(readFileSync(file, "utf8")) as { plans: LoomwrightBacklogPlan[]; board: unknown });
   const page = await open(data, { run: waiting });
+  if (file === undefined) await expect(page.getByTestId("loomwright-plan")).toHaveCount(1);
+  await page.getByTestId("loomwright-backlogs-all").click();
   const r = row(page, PLAN);
-  await expect(r).toContainText("In a running run");
+  await expect(r).toContainText("In a run");
   await expect(r.getByTestId("loomwright-plan-facts")).toContainText("2 in a running run · 1 done");
-  await expect(r.getByTestId("loomwright-plan-facts")).not.toContainText("still to do");
-  await expect(r.getByTestId("loomwright-plan-start-button")).toBeDisabled();
-  await expect(r.getByTestId("loomwright-plan-all-in-run-link")).toHaveAttribute("href", `#/loomwright/1/automate-runs?run=${RUN}`);
+  await expect(r.getByTestId("loomwright-plan-facts")).not.toContainText("to start");
+  await expect(r.getByTestId("loomwright-plan-start-button")).toHaveCount(0);
+  await expect(r.getByTestId("loomwright-plan-all-in-run-link")).toHaveAttribute("href", `#/loomwright/1/runs?run=${RUN}`);
+  await page.getByTestId("loomwright-runs-about").getByText("About this page").click();
   await expect(page.getByTestId("loomwright-backlogs-board-age")).toContainText("(1 d ago)");
-  await r.getByRole("button", { name: "Items" }).click();
+  await r.getByRole("button", { name: "Archive gaps: the market P1s" }).click();
   await expect(r.getByTestId("loomwright-plan-item-place").first()).toHaveText("Done in a run (the saved board still says open)");
   await shots(page, file === undefined ? "in-run" : "live", testInfo);
 });
@@ -149,7 +152,7 @@ test("a Start that waited on an approval card shows its answer when the owner is
   await r.getByTestId("loomwright-plan-start-approval").click();
   await expect(page.getByTestId("loomwright-backlogs")).toHaveCount(0);
   start.run = { ...waiting, status: "done", outcome: `already: ${ALREADY}`, finished_at: AT };
-  await go(page, "#/loomwright/1/automate-runs");
+  await go(page, "#/loomwright/1/runs");
   await expect(r.getByTestId("loomwright-plan-start-outcome")).toHaveText(ALREADY);
   await shots(page, "answer", testInfo);
 });

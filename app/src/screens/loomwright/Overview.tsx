@@ -47,7 +47,7 @@ import {
   timeText,
 } from "./model";
 import { Chevron, NoMatch, Note, ReportLine, SignalList } from "./parts";
-import { actionLink, laneLink, lanesLink, workspaceLink } from "./route";
+import { actionLink, automateRunLink, laneLink, lanesLink, workspaceLink } from "./route";
 
 /** A workspace's name: its repo, else the last folder of its path. */
 export function workspaceName(row: Pick<LoomwrightWorkspaceOverview, "repo" | "path">): string {
@@ -118,7 +118,7 @@ function Arrow() {
 }
 
 /**
- * D131: what runs in the workspace now, first on the card. Each run is a link to its page (the Automate runs tab,
+ * D131: what runs in the workspace now, first on the card. Each run is a link to its page (the Runs tab,
  * opened on it) titled in words, with its start and its id; each lane links to its block on the Lanes page; each
  * kernel session is a line. A parked run links to the Queue tab. Nothing renders when nothing runs: the status
  * line says so instead.
@@ -160,7 +160,7 @@ function RunningNow({ workspace, view, live, api, pollMs }: { readonly workspace
           const run = runTitle(id);
           return (
             <li key={id} className="loomwright-ws-run" data-testid="loomwright-running-run">
-              <a className="loomwright-link loomwright-ws-run-title" href={`${workspaceLink(workspace, "automate-runs")}?run=${encodeURIComponent(id)}`}>
+              <a className="loomwright-link loomwright-ws-run-title" href={automateRunLink(workspace, id)}>
                 {run.title}
               </a>
               {run.started === null ? null : <span className="loomwright-quiet">{`started ${run.started}`}</span>}

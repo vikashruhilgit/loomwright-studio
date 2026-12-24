@@ -4528,16 +4528,16 @@ export type LoomwrightAutomateRun =
       readonly waves?: LoomwrightRunWaves | null;
       /**
        * 2026-12-11: set on a lane's own run file (`<parent run id>-L<n>`), which is one lane of its parent, never a run
-       * of its own. The Automate runs page nests these under their parent (`lane_runs`); one shows as a row only when
+       * of its own. The Runs tab nests these under their parent (`lane_runs`); one shows as a row only when
        * its parent's file is gone. Null or absent for every other run.
        */
       readonly lane?: { readonly parent_run_id: string; readonly lane: string } | null;
-      /** 2026-12-11: on the Automate runs page, this run's lane run files in lane order (absent elsewhere). */
+      /** 2026-12-11: on the Runs tab, this run's lane run files in lane order (absent elsewhere). */
       readonly lane_runs?: readonly LoomwrightLaneRunRow[];
     }
   | { readonly kind: "problem"; readonly origin: LoomwrightRunOrigin; readonly run_id: string; readonly error: string; readonly message: string };
 
-/** 2026-12-11: one lane run file of a parent run, as the Automate runs page nests it (`RunLaneRow` in `kernel/src/automate/run-history.ts`). */
+/** 2026-12-11: one lane run file of a parent run, as the Runs tab nests it (`RunLaneRow` in `kernel/src/automate/run-history.ts`). */
 export interface LoomwrightLaneRunRow {
   readonly run_id: string;
   readonly lane: string;
@@ -5583,7 +5583,7 @@ export interface RequirementFile {
   readonly size: number;
   readonly board: RequirementBoardState | null;
   /** A plan doc's checklist items (the board tracks items, never a plan doc); absent on other files and from an older kernel. */
-  /** D186: each with the facts the Automate runs page's plans carry (`run_check`, `status`, `queued_in`); absent from an older kernel. */
+  /** D186: each with the facts the Runs tab's plans carry (`run_check`, `status`, `queued_in`); absent from an older kernel. */
   readonly plan_items?: LoomwrightBacklogPlan["items"];
 }
 

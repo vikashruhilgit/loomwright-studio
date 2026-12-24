@@ -1,4 +1,4 @@
-// D121: how fast one `/automate` run goes, on its page in the Automate runs tab. The kernel computes every figure
+// D121: how fast one `/automate` run goes, on its page in the Runs tab. The kernel computes every figure
 // (`kernel/src/automate/run-metrics.ts`) from the run's files and what Studio recorded; this shows each one with its
 // source and time window, or the kernel's reason when the records can't carry it. Nothing here computes, judges or
 // sets a target (invariant 1): the words are the kernel's, shown as data.

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// lq5: Start is a picker of this checkout's listed plan docs (never free text), on the Automate runs tab since
+// lq5: Start is a picker of this checkout's listed plan docs (never free text), on the Runs tab since
 // 2026-12-11, and is off, with the reason, while no Manager is assigned; each start's answer (Manual step, Ask card,
 // queued at position N, refused) shows in words. The Queue tab's queue view keeps this checkout's rows: a parked run that holds the checkout comes first and is
 // marked as blocking, then the running session, then the queued runs with Move up / Move down / Run next / Remove
@@ -16,7 +16,8 @@ import type {
   RunQueueResponse,
 } from "../../api/contract";
 import { type FakeBridge, fakeBridge, ok } from "../../store/fake-bridge";
-import { AUTOMATE_RUNS_PAGE, AutomateRunsTab } from "./AutomateRunsTab";
+import { RunsTab } from "./RunsTab";
+import { AUTOMATE_RUNS_PAGE } from "./runs-model";
 import { MODE_WORDS, planStartBlock, queuedIdOf, startRefusalText, waitingWords } from "./PageStart";
 import { RunQueueTab } from "./RunQueue";
 import { entry, refused, run, workspace } from "./test-fixtures";
@@ -103,10 +104,10 @@ function mount(fake: FakeBridge, args: Record<string, string> = {}, mode: "manua
   return render(<RunQueueTab api={fake.bridge} workspace={5} data={data} reload={() => undefined} action={null} args={args} pollMs={10_000} />);
 }
 
-/** The Automate runs tab, where Start lives. */
+/** The Runs tab, where Start lives. */
 function mountRuns(fake: FakeBridge, args: Record<string, string> = {}, mode: "manual" | "ask" | "auto" = "auto") {
   const data = workspace(5, { path: CHECKOUT, actions: [entry("automate", { mode })], bodies: {} });
-  return render(<AutomateRunsTab api={fake.bridge} workspace={5} data={data} reload={() => undefined} action={null} args={args} pollMs={10_000} />);
+  return render(<RunsTab api={fake.bridge} workspace={5} data={data} reload={() => undefined} action={null} args={args} pollMs={10_000} />);
 }
 
 /** The Start list's plan row for `path`. */
@@ -137,8 +138,8 @@ describe("words", () => {
   });
 });
 
-describe("Start, on the Automate runs tab", () => {
-  it("lists the plan docs with work (folders and settled ones behind Show all), and a row's Start sends exactly --backlog <path>", async () => {
+describe("Start, on the Runs tab", () => {
+  it("lists the plan docs with work (folders and settled ones behind one control), and a row's Start sends exactly --backlog <path>", async () => {
     const state = base();
     const fake = kernel(state);
     fake.route("POST /loomwright/workspaces/:id/actions/:action/start", (req) => {
@@ -150,17 +151,16 @@ describe("Start, on the Automate runs tab", () => {
     mountRuns(fake);
     const section = await screen.findByTestId("loomwright-backlogs");
     await waitFor(() => expect(within(section).getAllByTestId("loomwright-plan")).toHaveLength(3));
-    expect(within(section).getByTestId("loomwright-backlogs-state").textContent).toBe("Backlogs: 3 plan docs with work still to do · 3 never run");
-    expect(within(section).getByTestId("loomwright-backlogs-all").textContent).toBe("Show all 5 backlogs (2 hidden: 1 folder and 1 settled plan doc)");
-    expect(within(section).getByTestId("loomwright-backlogs-legend").textContent).toMatch(/^Never run: it has items to do/);
-    expect(within(section).getByTestId("loomwright-start-mode").textContent).toMatch(/Automate is set to Auto/);
+    expect(screen.getByTestId("loomwright-runs-filter-ready").textContent).toBe("Ready to start 3");
+    expect(within(section).getByTestId("loomwright-backlogs-all").textContent).toBe("Show 2 with nothing to start: 1 settled, 1 folder");
+    expect(within(screen.getByTestId("loomwright-runs-about")).getByTestId("loomwright-start-mode").textContent).toMatch(/Automate is set to Auto/);
     const meta = await planRow(".supervisor/requirements/m/_BACKLOG-meta.md");
     expect(startOf(meta).disabled).toBe(false);
     expect(within(meta).getByTestId("loomwright-plan-start-options")).toBeTruthy();
     expect(within(section).queryAllByTestId("loomwright-plan").map((p) => p.getAttribute("data-plan"))).not.toContain(".supervisor/requirements/f");
     fireEvent.click(within(section).getByTestId("loomwright-backlogs-all"));
     await waitFor(() => expect(within(section).getAllByTestId("loomwright-plan")).toHaveLength(5));
-    expect(startOf(await planRow(".supervisor/requirements/f")).disabled).toBe(true);
+    expect(within(await planRow(".supervisor/requirements/f")).queryByTestId("loomwright-plan-start-button")).toBeNull();
     const row = await planRow(".supervisor/requirements/x/_BACKLOG-b.md");
     await waitFor(() => expect(startOf(row).disabled).toBe(false));
     fireEvent.click(startOf(row));
@@ -215,8 +215,8 @@ describe("Start in Manual (D73): the owner's press is the consent", () => {
       return ok({ mode: "auto", run: run(7, { action: "automate", status: "done", outcome: "queued: run queue 412, lw-manager's run" }), step: null, deduped: false });
     });
     mountRuns(fake, {}, "manual");
-    const section = await screen.findByTestId("loomwright-backlogs");
-    expect(within(section).getByTestId("loomwright-start-mode").textContent).toMatch(/^Automate is set to Manual for this project: your own Start queues the Manager's run at once, and Wright or a signal never starts one\./);
+    await screen.findByTestId("loomwright-backlogs");
+    expect(screen.getByTestId("loomwright-start-mode").textContent).toMatch(/^Automate is set to Manual for this project: your own Start queues the Manager's run at once, and Wright or a signal never starts one\./);
     const row = await planRow(".supervisor/requirements/x/_BACKLOG-b.md");
     await waitFor(() => expect(startOf(row).disabled).toBe(false));
     fireEvent.click(startOf(row));

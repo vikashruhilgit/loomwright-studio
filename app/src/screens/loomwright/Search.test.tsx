@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { LoomwrightAutomateRunsResponse } from "../../api/contract";
 import { fakeBridge, ok } from "../../store/fake-bridge";
 import { NOT_READ, nextRead } from "../schedules/model";
-import { SEARCH_DEBOUNCE_MS } from "./AutomateRunsTab";
+import { SEARCH_DEBOUNCE_MS } from "./runs-model";
 import { matchesSearch, searchTerms } from "./model";
 import { Overview } from "./Overview";
 import { ProjectTabs } from "./ProjectTabs";
@@ -30,6 +30,7 @@ function withRequirements() {
   const fake = fakeBridge();
   fake.route("GET /loomwright/workspaces/:id/requirements", () => ok({ workspace_id: 5, meta: null, requirements: [], plans: [], proposed: [], drafts: [], checkout_error: null, truncated: false, board_read: true, threads: [] }));
   fake.route("GET /approvals", () => ok({ approvals: [] }));
+  fake.route("GET /loomwright/workspaces/:id/automate-runs", () => ok({ workspace_id: 5, total: 0, offset: 0, limit: 50, runs: [], meta: null, plans: [] }));
   return fake.bridge;
 }
 
@@ -85,7 +86,7 @@ describe("the search box above the tabs", () => {
     for (const t of ["runs", "cleanup", "setup", "actions"] as const) {
       show(t);
       expect((screen.getByTestId("loomwright-search-input") as HTMLInputElement).value, t).toBe("zzz-nothing");
-      expect(screen.getByTestId("loomwright-search-none"), t).toBeTruthy();
+      expect(await screen.findByTestId("loomwright-search-none"), t).toBeTruthy();
     }
   });
 
@@ -115,12 +116,12 @@ describe("the search box above the tabs", () => {
   });
 });
 
-describe("the Automate runs search", () => {
+describe("the Runs search", () => {
   it("asks the kernel with q only after typing pauses, and says when no run matches", async () => {
     const fake = fakeBridge();
     const page = (q: string | undefined): LoomwrightAutomateRunsResponse => ({ workspace_id: 5, total: 0, offset: 0, limit: 50, runs: [], meta: null, plans: [], ...(q === undefined ? {} : {}) });
     fake.route("GET /loomwright/workspaces/:id/automate-runs", (req) => ok(page(req.query?.q)));
-    tabs("automate-runs", workspace(5), fake.bridge);
+    tabs("runs", workspace(5), fake.bridge);
     await waitFor(() => expect(fake.requestsTo("GET /loomwright/workspaces/:id/automate-runs")).toHaveLength(1));
     vi.useFakeTimers();
     type("lc");
@@ -134,7 +135,7 @@ describe("the Automate runs search", () => {
     });
     vi.useRealTimers();
     await waitFor(() => expect(fake.requestsTo("GET /loomwright/workspaces/:id/automate-runs").map((r) => r.req.query?.q)).toEqual([undefined, "lc-3"]));
-    await waitFor(() => expect(screen.getByTestId("loomwright-automate-runs-state").textContent).toBe('No run matches "lc-3".'));
+    await waitFor(() => expect(screen.getByTestId("loomwright-search-none").textContent).toBe('Nothing on this tab matches "lc-3".'));
   });
 });
 
@@ -150,12 +151,12 @@ describe("the overview search", () => {
   });
 });
 
-describe("the Backlogs search (lc-9 review follow-up)", () => {
-  it("shows a matching plan with nothing left to do, without Show all", async () => {
+describe("the plans search (lc-9 review follow-up)", () => {
+  it("shows a matching plan with nothing left to do, without the control", async () => {
     const fake = fakeBridge();
     const settled = { kind: "plan" as const, path: ".supervisor/requirements/auth-switch/_BACKLOG-x.md", origin: "meta" as const, title: "Switch auth", status: null, index: false, items: [{ path: ".supervisor/requirements/auth-switch/a.md", checked: true, run_check: "done" as const, status: "done" as const }], runs: [] };
     fake.route("GET /loomwright/workspaces/:id/automate-runs", () => ok({ workspace_id: 5, total: 0, offset: 0, limit: 50, runs: [], meta: null, plans: [settled] }));
-    tabs("automate-runs", workspace(5), fake.bridge);
+    tabs("runs", workspace(5), fake.bridge);
     await screen.findByTestId("loomwright-backlogs");
     expect(screen.queryAllByTestId("loomwright-plan")).toHaveLength(0);
     type("auth");

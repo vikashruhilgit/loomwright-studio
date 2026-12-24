@@ -1,4 +1,4 @@
-// D121: a run's speed figures on its page in the Automate runs tab, in the built app against the fixture kernel: each
+// D121: a run's speed figures where the run opens on the Runs tab, in the built app against the fixture kernel: each
 // figure with its source and window, a figure the records can't carry as "Not enough data" with the kernel's reason,
 // and a per-PR run's wave figure as "Doesn't apply". The figures are the live run's (automate-2026-12-09-005520, read
 // from a copy on 2026-12-17). It writes a light and a dark screenshot of each to the test's output dir, or to
@@ -120,6 +120,7 @@ async function open(metrics: LoomwrightRunMetricsResponse, parallel = 3): Promis
   await page.setViewportSize({ width: 1280, height: 1400 });
   await page.evaluate((hash) => {
     window.location.hash = hash;
+    // The old link: it must keep opening the run (D188).
   }, `#/loomwright/1/automate-runs?run=${RUN}`);
   return page;
 }

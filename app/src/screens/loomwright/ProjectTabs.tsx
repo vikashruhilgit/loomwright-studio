@@ -1,4 +1,4 @@
-// One saved workspace's cockpit: the tab strip (Requirements, Runs, Automate runs, Queue, Lanes, Run settings, AI routing, Cleanup, Setup, Insights) and the Actions area, each
+// One saved workspace's cockpit: the tab strip (Requirements, Runs, Queue, Lanes, Run settings, AI routing, Cleanup, Setup, Insights) and the Actions area, each
 // its own component, and the one on show below it. Each entry is a link to its own route (`workspaceLink`), so the
 // strip is plain navigation: Tab moves between entries, Enter follows one, and the browser's Back returns to the last
 // one. The marked entry carries `aria-current="page"`. Every entry takes the same props (`TabProps`): the workspace
@@ -9,7 +9,6 @@ import { TextField } from "../../components/Input/Input";
 import type { LoomwrightWorkspaceResponse, StudioBridge } from "../../api/contract";
 import { ActionsArea } from "./ActionsArea";
 import { AiRoutingTab } from "./AiRoutingTab";
-import { AutomateRunsTab } from "./AutomateRunsTab";
 import { RequirementsTab } from "./RequirementsTab";
 import { CleanupTab } from "./CleanupTab";
 import { InsightsTab } from "./InsightsTab";
@@ -18,7 +17,7 @@ import { ManagerStatus } from "./ManagerStatus";
 import { ProjectSettingsTab } from "./ProjectSettings";
 import { ReadyCheck } from "./ReadyCheck";
 import { RunQueueTab } from "./RunQueue";
-import { readinessCount, runningView } from "./model";
+import { laneOfRunId, readinessCount, runningView } from "./model";
 import { Note } from "./parts";
 import { RunsTab } from "./RunsTab";
 import { SetupTab } from "./SetupTab";
@@ -55,7 +54,6 @@ interface TabEntry {
 export const PROJECT_TABS: readonly TabEntry[] = Object.freeze([
   { id: "requirements", label: "Requirements", Component: RequirementsTab },
   { id: "runs", label: "Runs", Component: RunsTab },
-  { id: "automate-runs", label: "Automate runs", Component: AutomateRunsTab },
   { id: "queue", label: "Queue", Component: RunQueueTab, noSearch: true },
   { id: "lanes", label: "Lanes", Component: LanesTab, noSearch: true },
   { id: "run-settings", label: "Run settings", Component: ProjectSettingsTab, noSearch: true },
@@ -79,11 +77,12 @@ export interface ProjectTabsProps extends Omit<TabProps, "data" | "query"> {
 function tabMark(id: LoomwrightTab, data: LoomwrightWorkspaceResponse | undefined): ReactNode {
   if (data === undefined) return null;
   if (id === "runs") {
+    // D188: runs, not runs plus their lanes and sessions: one run on three lanes is one.
     const view = runningView(data.running);
-    const live = view.runs.length + view.lanes.length + view.sessions.length;
+    const live = new Set([...view.runs, ...view.lanes.map((id) => laneOfRunId(id)?.runId ?? id)]).size;
     if (live === 0) return null;
     return (
-      <span className="badge" data-tone="accent" aria-label={`${live} live`}>
+      <span className="badge" data-tone="accent" aria-label={`${live} ${live === 1 ? "run" : "runs"} live`}>
         {live}
       </span>
     );

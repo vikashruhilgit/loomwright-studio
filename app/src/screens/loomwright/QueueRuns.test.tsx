@@ -1,14 +1,15 @@
 // @vitest-environment jsdom
-// 2026-12-11 (owner): the Queue tab is the live or parked run's own queue; Start and every run are on Automate runs.
+// 2026-12-11 (owner): the Queue tab is the live or parked run's own queue; Start and every run are on Runs.
 // Each live or parked run is a card that keeps #429's run state and Resume in its head: running (wave, lanes by state,
 // the coordinator session), parked or stranded (Resume and the reply box, the wave progress, the parked card under
 // Details, no separate card below). Under it, the run's items as Done, In progress, Next and Parked, with lane and PR.
-// A done run has no card. On Automate runs, a plan whose run isn't finished links to Queue in place of Start.
+// A done run has no card. On Runs, a plan whose run isn't finished shows on that run's card, which links to Queue.
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import type { LaneRunView, LoomwrightAutomateRun, LoomwrightAutomateRunsResponse, LoomwrightBacklogPlan, LoomwrightRunItem, PausedRunView, RunQueueResponse } from "../../api/contract";
 import { type FakeBridge, fakeBridge, ok } from "../../store/fake-bridge";
-import { AUTOMATE_RUNS_PAGE, AutomateRunsTab } from "./AutomateRunsTab";
+import { RunsTab } from "./RunsTab";
+import { AUTOMATE_RUNS_PAGE } from "./runs-model";
 import { queueItems } from "./planRun";
 import { RunQueueTab } from "./RunQueue";
 import { entry, laneQuestionCard, workspace } from "./test-fixtures";
@@ -280,11 +281,11 @@ describe("the Queue tab's live or parked run", () => {
     expect(within(c).getByTestId("loomwright-plan-run-blocked").textContent).toBe("Resume queued");
   });
 
-  it("a done run has no card, and the tab points to Automate runs to start one", async () => {
+  it("a done run has no card, and the tab points to Runs to start one", async () => {
     mount(kernel({ ...RUNS("done"), parked: [], queue: queue(), lanes: [] }));
     const none = await screen.findByTestId("loomwright-queue-runs-none");
-    expect(none.textContent).toBe("No run is live or parked in this project. Start one on Automate runs");
-    expect(within(none).getByRole("link").getAttribute("href")).toBe("#/loomwright/5/automate-runs");
+    expect(none.textContent).toBe("No run is live or parked in this project. Start one on Runs");
+    expect(within(none).getByRole("link").getAttribute("href")).toBe("#/loomwright/5/runs");
     expect(screen.queryByTestId("loomwright-queue-run-card")).toBeNull();
     expect(screen.queryByTestId("loomwright-queue-start")).toBeNull();
   });
@@ -313,24 +314,26 @@ describe("the item groups", () => {
   });
 });
 
-describe("the Automate runs tab's plan rows", () => {
+describe("the Runs tab's cards and plan rows", () => {
   function mountRuns(fake: FakeBridge) {
     const data = workspace(5, { path: CHECKOUT, actions: [entry("automate", { mode: "auto" })], bodies: {} });
-    return render(<AutomateRunsTab api={fake.bridge} workspace={5} data={data} reload={() => undefined} action={null} args={{}} pollMs={10_000} />);
+    return render(<RunsTab api={fake.bridge} workspace={5} data={data} reload={() => undefined} action={null} args={{}} pollMs={10_000} />);
   }
   const planRow = async (): Promise<HTMLElement> => {
     const section = await screen.findByTestId("loomwright-backlogs");
     return within(section).findByText((_, el) => el?.getAttribute("data-testid") === "loomwright-plan" && el.getAttribute("data-plan") === PLAN) as Promise<HTMLElement>;
   };
 
-  it("a plan whose run isn't finished links to Queue in place of Start; a done one offers Start", async () => {
+  it("a plan whose run isn't finished is on that run's card, which links to Queue; a done one offers Start", async () => {
     mountRuns(kernel({ ...RUNS("paused"), parked: [stranded({ stranded: false, pause_reason: "awaiting_owner" })], queue: queue(), lanes: [] }));
-    const r = await planRow();
-    await waitFor(() => expect(within(r).getByTestId("loomwright-plan-run").getAttribute("data-state")).toBe("parked"));
-    expect(within(r).getByTestId("loomwright-plan-run-queue").getAttribute("href")).toBe("#/loomwright/5/queue");
-    expect(within(r).queryByTestId("loomwright-plan-start-button")).toBeNull();
-    expect(within(r).queryByTestId("loomwright-plan-run-resume")).toBeNull();
-    expect(screen.getByTestId("loomwright-automate-queue").getAttribute("href")).toBe("#/loomwright/5/queue");
+    await waitFor(() => expect(screen.getByTestId("loomwright-run-card").getAttribute("data-state")).toBe("parked"));
+    const card = screen.getByTestId("loomwright-run-card");
+    expect(within(card).getByTestId("loomwright-run-plan").getAttribute("data-plan")).toBe(PLAN);
+    expect(within(card).getByTestId("loomwright-automate-queue").getAttribute("href")).toBe("#/loomwright/5/queue");
+    expect(within(card).getByRole("link", { name: "Resume in Queue" }).getAttribute("href")).toBe("#/loomwright/5/queue");
+    expect(screen.queryByTestId("loomwright-plan")).toBeNull();
+    expect(screen.queryByTestId("loomwright-plan-start-button")).toBeNull();
+    expect(screen.queryByTestId("loomwright-plan-run-resume")).toBeNull();
     cleanup();
     mountRuns(kernel({ ...RUNS("done"), parked: [], queue: queue(), lanes: [] }));
     const done = await planRow();
@@ -372,54 +375,37 @@ describe("a parallel run whose items span several plans, with lane run files", (
   });
   function mountRuns(fake: FakeBridge) {
     const data = workspace(5, { path: CHECKOUT, actions: [entry("automate", { mode: "auto" })], bodies: {} });
-    return render(<AutomateRunsTab api={fake.bridge} workspace={5} data={data} reload={() => undefined} action={null} args={{}} pollMs={10_000} />);
+    return render(<RunsTab api={fake.bridge} workspace={5} data={data} reload={() => undefined} action={null} args={{}} pollMs={10_000} />);
   }
   const row = async (path: string): Promise<HTMLElement> => {
     const section = await screen.findByTestId("loomwright-backlogs");
     return within(section).findByText((_, el) => el?.getAttribute("data-testid") === "loomwright-plan" && el.getAttribute("data-plan") === path) as Promise<HTMLElement>;
   };
 
-  it("only the plan that started the run shows it stranded, with its wave progress; the others say they share items and keep Start", async () => {
+  it("the run's card is stranded, with its wave progress and its own plan; the others say they share items and keep Start", async () => {
     mountRuns(kernel(state()));
-    const all = await row(PLAN);
-    await waitFor(() => expect(within(all).getByTestId("loomwright-plan-run").getAttribute("data-state")).toBe("stranded"));
-    expect(within(all).getByTestId("loomwright-plan-run").getAttribute("data-run")).toBe(RUN);
-    expect(within(all).getByTestId("loomwright-plan-run-progress").textContent).toBe("Wave 1 done (PR #1148 merged, 3 lanes closed out) · wave 2 under way");
-    expect(within(all).queryByTestId("loomwright-plan-shared-run")).toBeNull();
+    await waitFor(() => expect(screen.getByTestId("loomwright-run-card").getAttribute("data-state")).toBe("stranded"));
+    const card = screen.getByTestId("loomwright-run-card");
+    expect(card.getAttribute("data-run")).toBe(RUN);
+    expect(within(card).getByTestId("loomwright-plan-run-progress").textContent).toBe("Wave 1 done (PR #1148 merged, 3 lanes closed out) · wave 2 under way");
+    expect(within(card).getByTestId("loomwright-run-plan").getAttribute("data-plan")).toBe(PLAN);
+    expect(screen.getAllByTestId("loomwright-plan").map((p) => p.getAttribute("data-plan"))).toEqual([HOST, PLAIN]);
     for (const [path, n] of [[HOST, 3], [PLAIN, 2]] as const) {
       const r = await row(path);
-      expect(within(r).queryByTestId("loomwright-plan-run")).toBeNull();
-      expect(within(r).queryByTestId("loomwright-plan-run-resume")).toBeNull();
-      expect(within(r).queryByTestId("loomwright-plan-run-progress")).toBeNull();
-      expect(within(r).getByTestId("loomwright-plan-shared-run").textContent).toBe(`${n} of its items are in run ${RUN}, which another plan started. See that run`);
-      expect(within(within(r).getByTestId("loomwright-plan-shared-run")).getByRole("link").getAttribute("href")).toBe(`#/loomwright/5/automate-runs?run=${RUN}`);
+      expect(within(r).getByTestId("loomwright-plan-shared-run").textContent).toBe(`${n} of its items are in run ${RUN}`);
+      expect(within(within(r).getByTestId("loomwright-plan-shared-run")).getByRole("link").getAttribute("href")).toBe(`#/loomwright/5/runs?run=${RUN}`);
       expect(within(r).getByTestId("loomwright-plan-start-button")).toBeTruthy();
     }
-    // No row anywhere names a lane run file.
-    for (const el of screen.getAllByTestId("loomwright-plan-run")) expect(el.getAttribute("data-run")).toBe(RUN);
   });
 
-  it("the runs list puts the run under In progress with its lanes nested as one summary, then Done", async () => {
+  it("the run is one card with its lanes at work, the rest counted, and the earlier run is a finished row", async () => {
     mountRuns(kernel(state()));
-    const sections = await screen.findAllByTestId("loomwright-automate-section");
-    expect(sections.map((s) => [s.getAttribute("data-section"), within(s).getAllByTestId("loomwright-automate-run").map((r) => r.getAttribute("data-run"))])).toEqual([
-      ["in_progress", [RUN]],
-      ["done", ["automate-2026-12-08-120000"]],
-    ]);
-    const summary = within(sections[0] as HTMLElement).getByTestId("loomwright-automate-lane-summary");
-    expect(summary.textContent).toBe("Lanes: L1–L3 done · L4, L5 waiting for merge");
-    expect(screen.queryAllByTestId("loomwright-automate-lane-run")).toHaveLength(0);
-    fireEvent.click(summary);
-    const laneRows = screen.getAllByTestId("loomwright-automate-lane-run");
-    expect(laneRows.map((l) => [l.getAttribute("data-lane"), l.getAttribute("data-status")])).toEqual([
-      ["L1", "done"],
-      ["L2", "done"],
-      ["L3", "done"],
-      ["L4", "paused"],
-      ["L5", "paused"],
-    ]);
-    expect(laneRows[4]?.textContent).toBe("L5 waiting for merge .supervisor/requirements/item-4.mdPR #1152");
-    expect(within(sections[1] as HTMLElement).queryByTestId("loomwright-automate-lane-summary")).toBeNull();
+    const card = await screen.findByTestId("loomwright-run-card");
+    expect(screen.getAllByTestId("loomwright-automate-run").map((r) => r.getAttribute("data-run"))).toEqual(["automate-2026-12-08-120000"]);
+    // The lane run files stand in while no lanes read has this run.
+    expect(within(card).getAllByTestId("loomwright-automate-lane").map((l) => [l.getAttribute("data-lane"), l.getAttribute("data-state")])).toEqual([["L4", "awaiting_merge"], ["L5", "awaiting_merge"]]);
+    expect(within(card).getAllByTestId("loomwright-run-pr").map((p) => p.textContent)).toEqual(["PR #1151", "PR #1152"]);
+    expect(within(card).getByTestId("loomwright-automate-lanes-rest").textContent).toBe("Other lanes: 3 done.");
   });
 
   it("the Queue tab never makes a card of a lane's run file, even one the kernel could not nest", async () => {

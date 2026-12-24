@@ -658,7 +658,7 @@ export function noMatchWords(query: string): string {
   return `Nothing on this tab matches "${safe(query.trim())}".`;
 }
 
-// ---- lc-7: the Automate runs tab's Backlogs section ----------------------------------------------------------------
+// ---- lc-7: the Runs tab's plans ----------------------------------------------------------------
 
 /** Board states that need no more work: done, abandoned, or merged and waiting only for its stamp. */
 export const SETTLED_STATES: ReadonlySet<string> = new Set(["done", "abandoned", "merged_unstamped"]);

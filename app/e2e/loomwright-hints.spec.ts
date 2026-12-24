@@ -230,7 +230,8 @@ test("Insights runs /dreaming and /pr-postmortem through their action cards", as
 
 test("Start in Manual offers Ask before each Start, which writes only the automate mode", async ({}, testInfo) => {
   const s: State = { rows: ROWS, writes: [] };
-  const page = await open(s, "automate-runs");
+  const page = await open(s, "runs");
+  await page.getByTestId("loomwright-runs-about").getByText("Start queues the run at once").click();
   const toAsk = page.getByTestId("loomwright-start-to-ask");
   await expect(toAsk).toBeVisible();
   await screenshots(page, "start-manual", testInfo);

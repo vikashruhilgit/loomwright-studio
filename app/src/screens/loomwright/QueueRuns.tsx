@@ -2,8 +2,8 @@
 // checkout whose run file is not done and that the kernel still lists (`planRunState`: running, parked or stranded;
 // a retired run, or one read from the meta branch, is not here). The card keeps #429's run state and Resume in its head
 // (`PlanRunHead`, `PlanRunBody`), then lists the run's items in the owner's order: Done, In progress, Next and Parked
-// (`queueItems`), each with its lane (a link to that lane on the Lanes page) and its PRs. Start lives on the Automate
-// runs tab, so a card offers no second Start. Its lanes' waiting questions are answered on the card (2026-12-12), with
+// (`queueItems`), each with its lane (a link to that lane on the Lanes page) and its PRs. Start lives on the Runs
+// tab, so a card offers no second Start. Its lanes' waiting questions are answered on the card (2026-12-12), with
 // the Approvals screen's form over the kernel-held lane cards (`approvals/LaneQuestionAnswer.tsx`). Every run-file and Loomwright value renders as React text only; a PR
 // opens only through the app's link allowlist (a plain GitHub pull URL).
 import { useLayoutEffect, useState } from "react";
@@ -15,9 +15,10 @@ import { readAutomateRuns, replyProblem, usePolledRead } from "./cockpit-api";
 import { Chevron, Note } from "./parts";
 import { PlanRunBody, PlanRunHead } from "./PlanRunStatus";
 import type { PlanRunCalls } from "./PlanRunStatus";
-import { QUEUE_GROUPS, QUEUE_GROUP_WORDS, planRunState, queueItems } from "./planRun";
+import { QUEUE_GROUPS, QUEUE_GROUP_WORDS, queueItems } from "./planRun";
 import type { PlanRunReads, PlanRunState, QueueItemRow } from "./planRun";
-import { laneLink, workspaceLink } from "./route";
+import { automateRunLink, laneLink, workspaceLink } from "./route";
+import { runStateOf } from "./runs-model";
 import { putOffWords } from "./lane-tries";
 import { CopyButton } from "../../components/CopyValue/CopyValue";
 import { LaneQuestionAnswers, pendingLaneCards } from "../approvals/LaneQuestionAnswer";
@@ -27,11 +28,6 @@ type Run = Extract<LoomwrightAutomateRun, { readonly kind: "run" }>;
 
 /** How many runs the Queue tab reads to find the unfinished ones (newest first; a checkout has one live at a time). */
 export const QUEUE_RUNS_READ = 50;
-
-/** The run as a one-run plan it owns, so `planRunState` reads it the way its plan's row does. */
-export function runStateOf(run: Run, reads: PlanRunReads): PlanRunState {
-  return planRunState({ runs: [{ run_id: run.run_id, status: run.status, origin: run.origin, parallel: run.parallel, waves: run.waves ?? null, own: true }] }, reads);
-}
 
 function ItemRow({ api, workspace, runId, row }: { readonly api: StudioBridge; readonly workspace: number; readonly runId: string; readonly row: QueueItemRow }) {
   const { item, lane } = row;
@@ -97,7 +93,7 @@ function RunCard({ api, workspace, run, state, reads, calls }: { readonly api: S
           .filter((p): p is string => p !== null)
           .join(" · ")}
         {" · "}
-        <a className="loomwright-link" href={`${workspaceLink(workspace, "automate-runs")}?run=${encodeURIComponent(run.run_id)}`}>
+        <a className="loomwright-link" href={automateRunLink(workspace, run.run_id)}>
           Timeline
         </a>
       </p>
@@ -167,8 +163,8 @@ export function QueueRuns({ api, workspace, pollMs, reads, calls, onShown }: { r
       ) : cards.length === 0 ? (
         <p className="loomwright-note" data-testid="loomwright-queue-runs-none">
           {"No run is live or parked in this project. "}
-          <a className="loomwright-link" href={workspaceLink(workspace, "automate-runs")}>
-            Start one on Automate runs
+          <a className="loomwright-link" href={workspaceLink(workspace, "runs")}>
+            Start one on Runs
           </a>
         </p>
       ) : (
