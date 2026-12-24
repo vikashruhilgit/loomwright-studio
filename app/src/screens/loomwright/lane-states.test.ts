@@ -32,8 +32,8 @@ describe("a card's lanes on the run's real mix of states", () => {
     expect(rest).toBe("21 done, 1 abandoned, 1 closing out");
   });
 
-  it("never lists a removed lane, whichever read it came from", () => {
-    expect(splitLanes([card(1, "removed"), card(2, "done"), card(3, "running")], true)).toMatchObject({ active: [{ lane: { lane: "L3" } }], rest: "2 done" });
+  it("counts the same from the paused-runs read, where the kernel already calls a removed lane done", () => {
+    expect(splitLanes([card(1, "done"), card(2, "done"), card(3, "running")], true)).toMatchObject({ active: [{ lane: { lane: "L3" } }], rest: "2 done" });
   });
 });
 
@@ -58,8 +58,8 @@ describe("the order of a card's rows", () => {
 describe("lane states in words", () => {
   it("reads Loomwright's lane-status word as the Lanes tab does, and leaves the others", () => {
     expect(["removed", "done", "merged", "running", "a_new_state"].map(laneStanding)).toEqual(["done", "closing", "closing", "running", "a_new_state"]);
-    expect(["closing", "removed", "awaiting_merge"].map(laneWords)).toEqual(["closing out", "done", "awaiting merge"]);
-    expect(["done", "closing", "abandoned", "merged", "removed", "running", "gone", "no_pr_stop", "a_new_state"].filter(laneSettled)).toEqual(["done", "closing", "abandoned", "merged", "removed"]);
+    expect(["closing", "done", "awaiting_merge"].map(laneWords)).toEqual(["closing out", "done", "awaiting merge"]);
+    expect(["done", "closing", "abandoned", "merged", "running", "gone", "no_pr_stop", "a_new_state"].filter(laneSettled)).toEqual(["done", "closing", "abandoned", "merged"]);
   });
 
   it("a plan item's place never says its lane was removed", () => {

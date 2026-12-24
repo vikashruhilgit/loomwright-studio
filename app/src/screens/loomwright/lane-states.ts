@@ -13,12 +13,12 @@ export const laneStanding = (state: string): string => STANDING[state] ?? state;
 /** `lanes` of `GET …/lanes` with each state as `laneStanding` reads it. */
 export const standingLanes = <T extends { readonly state: string }>(lanes: readonly T[]): readonly T[] => lanes.map((l) => ({ ...l, state: laneStanding(l.state) }));
 
-/** Nothing is left for the lane or the owner to do. */
-const SETTLED: ReadonlySet<string> = new Set(["done", "closing", "abandoned", "merged", "removed"]);
+/** Whether a standing leaves nothing for the lane or the owner to do. */
+const SETTLED: ReadonlySet<string> = new Set(["done", "closing", "abandoned", "merged"]);
 export const laneSettled = (state: string): boolean => SETTLED.has(state);
 
-/** A state in the Lanes tab's words: `closing` is "closing out", and `removed` is never shown as such: it reads as lost work. */
-export const laneWords = (state: string): string => (state === "closing" ? "closing out" : state === "removed" ? "done" : state.replace(/_/g, " "));
+/** A standing in the Lanes tab's words: `closing` is "closing out". Never a raw `removed`, which reads as lost work: `laneStanding` first. */
+export const laneWords = (state: string): string => (state === "closing" ? "closing out" : state.replace(/_/g, " "));
 
 /** States that stop until the owner acts, other than a question or a merge (`stalled` and `died` as the Lanes tab reads them). */
 const STUCK: ReadonlySet<string> = new Set(["stalled", "died", "blocked_launch", "awaiting_go", "no_pr_stop"]);

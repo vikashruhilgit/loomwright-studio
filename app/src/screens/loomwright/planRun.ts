@@ -79,7 +79,7 @@ export function laneTally(lanes: readonly { readonly state: string; readonly put
   const tally = new Map<string, number>();
   for (const l of lanes) {
     if (l.put_off?.item === "retried") continue;
-    const state = l.put_off !== undefined ? "deferred" : l.state === "removed" ? "done" : l.state;
+    const state = l.put_off === undefined ? l.state : "deferred";
     tally.set(state, (tally.get(state) ?? 0) + 1);
   }
   return [...tally.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
