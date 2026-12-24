@@ -17,8 +17,8 @@
 //   only a session with use since the owner turned the checks on is judged (`checksOnSince`), never the week before.
 // - `repeat_wake`: one coordinator wake key woke a run's coordinator `times` times within `within_minutes`, the run's
 //   lane and wave states the same at each wake (`../loomwright/wake-repeats.ts`).
-// - `overhead_share`: today's overhead (D160: coordinator wakes, Manager checks, messages) is at least `percent` of
-//   today's counted tokens, once today has at least `min_tokens`.
+// - `overhead_share`: today's overhead (D160: coordinator wakes, Manager checks, messages; D189: never the lane builds a
+//   coordinator records) is at least `percent` of today's counted tokens, once today has at least `min_tokens`.
 // - `idle_burn`: a parallel run with no lane building (`created` or `running`) has spent `tokens` or more since its
 //   last lane stopped building.
 // - `rate_spike`: the last hour's counted tokens are at least `multiple` × the median hour of the 7 days before it (hours
@@ -35,9 +35,10 @@ import { appendEvent } from "../loop/internal.js";
 import { recordNotification } from "../notifications/record.js";
 import type { Store } from "../store/store.js";
 import { writeFileAtomic } from "../tools/handoff.js";
-import { OVERHEAD_START_REASONS, UNKNOWN_START_REASON, readStartReason } from "../sessions/start-reason.js";
+import { UNKNOWN_START_REASON, readStartReason } from "../sessions/start-reason.js";
 import { LANE_STATES_EVENT, wakeKeysSince, wakeRepeat } from "../loomwright/wake-repeats.js";
 import { localDay } from "./internal.js";
+import { LANE_BUILD_ROWS, usageByReason } from "./usage-by-reason.js";
 
 /** D165: the owner's Dismiss of every open alert at once. */
 export const DISMISS_ALL_PATH = "/budget/alerts/dismiss-all";
@@ -221,7 +222,7 @@ function weekSessions(store: Store, now: Date): SessionUse[] {
       `SELECT s.id, s.agent, s.status, s.start_reason, s.cwd, SUM(b.counted_tokens) AS counted,
               SUM(CASE WHEN lu.budget_id IS NULL THEN b.counted_tokens ELSE 0 END) AS own, SUM(b.cost_usd) AS cost, MAX(b.recorded_at) AS last_at
          FROM budget b JOIN sessions s ON s.id = b.session_id
-         LEFT JOIN (SELECT DISTINCT budget_id FROM lane_usage WHERE budget_id IS NOT NULL) lu ON lu.budget_id = b.id
+         LEFT JOIN ${LANE_BUILD_ROWS} lu ON lu.budget_id = b.id
         WHERE b.day >= ?
         GROUP BY s.id`,
     )
@@ -458,17 +459,14 @@ function repeatWakes(store: Store, c: NonNullable<UsageChecks["repeat_wake"]>, n
 
 function overheadShare(store: Store, c: NonNullable<UsageChecks["overhead_share"]>, now: Date): Finding[] {
   const day = localDay(now);
-  const rows = store
-    .prepare<[string], { reason: string | null; tokens: number; cost: number | null }>(
-      "SELECT s.start_reason AS reason, SUM(b.counted_tokens) AS tokens, SUM(b.cost_usd) AS cost FROM budget b LEFT JOIN sessions s ON s.id = b.session_id WHERE b.day = ? GROUP BY s.start_reason",
-    )
-    .all(day);
-  const total = rows.reduce((n, r) => n + r.tokens, 0);
-  const over = rows.filter((r) => (OVERHEAD_START_REASONS as readonly string[]).includes(r.reason ?? ""));
-  const overhead = over.reduce((n, r) => n + r.tokens, 0);
+  // D189: the page's own reading, in which a lane build is work whichever session recorded it.
+  const rows = usageByReason(store, day, day);
+  const total = rows.reduce((n, r) => n + r.counted_tokens, 0);
+  const over = rows.filter((r) => r.overhead);
+  const overhead = over.reduce((n, r) => n + r.counted_tokens, 0);
   if (total < c.min_tokens || total === 0 || (overhead / total) * 100 < c.percent) return [];
   const share = Math.round((overhead / total) * 100);
-  const cost = over.some((r) => r.cost !== null) ? over.reduce((n, r) => n + (r.cost ?? 0), 0) : null;
+  const cost = over.some((r) => r.cost_estimate_usd !== null) ? over.reduce((n, r) => n + (r.cost_estimate_usd ?? 0), 0) : null;
   return [
     {
       rule: "overhead_share",

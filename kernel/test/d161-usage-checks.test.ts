@@ -25,6 +25,7 @@ import {
   writeUsageChecks,
 } from "../src/budget/usage-checks.js";
 import type { UsageChecks } from "../src/budget/usage-checks.js";
+import { startReasonWindow } from "../src/gui/budget-audit.js";
 import { alertSummaryOf } from "../src/gui/usage-alerts.js";
 import { wakeRepeat } from "../src/loomwright/wake-repeats.js";
 import { Store } from "../src/store/index.js";
@@ -282,6 +283,41 @@ describe("turning the checks on, lane builds and Dismiss all (D165)", () => {
     const id = Number(store.prepare("INSERT INTO budget (day, session_id, agent, model, input_tokens, cost_usd, recorded_at) VALUES (?, ?, 'lw-manager', 'm', ?, ?, ?)").run(localDay(when), sessionId, tokens, cost, when.toISOString()).lastInsertRowid);
     store.prepare("INSERT INTO lane_usage (key, lane_run, lane, source, model, counted_tokens, budget_id, recorded_at) VALUES (?, 3, ?, 'phase:supervisor', 'm', ?, ?, ?)").run(`k${id}`, lane, tokens, id, when.toISOString());
   }
+
+  it("D189: overhead share leaves out the lane builds a coordinator records, and agrees with the page", () => {
+    // 2026-12-24's shape: the alert said 96% while most of the coordinators' tokens were their lanes' builds.
+    session(1, "run_work", at(0), 850_000, 5);
+    session(2, "coordinator_wake", at(1), 3_000_000, 15);
+    session(3, "manager_check", at(2), 1_400_000, 7);
+    laneBuild(2, "L1", at(3), 15_000_000, 150);
+    set({ every_minutes: 5, overhead_share: { percent: 50, min_tokens: 1_800_000 } });
+    expect(runUsageChecks(store, at(4))).toEqual({ opened: 0, cleared: 0 });
+    // More wakes with no builds: now it is truly high, and the alert carries the page's own figures.
+    session(4, "coordinator_wake", at(5), 20_000_000, 100);
+    expect(runUsageChecks(store, at(6))).toEqual({ opened: 1, cleared: 0 });
+    const day = localDay(at(6));
+    const page = startReasonWindow(store, day, day);
+    const ev = JSON.parse(openAlerts(store)[0]?.evidence_json as string) as { tokens: number; cost_usd: number; detail: string };
+    expect(openAlerts(store)[0]?.title).toBe("Overhead is 61% of today's tokens");
+    expect(ev.tokens).toBe(page.overhead_tokens);
+    expect(ev.tokens).toBe(24_400_000);
+    expect(ev.cost_usd).toBe(122);
+    expect(ev.detail).toContain("24,400,000 of 40,250,000 tokens");
+    expect(page.counted_tokens).toBe(40_250_000);
+  });
+
+  it("D189: an overhead alert already open is never cleared or rewritten by the new count; the owner dismisses it", () => {
+    session(2, "coordinator_wake", at(1), 1_000_000, 5);
+    laneBuild(2, "L1", at(1), 9_000_000, 90);
+    set({ every_minutes: 5, overhead_share: { percent: 50, min_tokens: 1_800_000 } });
+    store
+      .prepare("INSERT INTO usage_alerts (rule, key, title, evidence_json, status, opened_at, updated_at) VALUES ('overhead_share', ?, 'Overhead is 100% of today''s tokens', '{}', 'open', ?, ?)")
+      .run(`overhead_share:${localDay(at(2))}`, at(2).toISOString(), at(2).toISOString());
+    expect(runUsageChecks(store, at(3))).toEqual({ opened: 0, cleared: 0 });
+    expect(openAlerts(store).map((a) => a.title)).toEqual(["Overhead is 100% of today's tokens"]);
+    expect(dismissAll(store, at(4))).toBe(1);
+    expect(runUsageChecks(store, at(5))).toEqual({ opened: 0, cleared: 0 });
+  });
 
   it("the live case: turning the checks on opens nothing for the week before, only for use from then on", () => {
     // Sessions 829 to 884's shape: run coordinators of the days before, each recording a lane's build of millions.
