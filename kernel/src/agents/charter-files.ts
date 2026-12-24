@@ -31,7 +31,7 @@ import { CONNECTOR_KINDS } from "../integrations/types.js";
 import type { ConnectorKind } from "../integrations/types.js";
 import { NO_REF, appendEvent, errorMessage } from "../loop/internal.js";
 import { isInsidePath, isProtectedPath, protectedFolderRefusal } from "../protected-paths.js";
-import { EFFORT_LEVELS } from "../sessions/effort.js";
+import { EFFORT_LEVELS, isEffortLevel } from "../sessions/effort.js";
 import { NEVER_CATEGORIES } from "../sessions/policy.js";
 import type { NeverCategory } from "../sessions/policy.js";
 import type { AllowedPermissionMode } from "../sessions/types.js";
@@ -698,6 +698,16 @@ function settingsWithRecordedGrant(text: string, connectors: RecordedConnectors 
 }
 
 /**
+ * A stored charter without an effort that is no level: any word was accepted before D197, and one must never keep a
+ * member from its messages. The row is not rewritten; a settings file rendered from it runs at the model's default.
+ */
+function withoutUnknownEffort(json: unknown): unknown {
+  if (typeof json !== "object" || json === null || !("effort" in json) || isEffortLevel(json.effort)) return json;
+  const { effort: _dropped, ...rest } = json;
+  return rest;
+}
+
+/**
  * Re-create every missing file of crew member `id` from its row's
  * `charter_json`, each only when absent (exclusive create): the settings file
  * (with the connectors grant recorded for it, `recordedConnectors`, since the
@@ -716,7 +726,7 @@ export function ensureAgentFiles(store: Store, dataDir: string, id: string, opti
   } catch {
     return { ok: false, error: "charter_invalid", field: "charter_json", message: `charter_json of ${id}: not JSON` };
   }
-  const checked = validateCharter(json, { dataDir, ...(options.homeDir === undefined ? {} : { homeDir: options.homeDir }) });
+  const checked = validateCharter(withoutUnknownEffort(json), { dataDir, ...(options.homeDir === undefined ? {} : { homeDir: options.homeDir }) });
   if (!checked.ok) return { ok: false, error: "charter_invalid", field: checked.field, message: `charter_json of ${id}: ${checked.message}` };
   if (checked.charter.id !== id) return { ok: false, error: "charter_invalid", field: "id", message: `charter_json of ${id}: its id is ${JSON.stringify(checked.charter.id)}` };
   return { ok: true, created: writeCharterFiles(dataDir, checked.charter, options.homeDir, recordedConnectors(store, id)) };

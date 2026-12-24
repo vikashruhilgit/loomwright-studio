@@ -1635,6 +1635,7 @@ describe("D143: the model, effort and workspace pickers", () => {
     fireEvent.change(effort, { target: { value: "none" } });
     fireEvent.click(within(inspector).getByRole("button", { name: "Set" }));
     await waitFor(() => expect(requests(kernel, "POST /agents/:id/set")[0]).toMatchObject({ body: { field: "effort", value: "none" } }));
+    expect((await within(inspector).findByTestId("team-insp-notice")).textContent).toBe("Effort cleared. The next session runs at the model's default.");
   });
 
   it("a level picked before the model list arrived, which the list then rules out, is not sent by Set (D197)", async () => {

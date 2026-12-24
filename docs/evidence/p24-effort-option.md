@@ -28,7 +28,7 @@
 **Findings.**
 - The option works on a start and on a resume. A resume does not remember the earlier level, so the kernel passes it each time.
 - **A level the model doesn't take never fails a session, and nothing says so.** The CLI lowers it (xhigh to high) or leaves it out (Haiku 4.5, Sonnet 4.5).
-- An inherited `CLAUDE_CODE_EFFORT_LEVEL` beats the option, so the kernel drops it from a launch that sends a saved level.
+- An inherited `CLAUDE_CODE_EFFORT_LEVEL` beats the option, so the kernel drops it from a launch for an agent with a level saved, sent or not.
 - `CLAUDE_EFFORT`, which a session's own commands see, does not set the level of a CLI they start. So a session's level does not pass to Loomwright's lanes that way.
 
 **Real turns.** With `--real` (the Mac's login, one-line prompts): Haiku with `high` ran and reported no level; Sonnet 5 with none reported high; a start with `low` reported low, and its resume with `high` reported high. The real API accepted each.

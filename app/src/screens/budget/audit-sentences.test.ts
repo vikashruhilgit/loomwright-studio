@@ -693,7 +693,7 @@ describe("D197's effort sentence", () => {
 
   it("doesn't claim a level it could not check", () => {
     for (const payload of [{ saved: "high", sent: "high", model: "claude-haiku-4-5", reason: null, checked: false }, { sent: "high", model: "claude-haiku-4-5" }])
-      expect(at(payload)).toBe("Session 7 asked for high effort on claude-haiku-4-5; Studio had no model list to check that it takes one.");
+      expect(at(payload)).toBe("Session 7 asked for high effort on claude-haiku-4-5; Studio could not check that it takes one.");
   });
 
   it("says why a saved level was not used, each reason in words", () => {

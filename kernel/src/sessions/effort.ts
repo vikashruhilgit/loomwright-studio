@@ -9,7 +9,7 @@ import type { EffortLevel } from "@anthropic-ai/claude-agent-sdk";
 /** The levels the SDK's `effort` option takes, lowest first. */
 export const EFFORT_LEVELS = Object.freeze(["low", "medium", "high", "xhigh", "max"] as const satisfies readonly EffortLevel[]);
 
-/** The CLI's own override, dropped from the environment of a launch that sends a saved level: it would win over it. */
+/** The CLI's own override, dropped from a launch for an agent with a level saved, sent or not: it would win over both. */
 export const EFFORT_ENV = "CLAUDE_CODE_EFFORT_LEVEL";
 
 /**

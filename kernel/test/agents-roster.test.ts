@@ -513,6 +513,21 @@ describe("ensureAgentFiles (AC4)", () => {
     expect(readFileSync(role, "utf8")).toBe("# Mason\n\nThe owner's own charter text.\n");
   });
 
+  it("a stored charter whose effort is a word accepted before D197 still opens its member; a re-created file has no effort", () => {
+    expect(create().ok).toBe(true);
+    const stored = { ...charter(), effort: "turbo" };
+    env.store.prepare("UPDATE agents SET charter_json = ? WHERE id = 'mason'").run(JSON.stringify(stored));
+    expect(ensureAgentFiles(env.store, env.dataDir, "mason", { homeDir })).toEqual({ ok: true, created: [] });
+    const settings = agentFilePaths(env.dataDir, "mason").settings;
+    rmSync(settings);
+    expect(ensureAgentFiles(env.store, env.dataDir, "mason", { homeDir })).toEqual({ ok: true, created: [settings] });
+    expect(JSON.parse(readFileSync(settings, "utf8"))).not.toHaveProperty("effort");
+    // Nothing else is let through: another bad field still refuses, and the stored charter is not rewritten.
+    expect(JSON.parse(getAgent(env.store, "mason")?.charter_json ?? "{}")).toMatchObject({ effort: "turbo" });
+    env.store.prepare("UPDATE agents SET charter_json = ? WHERE id = 'mason'").run(JSON.stringify({ ...stored, model: "" }));
+    expect(ensureAgentFiles(env.store, env.dataDir, "mason", { homeDir })).toMatchObject({ ok: false, error: "charter_invalid", field: "model" });
+  });
+
   it("the crash shape: the row committed and no file written; every file is re-created from charter_json", () => {
     expect(create().ok).toBe(true);
     const paths = agentFilePaths(env.dataDir, "mason");

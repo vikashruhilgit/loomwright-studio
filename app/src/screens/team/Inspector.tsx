@@ -468,7 +468,7 @@ export function Inspector({ api, agent, avatar, detail, wrightSet, connectors, o
       }
       const shown = outcome.body.new === null ? "cleared" : `set to ${String(outcome.body.new)}`;
       // D197: a session already running keeps the level it started with.
-      const when = field === "effort" ? " The next session on its own model uses it; a playbook's run doesn't." : "";
+      const when = field !== "effort" ? "" : outcome.body.new === null ? " The next session runs at the model's default." : " The next session on its own model uses it; a playbook's run doesn't.";
       setNotice({ kind: "ok", text: outcome.body.changed ? `${FIELD_LABELS[field]} ${shown}.${when}` : `${FIELD_LABELS[field]} was already ${outcome.body.new === null ? "unset" : String(outcome.body.new)}.` });
       if (lead) onWrightSet(field as WrightSetField, outcome.body.new === null ? CLEAR_VALUE : String(outcome.body.new));
       return true;
