@@ -45,6 +45,7 @@ import { focusLost, messageHash, messageUnfound, readErrorText, rehashIfCurrent,
 import { RowStateText } from "./RowState";
 import "./chat.css";
 import type { MessagePart, WriteOutcome } from "./model";
+import { LoadingLine } from "../../components/Loader/Loader";
 import { useDraft } from "../../shell/navigation";
 
 /** The box's label. */
@@ -526,9 +527,7 @@ export function WorkspaceQuestion({ api, approval, member, repos, items, threads
       </h4>
       {repo === undefined ? <p className="charter-wsq-note">The charter names no repo, so no saved folder can be matched to it.</p> : null}
       {lookup.state === "loading" ? (
-        <p className="charter-wsq-note" role="status">
-          Looking for saved folders…
-        </p>
+        <LoadingLine text="Looking for saved folders…" className="charter-wsq-note" />
       ) : lookup.state === "error" ? (
         <p className="chat-card-refusal" role="alert">
           {lookup.text}

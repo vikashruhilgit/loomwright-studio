@@ -4,6 +4,7 @@
 // the text beside it names the thing.
 import type { ReactNode } from "react";
 import { Badge } from "../../components/Badge/Badge";
+import { Skeleton as SharedSkeleton } from "../../components/Skeleton";
 import { PLAYBOOK_OFF_TEXT, SCHEDULES_TEST_IDS as IDS, type TriggerIcon } from "./model";
 
 function Glyph({ children }: { readonly children: ReactNode }) {
@@ -81,18 +82,5 @@ export function PlaybookOffNote({ id }: { readonly id?: string }) {
 
 /** Four placeholder rows while a read is in flight; `what` is the status text's object ("Loading the schedule"). */
 export function Skeleton({ testId, what }: { readonly testId: string; readonly what: string }) {
-  return (
-    <div className="schedules-skels" data-testid={testId} aria-busy="true">
-      <span className="schedules-sr-only" role="status">
-        {`Loading ${what}`}
-      </span>
-      {[0, 1, 2, 3].map((i) => (
-        <div key={i} className="schedules-skel" aria-hidden="true">
-          <i />
-          <i />
-          <i />
-        </div>
-      ))}
-    </div>
-  );
+  return <SharedSkeleton prefix="schedules" testId={testId} what={what} />;
 }

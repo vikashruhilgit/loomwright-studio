@@ -32,6 +32,7 @@ import { type Run, itemsDone, runName } from "./runs-model";
 import "../tasks/tasks.css";
 import "./runs.css";
 import "./requirements.css";
+import { Loading, SkeletonLines } from "../../components/Loader/Loader";
 import { useDraft, useKept } from "../../shell/navigation";
 
 /** The kernel lists unfinished runs first, so this many name every run an item can be in. */
@@ -416,7 +417,20 @@ function RequirementsList({ api, workspace, data: project, args, pollMs, reload,
   const shared = useMemo(() => sharedItems(data ?? NO_FILES, boardOk, lanes), [data, boardOk, lanes]);
   const latest = polled.read.latest;
   // Until the files and the lanes have been read once, a row could only guess where its item stands, so none is drawn.
-  if (!runReads.landed || (data === undefined && (latest === undefined || latest.kind === "ok"))) return <Note testId="lw-req-state">Reading the project's requirements…</Note>;
+  if (!runReads.landed || (data === undefined && (latest === undefined || latest.kind === "ok"))) {
+    return (
+      <Loading
+        text="Reading the project's requirements…"
+        testId="lw-req-state"
+        onRetry={() => {
+          polled.reload();
+          runReads.reload();
+        }}
+      >
+        <SkeletonLines />
+      </Loading>
+    );
+  }
   const filesProblem = data === undefined && latest !== undefined && latest.kind !== "ok" ? replyProblem("GET /loomwright/workspaces/:id/requirements", latest) : null;
 
   const waiting = waitingSessions(approvals.read.lastOk?.approvals);

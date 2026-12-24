@@ -6,6 +6,7 @@ import { Markdown } from "./Markdown";
 import { replyProblem } from "./cockpit-api";
 import { Note } from "./parts";
 import { readRequirementFile } from "./requirements-api";
+import { Loading, SkeletonLines } from "../../components/Loader/Loader";
 
 /** The longest message the kernel takes (`MAX_TURN_TEXT`). */
 export const MAX_REQUIREMENT_TEXT = 8000;
@@ -28,6 +29,10 @@ export function RequirementPreview({ api, workspace, file }: { readonly api: Stu
     };
   }, [api, workspace, file.path, file.place]);
   if (problem !== null) return <p className="loomwright-problem">{`This file can't be read: ${problem}.`}</p>;
-  if (text === null) return <Note>Reading the file…</Note>;
+  if (text === null) return (
+      <Loading text="Reading the file…">
+        <SkeletonLines shape="text" />
+      </Loading>
+    );
   return <Markdown text={text} testId="lw-req-preview" />;
 }

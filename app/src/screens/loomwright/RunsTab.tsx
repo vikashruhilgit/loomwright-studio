@@ -28,7 +28,7 @@ import { RunCard } from "./RunCard";
 import { StudioActions, lastActionRuns } from "./StudioActions";
 import { readAutomateRuns, replyProblem, usePolledRead } from "./cockpit-api";
 import { agoText, boardAgeWords, boardRuns, boardStates, laneOfRunId, matchesSearch, planView, readBacklog, reportNamed, runningView, searchTerms } from "./model";
-import { About, Chevron, NoMatch, Note } from "./parts";
+import { About, Chevron, NoMatch, Note, ReadNote } from "./parts";
 import { planRunState } from "./planRun";
 import { useRunReads } from "./run-reads";
 import type { ItemContext } from "./RequirementItems";
@@ -40,6 +40,7 @@ import { AUTOMATE_RUNS_PAGE, PLAN_BADGE_LEGEND, RUN_FILTERS, SEARCH_DEBOUNCE_MS,
 import type { PlanRowView, RunFilter } from "./runs-model";
 import "../tasks/tasks.css";
 import "./runs.css";
+import { Loading, SkeletonLines } from "../../components/Loader/Loader";
 import { navigation, useKept } from "../../shell/navigation";
 
 const RUNS_ROUTE = "GET /loomwright/workspaces/:id/automate-runs";
@@ -220,7 +221,7 @@ export function RunsTab({ api, workspace, data, args, pollMs, query = "" }: TabP
     boardAge !== null && report !== undefined && !report.stale && report.age_seconds !== null ? `item states read ${agoText(report.age_seconds)}` : null,
   ].filter((w): w is string => w !== null);
 
-  const liveSection = shownCards.length > 0 || (shows("running") && (liveIds.length > 0 || sessions.length > 0 || live.problem !== null)) || (!searching && filter !== "ready" && filter !== "blocked" && filter !== "done");
+  const liveSection = shownCards.length > 0 || (shows("running") && (liveIds.length > 0 || sessions.length > 0 || live.problem !== null)) || (head !== undefined && !searching && filter !== "ready" && filter !== "blocked" && filter !== "done");
   return (
     <div className="lw-runs" data-testid="loomwright-runs" aria-busy={settling || undefined}>
       {head === undefined ? null : (
@@ -247,7 +248,11 @@ export function RunsTab({ api, workspace, data, args, pollMs, query = "" }: TabP
       <p className="loomwright-sr-only" role="status" data-testid="loomwright-runs-status">
         {head === undefined ? "" : settling ? "Searching" : `${counts[filter]} listed under ${filterLabel}`}
       </p>
-      {head === undefined && failed === null ? <Note testId="loomwright-automate-runs-state">Reading this project's runs…</Note> : null}
+      {head === undefined && failed === null ? (
+        <Loading text="Reading this project's runs…" testId="loomwright-automate-runs-state" onRetry={headRead.reload}>
+          <SkeletonLines shape="cards" />
+        </Loading>
+      ) : null}
       {failed === null ? null : (
         <div className="lw-runs-failed" role="alert" data-testid={head === undefined ? "loomwright-automate-runs-state" : "loomwright-automate-runs-stale"}>
           <p>
@@ -295,7 +300,7 @@ export function RunsTab({ api, workspace, data, args, pollMs, query = "" }: TabP
               ))}
             </ul>
           )}
-          {shownCards.length > 0 || (shows("running") && liveIds.length > 0) || live.problem !== null || searching ? null : (
+          {shownCards.length > 0 || (shows("running") && liveIds.length > 0) || live.problem !== null || searching || head === undefined ? null : (
             <p className="loomwright-quiet" data-testid="loomwright-runs-idle">
               {filter === "needs" ? "No run in this project needs you." : live.state === "parked" && cards.length === 0 && !reads.known ? "A Loomwright run is parked." : "No run is live or parked in this project."}
             </p>
@@ -311,7 +316,8 @@ export function RunsTab({ api, workspace, data, args, pollMs, query = "" }: TabP
         </section>
       )}
 
-      {!shows("ready") || (searching && readyItems.length === 0) ? null : (
+      {/* One skeleton at a time: while the runs themselves are first read, theirs stands for the page. */}
+      {!shows("ready") || (searching && readyItems.length === 0) || (head === undefined && failed === null && !itemsKnown) ? null : (
         <section className="lw-runs-section" aria-label="Ready to start" data-testid="loomwright-runs-ready">
           <h3 className="lw-runs-heading">
             Ready to start {itemsKnown ? <span className="lw-runs-count">{readyItems.length}</span> : null}
@@ -319,7 +325,18 @@ export function RunsTab({ api, workspace, data, args, pollMs, query = "" }: TabP
           {filesProblem !== null ? (
             <p className="loomwright-problem">{`The requirement files can't be read: ${filesProblem}.`}</p>
           ) : !itemsKnown ? (
-            <Note>Reading the project's requirements…</Note>
+            <ReadNote
+              testId="loomwright-runs-items-state"
+              latest={undefined}
+              reading="Reading the project's requirements…"
+              failed="The requirement files can't be read"
+              route="GET /loomwright/workspaces/:id/requirements"
+              shape="rows"
+              onRetry={() => {
+                filesRead.reload();
+                runReads.reload();
+              }}
+            />
           ) : readyItems.length === 0 ? (
             <p className="loomwright-quiet">
               {"Every open item is in a run or waiting. "}
@@ -406,9 +423,11 @@ export function RunsTab({ api, workspace, data, args, pollMs, query = "" }: TabP
             Done <span className="lw-runs-count">{doneTotal}</span>
           </h3>
           {onPage || linkedRun !== undefined ? null : (
-            <Note testId="loomwright-runs-linked-state">
-              {linkRead.read.latest === undefined ? "Finding the run you opened…" : linkRead.read.latest.kind === "ok" ? `Run ${safe(wanted ?? "")} isn't among this project's runs.` : `The run you opened can't be read: ${replyProblem(RUNS_ROUTE, linkRead.read.latest)}.`}
-            </Note>
+            linkRead.read.latest?.kind === "ok" ? (
+              <Note testId="loomwright-runs-linked-state">{`Run ${safe(wanted ?? "")} isn't among this project's runs.`}</Note>
+            ) : (
+              <ReadNote testId="loomwright-runs-linked-state" latest={linkRead.read.latest} reading="Finding the run you opened…" failed="The run you opened can't be read" route={RUNS_ROUTE} onRetry={linkRead.reload} />
+            )
           )}
           {linkedRun === undefined ? null : (
             <ul className="loomwright-items" aria-label="The run you opened" data-testid="loomwright-runs-linked">
@@ -416,7 +435,7 @@ export function RunsTab({ api, workspace, data, args, pollMs, query = "" }: TabP
             </ul>
           )}
           {page === undefined ? (
-            <Note testId="loomwright-runs-page-state">{tailRead.read.latest === undefined || tailRead.read.latest.kind === "ok" ? "Reading older runs…" : `These runs can't be read: ${replyProblem(RUNS_ROUTE, tailRead.read.latest)}.`}</Note>
+            <ReadNote testId="loomwright-runs-page-state" latest={tailRead.read.latest} reading="Reading older runs…" failed="These runs can't be read" route={RUNS_ROUTE} shape="rows" onRetry={tailRead.reload} />
           ) : rows.length === 0 ? (
             doneTotal === 0 ? <p className="loomwright-quiet" data-testid="loomwright-runs-done-none">No run has finished in this project yet.</p> : null
           ) : (

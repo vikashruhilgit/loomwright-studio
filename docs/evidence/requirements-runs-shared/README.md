@@ -9,6 +9,16 @@ Pictures of the built app against the fixture kernel (made-up project, `app/e2e/
 
 `app/e2e/loomwright-runs.spec.ts` ("Requirements and Runs show the same items") checks the counts of both tabs on this data.
 
+## While it loads (D192)
+
+| | Light | Dark |
+|---|---|---|
+| Requirements, first read: no group and no count yet | [light](requirements-first-load-light.png) | [dark](requirements-first-load-dark.png) |
+| Back on Requirements while it is read again: the earlier list, and its time | [light](requirements-return-light.png) | [dark](requirements-return-dark.png) |
+| Runs, the run read but its items not yet: Ready to start gives no count | [light](runs-items-loading-light.png) | [dark](runs-items-loading-dark.png) |
+
+`app/e2e/loading-system.spec.ts` takes these. The Runs tab's own first read and return are in [the loading system's evidence](../../design/evidence/loading-system/README.md).
+
 ## A copy of a real project
 
 Run on 2026-12-24 on a copy of the owner's largest project (the project itself was only read): the kernel's own requirements and runs reads, then both tabs rendered from them.

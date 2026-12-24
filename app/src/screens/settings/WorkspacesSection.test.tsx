@@ -427,7 +427,9 @@ describe("the states", () => {
     mount(kernel);
     const loading = await screen.findByTestId(IDS.loading);
     expect(loading.getAttribute("aria-busy")).toBe("true");
-    expect(within(loading).getByRole("status").textContent).toBe("Loading your saved workspaces");
+    // Beside the busy region, not in it: assistive tech may hold back what changes inside `aria-busy`.
+    expect(loading.previousElementSibling?.getAttribute("role")).toBe("status");
+    expect(loading.previousElementSibling?.textContent).toBe("Loading your saved workspaces");
     expect(screen.queryByTestId(IDS.add)).toBeNull();
     await act(async () => release(ok({ workspaces: kernel.list })));
     await screen.findByTestId(IDS.row);

@@ -98,7 +98,8 @@ describe("the states", () => {
     const loading = await screen.findByTestId(IDS.loading);
     expect(loading.getAttribute("aria-busy")).toBe("true");
     expect(loading.querySelectorAll(".settings-skel")).toHaveLength(2);
-    expect(within(loading).getByRole("status").textContent).toBe("Loading the auth provider");
+    expect(loading.previousElementSibling?.getAttribute("role")).toBe("status");
+    expect(loading.previousElementSibling?.textContent).toBe("Loading the auth provider");
     expect(screen.getByTestId(`${IDS.loading}-kernel`).querySelectorAll(".settings-skel")).toHaveLength(1);
     expect(screen.queryByTestId(IDS.auth)).toBeNull();
     // The app's own settings do not wait for the kernel.

@@ -17,7 +17,7 @@ import { ApprovalCard } from "../chat/cards";
 import { Markdown } from "./Markdown";
 import { replyProblem, usePolledRead } from "./cockpit-api";
 import { timeText } from "./model";
-import { Note } from "./parts";
+import { Note, ReadNote } from "./parts";
 import { MAX_REQUIREMENT_TEXT, RequirementPreview } from "./RequirementPreview";
 import { closeRequirementThread, readPendingApprovals, readRequirementThread, replyRequirementThread, stopRequirementTurn } from "./requirements-api";
 import { workspaceLink } from "./route";
@@ -219,7 +219,7 @@ export function RequirementThread({ api, workspace, thread, pollMs }: { readonly
     return (
       <div className="loomwright-area lw-req" data-testid="lw-req-thread-view">
         {trail}
-        <Note testId="lw-req-thread-state">{latest === undefined || latest.kind === "ok" ? "Reading the conversation…" : `The conversation can't be read: ${replyProblem("GET /loomwright/requirement-threads/:id", latest)}.`}</Note>
+        <ReadNote testId="lw-req-thread-state" latest={latest} reading="Reading the conversation…" failed="The conversation can't be read" route="GET /loomwright/requirement-threads/:id" shape="text" onRetry={polled.reload} />
       </div>
     );
   }

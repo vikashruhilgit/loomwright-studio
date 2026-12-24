@@ -10,7 +10,7 @@ import { Button } from "../../components/Button/Button";
 import { SelectField } from "../../components/Input/Input";
 import { safe } from "../settings/model";
 import { readWaveMode, replyProblem, setWaveMode, usePolledRead } from "./cockpit-api";
-import { Note, SettingRow } from "./parts";
+import { Note, ReadNote, SettingRow } from "./parts";
 import { useOwnerDraft } from "./ProjectSettings";
 
 /** Each value in the owner's words: what it does to a parallel run. */
@@ -57,8 +57,7 @@ export function WaveSetting({ api, workspace, pollMs }: { readonly api: StudioBr
   const [said, setSaid] = useState<string | null>(null);
   if (wave === undefined || wave.state === "reading") {
     const latest = read.latest;
-    const text = wave !== undefined ? "Reading Loomwright's wave PR setting…" : latest === undefined || latest.kind === "ok" ? "Reading the wave PR setting…" : `The wave PR setting can't be read: ${replyProblem("GET /loomwright/workspaces/:id/wave-mode", latest)}.`;
-    return <SettingRow title="Wave PR" testId="loomwright-settings-wave-row" status={<Note testId="loomwright-settings-wave-state">{text}</Note>} about={waveAbout(null)} />;
+    return <SettingRow title="Wave PR" testId="loomwright-settings-wave-row" status={<ReadNote testId="loomwright-settings-wave-state" latest={wave === undefined ? latest : undefined} reading={wave === undefined ? "Reading the wave PR setting…" : "Reading Loomwright's wave PR setting…"} failed="The wave PR setting can't be read" route={"GET /loomwright/workspaces/:id/wave-mode"} />} about={waveAbout(null)} />;
   }
   if (wave.state === "absent")
     return (

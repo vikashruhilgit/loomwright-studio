@@ -5,15 +5,12 @@
 // through the one route; a conversation shows the owner's messages, the product-owner's replies as rendered markdown,
 // the questions and held steps its own sessions wait on (the chat's cards, a publish card included), the files it
 // wrote with Draft or Published, and a reply box. Untrusted text is text: no link, no HTML, from any of it.
-// drafts not yet published and the proposed items; New requirement and Discuss start a /product-owner conversation
-// through the one route; a conversation shows the owner's messages, the product-owner's replies as rendered markdown,
-// the questions and held steps its own sessions wait on (the chat's cards, a publish card included), the files it
-// wrote with Draft or Published, and a reply box. Untrusted text is text: no link, no HTML, from any of it.
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import type { Approval, LoomwrightWorkspaceResponse, RequirementFacts, RequirementFile, RequirementThreadResponse, RequirementThreadSummary, RequirementTurn, RequirementsResponse } from "../../api/contract";
 import { type FakeBridge, fakeBridge, ok } from "../../store/fake-bridge";
 import { ITEMS_PAGE } from "./RequirementItems";
+import { EarlierReading, LastReadsProvider } from "./last-reads";
 import { RequirementsTab, planWords, threadState, waitingSessions } from "./RequirementsTab";
 import { threadApprovals, turnEndWords } from "./RequirementThread";
 import { localWords } from "./requirement-items";
@@ -288,6 +285,53 @@ describe("the Requirements list", () => {
     await waitFor(() => expect(screen.getByTestId("lw-req-state").textContent).toMatch(/^The requirement files can't be read: .* Only the items in Loomwright's list are shown\.$/));
     show("done");
     expect(paths()).toEqual(["01-login"]);
+  });
+});
+
+// D192 on the shared list (D193): no group or count before both reads land; back on the tab, the earlier list with its counts.
+describe("the list while it loads", () => {
+  it("shows a skeleton and no count until the files and the run states are read, then the groups", async () => {
+    for (const held of ["GET /loomwright/workspaces/:id/requirements", "GET /loomwright/workspaces/:id/lanes"] as const) {
+      const fake = kernel();
+      let answer: () => void = () => undefined;
+      const wait = new Promise<void>((resolve) => (answer = resolve));
+      const body = held.endsWith("requirements") ? view() : { workspace_id: 5, runs: [] };
+      fake.route(held, async () => {
+        await wait;
+        return ok(body) as never;
+      });
+      mount(fake);
+      const state = screen.getByTestId("lw-req-state");
+      expect(state.querySelectorAll(".ld-bar[data-move]")).toHaveLength(4);
+      await act(async () => new Promise((r) => setTimeout(r, 20)));
+      expect(screen.queryByTestId("lw-req-filter")).toBeNull();
+      await act(async () => answer());
+      await screen.findByTestId("lw-req-filter");
+      expect(screen.queryByTestId("lw-req-state")).toBeNull();
+      cleanup();
+    }
+  });
+
+  it("back on the tab: the earlier list and counts at once, said to be earlier; a failed new read keeps them", async () => {
+    const fake = kernel();
+    const tab = (on: boolean) => (
+      <LastReadsProvider>
+        <EarlierReading />
+        {on ? <RequirementsTab api={fake.bridge} workspace={5} data={project([LOGIN_DONE])} reload={() => undefined} action={null} args={{}} pollMs={10_000} /> : null}
+      </LastReadsProvider>
+    );
+    const { rerender } = render(tab(true));
+    await screen.findByTestId("lw-req-filter");
+    await waitFor(() => expect(screen.queryByTestId("loomwright-earlier-reading")).toBeNull());
+    const before = counts();
+    rerender(tab(false));
+    fake.route("GET /loomwright/workspaces/:id/requirements", () => refused(503, "cockpit_unavailable", "no engine"));
+    rerender(tab(true));
+    expect(counts()).toEqual(before);
+    expect(screen.queryByTestId("lw-req-state")).toBeNull();
+    expect(screen.getByTestId("loomwright-earlier-reading").textContent).toContain("Reading again");
+    await waitFor(() => expect(screen.getByTestId("loomwright-earlier-reading").textContent).toContain("The new read failed."));
+    expect(counts()).toEqual(before);
   });
 });
 

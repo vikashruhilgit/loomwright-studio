@@ -87,6 +87,7 @@ import type {
   LaneLimitResponse,
 } from "../../api/contract";
 import { type Read, type Reply, NOT_READ, failureDetail, nextRead, replyOf } from "../schedules/model";
+import { useLastReads } from "./last-reads";
 
 /** How often a read is repeated while something on it runs (ms). */
 export const POLL_MS = 2000;
@@ -434,13 +435,20 @@ export function usePolledRead<R>(key: string, load: () => Promise<Reply<R>>, bus
   const started = useRef(0);
   const readsStarted = useCallback(() => started.current, []);
   const reload = useCallback(() => setTick((t) => t + 1), []);
+  const kept = useLastReads();
 
   useEffect(() => {
-    setRead(NOT_READ);
-    setLastOkAt(undefined);
+    // Back on a tab: its last reading shows at once, marked as the earlier one, while the first read here runs.
+    const before = key === "" ? undefined : kept?.recent<R>(key, Date.now());
+    setRead(before === undefined ? NOT_READ : { latest: undefined, lastOk: before.body });
+    setLastOkAt(before?.at);
     setLastOkSeq(undefined);
-    lastOk.current = undefined;
-  }, [key]);
+    lastOk.current = before?.body;
+    if (before === undefined || kept === undefined) return undefined;
+    const owner = latest;
+    kept.showing(owner, before.at);
+    return () => kept.showing(owner, undefined);
+  }, [key, kept]);
 
   useEffect(() => {
     if (key === "") return;
@@ -469,7 +477,10 @@ export function usePolledRead<R>(key: string, load: () => Promise<Reply<R>>, bus
       const reply = await latest.current.load();
       if (!live) return;
       setReading(false);
-      if (reply.kind === "ok") {
+      if (reply.kind !== "ok") kept?.failed(latest);
+      else {
+        kept?.showing(latest, undefined);
+        kept?.keep(key, reply.body, Date.now());
         lastOk.current = reply.body;
         setLastOkAt(Date.now());
         setLastOkSeq(seq);
@@ -482,7 +493,7 @@ export function usePolledRead<R>(key: string, load: () => Promise<Reply<R>>, bus
       if (timer !== undefined) clearTimeout(timer);
       if (onShown !== undefined) document.removeEventListener("visibilitychange", onShown);
     };
-  }, [key, tick, pollMs, idleMs]);
+  }, [key, tick, pollMs, idleMs, kept]);
 
   return { key, read, reload, reading, lastOkAt, lastOkSeq, readsStarted };
 }

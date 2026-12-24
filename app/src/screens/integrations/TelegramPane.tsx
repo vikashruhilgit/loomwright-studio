@@ -18,6 +18,7 @@ import type { ApiRequest, ApiResult, GatewayResponse, StudioBridge, TelegramChan
 import { Button } from "../../components/Button/Button";
 import { timeText } from "../../components/format";
 import { type Reply, type RowDot, INTEGRATIONS_TEST_IDS as IDS, replyOf, replyText } from "./model";
+import { Bar, Loading } from "../../components/Loader/Loader";
 
 const BOTFATHER = "https://t.me/BotFather";
 /** While a pairing code is live, the pane asks the kernel again this often, so a pairing from the phone shows. */
@@ -169,10 +170,10 @@ export function TelegramPane({ api, read, offline, refetch, replace }: TelegramP
   let body;
   if (t === undefined) {
     body = read.error === undefined ? (
-      <div aria-busy="true">
-        <span className="integrations-skel integrations-skel-title" aria-hidden="true" />
-        <span className="integrations-skel" aria-hidden="true" />
-      </div>
+      <Loading text="Reading Telegram's setup…" className="integrations-loading">
+        <Bar className="integrations-skel integrations-skel-title" />
+        <Bar className="integrations-skel" move={0} />
+      </Loading>
     ) : (
       <div className="integrations-empty" data-testid={IDS.telegramError}>
         <h2>Status unknown</h2>

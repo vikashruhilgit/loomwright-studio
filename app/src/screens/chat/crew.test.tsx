@@ -6,6 +6,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CREW_EMPTY_TEXT } from "../../components/List/List";
 import { CrewSection } from "./CrewSection";
+import { fakeBridge } from "../../store/fake-bridge";
 import { ChatScreen } from "./Thread";
 import { agent, approval, go, kit, message, renderChat, resetChat, thread } from "./testkit";
 
@@ -26,6 +27,15 @@ describe("crew", () => {
     await renderChat(k);
     await waitFor(() => expect(within(crew()).getAllByRole("button").map((b) => b.getAttribute("aria-label"))).toEqual(["Pim"]));
     expect(within(crew()).queryByText("Wright")).toBeNull();
+  });
+
+  it("before the crew is read, says it is being read and never that there is none", async () => {
+    const fake = fakeBridge();
+    fake.route("GET /agents", () => new Promise<never>(() => undefined));
+    render(<CrewSection api={fake.bridge} />);
+    await act(async () => undefined);
+    expect(within(crew()).getByText("Reading the crew…")).toBeTruthy();
+    expect(within(crew()).queryByText(CREW_EMPTY_TEXT)).toBeNull();
   });
 
   it("no specialists renders no button", async () => {
@@ -199,7 +209,9 @@ describe("crew", () => {
       </>,
     );
     await act(async () => undefined);
-    expect(within(crew()).getByText(CREW_EMPTY_TEXT)).toBeTruthy();
+    // Nothing was read, so the empty crew's words would be a guess.
+    expect(within(crew()).queryByText(CREW_EMPTY_TEXT)).toBeNull();
+    expect(within(crew()).getByText("The crew can't be read right now.")).toBeTruthy();
     expect(within(crew()).queryAllByRole("button")).toHaveLength(0);
     expect(screen.getByTestId("screen-chat")).toBeTruthy();
     expect(await screen.findByTestId("chat-error")).toBeTruthy();

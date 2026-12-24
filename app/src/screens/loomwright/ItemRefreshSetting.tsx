@@ -6,7 +6,7 @@ import type { StudioBridge } from "../../api/contract";
 import { Button } from "../../components/Button/Button";
 import { SelectField } from "../../components/Input/Input";
 import { readItemRefresh, replyProblem, setItemRefresh, usePolledRead } from "./cockpit-api";
-import { Note, SettingRow } from "./parts";
+import { ReadNote, SettingRow } from "./parts";
 import { useOwnerDraft } from "./ProjectSettings";
 
 type Choice = "on" | "off";
@@ -27,7 +27,7 @@ export function ItemRefreshSetting({ api, workspace, pollMs }: { readonly api: S
   const on = read.lastOk?.on;
   if (on === undefined) {
     const { latest } = read;
-    return <SettingRow title={TITLE} testId="loomwright-settings-item-refresh-row" status={<Note testId="loomwright-settings-item-refresh-state">{latest === undefined || latest.kind === "ok" ? "Reading the setting…" : `The setting can't be read: ${replyProblem("GET /loomwright/workspaces/:id/item-refresh", latest)}.`}</Note>} about={ABOUT} />;
+    return <SettingRow title={TITLE} testId="loomwright-settings-item-refresh-row" status={<ReadNote testId="loomwright-settings-item-refresh-state" latest={latest} reading="Reading the setting…" failed="The setting can't be read" route="GET /loomwright/workspaces/:id/item-refresh" />} about={ABOUT} />;
   }
   const stored: Choice = on ? "on" : "off";
   const shown = form.draft ?? stored;

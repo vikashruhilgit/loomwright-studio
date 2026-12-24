@@ -13,7 +13,7 @@ import type { TabProps } from "./ProjectTabs";
 import { RunMetrics } from "./RunMetrics";
 import { readManagerAnswers, readRunDetail, replyProblem, usePolledRead } from "./cockpit-api";
 import { timeText } from "./model";
-import { Note } from "./parts";
+import { Note, ReadNote } from "./parts";
 import { lanesLink } from "./route";
 import { laneStateWords, laneSummaryText, runUnfinished, sourceWords, stepAnswerer } from "./runs-model";
 import type { Run } from "./runs-model";
@@ -82,9 +82,7 @@ function RunDetails({ api, workspace, run, pollMs }: { readonly api: TabProps["a
   if (detail === undefined) {
     const latest = read.latest;
     return (
-      <Note testId="loomwright-run-details-state">
-        {latest === undefined ? "Reading this run's details…" : latest.kind === "ok" ? "" : `This run's details can't be read: ${replyProblem("GET /loomwright/workspaces/:id/automate-runs/:run_id", latest)}.`}
-      </Note>
+      <ReadNote testId="loomwright-run-details-state" latest={latest} reading="Reading this run's details…" failed="This run's details can't be read" route="GET /loomwright/workspaces/:id/automate-runs/:run_id" shape="text" count={3} />
     );
   }
   return (

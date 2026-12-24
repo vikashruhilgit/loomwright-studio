@@ -135,6 +135,40 @@ describe("RunsTab", () => {
     await screen.findByText("backlog the cockpit");
   });
 
+  it("while the runs are read, says so with a skeleton and never that none is live; a refused read doesn't say it either", async () => {
+    let answer: (r: ReturnType<typeof ok>) => void = () => undefined;
+    const fake = fakeBridge();
+    fake.route("GET /loomwright/workspaces/:id/automate-runs", () => new Promise((resolve) => (answer = resolve as typeof answer)));
+    render(<RunsTab api={fake.bridge} workspace={5} data={workspace(5)} reload={() => undefined} action={null} args={{}} pollMs={10_000} />);
+    const state = screen.getByTestId("loomwright-automate-runs-state");
+    expect(state.querySelectorAll(".ld-bar[data-move]")).toHaveLength(4);
+    expect(screen.queryByTestId("loomwright-runs-idle")).toBeNull();
+    await act(async () => answer({ ok: false, status: 500, body: { error: "store_unreadable" } } as never));
+    expect(screen.getByTestId("loomwright-automate-runs-state").textContent).toContain("can't be read right now");
+    expect(screen.queryByTestId("loomwright-runs-idle")).toBeNull();
+  });
+
+  it("D192, D193: one skeleton at a time; the items' own loader stands in Ready to start until they are read, with no count and no claim", async () => {
+    let runs: (r: unknown) => void = () => undefined;
+    let files: (r: unknown) => void = () => undefined;
+    const fake = fakeBridge();
+    fake.route("GET /loomwright/workspaces/:id/automate-runs", () => new Promise((resolve) => (runs = resolve)) as never);
+    fake.route("GET /loomwright/workspaces/:id/requirements", () => new Promise((resolve) => (files = resolve)) as never);
+    render(<RunsTab api={fake.bridge} workspace={5} data={workspace(5)} reload={() => undefined} action={null} args={{}} pollMs={10_000} />);
+    expect(document.querySelectorAll(".ld-area")).toHaveLength(1);
+    expect(screen.queryByTestId("loomwright-runs-ready")).toBeNull();
+    await act(async () => runs(ok(page([PAUSED]))));
+    const ready = await screen.findByTestId("loomwright-runs-ready");
+    expect(document.querySelectorAll(".ld-area")).toHaveLength(1);
+    expect(within(ready).getByTestId("loomwright-runs-items-state")).toBeTruthy();
+    expect(ready.querySelector(".lw-runs-count")).toBeNull();
+    expect(ready.textContent).not.toContain("Every open item");
+    expect(screen.getByTestId("loomwright-runs-filter-ready").textContent).toBe("Ready to start");
+    await act(async () => files({ ok: false, status: 503, body: { error: "cockpit_unavailable" } }));
+    await waitFor(() => expect(ready.textContent).toContain("The requirement files can't be read"));
+    expect(document.querySelectorAll(".ld-area")).toHaveLength(0);
+  });
+
   it("says when there are no runs, and why when the read is refused", async () => {
     mount(() => page([]));
     expect((await screen.findByTestId("loomwright-runs-done-none")).textContent).toBe("No run has finished in this project yet.");

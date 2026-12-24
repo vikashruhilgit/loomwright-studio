@@ -6,6 +6,7 @@
 // are today's estimate and this calendar month so far, always "at API rates" (D24), never a limit; D143 puts both on
 // one icon. The month is the day of the month (1–31), inside the kernel's 1–90 day ceiling. The budget
 // screen keeps its own 7-day read. D143: each budget icon opens its own section of the budget page.
+import { useEffect } from "react";
 import type { ReactNode } from "react";
 import type { BudgetUsageCapState, StatusBody, StudioBridge, ThemePreference } from "../api/contract";
 import { formatEstimate } from "../components/formatEstimate";
@@ -21,6 +22,7 @@ import { useHealthSummary } from "../screens/health/useHealthSummary";
 import { requestPalette } from "./palette-event";
 import { kernelWord } from "./Sidebar";
 import type { KernelWord } from "./Sidebar";
+import { reportMachineLoad } from "../components/Loader/motion";
 
 const THEME_ORDER: readonly ThemePreference[] = ["system", "light", "dark"];
 const TOKEN_FORMAT = new Intl.NumberFormat("en-US");
@@ -161,6 +163,8 @@ export function Dock({ api, onGo }: DockProps) {
   };
   const tokenCount = tokensToday(status);
   const health = useHealthSummary(api, connection.state === "live");
+  // The one machine reading the shell already makes also stills the loaders while this Mac is overloaded.
+  useEffect(() => reportMachineLoad(health), [health]);
 
   const nextTheme = (): void => {
     if (preferences.prefs === undefined) return;
@@ -194,7 +198,7 @@ export function Dock({ api, onGo }: DockProps) {
         <DockButton tip={tokenCount === undefined ? "Tokens today" : `Tokens today · ${TOKEN_FORMAT.format(tokenCount)}`} label="Tokens today" onClick={goBudget("tokens")} icon={<><path d="M12 2 2 7l10 5 10-5-10-5Z" /><path d="m2 12 10 5 10-5" /><path d="m2 17 10 5 10-5" /></>} />
         <DockButton tip={weeklyLimitTip(status, usage.read.lastOk?.cap_state, now)} label="Weekly limit" onClick={goBudget("limits")} icon={<><rect x="3" y="4" width="18" height="18" rx="2" /><path d="M16 2v4M8 2v4M3 10h18" /></>} />
         <DockButton tip={costTip} label="Spend at API rates" onClick={goBudget("spend")} icon={API_RATES_ICON} />
-        <DockButton tip={unusual?.tip ?? "Unusual use · nothing open"} label={unusual === undefined ? "Unusual use" : `Unusual use, ${unusual.count} open`} onClick={goBudget("unusual")} badge={unusual?.count} badgeTone={unusual?.tone} icon={UNUSUAL_ICON} />
+        <DockButton tip={unusual?.tip ?? (usage.read.lastOk === undefined ? "Unusual use · not read yet" : "Unusual use · nothing open")} label={unusual === undefined ? "Unusual use" : `Unusual use, ${unusual.count} open`} onClick={goBudget("unusual")} badge={unusual?.count} badgeTone={unusual?.tone} icon={UNUSUAL_ICON} />
       </div>
       <div className="dock-end">
         <DockButton tip={`Theme · ${themeLabel(theme)}`} label={`Theme · ${themeLabel(theme)}`} disabled={preferences.prefs === undefined} onClick={nextTheme} icon={themeIcon(theme)} />

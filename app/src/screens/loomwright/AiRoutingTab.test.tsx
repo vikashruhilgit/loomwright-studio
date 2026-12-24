@@ -307,6 +307,12 @@ describe("changing the routing", () => {
 });
 
 describe("Run settings' AI routing row", () => {
+  it("the summary row stops reading when its first read is refused", async () => {
+    render(<AiRoutingSummaryRow api={fakeBridge().bridge} workspace={5} pollMs={10_000} />);
+    await waitFor(() => expect(screen.getByTestId("loomwright-settings-routing-now").textContent).toBe("Can't be read right now"));
+    expect(document.querySelector("[data-loading]")).toBeNull();
+  });
+
   it("says the routing in one line and links to the tab", async () => {
     render(<AiRoutingSummaryRow api={kernel(available(status({ refute: { provider: "grok" } }))).bridge} workspace={5} pollMs={10_000} />);
     await waitFor(() => expect(screen.getByTestId("loomwright-settings-routing-now").textContent).toBe("16 of 17 steps on Claude · 1 on Grok"));

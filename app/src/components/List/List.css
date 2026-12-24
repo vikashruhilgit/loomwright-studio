@@ -183,7 +183,7 @@
   margin-left: auto;
 }
 
-/* Loading: skeleton rows at the real row heights on surface-sunken. Static, never a spinner. */
+/* Loading: skeleton rows at the real row heights, drawn with the shared bars (Loader). Never a spinner. */
 .list-skeleton {
   box-sizing: border-box;
   display: grid;
@@ -204,12 +204,7 @@
   gap: var(--space-2);
   padding: 0 var(--space-2);
 }
-.list-skeleton i {
-  display: block;
-  border-radius: var(--radius-xs);
-  background: var(--surface-sunken);
-}
-.list-skeleton-dot {
+.list-skeleton > .list-skeleton-dot {
   width: 8px;
   height: 8px;
   border-radius: var(--radius-full);
@@ -218,11 +213,11 @@
 .list-skeleton .list-skeleton-avatar {
   border-radius: var(--radius-full);
 }
-.list-skeleton-avatar {
+.list-skeleton > .list-skeleton-avatar {
   width: 24px;
   height: 24px;
 }
-.list-skeleton-icon {
+.list-skeleton > .list-skeleton-icon {
   width: 16px;
   height: 16px;
 }
@@ -235,7 +230,7 @@
   width: 60%;
   height: 10px;
 }
-.list-skeleton-bar-short {
+.list-skeleton-lines > .list-skeleton-bar-short {
   width: 35%;
   height: 8px;
 }

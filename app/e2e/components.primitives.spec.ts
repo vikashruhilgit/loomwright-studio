@@ -46,6 +46,7 @@ const COMPONENTS = [
   ["list", "List"],
   ["card", "Card"],
   ["toast", "Toast"],
+  ["loader", "Loader"],
 ] as const;
 const THEMES = ["light", "dark"] as const;
 

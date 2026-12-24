@@ -53,6 +53,7 @@ import {
 } from "./model";
 import type { Read } from "./useHistory";
 import { type Notice, type PlaybookActions, PlaybookCrumb, PlaybookSwitch, RunStatus, SetBy, Skeleton, TurnOnNote, isArchived } from "./parts";
+import { LoadingLine } from "../../components/Loader/Loader";
 
 const STATE_TONE: Readonly<Record<string, BadgeTone>> = { on: "ok", draft: "attention", off: "neutral" };
 
@@ -120,7 +121,7 @@ function RunsSection({ runs }: { readonly runs: Read<readonly PlaybookRun[]> }) 
     return (
       <section className="pb-block" aria-labelledby="pb-h-runs" data-testid={IDS.runs}>
         <h3 id="pb-h-runs">Recent runs</h3>
-        {runs.failed ? <p className="pb-cap">The runs could not be read from the kernel.</p> : <Skeleton rows={1} />}
+        {runs.failed ? <p className="pb-cap">The runs could not be read from the kernel.</p> : <Skeleton rows={1} what="recent runs" />}
       </section>
     );
   }
@@ -165,7 +166,11 @@ function TokensSection({ playbook, runs }: { readonly playbook: PlaybookListing;
     <section className="pb-block" aria-labelledby="pb-h-tokens" data-testid={IDS.tokens}>
       <h3 id="pb-h-tokens">Tokens</h3>
       {sums === undefined ? (
-        <p className="pb-cap">{runs.failed ? "Not known: the runs could not be read." : "Reading the runs…"}</p>
+        runs.failed ? (
+          <p className="pb-cap">Not known: the runs could not be read.</p>
+        ) : (
+          <LoadingLine text="Reading the runs…" className="pb-cap" />
+        )
       ) : sums.runs === 0 ? (
         <p className="pb-cap">{NO_RUNS}</p>
       ) : (

@@ -23,6 +23,7 @@ import { type Reply, failureDetail, replyOf } from "../schedules/model";
 import { WRIGHT_ID, orderRoster } from "../team/model";
 import { HINT_SET_BY, type HintWords, SETTINGS_TEST_IDS as IDS, hintFile, hintOf, hintWords, isRecord, safe } from "./model";
 import { Skeleton } from "./parts";
+import { LoadingLine } from "../../components/Loader/Loader";
 
 /** One agent's hint as the section holds it. */
 type HintRead = { readonly kind: "loading" } | { readonly kind: "ok"; readonly words: HintWords } | { readonly kind: "unknown" } | { readonly kind: "failed"; readonly detail: string };
@@ -106,7 +107,7 @@ function HintValue({ read: held, offline }: { readonly read: HintRead | undefine
   if (read === undefined || read.kind === "loading") {
     return (
       <span className="settings-cap" aria-busy="true" data-testid={IDS.threadsHint}>
-        Reading…
+        <LoadingLine text="Reading…" />
       </span>
     );
   }

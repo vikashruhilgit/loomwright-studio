@@ -39,6 +39,7 @@ import {
 } from "./model";
 import { CheckGlyph, ExternalGlyph, WarnGlyph } from "./parts";
 import "./integrations.css";
+import { Bar, Loading } from "../../components/Loader/Loader";
 
 // ---- The connect, kept by the screen ----------------------------------------------------------------
 
@@ -501,14 +502,11 @@ export function McpConnect({ api, kind, row, hasData, phase, offline, now, contr
   if (!hasData && phase === "loading") {
     designed = "loading";
     body = (
-      <div aria-busy="true" data-testid={IDS.loading}>
-        <p className="integrations-sr-only" role="status">
-          {`Reading ${name}…`}
-        </p>
-        <span className="integrations-skel integrations-skel-title" aria-hidden="true" />
-        <span className="integrations-skel" aria-hidden="true" />
-        <span className="integrations-skel integrations-skel-short" aria-hidden="true" />
-      </div>
+      <Loading text={`Reading ${name}…`} testId={IDS.loading} className="integrations-loading">
+        <Bar className="integrations-skel integrations-skel-title" />
+        <Bar className="integrations-skel" move={0} />
+        <Bar className="integrations-skel integrations-skel-short" />
+      </Loading>
     );
   } else if (!hasData) {
     designed = "unknown";
