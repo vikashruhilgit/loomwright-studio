@@ -2,7 +2,8 @@
 // due work runs Loomwright's `backlog` report again, and only that report: after a run file or requirement file of the
 // checkout changed since the last read, at most once an hour, and only while Loomwright's own `machine-load` reading
 // says the Mac is not busy. A load that can't be read holds it too: the owner asked for "only when the Mac isn't busy".
-// Every other report keeps its own schedule (`runDueReportRefreshes`). Nothing runs while the kill switch is engaged.
+// Every other report keeps its own schedule (`runDueReportRefreshes`). Nothing runs while the kill switch is engaged,
+// and a kill switch or update hold engaged during the load reading stops the item list's read.
 // The kernel refuses the write to a kernel-started session (route and API server), so only the owner turns it on or off.
 import { lstatSync, mkdirSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -11,6 +12,7 @@ import type { Store } from "../store/store.js";
 import { writeFileAtomic } from "../tools/handoff.js";
 import { isReportRunning, machineLoadState, readReportResults, refreshReports } from "./reports.js";
 import type { DueReportDeps, ReportWorkspace } from "./reports.js";
+import { isUpdateHeld } from "./update-hold.js";
 
 /** The setting's file, under the data dir's protected `config/`. */
 export const ITEM_REFRESH_FILE = join("config", "loomwright-item-refresh.json");
@@ -108,6 +110,8 @@ export function runDueItemRefreshes(deps: DueReportDeps): readonly { readonly wo
     const done = (async (): Promise<ItemRefreshOutcome> => {
       const load = await machineLoadState(deps, workspace, []);
       if (load === null || !CALM.has(load)) return "busy";
+      // The load reading takes time: the owner may have engaged the kill switch or the update hold meanwhile.
+      if (isKillSwitchEngaged(store) || isUpdateHeld(store.dataDir)) return "not_started";
       const answer = refreshReports(deps, workspace, [BOARD]);
       if (!answer.ok || !answer.started.includes(BOARD)) return "not_started";
       await answer.done;

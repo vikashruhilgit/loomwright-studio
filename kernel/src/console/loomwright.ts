@@ -790,9 +790,11 @@ const setItemRefreshRoute = withEngine((engine, req) => {
 
 /**
  * D193: after a project's board was read, its merged pull requests are read once for the requirements they name
- * (`built-evidence.ts`), when the owner's GitHub connection reaches the repo. Never awaited.
+ * (`built-evidence.ts`), when the owner's GitHub connection reaches the repo. Never awaited. Starts nothing while the
+ * kill switch is engaged; the read is due again once the owner releases it.
  */
 function builtEvidenceDue(engine: Engine): void {
+  if ((engine.actions.killSwitchEngaged ?? (() => isKillSwitchEngaged(engine.store)))()) return;
   for (const ws of listSavedWorkspaces(engine.store)) {
     if (ws.state !== "ready" || ws.repo === null || !isRepoSlug(ws.repo)) continue;
     const { repo } = ws;
@@ -2014,7 +2016,14 @@ async function cockpitDueWork(ctx: DueWorkContext): Promise<void> {
   // D193: the owner's "keep item states fresh" switch, then what merged pull requests say about the board's items.
   for (const { workspace_id, done } of runDueItemRefreshes({ ...engine.reports, listWorkspaces: listSavedWorkspaces })) {
     const ws = getSavedWorkspace(engine.store, workspace_id);
-    done.then((outcome) => (outcome === "read" && ws !== undefined && engine.store.isOpen ? metaFetchOf(engine, ws) : undefined)).catch(() => undefined);
+    done
+      .then((outcome) => {
+        if (outcome !== "read" || ws === undefined || !engine.store.isOpen) return undefined;
+        // The read can take minutes: the owner may have engaged the kill switch or the update hold since it started.
+        if ((engine.actions.killSwitchEngaged ?? (() => isKillSwitchEngaged(engine.store)))() || isUpdateHeld(engine.store.dataDir)) return undefined;
+        return metaFetchOf(engine, ws);
+      })
+      .catch(() => undefined);
   }
   builtEvidenceDue(engine);
   // D66: with the owner's unattended switch on, a pending Loomwright update installs at a safe point (off: reads nothing

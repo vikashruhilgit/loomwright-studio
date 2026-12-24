@@ -5,9 +5,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { startApiServer } from "../src/api/index.js";
-import { engageKillSwitch } from "../src/api/kill-switch.js";
+import { engageKillSwitch, releaseKillSwitch } from "../src/api/kill-switch.js";
 import { SESSION_MARKER_HEADER } from "../src/console/away.js";
-import { loomwrightPart, registerLoomwrightCockpit } from "../src/console/loomwright.js";
+import { LOOMWRIGHT_DUE_WORK, loomwrightPart, registerLoomwrightCockpit } from "../src/console/loomwright.js";
+import type { LoomwrightCockpitDeps } from "../src/console/loomwright.js";
 import type { ContributedRouteRequest, ContributedRouteResponse } from "../src/features/contribution.js";
 import { PHASE1_RESERVED, SHIPPED_CONTRIBUTIONS, mergeContributions } from "../src/features/index.js";
 import { createGitHubClient } from "../src/integrations/github/client.js";
@@ -15,6 +16,8 @@ import type { GitHubMergedPull, GitHubMergedPullReads } from "../src/integration
 import { builtBy, readBuilt, readBuiltAfterBoard, requirementNames } from "../src/loomwright/built-evidence.js";
 import type { LoomwrightContract } from "../src/loomwright/contract.js";
 import { ITEM_REFRESH_FILE, ITEM_REFRESH_MIN_MS, ITEM_REFRESH_WAIT_MS, isItemRefreshWrite, itemRefreshOn, runDueItemRefreshes, setItemRefresh } from "../src/loomwright/item-refresh.js";
+import { UPDATE_HOLD_FILE } from "../src/loomwright/plugin-update.js";
+import { readReportResults } from "../src/loomwright/reports.js";
 import type { DueReportDeps } from "../src/loomwright/reports.js";
 import { lacksOf, requirementsView } from "../src/loomwright/requirements.js";
 import type { RequirementFile } from "../src/loomwright/requirements.js";
@@ -51,6 +54,16 @@ const reads = (pulls: readonly GitHubMergedPull[] | null): GitHubMergedPullReads
     return Promise.resolve(pulls === null ? { ok: false as const, error: "unreachable" as const } : { ok: true as const, data: pulls, rateLimit: { limit: 30, remaining: 29, reset_at: null } }) as never;
   },
 });
+
+/** An install that declares the item list, the load reading and one more report. */
+function fakeInstall(): { installPath: string; contract: LoomwrightContract } {
+  const install = join(tmp, "install");
+  mkdirSync(join(install, "scripts"), { recursive: true });
+  const report = (name: string): object => ({ name, script: `scripts/${name}.sh`, args: ["--json"], schema_version: null, typical_seconds: null, host_mode_safe: "unknown", scope: null });
+  for (const n of ["backlog", "machine-load", "janitor"]) writeFileSync(join(install, "scripts", `${n}.sh`), "#!/bin/sh\n");
+  const contract = { plugin_name: "loomwright", plugin_version: "19.1.0", contract_schema_version: 1, agents: [], commands: [], skills: [], result_schemas: [], hooks: [], host_switch: { env: "LOOMWRIGHT_HOST_MODE", state_dir_env: "LOOMWRIGHT_STATE_DIR", effect: "host mode" }, cockpit: { reports: ["backlog", "machine-load", "janitor"].map(report), actions: null, setup: null, signals: null, command_effects_declared: false, dropped: [] } } as unknown as LoomwrightContract;
+  return { installPath: install, contract };
+}
 
 describe("looks already built", () => {
   it("finds the three live cases and not the item a body only mentions", () => {
@@ -146,11 +159,7 @@ describe("keep item states fresh", () => {
     ran.length = 0;
     load = "ok";
     clock = T0;
-    const install = join(tmp, "install");
-    mkdirSync(join(install, "scripts"), { recursive: true });
-    const report = (name: string): object => ({ name, script: `scripts/${name}.sh`, args: ["--json"], schema_version: null, typical_seconds: null, host_mode_safe: "unknown", scope: null });
-    for (const n of ["backlog", "machine-load", "janitor"]) writeFileSync(join(install, "scripts", `${n}.sh`), "#!/bin/sh\n");
-    const contract = { plugin_name: "loomwright", plugin_version: "19.1.0", contract_schema_version: 1, agents: [], commands: [], skills: [], result_schemas: [], hooks: [], host_switch: { env: "LOOMWRIGHT_HOST_MODE", state_dir_env: "LOOMWRIGHT_STATE_DIR", effect: "host mode" }, cockpit: { reports: ["backlog", "machine-load", "janitor"].map(report), actions: null, setup: null, signals: null, command_effects_declared: false, dropped: [] } } as unknown as LoomwrightContract;
+    const { installPath: install, contract } = fakeInstall();
     const path = join(tmp, "ws");
     mkdirSync(path, { recursive: true });
     const id = store.prepare<[string, string, string], number>("INSERT INTO saved_workspaces (path, repo, added_at, last_used_at) VALUES (?, NULL, ?, ?) RETURNING id").pluck().get(path, T0.toISOString(), T0.toISOString()) as number;
@@ -206,6 +215,78 @@ describe("keep item states fresh", () => {
     engageKillSwitch(store, T0.toISOString());
     clock = new Date(T0.getTime() + 2 * ITEM_REFRESH_WAIT_MS);
     expect(runDueItemRefreshes(deps)).toEqual([]);
+  });
+
+  it.each(["kill switch", "update hold"])("does not start the item list's read when the %s comes on during the load reading", async (stop) => {
+    setItemRefresh(store.dataDir, ws, true, T0);
+    const going = tick();
+    if (stop === "kill switch") engageKillSwitch(store, T0.toISOString());
+    else writeFileSync(join(store.dataDir, UPDATE_HOLD_FILE), JSON.stringify({ held_at: T0.toISOString(), phase: "waiting", update_started_at: null, stopped: [] }));
+    expect(await going).toEqual(["not_started"]);
+    expect(ran).toEqual(["machine-load"]);
+  });
+});
+
+describe("the kill switch and the due work's outward calls", () => {
+  let ws: { id: number; path: string };
+  beforeEach(() => {
+    const path = makeCheckout(tmp, "loomwright", "https://github.com/o/r.git");
+    const id = store.prepare<[string, string, string], number>("INSERT INTO saved_workspaces (path, repo, added_at, last_used_at) VALUES (?, 'o/r', ?, ?) RETURNING id").pluck().get(path, T0.toISOString(), T0.toISOString()) as number;
+    ws = { id, path };
+  });
+  const register = (extra: Partial<LoomwrightCockpitDeps>): (() => void) =>
+    registerLoomwrightCockpit(store, {
+      now: () => T0, sessions: fakeEventSessions({ firstId: 500 }).sessions, wrightSettings: () => ({ model: "claude-test-model", permissionMode: "default" }), baseEnv: {}, homeDir: () => tmp,
+      resolveInstall: () => {
+        throw new Error("no install in this test");
+      },
+      reportRunner: async () => "{}", guardedRunner: async () => "", setupRunner: async () => "", gh: async () => "{}", readRunState: () => ({ ok: true, runs: [], lock: { held: false, pid: null } }), metaFetch: () => null,
+      ...extra,
+    });
+
+  it("reads the merged pull requests once after a board read, and never while it is engaged", async () => {
+    store.prepare("INSERT INTO connectors (kind, status, reachable_repos_json) VALUES ('github', 'connected', ?)").run(JSON.stringify(["o/r"]));
+    store.prepare("INSERT INTO loomwright_report_results (workspace_id, report, source, plugin_version, started_at, finished_at, status) VALUES (?, 'backlog', 'contract', '19.1.0', ?, ?, 'ok')").run(ws.id, T0.toISOString(), T0.toISOString());
+    const pulls = reads(LIVE);
+    const unregister = register({ mergedPulls: () => pulls });
+    try {
+      engageKillSwitch(store, T0.toISOString());
+      await LOOMWRIGHT_DUE_WORK({ store, now: () => T0 });
+      expect(pulls.calls).toBe(0);
+      releaseKillSwitch(store, T0.toISOString());
+      await LOOMWRIGHT_DUE_WORK({ store, now: () => T0 });
+      await expect.poll(() => readBuilt(store.dataDir, ws.id, "o/r")?.pulls.length).toBe(3);
+      await LOOMWRIGHT_DUE_WORK({ store, now: () => T0 });
+      expect(pulls.calls).toBe(1);
+    } finally {
+      unregister();
+    }
+  });
+
+  it.each([false, true])("fetches the meta branch after the item list was read, unless it came on during the read (%s)", async (engage) => {
+    setItemRefresh(store.dataDir, ws, true, T0);
+    const seen: string[] = [];
+    const unregister = register({
+      resolveInstall: fakeInstall,
+      reportRunner: async (script: string) => {
+        const name = script.split("/").pop()!;
+        seen.push(name);
+        if (engage && name === "backlog.sh") engageKillSwitch(store, T0.toISOString());
+        return JSON.stringify(name === "machine-load.sh" ? { state: "ok" } : { items: [] });
+      },
+      metaFetch: () => {
+        seen.push("fetch");
+        return null;
+      },
+    });
+    try {
+      await LOOMWRIGHT_DUE_WORK({ store, now: () => T0 });
+      await expect.poll(() => readReportResults(store, ws.id).find((r) => r.report === "backlog")?.finished_at ?? null).not.toBeNull();
+      await new Promise((done) => setTimeout(done, 50));
+      expect(seen).toEqual(["machine-load.sh", "backlog.sh", ...(engage ? [] : ["fetch"])]);
+    } finally {
+      unregister();
+    }
   });
 });
 
