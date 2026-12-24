@@ -135,6 +135,12 @@ async function start(init: Phase7ExitInit = {}, prepare?: (exit: Phase7ExitFixtu
   return session;
 }
 
+/** The account's facts and the commands are in Claude's Details (D201), which a second look finds open. */
+async function showClaudeDetails(page: Page): Promise<void> {
+  const details = page.getByRole("button", { name: /^(Details|Hide details): Claude$/ });
+  if ((await details.getAttribute("aria-expanded")) === "false") await details.click();
+}
+
 /** Closes the session and holds it to the two rules every launch obeys: nothing outside the table was asked, and the window threw nothing. */
 async function finish(): Promise<void> {
   const open = session;
@@ -423,13 +429,14 @@ const TOUR: readonly TourStop[] = [
     nav: "Settings",
     title: "Settings",
     populated: async (page) => {
+      await showClaudeDetails(page);
       await expect(byId(page, SETTINGS.auth)).toBeVisible();
       await expect(byId(page, SETTINGS.provider)).toHaveText("subscription-token");
       await expect(byId(page, SETTINGS.band)).toHaveCount(0);
       await expect(byId(page, SETTINGS.login)).toBeEnabled();
     },
     keys: async (page) => {
-      // Account shows the three Copy buttons. Reveal, the switches and the theme buttons are on their own panes (settings.spec AC8).
+      // Claude's Details holds the three Copy buttons. Reveal, the switches and the theme buttons are on their own panes (settings.spec AC8).
       await tabToId(page, SETTINGS.copy);
       const seen: string[] = [];
       for (let i = 0; i < 2; i += 1) {
@@ -437,8 +444,10 @@ const TOUR: readonly TourStop[] = [
         seen.push(await focusedId(page));
       }
       expect(seen).toEqual([SETTINGS.copy, SETTINGS.copy]);
-      await page.keyboard.press("Tab");
-      expect(await page.evaluate(() => document.activeElement?.closest('[data-testid="dock"]') !== null), "after the copies, focus continues into the dock").toBe(true);
+      // After the copies come the other AIs' controls, then the dock: no trap on the way.
+      const inDock = (): Promise<boolean> => page.evaluate(() => document.activeElement?.closest('[data-testid="dock"]') !== null);
+      for (let i = 0; i < 12 && !(await inDock()); i += 1) await page.keyboard.press("Tab");
+      expect(await inDock(), "after the copies, focus reaches the dock").toBe(true);
     },
   },
 ];
@@ -788,6 +797,7 @@ const CASES = {
       state: "populated",
       init: {},
       check: async (page) => {
+        await showClaudeDetails(page);
         await expect(byId(page, SETTINGS.auth)).toBeVisible();
         await expect(byId(page, SETTINGS.health)).toHaveText("ok");
         await expect(byId(page, SETTINGS.band)).toHaveCount(0);

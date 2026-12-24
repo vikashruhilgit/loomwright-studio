@@ -202,7 +202,7 @@ export function Dock({ api, onGo }: DockProps) {
       </div>
       <div className="dock-end">
         <DockButton tip={`Theme · ${themeLabel(theme)}`} label={`Theme · ${themeLabel(theme)}`} disabled={preferences.prefs === undefined} onClick={nextTheme} icon={themeIcon(theme)} />
-        <DockButton tip="API key" label="API key" onClick={() => { window.location.hash = "#/settings/account"; }} icon={API_KEY_ICON} />
+        <DockButton tip="API key" label="API key" onClick={() => { window.location.hash = "#/settings/ai-providers"; }} icon={API_KEY_ICON} />
         <DockButton tip="Settings" label="Settings" onClick={() => { window.location.hash = "#/settings/mac"; }} icon={SETTINGS_ICON} />
       </div>
     </footer>

@@ -259,8 +259,8 @@ describe("the title bar's subtitle", () => {
     await feedLost(kernel.fake);
     await waitFor(() => expect(button(IDS.reveal).disabled).toBe(true));
     expect(screen.queryAllByTestId(IDS.lastKnown)).toHaveLength(0);
-    // Offline, the one "last known" on the page is the Health row's own mark (item 27), not a heading's.
-    expect(document.body.textContent?.split("last known").length).toBe(2);
+    // Offline, "last known" stands beside Claude's name (D201) and in the Health row (item 27), never on a heading.
+    expect(document.body.textContent?.split("last known").length).toBe(3);
     expect(text(IDS.health)).toContain("last known");
   });
 });

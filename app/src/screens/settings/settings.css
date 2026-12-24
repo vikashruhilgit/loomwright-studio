@@ -587,3 +587,183 @@
 .settings-choice-pending > .settings-cap {
   margin: 0;
 }
+
+/* D201: AI providers (docs/design/mockups/ai-providers.html). One list, one row per AI; a well holds what belongs to
+   that AI only, Claude's payment first. */
+.settings-pad > div:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+}
+.settings-ai-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+}
+.settings-ai-title > h2 {
+  margin-right: auto;
+}
+.settings-box > .settings-ai {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+}
+.settings-ai p,
+.settings-ai h4 {
+  margin: 0;
+}
+.settings-ai b,
+.settings-ai h4 {
+  font-weight: 600;
+}
+.settings-ai h4 {
+  font-size: inherit;
+}
+.settings-ai-head {
+  display: grid;
+  grid-template-columns: 14px minmax(0, 1fr) auto;
+  gap: var(--space-1) var(--space-2);
+  align-items: start;
+}
+.settings-ai-head > .settings-dot,
+.settings-ai-head > .settings-glyph {
+  margin-top: 5px;
+}
+.settings-ai-head > .settings-glyph {
+  margin-top: 2px;
+  color: var(--attention);
+}
+.settings-ai-text {
+  display: grid;
+  gap: 2px;
+  max-width: 64ch;
+}
+.settings-ai-name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--space-2);
+}
+.settings-ai-name [data-tone="ok"],
+.settings-ai-steps [data-tone="ok"] {
+  color: var(--ok);
+}
+.settings-ai-name [data-tone="attention"] {
+  color: var(--attention);
+}
+.settings-ai-name [data-tone="neutral"],
+.settings-ai-key {
+  color: var(--ink-tertiary);
+}
+.settings-ai-do {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-1);
+}
+.settings-ai-well {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin-left: 22px;
+  padding: var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--surface-sunken);
+}
+.settings-ai-well[hidden],
+.settings-pay-panel[hidden] {
+  display: none;
+}
+/* A command line sits on the sunken well, so it is the raised one here. */
+.settings-ai-well .settings-cmdline,
+.settings-pay-panel {
+  background: var(--surface);
+}
+.settings-ai-well .settings-cmdline code {
+  background-image: none;
+}
+.settings-pay {
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--hairline);
+}
+.settings-pay-line {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr) auto;
+  gap: var(--space-1) var(--space-4);
+  align-items: center;
+}
+.settings-pay-panel {
+  margin-top: var(--space-2);
+  padding: var(--space-3);
+  border-radius: var(--radius-sm);
+}
+.settings-pay-panel > .settings-choice {
+  margin-top: 0;
+}
+.settings-ai-steps {
+  display: grid;
+  gap: var(--space-3);
+  margin: 0;
+  padding-left: 20px;
+}
+.settings-ai-steps > li > * + * {
+  margin-top: var(--space-2);
+}
+.settings-ai-steps > li > p:first-child {
+  display: flex;
+  gap: var(--space-2);
+}
+.settings-ai-steps > li[data-done]::marker {
+  content: "✓  ";
+  color: var(--ok);
+}
+.settings-ai-pick {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+}
+.settings-ai-cost {
+  display: grid;
+  gap: var(--space-1);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--hairline);
+}
+.settings-ai-cost h4:not(:first-child) {
+  margin-top: var(--space-1);
+}
+.settings-ai summary,
+.settings-ai-none summary {
+  cursor: pointer;
+}
+.settings-ai summary b {
+  margin-right: var(--space-2);
+}
+.settings-ai details > p,
+.settings-ai details > dl {
+  margin: var(--space-2) 0 0 22px;
+}
+.settings-ai-none {
+  color: var(--ink-secondary);
+}
+@media (max-width: 720px) {
+  .settings-ai-head {
+    grid-template-columns: 14px minmax(0, 1fr);
+  }
+  .settings-ai-do {
+    grid-column: 2;
+    justify-content: flex-start;
+  }
+  .settings-ai-well {
+    margin-left: 0;
+  }
+  .settings-pay-line {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .settings-pay-line > :first-child {
+    grid-column: 1 / -1;
+  }
+}

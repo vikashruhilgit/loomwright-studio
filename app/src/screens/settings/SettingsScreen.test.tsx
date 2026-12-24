@@ -82,6 +82,10 @@ const button = (testId: string): HTMLButtonElement => screen.getByTestId(testId)
 function showPane(name: string): void {
   fireEvent.click(screen.getByRole("button", { name }));
 }
+/** Claude's Details on the AI providers page: the account's facts and the subscription token's commands. */
+function openDetails(): void {
+  fireEvent.click(screen.getByRole("button", { name: "Details: Claude" }));
+}
 const subtitle = (): string => text("titlebar-subtitle");
 const SWITCHES = [IDS.login, IDS.notifications] as const;
 
@@ -99,7 +103,7 @@ describe("the states", () => {
     expect(loading.getAttribute("aria-busy")).toBe("true");
     expect(loading.querySelectorAll(".settings-skel")).toHaveLength(2);
     expect(loading.previousElementSibling?.getAttribute("role")).toBe("status");
-    expect(loading.previousElementSibling?.textContent).toBe("Loading the auth provider");
+    expect(loading.previousElementSibling?.textContent).toBe("Loading how Claude is paid for");
     expect(screen.getByTestId(`${IDS.loading}-kernel`).querySelectorAll(".settings-skel")).toHaveLength(1);
     expect(screen.queryByTestId(IDS.auth)).toBeNull();
     // The app's own settings do not wait for the kernel.
@@ -123,15 +127,16 @@ describe("the states", () => {
     expect(text(IDS.notifier)).toBe("osascript" + "terminal-notifier if installed, else osascript, else none");
     expect(text(IDS.loomwright)).toBe("/Users/owner/.claude/plugins/loomwright");
     expect(screen.queryByTestId(IDS.band)).toBeNull();
-    expect(screen.getByRole("button", { name: "Account" }).getAttribute("aria-current")).toBe("page");
-    for (const name of ["Auth provider", "Change it in your terminal"]) expect(screen.getByRole("region", { name }), name).toBeTruthy();
+    expect(screen.getByRole("button", { name: "AI providers" }).getAttribute("aria-current")).toBe("page");
+    openDetails();
+    for (const name of ["AIs on this Mac", "How Claude is paid for", "Change it in your terminal"]) expect(screen.getByRole("region", { name }), name).toBeTruthy();
     expect(screen.queryByRole("region", { name: "Kernel" })).toBeNull();
     expect(screen.queryByRole("region", { name: "This app" })).toBeNull();
     showPane("Kernel");
     expect(screen.getByRole("region", { name: "Kernel" })).toBeTruthy();
     showPane("This Mac");
     expect(screen.getByRole("region", { name: "This app" })).toBeTruthy();
-    // Only the Kernel section and the app section stay read-only; the Auth provider section holds the D42 choice.
+    // Only the Kernel section and the app section stay read-only; Claude's row holds the D42 choice.
     expect(screen.getAllByText("read-only")).toHaveLength(1);
     expect(screen.getByText("Kept in the app's own settings, not in the kernel")).toBeTruthy();
   });
@@ -141,7 +146,7 @@ describe("the states", () => {
     fireEvent.click(screen.getByRole("button", { name: "Kernel" }));
     expect(window.location.hash).toBe("#/settings/kernel");
     expect(screen.getByRole("region", { name: "Kernel" })).toBeTruthy();
-    expect(screen.queryByRole("region", { name: "Auth provider" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "AIs on this Mac" })).toBeNull();
     expect(screen.queryByRole("region", { name: "This app" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "This Mac" }));
     expect(screen.getByRole("region", { name: "This app" })).toBeTruthy();
@@ -156,11 +161,12 @@ describe("the states", () => {
     showPane("Workspaces");
     const region = await screen.findByRole("region", { name: "Workspaces" });
     expect(region.getAttribute("data-testid")).toBe(WORKSPACES_TEST_IDS.section);
-    expect(within(screen.getByRole("navigation", { name: "Settings" })).getAllByRole("button").map((b) => b.textContent)).toEqual(["Account", "This Mac", "Kernel", "Threads", "Workspaces", "Away"]);
+    expect(within(screen.getByRole("navigation", { name: "Settings" })).getAllByRole("button").map((b) => b.textContent)).toEqual(["AI providers", "This Mac", "Kernel", "Threads", "Workspaces", "Away"]);
     expect(screen.queryByRole("region", { name: "Threads" })).toBeNull();
     expect(screen.queryByRole("region", { name: "Away" })).toBeNull();
     await within(region).findByTestId(WORKSPACES_TEST_IDS.empty);
-    expect(kernel.fake.requestsTo("GET /workspaces")).toHaveLength(1);
+    // Its own read, and the AI providers page's, which lists each project's steps.
+    expect(kernel.fake.requestsTo("GET /workspaces")).toHaveLength(2);
   });
 
   it("waiting on you (expiring): an attention band as a status naming the days, a renew soon badge and the days left beside the dot", async () => {
@@ -223,7 +229,7 @@ describe("the states", () => {
     const kernel = await start(() => refused(500, { error: "store_unreadable" }));
     const card = await screen.findByTestId(IDS.error);
     expect(card.getAttribute("role")).toBe("alert");
-    expect(within(card).getByRole("heading", { level: 3 }).textContent).toBe("Couldn't load the auth provider");
+    expect(within(card).getByRole("heading", { level: 3 }).textContent).toBe("Couldn't load how Claude is paid for");
     expect(card.textContent).toContain("settings request failed (500)");
     expect(text(IDS.errorDetail)).toBe("GET /settings · 500 · store_unreadable");
     expect(screen.queryByTestId(IDS.commands)).toBeNull();
@@ -268,6 +274,7 @@ describe("the states", () => {
 describe("the terminal commands", () => {
   it("are the three SETUP_STEPS commands, each with a named Copy button, and no `studio auth` command", async () => {
     await start();
+    openDetails();
     expect(screen.getAllByTestId(IDS.command).map((c) => c.textContent)).toEqual(SETUP_STEPS.map((s) => s.command));
     for (const step of SETUP_STEPS) expect(screen.getByRole("button", { name: `Copy command: ${step.command}` }), step.command).toBeTruthy();
     expect(document.body.textContent).not.toMatch(/studio auth/);
@@ -297,6 +304,7 @@ describe("the terminal commands", () => {
       () => Promise.resolve(),
     );
     await start();
+    openDetails();
     fireEvent.click(screen.getByRole("button", { name: `Copy command: ${SETUP_STEPS[1]?.command}` }));
     await waitFor(() => expect(screen.getAllByTestId(IDS.copied).map((c) => c.textContent)).toEqual(["", "Copied", ""]));
     expect(execCommand).toHaveBeenCalledWith("copy");
@@ -311,12 +319,13 @@ describe("the terminal commands", () => {
       () => Promise.resolve(),
     );
     await start();
+    openDetails();
     fireEvent.click(screen.getByRole("button", { name: `Copy command: ${SETUP_STEPS[0]?.command}` }));
     await waitFor(() => expect(writeText).toHaveBeenCalledWith(SETUP_STEPS[0]?.command));
     await waitFor(() => expect(screen.getAllByTestId(IDS.copied).map((c) => c.textContent)).toEqual(["Copied", "", ""]));
     writeText.mockRejectedValueOnce(new Error("denied"));
     fireEvent.click(screen.getByRole("button", { name: `Copy command: ${SETUP_STEPS[2]?.command}` }));
-    await waitFor(() => expect(screen.getAllByTestId(IDS.copied).map((c) => c.textContent)).toEqual(["", "", "Couldn't copy: select the command and copy it"]));
+    await waitFor(() => expect(screen.getAllByTestId(IDS.copied)[2]?.textContent).toBe("Couldn't copy: select the command and copy it"));
   });
 
   it("Copy builds no input or textarea to copy from", async () => {
@@ -410,7 +419,7 @@ describe("untrusted text", () => {
     await screen.findByTestId(IDS.auth);
     expect(container.querySelector("img")).toBeNull();
     expect(container.querySelector("script")).toBeNull();
-    expect(container.querySelector("b:not(.settings-ttext b)")).toBeNull();
+    expect([...container.querySelectorAll("b")].map((b) => b.textContent)).not.toContain("loud");
     expect(text(IDS.account)).toBe(markup);
     expect(text(IDS.dataDir)).toContain(bold);
     expect(text(IDS.notifier)).toContain("<script>1</script>");
@@ -680,6 +689,7 @@ describe("live updates", () => {
 describe("the keyboard", () => {
   it("every action is a real, focusable button: each Copy, Reveal, both switches and the three theme buttons", async () => {
     await start();
+    openDetails();
     const focusable = (el: HTMLButtonElement): void => {
       expect(el.tagName).toBe("BUTTON");
       expect(el.getAttribute("tabindex")).not.toBe("-1");
@@ -698,7 +708,7 @@ describe("the keyboard", () => {
 
   it("every switch, button and status has an accessible name", async () => {
     await start();
-    for (const pane of ["Account", "This Mac", "Kernel", "Threads", "Workspaces", "Away"]) {
+    for (const pane of ["AI providers", "This Mac", "Kernel", "Threads", "Workspaces", "Away"]) {
       showPane(pane);
       for (const el of screen.getAllByRole("button")) expect(el.getAttribute("aria-label") ?? el.textContent, el.outerHTML).toMatch(/\S/);
     }

@@ -214,7 +214,7 @@ describe("the dock's jumps", () => {
   it("API key opens the account settings and Settings opens the Mac settings", async () => {
     await renderDock(kernel());
     fireEvent.click(button("API key"));
-    expect(window.location.hash).toBe("#/settings/account");
+    expect(window.location.hash).toBe("#/settings/ai-providers");
     fireEvent.click(button("Settings"));
     expect(window.location.hash).toBe("#/settings/mac");
   });

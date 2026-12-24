@@ -71,6 +71,8 @@ export const PHASE_7_EXIT_ROUTE_KEYS = [
   // Settings, and the data directory Memory prints; each crew member's detail for Settings → Threads (phase 8 item 17c);
   // the saved workspaces Settings → Workspaces lists (phase 8 item 18c); the away setting Settings → Away reads (D51).
   "GET /settings",
+  "GET /detect",
+  "GET /detect/sign-ins",
   "GET /agents/:id",
   "GET /workspaces",
   "GET /away",
@@ -208,6 +210,9 @@ export function phase7ExitFixture(init: Phase7ExitInit = {}): Phase7ExitFixture 
     "GET /events/tail": () => ({ status: 200, body: { events: [] } satisfies EventsResponse }),
     "GET /health/summary": () => ({ status: 200, body: { summary: { at: "2026-12-10T00:00:00.000Z", load1: null, cpus: 8, swap_used_mb: null, pressure: null, warnings: [] } } satisfies HealthSummaryResponse }),
     "GET /settings": g("GET /settings"),
+    // Settings › AI providers looks at this Mac and at the two sign-ins when it opens (D201).
+    "GET /detect": g("GET /detect"),
+    "GET /detect/sign-ins": g("GET /detect/sign-ins"),
     "GET /agents/:id": g("GET /agents/:id"),
     "GET /workspaces": g("GET /workspaces"),
     "GET /away": g("GET /away"),
