@@ -232,7 +232,7 @@ export function AuditLog({ api, filter, onFilter, onClear, roster, playbooks, of
   return (
     <div className="budget-auditview" data-testid={IDS.audit}>
       <div className="budget-pad budget-tight">
-        <Crumb ref={backRef} className="budget-crumb" glyphClassName="budget-glyph" parent="Budget & audit" current="Audit log" onBack={onBack} testId={IDS.back} />
+        <Crumb ref={backRef} className="budget-crumb" parent="Budget & audit" current="Audit log" onBack={onBack} testId={IDS.back} />
         <div className="budget-dhead">
           <h2 className="budget-title">Audit log</h2>
           {badge === undefined ? null : (

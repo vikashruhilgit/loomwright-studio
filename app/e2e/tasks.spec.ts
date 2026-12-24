@@ -541,7 +541,11 @@ test("the creator: a task's detail shows 'Created in' as a link to the creator s
   await expect(page.getByTestId("task-detail")).toHaveAttribute("data-card-key", "session:44");
   await expect(page.getByTestId("task-log")).toHaveAttribute("data-session-id", "44");
   await expect(page.getByTestId("task-log-status")).toHaveText("running");
-  await page.getByRole("button", { name: "Back" }).click();
+  // Back returns to the task it was opened from (D191); the breadcrumb goes up to the board.
+  await expect(page.getByTestId("nav-back")).toHaveText("Back to Task #13");
+  await page.getByTestId("nav-back").click();
+  await expect(page.getByTestId("task-detail")).toHaveAttribute("data-card-key", "task:13");
+  await page.getByTestId("task-back").click();
   await expect(page.getByTestId("screen-tasks")).toHaveAttribute("data-state", "populated");
 });
 
@@ -662,29 +666,18 @@ test("kind icons: every card's kind line starts with its kind icon, ahead of the
   expect(new Set([...byKind.values()].map((d) => [...d][0])).size, "three kinds, three drawings").toBe(3);
 });
 
-test("the crumb: a card's detail draws the shell's crumb, ‹ Tasks / Task #9, and activating it returns to the board with focus on the card", async () => {
+test("the crumb: a card's detail draws the shell's crumb, Tasks / Task #9, and activating it returns to the board with focus on the card", async () => {
   const { fixture: started } = await startKernel(reviewInit());
   const page = await openWith(started);
   await card(page, "task:9").click();
   const back = page.getByTestId("task-back");
-  await expect(back).toHaveAccessibleName("Back to Tasks");
+  await expect(back).toHaveAccessibleName("Tasks");
   await expect(back).toHaveText("Tasks");
   const row = back.locator("xpath=..");
   const visible = (await row.evaluate((el) => (el as HTMLElement).innerText)).replace(/\s+/g, "");
   expect(visible).toBe("Tasks/Task#9");
   expect(visible).not.toContain("Back");
-  // The chevron is inside the one button and sits before the word.
-  const chevron = await back.evaluate((el) => {
-    const svgs = el.querySelectorAll("svg");
-    // The label sits in the Button's own wrapper, so walk to its text node.
-    const text = document.createTreeWalker(el, NodeFilter.SHOW_TEXT).nextNode() as Text;
-    const range = document.createRange();
-    range.selectNodeContents(text);
-    return { icons: svgs.length, width: svgs[0]?.getBoundingClientRect().width ?? 0, before: (svgs[0]?.getBoundingClientRect().right ?? Infinity) <= range.getBoundingClientRect().left };
-  });
-  expect(chevron.icons).toBe(1);
-  expect(chevron.width).toBeGreaterThan(0);
-  expect(chevron.before).toBe(true);
+  await expect(back.locator("svg"), "the chevron is the title bar's Back alone (D191)").toHaveCount(0);
   await back.click();
   await expect(page.getByTestId("screen-tasks")).toHaveAttribute("data-state", "populated");
   await expect(card(page, "task:9")).toBeFocused();
@@ -724,12 +717,12 @@ test("AC8: J / K and the arrows move between cards across the columns, Enter ope
   expect(await focusedKey(page)).toBe(order[waiting]);
   expect((await keysIn(page, "work")).includes(order[waiting] ?? "")).toBe(true);
 
-  // Enter on a card with a live session opens it; Tab reaches Back, then the log's controls.
+  // Enter on a card with a live session opens it; Tab reaches the breadcrumb, then the log's controls.
   await card(page, "session:44").focus();
   await page.keyboard.press("Enter");
   await expect(page.getByTestId("task-detail")).toBeFocused();
-  await tabTo(page, /^Back to Tasks$/);
-  await expect(page.getByRole("button", { name: "Back" })).toBeFocused();
+  await tabTo(page, /^Tasks$/);
+  await expect(page.getByTestId("task-back")).toBeFocused();
   await tabTo(page, /^Stop/);
   await expect(page.getByRole("button", { name: /^Stop/ })).toBeFocused();
   await tabTo(page, /^Kill$/);

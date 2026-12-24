@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
-// The shared Back crumb "‹ Parent / Current": one focusable button named "Back to <parent>" that
-// holds the chevron (the icon set's `back`) and the parent's name; a hidden `/` and the current
+// The shared crumb "Parent / Current": one focusable button named for the parent; a hidden `/` and the current
 // name, plain text, follow it. The copy is pinned here on its own (not imported from the component).
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { createRef } from "react";
@@ -10,7 +9,7 @@ import { Crumb } from "./Crumb";
 afterEach(cleanup);
 
 function draw(onBack: () => void = () => undefined) {
-  return render(<Crumb parent="Budget & audit" current="Audit log" onBack={onBack} className="demo-crumb" glyphClassName="demo-glyph" testId="demo-back" />);
+  return render(<Crumb parent="Budget & audit" current="Audit log" onBack={onBack} className="demo-crumb" testId="demo-back" />);
 }
 
 /** Every element a keyboard can reach. */
@@ -19,7 +18,7 @@ function focusable(root: HTMLElement): HTMLElement[] {
 }
 
 describe("Crumb", () => {
-  it("reads '‹ Budget & audit / Audit log' with no 'Back' word and no '·'", () => {
+  it("reads 'Budget & audit / Audit log' with no 'Back' word and no '·'", () => {
     const { container } = draw();
     const crumb = container.firstElementChild;
     if (crumb === null) throw new Error("no crumb");
@@ -29,12 +28,12 @@ describe("Crumb", () => {
     expect(crumb.textContent).not.toContain("·");
   });
 
-  it("is one focusable button whose accessible name is 'Back to Budget & audit'", () => {
+  it("is one focusable button whose accessible name is 'Budget & audit'", () => {
     const { container } = draw();
     const reached = focusable(container);
     expect(reached).toHaveLength(1);
     expect(screen.getAllByRole("button")).toHaveLength(1);
-    const back = screen.getByRole("button", { name: "Back to Budget & audit" });
+    const back = screen.getByRole("button", { name: "Budget & audit" });
     expect(back.tagName).toBe("BUTTON");
     expect(reached).toEqual([back]);
     expect(back.getAttribute("data-testid")).toBe("demo-back");
@@ -46,21 +45,20 @@ describe("Crumb", () => {
   it("calls onBack once when it is activated (Enter on a button is a click)", () => {
     const onBack = vi.fn();
     draw(onBack);
-    const back = screen.getByRole("button", { name: "Back to Budget & audit" });
+    const back = screen.getByRole("button", { name: "Budget & audit" });
     fireEvent.click(back);
     expect(onBack).toHaveBeenCalledTimes(1);
   });
 
-  it("draws the chevron with the icon set's back icon, decorative and in the caller's class", () => {
+  it("draws no chevron: that mark, and the word Back, belong to the title bar's one control (D191)", () => {
     const { container } = draw();
-    expect(container.querySelectorAll("svg")).toHaveLength(1);
-    const svg = container.querySelector("svg");
-    if (svg === null) throw new Error("no svg");
-    expect(svg.getAttribute("aria-hidden")).toBe("true");
-    expect(svg.getAttribute("class")).toBe("demo-glyph");
-    expect(svg.innerHTML).toBe('<path d="m15 18-6-6 6-6"></path>');
-    // The chevron is inside the button, so it is one control.
-    expect(screen.getByRole("button").contains(svg)).toBe(true);
+    expect(container.querySelectorAll("svg")).toHaveLength(0);
+  });
+
+  it("is a breadcrumb landmark, with the current view marked as the page", () => {
+    draw();
+    expect(screen.getByRole("navigation", { name: "Breadcrumb" })).toBeTruthy();
+    expect(screen.getByText("Audit log").getAttribute("aria-current")).toBe("page");
   });
 
   it("hides the '/' separator and leaves the current name as plain, unfocusable text", () => {
@@ -76,13 +74,13 @@ describe("Crumb", () => {
 
   it("hands its ref to the button, so a screen can focus it", () => {
     const ref = createRef<HTMLButtonElement>();
-    render(<Crumb ref={ref} parent="Budget & audit" current="Audit log" onBack={() => undefined} className="demo-crumb" glyphClassName="demo-glyph" />);
-    expect(ref.current).toBe(screen.getByRole("button", { name: "Back to Budget & audit" }));
+    render(<Crumb ref={ref} parent="Budget & audit" current="Audit log" onBack={() => undefined} className="demo-crumb" />);
+    expect(ref.current).toBe(screen.getByRole("button", { name: "Budget & audit" }));
     expect(ref.current?.hasAttribute("data-testid")).toBe(false);
   });
 
   it("names another parent from its own prop", () => {
-    render(<Crumb parent="Tasks" current="Task #1" onBack={() => undefined} className="demo-crumb" glyphClassName="demo-glyph" />);
-    expect(screen.getByRole("button", { name: "Back to Tasks" }).textContent).toBe("Tasks");
+    render(<Crumb parent="Tasks" current="Task #1" onBack={() => undefined} className="demo-crumb" />);
+    expect(screen.getByRole("button", { name: "Tasks" }).textContent).toBe("Tasks");
   });
 });

@@ -1,11 +1,12 @@
 // D188: when each Studio action last ran here (the old "Recent cockpit runs"): one row per action, its last use only, not
 // a history of runs. Folded at the bottom of the Runs tab; a search that matches a row opens it.
-import { useEffect, useState } from "react";
+import { useEffect, useRef } from "react";
 import type { LoomwrightActionRun, LoomwrightWorkspaceResponse } from "../../api/contract";
 import { Badge, type BadgeTone } from "../../components/Badge/Badge";
 import { safe } from "../settings/model";
 import { RUN_STATUS_WORDS, runOutcomeWords } from "./ActionCard";
 import { matchesSearch, plainReportName, timeText } from "./model";
+import { useKept } from "../../shell/navigation";
 
 const STATUS_TONE: Readonly<Record<string, BadgeTone>> = { done: "neutral", running: "accent", awaiting_approval: "attention", failed: "danger", denied: "neutral", refused: "danger", inert: "neutral" };
 
@@ -18,8 +19,13 @@ export function lastActionRuns(actions: LoomwrightWorkspaceResponse["actions"], 
 }
 
 export function StudioActions({ runs, searching }: { readonly runs: readonly LoomwrightActionRun[]; readonly searching: boolean }) {
-  const [open, setOpen] = useState(searching);
-  useEffect(() => setOpen(searching), [searching]);
+  const [open, setOpen] = useKept("studio-actions", searching);
+  const was = useRef(searching);
+  useEffect(() => {
+    if (was.current === searching) return;
+    was.current = searching;
+    setOpen(searching);
+  }, [searching, setOpen]);
   if (runs.length === 0) return null;
   return (
     <details className="lw-runs-fold" open={open} onToggle={(e) => setOpen(e.currentTarget.open)} data-testid="loomwright-studio-actions">

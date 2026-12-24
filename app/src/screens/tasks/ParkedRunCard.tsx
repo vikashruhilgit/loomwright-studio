@@ -57,6 +57,7 @@ import type { DiscardCalls } from "./DiscardAttempt";
 import { clockText, pausedRunColumn, pausedRunLabel, table } from "./model";
 import "./ticket-pr.css";
 import { CopyButton } from "../../components/CopyValue/CopyValue";
+import { useDraft } from "../../shell/navigation";
 
 // ---- the calls ---------------------------------------------------------------------------------
 
@@ -597,7 +598,7 @@ export function ParkedRunCard({ run, agent, offline, onResume, onReply, onRetire
  * the kernel says a reply can't be sent now.
  */
 export function RunReply({ run, offline, onReply }: { readonly run: PausedRunView; readonly offline: boolean; readonly onReply: (run: PausedRunView, text: string) => Promise<ApiResult<unknown>> }) {
-  const [draft, setDraft] = useState("");
+  const [draft, setDraft] = useDraft(`run-reply:${run.run_id}`, "");
   const [sending, setSending] = useState(false);
   const [replyNote, setReplyNote] = useState<{ readonly tone: "ok" | "attention" | "danger"; readonly text: string } | undefined>();
   const replyId = useId();
@@ -612,7 +613,8 @@ export function RunReply({ run, offline, onReply }: { readonly run: PausedRunVie
     const result = await onReply(run, text);
     setSending(false);
     if (result.ok) {
-      setDraft("");
+      // Only what was sent: words written meanwhile are the next reply.
+      setDraft((now) => (now.trim() === text ? "" : now));
       // S9: a laned run's reply reaches its coordinator only; Loomwright can't pass a message on to a lane.
       setReplyNote(laned ? { tone: "attention", text: "Sent to the coordinator. Not delivered to any lane: the coordinator can't pass it on." } : { tone: "ok", text: "Sent. The run carries on from where it stopped." });
     } else setReplyNote({ tone: "danger", text: replyErrorText(result) });

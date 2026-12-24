@@ -60,7 +60,7 @@ function markBack(button: HTMLButtonElement | null): void {
 
 /** The shell's shared "‹ Parent / Current" crumb, with the Back button marked `data-pb-back` (the shared crumb forwards no data attribute). */
 export function PlaybookCrumb({ parent, current, onBack }: { readonly parent: string; readonly current: string; readonly onBack: () => void }) {
-  return <Crumb ref={markBack} className="pb-crumb" glyphClassName="pb-glyph" parent={parent} current={current} onBack={onBack} />;
+  return <Crumb ref={markBack} className="pb-crumb" parent={parent} current={current} onBack={onBack} />;
 }
 
 /** A run's dot with its status in words beside it: the dot alone says nothing to a screen reader. */

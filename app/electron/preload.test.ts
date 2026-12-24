@@ -48,7 +48,7 @@ describe("the preload bridge", () => {
 
   it("holds only the bridge's methods: nothing that is ipcRenderer, a Node API or a secret", () => {
     const api = bridge();
-    expect(Object.keys(api).sort()).toEqual(["chooseFolder", "connection", "feed", "homeDir", "onNavigate", "openExternal", "prefs", "request", "revealKernelLog"]);
+    expect(Object.keys(api).sort()).toEqual(["chooseFolder", "connection", "feed", "homeDir", "onHistorySwipe", "onNavigate", "openExternal", "prefs", "request", "revealKernelLog"]);
     expect(Object.keys(api.feed as object).sort()).toEqual(["onFrame", "subscribe", "unsubscribe"]);
     expect(Object.keys(api.prefs as object).sort()).toEqual(["get", "revealDataDir", "set"]);
     for (const value of [...Object.values(api), ...Object.values(api.feed as object), ...Object.values(api.prefs as object)]) {

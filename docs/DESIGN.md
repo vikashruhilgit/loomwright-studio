@@ -34,8 +34,9 @@ The artefact links are private to the owner; the repo copies are the reviewable 
 
 ## What the mockups commit phase 5 to
 
+- **Going back (D191):** one ghost button, first in the title bar, before the title and a hairline: a chevron and "Back to <place>". It is on every screen, in the same place, and absent when there is nowhere to go. A breadcrumb inside a screen reads "Parent / Current", with no chevron and never the word Back. A new screen adds no back control of its own: it names its place (`usePlaceName`), and keeps its view state with `useKept` and typed words with `useDraft` (`app/src/shell/navigation.ts`).
 - Window: 240px vibrancy sidebar, 52px title bar with inset traffic lights, a 320px inspector on Team, and a 360px list pane on Approvals and Sessions; the column layout is specified in `design/brand-book.md` §Layout, and every width is a token in `design/tokens.json`.
-- Every action reachable by keyboard: `⌘K` palette, `⌘1–4`, `J/K`, `A ⇧A D` on approvals, `⌘.` stop, `⌘⇧K` kill switch (always confirms).
+- Every action reachable by keyboard: `⌘K` palette, `⌘[` and `⌘]` back and forward, `⌘1–4`, `J/K`, `A ⇧A D` on approvals, `⌘.` stop, `⌘⇧K` kill switch (always confirms).
 - Every screen has designed empty, loading, error (kernel unreachable band) and waiting-on-you states; the mockup's review strip forces each.
 - Streaming never animates and never shifts layout; new approvals arrive without moving the list.
 - Honest status: `ok` only after the kernel verified; "proposed" on every value Wright chose (D4).
@@ -241,7 +242,7 @@ Every group has an empty, a loading, an error and a `Kernel unreachable` view (t
   - A card shows the ticket's source and id, the PR number and state (open, draft, ready, parked, merged, closed), the repo policy chip (`n/N approvals`, Solo, Approve in Studio or No policy), the CI chip, the comment tally (fix, reply, answer), who owns the PR, and its assignee. A parked PR with no policy offers "Open repo policy".
   - Honest status: CI is green only when the kernel recorded it, with the time; pending is neutral with a hollow dot; `n/N` is green only when `n` reached `N`.
   - A PR that needs the owner (an approval, or an `awaiting_merge` park) is in Waiting on you with an `attention` edge and a footer that opens that approval; the band says so.
-  - The history shows the facts, the rows (`task_created`, the PR's sessions, `pr_state_changed`, its approvals, its comments' routes) and the session log, reached through the shared crumb.
+  - The history shows the facts, the rows (`task_created`, the PR's sessions, `pr_state_changed`, its approvals, its comments' routes) and the session log, under the shared breadcrumb.
   - While the kernel is unreachable the board keeps the last-known cards, each marked "Last known · read HH:MM" and disabled.
 - **Integrations (item 12):**
   - Jira and ClickUp: Connect names the vendor and opens its consent in the browser; the wait has Cancel; connected shows the site or workspace, the server's tools and which crew member is granted which (set in Team); expired and refused have their own copy; Disconnect confirms and says what stays the owner's. The three palette commands are `integrations.connect-jira`, `integrations.connect-clickup` and `integrations.repo-policy`.

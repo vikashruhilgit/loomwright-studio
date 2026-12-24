@@ -2,7 +2,7 @@
 // the owner for, the lanes still at work, and the plan it runs (which then has no second row). Questions are answered
 // and the run is resumed on the Queue tab; lanes are controlled on the Lanes tab. The card links there and starts
 // nothing. Every run-file, plan and kernel value renders as React text only.
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import { Badge } from "../../components/Badge/Badge";
 import { ClippedValue } from "../../components/CopyValue/CopyValue";
 import { openExternalUrl } from "../integrations/actions";
@@ -18,6 +18,7 @@ import type { PlanRunReads } from "./planRun";
 import { laneLink, lanesLink, workspaceLink } from "./route";
 import { cardLaneWords, cardRunning, itemsDone, lanesMergeAlone, parkedWords, planName, runName, runTimes, splitLanes } from "./runs-model";
 import type { CardLane, PlanRowView, RunCardView, RunNeed } from "./runs-model";
+import { useKept } from "../../shell/navigation";
 
 /** Scrolls its element into view once, when a link opened it. */
 export function useOpenedByLink<T extends HTMLElement>(linked: boolean): React.RefObject<T | null> {
@@ -103,7 +104,7 @@ function LaneRow({ api, workspace, runId, lane, tries, alone }: { readonly api: 
 
 /** The plan this run works through. Items of it that the run does not hold are counted, never offered to Start here. */
 function CardPlan({ row, held, reads }: { readonly row: PlanRowView; readonly held: ReadonlySet<string>; readonly reads: PlanRunReads }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useKept(`run-plan:${row.plan.path}`, false);
   const listId = `loomwright-plan-${row.plan.path}`;
   const outside = row.view.items.filter((i) => i.pending && !held.has(itemKey(i.path))).length;
   return (

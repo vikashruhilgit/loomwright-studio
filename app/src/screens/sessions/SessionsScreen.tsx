@@ -69,6 +69,7 @@ import {
 } from "./model";
 import { SessionOutputReader } from "./output";
 import type { OutputSnapshot } from "./output";
+import { navigation, useGoneAfterReturn, useKept, usePlaceName } from "../../shell/navigation";
 import "./sessions.css";
 
 const SESSION_ROUTE = /^#\/sessions\/([1-9][0-9]{0,15})$/;
@@ -281,9 +282,9 @@ function SessionsView({ api, registry }: { readonly api: StudioBridge; readonly 
   const store = liveStoreFor(api);
   const readerFor = useOutputReaders(api);
 
-  const [selectedId, setSelectedId] = useState<number | null>(() => sessionIdFromHash(window.location.hash) ?? null);
+  const [selectedId, setSelectedId] = useKept<number | null>("sessions:selected", () => sessionIdFromHash(window.location.hash) ?? null);
   /** The open lane session (a read-only row nested under its coordinator), or null. */
-  const [laneSel, setLaneSel] = useState<string | null>(null);
+  const [laneSel, setLaneSel] = useKept<string | null>("sessions:lane", null);
   const [controls, setControls] = useState<ReadonlyMap<number, ControlState>>(new Map());
   const [dialog, setDialog] = useState<DialogTarget | null>(null);
   /** The sessions with a control request in flight: the one guard Stop, ⌘. and the commands share. */
@@ -347,16 +348,24 @@ function SessionsView({ api, registry }: { readonly api: StudioBridge; readonly 
   // D161: a `#/sessions/<id>` route (an unusual-use alert's "Open session") selects that session, on each hashchange too.
   // Selection only; an id not in the list takes the gone path.
   useEffect(() => {
-    const selectFromHash = (): void => {
+    const selectFromHash = (event: Event): void => {
+      // D191: a return shows the session that was open there.
+      if (navigation.isReturn(event)) return;
       const id = sessionIdFromHash(window.location.hash);
       if (id !== undefined) setSelectedId(id);
     };
     window.addEventListener("hashchange", selectFromHash);
     return () => window.removeEventListener("hashchange", selectFromHash);
-  }, []);
+  }, [setSelectedId]);
   useEffect(() => {
     if (selectedId === null && selected !== undefined) setSelectedId(selected.id);
-  }, [selected, selectedId]);
+  }, [selected, selectedId, setSelectedId]);
+  // D191: Back to a session the kernel no longer lists lands on the list, and says so.
+  useGoneAfterReturn(list === undefined ? "reading" : goneId === null ? "here" : "gone", () => {
+    setSelectedId(null);
+    navigation.fallBack("#/sessions", `Session #${goneId} is no longer listed, so this is the list of sessions.`);
+  });
+  usePlaceName(selected === undefined ? undefined : `Session #${selected.id}`);
   useLayoutEffect(() => {
     if (selected !== undefined) lastShown.current = selected;
   });

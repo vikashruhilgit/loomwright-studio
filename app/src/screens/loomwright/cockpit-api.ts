@@ -370,6 +370,8 @@ export function anyRunning(body: { readonly reports: readonly Pick<LoomwrightRep
 }
 
 export interface PolledRead<R> {
+  /** What is read (`settings-risk_paths:1`): also what an unsaved change over it is kept by. */
+  readonly key: string;
   /** The newest answer and the newest good one (kept while a later one fails). */
   readonly read: Read<R>;
   /** Read again now. */
@@ -477,5 +479,5 @@ export function usePolledRead<R>(key: string, load: () => Promise<Reply<R>>, bus
     };
   }, [key, tick, pollMs, idleMs]);
 
-  return { read, reload, reading, lastOkAt, lastOkSeq, readsStarted };
+  return { key, read, reload, reading, lastOkAt, lastOkSeq, readsStarted };
 }

@@ -36,7 +36,7 @@ export interface TaskDetailProps {
   readonly card: OpenCard;
   /** Now, ms since the epoch: for "today" and the running time. */
   readonly now: number;
-  /** The kernel is not answering: the log's Stop and Kill are off. Back is local and always works. */
+  /** The kernel is not answering: the log's Stop and Kill are off. The breadcrumb is local and always works. */
   readonly offline: boolean;
   readonly avatar: AvatarAgent;
   readonly avatarState: AvatarState;
@@ -101,7 +101,7 @@ function ApprovalRow({ approval, link }: { readonly approval: Approval; readonly
 export function TaskDetail({ item, card, now, offline, avatar, avatarState, approvalId, titles, onBack, onOpenCreator, onKillRequest }: TaskDetailProps) {
   const { history, session, sessionId } = card;
   const regionRef = useRef<HTMLElement>(null);
-  // The card the owner opened has left the DOM: focus lands here, so Tab reaches Back first.
+  // The card the owner opened has left the DOM: focus lands here, so Tab reaches the breadcrumb first.
   useEffect(() => {
     regionRef.current?.focus();
   }, []);
@@ -137,7 +137,7 @@ export function TaskDetail({ item, card, now, offline, avatar, avatarState, appr
       ref={regionRef}
     >
       <div className="tasks-detail-head">
-        <Crumb className="tasks-crumb" glyphClassName="tasks-glyph" parent="Tasks" current={`${KIND_LABEL[item.kind]} #${item.id}`} onBack={onBack} testId="task-back" />
+        <Crumb className="tasks-crumb" parent="Tasks" current={`${KIND_LABEL[item.kind]} #${item.id}`} onBack={onBack} testId="task-back" />
         <div className="tasks-detail-title">
           <Avatar agent={avatar} state={avatarState} size={24} />
           <h2 className="tasks-detail-h">{title}</h2>
@@ -166,7 +166,7 @@ export function TaskDetail({ item, card, now, offline, avatar, avatarState, appr
 
       {card.gone ? (
         <p className="tasks-note" role="status" data-testid="task-gone">
-          {KIND_LABEL[item.kind]} #{item.id} is no longer in the kernel's history. Back returns to the board.
+          {KIND_LABEL[item.kind]} #{item.id} is no longer in the kernel's history. Tasks, above, returns to the board.
         </p>
       ) : card.historyError === undefined ? null : (
         <p className="tasks-note" role="status" data-testid="task-history-error">

@@ -16,6 +16,7 @@ import type { PlanRunState } from "./planRun";
 import { StartButton } from "./PageStart";
 import type { StartContext } from "./PageStart";
 import { lanesLink } from "./route";
+import { useKept } from "../../shell/navigation";
 
 /** The calls a row makes for its run: the Queue tab's own (`resumePausedRun`, `replyToRun`, `retirePausedRun`). */
 export interface PlanRunCalls {
@@ -82,8 +83,8 @@ function ResumeButton({ run, onResume }: { readonly run: PausedRunView; readonly
 
 /** The row's body under its facts: progress, lanes, the coordinator session or last message, the reply box, Details, and a second Start behind Options. */
 export function PlanRunBody({ state, plan, start, calls, workspace }: { readonly state: PlanRunState; readonly plan: Pick<LoomwrightBacklogPlan, "kind" | "origin" | "path" | "title" | "items">; readonly start: StartContext | undefined; readonly calls: PlanRunCalls; readonly workspace: number }) {
-  const [details, setDetails] = useState(false);
-  const [another, setAnother] = useState(false);
+  const [details, setDetails] = useKept(`plan-run:${workspace}:${plan.path}:details`, false);
+  const [another, setAnother] = useKept(`plan-run:${workspace}:${plan.path}:another`, false);
   if (state.kind === "start") return null;
   if (state.kind === "reading") {
     return (
