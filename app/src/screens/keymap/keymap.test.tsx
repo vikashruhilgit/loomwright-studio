@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 // The Keyboard map screen (phase 7 item 13): the three tables of the mockup's `keymap` view, read from the
-// screens the shell discovered and from the command registry so they cannot drift from the keys, and a Back
-// control that returns to the screen the map was opened from.
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+// screens the shell discovered and from the command registry so they cannot drift from the keys, and
+// where the map was opened from, which the sidebar marks.
+import { act, cleanup, render, screen, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { SCREENS } from "../../App";
 import { RESERVED_SHORTCUTS } from "../../commands/keyboard";
 import { createCommandRegistry } from "../../commands/registry";
@@ -92,6 +92,7 @@ describe("Anywhere", () => {
       "Open this keyboard map",
       "Move to the next / previous card, row or file",
       "Open the card, row or file you are on; press a switch or button",
+      "Go back to where you were / forward again; a mouse's back and forward buttons do the same",
       "Close the palette or a dialog",
       "Move between controls; in a dialog or the palette focus stays inside it",
       "Ask to engage the kill switch; nothing stops until you confirm",
@@ -131,10 +132,11 @@ describe("Palette commands by screen", () => {
   });
 });
 
-describe("Back", () => {
-  it("takes focus when the map opens", () => {
+describe("Opening the map", () => {
+  it("starts the keyboard at the map, and draws no way back of its own (D191: the title bar has the one Back)", () => {
     renderMap();
-    expect(document.activeElement).toBe(screen.getByTestId(KEYMAP_TEST_IDS.back));
+    expect(document.activeElement).toBe(screen.getByTestId(KEYMAP_TEST_IDS.screen));
+    expect(within(screen.getByTestId(KEYMAP_TEST_IDS.screen)).queryAllByRole("button")).toEqual([]);
   });
 
   it("opens at the top: the scrolling element above it (the shell's .content) is reset to scrollTop 0", () => {
@@ -152,54 +154,6 @@ describe("Back", () => {
     );
     expect(content.scrollTop).toBe(0);
     content.remove();
-  });
-
-  it("returns to the screen the map was opened from, whichever screen that was", () => {
-    window.location.hash = "#/tasks";
-    stop = installOpenerTracker();
-    window.location.hash = "#/keymap";
-    window.dispatchEvent(new HashChangeEvent("hashchange"));
-    renderMap();
-    fireEvent.click(screen.getByTestId(KEYMAP_TEST_IDS.back));
-    expect(window.location.hash).toBe("#/tasks");
-  });
-
-  it("calls onBack when given one", () => {
-    const onBack = vi.fn();
-    renderMap({ onBack });
-    fireEvent.click(screen.getByTestId(KEYMAP_TEST_IDS.back));
-    expect(onBack).toHaveBeenCalledTimes(1);
-  });
-
-  it("is the shared crumb '‹ Memory / Keyboard map' naming the screen that opened it: one button named 'Back to Memory', with the chevron and no word 'Back'", () => {
-    window.location.hash = "#/memory";
-    stop = installOpenerTracker();
-    window.location.hash = "#/keymap";
-    window.dispatchEvent(new HashChangeEvent("hashchange"));
-    renderMap();
-    const back = screen.getByRole("button", { name: "Back to Memory" });
-    expect(back.getAttribute("data-testid")).toBe(KEYMAP_TEST_IDS.back);
-    expect(document.activeElement).toBe(back);
-    expect(back.querySelector("svg")?.getAttribute("aria-hidden"), "the shared crumb's chevron").toBe("true");
-    const crumb = back.parentElement as HTMLElement;
-    expect(crumb.className).toBe("keymap-crumb");
-    expect(crumb.textContent).toBe("Memory/Keyboard map");
-  });
-
-  it("names Chat, the screen the app shows, when it was opened from a hash that names no screen", () => {
-    window.location.hash = "#/no-such-screen";
-    stop = installOpenerTracker();
-    window.location.hash = "#/keymap";
-    window.dispatchEvent(new HashChangeEvent("hashchange"));
-    renderMap();
-    expect(screen.getByRole("button", { name: "Back to Chat" }).parentElement?.textContent).toBe("Chat/Keyboard map");
-  });
-
-  it("names Settings, its fallback parent, when the window opened on the map itself", () => {
-    window.location.hash = "#/keymap";
-    stop = installOpenerTracker();
-    renderMap();
-    expect(screen.getByRole("button", { name: "Back to Settings" }).parentElement?.textContent).toBe("Settings/Keyboard map");
   });
 });
 

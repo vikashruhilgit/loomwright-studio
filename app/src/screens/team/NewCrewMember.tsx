@@ -23,6 +23,7 @@ import { SelectField, TextField } from "../../components/Input/Input";
 import { askWright, createAgent } from "./actions";
 import { PickField, TextArea, WorkspacePicker, effortOptions, modelOptions, useDetectedModels, useSavedWorkspaces } from "./pickers";
 import { AVATAR_HUES, AVATAR_SHAPES, type CharterForm, EMPTY_FORM, NEVER_CATEGORIES, PERMISSION_MODES, charterOf, linesOf, toolsOf } from "./model";
+import { useDraft } from "../../shell/navigation";
 
 export interface NewCrewMemberProps {
   readonly api: StudioBridge;
@@ -45,11 +46,17 @@ function hueWord(hue: string): string {
 
 type Picker = "none" | "tools" | "shape";
 
-export function NewCrewMember({ api, onCancel, onCreated }: NewCrewMemberProps) {
+export function NewCrewMember({ api, onCancel: leave, onCreated }: NewCrewMemberProps) {
   const headingId = useId();
   const headingRef = useRef<HTMLHeadingElement>(null);
-  const [form, setForm] = useState<CharterForm>(EMPTY_FORM);
-  const [description, setDescription] = useState("");
+  const [form, setForm] = useDraft<CharterForm>("new-crew-member", EMPTY_FORM);
+  const [description, setDescription] = useDraft("new-crew-member:words", "");
+  /** Cancel says the draft is not wanted; going to another screen does not. */
+  const onCancel = (): void => {
+    setForm(EMPTY_FORM);
+    setDescription("");
+    leave();
+  };
   const [picker, setPicker] = useState<Picker>("none");
   const [tools, setTools] = useState<ToolDraft>({ allowedTools: "", allowedBashPrefixes: "", never: [] });
   const [shape, setShape] = useState("");
@@ -90,7 +97,11 @@ export function NewCrewMember({ api, onCancel, onCreated }: NewCrewMemberProps) 
     setRefusal(undefined);
     try {
       const outcome = await createAgent(api, charterOf(form));
-      if (outcome.ok) onCreated(form.displayName.trim());
+      if (outcome.ok) {
+        setForm(EMPTY_FORM);
+        setDescription("");
+        onCreated(form.displayName.trim());
+      }
       else setRefusal(outcome.field === undefined ? { message: outcome.message } : { message: outcome.message, field: outcome.field });
     } finally {
       setBusy(false);
@@ -116,7 +127,10 @@ export function NewCrewMember({ api, onCancel, onCreated }: NewCrewMemberProps) 
     setAskError(undefined);
     try {
       const outcome = await askWright(api, `Draft a charter for a new crew member, for me to review before anything is created. What it should do, in my words: ${words}`);
-      if (outcome.ok) window.location.hash = "#/chat";
+      if (outcome.ok) {
+        setDescription("");
+        window.location.hash = "#/chat";
+      }
       else setAskError(outcome.message);
     } finally {
       setBusy(false);

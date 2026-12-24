@@ -42,6 +42,7 @@ const api: StudioBridge = {
   // No argument: the main process reveals its own log, never a path from here.
   revealKernelLog: () => ipcRenderer.invoke(CHANNELS.revealKernelLog) as Promise<KernelLogReveal>,
   onNavigate: (listener: (route: string) => void) => listen(CHANNELS.navigate, listener),
+  onHistorySwipe: (listener: (direction: "back" | "forward") => void) => listen(CHANNELS.historySwipe, listener),
   prefs: {
     get: () => ipcRenderer.invoke(CHANNELS.prefsGet) as Promise<AppPreferences>,
     set: (patch: AppPreferencesPatch) => ipcRenderer.invoke(CHANNELS.prefsSet, patch) as Promise<AppPreferences>,

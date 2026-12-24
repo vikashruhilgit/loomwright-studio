@@ -2,7 +2,7 @@
 // the owner for, the lanes still at work, and the plan it runs (which then has no second row). Questions are answered
 // and the run is resumed on the Queue tab; lanes are controlled on the Lanes tab. The card links there and starts
 // nothing. Every run-file, plan and kernel value renders as React text only.
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import { Badge } from "../../components/Badge/Badge";
 import { ClippedValue } from "../../components/CopyValue/CopyValue";
 import { openExternalUrl } from "../integrations/actions";
@@ -21,6 +21,7 @@ import type { PlanRunReads } from "./planRun";
 import { laneLink, lanesLink, workspaceLink } from "./route";
 import { cardLaneWords, cardRunning, itemsDone, lanesMergeAlone, parkedWords, planName, runName, runTimes, splitLanes } from "./runs-model";
 import type { CardLane, PlanRowView, RunCardView, RunNeed } from "./runs-model";
+import { useKept } from "../../shell/navigation";
 
 /** Scrolls its element into view once, when a link opened it. */
 export function useOpenedByLink<T extends HTMLElement>(linked: boolean): React.RefObject<T | null> {
@@ -106,7 +107,7 @@ function LaneRow({ api, workspace, runId, lane, tries, alone }: { readonly api: 
 
 /** The plan this run works through. Items of it that the run does not hold are counted, never offered to Start here. */
 function CardPlan({ row, held, reads }: { readonly row: PlanRowView; readonly held: ReadonlySet<string>; readonly reads: PlanRunReads }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useKept(`run-plan:${row.plan.path}`, false);
   const listId = `loomwright-plan-${row.plan.path}`;
   const outside = row.view.items.filter((i) => i.pending && !held.has(itemKey(i.path))).length;
   return (
@@ -127,8 +128,8 @@ function CardPlan({ row, held, reads }: { readonly row: PlanRowView; readonly he
  * D193: the items this run still holds, the same ones Requirements lists under it. An item whose lane has a row above is
  * counted, not listed twice.
  */
-function ItemsLeft({ items, lanes, ctx }: { readonly items: readonly SharedItem[]; readonly lanes: readonly CardLane[]; readonly ctx: ItemContext }) {
-  const [open, setOpen] = useState(true);
+function ItemsLeft({ run, items, lanes, ctx }: { readonly run: string; readonly items: readonly SharedItem[]; readonly lanes: readonly CardLane[]; readonly ctx: ItemContext }) {
+  const [open, setOpen] = useKept(`run-items-left:${run}`, true);
   if (items.length === 0) return null;
   const inLanes = new Set(lanes.flatMap((l) => (l.item === null ? [] : [itemKey(l.item)])));
   const rest = items.filter((i) => !inLanes.has(itemKey(i.file?.path ?? i.key)));
@@ -141,7 +142,7 @@ function ItemsLeft({ items, lanes, ctx }: { readonly items: readonly SharedItem[
         <Chevron />
         {words}
       </button>
-      {open ? <ItemBox label="Items left" items={rest} ctx={ctx} brief /> : null}
+      {open ? <ItemBox label={`Items left in ${run}`} items={rest} ctx={ctx} brief /> : null}
     </>
   );
 }
@@ -203,7 +204,7 @@ export function RunCard({ api, workspace, pollMs, card, plan, reads, items, item
         </ul>
       )}
       {rest === "" ? null : <p className="loomwright-quiet" data-testid="loomwright-automate-lanes-rest">{`${active.length === 0 ? "Lanes" : "Other lanes"}: ${rest}.`}</p>}
-      <ItemsLeft items={items} lanes={active.map((a) => a.lane)} ctx={itemCtx} />
+      <ItemsLeft run={run.run_id} items={items} lanes={active.map((a) => a.lane)} ctx={itemCtx} />
       {plan === undefined ? null : <CardPlan row={plan} held={new Set(run.items.map((i) => itemKey(i.path)))} reads={reads} />}
       <button type="button" className="loomwright-disclose" aria-expanded={open} aria-controls={openedId} onClick={toggle} aria-label={`Items, speed and timeline of ${name}`}>
         <Chevron />

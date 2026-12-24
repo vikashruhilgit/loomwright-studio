@@ -1,6 +1,7 @@
 // D188: the project page's one Runs tab, in place of Runs (lc-3) and Automate runs (lc-6). In order: a card per live or
-// parked run, those that need the owner first; the plans with something to start; the finished runs, a page at a time;
-// and, folded, when each Studio action last ran. A quick filter with counts shows one of them, together with the tab's
+// parked run, those that need the owner first, with the items it still holds; the items ready to start and the ones that
+// can't start yet, by folder, from the list Requirements shows (D193, `requirement-groups.ts`); the plans with something
+// to start; the finished runs, a page at a time; and, folded, when each Studio action last ran. A quick filter with counts shows one of them, together with the tab's
 // search. Loomwright owns the run files and their states; this only shows them, and starts nothing but Start itself.
 //
 // The counts are the rows a filter lists. `GET …/automate-runs` returns this checkout's unfinished runs first and
@@ -10,7 +11,7 @@
 // A failed read, a stale one, an unreadable run state, a missing or old board and a meta branch that can't be read each
 // say so in the open. What is only background (what Start does in this mode, what the badges mean, how old the board
 // is, which meta commit was read) sits behind one quiet line.
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import type { LoomwrightAutomateRun, LoomwrightAutomateRunsResponse } from "../../api/contract";
 import { Badge } from "../../components/Badge/Badge";
 import { Button } from "../../components/Button/Button";
@@ -39,6 +40,7 @@ import { AUTOMATE_RUNS_PAGE, PLAN_BADGE_LEGEND, RUN_FILTERS, SEARCH_DEBOUNCE_MS,
 import type { PlanRowView, RunFilter } from "./runs-model";
 import "../tasks/tasks.css";
 import "./runs.css";
+import { navigation, useKept } from "../../shell/navigation";
 
 const RUNS_ROUTE = "GET /loomwright/workspaces/:id/automate-runs";
 /** What Start does in this mode, in a few words; the whole sentence is behind the line that shows it. */
@@ -76,10 +78,10 @@ function FolderLines({ workspace, items, link, label }: { readonly workspace: nu
 const isRow = (r: LoomwrightAutomateRun, id: string): boolean => r.run_id === id || (r.kind === "run" && (r.lane_runs ?? []).some((l) => l.run_id === id));
 
 export function RunsTab({ api, workspace, data, args, pollMs, query = "" }: TabProps) {
-  const [filter, setFilter] = useState<RunFilter>("all");
-  const [offset, setOffset] = useState(0);
-  const [allPlans, setAllPlans] = useState(false);
-  const [opened, setOpened] = useState<ReadonlySet<string>>(() => new Set(args.run === undefined ? [] : [args.run]));
+  const [filter, setFilter] = useKept<RunFilter>(`runs:${workspace}:filter`, "all");
+  const [offset, setOffset] = useKept(`runs:${workspace}:page`, 0);
+  const [allPlans, setAllPlans] = useKept(`runs:${workspace}:plans`, false);
+  const [opened, setOpened] = useKept<ReadonlySet<string>>(`runs:${workspace}:opened`, () => new Set(args.run === undefined ? [] : [args.run]));
   const doneRef = useRef<HTMLElement>(null);
   const runReads = useRunReads(api, workspace, data.path, pollMs);
   const { reads } = runReads;
@@ -89,7 +91,7 @@ export function RunsTab({ api, workspace, data, args, pollMs, query = "" }: TabP
   const filesRead = usePolledRead(`requirements:${workspace}`, () => readRequirements(api, workspace), () => false, pollMs);
 
   // The kernel searches every run, so the query goes to it once typing pauses; a new search starts at page one.
-  const [searched, setSearched] = useState(query.trim());
+  const [searched, setSearched] = useKept(`runs:${workspace}:searched`, query.trim());
   useEffect(() => {
     const next = query.trim();
     if (next === searched) return undefined;
@@ -98,15 +100,17 @@ export function RunsTab({ api, workspace, data, args, pollMs, query = "" }: TabP
       setOffset(0);
     }, SEARCH_DEBOUNCE_MS);
     return () => clearTimeout(timer);
-  }, [query, searched]);
+  }, [query, searched, setOffset, setSearched]);
 
   // A link names a run or a plan, also while the tab is mounted: show it whatever the filter was.
   useEffect(() => {
     if (args.run === undefined && args.plan === undefined) return;
+    // D191: a return shows the tab as it was left, not as the link first opened it.
+    if (navigation.arrival === "return") return;
     setFilter("all");
     const { run } = args;
     if (run !== undefined) setOpened((prev) => (prev.has(run) ? prev : new Set([...prev, run])));
-  }, [args.run, args.plan]);
+  }, [args.run, args.plan, setFilter, setOpened]);
 
   // Only this checkout's own unfinished run changes under us; a meta copy never does.
   const busy = (body: LoomwrightAutomateRunsResponse): boolean => body.runs.some((r) => r.kind === "run" && runUnfinished(r));

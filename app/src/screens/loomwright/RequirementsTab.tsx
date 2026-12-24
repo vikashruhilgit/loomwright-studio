@@ -8,7 +8,7 @@
 // as text; a preview is `Markdown`, which never builds a link or sets HTML. "New requirement" and "Discuss" start a
 // kernel-owned session in the owner's name (the kernel refuses a session's start); nothing here writes a file or the meta
 // branch.
-import { type ReactNode, useEffect, useId, useMemo, useState } from "react";
+import { type ReactNode, useId, useMemo, useState } from "react";
 import type { LoomwrightAutomateRun, LoomwrightBacklogPlan, RequirementFile, RequirementThreadSummary, RequirementsResponse, StudioBridge } from "../../api/contract";
 import { Badge, type BadgeTone } from "../../components/Badge/Badge";
 import { Button } from "../../components/Button/Button";
@@ -32,6 +32,7 @@ import { type Run, itemsDone, runName } from "./runs-model";
 import "../tasks/tasks.css";
 import "./runs.css";
 import "./requirements.css";
+import { useDraft, useKept } from "../../shell/navigation";
 
 /** The kernel lists unfinished runs first, so this many name every run an item can be in. */
 const RUN_NAMES = 10;
@@ -70,8 +71,14 @@ export function threadLink(workspace: number, thread: number): string {
 
 /** The New requirement / Discuss form: the owner's words, the brainstorm switch, Start. */
 function NewRequirement({ api, workspace, refines, onCancel, onStarted }: { readonly api: StudioBridge; readonly workspace: number; readonly refines: RequirementFile | null; readonly onCancel: () => void; readonly onStarted: (thread: number) => void }) {
-  const [text, setText] = useState("");
-  const [brainstorm, setBrainstorm] = useState(true);
+  const key = `new-requirement:${workspace}:${refines?.path ?? ""}`;
+  const [text, setText] = useDraft(key, "");
+  const [brainstorm, setBrainstorm] = useDraft(`${key}:brainstorm`, true);
+  /** Sent or cancelled: nothing is left half-written. */
+  const forget = (): void => {
+    setText("");
+    setBrainstorm(true);
+  };
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const textId = useId();
@@ -82,8 +89,10 @@ function NewRequirement({ api, workspace, refines, onCancel, onStarted }: { read
     setProblem(null);
     void startRequirementThread(api, workspace, { text: words, brainstorm, ...(refines === null ? {} : { refines: refines.path }) }).then((r) => {
       setBusy(false);
-      if (r.kind === "ok") onStarted(r.body.thread);
-      else setProblem(replyProblem("POST /loomwright/workspaces/:id/requirements/threads", r));
+      if (r.kind === "ok") {
+        forget();
+        onStarted(r.body.thread);
+      } else setProblem(replyProblem("POST /loomwright/workspaces/:id/requirements/threads", r));
     });
   };
   return (
@@ -118,7 +127,10 @@ function NewRequirement({ api, workspace, refines, onCancel, onStarted }: { read
             e.preventDefault();
             start();
           }
-          if (e.key === "Escape") onCancel();
+          if (e.key === "Escape") {
+            forget();
+            onCancel();
+          }
         }}
         disabled={busy}
         data-testid="lw-req-new-text"
@@ -142,7 +154,10 @@ function NewRequirement({ api, workspace, refines, onCancel, onStarted }: { read
         <Button type="submit" variant="primary" loading={busy} disabled={text.trim() === ""} kbd="⌘⏎" data-testid="lw-req-start">
           Start the conversation
         </Button>
-        <Button variant="ghost" onClick={onCancel} disabled={busy}>
+        <Button variant="ghost" onClick={() => {
+            forget();
+            onCancel();
+          }} disabled={busy}>
           Cancel
         </Button>
       </div>
@@ -389,12 +404,9 @@ function RequirementsList({ api, workspace, data: project, args, pollMs, reload,
   const approvals = usePolledRead(`requirements-cards:${workspace}`, () => readPendingApprovals(api), () => polled.read.lastOk?.threads.some((t) => t.last_turn === "running") === true, pollMs);
   const runReads = useRunReads(api, workspace, project.path, pollMs);
   const runsRead = usePolledRead(`requirements-runs:${workspace}`, () => readAutomateRuns(api, workspace, 0, RUN_NAMES), () => runReads.reads.lanes.some((l) => !l.settled), pollMs);
-  const [form, setForm] = useState<{ readonly refines: RequirementFile | null } | null>(null);
-  const [group, setGroup] = useState<ItemGroup>(isGroup(args.show) ? args.show : "todo");
-  useEffect(() => {
-    if (isGroup(args.show)) setGroup(args.show);
-    else if (args.folder !== undefined) setGroup("todo");
-  }, [args.show, args.folder]);
+  const [form, setForm] = useKept<{ readonly refines: RequirementFile | null } | null>(`requirements:${workspace}:form`, null);
+  // A link names the group it opens on (`?show=`, or To do for `?folder=`), so each link starts from its own.
+  const [group, setGroup] = useKept<ItemGroup>(`requirements:${workspace}:group:${args.show ?? ""}:${args.folder ?? ""}`, isGroup(args.show) ? args.show : "todo");
   const body = project.bodies.backlog;
   const data: RequirementsResponse | undefined = polled.read.lastOk;
   const board = useMemo(() => readBacklog(body), [body]);

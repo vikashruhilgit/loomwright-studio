@@ -55,7 +55,7 @@ export const APP_INSTALLATION = 51234567;
 
 /** A github row connected through the GitHub App: the token fields it never has stay at their defaults. */
 export function appConnector(status: ConnectorStatus = "connected", overrides: Partial<Connector> = {}): Connector {
-  return connector(status, { method: "app", app_slug: APP_SLUG, installation_id: APP_INSTALLATION, permissions_source: "reported", expires_at: new Date(Date.now() + 3_600_000).toISOString(), ...overrides });
+  return connector(status, { method: "app", app_slug: APP_SLUG, installation_id: APP_INSTALLATION, permissions_source: "reported", expires_at: null, ...overrides });
 }
 
 export function agent(id: string, name: string, connectors: RosterEntry["connectors"]): RosterEntry {

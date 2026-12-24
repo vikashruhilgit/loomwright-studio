@@ -59,8 +59,8 @@ export type ConnectorMethod = (typeof CONNECTOR_METHODS)[number];
  * `method`, `app_slug` and `installation_id` are optional because the table gets
  * those columns only in the GitHub App tokens item's migration 19; until then a
  * row has none and reads as `token`. For `method: app`, `permissions_source` is
- * always `reported` and `expires_at` is the current installation token's
- * expiry, which renews.
+ * always `reported` and `expires_at` always reads null: the installation token
+ * is minted when needed and renews itself.
  */
 export interface ConnectorRow {
   readonly id: number;

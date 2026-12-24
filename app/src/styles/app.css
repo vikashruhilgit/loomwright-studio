@@ -317,7 +317,38 @@ input[type="range"],
   border-bottom: 1px solid var(--hairline);
   -webkit-app-region: drag;
 }
+/* The one Back control (D191), first in the bar on every screen; its name gives way before the title does. */
+.nav-back {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 45%;
+  margin-left: calc(var(--space-2) * -1);
+  -webkit-app-region: no-drag;
+}
+.nav-back .btn-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.nav-back-glyph {
+  flex: none;
+  width: 14px;
+  height: 14px;
+}
+.nav-back + .titlebar-title {
+  padding-left: var(--space-3);
+  border-left: 1px solid var(--hairline);
+}
+.nav-back-status {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
 .titlebar-title {
+  flex: none;
   margin: 0;
   font-size: var(--type-title-1-size);
   line-height: var(--type-title-1-line);
@@ -325,6 +356,10 @@ input[type="range"],
   letter-spacing: var(--type-title-1-tracking);
 }
 .titlebar-subtitle {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: var(--type-caption-size);
   line-height: var(--type-caption-line);
   color: var(--ink-tertiary);
@@ -346,6 +381,10 @@ input[type="range"],
 .band-danger {
   background: var(--danger-soft);
   color: var(--danger);
+}
+.nav-notice {
+  background: var(--accent-soft);
+  color: var(--ink);
 }
 .band-glyph {
   width: 16px;

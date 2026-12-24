@@ -57,6 +57,7 @@ import type { SentContext } from "./ChatComposer";
 import { SummaryDialog } from "./SummaryDialog";
 import type { SummaryPreview } from "./SummaryDialog";
 import "./threads.css";
+import { useDraft } from "../../shell/navigation";
 
 /** The agent message a Reply continues. */
 export interface ReplyTarget {
@@ -315,7 +316,8 @@ export function useThreadContinuity({ api, agent, nameOf, data, items, focusComp
   const figures = useMemo(() => new Map<number, ThreadFigures>((data?.threads ?? []).map((f) => [f.id, f])), [data]);
   const name = nameOf(agent);
 
-  const [replyTo, setReplyTo] = useState<ReplyTarget | null>(null);
+  // Kept with the words it belongs to (`chat:<agent>`), so a kept answer never goes out without what it answers (D191).
+  const [replyTo, setReplyTo] = useDraft<ReplyTarget | null>(`chat:${agent}:reply-to`, null);
   const [chip, setChip] = useState<ChipState | null>(null);
   const [infoOpen, setInfoOpen] = useState<number | null>(null);
   const [summarizing, setSummarizing] = useState<number | null>(null);

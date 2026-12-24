@@ -93,6 +93,7 @@ import {
 } from "./model";
 import { AppsPageLink, CheckGlyph, ExternalLink, GitHubMark, GrantSection, RepoGlyph, WarnGlyph } from "./parts";
 import "./integrations.css";
+import { useKept } from "../../shell/navigation";
 
 // ---- Data ------------------------------------------------------------------------------------------
 
@@ -514,7 +515,7 @@ export function IntegrationsView({ api, registry = commandRegistry }: Integratio
   const switchable = switchToApp(view);
 
   // Phase 8: the pane the list selects, the MCP rows of the same connectors read, the one MCP connect and the repo policies.
-  const [selected, setSelected] = useState<Pane>("github");
+  const [selected, setSelected] = useKept<Pane>("integrations:selected", "github");
   const mcpRows = mcpRowsOf(read.lastOk);
   const mcp = useMcpConnect(api, eventLog, mcpRows);
   // The policies are read when their pane is first opened: a screen nobody opens that pane on asks the kernel for nothing.

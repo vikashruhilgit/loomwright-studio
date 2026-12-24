@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { ApiRequest, ApiResult, Approval, BudgetLimitUsage, EventFrame, PlaybookListing, PlaybookRun, PlaybookVersion, StudioBridge, Trigger } from "../../api/contract";
 import { createCommandRegistry } from "../../commands/registry";
 import type { CommandRegistry } from "../../commands/registry";
+import { navigation } from "../../shell/navigation";
 import { fakeBridge, ok } from "../../store/fake-bridge";
 import type { FakeBridge } from "../../store/fake-bridge";
 import { takeComposerHandoff } from "../chat/handoff";
@@ -394,7 +395,7 @@ describe("AC4: every field, who set it, and 'not set'", () => {
     expect(runs[0]?.textContent).toContain("github:acme/widgets#42 @ 9f3c2a1");
     expect(within(detail).getByRole("switch", { name: "Review PRs is on" })).toBeTruthy();
     // A policy value nobody set reads "not set" in the detail too.
-    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Back to Playbooks" })));
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Playbooks" })));
     await openDetail("Weekly changelog");
     expect(within(screen.getByTestId(IDS.detail)).getAllByText("not set").length).toBeGreaterThanOrEqual(3);
   });
@@ -450,9 +451,9 @@ describe("AC5: a field edit is one /set, and nothing changes until the kernel an
     expect(screen.getByText(/Any change makes this playbook a draft again, as the kernel does\./)).toBeTruthy();
     expect(screen.queryByText(/v4/)).toBeNull();
     expect(screen.queryByText(/Save as/)).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Back to Playbook" }));
+    fireEvent.click(screen.getByRole("button", { name: "Playbook" }));
     await screen.findByTestId(IDS.detail);
-    fireEvent.click(screen.getByRole("button", { name: "Back to Playbooks" }));
+    fireEvent.click(screen.getByRole("button", { name: "Playbooks" }));
     await openEdit("Weekly changelog");
     expect(screen.queryByText(/Any change makes this playbook a draft again/)).toBeNull();
   });
@@ -525,6 +526,70 @@ describe("AC5: a field edit is one /set, and nothing changes until the kernel an
   });
 });
 
+describe("D191: words typed in a field editor are kept by playbook and field, not by step", () => {
+  const goTo = async (hash: string): Promise<void> => {
+    window.location.hash = hash;
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 30));
+    });
+  };
+  const edit = (name: string, label: string): HTMLInputElement => {
+    fireEvent.click(within(field(name)).getByRole("button", { name: `Edit ${label}` }));
+    return screen.getByLabelText(`New ${label}`) as HTMLInputElement;
+  };
+  let stop: () => void = () => undefined;
+  beforeEach(async () => {
+    await goTo("#/playbooks");
+    stop = navigation.install();
+  });
+  afterEach(() => {
+    cleanup();
+    stop();
+  });
+
+  /** Leaves the screen and comes back by a fresh link, not Back. */
+  const freshVisit = async (unmount: () => void): Promise<Mounted> => {
+    unmount();
+    await goTo("#/chat");
+    await goTo("#/playbooks");
+    const mounted = await mountLoaded();
+    await openEdit("Review PRs");
+    return mounted;
+  };
+
+  it("a fresh visit finds them in that field's editor only, and Cancel forgets them", async () => {
+    const first = await mountLoaded();
+    await openEdit("Review PRs");
+    fireEvent.change(edit("model", "model"), { target: { value: "half-typed" } });
+
+    const second = await freshVisit(first.unmount);
+    expect(screen.queryByLabelText("New model")).toBeNull();
+    expect(edit("token_limit", "token limit per day").value).toBe("200000");
+    expect(edit("model", "model").value).toBe("half-typed");
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+
+    await freshVisit(second.unmount);
+    expect(edit("model", "model").value).toBe("sonnet");
+  });
+
+  it("an accepted Set forgets them; declining live mode's confirm does not", async () => {
+    const first = await mountLoaded();
+    await openEdit("Review PRs");
+    fireEvent.change(edit("model", "model"), { target: { value: "haiku" } });
+    fireEvent.click(screen.getByRole("button", { name: "Set model" }));
+    await waitFor(() => expect(screen.queryByLabelText("New model")).toBeNull());
+    fireEvent.change(edit("mode", "mode"), { target: { value: "live" } });
+    fireEvent.click(screen.getByRole("button", { name: "Set mode" }));
+    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Cancel" }));
+    expect((screen.getByLabelText("New mode") as HTMLSelectElement).value).toBe("live");
+
+    await freshVisit(first.unmount);
+    // The second visit's kernel still reads "sonnet": a kept "haiku" would show here.
+    expect(edit("model", "model").value).toBe("sonnet");
+    expect(edit("mode", "mode").value).toBe("live");
+  });
+});
+
 describe("28l: the PR claim, shown in the detail's Policy and set in Edit fields", () => {
   it("an unset claim reads off with the overlap words and no chip; Edit fields sends one {field: pr_claim, value: on}, and the detail then reads on, set by owner, with the claim_unreadable words", async () => {
     const { fake } = await mountLoaded();
@@ -545,7 +610,7 @@ describe("28l: the PR claim, shown in the detail's Policy and set in Edit fields
     await waitFor(() => expect(field("pr_claim").textContent).toContain("on"));
     // No confirm dialog: neither value sends anything outward.
     expect(screen.queryByRole("dialog")).toBeNull();
-    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Back to Playbook" })));
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Playbook" })));
     await waitFor(() => expect(field("PR claim").textContent).toContain("claim_unreadable"));
     expect(field("PR claim").querySelector(".pb-setby")?.getAttribute("data-by")).toBe("owner");
   });
@@ -1199,9 +1264,9 @@ describe("AC10: the keyboard and the palette", () => {
     open.focus();
     fireEvent.click(open);
     await screen.findByTestId(IDS.detail);
-    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Back to Playbooks" }));
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Playbooks" }));
     for (const id of [IDS.editEnglish, IDS.editFields, IDS.history, IDS.runNow]) expect(screen.getByTestId(id).tagName).toBe("BUTTON");
-    fireEvent.click(screen.getByRole("button", { name: "Back to Playbooks" }));
+    fireEvent.click(screen.getByRole("button", { name: "Playbooks" }));
     await waitFor(() => expect(document.activeElement).toBe(within(rowOf("Review PRs")).getByTestId(IDS.open)));
   });
 });

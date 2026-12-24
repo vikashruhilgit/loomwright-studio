@@ -14,6 +14,7 @@ import { RequirementPreview } from "./RequirementPreview";
 import { type SharedItem, builtWords, doneWords, itemTitle, runItemWords } from "./requirement-groups";
 import { type ItemRow, localWords } from "./requirement-items";
 import { automateRunLink } from "./route";
+import { useKept } from "../../shell/navigation";
 
 /** Rows drawn at first; "Show more" adds this many again (a project can hold hundreds). */
 export const ITEMS_PAGE = 100;
@@ -113,7 +114,7 @@ function RowPanel({ ctx, item, file }: { readonly ctx: ItemContext; readonly ite
 }
 
 function ItemRowView({ item, ctx, brief }: { readonly item: SharedItem; readonly ctx: ItemContext; readonly brief: boolean }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useKept(`requirements:${ctx.workspace}:row:${item.key}`, false);
   const panelId = useId();
   const { file } = item;
   const { why, badge, pr } = rowWords(item, ctx);
@@ -168,10 +169,10 @@ function ItemRowView({ item, ctx, brief }: { readonly item: SharedItem; readonly
 
 /**
  * A box of rows: an optional head, the first `ITEMS_PAGE` rows, then Show more. `brief` leaves the row's own controls
- * out (the Runs tab, which links to Requirements for them). Remount it (`key`) to start again from the first page.
+ * out (the Runs tab, which links to Requirements for them). `label` names the list, so its kept page is its own.
  */
 export function ItemBox({ label, items, ctx, head, brief = false }: { readonly label: string; readonly items: readonly SharedItem[]; readonly ctx: ItemContext; readonly head?: ReactNode; readonly brief?: boolean }) {
-  const [limit, setLimit] = useState(ITEMS_PAGE);
+  const [limit, setLimit] = useKept(`requirements:${ctx.workspace}:${label}:shown`, ITEMS_PAGE);
   const left = items.length - limit;
   return (
     <div className="lw-req-box">
@@ -192,7 +193,7 @@ export function ItemBox({ label, items, ctx, head, brief = false }: { readonly l
 
 /** A box that starts closed: its head says what is in it, and one control shows the rows. */
 export function FoldedBox({ label, title, note, items, ctx, open: first = false }: { readonly label: string; readonly title: ReactNode; readonly note: ReactNode; readonly items: readonly SharedItem[]; readonly ctx: ItemContext; readonly open?: boolean }) {
-  const [open, setOpen] = useState(first);
+  const [open, setOpen] = useKept(`requirements:${ctx.workspace}:${label}:open:${String(first)}`, first);
   return (
     <ItemBox
       label={label}

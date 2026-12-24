@@ -39,6 +39,7 @@ import {
   processName,
   sourceText,
 } from "./model";
+import { useKept } from "../../shell/navigation";
 
 type Problem = { readonly kind: "unreachable" } | { readonly kind: "unsupported" } | { readonly kind: "failed"; readonly text: string };
 
@@ -176,7 +177,7 @@ function MemoryStat({ reading }: { readonly reading: HealthReading }) {
  * toggle as a Loomwright setting's About), and Details opens the disk detail page.
  */
 function DiskStat({ reading, home }: { readonly reading: HealthReading; readonly home: string | undefined }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useKept("health:disk-about", false);
   const aboutId = useId();
   const groups = diskGroups(reading.disks);
   const head = groups[0];
@@ -301,7 +302,7 @@ function PauseAndHold({ api, reading, holds, home, onDone }: { readonly api: Stu
 /** One process: its short name and PID, one owner badge, and its numbers; the full command, folder, owner and the
  *  kernel's reason sit behind the row's disclosure. Kill… stays on the row for a leftover. */
 function ProcessRow({ api, p, home, onAsked }: { readonly api: StudioBridge; readonly p: HealthProcess; readonly home: string | undefined; readonly onAsked: () => void }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useKept(`health:process:${p.pid}`, false);
   const detailsId = useId();
   const name = processName(p.command);
   return (

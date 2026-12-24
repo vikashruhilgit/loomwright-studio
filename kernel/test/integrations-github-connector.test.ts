@@ -20,7 +20,7 @@ import type { ApiServer } from "../src/api/index.js";
 import { runCli } from "../src/cli/index.js";
 import { PHASE1_RESERVED, SHIPPED_CONTRIBUTIONS, mergeContributions } from "../src/features/index.js";
 import type { CliApiClient, ContributedRoute, ContributedRouteResponse, FeatureContribution } from "../src/features/index.js";
-import { CONNECTORS_HELP, connectorsSubcommand, formatGitHubStatus } from "../src/integrations/cli.js";
+import { CONNECTORS_HELP, connectorsSubcommand, formatConnectors, formatGitHubStatus } from "../src/integrations/cli.js";
 import type { SecretRead } from "../src/integrations/cli.js";
 import {
   GITHUB_APP_ID_SERVICE,
@@ -1399,6 +1399,11 @@ describe("studio connectors (AC1 via the CLI, AC5)", () => {
     const app = formatGitHubStatus({ ...base, method: "app", app_slug: "studio-reader", installation_id: 4242, permissions: { metadata: "read" }, permissions_source: "reported" });
     expect(app).toContain("  method: app (studio-reader, installation 4242)\n");
     expect(app).toContain("  permissions: metadata: read\n  permissions source: reported\n");
+    // An App's token renews itself: no date, even one an older kernel sent. A token's date stays.
+    const past = { ...base, method: "app", app_slug: "studio-reader", installation_id: 4242, expires_at: "2026-11-09T14:07:17.000Z" };
+    expect(formatGitHubStatus(past)).toContain("  expires: renews automatically\n");
+    expect(formatConnectors([past])).toContain("as o; token renews automatically; verified");
+    expect(formatConnectors([{ ...past, method: "token" }])).toContain("as o; expires 2026-11-09T14:07:17.000Z; verified");
     const token = formatGitHubStatus({ ...base, method: "token", permissions: null, permissions_source: "declared", permissions_declared_at: T0 });
     expect(token).toContain("  method: token\n");
     expect(token).toContain("  permissions source: declared\n");

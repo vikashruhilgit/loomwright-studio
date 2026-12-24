@@ -38,7 +38,7 @@ const VIEWS = ["keymap", "tasks-populated-palette", "memory-populated"] as const
 const RUN_START = Date.now();
 
 /** The Keyboard map's test ids (`KEYMAP_TEST_IDS` in `src/screens/keymap/KeymapScreen.tsx`, which is a `.tsx` this project cannot type-check). */
-const KEYMAP = { screen: "screen-keymap", back: "keymap-back", screens: "keymap-screens", anywhere: "keymap-anywhere", commands: "keymap-commands" } as const;
+const KEYMAP = { screen: "screen-keymap", back: "nav-back", screens: "keymap-screens", anywhere: "keymap-anywhere", commands: "keymap-commands" } as const;
 const KILL_CONFIRM_TITLE = "Engage the kill switch?";
 
 let app: ElectronApplication | undefined;
@@ -267,7 +267,7 @@ test("AC4: ? opens the Keyboard map from Tasks, its three tables match the keys,
   expect(await hashes(page)).toEqual(["#/tasks", "#/keymap"]);
   await expect(titleOf(page)).toHaveText("Keyboard map");
   await expect(byId(page, "titlebar-subtitle")).toHaveText("every shortcut and palette command");
-  await expect(byId(page, KEYMAP.back)).toBeFocused();
+  await expect(byId(page, KEYMAP.screen)).toBeFocused();
   // It is no sidebar entry: twelve buttons, and the one marked is the screen it was opened from, Tasks.
   const nav = byId(page, "sidebar").getByRole("navigation", { name: "Screens" });
   await expect(nav.getByRole("button")).toHaveCount(12);
@@ -286,9 +286,10 @@ test("AC4: ? opens the Keyboard map from Tasks, its three tables match the keys,
   expect(screensTable.find((r) => r[0] === "Loomwright")).toEqual(["Loomwright", "none", "palette only"]);
   expect(screensTable.find((r) => r[0] === "Memory")).toEqual(["Memory", "⌘9", "shortcut, or the palette"]);
 
-  // "Anywhere": ⌘K or /, ?, J K, Enter, Esc and Tab, and the kill switch's own chord.
+  // "Anywhere": ⌘K or /, ?, J K, Enter, ⌘[ and ⌘], Esc and Tab, and the kill switch's own chord.
   const anywhere = (await tableRows(page, KEYMAP.anywhere)).map((r) => r[0]);
-  expect(anywhere).toHaveLength(7);
+  expect(anywhere).toHaveLength(8);
+  expect(anywhere).toContain("⌘[ / ⌘]");
   expect(anywhere[0]).toBe("⌘K or /");
   expect(anywhere[1]).toBe("?");
   expect(anywhere.at(-1)).toBe("⌘⇧K");
@@ -357,7 +358,7 @@ test("AC4: the map opened by ? from a scrolled Settings is at its top, Settings 
 
   await page.keyboard.press("?");
   await expect(byId(page, KEYMAP.screen)).toBeVisible();
-  await expect(byId(page, KEYMAP.back)).toBeFocused();
+  await expect(byId(page, KEYMAP.screen)).toBeFocused();
   expect(await page.evaluate(() => (document.querySelector(".content") as HTMLElement).scrollTop), "the map opens at its top").toBe(0);
   await contentSize(1180, 760);
   await expect(byId(page, KEYMAP.back)).toBeInViewport();
@@ -641,7 +642,7 @@ test("AC8: the Keyboard map (from a scrolled Settings), Memory opened by the pal
   expect(scrolled, "Settings is scrolled down before the map opens").toBeGreaterThan(0);
   await page.keyboard.press("?");
   await expect(byId(page, KEYMAP.screen)).toBeVisible();
-  await expect(byId(page, KEYMAP.back)).toBeFocused();
+  await expect(byId(page, KEYMAP.screen)).toBeFocused();
   await (app as ElectronApplication).evaluate(({ BrowserWindow }) => {
     for (const win of BrowserWindow.getAllWindows()) win.setContentSize(1180, 1500);
   });

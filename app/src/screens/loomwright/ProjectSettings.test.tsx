@@ -5,11 +5,12 @@
 // overview's, `RunLimit.test.tsx`); this tab never shows or edits it.
 //
 // with their citations. Each write is exactly its owner route.
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { ManagerAnswer, ProjectQuestionSettingsResponse, RosterEntry, RunQueueResponse } from "../../api/contract";
 import { type FakeBridge, fakeBridge, ok } from "../../store/fake-bridge";
-import { MANAGER_ABOUT, ProjectSettingsTab, kindRows, wholeOrEmpty } from "./ProjectSettings";
+import { navigation } from "../../shell/navigation";
+import { MANAGER_ABOUT, ProjectSettingsTab, kindRows, useOwnerDraft, wholeOrEmpty } from "./ProjectSettings";
 import { refused, workspace } from "./test-fixtures";
 import { MERGE_TIMING } from "./MergeSetting";
 
@@ -462,5 +463,47 @@ describe("Run settings, auto mode (D65)", () => {
     expect(item.textContent).toMatch(/answered AUT-WAIVE.*\(auto mode\)/);
     expect(within(item).getByTestId("loomwright-answer-reason").textContent).toBe("Why: The e2e needs the deployed app.");
     expect(within(item).getByTestId("loomwright-answer-follow-up").textContent).toBe("Check after the merge: Run the app e2e on main (task 12)");
+  });
+});
+
+describe("useOwnerDraft, across visits (D191)", () => {
+  const polled = (key: string, lastOkSeq = 1) => ({ key, lastOkSeq, readsStarted: () => 1 });
+  const visit = (key: string) => renderHook(({ seq }: { seq: number }) => useOwnerDraft<string>(polled(key, seq)), { initialProps: { seq: 1 } });
+  let stop: () => void = () => undefined;
+  beforeEach(() => {
+    stop = navigation.install();
+  });
+  afterEach(() => {
+    cleanup();
+    stop();
+  });
+
+  it("keeps an unsaved edit by its setting, and drops it when the read after the save lands", () => {
+    const first = visit("a");
+    act(() => first.result.current.edit("typed"));
+    first.unmount();
+    expect(visit("b").result.current.draft).toBeNull();
+    const again = visit("a");
+    expect(again.result.current.draft).toBe("typed");
+    act(() => again.result.current.saved());
+    expect(again.result.current).toMatchObject({ draft: "typed", settling: true });
+    again.rerender({ seq: 2 });
+    expect(again.result.current).toMatchObject({ draft: null, settling: false });
+    again.unmount();
+    expect(visit("a").result.current.draft).toBeNull();
+  });
+
+  it("forgets a saved edit when the screen is left before that read, or before the save is answered", () => {
+    const first = visit("a");
+    act(() => first.result.current.edit("one"));
+    act(() => first.result.current.saved());
+    first.unmount();
+    const second = visit("a");
+    expect(second.result.current.draft).toBeNull();
+    act(() => second.result.current.edit("two"));
+    const { saved } = second.result.current;
+    second.unmount();
+    act(() => saved());
+    expect(visit("a").result.current.draft).toBeNull();
   });
 });

@@ -15,6 +15,7 @@ import { About, SettingRow } from "../loomwright/parts";
 import { BUDGET_TEST_IDS as IDS, usageRuleLabel } from "./model";
 import { USAGE_FIELDS, USAGE_RULE_ORDER, checksFromDraft, compactNumbersIn, compactTokens, draftFromChecks, readRule, RULE_MEANING, sameDraft, type UsageDraft } from "./usage-form";
 import { send } from "./useUsage";
+import { useDraft } from "../../shell/navigation";
 
 function alertTime(iso: string): string {
   const at = new Date(iso);
@@ -143,9 +144,16 @@ function Checks({ data, busy, onSave, api }: { readonly data: UsageAlertsRespons
   const stored = data.setting.state === "set" ? data.setting.checks : null;
   const base: UsageChecks = stored ?? data.proposal.checks;
   const origin = useMemo(() => draftFromChecks(base), [base]);
-  const [draft, setDraft] = useState<UsageDraft>(origin);
-  // A new read of the stored checks (a save, a mute) resets the boxes to it.
-  useEffect(() => setDraft(origin), [origin]);
+  // What was typed counts only over the numbers it was typed over: a save or a mute resets the boxes to the new ones.
+  const from = JSON.stringify(origin);
+  const [typed, setTyped] = useDraft<{ readonly from: string; readonly draft: UsageDraft } | null>("budget:usage-checks", null);
+  const outdated = typed !== null && typed.from !== from;
+  // Forgotten, not only hidden: the same numbers coming back later must not bring old typing with them.
+  useEffect(() => {
+    if (outdated) setTyped(null);
+  }, [outdated, setTyped]);
+  const draft = typed !== null && typed.from === from ? typed.draft : origin;
+  const setDraft = (next: (d: UsageDraft) => UsageDraft): void => setTyped((now) => ({ from, draft: next(now !== null && now.from === from ? now.draft : origin) }));
   const proposed = stored === null;
   const basis = new Map(data.proposal.basis.map((b) => [b.rule, b.basis]));
   const dirty = !sameDraft(draft, origin);
@@ -232,7 +240,7 @@ function Checks({ data, busy, onSave, api }: { readonly data: UsageAlertsRespons
               Save changes
             </Button>
             {dirty ? (
-              <Button variant="ghost" disabled={busy} onClick={() => setDraft(origin)} data-testid="budget-unusual-discard">
+              <Button variant="ghost" disabled={busy} onClick={() => setTyped(null)} data-testid="budget-unusual-discard">
                 Discard
               </Button>
             ) : null}
@@ -298,7 +306,11 @@ function AlertRow({ alert, busy, onDismiss, onMute }: { readonly alert: UsageAle
  */
 function WakeStop({ api }: { readonly api: StudioBridge }) {
   const [setting, setSetting] = useState<WakeStopResponse["setting"] | undefined>(undefined);
-  const [draft, setDraft] = useState("");
+  // As above: typed over the stored number, and gone once that changes.
+  const [typed, setTyped] = useDraft<{ readonly from: string; readonly text: string } | null>("budget:wake-stop", null);
+  const from = setting === undefined || setting.times === null ? "" : String(setting.times);
+  const draft = typed !== null && typed.from === from ? typed.text : from;
+  const setDraft = (text: string): void => setTyped({ from, text });
   const [note, setNote] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -307,7 +319,6 @@ function WakeStop({ api }: { readonly api: StudioBridge }) {
     void send<WakeStopResponse>(api, { method: "GET", path: "/automate/wake-stop" }).then((reply) => {
       if (!live || reply.kind !== "ok") return;
       setSetting(reply.body.setting);
-      setDraft(reply.body.setting.times === null ? "" : String(reply.body.setting.times));
     });
     return () => {
       live = false;
@@ -321,7 +332,7 @@ function WakeStop({ api }: { readonly api: StudioBridge }) {
       setBusy(false);
       if (reply.kind === "ok") {
         setSetting(reply.body.setting);
-        setDraft(reply.body.setting.times === null ? "" : String(reply.body.setting.times));
+        setTyped(null);
         setNote(null);
       } else setNote(reply.kind === "refused" ? (reply.message ?? reply.error) : "The kernel didn't take that. Nothing changed.");
     });
