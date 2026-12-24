@@ -71,7 +71,7 @@
   cursor: progress;
 }
 
-/* The icon slot is a fixed 14px box, so the 12px loading spinner replaces an icon without changing the width. */
+/* The icon slot is a fixed 14px box, so the small loader replaces an icon without changing the width. */
 .btn-icon {
   display: inline-flex;
   align-items: center;
@@ -84,19 +84,8 @@
   width: 14px;
   height: 14px;
 }
-.btn-spinner {
-  box-sizing: border-box;
-  width: 12px;
-  height: 12px;
-  border: 2px solid color-mix(in srgb, currentColor 35%, transparent);
-  border-top-color: currentColor;
-  border-radius: var(--radius-full);
-  animation: btn-spin 800ms linear infinite;
-}
-@keyframes btn-spin {
-  to {
-    transform: rotate(360deg);
-  }
+.btn-icon > .ld {
+  animation: ld-in var(--duration-base) linear 200ms both;
 }
 
 .btn-kbd {
@@ -115,7 +104,7 @@
   .btn {
     transition-duration: 0s;
   }
-  .btn-spinner {
-    animation: none;
+  .btn-icon > .ld {
+    animation-duration: 1ms;
   }
 }

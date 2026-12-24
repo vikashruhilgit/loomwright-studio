@@ -39,6 +39,7 @@ import {
 } from "./model";
 import { ExternalGlyph, ExternalLink, RefreshGlyph, RepoGlyph } from "./parts";
 import "./integrations.css";
+import { Bar, Loading } from "../../components/Loader/Loader";
 
 // ---- Data ----------------------------------------------------------------------------------------
 
@@ -718,13 +719,10 @@ export function RepoPolicyPane({ api, read, offline, now, onUpdated, github, rea
   let body;
   if (read.phase === "idle" || read.phase === "loading") {
     body = (
-      <div aria-busy="true">
-        <p className="integrations-sr-only" role="status">
-          Reading the repo policies…
-        </p>
-        <span className="integrations-skel integrations-skel-title" aria-hidden="true" />
-        <span className="integrations-skel" aria-hidden="true" />
-      </div>
+      <Loading text="Reading the repo policies…" className="integrations-loading">
+        <Bar className="integrations-skel integrations-skel-title" />
+        <Bar className="integrations-skel" move={0} />
+      </Loading>
     );
   } else if (repo === undefined && read.phase === "error") {
     body = (

@@ -63,6 +63,7 @@ import {
 } from "./model";
 import { NewCrewMember } from "./NewCrewMember";
 import "./team.css";
+import { Bar, Loading } from "../../components/Loader/Loader";
 
 // ---- Details -----------------------------------------------------------------------------
 
@@ -534,20 +535,15 @@ export function TeamView({ api, registry = commandRegistry }: TeamViewProps) {
     );
   } else if (loading) {
     body = (
-      <>
-        <p className="team-sr-only" role="status">
-          Loading the team…
-        </p>
-        <div className="card-grid" aria-hidden="true" data-testid="team-loading">
-          {[0, 1, 2].map((i) => (
-            <div key={i} className="card team-skeleton">
-              <span className="team-skel team-skel-avatar" />
-              <span className="team-skel team-skel-line" />
-              <span className="team-skel team-skel-line team-skel-short" />
-            </div>
-          ))}
-        </div>
-      </>
+      <Loading text="Loading the team…" testId="team-loading" className="card-grid">
+        {[0, 1, 2].map((i) => (
+          <div key={i} className="card team-skeleton" aria-hidden="true">
+            <Bar className="team-skel-avatar" />
+            <Bar className="team-skel-line" move={i} />
+            <Bar className="team-skel-line team-skel-short" />
+          </div>
+        ))}
+      </Loading>
     );
   } else {
     body = (

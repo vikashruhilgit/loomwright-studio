@@ -71,6 +71,7 @@ import {
   tokensLimitWords,
   UNKNOWN,
 } from "./model";
+import { Loading, SkeletonLines } from "../../components/Loader/Loader";
 
 /** A crew member's `GET /agents/:id`, as the screen holds it. */
 export type DetailState =
@@ -580,9 +581,9 @@ export function Inspector({ api, agent, avatar, detail, wrightSet, connectors, o
       )}
 
       {lead ? null : detail === undefined || detail.status === "loading" ? (
-        <p className="team-insp-empty" role="status">
-          Loading {agent.display_name}…
-        </p>
+        <Loading text={`Loading ${agent.display_name}…`}>
+          <SkeletonLines shape="text" />
+        </Loading>
       ) : detail.status === "error" ? (
         <p className="team-insp-error" role="alert" data-testid="team-detail-error">
           {detail.message}

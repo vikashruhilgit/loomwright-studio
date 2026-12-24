@@ -10,7 +10,7 @@ import { Button } from "../../components/Button/Button";
 import { SelectField } from "../../components/Input/Input";
 import { safe } from "../settings/model";
 import { readMergeMode, replyProblem, setMergeMode, usePolledRead } from "./cockpit-api";
-import { Note, SettingRow } from "./parts";
+import { Note, ReadNote, SettingRow } from "./parts";
 import { repoLine, sourceWords } from "./WaveSetting";
 import { useOwnerDraft } from "./ProjectSettings";
 
@@ -70,8 +70,7 @@ export function MergeSetting({ api, workspace, pollMs }: { readonly api: StudioB
   const [said, setSaid] = useState<string | null>(null);
   if (merge === undefined || merge.state === "reading") {
     const latest = read.latest;
-    const text = merge !== undefined ? "Reading Loomwright's merge setting…" : latest === undefined || latest.kind === "ok" ? "Reading the merge setting…" : `The merge setting can't be read: ${replyProblem("GET /loomwright/workspaces/:id/merge-mode", latest)}.`;
-    return <SettingRow title="Merging" testId="loomwright-settings-merge-row" status={<Note testId="loomwright-settings-merge-state">{text}</Note>} about={mergeAbout(null)} />;
+    return <SettingRow title="Merging" testId="loomwright-settings-merge-row" status={<ReadNote testId="loomwright-settings-merge-state" latest={merge === undefined ? latest : undefined} reading={merge === undefined ? "Reading the merge setting…" : "Reading Loomwright's merge setting…"} failed="The merge setting can't be read" route={"GET /loomwright/workspaces/:id/merge-mode"} />} about={mergeAbout(null)} />;
   }
   if (merge.state === "absent")
     return (

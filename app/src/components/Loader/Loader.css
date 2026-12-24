@@ -1,0 +1,306 @@
+/* Loader: docs/design/design-system/components/Loader. Colour comes only from tokens.css custom properties.
+   Only `transform` moves, in steps of about 1/20 s: what a loader costs is redraws per second, not how many bars move.
+   `content-visibility` stops the ones scrolled out of sight. `data-loaders` on the root is set by motion.ts. */
+
+/* Nothing for the first 0.2 seconds, so a quick read never flashes a loader. The room is already kept. */
+.ld-area,
+.ld-line,
+.ld-screen {
+  animation: ld-in var(--duration-base) linear 200ms both;
+}
+@keyframes ld-in {
+  from {
+    opacity: 0;
+  }
+}
+
+/* The small loader: a strip of frames behind a square window. */
+.ld {
+  display: inline-block;
+  flex: none;
+  width: 14px;
+  height: 14px;
+  overflow: hidden;
+  vertical-align: middle;
+  content-visibility: auto;
+}
+.ld[data-size="16"] {
+  width: 16px;
+  height: 16px;
+}
+.ld > .ld-film {
+  display: block;
+  width: 2400%;
+  max-width: none;
+  height: 100%;
+  animation: ld-film 1500ms steps(24) 10;
+}
+.ld > .ld-film > svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  fill: currentColor;
+  fill-rule: evenodd;
+  stroke: currentColor;
+  stroke-width: 0.9;
+  stroke-linejoin: round;
+}
+@keyframes ld-film {
+  to {
+    transform: translateX(-100%);
+  }
+}
+
+/* A skeleton's bar: a flat ribbon. A twist passes along it and leaves its other face up, then a second turns it back. */
+.ld-bar {
+  position: relative;
+  display: block;
+  height: 10px;
+  overflow: hidden;
+  border-radius: var(--radius-xs);
+  background: var(--hairline);
+}
+.ld-bar[data-move] {
+  content-visibility: auto;
+}
+.ld-pane {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 100%;
+  transform: translateX(calc(-100% - 14px));
+  animation: ld-turn-back 3s steps(20) 1 both;
+}
+.ld-pane-back {
+  background: color-mix(in srgb, var(--accent) 24%, var(--surface));
+}
+.ld-pane-front {
+  background: var(--hairline);
+  animation-name: ld-turn-front;
+}
+.ld-pane > svg {
+  position: absolute;
+  top: 0;
+  right: -13px;
+  width: 26px;
+  height: 100%;
+  fill: var(--ld-ground, var(--surface));
+}
+.ld-bar[data-move="1"] > .ld-pane {
+  animation-delay: 100ms;
+}
+.ld-bar[data-move="2"] > .ld-pane {
+  animation-delay: 200ms;
+}
+.ld-bar[data-move="3"] > .ld-pane {
+  animation-delay: 300ms;
+}
+@keyframes ld-turn-back {
+  0% {
+    transform: translateX(calc(-100% - 14px));
+  }
+  34%,
+  100% {
+    transform: translateX(14px);
+  }
+}
+@keyframes ld-turn-front {
+  0%,
+  50% {
+    transform: translateX(calc(-100% - 14px));
+  }
+  84%,
+  100% {
+    transform: translateX(14px);
+  }
+}
+
+.ld-area {
+  position: relative;
+}
+.ld-shape {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.ld-shape-item {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: var(--space-2);
+  min-height: 44px;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+}
+.ld-shape[data-shape="cards"] > .ld-shape-item {
+  min-height: 92px;
+}
+.ld-shape[data-shape="text"] {
+  --ld-ground: var(--ground);
+}
+.ld-shape[data-shape="text"] > .ld-shape-item {
+  min-height: 18px;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+
+/* One skeleton moves at a time (Loader.tsx decides which). */
+.ld-area:not([data-moves]) .ld-pane {
+  animation: none;
+}
+
+/* The words of a long wait. */
+.ld-line {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--space-2);
+}
+.ld-line > .ld,
+.ld-wait .ld {
+  color: var(--accent);
+}
+.ld-wait {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+}
+.ld-wait-line {
+  position: sticky;
+  top: var(--space-2);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  width: fit-content;
+  max-width: calc(100% - var(--space-4));
+  margin: var(--space-2) auto 0;
+  padding: var(--space-1) var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-raised);
+  color: var(--ink-secondary);
+  font-family: var(--type-caption-family);
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-line);
+  pointer-events: auto;
+}
+/* A quick re-read is over before this shows. */
+.ld-late {
+  animation: ld-in var(--duration-base) linear 200ms both;
+}
+/* At the right: the page's own trail starts at the left. */
+.ld-late > .ld-wait-line {
+  margin: var(--space-2) var(--space-5) 0 auto;
+}
+.ld-count {
+  font-variant-numeric: tabular-nums;
+}
+.ld-stopped {
+  margin: 0;
+  color: var(--ink-secondary);
+}
+.ld-out {
+  display: inline-flex;
+  gap: var(--space-3);
+}
+.ld-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.ld-link:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+  border-radius: var(--radius-xs);
+}
+.ld-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* The large loader. Only the theme on show names its strip, so only that file is read; leaving the page drops it. */
+.ld-screen {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-3);
+  min-height: min(100%, 60vh);
+  padding: var(--space-8) var(--space-5);
+  color: var(--ink-secondary);
+  text-align: center;
+}
+.ld-screen-text {
+  margin: 0;
+}
+.ld-big {
+  --ld-strip: url("./running-light.webp");
+  --ld-still: url("./running-still-light.webp");
+  display: block;
+  flex: none;
+  width: 96px;
+  height: 96px;
+  overflow: hidden;
+  content-visibility: auto;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .ld-big {
+    --ld-strip: url("./running-dark.webp");
+    --ld-still: url("./running-still-dark.webp");
+  }
+}
+:root[data-theme="dark"] .ld-big {
+  --ld-strip: url("./running-dark.webp");
+  --ld-still: url("./running-still-dark.webp");
+}
+/* 36 frames in 2 seconds: the menu bar glyph's pace, the Dock icon's direction (scripts/loader-frames.py). Eight loops, then still. */
+.ld-strip {
+  display: block;
+  width: 3600%;
+  height: 100%;
+  background: var(--ld-strip) 0 0 / 100% 100% no-repeat;
+  animation: ld-film 2000ms steps(36) 8;
+}
+
+/* Another window is in front, or this one is hidden: freeze. The fade-in is left alone, so the words still arrive. */
+:root[data-loaders="paused"] :is(.ld-film, .ld-pane, .ld-strip) {
+  animation-play-state: paused;
+}
+/* An overloaded Mac: the still picture of the same loader. */
+:root[data-loaders="still"] :is(.ld-film, .ld-pane, .ld-strip) {
+  animation: none;
+}
+:root[data-loaders="still"] .ld-strip {
+  width: 100%;
+  background-image: var(--ld-still);
+}
+@media (prefers-reduced-motion: reduce) {
+  .ld-area,
+  .ld-line,
+  .ld-screen {
+    animation-duration: 1ms;
+  }
+  .ld > .ld-film,
+  .ld-pane,
+  .ld-strip {
+    animation: none;
+  }
+  .ld-strip {
+    width: 100%;
+    background-image: var(--ld-still);
+  }
+}

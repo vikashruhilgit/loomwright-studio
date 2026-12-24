@@ -219,7 +219,9 @@ describe("the states", () => {
     render(<Window api={kernel.fake.bridge} registry={kernel.registry} />);
     const loading = await screen.findByTestId(IDS.loading);
     expect(loading.getAttribute("aria-busy")).toBe("true");
-    expect(within(loading).getByRole("status").textContent).toBe("Loading memory");
+    // Beside the busy region, not in it: assistive tech may hold back what changes inside `aria-busy`.
+    expect(loading.previousElementSibling?.getAttribute("role")).toBe("status");
+    expect(loading.previousElementSibling?.textContent).toBe("Loading memory");
     expect(screen.queryByTestId(IDS.tree)).toBeNull();
     release(ok(treeOf(kernel.files)));
     await screen.findByTestId(IDS.tree);

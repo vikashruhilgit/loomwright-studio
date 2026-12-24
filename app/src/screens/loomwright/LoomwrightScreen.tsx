@@ -23,6 +23,7 @@ import { LaneLimit } from "./LaneLimit";
 import { RunLimit } from "./RunLimit";
 import { SettingList } from "./parts";
 import { UpdateLoomwright } from "./UpdateLoomwright";
+import { EarlierReading, LastReadsProvider } from "./last-reads";
 
 /** `window.location.hash`, kept current. */
 function useHash(): string {
@@ -49,7 +50,15 @@ export interface LoomwrightScreenProps {
   readonly pollMs?: number;
 }
 
-export function LoomwrightScreen({ api, registry = commandRegistry, pollMs = POLL_MS }: LoomwrightScreenProps) {
+export function LoomwrightScreen(props: LoomwrightScreenProps) {
+  return (
+    <LastReadsProvider>
+      <Cockpit {...props} />
+    </LastReadsProvider>
+  );
+}
+
+function Cockpit({ api, registry = commandRegistry, pollMs = POLL_MS }: LoomwrightScreenProps) {
   const route = parseLoomwrightHash(useHash());
   const workspace = route.kind === "workspace" ? route.workspace : null;
   const overview = usePolledRead<LoomwrightOverviewResponse>(workspace === null ? "overview" : "", () => readOverview(api), anyOverviewRunning, pollMs);
@@ -160,7 +169,7 @@ export function LoomwrightScreen({ api, registry = commandRegistry, pollMs = POL
     const latest = page.read.latest;
     const state =
       latest === undefined
-        ? "Reading this workspace…"
+        ? null
         : latest.kind === "unreachable"
           ? "Unknown until the kernel answers."
           : latest.kind === "ok"
@@ -194,6 +203,7 @@ export function LoomwrightScreen({ api, registry = commandRegistry, pollMs = POL
 
   return (
     <section ref={root} className="loomwright" data-testid="screen-loomwright" data-route={route.kind} aria-label="Loomwright">
+      <EarlierReading />
       <div className="loomwright-pad">{content}</div>
     </section>
   );

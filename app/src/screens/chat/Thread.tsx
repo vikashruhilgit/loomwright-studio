@@ -56,6 +56,7 @@ import type { MessagePart } from "./model";
 import { RowStateText } from "./RowState";
 import { useThreadContinuity } from "./ThreadControls";
 import "./chat.css";
+import { Bar, Loading } from "../../components/Loader/Loader";
 
 export const WRIGHT_EMPTY = "Ask Wright anything. It drafts playbooks and crew for you to approve.";
 
@@ -227,14 +228,14 @@ function mergeItems(older: readonly ThreadItem[], current: readonly ThreadItem[]
 
 function Skeleton() {
   return (
-    <div className="chat-skeleton" aria-busy="true" aria-label="Loading the thread" data-testid="chat-loading">
-      {[60, 80, 45].map((w) => (
-        <div key={w} className="chat-skeleton-row">
-          <i className="chat-skeleton-dot" />
-          <i className="chat-skeleton-line" style={{ width: `${w}%` }} />
+    <Loading text="Loading the thread" testId="chat-loading" className="chat-skeleton">
+      {[60, 80, 45].map((w, i) => (
+        <div key={w} className="chat-skeleton-row" aria-hidden="true">
+          <Bar className="chat-skeleton-dot" />
+          <Bar className="chat-skeleton-line" width={`${w}%`} move={i} />
         </div>
       ))}
-    </div>
+    </Loading>
   );
 }
 

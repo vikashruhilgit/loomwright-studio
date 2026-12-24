@@ -574,12 +574,6 @@
   border-radius: var(--radius-md);
   background: var(--surface);
 }
-.schedules-skel i {
-  display: block;
-  height: 10px;
-  border-radius: var(--radius-xs);
-  background: var(--surface-sunken);
-}
 .schedules-skel i:nth-child(2) {
   width: 70%;
 }

@@ -7,7 +7,9 @@ from PIL import Image, ImageDraw, ImageFilter
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from ribbon_geometry import W, THREADS, CORD, frame, L, TONE_SETS
 
-S = 2048                       # render at 2x, downsample to 1024
+# The two knobs scripts/loader-frames.py turns; at their defaults the icon renders exactly as before.
+S = int(os.environ.get("ICON_SIZE", "2048"))           # render at 2x, downsample to 1024 (the tile is drawn for 2048)
+TRAVEL = float(os.environ.get("ICON_TRAVEL", "0"))     # how far the light has run on, as a share of the gap between streaks
 tilt, spin, roll = (float(a) for a in sys.argv[1:4]) if len(sys.argv) > 4 else (0.0, 0.0, 0.0)
 out = sys.argv[4] if len(sys.argv) > 4 else os.path.join(os.path.dirname(__file__), "..", "build", "icon.png")
 
@@ -19,8 +21,8 @@ def rot(tx, ty, tz):
     return Z @ Y @ X
 
 # --- the surface (geometry shared with the brand kit's mark: ribbon_geometry.py)
-t = np.linspace(0, 2 * np.pi, 14000, endpoint=False)[:, None]
-s = np.linspace(-W, W, 300)[None, :]
+t = np.linspace(0, 2 * np.pi, round(14000 * S / 2048), endpoint=False)[:, None]
+s = np.linspace(-W, W, round(300 * S / 2048))[None, :]
 C, T, Wd, Nr = frame(t)
 
 # The ribbon face, made of fine threads laid side by side.
@@ -34,7 +36,7 @@ fibre_face = (0.56 + 0.44 * np.sin(np.pi * (q % 1.0)) ** 0.7) * np.ones_like(t)
 STREAKS = float(os.environ.get("ICON_STREAKS", "3"))   # streaks per thread round the loop
 thread = np.floor(np.clip(q, 0, THREADS - 1e-6))
 phase = (np.sin(thread * 12.9898) * 43758.5453) % 1.0   # a fixed scatter per thread
-f = (STREAKS * t / (2 * np.pi) + phase) % 1.0
+f = (STREAKS * t / (2 * np.pi) + phase - TRAVEL) % 1.0
 TAIL = 0.42
 streak_face = np.where(f > 1 - TAIL, ((f - (1 - TAIL)) / TAIL) ** 3, 0.0) * np.sin(np.pi * (q % 1.0)) ** 2
 
@@ -85,7 +87,7 @@ img[idx] = col[order]; alpha[idx] = 1
 st_img = np.zeros(S * S); st_img[idx] = stk[order]
 img = img.reshape(S, S, 3); alpha = alpha.reshape(S, S)
 # the streaks glow a little past their thread, which sells them as moving light
-glow_l = np.asarray(Image.fromarray((st_img.reshape(S, S) * 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(7)), float) / 255
+glow_l = np.asarray(Image.fromarray((st_img.reshape(S, S) * 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(7 * S / 2048)), float) / 255
 img = np.clip(img + glow_l[..., None] * np.array(TONES["glow"]) * 0.9, 0, 255)
 
 ribbon = Image.fromarray(np.dstack([img, alpha * 255]).astype(np.uint8))

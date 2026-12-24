@@ -145,12 +145,6 @@
   border-radius: var(--radius-md);
   background: var(--surface);
 }
-.pb-skel i {
-  display: block;
-  height: 10px;
-  border-radius: var(--radius-xs);
-  background: var(--surface-sunken);
-}
 .pb-skel i:nth-child(2) {
   width: 70%;
 }

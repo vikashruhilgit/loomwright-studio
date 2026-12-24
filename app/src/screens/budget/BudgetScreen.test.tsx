@@ -299,7 +299,9 @@ describe("the states", () => {
     const loading = await screen.findByTestId(IDS.loading);
     expect(loading.getAttribute("aria-busy")).toBe("true");
     expect(loading.querySelectorAll(".budget-skel")).toHaveLength(4);
-    expect(within(loading).getByRole("status").textContent).toBe("Loading usage");
+    // Beside the busy region, not in it: assistive tech may hold back what changes inside `aria-busy`.
+    expect(loading.previousElementSibling?.getAttribute("role")).toBe("status");
+    expect(loading.previousElementSibling?.textContent).toBe("Loading usage");
     expect(screen.queryByTestId(IDS.dayTable)).toBeNull();
     release(ok(kernel.usage));
     await screen.findByTestId(IDS.dayTable);
@@ -643,6 +645,15 @@ describe("the subscription cap", () => {
 // ---- The latest events and the audit log ---------------------------------------------------------------------------------
 
 describe("latest in the audit log", () => {
+  it("the latest events say a refused first read is refused, instead of loading for ever", async () => {
+    const kernel = createKernel({});
+    kernel.fake.route("GET /audit", () => ({ ok: false, status: 500, body: { error: "store_unreadable" } }));
+    render(view(kernel));
+    const latest = await screen.findByTestId(IDS.latest);
+    await waitFor(() => expect(latest.textContent).toContain("The latest events can't be read right now."));
+    expect(latest.querySelector("[data-loading]")).toBeNull();
+  });
+
   it("shows the three newest events, asked with limit=3", async () => {
     const kernel = await start();
     await waitFor(() => expect(screen.getAllByTestId(IDS.latestCard)).toHaveLength(3));

@@ -8,7 +8,7 @@ import { Button } from "../../components/Button/Button";
 import { safe } from "../settings/model";
 import { replyProblem, send, usePolledRead } from "./cockpit-api";
 import { timeText } from "./model";
-import { About, Note } from "./parts";
+import { About, Note, ReadNote } from "./parts";
 import type { TabProps } from "./ProjectTabs";
 
 export function StandingAnswers({ api, workspace, pollMs }: Pick<TabProps, "api" | "workspace" | "pollMs">) {
@@ -23,7 +23,7 @@ export function StandingAnswers({ api, workspace, pollMs }: Pick<TabProps, "api"
   const list = read.lastOk;
   if (list === undefined) {
     const latest = read.latest;
-    return <Note testId="loomwright-settings-standing-state">{latest === undefined || latest.kind === "ok" ? "Reading the standing answers…" : `The standing answers can't be read: ${replyProblem("GET /standing-answers", latest)}.`}</Note>;
+    return <ReadNote testId="loomwright-settings-standing-state" latest={latest} reading="Reading the standing answers…" failed="The standing answers can't be read" route="GET /standing-answers" shape="rows" count={2} />;
   }
   const live = list.standing_answers.filter((s) => s.revoked_at === null);
   const past = list.standing_answers.filter((s) => s.revoked_at !== null);

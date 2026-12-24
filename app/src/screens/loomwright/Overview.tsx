@@ -48,6 +48,7 @@ import {
 } from "./model";
 import { Chevron, NoMatch, Note, ReportLine, SignalList } from "./parts";
 import { actionLink, automateRunLink, laneLink, lanesLink, workspaceLink } from "./route";
+import { Loading, SkeletonLines } from "../../components/Loader/Loader";
 
 /** A workspace's name: its repo, else the last folder of its path. */
 export function workspaceName(row: Pick<LoomwrightWorkspaceOverview, "repo" | "path">): string {
@@ -492,7 +493,11 @@ export function Overview({ read, refreshing, catching, offline, onRefresh, onCat
   let content;
   if (body === undefined) {
     if (isUnavailable(read)) content = <Note testId="loomwright-overview-state">This kernel runs no Loomwright cockpit, so there is nothing to show.</Note>;
-    else if (latest === undefined) content = <Note testId="loomwright-overview-state">Reading your saved workspaces…</Note>;
+    else if (latest === undefined) content = (
+        <Loading text="Reading your saved workspaces…" testId="loomwright-overview-state">
+          <SkeletonLines shape="cards" count={3} />
+        </Loading>
+      );
     else if (latest.kind === "unreachable") content = <Note testId="loomwright-overview-state">Unknown until the kernel answers.</Note>;
     else if (latest.kind !== "ok") content = <Note testId="loomwright-overview-state">{`Couldn't read the overview: ${failureDetail("GET /loomwright/overview", latest)}.`}</Note>;
   } else if (body.workspaces.length === 0) {

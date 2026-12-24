@@ -19,7 +19,7 @@ import { SelectField } from "../../components/Input/Input";
 import type { Reply } from "../schedules/model";
 import { safe } from "../settings/model";
 import { readActionRun, readAiRouting, readDetect, replyProblem, saveAiRouting, usePolledRead, writeAiRoutingGrant } from "./cockpit-api";
-import { Note, SettingList, SettingPanel, SettingRow } from "./parts";
+import { Note, ReadNote, SettingList, SettingPanel, SettingRow } from "./parts";
 import type { TabProps } from "./ProjectTabs";
 import {
   GROK_OVERHEAD_TOKENS,
@@ -42,6 +42,7 @@ import {
 } from "./ai-routing-model";
 import type { Cell, ProviderLine, RoutingDraft } from "./ai-routing-model";
 import { workspaceLink } from "./route";
+import { Loading, LoadingLine, SkeletonLines } from "../../components/Loader/Loader";
 
 /** What the tab is doing with the owner's last click. */
 interface Busy {
@@ -423,7 +424,7 @@ export function AiRoutingSummaryRow({ api, workspace, pollMs }: { readonly api: 
   const { read } = usePolledRead(`ai-routing:${workspace}`, () => readAiRouting(api, workspace), (r) => r.routing.state === "reading", pollMs);
   const routing = read.lastOk?.routing;
   const text =
-    routing === undefined ? "Reading…" : routing.state === "available" ? routingSummary(routing.status) : routing.state === "reading" ? "Asking Loomwright…" : "Not reported by this Loomwright";
+    routing === undefined ? (read.latest !== undefined && read.latest.kind !== "ok" ? "Can't be read right now" : <LoadingLine text="Reading…" />) : routing.state === "available" ? routingSummary(routing.status) : routing.state === "reading" ? "Asking Loomwright…" : "Not reported by this Loomwright";
   return (
     <SettingRow
       title="AI routing"
@@ -548,9 +549,13 @@ function AiRoutingView({ api, workspace, pollMs }: { readonly api: StudioBridge;
   let body;
   if (routing === undefined) {
     const latest = read.latest;
-    body = <Note testId="loomwright-routing-state">{latest === undefined || latest.kind === "ok" ? "Reading this project's AI routing…" : `The AI routing can't be read: ${replyProblem("GET /loomwright/workspaces/:id/ai-routing", latest)}.`}</Note>;
+    body = <ReadNote testId="loomwright-routing-state" latest={latest} reading="Reading this project's AI routing…" failed="The AI routing can't be read" route="GET /loomwright/workspaces/:id/ai-routing" shape="rows" count={6} onRetry={reload} />;
   } else if (routing.state === "reading") {
-    body = <Note testId="loomwright-routing-state">Asking Loomwright which AI runs each step…</Note>;
+    body = (
+      <Loading text="Asking Loomwright which AI runs each step…" testId="loomwright-routing-state">
+        <SkeletonLines count={6} />
+      </Loading>
+    );
   } else if (routing.state === "absent") {
     body = (
       <p className="loomwright-note" data-testid="loomwright-routing-absent">

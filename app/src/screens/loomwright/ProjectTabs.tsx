@@ -23,6 +23,7 @@ import { RunsTab } from "./RunsTab";
 import { SetupTab } from "./SetupTab";
 import { workspaceLink } from "./route";
 import type { LoomwrightTab } from "./route";
+import { LargeLoader } from "../../components/Loader/Loader";
 
 /** What every tab and the Actions area are given. */
 export interface TabProps {
@@ -69,8 +70,8 @@ export interface ProjectTabsProps extends Omit<TabProps, "data" | "query"> {
   readonly tab: LoomwrightTab;
   /** The workspace read so far; undefined until one lands. */
   readonly data: LoomwrightWorkspaceResponse | undefined;
-  /** Why there is no read, in words (shown in the panel until one lands). */
-  readonly state: string;
+  /** Why there is no read, in words; null while the first one is on its way (the whole panel then shows the large loader). */
+  readonly state: string | null;
 }
 
 /** The mockup's tab marks: live runs, and readiness checks still not ready. */
@@ -140,7 +141,7 @@ export function ProjectTabs({ tab, data, state, ...props }: ProjectTabsProps) {
         />
       </div>
       <section className="loomwright-panel" aria-label={current.label} data-testid={`loomwright-panel-${current.id}`}>
-        {data === undefined ? <Note testId="loomwright-panel-state">{state}</Note> : <current.Component {...props} data={data} query={query} />}
+        {data === undefined ? state === null ? <LargeLoader text="Reading this workspace…" testId="loomwright-panel-state" onRetry={props.reload} /> : <Note testId="loomwright-panel-state">{state}</Note> : <current.Component {...props} data={data} query={query} />}
       </section>
     </div>
   );

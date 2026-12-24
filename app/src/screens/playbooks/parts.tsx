@@ -8,6 +8,8 @@ import { Badge } from "../../components/Badge/Badge";
 import { Button } from "../../components/Button/Button";
 import { Crumb } from "../../shell/Crumb";
 import { APPROVALS_HASH, type RunTone, PLAYBOOKS_TEST_IDS as IDS, isOn, runStatusWord, runTone, safe, setByWord, stateOf, switchName } from "./model";
+import { SkeletonRows } from "../../components/Skeleton";
+import { Loading } from "../../components/Loader/Loader";
 
 /** A line under a view's controls: a refusal, or a status. */
 export interface Notice {
@@ -140,18 +142,12 @@ export function TurnOnNote({ playbook, approval, actions }: TurnOnNoteProps) {
   );
 }
 
-/** The screen's two placeholders: a few skeleton rows at the real row height, never a spinner. */
-export function Skeleton({ rows }: { readonly rows: number }): ReactNode {
+/** The screen's placeholders: a few skeleton rows at the real row height, never a spinner. */
+export function Skeleton({ rows, what, testId }: { readonly rows: number; readonly what: string; readonly testId?: string }): ReactNode {
   return (
-    <div className="pb-skeleton" aria-hidden="true">
-      {Array.from({ length: rows }, (_, i) => (
-        <div className="pb-skel" key={i}>
-          <i />
-          <i />
-          <i />
-        </div>
-      ))}
-    </div>
+    <Loading text={`Loading ${what}`} testId={testId} className="pb-skeleton">
+      <SkeletonRows prefix="pb" rows={rows} />
+    </Loading>
   );
 }
 

@@ -44,6 +44,8 @@ import {
 } from "./model";
 import type { MemoryDraft, Refusal } from "./model";
 import "./memory.css";
+import { Bar, Loading } from "../../components/Loader/Loader";
+import { SkeletonRows } from "../../components/Skeleton";
 
 export const EMPTY_TITLE = "Nothing remembered yet.";
 export const OVERVIEW_TITLE = "Pick a file";
@@ -94,31 +96,16 @@ export function MemoryNoKernel() {
 export function MemoryLoading({ announcement, offline }: { readonly announcement: string; readonly offline: boolean }) {
   return (
     <MemoryFrame state="loading" announcement={announcement} offline={offline}>
-      <div className="memory-split" aria-busy="true" data-testid={IDS.loading}>
+      <Loading text="Loading memory" testId={IDS.loading} className="memory-split">
         <div className="memory-tree">
-          <span className="memory-sr" role="status">
-            Loading memory
-          </span>
-          {[0, 1, 2].map((n) => (
-            <div key={n} className="memory-skel" aria-hidden="true">
-              <i />
-              <i />
-              <i />
-            </div>
-          ))}
+          <SkeletonRows prefix="memory" rows={3} />
         </div>
         <div className="memory-pane">
           <div className="memory-pad">
-            {[0, 1].map((n) => (
-              <div key={n} className="memory-skel" aria-hidden="true">
-                <i />
-                <i />
-                <i />
-              </div>
-            ))}
+            <SkeletonRows prefix="memory" rows={2} from={3} />
           </div>
         </div>
-      </div>
+      </Loading>
     </MemoryFrame>
   );
 }
@@ -391,14 +378,11 @@ export function FileView({ path, dataDir, home, entry, file, readError, offline,
       )}
       {file === undefined ? (
         readError === undefined ? (
-          <div className="memory-skel" aria-busy="true" data-testid={IDS.fileLoading}>
-            <span className="memory-sr" role="status">
-              Loading {printable(path)}
-            </span>
-            <i />
-            <i />
-            <i />
-          </div>
+          <Loading text={`Loading ${printable(path)}`} testId={IDS.fileLoading} className="memory-skel">
+            <Bar move={0} />
+            <Bar />
+            <Bar />
+          </Loading>
         ) : null
       ) : (
         <section className="memory-blk" aria-labelledby="memory-h-body">

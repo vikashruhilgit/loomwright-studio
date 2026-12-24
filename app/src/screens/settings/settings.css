@@ -432,12 +432,6 @@
   border-radius: var(--radius-md);
   background: var(--surface);
 }
-.settings-skel i {
-  display: block;
-  height: 10px;
-  border-radius: var(--radius-xs);
-  background: var(--surface-sunken);
-}
 .settings-skel i:nth-child(2) {
   width: 60%;
 }

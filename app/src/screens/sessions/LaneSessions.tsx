@@ -13,6 +13,7 @@ import { Badge } from "../../components/Badge/Badge";
 import { Button } from "../../components/Button/Button";
 import { printable } from "../approvals/printable";
 import { lanesLink } from "../loomwright/route";
+import { Loading, SkeletonLines } from "../../components/Loader/Loader";
 
 /** How often the lane sessions and an open lane log are read again (ms). */
 export const LANE_SESSIONS_POLL_MS = 10_000;
@@ -178,7 +179,11 @@ export function LaneSessionDetail({ api, row }: { readonly api: StudioBridge; re
         </p>
       )}
       {log === undefined ? (
-        problem === null ? <p className="sessions-note">Reading the lane's stream log…</p> : null
+        problem === null ? (
+          <Loading text="Reading the lane's stream log…" onRetry={() => setTick((n) => n + 1)}>
+            <SkeletonLines shape="text" />
+          </Loading>
+        ) : null
       ) : log.lines.length === 0 ? (
         <p className="sessions-note" data-testid="lane-session-empty">{log.cut ? "No lines of this session in the end of its stream log." : "No lines of this session in its stream log yet."}</p>
       ) : (

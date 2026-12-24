@@ -26,6 +26,7 @@ import { FILTER_ALL, FILTER_UNSETTLED, type ItemRow, NO_FILES, filterKeeps, filt
 import { readPendingApprovals, readRequirements, startRequirementThread } from "./requirements-api";
 import { workspaceLink } from "./route";
 import "./requirements.css";
+import { Loading, SkeletonLines } from "../../components/Loader/Loader";
 
 /** A conversation's state in the list, from its last turn and its pending cards. */
 export function threadState(t: RequirementThreadSummary, waiting: boolean): { readonly words: string; readonly tone: BadgeTone } {
@@ -226,7 +227,13 @@ function RequirementsList({ api, workspace, data: project, pollMs, query = "" }:
   const lists = useMemo(() => itemLists(data ?? NO_FILES, boardOk), [data, boardOk]);
   const latest = polled.read.latest;
   // The files' first read is on its way: rows would say "no file" of every item, so none is drawn yet.
-  if (data === undefined && (latest === undefined || latest.kind === "ok")) return <Note testId="lw-req-state">Reading the project's requirements…</Note>;
+  if (data === undefined && (latest === undefined || latest.kind === "ok")) {
+    return (
+      <Loading text="Reading the project's requirements…" testId="lw-req-state" onRetry={polled.reload}>
+        <SkeletonLines />
+      </Loading>
+    );
+  }
   const filesProblem = data === undefined && latest !== undefined && latest.kind !== "ok" ? replyProblem("GET /loomwright/workspaces/:id/requirements", latest) : null;
 
   const report = reportNamed(project.reports, "backlog");
@@ -361,7 +368,7 @@ function RequirementsList({ api, workspace, data: project, pollMs, query = "" }:
         label="Requirements"
         rows={requirements.rows}
         total={requirements.total}
-        empty={emptyWords(requirements, searching, data === undefined ? "No requirement is listed." : data.meta === null ? "This checkout has no requirement files yet." : `${data.meta.branch} has no requirement files yet.`, "requirement")}
+        empty={emptyWords(requirements, searching, data === undefined ? "No list to show: the requirement files can't be read." : data.meta === null ? "This checkout has no requirement files yet." : `${data.meta.branch} has no requirement files yet.`, "requirement")}
         ctx={withDiscuss}
       />
       <details className="lw-req-more" data-testid="lw-req-proposed" open={proposedOpen}>

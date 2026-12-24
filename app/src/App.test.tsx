@@ -5,7 +5,7 @@
 // "kernel unreachable" band and the "kernel not installed" state with the
 // setup commands, each sidebar entry registered as a palette command, and the shell's own "Keyboard map" command.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { App, SCREENS } from "./App";
 import type { KernelConnectionState, StudioBridge } from "./api/contract";
 import { createCommandRegistry } from "./commands/registry";
@@ -127,5 +127,42 @@ describe("the shell", () => {
     await waitFor(() => expect(screen.getByTestId("screen-keymap")).toBeTruthy());
     expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Keyboard map");
     expect(within(screen.getByTestId("sidebar")).queryByRole("button", { name: /Keyboard map/ })).toBeNull();
+  });
+});
+
+describe("Studio starting (D192)", () => {
+  afterEach(() => vi.useRealTimers());
+
+  /** A kernel whose first answer is held until `release`. */
+  function slowBridge(): { readonly api: StudioBridge; readonly release: (state: KernelConnectionState) => void } {
+    let release: (state: KernelConnectionState) => void = () => undefined;
+    const first = new Promise<KernelConnectionState>((resolve) => (release = resolve));
+    return { api: { ...fakeBridge({ state: "connected", port: 1 }), connection: () => first, request: () => new Promise<never>(() => undefined) }, release: (state) => release(state) };
+  }
+
+  it("shows nothing for a quick start, then the large loader until the kernel's first answer, and not again", async () => {
+    vi.useFakeTimers();
+    const kernel = slowBridge();
+    render(<App api={kernel.api} registry={createCommandRegistry()} />);
+    await act(async () => vi.advanceTimersByTime(150));
+    expect(screen.queryByTestId("studio-starting")).toBeNull();
+    await act(async () => vi.advanceTimersByTime(100));
+    expect(screen.getByTestId("studio-starting").textContent).toContain("Connecting to the kernel…");
+    // The screen is mounted under it, so its own reads are not held up.
+    expect(screen.getByTestId("screen-chat")).toBeTruthy();
+    await act(async () => kernel.release({ state: "unreachable", reason: "connection_failed" }));
+    expect(screen.queryByTestId("studio-starting")).toBeNull();
+    expect(screen.getByTestId("kernel-unreachable-band")).toBeTruthy();
+    await act(async () => vi.advanceTimersByTime(5_000));
+    expect(screen.queryByTestId("studio-starting")).toBeNull();
+  });
+
+  it("lets the owner stop waiting", async () => {
+    vi.useFakeTimers();
+    render(<App api={slowBridge().api} registry={createCommandRegistry()} />);
+    await act(async () => vi.advanceTimersByTime(250));
+    await act(async () => vi.advanceTimersByTime(15_000));
+    fireEvent.click(within(screen.getByTestId("studio-starting")).getByRole("button", { name: "Stop waiting" }));
+    expect(screen.queryByTestId("studio-starting")).toBeNull();
   });
 });

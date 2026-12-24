@@ -275,7 +275,7 @@ describe("the overview", () => {
     const fake = fakeBridge();
     fake.route("GET /loomwright/overview", () => ({ ok: false, status: 503, body: { error: "cockpit_unavailable", message: "no engine" } }));
     render(<LoomwrightScreen api={fake.bridge} registry={createCommandRegistry()} pollMs={10} />);
-    expect((await screen.findByTestId("loomwright-overview-state")).textContent).toBe("This kernel runs no Loomwright cockpit, so there is nothing to show.");
+    expect((await screen.findByText("This kernel runs no Loomwright cockpit, so there is nothing to show.")).getAttribute("data-testid")).toBe("loomwright-overview-state");
   });
 
   it("with no saved workspace, links straight to Settings → Workspaces", async () => {

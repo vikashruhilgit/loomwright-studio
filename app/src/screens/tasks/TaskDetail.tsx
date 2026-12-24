@@ -30,6 +30,7 @@ import type { SessionTitles } from "./model";
 import { OpenApprovalButton, TicketWaitingBand, ticketFacts } from "./TicketPrCard";
 import type { OpenCard } from "./useOpenCard";
 import { CopyButton } from "../../components/CopyValue/CopyValue";
+import { Loading, SkeletonLines } from "../../components/Loader/Loader";
 
 export interface TaskDetailProps {
   readonly item: TaskBoardItem;
@@ -184,7 +185,13 @@ export function TaskDetail({ item, card, now, offline, avatar, avatarState, appr
         <div className="tasks-history" data-testid="task-history">
           <div className="tasks-history-head">History · {history === undefined ? "…" : events.length}</div>
           {history === undefined ? (
-            <p className="tasks-note">{card.historyError === undefined ? "Reading this card's history…" : "No history has been read."}</p>
+            card.historyError === undefined ? (
+              <Loading text="Reading this card's history…">
+                <SkeletonLines shape="text" />
+              </Loading>
+            ) : (
+              <p className="tasks-note">No history has been read.</p>
+            )
           ) : events.length === 0 ? (
             <p className="tasks-note">No events are recorded for this card.</p>
           ) : (

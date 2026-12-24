@@ -70,6 +70,7 @@ import {
 import { SessionOutputReader } from "./output";
 import type { OutputSnapshot } from "./output";
 import "./sessions.css";
+import { LoadingLine } from "../../components/Loader/Loader";
 
 const SESSION_ROUTE = /^#\/sessions\/([1-9][0-9]{0,15})$/;
 
@@ -1042,9 +1043,7 @@ function SessionDetail({ row, control, output, lines, abandonable, abandonDisabl
         </p>
       )}
       {!output.loaded && output.error === undefined ? (
-        <p className="sessions-note" data-testid="session-output-reading">
-          Reading this session's output…
-        </p>
+        <LoadingLine text="Reading this session's output…" testId="session-output-reading" className="sessions-note" onRetry={onReadAgain} />
       ) : null}
       {/* Keyed by session: StreamingLog's follow state is one session's. `data-output="unread"` hides its
           "No output" until a read has answered (sessions.css), so loading and a failed read never look empty;
