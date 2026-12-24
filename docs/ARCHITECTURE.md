@@ -1,6 +1,6 @@
 # Architecture
 
-Status: design, pre-code. Decisions referenced as D# are in `DECISIONS.md`. Q# refers to the probe-numbered technical items in `OPEN_QUESTIONS.md` (probe pN): Q1 bundled binary, Q2 subscription auth, Q3 usage reporting, Q4 plugin loading and auth isolation, Q5 session lifecycle, Q6 cap signal.
+Status: design, pre-code. Decisions referenced as D# are in `decisions/D#.md` (see `DECISIONS.md`). Q# refers to the probe-numbered technical items in `OPEN_QUESTIONS.md` (probe pN): Q1 bundled binary, Q2 subscription auth, Q3 usage reporting, Q4 plugin loading and auth isolation, Q5 session lifecycle, Q6 cap signal.
 
 ## Three layers
 

@@ -10,7 +10,7 @@ import { realpathSync } from "node:fs";
 import { basename, dirname, join, resolve, sep } from "node:path";
 
 /**
- * The protected locations, relative to the home dir (D31, `docs/DECISIONS.md`):
+ * The protected locations, relative to the home dir (D31, `docs/decisions/D31.md`):
  * `~/Documents`, `~/Desktop`, `~/Downloads` and iCloud Drive
  * (`~/Library/Mobile Documents`). The ONE list: the install-target check and
  * the session `cwd` check both read it.
