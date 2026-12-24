@@ -235,6 +235,38 @@ describe("the Edit form (D198)", () => {
     expect(persona.value).toBe("Mine.");
   });
 
+  it("keeps an undo that is all the owner did while it saved", async () => {
+    const s = await openEdit();
+    const answer = slowSave(s, { ...OPENED, version: "v2", values: { ...VALUES, persona: "Mine." } });
+    set("Persona", "Mine.");
+    fireEvent.click(button("Save"));
+    fireEvent.click(button("Undo Persona"));
+    await answer();
+    await waitFor(() => expect(rows()).toEqual(["PersonaUndonew wording"]));
+    expect((screen.getByLabelText("Persona") as HTMLTextAreaElement).value).toBe("Plain and brief.");
+    // Undoing that too leaves nothing unsaved, and the line says no more than that.
+    fireEvent.click(button("Undo Persona"));
+    expect((screen.getByLabelText("Persona") as HTMLTextAreaElement).value).toBe("Mine.");
+    expect(screen.getByTestId("team-edit-done").textContent).toBe("Saved 1 change.");
+  });
+
+  it("never calls the owner's own saved text a change made elsewhere, even when reading it back failed", async () => {
+    const s = await openEdit();
+    const answer = slowSave(s, { ...OPENED, version: "v2", values: { ...VALUES, persona: "Mine." } });
+    s.fake.route("GET /agents/:id/edit", () => refuse({ error: "settings_invalid", message: "not JSON" }));
+    set("Persona", "Mine.");
+    fireEvent.click(button("Save"));
+    set("Persona", "Mine. More.");
+    await answer();
+    expect((await screen.findByText(/not JSON/)).textContent).toContain("Saved 1 change.");
+    s.fake.route("GET /agents/:id/edit", () => ok(s.opened));
+    fireEvent.click(button("Try again"));
+    fireEvent.click(await screen.findByRole("button", { name: "Load the new settings" }));
+    await waitFor(() => expect(screen.queryByTestId("team-edit-stale")).toBeNull());
+    expect(rows()).toEqual(["PersonaUndonew wording"]);
+    expect(screen.queryByTestId("team-change-elsewhere")).toBeNull();
+  });
+
   it("keeps the changes when the owner leaves and comes back, and opens again once a save sent before that lands", async () => {
     const stop = navigation.install();
     try {

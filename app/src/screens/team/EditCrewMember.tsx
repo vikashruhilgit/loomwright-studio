@@ -145,11 +145,11 @@ export function EditCrewMember({ api, agent, onCancel: leave, onSaved }: EditCre
   const saved = useSavedWorkspaces(api);
 
   /**
-   * Read the member as it is now. `keep` lays the owner's changes over it, those since `sent` when it was just saved;
-   * without `keep` a draft with changes is only checked. False when it couldn't be read.
+   * Read the member as it is now. `keep` lays the owner's changes over it; without, a draft with changes is only
+   * checked. False when it couldn't be read.
    */
   const read = useCallback(
-    async (keep: boolean, sent?: CharterForm): Promise<boolean> => {
+    async (keep: boolean): Promise<boolean> => {
       const outcome = await fetchAgentEdit(api, agent.id);
       if (!here.current) return false;
       if (!outcome.ok) {
@@ -159,11 +159,13 @@ export function EditCrewMember({ api, agent, onCancel: leave, onSaved }: EditCre
       setFailed(undefined);
       const now = held.current;
       const fresh = openedDraft(outcome.body);
-      if (now === null || !touched(now)) setDraft(fresh);
-      else if (keep) {
-        const over = rebase(sent ?? now.was, now.now, fresh.was);
+      if (now === null || !touched(now)) {
+        setDraft(fresh);
+        setStale(undefined);
+      } else if (keep) {
+        const over = rebase(now.was, now.now, fresh.was);
         // Text both sides changed stays flagged until the owner's own is undone, through another reload too.
-        setDraft({ ...fresh, now: over.form, elsewhere: sent === undefined ? { ...now.elsewhere, ...over.elsewhere } : over.elsewhere });
+        setDraft({ ...fresh, now: over.form, elsewhere: { ...now.elsewhere, ...over.elsewhere } });
       } else setStale(now.opened.version === fresh.opened.version ? undefined : "return");
       if (keep) setStale(undefined);
       return true;
@@ -184,7 +186,12 @@ export function EditCrewMember({ api, agent, onCancel: leave, onSaved }: EditCre
   }, [loaded]);
 
   /** Read again from a button that goes once it worked, so focus moves to the heading. */
-  const readFrom = (keep: boolean): void => void read(keep).then((ok) => (ok ? headingRef.current?.focus() : undefined));
+  const readFrom = (keep: boolean): void =>
+    void read(keep).then((ok) => {
+      const at = document.activeElement;
+      // Not when the owner has moved into a field meanwhile.
+      if (ok && (at === null || at === document.body || at instanceof HTMLButtonElement)) headingRef.current?.focus();
+    });
   // A save refused as changed turns Save off: focus that was on it moves to what to do next.
   const loadButton = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -231,13 +238,14 @@ export function EditCrewMember({ api, agent, onCancel: leave, onSaved }: EditCre
       if (outcome.kind === "saved") {
         const shownName = lead ? name : draft.now.displayName.trim();
         const when = changes.every((c) => ["displayName", "shape", "hue"].includes(c.key)) ? "" : ` ${whenText(shownName, changes, running)}`;
-        // Typing done while it saved is not in it: that stays, over what is saved now.
-        if (here.current && held.current !== null && held.current.now !== draft.now) {
-          setDone(`Saved ${plural(changes.length, "change")}. What you changed since is not saved yet.`);
-          await read(true, fitted);
+        // Typing done while it saved is not in it. That stays, as a change from what is saved now.
+        const typed = held.current !== null && held.current.now !== draft.now;
+        setDraft((d) => (d === null || d.now === draft.now ? null : { ...d, was: fitted, elsewhere: {} }));
+        if (here.current && typed) {
+          setDone(`Saved ${plural(changes.length, "change")}.`);
+          await read(true);
           return;
         }
-        setDraft((d) => (d?.now === draft.now ? null : d));
         if (here.current) onSaved(`Saved ${plural(changes.length, "change")}.${when}`);
       } else if (outcome.kind === "confirm") setAsk(outcome);
       else if (outcome.kind === "changed") setStale("save");
@@ -455,7 +463,7 @@ export function EditCrewMember({ api, agent, onCancel: leave, onSaved }: EditCre
             </div>
           ) : failed !== undefined ? (
             <div className="crew-err" role="alert">
-              {failed}
+              {done} {failed}
               <div>
                 <Button size="row" onClick={() => readFrom(false)}>
                   Try again
@@ -470,6 +478,7 @@ export function EditCrewMember({ api, agent, onCancel: leave, onSaved }: EditCre
           ) : done !== undefined ? (
             <p className="crew-side-note" role="status" data-testid="team-edit-done">
               {done}
+              {changes.length === 0 ? null : " What you changed since is not saved yet."}
             </p>
           ) : more ? (
             <p className="crew-side-note">You confirm what it gains before it saves.</p>
