@@ -7,7 +7,7 @@ import { safe } from "../settings/model";
 import { readRunMetrics, replyProblem, usePolledRead } from "./cockpit-api";
 import { timeText } from "./model";
 import type { TabProps } from "./ProjectTabs";
-import { Note } from "./parts";
+import { ReadNote } from "./parts";
 
 /** The figures change slowly: read once a minute while the page is open. */
 export const RUN_METRICS_POLL_MS = 60_000;
@@ -56,13 +56,7 @@ export function RunMetrics({ api, workspace, runId }: { readonly api: TabProps["
     <>
       <h4 className="loomwright-label">How fast this run goes</h4>
       {body === undefined ? (
-        <Note testId="loomwright-run-metrics-state">
-          {read.latest === undefined
-            ? "Reading this run's figures…"
-            : read.latest.kind === "ok"
-              ? ""
-              : `This run's figures can't be read: ${replyProblem("GET /loomwright/workspaces/:id/automate-runs/:run_id/metrics", read.latest)}.`}
-        </Note>
+        <ReadNote testId="loomwright-run-metrics-state" latest={read.latest} reading="Reading this run's figures…" failed="This run's figures can't be read" route="GET /loomwright/workspaces/:id/automate-runs/:run_id/metrics" />
       ) : (
         <ul className="loomwright-items" aria-label={`How fast ${safe(runId)} goes`} data-testid="loomwright-run-metrics">
           {body.metrics.map((m) => (

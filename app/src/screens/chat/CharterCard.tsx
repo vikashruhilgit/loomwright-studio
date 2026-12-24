@@ -41,6 +41,7 @@ import { MCP_KIND_LABELS } from "../team/model";
 import { Refusal, approvalChanges, useCardAction } from "./cardActions";
 import { navigate, write } from "./model";
 import "./chat.css";
+import { LoadingLine } from "../../components/Loader/Loader";
 
 /** The older version's line: "<member> · v<k> · Replaced by v<k+1> · <what changed>". */
 export const REPLACED_BY = "Replaced by";
@@ -214,7 +215,7 @@ export function TrackerPanel({ api, kind, member, grant, onToggle, verb, disable
   };
   let body;
   if (connection.status === "loading") {
-    body = <p className="charter-wsq-note" role="status">Reading {label}'s tools…</p>;
+    body = <LoadingLine text={`Reading ${label}'s tools…`} className="charter-wsq-note" />;
   } else if (connection.status === "error") {
     body = (
       <>

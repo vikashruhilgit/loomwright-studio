@@ -17,6 +17,7 @@ import { formatHomePath } from "../../shell/home-path";
 import { useHomeDir } from "../../shell/useHomeDir";
 import { DISK_LIMITS, DISK_POLL_MS, DISK_TEST_IDS as IDS, KIND_WORDS, SAFETY_WORDS, UNMEASURED_TEXT, cleanOutcomeText, safetyTone, stampText } from "./disk-model";
 import { formatMb } from "./model";
+import { Loading, SkeletonLines } from "../../components/Loader/Loader";
 
 async function ask<T>(api: StudioBridge, req: Parameters<StudioBridge["request"]>[0]): Promise<ApiResult<T> | undefined> {
   try {
@@ -386,7 +387,11 @@ export function DiskScreen({ api, pollMs, now = Date.now }: DiskScreenProps) {
       )}
       <div className="health-body">
         <Composition disk={disk} sections={data?.sections ?? []} />
-        {data === undefined ? (problem === undefined ? <p className="health-detail">Reading what the kernel last measured…</p> : null) : null}
+        {data === undefined && problem === undefined ? (
+          <Loading text="Reading what the kernel last measured…" onRetry={refetch}>
+            <SkeletonLines shape="cards" count={3} />
+          </Loading>
+        ) : null}
         {data?.sections.map((s) => (
           <SectionBlock key={s.id} api={api} section={s} measuring={data.measuring.includes(s.id)} nowMs={nowMs} home={home} onMeasure={() => measure(s.id)} onAsked={refetch} />
         ))}

@@ -14,7 +14,7 @@ import { SelectField } from "../../components/Input/Input";
 import { safe } from "../settings/model";
 import { readMachineWatch, replyProblem, send, setMachineWatch, usePolledRead } from "./cockpit-api";
 import { timeText } from "./model";
-import { Note, SettingRow } from "./parts";
+import { Note, ReadNote, SettingRow } from "./parts";
 import { useDraft } from "../../shell/navigation";
 
 /** The tool as the owner reads it: its short name. */
@@ -117,7 +117,7 @@ export function MachineWatch({ api, pollMs }: { readonly api: StudioBridge; read
   if (view === undefined) {
     const latest = read.latest;
     return (
-      <SettingRow title="Watch this machine" testId="loomwright-watch" status={<Note testId="loomwright-watch-state">{latest === undefined || latest.kind === "ok" ? "Reading the machine watch…" : `The machine watch can't be read: ${replyProblem("GET /loomwright/machine-watch", latest)}.`}</Note>} about={help(undefined)} />
+      <SettingRow title="Watch this machine" testId="loomwright-watch" status={<ReadNote testId="loomwright-watch-state" latest={latest} reading="Reading the machine watch…" failed="The machine watch can't be read" route="GET /loomwright/machine-watch" />} about={help(undefined)} />
     );
   }
   // Wright is never the watcher (the kernel refuses it); every other crew member is offered and the kernel checks it.

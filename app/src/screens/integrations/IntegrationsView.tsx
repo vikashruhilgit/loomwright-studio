@@ -93,6 +93,7 @@ import {
 } from "./model";
 import { AppsPageLink, CheckGlyph, ExternalLink, GitHubMark, GrantSection, RepoGlyph, WarnGlyph } from "./parts";
 import "./integrations.css";
+import { Bar, Loading } from "../../components/Loader/Loader";
 import { useKept } from "../../shell/navigation";
 
 // ---- Data ------------------------------------------------------------------------------------------
@@ -279,14 +280,11 @@ function EmptyDetail({
 function UnknownDetail({ loading }: { readonly loading: boolean }) {
   if (loading) {
     return (
-      <div className="integrations-detail" data-testid={IDS.loading} aria-busy="true">
-        <p className="integrations-sr-only" role="status">
-          Reading the connectors…
-        </p>
-        <span className="integrations-skel integrations-skel-title" aria-hidden="true" />
-        <span className="integrations-skel" aria-hidden="true" />
-        <span className="integrations-skel integrations-skel-short" aria-hidden="true" />
-      </div>
+      <Loading text="Reading the connectors…" testId={IDS.loading} className="integrations-detail">
+        <Bar className="integrations-skel integrations-skel-title" />
+        <Bar className="integrations-skel" move={0} />
+        <Bar className="integrations-skel integrations-skel-short" />
+      </Loading>
     );
   }
   return (

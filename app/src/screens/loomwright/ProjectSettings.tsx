@@ -56,7 +56,7 @@ import { safe } from "../settings/model";
 import { type Reply } from "../schedules/model";
 import { readManager, readManagerAnswers, readOverlapPolicy, readQuestionSettings, replyProblem, saveOverlapPolicy, saveQuestionSettings, send, setManager, usePolledRead, type PolledRead } from "./cockpit-api";
 import { timeText } from "./model";
-import { About, Note, SettingList, SettingPanel, SettingRow } from "./parts";
+import { About, Note, ReadNote, SettingList, SettingPanel, SettingRow } from "./parts";
 import { AiRoutingSummaryRow } from "./AiRoutingTab";
 import type { TabProps } from "./ProjectTabs";
 import { MergeSetting } from "./MergeSetting";
@@ -161,7 +161,7 @@ function ManagerPicker({ api, workspace, pollMs }: Pick<TabProps, "api" | "works
   };
   if (manager.read.lastOk === undefined) {
     const latest = manager.read.latest;
-    return <SettingRow title="Manager" testId="loomwright-settings-manager-row" status={<Note testId="loomwright-settings-manager-state">{latest === undefined || latest.kind === "ok" ? "Reading the Manager…" : `The Manager can't be read: ${replyProblem("GET /loomwright/workspaces/:id/manager", latest)}.`}</Note>} about={MANAGER_ABOUT} />;
+    return <SettingRow title="Manager" testId="loomwright-settings-manager-row" status={<ReadNote testId="loomwright-settings-manager-state" latest={latest} reading="Reading the Manager…" failed="The Manager can't be read" route="GET /loomwright/workspaces/:id/manager" />} about={MANAGER_ABOUT} />;
   }
   const stored = current ?? NO_MANAGER;
   const choice = picked !== null && (picked === NO_MANAGER || crew.some((a) => a.id === picked)) ? picked : stored;
@@ -279,7 +279,7 @@ function QuestionSettings({ api, workspace, pollMs }: Pick<TabProps, "api" | "wo
   const [saved, setSaved] = useState(false);
   if (settings === undefined) {
     const latest = read.latest;
-    return <Note testId="loomwright-settings-questions-state">{latest === undefined || latest.kind === "ok" ? "Reading the question settings…" : `The question settings can't be read: ${replyProblem("GET /loomwright/workspaces/:id/manager/questions", latest)}.`}</Note>;
+    return <ReadNote testId="loomwright-settings-questions-state" latest={latest} reading="Reading the question settings…" failed="The question settings can't be read" route="GET /loomwright/workspaces/:id/manager/questions" shape="text" count={3} />;
   }
   // What the form shows: the owner's edit, else what the kernel holds.
   const { kinds, auto } = form.draft ?? { kinds: new Set(settings.allowed_kinds.map((k) => k.kind)), auto: settings.auto_mode === true };
@@ -437,7 +437,7 @@ function Answers({ api, workspace, pollMs }: Pick<TabProps, "api" | "workspace" 
   const body = read.lastOk;
   if (body === undefined) {
     const latest = read.latest;
-    return <Note testId="loomwright-settings-answers-state">{latest === undefined || latest.kind === "ok" ? "Reading the Manager's answers…" : `The Manager's answers can't be read: ${replyProblem("GET /loomwright/workspaces/:id/manager/answers", latest)}.`}</Note>;
+    return <ReadNote testId="loomwright-settings-answers-state" latest={latest} reading="Reading the Manager's answers…" failed="The Manager's answers can't be read" route="GET /loomwright/workspaces/:id/manager/answers" shape="rows" count={3} />;
   }
   if (body.answers.length === 0) return <Note testId="loomwright-settings-answers-none">The Manager has answered no question in this project.</Note>;
   return (
@@ -501,7 +501,7 @@ function MergeOverlapSettings({ api, workspace, pollMs }: Pick<TabProps, "api" |
   const title = "Merge overlaps a live lane";
   if (body === undefined) {
     const latest = read.latest;
-    return <SettingRow title={title} testId="loomwright-settings-overlap-row" status={<Note testId="loomwright-settings-overlap-state">{latest === undefined || latest.kind === "ok" ? "Reading the merge-overlap setting…" : `The merge-overlap setting can't be read: ${replyProblem("GET /loomwright/workspaces/:id/merge-overlap/policy", latest)}.`}</Note>} about={overlapAbout(null)} />;
+    return <SettingRow title={title} testId="loomwright-settings-overlap-row" status={<ReadNote testId="loomwright-settings-overlap-state" latest={latest} reading="Reading the merge-overlap setting…" failed="The merge-overlap setting can't be read" route="GET /loomwright/workspaces/:id/merge-overlap/policy" />} about={overlapAbout(null)} />;
   }
   if (!body.supported) return <SettingRow title={title} testId="loomwright-settings-overlap-row" status={<Note testId="loomwright-settings-overlap-unsupported">{safe(body.why ?? "This Loomwright doesn't check merges against lanes; update Loomwright.")}</Note>} />;
   const policy = body.policy;

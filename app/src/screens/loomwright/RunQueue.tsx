@@ -33,7 +33,7 @@ import { waitingWords } from "./PageStart";
 import type { PlanRunCalls } from "./PlanRunStatus";
 import type { PlanRunReads } from "./planRun";
 import { QueueRuns } from "./QueueRuns";
-import { Note } from "./parts";
+import { Note, ReadNote } from "./parts";
 import type { TabProps } from "./ProjectTabs";
 import { RUN_LIMIT_LINK, runLimitLine } from "./RunLimit";
 import { ClippedValue, CopyButton } from "../../components/CopyValue/CopyValue";
@@ -212,7 +212,7 @@ export function RunQueueTab(props: TabProps) {
           </p>
         )}
         {view === undefined ? (
-          <Note testId="loomwright-queue-state">{read.latest === undefined || read.latest.kind === "ok" ? "Reading the run queue…" : `The run queue can't be read: ${replyProblem("GET /automate/run-queue", read.latest)}.`}</Note>
+          <ReadNote testId="loomwright-queue-state" latest={read.latest} reading="Reading the run queue…" failed="The run queue can't be read" route="GET /automate/run-queue" shape="rows" count={3} onRetry={reload} />
         ) : (
           <>
             {read.latest !== undefined && read.latest.kind !== "ok" ? <Note testId="loomwright-queue-stale">{`The last read failed (${replyProblem("GET /automate/run-queue", read.latest)}); this is the earlier good one.`}</Note> : null}

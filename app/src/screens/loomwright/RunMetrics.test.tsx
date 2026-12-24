@@ -48,6 +48,6 @@ describe("RunMetrics", () => {
   it("says when the figures can't be read", async () => {
     const fake = fakeBridge();
     render(<RunMetrics api={fake.bridge} workspace={1} runId={RUN} />);
-    expect((await screen.findByTestId("loomwright-run-metrics-state")).textContent).toMatch(/^This run's figures can't be read: /);
+    expect((await screen.findByText(/^This run's figures can't be read: /)).getAttribute("data-testid")).toBe("loomwright-run-metrics-state");
   });
 });

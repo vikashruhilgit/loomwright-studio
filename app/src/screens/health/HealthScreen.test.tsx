@@ -218,7 +218,7 @@ describe("System health", () => {
     });
     render(<HealthScreen api={fake.bridge} pollMs={5_000} />);
     await settle(11_000);
-    expect(screen.getByTestId(IDS.source).textContent).toBe("Reading the machine…");
+    expect(screen.getByTestId("health-loading").textContent).toContain("Reading the machine…");
     expect(fake.requestsTo("GET /health")).toHaveLength(1);
     await settle(1_000);
     // The first answer is shown, not thrown away because two polls came while it was out.

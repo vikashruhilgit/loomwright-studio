@@ -17,6 +17,7 @@ import { buildChatCommands } from "./commands";
 import { openThreadSnapshot, subscribeOpenThread } from "./continuity";
 import { WRIGHT, agentAvatarState, hashAgent, navigate, readSeen, requestComposerFocus, resolveBridge, seenSnapshot, specialists, subscribeSeen, threadHash } from "./model";
 import "./chat.css";
+import { LoadingLine } from "../../components/Loader/Loader";
 
 export interface CrewSectionProps {
   /** Defaults to `window.api`, else an inert bridge. */
@@ -97,7 +98,13 @@ export function CrewSection({ api: apiProp, registry = commandRegistry }: CrewSe
         Crew
       </h2>
       {crew.length === 0 ? (
-        <p className="nav-empty">{CREW_EMPTY_TEXT}</p>
+        roster !== undefined ? (
+          <p className="nav-empty">{CREW_EMPTY_TEXT}</p>
+        ) : agents?.error !== undefined ? (
+          <p className="nav-empty">The crew can't be read right now.</p>
+        ) : (
+          <LoadingLine text="Reading the crew…" className="nav-empty" />
+        )
       ) : (
         <ul className="chat-crew" aria-label="Crew">
           {rows.map((agent, index) => {

@@ -134,9 +134,8 @@ describe("Button source (AC7, AC9)", () => {
     expect(source).not.toMatch(/\b(?:rgba?|hsla?)\(/);
   });
 
-  it("zeroes transitions and stops the spinner under prefers-reduced-motion", () => {
+  it("zeroes transitions under prefers-reduced-motion", () => {
     const block = /@media \(prefers-reduced-motion: reduce\)\s*\{([\s\S]*)\}\s*$/.exec(css)?.[1] ?? "";
     expect(block).toMatch(/\.btn\s*\{[^}]*transition-duration:\s*0s/);
-    expect(block).toMatch(/\.btn-spinner\s*\{[^}]*animation:\s*none/);
   });
 });

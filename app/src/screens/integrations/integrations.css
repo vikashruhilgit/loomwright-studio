@@ -384,14 +384,15 @@
   color: var(--ink-secondary);
 }
 
-.integrations-skel {
-  display: block;
-  height: 10px;
-  width: 80%;
-  border-radius: var(--radius-xs);
-  background: var(--surface-sunken);
+.integrations-loading {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
 }
-.integrations-skel-title {
+.integrations-skel {
+  width: 80%;
+}
+.integrations-skel.integrations-skel-title {
   height: 20px;
   width: 40%;
 }

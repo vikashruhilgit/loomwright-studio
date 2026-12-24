@@ -135,6 +135,19 @@ describe("RunsTab", () => {
     await screen.findByText("backlog the cockpit");
   });
 
+  it("while the runs are read, says so with a skeleton and never that none is live; a refused read doesn't say it either", async () => {
+    let answer: (r: ReturnType<typeof ok>) => void = () => undefined;
+    const fake = fakeBridge();
+    fake.route("GET /loomwright/workspaces/:id/automate-runs", () => new Promise((resolve) => (answer = resolve as typeof answer)));
+    render(<RunsTab api={fake.bridge} workspace={5} data={workspace(5)} reload={() => undefined} action={null} args={{}} pollMs={10_000} />);
+    const state = screen.getByTestId("loomwright-automate-runs-state");
+    expect(state.querySelectorAll(".ld-bar[data-move]")).toHaveLength(4);
+    expect(screen.queryByTestId("loomwright-runs-idle")).toBeNull();
+    await act(async () => answer({ ok: false, status: 500, body: { error: "store_unreadable" } } as never));
+    expect(screen.getByTestId("loomwright-automate-runs-state").textContent).toContain("can't be read right now");
+    expect(screen.queryByTestId("loomwright-runs-idle")).toBeNull();
+  });
+
   it("says when there are no runs, and why when the read is refused", async () => {
     mount(() => page([]));
     expect((await screen.findByTestId("loomwright-runs-done-none")).textContent).toBe("No run has finished in this project yet.");

@@ -124,7 +124,7 @@ describe("List rows (AC1)", () => {
     expect(ruleBody(css, ".list-unread")).toMatch(/background:\s*var\(--accent\)/);
   });
 
-  it("loading renders skeleton rows on surface-sunken at the real row heights, never a spinner", () => {
+  it("loading renders skeleton rows at the real row heights, drawn with the shared bars, never a spinner", () => {
     const { container } = render(<List label="Sessions" items={dataItems} loading skeletonRows={4} />);
     const root = container.querySelector(".list");
     expect(root?.getAttribute("aria-busy")).toBe("true");
@@ -132,9 +132,9 @@ describe("List rows (AC1)", () => {
     expect(screen.queryByRole("listbox")).toBeNull();
     expect(screen.queryByRole("option")).toBeNull();
     expect(container.querySelector(".list-skeleton")?.closest("[aria-hidden='true']")).toBeTruthy();
-    // Skeletons are static: List.css declares no animation at all.
+    // The bars' colour and motion are the loading system's: List.css declares no animation of its own.
     expect(css).not.toMatch(/@keyframes|animation/);
-    expect(ruleBody(css, ".list-skeleton i")).toMatch(/background:\s*var\(--surface-sunken\)/);
+    expect(container.querySelectorAll(".list-skeleton i:not(.ld-bar)")).toHaveLength(0);
     expect(ruleBody(css, ".list-skeleton")).toMatch(/height:\s*44px/);
     expect(ruleBody(css, '.list-skeleton[data-kind="nav"]')).toMatch(/height:\s*var\(--row-height\)/);
   });

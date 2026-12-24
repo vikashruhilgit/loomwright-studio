@@ -10,7 +10,7 @@ import { Button } from "../../components/Button/Button";
 import { TextField } from "../../components/Input/Input";
 import { safe } from "../settings/model";
 import { readRunQueue, replyProblem, setRunLimit, usePolledRead } from "./cockpit-api";
-import { Note, SettingRow } from "./parts";
+import { ReadNote, SettingRow } from "./parts";
 import { useOwnerDraft, wholeOrEmpty } from "./ProjectSettings";
 
 /** The run limit's bounds (`PUT /automate/run-queue/limit`). */
@@ -58,7 +58,7 @@ export function RunLimit({ api, pollMs }: { readonly api: StudioBridge; readonly
   if (view === undefined || limit === undefined) {
     const latest = read.latest;
     return (
-      <SettingRow id="run-limit" title="Runs at once" testId="loomwright-run-limit" status={<Note testId="loomwright-run-limit-state">{latest === undefined || latest.kind === "ok" ? "Reading the run limit…" : `The run limit can't be read: ${replyProblem("GET /automate/run-queue", latest)}.`}</Note>} about={about} />
+      <SettingRow id="run-limit" title="Runs at once" testId="loomwright-run-limit" status={<ReadNote testId="loomwright-run-limit-state" latest={latest} reading="Reading the run limit…" failed="The run limit can't be read" route="GET /automate/run-queue" />} about={about} />
     );
   }
   const stored = limit.runs_at_once === null ? "" : String(limit.runs_at_once);
