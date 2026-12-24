@@ -13,6 +13,9 @@ import type {
   LoomwrightReportState,
   LoomwrightWorkspaceResponse,
   PausedRunView,
+  RequirementFacts,
+  RequirementFile,
+  RequirementsResponse,
   RunQueueResponse,
 } from "../../src/api/contract";
 import { cannedStatus } from "../fixture-kernel";
@@ -208,6 +211,44 @@ function runHas(run: LoomwrightAutomateRun, q: string): boolean {
   return q.toLowerCase().split(/\s+/).every((t) => text.includes(t));
 }
 
+const FACTS: RequirementFacts = { run_check: null, run_checked_in: null, status: "open", queued_in: null, note: false, lacks: [], built_by: null, draft: null };
+const TITLES: Readonly<Record<string, string>> = { "docs/errors": "Every API error has a documented code", "docs/paging": "The paging guide shows a full example", "docs/webhooks": "Webhook retries are documented", "billing/03-refunds": "A refund shows on the invoice", "search-ranking": "Search ranks the best match first", "import-csv": "People can import contacts from a CSV file", "rate-limits": "The API answers 429 with a retry time", "pin-actions": "CI actions are pinned to a commit", "archive-gaps/unread-diff": "A review that could not read the diff says so", "archive-gaps/pin-hooks": "Hook versions are pinned" };
+
+const requirement = (path: string, facts: Partial<RequirementFacts> = {}, over: Partial<RequirementFile> = {}): RequirementFile => {
+  const name = path.slice(`${REQ}/`.length, -3);
+  return { path, title: TITLES[name] ?? name, place: "meta", local: "same", size: 900, board: null, facts: { ...FACTS, ...facts }, ...over };
+};
+
+/** Files no plan names: one that looks built, one a live run can't take, a parked one, drafts and an overview. */
+const EXTRA: readonly RequirementFile[] = [
+  requirement(`${REQ}/search/saved-filters.md`, { built_by: { number: 398, title: "Saved filters" } }, { title: "A search can be saved as a filter" }),
+  requirement(`${REQ}/reports/export-limits.md`, { lacks: ["touches"] }, { title: "Large report exports say when they were cut" }),
+  requirement(`${REQ}/00-overview.md`, { note: true }, { title: "Widgets: overview" }),
+];
+const DRAFT_FROM = { item: `${REQ}/audit-log-filter.md`, item_title: "The audit log can be filtered", run: LIVE_RUN, pr: 404, decision: "drop", findings: 1 };
+const DRAFTS: readonly RequirementFile[] = [
+  requirement(`${REQ}/proposed/audit-log-filter--dismissed-1.md`, { draft: DRAFT_FROM }, { title: "Dismissed finding: the filter forgets its date range on reload" }),
+  requirement(`${REQ}/proposed/audit-log-filter--dismissed-2.md`, { draft: DRAFT_FROM }, { title: "Dismissed finding: an empty filter runs a full scan" }),
+  requirement(`${REQ}/proposed/dark-invoices.md`, {}, { title: "Invoices in dark mode" }),
+];
+
+/** The scene's requirement files, as the kernel reads them beside the same runs and plans. */
+export function requirementsOf(scene: RunsScene): RequirementsResponse {
+  const facts = new Map<string, Partial<RequirementFacts>>();
+  for (const i of scene.plans.flatMap((p) => p.items)) facts.set(i.path, { run_check: i.run_check ?? null, status: i.status ?? "open" });
+  for (const r of scene.runs) {
+    if (r.kind !== "run" || r.origin !== "checkout" || r.status === "done") continue;
+    for (const i of r.items) facts.set(i.path, i.check === "open" ? { run_check: "open", queued_in: r.run_id } : { run_check: i.check, run_checked_in: r.run_id, status: "done" });
+  }
+  const none = scene.plans.length === 0;
+  return {
+    workspace_id: 1, meta: { branch: "loomwright-meta", commit: "b2a0081", freshness: { source: "mirror", fetched_at: AT, last_failure: null }, error: null },
+    requirements: [...[...facts].map(([path, f]) => requirement(path, f)), ...(none ? [] : EXTRA)],
+    plans: scene.plans.filter((p) => p.kind === "plan").map((p) => requirement(p.path, {}, { title: p.title, plan_items: p.items })),
+    proposed: none ? [] : DRAFTS, drafts: [], checkout_error: null, truncated: false, board_read: scene.board !== undefined, threads: [],
+  };
+}
+
 const ok = (body: unknown): FixtureAnswer => ({ status: 200, body });
 
 export function runsRoutes(scene: RunsScene): Record<string, FixtureAnswer | ((req: FixtureRequest) => FixtureAnswer)> {
@@ -238,6 +279,7 @@ export function runsRoutes(scene: RunsScene): Record<string, FixtureAnswer | ((r
     "GET /approvals": () => ok({ approvals: scene.approvals }),
     "GET /loomwright/overview": () => ok({ workspaces: [workspace()] }),
     "GET /loomwright/workspaces/:id": () => ok(workspace()),
+    "GET /loomwright/workspaces/:id/requirements": () => ok(requirementsOf(scene)),
     "GET /loomwright/workspaces/:id/automate-runs": runs,
     "GET /loomwright/workspaces/:id/automate-runs/:run_id": detail,
     "GET /loomwright/workspaces/:id/ready-check": () => ok({ workspace_id: 1, base_branch: "main", base_source: "config", attention: scene.attention, rows: [], remote: null, remote_running: false }),

@@ -4,7 +4,7 @@
 // the board has no row for. A state is only ever the board's own word. Pure: no React, no fetch.
 import type { RequirementFile, RequirementsResponse } from "../../api/contract";
 import { safe } from "../settings/model";
-import { type BacklogItem, type BacklogView, BACKLOG_COLLAPSED, BACKLOG_STATE_ORDER, boardKey, matchesSearch, stateWords } from "./model";
+import { type BacklogItem, type BacklogView, BACKLOG_STATE_ORDER, boardKey, matchesSearch, stateWords } from "./model";
 
 /** One item: its file, its board row, or both (never neither). */
 export interface ItemRow {
@@ -87,47 +87,4 @@ export function localWords(f: Pick<RequirementFile, "local" | "place">): string 
 /** Whether every search term is in the row's title, path, state, evidence, run, PR, lane or local words. */
 export function rowMatches(terms: readonly string[], { key, file, board }: ItemRow): boolean {
   return matchesSearch(terms, file?.title, file?.path, key, file === null ? null : localWords(file), board?.state, board === null ? null : stateWords(board.state), board?.evidence, board?.pr, board?.prState, board?.run, board?.lane);
-}
-
-// ---- The state filter ----------------------------------------------------------------------------------------------
-
-/** Every row except the settled ones (`BACKLOG_COLLAPSED`: done and abandoned): the default. */
-export const FILTER_UNSETTLED = "unsettled";
-export const FILTER_ALL = "all";
-/** Files the board has no row for. */
-export const FILTER_OFF_BOARD = "off-board";
-/** Items whose checkout copy differs from the published one. */
-export const FILTER_CHANGED = "changed";
-/** One board state's filter value; prefixed, so a state can never be read as one of the filters above. */
-export const stateFilter = (state: string): string => `state:${state}`;
-
-/** Whether `row` passes `filter`. */
-export function filterKeeps(filter: string, row: ItemRow): boolean {
-  if (filter === FILTER_ALL) return true;
-  if (filter === FILTER_UNSETTLED) return row.board === null || !BACKLOG_COLLAPSED.has(row.board.state);
-  if (filter === FILTER_OFF_BOARD) return row.board === null;
-  if (filter === FILTER_CHANGED) return row.file?.local === "changed_here";
-  return row.board !== null && stateFilter(row.board.state) === filter;
-}
-
-export interface FilterOption {
-  readonly value: string;
-  readonly label: string;
-}
-
-/**
- * The filter's options over `rows`: the default, every item, each state a row is in (the board's order), then the two
- * file facts when any row has them. Counts are of the rows the search keeps (`searched`), so an option never vanishes
- * while the owner types.
- */
-export function filterOptions(rows: readonly ItemRow[], searched: readonly ItemRow[]): readonly FilterOption[] {
-  const option = (value: string, words: string): FilterOption => ({ value, label: `${words} (${searched.filter((r) => filterKeeps(value, r)).length})` });
-  const states = [...new Set(sorted(rows).flatMap((r) => (r.board === null ? [] : [r.board.state])))];
-  return [
-    option(FILTER_UNSETTLED, "Not done or abandoned"),
-    option(FILTER_ALL, "Every item"),
-    ...states.map((s) => option(stateFilter(s), stateWords(s))),
-    ...(rows.some((r) => r.board === null) ? [option(FILTER_OFF_BOARD, "Not on the board")] : []),
-    ...(rows.some((r) => filterKeeps(FILTER_CHANGED, r)) ? [option(FILTER_CHANGED, "Changed here, not published")] : []),
-  ];
 }
