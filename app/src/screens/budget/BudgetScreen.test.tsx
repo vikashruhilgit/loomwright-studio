@@ -10,6 +10,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ApiRequest, ApiResult, AuditEvent, BudgetCapState, BudgetStartReasonRow, BudgetStartReasonWindow, BudgetLimitUsage, BudgetUsageResponse, BudgetUsageRow, PlaybookListing, RosterEntry, StatusBody, UsageAlert, UsageAlertsResponse } from "../../api/contract";
 import { createCommandRegistry } from "../../commands/registry";
 import type { CommandRegistry } from "../../commands/registry";
+import { navigation } from "../../shell/navigation";
 import { fakeBridge, ok } from "../../store/fake-bridge";
 import type { FakeBridge } from "../../store/fake-bridge";
 import { BudgetScreen } from "./BudgetScreen";
@@ -1338,6 +1339,38 @@ describe("Unusual use (D161)", () => {
     expect((screen.getByTestId(IDS.wakeStopInput) as HTMLInputElement).value).toBe("4");
     fireEvent.change(screen.getByTestId(IDS.wakeStopInput), { target: { value: "1" } });
     expect((screen.getByTestId(IDS.wakeStopSave) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("D191: an unsaved wake limit is there on a fresh visit, and Save forgets it", async () => {
+    const goTo = async (hash: string): Promise<void> => {
+      window.location.hash = hash;
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 30));
+      });
+    };
+    await goTo("#/budget");
+    const stop = navigation.install();
+    const visit = async (): Promise<HTMLInputElement> => {
+      cleanup();
+      await goTo("#/chat");
+      await goTo("#/budget");
+      const kernel = createKernel();
+      kernel.fake.route("GET /budget/alerts", () => ok(answer({})));
+      kernel.fake.route("GET /automate/wake-stop", () => ok({ setting: { state: "unset", times: null } }));
+      kernel.fake.route("PUT /automate/wake-stop", () => ok({ setting: { state: "set", times: 4 } }));
+      await mount(kernel);
+      return (await screen.findByTestId(IDS.wakeStopInput)) as HTMLInputElement;
+    };
+    try {
+      fireEvent.change(await visit(), { target: { value: "4" } });
+      expect((await visit()).value).toBe("4");
+      fireEvent.click(screen.getByTestId(IDS.wakeStopSave));
+      await waitFor(() => expect(screen.queryByTestId(IDS.wakeStopSave)).toBeNull());
+      expect((await visit()).value).toBe("");
+    } finally {
+      cleanup();
+      stop();
+    }
   });
 
   it("D162: an unreadable limit file reads as such, with its reason, never as a chosen no-limit; No limit removes it", async () => {

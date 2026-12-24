@@ -696,7 +696,7 @@ describe("the open card", () => {
     await mount();
     await openCard("task:9");
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Back to Tasks" }));
+      fireEvent.click(screen.getByRole("button", { name: "Tasks" }));
     });
     expect(screen.getByTestId("screen-tasks").dataset.state).toBe("populated");
     expect(document.activeElement).toBe(cardEl("task:9"));
@@ -741,7 +741,7 @@ describe("the open card", () => {
     });
     await waitFor(() => expect(screen.getByTestId("task-gone").textContent).toContain("Task #7 is no longer in the kernel's history"));
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Back to Tasks" }));
+      fireEvent.click(screen.getByRole("button", { name: "Tasks" }));
     });
     expect(screen.getByTestId("screen-tasks").dataset.state).toBe("populated");
   });
@@ -878,7 +878,7 @@ describe("the kernel going away", () => {
     expect(screen.getByRole("button", { name: "Kill" }).getAttribute("aria-disabled")).toBe("true");
     expect(screen.getByTestId("tasks-subtitle").textContent).toBe("Task #9 · last known");
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Back to Tasks" }));
+      fireEvent.click(screen.getByRole("button", { name: "Tasks" }));
     });
     expect(screen.getByTestId("screen-tasks").dataset.state).toBe("populated");
   });
@@ -963,7 +963,7 @@ describe("the ⌘K commands", () => {
     await openCard("task:12");
     expect(registry.list().filter((c) => c.owner === TASKS_OWNER)).toEqual([]);
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Back to Tasks" }));
+      fireEvent.click(screen.getByRole("button", { name: "Tasks" }));
     });
 
     await openCard("task:9");
@@ -977,7 +977,7 @@ describe("the ⌘K commands", () => {
     expect(registry.list().filter((c) => c.owner === TASKS_OWNER).map((c) => c.id)).toEqual(["tasks.stop", "tasks.kill"]);
 
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Back to Tasks" }));
+      fireEvent.click(screen.getByRole("button", { name: "Tasks" }));
     });
     expect(registry.list().filter((c) => c.owner === TASKS_OWNER)).toEqual([]);
 
@@ -1269,15 +1269,15 @@ describe("the crumb", () => {
   /** The crumb row's text with its whitespace taken out: "Tasks/Task #9" for "‹ Tasks / Task #9". */
   const crumbText = (back: HTMLElement): string => (back.parentElement?.textContent ?? "").replace(/\s+/g, " ").replace(/ ?\/ ?/, "/").trim();
 
-  it("reads 'Tasks / Task #9' in a card's detail, with the one Back button named for where it goes", async () => {
+  it("reads 'Tasks / Task #9' in a card's detail, with one button named for the parent it goes up to", async () => {
     await mount();
     await openCard("task:9");
-    const back = screen.getByRole("button", { name: "Back to Tasks" });
+    const back = screen.getByRole("button", { name: "Tasks" });
     expect(back).toBe(screen.getByTestId("task-back"));
     expect(back.textContent).toBe("Tasks");
     expect(crumbText(back)).toBe("Tasks/Task #9");
     expect(within(screen.getByTestId("task-detail")).queryByRole("button", { name: /^Back$/ })).toBeNull();
-    expect(back.querySelector('svg[aria-hidden="true"]')).not.toBeNull();
+    expect(back.querySelector("svg"), "the chevron is the title bar's Back alone (D191)").toBeNull();
   });
 
   it("is the way back from the 'no longer on the board' view too", async () => {
@@ -1290,7 +1290,7 @@ describe("the crumb", () => {
       fake.emit(event("task_updated", null, 7));
     });
     await waitFor(() => expect(screen.getByTestId("task-gone").textContent).toContain("Task #7 is no longer on the board"));
-    const back = screen.getByRole("button", { name: "Back to Tasks" });
+    const back = screen.getByRole("button", { name: "Tasks" });
     expect(back).toBe(screen.getByTestId("task-back"));
     expect(crumbText(back)).toBe("Tasks/Task #7");
     await act(async () => {

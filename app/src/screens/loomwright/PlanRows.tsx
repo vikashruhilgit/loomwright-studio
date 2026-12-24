@@ -2,7 +2,6 @@
 // Start (`PageStart.tsx`, unchanged). A plan whose run is on a card shows there. Every other plan has nothing to start,
 // so it has no Start: it waits behind a control that counts it, and its row says which run has its items. The plans are
 // joined to the backlog board's item states by `planView` (the board stays the authority, D170, D186).
-import { useState } from "react";
 import { Badge } from "../../components/Badge/Badge";
 import { safe } from "../settings/model";
 import type { LaneRunView } from "../../api/contract";
@@ -14,6 +13,7 @@ import { itemPlaceWords, sharedUnfinishedRuns } from "./planRun";
 import { automateRunLink } from "./route";
 import { planFacts, planName, restBadge, restKind, settledWords, tickedWords } from "./runs-model";
 import type { PlanRowView } from "./runs-model";
+import { useKept } from "../../shell/navigation";
 
 /** A plan's items, each with where it stands, and the runs that worked on the plan. */
 export function PlanItems({ id, row, lanes, workspace }: { readonly id: string; readonly row: PlanRowView; readonly lanes: readonly LaneRunView[]; readonly workspace?: number }) {
@@ -87,7 +87,7 @@ function RestWhy({ workspace, row }: { readonly workspace: number; readonly row:
 
 /** One plan. With `start` it is ready and offers Start; without, it says why there is nothing to start. */
 export function PlanRow({ workspace, row, lanes, start }: { readonly workspace: number; readonly row: PlanRowView; readonly lanes: readonly LaneRunView[]; readonly start: StartContext | undefined }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useKept(`plan:${workspace}:${row.plan.path}`, false);
   const { plan, view } = row;
   const listId = `loomwright-plan-${plan.path}`;
   const folder = plan.kind === "folder" ? "" : plan.path.replace(/^\.supervisor\/requirements\//, "").replace(/\/?[^/]*$/, "");

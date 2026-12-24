@@ -30,6 +30,9 @@ import { pendingLaneCards } from "../approvals/LaneQuestionAnswer";
 import { useResource } from "../../store/react";
 import { lanesLink } from "./route";
 import { CopyButton } from "../../components/CopyValue/CopyValue";
+import { useDraft } from "../../shell/navigation";
+
+const NO_PICKS: readonly (string | undefined)[] = [];
 
 /** Tokens in the owner's words: `12,345 tokens`. */
 export function tokenWords(n: number): string {
@@ -130,7 +133,7 @@ export function QuestionRow(props: { readonly api: StudioBridge; readonly worksp
 function OnePartQuestionRow({ api, workspace, parentRunId, q, onAnswered }: { readonly api: StudioBridge; readonly workspace: number; readonly parentRunId: string; readonly q: LaneQuestion; readonly onAnswered: () => void }) {
   const [busy, setBusy] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
-  const [note, setNote] = useState("");
+  const [note, setNote] = useDraft(`lane-answer:${parentRunId}:${q.lane}:${q.tool_use_id}:note`, "");
   const answer = async (label: string): Promise<void> => {
     setBusy(label);
     setProblem(null);
@@ -138,6 +141,7 @@ function OnePartQuestionRow({ api, workspace, parentRunId, q, onAnswered }: { re
     setBusy(null);
     if (reply.kind === "refused") setProblem(safe(reply.message ?? reply.error));
     else if (reply.kind !== "ok") setProblem(replyProblem("POST …/lanes/answer", reply));
+    else setNote("");
     onAnswered();
   };
   return (
@@ -187,8 +191,10 @@ function PartsQuestionRow({ api, workspace, parentRunId, q, parts, onAnswered }:
   const id = useId();
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
-  const [note, setNote] = useState("");
-  const [chosen, setChosen] = useState<readonly (string | undefined)[]>(() => parts.map(() => undefined));
+  const key = `lane-answer:${parentRunId}:${q.lane}:${q.tool_use_id}`;
+  const [note, setNote] = useDraft(`${key}:note`, "");
+  const [picks, setChosen] = useDraft<readonly (string | undefined)[]>(`${key}:picks`, NO_PICKS);
+  const chosen = parts.map((_, i) => picks[i]);
   const answerable = parts.every((p) => p.options.length > 0);
   const labels = chosen.filter((c): c is string => c !== undefined);
   const complete = labels.length === parts.length;
@@ -200,6 +206,10 @@ function PartsQuestionRow({ api, workspace, parentRunId, q, parts, onAnswered }:
     setBusy(false);
     if (reply.kind === "refused") setProblem(safe(reply.message ?? reply.error));
     else if (reply.kind !== "ok") setProblem(replyProblem("POST …/lanes/answer", reply));
+    else {
+      setNote("");
+      setChosen(NO_PICKS);
+    }
     onAnswered();
   };
   return (
@@ -218,7 +228,7 @@ function PartsQuestionRow({ api, workspace, parentRunId, q, parts, onAnswered }:
           <span className="loomwright-lane-part-options">
             {p.options.map((label) => (
               <label key={label} className="loomwright-lane-part-option">
-                <input type="radio" name={`${id}-part${i}`} value={label} checked={chosen[i] === label} onChange={() => setChosen((c) => c.map((x, j) => (j === i ? label : x)))} />
+                <input type="radio" name={`${id}-part${i}`} value={label} checked={chosen[i] === label} onChange={() => setChosen(chosen.map((x, j) => (j === i ? label : x)))} />
                 {safe(label)}
               </label>
             ))}

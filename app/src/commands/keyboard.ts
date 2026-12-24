@@ -121,6 +121,11 @@ export function isEditableTarget(target: EventTarget | null): boolean {
   return typeof element?.closest === "function" && element.closest(EDITABLE) !== null;
 }
 
+/** True while a modal dialog (the palette included) is open: the page behind it must not move. */
+export function modalOpen(): boolean {
+  return document.querySelector('[aria-modal="true"], dialog[open]') !== null;
+}
+
 /**
  * The list-move helper a list calls from its own key handler: `J` or `↓` is
  * +1, `K` or `↑` is −1, anything else (including `⌘K`, `⇧J` and a `J` typed
@@ -271,7 +276,8 @@ export function installKeyboardMap(options: KeyboardMapOptions): () => void {
 
     const matched = bindings.filter((b) => matchesShortcut(b.parsed, event));
     if (matched.length === 0) return;
-    const enabled = matched.flatMap((b) => b.commands).filter(isEnabled);
+    const typing = isEditableTarget(event.target) || isComposingKey(event) || isPaletteOpen();
+    const enabled = matched.flatMap((b) => b.commands).filter((c) => isEnabled(c) && !(c.notWhileTyping === true && (typing || modalOpen())));
     if (enabled.length === 0) return;
     event.preventDefault();
     // Holding a key down must not run a command twice (an approval, a stop).

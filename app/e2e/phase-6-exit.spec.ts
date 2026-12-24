@@ -150,7 +150,8 @@ test("phase 6 exit, in the app: connect GitHub, see the reviewer's draft card, s
   await page.evaluate(() => {
     window.location.hash = "#/chat";
   });
-  await expect(page.getByText(`with ${EXIT.reviewer.name}`)).toHaveCount(0);
+  // In the screen: the title bar's Back control names the thread just left.
+  await expect(page.locator(".content").getByText(`with ${EXIT.reviewer.name}`)).toHaveCount(0);
   await expect(page.getByRole("textbox", { name: "Message Wright" })).toBeVisible();
   await expect(page.getByRole("region", { name: EXIT.draft.title })).toHaveCount(0);
   await expect(page.getByRole("region", { name: EXIT.skipTitle })).toHaveCount(0);

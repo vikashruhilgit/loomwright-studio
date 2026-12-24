@@ -96,6 +96,8 @@ import { HELD_ALWAYS_REFUSED, IN_CHAT, MERGE_ALWAYS_REFUSED, approvalLink, appro
 import "./approvals.css";
 import { timeText } from "../../components/format";
 import { CopyButton } from "../../components/CopyValue/CopyValue";
+import { navigation, useGoneAfterReturn, useKept, usePlaceName } from "../../shell/navigation";
+import { useQuestionDrafts } from "./question-drafts";
 
 export { MERGE_ALWAYS_REFUSED };
 
@@ -278,8 +280,8 @@ function ApprovalsInbox({ api, registry }: { readonly api: StudioBridge; readonl
   const playbooks = useResource("playbooks", api);
   const store = liveStoreFor(api);
 
-  const [selectedId, setSelectedId] = useState<number | null>(null);
-  const [showDecided, setShowDecided] = useState(false);
+  const [selectedId, setSelectedId] = useKept<number | null>("approvals:selected", null);
+  const [showDecided, setShowDecided] = useKept("approvals:decided", false);
   const [decided, setDecided] = useState<DecidedRead>({ approvals: [], loading: false, error: undefined });
   /** Approvals decided in this window: the kernel's answer to the decision. */
   const [outcomes, setOutcomes] = useState<ReadonlyMap<number, Approval>>(new Map());
@@ -315,12 +317,9 @@ function ApprovalsInbox({ api, registry }: { readonly api: StudioBridge; readonl
     setEnableModes((current) => new Map(current).set(id, mode));
   }, []);
   /** 28o: what the owner has picked on each question card, by approval. Sent as `answers` (and `notes`) with Answer. */
-  const [questionDrafts, setQuestionDrafts] = useState<ReadonlyMap<number, QuestionDraft>>(new Map());
+  const [questionDrafts, draftQuestion] = useQuestionDrafts();
   const questionDraftsRef = useRef(questionDrafts);
   questionDraftsRef.current = questionDrafts;
-  const draftQuestion = useCallback((id: number, draft: QuestionDraft) => {
-    setQuestionDrafts((current) => new Map(current).set(id, draft));
-  }, []);
   const [revokeTarget, setRevokeTarget] = useState<Grant | null>(null);
   /** The grants with a revoke in flight. Each grant's revoke is independent; only a second one for the same grant waits. */
   const [revokeBusy, setRevokeBusy] = useState<ReadonlySet<number>>(new Set());
@@ -381,14 +380,22 @@ function ApprovalsInbox({ api, registry }: { readonly api: StudioBridge; readonl
   // A `#/approvals/<id>` route (a notification link) selects that approval, on mount and on each hashchange.
   // Selection only: nothing is decided, and an id not in the list takes the gone path above.
   useEffect(() => {
-    const selectFromHash = (): void => {
+    const selectFromHash = (event?: Event): void => {
+      // D191: a return shows the card that was open there, which may not be the one the address opened first.
+      if (event === undefined ? navigation.arrival === "return" && navigation.has("approvals:selected") : navigation.isReturn(event)) return;
       const id = approvalIdFromHash(window.location.hash);
       if (id !== undefined) setSelectedId(id);
     };
     selectFromHash();
     window.addEventListener("hashchange", selectFromHash);
     return () => window.removeEventListener("hashchange", selectFromHash);
-  }, []);
+  }, [setSelectedId]);
+  // D191: Back to a card that was decided meanwhile lands on the list, and says so.
+  useGoneAfterReturn(approvals?.data === undefined ? "reading" : goneId === null ? "here" : "gone", () => {
+    setSelectedId(null);
+    navigation.fallBack("#/approvals", `Approval #${goneId} is no longer waiting on you, so this is the list of approvals.`);
+  });
+  usePlaceName(selected === undefined ? undefined : `Approval #${selected.id}`);
   useLayoutEffect(() => {
     if (selected !== undefined) lastShown.current = selected;
   });

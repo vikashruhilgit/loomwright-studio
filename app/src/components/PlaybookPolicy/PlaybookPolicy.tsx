@@ -236,6 +236,10 @@ export function prClaimPolicyRow(playbook: PlaybookListing): PolicyRow<"pr_claim
 }
 
 export interface PolicyEditorProps {
+  /** What the owner had typed when they left this editor open (D191); without it the row's own value. */
+  readonly typed?: string | undefined;
+  /** Told of each change, so the screen can keep it. */
+  readonly onTyped?: (value: string) => void;
   readonly row: PolicyRow;
   /** This editor's Set is pending. */
   readonly busy: boolean;
@@ -253,8 +257,12 @@ export interface PolicyEditorProps {
  * in it changes, so a pending Set always answers the editor, and the text, that
  * sent it.
  */
-export function PolicyEditor({ row, busy, held, onConfirm, onCancel }: PolicyEditorProps) {
-  const [value, setValue] = useState(row.draft);
+export function PolicyEditor({ row, busy, held, onConfirm, onCancel, typed, onTyped }: PolicyEditorProps) {
+  const [value, setText] = useState(typed ?? row.draft);
+  const setValue = (next: string): void => {
+    setText(next);
+    onTyped?.(next);
+  };
   const hintId = useId();
   const label = `New ${row.name}`;
   return (

@@ -63,6 +63,7 @@ import {
 } from "./model";
 import { NewCrewMember } from "./NewCrewMember";
 import "./team.css";
+import { navigation, useGoneAfterReturn, useKept, usePlaceName } from "../../shell/navigation";
 
 // ---- Details -----------------------------------------------------------------------------
 
@@ -375,7 +376,7 @@ type Notice = { readonly kind: "ok" | "error"; readonly text: string } | undefin
 
 export function TeamView({ api, registry = commandRegistry }: TeamViewProps) {
   // hk-1: archived members are left out by the kernel unless asked for; the toggle reads the other resource.
-  const [showArchived, setShowArchived] = useState(false);
+  const [showArchived, setShowArchived] = useKept("team:archived", false);
   const agents = useResource(showArchived ? "archivedAgents" : "agents", api);
   const approvals = useResource("approvals", api);
   const messages = useResource("messages", api);
@@ -387,9 +388,9 @@ export function TeamView({ api, registry = commandRegistry }: TeamViewProps) {
   const details = useAgentDetails(api, crew, useRosterEventId(api));
   const connectors = useConnectors(api, useConnectorEventId(api));
 
-  const [selectedId, setSelectedId] = useState<string | undefined>(undefined);
+  const [selectedId, setSelectedId] = useKept<string | undefined>("team:selected", undefined);
   const [focusSet, setFocusSet] = useState(0);
-  const [creating, setCreating] = useState(false);
+  const [creating, setCreating] = useKept("team:creating", false);
   // An id, not a roster snapshot: the dialog reads the live roster entry, and closes if it leaves.
   const [renamingId, setRenamingId] = useState<string | undefined>(undefined);
   const [wrightSet, setWrightSet] = useState<WrightSetValues>({});
@@ -433,7 +434,9 @@ export function TeamView({ api, registry = commandRegistry }: TeamViewProps) {
   // with no roster check: the roster loads after the screen mounts. `selected` opens the inspector once the
   // roster has the id, and shows nothing for an id it never has. Selection only: nothing is written.
   useEffect(() => {
-    const selectFromHash = (): void => {
+    const selectFromHash = (event?: Event): void => {
+      // D191: a return shows the member that was open there.
+      if (event === undefined ? navigation.arrival === "return" && navigation.has("team:selected") : navigation.isReturn(event)) return;
       const id = memberIdFromHash(window.location.hash);
       if (id === undefined) return;
       routedId.current = id;
@@ -444,7 +447,13 @@ export function TeamView({ api, registry = commandRegistry }: TeamViewProps) {
     selectFromHash();
     window.addEventListener("hashchange", selectFromHash);
     return () => window.removeEventListener("hashchange", selectFromHash);
-  }, []);
+  }, [setCreating, setSelectedId]);
+  // D191: Back to a member who has left the roster lands on the crew, and says so.
+  useGoneAfterReturn(agents?.data === undefined ? "reading" : selectedId !== undefined && selected === undefined ? "gone" : "here", () => {
+    setSelectedId(undefined);
+    navigation.fallBack("#/team", "That crew member is no longer on the team, so this is the whole crew.");
+  });
+  usePlaceName(creating ? "New crew member" : selected === undefined ? undefined : selected.display_name);
   const closeInspector = () => {
     const id = selectedId;
     setSelectedId(undefined);
