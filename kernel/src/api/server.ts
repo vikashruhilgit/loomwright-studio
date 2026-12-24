@@ -37,6 +37,7 @@ import { isPluginUpdateStart } from "../loomwright/plugin-update.js";
 import { isManagerSlotWrite } from "../loomwright/project-crew.js";
 import { isPageRunStart } from "../loomwright/run-join.js";
 import { isAgentWorkspaceAdd } from "../agents/charter-reach.js";
+import { isAgentSettingsWrite } from "../agents/edit.js";
 import { isMachineWatchWrite } from "../automate/machine-watch.js";
 import { isDiskActionWrite } from "../console/disk.js";
 import { isRequirementWrite } from "../console/requirements.js";
@@ -843,6 +844,12 @@ export async function startApiServer(options: ApiServerOptions, deps: ApiServerD
       // D115: a crew member's charter workspaces are the owner's; a kernel-started session (the member included) never widens them.
       req.resume();
       send(res, 403, { error: "session_refused", message: "a crew member's workspaces are the owner's to add: a session can't widen a charter" });
+      return;
+    }
+    if (isAgentSettingsWrite(req.method, path) && seenClientOf(req.headers) === "session") {
+      // D198: an agent's settings are the owner's; an LLM never changes its own permissions, or another member's (invariant 3).
+      req.resume();
+      send(res, 403, { error: "session_refused", message: "an agent's settings are the owner's: a session can't change them (Wright may propose an update)" });
       return;
     }
     if (isPageRunStart(req.method, path) && seenClientOf(req.headers) === "session") {

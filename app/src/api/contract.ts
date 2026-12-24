@@ -86,6 +86,7 @@ export type RouteOrigin =
   | "d119"
   | "d120"
   | "d176"
+  | "d198"
   | "d121"
   | "d123"
   | "d133"
@@ -195,6 +196,8 @@ export const CONTRACT_ROUTES: readonly ContractRoute[] = Object.freeze([
   { method: "POST", path: "/agents", origin: "agents" },
   { method: "POST", path: "/agents/:id/rename", origin: "agents" },
   { method: "POST", path: "/agents/:id/set", origin: "agents" },
+  { method: "GET", path: "/agents/:id/edit", origin: "d198" },
+  { method: "POST", path: "/agents/:id/edit", origin: "d198" },
   { method: "POST", path: "/agents/:id/workspaces/add", origin: "d115" },
   { method: "POST", path: "/agents/:id/off", origin: "agents" },
   { method: "POST", path: "/agents/:id/on", origin: "agents" },
