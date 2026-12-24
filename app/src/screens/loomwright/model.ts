@@ -289,6 +289,18 @@ export function staleWords(report: Pick<LoomwrightReportState, "age_seconds"> | 
 }
 
 /**
+ * D186: how old the backlog board behind a plan list is, and what the list adds to it, as one line; null when no board
+ * has been read. A failed refresh keeps the earlier body, whose own time is not known, so the line says that instead.
+ */
+export function boardAgeWords(report: Pick<LoomwrightReportState, "finished_at" | "age_seconds" | "stale"> | undefined): string | null {
+  if (report === undefined || report.finished_at === null) return null;
+  const board = report.stale
+    ? `an earlier backlog board (${staleWords(report)})`
+    : `the backlog board read at ${timeText(report.finished_at)}${report.age_seconds === null ? "" : ` (${agoText(report.age_seconds)})`}`;
+  return `Item states: ${board}, plus what runs and the items' own files have finished since. Refresh reads the board again.`;
+}
+
+/**
  * D155: what Studio does next about a timed-out report, as one sentence after its line: when it tries again on its
  * own, or that it has no tries left. Empty for any other report, or a kernel that does not say.
  */
@@ -680,15 +692,31 @@ export type PlanItemPlace = "in_run" | "ticked";
 /** The two places' words in a plan's counts: "5 in a running run · 2 done in this plan". */
 export const PLAN_PLACE_WORDS: Readonly<Record<PlanItemPlace, string>> = Object.freeze({ in_run: "in a running run", ticked: "done in this plan" });
 
-/** Board states a plan's own tick overrides (the plan says done; nothing on the board says more than "open"). */
-const TICK_OVERRIDES: ReadonlySet<string> = new Set(["open", "unknown"]);
+/**
+ * Board states that say no more than "nothing here yet", so newer evidence overrides them: a plan's own tick (D170), a
+ * run's finished check-off, or the item file's own done or abandoned stamp (D186).
+ */
+const BOARD_OPEN: ReadonlySet<string> = new Set(["open", "unknown"]);
+
+/** D186: what settled an item that the saved board still reads open: a run's check-off, or the item file's own stamp. */
+export type PlanItemSettledBy = "run" | "file";
 
 export interface PlanView {
   /**
    * Each checklist item with the board's state, or null when the board has no row for it (or no board was read).
    * `place` (D170) is set when the item is in a running run's Queue or ticked done in the plan; `queued_in` names the run.
+   * `settled_by` (D186) is set when `state` is a run's or the item file's word over the saved board's; `board` is always
+   * the board's own.
    */
-  readonly items: readonly { readonly path: string; readonly state: string | null; readonly pending: boolean; readonly place: PlanItemPlace | null; readonly queued_in: string | null }[];
+  readonly items: readonly {
+    readonly path: string;
+    readonly state: string | null;
+    readonly pending: boolean;
+    readonly place: PlanItemPlace | null;
+    readonly queued_in: string | null;
+    readonly settled_by: PlanItemSettledBy | null;
+    readonly board: string | null;
+  }[];
   /** Items per board state, in the board's order (`not on the board` last). */
   readonly counts: readonly (readonly [string, number])[];
   /**
@@ -716,7 +744,27 @@ export function planCountWords(key: string): string {
   return stateWords(key);
 }
 
-/** A plan doc joined to the board's states (`boardStates`); the board is the authority, the checklist mark a fallback. */
+/**
+ * D186: whether newer evidence settles an item the saved board reads only open or unknown. The board is a saved report,
+ * hours or days old; the run files, item files and plan docs are read now. No clock is needed to order them: Loomwright's
+ * board reads an item's own done or abandoned stamp first, then any run's done check-off, and says "open" or "unknown"
+ * only when it finds neither, so a board that says so about a finished item was built before it finished.
+ * - An unfinished run that holds the item in its Queue now wins over an older check-off (`queued_in`: queued again).
+ * - A run's done check-off settles it. So does an abandoned one, unless the item's own file says it is open: Loomwright
+ *   lets the owner keep an abandoned item open ("Kept open"), and only then can a newer board say open.
+ * - Then the plan's own tick (`ticked`, D170), then the item file's own stamp.
+ */
+function settledSinceBoard(i: LoomwrightBacklogPlan["items"][number]): { readonly state: string; readonly by: PlanItemSettledBy } | null {
+  if ((i.queued_in ?? null) !== null) return null;
+  if (i.run_check === "done" || (i.run_check === "abandoned" && i.status !== "open")) return { state: i.run_check, by: "run" };
+  if (!i.checked && (i.status === "done" || i.status === "abandoned")) return { state: i.status, by: "file" };
+  return null;
+}
+
+/**
+ * A plan doc joined to the board's states (`boardStates`). The board is the authority for every state that says more
+ * than open; over an open or unknown one, newer evidence wins (`settledSinceBoard`). The checklist mark is a fallback.
+ */
 export function planView(plan: LoomwrightBacklogPlan, states: ReadonlyMap<string, string> | null): PlanView {
   const items = plan.items.map((i) => {
     // The evidence, in order (lc-9): the board's state; else a run's done or abandoned check-off; else the item
@@ -725,13 +773,14 @@ export function planView(plan: LoomwrightBacklogPlan, states: ReadonlyMap<string
     const board = states?.get(boardKey(i.path)) ?? null;
     const ran = i.run_check === "done" || i.run_check === "abandoned" ? i.run_check : null;
     const own = i.status ?? null;
-    const state = board ?? ran ?? own;
+    const newer = board !== null && BOARD_OPEN.has(board) ? settledSinceBoard(i) : null;
+    const state = newer?.state ?? board ?? ran ?? own;
     const open = state !== null ? !SETTLED_STATES.has(state) && !WAITING_STATES.has(state) : !i.checked;
     // D170: an open item a running run holds is that run's; one the plan ticks while nothing says more than open is done
     // in the plan. Neither is still to do, so neither is counted open or offered to Start again.
     const queuedIn = i.queued_in ?? null;
-    const place: PlanItemPlace | null = !open ? null : queuedIn !== null ? "in_run" : i.checked && (state === null || TICK_OVERRIDES.has(state)) ? "ticked" : null;
-    return { path: i.path, state, pending: open && place === null, place, queued_in: place === "in_run" ? queuedIn : null };
+    const place: PlanItemPlace | null = !open ? null : queuedIn !== null ? "in_run" : i.checked && (state === null || BOARD_OPEN.has(state)) ? "ticked" : null;
+    return { path: i.path, state, pending: open && place === null, place, queued_in: place === "in_run" ? queuedIn : null, settled_by: newer?.by ?? null, board };
   });
   const tally = new Map<string, number>();
   const keyOf = (i: (typeof items)[number]): string => (i.place !== null ? `place:${i.place}` : (i.state ?? "not on the board"));

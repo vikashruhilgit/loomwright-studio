@@ -8,12 +8,12 @@
 // "New requirement" and "Discuss" start a kernel-owned session in the owner's name (the kernel refuses a session's
 // start); nothing here writes a file or the meta branch.
 import { useId, useState } from "react";
-import type { LoomwrightBacklogPlan, RequirementFile, RequirementThreadSummary, RequirementsResponse, StudioBridge } from "../../api/contract";
+import type { LoomwrightBacklogPlan, LoomwrightReportState, RequirementFile, RequirementThreadSummary, RequirementsResponse, StudioBridge } from "../../api/contract";
 import { Badge, type BadgeTone } from "../../components/Badge/Badge";
 import { Button } from "../../components/Button/Button";
 import { Icon } from "../../components/icons";
 import { replyProblem, usePolledRead } from "./cockpit-api";
-import { boardKey, matchesSearch, planView, searchTerms, stateWords, timeText } from "./model";
+import { agoText, boardKey, matchesSearch, planView, reportNamed, searchTerms, staleWords, stateWords, timeText } from "./model";
 import { NoMatch, Note } from "./parts";
 import type { TabProps } from "./ProjectTabs";
 import { MAX_REQUIREMENT_TEXT, RequirementPreview } from "./RequirementPreview";
@@ -61,9 +61,12 @@ export function planWords(file: RequirementFile, states: ReadonlyMap<string, str
   const n = file.plan_items.length;
   if (n === 0) return "Plan · no checklist items";
   const plan: LoomwrightBacklogPlan = { kind: "plan", path: file.path, origin: file.place === "meta" ? "meta" : "checkout", title: file.title, status: null, index: false, items: file.plan_items, runs: [] };
-  const { pending } = planView(plan, states);
+  const { pending, inRun } = planView(plan, states);
   const items = n === 1 ? "item" : "items";
-  return pending === 0 ? `Plan · nothing left to do (${n} ${items})` : `Plan · ${pending} of ${n} ${items} still to do`;
+  // D186: items a running run holds are that run's work: neither still to do nor finished, as the Automate runs tab says.
+  const running = inRun > 0 ? `${inRun} in a running run` : null;
+  if (pending === 0) return running === null ? `Plan · nothing left to do (${n} ${items})` : `Plan · ${inRun} of ${n} ${items} in a running run`;
+  return `Plan · ${pending} of ${n} ${items} still to do${running === null ? "" : ` · ${running}`}`;
 }
 
 /** Each listed file's board state by the board's item name (`boardKey`), the map `planView` reads. */
@@ -71,6 +74,14 @@ export function itemStates(files: readonly RequirementFile[]): ReadonlyMap<strin
   const out = new Map<string, string>();
   for (const f of files) if (f.board !== null) out.set(boardKey(f.path), f.board.state);
   return out;
+}
+
+/** D186: when the board behind the states was read, in brackets; a failed refresh's own time is never called the board's. */
+export function boardReadWords(read: boolean, report: Pick<LoomwrightReportState, "finished_at" | "age_seconds" | "stale"> | undefined): string {
+  if (!read) return " (no board read yet: refresh the project)";
+  if (report === undefined || report.finished_at === null) return "";
+  if (report.stale) return ` (an earlier one: ${staleWords(report)})`;
+  return ` (read at ${timeText(report.finished_at)}${report.age_seconds === null ? "" : `, ${agoText(report.age_seconds)}`})`;
 }
 
 /** A list's empty line: the true empty state, or, when a search left it empty, that nothing matches. */
@@ -261,7 +272,7 @@ export function waitingSessions(approvals: readonly { readonly status: string; r
   return new Set((approvals ?? []).filter((a) => a.status === "pending" && a.requesting_session !== null).map((a) => a.requesting_session as number));
 }
 
-function RequirementsList({ api, workspace, pollMs, query = "" }: TabProps) {
+function RequirementsList({ api, workspace, data: project, pollMs, query = "" }: TabProps) {
   const polled = usePolledRead(`requirements:${workspace}`, () => readRequirements(api, workspace), (b) => b.threads.some((t) => t.last_turn === "running"), pollMs);
   const approvals = usePolledRead(`requirements-cards:${workspace}`, () => readPendingApprovals(api), () => polled.read.lastOk?.threads.some((t) => t.last_turn === "running") === true, pollMs);
   const [form, setForm] = useState<{ readonly refines: RequirementFile | null } | null>(null);
@@ -292,7 +303,7 @@ function RequirementsList({ api, workspace, pollMs, query = "" }: TabProps) {
           <p className="lw-req-summary" data-testid="lw-req-summary">
             {[`${data.requirements.length} ${data.requirements.length === 1 ? "requirement" : "requirements"}`, `${data.drafts.length} not published`, `${data.proposed.length} proposed`].join(" · ")}
           </p>
-          <p className="loomwright-quiet lw-req-source">{`Read from ${where}. States are the /backlog board's${data.board_read ? "" : " (no board read yet: refresh the project)"}.`}</p>
+          <p className="loomwright-quiet lw-req-source">{`Read from ${where}. States are the /backlog board's${boardReadWords(data.board_read, reportNamed(project.reports, "backlog"))}.`}</p>
         </div>
         {form === null ? (
           <Button variant="primary" onClick={() => setForm({ refines: null })} data-testid="lw-req-new-open">

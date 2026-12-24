@@ -101,9 +101,25 @@ export const PARALLEL_AUTH_PROVIDER = "cli-login";
 /** D60 (owner, 2026-12-06: "for single requirement we dont parellel mode"): `--parallel` needs at least this many items still to do. */
 export const PARALLEL_MIN_OPEN_ITEMS = 2;
 
-/** A plan's items still to do: unchecked in the plan doc. Pure. */
-export function openItemCount(items: readonly { readonly checked: boolean }[]): number {
-  return items.filter((i) => !i.checked).length;
+/** What a plan item says about itself: the plan's tick, and its own file's status when it was read. */
+type PlanItemState = { readonly checked: boolean; readonly status?: string | null };
+
+/** Still to do: unchecked in the plan doc, and (D186) not stamped done or abandoned in its own file. */
+const stillToDo = (i: PlanItemState): boolean => !i.checked && i.status !== "done" && i.status !== "abandoned";
+
+/** A plan's items still to do. Pure. */
+export function openItemCount(items: readonly PlanItemState[]): number {
+  return items.filter(stillToDo).length;
+}
+
+/**
+ * The items a page start offers the live run (D170), in plan order: those still to do. Loomwright's add is all or
+ * nothing and refuses a finished item, so one would keep the rest out. When every unticked item is finished they are all
+ * named, so a run that already holds them still answers `already`. Pure.
+ */
+export function startItemPaths(items: readonly (PlanItemState & { readonly path: string })[]): string[] {
+  const open = items.filter(stillToDo);
+  return (open.length > 0 ? open : items.filter((i) => !i.checked)).map((i) => i.path);
 }
 
 /** A run file's `## Run Config` `- parallel: N`, or `null`. Pure. */

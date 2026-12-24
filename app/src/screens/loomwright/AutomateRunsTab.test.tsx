@@ -398,7 +398,7 @@ describe("AutomateRunsTab, lc-9", () => {
     expect(within(row).getByTestId("loomwright-plan-facts").textContent).toBe("Nothing left to do · 1 parked · 1 done · 1 run · read from the meta branch");
   });
 
-  it("takes the board first, then a run's done check-off, then the item's own stamp", async () => {
+  it("takes a run's done check-off or the item's own stamp over a board that has no row or says only open", async () => {
     const p: LoomwrightBacklogPlan = {
       ...PAUTH,
       items: [
@@ -408,15 +408,15 @@ describe("AutomateRunsTab, lc-9", () => {
       ],
     };
     mount(() => page([DONE], { plans: [p] }), {}, withBoard([["auth-switch/c", "open"]]));
-    // Nothing is left to do (D170: c is ticked), so the plan waits behind Show all.
+    // Nothing is left to do (D186: the run finished c), so the plan waits behind Show all.
     fireEvent.click(await screen.findByTestId("loomwright-backlogs-all"));
     const row = (await screen.findAllByTestId("loomwright-plan"))[0] as HTMLElement;
     fireEvent.click(within(row).getByRole("button", { name: "Items" }));
-    expect(within(row).getAllByTestId("loomwright-plan-item").map((i) => i.getAttribute("data-state"))).toEqual(["done", "abandoned", "open"]);
-    // D170 (owner, 2026-12-22): c is ticked in the plan while the board reads it open: done in this plan, not still to
-    // do (before: data-pending 1). Its line keeps the board's word.
+    expect(within(row).getAllByTestId("loomwright-plan-item").map((i) => i.getAttribute("data-state"))).toEqual(["done", "abandoned", "done"]);
+    // D186 (2026-12-24): a run finished c while the saved board reads it open: done, and its line says both. (Before, by
+    // D170, only the plan's tick settled it, so it read "done in this plan"; unticked, it was still to do.)
     expect(row.getAttribute("data-pending")).toBe("0");
-    expect(within(row).getAllByTestId("loomwright-plan-item")[2]?.getAttribute("data-place")).toBe("ticked");
+    expect(within(row).getAllByTestId("loomwright-plan-item-place")[2]?.textContent).toBe("Done in a run (the saved board still says open)");
   });
 });
 

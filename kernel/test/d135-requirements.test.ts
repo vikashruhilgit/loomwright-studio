@@ -127,6 +127,9 @@ describe("requirement paths and blob ids", () => {
   });
 });
 
+/** What the runs and the item's file say about a plan item (D186) when no run queued it and its file has no status line. */
+const NO_FACTS = { run_check: null, status: null, queued_in: null };
+
 describe("requirementsView: what the tab lists", () => {
   it("lists the meta branch's items, plans and proposed, the checkout's drafts, and each item's board state", () => {
     const same = "# Same story\n\nAs a user…\n";
@@ -154,8 +157,8 @@ describe("requirementsView: what the tab lists", () => {
     expect(v.plans.map((f) => f.path)).toEqual([`${R}/_BACKLOG-2026-12-02-plan.md`]);
     // A plan doc carries its checklist items (read under any heading), so the tab counts it by its items' states.
     expect(v.plans[0]?.plan_items).toEqual([
-      { path: `${R}/2026-12-01-000000-same.md`, checked: true },
-      { path: `${R}/2026-12-02-000000-edited.md`, checked: false },
+      { path: `${R}/2026-12-01-000000-same.md`, checked: true, ...NO_FACTS },
+      { path: `${R}/2026-12-02-000000-edited.md`, checked: false, ...NO_FACTS },
     ]);
     expect(v.requirements[0]?.plan_items).toBeUndefined();
     expect(v.proposed.map((f) => [f.path, f.place])).toEqual([
@@ -168,7 +171,7 @@ describe("requirementsView: what the tab lists", () => {
       [`${R}/_BACKLOG-2026-12-18-draft-plan.md`, "only_here", "A draft plan"],
     ]);
     // A plan doc not yet published is a draft, and it carries its items too, so its row counts them.
-    expect(v.drafts.find((f) => f.path.endsWith("draft-plan.md"))?.plan_items).toEqual([{ path: `${R}/2026-12-18-100000-fresh.md`, checked: false }]);
+    expect(v.drafts.find((f) => f.path.endsWith("draft-plan.md"))?.plan_items).toEqual([{ path: `${R}/2026-12-18-100000-fresh.md`, checked: false, ...NO_FACTS }]);
     expect(v.drafts.find((f) => f.path.endsWith("fresh.md"))?.plan_items).toBeUndefined();
     expect(v.board_read).toBe(true);
   });
@@ -181,7 +184,7 @@ describe("requirementsView: what the tab lists", () => {
     expect(v.meta).toBeNull();
     expect(v.requirements.map((f) => [f.path, f.place, f.local])).toEqual([[`${R}/a.md`, "checkout", null]]);
     expect(v.plans.map((f) => f.path)).toEqual([`${R}/_BACKLOG-x.md`]);
-    expect(v.plans[0]?.plan_items).toEqual([{ path: `${R}/a.md`, checked: false }]);
+    expect(v.plans[0]?.plan_items).toEqual([{ path: `${R}/a.md`, checked: false, ...NO_FACTS }]);
     expect(v.drafts).toEqual([]);
   });
 

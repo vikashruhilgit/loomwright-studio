@@ -5581,7 +5581,8 @@ export interface RequirementFile {
   readonly size: number;
   readonly board: RequirementBoardState | null;
   /** A plan doc's checklist items (the board tracks items, never a plan doc); absent on other files and from an older kernel. */
-  readonly plan_items?: readonly { readonly path: string; readonly checked: boolean }[];
+  /** D186: each with the facts the Automate runs page's plans carry (`run_check`, `status`, `queued_in`); absent from an older kernel. */
+  readonly plan_items?: LoomwrightBacklogPlan["items"];
 }
 
 export interface RequirementMetaFreshness {

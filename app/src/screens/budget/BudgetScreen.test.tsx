@@ -1133,7 +1133,8 @@ describe("the keyboard", () => {
     act(() => screen.getByTestId(IDS.older).focus());
     fireEvent.click(screen.getByTestId(IDS.older));
     await waitFor(() => expect(screen.getByTestId(IDS.footer).textContent).toContain("page 3"));
-    expect(document.activeElement).toBe(screen.getByTestId(IDS.newer));
+    // The page text renders first; the focus moves in an effect that can run after that render.
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId(IDS.newer)));
   });
 });
 
