@@ -1228,6 +1228,18 @@ describe("Where the tokens went (D160)", () => {
     expect(screen.getByTestId(IDS.reasonOverhead).textContent).toBe("Overhead (wakes, Manager checks, messages): 1,901,000 tokens, 100% of 1,902,000.");
   });
 
+  it("shows a parallel run's lane builds as work, apart from the coordinators' overhead (D189)", async () => {
+    const usage = withReasons();
+    const today = reasonWindow([reason("run_work", false, 1_000, 1, 1), reason("lane_builds", false, 15_000_000, 9, 150), reason("coordinator_wake", true, 3_000_000, 20, 15)], "2026-10-30");
+    await start({ usage: { ...usage, start_reasons: { today, week: today } } });
+    const rows = screen.getAllByTestId(IDS.reasonRow);
+    expect(rows.map((r) => [r.dataset.reason, r.dataset.overhead ?? null])).toEqual([["run_work", null], ["lane_builds", null], ["coordinator_wake", "true"]]);
+    expect(rows[1]?.textContent).toContain("Lane builds");
+    expect(rows[1]?.textContent).toContain("9 sessions");
+    expect(rows[1]?.title).toContain("the lanes' own");
+    expect(screen.getByTestId(IDS.reasonOverhead).textContent).toContain("3,000,000 tokens, 17% of 18,001,000");
+  });
+
   it("switches to this week, where sessions from before the record read Not recorded", async () => {
     await start({ usage: withReasons() });
     fireEvent.click(within(screen.getByTestId(IDS.reasonWindow)).getByText("This week"));
