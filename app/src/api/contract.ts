@@ -1517,8 +1517,8 @@ export type ConnectorPermissionsSource = "reported" | "declared";
 /**
  * How a connector is connected: a pasted `token`, or a GitHub `app` (D36). Mirrors
  * `CONNECTOR_METHODS` in `kernel/src/integrations/types.ts`. For `app`,
- * `permissions_source` is always `reported` and `expires_at` is the current
- * installation token's expiry, which renews.
+ * `permissions_source` is always `reported` and `expires_at` is always null: the
+ * installation token is minted when needed and renews itself.
  */
 export type ConnectorMethod = "token" | "app";
 

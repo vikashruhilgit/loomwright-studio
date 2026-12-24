@@ -14,6 +14,8 @@ Regenerate (macOS): `cd app && npm run build && REACH_EVIDENCE=../docs/evidence/
 | `before-repo-policy-before-install.png` | The pane header has no Refresh and no read time. |
 | `after-repo-policy-after-install.png` | The owner added `studio-fixture/studio` on GitHub through the pane's link and came back to the window: the pane re-read the reach and shows three repos, with its own Refresh and the read time. |
 | `after-repo-policy-after-install-reach.png` | The same pane scrolled down: only the other account's repo is still listed as unreached. |
+| `before-github-card-access-token-light.png`, `-dark.png` | An App connection that works, with "Access token: expires 9 Nov 19:37" weeks after that date (seen live on 2026-12-24). |
+| `after-github-card-access-token-light.png`, `-dark.png` | The same row: "lasts about an hour, renews automatically", with no date. |
 
 On the code before the change, the spec's second test fails at that step: after the install and the window coming back,
 `studio-fixture/studio` never appears as a reached repo, because nothing re-read the reach.

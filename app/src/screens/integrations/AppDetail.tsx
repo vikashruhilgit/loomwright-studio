@@ -144,7 +144,8 @@ export function AppDetail({ api, view, row, repos, roster, rosterError, refreshi
             <span>None: GitHub refused the App&apos;s key</span>
           ) : (
             <>
-              <span>{`${offline ? "last known: expires" : "expires"} ${whenText(row.expires_at, now)}`}</span>
+              {/* No date: the kernel mints a token when it needs one, so any date shown here would soon be past. */}
+              <span>lasts about an hour</span>
               <span className="integrations-badge" data-tone="neutral">
                 renews automatically
               </span>
