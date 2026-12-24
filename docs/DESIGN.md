@@ -449,6 +449,14 @@ The owner couldn't copy text in most of the app (System health's "Heaviest proce
 - **Below 520px of card width** a lane's state goes under its item. The rule follows the card's own width, not the window's.
 - Screenshots, light and dark: [design/evidence/loomwright-runs-tab](design/evidence/loomwright-runs-tab/README.md) (fixture kernel).
 
+**Requirements and Runs show one list (D193, 2026-12-24).** Approved as [`docs/design/mockups/requirements-runs.html`](design/mockups/requirements-runs.html); no new token.
+
+- **Requirements** has five filter chips and opens on To do: Ready to start in a box per folder, Can't start yet, In a run. A row is a title, one plain line and, on the right, its PR, badge, Preview and Discuss. The path and Loomwright's own words are in the row's panel.
+- **The attention tone** marks "Looks already built" and an item that asks the owner something. An old item list is a quiet band with Read again; a failed one takes the attention tone.
+- **Runs** draws a run's items left in the same rows, without controls, and ready items as one line per folder with "Choose items".
+- **Below 40rem of box width** a row's facts go under its text.
+- Before and after, light and dark: [evidence](evidence/requirements-runs-shared/README.md) (fixture kernel).
+
 ## Not in v1 (deferred to GUI v2 or later)
 
 A group thread with several agents, and any tool connectors beyond GitHub and Loomwright. The playbook and memory work this list used to carry is designed in Phase 7: GUI v2, above.

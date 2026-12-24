@@ -200,18 +200,17 @@ async function screenshots(page: Page, name: string, testInfo: TestInfo): Promis
   }
 }
 
-test("Requirements: the list shows each file's board state, the draft not published, proposed and the conversations", async ({}, testInfo) => {
+test("Requirements: To do opens first, a draft not published waits with its reason, and the conversations are listed", async ({}, testInfo) => {
   const { page } = await open("#/loomwright/1/requirements");
   await page.setViewportSize({ width: 1280, height: 2000 });
-  await expect(page.getByTestId("lw-req-summary")).toHaveText("3 requirements · 1 not published · 1 proposed");
-  const rows = page.getByTestId("lw-req-file");
-  await expect(rows.first()).toHaveAttribute("data-path", `${R}/05-tags.md`);
-  await expect(rows.first()).toContainText("Not published");
+  await expect(page.getByTestId("lw-req-filter-todo")).toHaveAttribute("aria-pressed", "true");
+  const waiting = page.getByTestId("lw-req-blocked").locator(`[data-path="${R}/05-tags.md"]`);
+  await expect(waiting).toContainText("Not published yet, so a run can't take it.");
   await expect(page.locator(`[data-testid="lw-req-file"][data-path="${R}/03-share-link.md"]`)).toContainText("Changed here, not published");
   await expect(page.getByTestId("lw-req-thread").first()).toHaveAttribute("data-state", "Waiting on you");
   // Open one preview, so the screenshot shows rendered markdown.
-  await rows.first().getByRole("button", { name: "Preview" }).click();
-  await expect(rows.first().getByTestId("lw-req-preview").getByRole("heading", { name: "Tag notes" })).toBeVisible();
+  await waiting.getByRole("button", { name: "Preview" }).click();
+  await expect(waiting.getByTestId("lw-req-preview").getByRole("heading", { name: "Tag notes" })).toBeVisible();
   await screenshots(page, "list", testInfo);
 });
 

@@ -51,32 +51,30 @@ describe("the match rule", () => {
 });
 
 describe("the search box above the tabs", () => {
-  it("filters the Requirements rows, says how many matches the Show filter hides, and shows them; Escape clears it", async () => {
+  it("filters the Requirements groups, points to the ones with matches; Escape clears it", async () => {
     tabs("requirements", workspace(5), withRequirements());
     await screen.findByTestId("lw-req-filter");
-    // Done items are hidden by the default filter.
-    expect(rowKeys()).toEqual(["a/one", "a/two", "a/six"]);
+    expect(rowKeys()).toEqual(["a/one", "a/two"]);
     type("merged");
     expect(rowKeys()).toEqual([]);
-    expect(screen.getByTestId("lw-req-hidden-matches").textContent).toBe("2 more items match in other states. Show every item");
-    fireEvent.click(screen.getByRole("button", { name: "Show every item" }));
+    fireEvent.click(screen.getByRole("button", { name: "2 under Done and abandoned" }));
     expect(rowKeys()).toEqual(["a/four", "a/three"]);
-    expect(screen.queryByTestId("lw-req-hidden-matches")).toBeNull();
-    expect([...(screen.getByTestId("lw-req-filter") as HTMLSelectElement).options].map((o) => o.textContent)).toContain("done (2)");
     fireEvent.keyDown(screen.getByTestId("loomwright-search-input"), { key: "Escape" });
     expect((screen.getByTestId("loomwright-search-input") as HTMLInputElement).value).toBe("");
-    expect(rowKeys()).toHaveLength(6);
+    expect(rowKeys()).toHaveLength(3);
   });
 
   it("matches a requirement's run, PR and lane", async () => {
     tabs("requirements", workspace(5), withRequirements());
-    fireEvent.change(await screen.findByTestId("lw-req-filter"), { target: { value: "all" } });
+    await screen.findByTestId("lw-req-filter");
     type("automate-1-L2");
     expect(rowKeys()).toEqual(["a/two"]);
-    type("#12");
-    expect(rowKeys()).toEqual(["a/three"]);
     type("automate-1.md");
-    expect(rowKeys()).toEqual(["a/two", "a/three"]);
+    expect(rowKeys()).toEqual(["a/two"]);
+    expect(screen.getByTestId("lw-req-filter-done").textContent).toBe("Done and abandoned 1");
+    type("#12");
+    fireEvent.click(screen.getByTestId("lw-req-filter-done"));
+    expect(rowKeys()).toEqual(["a/three"]);
   });
 
   it("keeps its text across tabs, and each tab says when nothing matches", async () => {

@@ -151,7 +151,7 @@ describe("Start, on the Runs tab", () => {
     mountRuns(fake);
     const section = await screen.findByTestId("loomwright-backlogs");
     await waitFor(() => expect(within(section).getAllByTestId("loomwright-plan")).toHaveLength(3));
-    expect(screen.getByTestId("loomwright-runs-filter-ready").textContent).toBe("Ready to start 3");
+    expect(within(section).getByRole("heading", { level: 3 }).textContent).toBe("Plans 3");
     expect(within(section).getByTestId("loomwright-backlogs-all").textContent).toBe("Show 2 with nothing to start: 1 settled, 1 folder");
     expect(within(screen.getByTestId("loomwright-runs-about")).getByTestId("loomwright-start-mode").textContent).toMatch(/Automate is set to Auto/);
     const meta = await planRow(".supervisor/requirements/m/_BACKLOG-meta.md");

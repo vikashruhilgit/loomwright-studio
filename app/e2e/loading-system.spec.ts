@@ -203,6 +203,44 @@ test("Loomwright: no false empty line while the runs are read, and a return to t
   expect(after?.y).toBe(before?.y);
 });
 
+test("Loomwright: the shared item list loads without a guess on both tabs, and a return to Requirements keeps it and says so", async ({}, testInfo) => {
+  const routes = runsRoutes(liveScene());
+  const files = gate(routes["GET /loomwright/workspaces/:id/requirements"] as FixtureRoute);
+  files.hold();
+  const kernel = await startFixtureKernel({ routes: { ...routes, "GET /loomwright/workspaces/:id/requirements": files.route } as never });
+  const page = await launch(kernel, "#/loomwright/1/runs");
+  // Runs: the run is known, its items are not yet, so Ready to start loads and gives no count.
+  await expect(page.getByTestId("loomwright-run-card")).toHaveCount(1);
+  await expect(page.getByTestId("loomwright-runs-items-state").locator(".ld-bar").first()).toBeVisible();
+  await expect(page.getByTestId("loomwright-runs-ready")).not.toContainText("Every open item");
+  await expect(page.getByTestId("loomwright-runs-filter-ready")).toHaveText("Ready to start");
+  await page.getByTestId("loomwright-runs-filter-ready").click();
+  await shots(page, "runs-items-loading", testInfo);
+
+  await go(page, "#/loomwright/1/requirements");
+  const state = page.getByTestId("lw-req-state");
+  await expect(state.locator(".ld-bar").first()).toBeVisible();
+  await expect(page.getByTestId("lw-req-filter")).toHaveCount(0);
+  await shots(page, "requirements-first-load", testInfo);
+  files.release();
+  await expect(page.getByTestId("lw-req-ready")).toBeVisible();
+  await expect(state).toHaveCount(0);
+  const counts = await page.getByTestId("lw-req-filter").innerText();
+
+  await go(page, "#/loomwright/1/lanes");
+  await expect(page.getByTestId("loomwright-panel-lanes")).toBeVisible();
+  files.hold();
+  await go(page, "#/loomwright/1/requirements");
+  const earlier = page.getByTestId("loomwright-earlier-reading");
+  await expect(earlier).toContainText("Showing what was read at");
+  await expect(page.getByTestId("lw-req-ready")).toBeVisible();
+  expect(await page.getByTestId("lw-req-filter").innerText()).toBe(counts);
+  await shots(page, "requirements-return", testInfo);
+  files.release();
+  await expect(earlier).toHaveCount(0);
+  expect(await page.getByTestId("lw-req-filter").innerText()).toBe(counts);
+});
+
 test("Studio starting: the large loader alone, light running clockwise from one theme's strip, then the screen", async ({}, testInfo) => {
   const status = gate({ status: 200, body: cannedStatus() });
   status.hold();
