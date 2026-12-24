@@ -131,6 +131,146 @@
   display: none;
 }
 
+/* D187: the item table. One row per item: title and path, state, run, PR, lane, actions. In a narrow panel each row
+   stacks: the item, then its known facts with their names, then its actions. */
+.lw-req-filter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-2) var(--space-4);
+}
+.lw-req-filter > :first-child {
+  width: 280px;
+  max-width: 100%;
+}
+.lw-req-table-wrap {
+  container-type: inline-size;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  overflow: hidden;
+}
+.lw-req-table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+.lw-req-table th {
+  padding: var(--space-2) var(--space-3);
+  font-size: var(--type-label-size);
+  line-height: var(--type-label-line);
+  font-weight: var(--type-label-weight);
+  letter-spacing: var(--type-label-tracking);
+  text-align: left;
+  color: var(--ink-tertiary);
+}
+.lw-req-table th:nth-child(2) {
+  width: 118px;
+}
+.lw-req-table[data-columns="plain"] th:nth-child(2) {
+  width: 220px;
+}
+.lw-req-table[data-columns="all"] th:nth-child(3) {
+  width: 132px;
+}
+.lw-req-table[data-columns="all"] th:nth-child(4) {
+  width: 76px;
+}
+.lw-req-table[data-columns="all"] th:nth-child(5) {
+  width: 64px;
+}
+.lw-req-table th:last-child {
+  width: 158px;
+}
+.lw-req-table td {
+  box-sizing: border-box;
+  padding: var(--space-2) var(--space-3);
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+.lw-req-item > tr:first-child > td {
+  border-top: 1px solid var(--hairline);
+}
+.lw-req-item > .lw-req-panel-row > td {
+  padding: 0;
+}
+.lw-req-state {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-1);
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-line);
+}
+.lw-req-cell-actions > .lw-req-file-actions {
+  justify-content: flex-end;
+}
+.lw-req-show-more {
+  align-self: flex-start;
+}
+.lw-req-evidence {
+  margin: 0 0 var(--space-3);
+  max-width: 72ch;
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-line);
+  color: var(--ink-secondary);
+  overflow-wrap: anywhere;
+}
+.lw-req-copies {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  margin-bottom: var(--space-3);
+}
+@container (max-width: 44rem) {
+  .lw-req-table,
+  .lw-req-table > tbody {
+    display: block;
+  }
+  .lw-req-table > thead {
+    display: none;
+  }
+  .lw-req-item > tr:first-child {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2) var(--space-4);
+    padding: var(--space-3);
+  }
+  .lw-req-item + .lw-req-item > tr:first-child {
+    border-top: 1px solid var(--hairline);
+  }
+  .lw-req-item > tr:first-child > td {
+    border-top: 0;
+    padding: 0;
+  }
+  .lw-req-item > tr:first-child > .lw-req-cell-item {
+    flex: 1 0 100%;
+  }
+  .lw-req-item > tr:first-child > td[data-none] {
+    display: none;
+  }
+  .lw-req-table td[data-label="Run"]::before,
+  .lw-req-table td[data-label="PR"]::before,
+  .lw-req-table td[data-label="Lane"]::before {
+    content: attr(data-label) " ";
+    color: var(--ink-tertiary);
+  }
+  .lw-req-state {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+  }
+  .lw-req-item > tr:first-child > .lw-req-cell-actions {
+    margin-left: auto;
+  }
+  .lw-req-panel-row:not([hidden]),
+  .lw-req-panel-row:not([hidden]) > td {
+    display: block;
+  }
+}
+
 /* Conversations. */
 .lw-req-thread {
   display: grid;
@@ -346,6 +486,9 @@
   }
   .lw-req-file-state {
     justify-content: flex-start;
+  }
+  .lw-req-thread > .badge {
+    justify-self: start;
   }
   .lw-req-cards,
   .lw-req-working,

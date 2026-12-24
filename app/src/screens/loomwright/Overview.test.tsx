@@ -43,7 +43,7 @@ describe("the overview", () => {
     expect(rows).toHaveLength(2);
     const first = within(rows[0] as HTMLElement);
     expect(first.getByRole("heading", { level: 2 }).textContent).toBe("owner/repo-1");
-    expect(first.getByRole("link", { name: "owner/repo-1" }).getAttribute("href")).toBe("#/loomwright/1/backlog");
+    expect(first.getByRole("link", { name: "owner/repo-1" }).getAttribute("href")).toBe("#/loomwright/1/requirements");
     // D131: the repo is the heading, so the path line is the folder alone.
     expect(first.getByTestId("loomwright-path").textContent).toBe("/Users/owner/code/repo-1");
     expect(first.getByTestId("loomwright-version").textContent).toBe("Loomwright 18.3.0");

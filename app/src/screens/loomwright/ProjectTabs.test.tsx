@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-// A workspace's five project tabs (lc-3, AC2 and AC7) on the workspace read (`GET /loomwright/workspaces/:id`):
-// Backlog grouped by state with totals, follow-up and unknown counts and stale runs, Done and Abandoned collapsed;
+// A workspace's project tabs (lc-3, AC2 and AC7) on the workspace read (`GET /loomwright/workspaces/:id`); the
+// Requirements tab, which holds the backlog report's rows (D187), has its own file (`RequirementsTab.test.tsx`).
 // Runs with live runs, lanes, sessions and recent cockpit runs; Cleanup's janitor rows, each with its own Run or its
 // reason (a `none` row, a `force-unlock` fixed exception); Setup's checks in order with progress and fixes; Insights'
 // other reports or one line. A report the install does not declare says so in one line, never an empty table.
@@ -22,66 +22,12 @@ function show(tab: LoomwrightTab, data: LoomwrightWorkspaceResponse, fake: FakeB
   return screen.getByTestId(`loomwright-panel-${tab}`);
 }
 
-describe("Backlog", () => {
-  it("one row per item with its state, run, PR and lane; done and abandoned hidden until the filter shows them; no _BACKLOG doc", () => {
-    const opened: string[] = [];
-    const fake = fakeBridge();
-    const api = { ...fake, bridge: { ...fake.bridge, openExternal: async (url: string) => (opened.push(url), true) } } as FakeBridge;
-    const panel = within(show("backlog", workspace(1, { repo: "owner/repo-1" } as never), api));
-    expect(panel.getByTestId("loomwright-backlog-totals").textContent).toBe("6 items · 1 follow up · 0 unknown · 1 stale run");
-    const names = (): (string | null | undefined)[] => panel.getAllByTestId("loomwright-backlog-item").map((r) => r.querySelector(".loomwright-backlog-name")?.textContent);
-    // Default: everything but done and abandoned; the run-level `_BACKLOG` plan doc is never a row.
-    expect(names()).toEqual(["a/one", "a/two", "a/six"]);
-    const two = panel.getAllByTestId("loomwright-backlog-item")[1] as HTMLElement;
-    expect(two.getAttribute("data-state")).toBe("open");
-    expect(within(two).getByTestId("loomwright-backlog-run").querySelector("a")?.getAttribute("href")).toBe("#/loomwright/1/automate-runs?run=automate-1");
-    expect(within(two).getByTestId("loomwright-backlog-lane").textContent).toBe("automate-1-L2");
-    expect(within(two).getByTestId("loomwright-backlog-pr").textContent).toBe("None");
-    const filter = panel.getByTestId("loomwright-backlog-filter") as HTMLSelectElement;
-    expect([...filter.options].map((o) => o.textContent)).toEqual(["Not done or abandoned (3)", "Every item (6)", "open (2)", "follow up (1)", "done (2)", "abandoned (1)"]);
-    fireEvent.change(filter, { target: { value: "done" } });
-    expect(names()).toEqual(["a/three", "a/four"]);
-    const three = panel.getAllByTestId("loomwright-backlog-item")[0] as HTMLElement;
-    expect(within(three).getByTestId("loomwright-backlog-pr").textContent).toBe("#12 merged");
-    fireEvent.click(within(three).getByRole("button", { name: "#12" }));
-    expect(opened).toEqual(["https://github.com/owner/repo-1/pull/12"]);
-    expect(panel.getByTestId("loomwright-stale-run").textContent).toBe(".supervisor/automate/automate-1-L2.mdits item reads done");
-    fireEvent.change(filter, { target: { value: "all" } });
-    expect(names()).toHaveLength(6);
-  });
-
-  it("a long board shows 200 rows, then more on request", () => {
-    const items = Array.from({ length: 250 }, (_, i) => ({ item: `x/${i}`, state: "open", evidence: "", pr: null }));
-    const panel = within(show("backlog", workspace(1, { bodies: { backlog: { totals: { open: 250 }, item_count: 250, items, stale_runs: [] } } })));
-    expect(panel.getAllByTestId("loomwright-backlog-item")).toHaveLength(200);
-    fireEvent.click(panel.getByTestId("loomwright-backlog-more"));
-    expect(panel.getAllByTestId("loomwright-backlog-item")).toHaveLength(250);
-  });
-
-  it("for a Loomwright version Studio has not checked, says so plainly, on Backlog, Cleanup and Insights", () => {
+describe("a Loomwright version Studio has not checked", () => {
+  it("says so plainly on Cleanup and Insights (Requirements: RequirementsTab.test.tsx)", () => {
     const unpinned = { loomwright: { plugin_version: "18.16.0" }, catch_up: { plugin_version: "18.16.0", from_version: null, pending: [], withheld: [], effects: "unread" }, reports: [], bodies: {} } as never;
-    expect(within(show("backlog", workspace(1, unpinned))).getByTestId("loomwright-backlog-absent").textContent).toBe("Studio hasn't checked Loomwright 18.16.0 yet, so it doesn't read its backlog report.");
-    cleanup();
     expect(within(show("cleanup", workspace(1, unpinned))).getByText("Studio hasn't checked Loomwright 18.16.0 yet, so it doesn't read its janitor report.")).toBeTruthy();
     cleanup();
     expect(within(show("insights", workspace(1, unpinned))).getByTestId("loomwright-insights-none").textContent).toBe("Studio hasn't checked Loomwright 18.16.0 yet, so it doesn't read this project's other reports.");
-  });
-
-  it("a backlog report the install does not declare, or with no body, says so in one line", () => {
-    const undeclared = within(show("backlog", workspace(1, { reports: [report("janitor")], bodies: {} })));
-    expect(undeclared.getByTestId("loomwright-backlog-absent").textContent).toBe("This Loomwright does not declare a backlog report.");
-    expect(undeclared.queryByRole("list")).toBeNull();
-    cleanup();
-    const failed = within(show("backlog", workspace(1, { reports: [report("backlog", { status: "failed", reason: "exit 1", has_result: false })], bodies: {} })));
-    expect(failed.getByTestId("loomwright-backlog-absent").textContent).toBe("No backlog result: backlog failed: exit 1.");
-    cleanup();
-    const odd = within(show("backlog", workspace(1, { bodies: { backlog: { totally: "else" } } })));
-    expect(odd.getByTestId("loomwright-backlog-absent").textContent).toBe("This backlog report's shape is not understood, so nothing is shown from it.");
-  });
-
-  it("a stale backlog body is labelled with the failed refresh's age, never as the body's age", () => {
-    const panel = within(show("backlog", workspace(1, { reports: [report("backlog", { stale: true, status: "failed", age_seconds: 3600 })], stale_bodies: { backlog: true } })));
-    expect(panel.getByTestId("loomwright-backlog-stale").textContent).toBe("Stale: the last refresh failed 1 h ago; this is an earlier good result.");
   });
 });
 

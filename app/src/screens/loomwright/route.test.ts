@@ -9,14 +9,14 @@ describe("parseLoomwrightHash", () => {
     expect(parseLoomwrightHash("#/loomwright/")).toEqual({ kind: "overview" });
   });
 
-  it("reads a workspace with no tab as its Backlog, with no action and no args", () => {
-    expect(DEFAULT_LOOMWRIGHT_TAB).toBe("backlog");
-    expect(parseLoomwrightHash("#/loomwright/7")).toEqual({ kind: "workspace", workspace: 7, tab: "backlog", action: null, args: {} });
-    expect(parseLoomwrightHash("#/loomwright/7/")).toEqual({ kind: "workspace", workspace: 7, tab: "backlog", action: null, args: {} });
+  it("reads a workspace with no tab as its Requirements, with no action and no args", () => {
+    expect(DEFAULT_LOOMWRIGHT_TAB).toBe("requirements");
+    expect(parseLoomwrightHash("#/loomwright/7")).toEqual({ kind: "workspace", workspace: 7, tab: "requirements", action: null, args: {} });
+    expect(parseLoomwrightHash("#/loomwright/7/")).toEqual({ kind: "workspace", workspace: 7, tab: "requirements", action: null, args: {} });
   });
 
   it("reads each project tab and the Actions area", () => {
-    expect(LOOMWRIGHT_TABS).toEqual(["backlog", "requirements", "runs", "automate-runs", "queue", "lanes", "run-settings", "ai-routing", "cleanup", "setup", "insights", "actions"]);
+    expect(LOOMWRIGHT_TABS).toEqual(["requirements", "runs", "automate-runs", "queue", "lanes", "run-settings", "ai-routing", "cleanup", "setup", "insights", "actions"]);
     for (const tab of LOOMWRIGHT_TABS) expect(parseLoomwrightHash(`#/loomwright/12/${tab}`), tab).toMatchObject({ kind: "workspace", workspace: 12, tab });
   });
 
@@ -28,15 +28,20 @@ describe("parseLoomwrightHash", () => {
       action: "janitor-act",
       args: { ids: "a,b", note: "a b" },
     });
-    expect(parseLoomwrightHash("#/loomwright/3?action=x")).toMatchObject({ tab: "backlog", action: "x" });
+    expect(parseLoomwrightHash("#/loomwright/3?action=x")).toMatchObject({ tab: "requirements", action: "x" });
     expect(parseLoomwrightHash("#/loomwright/3/actions?action=")).toMatchObject({ action: null, args: {} });
   });
 
-  it("reads an unknown tab as Backlog, and a workspace that is not a positive integer id as the overview", () => {
-    expect(parseLoomwrightHash("#/loomwright/7/nope")).toMatchObject({ kind: "workspace", workspace: 7, tab: "backlog" });
+  it("reads an unknown tab as Requirements, and a workspace that is not a positive integer id as the overview", () => {
+    expect(parseLoomwrightHash("#/loomwright/7/nope")).toMatchObject({ kind: "workspace", workspace: 7, tab: "requirements" });
     for (const hash of ["#/loomwright/0", "#/loomwright/-1", "#/loomwright/abc", "#/loomwright/1.5", "#/loomwright/99999999999999999", "#/loomwright?action=x", "#/chat", "", "#/loomwright/%E0%A4%A"]) {
       expect(parseLoomwrightHash(hash), hash).toEqual({ kind: "overview" });
     }
+  });
+
+  it("opens an old Backlog link on Requirements, keeping its other query fields (D187)", () => {
+    expect(parseLoomwrightHash("#/loomwright/7/backlog")).toEqual({ kind: "workspace", workspace: 7, tab: "requirements", action: null, args: {} });
+    expect(parseLoomwrightHash("#/loomwright/7/backlog?thread=3&note=a%20b&action=x")).toEqual({ kind: "workspace", workspace: 7, tab: "requirements", action: "x", args: { thread: "3", note: "a b" } });
   });
 
   it("skips a field that is not valid percent-encoding, and keeps a field named __proto__ as a field, never the prototype", () => {
@@ -50,8 +55,8 @@ describe("parseLoomwrightHash", () => {
 });
 
 describe("workspaceLink and actionLink", () => {
-  it("workspaceLink is #/loomwright/<id>/<tab>, Backlog by default", () => {
-    expect(workspaceLink(4)).toBe("#/loomwright/4/backlog");
+  it("workspaceLink is #/loomwright/<id>/<tab>, Requirements by default", () => {
+    expect(workspaceLink(4)).toBe("#/loomwright/4/requirements");
     expect(workspaceLink(4, "cleanup")).toBe("#/loomwright/4/cleanup");
   });
 

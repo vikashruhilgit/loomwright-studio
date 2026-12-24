@@ -1,4 +1,4 @@
-// One saved workspace's cockpit: the tab strip (Backlog, Runs, Automate runs, Queue, Lanes, Run settings, AI routing, Cleanup, Setup, Insights) and the Actions area, each
+// One saved workspace's cockpit: the tab strip (Requirements, Runs, Automate runs, Queue, Lanes, Run settings, AI routing, Cleanup, Setup, Insights) and the Actions area, each
 // its own component, and the one on show below it. Each entry is a link to its own route (`workspaceLink`), so the
 // strip is plain navigation: Tab moves between entries, Enter follows one, and the browser's Back returns to the last
 // one. The marked entry carries `aria-current="page"`. Every entry takes the same props (`TabProps`): the workspace
@@ -10,7 +10,6 @@ import type { LoomwrightWorkspaceResponse, StudioBridge } from "../../api/contra
 import { ActionsArea } from "./ActionsArea";
 import { AiRoutingTab } from "./AiRoutingTab";
 import { AutomateRunsTab } from "./AutomateRunsTab";
-import { BacklogTab } from "./BacklogTab";
 import { RequirementsTab } from "./RequirementsTab";
 import { CleanupTab } from "./CleanupTab";
 import { InsightsTab } from "./InsightsTab";
@@ -54,7 +53,6 @@ interface TabEntry {
 
 /** The project tabs (lq5 adds Queue and Run settings), then the Actions area: the strip's entries, in order. */
 export const PROJECT_TABS: readonly TabEntry[] = Object.freeze([
-  { id: "backlog", label: "Backlog", Component: BacklogTab },
   { id: "requirements", label: "Requirements", Component: RequirementsTab },
   { id: "runs", label: "Runs", Component: RunsTab },
   { id: "automate-runs", label: "Automate runs", Component: AutomateRunsTab },

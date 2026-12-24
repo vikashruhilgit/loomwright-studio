@@ -25,6 +25,16 @@ function tabs(tab: LoomwrightTab, data = workspace(5), api = fakeBridge().bridge
   return { ...view, show: (next: LoomwrightTab) => view.rerender(<ProjectTabs {...props} tab={next} />) };
 }
 
+/** A kernel whose requirement read has no files: the tab then lists the board's own rows (`BACKLOG_BODY`). */
+function withRequirements() {
+  const fake = fakeBridge();
+  fake.route("GET /loomwright/workspaces/:id/requirements", () => ok({ workspace_id: 5, meta: null, requirements: [], plans: [], proposed: [], drafts: [], checkout_error: null, truncated: false, board_read: true, threads: [] }));
+  fake.route("GET /approvals", () => ok({ approvals: [] }));
+  return fake.bridge;
+}
+
+const rowKeys = (): (string | null)[] => screen.queryAllByTestId("lw-req-file").map((r) => r.getAttribute("data-path"));
+
 const type = (text: string): void => {
   fireEvent.change(screen.getByTestId("loomwright-search-input"), { target: { value: text } });
 };
@@ -40,23 +50,38 @@ describe("the match rule", () => {
 });
 
 describe("the search box above the tabs", () => {
-  it("filters the Backlog rows, done ones too once the filter shows them; Escape clears it", () => {
-    tabs("backlog");
+  it("filters the Requirements rows, says how many matches the Show filter hides, and shows them; Escape clears it", async () => {
+    tabs("requirements", workspace(5), withRequirements());
+    await screen.findByTestId("lw-req-filter");
     // Done items are hidden by the default filter.
-    expect(screen.queryByText("a/three")).toBeNull();
+    expect(rowKeys()).toEqual(["a/one", "a/two", "a/six"]);
     type("merged");
-    fireEvent.change(screen.getByTestId("loomwright-backlog-filter"), { target: { value: "all" } });
-    const items = screen.getAllByTestId("loomwright-backlog-item");
-    expect(items.map((i) => i.querySelector(".loomwright-backlog-name")?.textContent)).toEqual(["a/three", "a/four"]);
-    expect([...(screen.getByTestId("loomwright-backlog-filter") as HTMLSelectElement).options].find((o) => o.value === "done")?.textContent).toBe("done (2)");
+    expect(rowKeys()).toEqual([]);
+    expect(screen.getByTestId("lw-req-hidden-matches").textContent).toBe("2 more items match in other states. Show every item");
+    fireEvent.click(screen.getByRole("button", { name: "Show every item" }));
+    expect(rowKeys()).toEqual(["a/four", "a/three"]);
+    expect(screen.queryByTestId("lw-req-hidden-matches")).toBeNull();
+    expect([...(screen.getByTestId("lw-req-filter") as HTMLSelectElement).options].map((o) => o.textContent)).toContain("done (2)");
     fireEvent.keyDown(screen.getByTestId("loomwright-search-input"), { key: "Escape" });
     expect((screen.getByTestId("loomwright-search-input") as HTMLInputElement).value).toBe("");
+    expect(rowKeys()).toHaveLength(6);
   });
 
-  it("keeps its text across tabs, and each tab says when nothing matches", () => {
-    const { show } = tabs("backlog");
+  it("matches a requirement's run, PR and lane", async () => {
+    tabs("requirements", workspace(5), withRequirements());
+    fireEvent.change(await screen.findByTestId("lw-req-filter"), { target: { value: "all" } });
+    type("automate-1-L2");
+    expect(rowKeys()).toEqual(["a/two"]);
+    type("#12");
+    expect(rowKeys()).toEqual(["a/three"]);
+    type("automate-1.md");
+    expect(rowKeys()).toEqual(["a/two", "a/three"]);
+  });
+
+  it("keeps its text across tabs, and each tab says when nothing matches", async () => {
+    const { show } = tabs("requirements", workspace(5), withRequirements());
     type("zzz-nothing");
-    expect(screen.getByTestId("loomwright-search-none").textContent).toBe('Nothing on this tab matches "zzz-nothing".');
+    expect((await screen.findByTestId("loomwright-search-none")).textContent).toBe('Nothing on this tab matches "zzz-nothing".');
     for (const t of ["runs", "cleanup", "setup", "actions"] as const) {
       show(t);
       expect((screen.getByTestId("loomwright-search-input") as HTMLInputElement).value, t).toBe("zzz-nothing");
@@ -82,7 +107,7 @@ describe("the search box above the tabs", () => {
   });
 
   it("starts empty on another workspace", () => {
-    const props = { api: fakeBridge().bridge, data: workspace(5), state: "", reload: () => undefined, action: null, args: {}, pollMs: 10, tab: "backlog" as const };
+    const props = { api: fakeBridge().bridge, data: workspace(5), state: "", reload: () => undefined, action: null, args: {}, pollMs: 10, tab: "requirements" as const };
     const view = render(<ProjectTabs {...props} workspace={5} />);
     type("merged");
     view.rerender(<ProjectTabs {...props} workspace={6} data={workspace(6)} />);

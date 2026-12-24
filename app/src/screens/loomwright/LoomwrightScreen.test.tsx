@@ -53,13 +53,12 @@ describe("the Loomwright screen definition", () => {
 
 describe("ProjectTabs", () => {
   it("shows the project tabs and the Actions area, in order, each a link to its route", () => {
-    expect(PROJECT_TABS.map((t) => t.label)).toEqual(["Backlog", "Requirements", "Runs", "Automate runs", "Queue", "Lanes", "Run settings", "AI routing", "Cleanup", "Setup", "Insights", "Actions"]);
-    render(<ProjectTabs api={fakeBridge().bridge} workspace={5} tab="backlog" data={undefined} state="" reload={() => undefined} action={null} args={{}} pollMs={10} />);
+    expect(PROJECT_TABS.map((t) => t.label)).toEqual(["Requirements", "Runs", "Automate runs", "Queue", "Lanes", "Run settings", "AI routing", "Cleanup", "Setup", "Insights", "Actions"]);
+    render(<ProjectTabs api={fakeBridge().bridge} workspace={5} tab="requirements" data={undefined} state="" reload={() => undefined} action={null} args={{}} pollMs={10} />);
     const strip = screen.getByRole("navigation", { name: "Project" });
     const links = within(strip).getAllByRole("link");
-    expect(links.map((a) => a.textContent)).toEqual(["Backlog", "Requirements", "Runs", "Automate runs", "Queue", "Lanes", "Run settings", "AI routing", "Cleanup", "Setup", "Insights", "Actions"]);
+    expect(links.map((a) => a.textContent)).toEqual(["Requirements", "Runs", "Automate runs", "Queue", "Lanes", "Run settings", "AI routing", "Cleanup", "Setup", "Insights", "Actions"]);
     expect(links.map((a) => a.getAttribute("href"))).toEqual([
-      "#/loomwright/5/backlog",
       "#/loomwright/5/requirements",
       "#/loomwright/5/runs",
       "#/loomwright/5/automate-runs",
@@ -82,12 +81,11 @@ describe("ProjectTabs", () => {
     const setup = within(strip).getByRole("link", { name: "Setup 3 not ready" });
     expect(runs.querySelector(".badge")?.getAttribute("data-tone")).toBe("accent");
     expect(setup.querySelector(".badge")?.getAttribute("data-tone")).toBe("attention");
-    expect(within(strip).getByRole("link", { name: "Backlog" }).querySelector(".badge")).toBeNull();
+    expect(within(strip).getByRole("link", { name: "Requirements" }).querySelector(".badge")).toBeNull();
   });
 
   it("each entry, on show, marks its link and shows its own component in the panel", () => {
     const expected: Record<string, string> = {
-      backlog: "loomwright-backlog",
       requirements: "lw-req-state",
       runs: "loomwright-runs",
       "automate-runs": "loomwright-automate-runs-state",
@@ -194,7 +192,7 @@ describe("LoomwrightScreen", () => {
   });
 
   it("a workspace page shows its facts, and its Refresh sends POST …/refresh for it", async () => {
-    window.location.hash = "#/loomwright/5/backlog";
+    window.location.hash = "#/loomwright/5/requirements";
     const fake = kernel();
     render(<LoomwrightScreen api={fake.bridge} registry={createCommandRegistry()} pollMs={10} />);
     const head = await screen.findByTestId("loomwright-page-head");
@@ -206,7 +204,7 @@ describe("LoomwrightScreen", () => {
   });
 
   it("D131: the workspace page's head shares the card's catch-up: a secondary \"Refresh reports on <version>\" that says it installs nothing", async () => {
-    window.location.hash = "#/loomwright/5/backlog";
+    window.location.hash = "#/loomwright/5/requirements";
     const fake = kernel();
     const catchUp = { plugin_version: "18.11.0", from_version: "18.7.1", pending: [{ kind: "report" as const, name: "janitor", script: null, reason: "new" }], withheld: [], effects: "declared" as const };
     fake.route("GET /loomwright/workspaces/:id", (req) => ok({ ...workspace(Number(req.params?.id)), loomwright: { plugin_version: "18.11.0" }, catch_up: catchUp }));
@@ -219,7 +217,7 @@ describe("LoomwrightScreen", () => {
   });
 
   it("registers the four palette commands while mounted, each reaching the screen's own handler, and drops them on unmount", async () => {
-    window.location.hash = "#/loomwright/5/backlog";
+    window.location.hash = "#/loomwright/5/requirements";
     const fake = kernel();
     const registry = createCommandRegistry();
     const { unmount } = render(<LoomwrightScreen api={fake.bridge} registry={registry} pollMs={10} />);

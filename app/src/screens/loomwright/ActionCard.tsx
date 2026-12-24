@@ -442,7 +442,7 @@ export function ActionCard({ api, workspace, entry, initial, selected = false, r
       <div className="loomwright-card-actions">
         {handledTab !== null ? (
           <Button size="row" variant="secondary" onClick={() => (window.location.hash = workspaceLink(workspace, handledTab))} data-testid="loomwright-open-tab">
-            {handledTab === "cleanup" ? "Open Cleanup" : "Open Backlog"}
+            {handledTab === "cleanup" ? "Open Cleanup" : "Open Requirements"}
           </Button>
         ) : (
           <Button size="row" variant="secondary" loading={busy} disabled={runDisabled} onClick={run} data-role="run" data-testid="loomwright-run">

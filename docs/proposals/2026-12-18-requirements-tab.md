@@ -1,6 +1,7 @@
 # Requirements tab: talk a requirement through with Loomwright's `/product-owner` (D135)
 
-Status: built in this PR. Owner request of 2026-12-18: each Loomwright project in Studio gets a place to discuss and
+Status: built in this PR. Amended by D187 (2026-12-24): the tab is the first one, it holds the Backlog tab's rows, and a file
+changed in the checkout is one row, not a second one under Drafts. Owner request of 2026-12-18: each Loomwright project in Studio gets a place to discuss and
 create requirements with Loomwright's `/product-owner`. The owner has been doing this in a terminal session. Until now
 Studio offered `/product-owner` only as a generic card on the Actions tab, which runs it once with its args and allows
 no back-and-forth.

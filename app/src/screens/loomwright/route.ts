@@ -3,7 +3,7 @@
 //
 //   #/loomwright                                         the overview
 //   #/loomwright/<workspace id>[/<tab>][?action=<name>[&<field>=<value>…]]
-//                                                        one saved workspace's tab (default Backlog), and on the
+//                                                        one saved workspace's tab (default Requirements), and on the
 //                                                        Actions area the action it opens with and its inputs
 //   #/loomwright/<workspace id>/automate-runs[?run=<run id>][&plan=<plan doc path>]
 //                                                        lc-6: every /automate run, the run that opens expanded, and
@@ -12,8 +12,11 @@
 //                                                        one parallel run's Lanes page and the lane it opens on (no
 //                                                        run: what runs now, then the finished runs)
 //   #/loomwright/<workspace id>/queue                    lq5: the live or parked run's queue and the run queue
-//   #/loomwright/<workspace id>/requirements[?thread=<id>]  D135: requirement files and /product-owner conversations,
-//                                                        and the conversation that opens
+//   #/loomwright/<workspace id>/requirements[?thread=<id>]  D135, D187: every requirement item with its board state,
+//                                                        run, PR and lane, the /product-owner conversations, and the
+//                                                        conversation that opens
+//   #/loomwright/<workspace id>/backlog[?…]              D187: the old Backlog tab's link; opens Requirements with the
+//                                                        same query fields
 //
 // `<workspace id>` is a saved workspace's id (`SavedWorkspace.id`, a positive integer). Every segment and query
 // value is URL-encoded by `actionLink` and decoded here. A hash this screen can't read is the overview, so a
@@ -21,12 +24,15 @@
 // looks up in the resolved contract; nothing here runs anything.
 
 /** The project tabs and the Actions area, in the order the tab strip shows them. */
-export const LOOMWRIGHT_TABS = ["backlog", "requirements", "runs", "automate-runs", "queue", "lanes", "run-settings", "ai-routing", "cleanup", "setup", "insights", "actions"] as const;
+export const LOOMWRIGHT_TABS = ["requirements", "runs", "automate-runs", "queue", "lanes", "run-settings", "ai-routing", "cleanup", "setup", "insights", "actions"] as const;
 
 export type LoomwrightTab = (typeof LOOMWRIGHT_TABS)[number];
 
 /** The tab a workspace route with no tab (or a tab this screen doesn't know) opens on. */
-export const DEFAULT_LOOMWRIGHT_TAB: LoomwrightTab = "backlog";
+export const DEFAULT_LOOMWRIGHT_TAB: LoomwrightTab = "requirements";
+
+/** Tabs that were merged into another, by their old route segment: an old link opens the tab that has their content. */
+const MERGED_TABS: ReadonlyMap<string, LoomwrightTab> = new Map([["backlog", "requirements"]]);
 
 /** What a `#/loomwright…` hash names. */
 export type LoomwrightRoute =
@@ -67,7 +73,7 @@ export function parseLoomwrightHash(hash: string): LoomwrightRoute {
   const workspace = Number(workspaceText);
   if (!Number.isSafeInteger(workspace)) return OVERVIEW;
   const tabText = rawTab === undefined ? null : decoded(rawTab);
-  const tab = tabText !== null && isTab(tabText) ? tabText : DEFAULT_LOOMWRIGHT_TAB;
+  const tab = tabText === null ? DEFAULT_LOOMWRIGHT_TAB : isTab(tabText) ? tabText : (MERGED_TABS.get(tabText) ?? DEFAULT_LOOMWRIGHT_TAB);
   let action: string | null = null;
   // Collected as entries and built with `Object.fromEntries`, which defines each field as its own property, so a
   // hand-made link's `__proto__=…` is a field named `__proto__`, never the object's prototype.
@@ -84,7 +90,7 @@ export function parseLoomwrightHash(hash: string): LoomwrightRoute {
   return Object.freeze({ kind: "workspace", workspace, tab, action, args: Object.freeze(Object.fromEntries(args)) });
 }
 
-/** The hash of `workspace`'s `tab` (default Backlog): `#/loomwright/<id>/<tab>`. */
+/** The hash of `workspace`'s `tab` (default Requirements): `#/loomwright/<id>/<tab>`. */
 export function workspaceLink(workspace: number, tab: LoomwrightTab = DEFAULT_LOOMWRIGHT_TAB): string {
   return `#/loomwright/${encodeURIComponent(String(workspace))}/${tab}`;
 }

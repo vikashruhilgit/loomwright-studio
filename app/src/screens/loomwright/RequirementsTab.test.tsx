@@ -1,16 +1,20 @@
 // @vitest-environment jsdom
-// D135: the Requirements tab. It lists the project's requirement files with the /backlog board's word on each, the
+// D135, D187: the Requirements tab. It lists every requirement item once, its file joined by path to the /backlog board's
+// row (state, run, PR, lane), under a state filter that starts on the unfinished ones; the
 // drafts not yet published and the proposed items; New requirement and Discuss start a /product-owner conversation
 // through the one route; a conversation shows the owner's messages, the product-owner's replies as rendered markdown,
 // the questions and held steps its own sessions wait on (the chat's cards, a publish card included), the files it
 // wrote with Draft or Published, and a reply box. Untrusted text is text: no link, no HTML, from any of it.
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
-import type { Approval, RequirementFile, RequirementThreadResponse, RequirementThreadSummary, RequirementTurn, RequirementsResponse } from "../../api/contract";
+import type { Approval, LoomwrightWorkspaceResponse, RequirementFile, RequirementThreadResponse, RequirementThreadSummary, RequirementTurn, RequirementsResponse } from "../../api/contract";
 import { type FakeBridge, fakeBridge, ok } from "../../store/fake-bridge";
-import { RequirementsTab, localWords, planWords, threadState, waitingSessions } from "./RequirementsTab";
+import { ITEMS_PAGE } from "./RequirementItems";
+import { RequirementsTab, planWords, threadState, waitingSessions } from "./RequirementsTab";
 import { threadApprovals, turnEndWords } from "./RequirementThread";
-import { AT, refused, workspace } from "./test-fixtures";
+import { filterOptions, itemLists, localWords } from "./requirement-items";
+import { readBacklog } from "./model";
+import { AT, refused, report, workspace } from "./test-fixtures";
 
 afterEach(() => {
   cleanup();
@@ -23,7 +27,7 @@ const file = (path: string, over: Partial<RequirementFile> = {}): RequirementFil
   place: "meta",
   local: "same",
   size: 100,
-  board: { state: "open", evidence: "", pr: null, pr_state: null },
+  board: null,
   ...over,
 });
 
@@ -45,10 +49,10 @@ function view(over: Partial<RequirementsResponse> = {}): RequirementsResponse {
   return {
     workspace_id: 5,
     meta: { branch: "loomwright-meta", commit: "abc", freshness: { source: "mirror", fetched_at: AT, last_failure: null }, error: null },
-    requirements: [file(".supervisor/requirements/01-login.md", { title: "Login by email", board: { state: "done", evidence: "PR merged", pr: 12, pr_state: "MERGED" } }), file(".supervisor/requirements/02-export.md", { title: "CSV export", board: null })],
-    plans: [file(".supervisor/requirements/PLAN.md", { title: "Plan", board: null })],
-    proposed: [file(".supervisor/requirements/proposed/03-tags.md", { title: "Tags", board: null })],
-    drafts: [file(".supervisor/requirements/04-search.md", { title: "Search", place: "checkout", local: "only_here", board: null })],
+    requirements: [file(".supervisor/requirements/01-login.md", { title: "Login by email" }), file(".supervisor/requirements/02-export.md", { title: "CSV export" })],
+    plans: [file(".supervisor/requirements/PLAN.md", { title: "Plan" })],
+    proposed: [file(".supervisor/requirements/proposed/03-tags.md", { title: "Tags" })],
+    drafts: [file(".supervisor/requirements/04-search.md", { title: "Search", place: "checkout", local: "only_here" })],
     checkout_error: null,
     truncated: false,
     board_read: true,
@@ -95,25 +99,48 @@ function kernel(body: RequirementsResponse = view(), approvals: Approval[] = [])
   return fake;
 }
 
-const mount = (fake: FakeBridge, args: Record<string, string> = {}) =>
-  render(<RequirementsTab api={fake.bridge} workspace={5} data={workspace(5)} reload={() => undefined} action={null} args={args} pollMs={10_000} query="" />);
+const R = ".supervisor/requirements";
+
+/** One board row, as `/backlog --json` writes it. */
+const boardRow = (item: string, state: string, over: Record<string, unknown> = {}) => ({ item, path: `${R}/${item}.md`, state, evidence: "", run: null, lane: null, pr: null, pr_state: null, ...over });
+
+/** A workspace read whose backlog report holds `items`. */
+function project(items: readonly Record<string, unknown>[], over: Partial<LoomwrightWorkspaceResponse> = {}, stale_runs: readonly unknown[] = []): LoomwrightWorkspaceResponse {
+  const totals: Record<string, number> = { follow_up: 0, unknown: 0 };
+  for (const i of items) totals[i.state as string] = (totals[i.state as string] ?? 0) + 1;
+  return workspace(5, { repo: "owner/repo-5", bodies: { backlog: { schema_version: 1, item_count: items.length, totals, items, stale_runs } }, ...over });
+}
+
+const LOGIN_DONE = boardRow("01-login", "done", { evidence: "PR merged", pr: 12, pr_state: "MERGED", run: ".supervisor/automate/automate-1.md" });
+
+const mount = (fake: FakeBridge, args: Record<string, string> = {}, data: LoomwrightWorkspaceResponse = project([LOGIN_DONE]), query = "") =>
+  render(<RequirementsTab api={fake.bridge} workspace={5} data={data} reload={() => undefined} action={null} args={args} pollMs={10_000} query={query} />);
+
+const showOnly = (value: string): void => {
+  fireEvent.change(screen.getByTestId("lw-req-filter"), { target: { value } });
+};
+const paths = (within_?: string): (string | null)[] =>
+  within(within_ === undefined ? document.body : screen.getByRole("region", { name: within_, hidden: true }))
+    .queryAllByTestId("lw-req-file")
+    .map((r) => r.getAttribute("data-path"));
 
 describe("the Requirements list", () => {
   it("lists requirements with the board's word, drafts not published, proposed and plans apart, and conversations", async () => {
     mount(kernel());
     expect((await screen.findByTestId("lw-req-summary")).textContent).toBe("2 requirements · 1 not published · 1 proposed");
-    const rows = screen.getAllByTestId("lw-req-file").map((r) => [r.getAttribute("data-path"), r.querySelector(".lw-req-file-state")?.textContent]);
+    showOnly("all");
+    const rows = screen.getAllByTestId("lw-req-file").map((r) => [r.getAttribute("data-path"), within(r).getByTestId("lw-req-state-cell").textContent]);
     expect(rows).toEqual([
-      [".supervisor/requirements/04-search.md", "Not on the boardNot published"],
-      [".supervisor/requirements/01-login.md", "done #12 merged"],
-      [".supervisor/requirements/02-export.md", "Not on the board"],
-      [".supervisor/requirements/proposed/03-tags.md", "Not on the board"],
-      [".supervisor/requirements/PLAN.md", "Not on the board"],
+      [`${R}/04-search.md`, "Not on the boardNot published"],
+      [`${R}/01-login.md`, "done"],
+      [`${R}/02-export.md`, "Not on the board"],
+      [`${R}/proposed/03-tags.md`, "Not on the board"],
+      [`${R}/PLAN.md`, "Not on the board"],
     ]);
     const threads = screen.getAllByTestId("lw-req-thread");
     expect(threads.map((t) => t.getAttribute("data-state"))).toEqual(["Your turn", "Closed"]);
     expect(within(threads[0] as HTMLElement).getByRole("link").getAttribute("href")).toBe("#/loomwright/5/requirements?thread=1");
-    expect(screen.getByText(/Read from loomwright-meta/).textContent).toMatch(/States are the \/backlog board's \(read at \d\d:\d\d, .+\)\.$/);
+    expect(screen.getByText(/Read from loomwright-meta/).textContent).toMatch(/States, runs, PRs and lanes are the \/backlog board's \(read at \d\d:\d\d, .+\)\.$/);
   });
 
   it("marks a conversation whose session waits on a card", async () => {
@@ -155,7 +182,9 @@ describe("the Requirements list", () => {
       return ok({ thread: 8, turn: 1, session: 51 });
     });
     mount(fake);
-    const login = (await screen.findAllByTestId("lw-req-file"))[1] as HTMLElement;
+    await screen.findByTestId("lw-req-filter");
+    showOnly("all");
+    const login = screen.getAllByTestId("lw-req-file")[1] as HTMLElement;
     fireEvent.click(within(login).getByRole("button", { name: "Discuss" }));
     const form = screen.getByTestId("lw-req-new");
     expect(form.textContent).toContain(".supervisor/requirements/01-login.md");
@@ -183,8 +212,9 @@ describe("the Requirements list", () => {
   });
 
   it("filters by the search box", async () => {
-    render(<RequirementsTab api={kernel().bridge} workspace={5} data={workspace(5)} reload={() => undefined} action={null} args={{}} pollMs={10_000} query="login" />);
+    mount(kernel(), {}, project([LOGIN_DONE]), "login");
     await screen.findByTestId("lw-req-summary");
+    showOnly("all");
     expect(screen.getAllByTestId("lw-req-file").map((r) => r.getAttribute("data-path"))).toEqual([".supervisor/requirements/01-login.md"]);
   });
 
@@ -192,29 +222,28 @@ describe("the Requirements list", () => {
   // Requirements list said "loomwright-meta has no requirement files yet" under "485 requirements". A search that leaves
   // a list empty says so; the true empty state stays for a list that really is empty.
   it("says nothing matches when a search leaves a list empty, and keeps the true empty state", async () => {
-    const R = ".supervisor/requirements";
     const PLAN = `${R}/_BACKLOG-2026-12-06-090000-routing-and-ab-findings.md`;
-    const body = view({ plans: [file(PLAN, { title: "Backlog: routed write seats", board: null, plan_items: [] })], proposed: [] });
-    render(<RequirementsTab api={kernel(body).bridge} workspace={5} data={workspace(5)} reload={() => undefined} action={null} args={{}} pollMs={10_000} query={PLAN} />);
+    const body = view({ plans: [file(PLAN, { title: "Backlog: routed write seats", plan_items: [] })], proposed: [] });
+    mount(kernel(body), {}, project([]), PLAN);
     await screen.findByTestId("lw-req-summary");
     expect(within(screen.getByRole("region", { name: "Requirements" })).getByText("No requirement matches this search.")).toBeTruthy();
     expect(screen.queryByText(/has no requirement files yet/)).toBeNull();
     // Proposed is truly empty here, so it keeps its own words.
-    expect(within(screen.getByRole("region", { name: "Proposed" })).getByText("No proposed items.")).toBeTruthy();
+    expect(within(screen.getByRole("region", { name: "Proposed", hidden: true })).getByText("No proposed items.")).toBeTruthy();
     cleanup();
-    mount(kernel(view({ requirements: [] })));
+    mount(kernel(view({ requirements: [] })), {}, project([]));
     expect(await screen.findByText("loomwright-meta has no requirement files yet.")).toBeTruthy();
   });
 
   // The same plan doc's row said "Not on the board": the board tracks items, never a plan doc. Its row counts its
   // checklist items by their board states instead, with the Automate runs tab's planView (2 checked and done, 5 open).
   it("counts a plan doc by its items' board states, not as off the board (routing A/B plan doc)", async () => {
-    const R = ".supervisor/requirements";
     const ids = ["203000-a", "073000-b", "090001-c", "090002-d", "203001-e", "090003-f", "090004-g"].map((n) => `${R}/2026-12-06-${n}.md`);
     const items = ids.map((path, i) => ({ path, checked: i < 2 }));
-    const requirements = ids.map((path, i) => file(path, { board: { state: i < 2 ? "done" : "open", evidence: "", pr: null, pr_state: null } }));
+    const requirements = ids.map((path) => file(path));
+    const board = project(ids.map((path, i) => boardRow(path.slice(R.length + 1, -3), i < 2 ? "done" : "open")));
     const PLAN = `${R}/_BACKLOG-2026-12-06-090000-routing-and-ab-findings.md`;
-    mount(kernel(view({ requirements, plans: [file(PLAN, { title: "Backlog: routed write seats", board: null, plan_items: items })] })));
+    mount(kernel(view({ requirements, plans: [file(PLAN, { title: "Backlog: routed write seats", plan_items: items })] })), {}, board);
     await screen.findByTestId("lw-req-summary");
     const row = screen.getAllByTestId("lw-req-file").find((r) => r.getAttribute("data-path") === PLAN) as HTMLElement;
     expect(within(row).getByTestId("lw-req-plan-count").textContent).toBe("Plan · 5 of 7 items still to do");
@@ -222,11 +251,10 @@ describe("the Requirements list", () => {
   });
 
   it("counts a plan doc drafted in the checkout and not yet published by its items' board states", async () => {
-    const R = ".supervisor/requirements";
     const DRAFT = `${R}/_BACKLOG-2026-12-18-draft-plan.md`;
-    const requirements = [file(`${R}/a.md`, { board: { state: "open", evidence: "", pr: null, pr_state: null } }), file(`${R}/b.md`, { board: { state: "done", evidence: "", pr: null, pr_state: null } })];
-    const drafts = [file(DRAFT, { title: "A draft plan", place: "checkout", local: "only_here", board: null, plan_items: [{ path: `${R}/a.md`, checked: true }, { path: `${R}/b.md`, checked: false }] })];
-    mount(kernel(view({ requirements, drafts })));
+    const requirements = [file(`${R}/a.md`, {}), file(`${R}/b.md`, {})];
+    const drafts = [file(DRAFT, { title: "A draft plan", place: "checkout", local: "only_here", plan_items: [{ path: `${R}/a.md`, checked: true }, { path: `${R}/b.md`, checked: false }] })];
+    mount(kernel(view({ requirements, drafts })), {}, project([boardRow("a", "open"), boardRow("b", "done")]));
     const section = await screen.findByRole("region", { name: "Not published" });
     // The board is the authority for b (done though unchecked). D170 (owner, 2026-12-22): a, ticked in the plan while the
     // board reads it open, is done in this plan, never still to do (before: "Plan · 1 of 2 items still to do").
@@ -235,23 +263,173 @@ describe("the Requirements list", () => {
 
   it("says a plan doc's items are all settled, or that it has none", () => {
     const states = new Map([["a/01", "done"]]);
-    expect(planWords(file(".supervisor/requirements/_BACKLOG.md", { board: null, plan_items: [{ path: ".supervisor/requirements/a/01.md", checked: true }] }), states)).toBe("Plan · nothing left to do (1 item)");
-    expect(planWords(file(".supervisor/requirements/_BACKLOG.md", { board: null, plan_items: [] }), states)).toBe("Plan · no checklist items");
+    expect(planWords(file(".supervisor/requirements/_BACKLOG.md", { plan_items: [{ path: ".supervisor/requirements/a/01.md", checked: true }] }), states)).toBe("Plan · nothing left to do (1 item)");
+    expect(planWords(file(".supervisor/requirements/_BACKLOG.md", { plan_items: [] }), states)).toBe("Plan · no checklist items");
     // D186: the board still says open for all three; a run finished one and holds the other two.
     const at = (n: string): string => `.supervisor/requirements/g/${n}.md`;
     const openBoard = new Map(["1", "2", "3"].map((n) => [`g/${n}`, "open"]));
     const inRun = (n: string) => ({ path: at(n), checked: false, run_check: "open" as const, status: "open" as const, queued_in: "automate-1" });
     const live = [{ path: at("1"), checked: false, run_check: "done" as const, status: "done" as const, queued_in: null }, inRun("2"), inRun("3")];
-    expect(planWords(file(".supervisor/requirements/_BACKLOG.md", { board: null, plan_items: live }), openBoard)).toBe("Plan · 2 of 3 items in a running run");
-    expect(planWords(file(".supervisor/requirements/_BACKLOG.md", { board: null, plan_items: [{ path: at("1"), checked: false }, inRun("2")] }), openBoard)).toBe("Plan · 1 of 2 items still to do · 1 in a running run");
+    expect(planWords(file(".supervisor/requirements/_BACKLOG.md", { plan_items: live }), openBoard)).toBe("Plan · 2 of 3 items in a running run");
+    expect(planWords(file(".supervisor/requirements/_BACKLOG.md", { plan_items: [{ path: at("1"), checked: false }, inRun("2")] }), openBoard)).toBe("Plan · 1 of 2 items still to do · 1 in a running run");
     expect(planWords(file(".supervisor/requirements/01-a.md"), states)).toBeNull();
   });
 
-  it("says why the list can't be read", async () => {
+  it("says why the files can't be read, and still lists the board's rows", async () => {
     const fake = kernel();
     fake.route("GET /loomwright/workspaces/:id/requirements", () => refused(503, "cockpit_unavailable", "no engine"));
     mount(fake);
-    await waitFor(() => expect(screen.getByTestId("lw-req-state").textContent).toMatch(/^The requirements can't be read: /));
+    await waitFor(() => expect(screen.getByTestId("lw-req-state").textContent).toMatch(/^The requirements can't be read: .* Only the board's rows are listed\.$/));
+    showOnly("all");
+    expect(paths()).toEqual(["01-login"]);
+    // The files were never read, so the row does not claim its file is missing.
+    expect(screen.queryByTestId("lw-req-no-file")).toBeNull();
+  });
+});
+
+// D187: the Backlog tab's rows, on this tab, joined to the files by path.
+describe("the item table", () => {
+  const ITEMS = [
+    boardRow("one", "open", { evidence: "## Status: open" }),
+    boardRow("two", "open", { run: ".supervisor/automate/automate-1.md", lane: "automate-1-L2" }),
+    boardRow("three", "done", { pr: 12, pr_state: "MERGED", run: ".supervisor/automate/automate-1.md" }),
+    boardRow("four", "done", { pr: "see #13" }),
+    boardRow("five", "abandoned"),
+    boardRow("proposed/six", "follow_up"),
+    boardRow("wave/_BACKLOG", "open"),
+  ];
+  const STALE = [{ run_file: ".supervisor/automate/automate-1-L2.md", item: "three", reason: "its item reads done" }];
+  const files = (over: Partial<RequirementsResponse> = {}) =>
+    view({ requirements: ["one", "two", "three", "four", "five", "overview"].map((n) => file(`${R}/${n}.md`, { title: `Title ${n}` })), proposed: [file(`${R}/proposed/six.md`)], plans: [], drafts: [], ...over });
+  const rowOf = (name: string): HTMLElement => screen.getAllByTestId("lw-req-file").find((r) => r.getAttribute("data-path") === `${R}/${name}.md`) as HTMLElement;
+
+  it("one row per item with its state, run, PR and lane; done and abandoned hidden until the filter shows them; no _BACKLOG row", async () => {
+    const opened: string[] = [];
+    const fake = kernel(files());
+    const api = { ...fake, bridge: { ...fake.bridge, openExternal: async (url: string) => (opened.push(url), true) } } as FakeBridge;
+    mount(api, {}, project(ITEMS, {}, STALE));
+    const filter = (await screen.findByTestId("lw-req-filter")) as HTMLSelectElement;
+    expect(screen.getByTestId("lw-req-totals").textContent).toBe("On the board: 7 items · 1 follow up · 0 unknown · 1 stale run.");
+    expect(paths("Requirements")).toEqual([`${R}/one.md`, `${R}/two.md`, `${R}/overview.md`]);
+    expect(paths("Proposed")).toEqual([`${R}/proposed/six.md`]);
+    expect(rowOf("overview").textContent).toContain("Not on the board");
+    const two = rowOf("two");
+    expect(two.getAttribute("data-state")).toBe("open");
+    expect(within(two).getByText("Title two")).toBeTruthy();
+    expect(within(two).getByTestId("lw-req-run").querySelector("a")?.getAttribute("href")).toBe("#/loomwright/5/automate-runs?run=automate-1");
+    expect(within(two).getByTestId("lw-req-lane").textContent).toBe("automate-1-L2");
+    expect(within(two).getByTestId("lw-req-pr").textContent).toBe("None");
+    expect([...filter.options].map((o) => o.textContent)).toEqual(["Not done or abandoned (4)", "Every item (7)", "open (2)", "follow up (1)", "done (2)", "abandoned (1)", "Not on the board (1)"]);
+    showOnly("state:done");
+    expect(paths("Requirements")).toEqual([`${R}/four.md`, `${R}/three.md`]);
+    expect(within(rowOf("three")).getByTestId("lw-req-pr").textContent).toBe("#12 merged");
+    fireEvent.click(within(rowOf("three")).getByRole("button", { name: "#12" }));
+    expect(opened).toEqual(["https://github.com/owner/repo-5/pull/12"]);
+    // Board text that is not a number is text, never a link.
+    expect(within(rowOf("four")).getByTestId("lw-req-pr").textContent).toBe("see #13");
+    expect(within(rowOf("four")).queryByRole("button", { name: "see #13" })).toBeNull();
+    expect(screen.getByTestId("loomwright-stale-run").textContent).toBe(".supervisor/automate/automate-1-L2.mdits item reads done");
+    showOnly("all");
+    expect(paths()).toHaveLength(7);
+  });
+
+  it("opens Proposed when the chosen state is only there, and the owner's click closes it", async () => {
+    mount(kernel(files()), {}, project(ITEMS));
+    await screen.findByTestId("lw-req-filter");
+    const fold = screen.getByTestId("lw-req-proposed") as HTMLDetailsElement;
+    expect(fold.open).toBe(false);
+    showOnly("state:follow_up");
+    expect(fold.open).toBe(true);
+    expect(within(screen.getByRole("region", { name: "Requirements" })).getByText("No requirement is in this state.")).toBeTruthy();
+    fireEvent.click(fold.querySelector("summary") as HTMLElement);
+    expect(fold.open).toBe(false);
+  });
+
+  it("loses nothing: a board row with no file still shows and says so, in Proposed when it is under proposed/", async () => {
+    mount(kernel(files({ requirements: [file(`${R}/one.md`)], proposed: [] })), {}, project(ITEMS));
+    await screen.findByTestId("lw-req-filter");
+    showOnly("all");
+    expect(paths("Requirements")).toEqual([`${R}/one.md`, "two", "four", "three", "five"]);
+    expect(paths("Proposed")).toEqual(["proposed/six"]);
+    expect(screen.getAllByTestId("lw-req-no-file")).toHaveLength(5);
+    const two = screen.getAllByTestId("lw-req-file").find((r) => r.getAttribute("data-path") === "two") as HTMLElement;
+    expect(two.textContent).toContain("On the board, but no file was found for it");
+    expect(within(two).queryByRole("button", { name: "Preview" })).toBeNull();
+  });
+
+  it("lists an item once when its checkout copy differs from the published one, and previews both copies", async () => {
+    const asked: unknown[] = [];
+    const changed = { requirements: [file(`${R}/one.md`, { local: "changed_here" as const })], drafts: [file(`${R}/one.md`, { place: "checkout" as const, local: "changed_here" as const }), file(`${R}/new.md`, { place: "checkout" as const, local: "only_here" as const })] };
+    const fake = kernel(files({ ...changed, proposed: [] }));
+    fake.route("GET /loomwright/workspaces/:id/requirements/file", (req) => {
+      asked.push(req.query);
+      return ok({ workspace_id: 5, path: `${R}/one.md`, place: "meta", text: "# One" });
+    });
+    mount(fake, {}, project([ITEMS[0] as Record<string, unknown>]));
+    expect((await screen.findByTestId("lw-req-summary")).textContent).toBe("1 requirement · 1 not published · 1 changed here · 0 proposed");
+    expect(paths()).toEqual([`${R}/new.md`, `${R}/one.md`]);
+    expect(rowOf("one").textContent).toContain("Changed here, not published");
+    fireEvent.click(within(rowOf("one")).getByRole("button", { name: "Preview" }));
+    expect(within(rowOf("one")).getByTestId("lw-req-evidence").textContent).toBe("The board's evidence: ## Status: open");
+    fireEvent.click(within(rowOf("one")).getByRole("button", { name: "Published copy" }));
+    await waitFor(() => expect(asked).toEqual([{ path: `${R}/one.md`, place: "checkout" }, { path: `${R}/one.md`, place: "meta" }]));
+    showOnly("changed");
+    expect(paths("Requirements")).toEqual([`${R}/one.md`]);
+  });
+
+  it("a long list shows 200 rows, then more on request", async () => {
+    const many = Array.from({ length: 250 }, (_, i) => boardRow(`x/${i}`, "open"));
+    mount(kernel(files({ requirements: many.map((m) => file(m.path)), proposed: [] })), {}, project(many));
+    await screen.findByTestId("lw-req-filter");
+    expect(paths("Requirements")).toHaveLength(ITEMS_PAGE);
+    fireEvent.click(screen.getByTestId("lw-req-more"));
+    expect(paths("Requirements")).toHaveLength(250);
+    expect(screen.queryByTestId("lw-req-more")).toBeNull();
+  });
+
+  it("with no usable board, lists every file and says why the states are missing", async () => {
+    const unread = { loomwright: { plugin_version: "18.16.0" }, catch_up: { plugin_version: "18.16.0", from_version: null, pending: [], withheld: [], effects: "unread" }, reports: [] } as never;
+    const cases: readonly [LoomwrightWorkspaceResponse, string][] = [
+      [workspace(5, unread), "Studio hasn't checked Loomwright 18.16.0 yet, so it doesn't read its backlog report."],
+      [workspace(5, { reports: [report("janitor")], bodies: {} }), "This Loomwright does not declare a backlog report."],
+      [workspace(5, { reports: [report("backlog", { status: "failed", reason: "exit 1", has_result: false })], bodies: {} }), "No backlog result: backlog failed: exit 1."],
+      [workspace(5, { bodies: { backlog: { totally: "else" } } }), "This backlog report's shape is not understood, so nothing is shown from it."],
+    ];
+    for (const [data, words] of cases) {
+      mount(kernel(files()), {}, data);
+      expect((await screen.findByTestId("lw-req-board-absent")).textContent, words).toBe(`${words} So this tab shows no states, runs, PRs or lanes.`);
+      expect(paths("Requirements"), words).toHaveLength(6);
+      expect(screen.queryByTestId("lw-req-filter"), words).toBeNull();
+      expect(screen.queryByTestId("lw-req-run"), words).toBeNull();
+      expect(within(rowOf("one")).getByTestId("lw-req-state-cell").textContent, words).toBe("No state read");
+      cleanup();
+    }
+  });
+
+  it("a stale board is labelled with the failed refresh's age, never as the board's age", async () => {
+    mount(kernel(files()), {}, project(ITEMS, { reports: [report("backlog", { stale: true, status: "failed", age_seconds: 3600 })], stale_bodies: { backlog: true } }));
+    expect((await screen.findByTestId("lw-req-board-stale")).textContent).toBe("Stale: the last refresh failed 1 h ago; this is an earlier good result.");
+  });
+
+  it("falls back to the default when the chosen state leaves the board", async () => {
+    const fake = kernel(files());
+    const props = { api: fake.bridge, workspace: 5, reload: () => undefined, action: null, args: {}, pollMs: 10_000, query: "" };
+    const { rerender } = render(<RequirementsTab {...props} data={project(ITEMS)} />);
+    await screen.findByTestId("lw-req-filter");
+    showOnly("state:abandoned");
+    expect(paths("Requirements")).toEqual([`${R}/five.md`]);
+    rerender(<RequirementsTab {...props} data={project(ITEMS.filter((i) => i.state !== "abandoned"))} />);
+    expect((screen.getByTestId("lw-req-filter") as HTMLSelectElement).value).toBe("unsettled");
+    expect(paths("Requirements")).toEqual([`${R}/one.md`, `${R}/two.md`, `${R}/five.md`, `${R}/overview.md`]);
+  });
+
+  it("joins by path in one list each, and never reads a state as one of the filter's own values", () => {
+    const board = readBacklog({ totals: {}, items: [{ item: "odd name", path: `${R}/a.md`, state: "all" }, { item: "a", path: `${R}/b.md`, state: "open" }, { item: "", state: "open" }] });
+    if (board.kind !== "ok") throw new Error("not read");
+    const lists = itemLists({ requirements: [file(`${R}/a.md`)], plans: [], proposed: [file(`${R}/a.md`)], drafts: [] }, board);
+    expect(lists.requirements.map((r) => [r.key, r.board?.state])).toEqual([["(no name) 1", "open"], ["b", "open"], ["a", "all"]]);
+    expect(lists.proposed).toEqual([]);
+    expect(filterOptions(lists.requirements, lists.requirements).map((o) => o.value)).toEqual(["unsettled", "all", "state:open", "state:all"]);
   });
 });
 
