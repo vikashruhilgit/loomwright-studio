@@ -82,10 +82,10 @@ export function isAgentSettingsWrite(method: string | undefined, path: string): 
   return method === "POST" && /^\/agents\/[^/]+\/(edit|set)\/?$/.test(path);
 }
 
-/** A file's bytes, or null when absent. Any other error is thrown. */
-function bytesOf(file: string): Buffer | null {
+/** A file's bytes, or null when absent. Any other error is thrown. Only a settings file has a size limit. */
+function bytesOf(file: string, limited = true): Buffer | null {
   try {
-    if (statSync(file).size > MAX_SETTINGS_BYTES) throw new Error(`${file} is over ${MAX_SETTINGS_BYTES} bytes`);
+    if (limited && statSync(file).size > MAX_SETTINGS_BYTES) throw new Error(`${file} is over ${MAX_SETTINGS_BYTES} bytes`);
     return readFileSync(file);
   } catch (err) {
     if ((err as { code?: unknown }).code === "ENOENT") return null;
@@ -104,7 +104,7 @@ function hashOf(...parts: readonly (Buffer | string | null)[]): string {
 }
 
 const versionOf = (settings: Buffer | null, role: Buffer | null, row: AgentRow | undefined): string =>
-  hashOf(settings, role, row === undefined ? null : JSON.stringify([row.display_name, row.avatar_shape, row.avatar_hue, row.charter_json]));
+  hashOf(settings, role, row === undefined ? null : JSON.stringify([row.display_name, row.avatar_shape, row.avatar_hue, row.charter_json, row.updated_at]));
 
 /** From asking most to asking least. A mode the kernel doesn't know ranks lowest, so leaving it is a gain. */
 const MODE_RANK: Readonly<Record<string, number>> = { plan: 1, dontAsk: 2, default: 3, acceptEdits: 4, auto: 5 };
@@ -189,7 +189,7 @@ function open(store: Store, id: string): Opened | ContributedRouteResponse {
     const settings: unknown = bytes === null ? {} : JSON.parse(bytes.toString("utf8"));
     const charter: unknown = row === undefined ? {} : JSON.parse(row.charter_json);
     if (!isBody(settings) || !isBody(charter)) return refusal(409, "settings_invalid", `${file}: not a JSON object`, { file });
-    const roleBytes = roleFile === null ? null : bytesOf(roleFile);
+    const roleBytes = roleFile === null ? null : bytesOf(roleFile, false);
     const role = lead ? null : roleBytes === null ? "missing" : isRenderedRoleMd(roleBytes.toString("utf8"), charter as unknown as Charter) ? "written" : "edited";
     return { row, file, bytes, settings, roleFile, roleBytes, charter, role, version: versionOf(bytes, roleBytes, row) };
   } catch (err) {
@@ -210,14 +210,12 @@ export async function editForm(req: ContributedRouteRequest): Promise<Contribute
   const policy = isBody(s.tool_policy) ? s.tool_policy : {};
   const limits = isBody(s.limits) ? s.limits : {};
   const id = row?.id ?? WRIGHT_ID;
-  const live = req.store.prepare<[string], number>("SELECT COUNT(*) FROM sessions WHERE agent = ? AND status IN ('starting', 'running')").pluck().get(id) ?? 0;
   const settable = { model: s.model ?? null, effort: s.effort ?? null, limits: Object.fromEntries(CHARTER_LIMIT_KEYS.map((k) => [k, limits[k] ?? null])) };
   return {
     status: 200,
     body: {
       id,
       version: o.version,
-      sessions_running: live,
       values:
         row === undefined
           ? settable
@@ -268,7 +266,7 @@ function commit(store: Store, unchanged: readonly { file: string; was: Buffer | 
   try {
     writes.forEach((w, i) => writeFileSync(temps[i] as string, w.text, { flag: "wx", mode: 0o600 }));
     store.transaction(() => {
-      for (const u of unchanged) if (!sameBytes(bytesOf(u.file), u.was)) throw new ChangedMeanwhile();
+      for (const u of unchanged) if (!sameBytes(bytesOf(u.file, false), u.was)) throw new ChangedMeanwhile();
       record();
       writes.forEach((w, i) => {
         renameSync(temps[i] as string, w.file);
@@ -405,7 +403,9 @@ function saveMember(store: Store, o: Opened & { row: AgentRow }, raw: EditChange
   const writes: Write[] = [];
   // role.md first: the settings file is what the kernel enforces, so it is the last thing to change.
   const read = readAgentSettings(store.dataDir, row.id, { homeDir: homedir() });
-  if (o.role === "written" && (proseFields.length > 0 || merged.displayName !== row.display_name)) {
+  // Against the stored charter's name, not the row's: a rename changed only the row, and the file must match the charter
+  // this save stores, or it would read as the owner's own text from now on.
+  if (o.role === "written" && (proseFields.length > 0 || merged.displayName !== charter.display_name)) {
     writes.push({ file: roleFile, was: o.roleBytes, text: renderRoleMd(stored, read.ok ? read.settings.connectors : undefined) });
   }
   if (merged.fileChanged) writes.push({ file: o.file, was: bytes, text: merged.text });

@@ -49,10 +49,9 @@ const WIRE_FIELDS: readonly (readonly [prefix: string, key: EditKey])[] = [
   ["workspaces", "workspaces"],
 ];
 
-/** A refusal's field as the form calls it; undefined when it names none of them. */
-export function fieldLabel(field: string | undefined): string | undefined {
-  const key = WIRE_FIELDS.find(([prefix]) => field === prefix || field?.startsWith(`${prefix}.`) === true)?.[1];
-  return key === undefined ? undefined : EDIT_LABELS[key];
+/** The form's field for a refusal's; undefined when it names none of them. */
+export function fieldKey(field: string | undefined): EditKey | undefined {
+  return WIRE_FIELDS.find(([prefix]) => field === prefix || field?.startsWith(`${prefix}.`) === true)?.[1];
 }
 
 const limitText = (n: number | null): string => (n === null ? "" : String(n));
@@ -152,9 +151,36 @@ export function undo(was: CharterForm, now: CharterForm, key: EditKey): CharterF
   return { ...now, [key]: was[key] };
 }
 
-/** The owner's changes laid over newer values: a field they didn't touch takes the new value. */
-export function rebase(was: CharterForm, now: CharterForm, fresh: CharterForm): CharterForm {
-  return changesBetween(was, now).reduce((form, c) => ({ ...form, [c.key]: now[c.key] }), startOf(fresh));
+/** What wording changed elsewhere says there now, for each text the owner had changed too. */
+export type Elsewhere = Readonly<Partial<Record<EditKey, string>>>;
+
+/**
+ * The owner's changes laid over newer values. A field they didn't touch takes the new value. A list takes both sides:
+ * what they added and what they took off, over the new list. Any other field both changed keeps the
+ * owner's. A value's row shows the one it replaces; wording's row shows no text, so `elsewhere` holds what it replaces.
+ */
+export function rebase(was: CharterForm, now: CharterForm, fresh: CharterForm): { readonly form: CharterForm; readonly elsewhere: Elsewhere } {
+  const start = startOf(fresh);
+  const elsewhere: Partial<Record<EditKey, string>> = {};
+  const form = changesBetween(was, now).reduce((f, c): CharterForm => {
+    const theirs = setOf(fresh, c.key);
+    if (theirs !== undefined) {
+      const { added = [], removed = [] } = c;
+      const merged = [...minus(theirs, removed), ...minus(added, theirs)];
+      return { ...f, [c.key]: c.key === "never" ? merged : merged.join(c.key === "allowedTools" ? ", " : "\n") };
+    }
+    const k = c.key as Exclude<EditKey, "never">;
+    const text = textOf(fresh, k);
+    if (PROSE.includes(k) && text !== textOf(was, k) && text !== textOf(now, k)) elsewhere[k] = text;
+    return { ...f, [k]: now[k] };
+  }, start);
+  return { form, elsewhere };
+}
+
+/** `now` as it would be saved: without a picked level the picked model doesn't take. A pair as it was opened stays. */
+export function withFittingEffort(was: CharterForm, now: CharterForm, takes: (model: string, effort: string) => boolean): CharterForm {
+  if (now.effort === "" || (now.model === was.model && now.effort === was.effort) || takes(now.model, now.effort)) return now;
+  return { ...now, effort: "" };
 }
 
 /** The save's `changes`: only the fields that differ, as the kernel names them. */
@@ -191,7 +217,7 @@ const SHOWN_AT_ONCE: readonly EditKey[] = ["displayName", "shape", "hue"];
 /** When saved changes take effect, in one or two sentences (the same words before and after Save). */
 export function whenText(name: string, changes: readonly EditChange[], running: number): string {
   if (changes.every((c) => SHOWN_AT_ONCE.includes(c.key))) return "Shown everywhere as soon as you save.";
-  const when = running === 0 ? `Used from ${name}'s next session.` : `${name}'s running session keeps what it started with. The next one uses these.`;
+  const when = running === 0 ? `Used from ${name}'s next session.` : `${name}'s running ${running === 1 ? "session keeps what it" : "sessions keep what they"} started with. The next one uses these.`;
   return changes.some((c) => c.key === "model" || c.key === "effort") ? `${when} A playbook's run keeps the playbook's own model.` : when;
 }
 

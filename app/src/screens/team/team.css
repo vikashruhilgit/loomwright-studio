@@ -570,6 +570,7 @@
   font-weight: 500;
 }
 .crew-change-value,
+.crew-elsewhere,
 .crew-more {
   grid-column: 1 / -1;
   font-size: var(--type-caption-size);
@@ -584,6 +585,11 @@
 }
 .crew-change-value b {
   color: var(--ink);
+}
+.crew-elsewhere q {
+  display: block;
+  color: var(--ink);
+  white-space: pre-wrap;
 }
 .crew-more {
   color: var(--attention);

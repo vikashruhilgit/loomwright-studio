@@ -114,9 +114,8 @@ export interface PickFieldProps {
   readonly options: readonly PickOption[];
   /** The first option, for no value: "Pick a model", "Default". */
   readonly blank: string;
-  /** Options before the listed ones, such as "Clear" for a field that clears. */
-  readonly extra?: readonly PickOption[];
   readonly hint?: ReactNode;
+  readonly error?: string;
   readonly testId?: string;
 }
 
@@ -124,8 +123,8 @@ export interface PickFieldProps {
  * A select of the listed options plus "Other…", which opens a text field for any value. A value not in the list opens
  * on Other… with that value. With no options it is the plain text field.
  */
-export function PickField({ label, value, onChange, options, blank, extra = [], hint, testId }: PickFieldProps) {
-  const listed = value === "" || options.some((o) => o.value === value) || extra.some((o) => o.value === value);
+export function PickField({ label, value, onChange, options, blank, hint, error, testId }: PickFieldProps) {
+  const listed = value === "" || options.some((o) => o.value === value);
   const [other, setOther] = useState(!listed);
   const otherId = useId();
   // The last value this field sent itself. Only a value set from outside (a reset, a refill) moves Other…: unlisted
@@ -141,12 +140,13 @@ export function PickField({ label, value, onChange, options, blank, extra = [], 
     own.current = next;
     onChange(next);
   };
-  if (options.length === 0) return <TextField label={label} value={value} onChange={(e) => onChange(e.target.value)} hint={hint} autoComplete="off" data-testid={testId} />;
+  if (options.length === 0) return <TextField label={label} value={value} onChange={(e) => onChange(e.target.value)} hint={hint} error={error} autoComplete="off" data-testid={testId} />;
   return (
     <div className="team-pick">
       <SelectField
         label={label}
         hint={hint}
+        error={error}
         value={other ? OTHER : value}
         onChange={(e) => {
           if (e.target.value === OTHER) {
@@ -160,7 +160,7 @@ export function PickField({ label, value, onChange, options, blank, extra = [], 
         data-testid={testId}
       >
         <option value="">{blank}</option>
-        {[...extra, ...options].map((o) => (
+        {options.map((o) => (
           <option key={o.value} value={o.value} title={o.title}>
             {o.label}
           </option>
@@ -189,7 +189,6 @@ export interface EffortFieldProps {
   /** The model the level is for: a listed one narrows the levels to its own. */
   readonly model: string;
   readonly blank: string;
-  readonly extra?: readonly PickOption[];
   readonly hint?: ReactNode;
   readonly testId?: string;
 }
@@ -198,21 +197,20 @@ export interface EffortFieldProps {
  * The effort levels `model` takes, as a plain select: no Other…, since the kernel refuses any other word. A listed
  * model that takes none turns the field off and says so.
  */
-export function EffortField({ label, value, onChange, models, model, blank, extra = [], hint, testId }: EffortFieldProps) {
+export function EffortField({ label, value, onChange, models, model, blank, hint, testId }: EffortFieldProps) {
   const options = effortOptions(models, model);
-  const offered = [...extra, ...options];
   const name = listedModel(models, model)?.display_name;
   return (
     <SelectField
       label={label}
       hint={options.length === 0 ? `${name || model} takes no effort level` : hint}
-      value={offered.some((o) => o.value === value) ? value : ""}
-      disabled={offered.length === 0}
+      value={options.some((o) => o.value === value) ? value : ""}
+      disabled={options.length === 0}
       onChange={(e) => onChange(e.target.value)}
       data-testid={testId}
     >
       <option value="">{blank}</option>
-      {offered.map((o) => (
+      {options.map((o) => (
         <option key={o.value} value={o.value}>
           {o.label}
         </option>
@@ -289,22 +287,22 @@ export function WorkspacePicker({ value, onChange, saved, heldBy }: WorkspacePic
         {(saved ?? []).map((w) => {
           const held = ticked.includes(w.path) ? heldBy?.(w.path) : undefined;
           return (
-          <li key={w.id}>
-            <label className="team-pick-check">
-              <input
-                type="checkbox"
-                checked={ticked.includes(w.path)}
-                disabled={held !== undefined}
-                onChange={(e) => compose(e.target.checked ? [...ticked, w.path] : ticked.filter((p) => p !== w.path), draft)}
-                data-testid="team-workspace-saved"
-                data-path={w.path}
-              />
-              <span>
-                {w.repo === null ? w.path : `${w.repo} · ${w.path}`}
-                {held === undefined ? null : <span className="field-hint team-held">{held}</span>}
-              </span>
-            </label>
-          </li>
+            <li key={w.id}>
+              <label className="team-pick-check">
+                <input
+                  type="checkbox"
+                  checked={ticked.includes(w.path)}
+                  disabled={held !== undefined}
+                  onChange={(e) => compose(e.target.checked ? [...ticked, w.path] : ticked.filter((p) => p !== w.path), draft)}
+                  data-testid="team-workspace-saved"
+                  data-path={w.path}
+                />
+                <span>
+                  {w.repo === null ? w.path : `${w.repo} · ${w.path}`}
+                  {held === undefined ? null : <span className="field-hint team-held">{held}</span>}
+                </span>
+              </label>
+            </li>
           );
         })}
       </ul>

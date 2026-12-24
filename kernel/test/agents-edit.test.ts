@@ -95,7 +95,6 @@ describe("the Edit form's save (D198)", () => {
     const f = await form();
     expect(f).toMatchObject({
       id: "mason",
-      sessions_running: 0,
       values: { display_name: "Mason", persona: "Builds small things.", duties: ["Fix bugs.", "Write tests."], boundaries: ["Never merge."], model: "claude-sonnet-5-5", effort: null, limits: { tokens_per_day: 1000, sessions_at_once: null, delegation_depth: null }, never: ["git_push"], workspaces: [sandbox] },
       role: { state: "written" },
       manages: [],
@@ -221,6 +220,35 @@ describe("a change made elsewhere is never overwritten", () => {
     expect((await save({ version: f.version, changes: { effort: "low" } })).body.error).toBe("changed");
     expect(settings().effort).toBe("high");
   });
+});
+
+it("a member renamed before the edit keeps Studio's own role.md, under the new name", async () => {
+  expect((await api("POST", "/agents/mason/rename", { display_name: "Mace" })).status).toBe(200);
+  expect((await save({ version: (await form()).version, changes: { effort: "high" } })).status).toBe(200);
+  expect((await form()).role.state).toBe("written");
+  expect(readFileSync(roleFile(), "utf8")).toContain("# Mace\n");
+  expect((await save({ version: (await form()).version, changes: { persona: "New." } })).status).toBe(200);
+});
+
+it("a yes is used once: the same change after going back asks again", async () => {
+  const f = await form();
+  const changes = { permission_mode: "acceptEdits" };
+  const { confirm } = (await save({ version: f.version, changes })).body;
+  env.advance(1000);
+  expect((await save({ version: f.version, changes, confirm })).status).toBe(200);
+  env.advance(1000);
+  expect((await save({ version: (await form()).version, changes: { permission_mode: "default" } })).status).toBe(200);
+  expect((await save({ version: f.version, changes, confirm })).body.error).toBe("changed");
+});
+
+it("a changed daily token limit lets the member's parked runs check again, as set does", async () => {
+  const add = env.store.prepare("INSERT INTO event_queue (kind, payload_json, status, not_before, last_error) VALUES ('message', '{\"agent\":\"mason\"}', 'pending', '2099-01-01T00:00:00.000Z', 'start refused for agent mason on account api-key: agent_daily_limit until 2099-01-01T00:00:00.000Z')");
+  const id = add.run().lastInsertRowid;
+  const due = () => env.store.prepare("SELECT not_before FROM event_queue WHERE id = ?").pluck().get(id);
+  expect((await save({ version: (await form()).version, changes: { effort: "low" } })).status).toBe(200);
+  expect(due()).toBe("2099-01-01T00:00:00.000Z");
+  expect((await save({ version: (await form()).version, changes: { limits: { tokens_per_day: 9000 } } })).status).toBe(200);
+  expect(due()).toBe(env.now().toISOString());
 });
 
 describe("a hand-edited role.md is kept", () => {

@@ -324,7 +324,7 @@ export interface TeamFixtureOptions {
   /** D197: `medium` is saved for Mason (Sonnet) and Ada (Haiku, which takes no level), and `high` for Wright. */
   readonly efforts?: boolean;
   /** D198: what each member's Edit form opens with beyond its settings, and the gains every save must confirm. */
-  readonly edit?: Partial<Pick<AgentEditResponse, "role" | "manages" | "sessions_running">>;
+  readonly edit?: Partial<Pick<AgentEditResponse, "role" | "manages">>;
   readonly gains?: readonly AgentAccessGain[];
 }
 
@@ -412,7 +412,6 @@ export function teamFixture(options: TeamFixtureOptions = {}): TeamFixture {
     return {
       id,
       version: `v${version}`,
-      sessions_running: e.sessions_running,
       values: charter === undefined ? settable : { ...settable, display_name: e.display_name, avatar: e.avatar, ...charter, permission_mode: s.permission_mode ?? null, tool_policy: s.tool_policy ?? { allowedTools: [], allowedBashPrefixes: [] }, never: s.never ?? [], workspaces: s.workspaces ?? [] },
       role: id === "wright" ? null : { state: "written", file: `/Users/studio/.loomwright-studio/memory/${id}/role.md` },
       manages: [],

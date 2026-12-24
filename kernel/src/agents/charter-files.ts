@@ -426,7 +426,7 @@ function bullets(items: readonly string[]): string {
  * settings file). The untrusted-text and memory rules come from the crew
  * guide (`crewGuide`, `../brain/guide.ts`), never from this file, so a crew
  * session reads each rule once. A `role.md` written before that keeps its own
- * two sections: the kernel never rewrites one. `docs/architecture/agents.md`
+ * two sections until the owner's Edit writes it again (D198). `docs/architecture/agents.md`
  * shows one example verbatim (`kernel/test/agents-roster.test.ts` pins it).
  *
  * `connectors` is what the owner granted in the settings file (phase 6 item
@@ -482,7 +482,8 @@ const ROLE_CONNECTORS = new RegExp(`limits, workspaces and connectors \\((?:${Ob
 
 /**
  * Whether `text` is a `role.md` the kernel wrote for `charter`, now or before wa-g, whatever connectors it named: the
- * owner's Edit may then write it again (D198). Anything else is the owner's own text and is never written over.
+ * owner's Edit may then write it again (D198). Anything else is the owner's own text and is never written over. An owner
+ * edit of only the connector names or only that old tail can't be told from Studio's own.
  */
 export function isRenderedRoleMd(text: string, charter: Charter): boolean {
   const body = text.endsWith(EARLIER_ROLE_TAIL) ? text.slice(0, -EARLIER_ROLE_TAIL.length) : text;

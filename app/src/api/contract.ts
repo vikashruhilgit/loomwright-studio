@@ -1226,10 +1226,6 @@ export interface AgentChangeResponse {
 /** The fields `POST /agents/:id/set` takes for a crew member. */
 export type AgentSetField = "model" | "effort" | "permission_mode" | "limits.tokens_per_day" | "limits.sessions_at_once" | "limits.delegation_depth";
 
-/**
- * Item 07: the fields `POST /agents/wright/set` takes. `permission_mode` (and
- * `tool_policy`, and every other field) stays refused `reserved` for Wright.
- */
 /** D198: the values `GET /agents/:id/edit` opens the form with. Wright's holds only the model, effort and limits. */
 export interface AgentEditValues {
   readonly model: string | null;
@@ -1251,7 +1247,6 @@ export interface AgentEditResponse {
   readonly id: string;
   /** What a save must send back: it stands for the settings file, the row and `role.md` as they were read. */
   readonly version: string;
-  readonly sessions_running: number;
   readonly values: AgentEditValues;
   /** `edited`: the owner's own text, so the wording changes there; `missing`: written again before the next message. Null for Wright. */
   readonly role: { readonly state: "written" | "edited" | "missing"; readonly file: string } | null;
@@ -1278,6 +1273,10 @@ export interface AgentAccessGain {
   readonly text: string;
 }
 
+/**
+ * Item 07: the fields `POST /agents/wright/set` takes. `permission_mode` (and
+ * `tool_policy`, and every other field) stays refused `reserved` for Wright.
+ */
 export type WrightSetField = "model" | "effort" | "limits.tokens_per_day" | "limits.sessions_at_once" | "limits.delegation_depth";
 
 /**

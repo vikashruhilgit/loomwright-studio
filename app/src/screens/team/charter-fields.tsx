@@ -20,17 +20,18 @@ export interface ModelFieldsProps {
   readonly set: (patch: Partial<CharterForm>) => void;
   readonly models: readonly DetectedModel[];
   readonly hints?: Hints;
+  readonly modelError?: string;
   /** Wright's permission mode is not set here. */
   readonly noMode?: boolean;
 }
 
 /** Model, Effort and Permission mode. */
-export function ModelFields({ form, set, models, hints = {}, noMode = false }: ModelFieldsProps) {
+export function ModelFields({ form, set, models, hints = {}, modelError, noMode = false }: ModelFieldsProps) {
   return (
     <fieldset className="team-new-group">
       <legend className="team-new-legend">Model</legend>
       <div className={noMode ? "team-new-row" : "team-new-row team-new-row-3"}>
-        <PickField label="Model" value={form.model} onChange={(model) => set({ model })} options={modelOptions(models)} blank="Pick a model" hint={hints.model} testId="team-model" />
+        <PickField label="Model" value={form.model} onChange={(model) => set({ model })} options={modelOptions(models)} blank="Pick a model" hint={hints.model} error={modelError} testId="team-model" />
         <EffortField label="Effort" value={form.effort} onChange={(effort) => set({ effort })} models={models} model={form.model} blank="Default" hint={hints.effort} testId="team-effort" />
         {noMode ? null : (
           <SelectField label="Permission mode" value={form.permissionMode} onChange={(e) => set({ permissionMode: e.target.value })} hint={hints.permissionMode} data-testid="team-permission-mode">

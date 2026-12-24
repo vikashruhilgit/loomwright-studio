@@ -11,7 +11,7 @@ import type { AgentEditResponse, RosterEntry } from "../../api/contract";
 import { createCommandRegistry } from "../../commands/registry";
 import { fakeBridge, ok } from "../../store/fake-bridge";
 import type { FakeBridge } from "../../store/fake-bridge";
-import { MANAGER_NEEDS, MODES_NARROW_TO_WIDE, changesBetween, changesBody, fieldLabel, formOf, rebase, startOf, whenText } from "./edit";
+import { MANAGER_NEEDS, MODES_NARROW_TO_WIDE, changesBetween, changesBody, fieldKey, formOf, rebase, startOf, whenText, withFittingEffort } from "./edit";
 import { TeamView } from "./TeamView";
 
 // Finding controls by role over the whole form is slow in jsdom, more so on a busy machine.
@@ -34,8 +34,8 @@ const VALUES: AgentEditResponse["values"] = {
   never: ["git_push", "gh_pr_review"],
   workspaces: ["/code/site"],
 };
-const OPENED: AgentEditResponse = { id: "mason", version: "v1", sessions_running: 0, values: VALUES, role: { state: "written", file: "/d/memory/mason/role.md" }, manages: [] };
-const WRIGHT_OPENED: AgentEditResponse = { id: "wright", version: "w1", sessions_running: 0, values: { model: "opus", effort: null, limits: VALUES.limits }, role: null, manages: [] };
+const OPENED: AgentEditResponse = { id: "mason", version: "v1", values: VALUES, role: { state: "written", file: "/d/memory/mason/role.md" }, manages: [] };
+const WRIGHT_OPENED: AgentEditResponse = { id: "wright", version: "w1", values: { model: "opus", effort: null, limits: VALUES.limits }, role: null, manages: [] };
 
 const row = (o: Partial<RosterEntry> & Pick<RosterEntry, "id" | "display_name">): RosterEntry => ({
   avatar: { shape: "fish", hue: "crew-teal" },
@@ -151,6 +151,7 @@ describe("the Edit form (D198)", () => {
     set("Name", "");
     fireEvent.click(button("Save"));
     expect((await screen.findByTestId("team-edit-error")).textContent).toBe("Not saved. Name: <b>must</b> not be blank");
+    expect(screen.getByLabelText("Name").getAttribute("aria-invalid")).toBe("true");
     set("Tokens per day", "lots");
     expect(screen.getByText("A whole number, 1 or more")).toBeTruthy();
     expect(button("Save").disabled).toBe(true);
@@ -159,7 +160,72 @@ describe("the Edit form (D198)", () => {
   it("clears a level the new model doesn't take, as a listed change", async () => {
     await openEdit();
     fireEvent.change(screen.getByTestId("team-model"), { target: { value: "haiku" } });
-    expect(rows()).toEqual(["ModelUndosonnet → haiku", "EffortUndomedium → the model's default"]);
+    // The form's own change has no Undo: Haiku takes no level.
+    expect(rows()).toEqual(["ModelUndosonnet → haiku", "Effortmedium → the model's default"]);
+    // Typing past a listed model on the way to another loses nothing.
+    fireEvent.change(screen.getByTestId("team-model"), { target: { value: "\u0000other" } });
+    fireEvent.change(screen.getByTestId("team-model-other"), { target: { value: "haiku" } });
+    fireEvent.change(screen.getByTestId("team-model-other"), { target: { value: "haiku-2" } });
+    expect(rows()).toEqual(["ModelUndosonnet → haiku-2"]);
+  });
+
+  it("keeps focus in the form: on the heading once loaded, and on the next Undo or the list's title after one", async () => {
+    await openEdit();
+    expect(document.activeElement).toBe(screen.getByRole("heading", { name: /Edit Mason/ }));
+    set("Name", "Mace");
+    set("Persona", "Warm.");
+    button("Undo Name").focus();
+    fireEvent.click(button("Undo Name"));
+    expect(document.activeElement).toBe(button("Undo Persona"));
+    fireEvent.click(button("Undo Persona"));
+    expect(document.activeElement?.textContent).toBe("No changes yet");
+  });
+
+  it("shows wording also changed elsewhere before it is replaced", async () => {
+    const s = await openEdit();
+    s.fake.route("POST /agents/:id/edit", () => refuse({ error: "changed", message: "m" }));
+    set("Persona", "Mine.");
+    fireEvent.click(button("Save"));
+    await screen.findByTestId("team-edit-stale");
+    s.opened = { ...OPENED, version: "v2", values: { ...VALUES, persona: "Rewritten <b>there</b>." } };
+    fireEvent.click(button("Load the new settings"));
+    expect((await screen.findByTestId("team-change-elsewhere")).textContent).toBe("Also changed elsewhere, to: Rewritten <b>there</b>. Saving replaces that.");
+    expect(document.activeElement).toBe(screen.getByRole("heading", { name: /Edit Mason/ }));
+    fireEvent.click(button("Undo Persona"));
+    expect((screen.getByLabelText("Persona") as HTMLTextAreaElement).value).toBe("Rewritten <b>there</b>.");
+  });
+
+  it("can't be left while a save is on its way, and keeps what is typed meanwhile", async () => {
+    const s = await openEdit();
+    let answer!: () => void;
+    const slow = new Promise<void>((r) => (answer = r));
+    const request = s.fake.bridge.request.bind(s.fake.bridge);
+    vi.spyOn(s.fake.bridge, "request").mockImplementation((async (...args: Parameters<typeof request>) => {
+      if ((args[0] as { method: string }).method === "POST") await slow;
+      return request(...args);
+    }) as typeof request);
+    s.fake.route("POST /agents/:id/edit", () => ok({ id: "mason", fields: ["effort"], changed: true }));
+    set("Effort", "high");
+    fireEvent.click(button("Save"));
+    expect((screen.getByRole("button", { name: /Cancel/ }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.keyDown(screen.getByLabelText("Name"), { key: "Escape" });
+    expect(screen.getByRole("form", { name: "Edit Mason" })).toBeTruthy();
+    set("Name", "Mace");
+    s.opened = { ...OPENED, version: "v2", values: { ...VALUES, effort: "high" } };
+    await act(async () => answer());
+    await waitFor(() => expect(rows()).toEqual(["NameUndoMason → Mace"]));
+    expect(saves(s)).toEqual([{ version: "v1", changes: { effort: "high" } }]);
+  });
+
+  it("offers Try again when the settings can't be read", async () => {
+    const s = await openEdit();
+    fireEvent.click(screen.getByRole("button", { name: /Cancel/ }));
+    s.fake.route("GET /agents/:id/edit", () => refuse({ error: "settings_invalid", message: "not JSON" }));
+    fireEvent.click(within(await screen.findByTestId("team-inspector")).getByRole("button", { name: "Edit" }));
+    expect((await screen.findByTestId("team-edit-failed")).textContent).toContain("not JSON");
+    s.fake.route("GET /agents/:id/edit", () => ok(OPENED));
+    fireEvent.click(button("Try again"));
+    expect(await screen.findByRole("form", { name: "Edit Mason" })).toBeTruthy();
   });
 
   it("does not offer the wording of a role.md the owner edited", async () => {
@@ -224,16 +290,33 @@ describe("the form's model", () => {
   });
   it("rebases: a field the owner didn't touch takes the new value", () => {
     const fresh = { ...was, model: "haiku", displayName: "Other" };
-    expect(rebase(was, { ...was, displayName: "Mace" }, fresh)).toEqual({ ...fresh, displayName: "Mace" });
+    expect(rebase(was, { ...was, displayName: "Mace" }, fresh)).toEqual({ form: { ...fresh, displayName: "Mace" }, elsewhere: {} });
+  });
+  it("rebases a list both sides changed as additions and removals, never undoing the other side's", () => {
+    const mine = { ...was, allowedTools: "Read, Edit", never: ["gh_pr_review"], workspaces: "/code/site\n/code/api" };
+    const fresh = { ...was, allowedTools: "Read, Grep, WebFetch", never: ["git_push", "gh_pr_review", "mcp_write"], workspaces: "/code/docs" };
+    const { form, elsewhere } = rebase(was, mine, fresh);
+    expect(form).toMatchObject({ allowedTools: "Read, WebFetch, Edit", never: ["gh_pr_review", "mcp_write"], workspaces: "/code/docs\n/code/api" });
+    expect(elsewhere).toEqual({});
+  });
+  it("rebases wording both sides changed as the owner's, and keeps the other text to show", () => {
+    expect(rebase(was, { ...was, persona: "Mine." }, { ...was, persona: "Theirs." })).toEqual({ form: { ...was, persona: "Mine." }, elsewhere: { persona: "Theirs." } });
+    expect(rebase(was, { ...was, persona: "Same." }, { ...was, persona: "Same." }).elsewhere).toEqual({});
+  });
+  it("drops a picked level the model doesn't take, but leaves a pair as it was opened", () => {
+    const takes = (m: string) => m !== "haiku";
+    expect(withFittingEffort(was, { ...was, model: "haiku" }, takes).effort).toBe("");
+    expect(withFittingEffort({ ...was, model: "haiku" }, { ...was, model: "haiku" }, takes).effort).toBe("medium");
   });
   it("says when it applies", () => {
     const change = (patch: Partial<typeof was>) => changesBetween(was, { ...was, ...patch });
     expect(whenText("Mason", change({ displayName: "M" }), 1)).toBe("Shown everywhere as soon as you save.");
     expect(whenText("Mason", change({ persona: "M" }), 0)).toBe("Used from Mason's next session.");
     expect(whenText("Mason", change({ persona: "M" }), 1)).toBe("Mason's running session keeps what it started with. The next one uses these.");
+    expect(whenText("Mason", change({ persona: "M" }), 2)).toBe("Mason's running sessions keep what they started with. The next one uses these.");
   });
   it("knows the kernel's field names", () => {
-    expect([fieldLabel("limits.tokens_per_day"), fieldLabel("tool_policy.allowedTools"), fieldLabel("tool_policy.never.0"), fieldLabel("odd"), fieldLabel(undefined)]).toEqual(["Tokens per day", "Tools", "Never list", undefined, undefined]);
+    expect(["limits.tokens_per_day", "tool_policy.allowedTools", "tool_policy.never.0", "odd", undefined].map(fieldKey)).toEqual(["tokensPerDay", "allowedTools", "never", undefined, undefined]);
   });
   it("mirrors the kernel's mode ranks and what a Manager's runs need", () => {
     const ranks = /MODE_RANK[^{]*\{([^}]*)\}/.exec(kernel("agents/edit.ts"))?.[1] ?? "";
