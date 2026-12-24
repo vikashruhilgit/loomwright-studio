@@ -273,3 +273,50 @@ test("everything holds still under reduced motion, behind another window, and on
   await reopen();
   expect(await running(page)).toEqual([]);
 });
+
+test("the overview's Running now row: a loader in the link's place, then the link with nothing moved; a failed read says so; no lane working is said", async ({}, testInfo) => {
+  const run = { lane_run: 1, parent_run_id: LIVE_RUN, coordinator_session: 1, agent: "lw-manager", settled: false, coordinator_tokens: 0, lane_tokens: 0, lanes: [], questions: [], read_error: null, not_cli_login: [], last_stop: null };
+  const scene = runsRoutes(liveScene()) as unknown as Record<string, FixtureRoute>;
+  const steps = ["Pick", "Plan", "Build", "Heal", "Drain", "Decide", "Merge"].map((name) => ({ id: name.toLowerCase(), name, state: "done", started_at: null, ended_at: null }));
+  const lane = { lane: "L1", kernel_state: "done", state: "removed", reason: null, item: ".supervisor/requirements/wave/note-wording.md", branch: "lw/note-wording", pr: null, pr_state: null, ci: null, ci_slot: null, started_at: "2026-12-24T09:15:00Z", ended_at: "2026-12-24T09:55:00Z", steps, wave: null, counted_tokens: 182_400, partial: false, holds: null, progress: [], questions: [], tell: "closed" };
+  const idle = { ...run, counts: { total: 1, running: 0, waiting: 0, done: 1, abandoned: 0, stopped: 0 }, generated_at: null, run_started_at: "2026-12-24T09:10:00Z", lanes: [lane], lane_states_read: true };
+  const read = { fails: true };
+  const lanes = gate(() => (read.fails ? { status: 500, body: { error: "read_failed", message: "no" } } : { status: 200, body: { workspace_id: 1, runs: [run] } }));
+  lanes.hold();
+  const one = scene["GET /loomwright/workspaces/:id"];
+  const workspace = (typeof one === "function" ? await one({ params: { id: 1 } } as never) : one)?.body as object;
+  const kernel = await startFixtureKernel({
+    routes: {
+      ...scene,
+      "GET /loomwright/overview": { status: 200, body: { workspaces: [{ ...workspace, running: { loomwright: { state: "live", run_ids: [LIVE_RUN] }, sessions: [] } }] } },
+      "GET /loomwright/workspaces/:id/lanes": lanes.route,
+      "GET /loomwright/workspaces/:id/lanes/:run_id": { status: 200, body: { workspace_id: 1, run: idle } },
+    } as never,
+  });
+  const page = await launch(kernel, "#/loomwright");
+  const row = page.getByTestId("loomwright-running-run");
+  const reading = page.getByTestId("loomwright-running-lanes-reading");
+  await expect(reading.locator(".ld")).toBeVisible();
+  await expect(reading.getByRole("status")).toHaveText("Reading lanes…");
+  expect((await running(page)).length).toBeLessThanOrEqual(1);
+  const box = { row: await row.boundingBox(), spot: await reading.boundingBox() };
+  await shots(page, "lanes-link-reading", testInfo);
+
+  lanes.release();
+  await expect(page.getByTestId("loomwright-running-lanes-failed")).toHaveText("Lanes can't be read");
+  await expect(reading).toHaveCount(0);
+  await shots(page, "lanes-link-failed", testInfo);
+
+  read.fails = false;
+  await go(page, "#/chat");
+  await go(page, "#/loomwright");
+  const link = page.getByTestId("loomwright-running-lanes-link");
+  await expect(link).toBeVisible();
+  // The loader held the link's exact room.
+  expect(await row.boundingBox()).toEqual(box.row);
+  expect(await link.boundingBox()).toEqual(box.spot);
+  await link.click();
+  await expect(page.getByTestId("lanes-idle")).toBeInViewport();
+  await expect(page.getByTestId("lanes-idle")).toContainText("No lane is working right now.");
+  await shots(page, "lanes-none-working", testInfo);
+});

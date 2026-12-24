@@ -188,6 +188,36 @@ export function LoadingLine({ text, testId, onRetry, className }: WaitProps & { 
   );
 }
 
+/**
+ * The small loader alone, in the exact place of a link or a value that has not been read yet. `children` is what will
+ * land there: it holds the room, unseen, so the arrival moves nothing. The words show only if the wait gets long.
+ */
+export function LoadingSpot({ text, testId, onRetry, className, children }: LoadingProps) {
+  const wait = useWait();
+  const moves = useTurnToMove("line");
+  const long = wait.stopped || wait.seconds >= WAY_OUT_S;
+  return (
+    <span className={className === undefined ? "ld-spot" : `ld-spot ${className}`} data-testid={testId} data-loading="">
+      <span className="ld-sr" role="status">
+        {spoken(text, wait)}
+      </span>
+      {long ? (
+        <span className="ld-spot-words">
+          <span aria-hidden="true">{wait.stopped ? "Stopped waiting" : bare(text)}</span>
+          <WayOut wait={wait} onRetry={onRetry} />
+        </span>
+      ) : (
+        <>
+          <span className="ld-spot-room" aria-hidden="true">
+            {children}
+          </span>
+          <Loader turns={moves ? 3 : 0} />
+        </>
+      )}
+    </span>
+  );
+}
+
 export interface LoadingProps extends WaitProps {
   readonly className?: string;
   /** The skeleton, in the shape of what will land here. */

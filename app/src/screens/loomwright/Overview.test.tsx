@@ -4,11 +4,12 @@
 // 0), a workspace whose Loomwright does not resolve, each signal's explain line and link, the per-row and "Refresh all"
 // refreshes (`POST …/refresh`) with a running report read again, and untrusted text rendered as text only.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { LoomwrightOverviewResponse, LoomwrightWorkspaceOverview } from "../../api/contract";
 import { createCommandRegistry } from "../../commands/registry";
 import { fakeBridge, ok } from "../../store/fake-bridge";
 import type { FakeBridge } from "../../store/fake-bridge";
+import { IDLE_POLL_MS } from "./cockpit-api";
 import { LoomwrightScreen } from "./LoomwrightScreen";
 import { report, row, signal } from "./test-fixtures";
 
@@ -18,12 +19,14 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   window.location.hash = "";
 });
 
 function kernel(rows: () => readonly LoomwrightWorkspaceOverview[]): FakeBridge {
   const fake = fakeBridge();
   fake.route("GET /loomwright/overview", () => ok<LoomwrightOverviewResponse>({ workspaces: rows() }));
+  fake.route("GET /loomwright/workspaces/:id/lanes", (req) => ok({ workspace_id: Number(req.params?.id), runs: [] }));
   fake.route("POST /loomwright/workspaces/:id/refresh", (req) => ok({ workspace_id: Number(req.params?.id), started: ["backlog"], joined: [], skipped: [] }));
   return fake;
 }
@@ -345,5 +348,54 @@ describe("the overview's running runs (2026-12-23)", () => {
     const runs = screen.getAllByTestId("loomwright-running-run");
     expect(within(runs[0] as HTMLElement).queryByTestId("loomwright-running-lanes-link")).not.toBeNull();
     expect(within(runs[1] as HTMLElement).queryByTestId("loomwright-running-lanes-link")).toBeNull();
+  });
+
+  it("until the lanes are read, a small loader named for a screen reader stands in the link's place, then the link", async () => {
+    const fake = kernel(() => [row(1, { running: live(["automate-2026-12-17-202218"]) })]);
+    let answer: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => (answer = resolve));
+    const run = { lane_run: 1, parent_run_id: "automate-2026-12-17-202218", coordinator_session: 1, agent: "lw-manager", settled: false, coordinator_tokens: 0, lane_tokens: 0, lanes: [], questions: [], read_error: null, not_cli_login: [], last_stop: null };
+    fake.route("GET /loomwright/workspaces/:id/lanes", async () => {
+      await held;
+      return ok({ workspace_id: 1, runs: [run] });
+    });
+    await open(fake);
+    const reading = screen.getByTestId("loomwright-running-lanes-reading");
+    expect(within(reading).getByRole("status").textContent).toBe("Reading lanes…");
+    expect(reading.querySelectorAll(".ld")).toHaveLength(1);
+    expect(screen.queryByTestId("loomwright-running-lanes-link")).toBeNull();
+    answer();
+    await screen.findByTestId("loomwright-running-lanes-link");
+    expect(screen.queryByTestId("loomwright-running-lanes-reading")).toBeNull();
+  });
+
+  it("a failed first read says so, with no loader; the next good read brings the link, and a later failure keeps it", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const fake = kernel(() => [row(1, { running: live(["automate-2026-12-17-202218"]) })]);
+    const refuse = (): void => void fake.route("GET /loomwright/workspaces/:id/lanes", () => ({ ok: false, status: 500, error: "read_failed", message: "no" }) as never);
+    refuse();
+    await open(fake);
+    expect((await screen.findByTestId("loomwright-running-lanes-failed")).textContent).toBe("Lanes can't be read");
+    expect(screen.queryByTestId("loomwright-running-lanes-reading")).toBeNull();
+    lanesOf(fake, [{ parent_run_id: "automate-2026-12-17-202218", settled: false }]);
+    await screen.findByTestId("loomwright-running-lanes-link");
+    expect(screen.queryByTestId("loomwright-running-lanes-failed")).toBeNull();
+    refuse();
+    const reads = fake.requestsTo("GET /loomwright/workspaces/:id/lanes").length;
+    // A good read is read again on the slow timer.
+    await act(() => vi.advanceTimersByTimeAsync(IDLE_POLL_MS));
+    expect(fake.requestsTo("GET /loomwright/workspaces/:id/lanes").length).toBeGreaterThan(reads);
+    expect(screen.queryByTestId("loomwright-running-lanes-link")).not.toBeNull();
+    expect(screen.queryByTestId("loomwright-running-lanes-failed")).toBeNull();
+  });
+
+  it("a sequential run: once the lanes are read the loader ends and the place stays empty", async () => {
+    const fake = kernel(() => [row(1, { running: live(["automate-2026-12-18-101010"]) })]);
+    lanesOf(fake, []);
+    await open(fake);
+    await waitFor(() => expect(screen.queryByTestId("loomwright-running-lanes-reading")).toBeNull());
+    expect(screen.queryByTestId("loomwright-running-lanes-link")).toBeNull();
+    expect(screen.queryByTestId("loomwright-running-lanes-failed")).toBeNull();
+    expect(screen.getByTestId("loomwright-running-run").textContent).not.toMatch(/lanes/i);
   });
 });

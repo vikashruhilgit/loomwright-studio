@@ -1616,6 +1616,8 @@ function RunLanesPage({ api, workspace, runId, focusLane, focusWorking, pollMs }
       {failed === undefined || staleAt === null ? null : <Note testId="lanes-stale">{staleLanesText(failed, staleAt)}</Note>}
       {run.read_error === null ? null : <Note testId="lanes-read-error">{`Loomwright's lane state can't be read now (${safe(run.read_error)}); the kernel's own reads still show.`}</Note>}
       <NeedsYou lanes={needs} onShow={show} />
+      {/* Between lanes the card's Lanes link still opens here: say it, rather than leave "0 running" to be read as a fault. */}
+      {run.settled || live || needs.length > 0 || run.lanes.length === 0 || run.lane_states_read === false ? null : <Note testId="lanes-idle">No lane is working right now. The run is still open, and its lanes so far are below.</Note>}
       {coordinatorOnTop ? <CoordinatorReply api={api} coordinator={coordinator} /> : null}
       {hasDetails ? (
         <details className="loomwright-tell lanes-details" data-testid="lanes-details">

@@ -1,7 +1,7 @@
 // Every loader state its README and preview.html show, for unit tests and the component gallery.
 import type { ReactElement } from "react";
 import { Button } from "../Button/Button";
-import { LargeLoader, Loader, Loading, LoadingLine, SkeletonLines } from "./Loader";
+import { LargeLoader, Loader, Loading, LoadingLine, LoadingSpot, SkeletonLines } from "./Loader";
 
 const row = { display: "flex", gap: "var(--space-4)", alignItems: "center", flexWrap: "wrap" } as const;
 const panel = { width: 420, maxWidth: "100%" } as const;
@@ -19,6 +19,18 @@ export const states: ReadonlyArray<{ readonly id: string; readonly title: string
           Save
         </Button>
         <LoadingLine text="Reading its lanes…" />
+      </div>
+    ),
+  },
+  {
+    id: "spot",
+    title: "Travelling twist, small, in the place of a link that is not read yet",
+    render: () => (
+      <div style={{ ...row, justifyContent: "space-between" }}>
+        <span>Running now</span>
+        <LoadingSpot text="Reading lanes…">
+          <a href="#">Lanes</a>
+        </LoadingSpot>
       </div>
     ),
   },

@@ -48,7 +48,7 @@ import {
 } from "./model";
 import { Chevron, NoMatch, Note, ReportLine, SignalList } from "./parts";
 import { actionLink, automateRunLink, laneLink, lanesLink, workspaceLink } from "./route";
-import { Loading, SkeletonLines } from "../../components/Loader/Loader";
+import { Loading, LoadingSpot, SkeletonLines } from "../../components/Loader/Loader";
 import { useKept } from "../../shell/navigation";
 
 /** A workspace's name: its repo, else the last folder of its path. */
@@ -128,11 +128,29 @@ function Arrow() {
 /**
  * 2026-12-23 (owner): a running parallel run's Lanes link on the card, opening its Lanes tab on the working lanes
  * (`&focus=working`). Shown only when the kernel lists the run as one of its unsettled parallel runs, so a sequential
- * run never gets a link to an empty page. The lanes list is read on the slow timer: it names runs, not lane states.
+ * run never gets a link to an empty page. Until the first read a small loader stands in its place. The lanes list is read on the slow timer: it names runs, not lane states.
  */
 export function RunLanesLink({ api, workspace, runId, pollMs }: { readonly api: StudioBridge; readonly workspace: number; readonly runId: string; readonly pollMs: number }) {
-  const { read } = usePolledRead(`overview-lanes:${workspace}`, () => readLanes(api, workspace), () => false, pollMs);
-  const run = read.lastOk?.runs.find((r) => r.parent_run_id === runId && !r.settled);
+  const { read, reload } = usePolledRead(`overview-lanes:${workspace}`, () => readLanes(api, workspace), () => false, pollMs);
+  if (read.lastOk === undefined) {
+    // Not read yet and can't be read are said (2026-12-24, owner): an empty end means only that this run has no lanes.
+    if (read.latest !== undefined && read.latest.kind !== "ok") {
+      return (
+        <span className="loomwright-quiet loomwright-ws-lanes-link" data-testid="loomwright-running-lanes-failed">
+          Lanes can't be read
+        </span>
+      );
+    }
+    return (
+      <LoadingSpot text="Reading lanes…" className="loomwright-ws-lanes-link" testId="loomwright-running-lanes-reading" onRetry={reload}>
+        <span className="loomwright-ws-open">
+          Lanes
+          <Arrow />
+        </span>
+      </LoadingSpot>
+    );
+  }
+  const run = read.lastOk.runs.find((r) => r.parent_run_id === runId && !r.settled);
   if (run === undefined) return null;
   const asks = run.lanes.reduce((n, l) => n + l.questions, 0);
   return (

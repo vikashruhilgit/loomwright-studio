@@ -5,6 +5,7 @@ Loaders are the logo's ribbon. Which one shows says what is loading:
 | Studio itself is starting, or a whole screen | **Running light**, 96px, words under it | `LargeLoader` |
 | A section of a screen | **Travelling twist** passing along a skeleton's bars | `Loading` round `Bar`s (`SkeletonLines` for rows, cards or text) |
 | One line or one row | **Travelling twist**, 14px, beside the words | `LoadingLine` |
+| A link or a value inside a row | **Travelling twist**, 14px, alone at the right end of the room the link will take | `LoadingSpot` round what will land there |
 | One action | **Travelling twist**, 14px, in the button's icon slot | `Button loading` |
 
 **Never both in one area.** A whole-screen loader stands in for the skeletons; it never sits above them.

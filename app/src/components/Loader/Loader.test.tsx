@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { Bar, LargeLoader, Loader, Loading, LoadingLine, MOVING_BARS, SkeletonLines } from "./Loader";
+import { Bar, LargeLoader, Loader, Loading, LoadingLine, LoadingSpot, MOVING_BARS, SkeletonLines } from "./Loader";
 import { states } from "./Loader.states";
 import { isOverloaded, reportMachineLoad, watchWindowForLoaders } from "./motion";
 import { TURN_MS, TWIST_BOX, TWIST_FRAMES, TWIST_PATH } from "./twist";
@@ -19,6 +19,46 @@ afterEach(() => {
   cleanup();
   reportMachineLoad(undefined);
   vi.useRealTimers();
+});
+
+describe("LoadingSpot, in the place of a link", () => {
+  it("holds the link's room unseen, is named for a screen reader, and shows words with a way out only from 15 seconds", () => {
+    const onRetry = vi.fn();
+    render(
+      <LoadingSpot text="Reading lanes…" testId="spot" onRetry={onRetry}>
+        <a href="#x">Lanes</a>
+      </LoadingSpot>,
+    );
+    const spot = screen.getByTestId("spot");
+    expect(said()).toEqual(["Reading lanes…"]);
+    expect(spot.querySelector(".ld-spot-room")?.textContent).toBe("Lanes");
+    expect(screen.queryByRole("link")).toBeNull();
+    expect(css).toMatch(/\.ld-spot-room \{\s*visibility: hidden;/);
+    expect(spot.querySelectorAll(".ld")).toHaveLength(1);
+    wait(10);
+    expect(screen.queryByRole("button")).toBeNull();
+    wait(5);
+    // No endless loader: the twist gives way to words.
+    expect(spot.querySelector(".ld")).toBeNull();
+    expect(spot.querySelector(".ld-spot-words")?.textContent).toContain("Reading lanes");
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(onRetry).toHaveBeenCalledTimes(1);
+    expect(spot.querySelectorAll(".ld")).toHaveLength(1);
+    wait(15);
+    fireEvent.click(screen.getByRole("button", { name: "Stop waiting" }));
+    expect(spot.textContent).toContain("Stopped waiting");
+  });
+
+  it("shares the page's one moving line", () => {
+    render(
+      <>
+        <LoadingSpot text="A…" testId="a">x</LoadingSpot>
+        <LoadingSpot text="B…" testId="b">x</LoadingSpot>
+      </>,
+    );
+    const turns = (id: string): string => screen.getByTestId(id).querySelector<HTMLElement>(".ld-film")?.style.animationIterationCount ?? "";
+    expect([turns("a"), turns("b")]).toEqual(["3", "0"]);
+  });
 });
 
 describe("Loading, a section's skeleton", () => {

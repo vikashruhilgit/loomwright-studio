@@ -5,6 +5,7 @@
 /* Nothing for the first 0.2 seconds, so a quick read never flashes a loader. The room is already kept. */
 .ld-area,
 .ld-line,
+.ld-spot,
 .ld-screen {
   animation: ld-in var(--duration-base) linear 200ms both;
 }
@@ -162,6 +163,27 @@
 .ld-wait .ld {
   color: var(--accent);
 }
+/* In the place of a link or a value: what will land there holds the room, and the loader sits at its right end. */
+.ld-spot {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  color: var(--ink-secondary);
+}
+.ld-spot-room {
+  visibility: hidden;
+}
+.ld-spot > .ld {
+  position: absolute;
+  right: 0;
+  color: var(--accent);
+}
+.ld-spot-words {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0 var(--space-2);
+}
 .ld-wait {
   position: absolute;
   inset: 0;
@@ -299,6 +321,7 @@
 @media (prefers-reduced-motion: reduce) {
   .ld-area,
   .ld-line,
+  .ld-spot,
   .ld-screen {
     animation-duration: 1ms;
   }

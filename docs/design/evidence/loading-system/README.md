@@ -15,6 +15,9 @@ Screenshots of the built app against the fixture kernel (made-up names). `Update
 | After: the same, 900px | [light](after-runs-return-narrow-light.png) | [dark](after-runs-return-narrow-dark.png) |
 | After: 15 seconds in, at rest, with a way out | [light](after-slow-way-out-wide-light.png) | [dark](after-slow-way-out-wide-dark.png) |
 | After: a failed read, 900px | [light](after-failed-narrow-light.png) | [dark](after-failed-narrow-dark.png) |
+| After: the overview's Running now row while its lanes are read: a small loader in the Lanes link's place | [light](after-lanes-link-reading-light.png) | [dark](after-lanes-link-reading-dark.png) |
+| After: the same row when the lanes can't be read | [light](after-lanes-link-failed-light.png) | [dark](after-lanes-link-failed-dark.png) |
+| After: the page the Lanes link opens when no lane is working | [light](after-lanes-none-working-light.png) | [dark](after-lanes-none-working-dark.png) |
 | After: reduced motion | [light](after-reduced-motion-wide-light.png) | [dark](after-reduced-motion-wide-dark.png) |
 
 `app/e2e/loading-system.spec.ts` takes the "after" states, each at 1280px and 900px: `LOADING_SHOTS=<dir> npx playwright test e2e/loading-system.spec.ts`.
