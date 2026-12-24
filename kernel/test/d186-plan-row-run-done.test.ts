@@ -41,9 +41,9 @@ beforeEach(() => {
 afterEach(() => rmSync(tmp, { recursive: true, force: true }));
 
 const FACTS = [
-  { path: P[0], checked: false, run_check: "done", status: "done", queued_in: null },
-  { path: P[1], checked: false, run_check: "open", status: "open", queued_in: RUN },
-  { path: P[2], checked: false, run_check: "open", status: "open", queued_in: RUN },
+  { path: P[0], checked: false, run_check: "done", run_checked_in: RUN, status: "done", queued_in: null },
+  { path: P[1], checked: false, run_check: "open", run_checked_in: RUN, status: "open", queued_in: RUN },
+  { path: P[2], checked: false, run_check: "open", run_checked_in: RUN, status: "open", queued_in: RUN },
 ];
 
 function planItems(): unknown {
@@ -70,7 +70,7 @@ describe("a plan item's check-off (`run_check`)", () => {
 it("the Requirements tab's plan items carry the same facts", () => {
   const store = new Store({ dataDir: join(tmp, "data") });
   try {
-    const v = requirementsView(store, { id: 3, path: ws });
+    const v = requirementsView(store, { id: 3, path: ws, repo: null });
     expect(v.plans.find((p) => p.path === PLAN)?.plan_items).toEqual(FACTS);
   } finally {
     store.close();

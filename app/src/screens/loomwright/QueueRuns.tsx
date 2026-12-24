@@ -12,7 +12,7 @@ import { Badge } from "../../components/Badge/Badge";
 import { openExternalUrl } from "../integrations/actions";
 import { safe } from "../settings/model";
 import { readAutomateRuns, replyProblem, usePolledRead } from "./cockpit-api";
-import { Chevron, Note } from "./parts";
+import { Chevron, Note, ReadNote } from "./parts";
 import { PlanRunBody, PlanRunHead } from "./PlanRunStatus";
 import type { PlanRunCalls } from "./PlanRunStatus";
 import { QUEUE_GROUPS, QUEUE_GROUP_WORDS, queueItems } from "./planRun";
@@ -138,7 +138,7 @@ function RunCard({ api, workspace, run, state, reads, calls }: { readonly api: S
  * drops their separate parked cards (and keeps any whose card is not here).
  */
 export function QueueRuns({ api, workspace, pollMs, reads, calls, onShown }: { readonly api: StudioBridge; readonly workspace: number; readonly pollMs: number; readonly reads: PlanRunReads; readonly calls: PlanRunCalls; readonly onShown: (runIds: readonly string[]) => void }) {
-  const { read } = usePolledRead(
+  const { read, reload } = usePolledRead(
     `queue-runs:${workspace}`,
     () => readAutomateRuns(api, workspace, 0, QUEUE_RUNS_READ),
     (body) => body.runs.some((r) => r.kind === "run" && r.origin === "checkout" && r.status !== "done"),
@@ -159,9 +159,7 @@ export function QueueRuns({ api, workspace, pollMs, reads, calls, onShown }: { r
     <section className="loomwright-group" aria-label="Live and parked runs" data-testid="loomwright-queue-runs">
       <h3 className="loomwright-label">Live and parked runs</h3>
       {page === undefined ? (
-        <Note testId="loomwright-queue-runs-state">
-          {read.latest === undefined || read.latest.kind === "ok" ? "Reading this project's runs…" : `The runs can't be read: ${replyProblem("GET /loomwright/workspaces/:id/automate-runs", read.latest)}.`}
-        </Note>
+        <ReadNote testId="loomwright-queue-runs-state" latest={read.latest} reading="Reading this project's runs…" failed="The runs can't be read" route="GET /loomwright/workspaces/:id/automate-runs" shape="cards" count={2} onRetry={reload} />
       ) : cards.length === 0 ? (
         <p className="loomwright-note" data-testid="loomwright-queue-runs-none">
           {"No run is live or parked in this project. "}

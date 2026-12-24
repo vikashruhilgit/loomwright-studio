@@ -80,16 +80,21 @@ Native controls, not a web page. `duration-instant` for hover and focus, `durati
 - **Streaming never animates.** Log lines and chat tokens append with no transition and no layout shift; the container reserves height and pins to the bottom until the user scrolls up.
 - **New approvals never shift layout.** They arrive at the top of the inbox with a `duration-base` fade; the list below does not move until the user acts.
 - The `working` mark is two rings sliding through each other and back on one 2.4s cycle, swapping `working` and `ink` at each crossing (see StatusDot). The other states' 8px dots are still.
+- **A loader moves for a short while and rests** (D192): in steps of at most 20 a second, never while Studio is behind another window, and as a still picture on an overloaded Mac. See [Loader](design-system/components/Loader/README.md).
 - **The menu-bar icon never moves:** each state is one still frame, set once when the state changes (D112: setting a moving glyph about 15 times a second froze the app). Nothing in the menu bar blinks or bounces.
 - **Avatars are the one place the UI has character.** The loose thread is the actor: it sways when idle, the stitches run while working, it rises and beckons when waiting on you (with a hop), hangs slack when paused, ties a bow when done, and is cut when killed (see Avatar). Clocks are staggered per agent. Nothing else in the app bounces.
-- Under `prefers-reduced-motion`: every duration becomes 0 except opacity fades, which cap at `duration-instant`; the working mark's two rings are still and overlapped (the `working` ring left, the `ink` ring right); avatars stop moving and the thread's shape alone carries the state; the palette uses `ease-enter`.
+- Under `prefers-reduced-motion`: every duration becomes 0 except opacity fades, which cap at `duration-instant`; the working mark's two rings are still and overlapped (the `working` ring left, the `ink` ring right); avatars stop moving and the thread's shape alone carries the state; loaders are still; the palette uses `ease-enter`.
 
 ## States
 
 Every screen designs four states; none is left as a default.
 
 - **Empty**: a `display` line in `ink`, one `body` line in `ink-secondary`, one primary action. Chat: "Ask Wright anything, or tell it a duty." Approvals: "Nothing waiting on you."
-- **Loading**: skeleton rows on `surface-sunken` at `row-height`, never a spinner in a list. A spinner (16px, `accent`) appears only inside a button that is doing something.
+- **Loading** (D192, [Loader](design-system/components/Loader/README.md)): both loaders are the logo's ribbon, and which one shows says what is loading.
+  - **Running light, large:** Studio itself is starting, or a whole screen is loading. The same light as the Dock icon's and the menu bar glyph's.
+  - **Travelling twist, small and in skeletons:** part of a screen, or one action, is loading.
+  - Never both in one area: a whole-screen loader stands in for the skeletons, it never sits above them.
+  - Skeleton bars sit where the content will land, at its height, on `hairline`. Never a spinner, and never a loader over content that is already there: a refresh keeps the old content and says it is the earlier reading.
 - **Error**: a `danger-soft` band with `danger` text, the cause, and the next step. Kernel unreachable is a persistent band at the top of the main column, not a toast.
 - **Waiting on you**: an `attention-soft` band or badge with the count and the shortcut to act.
 

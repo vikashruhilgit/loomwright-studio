@@ -96,6 +96,7 @@ import { HELD_ALWAYS_REFUSED, IN_CHAT, MERGE_ALWAYS_REFUSED, approvalLink, appro
 import "./approvals.css";
 import { timeText } from "../../components/format";
 import { CopyButton } from "../../components/CopyValue/CopyValue";
+import { LoadingLine } from "../../components/Loader/Loader";
 import { navigation, useGoneAfterReturn, useKept, usePlaceName } from "../../shell/navigation";
 import { useQuestionDrafts } from "./question-drafts";
 
@@ -837,7 +838,7 @@ function ApprovalsInbox({ api, registry }: { readonly api: StudioBridge; readonl
             onSelect={(item) => setSelectedId(Number(item.key))}
           />
           {showDecided && decided.error !== undefined ? <p className="approvals-note">{decided.error}</p> : null}
-          {showDecided && decided.loading ? <p className="approvals-note">Reading decided approvals…</p> : null}
+          {showDecided && decided.loading ? <LoadingLine text="Reading decided approvals…" className="approvals-note" /> : null}
         </div>
         <div className="approvals-detail-pane">
           {goneId !== null ? (
@@ -1323,7 +1324,7 @@ function GrantsSection({ grants, error, staleError: stale, loading, headingRef, 
   const headingId = useId();
   let body: ReactNode;
   if (grants === undefined && error !== undefined) body = <p className="approvals-note">Couldn't load grants. {errorText(error)}</p>;
-  else if (grants === undefined || loading) body = <p className="approvals-note">Reading grants…</p>;
+  else if (grants === undefined || loading) body = <LoadingLine text="Reading grants…" className="approvals-note" />;
   else if (grants.length === 0)
     body = <p className="approvals-note">No standing grants. "Always for this playbook" adds one; it shows here with Revoke.</p>;
   else

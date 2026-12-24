@@ -1,83 +1,104 @@
-// D187: the Requirements tab's item table. One row per item (`requirement-items.ts`): its title, its name under
-// `.supervisor/requirements/` (the full path on hover), the board's state, its run, PR and lane, Preview and Discuss.
-// Every file name, title and board value is untrusted text, rendered as text. A PR opens only through the app's link
-// allowlist, from its number and the saved repo, never from board text.
-import { useId, useState } from "react";
-import type { RequirementFile, StudioBridge } from "../../api/contract";
+// D187, D193: a list of requirement items, drawn the same way on the Requirements tab and the Runs tab. One row per item:
+// its title, one plain line on where it stands, its PR and badge, and (on Requirements) Preview and Discuss. The file
+// path and what Loomwright's own list says are one click away, in the row's panel. Every file name, title and board
+// value is untrusted text, rendered as text. A PR opens only through the app's link allowlist, from its number and the
+// saved repo, never from board text.
+import { type ReactNode, useId, useState } from "react";
+import type { LaneRunView, RequirementFile, StudioBridge } from "../../api/contract";
 import { Badge, type BadgeTone } from "../../components/Badge/Badge";
 import { Button } from "../../components/Button/Button";
 import { openExternalUrl } from "../integrations/actions";
 import { safe } from "../settings/model";
-import { type BacklogItem, runIdOf, stateWords } from "./model";
-import { Note } from "./parts";
+import { runIdOf, stateWords } from "./model";
 import { RequirementPreview } from "./RequirementPreview";
+import { type SharedItem, builtWords, doneWords, itemTitle, runItemWords } from "./requirement-groups";
 import { type ItemRow, localWords } from "./requirement-items";
 import { automateRunLink } from "./route";
 import { useKept } from "../../shell/navigation";
 
 /** Rows drawn at first; "Show more" adds this many again (a project can hold hundreds). */
-export const ITEMS_PAGE = 200;
-
-/** Each board state's badge tone; any other state is neutral. */
-const BOARD_TONE: Readonly<Record<string, BadgeTone>> = Object.freeze({
-  done: "ok",
-  in_flight: "accent",
-  pr_open: "accent",
-  conflict: "danger",
-  unknown: "danger",
-  parked: "parked",
-  open: "attention",
-  pending: "attention",
-  merged_unstamped: "attention",
-});
+export const ITEMS_PAGE = 100;
 
 /** A PR link from its number and the saved repo only, or null. */
-function prUrl(repo: string | null, n: number | null): string | null {
-  if (repo === null || n === null || !/^[\w.-]+\/[\w.-]+$/.test(repo)) return null;
-  return `https://github.com/${repo}/pull/${n}`;
+function prUrl(repo: string | null, n: number): string | null {
+  return repo !== null && /^[\w.-]+\/[\w.-]+$/.test(repo) ? `https://github.com/${repo}/pull/${n}` : null;
 }
 
-const NONE = <span className="loomwright-quiet">None</span>;
+/** The number a PR value names (`#12` or a pull URL), or null. */
+export function prNumberOf(pr: string | null): number | null {
+  const m = pr === null ? null : /(?:\/pull\/|^#?)([1-9][0-9]{0,8})\/?$/.exec(pr.trim());
+  return m === null ? null : Number(m[1]);
+}
 
-function RunValue({ workspace, run }: { readonly workspace: number; readonly run: string | null }) {
-  if (run === null) return NONE;
-  const id = runIdOf(run);
+export function PrLink({ api, repo, pr }: { readonly api: StudioBridge; readonly repo: string | null; readonly pr: number }) {
+  const url = prUrl(repo, pr);
+  if (url === null) return <span>{`PR ${pr}`}</span>;
   return (
-    <a className="loomwright-link loomwright-mono" href={automateRunLink(workspace, id)} title={safe(run)}>
-      {safe(id)}
-    </a>
+    <button type="button" className="loomwright-link" title={url} onClick={() => void openExternalUrl(api, url)}>
+      {`PR ${pr}`}
+    </button>
   );
 }
 
-function PrValue({ api, repo, board }: { readonly api: StudioBridge; readonly repo: string | null; readonly board: BacklogItem | null }) {
-  if (board === null || board.pr === null) return NONE;
-  const url = prUrl(repo, board.prNumber);
-  return (
-    <>
-      {url === null ? (
-        <span>{board.pr}</span>
-      ) : (
-        <button type="button" className="loomwright-link" title={url} onClick={() => void openExternalUrl(api, url)}>
-          {board.pr}
-        </button>
-      )}
-      {board.prState === null ? null : <span className="loomwright-quiet">{` ${board.prState.toLowerCase()}`}</span>}
-    </>
-  );
+export interface ItemContext {
+  readonly api: StudioBridge;
+  readonly workspace: number;
+  readonly repo: string | null;
+  readonly lanes: readonly LaneRunView[];
+  readonly onDiscuss?: (file: RequirementFile) => void;
+  /** A plan doc's count (`planWords`), or null for any other file. */
+  readonly planCount?: (file: RequirementFile) => string | null;
 }
 
-/** An open row's panel: the board's evidence, then the file (either copy, when the checkout's differs). */
-function RowPanel({ api, workspace, row, file }: { readonly api: StudioBridge; readonly workspace: number; readonly row: ItemRow; readonly file: RequirementFile }) {
-  const [published, setPublished] = useState(row.localCopy === null);
-  const shown = published || row.localCopy === null ? file : row.localCopy;
+/** How one row reads: the line under its title, its badge and its PR. */
+interface RowWords {
+  readonly why: string | null;
+  readonly badge: { readonly tone: BadgeTone; readonly words: string } | null;
+  readonly pr: number | null;
+}
+
+const RUN_TONE: Readonly<Record<string, BadgeTone>> = { Working: "accent", "Needs you": "attention", Finishing: "ok", Waiting: "neutral" };
+
+function rowWords(item: SharedItem, ctx: ItemContext): RowWords {
+  const boardPr = item.board?.prNumber ?? null;
+  if (item.place === "in_run" && item.run !== null && item.file !== null) {
+    const w = runItemWords(item.file.path, item.run, ctx.lanes);
+    return { why: w.why, badge: { tone: RUN_TONE[w.badge] ?? "neutral", words: w.badge }, pr: prNumberOf(w.pr) };
+  }
+  if (item.group === "todo") return { why: item.why, badge: null, pr: boardPr };
+  if (item.group === "parked") return { why: item.why === null ? null : safe(item.why), badge: { tone: "parked", words: "Parked" }, pr: null };
+  if (item.group === "done") {
+    const w = doneWords(item);
+    return { why: w.why, badge: { tone: item.state === "abandoned" ? "neutral" : "ok", words: w.badge }, pr: boardPr };
+  }
+  if (item.group === "notes") return { why: item.file === null ? null : (ctx.planCount?.(item.file) ?? null), badge: null, pr: null };
+  const draft = item.file?.facts?.draft ?? null;
+  return { why: draft?.decision === "undecided" ? "The run that found this will ask you about it first" : null, badge: null, pr: null };
+}
+
+/** An open row's panel: its path, what Loomwright's list says, then the file (either copy, when the checkout's differs). */
+function RowPanel({ ctx, item, file }: { readonly ctx: ItemContext; readonly item: ItemRow; readonly file: RequirementFile | null }) {
+  const [published, setPublished] = useState(item.localCopy === null);
+  const { board } = item;
+  const shown = published || item.localCopy === null ? file : item.localCopy;
+  const local = file === null ? null : localWords(file);
   return (
     <>
-      {row.board === null || row.board.evidence === "" ? null : (
+      <p className="lw-req-evidence loomwright-mono">{`${safe(file?.path ?? item.key)}${local === null ? "" : ` \u00b7 ${local}`}`}</p>
+      {board === null ? null : (
         <p className="lw-req-evidence" data-testid="lw-req-evidence">
-          {`The board's evidence: ${row.board.evidence}`}
+          {`Loomwright's item list says: ${stateWords(board.state)}${board.pr === null ? "" : `, ${board.pr}${board.prState === null ? "" : ` ${board.prState.toLowerCase()}`}`}${board.lane === null ? "" : `, lane ${board.lane}`}.${board.evidence === "" ? "" : ` ${board.evidence}`}`}
+          {board.run === null ? null : (
+            <>
+              {" Run "}
+              <a className="loomwright-link loomwright-mono" href={automateRunLink(ctx.workspace, runIdOf(board.run))}>
+                {safe(runIdOf(board.run))}
+              </a>
+            </>
+          )}
         </p>
       )}
-      {row.localCopy === null ? null : (
+      {item.localCopy === null ? null : (
         <div className="lw-req-copies" role="group" aria-label="Which copy">
           <Button size="row" variant={published ? "ghost" : "secondary"} aria-pressed={!published} onClick={() => setPublished(false)}>
             This checkout's copy
@@ -87,165 +108,108 @@ function RowPanel({ api, workspace, row, file }: { readonly api: StudioBridge; r
           </Button>
         </div>
       )}
-      <RequirementPreview api={api} workspace={workspace} file={shown} />
+      {shown === null ? null : <RequirementPreview api={ctx.api} workspace={ctx.workspace} file={shown} />}
     </>
   );
 }
 
-export interface ItemContext {
-  readonly api: StudioBridge;
-  readonly workspace: number;
-  readonly repo: string | null;
-  /** A usable board was read: without one, no state, run, PR or lane is known, so those columns are not drawn. */
-  readonly boardRead: boolean;
-  /** The files were read: without them, a board row says nothing about its file. */
-  readonly filesRead: boolean;
-  readonly onDiscuss?: (file: RequirementFile) => void;
-  /** A plan doc's count (`planWords`), or null for an item. */
-  readonly planCount: (file: RequirementFile) => string | null;
-}
-
-function StateValue({ row, ctx }: { readonly row: ItemRow; readonly ctx: ItemContext }) {
-  const plan = row.file === null ? null : ctx.planCount(row.file);
-  const local = row.file === null ? null : localWords(row.file);
-  return (
-    <span className="lw-req-state">
-      {row.board !== null ? (
-        <span title={row.board.evidence === "" ? undefined : row.board.evidence}>
-          <Badge tone={BOARD_TONE[row.board.state] ?? "neutral"}>{stateWords(row.board.state)}</Badge>
-        </span>
-      ) : plan !== null ? (
-        <span className="loomwright-quiet" data-testid="lw-req-plan-count" title="The /backlog board tracks items, not plan docs: this counts the plan's checklist items by their board states">
-          {plan}
-        </span>
-      ) : ctx.boardRead ? (
-        <span className="loomwright-quiet" title="The /backlog board has no row for this file">
-          Not on the board
-        </span>
-      ) : (
-        <span className="loomwright-quiet">No state read</span>
-      )}
-      {local === null ? null : <span className="lw-req-local">{local}</span>}
-    </span>
-  );
-}
-
-function ItemRowView({ row, ctx, columns }: { readonly row: ItemRow; readonly ctx: ItemContext; readonly columns: boolean }) {
-  const [open, setOpen] = useKept(`requirements:${ctx.workspace}:row:${row.key}`, false);
+function ItemRowView({ item, ctx, brief }: { readonly item: SharedItem; readonly ctx: ItemContext; readonly brief: boolean }) {
+  const [open, setOpen] = useKept(`requirements:${ctx.workspace}:row:${item.key}`, false);
   const panelId = useId();
-  const { file, board } = row;
+  const { file } = item;
+  const { why, badge, pr } = rowWords(item, ctx);
+  // Worth a line only on an item still to do; on any other it is in the panel.
+  const local = file === null || brief || item.group !== "todo" || item.place === "blocked" ? null : localWords(file);
   const { onDiscuss } = ctx;
   return (
-    <tbody className="lw-req-item" data-testid="lw-req-file" data-path={file?.path ?? row.key} data-state={board?.state} data-open={open ? "true" : undefined}>
-      <tr>
-        <td className="lw-req-cell-item">
-          <span className="lw-req-file-name">
-            <span className="lw-req-file-title">{file?.title ?? row.key}</span>
-            {file === null ? null : (
-              <span className="loomwright-mono loomwright-quiet" title={safe(file.path)}>
-                {row.key}
-              </span>
-            )}
-            {file === null && ctx.filesRead ? (
-              <span className="loomwright-quiet" data-testid="lw-req-no-file">
-                On the board, but no file was found for it
-              </span>
-            ) : null}
-            {file === null && board !== null && board.evidence !== "" ? <span className="loomwright-quiet">{board.evidence}</span> : null}
+    <li className="lw-req-row" data-testid="lw-req-file" data-path={file?.path ?? item.key} data-group={item.group} data-place={item.place ?? undefined} data-built={item.built === null ? undefined : item.built.how}>
+      <div className="lw-req-row-head">
+        <div className="lw-req-row-text">
+          <span className="lw-req-file-title" title={safe(file?.path ?? item.key)}>
+            {safe(itemTitle(item))}
           </span>
-        </td>
-        <td data-label="State" data-testid="lw-req-state-cell">
-          <StateValue row={row} ctx={ctx} />
-        </td>
-        {columns ? (
-          <>
-            <td data-label="Run" data-none={board?.run == null ? "true" : undefined} data-testid="lw-req-run">
-              <RunValue workspace={ctx.workspace} run={board?.run ?? null} />
-            </td>
-            <td data-label="PR" data-none={board?.pr == null ? "true" : undefined} data-testid="lw-req-pr">
-              <PrValue api={ctx.api} repo={ctx.repo} board={board} />
-            </td>
-            <td data-label="Lane" data-none={board?.lane == null ? "true" : undefined} data-testid="lw-req-lane">
-              {board?.lane == null ? NONE : <span className="loomwright-mono">{board.lane}</span>}
-            </td>
-          </>
-        ) : null}
-        <td className="lw-req-cell-actions">
-          {file === null ? null : (
+          {why === null ? null : (
+            <span className="lw-req-why" data-testid="lw-req-why">
+              {why}
+            </span>
+          )}
+          {item.built === null ? null : (
+            <span className="lw-req-built" data-testid="lw-req-built">
+              {builtWords(item.built)}
+            </span>
+          )}
+          {local === null ? null : <span className="lw-req-local">{local}</span>}
+        </div>
+        <div className="lw-req-row-side">
+          {pr === null ? null : <PrLink api={ctx.api} repo={ctx.repo} pr={pr} />}
+          {item.built === null ? null : <Badge tone="attention">Looks already built</Badge>}
+          {badge === null ? null : <Badge tone={badge.tone}>{badge.words}</Badge>}
+          {brief ? null : (
             <span className="lw-req-file-actions">
               <Button size="row" variant="ghost" aria-expanded={open} aria-controls={panelId} onClick={() => setOpen(!open)}>
                 {open ? "Hide" : "Preview"}
               </Button>
-              {onDiscuss === undefined ? null : (
-                <Button size="row" variant="secondary" onClick={() => onDiscuss(file)}>
+              {onDiscuss === undefined || file === null || item.group === "done" || item.place === "in_run" ? null : (
+                <Button size="row" variant={item.place === "blocked" ? "secondary" : "ghost"} onClick={() => onDiscuss(file)}>
                   Discuss
                 </Button>
               )}
             </span>
           )}
-        </td>
-      </tr>
-      {file === null ? null : (
-        <tr id={panelId} className="lw-req-panel-row" hidden={!open}>
-          <td colSpan={columns ? 6 : 3}>
-            {open ? (
-              <div className="lw-req-preview">
-                <RowPanel api={ctx.api} workspace={ctx.workspace} row={row} file={file} />
-              </div>
-            ) : null}
-          </td>
-        </tr>
+        </div>
+      </div>
+      {brief ? null : (
+        <div id={panelId} className="lw-req-preview" hidden={!open}>
+          {open ? <RowPanel ctx={ctx} item={item} file={file} /> : null}
+        </div>
       )}
-    </tbody>
+    </li>
   );
 }
 
 /**
- * One list of items under its heading: the first `ITEMS_PAGE` rows and Show more, or `empty`. `plain` leaves the run,
- * PR and lane columns out (plan docs have none). Remount it (`key`) to start again from the first page.
+ * A box of rows: an optional head, the first `ITEMS_PAGE` rows, then Show more. `brief` leaves the row's own controls
+ * out (the Runs tab, which links to Requirements for them). `label` names the list, so its kept page is its own.
  */
-export function ItemTable({ label, rows, total, empty, plain = false, scope, ctx }: { readonly label: string; readonly rows: readonly ItemRow[]; readonly total: number; readonly empty: string; readonly plain?: boolean; /** What `key` remounts it for (the filter), so its kept page is that list's own. */ readonly scope?: string; readonly ctx: ItemContext }) {
-  const [limit, setLimit] = useKept(`requirements:${ctx.workspace}:${scope ?? label}:shown`, ITEMS_PAGE);
-  const columns = ctx.boardRead && !plain;
-  const left = rows.length - limit;
+export function ItemBox({ label, items, ctx, head, brief = false }: { readonly label: string; readonly items: readonly SharedItem[]; readonly ctx: ItemContext; readonly head?: ReactNode; readonly brief?: boolean }) {
+  const [limit, setLimit] = useKept(`requirements:${ctx.workspace}:${label}:shown`, ITEMS_PAGE);
+  const left = items.length - limit;
   return (
-    <section className="lw-req-section" aria-label={label}>
-      <h3 className="lw-req-heading">
-        {label}
-        <span className="lw-req-count">{rows.length === total ? total : `${rows.length} of ${total}`}</span>
-      </h3>
-      {rows.length === 0 ? (
-        <Note>{empty}</Note>
-      ) : (
-        <div className="lw-req-table-wrap">
-          <table className="lw-req-table" data-columns={columns ? "all" : "plain"} aria-label={label}>
-            <thead>
-              <tr>
-                <th scope="col">Item</th>
-                <th scope="col">State</th>
-                {columns ? (
-                  <>
-                    <th scope="col">Run</th>
-                    <th scope="col">PR</th>
-                    <th scope="col">Lane</th>
-                  </>
-                ) : null}
-                <th scope="col">
-                  <span className="lw-req-hidden">Actions</span>
-                </th>
-              </tr>
-            </thead>
-            {rows.slice(0, limit).map((row) => (
-              <ItemRowView key={row.key} row={row} ctx={ctx} columns={columns} />
-            ))}
-          </table>
-        </div>
-      )}
+    <div className="lw-req-box">
+      {head === undefined ? null : <div className="lw-req-box-head">{head}</div>}
+      <ul className="lw-req-rows" aria-label={label}>
+        {items.slice(0, limit).map((item) => (
+          <ItemRowView key={item.key} item={item} ctx={ctx} brief={brief} />
+        ))}
+      </ul>
       {left > 0 ? (
-        <button type="button" className="loomwright-link lw-req-show-more" data-testid="lw-req-more" onClick={() => setLimit(limit + ITEMS_PAGE)}>
+        <button type="button" className="loomwright-disclose lw-req-show-more" data-testid="lw-req-more" onClick={() => setLimit(limit + ITEMS_PAGE)}>
           {`Show ${Math.min(ITEMS_PAGE, left)} more of ${left}`}
         </button>
       ) : null}
-    </section>
+    </div>
+  );
+}
+
+/** A box that starts closed: its head says what is in it, and one control shows the rows. */
+export function FoldedBox({ label, title, note, items, ctx, open: first = false }: { readonly label: string; readonly title: ReactNode; readonly note: ReactNode; readonly items: readonly SharedItem[]; readonly ctx: ItemContext; readonly open?: boolean }) {
+  const [open, setOpen] = useKept(`requirements:${ctx.workspace}:${label}:open:${String(first)}`, first);
+  return (
+    <ItemBox
+      label={label}
+      items={open ? items : []}
+      ctx={ctx}
+      head={
+        <>
+          <span className="lw-req-box-title">{title}</span>
+          <span className="lw-req-row-side">
+            {note}
+            <Button size="row" variant="ghost" aria-expanded={open} aria-label={`${open ? "Hide" : "Show"} ${label}`} onClick={() => setOpen(!open)}>
+              {open ? "Hide" : "Show"}
+            </Button>
+          </span>
+        </>
+      }
+    />
   );
 }

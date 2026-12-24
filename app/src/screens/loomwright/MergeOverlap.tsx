@@ -17,6 +17,7 @@ import { Button } from "../../components/Button/Button";
 import { safe } from "../settings/model";
 import { readLanesOverlap, replyProblem, usePolledRead } from "./cockpit-api";
 import { Note } from "./parts";
+import { LoadingLine } from "../../components/Loader/Loader";
 
 /** The kernel refreshes its read this often; the page asks no more often than that while nothing is being read. */
 export const OVERLAP_IDLE_POLL_MS = 5 * 60_000;
@@ -79,7 +80,7 @@ export const MODE_WORDS: Readonly<Record<string, string>> = Object.freeze({
 
 /** The merge approval card's "Overlaps live lanes" row body: lanes and files, "No live lane shares a file", or "Couldn't check: <why>". */
 export function OverlapRow({ check, reading }: { readonly check: MergeOverlapCheck | null; readonly reading: boolean }) {
-  if (check === null) return <span className="approvals-merge-missing" data-testid="merge-overlap-state" data-state="reading">{reading ? "Checking with Loomwright…" : "Not checked yet."}</span>;
+  if (check === null) return <span className="approvals-merge-missing" data-testid="merge-overlap-state" data-state="reading">{reading ? <LoadingLine text="Checking with Loomwright…" /> : "Not checked yet."}</span>;
   if (check.kind !== "read") return <span className="approvals-merge-text" data-testid="merge-overlap-state" data-state={check.kind}>{`Couldn't check: ${safe(check.why)}`}</span>;
   const r = check.reading;
   const mode = <span className="approvals-merge-note" data-testid="merge-overlap-mode">{MODE_WORDS[r.policy.mode] ?? safe(r.policy.mode)}</span>;
@@ -182,7 +183,7 @@ export function OverlapSummary({ view, reading, onRefresh, problem }: { readonly
   if (view === null) {
     return (
       <div className="loomwright-bar" data-testid="lanes-overlap" data-state="reading">
-        <Note testId="lanes-overlap-note">{problem ?? "Checking open PRs against these lanes' files with Loomwright…"}</Note>
+        {problem === null ? <LoadingLine text="Checking open PRs against these lanes' files with Loomwright…" testId="lanes-overlap-note" className="loomwright-note" /> : <Note testId="lanes-overlap-note">{problem}</Note>}
       </div>
     );
   }

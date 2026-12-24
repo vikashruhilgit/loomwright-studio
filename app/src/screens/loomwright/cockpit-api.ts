@@ -7,6 +7,7 @@
 // Nothing here decides policy: a mode, a start's outcome and single drain are the kernel's answers, shown as given.
 import { useCallback, useEffect, useRef, useState } from "react";
 import type {
+  ItemRefreshResponse,
   AiRoutingResponse,
   DetectResponse,
   ApiRequest,
@@ -86,6 +87,7 @@ import type {
   LaneLimitResponse,
 } from "../../api/contract";
 import { type Read, type Reply, NOT_READ, failureDetail, nextRead, replyOf } from "../schedules/model";
+import { useLastReads } from "./last-reads";
 
 /** How often a read is repeated while something on it runs (ms). */
 export const POLL_MS = 2000;
@@ -112,6 +114,10 @@ export const readWorkspace = (api: StudioBridge, id: number): Promise<Reply<Loom
 
 export const refreshWorkspace = (api: StudioBridge, id: number, reports?: readonly string[]): Promise<Reply<LoomwrightRefreshResponse>> =>
   send(api, { method: "POST", path: "/loomwright/workspaces/:id/refresh", params: { id }, body: reports === undefined ? {} : { reports } });
+
+/** D193: whether this project's item list is read again by itself, and the owner's switch for it. */
+export const readItemRefresh = (api: StudioBridge, id: number): Promise<Reply<ItemRefreshResponse>> => send(api, { method: "GET", path: "/loomwright/workspaces/:id/item-refresh", params: { id } });
+export const setItemRefresh = (api: StudioBridge, id: number, on: boolean): Promise<Reply<ItemRefreshResponse>> => send(api, { method: "PUT", path: "/loomwright/workspaces/:id/item-refresh", params: { id }, body: { on } });
 
 /** The owner's Catch up: adopt this install's unchanged pin scripts, then refresh every project on it. */
 export const catchUpWorkspace = (api: StudioBridge, id: number): Promise<Reply<LoomwrightCatchUpResponse>> =>
@@ -429,13 +435,20 @@ export function usePolledRead<R>(key: string, load: () => Promise<Reply<R>>, bus
   const started = useRef(0);
   const readsStarted = useCallback(() => started.current, []);
   const reload = useCallback(() => setTick((t) => t + 1), []);
+  const kept = useLastReads();
 
   useEffect(() => {
-    setRead(NOT_READ);
-    setLastOkAt(undefined);
+    // Back on a tab: its last reading shows at once, marked as the earlier one, while the first read here runs.
+    const before = key === "" ? undefined : kept?.recent<R>(key, Date.now());
+    setRead(before === undefined ? NOT_READ : { latest: undefined, lastOk: before.body });
+    setLastOkAt(before?.at);
     setLastOkSeq(undefined);
-    lastOk.current = undefined;
-  }, [key]);
+    lastOk.current = before?.body;
+    if (before === undefined || kept === undefined) return undefined;
+    const owner = latest;
+    kept.showing(owner, before.at);
+    return () => kept.showing(owner, undefined);
+  }, [key, kept]);
 
   useEffect(() => {
     if (key === "") return;
@@ -464,7 +477,10 @@ export function usePolledRead<R>(key: string, load: () => Promise<Reply<R>>, bus
       const reply = await latest.current.load();
       if (!live) return;
       setReading(false);
-      if (reply.kind === "ok") {
+      if (reply.kind !== "ok") kept?.failed(latest);
+      else {
+        kept?.showing(latest, undefined);
+        kept?.keep(key, reply.body, Date.now());
         lastOk.current = reply.body;
         setLastOkAt(Date.now());
         setLastOkSeq(seq);
@@ -477,7 +493,7 @@ export function usePolledRead<R>(key: string, load: () => Promise<Reply<R>>, bus
       if (timer !== undefined) clearTimeout(timer);
       if (onShown !== undefined) document.removeEventListener("visibilitychange", onShown);
     };
-  }, [key, tick, pollMs, idleMs]);
+  }, [key, tick, pollMs, idleMs, kept]);
 
   return { key, read, reload, reading, lastOkAt, lastOkSeq, readsStarted };
 }

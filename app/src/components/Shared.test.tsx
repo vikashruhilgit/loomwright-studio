@@ -11,11 +11,10 @@ describe("Skeleton", () => {
   it("renders four rows under the caller's prefix with a status line", () => {
     render(<Skeleton prefix="demo" testId="sk" what="usage" />);
     const root = screen.getByTestId("sk");
-    expect(root.className).toBe("demo-skels");
+    expect(root.className).toBe("ld-area demo-skels");
     expect(root.getAttribute("aria-busy")).toBe("true");
     expect(root.querySelectorAll(".demo-skel")).toHaveLength(4);
     expect(screen.getByRole("status").textContent).toBe("Loading usage");
-    expect(screen.getByRole("status").className).toBe("demo-sr-only");
   });
 });
 

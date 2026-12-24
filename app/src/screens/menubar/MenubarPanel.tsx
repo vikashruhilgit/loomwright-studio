@@ -46,6 +46,7 @@ import { AWAY_PAUSE_LINE, CAP_REJECTED_STATUS, MENUBAR_DOTS, MENUBAR_WORDS, menu
 import type { MenubarState } from "./state";
 import "./menubar.css";
 import { timeText } from "../../components/format";
+import { Bar, Loading } from "../../components/Loader/Loader";
 
 /** The panel's one line about the items only the menu-bar icon has. */
 export const TRAY_ONLY_NOTE = "Open and Quit are in the menu-bar icon's menu; quitting the app leaves the kernel running.";
@@ -348,12 +349,11 @@ function Panel({ api, actions, queue }: { readonly api: StudioBridge; readonly a
             Kernel
           </h2>
           {view === "loading" ? (
-            <div className="menubar-loading" data-testid="menubar-loading">
-              <p className="menubar-meta">Reading the kernel's state…</p>
-              <i className="menubar-skeleton" aria-hidden="true" />
-              <i className="menubar-skeleton" aria-hidden="true" />
-              <i className="menubar-skeleton" aria-hidden="true" />
-            </div>
+            <Loading text="Reading the kernel's state…" testId="menubar-loading" className="menubar-loading">
+              <Bar className="menubar-skeleton" move={0} />
+              <Bar className="menubar-skeleton" />
+              <Bar className="menubar-skeleton" />
+            </Loading>
           ) : (
             <div className="menubar-error" data-testid="menubar-error">
               <p className="menubar-error-title">Couldn't read the kernel's state.</p>

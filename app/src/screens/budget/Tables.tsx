@@ -34,6 +34,7 @@ import { capAccountLabel, capNote, capWindowView, extraWindows, paceLine, paceTe
 import type { UsageCapEntry } from "./cap";
 import { LimitCell, Meter, PaceMeter } from "./parts";
 import { ClippedValue } from "../../components/CopyValue/CopyValue";
+import { Loading, SkeletonLines } from "../../components/Loader/Loader";
 
 const rowTab = (first: boolean): number => (first ? 0 : -1);
 
@@ -279,6 +280,8 @@ export function PlaybookTable({
 export function Latest({
   rows,
   loading,
+  failed,
+  onRetry,
   offline,
   now,
   onOpen,
@@ -287,6 +290,9 @@ export function Latest({
   readonly loading: boolean;
   readonly offline: boolean;
   readonly now: Date;
+  /** The first read was refused: there is nothing to wait for. */
+  readonly failed: boolean;
+  readonly onRetry: () => void;
   readonly onOpen: () => void;
 }) {
   return (
@@ -301,7 +307,13 @@ export function Latest({
         </Button>
       </div>
       {rows.length === 0 ? (
-        <p className="budget-cap budget-latest-note">{loading ? (offline ? "The latest events need the kernel." : "Loading the latest events…") : "Nothing has been written to the log yet."}</p>
+        loading && !offline && !failed ? (
+          <Loading text="Loading the latest events…" onRetry={onRetry}>
+            <SkeletonLines count={3} />
+          </Loading>
+        ) : (
+          <p className="budget-cap budget-latest-note">{!loading ? "Nothing has been written to the log yet." : offline ? "The latest events need the kernel." : "The latest events can't be read right now."}</p>
+        )
       ) : (
         <ul className="budget-evs" aria-labelledby="budget-latest-h" data-nav-group="latest">
           {rows.map((r, index) => (

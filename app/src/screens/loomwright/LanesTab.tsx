@@ -64,7 +64,7 @@ import { changeLanesAtOnce, continueOneLane, recheckLanePr, relaunchGuardOff, re
 import { HeldAnswerLine, PrLink, QuestionRow, ScopeHoldRow, ScopeOutcomeNote, asksOwner, laneWaitsFor, tokenWords } from "./LaneRuns";
 import type { ScopeOutcome } from "./LaneRuns";
 import { timeText } from "./model";
-import { Chevron, Note } from "./parts";
+import { Chevron, Note, ReadNote } from "./parts";
 import { foldTries, putOffWords, rowCounts, triesWords } from "./lane-tries";
 import type { TabProps } from "./ProjectTabs";
 import { laneLink, lanesLink, workspaceLink } from "./route";
@@ -72,6 +72,7 @@ import { ClippedValue } from "../../components/CopyValue/CopyValue";
 import { countText } from "../../components/format";
 import { LaneFiles, OverlapSummary, lanesOverlapOf, useLanesOverlap } from "./MergeOverlap";
 import type { LaneOverlap } from "./MergeOverlap";
+import { Loading, LoadingLine, SkeletonLines } from "../../components/Loader/Loader";
 import { navigation, useDraft, useGoneAfterReturn, useKept } from "../../shell/navigation";
 
 /** Where a lane stands, in the owner's words, and its badge tone. */
@@ -1529,9 +1530,14 @@ function RunLanesPage({ api, workspace, runId, focusLane, focusWorking, pollMs }
   if (run === undefined) {
     return (
       <>
-        <Note testId="lanes-state">
-          {failed === undefined ? "Reading the run's lanes…" : failed.kind === "refused" ? safe(failed.message ?? failed.error) : `The lanes can't be read: ${replyProblem("GET …/lanes/:run_id", failed)}.`}
-        </Note>
+        {failed !== undefined ? null : (
+          <Loading text="Reading the run's lanes…" testId="lanes-state" onRetry={reload}>
+            <SkeletonLines shape="cards" />
+          </Loading>
+        )}
+        {failed === undefined ? null : <Note testId="lanes-state">
+          {failed.kind === "refused" ? safe(failed.message ?? failed.error) : `The lanes can't be read: ${replyProblem("GET …/lanes/:run_id", failed)}.`}
+        </Note>}
         {failed === undefined ? null : <ReadControl reading={reading} lastOkAt={lastOkAt} onRefresh={reload} label="Read the lanes again" testId="lanes-read" />}
       </>
     );
@@ -1610,6 +1616,8 @@ function RunLanesPage({ api, workspace, runId, focusLane, focusWorking, pollMs }
       {failed === undefined || staleAt === null ? null : <Note testId="lanes-stale">{staleLanesText(failed, staleAt)}</Note>}
       {run.read_error === null ? null : <Note testId="lanes-read-error">{`Loomwright's lane state can't be read now (${safe(run.read_error)}); the kernel's own reads still show.`}</Note>}
       <NeedsYou lanes={needs} onShow={show} />
+      {/* Between lanes the card's Lanes link still opens here: say it, rather than leave "0 running" to be read as a fault. */}
+      {run.settled || live || needs.length > 0 || run.lanes.length === 0 || run.lane_states_read === false ? null : <Note testId="lanes-idle">No lane is working right now. The run is still open, and its lanes so far are below.</Note>}
       {coordinatorOnTop ? <CoordinatorReply api={api} coordinator={coordinator} /> : null}
       {hasDetails ? (
         <details className="loomwright-tell lanes-details" data-testid="lanes-details">
@@ -1697,7 +1705,7 @@ function RunningRun({ api, workspace, runId, pollMs }: { readonly api: TabProps[
         <a className="loomwright-link loomwright-mono" href={lanesLink(workspace, runId)}>
           {safe(runId)}
         </a>
-        <span className="loomwright-quiet">{read.latest === undefined || read.latest.kind === "ok" ? " Reading its lanes…" : ` Its lanes can't be read: ${replyProblem("GET …/lanes/:run_id", read.latest)}.`}</span>
+        {read.latest === undefined || read.latest.kind === "ok" ? <LoadingLine text="Reading its lanes…" className="loomwright-quiet" onRetry={reload} /> : <span className="loomwright-quiet">{` Its lanes can't be read: ${replyProblem("GET …/lanes/:run_id", read.latest)}.`}</span>}
       </li>
     );
   }
@@ -1772,14 +1780,14 @@ function RunningRun({ api, workspace, runId, pollMs }: { readonly api: TabProps[
  * (its log, steps and question); then History, the finished runs, each a link to its Lanes page.
  */
 function PickRun({ api, workspace, pollMs }: { readonly api: TabProps["api"]; readonly workspace: number; readonly pollMs: number }) {
-  const { read } = usePolledRead(`lanes:${workspace}`, () => readLanes(api, workspace), (body) => body.runs.some((r) => !r.settled), pollMs);
+  const { read, reload } = usePolledRead(`lanes:${workspace}`, () => readLanes(api, workspace), (body) => body.runs.some((r) => !r.settled), pollMs);
   const runs = read.lastOk?.runs;
   // D191: Back to the row of a lane that has left the runs working now: the list is its parent, and it says so.
   const leftLane = /^Lane (.+)$/.exec(navigation.leftFrom ?? "")?.[1];
   const listed = leftLane === undefined || runs?.some((r) => !r.settled && r.lanes.some((l) => l.lane === leftLane)) === true;
   useGoneAfterReturn(listed ? "here" : runs === undefined ? "reading" : "gone", () => navigation.fallBack(workspaceLink(workspace, "lanes"), `Lane ${leftLane ?? ""} is no longer in a run that is working now. Finished runs are under History.`));
   if (runs === undefined) {
-    return <Note testId="lanes-state">{read.latest === undefined || read.latest.kind === "ok" ? "Reading the parallel runs…" : `The parallel runs can't be read: ${replyProblem("GET …/lanes", read.latest)}.`}</Note>;
+    return <ReadNote testId="lanes-state" latest={read.latest} reading="Reading the parallel runs…" failed="The parallel runs can't be read" route="GET …/lanes" shape="rows" onRetry={reload} />;
   }
   if (runs.length === 0) return <Note testId="lanes-no-runs">No parallel run started from Studio in this project yet. A run started with --parallel shows its lanes here.</Note>;
   const running = runs.filter((r) => !r.settled);

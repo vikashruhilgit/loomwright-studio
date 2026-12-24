@@ -12,7 +12,7 @@ import { Button } from "../../components/Button/Button";
 import { SelectField } from "../../components/Input/Input";
 import { safe } from "../settings/model";
 import { readLaneDefault, replyProblem, setLaneDefault, usePolledRead } from "./cockpit-api";
-import { Note, SettingRow } from "./parts";
+import { Note, ReadNote, SettingRow } from "./parts";
 import { repoLine } from "./WaveSetting";
 import { useOwnerDraft } from "./ProjectSettings";
 
@@ -67,8 +67,7 @@ export function LaneDefaultSetting({ api, workspace, pollMs }: { readonly api: S
   if (view?.state === "undeclared") return null;
   if (view === undefined || view.state === "reading") {
     const latest = read.latest;
-    const text = view !== undefined ? "Reading Loomwright's lanes-at-once default…" : latest === undefined || latest.kind === "ok" ? "Reading this setting…" : `This setting can't be read: ${replyProblem(`GET ${PATH}`, latest)}.`;
-    return <SettingRow title={TITLE} testId="loomwright-settings-lane-default-row" status={<Note testId="loomwright-settings-lane-default-state">{text}</Note>} about={about(null)} />;
+    return <SettingRow title={TITLE} testId="loomwright-settings-lane-default-row" status={<ReadNote testId="loomwright-settings-lane-default-state" latest={view === undefined ? latest : undefined} reading={view === undefined ? "Reading this setting…" : "Reading Loomwright's lanes-at-once default…"} failed="This setting can't be read" route={`GET ${PATH}`} />} about={about(null)} />;
   }
   if (view.state === "absent")
     return (

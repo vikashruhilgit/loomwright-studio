@@ -369,6 +369,10 @@ input[type="range"],
   min-height: 0;
   overflow: auto;
 }
+/* Studio is starting: the large loader stands in for the screen under it, never above it. */
+.content[data-starting] > :not([data-testid="studio-starting"]) {
+  display: none;
+}
 
 .band {
   display: flex;

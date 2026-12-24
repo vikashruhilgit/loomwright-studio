@@ -66,6 +66,26 @@ async function shots(page: Page, name: string, testInfo: TestInfo): Promise<void
   await page.setViewportSize({ width: 1280, height: 1000 });
 }
 
+/** The Requirements tab, at both widths and themes; at each, nothing is wider than the tab. */
+async function reqShots(page: Page, name: string, testInfo: TestInfo): Promise<void> {
+  const dir = process.env.RUNS_SHOTS;
+  if (dir !== undefined) mkdirSync(dir, { recursive: true });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  for (const [width, size] of [[1280, "wide"], [820, "narrow"]] as const) {
+    await page.setViewportSize({ width, height: 1000 });
+    for (const theme of ["light", "dark"]) {
+      await page.evaluate((value) => {
+        document.documentElement.dataset.theme = value;
+      }, theme);
+      const wide = await page.getByTestId("lw-req").evaluate((el) => [el.scrollWidth, el.clientWidth]);
+      expect(wide[0], `${name} fits its tab at ${width}px`).toBeLessThanOrEqual(wide[1] as number);
+      const file = `requirements-${name}-${size}-${theme}.png`;
+      await page.getByTestId("lw-req").screenshot({ path: dir === undefined ? testInfo.outputPath(file) : join(dir, file), animations: "disabled" });
+    }
+  }
+  await page.setViewportSize({ width: 1280, height: 1000 });
+}
+
 test("a live parallel run shows once, with its plan, its lanes at work and what waits on the owner", async ({}, testInfo) => {
   const page = await open(liveScene());
   const card = page.getByTestId("loomwright-run-card");
@@ -80,6 +100,10 @@ test("a live parallel run shows once, with its plan, its lanes at work and what 
   await expect(card.getByTestId("loomwright-automate-lanes-rest")).toHaveText("Other lanes: 5 done.");
   await expect(card.getByTestId("loomwright-run-plan")).toContainText("Plan: All open items, one parallel run");
   await expect(card.getByTestId("loomwright-automate-lanes-open")).toHaveAttribute("href", `#/loomwright/1/lanes?run=${LIVE_RUN}`);
+  // D193: the run's other items left, and the items no run holds, are the ones Requirements lists.
+  await expect(card.getByTestId("loomwright-run-items-left")).toHaveText("6 items left: 4 in the lanes above, 2 more here");
+  await expect(page.getByTestId("loomwright-runs-ready").getByTestId("loomwright-runs-folder")).toHaveCount(3);
+  await expect(page.getByTestId("loomwright-runs-blocked")).toContainText("Doesn't say which files it changes");
   // Only the plan with something to start has Start; the one inside the run says which run has its items.
   await expect(page.getByTestId("loomwright-plan")).toHaveCount(1);
   await expect(page.getByTestId("loomwright-plan")).toHaveAttribute("data-plan", PLAN_READY);
@@ -92,6 +116,28 @@ test("a live parallel run shows once, with its plan, its lanes at work and what 
   await expect(actions.getByTestId("loomwright-recent-run").first()).toBeHidden();
   await expect(page.getByTestId("loomwright-live-session")).toContainText("session 91 (lw-manager, running)");
   await shots(page, "live", testInfo);
+});
+
+test("Requirements and Runs show the same items: every count matches, and Choose items opens the folder there", async ({}, testInfo) => {
+  const page = await open(liveScene());
+  await expect.poll(() => chips(page)).toContain("Ready to start 5");
+  await expect(page.getByTestId("loomwright-run-items-left")).toContainText("6 items left");
+  await page.getByRole("link", { name: "Choose items in docs" }).click();
+  await expect(page.getByTestId("lw-req-ready").getByRole("heading", { level: 3 })).toHaveText("Ready to start 5");
+  await expect(page.locator('[data-testid="lw-req-folder"][data-folder="docs"]')).toBeInViewport();
+  await expect(page.getByTestId("lw-req-blocked").getByRole("heading", { level: 3 })).toHaveText("Can't start yet 1");
+  await expect(page.getByTestId("lw-req-in-run").getByRole("heading", { level: 3 })).toHaveText("In a run 6");
+  await expect(page.getByTestId("lw-req-in-run").getByTestId("lw-req-file").first()).toContainText("Asks you a question in lane L10");
+  await expect(page.getByTestId("lw-req-filter").getByRole("button")).toHaveText(["To do 12", "Drafts to decide 3", "Parked 0", "Done and abandoned 9", "Plans and notes 8"]);
+  const built = page.locator('[data-testid="lw-req-file"][data-built="named"]');
+  await expect(built).toHaveCount(1);
+  await expect(built).toContainText("PR 398 is merged and says it builds this. Run /backlog --verify in Loomwright to be sure before you start it.");
+  await reqShots(page, "todo", testInfo);
+  await page.getByTestId("lw-req-filter-drafts").click();
+  await reqShots(page, "drafts", testInfo);
+  await page.getByTestId("lw-req-filter-todo").click();
+  await page.getByRole("link", { name: "See the run" }).click();
+  await expect(page.getByTestId("loomwright-run-card")).toBeVisible();
 });
 
 test("a long run lists only the lanes at work; its finished lanes are one count, never rows that say removed", async ({}, testInfo) => {
@@ -111,15 +157,15 @@ test("a long run lists only the lanes at work; its finished lanes are one count,
 
 test("the quick filter's counts are what it lists, alone and with the search, by mouse and keyboard", async ({}, testInfo) => {
   const page = await open(liveScene());
-  await expect.poll(() => chips(page)).toEqual(["All 96", "Needs you 1", "Running 1", "Ready to start 1", "Done 94"]);
-  for (const [f, want] of [["needs", [1, 0, 0]], ["running", [1, 0, 0]], ["ready", [0, 1, 0]], ["done", [0, 0, 49]], ["all", [1, 1, 49]]] as const) {
+  await expect.poll(() => chips(page)).toEqual(["All", "Needs you 1", "Running 1", "Ready to start 5", "Can't start yet 1", "Done 94"]);
+  for (const [f, want] of [["needs", [1, 0, 0]], ["running", [1, 0, 0]], ["ready", [0, 1, 0]], ["blocked", [0, 0, 0]], ["done", [0, 0, 49]], ["all", [1, 1, 49]]] as const) {
     await chip(page, f).click();
     await expect(chip(page, f)).toHaveAttribute("aria-pressed", "true");
     await expect.poll(() => listed(page), f).toEqual(want);
     await shots(page, `filter-${f}`, testInfo);
   }
   // Keyboard: Tab moves between the filters, Space presses one.
-  await chip(page, "ready").focus();
+  await chip(page, "blocked").focus();
   await page.keyboard.press("Tab");
   await expect(chip(page, "done")).toBeFocused();
   await page.keyboard.press("Space");
@@ -132,7 +178,7 @@ test("the quick filter's counts are what it lists, alone and with the search, by
   await expect.poll(() => listed(page)).toEqual([0, 0, 45]);
   // The search narrows every count and keeps the filter.
   await page.getByTestId("loomwright-search-input").fill("audit trail");
-  await expect.poll(() => chips(page)).toEqual(["All 12", "Needs you 0", "Running 0", "Ready to start 0", "Done 12"]);
+  await expect.poll(() => chips(page)).toEqual(["All", "Needs you 0", "Running 0", "Ready to start 0", "Can't start yet 0", "Done 12"]);
   await expect.poll(() => listed(page)).toEqual([0, 0, 12]);
   await chip(page, "needs").click();
   await expect.poll(() => listed(page)).toEqual([0, 0, 0]);
@@ -172,7 +218,7 @@ test("a parked run leads with what it waits for, and its Resume is on the Queue 
   await expect(card).toHaveAttribute("data-run", PARKED_RUN);
   await expect(card).toHaveAttribute("data-state", "parked");
   await expect(card.getByTestId("loomwright-run-need")).toContainText("PR #381 waits for your merge.");
-  await expect.poll(() => chips(page)).toEqual(["All 5", "Needs you 1", "Running 0", "Ready to start 1", "Done 3"]);
+  await expect.poll(() => chips(page)).toEqual(["All", "Needs you 1", "Running 0", "Ready to start 5", "Can't start yet 0", "Done 3"]);
   await shots(page, "parked", testInfo);
 });
 
@@ -196,8 +242,10 @@ test("no runs, a missing board, a failed read and an unreadable run state each s
   await expect(page.getByTestId("loomwright-automate-meta")).toContainText("can't be read (git_failed)");
   await shots(page, "unreadable", testInfo);
   await again(liveScene({ runsAnswer: { status: 409, body: { error: "run_state_unreadable", message: "Loomwright's run files can't be read" } } }));
-  await expect(page.getByTestId("loomwright-automate-runs-state")).toContainText("This project's runs can't be read right now.");
-  await expect(page.getByTestId("loomwright-live-run")).toContainText(LIVE_RUN);
+  // D192: back on the tab, the earlier reading stays; the page and the line over it both say it is not a new one.
+  await expect(page.getByTestId("loomwright-automate-runs-stale")).toContainText("The last read failed, so this is the earlier good one.");
+  await expect(page.getByTestId("loomwright-earlier-reading")).toContainText("The new read failed.");
+  await expect(page.getByTestId("loomwright-run-card")).toContainText(LIVE_RUN);
   await shots(page, "failed", testInfo);
   scene.runsAnswer = undefined;
   await page.getByTestId("loomwright-runs-retry").click();

@@ -226,12 +226,6 @@
   border-radius: var(--radius-md);
   background: var(--surface);
 }
-.tasks-skel i {
-  display: block;
-  height: 10px;
-  border-radius: var(--radius-xs);
-  background: var(--surface-sunken);
-}
 .tasks-skel i:nth-child(2) {
   width: 70%;
 }

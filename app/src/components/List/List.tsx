@@ -49,6 +49,7 @@ import {
 import { CountPill } from "../Badge/Badge";
 import { type StatusState, StatusDot } from "../StatusDot/StatusDot";
 import "./List.css";
+import { Bar, Loading } from "../Loader/Loader";
 
 /** The empty Crew group's words (List README). */
 export const CREW_EMPTY_TEXT = "No specialists yet. Wright proposes one when a duty needs it.";
@@ -295,27 +296,28 @@ export function List<T extends ListItem>({
   let body: ReactNode;
   if (loading) {
     body = (
-      <div className="list-rows" aria-hidden="true">
+      <Loading text={`Loading ${label}`} className="list-rows">
         {Array.from({ length: Math.max(0, skeletonRows) }, (_, index) => (
-          <div key={index} className="list-skeleton" data-kind={skeletonKind}>
+          <div key={index} className="list-skeleton" data-kind={skeletonKind} aria-hidden="true">
             {skeletonKind === "nav" ? (
               <>
-                <i className="list-skeleton-icon" />
-                <i className="list-skeleton-bar" />
+                <Bar className="list-skeleton-icon" />
+                <Bar className="list-skeleton-bar" />
               </>
             ) : (
               <>
-                <i className={skeletonKind === "crew" ? "list-skeleton-avatar" : "list-skeleton-dot"} />
+                <Bar className={skeletonKind === "crew" ? "list-skeleton-avatar" : "list-skeleton-dot"} />
                 <span className="list-skeleton-lines">
-                  <i className="list-skeleton-bar" />
-                  <i className="list-skeleton-bar list-skeleton-bar-short" />
+                  {/* The sidebar's rows stay still: its ground is the window's own vibrancy, so a twist has no colour to cut to. */}
+                  {skeletonKind === "data" ? <Bar className="list-skeleton-bar" move={index} /> : <Bar className="list-skeleton-bar" />}
+                  <Bar className="list-skeleton-bar list-skeleton-bar-short" />
                 </span>
-                {skeletonKind === "data" ? <i className="list-skeleton-aside" /> : null}
+                {skeletonKind === "data" ? <Bar className="list-skeleton-aside" /> : null}
               </>
             )}
           </div>
         ))}
-      </div>
+      </Loading>
     );
   } else if (items.length === 0 && emptyText) {
     body = <p className="list-empty">{emptyText}</p>;

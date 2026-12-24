@@ -492,7 +492,7 @@ function PlaybooksView({ api, registry }: { readonly api: StudioBridge; readonly
         <div className="pb-main">
           <PlaybookCrumb parent="Playbooks" current={`playbook #${view.id}`} onBack={back} />
           {playbooks === undefined ? (
-            <Skeleton rows={2} />
+            <Skeleton rows={2} what="this playbook" />
           ) : (
             <p className="pb-cap" role="status">
               This playbook is not in the kernel's playbook list.
@@ -535,12 +535,7 @@ function PlaybooksView({ api, registry }: { readonly api: StudioBridge; readonly
     if (error === undefined) {
       state = "loading";
       body = (
-        <div aria-busy="true" data-testid={IDS.loading}>
-          <span className="pb-vh" role="status">
-            Loading playbooks
-          </span>
-          <Skeleton rows={3} />
-        </div>
+        <Skeleton rows={3} what="playbooks" testId={IDS.loading} />
       );
     } else {
       state = "error";
