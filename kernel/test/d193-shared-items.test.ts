@@ -1,20 +1,26 @@
 // D193: the facts both tabs read each item by, the "looks already built" evidence, and the item list's own refresh.
 // Fixtures only: no real GitHub call, no Loomwright install, no run.
-import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { startApiServer } from "../src/api/index.js";
 import { engageKillSwitch } from "../src/api/kill-switch.js";
+import { SESSION_MARKER_HEADER } from "../src/console/away.js";
+import { loomwrightPart, registerLoomwrightCockpit } from "../src/console/loomwright.js";
+import type { ContributedRouteRequest, ContributedRouteResponse } from "../src/features/contribution.js";
+import { PHASE1_RESERVED, SHIPPED_CONTRIBUTIONS, mergeContributions } from "../src/features/index.js";
 import { createGitHubClient } from "../src/integrations/github/client.js";
 import type { GitHubMergedPull, GitHubMergedPullReads } from "../src/integrations/types.js";
 import { builtBy, readBuilt, readBuiltAfterBoard, requirementNames } from "../src/loomwright/built-evidence.js";
 import type { LoomwrightContract } from "../src/loomwright/contract.js";
-import { ITEM_REFRESH_FILE, ITEM_REFRESH_MIN_MS, ITEM_REFRESH_WAIT_MS, itemRefreshOn, runDueItemRefreshes, setItemRefresh } from "../src/loomwright/item-refresh.js";
+import { ITEM_REFRESH_FILE, ITEM_REFRESH_MIN_MS, ITEM_REFRESH_WAIT_MS, isItemRefreshWrite, itemRefreshOn, runDueItemRefreshes, setItemRefresh } from "../src/loomwright/item-refresh.js";
 import type { DueReportDeps } from "../src/loomwright/reports.js";
 import { lacksOf, requirementsView } from "../src/loomwright/requirements.js";
 import type { RequirementFile } from "../src/loomwright/requirements.js";
 import { Store } from "../src/store/store.js";
 import { makeCheckout } from "./fixtures/loomwright-run-files/harness.js";
+import { fakeEventSessions, stubProvider, unexpectedAbandon } from "./session-fakes.js";
 
 const R = ".supervisor/requirements";
 const RUN = "automate-2026-12-17-202218";
@@ -200,5 +206,66 @@ describe("keep item states fresh", () => {
     engageKillSwitch(store, T0.toISOString());
     clock = new Date(T0.getTime() + 2 * ITEM_REFRESH_WAIT_MS);
     expect(runDueItemRefreshes(deps)).toEqual([]);
+  });
+});
+
+describe("only the owner turns it on: PUT …/item-refresh is refused to a kernel-started session", () => {
+  const PATH = "/loomwright/workspaces/:id/item-refresh";
+  let ws: { id: number; path: string };
+  let unregister: () => void;
+  beforeEach(() => {
+    const path = makeCheckout(tmp, "loomwright", "https://github.com/o/r.git");
+    const id = store.prepare<[string, string, string], number>("INSERT INTO saved_workspaces (path, repo, added_at, last_used_at) VALUES (?, 'o/r', ?, ?) RETURNING id").pluck().get(path, T0.toISOString(), T0.toISOString()) as number;
+    ws = { id, path };
+    unregister = registerLoomwrightCockpit(store, {
+      now: () => T0, sessions: fakeEventSessions({ firstId: 500 }).sessions, wrightSettings: () => ({ model: "claude-test-model", permissionMode: "default" }), baseEnv: {}, homeDir: () => tmp,
+      resolveInstall: () => {
+        throw new Error("no install in this test");
+      },
+      reportRunner: async () => "{}", guardedRunner: async () => "", setupRunner: async () => "", gh: async () => "{}", readRunState: () => ({ ok: true, runs: [], lock: { held: false, pid: null } }), killSwitchEngaged: () => false,
+    });
+  });
+  afterEach(() => unregister());
+
+  const call = async (method: string, extra: Partial<ContributedRouteRequest>): Promise<ContributedRouteResponse> => {
+    const found = loomwrightPart.routes.find((r) => r.method === method && r.path === PATH);
+    if (found === undefined) throw new Error(`no route ${method} ${PATH}`);
+    return (await found.handler({ params: { id: String(ws.id) }, query: {}, body: undefined, store, now: () => T0, ...extra } as ContributedRouteRequest)) as ContributedRouteResponse;
+  };
+  const session = { caller: { client: "session" } } as Partial<ContributedRouteRequest>;
+
+  it("names only the write", () => {
+    expect(isItemRefreshWrite("PUT", "/loomwright/workspaces/3/item-refresh")).toBe(true);
+    expect(isItemRefreshWrite("GET", "/loomwright/workspaces/3/item-refresh")).toBe(false);
+    expect(isItemRefreshWrite("PUT", "/loomwright/workspaces/3/lane-default")).toBe(false);
+  });
+
+  it("the route refuses a session and writes nothing; its GET stays open and the owner's PUT works", async () => {
+    expect(await call("PUT", { ...session, body: { on: true } })).toMatchObject({ status: 403, body: { error: "session_refused" } });
+    expect(existsSync(join(store.dataDir, ITEM_REFRESH_FILE))).toBe(false);
+    expect(await call("PUT", { body: { on: true } })).toMatchObject({ status: 200, body: { on: true } });
+    expect(await call("PUT", { ...session, body: { on: false } })).toMatchObject({ status: 403 });
+    expect(await call("GET", session)).toMatchObject({ status: 200, body: { workspace_id: ws.id, on: true } });
+  });
+
+  it("the API server answers a session 403 session_refused before the route, and lets the owner's PUT through", async () => {
+    const token = "t".repeat(32);
+    const server = await startApiServer(
+      { store, sessions: { stopAll: async () => [], abandonSession: unexpectedAbandon }, loop: { start: () => {}, stop: async () => {} }, authProviders: [stubProvider()], token, routes: mergeContributions(SHIPPED_CONTRIBUTIONS, PHASE1_RESERVED).routes },
+      { now: () => T0 },
+    );
+    try {
+      const put = (headers: Record<string, string>): Promise<Response> =>
+        fetch(`http://127.0.0.1:${server.port}/loomwright/workspaces/${ws.id}/item-refresh`, { method: "PUT", headers: { authorization: `Bearer ${token}`, "content-type": "application/json", ...headers }, body: JSON.stringify({ on: true }) });
+      const refused = await put({ [SESSION_MARKER_HEADER]: "1" });
+      expect(refused.status).toBe(403);
+      // The server's own words, so this fails if only the route's second check is left.
+      expect(await refused.json()).toEqual({ error: "session_refused", message: "keeping the item list fresh is the owner's to turn on: a session can only propose it" });
+      expect(itemRefreshOn(store.dataDir, ws)).toBe(false);
+      expect((await put({})).status).toBe(200);
+      expect(itemRefreshOn(store.dataDir, ws)).toBe(true);
+    } finally {
+      await server.close();
+    }
   });
 });

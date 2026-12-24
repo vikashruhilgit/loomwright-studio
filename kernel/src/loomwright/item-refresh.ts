@@ -3,6 +3,7 @@
 // checkout changed since the last read, at most once an hour, and only while Loomwright's own `machine-load` reading
 // says the Mac is not busy. A load that can't be read holds it too: the owner asked for "only when the Mac isn't busy".
 // Every other report keeps its own schedule (`runDueReportRefreshes`). Nothing runs while the kill switch is engaged.
+// The kernel refuses the write to a kernel-started session (route and API server), so only the owner turns it on or off.
 import { lstatSync, mkdirSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { isKillSwitchEngaged } from "../api/kill-switch.js";
@@ -50,6 +51,13 @@ export function setItemRefresh(dataDir: string, workspace: ReportWorkspace, on: 
   mkdirSync(dirname(file), { recursive: true });
   writeFileAtomic(file, `${JSON.stringify(Object.fromEntries([...rest, ...(on ? [[String(workspace.id), { path: workspace.path, set_at: at.toISOString() }]] : [])]), null, 2)}\n`);
   return true;
+}
+
+const WRITE_PATH = /^\/loomwright\/workspaces\/[^/]+\/item-refresh\/?$/;
+
+/** Whether a request is the owner's write of the setting (the API server refuses it to a kernel-started session). */
+export function isItemRefreshWrite(method: string | undefined, path: string): boolean {
+  return method === "PUT" && WRITE_PATH.test(path);
 }
 
 /** Whether a run file, a requirement file or one of their folders changed after `since` (ms). Symlinks are not followed. */

@@ -60,7 +60,8 @@
 //                                                         Loomwright's owner-only key `append_files`, as risk-paths
 //   PUT  /loomwright/workspaces/:id/append-files          D172: the owner's Save ({value: string[]}), as risk-paths
 //   GET  /loomwright/workspaces/:id/item-refresh          D193: whether the item list is read again by itself ({on})
-//   PUT  /loomwright/workspaces/:id/item-refresh          D193: the owner turns that on or off ({on}); off by default
+//   PUT  /loomwright/workspaces/:id/item-refresh          D193: the owner turns that on or off ({on}); off by default,
+//                                                         refused to a session
 //   GET  /loomwright/workspaces/:id/lane-default          D175, read only: the project's lanes-at-once default,
 //                                                         Loomwright's owner-only key `parallel`, read as risk-paths,
 //                                                         with the wave switch it applies under (`wave: off` only)
@@ -769,14 +770,16 @@ const scheduleRoute = withEngine((engine, req) => {
   return { status: 200, body: { workspace_id: ws.id, schedule: set.schedule } };
 });
 
-/** D193: whether this project's item list is read again by itself (`item-refresh.ts`), and the owner's switch for it. */
+/** D193: whether this project's item list is read again by itself (`item-refresh.ts`). */
 const itemRefreshRoute = withEngine((engine, req) => {
   const ws = workspaceParam(req);
   if (isResponse(ws)) return ws;
   return { status: 200, body: { workspace_id: ws.id, on: itemRefreshOn(engine.store.dataDir, ws) } };
 });
 
+/** D193: the owner's switch, refused to a kernel-started session here and at the API server (`isItemRefreshWrite`). */
 const setItemRefreshRoute = withEngine((engine, req) => {
+  if (req.caller?.client === "session") return { status: 403, body: { error: "session_refused", message: "Keeping the item list fresh is the owner's to turn on; a session can only propose it." } };
   const ws = workspaceParam(req);
   if (isResponse(ws)) return ws;
   const body = req.body as { readonly on?: unknown } | null | undefined;
