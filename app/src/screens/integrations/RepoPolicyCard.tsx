@@ -39,7 +39,7 @@ import {
 } from "./model";
 import { ExternalGlyph, ExternalLink, RefreshGlyph, RepoGlyph } from "./parts";
 import "./integrations.css";
-import { useKept } from "../../shell/navigation";
+import { useDraft, useKept } from "../../shell/navigation";
 
 // ---- Data ----------------------------------------------------------------------------------------
 
@@ -263,8 +263,8 @@ const CHOICE_ORDER: readonly RepoPolicyChoice[] = ["make_public_or_upgrade", "tr
 const failedText = (what: string, reason: string): string => `Couldn't ${what}: ${reason}`;
 
 export function RepoPolicyCard({ api, policy, offline, now, onUpdated }: RepoPolicyCardProps) {
-  const [pick, setPick] = useKept<RepoPolicyKind | undefined>(`repo-policy:${policy.repo}:pick`, undefined);
-  const [reviews, setReviews] = useKept(`repo-policy:${policy.repo}:reviews`, "");
+  const [pick, setPick] = useDraft<RepoPolicyKind | undefined>(`repo-policy:${policy.repo}:pick`, undefined);
+  const [reviews, setReviews] = useDraft(`repo-policy:${policy.repo}:reviews`, "");
   const [busy, setBusy] = useState<"set" | "accept" | "detect" | undefined>(undefined);
   const [confirmingTrust, setConfirmingTrust] = useState(false);
   const [trusting, setTrusting] = useState(false);
@@ -285,6 +285,12 @@ export function RepoPolicyCard({ api, policy, offline, now, onUpdated }: RepoPol
   const dis = offline ? { disabled: true, title: "Needs the kernel" } : {};
   const nHint = reviews.trim() === "" ? "Enter how many approving reviews." : reviewsValid(reviews) ? undefined : "Use a whole number from 1 up.";
 
+  /** What was picked and typed ends with a policy set, or with the editor closed on purpose. */
+  const forgetPick = () => {
+    setPick(undefined);
+    setReviews("");
+  };
+
   /** One write, one at a time: the answer replaces the repo's policy, a refusal says why and changes nothing. */
   const write = async (what: "set" | "accept" | "detect", run: () => ReturnType<typeof setRepoPolicy>) => {
     if (sending.current || offline) return;
@@ -303,7 +309,7 @@ export function RepoPolicyCard({ api, policy, offline, now, onUpdated }: RepoPol
       setEditing(false);
       setTrusting(false);
       setSafe(false);
-      setPick(undefined);
+      forgetPick();
     }
   };
 
@@ -600,7 +606,13 @@ export function RepoPolicyCard({ api, policy, offline, now, onUpdated }: RepoPol
             </fieldset>
             <div className="integrations-actions">
               {isSet ? (
-                <Button variant="secondary" onClick={() => setEditing(false)}>
+                <Button
+                  variant="secondary"
+                  onClick={() => {
+                    forgetPick();
+                    setEditing(false);
+                  }}
+                >
                   Keep it as it is
                 </Button>
               ) : null}

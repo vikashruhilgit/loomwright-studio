@@ -252,6 +252,7 @@ export function ActionCard({ api, workspace, entry, initial, selected = false, r
   // A module-taking command (setup) starts with a picked module word, then any value words (`base-branch main`): a
   // free-text box let a value stand where the module goes ("main" alone read as the whole dashboard).
   const modules = entry.kind === "command" ? (entry.modules ?? []) : [];
+  // These stay with the step, not as drafts (D191): words left over from another visit must not ride along unseen with a fresh Start.
   const [moduleName, setModuleName] = useKept(`action:${workspace}:${entry.name}:module`, () => moduleSeed(initial?.words ?? [], modules).module);
   const [argsText, setArgsText] = useKept(`action:${workspace}:${entry.name}:args`, () => moduleSeed(initial?.words ?? [], modules).rest.join(" "));
   const [input, setInput] = useKept<Readonly<Record<string, string>>>(`action:${workspace}:${entry.name}:input`, () => initial?.input ?? {});

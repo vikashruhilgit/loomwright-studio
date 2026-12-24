@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { ApiRequest, ApiResult, Approval, BudgetLimitUsage, EventFrame, PlaybookListing, PlaybookRun, PlaybookVersion, StudioBridge, Trigger } from "../../api/contract";
 import { createCommandRegistry } from "../../commands/registry";
 import type { CommandRegistry } from "../../commands/registry";
+import { navigation } from "../../shell/navigation";
 import { fakeBridge, ok } from "../../store/fake-bridge";
 import type { FakeBridge } from "../../store/fake-bridge";
 import { takeComposerHandoff } from "../chat/handoff";
@@ -522,6 +523,70 @@ describe("AC5: a field edit is one /set, and nothing changes until the kernel an
     expect(document.activeElement).toBe(within(field("model")).getByRole("button", { name: "Edit model" }));
     fireEvent.keyDown(document.activeElement as Element, { key: "Escape" });
     await screen.findByTestId(IDS.detail);
+  });
+});
+
+describe("D191: words typed in a field editor are kept by playbook and field, not by step", () => {
+  const goTo = async (hash: string): Promise<void> => {
+    window.location.hash = hash;
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 30));
+    });
+  };
+  const edit = (name: string, label: string): HTMLInputElement => {
+    fireEvent.click(within(field(name)).getByRole("button", { name: `Edit ${label}` }));
+    return screen.getByLabelText(`New ${label}`) as HTMLInputElement;
+  };
+  let stop: () => void = () => undefined;
+  beforeEach(async () => {
+    await goTo("#/playbooks");
+    stop = navigation.install();
+  });
+  afterEach(() => {
+    cleanup();
+    stop();
+  });
+
+  /** Leaves the screen and comes back by a fresh link, not Back. */
+  const freshVisit = async (unmount: () => void): Promise<Mounted> => {
+    unmount();
+    await goTo("#/chat");
+    await goTo("#/playbooks");
+    const mounted = await mountLoaded();
+    await openEdit("Review PRs");
+    return mounted;
+  };
+
+  it("a fresh visit finds them in that field's editor only, and Cancel forgets them", async () => {
+    const first = await mountLoaded();
+    await openEdit("Review PRs");
+    fireEvent.change(edit("model", "model"), { target: { value: "half-typed" } });
+
+    const second = await freshVisit(first.unmount);
+    expect(screen.queryByLabelText("New model")).toBeNull();
+    expect(edit("token_limit", "token limit per day").value).toBe("200000");
+    expect(edit("model", "model").value).toBe("half-typed");
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+
+    await freshVisit(second.unmount);
+    expect(edit("model", "model").value).toBe("sonnet");
+  });
+
+  it("an accepted Set forgets them; declining live mode's confirm does not", async () => {
+    const first = await mountLoaded();
+    await openEdit("Review PRs");
+    fireEvent.change(edit("model", "model"), { target: { value: "haiku" } });
+    fireEvent.click(screen.getByRole("button", { name: "Set model" }));
+    await waitFor(() => expect(screen.queryByLabelText("New model")).toBeNull());
+    fireEvent.change(edit("mode", "mode"), { target: { value: "live" } });
+    fireEvent.click(screen.getByRole("button", { name: "Set mode" }));
+    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Cancel" }));
+    expect((screen.getByLabelText("New mode") as HTMLSelectElement).value).toBe("live");
+
+    await freshVisit(first.unmount);
+    // The second visit's kernel still reads "sonnet": a kept "haiku" would show here.
+    expect(edit("model", "model").value).toBe("sonnet");
+    expect(edit("mode", "mode").value).toBe("live");
   });
 });
 

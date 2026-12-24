@@ -71,7 +71,7 @@ import {
   tokensLimitWords,
   UNKNOWN,
 } from "./model";
-import { useKept } from "../../shell/navigation";
+import { useDraft } from "../../shell/navigation";
 
 /** A crew member's `GET /agents/:id`, as the screen holds it. */
 export type DetailState =
@@ -357,12 +357,15 @@ function SetField({
   readonly onSet: (field: AgentSetField, value: string) => Promise<boolean>;
   readonly selectRef: RefObject<HTMLSelectElement | null>;
 }) {
-  const [field, setField] = useKept<AgentSetField>(`team-set:${agent}:field`, fields[0] ?? "model");
-  const [value, setValue] = useKept(`team-set:${agent}:value`, "");
+  // One draft for both: a value is never shown, or sent, under another field than the one it was typed for.
+  const [draft, setDraft] = useDraft<{ readonly field: AgentSetField; readonly value: string } | null>(`team-set:${agent}`, null);
+  const { field, value } = draft ?? { field: fields[0] ?? "model", value: "" };
+  const setValue = (next: string): void => setDraft({ field, value: next });
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (busy) return;
-    if (await onSet(field, value)) setValue("");
+    // The field stays picked. Words typed since (the owner left and came back) are not the ones this Set sent.
+    if (await onSet(field, value)) setDraft((now) => (now?.field === field && now.value === value ? { field, value: "" } : now));
   };
   const clears = field !== "model" && field !== "permission_mode";
   return (
@@ -371,10 +374,7 @@ function SetField({
         ref={selectRef}
         label="Field"
         value={field}
-        onChange={(e) => {
-          setField(e.target.value as AgentSetField);
-          setValue("");
-        }}
+        onChange={(e) => setDraft({ field: e.target.value as AgentSetField, value: "" })}
         data-testid="team-set-field"
       >
         {fields.map((f) => (

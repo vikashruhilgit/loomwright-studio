@@ -330,6 +330,7 @@ export function StartButton({ ctx, plan, label = "Start" }: { readonly ctx: Star
       live = false;
     };
   }, [following, startKey, ctx.api, pollMs]);
+  // Kept with the step, not as a draft (D191): options left over from another visit must not ride along unseen with a fresh Start.
   const [options, setOptions] = useKept(`start:${startKey}:${label}:options`, false);
   const [flags, setFlags] = useKept<StartFlagsText>(`start:${startKey}:${label}:flags`, NO_FLAGS);
   // D175: what Loomwright says a run without --parallel takes here, read once when Options opens; the typed Parallel

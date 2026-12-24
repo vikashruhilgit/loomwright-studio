@@ -45,7 +45,7 @@
 //   Answers     every answer the Manager gave, with its question, citations, run and time (lq3), read only.
 //
 // Catalog, crew and model text renders as React text only. Nothing here decides a default.
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ManagerAnswer, MergeOverlapMode, ProjectQuestionSettingsResponse, RosterEntry } from "../../api/contract";
 import { MODE_WORDS } from "./MergeOverlap";
 import { WRIGHT_ID } from "../../components/Avatar/Avatar";
@@ -65,7 +65,7 @@ import { PathListSetting } from "./PathListSetting";
 import { LaneDefaultSetting } from "./LaneDefaultSetting";
 import { StandingAnswers } from "./StandingAnswers";
 import { WaveSetting, repoLine, sourceWords } from "./WaveSetting";
-import { useKept } from "../../shell/navigation";
+import { useDraft } from "../../shell/navigation";
 
 /** Studio's own kind: a run session ended its turn on a question (lq3). */
 export const RUN_STOP_QUESTION = "run_stop_question";
@@ -97,27 +97,45 @@ export function wholeOrEmpty(text: string, min: number, max: number): number | n
  * the draft is still compared with the pre-save read. "Not armed" is `null`, never a value a read can take, so a
  * `saved()` before any read still arms it.
  *
+ * The edit is kept by the read's `key` (D191), so it is there on a fresh visit too; `key` is required, so two settings
+ * can't share one. A screen left between the accepted save and its read forgets the edit it saved, never a newer one.
+ *
  * Why no effect copies the read into the form: a passive `useEffect` runs after the read is already on screen. A tick
  * made in that gap was overwritten by the effect, so the save sent nothing ticked (a CI flake on #436, about 1 run in
  * 10 under load), and every idle re-read (15 s) wiped an edit the owner had not saved yet.
  */
-export function useOwnerDraft<D>(polled: Pick<PolledRead<unknown>, "lastOkSeq" | "readsStarted"> & { readonly key?: string }): { readonly draft: D | null; readonly edit: (next: D) => void; readonly saved: () => void; readonly settling: boolean } {
+export function useOwnerDraft<D>(polled: Pick<PolledRead<unknown>, "lastOkSeq" | "readsStarted"> & { readonly key: string }): { readonly draft: D | null; readonly edit: (next: D) => void; readonly saved: () => void; readonly settling: boolean } {
   const { lastOkSeq, readsStarted } = polled;
-  const [draft, setDraft] = useKept<D | null>(`unsaved:${polled.key ?? ""}`, null);
+  const [draft, setDraft] = useDraft<D | null>(`unsaved:${polled.key}`, null);
   // How many reads had started when the save was accepted; a good answer from a later read means the post-save read landed.
   const [savedAt, setSavedAt] = useState<number | null>(null);
-  if (savedAt !== null && lastOkSeq !== undefined && lastOkSeq > savedAt) {
-    // Adjusting state during render (React's documented pattern): applied before this render commits, so no gap.
+  // This render already shows the read; the layout effect forgets the draft before the owner can act on it.
+  const landed = savedAt !== null && lastOkSeq !== undefined && lastOkSeq > savedAt;
+  useLayoutEffect(() => {
+    if (!landed) return;
     setSavedAt(null);
     setDraft(null);
-  }
-  const saved = useCallback(() => setSavedAt(readsStarted()), [readsStarted]);
+  }, [landed, setDraft]);
+  const latest = useRef({ draft, savedAt });
+  latest.current = { draft, savedAt };
+  const left = useRef(false);
+  useEffect(() => {
+    left.current = false;
+    return () => {
+      left.current = true;
+      if (latest.current.savedAt !== null) setDraft(null);
+    };
+  }, [setDraft]);
+  const saved = useCallback(() => {
+    if (left.current) setDraft((now) => (now === latest.current.draft ? null : now));
+    else setSavedAt(readsStarted());
+  }, [readsStarted, setDraft]);
   // An edit after the accepted save is newer than what the kernel stored: it cancels the pending clear.
   const edit = useCallback((next: D) => {
     setSavedAt(null);
     setDraft(next);
-  }, []);
-  return { draft, edit, saved, settling: savedAt !== null };
+  }, [setDraft]);
+  return { draft: landed ? null : draft, edit, saved, settling: savedAt !== null && !landed };
 }
 
 // ---- Manager ---------------------------------------------------------------------------------------------------------
@@ -126,7 +144,7 @@ function ManagerPicker({ api, workspace, pollMs }: Pick<TabProps, "api" | "works
   const manager = usePolledRead(`settings-manager:${workspace}`, () => readManager(api, workspace), () => false, pollMs);
   const roster = usePolledRead(`settings-roster`, () => send<{ readonly agents: readonly RosterEntry[] }>(api, { method: "GET", path: "/agents" }), () => false, pollMs);
   // The owner's pick: a crew member's id, NO_MANAGER, or null for "what is stored".
-  const [picked, setPicked] = useKept<string | null>(`settings-manager:${workspace}:picked`, null);
+  const [picked, setPicked] = useDraft<string | null>(`settings-manager:${workspace}:picked`, null);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const current = manager.read.lastOk?.manager ?? null;
@@ -156,7 +174,7 @@ function ManagerPicker({ api, workspace, pollMs }: Pick<TabProps, "api" | "works
       data={{ "data-manager": current ?? "" }}
       status={<p className="loomwright-setting-now">{current === null ? "Start is off on the Queue tab until you pick one." : "Its page runs start as its own sessions, on its own model and limits."}</p>}
       control={
-        <SelectField label="Manager" value={choice} disabled={busy} onChange={(e) => setPicked(e.target.value)} data-testid="loomwright-settings-manager-pick">
+        <SelectField label="Manager" value={choice} disabled={busy} onChange={(e) => setPicked(e.target.value === stored ? null : e.target.value)} data-testid="loomwright-settings-manager-pick">
           <option value={NO_MANAGER}>No Manager</option>
           {crew.map((a) => (
             <option key={a.id} value={a.id}>

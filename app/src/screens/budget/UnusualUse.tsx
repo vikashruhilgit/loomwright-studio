@@ -15,7 +15,7 @@ import { About, SettingRow } from "../loomwright/parts";
 import { BUDGET_TEST_IDS as IDS, usageRuleLabel } from "./model";
 import { USAGE_FIELDS, USAGE_RULE_ORDER, checksFromDraft, compactNumbersIn, compactTokens, draftFromChecks, readRule, RULE_MEANING, sameDraft, type UsageDraft } from "./usage-form";
 import { send } from "./useUsage";
-import { useKept } from "../../shell/navigation";
+import { useDraft } from "../../shell/navigation";
 
 function alertTime(iso: string): string {
   const at = new Date(iso);
@@ -146,7 +146,12 @@ function Checks({ data, busy, onSave, api }: { readonly data: UsageAlertsRespons
   const origin = useMemo(() => draftFromChecks(base), [base]);
   // What was typed counts only over the numbers it was typed over: a save or a mute resets the boxes to the new ones.
   const from = JSON.stringify(origin);
-  const [typed, setTyped] = useKept<{ readonly from: string; readonly draft: UsageDraft } | null>("budget:usage-checks", null);
+  const [typed, setTyped] = useDraft<{ readonly from: string; readonly draft: UsageDraft } | null>("budget:usage-checks", null);
+  const outdated = typed !== null && typed.from !== from;
+  // Forgotten, not only hidden: the same numbers coming back later must not bring old typing with them.
+  useEffect(() => {
+    if (outdated) setTyped(null);
+  }, [outdated, setTyped]);
   const draft = typed !== null && typed.from === from ? typed.draft : origin;
   const setDraft = (next: (d: UsageDraft) => UsageDraft): void => setTyped((now) => ({ from, draft: next(now !== null && now.from === from ? now.draft : origin) }));
   const proposed = stored === null;
@@ -302,7 +307,7 @@ function AlertRow({ alert, busy, onDismiss, onMute }: { readonly alert: UsageAle
 function WakeStop({ api }: { readonly api: StudioBridge }) {
   const [setting, setSetting] = useState<WakeStopResponse["setting"] | undefined>(undefined);
   // As above: typed over the stored number, and gone once that changes.
-  const [typed, setTyped] = useKept<{ readonly from: string; readonly text: string } | null>("budget:wake-stop", null);
+  const [typed, setTyped] = useDraft<{ readonly from: string; readonly text: string } | null>("budget:wake-stop", null);
   const from = setting === undefined || setting.times === null ? "" : String(setting.times);
   const draft = typed !== null && typed.from === from ? typed.text : from;
   const setDraft = (text: string): void => setTyped({ from, text });
