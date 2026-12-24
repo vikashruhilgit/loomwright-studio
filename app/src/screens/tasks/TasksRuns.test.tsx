@@ -184,3 +184,99 @@ describe("a run that was missed comes back by itself", () => {
     expect(screen.getByTestId(RUN_CARD)).toBeTruthy();
   });
 });
+
+describe("what the board says while the runs are unknown", () => {
+  it("says what is being read where the card will land, and counts nothing as zero", async () => {
+    show(kernel(never));
+    await boardDrawn();
+    await pass(500);
+    expect(within(screen.getByTestId("tasks-col-work")).getByTestId("tasks-runs-reading").textContent).toContain("Reading the Loomwright runs");
+    expect(text("tasks-subtitle")).toBe("1+ cards · runs not known yet");
+    expect(text("tasks-chip-kind-loomwright_run")).toBe("Loomwright runs – not known yet");
+    expect(text("tasks-chip-state-done")).toBe("Done today 1");
+    act(() => fireEvent.click(screen.getByTestId("tasks-chip-kind-loomwright_run")));
+    expect(screen.queryByTestId("tasks-no-match")).toBeNull();
+    expect(screen.getByTestId("tasks-runs-reading")).toBeTruthy();
+  });
+
+  it("a failed read says so, and Try again reads at once", async () => {
+    let answer: ApiResult<unknown> = { ok: false, status: 500, body: { error: "internal" } };
+    show(kernel(() => answer));
+    await settle();
+    expect(text("tasks-runs-failed")).toBe("The Loomwright runs couldn't be read (500 · internal).");
+    expect(text("tasks-col-work")).toContain("Not known: the Loomwright runs couldn't be read.");
+    answer = listed([]);
+    await act(async () => fireEvent.click(screen.getByTestId("tasks-runs-retry")));
+    await pass(10);
+    expect(screen.queryByTestId("tasks-runs-failed")).toBeNull();
+    expect(text("tasks-subtitle")).toBe("1 card · 0 working");
+    expect(text("tasks-col-work")).toContain("Nothing is running.");
+  });
+
+  it("coming back shows the runs as last read, with when, until the new answer", async () => {
+    let answer: Responder = () => listed();
+    const fake = kernel((req) => answer(req));
+    const first = show(fake);
+    await waitFor(() => expect(screen.getByTestId(RUN_CARD)).toBeTruthy());
+    first.unmount();
+    answer = never;
+    show(fake);
+    await boardDrawn();
+    expect(screen.getByTestId(RUN_CARD)).toBeTruthy();
+    expect(text("tasks-runs-again")).toMatch(/Showing them as read at \d/);
+    expect(text("tasks-subtitle")).toBe("2 cards · 1 working");
+  });
+
+  it("an earlier reading that held only a parked run does not say nothing is running", async () => {
+    let answer: Responder = () => listed([{ ...RUN, board_column: "parked" }]);
+    const fake = kernel((req) => answer(req));
+    const first = show(fake);
+    await waitFor(() => expect(within(screen.getByTestId("tasks-col-park")).getByTestId(RUN_CARD)).toBeTruthy());
+    first.unmount();
+    answer = never;
+    show(fake);
+    await boardDrawn();
+    expect(within(screen.getByTestId("tasks-col-park")).getByTestId(RUN_CARD)).toBeTruthy();
+    expect(text("tasks-col-work")).toContain("Not known until the Loomwright runs are read.");
+  });
+
+  it("names the project the kernel could not read", async () => {
+    show(kernel(() => ok({ runs: [], unreadable: [{ agent: "mason", checkout: "/work/loomwright", reason: "lane_table_unreadable" }] })));
+    await settle();
+    expect(text("tasks-runs-failed")).toBe("The kernel couldn't read the Loomwright runs in loomwright (lane_table_unreadable).");
+  });
+
+  it("a run whose coordinator is working now is a Working card with nothing to press", async () => {
+    show(kernel(() => ok({ runs: [], going: [{ ...RUN, lanes: [], blocked: "run_live", reply_blocked: "run_live" }], unreadable: [] })));
+    await boardDrawn();
+    const card = await waitFor(() => within(screen.getByTestId("tasks-col-work")).getByTestId(RUN_CARD));
+    for (const dead of ["parked-run-resume", "parked-run-retire", "discard-attempt-open", "parked-run-reply-send"]) expect(within(card).queryByTestId(dead)).toBeNull();
+    expect(text("tasks-chip-kind-loomwright_run")).toBe("Loomwright runs 1");
+  });
+});
+
+describe("the load of reading again", () => {
+  it("is one read every 30 s while no run is listed, every 10 s while one is, never two at once, and none while the window is hidden", async () => {
+    let answer: Responder = () => listed([]);
+    const fake = kernel((req) => answer(req));
+    show(fake);
+    await settle();
+    const during = async (ms: number): Promise<number> => {
+      const before = fake.requestsTo(RUNS).length;
+      await pass(ms);
+      return fake.requestsTo(RUNS).length - before;
+    };
+    expect(await during(90_000)).toBe(3);
+    answer = () => listed();
+    await pass(30_000);
+    expect(await during(30_000)).toBe(3);
+
+    const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+    expect(await during(60_000)).toBe(0);
+    hidden.mockRestore();
+    act(() => void document.dispatchEvent(new Event("visibilitychange")));
+    expect(await during(1)).toBe(0); // read at once, before the wait
+    answer = never;
+    expect(await during(60_000)).toBe(1);
+  });
+});
