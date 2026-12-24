@@ -41,8 +41,7 @@ import {
   whyOf,
 } from "./ai-routing-model";
 import type { Cell, ProviderLine, RoutingDraft } from "./ai-routing-model";
-import { workspaceLink } from "./route";
-import { Loading, LoadingLine, SkeletonLines } from "../../components/Loader/Loader";
+import { Loading, SkeletonLines } from "../../components/Loader/Loader";
 import { useDraft } from "../../shell/navigation";
 
 /** What the tab is doing with the owner's last click. */
