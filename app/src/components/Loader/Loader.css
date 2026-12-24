@@ -247,6 +247,14 @@
 .ld-screen-text {
   margin: 0;
 }
+/* One line, there before the way out is. */
+.ld-way {
+  display: flex;
+  flex: none;
+  justify-content: center;
+  min-height: var(--type-body-line);
+  line-height: var(--type-body-line);
+}
 .ld-big {
   --ld-strip: url("./running-light.webp");
   --ld-still: url("./running-still-light.webp");

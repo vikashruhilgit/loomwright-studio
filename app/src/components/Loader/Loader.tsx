@@ -255,7 +255,10 @@ export function LargeLoader({ text, testId, onRetry, onStop }: WaitProps & { rea
       <span className="ld-sr" role="status">
         {spoken(text, wait)}
       </span>
-      <WayOut wait={leaving} onRetry={onRetry} />
+      {/* The way out's row is kept from the start, so its arrival moves nothing. */}
+      <span className="ld-way">
+        <WayOut wait={leaving} onRetry={onRetry} />
+      </span>
     </div>
   );
 }

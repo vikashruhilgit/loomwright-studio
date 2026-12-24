@@ -3,7 +3,7 @@
 #
 # Direction and look come from scripts/icon-render.py itself: a streak's bright head leads clockwise, so the light runs
 # clockwise. The pace is the menu bar glyph's (electron/tray-glyph.ts: a ray takes about 6 s to go round). The streaks sit
-# a third of a turn apart, so one loop of the strip is 120 degrees, which is 2 s at that pace (LARGE_MS in Loader.tsx).
+# a third of a turn apart, so one loop of the strip is 120 degrees, which is 2 s at that pace (.ld-strip in Loader.css).
 #
 # Usage: nice python3 scripts/loader-frames.py [jobs]     (needs numpy and Pillow; a few minutes)
 import os, subprocess, sys, tempfile

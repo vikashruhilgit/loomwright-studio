@@ -5,7 +5,8 @@
 // Nothing here polls or drives a frame: the window's own events, and the machine reading the Dock already makes.
 import type { HealthSummary } from "../../api/contract";
 
-/** Loomwright's own line for an overloaded machine (its machine-load.sh default): load per CPU, or critical memory pressure. */
+/** Loomwright's own line for an overloaded machine (its machine-load.sh default): load per CPU, or critical memory pressure.
+ * A copy of Loomwright's default, since the health summary carries no verdict: a line the owner customised in Loomwright is not followed here. It only decides whether a decorative loader moves. */
 export const OVERLOADED_PER_CPU = 3;
 
 export function isOverloaded(health: Pick<HealthSummary, "load1" | "cpus" | "pressure"> | undefined): boolean {

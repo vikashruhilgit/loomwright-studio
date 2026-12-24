@@ -168,6 +168,19 @@ describe("the large loader", () => {
     expect(onStop).toHaveBeenCalledTimes(1);
   });
 
+  it("keeps the way out's row from the start, and the same row holds it at 15 seconds and once stopped", () => {
+    render(<LargeLoader text="Reading the machine…" testId="start" />);
+    const row = screen.getByTestId("start").querySelector(".ld-way");
+    expect(row).not.toBeNull();
+    expect(row?.childElementCount).toBe(0);
+    wait(15);
+    const stop = screen.getByRole("button", { name: "Stop waiting" });
+    expect(row?.contains(stop)).toBe(true);
+    fireEvent.click(stop);
+    expect(row?.contains(screen.getByRole("button", { name: "Wait again" }))).toBe(true);
+    expect(css).toMatch(/\.ld-way \{[^}]*min-height: var\(--type-body-line\);/);
+  });
+
   it("names one theme's strip at a time, so only that file is read", () => {
     const rules = css.replace(/\/\*[\s\S]*?\*\//g, "").match(/[^{}]*\.ld-big\s*\{[^}]*\}/g) ?? [];
     expect(rules).toHaveLength(3);

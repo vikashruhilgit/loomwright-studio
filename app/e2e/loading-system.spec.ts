@@ -211,6 +211,9 @@ test("Studio starting: the large loader alone, light running clockwise from one 
   const start = page.getByTestId("studio-starting");
   await expect(start).toBeVisible();
   await expect(start).toContainText("Connecting to the kernel");
+  // The way out's row is kept before its buttons show, so their arrival moves nothing.
+  await expect(start.getByRole("button")).toHaveCount(0);
+  expect((await start.locator(".ld-way").boundingBox())?.height ?? 0).toBeGreaterThan(0);
   // Never both in one area: every skeleton in the page is out of sight.
   for (const bar of await page.locator(".content .ld-bar").all()) await expect(bar).toBeHidden();
   expect((await running(page)).filter((n) => n.startsWith("ld-turn"))).toEqual([]);
