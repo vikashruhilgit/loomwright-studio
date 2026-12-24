@@ -4,8 +4,9 @@
   convert.py run              write docs/decisions/D<n>.md, the short docs/DECISIONS.md, and
                               point each [D<n>](...DECISIONS.md) link at that decision's file
   convert.py verify <ref>     rebuild the table from the files and compare it with <ref>'s table
-  convert.py rescue <ref>     for a branch that still adds rows to the old table: write the file
-                              of each row that has none, and name rows whose text differs
+  convert.py rescue <ref>     for a branch that still changes the old table: move each row it added
+                              or edited into that decision's file (<ref> is the branch's own commit;
+                              HEAD while its merge of main is not committed yet)
 
 No word changes. Two marks do, because the text moves out of a table and down one folder:
 a pipe's table escape (`\\|` becomes `|`) and a relative link's path (`](x)` becomes `](../x)`).
@@ -166,13 +167,35 @@ def run():
 
 
 def rescue(ref):
-    for n, row in rows(git_show(ref, TABLE)).items():
+    """Three-way, row by row: the branch's table, the table where it left main, the files here."""
+    base_ref = subprocess.check_output(["git", "-C", ROOT, "merge-base", ref, "origin/main"], text=True).strip()
+    base = rows(git_show(base_ref, TABLE))
+    theirs = rows(git_show(ref, TABLE))
+    if not theirs:
+        sys.exit(f"{ref} has no table rows: name your branch's own commit from before the merge")
+    plain = lambda row: row.replace("\\|", "|")
+    done, failed = 0, 0
+    for n, row in theirs.items():
+        if row == base.get(n):
+            continue  # not this branch's change
         path = f"{FOLDER}/{n}.md"
-        if not os.path.exists(os.path.join(ROOT, path)):
+        here = rebuilt_row(n, read(path)) if os.path.exists(os.path.join(ROOT, path)) else None
+        if here == plain(row):
+            print(f"{path}: already has this branch's text")
+        elif here is None or (n in base and here == plain(base[n])):
             write(path, file_text(n, row))
-            print(f"{path}: written")
-        elif rebuilt_row(n, read(path)) != row.replace("\\|", "|"):
-            print(f"{n}: {ref} has other text. If it adds an 'Amended by' note, put an 'Amends {n}: ...' line in the new decision's file")
+            if rebuilt_row(n, read(path)) != plain(row):
+                sys.exit(f"{path}: what was written differs from the row")
+            print(f"{path}: {'new decision' if here is None else 'edited row'} moved, word for word")
+            done += 1
+        else:
+            print(f"{path}: NOT moved; it changed on main too, or the number is taken. Settle it by hand")
+            failed += 1
+    gone = [n for n in base if n not in theirs]
+    if gone:
+        print("rows this branch deleted, left as they are:", " ".join(gone))
+    print(f"rescue: {done} moved, {failed} not moved")
+    sys.exit(1 if failed else 0)
 
 
 if __name__ == "__main__":
