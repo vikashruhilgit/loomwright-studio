@@ -22,6 +22,7 @@ import { TextField } from "../../components/Input/Input";
 import { countText } from "../../components/format";
 import { openExternalUrl } from "../integrations/actions";
 import { safe } from "../settings/model";
+import { EarlierTries, foldTries, putOffWords } from "./lane-tries";
 import { answerLane, readLanes, replyProblem, usePolledRead } from "./cockpit-api";
 import { Note } from "./parts";
 import { pendingLaneCards } from "../approvals/LaneQuestionAnswer";
@@ -398,15 +399,16 @@ function LaneRunCard({ api, workspace, run, onCard, onChanged }: { readonly api:
         <Note testId="loomwright-lanes-none">No lane has started yet.</Note>
       ) : (
         <ul className="loomwright-items" aria-label={`Lanes of ${safe(run.parent_run_id)}`} data-testid="loomwright-lanes">
-          {run.lanes.map((l) => (
+          {foldTries(run.lanes).map(({ lane: l, tries }) => (
             <li key={l.lane} className="loomwright-item" data-testid="loomwright-lane" data-lane={l.lane} data-state={l.state}>
               <span className="loomwright-mono">{safe(l.lane)}</span>
-              {` ${safe(l.state)}`}
+              {` ${l.put_off === undefined ? safe(l.state) : putOffWords(l.put_off)}`}
               {l.item === null ? null : <span className="loomwright-quiet">{` ${safe(l.item)}`}</span>}
               {" "}
               <PrLink api={api} pr={l.pr} />
               <span className="loomwright-quiet">{` ${tokenWords(l.counted_tokens)}${l.partial ? " or more (a session ended with no result)" : ""}`}</span>
-              {l.reason === null ? null : <span className="loomwright-quiet">{` (${safe(l.reason)})`}</span>}
+              {l.put_off !== undefined ? <span className="loomwright-quiet">{` ${safe(l.put_off.reason)}`}</span> : l.reason === null ? null : <span className="loomwright-quiet">{` (${safe(l.reason)})`}</span>}
+              <EarlierTries tries={tries} />
             </li>
           ))}
         </ul>

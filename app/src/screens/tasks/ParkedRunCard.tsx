@@ -51,6 +51,7 @@ import { Button } from "../../components/Button/Button";
 import { Icon } from "../../components/icons";
 import { printable } from "../approvals/printable";
 import { lanesLink } from "../loomwright/route";
+import { foldTries, putOffWords, rowCounts, triesWords } from "../loomwright/lane-tries";
 import { DiscardAttempt } from "./DiscardAttempt";
 import type { DiscardCalls } from "./DiscardAttempt";
 import { clockText, pausedRunColumn, pausedRunLabel, table } from "./model";
@@ -341,21 +342,27 @@ export function lanesText(lanes: NonNullable<PausedRunView["lanes"]>): string {
 
 type LaneCounts = NonNullable<PausedRunView["lane_counts"]>;
 
-/** One lane of the run as a row in its card: `L2 · awaiting merge · PR: <url>` (the PR as text, never a link). */
-export function laneRowText(l: NonNullable<PausedRunView["lane_runs"]>[number]): string {
-  const state = printable(l.state).replace(/_/g, " ");
-  return [printable(l.lane), state, l.pr === null ? "" : `PR: ${printable(l.pr)}`].filter((x) => x !== "").join(" · ");
+/**
+ * One lane of the run as a row in its card: `L2 · awaiting merge · PR: <url>` (the PR as text, never a link). D184: a lane
+ * put off says so with why, and `tries` names the item's earlier lanes (`2 earlier tries: L18, L19`).
+ */
+export function laneRowText(l: NonNullable<PausedRunView["lane_runs"]>[number], tries: readonly { readonly lane: string }[] = []): string {
+  const state = l.put_off === undefined ? printable(l.state).replace(/_/g, " ") : `${putOffWords(l.put_off)}: ${printable(l.put_off.reason)}`;
+  const earlier = tries.length === 0 ? "" : `${triesWords(tries.length)}: ${tries.map((t) => printable(t.lane)).join(", ")}`;
+  return [printable(l.lane), state, l.pr === null ? "" : `PR: ${printable(l.pr)}`, earlier].filter((x) => x !== "").join(" · ");
 }
 
 /** The one-line lane summary, in parts so the waiting count can be highlighted: `3 lanes: 2 running, ` `1 waiting on you` `, 0 done`. */
 export function laneSummary(c: LaneCounts): { readonly lead: string; readonly waiting: string; readonly tail: string } {
   // D168: a lane whose work finished and that waits only for its close-out is "closing out", never "stopped".
   const closing = c.closing ?? 0;
-  const extra = [closing > 0 ? `${closing} closing out` : "", c.stopped > 0 ? `${c.stopped} stopped` : "", c.abandoned > 0 ? `${c.abandoned} abandoned` : ""].filter((x) => x !== "");
+  // D184: the counts of the rows below it: an earlier try is not a lane of its own, and one put off is never "abandoned".
+  const rows = rowCounts(c);
+  const extra = [closing > 0 ? `${closing} closing out` : "", c.stopped > 0 ? `${c.stopped} stopped` : "", rows.deferred > 0 ? `${rows.deferred} deferred` : "", rows.abandoned > 0 ? `${rows.abandoned} abandoned` : ""].filter((x) => x !== "");
   return {
-    lead: `${c.total} ${c.total === 1 ? "lane" : "lanes"}: ${c.running} running, `,
+    lead: `${rows.total} ${rows.total === 1 ? "lane" : "lanes"}: ${c.running} running, `,
     waiting: `${c.waiting} waiting on you`,
-    tail: `, ${c.done} done${extra.map((x) => `, ${x}`).join("")}`,
+    tail: `, ${c.done} done${extra.map((x) => `, ${x}`).join("")}${rows.tries > 0 ? ` (and ${triesWords(rows.tries)})` : ""}`,
   };
 }
 
@@ -500,9 +507,9 @@ export function ParkedRunCard({ run, agent, offline, onResume, onReply, onRetire
         )}
         {laneRuns.length === 0 ? null : (
           <ul className="tasks-card-meta parked-run-lane-rows" aria-label="Lanes" data-testid="parked-run-lane-rows">
-            {laneRuns.map((l) => (
+            {foldTries(laneRuns).map(({ lane: l, tries }) => (
               <li key={l.lane} className="parked-run-text" data-testid={`parked-run-lane-${printable(l.lane)}`}>
-                {laneRowText(l)}
+                {laneRowText(l, tries)}
               </li>
             ))}
           </ul>

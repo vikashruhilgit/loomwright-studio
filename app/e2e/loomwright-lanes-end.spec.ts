@@ -1,15 +1,14 @@
-// D179: the Lanes page in the built app against the fixture kernel, on the live run automate-2026-12-17-202218's
-// ended lanes (Loomwright's `lane-status --json` `end`, loomwright#1293): L16 deferred after a no-PR stop, its item
-// done by L17 in #1286; L18 to L21 each deferred over a clash with L15 (#1284), cleared, the item retried, folded into
-// one row "deferred 4 times". It writes the page's light and dark screenshots: to the test's output dir, or to
-// `LANES_SHOTS=<dir>`. Run `npm run build` first.
+// D179 and D184: the Lanes page in the built app against the fixture kernel, on the live run automate-2026-12-17-202218's
+// lanes: one row per item, each earlier try folded under the lane that replaced it (L16 under L17, done in #1286; L18 to
+// L21 under L26), and L25, put off with nothing after it yet, on its own row. It writes the page's light and dark
+// screenshots: to the test's output dir, or to `LANES_SHOTS=<dir>`. Run `npm run build` first.
 //
 // The e2e project has no `jsx`, so the test ids below are repeated from `LanesTab.tsx`.
 import { mkdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 import type { ElectronApplication, Page, TestInfo } from "@playwright/test";
-import type { LaneDetail, LaneEnd, LanePageView, LoomwrightWorkspaceResponse, PausedRunsResponse } from "../src/api/contract";
+import type { LaneDetail, LaneEnd, LanePageView, LanePutOff, LoomwrightWorkspaceResponse, PausedRunsResponse } from "../src/api/contract";
 import { launchApp } from "./electron-harness";
 import { cannedStatus, startFixtureKernel } from "./fixture-kernel";
 import type { FixtureKernel } from "./fixture-kernel";
@@ -89,23 +88,29 @@ const defer = (retry: string | null, paths: readonly string[] = ["loomwright/scr
   clears_when: "it frees once L15 merges",
 });
 
+const NO_PR = "Its plan stopped without a PR.";
+const SAME_FILE = "It changes the same file as L15: loomwright/scripts/test-dispatch-pr-review.sh.";
+const putOff = (as: string | null, reason: string): LanePutOff => ({ item: as === null ? "waiting" : "retried", retried_as: as, reason });
+
 const run: LanePageView = {
   lane_run: 9,
   parent_run_id: RUN,
   coordinator_session: 731,
   agent: "lw-manager",
   settled: false,
-  counts: { total: 7, running: 0, waiting: 0, done: 2, abandoned: 5, stopped: 0 },
+  counts: { total: 9, running: 1, waiting: 0, done: 2, abandoned: 6, stopped: 0, retried: 5, deferred: 1 },
   generated_at: "2026-12-23T11:06:19Z",
   run_started_at: "2026-12-17T14:52:18Z",
   lanes: [
     lane("L15", { kernel_state: "done", state: "removed", item: ".supervisor/requirements/generic-claim-budget/2026-12-04-082908-the-usage-budget-answers-from-an-owner-set-command.md", pr: PR_1284, pr_state: "MERGED", steps: DONE_STEPS, started_at: "2026-12-22T18:25:06Z" }),
-    lane("L16", { item: GUARD, started_at: "2026-12-22T13:20:23Z", end: { outcome: "deferred", reason_code: "no_pr_stop", reason: "Deferred to a later wave after its plan stopped with no PR", blocker: null, item_fate: { state: "done_by", lane: "L17", pr: PR_1286 }, clears_when: "the owner refines the requirement; the next plan-waves plans it again" } }),
+    lane("L16", { put_off: putOff("L17", NO_PR), item: GUARD, started_at: "2026-12-22T13:20:23Z", end: { outcome: "deferred", reason_code: "no_pr_stop", reason: "Deferred to a later wave after its plan stopped with no PR", blocker: null, item_fate: { state: "done_by", lane: "L17", pr: PR_1286 }, clears_when: "the owner refines the requirement; the next plan-waves plans it again" } }),
     lane("L17", { kernel_state: "done", state: "removed", item: GUARD, pr: PR_1286, pr_state: "MERGED", steps: DONE_STEPS, started_at: "2026-12-22T14:05:18Z" }),
-    lane("L18", { started_at: "2026-12-22T18:46:03Z", end: { ...defer("L21", ["docs/evidence/review-loop-honours-routing.md", "loomwright/scripts/dispatch-pr-review.sh", "loomwright/scripts/resolve-routing.sh", "loomwright/scripts/test-dispatch-pr-review.sh", "loomwright/scripts/test-resolve-routing.sh", "loomwright/skills/review-heal/SKILL.md"]), blocker: { lanes: [{ lane: "L15", pr: PR_1284 }, { lane: "L19", pr: null }], paths: ["docs/evidence/review-loop-honours-routing.md", "loomwright/scripts/dispatch-pr-review.sh"], paths_total: 6, cleared: true } } }),
-    lane("L19", { started_at: "2026-12-22T18:48:20Z", end: defer("L21") }),
-    lane("L20", { started_at: "2026-12-22T22:21:32Z", end: defer("L21") }),
-    lane("L21", { started_at: "2026-12-23T01:59:19Z", end: defer(null) }),
+    lane("L18", { put_off: putOff("L26", "It changes the same files as L15 and L19: docs/evidence/review-loop-honours-routing.md and 5 more."), started_at: "2026-12-22T18:46:03Z", end: { ...defer("L26", ["docs/evidence/review-loop-honours-routing.md", "loomwright/scripts/dispatch-pr-review.sh", "loomwright/scripts/resolve-routing.sh", "loomwright/scripts/test-dispatch-pr-review.sh", "loomwright/scripts/test-resolve-routing.sh", "loomwright/skills/review-heal/SKILL.md"]), blocker: { lanes: [{ lane: "L15", pr: PR_1284 }, { lane: "L19", pr: null }], paths: ["docs/evidence/review-loop-honours-routing.md", "loomwright/scripts/dispatch-pr-review.sh"], paths_total: 6, cleared: true } } }),
+    lane("L19", { put_off: putOff("L26", SAME_FILE), started_at: "2026-12-22T18:48:20Z", end: defer("L26") }),
+    lane("L20", { put_off: putOff("L26", SAME_FILE), started_at: "2026-12-22T22:21:32Z", end: defer("L26") }),
+    lane("L21", { put_off: putOff("L26", SAME_FILE), started_at: "2026-12-23T01:59:19Z", end: defer("L26") }),
+    lane("L25", { item: ".supervisor/requirements/archive-approved/08a-config-check-core-cli-floor-hooks-loaded.md", started_at: "2026-12-23T16:45:34Z", put_off: putOff(null, NO_PR), end: { outcome: "deferred", reason_code: "no_pr_stop", reason: "Deferred to a later wave after its plan stopped with no PR", blocker: null, item_fate: { state: "requeued", lane: null, pr: null }, clears_when: "the owner refines the requirement; the next plan-waves plans it again" } }),
+    lane("L26", { kernel_state: "running", state: "running", pr: "https://github.com/vikashruhilgit/loomwright/pull/1306", pr_state: "OPEN", steps: DONE_STEPS.map((st, i) => (i < 4 ? st : { ...st, state: i === 4 ? "active" : "pending" })), started_at: "2026-12-23T16:17:50Z" }),
   ],
   read_error: null,
   lane_states_read: true,
@@ -153,21 +158,22 @@ async function screenshots(page: Page, name: string, testInfo: TestInfo): Promis
   }
 }
 
-test("Lanes (D179): each ended lane says how it ended and what became of its item; repeated defers fold into one row", async ({}, testInfo) => {
+test("Lanes (D184): one row per item, its earlier tries folded under the lane that replaced them", async ({}, testInfo) => {
   const page = await open();
   const byName = (name: string) => page.locator(`[data-testid="lanes-lane"][data-lane="${name}"]`);
   await expect(page.getByTestId("lanes-lane")).toHaveCount(4);
-  await expect(byName("L16").getByTestId("lanes-lane-summary")).toContainText("deferred — no PR", { useInnerText: true });
-  await expect(byName("L16").getByTestId("lanes-row-fate")).toHaveText("done by L17");
-  await expect(byName("L21").getByTestId("lanes-lane-summary")).toContainText("deferred 4 times — clash with L15, cleared", { useInnerText: true });
-  await expect(byName("L21").getByTestId("lanes-row-fate")).toHaveText("queued to run again");
-  await expect(page.getByTestId("lanes-list")).not.toContainText("abandoned");
+  await expect(byName("L26").getByTestId("lanes-tries-toggle")).toHaveText("4 earlier tries");
+  await expect(byName("L17").getByTestId("lanes-tries-toggle")).toHaveText("1 earlier try");
+  await expect(byName("L25").getByTestId("lanes-lane-summary")).toContainText("deferred, waiting to be tried again", { useInnerText: true });
+  await expect(byName("L25").getByTestId("lanes-put-off")).toHaveText(NO_PR);
+  await expect(page.getByTestId("lanes-page")).not.toContainText("abandoned");
   await screenshots(page, "collapsed", testInfo);
 
-  await byName("L21").getByRole("button", { name: "Show L21 in full" }).click();
-  await expect(byName("L21").getByTestId("lanes-end-repeat")).toHaveCount(3);
-  await expect(byName("L21").getByTestId("lanes-end-retry")).toHaveCount(0);
-  await byName("L16").getByRole("button", { name: "Show L16 in full" }).click();
-  await expect(byName("L16").getByTestId("lanes-end-fate")).toContainText("done by L17 in PR #1286", { useInnerText: true });
+  await byName("L26").getByTestId("lanes-tries-toggle").click();
+  await expect(byName("L20").getByTestId("lanes-put-off")).toHaveText(SAME_FILE);
+  await byName("L20").getByRole("button", { name: "Show L20 in full" }).click();
+  await expect(byName("L20").getByTestId("lanes-end-blocker")).toContainText("PR #1284", { useInnerText: true });
+  await byName("L17").getByTestId("lanes-tries-toggle").click();
+  await expect(byName("L16").getByTestId("lanes-lane-summary")).toContainText("deferred, retried as L17", { useInnerText: true });
   await screenshots(page, "opened", testInfo);
 });
