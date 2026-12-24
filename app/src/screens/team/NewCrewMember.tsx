@@ -18,11 +18,11 @@ import { type ChangeEvent, type FormEvent, type KeyboardEvent, useEffect, useId,
 import type { StudioBridge } from "../../api/contract";
 import { Avatar } from "../../components/Avatar/Avatar";
 import { Button } from "../../components/Button/Button";
-import { Dialog } from "../../components/Dialog/Dialog";
 import { SelectField, TextField } from "../../components/Input/Input";
 import { askWright, createAgent } from "./actions";
-import { EffortField, PickField, TextArea, WorkspacePicker, effortOptions, modelOptions, useDetectedModels, useSavedWorkspaces } from "./pickers";
-import { AVATAR_HUES, AVATAR_SHAPES, type CharterForm, EMPTY_FORM, NEVER_CATEGORIES, PERMISSION_MODES, charterOf, linesOf, toolsOf } from "./model";
+import { LimitFields, ModelFields, ShapeDialog, ToolsDialog, hueWord } from "./charter-fields";
+import { TextArea, WorkspacePicker, effortOptions, useDetectedModels, useSavedWorkspaces } from "./pickers";
+import { AVATAR_HUES, type CharterForm, EMPTY_FORM, charterOf, linesOf, toolsOf } from "./model";
 import { useDraft } from "../../shell/navigation";
 
 export interface NewCrewMemberProps {
@@ -30,18 +30,6 @@ export interface NewCrewMemberProps {
   readonly onCancel: () => void;
   /** Called after `201`; the card itself arrives from the feed. */
   readonly onCreated: (displayName: string) => void;
-}
-
-/** The tool picker's draft: edited inside the dialog, kept only on "Use these". */
-interface ToolDraft {
-  readonly allowedTools: string;
-  readonly allowedBashPrefixes: string;
-  readonly never: readonly string[];
-}
-
-/** A hue as the owner reads it: the kernel's `crew-teal` is "teal". */
-function hueWord(hue: string): string {
-  return hue.startsWith("crew-") ? hue.slice("crew-".length) : hue;
 }
 
 type Picker = "none" | "tools" | "shape";
@@ -58,8 +46,6 @@ export function NewCrewMember({ api, onCancel: leave, onCreated }: NewCrewMember
     leave();
   };
   const [picker, setPicker] = useState<Picker>("none");
-  const [tools, setTools] = useState<ToolDraft>({ allowedTools: "", allowedBashPrefixes: "", never: [] });
-  const [shape, setShape] = useState("");
   const [busy, setBusy] = useState(false);
   const [refusal, setRefusal] = useState<{ readonly message: string; readonly field?: string } | undefined>(undefined);
   const [askError, setAskError] = useState<string | undefined>(undefined);
@@ -74,11 +60,7 @@ export function NewCrewMember({ api, onCancel: leave, onCreated }: NewCrewMember
       const value = event.target.value;
       setForm((f) => ({ ...f, [key]: value }));
     };
-  // D143: the pickers hand back a value, not an event.
-  const pick =
-    (key: "model" | "effort" | "workspaces") =>
-    (value: string): void =>
-      setForm((f) => ({ ...f, [key]: value }));
+  const patch = (next: Partial<CharterForm>): void => setForm((f) => ({ ...f, ...next }));
   const models = useDetectedModels(api);
   const saved = useSavedWorkspaces(api);
 
@@ -150,15 +132,6 @@ export function NewCrewMember({ api, onCancel: leave, onCreated }: NewCrewMember
           form.never.length === 0 ? "no extra never list" : `never: ${form.never.join(", ")}`,
         ].join(" · ");
 
-  const openTools = () => {
-    setTools({ allowedTools: form.allowedTools, allowedBashPrefixes: form.allowedBashPrefixes, never: form.never });
-    setPicker("tools");
-  };
-  const openShape = () => {
-    setShape(form.shape);
-    setPicker("shape");
-  };
-
   return (
     <section className="team-new" aria-labelledby={headingId} data-testid="team-new" onKeyDown={onKeyDown}>
       <h2 className="team-new-title" id={headingId} ref={headingRef} tabIndex={-1}>
@@ -194,7 +167,7 @@ export function NewCrewMember({ api, onCancel: leave, onCreated }: NewCrewMember
                 {form.shape === "" ? null : (
                   <Avatar agent={{ id: form.id || "new", name: form.displayName || form.shape, shape: form.shape, hue: form.hue }} state="idle" size={24} />
                 )}
-                <Button size="row" aria-haspopup="dialog" onClick={openShape} data-testid="team-pick-shape">
+                <Button size="row" aria-haspopup="dialog" onClick={() => setPicker("shape")} data-testid="team-pick-shape">
                   {form.shape === "" ? "Pick a shape…" : `Shape: ${form.shape}`}
                 </Button>
               </div>
@@ -214,43 +187,23 @@ export function NewCrewMember({ api, onCancel: leave, onCreated }: NewCrewMember
         <TextArea label="Duties" rows={3} value={form.duties} onChange={set("duties")} hint="One duty per line" />
         <TextArea label="Boundaries" rows={2} value={form.boundaries} onChange={set("boundaries")} hint="One per line. Guidance for it; the kernel enforces only the tool policy, never list and limits" />
 
-        <fieldset className="team-new-group">
-          <legend className="team-new-legend">Model</legend>
-          <div className="team-new-row team-new-row-3">
-            <PickField label="Model" value={form.model} onChange={pick("model")} options={modelOptions(models ?? [])} blank="Pick a model" testId="team-model" />
-            <EffortField label="Effort" value={form.effort} onChange={pick("effort")} models={models ?? []} model={form.model} blank="Default" hint="Optional" testId="team-effort" />
-            <SelectField label="Permission mode" value={form.permissionMode} onChange={set("permissionMode")} data-testid="team-permission-mode">
-              <option value="">Pick a mode</option>
-              {PERMISSION_MODES.map((m) => (
-                <option key={m} value={m}>
-                  {m}
-                </option>
-              ))}
-            </SelectField>
-          </div>
-        </fieldset>
+        <ModelFields form={form} set={patch} models={models ?? []} hints={{ effort: "Optional" }} />
 
         <fieldset className="team-new-group">
           <legend className="team-new-legend">Tool policy · enforced</legend>
           <p className="team-new-summary" data-testid="team-tool-summary">
             {toolSummary}
           </p>
-          <Button size="row" aria-haspopup="dialog" onClick={openTools} data-testid="team-choose-tools">
+          <Button size="row" aria-haspopup="dialog" onClick={() => setPicker("tools")} data-testid="team-choose-tools">
             Choose tools…
           </Button>
         </fieldset>
 
-        <fieldset className="team-new-group">
-          <legend className="team-new-legend">Limits</legend>
-          <div className="team-new-row team-new-row-3">
-            <TextField label="Tokens per day" inputMode="numeric" value={form.tokensPerDay} onChange={set("tokensPerDay")} hint="Blank: no limit" />
-            <TextField label="Sessions at once" inputMode="numeric" value={form.sessionsAtOnce} onChange={set("sessionsAtOnce")} hint="Blank: no limit" />
-            <TextField label="Delegation depth" inputMode="numeric" value={form.delegationDepth} onChange={set("delegationDepth")} hint="Blank: no limit" />
-          </div>
+        <LimitFields form={form} set={patch}>
           <p className="team-new-hint">Limits are tokens and sessions, not dollars. The kernel parks this crew member at its daily limit.</p>
-        </fieldset>
+        </LimitFields>
 
-        <WorkspacePicker value={form.workspaces} onChange={pick("workspaces")} saved={saved} />
+        <WorkspacePicker value={form.workspaces} onChange={(workspaces) => patch({ workspaces })} saved={saved} />
 
         {refusal === undefined ? null : (
           <p className="team-insp-error" role="alert" data-testid="team-create-error">
@@ -271,90 +224,25 @@ export function NewCrewMember({ api, onCancel: leave, onCreated }: NewCrewMember
       </form>
 
       {picker === "tools" ? (
-        <Dialog
-          kind="decision"
-          wide
-          title={`Tools ${form.displayName.trim() || "this crew member"} may use`}
-          description="The kernel enforces these: each tool by its exact name, Bash only by these prefixes, and the never list on top of the fixed rails."
-          action={{
-            label: "Use these",
-            onAction: () => {
-              setForm((f) => ({ ...f, allowedTools: tools.allowedTools, allowedBashPrefixes: tools.allowedBashPrefixes, never: tools.never }));
-              setPicker("none");
-            },
+        <ToolsDialog
+          form={form}
+          onUse={(tools) => {
+            patch(tools);
+            setPicker("none");
           }}
           onCancel={() => setPicker("none")}
-        >
-          <div className="team-picker" data-testid="team-tool-picker">
-            <TextArea
-              label="Allowed tools"
-              rows={2}
-              value={tools.allowedTools}
-              onChange={(e) => setTools((t) => ({ ...t, allowedTools: e.target.value }))}
-              hint="Exact tool names, separated by commas or spaces"
-            />
-            <TextArea
-              label="Bash prefixes"
-              rows={2}
-              value={tools.allowedBashPrefixes}
-              onChange={(e) => setTools((t) => ({ ...t, allowedBashPrefixes: e.target.value }))}
-              hint="One command prefix per line"
-            />
-            <fieldset className="team-new-group">
-              <legend className="team-new-legend">Never</legend>
-              <div className="team-checks">
-                {NEVER_CATEGORIES.map((category) => (
-                  <label key={category} className="team-check">
-                    <input
-                      type="checkbox"
-                      name="never"
-                      value={category}
-                      checked={tools.never.includes(category)}
-                      onChange={(e) =>
-                        setTools((t) => ({
-                          ...t,
-                          never: e.target.checked ? NEVER_CATEGORIES.filter((c) => c === category || t.never.includes(c)) : t.never.filter((c) => c !== category),
-                        }))
-                      }
-                    />
-                    <code className="team-code">{category}</code>
-                  </label>
-                ))}
-              </div>
-            </fieldset>
-          </div>
-        </Dialog>
+        />
       ) : null}
 
       {picker === "shape" ? (
-        <Dialog
-          kind="decision"
-          title="Shape"
-          description="The creature this crew member wears. The whale is Wright's alone."
-          action={{
-            label: "Use shape",
-            onAction: () => {
-              setForm((f) => ({ ...f, shape }));
-              setPicker("none");
-            },
+        <ShapeDialog
+          form={form}
+          onUse={(shape) => {
+            patch({ shape });
+            setPicker("none");
           }}
           onCancel={() => setPicker("none")}
-        >
-          <fieldset className="team-new-group" data-testid="team-shape-picker">
-            <legend className="team-new-legend">Shape</legend>
-            <div className="team-shapes">
-              {AVATAR_SHAPES.map((s) => (
-                <label key={s} className="team-shape">
-                  <input type="radio" name="shape" value={s} checked={shape === s} onChange={() => setShape(s)} />
-                  <span aria-hidden="true" className="team-shape-avatar">
-                    <Avatar agent={{ id: `shape-${s}`, name: s, shape: s, hue: form.hue }} state="idle" size={24} />
-                  </span>
-                  <span>{s}</span>
-                </label>
-              ))}
-            </div>
-          </fieldset>
-        </Dialog>
+        />
       ) : null}
     </section>
   );

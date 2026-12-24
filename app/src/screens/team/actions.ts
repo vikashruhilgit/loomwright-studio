@@ -5,13 +5,15 @@
 // through the live feed (`agent_*` events refetch `agents`), never through a
 // local edit of the roster.
 import type {
+  AgentAccessGain,
   AgentChangeResponse,
   AgentConnectorsSetBody,
   AgentCreateBody,
   AgentCreateResponse,
   AgentDetailResponse,
-  AgentSetBody,
-  AgentSetField,
+  AgentEditBody,
+  AgentEditResponse,
+  AgentEditSaved,
   AgentSetResponse,
   AgentWorkspaceAddBody,
   AgentWorkspaceAddResponse,
@@ -45,15 +47,33 @@ export function createAgent(api: StudioBridge, charter: AgentCreateBody): Promis
   return call<AgentCreateResponse>(api, { method: "POST", path: "/agents", body: charter });
 }
 
-/** `POST /agents/:id/rename`. */
-export function renameAgent(api: StudioBridge, id: string, displayName: string): Promise<CallOutcome<AgentChangeResponse>> {
-  return call<AgentChangeResponse>(api, { method: "POST", path: "/agents/:id/rename", params: { id }, body: { display_name: displayName } });
+/** `GET /agents/:id/edit` (D198): what the Edit form opens with. Wright's too. */
+export function fetchAgentEdit(api: StudioBridge, id: string): Promise<CallOutcome<AgentEditResponse>> {
+  return call<AgentEditResponse>(api, { method: "GET", path: "/agents/:id/edit", params: { id } });
 }
 
-/** `POST /agents/:id/set`: `{field, value}`, both strings, the value as typed (`none` clears effort or a limit). */
-export function setAgentField(api: StudioBridge, id: string, field: AgentSetField, value: string): Promise<CallOutcome<AgentSetResponse>> {
-  const body: AgentSetBody = { field, value };
-  return call<AgentSetResponse>(api, { method: "POST", path: "/agents/:id/set", params: { id }, body });
+/** A save's answer: saved; a confirm to give first, with what it gives; changed elsewhere since the form opened; or refused. */
+export type SaveOutcome =
+  | { readonly kind: "saved" }
+  | { readonly kind: "confirm"; readonly gains: readonly AgentAccessGain[]; readonly confirm: string }
+  | { readonly kind: "changed" }
+  | { readonly kind: "refused"; readonly message: string; readonly field?: string };
+
+/** `POST /agents/:id/edit` (D198): every change in one save, or none of it. */
+export async function saveAgentEdit(api: StudioBridge, id: string, body: AgentEditBody): Promise<SaveOutcome> {
+  let result: ApiResult<AgentEditSaved> | undefined;
+  try {
+    result = await api.request<AgentEditSaved>({ method: "POST", path: "/agents/:id/edit", params: { id }, body });
+  } catch {
+    result = undefined;
+  }
+  if (result?.ok === true) return { kind: "saved" };
+  const answer = (result !== undefined && "body" in result ? result.body : {}) as { readonly error?: unknown; readonly message?: unknown; readonly gains?: unknown; readonly confirm?: unknown };
+  if (answer.error === "changed") return { kind: "changed" };
+  if (answer.error === "confirm_required" && typeof answer.confirm === "string" && Array.isArray(answer.gains)) return { kind: "confirm", gains: answer.gains as AgentAccessGain[], confirm: answer.confirm };
+  const outcome = outcomeOf(result);
+  const message = typeof answer.message === "string" ? answer.message : outcome.ok ? "" : outcome.message;
+  return { kind: "refused", message, ...(outcome.ok || outcome.field === undefined ? {} : { field: outcome.field }) };
 }
 
 /**

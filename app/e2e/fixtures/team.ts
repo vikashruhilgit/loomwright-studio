@@ -10,8 +10,8 @@
 // kernel: `POST /agents` answers `201` and holds the new crew member back from
 // `GET /agents` until the spec calls `publishCreated()` and appends the
 // `agent_created` event. So the spec can prove the card is absent after the
-// `201` and appears only once the event arrives. Rename changes the roster and
-// appends `agent_renamed` at once, as the kernel's rename does.
+// `201` and appears only once the event arrives. An edit (D198) changes the roster and
+// appends `agent_updated` at once, as the kernel's save does.
 //
 // Phase 6 item 08 (the owner grants an agent GitHub): the roster carries each
 // agent's `connectors` (Mason holds GitHub, Wright and Ada hold none), `GET
@@ -41,6 +41,10 @@ import type {
   AgentCreateResponse,
   AgentDetailResponse,
   AgentJobGroup,
+  AgentAccessGain,
+  AgentEditBody,
+  AgentEditResponse,
+  AgentEditSaved,
   AgentRow,
   AgentSetResponse,
   Approval,
@@ -237,7 +241,7 @@ export const MASON_APPROVAL: Approval = {
 interface CrewMember {
   entry: RosterEntry;
   readonly charter: unknown;
-  readonly settings: unknown;
+  settings: unknown;
 }
 
 function settingsOf(entry: RosterEntry, permissionMode: string, toolPolicy: unknown, never: readonly string[], workspaces: readonly string[]): unknown {
@@ -319,6 +323,9 @@ export interface TeamFixtureOptions {
   readonly detected?: boolean;
   /** D197: `medium` is saved for Mason (Sonnet) and Ada (Haiku, which takes no level), and `high` for Wright. */
   readonly efforts?: boolean;
+  /** D198: what each member's Edit form opens with beyond its settings, and the gains every save must confirm. */
+  readonly edit?: Partial<Pick<AgentEditResponse, "role" | "manages" | "sessions_running">>;
+  readonly gains?: readonly AgentAccessGain[];
 }
 
 /** D143's canned detection: the models an idle session on the login in use is offered, as `GET /detect` answers them. */
@@ -333,15 +340,17 @@ export interface TeamFixture {
   readonly options: FixtureKernelOptions;
   /** Every `POST /agents` body, in order. */
   readonly creates: unknown[];
-  /** Every `POST /agents/:id/rename`, in order. */
-  readonly renames: { readonly id: string; readonly body: unknown }[];
+  /** Every `POST /agents/:id/edit` (D198), in order. */
+  readonly edits: { readonly id: string; readonly body: unknown }[];
   /** Every `POST /ask` body, in order. */
   readonly asks: unknown[];
   /** Every `POST /agents/:id/set`, in order. */
   readonly sets: { readonly id: string; readonly body: unknown }[];
   /** Change what `GET /connectors` answers next (append `connector_status` after, as the kernel does). */
   setConnector(status: Connector["status"] | "none"): void;
-  /** Give the routes the started kernel, so rename can append its event. */
+  /** D198: the settings changed outside the form, so a form opened before this can't save. */
+  changeElsewhere(): void;
+  /** Give the routes the started kernel, so an edit can append its event. */
   attach(kernel: FixtureKernel): void;
   /** Move the crew member the last `201` created into `GET /agents`; returns it. Append `agent_created` after. */
   publishCreated(): RosterEntry;
@@ -373,7 +382,7 @@ export function teamFixture(options: TeamFixtureOptions = {}): TeamFixture {
   const messages: BrainMessage[] = [WRIGHT_RUNNING];
   const sessions: SessionSummary[] = [WRIGHT_SESSION];
   const creates: unknown[] = [];
-  const renames: { id: string; body: unknown }[] = [];
+  const edits: { id: string; body: unknown }[] = [];
   const asks: unknown[] = [];
   const sets: { id: string; body: unknown }[] = [];
   const wright: { entry: RosterEntry } = { entry: { ...WRIGHT, ...(options.efforts === true ? { effort: "high" } : {}) } };
@@ -391,6 +400,25 @@ export function teamFixture(options: TeamFixtureOptions = {}): TeamFixture {
   const event = (kind: string, payload: unknown): EventFrame => ({ type: "event", id: nextId++, at: new Date().toISOString(), kind, session_id: null, task_id: null, payload });
   const member = (id: string): CrewMember | undefined => crew.find((m) => m.entry.id === id);
   const notFound = (id: string): FixtureAnswer => ({ status: 404, body: { error: "no_such_agent", message: `no agent ${id}` } });
+
+  let version = 1;
+  const editOf = (id: string): AgentEditResponse | undefined => {
+    const found = id === "wright" ? { entry: wright.entry, charter: undefined, settings: { model: "default" } } : member(id);
+    if (found === undefined) return undefined;
+    const e = found.entry;
+    const s = found.settings as { model: string; permission_mode?: string; tool_policy?: { allowedTools: string[]; allowedBashPrefixes: string[] }; never?: string[]; workspaces?: string[] };
+    const charter = found.charter as { persona: string; duties: string[]; boundaries: string[] } | undefined;
+    const settable = { model: e.model, effort: e.effort ?? null, limits: { tokens_per_day: e.tokens_per_day, sessions_at_once: e.sessions_at_once, delegation_depth: id === "wright" ? 2 : null } };
+    return {
+      id,
+      version: `v${version}`,
+      sessions_running: e.sessions_running,
+      values: charter === undefined ? settable : { ...settable, display_name: e.display_name, avatar: e.avatar, ...charter, permission_mode: s.permission_mode ?? null, tool_policy: s.tool_policy ?? { allowedTools: [], allowedBashPrefixes: [] }, never: s.never ?? [], workspaces: s.workspaces ?? [] },
+      role: id === "wright" ? null : { state: "written", file: `/Users/studio/.loomwright-studio/memory/${id}/role.md` },
+      manages: [],
+      ...(id === "wright" ? {} : options.edit),
+    };
+  };
 
   const connectorRow = (status: Connector["status"]): Connector => ({
     id: 1,
@@ -480,7 +508,10 @@ export function teamFixture(options: TeamFixtureOptions = {}): TeamFixture {
 
   return {
     creates,
-    renames,
+    edits,
+    changeElsewhere() {
+      version += 1;
+    },
     asks,
     sets,
     setConnector(status) {
@@ -521,18 +552,35 @@ export function teamFixture(options: TeamFixtureOptions = {}): TeamFixture {
           return found === undefined ? notFound(id) : { status: 200, body: detailOf(found, levelOf(found.entry), clickupOf(id)) };
         },
         "POST /agents": create,
-        "POST /agents/:id/rename": (req) => {
+        "GET /agents/:id/edit": (req) => {
           const id = req.params.id ?? "";
-          renames.push({ id, body: req.body });
-          const found = member(id);
-          if (found === undefined) return notFound(id);
-          const name = isRecord(req.body) && typeof req.body.display_name === "string" ? req.body.display_name.trim() : "";
-          if (name === "") return { status: 400, body: { error: "invalid_input", field: "display_name", message: "a name is 1-64 characters" } };
-          const old = found.entry.display_name;
-          found.entry = { ...found.entry, display_name: name };
-          kernel?.appendEvent(event("agent_renamed", { id, old, new: name }));
-          const body: AgentChangeResponse = { agent: rowOf(found.entry, found.charter), changed: old !== name };
-          return { status: 200, body };
+          const body = editOf(id);
+          return body === undefined ? notFound(id) : { status: 200, body };
+        },
+        "POST /agents/:id/edit": (req) => {
+          const id = req.params.id ?? "";
+          const now = editOf(id);
+          if (now === undefined) return notFound(id);
+          const sent = (isRecord(req.body) ? req.body : {}) as unknown as AgentEditBody;
+          edits.push({ id, body: req.body });
+          if (sent.version !== now.version) return { status: 409, body: { error: "changed", message: `${id}'s settings changed since this form opened; nothing was saved` } };
+          if (options.gains !== undefined && sent.confirm !== "yes") return { status: 409, body: { error: "confirm_required", message: "this gives it more than it has today; confirm it first", gains: options.gains, confirm: "yes" } };
+          const c = sent.changes as { display_name?: string; effort?: string | null; model?: string; avatar?: { shape: string; hue: string }; limits?: { tokens_per_day?: number | null } };
+          const found = id === "wright" ? wright : member(id);
+          if (found !== undefined) {
+            found.entry = {
+              ...found.entry,
+              ...(c.display_name === undefined ? {} : { display_name: c.display_name }),
+              ...(c.effort === undefined ? {} : { effort: c.effort }),
+              ...(c.model === undefined ? {} : { model: c.model }),
+              ...(c.avatar === undefined ? {} : { avatar: c.avatar }),
+              ...(c.limits?.tokens_per_day === undefined ? {} : { tokens_per_day: c.limits.tokens_per_day }),
+            };
+            const held = member(id);
+            if (held !== undefined) held.settings = { ...(held.settings as object), ...(c.effort === undefined ? {} : { effort: c.effort }), ...(c.model === undefined ? {} : { model: c.model }) };
+          }
+          kernel?.appendEvent(event("agent_updated", { id, fields: Object.keys(c), by: "owner" }));
+          return { status: 200, body: { id, fields: Object.keys(c), changed: true } satisfies AgentEditSaved };
         },
         "GET /approvals": () => ({ status: 200, body: { approvals: [...approvals] } }),
         "GET /messages": () => ({ status: 200, body: { messages: [...messages] } }),

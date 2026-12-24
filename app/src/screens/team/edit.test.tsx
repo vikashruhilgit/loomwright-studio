@@ -1,0 +1,244 @@
+// @vitest-environment jsdom
+/// <reference types="node" />
+// The Edit form (D198) against a scripted bridge: prefilled, only what changed is sent, the kernel's confirm shown in its
+// own words, a change made elsewhere never lost or overwritten, and what stays fixed for Wright and a Manager.
+import { readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { AgentEditResponse, RosterEntry } from "../../api/contract";
+import { createCommandRegistry } from "../../commands/registry";
+import { fakeBridge, ok } from "../../store/fake-bridge";
+import type { FakeBridge } from "../../store/fake-bridge";
+import { MANAGER_NEEDS, MODES_NARROW_TO_WIDE, changesBetween, changesBody, fieldLabel, formOf, rebase, startOf, whenText } from "./edit";
+import { TeamView } from "./TeamView";
+
+// Finding controls by role over the whole form is slow in jsdom, more so on a busy machine.
+vi.setConfig({ testTimeout: 20_000 });
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const kernel = (file: string): string => readFileSync(resolve(HERE, "../../../../kernel/src", file), "utf8");
+
+const VALUES: AgentEditResponse["values"] = {
+  model: "sonnet",
+  effort: "medium",
+  limits: { tokens_per_day: null, sessions_at_once: 2, delegation_depth: null },
+  display_name: "Mason",
+  avatar: { shape: "fish", hue: "crew-teal" },
+  persona: "Plain and brief.",
+  duties: ["Review each PR", "Summarise findings"],
+  boundaries: ["Comment only"],
+  permission_mode: "default",
+  tool_policy: { allowedTools: ["Read", "Grep"], allowedBashPrefixes: ["gh pr view"] },
+  never: ["git_push", "gh_pr_review"],
+  workspaces: ["/code/site"],
+};
+const OPENED: AgentEditResponse = { id: "mason", version: "v1", sessions_running: 0, values: VALUES, role: { state: "written", file: "/d/memory/mason/role.md" }, manages: [] };
+const WRIGHT_OPENED: AgentEditResponse = { id: "wright", version: "w1", sessions_running: 0, values: { model: "opus", effort: null, limits: VALUES.limits }, role: null, manages: [] };
+
+const row = (o: Partial<RosterEntry> & Pick<RosterEntry, "id" | "display_name">): RosterEntry => ({
+  avatar: { shape: "fish", hue: "crew-teal" },
+  status: "active",
+  created_by: "owner",
+  approval_id: null,
+  model: "sonnet",
+  effort: null,
+  settings_error: null,
+  tokens_today: 0,
+  tokens_per_day: null,
+  sessions_running: 0,
+  sessions_at_once: null,
+  ...o,
+});
+const model = (value: string, display_name: string, effort: string[]) => ({ value, resolved: null, display_name, description: "", effort });
+const DETECT = { in_use: "cli-login", models: { "cli-login": { status: "ok", read_at: "t", rows: [model("sonnet", "Sonnet", ["low", "medium", "high"]), model("haiku", "Haiku", [])] } } };
+
+interface Started {
+  readonly fake: FakeBridge;
+  opened: AgentEditResponse;
+}
+
+async function openEdit(name = "Mason", opened: AgentEditResponse = OPENED, running = 0): Promise<Started> {
+  const fake = fakeBridge();
+  const started: Started = { fake, opened };
+  fake.route("GET /agents", () => ok({ agents: [row({ id: "wright", display_name: "Wright" }), row({ id: "mason", display_name: "Mason", sessions_running: running })] }));
+  fake.route("GET /approvals", () => ok({ approvals: [] }));
+  fake.route("GET /messages", () => ok({ messages: [] }));
+  fake.route("GET /sessions", () => ok({ sessions: [] }));
+  fake.route("GET /detect", () => ok(DETECT));
+  fake.route("GET /workspaces", () => ok({ workspaces: [{ id: 1, path: "/code/site", repo: "o/site" }, { id: 2, path: "/code/api", repo: "o/api" }] }));
+  fake.route("GET /agents/:id/edit", () => ok(started.opened));
+  render(<TeamView api={fake.bridge} registry={createCommandRegistry()} />);
+  fireEvent.click((await screen.findAllByTestId("team-card")).find((c) => within(c).queryByText(name, { selector: ".card-name" }) !== null) as HTMLElement);
+  fireEvent.click(within(await screen.findByTestId("team-inspector")).getByRole("button", { name: "Edit" }));
+  await screen.findByRole("form", { name: `Edit ${name}` });
+  await waitFor(() => expect((screen.getByTestId("team-model") as HTMLSelectElement).tagName).toBe("SELECT"));
+  return started;
+}
+
+const set = (label: string, value: string): void => void fireEvent.change(screen.getByLabelText(label), { target: { value } });
+const rows = (): string[] => screen.queryAllByTestId("team-change").map((r) => r.textContent ?? "");
+const button = (name: string): HTMLButtonElement => screen.getByRole("button", { name }) as HTMLButtonElement;
+const saves = (s: Started) => s.fake.requestsTo("POST /agents/:id/edit").map((r) => r.req.body);
+const refuse = (body: Record<string, unknown>, status = 409) => ({ ok: false as const, status, body: { error: "x", ...body } });
+
+afterEach(() => {
+  cleanup();
+  window.location.hash = "";
+});
+
+describe("the Edit form (D198)", () => {
+  it("opens prefilled with nothing to save, lists each change with Undo, and sends only what changed", async () => {
+    const s = await openEdit();
+    s.fake.route("POST /agents/:id/edit", () => ok({ id: "mason", fields: ["effort"], changed: true }));
+    expect((screen.getByLabelText("Name") as HTMLInputElement).value).toBe("Mason");
+    expect((screen.getByLabelText("Duties") as HTMLTextAreaElement).value).toBe("Review each PR\nSummarise findings");
+    expect(screen.queryByLabelText("Id")).toBeNull();
+    expect(button("Save").disabled).toBe(true);
+    set("Effort", "high");
+    set("Tokens per day", "200000");
+    set("Persona", "Warm.");
+    expect(rows()).toEqual(["PersonaUndonew wording", "EffortUndomedium → high", "Tokens per dayUndono limit → 200,000"]);
+    expect(screen.getByText("Was medium")).toBeTruthy();
+    fireEvent.click(button("Undo Persona"));
+    expect(rows()).toHaveLength(2);
+    fireEvent.click(button("Save"));
+    const inspector = await screen.findByTestId("team-inspector");
+    expect(within(inspector).getByTestId("team-insp-notice").textContent).toBe("Saved 2 changes. Used from Mason's next session. A playbook's run keeps the playbook's own model.");
+    expect(saves(s)).toEqual([{ version: "v1", changes: { effort: "high", limits: { tokens_per_day: 200000 } } }]);
+  });
+
+  it("asks before it gives more, in the kernel's words, and saves only with the kernel's confirm", async () => {
+    const s = await openEdit();
+    s.fake.route("POST /agents/:id/edit", (req) =>
+      (req.body as { confirm?: string }).confirm === "c1" ? ok({ id: "mason", fields: [], changed: true }) : refuse({ error: "confirm_required", message: "m", confirm: "c1", gains: [{ field: "workspaces", text: "Can work in /code/api" }] }),
+    );
+    fireEvent.click(screen.getByRole("checkbox", { name: "o/api · /code/api" }));
+    set("Effort", "high");
+    expect(rows()[1]).toBe("WorkspacesUndoadded /code/apiGives Mason more");
+    fireEvent.click(button("Save…"));
+    const dialog = await screen.findByRole("dialog", { name: "Give Mason more than it has today?" });
+    expect(within(dialog).getByTestId("team-gains").textContent).toBe("Can work in /code/apiWorkspaces");
+    expect(dialog.textContent).toContain("1 other change is saved with this.");
+    fireEvent.click(within(dialog).getByRole("button", { name: /Cancel/ }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(rows()).toHaveLength(2);
+    fireEvent.click(button("Save…"));
+    fireEvent.click(await screen.findByRole("button", { name: "Give and save" }));
+    await screen.findByTestId("team-inspector");
+    expect(saves(s).map((b) => (b as { confirm?: string }).confirm)).toEqual([undefined, undefined, "c1"]);
+  });
+
+  it("keeps the owner's changes when the settings changed elsewhere, and shows them against the new ones", async () => {
+    const s = await openEdit();
+    s.fake.route("POST /agents/:id/edit", () => refuse({ error: "changed", message: "m" }));
+    set("Effort", "high");
+    fireEvent.click(button("Save"));
+    expect((await screen.findByTestId("team-edit-stale")).textContent).toContain("Not saved: Mason's settings changed while you were editing. Your changes are still here.");
+    expect(button("Save").disabled).toBe(true);
+    s.opened = { ...OPENED, version: "v2", values: { ...VALUES, effort: "low", permission_mode: "plan" } };
+    fireEvent.click(button("Load the new settings"));
+    await waitFor(() => expect(rows()).toEqual(["EffortUndolow → high"]));
+    expect((screen.getByTestId("team-permission-mode") as HTMLSelectElement).value).toBe("plan");
+    fireEvent.click(button("Save"));
+    await waitFor(() => expect(saves(s)[1]).toEqual({ version: "v2", changes: { effort: "high" } }));
+  });
+
+  it("names the field of a refusal and keeps the form; a bad limit is said at the field and never sent", async () => {
+    const s = await openEdit();
+    s.fake.route("POST /agents/:id/edit", () => refuse({ error: "invalid_input", message: "<b>must</b> not be blank", field: "display_name" }, 400));
+    set("Name", "");
+    fireEvent.click(button("Save"));
+    expect((await screen.findByTestId("team-edit-error")).textContent).toBe("Not saved. Name: <b>must</b> not be blank");
+    set("Tokens per day", "lots");
+    expect(screen.getByText("A whole number, 1 or more")).toBeTruthy();
+    expect(button("Save").disabled).toBe(true);
+  });
+
+  it("clears a level the new model doesn't take, as a listed change", async () => {
+    await openEdit();
+    fireEvent.change(screen.getByTestId("team-model"), { target: { value: "haiku" } });
+    expect(rows()).toEqual(["ModelUndosonnet → haiku", "EffortUndomedium → the model's default"]);
+  });
+
+  it("does not offer the wording of a role.md the owner edited", async () => {
+    await openEdit("Mason", { ...OPENED, role: { state: "edited", file: "/d/memory/mason/role.md" } });
+    expect(screen.getByTestId("team-edit-role-kept").textContent).toContain("This form won't write over your version.");
+    for (const label of ["Persona", "Duties", "Boundaries"]) expect(screen.queryByLabelText(label)).toBeNull();
+    expect(screen.getByLabelText("Name")).toBeTruthy();
+  });
+
+  it("holds a Manager's project and what its runs need, and says why", async () => {
+    await openEdit("Mason", { ...OPENED, values: { ...VALUES, never: ["git_push"] }, manages: [{ path: "/code/site", repo: "o/site" }] });
+    expect((screen.getByRole("checkbox", { name: /^o\/site/ }) as HTMLInputElement).disabled).toBe(true);
+    expect(screen.getByText("Mason manages o/site. Pick another Manager on the project's Settings first.")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("team-choose-tools"));
+    const picker = await screen.findByTestId("team-tool-picker");
+    const box = (name: string) => within(picker).getByRole("checkbox", { name }) as HTMLInputElement;
+    expect(box("gh_pr_create").disabled).toBe(true);
+    // One it already has can still be taken off.
+    expect(box("git_push").disabled).toBe(false);
+  });
+
+  it("offers Wright's model, effort and limits only, and says why the rest is fixed", async () => {
+    const s = await openEdit("Wright", WRIGHT_OPENED);
+    s.fake.route("POST /agents/:id/edit", () => ok({ id: "wright", fields: [], changed: true }));
+    for (const label of ["Name", "Hue", "Persona", "Permission mode"]) expect(screen.queryByLabelText(label)).toBeNull();
+    expect(screen.queryByTestId("team-choose-tools")).toBeNull();
+    expect(screen.getByTestId("team-edit-fixed").textContent).toContain("config/agents/wright.json");
+    set("Delegation depth", "3");
+    fireEvent.click(button("Save"));
+    await waitFor(() => expect(s.fake.requestsTo("POST /agents/:id/edit")[0]?.req).toMatchObject({ params: { id: "wright" }, body: { version: "w1", changes: { limits: { delegation_depth: 3 } } } }));
+  });
+
+  it("Escape in a picker closes the picker; Escape in the form leaves it, back to the inspector, and forgets the changes", async () => {
+    await openEdit();
+    set("Name", "Mace");
+    fireEvent.click(screen.getByTestId("team-pick-shape"));
+    await screen.findByRole("dialog");
+    await act(async () => void fireEvent.keyDown(document.activeElement as HTMLElement, { key: "Escape" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(rows()).toHaveLength(1);
+    fireEvent.keyDown(screen.getByLabelText("Name"), { key: "Escape" });
+    fireEvent.click(within(await screen.findByTestId("team-inspector")).getByRole("button", { name: "Edit" }));
+    await screen.findByRole("form", { name: "Edit Mason" });
+    expect(rows()).toEqual([]);
+  });
+});
+
+describe("the form's model", () => {
+  const was = formOf("mason", VALUES);
+  it("sends nothing for the same values in another order, and each list as a whole when it changed", () => {
+    expect(changesBody(was, { ...was, allowedTools: "Grep Read", workspaces: "/code/site\n" })).toEqual({});
+    expect(changesBody(was, { ...was, allowedTools: "Read", hue: "crew-sky", effort: "", sessionsAtOnce: "" })).toEqual({
+      avatar: { shape: "fish", hue: "crew-sky" },
+      effort: null,
+      tool_policy: { allowedTools: ["Read"], allowedBashPrefixes: ["gh pr view"] },
+      limits: { sessions_at_once: null },
+    });
+  });
+  it("lists a saved effort no session can use as cleared", () => {
+    const old = formOf("mason", { ...VALUES, effort: "turbo" });
+    expect(changesBetween(old, startOf(old)).map((c) => [c.from, c.to])).toEqual([["turbo", "the model's default"]]);
+  });
+  it("rebases: a field the owner didn't touch takes the new value", () => {
+    const fresh = { ...was, model: "haiku", displayName: "Other" };
+    expect(rebase(was, { ...was, displayName: "Mace" }, fresh)).toEqual({ ...fresh, displayName: "Mace" });
+  });
+  it("says when it applies", () => {
+    const change = (patch: Partial<typeof was>) => changesBetween(was, { ...was, ...patch });
+    expect(whenText("Mason", change({ displayName: "M" }), 1)).toBe("Shown everywhere as soon as you save.");
+    expect(whenText("Mason", change({ persona: "M" }), 0)).toBe("Used from Mason's next session.");
+    expect(whenText("Mason", change({ persona: "M" }), 1)).toBe("Mason's running session keeps what it started with. The next one uses these.");
+  });
+  it("knows the kernel's field names", () => {
+    expect([fieldLabel("limits.tokens_per_day"), fieldLabel("tool_policy.allowedTools"), fieldLabel("tool_policy.never.0"), fieldLabel("odd"), fieldLabel(undefined)]).toEqual(["Tokens per day", "Tools", "Never list", undefined, undefined]);
+  });
+  it("mirrors the kernel's mode ranks and what a Manager's runs need", () => {
+    const ranks = /MODE_RANK[^{]*\{([^}]*)\}/.exec(kernel("agents/edit.ts"))?.[1] ?? "";
+    expect([...ranks.matchAll(/(\w+): (\d)/g)].sort((a, b) => Number(a[2]) - Number(b[2])).map((m) => m[1])).toEqual(MODES_NARROW_TO_WIDE);
+    const needs = /PAGE_RUN_NEEDS[^[]*\[\] = Object\.freeze\(\[([^\]]*)\]/.exec(kernel("loomwright/project-crew.ts"))?.[1] ?? "";
+    expect([...needs.matchAll(/"([^"]+)"/g)].map((m) => m[1])).toEqual(MANAGER_NEEDS);
+  });
+});

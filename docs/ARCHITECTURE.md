@@ -194,7 +194,7 @@ A session policy may carry `never`: categories from the closed `NEVER_CATEGORIES
 
 `kernel_agent_create` and `kernel_agent_update` are in the fixed outward set (`ALWAYS_HELD_TOOLS`) and in `KERNEL_APPLIED_ACTIONS`: every call is held as a pending approval, an "always" grant may never cover one, and the kernel applies the owner's `once` itself. The agents feature's charter-tools part registers the applier (phase 4 item 07): on the owner's `once` the kernel creates or changes the crew member itself ([agents: Wright's charter tools](architecture/agents.md#wrights-charter-tools)).
 
-The crew is documented on [agents](architecture/agents.md), delegation on [delegation](architecture/delegation.md). The items that change approvals, budget, the brain and playbooks document that on [approvals](architecture/approvals.md), [budget](architecture/budget.md), [the brain](architecture/brain.md) and the playbook pages.
+The crew is documented on [agents](architecture/agents.md), the Team page's Edit on [crew edit](architecture/crew-edit.md), delegation on [delegation](architecture/delegation.md). The items that change approvals, budget, the brain and playbooks document that on [approvals](architecture/approvals.md), [budget](architecture/budget.md), [the brain](architecture/brain.md) and the playbook pages.
 
 ## Phase 5 features
 

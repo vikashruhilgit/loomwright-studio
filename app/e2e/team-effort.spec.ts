@@ -66,8 +66,6 @@ test("the inspector reports each agent's effort, and says when the model doesn't
   await open("Mason");
   await expect(limits).toContainText("Effortmedium");
   await expect(page.getByTestId("team-effort-note")).toHaveCount(0);
-  await limits.getByRole("combobox", { name: "Field" }).selectOption("effort");
-  await expect(limits.getByRole("combobox", { name: "Value" }).locator("option")).toHaveText(["Pick a level", "Clear: the model's default", "low", "medium", "high", "max"]);
   await shots(page, "effort-used", "team-insp-limits", testInfo);
   await open("Ada");
   await expect(page.getByTestId("team-effort-note")).toHaveText(" · not used: Haiku takes no effort level");

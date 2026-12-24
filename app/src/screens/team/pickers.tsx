@@ -3,7 +3,7 @@
 // those as choices. Every picker keeps "Other…", so a value Studio didn't list can still be typed: detection only
 // proposes, the owner picks (invariant 1). When nothing was read (an older kernel, no provider ready, a failed read)
 // the picker is the plain text field it replaced.
-import { type TextareaHTMLAttributes, useEffect, useId, useRef, useState } from "react";
+import { type ReactNode, type TextareaHTMLAttributes, useEffect, useId, useRef, useState } from "react";
 import type { DetectedModel, DetectResponse, SavedWorkspace, SavedWorkspacesResponse, StudioBridge } from "../../api/contract";
 import { SelectField, TextField } from "../../components/Input/Input";
 
@@ -116,7 +116,7 @@ export interface PickFieldProps {
   readonly blank: string;
   /** Options before the listed ones, such as "Clear" for a field that clears. */
   readonly extra?: readonly PickOption[];
-  readonly hint?: string;
+  readonly hint?: ReactNode;
   readonly testId?: string;
 }
 
@@ -190,7 +190,7 @@ export interface EffortFieldProps {
   readonly model: string;
   readonly blank: string;
   readonly extra?: readonly PickOption[];
-  readonly hint?: string;
+  readonly hint?: ReactNode;
   readonly testId?: string;
 }
 
@@ -223,7 +223,7 @@ export function EffortField({ label, value, onChange, models, model, blank, extr
 
 export interface TextAreaProps extends Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, "id"> {
   readonly label: string;
-  readonly hint?: string;
+  readonly hint?: ReactNode;
 }
 
 /** A multi-line field in the Input primitives' look (`field-group`, `field-label`, `field`). */
@@ -259,13 +259,15 @@ export interface WorkspacePickerProps {
   readonly value: string;
   readonly onChange: (value: string) => void;
   readonly saved: readonly SavedWorkspace[] | undefined;
+  /** Why a ticked folder can't be unticked here, or undefined when it can. */
+  readonly heldBy?: (path: string) => string | undefined;
 }
 
 /**
  * The saved workspaces as checkboxes, then a field for any other folder, one per line. The form's value stays the
  * folders one per line: ticked saved folders first, then the typed ones. With no saved workspace it is the plain field.
  */
-export function WorkspacePicker({ value, onChange, saved }: WorkspacePickerProps) {
+export function WorkspacePicker({ value, onChange, saved, heldBy }: WorkspacePickerProps) {
   const chosen = lines(value);
   const savedPaths = (saved ?? []).map((w) => w.path);
   const typed = chosen.filter((p) => !savedPaths.includes(p));
@@ -284,20 +286,27 @@ export function WorkspacePicker({ value, onChange, saved }: WorkspacePickerProps
     <fieldset className="team-new-group" data-testid="team-workspaces">
       <legend className="team-new-legend">Workspaces</legend>
       <ul className="team-pick-list">
-        {(saved ?? []).map((w) => (
+        {(saved ?? []).map((w) => {
+          const held = ticked.includes(w.path) ? heldBy?.(w.path) : undefined;
+          return (
           <li key={w.id}>
             <label className="team-pick-check">
               <input
                 type="checkbox"
                 checked={ticked.includes(w.path)}
+                disabled={held !== undefined}
                 onChange={(e) => compose(e.target.checked ? [...ticked, w.path] : ticked.filter((p) => p !== w.path), draft)}
                 data-testid="team-workspace-saved"
                 data-path={w.path}
               />
-              <span>{w.repo === null ? w.path : `${w.repo} · ${w.path}`}</span>
+              <span>
+                {w.repo === null ? w.path : `${w.repo} · ${w.path}`}
+                {held === undefined ? null : <span className="field-hint team-held">{held}</span>}
+              </span>
             </label>
           </li>
-        ))}
+          );
+        })}
       </ul>
       <TextArea
         label="Other folders"

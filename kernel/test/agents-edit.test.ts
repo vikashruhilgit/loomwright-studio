@@ -126,7 +126,7 @@ describe("the Edit form's save (D198)", () => {
     // The id is not a field, and connectors keep their own route.
     expect((await save({ version: f.version, changes: { id: "bob" } })).status).toBe(400);
     expect((await save({ version: f.version, changes: { connectors: ["github"] } })).status).toBe(400);
-    expect((await save({ version: f.version, changes: {} }, "ghost")).status).toBe(404);
+    expect(await save({ version: f.version, changes: { effort: "low" } }, "ghost")).toMatchObject({ status: 404, body: { error: "not_found" } });
     expect(snapshot()).toEqual(before);
   });
 });
