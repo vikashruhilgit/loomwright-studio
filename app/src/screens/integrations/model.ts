@@ -671,7 +671,7 @@ export const APP_PERMISSIONS_NEEDED: Readonly<Record<string, "read" | "write">> 
   statuses: "read",
 });
 
-/** The same list in GitHub's own words, as its Permissions & events page names them. */
+/** The same list in GitHub's own words, as its Permissions & events page names them; `model.test.ts` pins the sentence to the list. */
 export const APP_PERMISSIONS_TEXT = "Contents, Pull requests, Issues and Checks (Read and write), and Administration, Commit statuses and Metadata (Read-only)";
 
 /**

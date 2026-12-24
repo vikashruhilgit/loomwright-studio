@@ -9,6 +9,7 @@ import { describe, expect, it } from "vitest";
 import type { ApiResult, Connector, ConnectorStatus, ConnectorsResponse, RosterEntry } from "../../api/contract";
 import {
   APP_PERMISSIONS_NEEDED,
+  APP_PERMISSIONS_TEXT,
   STATE_OF_STATUS,
   type ConnectorsRead,
   daysLeft,
@@ -340,6 +341,27 @@ describe("what the GitHub App needs to hold (D185)", () => {
     const kernel = Object.fromEntries([...block.matchAll(/(\w+): "(\w+)"/g)].map((m) => [m[1], m[2]]));
     expect(Object.keys(kernel).length).toBeGreaterThan(0);
     expect(APP_PERMISSIONS_NEEDED).toEqual(kernel);
+  });
+
+  it("is what the owner's sentence says: each name in GitHub's words, in the group for its level", () => {
+    // A name with no label here stays undefined, which no sentence can match: add GitHub's label for it.
+    const labels: Readonly<Record<string, string>> = {
+      administration: "Administration",
+      checks: "Checks",
+      contents: "Contents",
+      issues: "Issues",
+      metadata: "Metadata",
+      pull_requests: "Pull requests",
+      statuses: "Commit statuses",
+    };
+    const needed = (level: "read" | "write") =>
+      Object.entries(APP_PERMISSIONS_NEEDED)
+        .filter(([, need]) => need === level)
+        .map(([name]) => labels[name])
+        .sort();
+    const groups = /^(.+) \(Read and write\), and (.+) \(Read-only\)$/.exec(APP_PERMISSIONS_TEXT);
+    const said = (group: string | undefined) => (group ?? "").split(/, | and /).sort();
+    expect({ write: said(groups?.[1]), read: said(groups?.[2]) }).toEqual({ write: needed("write"), read: needed("read") });
   });
 
   it.each([
