@@ -750,6 +750,16 @@ export interface Approval {
    */
   readonly answered_by?: AnsweredBy;
   /**
+   * D190: on a kernel-held lane question card, where an answer Loomwright could not hand to the lane at once stands
+   * (the kernel's `LaneDelivery`): `waiting` for it to start the lane again, `delivered`, `lost` (the lane never got it
+   * and still asks: card `returned_as` asks the owner again), `gone` (the lane stopped asking) or `run_closed`. A card
+   * is decided once it has an answer, so only one the owner holds is still pending with a `waiting` one. Absent when the
+   * answer went straight through. `label` is untrusted text: render escaped.
+   */
+  readonly lane_delivery?: LaneDelivery;
+  /** D190: on a card that asks a lane question again because its kept answer was lost: the earlier card and that answer (untrusted text). */
+  readonly asks_again?: { readonly card: number; readonly label: string };
+  /**
    * D107: on a pending kernel-held action card (the run-login card's Retry / Leave it, the watchdog's Wake it / Leave
    * it, and the rest), its two answers as the kernel names them (`KERNEL_HELD_CHOICES`): the `once` one approves, the
    * `deny` one denies, and the card takes no Always. Absent on every other approval, which keeps Allow once / Deny.
@@ -766,6 +776,16 @@ export interface Approval {
    * kernel read it from that run row (the kernel's `ApprovalView.started_by`), never the card's agent. Absent otherwise.
    */
   readonly started_by?: "owner" | "wright" | "signal";
+}
+
+/** D190: where a lane question's kept answer stands (`Approval.lane_delivery`). */
+export interface LaneDelivery {
+  readonly state: "waiting" | "delivered" | "lost" | "gone" | "run_closed";
+  readonly label: string;
+  /** Who chose it; absent when Studio did not see who. */
+  readonly answered_by?: AnsweredBy;
+  readonly held_at: string;
+  readonly returned_as?: number;
 }
 
 /** D169: one option of one question, with what picking it does in plain words (`""` when the advice gives none). */
@@ -2725,6 +2745,8 @@ export interface LaneQuestion {
   readonly parts?: readonly LaneQuestionPart[];
   /** Only for a lane held `scope_hold` (Loomwright's scope re-gate, `tool_use_id` `scope_hold`), answered by `lane-answer … scope_hold` (18.15.0+). */
   readonly scope?: ScopeHoldView;
+  /** D190: the answer Loomwright keeps for this question until it can start the lane again: it asks nobody meanwhile. Untrusted label. */
+  readonly held_answer?: { readonly label: string; readonly held_at: string; readonly answered_by?: AnsweredBy };
 }
 
 /**

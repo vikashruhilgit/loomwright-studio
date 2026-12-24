@@ -252,6 +252,10 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     // D92: the kernel holds a card when the Manager picks an option Loomwright's catalog marks owner-only.
     if (g("by") === "kernel") {
       const card = g("id") === undefined ? "a question card" : `question card ${g("id")}`;
+      // D190: a lane question asked again because the answer Loomwright kept for it was lost.
+      if (g("rule") === "held_answer_lost") {
+        return `Studio asks you again on ${card}: the earlier answer${g("option") === undefined ? "" : ` "${g("option")}"`} never reached ${g("lane") === undefined ? "the lane" : `lane ${g("lane")}`}.`;
+      }
       // D105: an AUT-DISMISS answer that would leave a flagged finding unfixed.
       if (g("rule") === "dismiss_flagged_finding") {
         return `Studio held ${card} for you: ${g("proposed_by") ?? "the Manager"} picked ${g("option") === undefined ? "an option" : `"${g("option")}"`}${withText(g("kind"), " on ")}, which would leave a finding marked for your ruling, or introduced by the PR, unfixed, so it was not applied.`;
@@ -259,6 +263,19 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
       return `Studio held ${card} for you: ${g("proposed_by") ?? "the Manager"} picked ${g("option") === undefined ? "an option" : `"${g("option")}"`}${withText(g("kind"), " on ")}, which Loomwright marks owner-only, so it was not applied.`;
     }
     return `You held ${g("id") === undefined ? "a question card" : `question card ${g("id")}`} to answer it yourself: no automatic answer${withText(g("client"), " · in ")}.`;
+  },
+  // D190: an answer Loomwright keeps until it can start its lane again (`kernel/src/approvals/lane-delivery.ts`).
+  approval_answer_held: (p) => {
+    const g = reader(p);
+    return `The answer${g("label") === undefined ? "" : ` "${g("label")}"`} to ${g("id") === undefined ? "a lane question" : `question card ${g("id")}`} is waiting to reach ${g("lane") === undefined ? "its lane" : `lane ${g("lane")}`}: Loomwright hands it over when it can start the lane again.`;
+  },
+  approval_answer_settled: (p) => {
+    const g = reader(p);
+    const answer = `The answer${g("label") === undefined ? "" : ` "${g("label")}"`} to ${g("id") === undefined ? "a lane question" : `question card ${g("id")}`}`;
+    const lane = g("lane") === undefined ? "its lane" : `lane ${g("lane")}`;
+    if (g("outcome") === "delivered") return `${answer} reached ${lane}.`;
+    if (g("outcome") === "lost") return `${answer} never reached ${lane}${g("returned_as") === undefined ? "" : `, so card ${g("returned_as")} asks you again`}.`;
+    return `${answer} wasn't needed: ${g("outcome") === "run_closed" ? "the run closed" : `${lane} stopped asking`} first.`;
   },
   approval_hold_lifted: (p) => {
     const g = reader(p);

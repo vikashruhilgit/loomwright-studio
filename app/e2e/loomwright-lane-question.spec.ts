@@ -12,6 +12,7 @@ import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 import type { ElectronApplication, Locator, Page, TestInfo } from "@playwright/test";
 import type { Approval, LaneDetail, LanePageView, LoomwrightAutomateRunsResponse, LoomwrightWorkspaceResponse } from "../src/api/contract";
+import { CARD_INSET, expectInset } from "./card-inset";
 import { launchApp } from "./electron-harness";
 import { cannedStatus, startFixtureKernel } from "./fixture-kernel";
 import type { FixtureKernel, FixtureRequest } from "./fixture-kernel";
@@ -102,9 +103,17 @@ function lane(name: string, waiting: string | null): LaneDetail {
   };
 }
 
+/** L8 with its question answered by the Manager and the answer kept (the kernel shows such a lane as resuming). */
+function heldLane(): LaneDetail {
+  const l = lane("L8", Q8);
+  return { ...l, kernel_state: "resuming", tell: "working", questions: l.questions.map((q) => ({ ...q, held_answer: { label: "Save and exit", held_at: AT, answered_by: { role: "manager", agent: "lw-manager", mode: "auto" } } })) };
+}
+
 interface State {
   approvals: Approval[];
   posted: { id: string; body: unknown }[];
+  /** D190: L8's answer is the Manager's, kept by Loomwright. */
+  held?: boolean;
 }
 
 const ok = (body: unknown) => ({ status: 200, body });
@@ -119,7 +128,7 @@ function routes(s: State) {
     counts: { total: 3, running: 1, waiting: 2, done: 0, abandoned: 0, stopped: 0 },
     generated_at: AT,
     run_started_at: "2026-12-09T00:55:20Z",
-    lanes: [lane("L7", null), lane("L8", Q8), lane("L9", Q9)],
+    lanes: [lane("L7", null), s.held === true ? heldLane() : lane("L8", Q8), lane("L9", Q9)],
     read_error: null,
     lane_states_read: true,
   };
@@ -212,6 +221,7 @@ test("Lanes tab: each waiting lane's Running now row answers its card in place; 
   await l8.getByRole("radio", { name: /Save and exit/ }).check();
   await l8.getByTestId("question-note").fill("The MEDIUM note is the worker's to fix.");
   await screenshots(page, "lanes-tab", testInfo);
+  await expectInset(l8.getByTestId("question-card"), CARD_INSET, 7);
 
   await oneClick(page, l8.getByTestId("lane-question-answer-send"));
   await expect.poll(() => s.posted).toEqual([{ id: "130", body: { decision: "once", answers: { [Q8]: "Save and exit" }, notes: { [Q8]: "The MEDIUM note is the worker's to fix." } } }]);
@@ -236,6 +246,7 @@ test("Queue tab: the run card lists its lanes' waiting questions and answers one
   await expect(forms).toHaveCount(2);
   await forms.nth(1).getByRole("radio", { name: /Save and exit/ }).check();
   await screenshots(page, "queue-card", testInfo);
+  await expectInset(forms.nth(1).getByTestId("question-card"), CARD_INSET, 7);
 
   await oneClick(page, forms.nth(1).getByTestId("lane-question-answer-send"));
   await expect.poll(() => s.posted).toEqual([{ id: "132", body: { decision: "once", answers: { [Q9]: "Save and exit" } } }]);
@@ -257,4 +268,14 @@ test("first click: on Approvals, a pick, a wheel scroll and one real click on An
   await expect.poll(() => s.posted.length).toBe(1);
   await expect(page.getByTestId("approval-outcome")).toBeVisible();
   expect(s.posted[0]?.id).toBe("130");
+});
+
+test("Lanes tab: a question whose answer Loomwright keeps asks nothing and says who answered", async ({}, testInfo) => {
+  const s: State = { approvals: [], posted: [], held: true };
+  const page = await open(s, "#/loomwright/1/lanes");
+  const l8 = page.getByTestId("lanes-now-lane").nth(1);
+  await expect(l8.getByTestId("loomwright-lane-held-answer")).toHaveText("Your Manager answered: Save and exit. It reaches lane L8 when Loomwright can start the lane again, usually once the Mac is less busy.");
+  await expect(l8.getByText("A question waits")).toHaveCount(0);
+  await expect(page.getByTestId("lanes-now-lane").nth(2).getByText("A question waits")).toHaveCount(1);
+  await screenshots(page, "lanes-tab-held", testInfo);
 });

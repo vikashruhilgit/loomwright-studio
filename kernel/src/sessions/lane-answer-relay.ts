@@ -27,8 +27,8 @@ import { approvalView, getApproval, ownerAnswersOf } from "../approvals/store.js
 import { appendEvent } from "../loop/internal.js";
 import { OPTOUT_GATE, isOptoutGate } from "../loomwright/gate-optout-env.js";
 import { looseLabel, namesLane, partsOf, relayedOf } from "../loomwright/lane-mirror.js";
-import { LANE_ANSWER_RELAYED_EVENT, notifiedQuestions, recordedRelays } from "../loomwright/lane-view.js";
-import { SCOPE_HOLD_ID, isLaneName, lanesRootOf } from "../loomwright/lanes.js";
+import { ANSWER_HELD, LANE_ANSWER_RELAYED_EVENT, heldAnswerText, notifiedQuestions, recordedRelays } from "../loomwright/lane-view.js";
+import { SCOPE_HOLD_ID, isLaneName, lanesRootOf, readHeldAnswer } from "../loomwright/lanes.js";
 import { resolvedPath } from "../protected-paths.js";
 import type { Store } from "../store/store.js";
 import { ownerQuestionsOf } from "./owner-question.js";
@@ -166,6 +166,17 @@ export function optoutRelayDenial(store: Store, sessionId: number, relay: Pick<L
 /** D158: what a run session is told when its own `lane-answer` on AUT-OPTOUT is refused. Pure. */
 export function optoutRelayRefusal(lane: string): string {
   return `owner_only_gate: lane ${lane}'s question is ${OPTOUT_GATE}, which only the owner answers (whether the lane relaunches with the test-integrity guard off). Studio sends the owner's answer itself; don't run lane-answer for it. Leave it for the owner, and end your turn if it is all that is left.`;
+}
+
+/**
+ * D190: what a run session's own `lane-answer` is told when the question already has an answer Loomwright keeps: the call
+ * would replace it (one kept answer per lane), and that choice, the owner's or the Manager's, is made. Delivering it
+ * (`--deliver-pending`) is not such a call (`laneAnswerCallOf`) and still runs. `undefined`: no kept answer. Reads only.
+ */
+export function heldAnswerRelayDenial(store: Store, relay: Pick<LaneAnswerRelay, "call" | "target">): string | undefined {
+  const checkout = store.prepare<[number], string>("SELECT checkout FROM lane_runs WHERE id = ?").pluck().get(relay.target.lane_run);
+  const held = checkout === undefined ? undefined : readHeldAnswer({ checkout, parent_run_id: relay.target.parent_run_id }, { lane: relay.target.lane, tool_use_id: relay.call.id });
+  return held === undefined ? undefined : `${ANSWER_HELD}: ${heldAnswerText(relay.target.lane, held.label)}. Don't answer it again: hand the kept answer over with lane-answer <lane_dir> --deliver-pending when the run's load allows.`;
 }
 
 /** D140: the decided card a relay carries the answer of (`relayedCardOf`). */

@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { agentSettingsPath } from "../src/agents/index.js";
 import { AUTOMATE_RUN_KEY } from "../src/automate/launch.js";
+import { requestApproval } from "../src/approvals/store.js";
 import { queuedRuns } from "../src/automate/run-queue.js";
 import { applyWake, scopeHoldNotice, wakeCoordinators } from "../src/loomwright/coordinator-wake.js";
 import type { CoordinatorWakeDeps, WakeDoc } from "../src/loomwright/coordinator-wake.js";
@@ -144,6 +145,18 @@ describe("a waiting lane nobody acts on gets a wake or a card within one period"
     expect(watchLanes(store, run, doc(lanes), deps(at(20)))).toEqual([expect.objectContaining({ key: "state L10 stalled", step: "wake" })]);
     expect(queuedRuns(store)).toHaveLength(1);
     expect(watchLanes(store, run, doc(lanes), deps(at(60)))).toEqual([]);
+  });
+
+  it("an answer Loomwright keeps: the question's card held the watchdog off while it asked; once settled (D190) a long wait gets a wake", () => {
+    const run = coordinator();
+    const lanes = [["L31", "answer_pending"]] as const;
+    spent(run, lanes);
+    watchLanes(store, run, doc(lanes), deps(T0));
+    const { id } = requestApproval(store, { agent: "mason", sessionId: null, source: "rail", action: "Lane L31 asks: SUP-PUBLISH", payload: { kind: "owner_question", source: "lane-question", lane_run: run.id, lane: "L31" } }, at(1));
+    expect(watchLanes(store, run, doc(lanes), deps(at(60)))).toEqual([]);
+    store.prepare("UPDATE approvals SET status = 'approved', decided_at = ? WHERE id = ?").run(at(60).toISOString(), id);
+    expect(watchLanes(store, run, doc(lanes), deps(at(79)))).toEqual([]);
+    expect(watchLanes(store, run, doc(lanes), deps(at(80)))).toEqual([expect.objectContaining({ key: "state L31 answer_pending", step: "wake" })]);
   });
 
   it("a wake its own coordinator left stuck is followed by the owner's card after another period", () => {
