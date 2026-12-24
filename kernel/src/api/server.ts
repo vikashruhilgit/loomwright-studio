@@ -31,7 +31,7 @@ import { isLaneGuardOffWrite } from "../loomwright/lane-guard-off.js";
 import { isLaneNetworkRetryWrite } from "../loomwright/lane-network-retry.js";
 import { isLaneRecheckWrite } from "../loomwright/lane-recheck.js";
 import { isReadyRecheck } from "../loomwright/ready-check.js";
-import { isDetectRefresh } from "../gui/detect.js";
+import { isDetectRefresh, isSignInsRead } from "../gui/detect.js";
 import { isReadyPull } from "../loomwright/ready-pull.js";
 import { isPluginUpdateStart } from "../loomwright/plugin-update.js";
 import { isManagerSlotWrite } from "../loomwright/project-crew.js";
@@ -991,6 +991,12 @@ export async function startApiServer(options: ApiServerOptions, deps: ApiServerD
       // click only; a session reads the cached reading (GET /detect).
       req.resume();
       send(res, 403, { error: "session_refused", message: "Check again is the owner's: a session can read what this Mac has but not read it again" });
+      return;
+    }
+    if (isSignInsRead(req.method, path) && seenClientOf(req.headers) === "session") {
+      // D201: this asks xAI and Cursor whether the owner is signed in: the owner's page only.
+      req.resume();
+      send(res, 403, { error: "session_refused", message: "the sign-in check is the owner's: a session can't ask other AI tools who is signed in" });
       return;
     }
     if (isReadyPull(req.method, path) && seenClientOf(req.headers) === "session") {

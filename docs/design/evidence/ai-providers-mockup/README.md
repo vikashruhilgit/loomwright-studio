@@ -1,6 +1,6 @@
 # AI providers mockup: checks, structure and build plan
 
-Status: waits for the owner's yes. No app code is built. Mockup: `docs/design/mockups/ai-providers.html` (one file; its token block is the output of `node app/scripts/tokens.mjs`). It fills D143 ruling (1). Pictures are beside this file.
+Status: approved by the owner on 2026-12-24 with all three recommendations (D201). Step 1 of the build plan is built; the page is not. Mockup: `docs/design/mockups/ai-providers.html` (one file; its token block is the output of `node app/scripts/tokens.mjs`). It fills D143 ruling (1). Pictures are beside this file.
 
 ## What was checked (2026-12-24, this Mac, Loomwright 19.1.0)
 

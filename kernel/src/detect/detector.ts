@@ -5,6 +5,8 @@ import { readMachine } from "./machine.js";
 import type { MachineDeps, MachineReading } from "./machine.js";
 import { ModelCache, sdkModelLister } from "./models.js";
 import type { ModelLister, ModelsReading } from "./models.js";
+import { SignIns } from "./sign-ins.js";
+import type { SignInDeps, SignInsReading } from "./sign-ins.js";
 
 /** A provider whose models can be listed: its id, whether its credential is usable now, and the env a session gets. */
 export interface ModelSource {
@@ -22,6 +24,8 @@ export interface DetectReading {
 /** What a route sees: reads only. */
 export interface DetectorView {
   read(options?: { readonly force?: boolean }): Promise<DetectReading>;
+  /** D201: the sign-ins of Grok and Cursor, asked apart so `read` starts neither. Absent: the routes refuse. */
+  signIns?(options?: { readonly force?: boolean }): Promise<SignInsReading>;
 }
 
 export const DETECT_TTL_MS = 10 * 60_000;
@@ -30,6 +34,7 @@ export interface DetectorDeps {
   readonly machine?: (deps: MachineDeps) => Promise<MachineReading>;
   readonly machineDeps?: MachineDeps;
   readonly lister?: ModelLister;
+  readonly signIns?: SignInDeps;
   readonly now?: () => Date;
 }
 
@@ -42,9 +47,12 @@ export class Detector implements DetectorView {
   /** A forced read asked for while another read was in flight: it starts once that one settles. */
   #forcedNext: Promise<DetectReading> | undefined;
 
+  readonly #signIns: SignIns;
+
   constructor(sources: () => readonly ModelSource[], deps: DetectorDeps = {}) {
     this.#sources = sources;
     this.#deps = deps;
+    this.#signIns = new SignIns((options) => this.read(options), { ...(deps.now === undefined ? {} : { now: deps.now }), ...deps.signIns });
   }
 
   read(options: { readonly force?: boolean } = {}): Promise<DetectReading> {
@@ -70,6 +78,10 @@ export class Detector implements DetectorView {
     });
     this.#inFlight = job;
     return job;
+  }
+
+  signIns(options: { readonly force?: boolean } = {}): Promise<SignInsReading> {
+    return this.#signIns.read(options);
   }
 
   async #readFresh(now: Date): Promise<DetectReading> {
