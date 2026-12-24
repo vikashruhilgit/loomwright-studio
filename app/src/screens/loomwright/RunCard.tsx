@@ -9,6 +9,9 @@ import { openExternalUrl } from "../integrations/actions";
 import { safe } from "../settings/model";
 import { approvalCardLink } from "../approvals/LaneQuestionAnswer";
 import { PlanItems } from "./PlanRows";
+import { ItemBox, type ItemContext } from "./RequirementItems";
+import type { SharedItem } from "./requirement-groups";
+import "./requirements.css";
 import type { TabProps } from "./ProjectTabs";
 import { RunOpened } from "./RunDetails";
 import { EarlierTries } from "./lane-tries";
@@ -121,9 +124,32 @@ function CardPlan({ row, held, reads }: { readonly row: PlanRowView; readonly he
   );
 }
 
+/**
+ * D193: the items this run still holds, the same ones Requirements lists under it. An item whose lane has a row above is
+ * counted, not listed twice.
+ */
+function ItemsLeft({ run, items, lanes, ctx }: { readonly run: string; readonly items: readonly SharedItem[]; readonly lanes: readonly CardLane[]; readonly ctx: ItemContext }) {
+  const [open, setOpen] = useKept(`run-items-left:${run}`, true);
+  if (items.length === 0) return null;
+  const inLanes = new Set(lanes.flatMap((l) => (l.item === null ? [] : [itemKey(l.item)])));
+  const rest = items.filter((i) => !inLanes.has(itemKey(i.file?.path ?? i.key)));
+  const above = items.length - rest.length;
+  const words = `${items.length} ${items.length === 1 ? "item" : "items"} left${above === 0 ? "" : rest.length === 0 ? ", in the lanes above" : `: ${above} in the lanes above, ${rest.length} more here`}`;
+  if (rest.length === 0) return <p className="loomwright-quiet" data-testid="loomwright-run-items-left">{words}</p>;
+  return (
+    <>
+      <button type="button" className="loomwright-disclose" aria-expanded={open} data-testid="loomwright-run-items-left" onClick={() => setOpen(!open)}>
+        <Chevron />
+        {words}
+      </button>
+      {open ? <ItemBox label={`Items left in ${run}`} items={rest} ctx={ctx} brief /> : null}
+    </>
+  );
+}
+
 const STATE_BADGE = { running: { tone: "accent", words: "Running" }, parked: { tone: "attention", words: "Parked" }, stranded: { tone: "attention", words: "Stranded" } } as const;
 
-export function RunCard({ api, workspace, pollMs, card, plan, reads, open, toggle, linked }: { readonly api: TabProps["api"]; readonly workspace: number; readonly pollMs: number; readonly card: RunCardView; readonly plan: PlanRowView | undefined; readonly reads: PlanRunReads; readonly open: boolean; readonly toggle: () => void; readonly linked: boolean }) {
+export function RunCard({ api, workspace, pollMs, card, plan, reads, items, itemCtx, open, toggle, linked }: { readonly api: TabProps["api"]; readonly workspace: number; readonly pollMs: number; readonly card: RunCardView; readonly plan: PlanRowView | undefined; readonly reads: PlanRunReads; /** The items of the shared list this run holds. */ readonly items: readonly SharedItem[]; readonly itemCtx: ItemContext; readonly open: boolean; readonly toggle: () => void; readonly linked: boolean }) {
   const { run, state, lanes, needs } = card;
   const ref = useOpenedByLink<HTMLLIElement>(linked);
   const kind = state.kind === "parked" ? (state.run.stranded ? "stranded" : "parked") : cardRunning(card) ? "running" : "parked";
@@ -178,6 +204,7 @@ export function RunCard({ api, workspace, pollMs, card, plan, reads, open, toggl
         </ul>
       )}
       {rest === "" ? null : <p className="loomwright-quiet" data-testid="loomwright-automate-lanes-rest">{`${active.length === 0 ? "Lanes" : "Other lanes"}: ${rest}.`}</p>}
+      <ItemsLeft run={run.run_id} items={items} lanes={active.map((a) => a.lane)} ctx={itemCtx} />
       {plan === undefined ? null : <CardPlan row={plan} held={new Set(run.items.map((i) => itemKey(i.path)))} reads={reads} />}
       <button type="button" className="loomwright-disclose" aria-expanded={open} aria-controls={openedId} onClick={toggle} aria-label={`Items, speed and timeline of ${name}`}>
         <Chevron />

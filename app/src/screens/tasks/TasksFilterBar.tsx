@@ -38,7 +38,8 @@ export interface TasksFilterBarProps {
 interface ChipProps {
   readonly pressed: boolean;
   readonly label: string;
-  readonly count: number;
+  /** Absent when the filter has no one number to give (the Runs tab's All: it lists runs and items). */
+  readonly count?: number;
   readonly testId: string;
   /** A State chip's dot: the column's (`.tasks-dot[data-column]`), or `failed`. None on All and on every Kind chip. */
   readonly dot?: string;
@@ -49,7 +50,7 @@ interface ChipProps {
   readonly onPress: () => void;
 }
 
-/** A filter as a toggle button with its count: the Tasks board's, and the Loomwright Runs tab's (D188). */
+/** A filter as a toggle button with its count: the Tasks board's, and the Loomwright Runs and Requirements tabs' (D188, D193). */
 export function FilterChip({ pressed, label, count, testId, dot, group, alert, onPress }: ChipProps) {
   const empty = count === 0;
   return (
@@ -64,7 +65,13 @@ export function FilterChip({ pressed, label, count, testId, dot, group, alert, o
       data-testid={testId}
     >
       {dot === undefined || empty ? null : <span className="tasks-dot" data-column={dot} aria-hidden="true" />}
-      {label} <span className="tasks-chip-count">{count}</span>
+      {label}
+      {count === undefined ? null : (
+        <>
+          {" "}
+          <span className="tasks-chip-count">{count}</span>
+        </>
+      )}
     </button>
   );
 }
