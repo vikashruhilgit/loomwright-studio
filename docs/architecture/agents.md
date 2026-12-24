@@ -17,7 +17,7 @@ A charter is one JSON object. `validateCharter(input, {dataDir, homeDir?})` is t
 | `duties` | 1-20 duties, each a line of 1-300 characters or an entry `{text, jobs}` ([duty entries](#duty-entries)) |
 | `boundaries` | 0-20 lines, each 1-300 characters: prose guidance, not enforced |
 | `model` | 1-200 characters, no whitespace or control character (required: the kernel never picks one) |
-| `effort` | optional, 1-64 characters, no whitespace (recorded, not applied: the session manager has no effort option) |
+| `effort` | optional (D197: `low`, `medium`, `high`, `xhigh` or `max`; see [the effort setting](#the-effort-setting)) |
 | `permission_mode` | `default`, `acceptEdits`, `plan`, `dontAsk` or `auto` (never `bypassPermissions`) |
 | `tool_policy` | `{allowedTools, allowedBashPrefixes, never}`: up to 64 tool names and 64 Bash prefixes (the allowlist), and the enforced `never` list, distinct categories from `NEVER_CATEGORIES` |
 | `limits` | optional `{tokens_per_day?, sessions_at_once?, delegation_depth?}`, each a positive whole number |
@@ -221,6 +221,16 @@ Every route that names an id answers `400 agent_id_invalid` for an id that break
 - **Reserved.** Every other field (`permission_mode`, `tool_policy`, and any other name) is refused `409 reserved`: `Wright is not a crew member: set takes only model, effort, limits.tokens_per_day, limits.sessions_at_once, limits.delegation_depth or connectors for it; edit the rest in <dataDir>/config/agents/wright.json`. `show`, `rename`, `off` and `on` on `wright` stay `reserved` too.
 - **A fresh data dir.** The field and the value are checked before any file is touched, so a refused request never creates `wright.json`. A valid one creates it first, with Wright's default content, through the settings reader's exclusive create (as the brain's first message does), then sets the value on top. That default has no model, so it reads `model_unset`: as for a crew member, the first `set` may give it a model, while `effort`, a limit or `connectors` is refused `409 model_unset` until it has one. A valid `connectors` set on an absent file therefore leaves the default `wright.json` created, answers `409 model_unset`, appends no event, and the roster still reports `connectors: null` (pinned in `agents-connectors-grant.test.ts`).
 - **Who.** Only the owner's route changes Wright's settings. Its event names it, `by: "owner"`. No agent can: `kernel_agent_update` still refuses `wright` as `reserved` ([Wright's charter tools](#wrights-charter-tools)).
+
+### The effort setting
+
+`effort` is how hard the model works on each turn (D197): `low`, `medium`, `high`, `xhigh` or `max`, or unset for the model's own default. The session manager passes it to the Agent SDK's `effort` option on every start, continuation and resume that runs on the agent's own model, read from the settings file at that moment (`kernel/src/sessions/effort.ts`; probed in [p24](../evidence/p24-effort-option.md)). A session already running keeps its level.
+
+- **It goes with the model it was saved for.** A playbook's run is on the playbook's model, and the advise check on a held card is on the kernel's small one, so neither gets the agent's level. A run the owner starts from a page is on the Manager's own model and gets it, as does a Loomwright command or requirement chat that runs as Wright. Loomwright's lanes run outside the kernel and pick their own.
+- **A level the model doesn't take is never an error.** It is left out and the session runs at the model's default. The kernel knows what a model takes from the provider's model list, once the Settings or Team page has had it read (it never starts a read for this). With no list, or a model not on it, the level is sent and the CLI lowers or drops it.
+- **It says so.** Every start or resume with an effort saved records `session_effort` `{saved, sent, model, reason, checked}`: `sent` null with `not_a_level`, `model_takes_none` or `level_not_offered`; `checked: false` when no list named the model. The Team inspector shows the same next to the value ("not used: Haiku takes no effort level").
+- **Only the five levels are taken** by `set`, a new charter and Wright's update. A file that already holds another word still reads: its sessions run at the model's default, and the event and the inspector say why. An update from Wright on that member is refused until the word is fixed.
+- **An inherited `CLAUDE_CODE_EFFORT_LEVEL`** would beat the saved level, so a launch that sends one drops it.
 
 ### The connectors grant
 

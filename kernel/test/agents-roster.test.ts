@@ -197,6 +197,7 @@ describe("validateCharter (AC3)", () => {
       [{ model: "" }, "model"],
       [{ model: undefined }, "model"],
       [{ effort: "" }, "effort"],
+      [{ effort: "turbo" }, "effort"],
       [{ permission_mode: "bypassPermissions" }, "permission_mode"],
       [tp({ never: ["push_everything"] }), "tool_policy.never.0"],
       [tp({ never: ["git_push", "git_push"] }), "tool_policy.never"],
@@ -591,6 +592,11 @@ describe("studio agents set (AC5)", () => {
     const file = agentSettingsPath(env.dataDir, "mason");
     expect((await studio("agents", "set", "mason", "limits.sessions_at_once", "none")).stdout).toBe("studio: agent mason limits.sessions_at_once set to no limit (was 1)\n");
     expect((JSON.parse(readFileSync(file, "utf8")) as { limits: unknown }).limits).toEqual({ tokens_per_day: 200000 });
+    // D197: only the SDK's levels, and the refusal names them.
+    const turbo = await studio("agents", "set", "mason", "effort", "turbo");
+    expect(turbo.code).not.toBe(0);
+    expect(turbo.stderr).toContain("effort must be one of low, medium, high, xhigh, max, or none (the model's own default)");
+    expect(readAgentSettings(env.dataDir, "mason")).toMatchObject({ ok: true, settings: { effort: "high" } });
     expect((await studio("agents", "set", "mason", "effort", "none")).code).toBe(0);
     expect((await studio("agents", "set", "mason", "model", "claude-haiku-4-5")).code).toBe(0);
     expect((await studio("agents", "set", "mason", "permission_mode", "plan")).code).toBe(0);
@@ -845,6 +851,7 @@ describe("studio agents list | show (AC8)", () => {
       created_by: "owner",
       approval_id: null,
       model: "claude-sonnet-5",
+      effort: null,
       settings_error: null,
       tokens_today: 1600,
       tokens_per_day: 200000,

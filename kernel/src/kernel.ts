@@ -572,6 +572,8 @@ export async function startKernel(options: KernelOptions = {}, deps: KernelDeps 
           const marker = await startRunStep(store, request, now());
           return { step: marker.step, denyText: runStepDenyText(marker) };
         },
+        // D197: which effort levels a session's model takes, from the model list already read (none read: the CLI decides).
+        effortLevelsOf: (provider, model) => detector.effortLevelsOf?.(provider, model),
         // The console's session output log (a no-op until phase 5 item 03 fills it in).
         onOutput: (sessionId, message) => recordSessionOutput(store, sessionId, message),
         // The owner's pause refuses every start and resume first (it never stops a running session).
@@ -635,11 +637,11 @@ export async function startKernel(options: KernelOptions = {}, deps: KernelDeps 
       // use the manager's lane command env and stop.
       runAuthProviderId: () => manager.runAuthProviderId,
       lanes: { laneCommandEnv: (id) => manager.laneCommandEnv(id), stopSession: (id, options) => manager.stopSession(id, options ?? {}) },
-      // Wright's own model and permission mode (the owner's settings), read at each cockpit command start.
+      // Wright's own model, effort and permission mode (the owner's settings), read at each cockpit command start.
       wrightSettings: () => {
         try {
           const r = readAgentSettings(dataDir, WRIGHT_ID);
-          return r.ok ? { model: r.settings.model, permissionMode: r.settings.permissionMode } : undefined;
+          return r.ok ? { model: r.settings.model, effort: r.settings.effort, permissionMode: r.settings.permissionMode } : undefined;
         } catch {
           return undefined;
         }

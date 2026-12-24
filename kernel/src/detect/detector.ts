@@ -22,6 +22,8 @@ export interface DetectReading {
 /** What a route sees: reads only. */
 export interface DetectorView {
   read(options?: { readonly force?: boolean }): Promise<DetectReading>;
+  /** D197: the levels `model` takes on `providerId`, from the longest list read so far; `undefined` when it is not in one. Starts no read. */
+  effortLevelsOf?(providerId: string, model: string): readonly string[] | undefined;
 }
 
 export const DETECT_TTL_MS = 10 * 60_000;
@@ -45,6 +47,10 @@ export class Detector implements DetectorView {
   constructor(sources: () => readonly ModelSource[], deps: DetectorDeps = {}) {
     this.#sources = sources;
     this.#deps = deps;
+  }
+
+  effortLevelsOf(providerId: string, model: string): readonly string[] | undefined {
+    return this.#cache.get(providerId)?.rows.find((m) => m.value === model || m.resolved === model)?.effort;
   }
 
   read(options: { readonly force?: boolean } = {}): Promise<DetectReading> {

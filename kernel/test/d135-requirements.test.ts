@@ -245,7 +245,7 @@ function env(over: Partial<CockpitActionDeps> = {}, c: ResolvedCockpitContract =
     now: () => T0,
     targetOf: (id) => (id === ws ? ({ workspace: { id: ws, path: checkout, repo: "acme/widgets" }, installPath: install, contract: c } satisfies CockpitTarget) : { error: "workspace_unknown", message: "no such saved workspace" }),
     sessions: fake.sessions,
-    wrightSettings: () => ({ model: "claude-test-model", permissionMode: "default" }),
+    wrightSettings: () => ({ model: "claude-test-model", effort: "medium", permissionMode: "default" }),
     killSwitchEngaged: () => false,
     ...over,
   };
@@ -263,7 +263,7 @@ describe("starting a conversation", () => {
     expect(params.prompt).toBe('/loomwright:product-owner feature: "Let staff \\"swap\\" shifts" --brainstorm');
     const decl = cockpitActionsOf(contract()).find((a) => a.name === "product-owner")!.declaration!;
     expect(params.policy).toEqual(publishHeld(cockpitStartPolicy(decl, [BRAINSTORM_FLAG]).policy));
-    expect(params).toMatchObject({ agent: "wright", model: "claude-test-model", permissionMode: "default", cwd: checkout, authUse: "run" });
+    expect(params).toMatchObject({ agent: "wright", model: "claude-test-model", effort: "medium", permissionMode: "default", cwd: checkout, authUse: "run" });
     expect(params.claimHolder).toMatch(/^loomwright@/);
     expect(params.continueFrom).toBeUndefined();
     expect(params.policy.allowedTools).toContain("AskUserQuestion");
@@ -422,7 +422,7 @@ describe("the routes", () => {
       registerLoomwrightCockpit(store, {
         now: () => T0,
         sessions: fake.sessions,
-        wrightSettings: () => ({ model: "claude-test-model", permissionMode: "default" }),
+        wrightSettings: () => ({ model: "claude-test-model", effort: "medium", permissionMode: "default" }),
         baseEnv: {},
         homeDir: () => tmp,
         resolveInstall: (): ReportInstall => ({ installPath: install, contract: lwContract }),

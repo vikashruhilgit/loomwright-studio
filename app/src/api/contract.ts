@@ -1059,6 +1059,8 @@ export interface RosterEntry {
   readonly created_by: string | null;
   readonly approval_id: number | null;
   readonly model: string | null;
+  /** D197: the saved effort level; null when none is set (or the file does not read ok). Optional: a kernel before D197 sends none, read as not reported. */
+  readonly effort?: string | null;
   readonly settings_error: string | null;
   readonly tokens_today: number;
   readonly tokens_per_day: number | null;

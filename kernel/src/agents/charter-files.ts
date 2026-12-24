@@ -31,6 +31,7 @@ import { CONNECTOR_KINDS } from "../integrations/types.js";
 import type { ConnectorKind } from "../integrations/types.js";
 import { NO_REF, appendEvent, errorMessage } from "../loop/internal.js";
 import { isInsidePath, isProtectedPath, protectedFolderRefusal } from "../protected-paths.js";
+import { EFFORT_LEVELS } from "../sessions/effort.js";
 import { NEVER_CATEGORIES } from "../sessions/policy.js";
 import type { NeverCategory } from "../sessions/policy.js";
 import type { AllowedPermissionMode } from "../sessions/types.js";
@@ -202,9 +203,6 @@ export const displayNameSchema = line(MAX_DISPLAY_NAME);
 /** The model rule, shared with `studio agents set`. */
 export const modelSchema = token(200);
 
-/** The effort rule, shared with `studio agents set`. */
-export const effortSchema = token(64);
-
 const personaSchema = z
   .string()
   .min(1)
@@ -242,7 +240,8 @@ const charterSchema = z
     duties: z.array(z.union([line(MAX_PROSE_LINE), dutyEntrySchema])).min(1).max(MAX_PROSE_ITEMS),
     boundaries: z.array(line(MAX_PROSE_LINE)).max(MAX_PROSE_ITEMS),
     model: modelSchema,
-    effort: effortSchema.optional(),
+    // D197: one of the SDK's levels, so a charter never holds one its sessions can't use.
+    effort: z.enum(EFFORT_LEVELS).optional(),
     permission_mode: z.enum(CHARTER_PERMISSION_MODES as [AllowedPermissionMode, ...AllowedPermissionMode[]]),
     tool_policy: z
       .object({

@@ -261,6 +261,12 @@ export interface StartSessionParams {
   readonly prompt: string;
   /** Required, no default: the CLI's default model is Opus (Q1). */
   readonly model: string;
+  /**
+   * The agent's saved effort (D197, `effort.ts`), as its settings file holds it: sent to the SDK when it is a level the
+   * session's model takes, else left out and said so in the `session_effort` event. Absent or null ⇒ the model's own
+   * default. A caller passes it only for a session on the agent's own model, never for a playbook's.
+   */
+  readonly effort?: string | null;
   /** Required, no default (Q5). `bypassPermissions` is refused at runtime too. */
   readonly permissionMode: AllowedPermissionMode;
   readonly cwd: string;
@@ -351,6 +357,8 @@ export interface StartSessionParams {
 }
 
 export interface ResumeSessionParams {
+  /** The agent's saved effort now, as at a start (`StartSessionParams.effort`): a resume does not remember the earlier level. */
+  readonly effort?: string | null;
   /** Defaults to `DEFAULT_RESUME_PROMPT`. */
   readonly prompt?: string;
   readonly permissionMode: AllowedPermissionMode;
@@ -847,6 +855,8 @@ export interface SessionManagerOptions {
    * `ToolPolicy` (which lists e.g. `mcp__kernel__kernel_task_create`).
    */
   readonly mcpServers?: (ctx: McpServersContext) => Record<string, McpServerConfig>;
+  /** D197: the effort levels provider `providerId`'s model list says `model` takes; `undefined` when it does not say. Never starts a read. */
+  readonly effortLevelsOf?: (providerId: string, model: string) => readonly string[] | undefined;
   /**
    * The pre-hold check for a call to a tool in `ALWAYS_HELD_TOOLS` (phase 3
    * item 07, `docs/architecture/approvals.md`). Asked by the gate only after
