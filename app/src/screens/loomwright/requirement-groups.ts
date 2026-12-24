@@ -12,7 +12,7 @@ import { type ItemRow, itemLists, rowMatches } from "./requirement-items";
 
 export type ItemGroup = "todo" | "drafts" | "parked" | "done" | "notes";
 /** Where an item still to do stands. */
-export type TodoPlace = "ready" | "blocked" | "in_run";
+export type TodoPlace = "ready" | "queued" | "blocked" | "in_run";
 
 /** The quick filter, in order; To do opens first. */
 export const ITEM_GROUPS: readonly { readonly id: ItemGroup; readonly label: string }[] = Object.freeze([
@@ -46,11 +46,11 @@ export interface SharedItem extends ItemRow {
 
 export interface SharedItems {
   readonly all: readonly SharedItem[];
-  /** The live run that takes added items now, or null. */
+  /** The running run that takes added items now (the kernel's word, D194), or null. */
   readonly liveRun: string | null;
 }
 
-export type ItemFiles = Pick<RequirementsResponse, "requirements" | "plans" | "proposed" | "drafts"> & { readonly meta?: RequirementsResponse["meta"] };
+export type ItemFiles = Pick<RequirementsResponse, "requirements" | "plans" | "proposed" | "drafts"> & Partial<Pick<RequirementsResponse, "meta" | "start" | "waiting">>;
 
 const folderOf = (key: string): string => (key.includes("/") ? key.slice(0, key.indexOf("/")) : "");
 
@@ -105,7 +105,8 @@ export function liveRunOf(lanes: readonly Pick<LaneRunView, "parent_run_id" | "s
  */
 export function sharedItems(files: ItemFiles, board: Extract<BacklogView, { kind: "ok" }> | null, lanes: readonly Pick<LaneRunView, "parent_run_id" | "settled">[]): SharedItems {
   const lists = itemLists(files, board);
-  const liveRun = liveRunOf(lanes);
+  const liveRun = files.start === undefined ? liveRunOf(lanes) : files.start?.how === "join" ? files.start.run_id : null;
+  const waiting = new Set((files.waiting ?? []).map((w) => w.path));
   const branchMode = files.meta != null;
   const ticks = new Set([...files.plans, ...files.drafts].flatMap((f) => (f.plan_items ?? []).filter((i) => i.checked).map((i) => i.path)));
   const item = (row: ItemRow): SharedItem => {
@@ -123,6 +124,8 @@ export function sharedItems(files: ItemFiles, board: Extract<BacklogView, { kind
     }
     if (state === "parked") return { ...base, group: "parked", why: parkedReason(row.board?.evidence ?? "") };
     if (row.key.startsWith("proposed/") || state === "proposed" || state === "follow_up") return { ...base, group: "drafts" };
+    // D194: a queued run holds it, so it is neither ready (a second start would run it twice) nor held back.
+    if (row.file !== null && waiting.has(row.file.path)) return { ...base, group: "todo", place: "queued" };
     const why = blockedWhy(row, state, held === "ticked" || !open, liveRun, branchMode) ?? (state !== null && !OPEN_WORDS.has(state) ? `Loomwright calls it "${stateWords(state)}".` : null);
     const named = facts?.built_by ?? null;
     const candidates = row.board?.candidates ?? [];
@@ -136,6 +139,9 @@ export function sharedItems(files: ItemFiles, board: Extract<BacklogView, { kind
 export function itemMatches(terms: readonly string[], i: SharedItem): boolean {
   return rowMatches(terms, i) || matchesSearch(terms, i.file?.title, i.key, i.why, i.run, i.state === null ? null : stateWords(i.state), i.file?.facts?.draft?.item_title, i.board?.evidence);
 }
+
+/** Whether ticking a folder ticks `i`: one that looks built is left for the owner to tick. */
+export const tickedWithFolder = (i: SharedItem): boolean => i.built === null;
 
 /** The items of one place still to do. */
 export const placed = (items: readonly SharedItem[], place: TodoPlace): readonly SharedItem[] => items.filter((i) => i.place === place);
@@ -157,11 +163,15 @@ export const itemCount = (n: number): string => `${n} ${n === 1 ? "item" : "item
 /** An item's title as its file gives it, without markdown's code ticks, else its name. */
 export const itemTitle = (i: Pick<ItemRow, "file" | "key">): string => (i.file === null ? i.key : i.file.title.replace(/^Dismissed findings?(?: below the tracking threshold)?:\s*/i, "").replace(/`([^`]+)`/g, "$1"));
 
-/** The warning on an item that looks built: its evidence, and the way to be sure. Never "done". */
-export function builtWords(sign: BuiltSign): string {
+/** The warning on an item that looks built, after its PRs, which the row links: the evidence and what it means. Never "done". */
+export function builtWords(how: BuiltSign["how"]): string {
+  return how === "named" ? " is merged and says it builds this, so a run may find nothing left to do." : " might have built this: only a branch name or title matches.";
+}
+
+/** What "Check it" puts in the conversation's first message, for the owner to read, change and send. */
+export function builtQuestion(sign: BuiltSign): string {
   const prs = sign.prs.map((n) => `PR ${n}`).join(", ");
-  const says = sign.how === "named" ? `${prs} is merged and says it builds this.` : `Loomwright lists ${prs} as a possible match, by its branch name or title only.`;
-  return `${says} Run /backlog --verify in Loomwright to be sure before you start it.`;
+  return `Is this already built? ${prs} may have built it. Compare the code on the main branch with what this requirement asks for, and tell me what is done and what is still missing. Don't change or publish anything yet.`;
 }
 
 // ---- An item in a run ------------------------------------------------------------------------------------------------
