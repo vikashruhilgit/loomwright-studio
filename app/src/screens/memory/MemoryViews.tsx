@@ -413,10 +413,12 @@ interface EditorProps {
   readonly textareaRef: Ref<HTMLTextAreaElement>;
   readonly onChange: (text: string) => void;
   readonly onCancel: () => void;
+  /** The breadcrumb: up to the file, keeping a changed edit for later. */
+  readonly onUp: () => void;
   readonly onSave: () => void;
 }
 
-export function MemoryEditor({ draft, dataDir, home, version, saving, offline, saveError, textareaRef, onChange, onCancel, onSave }: EditorProps) {
+export function MemoryEditor({ draft, dataDir, home, version, saving, offline, saveError, textareaRef, onChange, onCancel, onUp, onSave }: EditorProps) {
   const dirty = isDirty(draft);
   const hunks = useMemo(() => lineDiff(draft.baseText, draft.text), [draft.baseText, draft.text]);
   const name = printable(fileName(draft.path));
@@ -424,7 +426,7 @@ export function MemoryEditor({ draft, dataDir, home, version, saving, offline, s
     <div className="memory-edit" data-testid={IDS.editor} data-path={draft.path}>
       <div className="memory-scroll">
         <div className="memory-pad memory-tight">
-          <Crumb className="memory-crumb" glyphClassName="memory-glyph" parent={name} current="Edit" onBack={onCancel} />
+          <Crumb className="memory-crumb" parent={name} current="Edit" onBack={onUp} />
           <div className="memory-head">
             <h2 className="memory-h">Edit {printable(draft.path)}</h2>
             <Badge>
@@ -508,7 +510,7 @@ export function ConflictView({ draft, conflict, openedAt, offline, now, onBack, 
       </div>
       <div className="memory-scroll">
         <div className="memory-pad memory-tight">
-          <Crumb className="memory-crumb" glyphClassName="memory-glyph" parent="Edit" current={path} onBack={onBack} testId={IDS.backToEditing} />
+          <Crumb className="memory-crumb" parent="Edit" current={path} onBack={onBack} testId={IDS.backToEditing} />
           <div className="memory-head">
             <h2 className="memory-h">Changed since you opened it</h2>
             <Badge tone="attention">not saved</Badge>

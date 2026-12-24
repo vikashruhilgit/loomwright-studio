@@ -24,6 +24,7 @@ import { focusLost } from "../chat/model";
 import type { WriteOutcome } from "../chat/model";
 import { type PlaybookActions, PlaybookCrumb, SetBy } from "./parts";
 import { PLAYBOOKS_TEST_IDS as IDS, DRAFT_AGAIN_TEXT, LIVE_EXPLANATION, NOT_SET, dedupeText, isOn, limitText, safe, safeBlock, valueOrNotSet, wentOffline } from "./model";
+import { useDraft, useKept } from "../../shell/navigation";
 
 /** What a read-only field says about changing it. */
 export const READ_ONLY_HINT = "Change this with Edit in English";
@@ -66,6 +67,17 @@ function rowsOf(playbook: PlaybookListing): readonly EditRow[] {
   ];
 }
 
+/** What is typed in this playbook's field editors and not set yet, each under its own field. */
+type Typed = Readonly<Partial<Record<KernelPolicyField, string>>>;
+const NOTHING_TYPED: Typed = Object.freeze({});
+
+/** `typed` without `field`'s words; the shared empty value once none are left, which is what forgets the draft. */
+function withoutField(typed: Typed, field: KernelPolicyField): Typed {
+  if (typed[field] === undefined) return typed;
+  const { [field]: _gone, ...rest } = typed;
+  return Object.keys(rest).length === 0 ? NOTHING_TYPED : rest;
+}
+
 interface FieldNote {
   readonly field: KernelPolicyField;
   readonly tone: "danger" | "ok";
@@ -81,7 +93,9 @@ function savedText(label: string, answer: PlaybookChangeResponse, wasOn: boolean
 }
 
 export function PlaybookEdit({ playbook, actions, onSet, onBack }: PlaybookEditProps) {
-  const [editing, setEditing] = useState<KernelPolicyField | null>(null);
+  const [editing, setEditing] = useKept<KernelPolicyField | null>(`playbook-edit:${playbook.id}:field`, null);
+  // The words outlive the step and the open editor: only Cancel or an accepted Set of their own field forgets them.
+  const [typed, setTyped] = useDraft<Typed>(`playbook-edit:${playbook.id}:typed`, NOTHING_TYPED);
   const [note, setNote] = useState<FieldNote | null>(null);
   const [busy, setBusy] = useState<KernelPolicyField | null>(null);
   // The row whose Set of `live` is waiting on the owner's confirm; nothing is sent while it is.
@@ -121,12 +135,15 @@ export function PlaybookEdit({ playbook, actions, onSet, onBack }: PlaybookEditP
     }
     setNote({ field: row.field, tone: "ok", text: savedText(row.label, outcome.body, on) });
     focusAfter.current = row.field;
+    // Words typed since (the owner left, came back and went on) are not the ones this Set sent.
+    setTyped((now) => (now[row.field] === value ? withoutField(now, row.field) : now));
     setEditing(null);
   };
 
   const cancel = (field: KernelPolicyField): void => {
     focusAfter.current = field;
     setNote((current) => (current?.field === field ? null : current));
+    setTyped((now) => withoutField(now, field));
     setEditing(null);
   };
 
@@ -175,7 +192,7 @@ export function PlaybookEdit({ playbook, actions, onSet, onBack }: PlaybookEditP
                 <dt>{row.label}</dt>
                 <dd>
                   {editing === row.field ? (
-                    <PolicyEditor row={row} busy={busy === row.field} held={busy !== null} onConfirm={(value) => {
+                    <PolicyEditor row={row} typed={typed[row.field]} onTyped={(value) => setTyped((now) => ({ ...now, [row.field]: value }))} busy={busy === row.field} held={busy !== null} onConfirm={(value) => {
                         // A held editor still submits: no second dialog while a Set is in flight (confirm's own guard would drop its Set).
                         if (row.field === "mode" && value === "live") {
                           if (busy === null && !sending.current) setLiveAsk(row);

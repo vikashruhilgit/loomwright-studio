@@ -42,6 +42,7 @@ import {
   uncheckedWords,
 } from "./model";
 import type { TabProps } from "./ProjectTabs";
+import { useKept } from "../../shell/navigation";
 
 const NONE = "This Loomwright declares no other project reports. Backlog and Cleanup already have their own tabs; this one is for any other report about the project.";
 const INTRO = "The numbers below are counts from this project's readings. They do not change anything.";
@@ -124,7 +125,7 @@ export function InsightsTab({ api, data, workspace, pollMs, reload, query = "" }
     return matchesSearch(terms, report.report, report.status, report.reason, haystack(report.report, body));
   });
   const omitted = terms.length === 0 ? insightOmitted(data.reports) : null;
-  const [full, setFull] = useState(false);
+  const [full, setFull] = useKept(`insights:${workspace}:full`, false);
   const openRef = useRef<HTMLButtonElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
   const skipFocus = useRef(true);

@@ -27,6 +27,7 @@ import { readPendingApprovals, readRequirements, startRequirementThread } from "
 import { workspaceLink } from "./route";
 import "./requirements.css";
 import { Loading, SkeletonLines } from "../../components/Loader/Loader";
+import { useDraft, useKept } from "../../shell/navigation";
 
 /** A conversation's state in the list, from its last turn and its pending cards. */
 export function threadState(t: RequirementThreadSummary, waiting: boolean): { readonly words: string; readonly tone: BadgeTone } {
@@ -76,8 +77,14 @@ export function threadLink(workspace: number, thread: number): string {
 
 /** The New requirement / Discuss form: the owner's words, the brainstorm switch, Start. */
 function NewRequirement({ api, workspace, refines, onCancel, onStarted }: { readonly api: StudioBridge; readonly workspace: number; readonly refines: RequirementFile | null; readonly onCancel: () => void; readonly onStarted: (thread: number) => void }) {
-  const [text, setText] = useState("");
-  const [brainstorm, setBrainstorm] = useState(true);
+  const key = `new-requirement:${workspace}:${refines?.path ?? ""}`;
+  const [text, setText] = useDraft(key, "");
+  const [brainstorm, setBrainstorm] = useDraft(`${key}:brainstorm`, true);
+  /** Sent or cancelled: nothing is left half-written. */
+  const forget = (): void => {
+    setText("");
+    setBrainstorm(true);
+  };
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const textId = useId();
@@ -88,8 +95,10 @@ function NewRequirement({ api, workspace, refines, onCancel, onStarted }: { read
     setProblem(null);
     void startRequirementThread(api, workspace, { text: words, brainstorm, ...(refines === null ? {} : { refines: refines.path }) }).then((r) => {
       setBusy(false);
-      if (r.kind === "ok") onStarted(r.body.thread);
-      else setProblem(replyProblem("POST /loomwright/workspaces/:id/requirements/threads", r));
+      if (r.kind === "ok") {
+        forget();
+        onStarted(r.body.thread);
+      } else setProblem(replyProblem("POST /loomwright/workspaces/:id/requirements/threads", r));
     });
   };
   return (
@@ -124,7 +133,10 @@ function NewRequirement({ api, workspace, refines, onCancel, onStarted }: { read
             e.preventDefault();
             start();
           }
-          if (e.key === "Escape") onCancel();
+          if (e.key === "Escape") {
+            forget();
+            onCancel();
+          }
         }}
         disabled={busy}
         data-testid="lw-req-new-text"
@@ -148,7 +160,10 @@ function NewRequirement({ api, workspace, refines, onCancel, onStarted }: { read
         <Button type="submit" variant="primary" loading={busy} disabled={text.trim() === ""} kbd="⌘⏎" data-testid="lw-req-start">
           Start the conversation
         </Button>
-        <Button variant="ghost" onClick={onCancel} disabled={busy}>
+        <Button variant="ghost" onClick={() => {
+            forget();
+            onCancel();
+          }} disabled={busy}>
           Cancel
         </Button>
       </div>
@@ -215,10 +230,10 @@ function StaleRuns({ runs }: { readonly runs: readonly StaleRun[] }) {
 function RequirementsList({ api, workspace, data: project, pollMs, query = "" }: TabProps) {
   const polled = usePolledRead(`requirements:${workspace}`, () => readRequirements(api, workspace), (b) => b.threads.some((t) => t.last_turn === "running"), pollMs);
   const approvals = usePolledRead(`requirements-cards:${workspace}`, () => readPendingApprovals(api), () => polled.read.lastOk?.threads.some((t) => t.last_turn === "running") === true, pollMs);
-  const [form, setForm] = useState<{ readonly refines: RequirementFile | null } | null>(null);
-  const [picked, setPicked] = useState(FILTER_UNSETTLED);
+  const [form, setForm] = useKept<{ readonly refines: RequirementFile | null } | null>(`requirements:${workspace}:form`, null);
+  const [picked, setPicked] = useKept(`requirements:${workspace}:filter`, FILTER_UNSETTLED);
   // The Proposed fold: the owner's own click, else open only when every row on show is in it.
-  const [proposedPick, setProposedPick] = useState<boolean | null>(null);
+  const [proposedPick, setProposedPick] = useKept<boolean | null>(`requirements:${workspace}:proposed`, null);
   const body = project.bodies.backlog;
   const data: RequirementsResponse | undefined = polled.read.lastOk;
   const board = useMemo(() => readBacklog(body), [body]);
@@ -365,6 +380,7 @@ function RequirementsList({ api, workspace, data: project, pollMs, query = "" }:
       )}
       <ItemTable
         key={`requirements:${filter}`}
+        scope={`requirements:${filter}`}
         label="Requirements"
         rows={requirements.rows}
         total={requirements.total}
@@ -381,7 +397,7 @@ function RequirementsList({ api, workspace, data: project, pollMs, query = "" }:
         >
           {`Proposed (${proposed.rows.length === proposed.total ? proposed.total : `${proposed.rows.length} of ${proposed.total}`})`}
         </summary>
-        <ItemTable key={`proposed:${filter}`} label="Proposed" rows={proposed.rows} total={proposed.total} empty={emptyWords(proposed, searching, "No proposed items.", "proposed item")} ctx={withDiscuss} />
+        <ItemTable key={`proposed:${filter}`} scope={`proposed:${filter}`} label="Proposed" rows={proposed.rows} total={proposed.total} empty={emptyWords(proposed, searching, "No proposed items.", "proposed item")} ctx={withDiscuss} />
       </details>
       <details className="lw-req-more" data-testid="lw-req-plans">
         <summary>{`Plans (${plans.length})`}</summary>

@@ -21,6 +21,7 @@ import { Note, ReadNote } from "./parts";
 import { MAX_REQUIREMENT_TEXT, RequirementPreview } from "./RequirementPreview";
 import { closeRequirementThread, readPendingApprovals, readRequirementThread, replyRequirementThread, stopRequirementTurn } from "./requirements-api";
 import { workspaceLink } from "./route";
+import { navigation, useDraft, useGoneAfterReturn, useKept } from "../../shell/navigation";
 
 /** The agent the conversation's sessions run as (the cockpit's run agent). */
 export const REQUIREMENT_AGENT = "wright";
@@ -82,7 +83,7 @@ function Turn({ turn }: { readonly turn: RequirementTurn }) {
 }
 
 function ThreadFile({ api, workspace, file }: { readonly api: StudioBridge; readonly workspace: number; readonly file: RequirementThreadFile }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useKept(`requirement-file:${workspace}:${file.path}`, false);
   const previewId = useId();
   return (
     <li className="lw-req-file" data-testid="lw-req-thread-file" data-path={file.path} data-published={file.published ? "true" : "false"}>
@@ -110,7 +111,7 @@ function ThreadFile({ api, workspace, file }: { readonly api: StudioBridge; read
 
 /** The reply box: the owner's words, Send (⌘⏎), and Stop while a turn runs. */
 function ReplyBox({ api, thread, running, liveSession, onSent }: { readonly api: StudioBridge; readonly thread: number; readonly running: boolean; readonly liveSession: number | null; readonly onSent: () => void }) {
-  const [text, setText] = useState("");
+  const [text, setText] = useDraft(`requirement-reply:${thread}`, "");
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const id = useId();
@@ -122,7 +123,8 @@ function ReplyBox({ api, thread, running, liveSession, onSent }: { readonly api:
     void replyRequirementThread(api, thread, words).then((r) => {
       setBusy(false);
       if (r.kind === "ok") {
-        setText("");
+        // Only what was sent: words written meanwhile are the next message.
+        setText((now) => (now.trim() === words ? "" : now));
         onSent();
       } else setProblem(replyProblem("POST /loomwright/requirement-threads/:id/turns", r));
     });
@@ -198,15 +200,25 @@ export function RequirementThread({ api, workspace, thread, pollMs }: { readonly
   useEffect(() => {
     end.current?.scrollIntoView?.({ block: "nearest" });
   }, [turns, lastStatus]);
-  const back = workspaceLink(workspace, "requirements");
+  const parent = workspaceLink(workspace, "requirements");
+  // D191: Back or Forward to a conversation the kernel no longer has lands on Requirements, and says so.
+  const missing = data === undefined && polled.read.latest?.kind === "refused" && polled.read.latest.status === 404;
+  useGoneAfterReturn(data !== undefined ? "here" : missing ? "gone" : "reading", () => navigation.fallBack(parent, "That conversation is no longer there, so this is the project's Requirements."));
+  // What this page is part of; the window's own Back control says where Back goes.
+  const trail = (
+    <nav className="lw-req-trail" aria-label="Breadcrumb">
+      <a className="lw-req-back" href={parent}>
+        Requirements
+      </a>
+      <span aria-hidden="true">/</span>
+      <span aria-current="page">Conversation</span>
+    </nav>
+  );
   if (data === undefined) {
     const latest = polled.read.latest;
     return (
       <div className="loomwright-area lw-req" data-testid="lw-req-thread-view">
-        <a className="lw-req-back" href={back}>
-          <Icon name="back" className="lw-req-glyph" />
-          Requirements
-        </a>
+        {trail}
         <ReadNote testId="lw-req-thread-state" latest={latest} reading="Reading the conversation…" failed="The conversation can't be read" route="GET /loomwright/requirement-threads/:id" shape="text" onRetry={polled.reload} />
       </div>
     );
@@ -230,10 +242,7 @@ export function RequirementThread({ api, workspace, thread, pollMs }: { readonly
   };
   return (
     <div className="loomwright-area lw-req lw-req-conv" data-testid="lw-req-thread-view" data-thread={t.id}>
-      <a className="lw-req-back" href={back}>
-        <Icon name="back" className="lw-req-glyph" />
-        Requirements
-      </a>
+      {trail}
       <header className="lw-req-conv-head">
         <div className="lw-req-head-text">
           <h3 className="lw-req-conv-title" data-testid="lw-req-thread-title">

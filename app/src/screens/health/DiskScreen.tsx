@@ -12,7 +12,6 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { ApiResult, DiskAction, DiskCleanRecord, DiskCleanResponse, DiskResponse, DiskRow, DiskSection, HealthReading, HealthResponse, StudioBridge } from "../../api/contract";
 import { Badge } from "../../components/Badge/Badge";
 import { Button } from "../../components/Button/Button";
-import { Icon } from "../../components/icons";
 import { ClippedValue } from "../../components/CopyValue/CopyValue";
 import { formatHomePath } from "../../shell/home-path";
 import { useHomeDir } from "../../shell/useHomeDir";
@@ -369,12 +368,13 @@ export function DiskScreen({ api, pollMs, now = Date.now }: DiskScreenProps) {
   const nowMs = now();
   return (
     <div className="health disk" data-testid={IDS.screen}>
-      <div className="health-tbar">
+      <nav className="health-tbar disk-trail" aria-label="Breadcrumb">
         <a className="disk-back" href="#/health" data-testid={IDS.back}>
-          <Icon name="back" className="disk-back-glyph" />
           System health
         </a>
-      </div>
+        <span aria-hidden="true">/</span>
+        <span aria-current="page">Disk</span>
+      </nav>
       {problem === undefined ? null : (
         <p className="health-problem" role="alert" data-testid={IDS.problem}>
           {data === undefined ? problem : `${problem} The sections below are the last ones read.`}

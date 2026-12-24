@@ -532,16 +532,28 @@ describe("the tree", () => {
 // ---- AC7: edit and save ----------------------------------------------------------------------------------------------
 
 describe("edit and save", () => {
-  it("draws the editor's crumb as the shared crumb '‹ lessons.md / Edit': one button named 'Back to lessons.md' that cancels the edit", async () => {
+  it("draws the editor's crumb as the shared crumb 'lessons.md / Edit': one button named 'lessons.md' that goes up to the file", async () => {
     await start();
     await openEditor();
-    const back = screen.getByRole("button", { name: "Back to lessons.md" });
-    expect(back.querySelector("svg")?.getAttribute("aria-hidden"), "the shared crumb's chevron").toBe("true");
+    const back = screen.getByRole("button", { name: "lessons.md" });
+    expect(back.querySelector("svg"), "the chevron is the title bar's Back alone (D191)").toBeNull();
     const crumb = back.parentElement as HTMLElement;
     expect(crumb.className).toBe("memory-crumb");
     expect(crumb.textContent).toBe("lessons.md/Edit");
     fireEvent.click(back);
     await screen.findByTestId(IDS.fileView);
+  });
+
+  it("going up by the crumb with a changed edit keeps it: the file says so, and Edit opens it again; Cancel is what drops it", async () => {
+    await start();
+    await openEditor();
+    fireEvent.change(textarea(), { target: { value: MINE } });
+    fireEvent.click(screen.getByRole("button", { name: "lessons.md" }));
+    await screen.findByTestId(IDS.fileView);
+    expect(screen.getByTestId("memory-edit-aside").textContent).toContain("unsaved edit");
+    fireEvent.click(screen.getByTestId(IDS.edit));
+    await screen.findByTestId(IDS.editor);
+    expect(textarea().value).toBe(MINE);
   });
 
   it("Edit opens a textarea holding the text, labelled 'Contents of <path>', and a Changes inspector with a DiffView; Save is off until the text differs", async () => {
@@ -724,11 +736,11 @@ describe("the conflict", () => {
     expect(textarea().value).toBe(MINE);
   });
 
-  it("draws the shared crumb '‹ Edit / mason/lessons.md': one button named 'Back to Edit', with the chevron and no word 'Back'", async () => {
+  it("draws the shared crumb 'Edit / mason/lessons.md': one button named 'Edit'", async () => {
     await conflict();
-    const back = screen.getByRole("button", { name: "Back to Edit" });
+    const back = screen.getByRole("button", { name: "Edit" });
     expect(back.getAttribute("data-testid")).toBe(IDS.backToEditing);
-    expect(back.querySelector("svg")?.getAttribute("aria-hidden"), "the shared crumb's chevron").toBe("true");
+    expect(back.querySelector("svg"), "the chevron is the title bar's Back alone (D191)").toBeNull();
     const crumb = back.parentElement as HTMLElement;
     expect(crumb.className).toBe("memory-crumb");
     expect(crumb.textContent).toBe(`Edit/${PATH}`);

@@ -14,7 +14,8 @@
 //   The kernel checks it against the file on disk. A `409` is a conflict (both versions are
 //   shown, nothing was written); any other refusal, and a save nobody answered, keep the draft
 //   and say it was not saved, naming the code. Nothing shown changes before the kernel answers.
-// - The draft is this component's state, so no refetch, feed event or outage replaces it. A
+// - The draft is kept by file for the window's lifetime (D191), so no refetch, feed event, outage or trip to another
+//   screen replaces it. A
 //   file view that is not being edited reads its file again when the feed says memory changed;
 //   an editor never does.
 // - Delete (D52): only an agent's skill file (`<agent>/skills/<file>.md`) has Delete. It asks first (a confirm
@@ -96,6 +97,9 @@ import {
 import type { MemoryDraft, Refusal } from "./model";
 import { ConflictView, FileView, MemoryEditor, MemoryEmpty, MemoryFailure, MemoryFrame, MemoryLoading, MemoryOverview, MemoryTree } from "./MemoryViews";
 import type { MemoryState } from "./MemoryViews";
+import { navigation, useDraft, useKept, usePlaceName } from "../../shell/navigation";
+
+const NO_EDITS: ReadonlyMap<string, MemoryDraft> = new Map();
 
 // ---- reading and writing ------------------------------------------------------------------------------------
 
@@ -147,10 +151,31 @@ export function MemoryScreen({ api, registry = commandRegistry }: MemoryScreenPr
   const [treeError, setTreeError] = useState<Refusal | undefined>();
   const [dataDir, setDataDir] = useState<string | undefined>(heldDataDir);
   const [now, setNow] = useState(() => Date.now());
-  const [openPath, setOpenPath] = useState<string | null>(null);
+  const [openPath, setOpenPath] = useKept<string | null>("memory:open", null);
   const [file, setFile] = useState<MemoryFileResponse | undefined>();
   const [fileError, setFileError] = useState<Refusal | undefined>();
-  const [draft, setDraft] = useState<MemoryDraft | undefined>();
+  // D191: unsaved edits, by file, kept for the window's lifetime: leaving the screen or the file never loses one.
+  const [edits, setEdits] = useDraft<ReadonlyMap<string, MemoryDraft>>("memory-edits", NO_EDITS);
+  /** The file whose unsaved edit is set aside while the owner reads the file itself (the editor's breadcrumb). */
+  const [aside, setAside] = useKept<string | null>("memory:aside", null);
+  const heldEdit = openPath === null ? undefined : edits.get(openPath);
+  const draft = aside !== null && aside === openPath ? undefined : heldEdit;
+  const openPath$ = useRef(openPath);
+  const setDraft = useCallback(
+    (next: MemoryDraft | undefined | ((now: MemoryDraft | undefined) => MemoryDraft | undefined), path: string | null = openPath$.current): void => {
+      if (path === null) return;
+      setEdits((all) => {
+        const to = typeof next === "function" ? next(all.get(path)) : next;
+        const map = new Map(all);
+        if (to === undefined) map.delete(path);
+        else map.set(path, to);
+        return map.size === 0 ? NO_EDITS : map;
+      });
+    },
+    [setEdits],
+  );
+  /** The first tree read after a return: a file that went away meanwhile is said, not silently closed. */
+  const returned = useRef(navigation.arrival === "return");
   const [conflict, setConflict] = useState<MemoryConflictError | undefined>();
   const [openedAt, setOpenedAt] = useState(() => Date.now());
   const [saving, setSaving] = useState(false);
@@ -160,10 +185,10 @@ export function MemoryScreen({ api, registry = commandRegistry }: MemoryScreenPr
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | undefined>();
   /** hk-1: off until the owner asks to see archived crew. The tree is read again with the new query. */
-  const [showArchived, setShowArchived] = useState(false);
+  const [showArchived, setShowArchived] = useKept("memory:archived", false);
   const [toasts, setToasts] = useState<readonly ToastItem[]>([]);
   const [announcement, setAnnouncement] = useState("");
-  const [activePath, setActivePath] = useState<string | null>(null);
+  const [activePath, setActivePath] = useKept<string | null>("memory:active", null);
   const mounted = useRef(true);
   const treeSeq = useRef(0);
   const fileSeq = useRef(0);
@@ -171,7 +196,6 @@ export function MemoryScreen({ api, registry = commandRegistry }: MemoryScreenPr
   const saveInFlight = useRef(false);
   const deleteInFlight = useRef(false);
   const draft$ = useRef(draft);
-  const openPath$ = useRef(openPath);
   const rootRef = useRef<HTMLDivElement>(null);
   const editRef = useRef<HTMLButtonElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -197,7 +221,7 @@ export function MemoryScreen({ api, registry = commandRegistry }: MemoryScreenPr
       // The held tree is what a later mount draws before the kernel answers. Keep the default (archived hidden),
       // so coming back never flashes the folders Show archived had revealed.
       if (!showArchived) holdTree(result.body);
-      // The open file's folder left this tree (Show archived turned off). A draft is this component's state and stays.
+      // The open file's folder left this tree (Show archived turned off). A draft stays.
       const open = openPath$.current;
       if (open !== null && draft$.current === undefined && !stillListed(result.body, open)) {
         fileSeq.current += 1;
@@ -206,11 +230,13 @@ export function MemoryScreen({ api, registry = commandRegistry }: MemoryScreenPr
         setFileError(undefined);
         setDeleteError(undefined);
         focusAfter.current = `[data-testid="${IDS.showArchived}"]`;
+        if (returned.current) navigation.fallBack("#/memory", `memory/${open} is no longer there, so this is the memory tree.`);
       }
+      returned.current = false;
     }
     setTreeError(refusalOf(result));
     setNow(Date.now());
-  }, [api, showArchived]);
+  }, [api, showArchived, setOpenPath]);
 
   // Any event that says memory may have changed (and a change of connection) reads the tree again.
   const feedMark = `${memoryRefetchMark(eventLog)}:${connection.state}`;
@@ -265,6 +291,8 @@ export function MemoryScreen({ api, registry = commandRegistry }: MemoryScreenPr
   }, [subtitle]);
   useLayoutEffect(() => () => setMemorySubtitle(""), []);
 
+  usePlaceName(openPath === null ? undefined : `memory/${openPath}`);
+
   // ---- moving between views -------------------------------------------------------------------------------------
 
   const announce = useCallback((text: string): void => setAnnouncement(text), []);
@@ -274,28 +302,41 @@ export function MemoryScreen({ api, registry = commandRegistry }: MemoryScreenPr
     setFileError(undefined);
     setDeleteError(undefined);
     setOpenPath(path);
-  }, []);
+  }, [setOpenPath]);
   const closeFile = useCallback((): void => {
     if (openPath !== null) focusAfter.current = `[data-testid="${IDS.fileButton}"][data-path="${CSS.escape(openPath)}"]`;
     fileSeq.current += 1;
     setOpenPath(null);
     setFile(undefined);
     setFileError(undefined);
-  }, [openPath]);
+  }, [openPath, setOpenPath]);
   const startEdit = useCallback((): void => {
     if (file === undefined || offline || draft$.current !== undefined || deleteInFlight.current) return;
-    setDraft(openDraft(file));
+    // An edit set aside is taken up again; it keeps the version it started from, so a save still finds a conflict.
+    setAside(null);
+    if (heldEdit === undefined) setDraft(openDraft(file));
     setConflict(undefined);
     setSaveError(undefined);
     setOpenedAt(Date.now());
     focusAfter.current = `[data-testid="${IDS.textarea}"]`;
-  }, [file, offline]);
+  }, [file, offline, setDraft, setAside, heldEdit]);
+  /** Up to the file by the breadcrumb: a changed edit is set aside, never dropped (only Cancel drops it). */
+  const upFromEditor = (): void => {
+    if (draft === undefined || !isDirty(draft)) {
+      leaveEditor();
+      return;
+    }
+    setAside(draft.path);
+    setSaveError(undefined);
+    focusAfter.current = `[data-testid="${IDS.edit}"]`;
+    announce("Your unsaved edit is kept. Edit opens it again.");
+  };
   const leaveEditor = useCallback((): void => {
     setDraft(undefined);
     setConflict(undefined);
     setSaveError(undefined);
     focusAfter.current = `[data-testid="${IDS.edit}"]`;
-  }, []);
+  }, [setDraft]);
 
   // Focus goes where the view that replaced the control says, once that view is drawn.
   useLayoutEffect(() => {
@@ -323,7 +364,11 @@ export function MemoryScreen({ api, registry = commandRegistry }: MemoryScreenPr
     const sent = contentToSend(draft);
     const result = await writeFile(api, { path: draft.path, content: sent, base_hash: draft.baseHash });
     saveInFlight.current = false;
-    if (!mounted.current) return;
+    if (!mounted.current) {
+      // Saved after the owner had moved on: the edit is over, unless they came back and typed more.
+      if (result.ok) setDraft((now) => (now?.text === draft.text ? undefined : now), draft.path);
+      return;
+    }
     setSaving(false);
     if (result.ok) {
       const hash = (result.body as Partial<MemoryWriteResponse>).content_hash;
@@ -592,6 +637,7 @@ export function MemoryScreen({ api, registry = commandRegistry }: MemoryScreenPr
             setSaveError(undefined);
           }}
           onCancel={leaveEditor}
+          onUp={upFromEditor}
           onSave={() => void save()}
         />
         {toastStack}
@@ -611,6 +657,11 @@ export function MemoryScreen({ api, registry = commandRegistry }: MemoryScreenPr
             <MemoryOverview tree={tree} dataDir={dataDir} home={home} roster={roster} />
           ) : (
             <>
+              {heldEdit === undefined ? null : (
+                <p className="memory-stale" role="status" data-testid="memory-edit-aside">
+                  You have an unsaved edit of this file. Edit opens it again.
+                </p>
+              )}
               {hasOldManual(entryOf(tree, openPath)) ? (
                 <p className="memory-stale" data-testid={IDS.oldManual}>
                   {OLD_MANUAL_TEXT}

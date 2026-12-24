@@ -24,6 +24,7 @@ import { RunLimit } from "./RunLimit";
 import { SettingList } from "./parts";
 import { UpdateLoomwright } from "./UpdateLoomwright";
 import { EarlierReading, LastReadsProvider } from "./last-reads";
+import { navigation, useGoneAfterReturn, usePlaceName } from "../../shell/navigation";
 
 /** `window.location.hash`, kept current. */
 function useHash(): string {
@@ -77,6 +78,11 @@ function Cockpit({ api, registry = commandRegistry, pollMs = POLL_MS }: Loomwrig
       mounted.current = false;
     };
   }, []);
+
+  usePlaceName(undefined, workspace === null || page.read.lastOk === undefined ? undefined : workspaceName(page.read.lastOk));
+  // D191: Back or Forward to a project that is no longer saved lands on the list of projects, and says so.
+  const missing = page.read.latest?.kind === "refused" && page.read.latest.status === 404;
+  useGoneAfterReturn(workspace === null || page.read.lastOk !== undefined ? "here" : missing ? "gone" : "reading", () => navigation.fallBack("#/loomwright", "That project is no longer saved in Studio, so this is the list of projects."));
 
   const offline = (workspace === null ? overview.read.latest : page.read.latest)?.kind === "unreachable";
 

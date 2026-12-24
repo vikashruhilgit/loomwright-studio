@@ -629,9 +629,19 @@ describe("a connected GitHub App's detail pane", () => {
     expect(screen.getByTestId(IDS.appName).textContent).toBe(APP_SLUG);
     expect(screen.getByTestId(IDS.appInstallation).textContent).toBe(String(APP_INSTALLATION));
     expect(screen.getByTestId(IDS.appKey).textContent).toBe("Kept in the Keychain. The value is never shown.");
-    expect(screen.getByTestId(IDS.appAccess).textContent).toMatch(/^expires .*renews automatically$/);
+    expect(screen.getByTestId(IDS.appAccess).textContent).toBe("lasts about an hourrenews automatically");
     expect(screen.getByTestId(IDS.status).textContent).toContain("connected");
     expect(screen.getByTestId(IDS.account).textContent).toBe("octo-owner");
+  });
+
+  it("never shows a date for an App's token, whatever the row carries, while a really expired personal token shows its own", async () => {
+    const past = daysFromNow(-45);
+    await startScreen({ connectors: withRows(appConnector("connected", { expires_at: past })) });
+    expect(screen.getByTestId(IDS.appAccess).textContent).toBe("lasts about an hourrenews automatically");
+    expect(screen.getByTestId(IDS.detail).textContent).not.toMatch(/expire/i);
+    cleanup();
+    await startScreen({ connectors: withRows(connector("expired", { expires_at: past })) });
+    expect(screen.getByTestId(IDS.inBand).textContent).toMatch(/^The token expired on \d/);
   });
 
   it("lists exactly the row's reachable_repos under 'Repos chosen at install'", async () => {
@@ -684,7 +694,7 @@ describe("a connected GitHub App's detail pane", () => {
     expect((screen.getByTestId(IDS.refresh) as HTMLButtonElement).disabled).toBe(true);
     expect(screen.getByTestId(IDS.status).textContent).toContain("Unknown while the kernel is unreachable · last verified");
     expect(screen.getByTestId(IDS.appName).textContent).toBe(APP_SLUG);
-    expect(screen.getByTestId(IDS.appAccess).textContent).toContain("last known: expires");
+    expect(screen.getByTestId(IDS.appAccess).textContent).toBe("lasts about an hourrenews automatically");
     expect(within(screen.getByTestId(IDS.repos)).getAllByRole("listitem")).toHaveLength(2);
   });
 

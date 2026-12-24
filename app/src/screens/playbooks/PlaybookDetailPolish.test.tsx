@@ -158,14 +158,14 @@ describe("AC4: the icons", () => {
 });
 
 describe("AC5: the shared crumb", () => {
-  it("reads '‹ Playbooks / <name>' with one button named 'Back to Playbooks', marked data-pb-back", async () => {
+  it("reads 'Playbooks / <name>' with one button named 'Playbooks', marked data-pb-back", async () => {
     await mountLoaded();
     await openDetail("Review PRs");
     const detail = screen.getByTestId(IDS.detail);
     const crumb = detail.querySelector(".pb-crumb");
     expect(crumb?.textContent).toBe("Playbooks/Review PRs");
     expect(within(crumb as HTMLElement).getAllByRole("button")).toHaveLength(1);
-    const back = screen.getByRole("button", { name: "Back to Playbooks" });
+    const back = screen.getByRole("button", { name: "Playbooks" });
     expect(back.hasAttribute("data-pb-back")).toBe(true);
     expect(detail.querySelectorAll("[data-pb-back]")).toHaveLength(1);
   });
@@ -173,22 +173,22 @@ describe("AC5: the shared crumb", () => {
   it("opening a playbook focuses the back button, and Back returns focus to that playbook's row", async () => {
     await mountLoaded();
     await openDetail("Weekly changelog");
-    const back = screen.getByRole("button", { name: "Back to Playbooks" });
+    const back = screen.getByRole("button", { name: "Playbooks" });
     expect(document.activeElement).toBe(back);
     fireEvent.click(back);
     await screen.findByTestId(IDS.list);
     expect(document.activeElement).toBe(document.querySelector('[data-pb-open="2"]'));
   });
 
-  it("the edit and history views read '‹ Playbook / <name>' with the same single marked button", async () => {
+  it("the edit and history views read 'Playbook / <name>' with the same single marked button", async () => {
     await mountLoaded();
     await openDetail("Review PRs");
     fireEvent.click(screen.getByTestId(IDS.editFields));
     const edit = await screen.findByTestId(IDS.edit);
     expect(edit.querySelector(".pb-crumb")?.textContent).toBe("Playbook/Review PRs");
     expect(edit.querySelectorAll("[data-pb-back]")).toHaveLength(1);
-    expect(within(edit).getByRole("button", { name: "Back to Playbook" })).toBe(document.activeElement);
-    fireEvent.click(screen.getByRole("button", { name: "Back to Playbook" }));
+    expect(within(edit).getByRole("button", { name: "Playbook" })).toBe(document.activeElement);
+    fireEvent.click(screen.getByRole("button", { name: "Playbook" }));
     await screen.findByTestId(IDS.detail);
     fireEvent.click(screen.getByTestId(IDS.history));
     const history = await screen.findByTestId(IDS.historyView);
@@ -196,7 +196,7 @@ describe("AC5: the shared crumb", () => {
     expect(history.querySelectorAll("[data-pb-back]")).toHaveLength(1);
   });
 
-  it("the fallback for a playbook the kernel no longer lists reads '‹ Playbooks / playbook #<id>'", async () => {
+  it("the fallback for a playbook the kernel no longer lists reads 'Playbooks / playbook #<id>'", async () => {
     const { fake, kernel } = await mountLoaded();
     await openDetail("Review PRs");
     kernel.playbooks = kernel.playbooks.filter((p) => p.id !== 1);
@@ -204,6 +204,6 @@ describe("AC5: the shared crumb", () => {
     await waitFor(() => expect(screen.queryByTestId(IDS.detail)).toBeNull());
     const crumb = document.querySelector(".pb-crumb");
     expect(crumb?.textContent).toBe("Playbooks/playbook #1");
-    expect(screen.getByRole("button", { name: "Back to Playbooks" }).hasAttribute("data-pb-back")).toBe(true);
+    expect(screen.getByRole("button", { name: "Playbooks" }).hasAttribute("data-pb-back")).toBe(true);
   });
 });

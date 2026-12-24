@@ -57,6 +57,7 @@ import { RowStateText } from "./RowState";
 import { useThreadContinuity } from "./ThreadControls";
 import "./chat.css";
 import { Bar, Loading } from "../../components/Loader/Loader";
+import { useDraft, useKept, usePlaceName } from "../../shell/navigation";
 
 export const WRIGHT_EMPTY = "Ask Wright anything. It drafts playbooks and crew for you to approve.";
 
@@ -255,11 +256,11 @@ function AgentThread({ api, agent, roster, approvals }: AgentThreadProps) {
   const [paging, setPaging] = useState(false);
   // A ref, not state: two clicks in one tick must not both send the same cursor.
   const pagingNow = useRef(false);
-  const [text, setText] = useState("");
+  const [text, setText] = useDraft(`chat:${agent}`, "");
   // Skip ids of the groups the owner opened. A group is open if any of its skips is here, so it stays open when
   // Load earlier or a live skip extends the run (its first skip, and so its key, can change). Per thread: this
   // component is keyed by agent, so a thread switch starts empty; ids are never reused, so none go stale.
-  const [openSkips, setOpenSkips] = useState<ReadonlySet<number>>(() => new Set());
+  const [openSkips, setOpenSkips] = useKept<ReadonlySet<number>>(`chat:${agent}:skips`, () => new Set());
   const toggleSkips = (ids: readonly number[]): void =>
     setOpenSkips((prev) => {
       const next = new Set(prev);
@@ -313,6 +314,7 @@ function AgentThread({ api, agent, roster, approvals }: AgentThreadProps) {
 
   const isWright = agent === WRIGHT;
   const name = nameOf(roster, agent);
+  usePlaceName(isWright ? undefined : `Chat with ${name}`);
   const entry = roster?.find((a) => a.id === agent);
   // A running session wins the title row; pending approvals ride along as the meta (`titleChipFor`).
   const chip = titleChipFor(entry, approvals);
@@ -358,7 +360,7 @@ function AgentThread({ api, agent, roster, approvals }: AgentThreadProps) {
     if (handedOff === undefined) return;
     setText(handedOff);
     focusComposer();
-  }, [agent, focusComposer]);
+  }, [agent, focusComposer, setText]);
 
   // The live store refetches only the newest page. Once older pages are loaded, an item that slides
   // off that page (a newer one pushed it out) would be in neither list: keep it with the older ones.
@@ -749,6 +751,7 @@ function AgentThread({ api, agent, roster, approvals }: AgentThreadProps) {
       ) : null}
       <div
         className="chat-scroll"
+        data-follows-end
         ref={scrollRef}
         onScroll={(event) => {
           const el = event.currentTarget;

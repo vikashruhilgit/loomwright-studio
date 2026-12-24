@@ -43,6 +43,7 @@ import {
 import type { Cell, ProviderLine, RoutingDraft } from "./ai-routing-model";
 import { workspaceLink } from "./route";
 import { Loading, LoadingLine, SkeletonLines } from "../../components/Loader/Loader";
+import { useDraft } from "../../shell/navigation";
 
 /** What the tab is doing with the owner's last click. */
 interface Busy {
@@ -464,7 +465,7 @@ function AiRoutingView({ api, workspace, pollMs }: { readonly api: StudioBridge;
   const detect = detected.read.lastOk;
   const detectLatest = detected.read.latest;
   const detectProblem = detect === undefined && detectLatest !== undefined && detectLatest.kind !== "ok" ? replyProblem("GET /detect", detectLatest) : null;
-  const [edits, setEdits] = useState<RoutingDraft | null>(null);
+  const [edits, setEdits] = useDraft<RoutingDraft | null>(`ai-routing:${workspace}:edits`, null);
   const [busy, setBusy] = useState<Busy>(NO_BUSY);
   const [said, setSaid] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
@@ -580,7 +581,7 @@ function AiRoutingView({ api, workspace, pollMs }: { readonly api: StudioBridge;
           </p>
         )}
         <Providers status={status} detect={detect} detectProblem={detectProblem} acts={acts} />
-        <Routing status={status} base={base} draft={draft} setDraft={(d) => setEdits(d)} detect={detect} acts={acts} />
+        <Routing status={status} base={base} draft={draft} setDraft={(d) => setEdits(changeCount(base, d) === 0 ? null : d)} detect={detect} acts={acts} />
         <SaveBar
           base={base}
           draft={draft}

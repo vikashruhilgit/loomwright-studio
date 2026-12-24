@@ -73,6 +73,7 @@ import { countText } from "../../components/format";
 import { LaneFiles, OverlapSummary, lanesOverlapOf, useLanesOverlap } from "./MergeOverlap";
 import type { LaneOverlap } from "./MergeOverlap";
 import { Loading, LoadingLine, SkeletonLines } from "../../components/Loader/Loader";
+import { navigation, useDraft, useGoneAfterReturn, useKept } from "../../shell/navigation";
 
 /** Where a lane stands, in the owner's words, and its badge tone. */
 const KERNEL_STATE: Readonly<Record<string, { readonly words: string; readonly tone: BadgeTone }>> = Object.freeze({
@@ -730,7 +731,7 @@ function LaneBlock({
   // D168: a closing lane's badge already says Loomwright's done or merged.
   const closingSaid = lane.kernel_state === "closing" && (lane.state === "done" || lane.state === "merged");
   const lwState = lane.state === null || lane.state === lane.kernel_state || closingSaid || (laneStalled(lane) && staleAt === null) ? null : <span className="loomwright-quiet" data-testid="lanes-lw-state">{`Loomwright: ${safe(lane.state.replace(/_/g, " "))}`}</span>;
-  const rowProps = { ref: rowRef, "data-focused": focused ? "true" : undefined, "data-testid": "lanes-lane", "data-lane": lane.lane, "data-state": lane.kernel_state ?? "unknown", "data-stale": staleAt === null ? undefined : "true", "data-collapsed": open ? undefined : "true" };
+  const rowProps = { ref: rowRef, "data-focused": focused ? "true" : undefined, "data-testid": "lanes-lane", "data-lane": lane.lane, "data-state": lane.kernel_state ?? "unknown", "data-stale": staleAt === null ? undefined : "true", "data-collapsed": open ? undefined : "true", "data-nav-place": `Lane ${safe(lane.lane)}` };
   const elapsed = laneElapsed(lane, now);
   // One row, open or folded: lane, state, the item's short title, its step, elapsed, PR, and Stop on a live lane.
   const head = (
@@ -1192,6 +1193,9 @@ type TellSaid = { readonly tone: "sent" | "problem" | "checking"; readonly text:
 
 const sentText = (lane: string, noteId: string): string => `Sent to ${safe(lane)}. Loomwright queued your note${noteId === "" ? "" : ` (${safe(noteId)})`} and resumed the lane; it reads it once, as your input.`;
 
+/** Nothing written yet. */
+const NO_NOTE: { readonly text: string; readonly id: string } = Object.freeze({ text: "", id: "" });
+
 /** A fresh id for one note the owner writes (D116): the kernel never queues one id twice. */
 const newNoteId = (): string => crypto.randomUUID();
 
@@ -1212,10 +1216,12 @@ const pause = (ms: number): Promise<void> => new Promise((done) => setTimeout(do
  */
 function TellLane({ api, workspace, parentRunId, lane, tell, onSent, pollMs }: { readonly api: TabProps["api"]; readonly workspace: number; readonly parentRunId: string; readonly lane: string; readonly tell: LaneTellState; readonly onSent: () => void; readonly pollMs: number }) {
   const id = useId();
-  const [text, setText] = useState("");
+  // D191: the note is kept while the window is open, with its id, so sending it again after going away never queues it twice.
+  const [note, setNote] = useDraft(`lane-note:${workspace}:${parentRunId}:${lane}`, NO_NOTE);
+  const { text } = note;
   const [busy, setBusy] = useState(false);
   const [said, setSaid] = useState<TellSaid | null>(null);
-  const noteId = useRef(newNoteId());
+  const noteId = useRef(note.id === "" ? newNoteId() : note.id);
   const box = useRef<HTMLTextAreaElement>(null);
   const mounted = useRef(true);
   useEffect(() => {
@@ -1231,7 +1237,7 @@ function TellLane({ api, workspace, parentRunId, lane, tell, onSent, pollMs }: {
   const edit = (next: string): void => {
     // Another text is another note: a new id, so a send of it is never taken for the last one.
     if (next !== text) noteId.current = newNoteId();
-    setText(next);
+    setNote(next === "" ? NO_NOTE : { text: next, id: noteId.current });
     if (said?.tone !== "checking") setSaid(null);
   };
   /** Asks where the note stands until the kernel says, or until it has not answered `TELL_CONFIRM_TRIES` times. */
@@ -1269,13 +1275,12 @@ function TellLane({ api, workspace, parentRunId, lane, tell, onSent, pollMs }: {
       if (mounted.current) setSaid({ tone: "checking", text: `${why[0]?.toUpperCase() ?? ""}${why.slice(1)}; checking whether ${safe(lane)} got the note…` });
       outcome = await confirm(cid, why);
     }
+    // Sent: the note is over, also when the owner has moved on meanwhile.
+    if (outcome.tone === "sent") setNote((now) => (now.id === cid ? NO_NOTE : now));
     if (!mounted.current) return;
     setBusy(false);
     setSaid(outcome);
-    if (outcome.tone === "sent") {
-      setText("");
-      noteId.current = newNoteId();
-    }
+    if (outcome.tone === "sent") noteId.current = newNoteId();
     // A Send click leaves focus on the button; give it back to the box when nothing else took it.
     if (document.activeElement === null || document.activeElement === document.body) box.current?.focus({ preventScroll: true });
     onSent();
@@ -1494,12 +1499,19 @@ function RunLanesPage({ api, workspace, runId, focusLane, focusWorking, pollMs }
   const failed = read.latest !== undefined && read.latest.kind !== "ok" ? read.latest : undefined;
   // Read only while the page has its Run details (an unsettled run), as before the coordinator could move out of it.
   const coordinator = useCoordinator(api, workspace, run === undefined || run.settled ? "" : run.parent_run_id, pollMs);
-  const [sort, setSort] = useState<LaneSort>("working");
+  const [sort, setSort] = useKept<LaneSort>(`lanes:${workspace}:${runId}:sort`, "working");
   // The owner's own opens and folds, by lane; a lane the owner never touched follows `laneOpenByDefault`.
-  const [folds, setFolds] = useState<ReadonlyMap<string, boolean>>(() => new Map());
+  const [folds, setFolds] = useKept<ReadonlyMap<string, boolean>>(`lanes:${workspace}:${runId}:folds`, () => new Map());
   const [shown, setShown] = useState<string | null>(focusLane);
   // A `&lane=` link followed while the page is open opens and scrolls to that lane too.
   useEffect(() => setShown(focusLane), [focusLane]);
+  // D191: Back or Forward to a run or a lane that has gone lands on its nearest parent, and says so.
+  const runGone = run === undefined && failed?.kind === "refused" && failed.status === 404;
+  const laneGone = run !== undefined && focusLane !== null && !run.lanes.some((l) => l.lane === focusLane);
+  useGoneAfterReturn(runGone || laneGone ? "gone" : run === undefined ? "reading" : "here", () => {
+    if (runGone) navigation.fallBack(workspaceLink(workspace, "lanes"), "That run is no longer there, so these are the project's runs.");
+    else navigation.fallBack(lanesLink(workspace, runId), `Lane ${safe(focusLane ?? "")} is no longer in this run, so these are the run's lanes.`);
+  });
   const sortId = useId();
   const pageRef = useRef<HTMLElement>(null);
   // The workspace card's Lanes link (`&focus=working`): once the lanes are read, the page's head and its working lanes are in view.
@@ -1719,7 +1731,7 @@ function RunningRun({ api, workspace, runId, pollMs }: { readonly api: TabProps[
             const waits = laneWaitsFor(l.questions);
             const latest = l.progress.length === 0 ? null : l.progress[l.progress.length - 1];
             return (
-              <li key={l.lane} className="loomwright-item" data-testid="lanes-now-lane" data-lane={l.lane}>
+              <li key={l.lane} className="loomwright-item" data-testid="lanes-now-lane" data-lane={l.lane} data-nav-place={`Lane ${safe(l.lane)}`}>
                 <span className="loomwright-item-main">
                   <a className="loomwright-link loomwright-mono" href={laneLink(workspace, runId, l.lane)} data-testid="lanes-now-open">
                     {safe(l.lane)}
@@ -1767,6 +1779,10 @@ function RunningRun({ api, workspace, runId, pollMs }: { readonly api: TabProps[
 function PickRun({ api, workspace, pollMs }: { readonly api: TabProps["api"]; readonly workspace: number; readonly pollMs: number }) {
   const { read, reload } = usePolledRead(`lanes:${workspace}`, () => readLanes(api, workspace), (body) => body.runs.some((r) => !r.settled), pollMs);
   const runs = read.lastOk?.runs;
+  // D191: Back to the row of a lane that has left the runs working now: the list is its parent, and it says so.
+  const leftLane = /^Lane (.+)$/.exec(navigation.leftFrom ?? "")?.[1];
+  const listed = leftLane === undefined || runs?.some((r) => !r.settled && r.lanes.some((l) => l.lane === leftLane)) === true;
+  useGoneAfterReturn(listed ? "here" : runs === undefined ? "reading" : "gone", () => navigation.fallBack(workspaceLink(workspace, "lanes"), `Lane ${leftLane ?? ""} is no longer in a run that is working now. Finished runs are under History.`));
   if (runs === undefined) {
     return <ReadNote testId="lanes-state" latest={read.latest} reading="Reading the parallel runs…" failed="The parallel runs can't be read" route="GET …/lanes" shape="rows" onRetry={reload} />;
   }

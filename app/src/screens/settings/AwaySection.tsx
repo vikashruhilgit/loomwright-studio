@@ -24,6 +24,7 @@ import { AWAY_PAUSE_LINE, pauseOriginOf } from "../menubar/state";
 import { isRecord, safe } from "./model";
 import { Skeleton, Switch, WarnGlyph } from "./parts";
 import { useAwayRead } from "./useSettings";
+import { useDraft } from "../../shell/navigation";
 
 /** The ids the unit tests target. */
 export const AWAY_TEST_IDS = {
@@ -138,9 +139,11 @@ export function AwaySection({ api, offline }: AwaySectionProps) {
   const status = useResource("status", api);
   // `undefined` until a readable answer: then `null` (off) or the view, kept through a later failed read.
   const [away, setAway] = useState<AwayView | null | undefined>(undefined);
-  const [drafting, setDrafting] = useState(false);
-  const [days, setDays] = useState("");
-  const [hours, setHours] = useState("");
+  const [drafting, setDrafting] = useDraft("away:drafting", false);
+  const [days, setDays] = useDraft("away:days", "");
+  const [hours, setHours] = useDraft("away:hours", "");
+  /** The stored numbers the boxes were last filled from: on a return, boxes that differ from them hold unsaved typing. */
+  const [filled, setFilled] = useDraft("away:filled", "/");
   const [errors, setErrors] = useState<{ readonly days?: string; readonly hours?: string }>({});
   const [busy, setBusy] = useState<string | undefined>(undefined);
   const [notice, setNotice] = useState<Notice | undefined>(undefined);
@@ -151,8 +154,8 @@ export function AwaySection({ api, offline }: AwaySectionProps) {
   const focusNext = useRef<string | undefined>(undefined);
   // This render's form state, so a read answer landing later compares against what the owner sees now, never a stale
   // closure's copy.
-  const form = useRef({ away, drafting, days, hours });
-  form.current = { away, drafting, days, hours };
+  const form = useRef({ away, drafting, days, hours, filled });
+  form.current = { away, drafting, days, hours, filled };
 
   useEffect(() => {
     mounted.current = true;
@@ -202,15 +205,18 @@ export function AwaySection({ api, offline }: AwaySectionProps) {
   // replaces the fields, which is what ends an edit.
   const show = (next: AwayView | null, replace = false): void => {
     const cur = form.current;
-    const editing = cur.away === null || cur.away === undefined ? cur.drafting : cur.days !== String(cur.away.afterDays) || cur.hours !== String(cur.away.waitHours);
+    const editing = cur.away === null || cur.away === undefined ? cur.drafting || (cur.away === undefined && `${cur.days}/${cur.hours}` !== cur.filled) : cur.days !== String(cur.away.afterDays) || cur.hours !== String(cur.away.waitHours);
     setAway(next);
-    if (editing && !replace) {
+    // Boxes that already read as stored hold nothing unsaved (a Save that was answered after the owner had left).
+    const stored = next !== null && cur.days === String(next.afterDays) && cur.hours === String(next.waitHours);
+    if (editing && !stored && !replace) {
       // Turned off elsewhere mid-edit: keep the form open as a draft so the typed numbers stay on screen.
       if (next === null) setDrafting(true);
       return;
     }
     setDays(next === null ? "" : String(next.afterDays));
     setHours(next === null ? "" : String(next.waitHours));
+    setFilled(next === null ? "/" : `${next.afterDays}/${next.waitHours}`);
     setErrors({});
     setDrafting(false);
   };
@@ -267,6 +273,7 @@ export function AwaySection({ api, offline }: AwaySectionProps) {
       setDrafting(false);
       setDays("");
       setHours("");
+      setFilled("/");
       setErrors({});
       focusNext.current = IDS.toggle;
     } else {

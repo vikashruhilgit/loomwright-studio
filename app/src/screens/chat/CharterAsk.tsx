@@ -46,6 +46,7 @@ import { RowStateText } from "./RowState";
 import "./chat.css";
 import type { MessagePart, WriteOutcome } from "./model";
 import { LoadingLine } from "../../components/Loader/Loader";
+import { useDraft } from "../../shell/navigation";
 
 /** The box's label. */
 export const ASK_LABEL = "Ask or change";
@@ -285,7 +286,7 @@ export interface CharterAskProps {
 export function CharterAsk({ api, approval, items, threads, linkToThread = false }: CharterAskProps) {
   const fieldId = useId();
   const noteId = useId();
-  const [text, setText] = useState("");
+  const [text, setText] = useDraft(`charter-ask:${approval.id}`, "");
   const [outcome, setOutcome] = useState<{ readonly ok: boolean; readonly text: string } | null>(null);
   const { busy, act } = useCardAction();
   const { drafting, loaded, failed, title, summarizedInto: into, items: shown } = useDrafting(api, approval, items, threads);
@@ -314,7 +315,7 @@ export function CharterAsk({ api, approval, items, threads, linkToThread = false
     act("send", async () => {
       const answer = await postToDrafting(api, target, askText(approval.id, words));
       if (answer.ok) {
-        setText("");
+        setText((now) => (now.trim() === words ? "" : now));
         keepSent(api, approval.id, target, title, answer.body);
         setOutcome({ ok: true, text: sentText(title ?? "") });
       } else {

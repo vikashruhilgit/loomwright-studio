@@ -82,9 +82,9 @@ describe("the other places that show lanes", () => {
     const reads = { paused: [], lanes: [lanes], running: null, known: true };
     render(<RunCard api={fake.bridge} workspace={5} pollMs={60_000} card={runCards([run], reads, [])[0]!} plan={undefined} reads={reads} open={false} toggle={() => undefined} linked={false} />);
     const rows = await screen.findAllByTestId("loomwright-automate-lane");
-    expect(rows.map((r) => r.dataset.lane)).toEqual(["L25", "L26"]);
-    expect(rows[0]?.textContent).toContain(`deferred, waiting to be tried again`);
-    const tries = within(rows[1] as HTMLElement).getByTestId("lane-earlier-tries") as HTMLDetailsElement;
+    expect(rows.map((r) => r.dataset.lane)).toEqual(["L26", "L25"]);
+    expect(rows[1]?.textContent).toContain(`deferred, waiting to be tried again`);
+    const tries = within(rows[0] as HTMLElement).getByTestId("lane-earlier-tries") as HTMLDetailsElement;
     expect(tries.open).toBe(false);
     fireEvent.click(within(tries).getByText("2 earlier tries"));
     expect(within(tries).getAllByRole("listitem").map((t) => t.textContent)).toEqual([`L19 deferred, retried as L26. ${NO_PR}`, `L18 deferred, retried as L26. ${NO_PR}`]);

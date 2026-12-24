@@ -1,4 +1,4 @@
-// Where the Keyboard map was opened from, so its Back control returns there. The map is reached by `?`, by the
+// Where the Keyboard map was opened from, so the sidebar marks that screen while the map is open. The map is reached by `?`, by the
 // palette's "Keyboard map" command or by its own link, and all three are plain hash changes, so the screen
 // remembers the last hash that was not its own instead of depending on who navigated. `index.tsx` installs the
 // tracker when the module is first loaded (screens are eager-imported, so before the first hash change).
@@ -7,7 +7,7 @@ import type { ScreenDefinition } from "../types";
 
 const KEYMAP_HASH = /^#\/keymap(?![a-z0-9-])/;
 
-/** Where Back goes when the window opened on the map itself (a deep link): the mockup's parent, Settings. */
+/** What the sidebar marks when the window opened on the map itself (a deep link): the mockup's parent, Settings. */
 export const FALLBACK_HASH = "#/settings";
 
 let opener: string | undefined;
@@ -26,7 +26,7 @@ export function installOpenerTracker(): () => void {
   return () => window.removeEventListener("hashchange", remember);
 }
 
-/** The hash Back returns to (`""` is the default screen). */
+/** The hash the map was opened from (`""` is the default screen). */
 export function openerHash(): string {
   return opener ?? FALLBACK_HASH;
 }
@@ -43,8 +43,7 @@ export function openerScreenId(): string {
 
 /**
  * The screen the map was opened from, as the window shows it: `screenForHash` in `App.tsx` shows the default
- * screen, Chat, for a hash that names no screen, so that is the one returned too. The sidebar marks it and the
- * map's crumb names it; both read it here so they can never disagree.
+ * screen, Chat, for a hash that names no screen, so that is the one returned too. The sidebar marks it.
  */
 export function openerScreen(screens: readonly ScreenDefinition[]): ScreenDefinition | undefined {
   const id = openerScreenId();

@@ -40,6 +40,7 @@ import {
 import { ExternalGlyph, ExternalLink, RefreshGlyph, RepoGlyph } from "./parts";
 import "./integrations.css";
 import { Bar, Loading } from "../../components/Loader/Loader";
+import { useDraft, useKept } from "../../shell/navigation";
 
 // ---- Data ----------------------------------------------------------------------------------------
 
@@ -263,13 +264,13 @@ const CHOICE_ORDER: readonly RepoPolicyChoice[] = ["make_public_or_upgrade", "tr
 const failedText = (what: string, reason: string): string => `Couldn't ${what}: ${reason}`;
 
 export function RepoPolicyCard({ api, policy, offline, now, onUpdated }: RepoPolicyCardProps) {
-  const [pick, setPick] = useState<RepoPolicyKind | undefined>(undefined);
-  const [reviews, setReviews] = useState("");
+  const [pick, setPick] = useDraft<RepoPolicyKind | undefined>(`repo-policy:${policy.repo}:pick`, undefined);
+  const [reviews, setReviews] = useDraft(`repo-policy:${policy.repo}:reviews`, "");
   const [busy, setBusy] = useState<"set" | "accept" | "detect" | undefined>(undefined);
   const [confirmingTrust, setConfirmingTrust] = useState(false);
   const [trusting, setTrusting] = useState(false);
   const [safe, setSafe] = useState(false);
-  const [editing, setEditing] = useState(false);
+  const [editing, setEditing] = useKept(`repo-policy:${policy.repo}:editing`, false);
   const [notice, setNotice] = useState<string | undefined>(undefined);
   const [linkFailure, setLinkFailure] = useState<string | undefined>(undefined);
   const sending = useRef(false);
@@ -284,6 +285,12 @@ export function RepoPolicyCard({ api, policy, offline, now, onUpdated }: RepoPol
   const isSet = policy.kind !== null;
   const dis = offline ? { disabled: true, title: "Needs the kernel" } : {};
   const nHint = reviews.trim() === "" ? "Enter how many approving reviews." : reviewsValid(reviews) ? undefined : "Use a whole number from 1 up.";
+
+  /** What was picked and typed ends with a policy set, or with the editor closed on purpose. */
+  const forgetPick = () => {
+    setPick(undefined);
+    setReviews("");
+  };
 
   /** One write, one at a time: the answer replaces the repo's policy, a refusal says why and changes nothing. */
   const write = async (what: "set" | "accept" | "detect", run: () => ReturnType<typeof setRepoPolicy>) => {
@@ -303,7 +310,7 @@ export function RepoPolicyCard({ api, policy, offline, now, onUpdated }: RepoPol
       setEditing(false);
       setTrusting(false);
       setSafe(false);
-      setPick(undefined);
+      forgetPick();
     }
   };
 
@@ -600,7 +607,13 @@ export function RepoPolicyCard({ api, policy, offline, now, onUpdated }: RepoPol
             </fieldset>
             <div className="integrations-actions">
               {isSet ? (
-                <Button variant="secondary" onClick={() => setEditing(false)}>
+                <Button
+                  variant="secondary"
+                  onClick={() => {
+                    forgetPick();
+                    setEditing(false);
+                  }}
+                >
                   Keep it as it is
                 </Button>
               ) : null}

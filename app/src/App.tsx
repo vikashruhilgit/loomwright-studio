@@ -4,7 +4,7 @@
 // routing to one screen per item. Screens are discovered from
 // `src/screens/<id>/index.tsx`, so no item edits this file. `shell/KeyboardHost.tsx` mounts the ⌘ keys, the
 // ⌘K palette and `?`, through this file's one `go`.
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useState } from "react";
 import type { StudioBridge } from "./api/contract";
 import { getBridge } from "./api/bridge";
 import { commandRegistry } from "./commands/registry";
@@ -13,6 +13,8 @@ import type { ScreenDefinition, ScreenModule } from "./screens/types";
 import { KernelBand, NotInstalledState } from "./shell/KernelStates";
 import { KeyboardHost } from "./shell/KeyboardHost";
 import { useKernelReach } from "./shell/last-known";
+import { NavNotice, NavStatus, useNavigationInputs } from "./shell/NavBack";
+import { navigation } from "./shell/navigation";
 import { ScreensContext } from "./shell/ScreensContext";
 import { Dock } from "./shell/Dock";
 import { Sidebar } from "./shell/Sidebar";
@@ -107,6 +109,8 @@ export function App({ api, registry = commandRegistry }: AppProps) {
   const [folded, setFolded] = useState(() => window.localStorage.getItem(SIDEBAR_FOLDED) === "1");
   useScreenCommands(registry);
   const starting = useStarting(bridge, connection.state === "connecting");
+  useLayoutEffect(() => navigation.install(), []);
+  useNavigationInputs(bridge, registry);
   const Screen = current.Component;
   const toggleFold = (): void => {
     const next = !folded;
@@ -120,9 +124,11 @@ export function App({ api, registry = commandRegistry }: AppProps) {
         <Sidebar api={bridge} screens={SCREENS} currentId={current.id} onGo={go} folded={folded} onToggleFold={toggleFold} />
         <main className="main">
           <Titlebar screen={current} />
+          <NavStatus />
           <div className="content" data-starting={starting.on ? "" : undefined}>
             {starting.on ? <LargeLoader text="Connecting to the kernel…" testId="studio-starting" onStop={starting.stop} /> : null}
             {reach.shellBand ? <KernelBand /> : null}
+            <NavNotice />
             {connection.state === "not_installed" ? <NotInstalledState dataDir={connection.dataDir} /> : <Screen />}
           </div>
         </main>

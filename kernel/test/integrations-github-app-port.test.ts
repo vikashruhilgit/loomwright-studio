@@ -35,6 +35,7 @@ import {
   GITHUB_KEYCHAIN_ACCOUNT,
   applyGitHubAppMintFailure,
   checkGitHubAppMint,
+  checkGitHubExpiry,
   createGitHubConnector,
   createResolvingGitHubClient,
   githubConnectorPart,
@@ -376,7 +377,7 @@ describe("recordInstallation (AC1)", () => {
       app_slug: SLUG,
       installation_id: INSTALLATION,
       account_login: "owner-one",
-      expires_at: new Date(Date.parse(T0) + HOUR).toISOString(),
+      expires_at: null,
       verified_at: T0,
     });
     expect(JSON.parse(row.permissions_json ?? "null")).toEqual(FULL);
@@ -1087,6 +1088,84 @@ class GatedClient extends FakeGitHubClient {
     return super.getTokenInfo();
   }
 }
+
+// Seen live on 2026-12-24: the card said the access token expired six weeks earlier, right after a Refresh that worked.
+// The row's expiry was written at install only. The kernel mints an App's token when it needs one and holds it in
+// memory, so no stored date can stay true: an App row reports none.
+describe("an App connection reports no expiry", () => {
+  const OLD = "2026-11-09T14:07:17.000Z";
+  const connector = () =>
+    createGitHubConnector({
+      keychain: w.keychain,
+      writer: w.keychain,
+      deleter: w.keychain,
+      tokens: w.tokens,
+      clientFor: () => createResolvingGitHubClient({ keychain: w.keychain, fetch: w.fetch, now: w.env.now }, w.tokens),
+    });
+  const view = () => listConnectors(store())[0];
+  /** The row as an install before this rule left it: the first token's expiry, now weeks past. */
+  async function oldRow(): Promise<void> {
+    await installApp();
+    store().prepare("UPDATE connectors SET expires_at = ?").run(OLD);
+    w.env.advance(55 * 24 * HOUR);
+  }
+
+  it("neither the install nor a Refresh weeks later, on a newly minted token, reports a date", async () => {
+    await installApp();
+    expect(view()).toMatchObject({ status: "connected", method: "app", expires_at: null });
+    expect(rowNow()?.["expires_at"]).toBeNull();
+    w.env.advance(55 * 24 * HOUR);
+    const minted = w.issued.length;
+    const res = await connector().refreshRepos(store(), w.env.now);
+    expect(w.issued.length).toBe(minted + 1);
+    expect(res).toMatchObject({ ok: true, connector: { status: "connected", expires_at: null, verified_at: w.env.now().toISOString() } });
+    expectNoSecret(res);
+  });
+
+  it("an old row with a past date reads none at once, with no Refresh, and stays connected with no expiry warning", async () => {
+    await oldRow();
+    expect(view()).toMatchObject({ status: "connected", expires_at: null });
+    checkGitHubExpiry(store(), w.env.now());
+    expect(view()).toMatchObject({ status: "connected", expires_at: null });
+    expect(notifications()).toEqual([]);
+  });
+
+  it("a failed Refresh of an old row brings no date back: a passing failure keeps it connected, a refused key rejects it", async () => {
+    await oldRow();
+    const verified = view()?.verified_at;
+    w.mintStatus = 503;
+    expect(await connector().refreshRepos(store(), w.env.now)).toMatchObject({ ok: false });
+    expect(view()).toMatchObject({ status: "connected", expires_at: null, verified_at: verified });
+    w.mintStatus = 401;
+    expect(await connector().refreshRepos(store(), w.env.now)).toMatchObject({ ok: false });
+    applyGitHubAppMintFailure(store(), w.env.now(), w.tokens);
+    expect(view()).toMatchObject({ status: "rejected", expires_at: null });
+  });
+
+  it("a personal token keeps its real expiry through a Refresh, a failed Refresh and its expiry", async () => {
+    const EXPIRES = "2027-01-01T00:00:00.000Z";
+    const patConnector = (fails: boolean) =>
+      createGitHubConnector({
+        keychain: w.keychain,
+        writer: w.keychain,
+        deleter: w.keychain,
+        tokens: w.tokens,
+        clientFor: () =>
+          createGitHubClient({
+            readToken: () => PAT,
+            now: w.env.now,
+            fetch: (async () => (fails ? new Response("{}", { status: 503 }) : new Response(JSON.stringify([{ full_name: "pat-user/repo", private: true }]), { status: 200 }))) as typeof fetch,
+          }),
+      });
+    seedPat();
+    expect(await patConnector(false).refreshRepos(store(), w.env.now)).toMatchObject({ ok: true, connector: { method: "token", expires_at: EXPIRES } });
+    expect(await patConnector(true).refreshRepos(store(), w.env.now)).toMatchObject({ ok: false });
+    expect(view()).toMatchObject({ status: "connected", expires_at: EXPIRES });
+    w.env.advance(70 * 24 * HOUR);
+    checkGitHubExpiry(store(), w.env.now());
+    expect(view()).toMatchObject({ status: "expired", expires_at: EXPIRES });
+  });
+});
 
 describe("the token connector and the App port share one queue", () => {
   const PAT_DATA: FakeGitHubData = { tokenInfo: { login: "pat-user", expires_at: null, permissions: { ...READ_ONLY } }, repos: [{ full_name: "pat-user/repo", private: true }] };

@@ -19,6 +19,8 @@ export interface Command {
   readonly keywords?: readonly string[];
   /** Whether the command can run now (default: always). */
   readonly enabled?: () => boolean;
+  /** The shortcut does nothing while a text field has the focus or a dialog is open, though it has a modifier (Back, Forward). */
+  readonly notWhileTyping?: boolean;
   readonly run: () => void | Promise<void>;
 }
 

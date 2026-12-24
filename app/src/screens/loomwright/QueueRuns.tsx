@@ -6,7 +6,7 @@
 // tab, so a card offers no second Start. Its lanes' waiting questions are answered on the card (2026-12-12), with
 // the Approvals screen's form over the kernel-held lane cards (`approvals/LaneQuestionAnswer.tsx`). Every run-file and Loomwright value renders as React text only; a PR
 // opens only through the app's link allowlist (a plain GitHub pull URL).
-import { useLayoutEffect, useState } from "react";
+import { useLayoutEffect } from "react";
 import type { LoomwrightAutomateRun, StudioBridge } from "../../api/contract";
 import { Badge } from "../../components/Badge/Badge";
 import { openExternalUrl } from "../integrations/actions";
@@ -19,10 +19,12 @@ import { QUEUE_GROUPS, QUEUE_GROUP_WORDS, queueItems } from "./planRun";
 import type { PlanRunReads, PlanRunState, QueueItemRow } from "./planRun";
 import { automateRunLink, laneLink, workspaceLink } from "./route";
 import { runStateOf } from "./runs-model";
+import { laneStanding, laneWords } from "./lane-states";
 import { putOffWords } from "./lane-tries";
 import { CopyButton } from "../../components/CopyValue/CopyValue";
 import { LaneQuestionAnswers, pendingLaneCards } from "../approvals/LaneQuestionAnswer";
 import { useResource } from "../../store/react";
+import { useKept } from "../../shell/navigation";
 
 type Run = Extract<LoomwrightAutomateRun, { readonly kind: "run" }>;
 
@@ -38,7 +40,7 @@ function ItemRow({ api, workspace, runId, row }: { readonly api: StudioBridge; r
       {lane === null ? null : (
         <span className="loomwright-item-evidence" data-testid="loomwright-queue-item-lane">
           <a className="loomwright-link loomwright-mono" href={laneLink(workspace, runId, lane.lane)}>{`Lane ${safe(lane.lane)}`}</a>
-          <span className="loomwright-quiet">{` ${lane.put_off === undefined ? safe(lane.state.replace(/_/g, " ")) : putOffWords(lane.put_off)}${lane.questions > 0 ? ", a question waits" : ""}`}</span>
+          <span className="loomwright-quiet">{` ${lane.put_off === undefined ? safe(laneWords(laneStanding(lane.state))) : putOffWords(lane.put_off)}${lane.questions > 0 ? ", a question waits" : ""}`}</span>
         </span>
       )}
       {item.prs.length === 0 ? null : (
@@ -76,7 +78,7 @@ function RunQuestions({ api, runId }: { readonly api: StudioBridge; readonly run
 }
 
 function RunCard({ api, workspace, run, state, reads, calls }: { readonly api: StudioBridge; readonly workspace: number; readonly run: Run; readonly state: PlanRunState; readonly reads: PlanRunReads; readonly calls: PlanRunCalls }) {
-  const [doneOpen, setDoneOpen] = useState(false);
+  const [doneOpen, setDoneOpen] = useKept(`queue:${workspace}:${run.run_id}:done`, false);
   const plan = { kind: "plan" as const, origin: run.origin, path: run.source?.value ?? run.run_id, title: run.title, items: [] };
   const lanes = reads.lanes.find((l) => l.parent_run_id === run.run_id)?.lanes ?? [];
   const rows = queueItems(run, lanes);

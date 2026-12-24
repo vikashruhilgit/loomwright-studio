@@ -1,7 +1,7 @@
 // Small pieces the Loomwright screen's areas share (lc-3): a one-line note, a signal hit with its explain line and
 // its link, and a report's status line. Every contract string renders as a React text child; the only link is
 // `actionLink`'s Studio route, every part of it URL-encoded.
-import { type ReactNode, useId, useState } from "react";
+import { type ReactNode, useId } from "react";
 import type { LoomwrightReportState, LoomwrightSignalHit, LoomwrightSignalSeverity } from "../../api/contract";
 import { Badge, type BadgeTone } from "../../components/Badge/Badge";
 import { safe } from "../settings/model";
@@ -10,6 +10,7 @@ import { actionLink } from "./route";
 import { Loading, LoadingLine, SkeletonLines, type SkeletonShape } from "../../components/Loader/Loader";
 import { replyProblem } from "./cockpit-api";
 import type { Reply } from "../schedules/model";
+import { useKept } from "../../shell/navigation";
 
 /** lc-8: the line a filtered list shows when nothing matches the search. */
 export function NoMatch({ query }: { readonly query: string }) {
@@ -105,7 +106,7 @@ export function SettingRow({
   readonly data?: Readonly<Record<`data-${string}`, string | undefined>>;
   readonly children?: ReactNode;
 }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useKept(`about:${testId ?? title}`, false);
   const aboutId = useId();
   return (
     <section id={id} className="loomwright-setting" aria-label={title} data-testid={testId} data-state={state} {...data}>

@@ -22,6 +22,7 @@ import { focusLost, navigate, rehashIfCurrent, triggerSchedule, triggerState, wh
 
 export { CharterCard } from "./CharterCard";
 export type { CharterCardProps } from "./CharterCard";
+import { useQuestionDraft } from "../approvals/question-drafts";
 
 /** What Always says when the approval did not come from a playbook session. */
 export const ALWAYS_INELIGIBLE = "Always needs an approval from a playbook session; approve once";
@@ -57,7 +58,7 @@ export function ApprovalCard(props: ApprovalCardProps) {
  */
 function QuestionApprovalCard({ api, approval, agent, questions }: ApprovalCardProps & { readonly questions: readonly OwnerQuestion[] }) {
   const [refusal, setRefusal] = useState("");
-  const [draft, setDraft] = useState<QuestionDraft>(EMPTY_DRAFT);
+  const [draft, setDraft] = useQuestionDraft(approval.id);
   const { busy, act } = useCardAction();
   const changes = approvalChanges(agent);
   const params = { id: approval.id };
@@ -72,6 +73,7 @@ function QuestionApprovalCard({ api, approval, agent, questions }: ApprovalCardP
     act("once", async () => {
       const body = { decision: "once", ...questionBody(questions, sent), ...(answer?.recommended === true ? { recommended: true } : {}) };
       const outcome = await write(api, "/approvals/:id/approve", params, body, changes);
+      if (outcome.ok) setDraft(EMPTY_DRAFT);
       setRefusal(outcome.ok ? "" : outcome.text);
     });
   };

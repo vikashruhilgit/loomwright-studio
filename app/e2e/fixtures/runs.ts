@@ -74,7 +74,8 @@ export const livePaused: PausedRunView = {
 
 export const liveLanes: LaneRunView = {
   lane_run: 3, parent_run_id: LIVE_RUN, coordinator_session: 88, agent: "lw-manager", settled: false, coordinator_tokens: 120_000, lane_tokens: 940_000,
-  lanes: LANE_STATES.map((l) => ({ reason: null, questions: l.state === "awaiting_input" ? 1 : 0, counted_tokens: 90_000, partial: false, ...l })),
+  // This read passes on Loomwright's own word: a merged lane whose folder is cleaned up is `removed`, not `done`.
+  lanes: LANE_STATES.map((l) => ({ reason: null, questions: l.state === "awaiting_input" ? 1 : 0, counted_tokens: 90_000, partial: false, ...l, state: l.state === "done" ? "removed" : l.state })),
   questions: [{ lane: "L10", tool_use_id: "tool-10", question: "Rank by date or by match?", header: "LP-APPROACH", options: ["Date", "Match"], asked_at: AT }],
   read_error: null, not_cli_login: [], last_stop: null, fill: null,
 };
@@ -175,6 +176,30 @@ export function liveScene(over: Partial<RunsScene> = {}): RunsScene {
     running: { loomwright: { state: "live", run_ids: [LIVE_RUN, `${LIVE_RUN}-L8`, `${LIVE_RUN}-L9`, `${LIVE_RUN}-L10`] }, sessions: [{ id: 91, agent: "lw-manager", status: "running" }] },
     actions: ACTIONS, board: boardOf(PLANS), meta: META, attention: 3, ...over,
   };
+}
+
+/**
+ * A long run late in its work, with the lane states seen live on 2026-12-24: 31 lanes, 21 `removed`, 7 `abandoned` (all
+ * tried again by a later lane), L29 `done` (merged, not closed out yet, so its item is not checked off) and two running.
+ */
+export function longScene(): RunsScene {
+  const RETRIED: Readonly<Record<number, number>> = { 16: 17, 18: 26, 19: 26, 20: 26, 21: 26, 25: 31, 27: 31 };
+  const lanes = Array.from({ length: 31 }, (_, i) => {
+    const n = i + 1;
+    const later = RETRIED[n];
+    const state = later !== undefined ? "abandoned" : n === 29 ? "done" : n >= 30 ? "running" : "removed";
+    return {
+      lane: `L${n}`, item: `${REQ}/item-${later ?? n}.md`, state, reason: null, pr: later !== undefined || n >= 30 ? null : pr(500 + n), questions: 0, counted_tokens: 90_000, partial: false,
+      ...(later === undefined ? {} : { put_off: { item: "retried" as const, retried_as: `L${later}`, reason: "It changes the same file as another lane." } }),
+    };
+  });
+  const closed = lanes.filter((l) => l.state === "removed");
+  const left = [29, 30, 31, 32, 33, 34, 35, 36].map((n) => item(`item-${n}`));
+  const run: Run = { ...liveRun, items: [...closed.map((l) => doneItem(l.item.slice(`${REQ}/`.length, -3), Number(l.pr?.split("/").pop()))), ...left], checked: closed.length, waves: { current: null, built: [], closed_out: closed.length, mode: "off" }, lane_runs: [] };
+  return liveScene({
+    runs: [run, ...finishedRuns(3)], paused: [], lanes: [{ ...liveLanes, lanes, questions: [] }], approvals: [], plans: [readyPlan], board: boardOf([readyPlan]),
+    running: { loomwright: { state: "live", run_ids: [LIVE_RUN, `${LIVE_RUN}-L30`, `${LIVE_RUN}-L31`] }, sessions: [{ id: 91, agent: "lw-manager", status: "running" }] },
+  });
 }
 
 /** Whether a run holds every term, over the text the kernel searches. */

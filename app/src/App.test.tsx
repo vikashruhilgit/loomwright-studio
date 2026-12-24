@@ -109,6 +109,8 @@ describe("the shell", () => {
       ["screens.memory", "Screens", "⌘9"],
       ["screens.budget", "Screens", undefined],
       ["screens.settings", "Screens", "⌘,"],
+      ["shell.back", "Go", "⌘["],
+      ["shell.forward", "Go", "⌘]"],
     ]);
   });
 
