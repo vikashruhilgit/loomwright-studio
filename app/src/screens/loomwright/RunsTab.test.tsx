@@ -725,7 +725,7 @@ const needsOf = (run: Run, reads: PlanRunReads, approvals: readonly Approval[] =
 
 describe("D188: what a card needs from the owner", () => {
   it("a lane's question and a per-PR lane's merge; a lane that works, waits for a retry or is done needs nothing", () => {
-    const lanes = liveLanes([laneView("L1", "done"), laneView("L2", "running"), laneView("L3", "awaiting_merge", { pr: PR(7) }), laneView("L4", "awaiting_input", { questions: 1 }), laneView("L5", "awaiting_merge", { put_off: { item: "waiting", retried_as: null, reason: "x" } as never })]);
+    const lanes = liveLanes([laneView("L1", "removed"), laneView("L2", "running"), laneView("L3", "awaiting_merge", { pr: PR(7) }), laneView("L4", "awaiting_input", { questions: 1 }), laneView("L5", "awaiting_merge", { put_off: { item: "waiting", retried_as: null, reason: "x" } as never })]);
     expect(needsOf(LIVE, readsOf({ lanes: [lanes] }))).toEqual([
       { kind: "merge", lane: "L3", pr: PR(7) },
       { kind: "question", lane: "L4", approval: null },
@@ -784,7 +784,7 @@ describe("D188: the quick filter", () => {
       return ok(page(rows.slice(offset, offset + AUTOMATE_RUNS_PAGE), { total: rows.length, offset, plans: [P28L, LIVE_PLAN] }));
     });
     if (over.pausedFails !== true) fake.route("GET /automate/paused-runs", () => ok({ runs: [], unreadable: [] }));
-    fake.route("GET /loomwright/workspaces/:id/lanes", () => ok({ workspace_id: 5, runs: [liveLanes([laneView("L1", "done"), laneView("L2", "running"), laneView("L3", "awaiting_merge", { pr: PR(7) })])] }));
+    fake.route("GET /loomwright/workspaces/:id/lanes", () => ok({ workspace_id: 5, runs: [liveLanes([laneView("L1", "removed"), laneView("L2", "running"), laneView("L3", "awaiting_merge", { pr: PR(7) })])] }));
     const props = { api: fake.bridge, workspace: 5, data: workspace(5, { bodies: {} }), reload: () => undefined, action: null, pollMs: 10_000 };
     const view = render(<RunsTab {...props} args={over.args ?? {}} query={over.query ?? ""} />);
     return { fake, show: (next: { readonly args?: Record<string, string>; readonly query?: string }) => view.rerender(<RunsTab {...props} args={next.args ?? {}} query={next.query ?? ""} />) };

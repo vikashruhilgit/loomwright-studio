@@ -15,6 +15,7 @@
 // The progress line is built from the run file's waves (`LoomwrightRunWaves`: `wave built:`, `auto-resume:
 // wave_closed … merged`, `fleet closeout:` and `## Current`'s `wave:`), never guessed. Pure.
 import type { LanePutOff, LaneRunView, LaneView, LoomwrightAutomateRun, LoomwrightBacklogPlan, LoomwrightRunItem, LoomwrightRunWaves, PausedRunView, RunQueueCheckoutView } from "../../api/contract";
+import { laneStanding, laneWords, standingLanes } from "./lane-states";
 import { putOffWords } from "./lane-tries";
 
 type PlanRun = LoomwrightBacklogPlan["runs"][number];
@@ -94,14 +95,14 @@ export function planRunState(plan: Pick<LoomwrightBacklogPlan, "runs">, reads: P
   const linked = reads.lanes.find((l) => l.parent_run_id === run.run_id && !l.settled);
   if (listed !== undefined && (listed.lanes ?? []).length === 0) return { kind: "parked", runId: run.run_id, waves, run: listed };
   if (listed === undefined && run.status !== "running") return { kind: "start" };
-  const laneRows = (listed?.lane_runs ?? []).length > 0 ? (listed?.lane_runs ?? []) : (linked?.lanes ?? []);
+  const laneRows = (listed?.lane_runs ?? []).length > 0 ? (listed?.lane_runs ?? []) : standingLanes(linked?.lanes ?? []);
   const session = reads.running?.session_id ?? listed?.last_session?.id ?? linked?.coordinator_session ?? null;
   return { kind: "running", runId: run.run_id, waves, lanes: laneTally(laneRows), session, paused: listed ?? null };
 }
 
 /** `2 running, 1 awaiting merge`. */
 export function laneTallyText(tally: readonly (readonly [string, number])[]): string {
-  return tally.map(([state, n]) => `${n} ${state.replace(/_/g, " ")}`).join(", ");
+  return tally.map(([state, n]) => `${n} ${laneWords(state)}`).join(", ");
 }
 
 /**
@@ -204,7 +205,7 @@ export function itemPlaceWords(path: string, runId: string, lanes: readonly Pick
     // D184: the item's newest lane was put off, so the item itself waits.
     if (lane.put_off !== undefined) return `${lane.lane} in run ${runId}: ${putOffWords(lane.put_off)}. ${lane.put_off.reason}`;
     const pr = prWords(lane.pr);
-    const state = lane.state.replace(/_/g, " ");
+    const state = laneWords(laneStanding(lane.state));
     const head = lane.state === "running" ? `Running in ${lane.lane}` : `${lane.lane} in run ${runId}: ${state}${lane.reason === null ? "" : ` (${lane.reason})`}`;
     return pr === null ? head : `${head} (${pr})`;
   }

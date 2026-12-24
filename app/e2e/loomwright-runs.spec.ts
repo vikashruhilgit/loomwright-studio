@@ -10,7 +10,7 @@ import type { ElectronApplication, Page, TestInfo } from "@playwright/test";
 import { launchApp } from "./electron-harness";
 import { startFixtureKernel } from "./fixture-kernel";
 import type { FixtureKernel } from "./fixture-kernel";
-import { LIVE_RUN, PARKED_RUN, PLAN_INSIDE, PLAN_READY, boardOf, finishedRuns, idle, liveScene, parkedPaused, parkedRun, readyPlan, runsRoutes } from "./fixtures/runs";
+import { LIVE_RUN, PARKED_RUN, PLAN_INSIDE, PLAN_READY, boardOf, finishedRuns, idle, liveScene, longScene, parkedPaused, parkedRun, readyPlan, runsRoutes } from "./fixtures/runs";
 import type { RunsScene } from "./fixtures/runs";
 
 let app: ElectronApplication | undefined;
@@ -92,6 +92,21 @@ test("a live parallel run shows once, with its plan, its lanes at work and what 
   await expect(actions.getByTestId("loomwright-recent-run").first()).toBeHidden();
   await expect(page.getByTestId("loomwright-live-session")).toContainText("session 91 (lw-manager, running)");
   await shots(page, "live", testInfo);
+});
+
+test("a long run lists only the lanes at work; its finished lanes are one count, never rows that say removed", async ({}, testInfo) => {
+  const page = await open(longScene());
+  await shots(page, "long", testInfo);
+  const card = page.getByTestId("loomwright-run-card");
+  const lanes = card.getByTestId("loomwright-automate-lane");
+  await expect(lanes).toHaveCount(2);
+  await expect(lanes.nth(0)).toHaveAttribute("data-lane", "L30");
+  await expect(lanes.nth(1)).toHaveAttribute("data-lane", "L31");
+  await expect(lanes.nth(1).getByTestId("lane-earlier-tries")).toContainText("2 earlier tries");
+  // 21 items checked off: L29 is merged but not closed out, so its item is not done yet and its lane says why.
+  await expect(card.getByTestId("loomwright-automate-facts")).toContainText("21 of 29 items done");
+  await expect(card.getByTestId("loomwright-automate-lanes-rest")).toHaveText("Other lanes: 21 done, 1 closing out.");
+  await expect(card).not.toContainText("removed");
 });
 
 test("the quick filter's counts are what it lists, alone and with the search, by mouse and keyboard", async ({}, testInfo) => {

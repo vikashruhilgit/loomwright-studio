@@ -5,6 +5,7 @@ import type { Approval, LanePutOff, LaneRunView, LoomwrightAutomateRun, Loomwrig
 import type { BadgeTone } from "../../components/Badge/Badge";
 import { answeredByWords, ownerQuestionsOf } from "../approvals/QuestionCard";
 import { safe } from "../settings/model";
+import { laneSettled, laneStuck, laneWords, laneWorking, standingLanes } from "./lane-states";
 import { foldTries, putOffWords } from "./lane-tries";
 import type { LaneWithTries } from "./lane-tries";
 import { agoText, planCountWords, runTitle, stateWords, timeText } from "./model";
@@ -173,7 +174,7 @@ export function runStateOf(run: Run, reads: PlanRunReads): PlanRunState {
 
 /** A run's lanes: the kernel's linked lanes, else its paused listing's, else the lane run files beside its own. */
 export function cardLanes(run: Run, linked: LaneRunView | undefined, paused: PausedRunView | undefined): readonly CardLane[] {
-  if (linked !== undefined && linked.lanes.length > 0) return linked.lanes;
+  if (linked !== undefined && linked.lanes.length > 0) return standingLanes(linked.lanes);
   const listed = paused?.lane_runs ?? [];
   if (listed.length > 0) return listed.map((l) => ({ ...l, reason: null, questions: l.state === "awaiting_input" ? 1 : 0 }));
   return (run.lane_runs ?? []).map((l) => ({ lane: l.lane, item: l.item, state: l.status === "paused" ? (l.pause_reason ?? "paused") : l.status, reason: null, pr: l.prs[0]?.url ?? null, questions: 0 }));
@@ -238,17 +239,24 @@ export function runCards(runs: readonly LoomwrightAutomateRun[], reads: PlanRunR
     .map((x) => x.c);
 }
 
-/** Lane states with nothing left for the owner or the lane to do: a card counts these and leaves their rows to Lanes. */
-const SETTLED_LANES: ReadonlySet<string> = new Set(["done", "closing", "abandoned", "merged"]);
+/** A lane's place on its card: what waits on the owner (a question, a merge, a stop), then lanes at work, then the rest, unknown states included. */
+function laneRank(l: CardLane, alone: boolean): number {
+  if (l.put_off !== undefined) return 4;
+  if (l.questions > 0 || l.state === "awaiting_input") return 0;
+  if (l.state === "awaiting_merge") return alone ? 1 : 4;
+  return laneStuck(l.state) ? 2 : laneWorking(l.state) ? 3 : 4;
+}
 
-/** A card's lanes: a row for each one still at work or waiting (the owner's first), and the rest as one line of counts. */
-export function splitLanes(lanes: readonly CardLane[]): { readonly active: readonly LaneWithTries<CardLane>[]; readonly rest: string } {
-  const settled = (l: CardLane): boolean => (l.put_off !== undefined ? l.put_off.item !== "waiting" : SETTLED_LANES.has(l.state));
-  const rank = (l: CardLane): number => (l.questions > 0 || l.state === "awaiting_input" ? 0 : l.state === "awaiting_merge" ? 1 : l.state === "running" ? 3 : 2);
+/**
+ * A card's lanes: a row for each one still at work or waiting (`laneRank`'s order), and the finished ones as one line of
+ * counts. `alone`: whether each lane's PR merges on its own (`lanesMergeAlone`).
+ */
+export function splitLanes(lanes: readonly CardLane[], alone: boolean): { readonly active: readonly LaneWithTries<CardLane>[]; readonly rest: string } {
+  const settled = (l: CardLane): boolean => (l.put_off !== undefined ? l.put_off.item !== "waiting" : laneSettled(l.state));
   const active = foldTries(lanes)
     .filter((r) => !settled(r.lane))
     .map((r, i) => ({ r, i }))
-    .sort((a, b) => rank(a.r.lane) - rank(b.r.lane) || a.i - b.i)
+    .sort((a, b) => laneRank(a.r.lane, alone) - laneRank(b.r.lane, alone) || a.i - b.i)
     .map((x) => x.r);
   return { active, rest: safe(laneTallyText(laneTally(lanes.filter(settled)))) };
 }
@@ -259,7 +267,7 @@ export function cardLaneWords(l: CardLane, alone: boolean): string {
   if (l.put_off !== undefined) return `${putOffWords(l.put_off)}. ${safe(l.put_off.reason)}`;
   if (l.questions > 0 || l.state === "awaiting_input") return l.questions > 1 ? `asks you ${l.questions} questions` : "asks you a question";
   if (l.state === "awaiting_merge") return alone ? "waits for your merge" : "waits for its wave's merge";
-  return `${safe(l.state.replace(/_/g, " "))}${l.reason === null ? "" : ` (${safe(l.reason)})`}`;
+  return `${safe(laneWords(l.state))}${l.reason === null ? "" : ` (${safe(l.reason)})`}`;
 }
 
 /** Why a run is parked, in words: Loomwright's own reason with its underscores read as spaces. */
