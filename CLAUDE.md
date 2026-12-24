@@ -2,14 +2,14 @@
 
 Guidance for Claude Code sessions in this repository.
 
-**Loomwright Studio** is a desktop app for an always-available AI partner (lead agent: **Wright**) built on the Claude Agent SDK and the [Loomwright](https://github.com/vikashruhilgit/loomwright) plugin. The kernel daemon lives in `kernel/` (strict TypeScript, vitest); run its tests with `cd kernel && npm ci && npm test`, and the design lives in `docs/`. Phase 0 (design system and mockups) is approved; see `docs/DESIGN.md`. Phases 1 to 7 are done and phase 8 (acceptance test 2: tickets to PRs through Loomwright `/automate`) is under way; `docs/ROADMAP.md` has the order and each phase's exit check. Read `docs/DECISIONS.md` before proposing anything: it says how to list the decisions (`bash scripts/decisions.sh`), read one with its amendments, and add one. Each decision is its own file in `docs/decisions/`; never pick a number yourself. The owner has already settled the decisions recorded there, so don't reopen them unless new evidence contradicts one, and say so explicitly if it does.
+**Loomwright Studio** is a desktop app for an always-available AI partner (lead agent: **Wright**) built on the Claude Agent SDK and the [Loomwright](https://github.com/vikashruhilgit/loomwright) plugin. The kernel daemon lives in `kernel/` (strict TypeScript, vitest); run its tests with `cd kernel && npm ci && npm test`, and the design lives in `docs/`. Phase 0 (design system and mockups) is approved; see `docs/DESIGN.md`. Phases 1 to 7 are done and phase 8 (acceptance test 2: tickets to PRs through Loomwright `/automate`) is under way; `docs/ROADMAP.md` has the order and each phase's exit check. Read `docs/DECISIONS.md` before proposing anything. The owner has already settled the decisions recorded there, so don't reopen them unless new evidence contradicts one, and say so explicitly if it does.
 
 ## Where things are
 
 | Need | Read |
 |---|---|
 | What we're building and why | `docs/VISION.md` |
-| Settled decisions and their reasoning | `docs/DECISIONS.md` (how to read and add them), `docs/decisions/` |
+| Settled decisions and their reasoning | `docs/DECISIONS.md` |
 | How it's built | `docs/ARCHITECTURE.md` |
 | UI principles and phase 0 scope | `docs/UI.md` |
 | Approved design: artefact links, tokens, brand book, mockup source | `docs/DESIGN.md`, `docs/design/` |
