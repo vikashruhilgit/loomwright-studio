@@ -205,4 +205,42 @@ describe("where the tokens went (D160)", () => {
     expect(w.overhead_tokens).toBe(1_901_000);
     expect(w.counted_tokens).toBe(1_902_010);
   });
+
+  /** A lane build: a budget row session `id` recorded, named by one `lane_usage` row per entry of `claude`. */
+  function laneBuild(id: number, day: string, tokens: number, cost: number | null, claude: readonly string[]): void {
+    spend(id, day, tokens, cost);
+    const budget = store.prepare<[], number>("SELECT MAX(id) FROM budget").pluck().get() as number;
+    claude.forEach((c, i) =>
+      store.prepare("INSERT INTO lane_usage (key, lane_run, lane, source, claude_session, model, counted_tokens, budget_id, recorded_at) VALUES (?, 3, 'L1', 'phase:supervisor', ?, 'm', ?, ?, ?)").run(`k${budget}-${i}`, c, tokens, budget, new Date().toISOString()),
+    );
+  }
+
+  it("D189: a lane build is work in its own row, whichever session recorded it, counted once however many lane rows name it", () => {
+    const today = localDay(new Date());
+    session(1, "run_work");
+    session(2, "coordinator_wake");
+    session(3, "coordinator_wake");
+    spend(1, today, 1_000, 1);
+    laneBuild(1, today, 500_000, 5, ["c-1"]);
+    spend(2, today, 60_000, 0.5);
+    laneBuild(2, today, 4_000_000, 40, ["c-2", "c-2"]);
+    laneBuild(2, today, 1_000_000, null, ["c-2"]);
+    // This one recorded only lane builds in the window: it is no coordinator session of its own here.
+    laneBuild(3, today, 2_000_000, 20, ["c-3"]);
+    laneBuild(3, "2000-01-01", 1_000_000_000, 1, ["c-4"]);
+    const w = startReasonWindow(store, today, today);
+    expect(w.rows).toEqual([
+      { reason: "run_work", overhead: false, sessions: 1, counted_tokens: 1_000, cache_read_tokens: 0, cost_estimate_usd: 1 },
+      { reason: "lane_builds", overhead: false, sessions: 3, counted_tokens: 7_500_000, cache_read_tokens: 0, cost_estimate_usd: 65 },
+      { reason: "coordinator_wake", overhead: true, sessions: 1, counted_tokens: 60_000, cache_read_tokens: 0, cost_estimate_usd: 0.5 },
+    ]);
+    expect(w.overhead_tokens).toBe(60_000);
+    // The window's total is still every budget row's, so the day never shrinks.
+    expect(w.counted_tokens).toBe(store.prepare("SELECT SUM(counted_tokens) FROM budget WHERE day = ?").pluck().get(today));
+  });
+
+  it("D189: lane_builds is a row of the page only, never a start reason a session can store", () => {
+    expect(START_REASON_KINDS).not.toContain("lane_builds");
+    expect(() => storedStartReason({ kind: "lane_builds" })).toThrow(/startReason.kind/);
+  });
 });

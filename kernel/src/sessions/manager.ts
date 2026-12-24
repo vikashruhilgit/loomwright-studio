@@ -982,7 +982,8 @@ const defaultSchedule = (fn: () => void, ms: number): CancelTimer => {
  * reap, resume. Each session is an SDK `query()` whose CLI the kernel spawns
  * itself in a new process group, with:
  *
- * - isolation: `settingSources: []`, one local Loomwright plugin, the auth
+ * - isolation: `settingSources: []`, `strictMcpConfig: true` (no MCP server but
+ *   the kernel's own, D189), one local Loomwright plugin, the auth
  *   provider's env with the SDK's tool deferral off (`TOOL_DEFERRAL_OFF`),
  *   explicit `model` and `permissionMode` (never
  *   `bypassPermissions`), streaming input, `includeHookEvents: true`;
@@ -2150,6 +2151,10 @@ export class SessionManager {
       permissionMode: config.permissionMode,
       cwd: config.cwd,
       settingSources: [],
+      // D189: only the servers the kernel passes in `mcpServers` load. Without it, a session on the owner's CLI login also
+      // loads every connector of that claude.ai account, and with the tool deferral off each of their tools is in the
+      // prompt. `settingSources: []` does not stop that. A connector the owner granted is served by the kernel's own server.
+      strictMcpConfig: true,
       // D96: the CLI lists Glob and Grep only when the launch names them (probed on 2.1.284, `read-scope.ts`): pass the
       // policy's own, so a session granted them has them. The gate below still decides every call.
       ...(searchToolOptIn(live.policy.allowedTools).length === 0 ? {} : { allowedTools: searchToolOptIn(live.policy.allowedTools) }),
