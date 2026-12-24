@@ -2699,6 +2699,8 @@ export interface LaneView {
   readonly counted_tokens: number;
   /** Some of its usage came from a session that ended with no result: a lower bound. */
   readonly partial: boolean;
+  /** D184: set only for a lane that was put off, not lost; absent otherwise and from an older kernel. */
+  readonly put_off?: LanePutOff;
 }
 
 /** lq8 (D60): a lane's pending question (Loomwright's `lane-status --inbox --json`), data only. */
@@ -2887,6 +2889,19 @@ export interface LaneDetail {
    * report it; absent from an older kernel. Every string is Loomwright's (data).
    */
   readonly end?: LaneEnd | null;
+  /** D184: set only for a lane that was put off, not lost; absent from an older kernel. */
+  readonly put_off?: LanePutOff | null;
+}
+
+/**
+ * D184: a lane Loomwright put off (`kernel/src/loomwright/lane-tries.ts`). `item`: `retried` (`retried_as`, the newest
+ * later lane, has it), `waiting` (to be tried again), `done` / `dropped` (checked off with no later lane) or `ended` (the
+ * run is over). `reason` is one plain sentence that may quote file paths (data).
+ */
+export interface LanePutOff {
+  readonly item: "retried" | "waiting" | "done" | "dropped" | "ended";
+  readonly retried_as: string | null;
+  readonly reason: string;
 }
 
 /** D179: Loomwright's `end` of one lane. `outcome` null: one Studio does not know, shown by `reason`. */
@@ -2982,7 +2997,7 @@ export interface LanePageView {
   readonly coordinator_session: number;
   readonly agent: string;
   readonly settled: boolean;
-  readonly counts: { readonly total: number; readonly running: number; readonly waiting: number; readonly done: number; /** D168: finished, waiting for close-out; absent from an older kernel. */ readonly closing?: number; readonly abandoned: number; readonly stopped: number } | null;
+  readonly counts: { readonly total: number; readonly running: number; readonly waiting: number; readonly done: number; /** D168: finished, waiting for close-out; absent from an older kernel. */ readonly closing?: number; readonly abandoned: number; readonly stopped: number; /** D184: of the abandoned, put off and tried again by a later lane; absent for none. */ readonly retried?: number; /** D184: of the abandoned, put off with no later lane yet; absent for none. */ readonly deferred?: number } | null;
   readonly generated_at: string | null;
   readonly run_started_at: string | null;
   readonly lanes: readonly LaneDetail[];
@@ -3688,14 +3703,14 @@ export interface PausedRunView {
    * with no question and no finished work: parked, stalled or died). `null`
    * for a run with no lane. Absent from an older kernel.
    */
-  readonly lane_counts?: { readonly total: number; readonly running: number; readonly waiting: number; readonly done: number; /** D168: finished, waiting for close-out; absent from an older kernel. */ readonly closing?: number; readonly abandoned: number; readonly stopped: number } | null;
+  readonly lane_counts?: { readonly total: number; readonly running: number; readonly waiting: number; readonly done: number; /** D168: finished, waiting for close-out; absent from an older kernel. */ readonly closing?: number; readonly abandoned: number; readonly stopped: number; /** D184: of the abandoned, put off and tried again by a later lane; absent for none. */ readonly retried?: number; /** D184: of the abandoned, put off with no later lane yet; absent for none. */ readonly deferred?: number } | null;
   /**
    * Every lane of a parallel run, in lane order, shown as rows in the run's own card: a lane's own run file (which
    * Loomwright places beside the parent's once the lane converts) is never a run of its own, so it has no Resume or
    * Retire. `state` is the lane's item status (`awaiting_merge`, …) or where it stands (`running`, `stopped`, …); every
    * value is run-file text (untrusted). `[]` for a run with no lane. Absent from an older kernel.
    */
-  readonly lane_runs?: readonly { readonly lane: string; readonly run_id: string | null; readonly item: string | null; readonly state: string; readonly pr: string | null }[];
+  readonly lane_runs?: readonly { readonly lane: string; readonly run_id: string | null; readonly item: string | null; readonly state: string; readonly pr: string | null; /** D184: the lane was put off, not lost. */ readonly put_off?: LanePutOff }[];
   /**
    * D97: the lanes neither in flight, done nor abandoned, each with its row's state (`awaiting_merge`, `stopped`, …):
    * parked, waiting on the run's coordinator. With any, the run is a parallel run between its coordinator's turns,

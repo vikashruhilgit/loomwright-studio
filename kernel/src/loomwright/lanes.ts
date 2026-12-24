@@ -337,10 +337,10 @@ export function parseLaneInbox(out: string): LaneQuestion[] | undefined {
 }
 
 /** `lane-status <parent run file> --json` in `checkout`. */
-export async function laneStatus(run: ScriptRun, installPath: string, checkout: string, parentRunId: string): Promise<{ readonly ok: true; readonly lanes: LaneRow[]; readonly fill: unknown } | { readonly ok: false; readonly reason: string }> {
+export async function laneStatus(run: ScriptRun, installPath: string, checkout: string, parentRunId: string): Promise<{ readonly ok: true; readonly lanes: LaneRow[]; readonly fill: unknown; readonly ends: ReadonlyMap<string, unknown> } | { readonly ok: false; readonly reason: string }> {
   const r = await run(laneScriptOf(installPath), ["lane-status", parentRunFileOf(parentRunId), "--json"], { cwd: checkout, timeoutMs: 30_000 });
   const lanes = parseLaneStatus(r.stdout);
-  return lanes === undefined ? { ok: false, reason: `lane_status_unreadable: ${firstLine(r.stdout) || firstLine(r.stderr) || `exit ${String(r.code)}`}` } : { ok: true, lanes, fill: laneStatusFillOf(r.stdout) };
+  return lanes === undefined ? { ok: false, reason: `lane_status_unreadable: ${firstLine(r.stdout) || firstLine(r.stderr) || `exit ${String(r.code)}`}` } : { ok: true, lanes, fill: laneStatusFillOf(r.stdout), ends: laneStatusEndsOf(r.stdout) };
 }
 
 /** The raw `fill` of a `lane-status --json` answer (D118), unchecked (`laneFillOf` checks it), or undefined. Pure. */
@@ -351,6 +351,18 @@ export function laneStatusFillOf(out: string): unknown {
   } catch {
     return undefined;
   }
+}
+
+/** Each lane's raw `end` of a `lane-status --json` answer (D179), unchecked (`laneEndOf` checks it), by lane name. Pure. */
+export function laneStatusEndsOf(out: string): Map<string, unknown> {
+  const ends = new Map<string, unknown>();
+  try {
+    const doc = JSON.parse(out.trim().split("\n").filter((l) => l.startsWith("{")).pop() ?? "") as { lanes?: unknown } | null;
+    for (const l of Array.isArray(doc?.lanes) ? (doc.lanes as ({ lane?: unknown; end?: unknown } | null)[]) : []) if (l !== null && isLaneName(l.lane)) ends.set(l.lane, l.end);
+  } catch {
+    // no document: no ends
+  }
+  return ends;
 }
 
 /** `lane-status <parent run file> --inbox --json` in `checkout`. */
@@ -635,6 +647,12 @@ export interface LaneCounts {
   readonly closing: number;
   readonly abandoned: number;
   readonly stopped: number;
+  /**
+   * D184, display only: of the `abandoned`, the put-off lanes whose item a later lane has (`retried`) and those none has
+   * (`deferred`). Set by the reads that show counts (`countsWithTries`, `./lane-tries.ts`), absent when there are none.
+   */
+  readonly retried?: number;
+  readonly deferred?: number;
 }
 
 /**

@@ -44,6 +44,8 @@ import { closeSync, lstatSync, openSync, readFileSync, readSync, readdirSync } f
 import type { BigIntStats } from "node:fs";
 import { join } from "node:path";
 import { isLaneDirOf, isRunId, psRead, readLaneTable, readLanesOf } from "../loomwright/lanes.js";
+import { countsWithTries, readLaneTries } from "../loomwright/lane-tries.js";
+import type { LanePutOff } from "../loomwright/lane-tries.js";
 import type { LaneCounts, LaneKernelState, LaneTableRow, LiveLane, PsRead } from "../loomwright/lanes.js";
 import { oneLine } from "./text-rules.js";
 
@@ -117,6 +119,8 @@ export interface RunLane {
   readonly item: string | null;
   readonly state: string;
   readonly pr: string | null;
+  /** D184, display only: the lane was put off, not lost (`../loomwright/lane-tries.ts`). `state` still says `abandoned`. */
+  readonly put_off?: LanePutOff;
 }
 
 /** The lanes of `run` in flight, `[]` when none (or the field is absent). */
@@ -395,6 +399,7 @@ export function readRunState(checkout: string, opts: { readonly ps?: PsRead; rea
     const tables = new Map<string, readonly LaneTableRow[]>();
     const kernelStates = new Map<string, ReadonlyMap<string, LaneKernelState>>();
     const laneFiles = new Map<string, ReadonlyMap<string, RunFile>>();
+    const tries = new Map<string, ReadonlyMap<string, LanePutOff>>();
     const cache = folderCache(dir);
     // A name no longer in the folder is dropped before any file is read, so an early return (a bad file the loop
     // fails closed on) still leaves the cache no larger than the folder.
@@ -421,9 +426,11 @@ export function readRunState(checkout: string, opts: { readonly ps?: PsRead; rea
       if (table.length > 0) tables.set(runId, table);
       kernelStates.set(runId, new Map(lanes.states.map((l) => [l.lane, l.state])));
       laneFiles.set(runId, laneFolderFiles(checkout, runId, table, lanes.states));
-      runs.push({ ...run, ...(lanes.live.length === 0 ? {} : { lanes: lanes.live }), ...(lanes.counts === null ? {} : { lane_counts: lanes.counts }) });
+      const putOff = readLaneTries(checkout, runId, table);
+      tries.set(runId, putOff);
+      runs.push({ ...run, ...(lanes.live.length === 0 ? {} : { lanes: lanes.live }), ...(lanes.counts === null ? {} : { lane_counts: countsWithTries(lanes.counts, putOff) }) });
     }
-    return { ok: true, runs: withoutSettledLanes(withLanes(runs, tables, kernelStates, laneFiles, ownLaneRunId(checkout))), lock: readLock(checkout) };
+    return { ok: true, runs: withoutSettledLanes(withLanes(runs, tables, kernelStates, laneFiles, ownLaneRunId(checkout), tries)), lock: readLock(checkout) };
   } catch {
     return { ok: false, reason: "run_state_unreadable" };
   }
@@ -527,6 +534,7 @@ function withLanes(
   kernelStates: ReadonlyMap<string, ReadonlyMap<string, LaneKernelState>>,
   laneFiles: ReadonlyMap<string, ReadonlyMap<string, RunFile>> = new Map(),
   ownLane?: string,
+  tries: ReadonlyMap<string, ReadonlyMap<string, LanePutOff>> = new Map(),
 ): RunFile[] {
   const byId = new Map(runs.map((r) => [r.run_id, r]));
   const parentOf = new Map<string, { parent_run_id: string; lane: string }>();
@@ -546,12 +554,14 @@ function withLanes(
             // The lane's file beside the parent's, else (D97) its own in the lane's folder.
             const file = (row.run_id === null || parentOf.get(row.run_id)?.parent_run_id !== run.run_id ? undefined : byId.get(row.run_id)) ?? laneFiles.get(run.run_id)?.get(row.lane);
             const kernel = kernelStates.get(run.run_id)?.get(row.lane);
+            const putOff = tries.get(run.run_id)?.get(row.lane);
             return {
               lane: row.lane,
               run_id: row.run_id === null ? null : clean(row.run_id),
               item: valueOf(file?.current?.item ?? row.item ?? undefined),
               state: clean(file === undefined ? (kernel ?? row.state ?? "unknown") : file.status === "done" ? "done" : (file.current?.status ?? file.status)),
               pr: file?.current?.pr ?? null,
+              ...(putOff === undefined ? {} : { put_off: putOff }),
             };
           });
     return { ...run, ...(lane === undefined ? {} : { lane_of: lane }), ...(laneRuns === undefined ? {} : { lane_runs: laneRuns }) };

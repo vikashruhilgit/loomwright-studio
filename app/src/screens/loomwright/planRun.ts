@@ -14,7 +14,8 @@
 //            retired, or read from the meta branch). Start returns.
 // The progress line is built from the run file's waves (`LoomwrightRunWaves`: `wave built:`, `auto-resume:
 // wave_closed … merged`, `fleet closeout:` and `## Current`'s `wave:`), never guessed. Pure.
-import type { LaneRunView, LaneView, LoomwrightAutomateRun, LoomwrightBacklogPlan, LoomwrightRunItem, LoomwrightRunWaves, PausedRunView, RunQueueCheckoutView } from "../../api/contract";
+import type { LanePutOff, LaneRunView, LaneView, LoomwrightAutomateRun, LoomwrightBacklogPlan, LoomwrightRunItem, LoomwrightRunWaves, PausedRunView, RunQueueCheckoutView } from "../../api/contract";
+import { putOffWords } from "./lane-tries";
 
 type PlanRun = LoomwrightBacklogPlan["runs"][number];
 
@@ -69,10 +70,17 @@ export function sharedRunWords(items: number, runId: string): string {
   return `${items} of its items ${items === 1 ? "is" : "are"} in run ${runId}`;
 }
 
-/** Lane states counted, most first, then by name: `[["running", 2], ["awaiting_merge", 1]]`. */
-export function laneTally(lanes: readonly { readonly state: string }[]): readonly (readonly [string, number])[] {
+/**
+ * Lane states counted, most first, then by name: `[["running", 2], ["awaiting_merge", 1]]`. D184: an earlier try is not
+ * counted (the lane that replaced it is), and a lane put off with none after it counts as `deferred`.
+ */
+export function laneTally(lanes: readonly { readonly state: string; readonly put_off?: LanePutOff }[]): readonly (readonly [string, number])[] {
   const tally = new Map<string, number>();
-  for (const l of lanes) tally.set(l.state, (tally.get(l.state) ?? 0) + 1);
+  for (const l of lanes) {
+    if (l.put_off?.item === "retried") continue;
+    const state = l.put_off === undefined ? l.state : "deferred";
+    tally.set(state, (tally.get(state) ?? 0) + 1);
+  }
   return [...tally.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
 }
 
@@ -154,7 +162,8 @@ export function itemKey(path: string): string {
 /**
  * Each item of `run` in its Queue group, read only from the run file's own check-off and `## Current` and the lanes the
  * kernel links to the run (`lanes`): a done or abandoned check is Done; a skipped check, or a lane waiting on someone,
- * is Parked; the current item or one a lane works is In progress; the rest is Next. Never guessed from anything else.
+ * is Parked; the current item or one a lane works is In progress; the rest is Next, an item whose lane was put off and that waits
+ * to be tried again (D184) included. Never guessed from anything else.
  */
 export function queueItems(run: Pick<Extract<LoomwrightAutomateRun, { kind: "run" }>, "items">, lanes: readonly LaneView[]): readonly QueueItemRow[] {
   const byItem = new Map<string, LaneView>();
@@ -166,7 +175,7 @@ export function queueItems(run: Pick<Extract<LoomwrightAutomateRun, { kind: "run
         ? "done"
         : item.check === "skipped" || (lane !== null && WAITING_LANE.test(lane.state))
           ? "parked"
-          : item.current || lane !== null
+          : item.current || (lane !== null && lane.put_off === undefined)
             ? "in_progress"
             : "next";
     return { item, group, lane };
@@ -192,6 +201,8 @@ export function itemPlaceWords(path: string, runId: string, lanes: readonly Pick
   const run = lanes.find((l) => l.parent_run_id === runId);
   const lane = [...(run?.lanes ?? [])].reverse().find((l) => l.item === path);
   if (lane !== undefined) {
+    // D184: the item's newest lane was put off, so the item itself waits.
+    if (lane.put_off !== undefined) return `${lane.lane} in run ${runId}: ${putOffWords(lane.put_off)}. ${lane.put_off.reason}`;
     const pr = prWords(lane.pr);
     const state = lane.state.replace(/_/g, " ");
     const head = lane.state === "running" ? `Running in ${lane.lane}` : `${lane.lane} in run ${runId}: ${state}${lane.reason === null ? "" : ` (${lane.reason})`}`;

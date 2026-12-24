@@ -48,6 +48,7 @@
 // and the logs renders as React text only; PR links only for github.com URLs. The page never merges, never edits a lane
 // or a run file, and the kernel refuses its Stop and its notes to a kernel-started session.
 import { useEffect, useId, useRef, useState } from "react";
+import type { ReactNode } from "react";
 import type { LaneContinueResponse, LaneContinueState, LaneDetail, LaneEnd, LaneGuardOff, LaneGuardOffResponse, LaneNetwork, LaneNetworkRetryResponse, LaneRecheck, LaneRecheckLast, LaneRecheckResponse, LaneParallelResponse, LanesAtOnce, LanesAtOnceLast, LaneFill, LaneFillSlot, LaneLogLine, LanePool, LanePageView, LaneStopResponse, LaneTellState, PausedRunsResponse } from "../../api/contract";
 import type { Reply } from "../schedules/model";
 import { Badge } from "../../components/Badge/Badge";
@@ -64,6 +65,7 @@ import { PrLink, QuestionRow, ScopeHoldRow, ScopeOutcomeNote, asksOwner, laneWai
 import type { ScopeOutcome } from "./LaneRuns";
 import { timeText } from "./model";
 import { Chevron, Note } from "./parts";
+import { foldTries, putOffWords, rowCounts, triesWords } from "./lane-tries";
 import type { TabProps } from "./ProjectTabs";
 import { laneLink, lanesLink, workspaceLink } from "./route";
 import { ClippedValue } from "../../components/CopyValue/CopyValue";
@@ -426,10 +428,15 @@ function StopLane({ api, workspace, parentRunId, lane, onStopped }: { readonly a
  * (`lane_states_read` false), "can't be read now", never "stopped" or "not on the lane table". A lane held after a
  * Serialize answer waits for another lane on purpose: "waiting for L5", never "stopped" (live 2026-12-19, L6).
  */
-function LaneStateBadge({ lane, statesRead, staleAt, times = 1 }: { readonly lane: LaneDetail; readonly statesRead: boolean; readonly staleAt: string | null; readonly times?: number }) {
+function LaneStateBadge({ lane, statesRead, staleAt }: { readonly lane: LaneDetail; readonly statesRead: boolean; readonly staleAt: string | null }) {
+  // D184: a lane that was put off says so and who has its item now, never "abandoned".
+  if (lane.put_off != null) {
+    const words = putOffWords(lane.put_off);
+    return staleAt === null ? <Badge tone={lane.put_off.item === "waiting" ? "parked" : "neutral"}>{words}</Badge> : <Badge tone="neutral">{`last read ${staleAt}: ${words}`}</Badge>;
+  }
   // D179: a lane that left the run without landing says how it ended, never a bare "abandoned" or "done".
   if (lane.end != null) {
-    const e = laneEndBadge(lane.end, times);
+    const e = laneEndBadge(lane.end, lane.kernel_state);
     return staleAt === null ? (
       <Badge tone={e.tone}>
         {e.words}
@@ -474,14 +481,14 @@ function lanesWords(lanes: readonly string[]): string {
 
 /**
  * D179: the badge of a lane that left the run without landing, from Loomwright's `end`: the outcome, the short why
- * ("deferred — clash with L15, cleared"), and with `times` > 1 how often the item was deferred ("deferred 4 times — …").
- * Pure.
+ * ("deferred — clash with L15, cleared"). D184: a lane the table reads `abandoned` that was stopped (a drop, a closed PR)
+ * says "abandoned", as the head counts it. Pure.
  */
-export function laneEndBadge(end: LaneEnd, times = 1): { readonly words: string; readonly tone: BadgeTone } {
+export function laneEndBadge(end: LaneEnd, kernelState: LaneDetail["kernel_state"] = null): { readonly words: string; readonly tone: BadgeTone } {
   const o = end.outcome === null ? { words: "ended", tone: "neutral" as const } : (END_OUTCOME[end.outcome] ?? { words: "ended", tone: "neutral" as const });
   const blockers = end.blocker?.lanes.map((l) => l.lane) ?? [];
   const why = blockers.length > 0 ? `clash with ${lanesWords(blockers)}${end.blocker?.cleared === true ? ", cleared" : ""}` : end.reason_code === null ? null : (END_WHY[end.reason_code] ?? null);
-  const head = times > 1 ? `${o.words} ${times} times` : o.words;
+  const head = end.outcome === "stopped" && kernelState === "abandoned" ? "abandoned" : o.words;
   return { words: why === null ? head : `${head} — ${why}`, tone: o.tone };
 }
 
@@ -501,45 +508,17 @@ export function laneRetryable(lane: Pick<LaneDetail, "end">): boolean {
   return end != null && (end.outcome === "stopped" || end.outcome === "failed") && end.item_fate?.state === "dropped";
 }
 
-/** A lane and, when it stands for repeated defers of one item, the older lanes it folds (newest first). */
-export interface LaneGroup {
-  readonly lane: LaneDetail;
-  readonly repeats: readonly LaneDetail[];
-}
-
-/**
- * D179: folds repeated defers of one item into one row: every lane Loomwright reads `deferred` on the same item, two or
- * more, shows as its newest lane with the older ones under it. `keep` (the lane a link names) is never folded away.
- * The order of `lanes` is kept, at the newest lane's place. Pure.
- */
-export function foldDefers(lanes: readonly LaneDetail[], keep: string | null = null): LaneGroup[] {
-  const byItem = new Map<string, LaneDetail[]>();
-  for (const l of lanes) {
-    if (l.end?.outcome !== "deferred" || l.item === null || l.lane === keep) continue;
-    byItem.set(l.item, [...(byItem.get(l.item) ?? []), l]);
-  }
-  const head = new Map<string, LaneDetail[]>();
-  const folded = new Set<string>();
-  for (const group of byItem.values()) {
-    if (group.length < 2) continue;
-    const [newest, ...older] = [...group].sort(newerFirst);
-    head.set((newest as LaneDetail).lane, older);
-    for (const o of older) folded.add(o.lane);
-  }
-  return lanes.filter((l) => !folded.has(l.lane)).map((l) => ({ lane: l, repeats: head.get(l.lane) ?? [] }));
-}
-
 /**
  * D179: why the lane ended and what became of its item, in Loomwright's words: its reason, what it clashed with and
- * whether that cleared (else when it frees), the shared files, the item's fate, the older defers this row folds, and
- * for a dropped item the owner's Retry: starting it again from Requirements.
+ * whether that cleared (else when it frees), the shared files, the item's fate, and for a dropped item the owner's Retry: starting it again from Requirements.
  */
-function EndNote({ api, workspace, lane, end, repeats, settled }: { readonly api: TabProps["api"]; readonly workspace: number; readonly lane: LaneDetail; readonly end: LaneEnd; readonly repeats: readonly LaneDetail[]; readonly settled: boolean }) {
+function EndNote({ api, workspace, lane, end, settled }: { readonly api: TabProps["api"]; readonly workspace: number; readonly lane: LaneDetail; readonly end: LaneEnd; readonly settled: boolean }) {
   const b = end.blocker;
   const fate = end.item_fate;
   return (
     <div className="lanes-end" data-testid="lanes-end" data-outcome={end.outcome ?? "unknown"}>
-      {end.reason === null ? null : <p className="lanes-end-reason" data-testid="lanes-end-reason">{safe(end.reason)}</p>}
+      {/* D184: a put-off lane's row already says why. */}
+      {end.reason === null || lane.put_off != null ? null : <p className="lanes-end-reason" data-testid="lanes-end-reason">{safe(end.reason)}</p>}
       <dl className="loomwright-facts">
         {fate === null ? null : (
           <div>
@@ -577,8 +556,8 @@ function EndNote({ api, workspace, lane, end, repeats, settled }: { readonly api
             </dd>
           </div>
         )}
-        {/* With no blocker lane (a no-PR stop's defer), when it runs again is the owner's step; moot once done or dropped. */}
-        {end.clears_when === null || (b !== null && b.lanes.length > 0) || fate?.state === "done_by" || fate?.state === "dropped" ? null : (
+        {/* With no blocker lane (a no-PR stop's defer), when it runs again is the owner's step; moot once done, dropped or tried again. */}
+        {end.clears_when === null || (b !== null && b.lanes.length > 0) || fate?.state === "done_by" || fate?.state === "dropped" || (fate !== null && fate.lane !== null) ? null : (
           <div>
             <dt>Runs again when</dt>
             <dd data-testid="lanes-end-clears">{safe(end.clears_when)}</dd>
@@ -595,19 +574,6 @@ function EndNote({ api, workspace, lane, end, repeats, settled }: { readonly api
             {b.paths_total > b.paths.length ? <li className="loomwright-quiet">{`and ${countText(b.paths_total - b.paths.length)} more`}</li> : null}
           </ul>
         </details>
-      )}
-      {repeats.length === 0 ? null : (
-        <div className="lanes-end-repeats" data-testid="lanes-end-repeats">
-          <h4 className="loomwright-label">{`Deferred ${repeats.length} ${repeats.length === 1 ? "time" : "times"} before`}</h4>
-          <ul className="lanes-end-repeat-list">
-            {repeats.map((r) => (
-              <li key={r.lane} data-testid="lanes-end-repeat" data-lane={r.lane}>
-                <span className="loomwright-mono">{safe(r.lane)}</span>{" "}
-                <span className="loomwright-quiet">{`${r.end == null ? "deferred" : laneEndBadge(r.end).words}${r.started_at === null ? "" : `, started ${timeText(r.started_at)}`}`}</span>
-              </li>
-            ))}
-          </ul>
-        </div>
       )}
       {laneRetryable(lane) && !settled ? (
         <p className="lanes-end-retry" data-testid="lanes-end-retry">
@@ -656,11 +622,11 @@ export function laneNeedsOwner(lane: Pick<LaneDetail, "kernel_state" | "state" |
   return lane.questions.some(asksOwner) || lane.kernel_state === "awaiting_input" || laneStalled(lane) || networkRetryable(lane) || lane.recheck != null;
 }
 
-/** Working first: needs the owner, then running, then the rest still open, then done, then abandoned. */
+/** Working first: needs the owner, then running, then the rest still open (D184: a put-off lane waiting to be tried again too), then done, then abandoned. */
 export function laneWorkRank(lane: LaneDetail): number {
   if (laneNeedsOwner(lane)) return 0;
   if (lane.kernel_state === "running" || lane.kernel_state === "resuming") return 1;
-  if (!laneCompleted(lane)) return 2;
+  if (!laneCompleted(lane) || lane.put_off?.item === "waiting") return 2;
   return lane.kernel_state === "abandoned" ? 4 : 3;
 }
 
@@ -722,7 +688,10 @@ function LaneBlock({
   onToggle,
   overlap,
   pollMs,
-  repeats = [],
+  tries = [],
+  triesOpen = false,
+  onToggleTries,
+  renderTry,
 }: {
   readonly api: TabProps["api"];
   readonly workspace: number;
@@ -740,8 +709,11 @@ function LaneBlock({
   readonly overlap?: LaneOverlap | undefined;
   /** The page's read interval; a note whose send's answer never arrived is asked about at most this often (D116). */
   readonly pollMs: number;
-  /** D179: the older lanes that deferred the same item, folded into this row (newest first). */
-  readonly repeats?: readonly LaneDetail[];
+  /** D184: the item's earlier tries, folded under this lane (newest first), and how the page draws one: its own block. */
+  readonly tries?: readonly LaneDetail[];
+  readonly triesOpen?: boolean;
+  readonly onToggleTries?: () => void;
+  readonly renderTry?: (lane: LaneDetail) => ReactNode;
 }) {
   const wave = waveText(lane.wave);
   const [outcome, setOutcome] = useState<ScopeOutcome | null>(null);
@@ -750,8 +722,10 @@ function LaneBlock({
     if (focused) rowRef.current?.scrollIntoView?.({ block: "start" });
   }, [focused]);
   const bodyId = useId();
-  const badge = <LaneStateBadge lane={lane} statesRead={run.lane_states_read !== false} staleAt={staleAt} times={repeats.length + 1} />;
-  const fate = lane.end?.item_fate ?? null;
+  const badge = <LaneStateBadge lane={lane} statesRead={run.lane_states_read !== false} staleAt={staleAt} />;
+  // D184: a put-off lane's badge says where its item went; its fate is not said twice.
+  const fate = lane.put_off != null ? null : (lane.end?.item_fate ?? null);
+  const triesId = useId();
   // D168: a closing lane's badge already says Loomwright's done or merged.
   const closingSaid = lane.kernel_state === "closing" && (lane.state === "done" || lane.state === "merged");
   const lwState = lane.state === null || lane.state === lane.kernel_state || closingSaid || (laneStalled(lane) && staleAt === null) ? null : <span className="loomwright-quiet" data-testid="lanes-lw-state">{`Loomwright: ${safe(lane.state.replace(/_/g, " "))}`}</span>;
@@ -790,16 +764,38 @@ function LaneBlock({
       </span>
     </div>
   );
+  const why = lane.put_off == null ? null : (
+    <p className="loomwright-quiet lanes-put-off" data-testid="lanes-put-off">
+      {safe(lane.put_off.reason)}
+    </p>
+  );
+  const earlier = tries.length === 0 ? null : (
+    <div className="lanes-tries" data-testid="lanes-tries">
+      <button type="button" className="loomwright-disclose lanes-disclose loomwright-quiet" aria-expanded={triesOpen} aria-controls={triesId} aria-label={`${triesOpen ? "Hide" : "Show"} ${triesWords(tries.length)} of ${safe(lane.lane)}'s item`} onClick={onToggleTries} data-testid="lanes-tries-toggle">
+        <Chevron />
+        {triesWords(tries.length)}
+      </button>
+      {triesOpen ? (
+        <ul id={triesId} className="loomwright-rows lanes-tries-rows" aria-label={`Earlier tries of ${safe(lane.lane)}'s item`}>
+          {tries.map((t) => renderTry?.(t))}
+        </ul>
+      ) : null}
+    </div>
+  );
   if (!open) {
     return (
       <li className="loomwright-row lanes-lane lanes-lane-collapsed" {...rowProps}>
         {head}
+        {why}
+        {earlier}
       </li>
     );
   }
   return (
     <li className="loomwright-row lanes-lane" {...rowProps}>
       {head}
+      {why}
+      {earlier}
       <div id={bodyId} className="lanes-lane-body">
         {lane.item === null && lwState === null && (lane.continue == null || run.settled) ? null : (
           <p className="lanes-lane-where">
@@ -853,7 +849,7 @@ function LaneBlock({
           </div>
         </dl>
         {lane.end != null ? (
-          <EndNote api={api} workspace={workspace} lane={lane} end={lane.end} repeats={repeats} settled={run.settled} />
+          <EndNote api={api} workspace={workspace} lane={lane} end={lane.end} settled={run.settled} />
         ) : laneStalled(lane) ? (
           <StalledNote lane={lane} />
         ) : lane.reason === null ? null : (
@@ -1419,15 +1415,21 @@ function CoordinatorReply({ api, coordinator }: { readonly api: TabProps["api"];
   );
 }
 
-/** The header's counts, in the owner's order; zeros left out except running and waiting on you. */
+/**
+ * The header's counts, in the owner's order; zeros left out except running and waiting on you. D184: they count the rows
+ * below: an earlier try is not a lane of its own, a put-off lane is "deferred", and "abandoned" is only what was dropped.
+ */
 export function laneCountParts(c: NonNullable<LanePageView["counts"]>): readonly { readonly kind: string; readonly n: number; readonly words: string }[] {
+  const rows = rowCounts(c);
   const parts = [
     { kind: "running", n: c.running, words: "running" },
     { kind: "waiting", n: c.waiting, words: "waiting on you" },
     { kind: "done", n: c.done, words: "done" },
     { kind: "closing", n: c.closing ?? 0, words: "closing out" },
     { kind: "stopped", n: c.stopped, words: "stopped" },
-    { kind: "abandoned", n: c.abandoned, words: "abandoned" },
+    { kind: "deferred", n: rows.deferred, words: "deferred" },
+    { kind: "abandoned", n: rows.abandoned, words: "abandoned" },
+    { kind: "tries", n: rows.tries, words: rows.tries === 1 ? "earlier try" : "earlier tries" },
   ];
   return parts.filter((p) => p.n > 0 || p.kind === "running" || p.kind === "waiting");
 }
@@ -1478,6 +1480,9 @@ export function detailsSummary(run: Pick<LanePageView, "pool">, coordinatorInFol
   return `${left} · ${holds}`;
 }
 
+/** Where the page keeps whether a lane's earlier tries show, beside the lanes' own folds. */
+const triesKey = (lane: string): string => `tries:${lane}`;
+
 /** One run's Lanes page. */
 function RunLanesPage({ api, workspace, runId, focusLane, focusWorking, pollMs }: { readonly api: TabProps["api"]; readonly workspace: number; readonly runId: string; readonly focusLane: string | null; readonly focusWorking: boolean; readonly pollMs: number }) {
   const { read, reload, reading, lastOkAt } = usePolledRead(`lane-page:${workspace}:${runId}`, () => readLanePage(api, workspace, runId), (body) => !body.run.settled, pollMs);
@@ -1524,10 +1529,12 @@ function RunLanesPage({ api, workspace, runId, focusLane, focusWorking, pollMs }
   const tokens = run.lanes.reduce((n, l) => n + l.counted_tokens, 0);
   const atOnce = run.lanes_at_once?.value ?? run.pool?.max ?? null;
   const isOpen = (l: LaneDetail): boolean => folds.get(l.lane) ?? (l.lane === shown || laneOpenByDefault(l));
-  const setAll = (open: boolean): void => setFolds(new Map(run.lanes.map((l) => [l.lane, open])));
+  const setAll = (open: boolean): void => setFolds(new Map(run.lanes.flatMap((l) => [[l.lane, open] as const, [triesKey(l.lane), open] as const])));
   const lanes = sortLanes(run.lanes, sort);
-  // D179: repeated defers of one item show as one row, its newest lane, with a count.
-  const groups = foldDefers(lanes, shown);
+  // D184: one row per item: a lane's earlier tries fold under it, closed until opened or a link names one of them.
+  const groups = foldTries(lanes);
+  const triesOpen = (l: LaneDetail, tries: readonly LaneDetail[]): boolean => folds.get(triesKey(l.lane)) ?? tries.some((t) => t.lane === shown);
+  const toggle = (key: string, was: boolean): void => setFolds((prev) => new Map([...prev, [key, !was]]));
   const needs = run.settled ? [] : lanes.filter(laneNeedsOwner);
   const show = (lane: string): void => {
     setFolds((prev) => new Map([...prev, [lane, true]]));
@@ -1535,6 +1542,27 @@ function RunLanesPage({ api, workspace, runId, focusLane, focusWorking, pollMs }
     setShown(null);
     setTimeout(() => setShown(lane), 0);
   };
+  const block = (l: LaneDetail, tries: readonly LaneDetail[] = []): ReactNode => (
+    <LaneBlock
+      key={l.lane}
+      api={api}
+      workspace={workspace}
+      run={run}
+      lane={l}
+      now={now}
+      onChanged={reload}
+      staleAt={staleAt}
+      focused={l.lane === shown}
+      open={isOpen(l)}
+      onToggle={() => toggle(l.lane, isOpen(l))}
+      overlap={overlapByLane?.get(l.lane)}
+      pollMs={pollMs}
+      tries={tries}
+      triesOpen={triesOpen(l, tries)}
+      onToggleTries={() => toggle(triesKey(l.lane), triesOpen(l, tries))}
+      renderTry={block}
+    />
+  );
   const hasDetails = !run.settled;
   // 2026-12-23 (owner): a coordinator waiting on the owner's reply shows at the top, under what waits on you; otherwise it stays in Run details.
   const coordinatorOnTop = hasDetails && coordinator.run !== undefined && canReply(coordinator.run);
@@ -1549,7 +1577,7 @@ function RunLanesPage({ api, workspace, runId, focusLane, focusWorking, pollMs }
             No lane on the table yet.
           </span>
         ) : (
-          <ul className="lanes-counts" aria-label={`${run.counts.total} ${run.counts.total === 1 ? "lane" : "lanes"}`} data-testid="lanes-summary">
+          <ul className="lanes-counts" aria-label={`${rowCounts(run.counts).total} ${rowCounts(run.counts).total === 1 ? "lane" : "lanes"}`} data-testid="lanes-summary">
             {laneCountParts(run.counts).map((p) => (
               <li key={p.kind} data-kind={p.kind} data-zero={p.n === 0 ? "true" : undefined} data-testid="lanes-count">
                 <strong>{p.n}</strong> {p.words}
@@ -1612,24 +1640,7 @@ function RunLanesPage({ api, workspace, runId, focusLane, focusWorking, pollMs }
             </span>
           </div>
           <ul className="loomwright-rows lanes-list" data-testid="lanes-list">
-            {groups.map(({ lane: l, repeats }) => (
-              <LaneBlock
-                key={l.lane}
-                api={api}
-                workspace={workspace}
-                run={run}
-                lane={l}
-                now={now}
-                onChanged={reload}
-                staleAt={staleAt}
-                focused={l.lane === shown}
-                open={isOpen(l)}
-                onToggle={() => setFolds((prev) => new Map([...prev, [l.lane, !isOpen(l)]]))}
-                overlap={overlapByLane?.get(l.lane)}
-                pollMs={pollMs}
-                repeats={repeats}
-              />
-            ))}
+            {groups.map(({ lane: l, tries }) => block(l, tries))}
           </ul>
         </div>
       )}
@@ -1679,7 +1690,8 @@ function RunningRun({ api, workspace, runId, pollMs }: { readonly api: TabProps[
     );
   }
   const live = run.lanes.filter((l) => !laneCompleted(l));
-  const done = run.lanes.length - live.length;
+  // D184: a put-off lane finished nothing.
+  const done = run.lanes.filter((l) => laneCompleted(l) && l.put_off == null).length;
   return (
     <li className="loomwright-group loomwright-run" data-testid="lanes-now-run" data-run={runId}>
       <div className="loomwright-item-main">

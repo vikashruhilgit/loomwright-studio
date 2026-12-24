@@ -2336,17 +2336,45 @@ a.loomwright-item-main:focus-visible {
   cursor: pointer;
   width: fit-content;
 }
-.lanes-end-paths,
-.lanes-end-repeat-list {
+.lanes-end-paths {
   margin: var(--space-1) 0 0;
   padding-left: var(--space-4);
   display: grid;
   gap: var(--space-1);
   overflow-wrap: anywhere;
 }
-.lanes-end-repeats .loomwright-label {
-  margin: 0;
-}
 .lanes-end-retry {
   margin: 0;
+}
+
+/* D184: why a lane was put off, and an item's earlier tries folded under the lane that replaced them. */
+.lanes-put-off {
+  margin: 0;
+  max-width: 72ch;
+  overflow-wrap: anywhere;
+}
+.lanes-tries {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.lanes-tries-rows {
+  justify-self: stretch;
+  min-width: 0;
+  gap: var(--space-2);
+  padding-left: var(--space-4);
+}
+.lanes-tries-list > summary {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  cursor: pointer;
+}
+.lanes-tries-list > summary .loomwright-chevron {
+  width: 12px;
+  height: 12px;
+}
+.lanes-tries-list[open] > summary .loomwright-chevron {
+  transform: rotate(90deg);
 }

@@ -34,6 +34,7 @@ import type { LoomwrightAutomateRun, LoomwrightBacklogPlan, LoomwrightLaneRunRow
 import { Badge, type BadgeTone } from "../../components/Badge/Badge";
 import { openExternalUrl } from "../integrations/actions";
 import { safe } from "../settings/model";
+import { EarlierTries, foldTries, putOffWords } from "./lane-tries";
 import { readAutomateRuns, readLanes, readManagerAnswers, readRunDetail, readRunQueue, replyProblem, usePolledRead } from "./cockpit-api";
 import { readPausedRuns } from "../tasks/ParkedRunCard";
 import { RunMetrics } from "./RunMetrics";
@@ -156,12 +157,13 @@ export function RunLanes({ api, workspace, runId, pollMs }: { readonly api: TabP
       <span className="loomwright-quiet"> for each lane's steps, progress, tokens, PR, CI and who acts next.</span>
     </p>
     <ul className="loomwright-items" aria-label={`Lanes of ${safe(runId)}`} data-testid="loomwright-automate-lanes">
-      {lanes.map((l) => (
+      {foldTries(lanes).map(({ lane: l, tries }) => (
         <li key={l.lane} className="loomwright-item" data-testid="loomwright-automate-lane" data-lane={l.lane} data-state={l.state}>
           <span className="loomwright-mono">{safe(l.lane)}</span>
-          {` ${safe(l.state.replace(/_/g, " "))}`}
+          {` ${l.put_off === undefined ? safe(l.state.replace(/_/g, " ")) : putOffWords(l.put_off)}`}
           {l.item === null ? null : <span className="loomwright-quiet loomwright-mono">{` ${safe(l.item)}`}</span>}
-          {l.reason === null ? null : <span className="loomwright-quiet">{` (${safe(l.reason)})`}</span>}
+          {l.put_off !== undefined ? <span className="loomwright-quiet">{` ${safe(l.put_off.reason)}`}</span> : l.reason === null ? null : <span className="loomwright-quiet">{` (${safe(l.reason)})`}</span>}
+          <EarlierTries tries={tries} />
           {l.questions === 0 ? null : (
             <span className="loomwright-problem loomwright-item-evidence" data-testid="loomwright-automate-lane-question">
               {`${l.questions === 1 ? "A question waits" : `${l.questions} questions wait`} for your answer on the Queue tab.`}
