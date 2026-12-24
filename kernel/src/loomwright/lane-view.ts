@@ -22,14 +22,17 @@ import type { OwnerQuestion } from "../sessions/owner-question.js";
 import { mirroredPartsOf, partsOf, relayedOf } from "./lane-mirror.js";
 import { checkFindings, joinPicks, pickOptions, picksFindings } from "./answer-picks.js";
 import { closeAnsweredLaneCard, withdrawLaneCards, withdrawRelayCard, withdrawRelaysCard } from "../approvals/replace.js";
-import { LANE_QUESTION_CARD_SOURCE, canonicalJson, requestApproval } from "../approvals/store.js";
+import { LANE_QUESTION_CARD_SOURCE, canonicalJson, getApproval, requestApproval } from "../approvals/store.js";
+import { HELD_ANSWER_LOST, kernelHoldApproval } from "../approvals/hold.js";
 import { OWNER_ANSWERED_BY, answeredByName, answeredByOf, answeredByWords, managerModeOf, viaFor } from "../approvals/provenance.js";
 import type { AnsweredBy } from "../approvals/provenance.js";
 import { appendEvent } from "../loop/internal.js";
 import type { Store } from "../store/store.js";
 import { readSessionLoomwright } from "../sessions/loomwright-path.js";
-import { SCOPE_HOLD_ID, isLaneName, isToolUseId, laneAnswer, laneInbox, laneScopeAnswer, laneScopeCheck, laneStatus, lanesRootOf, readLaneAnswer, runScript, readLaneTable } from "./lanes.js";
-import type { LaneQuestion, LaneRow, ScopeDecision, ScriptRun } from "./lanes.js";
+import { SCOPE_HOLD_ID, isLaneName, isToolUseId, laneAnswer, laneInbox, laneScopeAnswer, laneScopeCheck, laneStatus, lanesRootOf, readHeldAnswer, readLaneAnswer, runScript, readLaneTable } from "./lanes.js";
+import type { HeldAnswer, LaneAnswerFile, LaneQuestion, LaneQuestionRef, LaneRow, ScopeDecision, ScriptRun } from "./lanes.js";
+import { followHeldAnswers, noteHeldAnswer } from "./held-answer.js";
+import type { HeldBy, LostAnswer } from "./held-answer.js";
 import { installedVersionAt } from "./auto-resume.js";
 import { LANE_GUARD_OFF_EVENT, OPTOUT_ANSWER_FORM, OPTOUT_GATE, OPTOUT_GATE_MIN_VERSION, OPTOUT_RELAUNCH_ID, isOptoutGate } from "./gate-optout-env.js";
 import { laneUsageOf } from "../automate/lane-usage.js";
@@ -112,7 +115,11 @@ export function scopeHoldKeyOf(q: Pick<LaneQuestion, "asked_at" | "header" | "op
 }
 
 /** A pending question in the view: a scope hold carries `scope`. */
-export type LaneQuestionView = LaneQuestion & { readonly scope?: ScopeHoldView };
+export type LaneQuestionView = LaneQuestion & {
+  readonly scope?: ScopeHoldView;
+  /** D190: the answer Loomwright keeps for it until it can hand it over: it asks the owner nothing now. */
+  readonly held_answer?: { readonly label: string; readonly held_at: string; readonly answered_by?: AnsweredBy };
+};
 
 /** One linked parallel run in the view. */
 export interface LaneRunView {
@@ -226,7 +233,7 @@ export async function workspaceLanes(store: Store, checkout: string, deps: LaneV
         reason: row?.reason ?? null,
         pr: row?.pr ?? null,
         // Only what asks the owner: a hold that waits for another lane, or continues by itself, is no question.
-        questions: questions.filter((q) => q.lane === name && asksOwner(q)).length,
+        questions: viewed.filter((q) => q.lane === name && asksOwner(q)).length,
         counted_tokens: u?.counted_tokens ?? 0,
         partial: u?.partial ?? false,
         ...(putOff === undefined ? {} : { put_off: putOff }),
@@ -257,7 +264,15 @@ export async function workspaceLanes(store: Store, checkout: string, deps: LaneV
  */
 export async function questionViews(store: Store, run: ScriptRun, install: string | undefined, r: LaneRunRow, questions: readonly LaneQuestion[], scopeAnswers: boolean): Promise<LaneQuestionView[]> {
   const viewed: LaneQuestionView[] = [];
-  for (const q of questions) viewed.push(q.tool_use_id === SCOPE_HOLD_ID && install !== undefined ? { ...q, scope: await scopeHoldView(store, run, install, r, q, scopeAnswers) } : q);
+  for (const q of questions) {
+    if (q.tool_use_id === SCOPE_HOLD_ID && install !== undefined) {
+      viewed.push({ ...q, scope: await scopeHoldView(store, run, install, r, q, scopeAnswers) });
+      continue;
+    }
+    const held = readHeldAnswer(r, q);
+    const by = held === undefined ? undefined : heldByOf(store, r.id, q, held).answeredBy;
+    viewed.push(held === undefined ? q : { ...q, held_answer: { label: held.label, held_at: held.held_at, ...(by === undefined ? {} : { answered_by: by }) } });
+  }
   return viewed;
 }
 
@@ -274,9 +289,11 @@ const SCOPE_NO_ANSWER = new Set(["scope_clear", "scope_wait"]);
  * Whether an inbox entry asks the owner anything: every lane question does, and so does a held lane's question, except
  * a hold that takes no answer (`scope_clear`, or a decided Serialize waiting for another lane, `scope_wait`). Live
  * 2026-12-19, run automate-2026-12-17-202218: L6 waited for L5 after a Serialize answer, Loomwright listed the wait in
- * the inbox ("no owner question"), and Studio counted it as a question waiting. Pure.
+ * the inbox ("no owner question"), and Studio counted it as a question waiting. D190: nor does one whose answer
+ * Loomwright keeps (`held_answer`). Pure.
  */
-export function asksOwner(q: Pick<LaneQuestion, "tool_use_id" | "lane" | "header" | "question">): boolean {
+export function asksOwner(q: Pick<LaneQuestionView, "tool_use_id" | "lane" | "header" | "question" | "held_answer">): boolean {
+  if (q.held_answer !== undefined) return false;
   if (q.tool_use_id !== SCOPE_HOLD_ID) return true;
   return !(q.header !== null && SCOPE_NO_ANSWER.has(q.header)) && scopeWaitOf(q) === null;
 }
@@ -445,6 +462,13 @@ export async function answerLane(store: Store, checkout: string, input: LaneAnsw
     if (input.labels !== undefined && input.labels.length !== 1) return { ok: false, error: "invalid_input", message: "a held lane's decision is one choice" };
     return answerScopeHold(store, r, install, q, input, deps);
   }
+  // D190: Loomwright keeps one answer per lane, and a later one replaces it. Only the owner, answering by hand, may
+  // replace a kept answer or one being sent now; anyone else's would silently undo a choice already made.
+  if (!answersByHand(deps)) {
+    if (answerInFlight(store, r.id, q.lane, q.tool_use_id)) return { ok: false, error: ANSWER_HELD, message: `an answer to ${q.lane}'s question is being sent now` };
+    const held = readHeldAnswer(r, q);
+    if (held !== undefined) return { ok: false, error: ANSWER_HELD, message: heldAnswerText(q.lane, held.label) };
+  }
   // S10: one choice per part, each one of its own part's options; Loomwright checks it again.
   const labels = input.labels ?? [input.label];
   if (labels.length !== q.parts.length) {
@@ -525,7 +549,14 @@ export async function answerLane(store: Store, checkout: string, input: LaneAnsw
   // S4: a kept answer is not a refusal. The question stays pending in Loomwright's inbox (so `ok` stays false on the
   // record) until the coordinator's poll delivers it; the coordinator wake starts that poll (`./coordinator-wake.ts`).
   if (answered.kept) {
-    return { ok: true, status: "kept", line: `Loomwright kept your answer for ${input.lane}. It relaunches the lane once the run's load allows; nothing else to do. (${answered.line})`.slice(0, 600) };
+    // D190: the question is answered: its card is decided now, and the inbox pass follows the answer from here.
+    try {
+      const held = readHeldAnswer(r, q);
+      if (held !== undefined) noteHeldAnswer(store, r, q, held, heldByOf(store, r.id, q, held), deps.now().toISOString());
+    } catch {
+      // The inbox pass reads the kept answer again and notes it then.
+    }
+    return { ok: true, status: "kept", line: `Loomwright kept ${answersByHand(deps) ? "your" : "the"} answer for ${input.lane}. It relaunches the lane once the run's load allows; nothing else to do. (${answered.line})`.slice(0, 600) };
   }
   return answered.ok ? { ok: true, line: answered.line } : { ok: false, error: "lane_answer_refused", message: answered.line || "Loomwright's lane-answer did not succeed" };
 }
@@ -542,10 +573,33 @@ export function optoutAnswerOf(q: Pick<LaneQuestion, "parts">, sent: readonly st
   return { part, relaunch: at >= 0 && p.optionIds?.[at] === OPTOUT_RELAUNCH_ID };
 }
 
+/** D190: the refusal of an answer to a lane question that already has one on its way (kept by Loomwright, or being sent). */
+export const ANSWER_HELD = "answer_held";
+
+/** D190: what an automatic path is told when it answers, or escalates, a question whose answer Loomwright keeps. Pure. */
+export function heldAnswerText(lane: string, label: string): string {
+  return `${lane}'s question is already answered ("${label}"): Loomwright keeps that answer and hands it to the lane when it can start it again. Only the owner can change it`;
+}
+
+/** Whether the owner answers by hand (the Lanes tab, a card): not the Manager, an agent, or a standing answer (D120). Pure. */
+function answersByHand(deps: Pick<LaneAnswerDeps, "by" | "answeredBy">): boolean {
+  return (deps.by === undefined || deps.by === "owner") && (deps.answeredBy === undefined || (deps.answeredBy.role === OWNER_ANSWERED_BY.role && deps.answeredBy.standing === undefined));
+}
+
+/**
+ * D190: who sent the answer Loomwright keeps for question `q`: Studio's last record of an answer to it, when it is the
+ * same answer. Another label is an answer Studio did not see (Loomwright's own CLI), so nobody is named.
+ */
+function heldByOf(store: Store, laneRun: number, q: LaneQuestionRef, held: HeldAnswer): HeldBy {
+  const before = answeredBefore(store, laneRun, q.lane, q.tool_use_id, { kept: true, relayed: true });
+  const plain = (t: string): string => t.replace(/[\s,]+/g, " ").trim();
+  if (before === undefined || (before.label !== null && plain(before.label) !== plain(held.label))) return { by: null };
+  return { by: before.by, ...(before.answeredBy === undefined ? {} : { answeredBy: before.answeredBy }) };
+}
+
 /** D158: why an answer to AUT-OPTOUT can't be sent: it is not the owner's, or the install predates the gate. Reads only. */
 function optoutRefusal(install: string, deps: Pick<LaneAnswerDeps, "by" | "answeredBy">): LaneAnswerResult | undefined {
-  const owner = (deps.by === undefined || deps.by === "owner") && (deps.answeredBy === undefined || (deps.answeredBy.role === OWNER_ANSWERED_BY.role && deps.answeredBy.standing === undefined));
-  if (!owner) return { ok: false, error: "owner_only_gate", message: `${OPTOUT_GATE} is yours alone: whether a lane runs with the test-integrity guard off is never answered for you. Answer it on the Lanes tab or its card.` };
+  if (!answersByHand(deps)) return { ok: false, error: "owner_only_gate", message: `${OPTOUT_GATE} is yours alone: whether a lane runs with the test-integrity guard off is never answered for you. Answer it on the Lanes tab or its card.` };
   if (!versionAtLeast(installedVersionAt(install), OPTOUT_GATE_MIN_VERSION)) {
     return { ok: false, error: "needs_loomwright", message: `Answering ${OPTOUT_GATE} in Studio needs Loomwright ${OPTOUT_GATE_MIN_VERSION} or later, and this run's coordinator runs ${installedVersionAt(install) ?? "a version Studio can't read"}.` };
   }
@@ -973,7 +1027,10 @@ function closeAnsweredTwins(store: Store, r: LaneRunRow, inbox: readonly LaneQue
     .all(r.coordinator_session, OWNER_QUESTION_KIND, LANE_QUESTION_CARD_SOURCE);
   if (rows.length === 0) return 0;
   const notified = notifiedQuestions(store, r);
-  const asked = inbox.filter((q) => q.tool_use_id !== SCOPE_HOLD_ID);
+  // D190: a question whose answer Loomwright keeps is answered, though the lane still lists it: the coordinator, which
+  // hands that answer over, must not wait on its own copy of the question.
+  const open = inbox.filter((q) => readHeldAnswer(r, q) === undefined);
+  const asked = open.filter((q) => q.tool_use_id !== SCOPE_HOLD_ID);
   let closed = 0;
   for (const row of rows) {
     const cards = ownerQuestionsOf(JSON.parse(row.payload_json) as unknown);
@@ -984,7 +1041,7 @@ function closeAnsweredTwins(store: Store, r: LaneRunRow, inbox: readonly LaneQue
     if (found.length !== 1 || q === undefined) {
       // D140: a card whose every question relays a lane question (several lanes', or one part of a several-part one), as
       // its hold recorded, is withdrawn once every one of them is settled.
-      if (withdrawSettledRelays(store, r, row, cards.length, inbox, at)) {
+      if (withdrawSettledRelays(store, r, row, cards.length, open, at)) {
         closed += 1;
         continue;
       }
@@ -994,7 +1051,7 @@ function closeAnsweredTwins(store: Store, r: LaneRunRow, inbox: readonly LaneQue
       continue;
     }
     if (answerInFlight(store, r.id, q.lane, q.tool_use_id)) continue;
-    const answer = readLaneAnswer(`${lanesRootOf(r.checkout, r.parent_run_id)}/${q.lane}`, q.tool_use_id);
+    const answer = takenAnswer(r, q);
     if (answer === undefined) {
       // D132: the lane no longer asks it and no answer was recorded: the copy waits on nothing, so it is withdrawn.
       if (cards.length === 1 && askedWhilePending(row.requested_at, q.notified_at, row.requested_at)) {
@@ -1005,7 +1062,7 @@ function closeAnsweredTwins(store: Store, r: LaneRunRow, inbox: readonly LaneQue
     // A copy is asked while the lane waits: at or after the question was notified, before it was answered. A question of
     // the coordinator's own that happens to match a lane's templated text (the same gate, options and boilerplate) but
     // was asked before that lane asked, or after it was answered, is not its copy and stays the owner's.
-    if (!askedWhilePending(row.requested_at, q.notified_at, answeredAtOf(store, r.id, q.lane, q.tool_use_id, answer.at))) continue;
+    if (!askedWhilePending(row.requested_at, q.notified_at, "held_at" in answer ? at : answeredAtOf(store, r.id, q.lane, q.tool_use_id, answer.at))) continue;
     // Each part's label, by the lane's question text (Loomwright's answer file keys), else by place.
     const values = Object.values(answer.answers);
     const answers: Record<string, string> = {};
@@ -1026,6 +1083,40 @@ function closeAnsweredTwins(store: Store, r: LaneRunRow, inbox: readonly LaneQue
     if (closeAnsweredLaneCard(store, row.id, { ...answer, answers, studio_by: before?.by ?? null, ...(before?.answeredBy === undefined ? {} : { answered_by: before.answeredBy }) }, at, { parent_run_id: r.parent_run_id, lane: q.lane, tool_use_id: q.tool_use_id })) closed += 1;
   }
   return closed;
+}
+
+/** The answer to lane question `q`: the lane's own answer file, else (D190) the one Loomwright keeps for it. */
+function takenAnswer(r: LaneRunRow, q: LaneQuestionRef): LaneAnswerFile | HeldAnswer | undefined {
+  return readLaneAnswer(`${lanesRootOf(r.checkout, r.parent_run_id)}/${q.lane}`, q.tool_use_id) ?? readHeldAnswer(r, q);
+}
+
+/**
+ * D190: ask lane question `q` again: the answer Loomwright kept for it never reached the lane, and the lane still asks.
+ * A new card (the first one is decided, and stays so), held for the owner so no automatic path answers it a second
+ * time, and one notification. Answers the card's id, or `undefined` when no card can hold the question (then the
+ * notification alone sends the owner to the Lanes page). Called in the inbox pass's transaction.
+ */
+function askLaneQuestionAgain(store: Store, r: LaneRunRow, q: LaneQuestion, lost: LostAnswer, now: Date): number | undefined {
+  const old = JSON.parse(getApproval(store, lost.card)?.payload_json ?? "null") as Record<string, unknown> | null;
+  const payload = laneCardPayload(r, q, false, old?.[INTRODUCED_FIELD] as IntroducedFacts | undefined);
+  let id: number | undefined;
+  if (payload !== undefined) {
+    id = requestApproval(store, { agent: r.agent, sessionId: null, action: `Lane ${q.lane} asks: ${q.header ?? "a question"}`.slice(0, 200), payload, source: "tool", notify: false }, now).id;
+    kernelHoldApproval(store, { id, rule: HELD_ANSWER_LOST, kind: q.header ?? "a question", option: lost.label, proposed_by: lost.answered_by?.role === "owner" ? "owner" : (lost.answered_by?.agent ?? "unknown"), lane: q.lane }, now);
+  }
+  const whose = lost.answered_by?.role === "owner" ? "Your answer" : "The answer";
+  const notice = laneQuestionNotice(r, q, id !== undefined);
+  recordNotification(
+    store,
+    {
+      source: LANE_QUESTION_SOURCE,
+      title: `Lane ${q.lane} asks again: ${q.header ?? "a question"}`.slice(0, MAX_NOTIFICATION_TITLE),
+      body: `${whose} "${lost.label.slice(0, 200)}" didn't reach lane ${q.lane}: Loomwright no longer has it.\n${notice.body}`.slice(0, MAX_NOTIFICATION_BODY),
+      sessionId: r.coordinator_session,
+    },
+    now,
+  );
+  return id;
 }
 
 /** D140: one recorded relay of a card question (`OWNER_QUESTION_RELAYS_EVENT`), as read back. */
@@ -1089,7 +1180,7 @@ function withdrawSettledRelays(store: Store, r: LaneRunRow, row: { readonly id: 
       let label: string | null = null;
       if (x.tool_use_id === SCOPE_HOLD_ID) label = before?.label ?? null;
       else {
-        const answer = readLaneAnswer(`${lanesRootOf(r.checkout, r.parent_run_id)}/${x.lane}`, x.tool_use_id);
+        const answer = takenAnswer(r, x);
         if (answer !== undefined && x.part === undefined) label = answer.label;
         else if (answer !== undefined && x.part !== undefined) {
           // The part's label, by the part's text (Loomwright's answer file keys), else by place.
@@ -1131,8 +1222,8 @@ function withdrawSettledRelay(
   const [q] = found;
   if (found.length !== 1 || q === undefined) return false;
   if (answerInFlight(store, r.id, q.lane, q.tool_use_id)) return false;
-  const answer = readLaneAnswer(`${lanesRootOf(r.checkout, r.parent_run_id)}/${q.lane}`, q.tool_use_id);
-  const answeredAt = answer === undefined ? row.requested_at : answeredAtOf(store, r.id, q.lane, q.tool_use_id, answer.at);
+  const answer = takenAnswer(r, q);
+  const answeredAt = answer === undefined ? row.requested_at : "held_at" in answer ? at : answeredAtOf(store, r.id, q.lane, q.tool_use_id, answer.at);
   if (!askedWhilePending(row.requested_at, q.notified_at, answeredAt)) return false;
   const target = { parent_run_id: r.parent_run_id, lane: q.lane, tool_use_id: q.tool_use_id };
   if (answer === undefined) return withdrawRelayCard(store, row.id, "relayed_lane_question_gone", { ...target, label: null, by: null }, at);
@@ -1168,6 +1259,7 @@ export async function notifyLaneQuestions(
   try {
     const closed = pendingLaneCards(store).filter((c) => !open.some((r) => r.id === c.lane_run));
     if (closed.length > 0) withdrawLaneCards(store, closed.map((c) => c.approval_id), "lane_run_closed", deps.now().toISOString());
+    followHeldAnswers(store, { open: (id) => open.some((r) => r.id === id), at: deps.now().toISOString() });
   } catch {
     // Tried again on a later pass.
   }
@@ -1197,6 +1289,24 @@ export async function notifyLaneQuestions(
         }
       }
       if (stillGone.length > 0) withdrawLaneCards(store, stillGone, "lane_question_gone", deps.now().toISOString());
+      // D190: an answer Loomwright keeps decides the question's card, whoever sent it and however (`answerLane` notes its
+      // own at once; this finds a run session's own call, and one a stopped kernel left), and is followed until the lane
+      // has it. One it no longer keeps while the lane still asks brings the question back to the owner.
+      for (const q of inbox.questions) {
+        const held = answerInFlight(store, r.id, q.lane, q.tool_use_id) ? undefined : readHeldAnswer(r, q);
+        if (held !== undefined) noteHeldAnswer(store, r, q, held, heldByOf(store, r.id, q, held), deps.now().toISOString());
+      }
+      const asking = (q: LaneQuestionRef): LaneQuestion | undefined => inbox.questions.find((x) => x.lane === q.lane && x.tool_use_id === q.tool_use_id);
+      followHeldAnswers(store, {
+        open: (id) => open.some((x) => x.id === id),
+        read: {
+          run: r,
+          asks: (q) => asking(q) !== undefined,
+          answering: (q) => answerInFlight(store, r.id, q.lane, q.tool_use_id),
+          ask: (q, lost) => askLaneQuestionAgain(store, r, asking(q) as LaneQuestion, lost, deps.now()),
+        },
+        at: deps.now().toISOString(),
+      });
       // Item 11: the coordinator's copy of a lane question that now has its answer closes as answered too. A failure here
       // is tried again on a later pass and never keeps this pass from notifying the run's new questions.
       try {
@@ -1211,6 +1321,8 @@ export async function notifyLaneQuestions(
         // A scope hold is keyed by when it was held, so a lane held again (after Revise) notifies again; a decided
         // Serialize (`scope_wait`) waits on another lane, not on the owner, so it notifies nothing.
         if (q.tool_use_id === SCOPE_HOLD_ID && scopeWaitOf(q) !== null) continue;
+        // D190: a question whose answer Loomwright keeps asks the owner nothing (it is raised if that answer is lost).
+        if (readHeldAnswer(r, q) !== undefined) continue;
         const key = q.tool_use_id === SCOPE_HOLD_ID ? `${SCOPE_HOLD_ID}@${q.asked_at ?? "unknown"}` : q.tool_use_id;
         // D63: the coordinator's re-gate comes first; the owner hears of a hold only if Loomwright leaves it to them.
         if (q.tool_use_id === SCOPE_HOLD_ID && deps.scopeHoldNotice?.(r, q.lane) === "hold") continue;

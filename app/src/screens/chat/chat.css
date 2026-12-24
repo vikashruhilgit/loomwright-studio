@@ -667,6 +667,9 @@
 .chat-approval .approvals-merge-head {
   display: none;
 }
+.chat-approval .approvals-question {
+  padding-inline: 0;
+}
 .chat-approval .approvals-merge-gate {
   margin: var(--space-2) 0 0;
 }

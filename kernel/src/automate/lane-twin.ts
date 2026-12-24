@@ -16,6 +16,7 @@
 // lane card's decision; unanswered counts as pending). SQL and a realpath only (no process, no Loomwright), so the brain
 // handler may import it.
 
+import { LANE_ANSWER_SETTLED_EVENT } from "../approvals/lane-delivery.js";
 import { OWNER_QUESTION_RELAYS_EVENT, askedWhilePending, notifiedQuestions } from "../loomwright/lane-view.js";
 import { looseLabel, mirroredPartsOf, offersLabelsOf, partsOf, relayedOf } from "../loomwright/lane-mirror.js";
 import type { LaneQuestionPart } from "../loomwright/lane-mirror.js";
@@ -34,20 +35,25 @@ export interface LaneTwin {
   readonly toolUseId: string;
 }
 
-/** When lane question `toolUseId` of `lane` in linked run `laneRun` was first answered, or its lane card decided; `undefined` when neither. */
+/**
+ * When lane question `toolUseId` of `lane` in linked run `laneRun` was first answered, or its lane card decided;
+ * `undefined` when neither. D190: an answer that never reached the lane does not count, since the question is asked again.
+ */
 function firstAnswerAt(store: Store, laneRun: number, lane: string, toolUseId: string): string | undefined {
   const at = store
-    .prepare<[number, string, string, number, string, string], string>(
+    .prepare<[number, string, string, number, string, string, string, number, string, string], string>(
       `SELECT MIN(at) FROM (
          SELECT at FROM events WHERE kind = 'lane_answered' AND json_valid(payload_json) AND json_extract(payload_json, '$.lane_run') = ?
            AND json_extract(payload_json, '$.lane') = ? AND json_extract(payload_json, '$.tool_use_id') = ?
          UNION ALL
          SELECT a.decided_at AS at FROM events e JOIN approvals a ON a.id = json_extract(e.payload_json, '$.approval_id')
           WHERE e.kind = 'lane_question_notified' AND json_valid(e.payload_json) AND json_extract(e.payload_json, '$.lane_run') = ?
-            AND json_extract(e.payload_json, '$.lane') = ? AND json_extract(e.payload_json, '$.tool_use_id') = ? AND a.decided_at IS NOT NULL)`,
+            AND json_extract(e.payload_json, '$.lane') = ? AND json_extract(e.payload_json, '$.tool_use_id') = ? AND a.decided_at IS NOT NULL)
+        WHERE at > COALESCE((SELECT MAX(at) FROM events WHERE kind = ? AND json_valid(payload_json) AND json_extract(payload_json, '$.outcome') = 'lost'
+           AND json_extract(payload_json, '$.lane_run') = ? AND json_extract(payload_json, '$.lane') = ? AND json_extract(payload_json, '$.tool_use_id') = ?), '')`,
     )
     .pluck()
-    .get(laneRun, lane, toolUseId, laneRun, lane, toolUseId);
+    .get(laneRun, lane, toolUseId, laneRun, lane, toolUseId, LANE_ANSWER_SETTLED_EVENT, laneRun, lane, toolUseId);
   return at ?? undefined;
 }
 
@@ -109,7 +115,18 @@ export function laneCardOfTwin(store: Store, approvalId: number): number | undef
           ORDER BY e.id DESC LIMIT 1`,
       )
       .pluck()
-      .get(twin.laneRun, twin.lane, twin.toolUseId) ?? undefined
+      .get(twin.laneRun, twin.lane, twin.toolUseId) ??
+    // D190: the question asked again on a new card, after an answer Loomwright kept never reached the lane.
+    store
+      .prepare<[string, number, string, string], number>(
+        `SELECT a.id FROM events e JOIN approvals a ON a.id = json_extract(e.payload_json, '$.returned_as')
+          WHERE e.kind = ? AND json_valid(e.payload_json) AND json_extract(e.payload_json, '$.lane_run') = ?
+            AND json_extract(e.payload_json, '$.lane') = ? AND json_extract(e.payload_json, '$.tool_use_id') = ? AND a.status = 'pending'
+          ORDER BY e.id DESC LIMIT 1`,
+      )
+      .pluck()
+      .get(LANE_ANSWER_SETTLED_EVENT, twin.laneRun, twin.lane, twin.toolUseId) ??
+    undefined
   );
 }
 

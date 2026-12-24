@@ -85,8 +85,9 @@ import { nextOwnerGrant, trackerLine } from "./charterBlocks";
 import { MergeApprovalCard } from "./MergeApprovalCard";
 import { OwnerHold } from "./OwnerHold";
 import { MEMORY_ALWAYS_REFUSED, MemoryProposalCard, isMemoryProposal, memoryProposalOf } from "./MemoryProposalCard";
+import { deliverySentence } from "./delivery";
 import { StandingAnswerPanel } from "./StandingAnswer";
-import { EMPTY_DRAFT, QUESTION_ALWAYS_REFUSED, QUESTION_INCOMPLETE, QuestionCard, answeredBySentence, answeredElsewhereSentence, isOwnerQuestion, ownerQuestionsOf, questionBody, questionComplete } from "./QuestionCard";
+import { EMPTY_DRAFT, QUESTION_ALWAYS_REFUSED, QUESTION_INCOMPLETE, QuestionCard, answeredBySentence, answeredElsewhereSentence, isOwnerQuestion, laneQuestionOf, ownerQuestionsOf, questionBody, questionComplete } from "./QuestionCard";
 import type { QuestionDraft } from "./QuestionCard";
 import { CardAdvicePanel } from "./CardAdvice";
 import { SKILL_ALWAYS_REFUSED, SkillProposalCard, isSkillProposal, skillProposalOf } from "./SkillProposalCard";
@@ -174,6 +175,9 @@ function decisionWord(a: Approval): string {
   if (a.status === "pending") return a.owner_hold === undefined ? "waiting on you" : "held for you";
   // 23s: the kernel withdrew it when the owner discarded its run's attempt. Stored as denied, but nobody decided it.
   if (a.withdrawn_for_discard !== undefined) return "withdrawn";
+  // D190: answered, but the lane does not have it (yet).
+  if (a.lane_delivery?.state === "waiting") return "answered, waiting for the lane";
+  if (a.lane_delivery?.state === "lost") return "answer lost, asked again";
   // Item 11: a lane question answered without its card (or the coordinator's copy of one). Stored as an answer.
   if (a.answered_by?.role === "manager") return a.answered_by.mode === "auto" ? "answered by Manager (auto mode)" : "answered by Manager";
   if (a.answered_elsewhere !== undefined) return a.answered_elsewhere.studio_by === null ? "answered outside Studio" : "answered in Studio";
@@ -185,6 +189,9 @@ function decisionSentence(a: Approval): string {
   const by = a.decided_by === null ? "" : ` by ${printable(a.decided_by)}`;
   const at = a.decided_at === null ? "" : ` at ${clock(a.decided_at)}`;
   if (a.status !== "pending" && a.withdrawn_for_discard !== undefined) return `Withdrawn: its attempt was discarded${at}.`;
+  // D190: a lane question whose answer Loomwright kept says where that answer stands.
+  const delivery = a.status === "pending" ? undefined : deliverySentence(a);
+  if (delivery !== undefined) return `${delivery}${at === "" ? "" : ` Answered${at}.`}`;
   if (a.status !== "pending" && a.answered_elsewhere !== undefined) return `${answeredElsewhereSentence(a.answered_elsewhere, a.answered_by)}${at === "" ? "" : ` Seen${at}.`}`;
   // D90: a question the Manager (or another crew member) answered says so, never just "allowed once by <name>".
   const chose = a.status === "approved" ? answeredBySentence(a) : undefined;
@@ -410,6 +417,28 @@ function ApprovalsInbox({ api, registry }: { readonly api: StudioBridge; readonl
       live = false;
     };
   }, [api, showDecided, approvalsAnsweredAt]);
+
+  // D190: a lane question whose answer Loomwright keeps leaves the pending list with its answer still on the way. Opened
+  // from a notification's link, answered here, or on screen when the Manager answered it, it shows who answered and where
+  // the answer stands instead of only "no longer waiting on you"; re-read with the list while that can still change.
+  const settling = [...outcomes.values()].some((a) => a.status === "approved" && laneQuestionOf(a) !== undefined && (a.lane_delivery === undefined || a.lane_delivery.state === "waiting"));
+  // With Show decided on, that read already brings it.
+  const followed = !showDecided && (goneId !== null || settling);
+  useEffect(() => {
+    if (!followed) return;
+    let live = true;
+    void send<ApprovalsResponse>(api, { method: "GET", path: "/approvals", query: { all: "1" } }).then((result) => {
+      if (!live || result?.ok !== true) return;
+      const answers = result.body.approvals.filter((a) => a.status !== "pending" && a.lane_delivery !== undefined);
+      setOutcomes((current) => {
+        const news = answers.filter((a) => (a.id === goneId || current.has(a.id)) && JSON.stringify(current.get(a.id)) !== JSON.stringify(a));
+        return news.length === 0 ? current : new Map([...current, ...news.map((a) => [a.id, a] as const)]);
+      });
+    });
+    return () => {
+      live = false;
+    };
+  }, [api, followed, goneId, approvalsAnsweredAt]);
 
   // ---- actions ---------------------------------------------------------------------------
 
@@ -1233,7 +1262,7 @@ function Outcome({ approval: a, message, messagesError, focusRef }: OutcomeProps
   return (
     <div className="approvals-outcome" data-testid="approval-outcome" role="status" ref={focusRef} tabIndex={-1}>
       <p className="approvals-decision">
-        <Badge tone={a.withdrawn_for_discard !== undefined || a.answered_elsewhere !== undefined ? "neutral" : a.status === "denied" ? "danger" : "ok"}>{decisionWord(a)}</Badge>
+        <Badge tone={a.withdrawn_for_discard !== undefined || a.answered_elsewhere !== undefined || a.lane_delivery !== undefined ? "neutral" : a.status === "denied" ? "danger" : "ok"}>{decisionWord(a)}</Badge>
         <span>{decisionSentence(a)}</span>
       </p>
       {a.applied === undefined ? null : (
