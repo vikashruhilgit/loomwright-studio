@@ -261,8 +261,8 @@ describe("the Edit form (D198)", () => {
     expect((await screen.findByText(/not JSON/)).textContent).toContain("Saved 1 change.");
     s.fake.route("GET /agents/:id/edit", () => ok(s.opened));
     fireEvent.click(button("Try again"));
-    fireEvent.click(await screen.findByRole("button", { name: "Load the new settings" }));
-    await waitFor(() => expect(screen.queryByTestId("team-edit-stale")).toBeNull());
+    await waitFor(() => expect(screen.queryByText(/not JSON/)).toBeNull());
+    expect(screen.queryByTestId("team-edit-stale")).toBeNull();
     expect(rows()).toEqual(["PersonaUndonew wording"]);
     expect(screen.queryByTestId("team-change-elsewhere")).toBeNull();
   });
@@ -279,6 +279,27 @@ describe("the Edit form (D198)", () => {
       expect(rows()).toEqual(["EffortUndomedium → high"]);
       await answer();
       await waitFor(() => expect((screen.getByLabelText("Effort") as HTMLSelectElement).value).toBe("high"));
+      expect(rows()).toEqual([]);
+    } finally {
+      stop();
+    }
+  });
+
+  it("leaves a form opened afresh alone when an older save's answer arrives", async () => {
+    const stop = navigation.install();
+    try {
+      const s = await openEdit();
+      const answer = slowSave(s, { ...OPENED, version: "v2", values: { ...VALUES, persona: "Mine." } });
+      set("Persona", "Mine.");
+      fireEvent.click(button("Save"));
+      const again = () => render(<EditCrewMember api={s.fake.bridge} agent={row({ id: "mason", display_name: "Mason" })} onCancel={vi.fn()} onSaved={vi.fn()} />);
+      cleanup();
+      again();
+      fireEvent.click(screen.getByRole("button", { name: /Cancel/ }));
+      cleanup();
+      again();
+      expect(((await screen.findByLabelText("Persona")) as HTMLTextAreaElement).value).toBe("Plain and brief.");
+      await answer();
       expect(rows()).toEqual([]);
     } finally {
       stop();

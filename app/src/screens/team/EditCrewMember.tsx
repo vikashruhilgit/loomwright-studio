@@ -186,11 +186,11 @@ export function EditCrewMember({ api, agent, onCancel: leave, onSaved }: EditCre
   }, [loaded]);
 
   /** Read again from a button that goes once it worked, so focus moves to the heading. */
-  const readFrom = (keep: boolean): void =>
+  const readFrom = (keep: boolean, pressed: HTMLElement): void =>
     void read(keep).then((ok) => {
       const at = document.activeElement;
       // Not when the owner has moved into a field meanwhile.
-      if (ok && (at === null || at === document.body || at instanceof HTMLButtonElement)) headingRef.current?.focus();
+      if (ok && (at === null || at === document.body || at === pressed)) headingRef.current?.focus();
     });
   // A save refused as changed turns Save off: focus that was on it moves to what to do next.
   const loadButton = useRef<HTMLButtonElement>(null);
@@ -240,7 +240,8 @@ export function EditCrewMember({ api, agent, onCancel: leave, onSaved }: EditCre
         const when = changes.every((c) => ["displayName", "shape", "hue"].includes(c.key)) ? "" : ` ${whenText(shownName, changes, running)}`;
         // Typing done while it saved is not in it. That stays, as a change from what is saved now.
         const typed = held.current !== null && held.current.now !== draft.now;
-        setDraft((d) => (d === null || d.now === draft.now ? null : { ...d, was: fitted, elsewhere: {} }));
+        // One opened afresh since (the owner left, came back and cancelled) is not this save's to change.
+        setDraft((d) => (d === null || d.now === draft.now ? null : d.was !== draft.was ? d : { ...d, was: fitted, elsewhere: {} }));
         if (here.current && typed) {
           setDone(`Saved ${plural(changes.length, "change")}.`);
           await read(true);
@@ -280,7 +281,7 @@ export function EditCrewMember({ api, agent, onCancel: leave, onSaved }: EditCre
             </p>
           )}
           <div className="team-new-actions">
-            {failed === undefined ? null : <Button onClick={() => readFrom(false)}>Try again</Button>}
+            {failed === undefined ? null : <Button onClick={(e) => readFrom(false, e.currentTarget)}>Try again</Button>}
             <Button onClick={onCancel}>Cancel</Button>
           </div>
         </div>
@@ -455,7 +456,7 @@ export function EditCrewMember({ api, agent, onCancel: leave, onSaved }: EditCre
               {stale === "save" ? `Not saved: ${name}'s settings changed while you were editing.` : `${name}'s settings changed since you started this edit.`}
               {changes.length === 0 ? null : " Your changes are still here."}
               <div>
-                <Button size="row" ref={loadButton} onClick={() => readFrom(true)}>
+                <Button size="row" ref={loadButton} onClick={(e) => readFrom(true, e.currentTarget)}>
                   Load the new settings
                 </Button>
               </div>
@@ -465,7 +466,7 @@ export function EditCrewMember({ api, agent, onCancel: leave, onSaved }: EditCre
             <div className="crew-err" role="alert">
               {done} {failed}
               <div>
-                <Button size="row" onClick={() => readFrom(false)}>
+                <Button size="row" onClick={(e) => readFrom(done !== undefined, e.currentTarget)}>
                   Try again
                 </Button>
               </div>
