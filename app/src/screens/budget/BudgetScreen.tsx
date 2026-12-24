@@ -66,6 +66,7 @@ import { UnusualUse } from "./UnusualUse";
 import { send, useFeedRefetch, useUsageRead } from "./useUsage";
 import type { CapReadState } from "./Tables";
 import "./budget.css";
+import { navigation, useKept, usePlaceName } from "../../shell/navigation";
 
 type View = "overview" | "audit";
 
@@ -94,7 +95,7 @@ export function BudgetScreen({ api, registry = commandRegistry, now = () => new 
   const roster = agentsRes?.data?.agents;
   const playbooks = playbooksRes?.data?.playbooks;
 
-  const [view, setView] = useState<View>("overview");
+  const [view, setView] = useKept<View>("budget:view", "overview");
   // D166: the owner's Read now of the usage limits; its session's end reaches the feed, which reads the usage again.
   // The read is of the account it was pressed for (its provider): each account keeps its own in-flight state and note,
   // so a read of one login never changes what the other's row shows.
@@ -111,7 +112,7 @@ export function BudgetScreen({ api, registry = commandRegistry, now = () => new 
     },
     [api],
   );
-  const [filter, setFilter] = useState<AuditFilter>(NO_FILTER);
+  const [filter, setFilter] = useKept<AuditFilter>("budget:filter", NO_FILTER);
   const latestView = useAudit(api, { enabled: view === "overview", key: "latest", build: latestBuild });
 
   const root = useRef<HTMLDivElement>(null);
@@ -145,15 +146,20 @@ export function BudgetScreen({ api, registry = commandRegistry, now = () => new 
   const openAudit = useCallback((patch?: Partial<AuditFilter>) => {
     const focused = document.activeElement;
     openedBy.current = (focused instanceof HTMLElement ? focused.closest<HTMLElement>("[data-opener]")?.dataset.opener : undefined) ?? "toolbar";
+    // D191: the audit log is a step of its own, so the window's Back leaves it for the overview.
+    navigation.open("audit");
     setFilter({ ...NO_FILTER, ...patch });
     setView("audit");
-  }, []);
-  const closeAudit = useCallback(() => setView("overview"), []);
+  }, [setFilter, setView]);
+  const closeAudit = useCallback(() => {
+    if (!navigation.up("")) setView("overview");
+  }, [setView]);
+  usePlaceName(view === "audit" ? "the audit log" : undefined);
   // Clearing the filters leaves focus on the Kind select, the first filter (the Clear button disables itself).
   const clearFilters = useCallback(() => {
     setFilter(NO_FILTER);
     kindSelect.current?.focus({ preventScroll: true });
-  }, []);
+  }, [setFilter]);
 
   // The overview is back: focus returns to the control that opened the log (or, if it is gone, the screen).
   useEffect(() => {

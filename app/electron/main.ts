@@ -203,6 +203,10 @@ async function main(): Promise<void> {
     const created = new BrowserWindow(windowOptions(join(app.getAppPath(), "dist-electron", "preload.cjs")));
     lockDown(created);
     addContextMenu(created);
+    // Swipe between pages. `left` is macOS's own back (a positive deltaX, as in Apple's `swipeWithEvent:`).
+    created.on("swipe", (_event, direction) => {
+      if (direction === "left" || direction === "right") created.webContents.send(CHANNELS.historySwipe, direction === "left" ? "back" : "forward");
+    });
     // Hidden, the window's timers run unthrottled. Its frames do not on Linux: a never-mapped
     // X11 window renders about one frame a second, so the e2e harness shows it on Linux CI.
     if (shows) created.once("ready-to-show", () => created.show());

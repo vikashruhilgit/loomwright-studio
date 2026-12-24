@@ -15,6 +15,7 @@ import { safe } from "../settings/model";
 import { readMachineWatch, replyProblem, send, setMachineWatch, usePolledRead } from "./cockpit-api";
 import { timeText } from "./model";
 import { Note, SettingRow } from "./parts";
+import { useKept } from "../../shell/navigation";
 
 /** The tool as the owner reads it: its short name. */
 export const toolName = (tool: string): string => tool.replace(/^mcp__kernel__/, "");
@@ -101,7 +102,7 @@ export function MachineWatch({ api, pollMs }: { readonly api: StudioBridge; read
   const roster = usePolledRead("machine-watch-roster", () => send<{ readonly agents: readonly RosterEntry[] }>(api, { method: "GET", path: "/agents" }), () => false, pollMs);
   const view = read.lastOk;
   // The owner's pick in the one picker: a crew member's id, OFF, or null for "what is stored".
-  const [picked, setPicked] = useState<string | null>(null);
+  const [picked, setPicked] = useKept<string | null>("machine-watch:picked", null);
   // The change the owner is confirming: a crew member's id to name, or null to turn off.
   const [confirming, setConfirming] = useState<string | null | undefined>(undefined);
   const [busy, setBusy] = useState(false);

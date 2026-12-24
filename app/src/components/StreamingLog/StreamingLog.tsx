@@ -241,6 +241,7 @@ export function StreamingLog({
       <div className="streaming-log__viewport">
         <div
           ref={logRef}
+          data-follows-end
           className="streaming-log__body"
           role="log"
           aria-live="off"

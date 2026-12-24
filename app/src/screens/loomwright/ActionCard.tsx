@@ -42,6 +42,7 @@ import {
   unavailableWords,
   wordsOf,
 } from "./model";
+import { navigation, useKept } from "../../shell/navigation";
 
 /** What a start answered, as a card shows it. */
 export type StartOutcome =
@@ -251,9 +252,9 @@ export function ActionCard({ api, workspace, entry, initial, selected = false, r
   // A module-taking command (setup) starts with a picked module word, then any value words (`base-branch main`): a
   // free-text box let a value stand where the module goes ("main" alone read as the whole dashboard).
   const modules = entry.kind === "command" ? (entry.modules ?? []) : [];
-  const [moduleName, setModuleName] = useState(() => moduleSeed(initial?.words ?? [], modules).module);
-  const [argsText, setArgsText] = useState(() => moduleSeed(initial?.words ?? [], modules).rest.join(" "));
-  const [input, setInput] = useState<Readonly<Record<string, string>>>(() => initial?.input ?? {});
+  const [moduleName, setModuleName] = useKept(`action:${workspace}:${entry.name}:module`, () => moduleSeed(initial?.words ?? [], modules).module);
+  const [argsText, setArgsText] = useKept(`action:${workspace}:${entry.name}:args`, () => moduleSeed(initial?.words ?? [], modules).rest.join(" "));
+  const [input, setInput] = useKept<Readonly<Record<string, string>>>(`action:${workspace}:${entry.name}:input`, () => initial?.input ?? {});
   const card = useRef<HTMLElement>(null);
   const { outcome, busy, start } = useActionStart(api, workspace, entry.name, pollMs, onChanged);
 
@@ -265,7 +266,8 @@ export function ActionCard({ api, workspace, entry, initial, selected = false, r
   // typed; a link that names another card leaves this one as it is.
   const seed = selected ? JSON.stringify(initial ?? null) : null;
   useEffect(() => {
-    if (seed === null) return;
+    // D191: a return keeps what the owner had typed on the card, not the link that first opened it.
+    if (seed === null || navigation.arrival === "return") return;
     const from = JSON.parse(seed) as CardStart | null;
     const seeded = moduleSeed(from?.words ?? [], modules);
     setModuleName(seeded.module);

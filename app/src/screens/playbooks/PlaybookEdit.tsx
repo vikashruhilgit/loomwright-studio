@@ -14,7 +14,7 @@
 // Mode is the one field whose Set can ask first: `live` sends outward calls through the approval gate,
 // so a Set of `live` opens the shared Dialog and only its primary action sends (one `/set`);
 // Cancel closes it and sends nothing. `draft` sends at once, as every other field does.
-import { Fragment, useLayoutEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { PlaybookChangeResponse, PlaybookListing } from "../../api/contract";
 import { Badge } from "../../components/Badge/Badge";
 import { Button } from "../../components/Button/Button";
@@ -24,6 +24,7 @@ import { focusLost } from "../chat/model";
 import type { WriteOutcome } from "../chat/model";
 import { type PlaybookActions, PlaybookCrumb, SetBy } from "./parts";
 import { PLAYBOOKS_TEST_IDS as IDS, DRAFT_AGAIN_TEXT, LIVE_EXPLANATION, NOT_SET, dedupeText, isOn, limitText, safe, safeBlock, valueOrNotSet, wentOffline } from "./model";
+import { useKept } from "../../shell/navigation";
 
 /** What a read-only field says about changing it. */
 export const READ_ONLY_HINT = "Change this with Edit in English";
@@ -81,7 +82,11 @@ function savedText(label: string, answer: PlaybookChangeResponse, wasOn: boolean
 }
 
 export function PlaybookEdit({ playbook, actions, onSet, onBack }: PlaybookEditProps) {
-  const [editing, setEditing] = useState<KernelPolicyField | null>(null);
+  const [editing, setEditing] = useKept<KernelPolicyField | null>(`playbook-edit:${playbook.id}:field`, null);
+  const [typed, setTyped] = useKept<string | undefined>(`playbook-edit:${playbook.id}:typed`, undefined);
+  useEffect(() => {
+    if (editing === null) setTyped(undefined);
+  }, [editing, setTyped]);
   const [note, setNote] = useState<FieldNote | null>(null);
   const [busy, setBusy] = useState<KernelPolicyField | null>(null);
   // The row whose Set of `live` is waiting on the owner's confirm; nothing is sent while it is.
@@ -175,7 +180,7 @@ export function PlaybookEdit({ playbook, actions, onSet, onBack }: PlaybookEditP
                 <dt>{row.label}</dt>
                 <dd>
                   {editing === row.field ? (
-                    <PolicyEditor row={row} busy={busy === row.field} held={busy !== null} onConfirm={(value) => {
+                    <PolicyEditor row={row} typed={typed} onTyped={setTyped} busy={busy === row.field} held={busy !== null} onConfirm={(value) => {
                         // A held editor still submits: no second dialog while a Set is in flight (confirm's own guard would drop its Set).
                         if (row.field === "mode" && value === "live") {
                           if (busy === null && !sending.current) setLiveAsk(row);

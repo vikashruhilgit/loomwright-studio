@@ -65,6 +65,7 @@ import { PathListSetting } from "./PathListSetting";
 import { LaneDefaultSetting } from "./LaneDefaultSetting";
 import { StandingAnswers } from "./StandingAnswers";
 import { WaveSetting, repoLine, sourceWords } from "./WaveSetting";
+import { useKept } from "../../shell/navigation";
 
 /** Studio's own kind: a run session ended its turn on a question (lq3). */
 export const RUN_STOP_QUESTION = "run_stop_question";
@@ -100,9 +101,9 @@ export function wholeOrEmpty(text: string, min: number, max: number): number | n
  * made in that gap was overwritten by the effect, so the save sent nothing ticked (a CI flake on #436, about 1 run in
  * 10 under load), and every idle re-read (15 s) wiped an edit the owner had not saved yet.
  */
-export function useOwnerDraft<D>(polled: Pick<PolledRead<unknown>, "lastOkSeq" | "readsStarted">): { readonly draft: D | null; readonly edit: (next: D) => void; readonly saved: () => void; readonly settling: boolean } {
+export function useOwnerDraft<D>(polled: Pick<PolledRead<unknown>, "lastOkSeq" | "readsStarted"> & { readonly key?: string }): { readonly draft: D | null; readonly edit: (next: D) => void; readonly saved: () => void; readonly settling: boolean } {
   const { lastOkSeq, readsStarted } = polled;
-  const [draft, setDraft] = useState<D | null>(null);
+  const [draft, setDraft] = useKept<D | null>(`unsaved:${polled.key ?? ""}`, null);
   // How many reads had started when the save was accepted; a good answer from a later read means the post-save read landed.
   const [savedAt, setSavedAt] = useState<number | null>(null);
   if (savedAt !== null && lastOkSeq !== undefined && lastOkSeq > savedAt) {
@@ -125,7 +126,7 @@ function ManagerPicker({ api, workspace, pollMs }: Pick<TabProps, "api" | "works
   const manager = usePolledRead(`settings-manager:${workspace}`, () => readManager(api, workspace), () => false, pollMs);
   const roster = usePolledRead(`settings-roster`, () => send<{ readonly agents: readonly RosterEntry[] }>(api, { method: "GET", path: "/agents" }), () => false, pollMs);
   // The owner's pick: a crew member's id, NO_MANAGER, or null for "what is stored".
-  const [picked, setPicked] = useState<string | null>(null);
+  const [picked, setPicked] = useKept<string | null>(`settings-manager:${workspace}:picked`, null);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const current = manager.read.lastOk?.manager ?? null;

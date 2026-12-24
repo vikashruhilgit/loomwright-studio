@@ -14,10 +14,8 @@
 .disk-back:hover {
   text-decoration: underline;
 }
-.disk-back-glyph {
-  flex: none;
-  width: 14px;
-  height: 14px;
+.disk-trail {
+  color: var(--ink-tertiary);
 }
 
 /* The volume headline and its bar: the frame every section below is read against. */

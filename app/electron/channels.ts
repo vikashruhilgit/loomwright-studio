@@ -23,6 +23,8 @@ export const CHANNELS = Object.freeze({
   feedFrame: "studio:feed:frame",
   /** Main -> renderer: an app route a deep link asked for (item 17). */
   navigate: "studio:navigate",
+  /** main -> renderer: macOS's swipe between pages (`back` or `forward`). */
+  historySwipe: "studio:history-swipe",
 } as const);
 
 /** The channels the renderer may invoke (the main process handles exactly these). */

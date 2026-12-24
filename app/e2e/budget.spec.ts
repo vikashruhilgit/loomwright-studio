@@ -616,7 +616,7 @@ test("keyboard: the audit log is walked by Tab, Enter, Space, type-ahead, J, K a
   await page.keyboard.press("k");
   await expect(agents.nth(1)).toBeFocused();
 
-  // Open the log from the toolbar button with Enter: focus goes to the crumb, "‹ Budget & audit / Audit log" (item 21).
+  // Open the log from the toolbar button with Enter: focus goes to the crumb, "Budget & audit / Audit log" (item 21).
   await byId(page, IDS.auditButton).focus();
   await page.keyboard.press("Enter");
   await expect(byId(page, IDS.table)).toBeVisible();
@@ -625,7 +625,7 @@ test("keyboard: the audit log is walked by Tab, Enter, Space, type-ahead, J, K a
   await expect(crumb).toHaveText("Budget & audit/Audit log");
   expect(await crumb.innerText(), "the crumb no longer draws the word Back").not.toContain("Back");
   await expect(crumb.getByRole("button")).toHaveCount(1);
-  await expect(byId(page, IDS.back)).toHaveAccessibleName("Back to Budget & audit");
+  await expect(byId(page, IDS.back)).toHaveAccessibleName("Budget & audit");
   await expect(byId(page, IDS.back)).toHaveText("Budget & audit");
 
   // Tab reaches every filter, a row of the table and Older, in that order (Clear filters and Newer are disabled).
@@ -772,7 +772,7 @@ test("names: every select, button, meter, badge, table and group has an accessib
   for (const label of ["Kind", "Agent", "Playbook", "Time range"]) await expect(root.getByRole("combobox", { name: label }), label).toBeVisible();
   await expect(root.getByRole("table", { name: "Audit log, newest first" })).toBeVisible();
   await expect(root.getByRole("columnheader")).toHaveText(["Id", "When", "Kind", "Actor", "Detail"]);
-  for (const name of ["Back to Budget & audit", "Clear filters", "Newer", "Older"]) await expect(root.getByRole("button", { name }), name).toBeVisible();
+  for (const name of ["Budget & audit", "Clear filters", "Newer", "Older"]) await expect(root.getByRole("button", { name }), name).toBeVisible();
   await expect(root.getByRole("heading", { level: 2, name: "Audit log" })).toBeVisible();
   expect(await page.locator("h1").allTextContents(), "the shell's heading is the only h1").toEqual(["Budget & audit"]);
 });

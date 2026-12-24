@@ -68,6 +68,7 @@ import { TasksFilterBar, TasksNoMatch } from "./TasksFilterBar";
 import type { OpenTarget } from "./useOpenCard";
 import { BoardView, TasksEmpty, TasksFailure, TasksFrame, TasksLoading, avatarAgent, avatarState } from "./TasksViews";
 import type { ReadError } from "./TasksViews";
+import { navigation, useGoneAfterReturn, useKept, usePlaceName } from "../../shell/navigation";
 
 /** The owner of the palette commands this screen registers. Never `screens.tasks`: that is the shell's. */
 export const TASKS_OWNER = "tasks";
@@ -180,10 +181,10 @@ export function TasksScreen({ api, registry = commandRegistry }: TasksScreenProp
   // 28c: the kernel's plain words after a Retire Loomwright did not close; the retired run's card has gone, so the
   // Parked column shows them until the owner dismisses them or retires another run.
   const [retireNote, setRetireNote] = useState<string | undefined>();
-  const [open, setOpen] = useState<OpenTarget | null>(null);
-  const [activeKey, setActiveKey] = useState<string | null>(null);
+  const [open, setOpen] = useKept<OpenTarget | null>("tasks:open", null);
+  const [activeKey, setActiveKey] = useKept<string | null>("tasks:active", null);
   const [confirmKill, setConfirmKill] = useState(false);
-  const [filter, setFilter] = useState<TaskFilter>(NO_FILTER);
+  const [filter, setFilter] = useKept<TaskFilter>("tasks:filter", NO_FILTER);
   const searchRef = useRef<HTMLInputElement>(null);
   const mounted = useRef(true);
   const seq = useRef(0);
@@ -324,17 +325,29 @@ export function TasksScreen({ api, registry = commandRegistry }: TasksScreenProp
 
   // ---- opening and closing a card -----------------------------------------------------------------
 
+  const open$ = useRef(open);
+  useLayoutEffect(() => {
+    open$.current = open;
+  });
+  usePlaceName(open === null ? undefined : `${KIND_LABEL[open.kind]} #${open.id}`);
+  // D191: Back or Forward to a card the kernel no longer has lands on the board, and says so.
+  useGoneAfterReturn(open === null || card.history !== undefined ? "here" : card.gone ? "gone" : "reading", () => {
+    if (open !== null) navigation.fallBack("#/tasks", `${KIND_LABEL[open.kind]} #${open.id} is no longer in the kernel's history, so this is the board.`);
+    setOpen(null);
+  });
+
   const openCard = useCallback((c: BoardCard): void => {
     pendingFocus.current = c.key;
+    // D191: a card is a step of its own, so the window's Back leaves it for the board as it was.
+    navigation.open(`${c.item.kind}:${c.item.id}`);
     setOpen({ kind: c.item.kind, id: c.item.id });
-  }, []);
+  }, [setOpen]);
   const closeCard = useCallback((): void => {
-    setOpen((current) => {
-      if (current !== null) pendingFocus.current = `${current.kind}:${current.id}`;
-      return null;
-    });
+    const current = open$.current;
+    if (current !== null) pendingFocus.current = `${current.kind}:${current.id}`;
     setConfirmKill(false);
-  }, []);
+    if (!navigation.up("")) setOpen(null);
+  }, [setOpen]);
   const onFocusLost = useCallback((key: string): void => {
     pendingFocus.current ??= key;
   }, []);
@@ -393,10 +406,6 @@ export function TasksScreen({ api, registry = commandRegistry }: TasksScreenProp
 
   // ---- the keys ----------------------------------------------------------------------------------------
 
-  const open$ = useRef(open);
-  useLayoutEffect(() => {
-    open$.current = open;
-  });
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
       if (event.defaultPrevented || isComposingKey(event)) return;
@@ -477,9 +486,9 @@ export function TasksScreen({ api, registry = commandRegistry }: TasksScreenProp
       <TasksFrame state="detail" rootRef={rootRef}>
         {band}
         <div className="tasks-detail" data-testid="task-detail" data-card-key={`${open.kind}:${open.id}`}>
-          <Crumb className="tasks-crumb" glyphClassName="tasks-glyph" parent="Tasks" current={`${KIND_LABEL[open.kind]} #${open.id}`} onBack={closeCard} testId="task-back" />
+          <Crumb className="tasks-crumb" parent="Tasks" current={`${KIND_LABEL[open.kind]} #${open.id}`} onBack={closeCard} testId="task-back" />
           <p className="tasks-note" role="status" data-testid="task-gone">
-            {KIND_LABEL[open.kind]} #{open.id} is no longer on the board. Back returns to it.
+            {KIND_LABEL[open.kind]} #{open.id} is no longer on the board. Tasks, above, returns to it.
           </p>
         </div>
       </TasksFrame>

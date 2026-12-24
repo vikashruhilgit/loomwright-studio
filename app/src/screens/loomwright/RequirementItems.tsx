@@ -13,6 +13,7 @@ import { Note } from "./parts";
 import { RequirementPreview } from "./RequirementPreview";
 import { type ItemRow, localWords } from "./requirement-items";
 import { automateRunLink } from "./route";
+import { useKept } from "../../shell/navigation";
 
 /** Rows drawn at first; "Show more" adds this many again (a project can hold hundreds). */
 export const ITEMS_PAGE = 200;
@@ -130,7 +131,7 @@ function StateValue({ row, ctx }: { readonly row: ItemRow; readonly ctx: ItemCon
 }
 
 function ItemRowView({ row, ctx, columns }: { readonly row: ItemRow; readonly ctx: ItemContext; readonly columns: boolean }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useKept(`requirements:${ctx.workspace}:row:${row.key}`, false);
   const panelId = useId();
   const { file, board } = row;
   const { onDiscuss } = ctx;
@@ -203,8 +204,8 @@ function ItemRowView({ row, ctx, columns }: { readonly row: ItemRow; readonly ct
  * One list of items under its heading: the first `ITEMS_PAGE` rows and Show more, or `empty`. `plain` leaves the run,
  * PR and lane columns out (plan docs have none). Remount it (`key`) to start again from the first page.
  */
-export function ItemTable({ label, rows, total, empty, plain = false, ctx }: { readonly label: string; readonly rows: readonly ItemRow[]; readonly total: number; readonly empty: string; readonly plain?: boolean; readonly ctx: ItemContext }) {
-  const [limit, setLimit] = useState(ITEMS_PAGE);
+export function ItemTable({ label, rows, total, empty, plain = false, scope, ctx }: { readonly label: string; readonly rows: readonly ItemRow[]; readonly total: number; readonly empty: string; readonly plain?: boolean; /** What `key` remounts it for (the filter), so its kept page is that list's own. */ readonly scope?: string; readonly ctx: ItemContext }) {
+  const [limit, setLimit] = useKept(`requirements:${ctx.workspace}:${scope ?? label}:shown`, ITEMS_PAGE);
   const columns = ctx.boardRead && !plain;
   const left = rows.length - limit;
   return (

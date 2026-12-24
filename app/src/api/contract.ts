@@ -4787,6 +4787,8 @@ export interface StudioBridge {
   };
   /** A `loomwright-studio://` link the app was opened with (item 17), as an app route. */
   onNavigate(listener: (route: string) => void): () => void;
+  /** macOS's swipe between pages: the direction only. Navigation only, never an action. */
+  onHistorySwipe?(listener: (direction: "back" | "forward") => void): () => void;
   /**
    * Open one address in the system browser. The main process refuses (answers `false`) anything off its
    * allowlist: the kernel's GitHub App start page, and two GitHub settings pages. Optional so a bridge

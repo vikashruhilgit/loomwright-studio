@@ -20,6 +20,7 @@ import { EMPTY_DRAFT, QUESTION_INCOMPLETE, QuestionCard, laneQuestionOf, ownerQu
 import type { QuestionDraft } from "./QuestionCard";
 import { CardAdvicePanel } from "./CardAdvice";
 import { printable } from "./printable";
+import { useQuestionDraft } from "./question-drafts";
 
 /** The pending lane question cards of run `run` (and of lane `lane`, when given), oldest first. */
 export function pendingLaneCards(approvals: readonly Approval[] | undefined, run: string, lane?: string): readonly Approval[] {
@@ -38,7 +39,7 @@ export const approvalCardLink = (id: number): string => `#/approvals/${id}`;
 /** One lane question card: the Approvals screen's `QuestionCard`, then Answer, Decline and a link to the card itself. */
 export function LaneQuestionAnswer({ api, approval, onAnswered }: { readonly api: StudioBridge; readonly approval: Approval; readonly onAnswered?: () => void }) {
   const questions = ownerQuestionsOf(approval);
-  const [draft, setDraft] = useState<QuestionDraft>(EMPTY_DRAFT);
+  const [draft, setDraft] = useQuestionDraft(approval.id);
   const [busy, setBusy] = useState<"answer" | "decline" | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   // A second press while the first is on its way sends nothing (the Approvals screen's own guard).
@@ -65,6 +66,7 @@ export function LaneQuestionAnswer({ api, approval, onAnswered }: { readonly api
     inFlight.current = false;
     setBusy(null);
     if (reply.kind === "ok") {
+      setDraft(EMPTY_DRAFT);
       liveStoreFor(api).refetch("approvals");
       onAnswered?.();
       return;

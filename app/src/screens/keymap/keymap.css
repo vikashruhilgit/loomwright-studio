@@ -18,19 +18,8 @@
   max-width: 760px;
   padding: var(--space-5);
 }
-.keymap-crumb {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  color: var(--ink-tertiary);
-}
-.keymap-crumb .btn {
-  margin-left: calc(var(--space-2) * -1);
-}
-.keymap-glyph {
-  flex: none;
-  width: 14px;
-  height: 14px;
+.keymap:focus {
+  outline: none;
 }
 .keymap-text {
   margin: 0;

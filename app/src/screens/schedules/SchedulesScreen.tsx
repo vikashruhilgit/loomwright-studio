@@ -69,6 +69,7 @@ import { useAllFires } from "./useAllFires";
 import { useFeedRefetch, useScheduleRead } from "./useSchedule";
 import { useHistory } from "./useHistory";
 import "./schedules.css";
+import { useKept } from "../../shell/navigation";
 
 function isEditable(target: HTMLElement): boolean {
   return target.isContentEditable || target.matches("input, textarea, select");
@@ -194,11 +195,11 @@ export function SchedulesScreen({ api, registry = commandRegistry }: SchedulesSc
   const triggers = triggersRes?.data?.triggers;
   const playbooks = playbooksRes?.data?.playbooks;
   // No trigger is chosen by default: the right pane is the firing history of every trigger.
-  const [selectedId, setSelectedId] = useState<number | undefined>(undefined);
+  const [selectedId, setSelectedId] = useKept<number | undefined>("schedules:selected", undefined);
   const selected = triggers?.find((t) => t.id === selectedId);
   const history = useHistory(api, selected?.id);
   const allFires = useAllFires(api, triggers?.map((t) => t.id));
-  const [filter, setFilter] = useState<HistoryFilter>("all");
+  const [filter, setFilter] = useKept<HistoryFilter>("schedules:filter", "all");
 
   const [busy, setBusy] = useState<ReadonlySet<number>>(new Set());
   const [rowErrors, setRowErrors] = useState<Readonly<Record<number, string>>>({});

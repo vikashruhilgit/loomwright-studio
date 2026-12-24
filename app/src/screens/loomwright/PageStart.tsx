@@ -22,6 +22,7 @@ import { safe } from "../settings/model";
 import { POLL_MS, readActionRun, readManager, readParallelPrefill, replyProblem, setMode, startAction, usePolledRead } from "./cockpit-api";
 import { effectiveMode } from "./model";
 import { actionLink, workspaceLink } from "./route";
+import { useKept } from "../../shell/navigation";
 
 /** The cockpit action a page start sends (lq2). */
 export const PAGE_RUN_ACTION = "automate";
@@ -329,12 +330,12 @@ export function StartButton({ ctx, plan, label = "Start" }: { readonly ctx: Star
       live = false;
     };
   }, [following, startKey, ctx.api, pollMs]);
-  const [options, setOptions] = useState(false);
-  const [flags, setFlags] = useState<StartFlagsText>(NO_FLAGS);
+  const [options, setOptions] = useKept(`start:${startKey}:${label}:options`, false);
+  const [flags, setFlags] = useKept<StartFlagsText>(`start:${startKey}:${label}:flags`, NO_FLAGS);
   // D175: what Loomwright says a run without --parallel takes here, read once when Options opens; the typed Parallel
   // replaces the prefill only once the owner edits it.
   const [prefill, setPrefill] = useState<ParallelPrefill | null>(null);
-  const [parallelTouched, setParallelTouched] = useState(false);
+  const [parallelTouched, setParallelTouched] = useKept(`start:${startKey}:${label}:parallel`, false);
   const own = planStartBlock(plan);
   // D60 (owner, 2026-12-06): a single item never runs in parallel mode, so Parallel is offered only with 2+ items to do.
   const canParallel = parallelOffered(plan.items);

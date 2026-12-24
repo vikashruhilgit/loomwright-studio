@@ -12,7 +12,7 @@
 //
 // Refresh (per row) and Refresh all send `POST /loomwright/workspaces/:id/refresh`; the screen reads the overview again
 // while a report runs. Every kernel and report string renders as a React text child.
-import { useId, useState } from "react";
+import { useId } from "react";
 import type { LoomwrightOverviewResponse, LoomwrightSignalHit, LoomwrightWorkspaceOverview } from "../../api/contract";
 import { Badge } from "../../components/Badge/Badge";
 import { Button } from "../../components/Button/Button";
@@ -48,6 +48,7 @@ import {
 } from "./model";
 import { Chevron, NoMatch, Note, ReportLine, SignalList } from "./parts";
 import { actionLink, automateRunLink, laneLink, lanesLink, workspaceLink } from "./route";
+import { useKept } from "../../shell/navigation";
 
 /** A workspace's name: its repo, else the last folder of its path. */
 export function workspaceName(row: Pick<LoomwrightWorkspaceOverview, "repo" | "path">): string {
@@ -487,7 +488,7 @@ export function Overview({ read, refreshing, catching, offline, onRefresh, onCat
   const body = read.lastOk;
   const latest = read.latest;
   // lc-8: a search keeps the saved workspaces whose repo or path matches it.
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useKept("loomwright:search", "");
   const terms = searchTerms(query);
   let content;
   if (body === undefined) {

@@ -65,8 +65,11 @@ import { PlaybookHistory } from "./PlaybookHistory";
 import { usePublishSubtitle } from "./subtitle";
 import { type LastRun, type Read, useLastRuns, useRuns, useTokensToday, useVersions } from "./useHistory";
 import "./playbooks.css";
+import { navigation, useGoneAfterReturn, useKept, usePlaceName } from "../../shell/navigation";
 
 type View = { readonly kind: "list" } | { readonly kind: "detail" | "edit" | "history"; readonly id: number };
+
+const LIST_VIEW: View = { kind: "list" };
 
 export interface PlaybooksScreenProps {
   /** Defaults to `window.api`. */
@@ -295,7 +298,7 @@ interface Tagged {
 function PlaybooksView({ api, registry }: { readonly api: StudioBridge; readonly registry: CommandRegistry }) {
   const snapshot = useLiveStore(api);
   // hk-1: the kernel leaves archived playbooks out unless asked; "Show archived" reads the resource that has them.
-  const [showArchived, setShowArchived] = useState(false);
+  const [showArchived, setShowArchived] = useKept("playbooks:archived", false);
   const playbooksRead = useResource(showArchived ? "archivedPlaybooks" : "playbooks", api);
   const triggersRead = useResource("triggers", api);
   const approvalsRead = useResource("approvals", api);
@@ -315,7 +318,7 @@ function PlaybooksView({ api, registry }: { readonly api: StudioBridge; readonly
   const triggerOf = (playbook: PlaybookListing): Trigger | undefined => (playbook.trigger_id === null ? undefined : triggers?.find((t) => t.id === playbook.trigger_id));
 
   const rootRef = useRef<HTMLDivElement>(null);
-  const [view, setView] = useState<View>({ kind: "list" });
+  const [view, setView] = useKept<View>("playbooks:view", LIST_VIEW);
   const openId = view.kind === "list" ? undefined : view.id;
   const current = openId === undefined ? undefined : playbooks?.find((p) => p.id === openId);
   const runs = useRuns(api, openId, eventId, live);
@@ -325,6 +328,14 @@ function PlaybooksView({ api, registry }: { readonly api: StudioBridge; readonly
   const owner = current === undefined ? undefined : roster?.find((agent) => agent.id === current.owning_agent);
   // The title bar shows the count line on the list and the slug on a playbook's detail; the other views show nothing.
   usePublishSubtitle(view.kind === "list" ? { kind: "list" } : view.kind === "detail" && current !== undefined ? { kind: "detail", slug: current.slug } : { kind: "none" });
+
+  const place = view.kind === "list" ? undefined : (current?.slug ?? `playbook #${view.id}`);
+  usePlaceName(place === undefined || view.kind === "list" || view.kind === "detail" ? place : `${view.kind === "edit" ? "Edit" : "History"} of ${place}`);
+  // D191: Back or Forward to a playbook the kernel no longer lists lands on the list, and says so.
+  useGoneAfterReturn(view.kind === "list" || current !== undefined ? "here" : playbooks === undefined ? "reading" : "gone", () => {
+    setView(LIST_VIEW);
+    navigation.fallBack("#/playbooks", "That playbook is no longer in the kernel's list, so this is the list of playbooks.");
+  });
 
   const [turnOn, setTurnOn] = useState<number | undefined>(undefined);
   const [offNotice, setOffNotice] = useState<Tagged | undefined>(undefined);
@@ -350,6 +361,10 @@ function PlaybooksView({ api, registry }: { readonly api: StudioBridge; readonly
     focusAfter.current = focus;
     // A confirm belongs to the card it was opened on: leaving the view drops it (the Live command sets it again after).
     setLiveAsk(undefined);
+    // D191: a playbook, its edit form and its history are steps of their own: up goes back along them, a new one is added.
+    const step = next.kind === "list" ? "" : `${next.kind}:${next.id}`;
+    if (navigation.up(step)) return;
+    navigation.open(step);
     setView(next);
   };
   const back = (): void => {

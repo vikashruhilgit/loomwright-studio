@@ -3,7 +3,6 @@
 // strip is plain navigation: Tab moves between entries, Enter follows one, and the browser's Back returns to the last
 // one. The marked entry carries `aria-current="page"`. Every entry takes the same props (`TabProps`): the workspace
 // read (`GET /loomwright/workspaces/:id`), how to read it again, and the deep link's action and args.
-import { useEffect, useState } from "react";
 import type { ComponentType, ReactNode } from "react";
 import { TextField } from "../../components/Input/Input";
 import type { LoomwrightWorkspaceResponse, StudioBridge } from "../../api/contract";
@@ -23,6 +22,7 @@ import { RunsTab } from "./RunsTab";
 import { SetupTab } from "./SetupTab";
 import { workspaceLink } from "./route";
 import type { LoomwrightTab } from "./route";
+import { useKept } from "../../shell/navigation";
 
 /** What every tab and the Actions area are given. */
 export interface TabProps {
@@ -103,8 +103,7 @@ function tabMark(id: LoomwrightTab, data: LoomwrightWorkspaceResponse | undefine
 export function ProjectTabs({ tab, data, state, ...props }: ProjectTabsProps) {
   const current = PROJECT_TABS.find((t) => t.id === tab) ?? (PROJECT_TABS[0] as TabEntry);
   // lc-8: one search box for every tab; it keeps its text across tabs and starts empty on another workspace.
-  const [query, setQuery] = useState("");
-  useEffect(() => setQuery(""), [props.workspace]);
+  const [query, setQuery] = useKept(`loomwright:${props.workspace}:search`, "");
   return (
     <div className="loomwright-project" data-testid="loomwright-project">
       <ManagerStatus api={props.api} workspace={props.workspace} pollMs={props.pollMs} />

@@ -71,6 +71,7 @@ import {
   tokensLimitWords,
   UNKNOWN,
 } from "./model";
+import { useKept } from "../../shell/navigation";
 
 /** A crew member's `GET /agents/:id`, as the screen holds it. */
 export type DetailState =
@@ -340,12 +341,15 @@ function Enforced({ detail }: { readonly detail: AgentDetailResponse }) {
 
 /** The Set a field form: a field, a value, and Set. Wright's offer is `WRIGHT_SET_FIELDS` only. */
 function SetField({
+  agent,
   fields,
   busy,
   onSet,
   selectRef,
   models,
 }: {
+  /** Whose field: what is typed is kept for this member only. */
+  readonly agent: string;
   readonly fields: readonly AgentSetField[];
   /** D143: the models this Mac's provider offers, for the Model and Effort values; none: typed fields. */
   readonly models: readonly DetectedModel[];
@@ -353,8 +357,8 @@ function SetField({
   readonly onSet: (field: AgentSetField, value: string) => Promise<boolean>;
   readonly selectRef: RefObject<HTMLSelectElement | null>;
 }) {
-  const [field, setField] = useState<AgentSetField>(fields[0] ?? "model");
-  const [value, setValue] = useState("");
+  const [field, setField] = useKept<AgentSetField>(`team-set:${agent}:field`, fields[0] ?? "model");
+  const [value, setValue] = useKept(`team-set:${agent}:value`, "");
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (busy) return;
@@ -633,7 +637,7 @@ export function Inspector({ api, agent, avatar, detail, wrightSet, connectors, o
           ) : null}
         </dl>
         {agent.settings_error === null ? null : <p className="team-insp-error">Settings: {agent.settings_error}</p>}
-        <SetField fields={lead ? WRIGHT_SET_FIELDS : CREW_SET_FIELDS} busy={busy} onSet={onSet} selectRef={selectRef} models={models ?? []} />
+        <SetField agent={agent.id} fields={lead ? WRIGHT_SET_FIELDS : CREW_SET_FIELDS} busy={busy} onSet={onSet} selectRef={selectRef} models={models ?? []} />
       </Section>
 
       <Section title="Connectors" note="granted per agent" testId="team-insp-connectors">

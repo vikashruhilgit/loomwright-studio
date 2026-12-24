@@ -1,39 +1,35 @@
-// Crumb: the one Back control of a click-through view, drawn "‹ Parent / Current" as the mockup's
-// `.crumb` does. The chevron and the parent's name are ONE button (the only focusable part); a `/`
-// separator (`aria-hidden`) and the current view's name, plain text, follow it. The button's
-// accessible name says where Back goes ("Back" plus the parent), so the visible
-// label (the parent) is inside it.
+// Crumb: the trail of a click-through view, "Parent / Current": what this view is part of. The parent's name is the one
+// focusable part and goes up to it; a `/` separator (`aria-hidden`) and the current view's name, plain text, follow.
+// It has no chevron and never says Back: that is the title bar's one control, which goes where the owner was (D191,
+// `NavBack.tsx`).
 //
 // Settled props (Tasks, Playbooks and Memory adopt this in their own items, so none is added,
-// renamed or made optional here): `parent`, `current`, `onBack`, the screen's own `className` and
-// `glyphClassName` (like `Glyph`, the crumb carries no CSS of its own), and the optional `testId`
-// and `ref` (React 19 takes `ref` as a prop; a screen focuses the button when its view opens).
+// renamed or made optional here): `parent`, `current`, `onBack` (go up), the screen's own `className`, and the optional
+// `testId` and `ref` (React 19 takes `ref` as a prop; a screen focuses the button when its view opens). Like `Glyph`,
+// the crumb carries no CSS of its own.
 import type { Ref } from "react";
-import { Icon } from "../components/icons";
 import { Button } from "../components/Button/Button";
 
 export interface CrumbProps {
-  /** The view Back returns to, for example "Budget & audit". */
+  /** The view this one is part of, for example "Budget & audit". */
   readonly parent: string;
   /** The view the owner is in, for example "Audit log". Plain text, not focusable. */
   readonly current: string;
   readonly onBack: () => void;
   /** The screen's own class for the crumb row, for example `budget-crumb`. */
   readonly className: string;
-  /** The screen's own class for the chevron svg, for example `budget-glyph`. */
-  readonly glyphClassName: string;
   readonly testId?: string;
   readonly ref?: Ref<HTMLButtonElement>;
 }
 
-export function Crumb({ parent, current, onBack, className, glyphClassName, testId, ref }: CrumbProps) {
+export function Crumb({ parent, current, onBack, className, testId, ref }: CrumbProps) {
   return (
-    <div className={className}>
-      <Button ref={ref} size="row" variant="ghost" icon={<Icon name="back" className={glyphClassName} />} aria-label={`Back to ${parent}`} data-testid={testId} onClick={onBack}>
+    <nav className={className} aria-label="Breadcrumb">
+      <Button ref={ref} size="row" variant="ghost" data-testid={testId} onClick={onBack}>
         {parent}
       </Button>
       <span aria-hidden="true">/</span>
-      <span>{current}</span>
-    </div>
+      <span aria-current="page">{current}</span>
+    </nav>
   );
 }
