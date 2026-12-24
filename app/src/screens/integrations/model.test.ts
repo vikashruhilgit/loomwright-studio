@@ -3,13 +3,17 @@
 // list row's words, expiry and time text, permission labels, the token route's
 // refusals (including `write_permissions`, read defensively) and the granted
 // agents. Pure functions: no React, no bridge.
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { ApiResult, Connector, ConnectorStatus, ConnectorsResponse, RosterEntry } from "../../api/contract";
 import {
+  APP_PERMISSIONS_NEEDED,
   STATE_OF_STATUS,
   type ConnectorsRead,
   daysLeft,
   dropLine,
+  holdsMoreThanNeeded,
   expiryOf,
   githubRow,
   grantedAgents,
@@ -326,5 +330,28 @@ describe("a GitHub App connection", () => {
       expect(isRevokedApp(row)).toBe(false);
       expect(viewOf(read(row)).state).toBe("none");
     }
+  });
+});
+
+describe("what the GitHub App needs to hold (D185)", () => {
+  it("is the kernel's own list: a change to GITHUB_APP_PERMISSIONS fails here until this copy follows", () => {
+    const source = readFileSync(join(process.cwd(), "..", "kernel", "src", "integrations", "github", "app-token.ts"), "utf8");
+    const block = /export const GITHUB_APP_PERMISSIONS[^{]*\{([^}]*)\}/.exec(source)?.[1] ?? "";
+    const kernel = Object.fromEntries([...block.matchAll(/(\w+): "(\w+)"/g)].map((m) => [m[1], m[2]]));
+    expect(Object.keys(kernel).length).toBeGreaterThan(0);
+    expect(APP_PERMISSIONS_NEEDED).toEqual(kernel);
+  });
+
+  it.each([
+    ["exactly the list", { ...APP_PERMISSIONS_NEEDED }, false],
+    ["less than the list", { metadata: "read", contents: "read" }, false],
+    ["a name off the list at none", { ...APP_PERMISSIONS_NEEDED, secrets: "none" }, false],
+    ["nothing reported", null, false],
+    ["a name off the list", { ...APP_PERMISSIONS_NEEDED, actions: "read" }, true],
+    ["a listed name above its level", { ...APP_PERMISSIONS_NEEDED, administration: "write" }, true],
+    ["a level not known here", { ...APP_PERMISSIONS_NEEDED, contents: "maintain" }, true],
+    ["a prototype name", { constructor: "read" }, true],
+  ])("holdsMoreThanNeeded: %s", (_name, permissions, more) => {
+    expect(holdsMoreThanNeeded(permissions as Record<string, string> | null)).toBe(more);
   });
 });

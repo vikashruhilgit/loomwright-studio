@@ -10,6 +10,7 @@
 // issues a distinct installation token per mint. Every secret string (the `pem`,
 // its encoding, each JWT and each installation token) is a needle on every
 // result, row, event, notification and Keychain call.
+import { D39_APP_PERMISSIONS } from "./fixtures/github-app-permissions.js";
 import { generateKeyPairSync } from "node:crypto";
 import { inspect } from "node:util";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -60,7 +61,7 @@ const KEY = generateKeyPairSync("rsa", { modulusLength: 2048, publicKeyEncoding:
 const PEM = KEY.privateKey;
 const ENCODED = encodeAppKey(PEM) ?? "";
 const READ_ONLY = { metadata: "read", contents: "read", pull_requests: "read" };
-/** What a fully upgraded install reports (D39): the whole pinned constant. */
+/** What an install holding exactly what Studio needs reports (D185): the whole pinned constant. */
 const FULL: Record<string, string> = { ...GITHUB_APP_PERMISSIONS };
 
 const CONVERSION: GitHubAppConversion = {
@@ -534,10 +535,14 @@ describe("a mint reporting write permissions is accepted (D39)", () => {
     expect(await w.tokens.current()).toMatchObject({ ok: true, permissions: FULL });
   });
 
-  it("a level above the pinned one (an admin where the constant has write) still counts as holding it", async () => {
+  it.each([
+    ["a level above the pinned one (an admin where the constant has write)", () => ({ ...FULL, contents: "admin" })],
+    ["an App still holding D39's wider set (D185)", () => ({ ...D39_APP_PERMISSIONS })],
+  ])("%s still counts as holding it: connected, no refusal", async (_name, permissions) => {
     ok(await w.port.storeApp(store(), CONVERSION, PEM, w.env.now));
-    w.permissions = { ...FULL, repository_projects: "admin", contents: "admin" };
+    w.permissions = permissions();
     expect(ok(await w.port.recordInstallation(store(), INSTALLATION, w.env.now))).toMatchObject({ status: "connected" });
+    expect(statusEvents().some((e) => "refused" in e)).toBe(false);
   });
 
   it("a read-only install is recorded needs_permissions: one event, the App's items kept, the reach list read, the PAT replaced", async () => {
@@ -558,7 +563,8 @@ describe("a mint reporting write permissions is accepted (D39)", () => {
   });
 
   it.each([
-    ["a name missing", () => Object.fromEntries(Object.entries(FULL).filter(([name]) => name !== "workflows"))],
+    ["a name missing", () => Object.fromEntries(Object.entries(FULL).filter(([name]) => name !== "statuses"))],
+    ["none where the constant has read", () => ({ ...FULL, administration: "none" })],
     ["read where the constant has write", () => ({ ...FULL, pull_requests: "read" })],
     ["a level this code does not know where the constant has write", () => ({ ...FULL, contents: "maintain" })],
   ])("%s: needs_permissions", async (_name, permissions) => {
@@ -901,6 +907,17 @@ describe("mintSessionToken (D39)", () => {
     await installForSandbox();
     expect(await mint([REPO])).toEqual({ ok: false, error: "needs_permissions" });
     expect(w.calls).toEqual([]);
+  });
+
+  it.each([
+    ["exactly what Studio needs", () => ({ ...FULL })],
+    ["D39's wider set", () => ({ ...D39_APP_PERMISSIONS })],
+  ])("an App holding %s mints the same four, and no more (D185)", async (_name, permissions) => {
+    w.permissions = permissions();
+    await installForSandbox();
+    expect(rowNow()?.["status"]).toBe("connected");
+    expect((await mint([REPO])).ok).toBe(true);
+    expect(JSON.parse(w.mintRequests[0]?.body ?? "null")).toEqual({ permissions: { pull_requests: "write", contents: "write", issues: "write", checks: "write" }, repositories: ["studio-sandbox"] });
   });
 
   it("a session mint needs only the four session permissions on the row, not the whole App set", async () => {

@@ -6,13 +6,13 @@
 // pane leaves when a later `GET /connectors` reads the App row `connected` (the screen re-reads on every
 // `connector_status` event, and "Check now" re-reads at once).
 //
-// It also states that session tokens stay down-scoped (D39: the App may hold every permission, a session's token is cut
+// It also states that session tokens stay down-scoped (D39: whatever the App holds, a session's token is cut
 // down to Pull requests, Contents, Issues and Checks). The kernel's address is untrusted text.
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import type { StudioBridge } from "../../api/contract";
 import { Button } from "../../components/Button/Button";
 import { openExternalUrl, readUpgrade } from "./actions";
-import { INTEGRATIONS_TEST_IDS as IDS, SESSION_TOKEN_PERMISSIONS, replyText } from "./model";
+import { APP_PERMISSIONS_TEXT, INTEGRATIONS_TEST_IDS as IDS, SESSION_TOKEN_PERMISSIONS, replyText } from "./model";
 import { CheckGlyph, ExternalGlyph, WarnGlyph } from "./parts";
 import "./integrations.css";
 
@@ -99,6 +99,7 @@ export function AppUpgrade({ api, offline, onCheck }: AppUpgradeProps) {
           Check now
         </Button>
       </div>
+      <p className="integrations-cap" data-testid={IDS.upgradeNeeds}>{`Studio needs ${APP_PERMISSIONS_TEXT}.`}</p>
       {address.phase === "error" ? (
         <p className="integrations-notice" data-tone="danger" role="alert" data-testid={IDS.upgradeError}>
           {`Couldn't read where to accept the new permissions: ${address.text}`}
@@ -127,7 +128,7 @@ export function AppUpgrade({ api, offline, onCheck }: AppUpgradeProps) {
       ) : null}
       <h3 className="integrations-label">Session tokens are down-scoped</h3>
       <p data-testid={IDS.upgradeScope}>
-        The App may hold every permission, but a session never gets them all. Each session token is cut down to <b>Pull requests, Contents, Issues and Checks</b>, and to the repos that session works on. The App&apos;s key stays in the Keychain. Merging stays with Loomwright&apos;s gate.
+        A session never gets all the App holds. Each session token is cut down to <b>Pull requests, Contents, Issues and Checks</b>, and to the repos that session works on. The App&apos;s key stays in the Keychain. Merging stays with Loomwright&apos;s gate.
       </p>
       <ul className="integrations-perm" aria-label="What a session token holds">
         {SESSION_TOKEN_PERMISSIONS.map((permission) => (

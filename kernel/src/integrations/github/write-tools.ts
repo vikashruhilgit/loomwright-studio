@@ -28,8 +28,8 @@
 // only with an App installation credential: with the owner's token (PAT) it
 // sends nothing and answers `unreachable`, which is `github_unreachable` here.
 //
-// That credential is never the shared holder's full-permission token (D39: the
-// App holds every repository permission at write). Each write builds its own
+// That credential is never the shared holder's token, which carries all the App
+// holds (D185) on every repo it is installed on. Each write builds its own
 // client over a token down-scoped to the one target repo and the one permission
 // its endpoint needs (`createScopedGitHubClient`, `WRITE_PERMISSIONS`), minted
 // for that call and never held. A mint that fails, or answers more than a
