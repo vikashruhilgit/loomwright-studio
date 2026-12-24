@@ -19,6 +19,7 @@ import { QUEUE_GROUPS, QUEUE_GROUP_WORDS, queueItems } from "./planRun";
 import type { PlanRunReads, PlanRunState, QueueItemRow } from "./planRun";
 import { automateRunLink, laneLink, workspaceLink } from "./route";
 import { runStateOf } from "./runs-model";
+import { laneStanding, laneWords } from "./lane-states";
 import { putOffWords } from "./lane-tries";
 import { CopyButton } from "../../components/CopyValue/CopyValue";
 import { LaneQuestionAnswers, pendingLaneCards } from "../approvals/LaneQuestionAnswer";
@@ -38,7 +39,7 @@ function ItemRow({ api, workspace, runId, row }: { readonly api: StudioBridge; r
       {lane === null ? null : (
         <span className="loomwright-item-evidence" data-testid="loomwright-queue-item-lane">
           <a className="loomwright-link loomwright-mono" href={laneLink(workspace, runId, lane.lane)}>{`Lane ${safe(lane.lane)}`}</a>
-          <span className="loomwright-quiet">{` ${lane.put_off === undefined ? safe(lane.state.replace(/_/g, " ")) : putOffWords(lane.put_off)}${lane.questions > 0 ? ", a question waits" : ""}`}</span>
+          <span className="loomwright-quiet">{` ${lane.put_off === undefined ? safe(laneWords(laneStanding(lane.state))) : putOffWords(lane.put_off)}${lane.questions > 0 ? ", a question waits" : ""}`}</span>
         </span>
       )}
       {item.prs.length === 0 ? null : (

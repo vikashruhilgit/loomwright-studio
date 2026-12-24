@@ -126,8 +126,8 @@ export function RunCard({ api, workspace, pollMs, card, plan, reads, open, toggl
   const { run, state, lanes, needs } = card;
   const ref = useOpenedByLink<HTMLLIElement>(linked);
   const kind = state.kind === "parked" ? (state.run.stranded ? "stranded" : "parked") : cardRunning(card) ? "running" : "parked";
-  const { active, rest } = splitLanes(lanes);
   const alone = lanesMergeAlone(run);
+  const { active, rest } = splitLanes(lanes, alone);
   // A per-PR run has no wave to report: its lanes' rows and counts already say it.
   const waves = alone ? null : waveProgressText(run.waves);
   const name = runName(run);
