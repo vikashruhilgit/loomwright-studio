@@ -193,6 +193,14 @@ export function runItemWords(path: string, runId: string, lanes: readonly Pick<L
   return { badge: "Waiting", why: slot === undefined ? "Next in the queue. It starts when a lane is free" : safe(slot.text), pr: null };
 }
 
+const RUN_ORDER: readonly RunItemWords["badge"][] = ["Needs you", "Working", "Finishing", "Waiting"];
+
+/** One run's items, what needs the owner first, then the ones at work, as the run's card orders its lanes. */
+export function runItemOrder(items: readonly SharedItem[], runId: string, lanes: Parameters<typeof runItemWords>[2]): readonly SharedItem[] {
+  const rank = new Map(items.map((i) => [i, RUN_ORDER.indexOf(runItemWords(i.file?.path ?? i.key, runId, lanes).badge)]));
+  return [...items].sort((a, b) => (rank.get(a) as number) - (rank.get(b) as number));
+}
+
 // ---- Drafts, done, notes ---------------------------------------------------------------------------------------------
 
 export interface DraftGroup {

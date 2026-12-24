@@ -23,7 +23,7 @@ import { FoldedBox, ItemBox, type ItemContext, PrLink } from "./RequirementItems
 import { MAX_REQUIREMENT_TEXT } from "./RequirementPreview";
 import { RequirementThread } from "./RequirementThread";
 import { useOpenedByLink } from "./RunCard";
-import { ITEM_GROUPS, type ItemGroup, NOTE_KINDS, type SharedItem, byFolder, doneOrder, draftGroups, folderWords, itemCount, itemMatches, noteKind, placed, sharedItems } from "./requirement-groups";
+import { ITEM_GROUPS, type ItemGroup, NOTE_KINDS, type SharedItem, byFolder, doneOrder, draftGroups, folderWords, itemCount, itemMatches, noteKind, placed, runItemOrder, sharedItems } from "./requirement-groups";
 import { NO_FILES } from "./requirement-items";
 import { readPendingApprovals, readRequirements, startRequirementThread } from "./requirements-api";
 import { automateRunLink, workspaceLink } from "./route";
@@ -316,7 +316,7 @@ function TodoGroup({ items, runs, ctx, folder }: { readonly items: readonly Shar
               <ItemBox
                 key={id}
                 label={`In run ${id}`}
-                items={inRun.filter((i) => (i.run ?? "") === id)}
+                items={runItemOrder(inRun.filter((i) => (i.run ?? "") === id), id, ctx.lanes)}
                 ctx={ctx}
                 head={
                   <>

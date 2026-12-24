@@ -127,6 +127,7 @@ test("Requirements and Runs show the same items: every count matches, and Choose
   await expect(page.locator('[data-testid="lw-req-folder"][data-folder="docs"]')).toBeInViewport();
   await expect(page.getByTestId("lw-req-blocked").getByRole("heading", { level: 3 })).toHaveText("Can't start yet 1");
   await expect(page.getByTestId("lw-req-in-run").getByRole("heading", { level: 3 })).toHaveText("In a run 6");
+  await expect(page.getByTestId("lw-req-in-run").getByTestId("lw-req-file").first()).toContainText("Asks you a question in lane L10");
   await expect(page.getByTestId("lw-req-filter").getByRole("button")).toHaveText(["To do 12", "Drafts to decide 3", "Parked 0", "Done and abandoned 9", "Plans and notes 8"]);
   const built = page.locator('[data-testid="lw-req-file"][data-built="named"]');
   await expect(built).toHaveCount(1);
