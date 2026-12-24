@@ -28,7 +28,8 @@ import { lstatSync, readdirSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { isInsideResolved } from "../protected-paths.js";
 import type { Store } from "../store/store.js";
-import { parsePlanDoc } from "../automate/run-history.js";
+import { parsePlanDoc, readItemFacts } from "../automate/run-history.js";
+import type { BacklogPlanItem, MetaRunRead } from "../automate/run-history.js";
 import { readBounded } from "./bounded-read.js";
 import { metaReadOf } from "./meta-mirror.js";
 import type { MetaFreshness } from "./meta-mirror.js";
@@ -204,11 +205,11 @@ export interface RequirementFile {
   readonly plan_items?: readonly PlanItem[];
 }
 
-/** One plan doc checklist item: its repo path and the plan's own check mark. */
-export interface PlanItem {
-  readonly path: string;
-  readonly checked: boolean;
-}
+/**
+ * One plan doc checklist item: its repo path, the plan's own check mark, and (D186) what the runs and the item's own file
+ * say about it now (`readItemFacts`), so the tab never counts a finished item as still to do because the board is old.
+ */
+export type PlanItem = BacklogPlanItem;
 
 /** `plan_items` for a plan doc whose text was read, else nothing (spread into a `RequirementFile`). */
 function planItemsOf(path: string, text: string | undefined): { readonly plan_items?: readonly PlanItem[] } {
@@ -259,6 +260,15 @@ function metaFilesOf(meta: MetaBranch): MetaFiles | { readonly error: string } {
   return { meta, entries, texts };
 }
 
+/** `view` with each plan item's facts from the runs and the items' own files (D186). */
+function withItemFacts(view: RequirementsView, checkout: string, meta: MetaRunRead | undefined): RequirementsView {
+  const lists = [view.requirements, view.plans, view.proposed, view.drafts];
+  const facts = readItemFacts(checkout, lists.flatMap((l) => l.flatMap((f) => (f.plan_items ?? []).map((i) => i.path))), meta);
+  const filled = (files: readonly RequirementFile[]): RequirementFile[] =>
+    files.map((f) => (f.plan_items === undefined ? f : { ...f, plan_items: f.plan_items.map((i) => ({ ...i, ...facts(i.path) })) }));
+  return { ...view, requirements: filled(view.requirements), plans: filled(view.plans), proposed: filled(view.proposed), drafts: filled(view.drafts) };
+}
+
 /** The tab's read of workspace `workspace` (its saved id and checkout path). Never throws. */
 export function requirementsView(store: Store, workspace: { readonly id: number; readonly path: string }): RequirementsView {
   const board = boardStates(store, workspace.id);
@@ -271,7 +281,8 @@ export function requirementsView(store: Store, workspace: { readonly id: number;
   if (read === undefined) {
     // Not in branch mode: the checkout's folder is where the requirements are.
     const files = checkout.map((f): RequirementFile => ({ path: f.path, title: titleOf(f.path, f.text), place: "checkout", local: null, size: f.size, board: boardOf(f.path), ...planItemsOf(f.path, f.text) }));
-    return { ...base, meta: null, requirements: files.filter((f) => !isPlanDoc(f.path) && !isProposed(f.path)), plans: files.filter((f) => isPlanDoc(f.path)), proposed: files.filter((f) => isProposed(f.path)), drafts: [] };
+    const view: RequirementsView = { ...base, meta: null, requirements: files.filter((f) => !isPlanDoc(f.path) && !isProposed(f.path)), plans: files.filter((f) => isPlanDoc(f.path)), proposed: files.filter((f) => isProposed(f.path)), drafts: [] };
+    return withItemFacts(view, workspace.path, undefined);
   }
   const metaFiles = read.ok ? metaFilesOf(read.meta) : { error: read.reason };
   const metaHead = { branch: read.ok ? read.meta.branch : read.branch, commit: read.ok ? read.meta.commit : null, freshness, error: "error" in metaFiles ? metaFiles.error : null };
@@ -297,7 +308,7 @@ export function requirementsView(store: Store, workspace: { readonly id: number;
     else if (idFor(f, entry.id.length) !== entry.id) drafts.push(file("changed_here"));
   }
   const byPath = (a: RequirementFile, b: RequirementFile): number => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
-  return {
+  const view: RequirementsView = {
     ...base,
     meta: metaHead,
     requirements: onMeta.filter((f) => !isPlanDoc(f.path) && !isProposed(f.path)).sort(byPath),
@@ -305,6 +316,7 @@ export function requirementsView(store: Store, workspace: { readonly id: number;
     proposed: [...onMeta.filter((f) => isProposed(f.path)), ...localProposed].sort(byPath),
     drafts: drafts.sort(byPath),
   };
+  return withItemFacts(view, workspace.path, read);
 }
 
 /** One file's text for the preview, or why it can't be read. */

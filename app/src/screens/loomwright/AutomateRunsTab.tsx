@@ -30,7 +30,7 @@
 // Words: a run is a run, an item is an item. "Job" means only the Launch Pad brief an item's stamp names.
 import { useEffect, useId, useRef, useState } from "react";
 import { Button } from "../../components/Button/Button";
-import type { LoomwrightAutomateRun, LoomwrightBacklogPlan, LoomwrightLaneRunRow, LoomwrightMetaFreshness, LoomwrightMetaState, LoomwrightRunDetailResponse, LoomwrightRunItem, RunQueueResponse } from "../../api/contract";
+import type { LoomwrightAutomateRun, LoomwrightBacklogPlan, LoomwrightLaneRunRow, LoomwrightMetaFreshness, LoomwrightMetaState, LoomwrightReportState, LoomwrightRunDetailResponse, LoomwrightRunItem, RunQueueResponse } from "../../api/contract";
 import { Badge, type BadgeTone } from "../../components/Badge/Badge";
 import { openExternalUrl } from "../integrations/actions";
 import { safe } from "../settings/model";
@@ -39,8 +39,8 @@ import { readAutomateRuns, readLanes, readManagerAnswers, readRunDetail, readRun
 import { readPausedRuns } from "../tasks/ParkedRunCard";
 import { RunMetrics } from "./RunMetrics";
 import type { Reply } from "../schedules/model";
-import { agoText, boardStates, matchesSearch, planCountWords, planView, searchTerms, stateWords, timeText } from "./model";
-import type { PlanView } from "./model";
+import { agoText, boardAgeWords, boardStates, matchesSearch, planCountWords, planView, reportNamed, searchTerms, stateWords, timeText } from "./model";
+import type { PlanItemSettledBy, PlanView } from "./model";
 import { About, Chevron, Note } from "./parts";
 import { AnswerItem } from "./ProjectSettings";
 import { answeredByWords } from "../approvals/QuestionCard";
@@ -464,6 +464,13 @@ export function tickedWords(state: string | null): string {
   return `Done in this plan (ticked), but the board still reads it ${stateWords(state)}`;
 }
 
+/** D186: an item a run or its own file finished while the saved board still reads it open: what it is now, and that. */
+export function settledWords(state: string, by: PlanItemSettledBy, board: string): string {
+  const words = stateWords(state);
+  const now = `${words.slice(0, 1).toUpperCase()}${words.slice(1)}`;
+  return `${now}${by === "run" ? " in a run" : ", its own file says"} (the saved board still says ${stateWords(board)})`;
+}
+
 /** D170: in place of Start when every item left is already in a running run: says so, links to it, starts nothing. */
 function AllInRun({ workspace, runIds, words }: { readonly workspace: number; readonly runIds: readonly string[]; readonly words: string }) {
   const id = useId();
@@ -535,6 +542,8 @@ function PlanRow({ workspace, plan, view, open, toggle, start, reads }: { readon
                   ? safe(itemPlaceWords(item.path, item.queued_in, reads?.lanes ?? []))
                   : item.place === "ticked"
                     ? tickedWords(item.state)
+                    : item.settled_by !== null && item.state !== null && item.board !== null
+                      ? settledWords(item.state, item.settled_by, item.board)
                     : item.state === null
                       ? "Not on the board"
                       : stateWords(item.state)}
@@ -591,10 +600,11 @@ export function hiddenWords(folders: number, settled: number): string {
  * The workspace's plans joined to the board. lq5: the same list on the Automate runs tab and the Queue tab (same
  * filter, same counts), each row with Start when `start` is given.
  */
-export function BacklogsSection({ workspace, plans: allPlans, board, query, start, reads }: { readonly workspace: number; readonly plans: readonly LoomwrightBacklogPlan[]; readonly board: unknown; readonly query: string; readonly start?: StartContext; readonly reads?: PlanRunReads }) {
+export function BacklogsSection({ workspace, plans: allPlans, board, boardReport, query, start, reads }: { readonly workspace: number; readonly plans: readonly LoomwrightBacklogPlan[]; readonly board: unknown; readonly boardReport?: LoomwrightReportState | undefined; readonly query: string; readonly start?: StartContext; readonly reads?: PlanRunReads }) {
   const [all, setAll] = useState(false);
   const [opened, setOpened] = useState<ReadonlySet<string>>(new Set());
   const states = boardStates(board);
+  const boardAge = states === null ? null : boardAgeWords(boardReport);
   // lc-8: a search keeps the plans whose path, title or item paths match it.
   const terms = searchTerms(query);
   const searching = terms.length > 0;
@@ -636,6 +646,11 @@ export function BacklogsSection({ workspace, plans: allPlans, board, query, star
       )}
       {start === undefined ? null : <StartNote ctx={start} />}
       {states === null && plans.length > 0 ? <Note testId="loomwright-backlogs-no-board">{"The backlog report hasn't been read, so items show each plan's own check marks."}</Note> : null}
+      {boardAge === null || plans.length === 0 ? null : (
+        <p className="loomwright-quiet" data-testid="loomwright-backlogs-board-age">
+          {boardAge}
+        </p>
+      )}
       {!searching && !all && plans.length > 0 && open.length === 0 ? <Note testId="loomwright-backlogs-none">No plan doc has work still to do.</Note> : null}
       {shown.length === 0 ? null : (
         <ul className="loomwright-items" aria-label="Backlog plans">
@@ -769,7 +784,7 @@ export function AutomateRunsTab({ api, workspace, data, args, pollMs, query = ""
           {page.meta !== null && !("error" in page.meta) ? <CopyButton value={safe(page.meta.commit)} what="full commit" testId="loomwright-automate-meta-copy" /> : null}
         </div>
       )}
-      <BacklogsSection workspace={workspace} plans={page.plans} board={data.bodies.backlog} query={query === "" ? (args.plan ?? "") : query} start={start} reads={runReads.reads} />
+      <BacklogsSection workspace={workspace} plans={page.plans} board={data.bodies.backlog} boardReport={reportNamed(data.reports, "backlog")} query={query === "" ? (args.plan ?? "") : query} start={start} reads={runReads.reads} />
       <h3 className="loomwright-label">Runs</h3>
       {latest !== undefined && latest.kind !== "ok" ? <Note testId="loomwright-automate-runs-stale">{`The last read failed (${replyProblem("GET /loomwright/workspaces/:id/automate-runs", latest)}); this is the earlier good one.`}</Note> : null}
       {runSections(page.runs).map((section) => (

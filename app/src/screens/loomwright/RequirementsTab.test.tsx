@@ -113,7 +113,7 @@ describe("the Requirements list", () => {
     const threads = screen.getAllByTestId("lw-req-thread");
     expect(threads.map((t) => t.getAttribute("data-state"))).toEqual(["Your turn", "Closed"]);
     expect(within(threads[0] as HTMLElement).getByRole("link").getAttribute("href")).toBe("#/loomwright/5/requirements?thread=1");
-    expect(screen.getByText(/Read from loomwright-meta/).textContent).toMatch(/States are the \/backlog board's\.$/);
+    expect(screen.getByText(/Read from loomwright-meta/).textContent).toMatch(/States are the \/backlog board's \(read at \d\d:\d\d, .+\)\.$/);
   });
 
   it("marks a conversation whose session waits on a card", async () => {
@@ -237,6 +237,13 @@ describe("the Requirements list", () => {
     const states = new Map([["a/01", "done"]]);
     expect(planWords(file(".supervisor/requirements/_BACKLOG.md", { board: null, plan_items: [{ path: ".supervisor/requirements/a/01.md", checked: true }] }), states)).toBe("Plan · nothing left to do (1 item)");
     expect(planWords(file(".supervisor/requirements/_BACKLOG.md", { board: null, plan_items: [] }), states)).toBe("Plan · no checklist items");
+    // D186: the board still says open for all three; a run finished one and holds the other two.
+    const at = (n: string): string => `.supervisor/requirements/g/${n}.md`;
+    const openBoard = new Map(["1", "2", "3"].map((n) => [`g/${n}`, "open"]));
+    const inRun = (n: string) => ({ path: at(n), checked: false, run_check: "open" as const, status: "open" as const, queued_in: "automate-1" });
+    const live = [{ path: at("1"), checked: false, run_check: "done" as const, status: "done" as const, queued_in: null }, inRun("2"), inRun("3")];
+    expect(planWords(file(".supervisor/requirements/_BACKLOG.md", { board: null, plan_items: live }), openBoard)).toBe("Plan · 2 of 3 items in a running run");
+    expect(planWords(file(".supervisor/requirements/_BACKLOG.md", { board: null, plan_items: [{ path: at("1"), checked: false }, inRun("2")] }), openBoard)).toBe("Plan · 1 of 2 items still to do · 1 in a running run");
     expect(planWords(file(".supervisor/requirements/01-a.md"), states)).toBeNull();
   });
 
