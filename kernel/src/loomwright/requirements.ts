@@ -239,7 +239,7 @@ export interface DraftFacts {
   readonly item: string | null;
   readonly item_title: string | null;
   readonly run: string | null;
-  /** Its PR, or null when its link names another repo than the project's (the app links by number). */
+  /** Its PR, or null unless its link names the project's current repo (the app links by number). */
   readonly pr: number | null;
   /** The owner's or the run's decision; `undecided` drafts are asked about by their run first. */
   readonly decision: string | null;
@@ -368,7 +368,7 @@ function withItemFacts(view: RequirementsView, checkout: string, meta: MetaRunRe
   const titles = new Map(files.map((f) => [f.path, f.title]));
   const draftFacts = ({ pr_repo, ...d }: DraftText): DraftFacts => ({
     ...d,
-    pr: repo !== null && pr_repo?.toLowerCase() !== repo.toLowerCase() ? null : d.pr,
+    pr: repo !== null && pr_repo?.toLowerCase() === repo.toLowerCase() ? d.pr : null,
     item_title: d.item === null ? null : (titles.get(d.item) ?? null),
   });
   const fileFacts = (f: RequirementFile): FileFacts => {
