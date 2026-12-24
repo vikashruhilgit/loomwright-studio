@@ -39,7 +39,8 @@ import type { ContributedRoute, ContributedRouteRequest, ContributedRouteRespons
 import { normalizeInstant } from "../loop/internal.js";
 import { limitOf, positiveIntegerOf } from "./query.js";
 import { alertSummaryOf } from "./usage-alerts.js";
-import { START_REASON_KINDS, UNKNOWN_START_REASON, isOverheadReason, readStartReason } from "../sessions/start-reason.js";
+import { usageByReason } from "../budget/usage-by-reason.js";
+import type { StartReasonRow } from "../budget/usage-by-reason.js";
 import type { GuiPart } from "./types.js";
 import { CAP_READ_PATH, readCapNow } from "../budget/cap-read.js";
 
@@ -252,19 +253,6 @@ function inUseProviders(req: ContributedRouteRequest): Set<string> | null {
 
 // ---- D160: where the tokens went --------------------------------------------------------------------------------------
 
-/** One start reason's use over a window, as the contract's `BudgetStartReasonRow`. */
-export interface StartReasonRow {
-  /** One of `START_REASON_KINDS`, or `unknown` (a session from before migration 45, or a budget row with no session). */
-  readonly reason: string;
-  /** The kernel's coordination (wakes, Manager checks, messages), not work the owner asked for. */
-  readonly overhead: boolean;
-  readonly sessions: number;
-  readonly counted_tokens: number;
-  readonly cache_read_tokens: number;
-  /** `SUM(cost_usd)`: an "≈ at API rates" estimate, null when no row had one (D24). */
-  readonly cost_estimate_usd: number | null;
-}
-
 /** Each window's rows, then the window's overhead and total counted tokens. */
 export interface StartReasonWindow {
   readonly first_day: string;
@@ -278,42 +266,11 @@ export interface StartReasonWindow {
 export const START_REASON_WEEK_DAYS = 7;
 
 /**
- * D160: counted tokens by why their session started, over the local days `first`..`last`. Each `budget` row is joined
- * to its session's `start_reason`; a row with no session, or whose session predates migration 45, reads `unknown`.
- * Rows come in `START_REASON_KINDS` order with `unknown` last; a reason with no use in the window is left out.
+ * D160: counted tokens by why their session started, over the local days `first`..`last`, with the lane builds a session
+ * recorded in their own row (D189, `usageByReason`: the overhead alert reads the same rows).
  */
 export function startReasonWindow(store: ContributedRouteRequest["store"], first: string, last: string): StartReasonWindow {
-  const read = store
-    .prepare<[string, string], { reason: string | null; sessions: number; counted_tokens: number; cache_read_tokens: number; cost_estimate_usd: number | null }>(
-      `SELECT s.start_reason AS reason, COUNT(DISTINCT b.session_id) AS sessions,
-              SUM(b.counted_tokens) AS counted_tokens, SUM(b.cache_read_tokens) AS cache_read_tokens, SUM(b.cost_usd) AS cost_estimate_usd
-         FROM budget b LEFT JOIN sessions s ON s.id = b.session_id
-        WHERE b.day >= ? AND b.day <= ?
-        GROUP BY s.start_reason`,
-    )
-    .all(first, last);
-  // A damaged stored kind reads `unknown`, so two groups can fold into one.
-  const merged = new Map<string, { sessions: number; counted_tokens: number; cache_read_tokens: number; cost_estimate_usd: number | null }>();
-  for (const r of read) {
-    const reason = readStartReason(r.reason, null).kind;
-    const at = merged.get(reason);
-    merged.set(
-      reason,
-      at === undefined
-        ? { sessions: r.sessions, counted_tokens: r.counted_tokens, cache_read_tokens: r.cache_read_tokens, cost_estimate_usd: r.cost_estimate_usd }
-        : {
-            sessions: at.sessions + r.sessions,
-            counted_tokens: at.counted_tokens + r.counted_tokens,
-            cache_read_tokens: at.cache_read_tokens + r.cache_read_tokens,
-            cost_estimate_usd: at.cost_estimate_usd === null && r.cost_estimate_usd === null ? null : (at.cost_estimate_usd ?? 0) + (r.cost_estimate_usd ?? 0),
-          },
-    );
-  }
-  const order: readonly string[] = [...START_REASON_KINDS, UNKNOWN_START_REASON];
-  const rows = order.flatMap((reason): StartReasonRow[] => {
-    const m = merged.get(reason);
-    return m === undefined ? [] : [{ reason, overhead: isOverheadReason(reason), ...m }];
-  });
+  const rows = usageByReason(store, first, last);
   return {
     first_day: first,
     last_day: last,

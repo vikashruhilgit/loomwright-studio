@@ -4,6 +4,8 @@
 // its `ToolSearch` meta-tool (which no policy lists). The setting was probed
 // on SDK 0.3.284: docs/evidence/agent-sdk-tool-loading-probe.md. Over the fake
 // spawner/query in session-fakes.ts: never the real SDK, a model or a process.
+// Every launch also passes `strictMcpConfig` (D189), so no connector of the
+// owner's claude.ai account loads: docs/evidence/d189-account-connectors-off.md.
 // The variable is kernel-owned: a contract whose host switch names it is refused.
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -75,6 +77,18 @@ async function startThenResume(s: ReturnType<typeof setup>): Promise<{ id: numbe
   await s.manager.stopAll();
   return { id: handle.id, envs: s.calls.map((c) => c.options.env) };
 }
+
+describe("the launch loads only the kernel's MCP servers (D189)", () => {
+  it("a start and a resume both pass strictMcpConfig, with the kernel's own servers still attached", async () => {
+    const servers = { kernel: { type: "stdio" as const, command: "never-run" } };
+    const s = setup({ mcpServers: () => servers });
+    await startThenResume(s);
+    expect(s.calls.map((c) => [c.options.strictMcpConfig, c.options.settingSources, c.options.mcpServers])).toEqual([
+      [true, [], servers],
+      [true, [], servers],
+    ]);
+  });
+});
 
 describe("the launch env turns the SDK's tool deferral off", () => {
   it("a start and a resume both pass ENABLE_TOOL_SEARCH=false, beside the auth env and the host switch", async () => {

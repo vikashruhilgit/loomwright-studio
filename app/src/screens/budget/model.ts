@@ -603,6 +603,7 @@ export const START_REASON_LABELS: Readonly<Record<string, { readonly name: strin
   owner_chat: { name: "Your chats", note: "Your messages to Wright and the crew, and your answers on cards" },
   playbook_trigger: { name: "Playbooks", note: "Playbook runs from their triggers or a manual run" },
   run_work: { name: "Run work", note: "Loomwright runs you started, drains, merges, your Resume and Continue" },
+  lane_builds: { name: "Lane builds", note: "What a parallel run's lanes used to build; the sessions are the lanes' own" },
   coordinator_wake: { name: "Coordinator wakes", note: "The kernel woke a run's coordinator for a lane event, a step's end, the watchdog or a refill" },
   manager_check: { name: "Manager checks", note: "A Manager's look after a run session ended, or at a question, card or run state" },
   message: { name: "Crew messages", note: "A message from one session or crew member to another" },
