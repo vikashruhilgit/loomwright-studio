@@ -3,13 +3,18 @@
 // list row's words, expiry and time text, permission labels, the token route's
 // refusals (including `write_permissions`, read defensively) and the granted
 // agents. Pure functions: no React, no bridge.
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { ApiResult, Connector, ConnectorStatus, ConnectorsResponse, RosterEntry } from "../../api/contract";
 import {
+  APP_PERMISSIONS_NEEDED,
+  APP_PERMISSIONS_TEXT,
   STATE_OF_STATUS,
   type ConnectorsRead,
   daysLeft,
   dropLine,
+  holdsMoreThanNeeded,
   expiryOf,
   githubRow,
   grantedAgents,
@@ -326,5 +331,49 @@ describe("a GitHub App connection", () => {
       expect(isRevokedApp(row)).toBe(false);
       expect(viewOf(read(row)).state).toBe("none");
     }
+  });
+});
+
+describe("what the GitHub App needs to hold (D185)", () => {
+  it("is the kernel's own list: a change to GITHUB_APP_PERMISSIONS fails here until this copy follows", () => {
+    const source = readFileSync(join(process.cwd(), "..", "kernel", "src", "integrations", "github", "app-token.ts"), "utf8");
+    const block = /export const GITHUB_APP_PERMISSIONS[^{]*\{([^}]*)\}/.exec(source)?.[1] ?? "";
+    const kernel = Object.fromEntries([...block.matchAll(/(\w+): "(\w+)"/g)].map((m) => [m[1], m[2]]));
+    expect(Object.keys(kernel).length).toBeGreaterThan(0);
+    expect(APP_PERMISSIONS_NEEDED).toEqual(kernel);
+  });
+
+  it("is what the owner's sentence says: each name in GitHub's words, in the group for its level", () => {
+    // A name with no label here stays undefined, which no sentence can match: add GitHub's label for it.
+    const labels: Readonly<Record<string, string>> = {
+      administration: "Administration",
+      checks: "Checks",
+      contents: "Contents",
+      issues: "Issues",
+      metadata: "Metadata",
+      pull_requests: "Pull requests",
+      statuses: "Commit statuses",
+    };
+    const needed = (level: "read" | "write") =>
+      Object.entries(APP_PERMISSIONS_NEEDED)
+        .filter(([, need]) => need === level)
+        .map(([name]) => labels[name])
+        .sort();
+    const groups = /^(.+) \(Read and write\), and (.+) \(Read-only\)$/.exec(APP_PERMISSIONS_TEXT);
+    const said = (group: string | undefined) => (group ?? "").split(/, | and /).sort();
+    expect({ write: said(groups?.[1]), read: said(groups?.[2]) }).toEqual({ write: needed("write"), read: needed("read") });
+  });
+
+  it.each([
+    ["exactly the list", { ...APP_PERMISSIONS_NEEDED }, false],
+    ["less than the list", { metadata: "read", contents: "read" }, false],
+    ["a name off the list at none", { ...APP_PERMISSIONS_NEEDED, secrets: "none" }, false],
+    ["nothing reported", null, false],
+    ["a name off the list", { ...APP_PERMISSIONS_NEEDED, actions: "read" }, true],
+    ["a listed name above its level", { ...APP_PERMISSIONS_NEEDED, administration: "write" }, true],
+    ["a level not known here", { ...APP_PERMISSIONS_NEEDED, contents: "maintain" }, true],
+    ["a prototype name", { constructor: "read" }, true],
+  ])("holdsMoreThanNeeded: %s", (_name, permissions, more) => {
+    expect(holdsMoreThanNeeded(permissions as Record<string, string> | null)).toBe(more);
   });
 });

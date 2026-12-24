@@ -148,6 +148,9 @@ export const INTEGRATIONS_TEST_IDS = {
   upgradeCheck: "integrations-upgrade-check",
   upgradeError: "integrations-upgrade-error",
   upgradeScope: "integrations-upgrade-scope",
+  upgradeNeeds: "integrations-upgrade-needs",
+  appExtra: "integrations-app-extra",
+  appExtraLink: "integrations-app-extra-link",
   policy: "integrations-policy",
   policyEmpty: "integrations-policy-empty",
   emptyLeftApp: "integrations-empty-left-app",
@@ -656,6 +659,33 @@ export function toolCell(agent: RosterEntry, kind: McpConnectionKind, tool: stri
 
 /** The permissions a session's token is cut down to (`SESSION_TOKEN_PERMISSIONS`, D39): the mockup's `SESSION_PERMS`. */
 export const SESSION_TOKEN_PERMISSIONS: readonly string[] = Object.freeze(["Pull requests", "Contents", "Issues", "Checks"]);
+
+/** What Studio needs the App to hold (`GITHUB_APP_PERMISSIONS`, D185): a copy of the kernel's list, pinned to it by `model.test.ts`. */
+export const APP_PERMISSIONS_NEEDED: Readonly<Record<string, "read" | "write">> = Object.freeze({
+  administration: "read",
+  checks: "write",
+  contents: "write",
+  issues: "write",
+  metadata: "read",
+  pull_requests: "write",
+  statuses: "read",
+});
+
+/** The same list in GitHub's own words, as its Permissions & events page names them; `model.test.ts` pins the sentence to the list. */
+export const APP_PERMISSIONS_TEXT = "Contents, Pull requests, Issues and Checks (Read and write), and Administration, Commit statuses and Metadata (Read-only)";
+
+/**
+ * Whether the App holds more than Studio needs: a permission not on the list, or one held above its level (a level not
+ * known here counts as above, as in the kernel's `exceedsPermissions`).
+ */
+export function holdsMoreThanNeeded(permissions: Readonly<Record<string, string>> | null): boolean {
+  if (permissions === null) return false;
+  return Object.entries(permissions).some(([name, level]) => {
+    if (level === "none") return false;
+    const need = Object.prototype.hasOwnProperty.call(APP_PERMISSIONS_NEEDED, name) ? APP_PERMISSIONS_NEEDED[name] : undefined;
+    return need === undefined || (level !== "read" && level !== need);
+  });
+}
 
 /** The App row reads `needs_permissions`: the kernel says its installation holds fewer permissions than Studio now asks for. */
 export function needsUpgrade(row: Connector | undefined): boolean {

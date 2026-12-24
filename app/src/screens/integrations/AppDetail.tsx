@@ -1,12 +1,14 @@
 // The connected GitHub App's detail pane (GitHub App 4): the mockup's
 // `appDetailHTML()`, which is the token's pane with these differences. A
-// `GitHub App` badge and no `read-only` one (D39: the App holds every repository
-// permission at write; only a token is read-only); rows for the App, the installation
+// `GitHub App` badge and no `read-only` one (the App can write, D39; only
+// a token is read-only); rows for the App, the installation
 // and the key (kept in the Keychain, never shown); the access token's expiry with a
 // "renews automatically" badge and no expiry band (the owner does nothing);
 // permissions "checked by GitHub" with the list and the levels GitHub reported (the
 // phase 8 mockup's "Read and write" / "Read-only"), never "declared by you", and the
 // down-scoped session token (`phase-8.html` `appPane`); "Repos chosen at install".
+// An App holding more than Studio needs (D185: one made when Studio asked for
+// everything) gets one line saying so, with a link to the App on GitHub; Studio never changes it.
 // There is no Replace token. Revoked on GitHub
 // (`rejected`), the pane keeps the last-read data and Set up again is the primary.
 //
@@ -18,7 +20,7 @@
 import { type ReactNode, useId } from "react";
 import type { Connector, RosterEntry, StudioBridge } from "../../api/contract";
 import { Button } from "../../components/Button/Button";
-import { INTEGRATIONS_TEST_IDS as IDS, type IntegrationsView as View, isOffline, permissionLines, whenText } from "./model";
+import { APP_PERMISSIONS_TEXT, INTEGRATIONS_TEST_IDS as IDS, type IntegrationsView as View, holdsMoreThanNeeded, isOffline, permissionLines, whenText } from "./model";
 import { appInstallUrl, appPageUrl, installationUrl } from "./app-setup";
 import { CheckGlyph, ExternalLink, GitHubMark, GrantSection, RepoGlyph, WarnGlyph } from "./parts";
 import "./integrations.css";
@@ -37,7 +39,7 @@ export interface AppDetailProps {
   readonly onSetUpAgain: () => void;
   readonly onDisconnect: () => void;
   readonly onRefresh: () => void;
-  /** An installation link was opened: the screen reads GitHub again once the owner is back in the window. */
+  /** A link to change the App on GitHub (its installation, its permissions) was opened: the screen reads GitHub again once the owner is back in the window. */
   readonly onInstallOpened?: () => void;
   /** The "needs new permissions" view, mounted above the pane's rows; absent for a plain connected App. */
   readonly upgrade?: ReactNode;
@@ -171,6 +173,18 @@ export function AppDetail({ api, view, row, repos, roster, rosterError, refreshi
               </li>
             ))}
           </ul>
+        )}
+        {stale || !holdsMoreThanNeeded(row.permissions) ? null : (
+          <>
+            <p className="integrations-cap" data-testid={IDS.appExtra}>
+              This App holds more than Studio needs. {`Studio needs only ${APP_PERMISSIONS_TEXT}.`} You can cut it down to that on GitHub, under Permissions &amp; events; Studio never changes the App.
+            </p>
+            {api === undefined || appPageUrl(row.app_slug) === undefined ? null : (
+              <ExternalLink api={api} url={appPageUrl(row.app_slug) as string} testId={IDS.appExtraLink} onOpen={onInstallOpened}>
+                Open the App on GitHub
+              </ExternalLink>
+            )}
+          </>
         )}
         <p className="integrations-cap" data-testid={IDS.appSessionScope}>
           A session never gets all of these: its one-hour token is cut down to <b>Pull requests, Contents, Issues and Checks</b>. Merging stays with Loomwright&apos;s gate.

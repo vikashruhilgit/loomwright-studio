@@ -9,6 +9,7 @@
 //
 // The token never appears anywhere: every test that sets one checks every
 // table of the store, every response body and the CLI's output for it.
+import { D39_APP_PERMISSIONS } from "./fixtures/github-app-permissions.js";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -867,7 +868,7 @@ describe("needs_permissions (D39)", () => {
     ["a name missing", () => Object.fromEntries(Object.entries(FULL).filter(([name]) => name !== "administration"))],
     ["read where the constant has write", () => ({ ...FULL, issues: "read" })],
     ["a level this code does not know", () => ({ ...FULL, checks: "maintain" })],
-    ["none where the constant has write", () => ({ ...FULL, statuses: "none" })],
+    ["none where the constant has read", () => ({ ...FULL, statuses: "none" })],
   ])("%s: a connected row reads needs_permissions", (_name, permissions) => {
     appRow("connected");
     run(holder(permissions()));
@@ -886,11 +887,23 @@ describe("needs_permissions (D39)", () => {
     expect(statusEvents()).toHaveLength(1);
   });
 
-  it("a connected row that already holds everything is untouched: no event, no notification", () => {
-    appRow("connected");
+  it.each([
+    ["exactly what Studio needs", FULL],
+    ["D39's wider set (D185)", D39_APP_PERMISSIONS],
+  ])("a connected row holding %s is untouched: no event, no notification, no upgrade address", async (_name, held) => {
+    appRow("connected", { ...held });
     const before = rowNow();
-    run(holder({ ...FULL }));
+    run(holder({ ...held }));
     expect(rowNow()).toEqual(before);
+    expect(statusEvents()).toEqual([]);
+    expect(await urlNow()).toBeNull();
+  });
+
+  it("the owner cutting the wider set down to what Studio needs keeps the row connected: no event, its permissions follow", () => {
+    appRow("connected", { ...D39_APP_PERMISSIONS });
+    run(holder({ ...FULL }));
+    expect(rowNow()?.["status"]).toBe("connected");
+    expect(JSON.parse(String(rowNow()?.["permissions_json"]))).toEqual(FULL);
     expect(statusEvents()).toEqual([]);
   });
 
@@ -1021,7 +1034,24 @@ describe("needs_permissions (D39)", () => {
       expect(statusEvents()).toEqual([]);
     });
 
-    it("a connected App row is not invalidated by a refresh", async () => {
+    it("a connected App row holding more than Studio needs mints afresh, so a cut on GitHub shows at once (D185)", async () => {
+      appRow("connected", { ...D39_APP_PERMISSIONS });
+      const h = staleHolder({ ...D39_APP_PERMISSIONS }, { ...FULL });
+      const res = await refreshWith(h);
+      expect(res.status).toBe(200);
+      expect(h.invalidated).toBe(1);
+      expect(rowNow()?.["status"]).toBe("connected");
+      expect(JSON.parse(String(rowNow()?.["permissions_json"]))).toEqual(FULL);
+      expect(statusEvents()).toEqual([]);
+    });
+
+    it("a cut that went too far reads needs_permissions on the same refresh", async () => {
+      appRow("connected", { ...D39_APP_PERMISSIONS });
+      await refreshWith(staleHolder({ ...D39_APP_PERMISSIONS }, { ...FULL, administration: "none" }));
+      expect(rowNow()?.["status"]).toBe("needs_permissions");
+    });
+
+    it("a connected App row holding exactly what Studio needs is not invalidated by a refresh", async () => {
       appRow("connected");
       const h = staleHolder({ ...FULL }, { ...FULL });
       await refreshWith(h);

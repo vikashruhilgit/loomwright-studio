@@ -749,7 +749,16 @@ test("AC1, AC2, AC6: Install GitHub App makes one setup call and opens the setup
   await expect(detail.getByRole("heading", { level: 3, name: "Permissions" })).toBeVisible();
   await expect(byId(page, IDS.detailHeader), "only a token is read-only (D39)").not.toContainText("read-only");
   await expect(byId(page, IDS.appChecked)).toHaveText("As GitHub reports them for this App.");
-  await expect(byId(page, IDS.permissions).getByRole("listitem")).toHaveText([/^Metadata\s*Read-only$/, /^Pull requests\s*Read and write$/, /^Contents\s*Read and write$/]);
+  await expect(byId(page, IDS.permissions).getByRole("listitem")).toHaveText([
+    /^Administration\s*Read-only$/,
+    /^Checks\s*Read and write$/,
+    /^Contents\s*Read and write$/,
+    /^Issues\s*Read and write$/,
+    /^Metadata\s*Read-only$/,
+    /^Pull requests\s*Read and write$/,
+    /^Statuses\s*Read-only$/,
+  ]);
+  await expect(page.getByTestId("integrations-app-extra"), "an App holding exactly what Studio needs has no line about more (D185)").toHaveCount(0);
   await expect(byId(page, IDS.appSessionScope)).toContainText("Pull requests, Contents, Issues and Checks");
   await expect(byId(page, IDS.reposHeading)).toHaveText(`Repos chosen at install · ${APP_REPOS.length}`);
   await expect(byId(page, IDS.repos).getByRole("listitem"), "exactly the row's reachable_repos").toHaveText([...APP_REPOS]);

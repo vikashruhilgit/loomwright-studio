@@ -47,8 +47,9 @@
 // answers where), and returns to `connected` once a later mint reports them all.
 // The holder mints only on the daemon's own calls and reuses its token until near
 // expiry, so that mint is not prompt by itself: Refresh (`refreshRepos`) on a
-// `needs_permissions` App row forgets the held token, reads with a fresh mint and
-// applies what it reported, which is how the owner's fix is picked up at once.
+// `needs_permissions` App row, or on one that holds more than Studio needs (D185),
+// forgets the held token, reads with a fresh mint and applies what it reported,
+// which is how the owner's change on GitHub is picked up at once.
 // The token path stays read-only: only a PAT is refused `token_write_scoped`.
 //
 // The connector and the App port change the same Keychain items, row columns
@@ -89,6 +90,7 @@ import {
   GITHUB_APP_SLUG_SERVICE,
   READ_ONLY_LEVELS,
   createGitHubAppTokens,
+  exceedsPermissions,
   githubAppTokens,
   holdsPermissions,
   writePermissionsOf,
@@ -158,7 +160,7 @@ export const MAX_GITHUB_TOKEN_LENGTH = 255;
 
 /**
  * The statuses whose credential is in use: a refusal leaves them unchanged, and `?refresh=1` reads with it.
- * `needs_permissions` is a working App install that has not yet accepted every permission.
+ * `needs_permissions` is a working App install that holds less than Studio needs.
  */
 const TOKEN_IN_USE: readonly ConnectorStatus[] = ["connected", "expiring", "needs_permissions"];
 
@@ -415,7 +417,7 @@ export function createResolvingGitHubClient(deps: GitHubClientDeps = {}, tokens?
  * A GitHub client like `createResolvingGitHubClient` whose App credential is a
  * token down-scoped to `scope` (`mintScoped`: the named repos and permissions,
  * within `SESSION_TOKEN_PERMISSIONS`), minted fresh for each client call and
- * never held, never the holder's full-permission token (D39). The write tools
+ * never held, never the holder's own token, which carries all the App holds (D39). The write tools
  * use one per write. The method rule is unchanged: with the PAT item present a
  * write sends nothing (`unreachable`), and a mint that fails is no token, so the
  * call sends nothing and answers `unreachable`. A 401 mints once more (the
@@ -699,11 +701,12 @@ export function createGitHubConnector(deps: GitHubConnectorDeps = {}): GitHubCon
       present = false;
     }
     if (!present) return failure("keychain_failed", MESSAGES.keychain_missing, before);
-    // An App row short of its permissions may have been fixed on github.com since the holder
-    // last minted, and the holder reuses its token until near expiry. Forget it, so the read
-    // below mints a fresh one and reports the permissions GitHub holds now; they are applied
-    // to the row after the read (never inside a store transaction, and no mint of its own).
-    const reconcile = before.method === "app" && before.status === "needs_permissions";
+    // An App row short of its permissions, or holding more than Studio needs (D185), may have
+    // been changed on github.com since the holder last minted, and the holder reuses its token
+    // until near expiry. Forget it, so the read below mints a fresh one and reports the
+    // permissions GitHub holds now; they are applied to the row after the read (never inside a
+    // store transaction, and no mint of its own).
+    const reconcile = before.method === "app" && (before.status === "needs_permissions" || exceedsPermissions(permissionsOf(before.permissions_json) ?? {}, GITHUB_APP_PERMISSIONS));
     if (reconcile) tokens.invalidate();
     // The client resolves the credential itself, fresh on each call: the PAT item, else the App's token.
     const repos = await clientFor(undefined).listReachableRepos();

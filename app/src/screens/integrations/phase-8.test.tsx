@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { AgentDetailResponse, ApiRequest, Connector, McpConnection, McpConnectionKind, RepoPolicy, RepoPolicySetBody, RosterEntry } from "../../api/contract";
 import { ok } from "../../store/fake-bridge";
 import { INTEGRATIONS_OWNER } from "./commands";
-import { BILLING_PLANS_URL, INTEGRATIONS_TEST_IDS as IDS, acceptBody, detectionOf, mcpRefusalOfCode, mcpRefusalOfEvent, policyRowMeta, presetBody, repoSettingsUrl, splitRepo, toolCell } from "./model";
+import { APP_PERMISSIONS_TEXT, BILLING_PLANS_URL, INTEGRATIONS_TEST_IDS as IDS, acceptBody, detectionOf, mcpRefusalOfCode, mcpRefusalOfEvent, policyRowMeta, presetBody, repoSettingsUrl, splitRepo, toolCell } from "./model";
 import { mcpToolsHeld } from "../team/model";
 import { UNREACHABLE, WRIGHT, agent, appConnector, connector, createKernel, deferred, emit, mountScreen, refused, requests, sleep } from "./test-support";
 import type { Kernel } from "./test-support";
@@ -491,6 +491,13 @@ describe("the GitHub App's 'needs new permissions' (R2, S2)", () => {
     await waitFor(() => expect(screen.getByTestId(IDS.upgradeScope)).toBeTruthy());
     expect(screen.getByTestId(IDS.upgradeScope).textContent).toContain("Pull requests, Contents, Issues and Checks");
     expect(within(screen.getByTestId(IDS.upgrade)).getByRole("list", { name: "What a session token holds" }).textContent).toBe("Pull requestsContentsIssuesChecks");
+  });
+
+  it("names what Studio needs, and never says the App may hold everything (D185)", async () => {
+    await start({ connectors: needs() });
+    await waitFor(() => expect(screen.getByTestId(IDS.upgradeNeeds)).toBeTruthy());
+    expect(screen.getByTestId(IDS.upgradeNeeds).textContent).toBe(`Studio needs ${APP_PERMISSIONS_TEXT}.`);
+    expect(screen.getByTestId(IDS.upgrade).textContent).not.toContain("every permission");
   });
 
   it("returns to the connected App detail with no reload when a later read shows the App connected", async () => {

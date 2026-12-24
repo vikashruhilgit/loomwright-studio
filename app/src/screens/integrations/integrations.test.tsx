@@ -12,7 +12,7 @@ import type { Connector } from "../../api/contract";
 import { ok } from "../../store/fake-bridge";
 import { INTEGRATIONS_OWNER } from "./commands";
 import { IntegrationsView } from "./IntegrationsView";
-import { INTEGRATIONS_TEST_IDS as IDS } from "./model";
+import { APP_PERMISSIONS_NEEDED, APP_PERMISSIONS_TEXT, INTEGRATIONS_TEST_IDS as IDS } from "./model";
 import {
   APP_INSTALLATION,
   APP_SLUG,
@@ -611,7 +611,7 @@ describe("mounting", () => {
 // ---- The GitHub App (GitHub App 4): detail pane, disconnect, ⌘K ------------------------------------------------
 
 describe("a connected GitHub App's detail pane", () => {
-  // D39: the App holds every repository permission at write, except Metadata (read).
+  // An App can write (D39); this one holds less than Studio asks for, so no "holds more" line (D185).
   const appRows = withRows(appConnector("connected", { reachable_repos: ["octo-owner/site", "octo-owner/docs"], permissions: { metadata: "read", contents: "write", pull_requests: "write" } }));
 
   it("shows the permissions at the levels GitHub reported, checked by GitHub, the down-scoped session token, the slug, the installation and the renewing access token", async () => {
@@ -656,6 +656,22 @@ describe("a connected GitHub App's detail pane", () => {
     expect(region.textContent).not.toMatch(/read-only access|above Read|refuses/i);
     expect(screen.getByTestId(IDS.detailHeader).textContent).not.toContain("read-only");
     expect(within(screen.getByTestId(IDS.permissions)).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["MetadataRead-only", "ContentsRead and write", "WorkflowsRead and write"]);
+  });
+
+  it("says so in one line, with a link to the App on GitHub, only when the App holds more than Studio needs (D185)", async () => {
+    const kernel = await startScreen({ connectors: withRows(appConnector("connected", { permissions: { ...APP_PERMISSIONS_NEEDED, administration: "write", secrets: "write" } })) });
+    const line = screen.getByTestId(IDS.appExtra).textContent ?? "";
+    expect(line).toContain("holds more than Studio needs");
+    expect(line).toContain(APP_PERMISSIONS_TEXT);
+    expect(line).toContain("Studio never changes the App");
+    expect(rowWords()).toBe("connected · octo-owner · GitHub App");
+    fireEvent.click(screen.getByTestId(IDS.appExtraLink));
+    await waitFor(() => expect(kernel.opened).toEqual([`https://github.com/settings/apps/${APP_SLUG}`]));
+    expect(kernel.fake.requests.filter((r) => r.req.method !== "GET")).toEqual([]);
+    cleanup();
+    await startScreen({ connectors: withRows(appConnector("connected", { permissions: { ...APP_PERMISSIONS_NEEDED } })) });
+    expect(screen.queryByTestId(IDS.appExtra)).toBeNull();
+    expect(screen.queryByTestId(IDS.appExtraLink)).toBeNull();
   });
 
   it("with the kernel unreachable keeps the last-read data with its time, and Disconnect and Refresh are off", async () => {
