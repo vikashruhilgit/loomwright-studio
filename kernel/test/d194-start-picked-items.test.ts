@@ -185,6 +185,7 @@ describe("what the kernel won't start, whatever the page showed", () => {
     expect(await outcome(deps(), [ITEM(1), ITEM(2)])).toBe('items_not_ready: "Item 1" is already done. Nothing started.');
     item(1, "parked (waits)");
     expect(await outcome(deps(), [ITEM(1), ITEM(2), ".supervisor/requirements/p/gone.md"])).toBe('items_not_ready: "Item 1" is parked, and 1 more of these can\'t start either. Nothing started.');
+    expect(await outcome(deps(), [".supervisor/requirements/p/_BACKLOG-x.md"])).toBe('items_not_ready: ".supervisor/requirements/p/_BACKLOG-x.md" is a plan, not one requirement. Nothing started.');
     liveRun([`- [ ] ${ITEM(2)}`], 43, "paused");
     expect(await outcome(deps(), [ITEM(2)])).toBe(`items_not_ready: "Item 2" is already in the run ${RUN}. Nothing started.`);
     expect(lists()).toEqual([]);

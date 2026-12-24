@@ -10,7 +10,7 @@ import { resolvedPath } from "../protected-paths.js";
 import { resolve } from "node:path";
 import type { Store } from "../store/store.js";
 import { metaReadOf } from "./meta-mirror.js";
-import { isRequirementPath, requirementsView } from "./requirements.js";
+import { isPlanDoc, isRequirementPath, requirementsView } from "./requirements.js";
 import type { RequirementFile } from "./requirements.js";
 
 interface PickWorkspace {
@@ -54,7 +54,7 @@ export function waitingItems(store: Store, workspace: PickWorkspace): readonly W
 /** Why `file` can't start, to follow its title; undefined when it can. */
 function unreadyWhy(file: RequirementFile): string | undefined {
   const f = file.facts;
-  if (f === undefined) return "is a plan, not one requirement";
+  if (f === undefined) return "could not be read";
   if (f.queued_in !== null) return `is already in the run ${f.queued_in}`;
   if (f.run_check === "done" || f.status === "done") return "is already done";
   if (f.note) return "is a note, not work a run can do";
@@ -72,6 +72,7 @@ export function pickRefusal(store: Store, workspace: PickWorkspace, picked: read
   const problems = picked.flatMap((path) => {
     const file = ready.get(path);
     const title = `"${(file ?? drafts.get(path))?.title ?? path}"`;
+    if (isPlanDoc(path)) return [`${title} is a plan, not one requirement`];
     if (file === undefined) return [`${title} ${drafts.has(path) ? "is a draft, not a published requirement" : "is no longer in this project"}`];
     if (waiting.has(path)) return [`${title} is already waiting to start in a queued run`];
     const why = unreadyWhy(file);
