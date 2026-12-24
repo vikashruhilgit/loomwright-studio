@@ -28,7 +28,7 @@ import type { AnsweredBy } from "../approvals/provenance.js";
 import { appendEvent } from "../loop/internal.js";
 import type { Store } from "../store/store.js";
 import { readSessionLoomwright } from "../sessions/loomwright-path.js";
-import { SCOPE_HOLD_ID, isLaneName, isToolUseId, laneAnswer, laneInbox, laneScopeAnswer, laneScopeCheck, laneStatus, lanesRootOf, readLaneAnswer, runScript } from "./lanes.js";
+import { SCOPE_HOLD_ID, isLaneName, isToolUseId, laneAnswer, laneInbox, laneScopeAnswer, laneScopeCheck, laneStatus, lanesRootOf, readLaneAnswer, runScript, readLaneTable } from "./lanes.js";
 import type { LaneQuestion, LaneRow, ScopeDecision, ScriptRun } from "./lanes.js";
 import { installedVersionAt } from "./auto-resume.js";
 import { LANE_GUARD_OFF_EVENT, OPTOUT_ANSWER_FORM, OPTOUT_GATE, OPTOUT_GATE_MIN_VERSION, OPTOUT_RELAUNCH_ID, isOptoutGate } from "./gate-optout-env.js";
@@ -40,6 +40,10 @@ import { INTRODUCED_FIELD, dismissPartOf, ghPrCommits, introducedFacts } from ".
 import type { IntroducedFacts, PrCommitsReader } from "./dismiss-introduced.js";
 import { stripCredentialEnv } from "../auth/credential-env.js";
 import { runGh } from "./readiness.js";
+import { laneEndOf } from "./lane-end.js";
+import type { LaneEnd } from "./lane-end.js";
+import { readLaneTries } from "./lane-tries.js";
+import type { LanePutOff } from "./lane-tries.js";
 
 /** Whether `method path` is the owner's lane answer: refused to a marked session by the API server. */
 export function isLaneAnswerWrite(method: string | undefined, path: string): boolean {
@@ -60,6 +64,8 @@ export interface LaneView {
   readonly questions: number;
   readonly counted_tokens: number;
   readonly partial: boolean;
+  /** D184: set only for a lane that was put off, not lost: what its item does now, and why (`./lane-tries.ts`). */
+  readonly put_off?: LanePutOff;
 }
 
 /**
@@ -186,6 +192,7 @@ export async function workspaceLanes(store: Store, checkout: string, deps: LaneV
     let questions: LaneQuestion[] = [];
     let readError: string | null = null;
     let fill: LaneFill | null = null;
+    const ends = new Map<string, LaneEnd>();
     const install = deps.installOf(r.coordinator_session);
     if (r.settled_at !== null) {
       // A settled run: its lanes are closed out; the counts are the record.
@@ -196,6 +203,10 @@ export async function workspaceLanes(store: Store, checkout: string, deps: LaneV
       const [status, inbox] = await Promise.all([laneStatus(run, install, r.checkout, r.parent_run_id), laneInbox(run, install, r.checkout, r.parent_run_id)]);
       if (status.ok) {
         rows = status.lanes;
+        for (const [lane, raw] of status.ends) {
+          const end = laneEndOf(raw);
+          if (end !== null) ends.set(lane, end);
+        }
         fill = laneFillOf(status.fill);
       } else readError = status.reason;
       if (inbox.ok) questions = inbox.questions;
@@ -203,8 +214,10 @@ export async function workspaceLanes(store: Store, checkout: string, deps: LaneV
     }
     const viewed = await questionViews(store, run, install, r, questions, answersScopeQuestion(install) && answersScopeQuestion((deps.answerInstallOf ?? deps.installOf)(r.coordinator_session)));
     const names = [...new Set([...rows.map((l) => l.lane), ...usage.keys()])].sort((a, b) => Number(a.slice(1)) - Number(b.slice(1)));
+    const tries = readLaneTries(r.checkout, r.parent_run_id, readLaneTable(r.checkout, r.parent_run_id) ?? [], ends, r.settled_at !== null);
     const lanes: LaneView[] = names.map((name) => {
       const row = rows.find((l) => l.lane === name);
+      const putOff = tries.get(name);
       const u = usage.get(name);
       return {
         lane: name,
@@ -216,6 +229,7 @@ export async function workspaceLanes(store: Store, checkout: string, deps: LaneV
         questions: questions.filter((q) => q.lane === name && asksOwner(q)).length,
         counted_tokens: u?.counted_tokens ?? 0,
         partial: u?.partial ?? false,
+        ...(putOff === undefined ? {} : { put_off: putOff }),
       };
     });
     out.push({

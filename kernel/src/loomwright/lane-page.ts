@@ -16,7 +16,9 @@
 // - pending questions: `lane-status --inbox --json`, a scope hold with the Queue tab's own scope view (`questionViews`),
 //   answered through the existing `POST …/lanes/answer`;
 // - D179: why a lane that left the run without landing ended and what became of its item: the lane object's `end`
-//   (`./lane-end.ts`), when the install reports it.
+//   (`./lane-end.ts`), when the install reports it;
+// - D184: which `abandoned` lanes were only put off, and the lane trying each item again (`./lane-tries.ts`), read from
+//   `end`, else from the run file, so a failed or settled read still says it.
 //
 // The only write is `stopLaneRoute`'s, the owner's Stop on one lane: Loomwright's `lane-remove <lane> --stop` through
 // the existing `stopLane` (never a kill; the lane stays resumable when Loomwright refuses), with one `lane_stop_owner`
@@ -67,6 +69,8 @@ import type { LanePoolView } from "./lane-pool.js";
 import { readRunFile } from "./run-close.js";
 import { laneEndOf } from "./lane-end.js";
 import type { LaneEnd } from "./lane-end.js";
+import { countsWithTries, readLaneTries } from "./lane-tries.js";
+import type { LanePutOff } from "./lane-tries.js";
 export type { LaneEnd, LaneEndBlocker, LaneEndOutcome, LaneItemFate } from "./lane-end.js";
 
 /** The event the owner's Stop on one lane records (never `lane_stop`: see the module comment). */
@@ -174,6 +178,12 @@ export interface LaneDetail {
    * `./lane-end.ts`); null for every other lane and on a Loomwright that does not report it (18.34.0 and older).
    */
   readonly end: LaneEnd | null;
+  /**
+   * D184: set only for a lane that was put off, not lost: what its item does now (a later lane has it, it waits, it was
+   * checked off, or the run is over) and why it was put off, in plain words (`./lane-tries.ts`). Null for every other
+   * lane, a dropped one and one whose reason can't be read included.
+   */
+  readonly put_off: LanePutOff | null;
 }
 
 
@@ -367,6 +377,13 @@ export function laneNextOf(state: string | null, mode: "wave" | "per_pr" | null,
   }
 }
 
+/** D184: who has a put-off lane's item now: its newer try, or Loomwright, which starts it again. Null for any other. Pure. */
+function putOffNextOf(putOff: LanePutOff | undefined): LaneNext | null {
+  if (putOff?.item === "retried") return { who: "loomwright", words: `${putOff.retried_as ?? "A newer lane"}: it is the newer try of this item` };
+  if (putOff?.item === "waiting") return { who: "loomwright", words: "Loomwright: it starts this item again in a new lane" };
+  return null;
+}
+
 /** A wave branch's number: `…-w2` or `…-w2-r7` (a rebuild) read 2; anything else `null`. Pure. */
 export function waveOfBranch(branch: string | null): number | null {
   const m = branch === null ? null : /-w([1-9]\d{0,3})(?:-r\d{1,4})?$/.exec(branch);
@@ -533,6 +550,8 @@ export async function lanePage(store: Store, checkout: string, parentRunId: stri
       }),
     );
   }
+  const ends = new Map((detail?.lanes ?? []).flatMap((l) => (l.end === null ? [] : [[l.lane, l.end] as const])));
+  const tries = readLaneTries(r.checkout, r.parent_run_id, table, ends, r.settled_at !== null);
   const names = [...new Set([...table.map((t) => t.lane), ...(detail?.lanes ?? []).map((l) => l.lane), ...usage.keys()])].sort((a, b) => Number(a.slice(1)) - Number(b.slice(1)));
   const lanes: LaneDetail[] = names.map((name) => {
     const lw = detail?.lanes.find((l) => l.lane === name);
@@ -567,7 +586,7 @@ export async function lanePage(store: Store, checkout: string, parentRunId: stri
       ended_at: lw?.ended_at ?? null,
       steps: lw?.steps ?? [],
       wave,
-      next: laneNextOf(lw?.state ?? null, detail?.mode ?? null, lw?.slot_held ?? false),
+      next: putOffNextOf(tries.get(name)) ?? laneNextOf(lw?.state ?? null, detail?.mode ?? null, lw?.slot_held ?? false),
       holds: readHolds(r.checkout, r.parent_run_id, row),
       counted_tokens: u?.counted_tokens ?? 0,
       partial: u?.partial ?? false,
@@ -584,6 +603,7 @@ export async function lanePage(store: Store, checkout: string, parentRunId: stri
       recheck: recheckViews.get(name) ?? null,
       recheck_last: rechecks.get(name) ?? null,
       end: lw?.end ?? null,
+      put_off: tries.get(name) ?? null,
     };
   });
   return {
@@ -592,7 +612,7 @@ export async function lanePage(store: Store, checkout: string, parentRunId: stri
     coordinator_session: r.coordinator_session,
     agent: r.agent,
     settled: r.settled_at !== null,
-    counts: kernel?.counts ?? null,
+    counts: kernel?.counts == null ? null : countsWithTries(kernel.counts, tries),
     generated_at: detail?.generated_at ?? null,
     run_started_at: detail?.run_started_at ?? null,
     lanes,
