@@ -24,7 +24,19 @@ This asked the merge endpoint, not a pull request's `mergeable` field.
 [`convert.py`](convert.py) moved the table and stays here so that the move can be checked again. It rebuilds each table row from its new file and compares every character with the old table:
 
 ```
-python3 docs/evidence/decisions-split/convert.py verify <the commit before the conversion>
+python3 docs/evidence/decisions-split/convert.py verify 97c8f5e0
 ```
 
-It works on the converting commit; a decision added later is reported as "a file, not in the table". Two marks were changed because the text left a table and moved down one folder: `\|` became `|`, and a relative link gained `../`.
+That is `main` just before the conversion. The check works until the next decision is added; a decision added later is reported as "a file, not in the table". Two marks were changed because the text left a table and moved down one folder: `\|` became `|`, and a relative link gained `../`.
+
+## A branch that still changed the old table
+
+Merge `main`, take `main`'s `docs/DECISIONS.md`, and let the script move the rows the branch added or edited:
+
+```
+git fetch origin && git merge origin/main
+git checkout --theirs docs/DECISIONS.md && git add docs/DECISIONS.md
+python3 docs/evidence/decisions-split/convert.py rescue HEAD
+```
+
+Run `rescue HEAD` before committing the merge: `HEAD` is then still the branch's own commit. It stops at a row that changed on `main` too. Tried on 2026-12-24 on local merges of all six PRs then open (#599 to #604): each row came through word for word, the edits #599 made to D169 and #603 made to D170 and D193 included.
