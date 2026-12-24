@@ -1,8 +1,8 @@
 # Help me decide: design notes
 
-**Status: waits for the owner's approval.** Nothing is built. Open [`help-me-decide.html`](../../mockups/help-me-decide.html) in a browser, or the owner's private copy: https://claude.ai/artifact/BbMykJatwK4fL7XoaLFzZr. A hash opens one view: `#<state>-<approvals|chat>-<wide|narrow>-<light|dark>`, with the states `before`, `checking`, `agree`, `unconfirmed`, `disagree`, `followup`, `failed`, `blocked`, `outdated` and `gone`.
+**Status: approved by the owner on 2026-12-24, with all three recommended choices:** no main button when the check and LW Manager differ; the hold ends 15 minutes after the help or the last follow-up, and the owner can change that per project; Sonnet does the check. Nothing is built yet. Open [`help-me-decide.html`](../../mockups/help-me-decide.html) in a browser, or the owner's private copy: https://claude.ai/artifact/BbMykJatwK4fL7XoaLFzZr. A hash opens one view: `#<state>-<approvals|chat>-<wide|narrow>-<light|dark>`, with the states `before`, `checking`, `agree`, `unconfirmed`, `disagree`, `followup`, `failed`, `blocked`, `outdated` and `gone`.
 
-The page itself holds the five-question review, the one-button reasoning, the three choices, the costs and the build plan in plain words. This file holds what a builder needs.
+The page itself holds the five-question review, the one-button reasoning, the three decided choices, the costs and the build plan in plain words. This file holds what a builder needs.
 
 ## Rules the build must keep
 
