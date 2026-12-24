@@ -94,6 +94,7 @@ import { pageRunRefusal } from "../loomwright/project-crew.js";
 import { latestRetiredRecords, readActiveRunState, recordRunRetired } from "../automate/retired-runs.js";
 import { MAX_RUN_FILE_BYTES, isRunId, pausedRuns, readRunState, resumeWouldDoubleDrain, runWithLanes } from "../automate/run-state.js";
 import type { RunLane } from "../automate/run-state.js";
+import { shownLaneState } from "../loomwright/lanes.js";
 import type { LaneCounts, LiveLane } from "../loomwright/lanes.js";
 import { MAX_BACKLOG_ITEMS, STUDIO_ITEMS_DIR, isItemName } from "../automate/tickets-to-items.js";
 import { AUTOMATE_RUN_SESSION_IDS, RUN_REPLY_MAX, continuePayloadOf, lastSessionMessage, latestRunSessionOf, runLaunchOf, runReplyPrompt } from "../automate/run-sessions.js";
@@ -181,13 +182,14 @@ export type BoardColumn = "working" | "parked";
 /**
  * D129: the board column of a listed run. `working` only when nothing waits on the owner and the run is still going
  * without its coordinator: its file reads `running` (a `paused` file waits on the owner), its own lanes are in flight
- * (`lanes`), none of them `awaiting_input` (a lane question waits on the owner's answer), and no held call of a run
+ * (`lanes`), none of them `awaiting_input` (a lane question waits on the owner's answer; not one Loomwright keeps an
+ * answer to, D190), and no held call of a run
  * session in its checkout waits for a decision (`approvalPending`). Every other run is `parked`, including a parallel
  * run whose every lane has settled. Pure: mechanism, read from the run file and the store, never a playbook's policy.
  */
 export function boardColumnOf(run: { readonly status: string; readonly lanes: readonly LiveLane[] }, approvalPending: boolean): BoardColumn {
   if (run.status !== "running" || approvalPending) return "parked";
-  if (run.lanes.length === 0 || run.lanes.some((l) => l.state === "awaiting_input")) return "parked";
+  if (run.lanes.length === 0 || run.lanes.some((l) => l.state === "awaiting_input" && l.answer_held !== true)) return "parked";
   return "working";
 }
 
@@ -429,7 +431,7 @@ export function listPausedRuns(store: Store, opts: Parameters<typeof readActiveR
       // D129: a run whose own lanes work on with nothing waiting on the owner is Working on the board, not Parked.
       const fileStatus = read.runs.find((r) => r.run_id === run.run_id)?.status ?? "unknown";
       const column = run.lanes.length === 0 ? "parked" : boardColumnOf({ status: fileStatus, lanes: run.lanes }, runApprovalPending(store, agent, checkout));
-      runs.push({ agent, checkout, repo: owner.source?.repo ?? null, ...run, workspace_id: workspaceId, blocked, resume_at: blocked === "lock_settling" ? resumeAt : null, last_session: lastSessionOf(store, checkout, run.run_id), reply_blocked: replyBlocked, board_column: column });
+      runs.push({ agent, checkout, repo: owner.source?.repo ?? null, ...run, lanes: run.lanes.map((l) => ({ lane: l.lane, state: shownLaneState(l) })), workspace_id: workspaceId, blocked, resume_at: blocked === "lock_settling" ? resumeAt : null, last_session: lastSessionOf(store, checkout, run.run_id), reply_blocked: replyBlocked, board_column: column });
     }
   }
   return { runs, unreadable, unclosed };

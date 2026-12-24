@@ -137,7 +137,7 @@ function StandingRow({ api, approvalId, index, kind, row, playbook, preferred, s
       ) : allowed.length === 0 ? (
         <p className="approvals-well-note" data-testid="standing-none">{`${k} can't have a standing answer: you choose each of its options on every card.`}</p>
       ) : !open ? (
-        <Button size="row" variant="ghost" onClick={() => setOpen(true)} data-testid="standing-open">
+        <Button size="row" variant="ghost" className="approvals-line-button" onClick={() => setOpen(true)} data-testid="standing-open">
           {`Always answer ${k} this way…`}
         </Button>
       ) : (
@@ -222,7 +222,7 @@ function ManagerRoute({ api, kind, settings, workspaceId, onChanged }: { readonl
   }
   return (
     <p className="approvals-well-note">
-      <Button size="row" variant="ghost" loading={busy} onClick={() => void save([...allowed, kind])} data-testid="standing-manager-add">
+      <Button size="row" variant="ghost" className="approvals-line-button" loading={busy} onClick={() => void save([...allowed, kind])} data-testid="standing-manager-add">
         {`Let the Manager answer ${k}`}
       </Button>
       {problem === null ? null : <span role="alert">{` Nothing changed: ${problem}`}</span>}

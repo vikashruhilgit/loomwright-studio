@@ -43,7 +43,7 @@ import { ownerQuestionsOf } from "../sessions/owner-question.js";
 import type { OwnerQuestion } from "../sessions/owner-question.js";
 import type { AnsweredBy } from "../approvals/provenance.js";
 import type { Store } from "../store/store.js";
-import { answerLane, answeredBefore, answersScopeQuestion, cardAsks, scopeGateOf, scopeWaitOf, laneCardTargetOf, laneCardsOf, notifiedQuestions } from "./lane-view.js";
+import { ANSWER_HELD, answerLane, answeredBefore, answersScopeQuestion, cardAsks, scopeGateOf, scopeWaitOf, laneCardTargetOf, laneCardsOf, notifiedQuestions } from "./lane-view.js";
 import { mirroredPartsOf } from "./lane-mirror.js";
 import type { LaneAnswerDeps, LaneCardTarget } from "./lane-view.js";
 
@@ -375,8 +375,9 @@ export async function deliverCardAnswer(store: Store, approvalId: number, deps: 
   );
   const done = deps.now();
   if (answered.ok) return record(store, approvalId, sessionId, { kind: "delivered", parent_run_id: r.parent_run_id, lane: q.lane, tool_use_id: q.tool_use_id, line: answered.line }, done);
-  if (answered.error === "question_not_pending") {
-    const before = answeredBefore(store, r.id, q.lane, q.tool_use_id);
+  // D190: `answer_held`: another answer to it is already on its way, and only the owner by hand may replace that one.
+  if (answered.error === "question_not_pending" || answered.error === ANSWER_HELD) {
+    const before = answeredBefore(store, r.id, q.lane, q.tool_use_id, { kept: answered.error === ANSWER_HELD, relayed: answered.error === ANSWER_HELD });
     return record(store, approvalId, sessionId, { kind: "already_answered", parent_run_id: r.parent_run_id, lane: q.lane, tool_use_id: q.tool_use_id, by: before?.by ?? null, label: before?.label ?? null }, done);
   }
   return record(store, approvalId, sessionId, { kind: "failed", parent_run_id: r.parent_run_id, lane: q.lane, tool_use_id: q.tool_use_id, message: answered.message.slice(0, 600) }, done, {
@@ -493,8 +494,8 @@ async function deliverSplit(store: Store, x: SplitInput): Promise<CardDelivery> 
       { ...deps, by: row.decided_by ?? "owner", approvalId, ...(client === undefined ? {} : { client }), ...(closed.answered_by === undefined ? {} : { answeredBy: closed.answered_by }) },
     );
     if (answered.ok) parts.push({ ...base, kind: "delivered", line: answered.line });
-    else if (answered.error === "question_not_pending") {
-      const before = answeredBefore(store, r.id, q.lane, q.tool_use_id);
+    else if (answered.error === "question_not_pending" || answered.error === ANSWER_HELD) {
+      const before = answeredBefore(store, r.id, q.lane, q.tool_use_id, { kept: answered.error === ANSWER_HELD, relayed: answered.error === ANSWER_HELD });
       parts.push({ ...base, kind: "already_answered", by: before?.by ?? null, label: before?.label ?? null });
     } else parts.push({ ...base, kind: "failed", message: answered.message.slice(0, 600) });
   }
@@ -560,7 +561,7 @@ export async function sendRelayedCardAnswer(store: Store, sessionId: number, rel
     { ...deps, by: relay.decided_by, approvalId: relay.approval_id, ...(client === undefined ? {} : { client }), ...(relay.answered_by === undefined ? {} : { answeredBy: relay.answered_by }) },
   );
   if (answered.ok) return { kind: "delivered", line: answered.line };
-  if (answered.error === "question_not_pending") {
+  if (answered.error === "question_not_pending" || answered.error === ANSWER_HELD) {
     const before = answeredBefore(store, r.id, relay.lane, relay.tool_use_id, { kept: true, relayed: true });
     return { kind: "already_answered", by: before?.by ?? null, label: before?.label ?? null };
   }

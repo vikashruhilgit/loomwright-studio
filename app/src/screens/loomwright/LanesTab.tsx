@@ -61,7 +61,7 @@ import { safe } from "../settings/model";
 import { durationText } from "../sessions/model";
 import { RunReply, SessionReport, canReply, replyToRun, sessionReportHead } from "../tasks/ParkedRunCard";
 import { changeLanesAtOnce, continueOneLane, recheckLanePr, relaunchGuardOff, retryLaneNetwork, readLanePage, readLanes, readTellStatus, replyProblem, send, stopOneLane, tellOneLane, usePolledRead } from "./cockpit-api";
-import { PrLink, QuestionRow, ScopeHoldRow, ScopeOutcomeNote, asksOwner, laneWaitsFor, tokenWords } from "./LaneRuns";
+import { HeldAnswerLine, PrLink, QuestionRow, ScopeHoldRow, ScopeOutcomeNote, asksOwner, laneWaitsFor, tokenWords } from "./LaneRuns";
 import type { ScopeOutcome } from "./LaneRuns";
 import { timeText } from "./model";
 import { Chevron, Note } from "./parts";
@@ -77,7 +77,7 @@ import type { LaneOverlap } from "./MergeOverlap";
 const KERNEL_STATE: Readonly<Record<string, { readonly words: string; readonly tone: BadgeTone }>> = Object.freeze({
   running: { words: "running", tone: "accent" },
   awaiting_input: { words: "waiting on you", tone: "attention" },
-  resuming: { words: "resuming from your answer", tone: "accent" },
+  resuming: { words: "resuming from its answer", tone: "accent" },
   done: { words: "done", tone: "ok" },
   // D168: its work is finished (merged, closed out by its own run file); only the coordinator's close-out is left.
   closing: { words: "finished — Loomwright is closing it out", tone: "ok" },
@@ -1735,6 +1735,7 @@ function RunningRun({ api, workspace, runId, pollMs }: { readonly api: TabProps[
                     {`Next: ${safe(l.next.words)}`}
                   </span>
                 )}
+                {l.questions.map((q) => (q.held_answer === undefined ? null : <HeldAnswerLine key={q.tool_use_id} lane={l.lane} held={q.held_answer} />))}
                 {laneStalled(l) ? (
                   // D123: the log's last line is the dead session's ("result: success"), not where the lane stands.
                   <span className="loomwright-item-evidence">

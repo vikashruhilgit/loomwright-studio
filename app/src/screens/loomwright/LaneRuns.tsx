@@ -25,6 +25,7 @@ import { safe } from "../settings/model";
 import { EarlierTries, foldTries, putOffWords } from "./lane-tries";
 import { answerLane, readLanes, replyProblem, usePolledRead } from "./cockpit-api";
 import { Note } from "./parts";
+import { waitingSentence } from "../approvals/delivery";
 import { pendingLaneCards } from "../approvals/LaneQuestionAnswer";
 import { useResource } from "../../store/react";
 import { lanesLink } from "./route";
@@ -96,12 +97,32 @@ export function OptoutOwnerLine() {
   );
 }
 
+/** D190: an answer Loomwright keeps until it can start the lane again: who gave it, what it is, and nothing to answer. */
+export function HeldAnswerLine({ lane, held }: { readonly lane: string; readonly held: NonNullable<LaneQuestion["held_answer"]> }) {
+  return (
+    <span className="loomwright-item-evidence" data-testid="loomwright-lane-held-answer">
+      {waitingSentence(lane, held)}
+    </span>
+  );
+}
+
 /**
  * One pending lane question with its options as buttons: the one answer path (the Queue tab and the Lanes page).
  * S2: an optional note, typed before an option is chosen, goes with the answer to Loomwright's `lane-answer`, which
  * records it word for word and gives it to the lane (an AUT-WAIVE records it as the waiver's words).
  */
 export function QuestionRow(props: { readonly api: StudioBridge; readonly workspace: number; readonly parentRunId: string; readonly q: LaneQuestion; readonly onAnswered: () => void }) {
+  const { q } = props;
+  if (q.held_answer !== undefined) {
+    return (
+      <li className="loomwright-item" data-testid="loomwright-lane-question-held" data-lane={q.lane}>
+        <Badge tone="neutral">{`${safe(q.lane)} answered`}</Badge>
+        {q.header === null ? null : <span className="loomwright-mono">{` ${safe(q.header)}`}</span>}
+        {q.question === null ? null : ` ${safe(q.question)}`}
+        <HeldAnswerLine lane={q.lane} held={q.held_answer} />
+      </li>
+    );
+  }
   return (props.q.parts?.length ?? 1) > 1 ? <PartsQuestionRow {...props} parts={props.q.parts ?? []} /> : <OnePartQuestionRow {...props} />;
 }
 
@@ -259,10 +280,12 @@ const SCOPE_NO_ANSWER: ReadonlySet<string> = new Set(["scope_clear", "scope_wait
 
 /**
  * Whether a lane's inbox entry asks the owner anything (the kernel's `asksOwner`): every lane question does, and so does
- * a held lane's, except a hold that takes no answer (`scope_clear`, or a decided Serialize waiting for another lane).
+ * a held lane's, except one whose answer Loomwright already keeps (D190) or a hold that takes no answer (`scope_clear`, or a decided Serialize waiting for another lane).
  * Live 2026-12-19: L6 waited for L5 after a Serialize answer and the Lanes tab said "A question waits".
  */
 export function asksOwner(q: LaneQuestion): boolean {
+  // D190: answered; Loomwright keeps the answer until it can start the lane again.
+  if (q.held_answer !== undefined) return false;
   if (q.tool_use_id !== "scope_hold") return true;
   if (q.scope !== undefined && q.scope.waits_for !== null) return false;
   const gate = q.scope?.gate ?? q.header;

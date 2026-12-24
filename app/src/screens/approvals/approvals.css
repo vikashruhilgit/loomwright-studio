@@ -571,13 +571,42 @@
   gap: var(--space-3);
   margin-top: var(--space-2);
 }
+/* One question of a card, inset like the card's title and gate box wherever the card shows (D190). `min-width: 0` lets a
+   fieldset shrink with a narrow pane. */
 .approvals-question {
+  min-width: 0;
   border: none;
   margin: 0;
-  padding: var(--space-2, 8px) 0;
+  padding: var(--space-3) var(--space-4) var(--space-2);
 }
-.lane-question-answer .approvals-question {
-  padding-inline: var(--space-4);
+/* Floated, the legend is a plain first line: a browser otherwise draws it above the fieldset's own top padding. */
+.approvals-question > legend {
+  float: left;
+  width: 100%;
+  padding: 0 0 var(--space-1);
+}
+.approvals-question > legend + * {
+  clear: both;
+}
+/* A borderless button that starts a line: its words, not its invisible box, line up with the text; it wraps when narrow. */
+.approvals-line-button.btn {
+  height: auto;
+  min-height: var(--row-height);
+  margin-inline-start: -11px;
+  text-align: start;
+  white-space: normal;
+}
+/* The note and the typed answer shrink with the card too: a text area's own width would push past a narrow frame. */
+.approvals-question .field {
+  min-width: 0;
+}
+.approvals-question textarea {
+  width: 100%;
+  min-width: 0;
+}
+/* A form inside a question's own row (Always answer … with) sits in that inset already. */
+.approvals-question .approvals-question {
+  padding-inline: 0;
 }
 
 /* D90: the owner's hold on a question card ("Leave for me"), under the decision buttons. */
