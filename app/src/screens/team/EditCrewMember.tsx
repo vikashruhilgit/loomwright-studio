@@ -139,42 +139,58 @@ export function EditCrewMember({ api, agent, onCancel: leave, onSaved }: EditCre
   const [stale, setStale] = useState<"save" | "return" | undefined>(undefined);
   const [refusal, setRefusal] = useState<{ readonly message: string; readonly key?: EditKey } | undefined>(undefined);
   const [busy, setBusy] = useState(false);
+  /** What was saved while the owner went on typing, so the form stayed open. */
+  const [done, setDone] = useState<string | undefined>(undefined);
   const models = useDetectedModels(api);
   const saved = useSavedWorkspaces(api);
 
-  /** Read the member as it is now. `keep` lays the owner's changes over it; without, a draft with changes is only checked. */
+  /**
+   * Read the member as it is now. `keep` lays the owner's changes over it, those since `sent` when it was just saved;
+   * without `keep` a draft with changes is only checked. False when it couldn't be read.
+   */
   const read = useCallback(
-    async (keep: boolean): Promise<void> => {
+    async (keep: boolean, sent?: CharterForm): Promise<boolean> => {
       const outcome = await fetchAgentEdit(api, agent.id);
-      if (!here.current) return;
+      if (!here.current) return false;
       if (!outcome.ok) {
         setFailed(outcome.message);
-        return;
+        return false;
       }
       setFailed(undefined);
       const now = held.current;
       const fresh = openedDraft(outcome.body);
       if (now === null || !touched(now)) setDraft(fresh);
       else if (keep) {
-        const over = rebase(now.was, now.now, fresh.was);
+        const over = rebase(sent ?? now.was, now.now, fresh.was);
         // Text both sides changed stays flagged until the owner's own is undone, through another reload too.
-        setDraft({ ...fresh, now: over.form, elsewhere: { ...now.elsewhere, ...over.elsewhere } });
+        setDraft({ ...fresh, now: over.form, elsewhere: sent === undefined ? { ...now.elsewhere, ...over.elsewhere } : over.elsewhere });
       } else setStale(now.opened.version === fresh.opened.version ? undefined : "return");
-      if (keep) {
-        setStale(undefined);
-        headingRef.current?.focus();
-      }
+      if (keep) setStale(undefined);
+      return true;
     },
     [api, agent.id, setDraft],
   );
-  useEffect(() => {
-    void read(false);
-  }, [read]);
-  // On opening, and again when the settings arrive: the form's own heading replaces the one of the loading page.
+  // On opening; and again when the draft is gone under an open form: a save sent before the owner left and came back
+  // clears what it sent.
   const loaded = draft !== null;
+  const asked = useRef(false);
+  useEffect(() => {
+    if (!loaded || !asked.current) void read(false);
+    asked.current = true;
+  }, [read, loaded]);
+  // On opening, and again when the settings arrive: the form's own heading replaces the one of the loading page.
   useEffect(() => {
     headingRef.current?.focus();
   }, [loaded]);
+
+  /** Read again from a button that goes once it worked, so focus moves to the heading. */
+  const readFrom = (keep: boolean): void => void read(keep).then((ok) => (ok ? headingRef.current?.focus() : undefined));
+  // A save refused as changed turns Save off: focus that was on it moves to what to do next.
+  const loadButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    const at = document.activeElement;
+    if (stale === "save" && (at === null || at === document.body || (at instanceof HTMLButtonElement && at.disabled))) loadButton.current?.focus();
+  }, [stale]);
 
   const onCancel = (): void => {
     // A save on its way can't be called back, so there is nothing to cancel until it answers.
@@ -189,6 +205,7 @@ export function EditCrewMember({ api, agent, onCancel: leave, onSaved }: EditCre
   };
   const patch = (next: Partial<CharterForm>): void => {
     setRefusal(undefined);
+    if (!busy) setDone(undefined);
     setDraft((d) => (d === null ? d : { ...d, now: { ...d.now, ...next } }));
   };
 
@@ -205,6 +222,8 @@ export function EditCrewMember({ api, agent, onCancel: leave, onSaved }: EditCre
   const save = async (confirm?: string): Promise<void> => {
     if (draft === null || fitted === undefined || busy || !canSave) return;
     setBusy(true);
+    setDone(undefined);
+    setFailed(undefined);
     setRefusal(undefined);
     setAsk(undefined);
     try {
@@ -213,8 +232,9 @@ export function EditCrewMember({ api, agent, onCancel: leave, onSaved }: EditCre
         const shownName = lead ? name : draft.now.displayName.trim();
         const when = changes.every((c) => ["displayName", "shape", "hue"].includes(c.key)) ? "" : ` ${whenText(shownName, changes, running)}`;
         // Typing done while it saved is not in it: that stays, over what is saved now.
-        if (here.current && held.current?.now !== draft.now) {
-          await read(true);
+        if (here.current && held.current !== null && held.current.now !== draft.now) {
+          setDone(`Saved ${plural(changes.length, "change")}. What you changed since is not saved yet.`);
+          await read(true, fitted);
           return;
         }
         setDraft((d) => (d?.now === draft.now ? null : d));
@@ -252,7 +272,7 @@ export function EditCrewMember({ api, agent, onCancel: leave, onSaved }: EditCre
             </p>
           )}
           <div className="team-new-actions">
-            {failed === undefined ? null : <Button onClick={() => void read(false)}>Try again</Button>}
+            {failed === undefined ? null : <Button onClick={() => readFrom(false)}>Try again</Button>}
             <Button onClick={onCancel}>Cancel</Button>
           </div>
         </div>
@@ -285,7 +305,7 @@ export function EditCrewMember({ api, agent, onCancel: leave, onSaved }: EditCre
   };
   const others = ask === undefined ? 0 : changes.filter((c) => !c.more).length;
   const refusedField = refusal?.key === undefined ? undefined : EDIT_LABELS[refusal.key];
-  const errorAt = (key: EditKey): string | undefined => (refusal?.key === key ? refusal.message : undefined);
+  const errors: Partial<Record<EditKey, string>> = refusal?.key === undefined ? {} : { [refusal.key]: refusal.message };
 
   return (
     <section className="crew-edit" aria-labelledby={headingId} data-testid="team-edit" onKeyDown={onKeyDown}>
@@ -314,7 +334,7 @@ export function EditCrewMember({ api, agent, onCancel: leave, onSaved }: EditCre
                 <fieldset className="team-new-group">
                   <legend className="team-new-legend">Identity</legend>
                   <div className="team-new-row">
-                    <TextField label="Name" value={now.displayName} onChange={text("displayName")} hint={hints.displayName} error={errorAt("displayName")} autoComplete="off" />
+                    <TextField label="Name" value={now.displayName} onChange={text("displayName")} hint={hints.displayName} error={errors.displayName} autoComplete="off" />
                     <div className="team-new-row">
                       <div className="field-group">
                         <span className="field-label">Shape</span>
@@ -323,9 +343,10 @@ export function EditCrewMember({ api, agent, onCancel: leave, onSaved }: EditCre
                             {`Shape: ${now.shape}`}
                           </Button>
                         </div>
+                        {errors.shape === undefined ? null : <div className="field-hint field-error">{errors.shape}</div>}
                         {hints.shape === undefined ? null : <div className="field-hint">{hints.shape}</div>}
                       </div>
-                      <SelectField label="Hue" value={now.hue} onChange={text("hue")} hint={hints.hue} data-testid="team-hue">
+                      <SelectField label="Hue" value={now.hue} onChange={text("hue")} hint={hints.hue} error={errors.hue} data-testid="team-hue">
                         {AVATAR_HUES.map((hue) => (
                           <option key={hue} value={hue}>
                             {hueWord(hue)}
@@ -347,15 +368,15 @@ export function EditCrewMember({ api, agent, onCancel: leave, onSaved }: EditCre
                   </div>
                 ) : (
                   <>
-                    <TextArea label="Persona" rows={2} value={now.persona} onChange={text("persona")} aria-invalid={errorAt("persona") !== undefined || undefined} hint="How it talks and decides, in one or two lines" />
-                    <TextArea label="Duties" rows={3} value={now.duties} onChange={text("duties")} aria-invalid={errorAt("duties") !== undefined || undefined} hint="One duty per line" />
-                    <TextArea label="Boundaries" rows={2} value={now.boundaries} onChange={text("boundaries")} aria-invalid={errorAt("boundaries") !== undefined || undefined} hint="One per line. Guidance for it; the kernel enforces only the tool policy, never list and limits" />
+                    <TextArea label="Persona" rows={2} value={now.persona} onChange={text("persona")} error={errors.persona} hint="How it talks and decides, in one or two lines" />
+                    <TextArea label="Duties" rows={3} value={now.duties} onChange={text("duties")} error={errors.duties} hint="One duty per line" />
+                    <TextArea label="Boundaries" rows={2} value={now.boundaries} onChange={text("boundaries")} error={errors.boundaries} hint="One per line. Guidance for it; the kernel enforces only the tool policy, never list and limits" />
                   </>
                 )}
               </>
             )}
 
-            <ModelFields form={now} set={patch} models={models ?? []} hints={hints} modelError={errorAt("model")} noMode={lead} />
+            <ModelFields form={now} set={patch} models={models ?? []} hints={hints} errors={errors} noMode={lead} />
 
             {lead ? null : (
               <fieldset className="team-new-group">
@@ -372,11 +393,12 @@ export function EditCrewMember({ api, agent, onCancel: leave, onSaved }: EditCre
                   <Button size="row" aria-haspopup="dialog" onClick={() => setPicker("tools")} data-testid="team-choose-tools">
                     Choose tools…
                   </Button>
+                  {(["allowedTools", "allowedBashPrefixes", "never"] as const).map((key) => (errors[key] === undefined ? null : <div key={key} className="field-hint field-error">{errors[key]}</div>))}
                 </div>
               </fieldset>
             )}
 
-            <LimitFields form={now} set={patch} hints={hints} problem={limitProblem} />
+            <LimitFields form={now} set={patch} hints={hints} errors={errors} problem={limitProblem} />
 
             {lead ? (
               <fieldset className="team-new-group" data-testid="team-edit-fixed">
@@ -393,7 +415,7 @@ export function EditCrewMember({ api, agent, onCancel: leave, onSaved }: EditCre
                 </dl>
               </fieldset>
             ) : (
-              <WorkspacePicker value={now.workspaces} onChange={(workspaces) => patch({ workspaces })} saved={saved} heldBy={heldBy} />
+              <WorkspacePicker value={now.workspaces} onChange={(workspaces) => patch({ workspaces })} saved={saved} heldBy={heldBy} error={errors.workspaces} />
             )}
           </form>
         </div>
@@ -422,9 +444,10 @@ export function EditCrewMember({ api, agent, onCancel: leave, onSaved }: EditCre
         <div className="crew-side-foot">
           {stale !== undefined ? (
             <div className="crew-err" role="alert" data-testid="team-edit-stale">
-              {stale === "save" ? `Not saved: ${name}'s settings changed while you were editing.` : `${name}'s settings changed since you started this edit.`} Your changes are still here.
+              {stale === "save" ? `Not saved: ${name}'s settings changed while you were editing.` : `${name}'s settings changed since you started this edit.`}
+              {changes.length === 0 ? null : " Your changes are still here."}
               <div>
-                <Button size="row" onClick={() => void read(true)}>
+                <Button size="row" ref={loadButton} onClick={() => readFrom(true)}>
                   Load the new settings
                 </Button>
               </div>
@@ -434,7 +457,7 @@ export function EditCrewMember({ api, agent, onCancel: leave, onSaved }: EditCre
             <div className="crew-err" role="alert">
               {failed}
               <div>
-                <Button size="row" onClick={() => void read(false)}>
+                <Button size="row" onClick={() => readFrom(false)}>
                   Try again
                 </Button>
               </div>
@@ -443,6 +466,10 @@ export function EditCrewMember({ api, agent, onCancel: leave, onSaved }: EditCre
             <p className="crew-err" role="alert" data-testid="team-edit-error">
               Not saved. {refusedField === undefined ? null : <b>{refusedField}: </b>}
               {refusal.message}
+            </p>
+          ) : done !== undefined ? (
+            <p className="crew-side-note" role="status" data-testid="team-edit-done">
+              {done}
             </p>
           ) : more ? (
             <p className="crew-side-note">You confirm what it gains before it saves.</p>

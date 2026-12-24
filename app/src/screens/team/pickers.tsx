@@ -190,6 +190,7 @@ export interface EffortFieldProps {
   readonly model: string;
   readonly blank: string;
   readonly hint?: ReactNode;
+  readonly error?: string;
   readonly testId?: string;
 }
 
@@ -197,13 +198,14 @@ export interface EffortFieldProps {
  * The effort levels `model` takes, as a plain select: no Other…, since the kernel refuses any other word. A listed
  * model that takes none turns the field off and says so.
  */
-export function EffortField({ label, value, onChange, models, model, blank, hint, testId }: EffortFieldProps) {
+export function EffortField({ label, value, onChange, models, model, blank, hint, error, testId }: EffortFieldProps) {
   const options = effortOptions(models, model);
   const name = listedModel(models, model)?.display_name;
   return (
     <SelectField
       label={label}
       hint={options.length === 0 ? `${name || model} takes no effort level` : hint}
+      error={error}
       value={options.some((o) => o.value === value) ? value : ""}
       disabled={options.length === 0}
       onChange={(e) => onChange(e.target.value)}
@@ -222,22 +224,29 @@ export function EffortField({ label, value, onChange, models, model, blank, hint
 export interface TextAreaProps extends Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, "id"> {
   readonly label: string;
   readonly hint?: ReactNode;
+  readonly error?: string;
 }
 
 /** A multi-line field in the Input primitives' look (`field-group`, `field-label`, `field`). */
-export function TextArea({ label, hint, className, ...rest }: TextAreaProps) {
+export function TextArea({ label, hint, error, className, ...rest }: TextAreaProps) {
   const id = useId();
+  const describedBy = [error ? `${id}-error` : "", hint ? `${id}-hint` : ""].filter(Boolean).join(" ") || undefined;
   return (
     <div className="field-group team-textarea">
       <label className="field-label" htmlFor={id}>
         {label}
       </label>
-      <div className="field">
-        <textarea {...rest} id={id} className={className ? `field-control ${className}` : "field-control"} aria-describedby={hint ? `${id}-hint` : undefined} />
+      <div className="field" data-invalid={error ? "true" : undefined}>
+        <textarea {...rest} id={id} className={className ? `field-control ${className}` : "field-control"} aria-invalid={error ? "true" : undefined} aria-describedby={describedBy} />
       </div>
       {hint ? (
         <div className="field-hint" id={`${id}-hint`}>
           {hint}
+        </div>
+      ) : null}
+      {error ? (
+        <div className="field-hint field-error" id={`${id}-error`}>
+          {error}
         </div>
       ) : null}
     </div>
@@ -259,13 +268,14 @@ export interface WorkspacePickerProps {
   readonly saved: readonly SavedWorkspace[] | undefined;
   /** Why a ticked folder can't be unticked here, or undefined when it can. */
   readonly heldBy?: (path: string) => string | undefined;
+  readonly error?: string;
 }
 
 /**
  * The saved workspaces as checkboxes, then a field for any other folder, one per line. The form's value stays the
  * folders one per line: ticked saved folders first, then the typed ones. With no saved workspace it is the plain field.
  */
-export function WorkspacePicker({ value, onChange, saved, heldBy }: WorkspacePickerProps) {
+export function WorkspacePicker({ value, onChange, saved, heldBy, error }: WorkspacePickerProps) {
   const chosen = lines(value);
   const savedPaths = (saved ?? []).map((w) => w.path);
   const typed = chosen.filter((p) => !savedPaths.includes(p));
@@ -278,7 +288,7 @@ export function WorkspacePicker({ value, onChange, saved, heldBy }: WorkspacePic
   }, [typedText]);
   const compose = (nextTicked: readonly string[], nextTyped: string): void => onChange([...nextTicked, ...lines(nextTyped).filter((p) => !nextTicked.includes(p))].join("\n"));
   if (savedPaths.length === 0) {
-    return <TextArea label="Workspaces" rows={2} value={value} onChange={(e) => onChange(e.target.value)} hint="One absolute folder per line" data-testid="team-workspaces" />;
+    return <TextArea label="Workspaces" rows={2} value={value} onChange={(e) => onChange(e.target.value)} hint="One absolute folder per line" error={error} data-testid="team-workspaces" />;
   }
   return (
     <fieldset className="team-new-group" data-testid="team-workspaces">
@@ -315,6 +325,7 @@ export function WorkspacePicker({ value, onChange, saved, heldBy }: WorkspacePic
           compose(ticked, e.target.value);
         }}
         hint="One absolute folder per line"
+        error={error}
         data-testid="team-workspaces-other"
       />
     </fieldset>

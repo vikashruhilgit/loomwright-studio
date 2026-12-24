@@ -12,6 +12,8 @@ import { createCommandRegistry } from "../../commands/registry";
 import { fakeBridge, ok } from "../../store/fake-bridge";
 import type { FakeBridge } from "../../store/fake-bridge";
 import { MANAGER_NEEDS, MODES_NARROW_TO_WIDE, changesBetween, changesBody, fieldKey, formOf, rebase, startOf, whenText, withFittingEffort } from "./edit";
+import { navigation } from "../../shell/navigation";
+import { EditCrewMember } from "./EditCrewMember";
 import { TeamView } from "./TeamView";
 
 // Finding controls by role over the whole form is slow in jsdom, more so on a busy machine.
@@ -195,8 +197,8 @@ describe("the Edit form (D198)", () => {
     expect((screen.getByLabelText("Persona") as HTMLTextAreaElement).value).toBe("Rewritten <b>there</b>.");
   });
 
-  it("can't be left while a save is on its way, and keeps what is typed meanwhile", async () => {
-    const s = await openEdit();
+  /** The next save answers only when told to. */
+  function slowSave(s: Started, after: AgentEditResponse): () => Promise<void> {
     let answer!: () => void;
     const slow = new Promise<void>((r) => (answer = r));
     const request = s.fake.bridge.request.bind(s.fake.bridge);
@@ -204,17 +206,71 @@ describe("the Edit form (D198)", () => {
       if ((args[0] as { method: string }).method === "POST") await slow;
       return request(...args);
     }) as typeof request);
-    s.fake.route("POST /agents/:id/edit", () => ok({ id: "mason", fields: ["effort"], changed: true }));
+    s.fake.route("POST /agents/:id/edit", () => ok({ id: "mason", fields: [], changed: true }));
+    return async () => {
+      s.opened = after;
+      await act(async () => answer());
+    };
+  }
+
+  it("can't be left while a save is on its way, and keeps what is typed meanwhile, in the same field too", async () => {
+    const s = await openEdit();
+    const answer = slowSave(s, { ...OPENED, version: "v2", values: { ...VALUES, persona: "Mine.", effort: "high" } });
+    set("Persona", "Mine.");
     set("Effort", "high");
     fireEvent.click(button("Save"));
     expect((screen.getByRole("button", { name: /Cancel/ }) as HTMLButtonElement).disabled).toBe(true);
     fireEvent.keyDown(screen.getByLabelText("Name"), { key: "Escape" });
     expect(screen.getByRole("form", { name: "Edit Mason" })).toBeTruthy();
-    set("Name", "Mace");
-    s.opened = { ...OPENED, version: "v2", values: { ...VALUES, effort: "high" } };
-    await act(async () => answer());
-    await waitFor(() => expect(rows()).toEqual(["NameUndoMason → Mace"]));
-    expect(saves(s)).toEqual([{ version: "v1", changes: { effort: "high" } }]);
+    const persona = screen.getByLabelText("Persona") as HTMLTextAreaElement;
+    persona.focus();
+    set("Persona", "Mine. More.");
+    set("Effort", "medium");
+    await answer();
+    // The saved text is the owner's own, never "changed elsewhere"; going back to medium is a change again.
+    await waitFor(() => expect(rows()).toEqual(["PersonaUndonew wording", "EffortUndohigh → medium"]));
+    expect(document.activeElement).toBe(persona);
+    expect(screen.getByTestId("team-edit-done").textContent).toBe("Saved 2 changes. What you changed since is not saved yet.");
+    fireEvent.click(button("Undo Persona"));
+    expect(persona.value).toBe("Mine.");
+  });
+
+  it("keeps the changes when the owner leaves and comes back, and opens again once a save sent before that lands", async () => {
+    const stop = navigation.install();
+    try {
+      const s = await openEdit();
+      const answer = slowSave(s, { ...OPENED, version: "v2", values: { ...VALUES, effort: "high" } });
+      set("Effort", "high");
+      fireEvent.click(button("Save"));
+      cleanup();
+      render(<EditCrewMember api={s.fake.bridge} agent={row({ id: "mason", display_name: "Mason" })} onCancel={vi.fn()} onSaved={vi.fn()} />);
+      expect(rows()).toEqual(["EffortUndomedium → high"]);
+      await answer();
+      await waitFor(() => expect((screen.getByLabelText("Effort") as HTMLSelectElement).value).toBe("high"));
+      expect(rows()).toEqual([]);
+    } finally {
+      stop();
+    }
+  });
+
+  it("says a refusal even after a failed re-read of kept changes, at the field and in the footer", async () => {
+    const stop = navigation.install();
+    try {
+      const s = await openEdit();
+      set("Persona", "Mine.");
+      cleanup();
+      s.fake.route("GET /agents/:id/edit", () => refuse({ error: "settings_invalid", message: "not JSON" }));
+      render(<EditCrewMember api={s.fake.bridge} agent={row({ id: "mason", display_name: "Mason" })} onCancel={vi.fn()} onSaved={vi.fn()} />);
+      expect(await screen.findByText(/not JSON/)).toBeTruthy();
+      s.fake.route("POST /agents/:id/edit", () => refuse({ error: "invalid_input", message: "too long", field: "persona" }, 400));
+      fireEvent.click(button("Save"));
+      expect((await screen.findByTestId("team-edit-error")).textContent).toBe("Not saved. Persona: too long");
+      expect(screen.queryByText(/not JSON/)).toBeNull();
+      expect(screen.getByLabelText("Persona").getAttribute("aria-invalid")).toBe("true");
+      fireEvent.click(screen.getByRole("button", { name: /Cancel/ }));
+    } finally {
+      stop();
+    }
   });
 
   it("offers Try again when the settings can't be read", async () => {

@@ -14,7 +14,7 @@ The save's refusals, each of which writes nothing:
 | Refusal | When |
 |---|---|
 | `403 session_refused` | a session the kernel started made the request |
-| `409 changed` | the settings file, `role.md`, the stored charter, the name or the avatar changed since `version` |
+| `409 changed` | the settings file, `role.md`, the stored charter, the name or the avatar changed since `version`, or the member was turned on or off, archived or restored |
 | `409 confirm_required` `{gains: [{field, text}], confirm}` | the change gives the member more, and `confirm` is missing or belongs to another change |
 | `409 role_edited` | persona, duties or boundaries of a member whose `role.md` the owner edited |
 | `409 manager_needs` | a project's Manager would lose that project's folder, or gain a setting its runs can't work with |
@@ -51,7 +51,7 @@ The next session uses it. A running one keeps what it started with, and the form
 ## Honest limits
 
 - A `kill -9` between the renames and the commit can leave the files ahead of the row and the event, the same window [`set` has](agents.md#honest-limits). `role.md` may then read as the owner's own text, and the settings file, the last one renamed, may be live without its event.
-- Two hand edits to `role.md` can't be told from Studio's own text, and a later wording save replaces them: changing only the connector names in "What the kernel enforces", and adding or removing exactly the two sections older files end with.
+- Two hand edits to `role.md` can't be told from Studio's own text, and a later wording or name save (or the first edit after a rename) replaces them: changing only the connector names in "What the kernel enforces", and adding or removing exactly the two sections older files end with.
 - A symlinked settings file or `role.md` becomes a regular file on a save, as it does with `set`.
 - `studio agents set` and `studio agents rename` stay. They are the owner's own commands in a terminal, change one field, and ask no second question.
 - A gain is judged from the lists as written: a folder inside one the member already has still asks.

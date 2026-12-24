@@ -14,27 +14,29 @@ export function hueWord(hue: string): string {
 }
 
 type Hints = Partial<Record<keyof CharterForm, ReactNode>>;
+/** Why a field was refused, shown at the field. */
+type Errors = Partial<Record<keyof CharterForm, string>>;
 
 export interface ModelFieldsProps {
   readonly form: CharterForm;
   readonly set: (patch: Partial<CharterForm>) => void;
   readonly models: readonly DetectedModel[];
   readonly hints?: Hints;
-  readonly modelError?: string;
+  readonly errors?: Errors;
   /** Wright's permission mode is not set here. */
   readonly noMode?: boolean;
 }
 
 /** Model, Effort and Permission mode. */
-export function ModelFields({ form, set, models, hints = {}, modelError, noMode = false }: ModelFieldsProps) {
+export function ModelFields({ form, set, models, hints = {}, errors = {}, noMode = false }: ModelFieldsProps) {
   return (
     <fieldset className="team-new-group">
       <legend className="team-new-legend">Model</legend>
       <div className={noMode ? "team-new-row" : "team-new-row team-new-row-3"}>
-        <PickField label="Model" value={form.model} onChange={(model) => set({ model })} options={modelOptions(models)} blank="Pick a model" hint={hints.model} error={modelError} testId="team-model" />
-        <EffortField label="Effort" value={form.effort} onChange={(effort) => set({ effort })} models={models} model={form.model} blank="Default" hint={hints.effort} testId="team-effort" />
+        <PickField label="Model" value={form.model} onChange={(model) => set({ model })} options={modelOptions(models)} blank="Pick a model" hint={hints.model} error={errors.model} testId="team-model" />
+        <EffortField label="Effort" value={form.effort} onChange={(effort) => set({ effort })} models={models} model={form.model} blank="Default" hint={hints.effort} error={errors.effort} testId="team-effort" />
         {noMode ? null : (
-          <SelectField label="Permission mode" value={form.permissionMode} onChange={(e) => set({ permissionMode: e.target.value })} hint={hints.permissionMode} data-testid="team-permission-mode">
+          <SelectField label="Permission mode" value={form.permissionMode} onChange={(e) => set({ permissionMode: e.target.value })} hint={hints.permissionMode} error={errors.permissionMode} data-testid="team-permission-mode">
             <option value="">Pick a mode</option>
             {PERMISSION_MODES.map((m) => (
               <option key={m} value={m}>
@@ -52,6 +54,7 @@ export interface LimitFieldsProps {
   readonly form: CharterForm;
   readonly set: (patch: Partial<CharterForm>) => void;
   readonly hints?: Hints;
+  readonly errors?: Errors;
   readonly problem?: (text: string) => string | undefined;
   readonly children?: ReactNode;
 }
@@ -62,13 +65,13 @@ const LIMITS = [
   ["delegationDepth", "Delegation depth"],
 ] as const;
 
-export function LimitFields({ form, set, hints = {}, problem, children }: LimitFieldsProps) {
+export function LimitFields({ form, set, hints = {}, errors = {}, problem, children }: LimitFieldsProps) {
   return (
     <fieldset className="team-new-group">
       <legend className="team-new-legend">Limits</legend>
       <div className="team-new-row team-new-row-3">
         {LIMITS.map(([key, label]) => (
-          <TextField key={key} label={label} inputMode="numeric" value={form[key]} onChange={(e) => set({ [key]: e.target.value })} hint={hints[key] ?? "Blank: no limit"} error={problem?.(form[key])} />
+          <TextField key={key} label={label} inputMode="numeric" value={form[key]} onChange={(e) => set({ [key]: e.target.value })} hint={hints[key] ?? "Blank: no limit"} error={problem?.(form[key]) ?? errors[key]} />
         ))}
       </div>
       {children}
