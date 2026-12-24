@@ -1,4 +1,4 @@
-// D147: a project's AI routing tab. Which AI runs each step of this project's runs, and why, as the active Loomwright
+// D147: AI for each step, a section of a project's Settings (D202). Which AI runs each step of this project's runs, and why, as the active Loomwright
 // answers it (`GET /loomwright/workspaces/:id/ai-routing`, its cockpit report `routing-status`), with the providers this
 // Mac has (`GET /detect`, presence only, never a secret's value). Loomwright owns every seat, provider, default and
 // grant (invariant 1): this tab says them in words, grouped by stage, and changes them only through Loomwright's own
@@ -420,31 +420,6 @@ function SaveBar({
   );
 }
 
-/** D147: Run settings' one row for the routing: its answer in a line, and the way to the tab. */
-export function AiRoutingSummaryRow({ api, workspace, pollMs }: { readonly api: StudioBridge; readonly workspace: number; readonly pollMs: number }) {
-  const { read } = usePolledRead(`ai-routing:${workspace}`, () => readAiRouting(api, workspace), (r) => r.routing.state === "reading", pollMs);
-  const routing = read.lastOk?.routing;
-  const text =
-    routing === undefined ? (read.latest !== undefined && read.latest.kind !== "ok" ? "Can't be read right now" : <LoadingLine text="Reading…" />) : routing.state === "available" ? routingSummary(routing.status) : routing.state === "reading" ? "Asking Loomwright…" : "Not reported by this Loomwright";
-  return (
-    <SettingRow
-      title="AI routing"
-      testId="loomwright-settings-routing-row"
-      state={routing?.state ?? "loading"}
-      status={
-        <p className="loomwright-setting-now" data-testid="loomwright-settings-routing-now">
-          {text}
-        </p>
-      }
-      control={
-        <a className="loomwright-link" href={workspaceLink(workspace, "ai-routing")} data-testid="loomwright-settings-routing-open">
-          {routing?.state === "available" && routing.writes.save ? "Change" : "See each step"}
-        </a>
-      }
-    />
-  );
-}
-
 export function AiRoutingTab({ api, workspace, pollMs }: TabProps) {
   return <AiRoutingView key={workspace} api={api} workspace={workspace} pollMs={pollMs} />;
 }
@@ -544,7 +519,8 @@ function AiRoutingView({ api, workspace, pollMs }: { readonly api: StudioBridge;
   const intro = (
     <p className="loomwright-routing-intro" data-testid="loomwright-routing-intro">
       {status !== null && status.repo !== null ? <span className="loomwright-routing-repo">{status.repo}</span> : null}
-      {"Which AI runs each step of this project's runs, and why. Claude runs every step unless this project chooses otherwise."}
+      {"Claude runs every step unless this project chooses otherwise."}
+      {status === null ? null : <strong data-testid="loomwright-routing-summary">{`${routingSummary(status)}.`}</strong>}
     </p>
   );
   let body;

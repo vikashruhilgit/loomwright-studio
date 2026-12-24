@@ -115,7 +115,7 @@ export async function scanWorktrees(deps: WorktreeScanDeps): Promise<DiskSection
       why,
       facts: [`A worktree of ${basename(checkout)}.`, ...lines],
       action: null,
-      link: workspace === undefined ? null : { href: `#/loomwright/${workspace}/cleanup`, label: `Open ${basename(checkout)}'s Cleanup tab` },
+      link: workspace === undefined ? null : { href: `#/loomwright/${workspace}/cleanup`, label: `Open ${basename(checkout)}'s Cleanup` },
     };
   });
   const end = deps.now();

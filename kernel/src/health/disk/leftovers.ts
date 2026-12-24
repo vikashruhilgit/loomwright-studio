@@ -73,9 +73,9 @@ export function scanLeftovers(deps: LeftoverDeps): DiskSection {
   const firstByKey = new Map<string, { facts: string[] }>();
   for (const rep of reports) {
     const name = rep.path.split("/").pop() ?? rep.path;
-    const link = { href: `#/loomwright/${rep.workspace_id}/cleanup`, label: `Open ${name}'s Cleanup tab` };
+    const link = { href: `#/loomwright/${rep.workspace_id}/cleanup`, label: `Open ${name}'s Cleanup` };
     if (rep.status !== "ok" || rep.result_path === null) {
-      notes.push(rep.status === null ? `${name}: no janitor report yet; run one from its Cleanup tab.` : `${name}: its last janitor report did not finish (${rep.status}).`);
+      notes.push(rep.status === null ? `${name}: no janitor report yet; run one from Cleanup in its Settings.` : `${name}: its last janitor report did not finish (${rep.status}).`);
       continue;
     }
     const bodyText = deps.readText(rep.result_path.startsWith("/") ? rep.result_path : join(deps.dataDir, rep.result_path));

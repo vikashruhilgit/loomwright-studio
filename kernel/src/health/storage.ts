@@ -123,8 +123,8 @@ export async function readStorage(input: StorageInput, deps: StorageDeps): Promi
           : live
             ? "A live run or lane recorded this version: never removable while it runs."
             : input.janitorStorage
-              ? "An old version: tick it in the Cleanup tab and janitor deletes it after a re-check."
-              : "An old version. This Loomwright's janitor has no storage group yet, so Studio offers no delete; it appears in the Cleanup tab once janitor has one.",
+              ? "An old version: tick it under Cleanup in the project's Settings and janitor deletes it after a re-check."
+              : "An old version. This Loomwright's janitor has no storage group yet, so Studio offers no delete; it appears under Cleanup in the project's Settings once janitor has one.",
       });
     }
   }
@@ -133,7 +133,7 @@ export async function readStorage(input: StorageInput, deps: StorageDeps): Promi
     const worktrees = join(checkout, ".claude", "worktrees");
     if (deps.isDir(worktrees)) pending.push({ id: `worktrees:${checkout}`, what: `Claude Code worktrees of ${basename(checkout)}`, path: worktrees, workspace_id, action: "report", why: "Claude Code's, not Studio's: remove a worktree from its own session or with git worktree remove." });
     const lanes = `${checkout}-lanes`;
-    if (deps.isDir(lanes)) pending.push({ id: `lanes:${checkout}`, what: `Loomwright lanes of ${basename(checkout)}`, path: lanes, workspace_id, action: "janitor", why: "Loomwright's lanes: a finished lane's folder is a janitor row in the Cleanup tab." });
+    if (deps.isDir(lanes)) pending.push({ id: `lanes:${checkout}`, what: `Loomwright lanes of ${basename(checkout)}`, path: lanes, workspace_id, action: "janitor", why: "Loomwright's lanes: a finished lane's folder is a janitor row under Cleanup in the project's Settings." });
   }
   const dataParts = deps.isDir(input.dataDir) ? STUDIO_DATA_PARTS.filter((part) => deps.isDir(join(input.dataDir, part.folder))) : [];
   for (const part of dataParts) pending.push({ id: `studio-data:${part.folder}`, what: part.what, path: join(input.dataDir, part.folder), workspace_id: null, action: "report", why: part.why });

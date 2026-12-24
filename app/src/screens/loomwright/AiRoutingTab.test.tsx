@@ -7,7 +7,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, describe, expect, it } from "vitest";
 import type { AiRoutingView, AiRoutingWriteResponse, ApiResult, DetectResponse, LoomwrightActionRun, RoutingSeat, RoutingStatus, RoutingWrites } from "../../api/contract";
 import { type FakeBridge, fakeBridge, ok } from "../../store/fake-bridge";
-import { AiRoutingSummaryRow, AiRoutingTab } from "./AiRoutingTab";
+import { AiRoutingTab } from "./AiRoutingTab";
 import { STAGES, choicesFor, draftOf, needsOf, routingSummary, saveBodyOf, saveCheckNote, stageSummary, whyOf } from "./ai-routing-model";
 import { workspace as workspaceRead } from "./test-fixtures";
 
@@ -306,17 +306,11 @@ describe("changing the routing", () => {
   });
 });
 
-describe("Run settings' AI routing row", () => {
-  it("the summary row stops reading when its first read is refused", async () => {
-    render(<AiRoutingSummaryRow api={fakeBridge().bridge} workspace={5} pollMs={10_000} />);
-    await waitFor(() => expect(screen.getByTestId("loomwright-settings-routing-now").textContent).toBe("Can't be read right now"));
-    expect(document.querySelector("[data-loading]")).toBeNull();
-  });
-
-  it("says the routing in one line and links to the tab", async () => {
-    render(<AiRoutingSummaryRow api={kernel(available(status({ refute: { provider: "grok" } }))).bridge} workspace={5} pollMs={10_000} />);
-    await waitFor(() => expect(screen.getByTestId("loomwright-settings-routing-now").textContent).toBe("16 of 17 steps on Claude · 1 on Grok"));
-    expect(screen.getByTestId("loomwright-settings-routing-open").getAttribute("href")).toBe("#/loomwright/5/ai-routing");
+describe("the routing in one line", () => {
+  it("opens the section, and is absent until Loomwright answered", async () => {
+    mount(kernel(available(status({ refute: { provider: "grok" } }))));
+    expect(screen.queryByTestId("loomwright-routing-summary")).toBeNull();
+    expect((await screen.findByTestId("loomwright-routing-summary")).textContent).toBe("16 of 17 steps on Claude · 1 on Grok.");
   });
 });
 

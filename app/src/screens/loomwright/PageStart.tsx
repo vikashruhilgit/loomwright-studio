@@ -108,7 +108,7 @@ export function startFlagArgs(flags: StartFlagsText, parallelDefault: number | n
 export function parallelHint(prefill: ParallelPrefill | null): string {
   const lanes = `Lanes at once, ${PARALLEL_MIN} to ${PARALLEL_MAX}. Lanes push and open their own PRs; nothing merges.`;
   if (prefill?.state === "profile")
-    return `${lanes} Filled from this project's default (${prefill.value}, Run settings); empty also runs ${prefill.value}. Tick One item at a time to run them in this checkout one by one.`;
+    return `${lanes} Filled from this project's default (${prefill.value}, in Settings); empty also runs ${prefill.value}. Tick One item at a time to run them in this checkout one by one.`;
   if (prefill?.state === "unreadable") return `${lanes} Studio couldn't read this project's default from Loomwright now; set a number, or tick One item at a time.`;
   return `${lanes} Empty: one item at a time in this checkout.`;
 }
@@ -237,7 +237,7 @@ export function useStartContext(api: StudioBridge, workspace: number, data: Loom
   if (entry === undefined) blocked = "This project's Loomwright install lists no /automate command.";
   else if (manager.read.lastOk === undefined)
     blocked = manager.read.latest === undefined || manager.read.latest.kind === "ok" ? "Reading the Manager…" : `The Manager can't be read: ${replyProblem("GET /loomwright/workspaces/:id/manager", manager.read.latest)}.`;
-  else if (manager.read.lastOk.manager === null) blocked = "Start needs a Manager: pick one in Run settings. A page run is the Manager's run.";
+  else if (manager.read.lastOk.manager === null) blocked = "Start needs a Manager: pick one in Settings. A page run is the Manager's run.";
   return { api, workspace, blocked, mode: entry === undefined ? null : effectiveMode(entry) };
 }
 
@@ -255,8 +255,8 @@ export function StartNote({ ctx }: { readonly ctx: StartContext }) {
       <p className="loomwright-note" data-testid="loomwright-start-why">
         {ctx.blocked}{" "}
         {ctx.blocked.startsWith("Start needs a Manager") ? (
-          <a className="loomwright-link" href={workspaceLink(ctx.workspace, "run-settings")}>
-            Open Run settings
+          <a className="loomwright-link" href={workspaceLink(ctx.workspace, "manager")}>
+            Open Settings
           </a>
         ) : null}
       </p>

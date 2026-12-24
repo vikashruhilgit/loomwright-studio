@@ -198,7 +198,7 @@ describe("Setup", () => {
     const fake = fakeBridge();
     fake.route("POST /loomwright/workspaces/:id/readiness", (req) => ok({ workspace_id: Number(req.params?.id), joined: false, readiness: { running: true, result: null } }));
     const panel = within(show("setup", workspace(1, { readiness: { running: false, result: null } }), fake));
-    expect(panel.getByTestId("loomwright-setup-none").textContent).toBe("Readiness has not been checked since the kernel started.");
+    expect(panel.getByTestId("loomwright-setup-none").textContent).toBe("Not checked since Studio started, so what is ready isn't known.");
     expect(panel.getByTestId("loomwright-check-setup").textContent).toBe("Check setup");
     await act(async () => {
       fireEvent.click(panel.getByTestId("loomwright-check-setup"));

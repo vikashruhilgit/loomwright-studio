@@ -140,7 +140,7 @@ export function stageSummary(seats: readonly RoutingSeat[]): string {
   return [...counts.entries()].map(([p, n]) => (p === "Stopped" ? `${n} stopped` : `${n} on ${p}`)).join(" · ");
 }
 
-/** The tab's whole answer in one line, for Run settings' summary row. */
+/** The whole routing in one line, at the top of its section. */
 export function routingSummary(status: RoutingStatus): string {
   const total = status.seats.length;
   const off = status.seats.filter((s) => s.provider !== "claude");

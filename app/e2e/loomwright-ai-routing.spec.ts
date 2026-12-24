@@ -193,11 +193,14 @@ test("AI routing on an install that doesn't report it says why, and nothing else
   await shots(page, tab, "ai-routing-absent", testInfo);
 });
 
-test("Run settings: the AI routing row says it in a line and opens the tab", async ({}, testInfo) => {
+test("Settings lists AI for each step; it opens at its own address with the routing in one line", async ({}, testInfo) => {
   const page = await open({ state: "available", status, plugin_version: VERSION, writes: WRITABLE }, "#/loomwright/1/run-settings");
-  const row = page.getByTestId("loomwright-settings-routing-row");
-  await expect(row.getByTestId("loomwright-settings-routing-now")).toHaveText("15 of 17 steps on Claude · 2 on Grok");
-  await shots(page, page.getByTestId("loomwright-settings-project"), "run-settings-routing-row", testInfo);
-  await row.getByTestId("loomwright-settings-routing-open").click();
-  await expect(page.getByTestId("loomwright-ai-routing")).toBeVisible();
+  await page.getByRole("navigation", { name: "Settings" }).getByRole("link", { name: "AI for each step" }).click();
+  await expect(page).toHaveURL(/#\/loomwright\/1\/ai-routing$/);
+  const tab = page.getByTestId("loomwright-ai-routing");
+  await expect(tab.getByTestId("loomwright-routing-summary")).toHaveText("15 of 17 steps on Claude · 2 on Grok.");
+  for (const width of [1280, 760]) {
+    await page.setViewportSize({ width, height: 1400 });
+    await shots(page, page.getByTestId("loomwright-project"), `settings-ai-routing-${width}`, testInfo);
+  }
 });

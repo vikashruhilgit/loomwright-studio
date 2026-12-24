@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { ManagerAnswer, ProjectQuestionSettingsResponse, RosterEntry, RunQueueResponse } from "../../api/contract";
 import { type FakeBridge, fakeBridge, ok } from "../../store/fake-bridge";
 import { navigation } from "../../shell/navigation";
-import { MANAGER_ABOUT, ProjectSettingsTab, kindRows, useOwnerDraft, wholeOrEmpty } from "./ProjectSettings";
+import { MANAGER_ABOUT, ManagerQuestionsTab, ProjectSettingsTab, kindRows, useOwnerDraft, wholeOrEmpty } from "./ProjectSettings";
 import { refused, workspace } from "./test-fixtures";
 import { MERGE_TIMING } from "./MergeSetting";
 
@@ -57,7 +57,14 @@ function kernel(): FakeBridge & { state: { manager: string | null; settings: Pro
 }
 
 function mount(fake: FakeBridge) {
-  return render(<ProjectSettingsTab api={fake.bridge} workspace={5} data={workspace(5)} reload={() => undefined} action={null} args={{}} pollMs={10_000} />);
+  const props = { api: fake.bridge, workspace: 5, data: workspace(5), reload: () => undefined, action: null, args: {}, pollMs: 10_000 } as const;
+  // Both of Settings\' sections that this file holds (D202 shows one at a time).
+  return render(
+    <>
+      <ProjectSettingsTab {...props} />
+      <ManagerQuestionsTab {...props} />
+    </>,
+  );
 }
 
 describe("words", () => {
@@ -92,7 +99,7 @@ describe("Run settings", () => {
     // D139: the project's own settings are one list of rows, like "This machine" on the overview.
     const project = screen.getByTestId("loomwright-settings-project");
     expect(within(project).getByRole("heading", { name: "This project" })).toBeTruthy();
-    expect(Array.from(project.querySelectorAll("section.loomwright-setting h3")).map((h) => h.textContent)).toEqual(["Manager", "Wave PR", "Merging", "Cleanup after a merge", "Paths that make a PR high-risk", "Files many items append to", "Lanes at once in a new run", "Keep item states fresh", "Merge overlaps a live lane", "AI routing"]);
+    expect(Array.from(project.querySelectorAll("section.loomwright-setting h3")).map((h) => h.textContent)).toEqual(["Wave PR", "Merging", "Cleanup after a merge", "Paths that make a PR high-risk", "Files many items append to", "Lanes at once in a new run", "Keep item states fresh", "Merge overlaps a live lane"]);
     expect(screen.queryByText(/not set up in Studio yet/)).toBeNull();
     expect((await screen.findByTestId("loomwright-settings-questions-summary")).textContent).toMatch(/answers nothing/);
     expect((await screen.findByTestId("loomwright-settings-answers-none")).textContent).toMatch(/answered no question/);
@@ -299,7 +306,7 @@ describe("Run settings", () => {
       return ok(fake.state.settings);
     });
     const props = { api: fake.bridge, reload: () => undefined, action: null, args: {}, pollMs: 10_000 };
-    const { rerender } = render(<ProjectSettingsTab {...props} workspace={5} data={workspace(5)} />);
+    const { rerender } = render(<ManagerQuestionsTab {...props} workspace={5} data={workspace(5)} />);
     await screen.findByText("From Loomwright 18.10.0-ws5's question catalog.");
     const kinds = await screen.findAllByTestId("loomwright-settings-kind");
     fireEvent.click(within(kinds.find((k) => k.getAttribute("data-kind") === "AUT-SUMMARY") as HTMLElement).getByRole("checkbox"));
@@ -309,7 +316,7 @@ describe("Run settings", () => {
     await waitFor(() => expect(Array.from(pick().options).map((o) => o.value)).toEqual(["", "lw-manager", "quiet"]));
     fireEvent.change(pick(), { target: { value: "quiet" } });
     expect(pick().value).toBe("quiet");
-    rerender(<ProjectSettingsTab {...props} workspace={7} data={workspace(7)} />);
+    rerender(<ManagerQuestionsTab {...props} workspace={7} data={workspace(7)} />);
     await screen.findByText("From Loomwright 18.10.0-ws7's question catalog.");
     await act(async () => undefined);
     const tick = within(screen.getAllByTestId("loomwright-settings-kind").find((k) => k.getAttribute("data-kind") === "AUT-SUMMARY") as HTMLElement).getByRole("checkbox") as HTMLInputElement;
