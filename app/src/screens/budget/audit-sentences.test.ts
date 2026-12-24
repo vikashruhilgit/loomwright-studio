@@ -350,6 +350,20 @@ describe("the sentences", () => {
     expect(auditSentence("automate_run_join", { run_id: "automate-1", joined: false, reason: "it is a wave run" }, refs())).toBe(
       "Your /automate start couldn't join the running run automate-1, so it was queued behind it: it is a wave run.",
     );
+    // D183: the tries of a join whose add gave no answer, and the queued run they take off the queue.
+    expect(auditSentence("automate_run_join", { run_id: "automate-1", joined: false, retry: "pending", reason: "r" }, refs())).toBe(
+      "Your /automate start's items aren't in the running run automate-1 yet: Loomwright's add gave no answer, so Studio tries again.",
+    );
+    expect(auditSentence("automate_run_join", { run_id: "automate-1", joined: false, retry: "spent" }, refs())).toBe(
+      "Studio stopped trying to add your /automate start's items to the running run automate-1; its run waits its turn behind it.",
+    );
+    expect(auditSentence("automate_run_join", { run_id: "automate-1", joined: false, retry: "ended" }, refs())).toBe(
+      "The running run automate-1 ended before Studio could add your /automate start's items, so its run starts on its own.",
+    );
+    expect(auditSentence("automate_run_join", { run_id: "automate-1", joined: false, already: true, retry: "joined" }, refs())).toBe(
+      "Your /automate start added nothing: all its open items were already in the running run automate-1.",
+    );
+    expect(auditSentence("automate_run_dequeued", { queue_id: 16110, reason: "joined_live_run" }, refs())).toBe("Queued run 16110 left the run queue: its items joined the running run instead.");
   });
 
   it("automate_run_retired says whether Loomwright closed the run (28c), and reads a record from before 28c as before", () => {

@@ -111,7 +111,7 @@ import { registerRequirementRelay } from "../loomwright/requirement-threads.js";
 import { isKillSwitchEngaged } from "../api/kill-switch.js";
 import type { DueWorkContext, EventSessions, LoomwrightInstallSettings } from "../loop/types.js";
 import { resolveLoomwrightInstall } from "../loomwright/active-install.js";
-import { PAGE_RUN_COMMAND, cockpitActionsOf, cockpitModesOf, continueRelayedCockpitRuns, endSignalEpisode, getCockpitRun, reconcileCockpitRuns, setCockpitMode, settleCockpitApprovals, startCockpitAction, stopCockpitRun } from "../loomwright/actions.js";
+import { PAGE_RUN_COMMAND, cockpitActionsOf, cockpitModesOf, continueRelayedCockpitRuns, endSignalEpisode, getCockpitRun, joinRetriesDue, reconcileCockpitRuns, setCockpitMode, settleCockpitApprovals, startCockpitAction, stopCockpitRun } from "../loomwright/actions.js";
 import { managerStatus, offerManagerSetup, projectManager, setProjectManager } from "../loomwright/project-crew.js";
 import { managerAnswers, managerSuggestions, readGateCatalog, setQuestionSettings, settingsView } from "../automate/question-routing.js";
 import { setHealthExecutors } from "../automate/health-propose.js";
@@ -1972,6 +1972,9 @@ async function cockpitDueWork(ctx: DueWorkContext): Promise<void> {
   if ((engine.actions.killSwitchEngaged ?? (() => isKillSwitchEngaged(engine.store)))()) return;
   // D150: an approved card a command run's session raised continues that run (not while the kill switch is engaged).
   continueRelayedCockpitRuns(engine.actions);
+  // D183: a page start whose add to the live run gave no answer (or met a busy run lock) tries the join again when due
+  // (not while the update hold or the kill switch is on). Never awaited: an add can take minutes on a loaded machine.
+  for (const t of joinRetriesDue(engine.actions)) t.catch(() => undefined);
   await startSignalActions(engine, listSavedWorkspaces(engine.store));
 }
 

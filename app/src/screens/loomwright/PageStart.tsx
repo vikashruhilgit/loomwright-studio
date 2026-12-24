@@ -139,8 +139,12 @@ export function startShownOf(run: Pick<LoomwrightActionRun, "status" | "outcome"
   return { kind: "problem", text: `The start ended ${safe(run.status)}${run.outcome === null ? "" : `: ${safe(run.outcome)}`}.` };
 }
 
-/** How long a Start that is adding items to a live run is followed (Loomwright waits up to a minute for the run lock). */
-export const FOLLOW_START_MS = 180_000;
+/**
+ * How long a Start that is adding items to a live run is followed: the kernel's add may run up to 10 minutes on a loaded
+ * machine (D183, `QUEUE_ADD_TIMEOUT_MS`), so a little longer than that. An add with no answer settles as a queued run
+ * whose why says when the kernel tries again; a later try revises the start's outcome, shown in Actions.
+ */
+export const FOLLOW_START_MS = 660_000;
 
 /** The queue id in a page start's outcome (`queued: run queue <id>, <manager>'s run`), or null. */
 export function queuedIdOf(outcome: string | null): number | null {
