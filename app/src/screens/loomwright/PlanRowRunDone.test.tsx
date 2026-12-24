@@ -15,7 +15,7 @@ import { AUTOMATE_RUNS_PAGE, placePlans, settledWords } from "./runs-model";
 import { workspace } from "./test-fixtures";
 import { StartButton, forgetStarts, parallelOffered } from "./PageStart";
 import type { StartContext } from "./PageStart";
-import { boardAgeWords, boardStates, planView } from "./model";
+import { boardAgeWords, boardKey, boardRuns, boardStates, planView } from "./model";
 import { planRunState } from "./planRun";
 import type { PlanRunReads } from "./planRun";
 
@@ -83,6 +83,18 @@ describe("a run's finished check-off beats a saved board that still says open (p
       expect(viewOf([item(P[0], { run_check: "done", status: "open" })], board(state)).items[0]).toMatchObject({ state: "done", settled_by: "run", board: state, pending: false });
       expect(viewOf([item(P[0], { run_check: "open", status: "open" })], board(state)).items[0]).toMatchObject({ state, settled_by: null, pending: true });
     }
+  });
+
+  it("D193: a board's conflict is settled only by a done check-off from another run than the one it names", () => {
+    const body = { totals: { conflict: 1 }, items: [{ item: boardKey(P[0]), state: "conflict", evidence: "", run: `.supervisor/automate/${RUN}.md` }] };
+    const read = (over: Partial<Item>, runs = boardRuns(body)) => planView(plan([item(P[0], over)]), boardStates(body), runs).items[0];
+    expect(read({ run_check: "done", run_checked_in: "automate-2026-12-20-090000" })).toMatchObject({ board: "conflict", state: "done", settled_by: "run" });
+    // The run the board blames, a run nobody names, and an unfinished check-off are no news to it.
+    expect(read({ run_check: "done", run_checked_in: RUN })).toMatchObject({ state: "conflict", settled_by: null });
+    expect(read({ run_check: "done", run_checked_in: null })).toMatchObject({ state: "conflict", settled_by: null });
+    expect(read({ run_check: "open", run_checked_in: "automate-2026-12-20-090000" })).toMatchObject({ state: "conflict", settled_by: null });
+    // A board that names no run can't be compared, so its word stands.
+    expect(read({ run_check: "done", run_checked_in: "automate-2026-12-20-090000" }, new Map())).toMatchObject({ state: "conflict", settled_by: null });
   });
 
   it("queued again: the run that holds it now wins over any older check-off", () => {
