@@ -19,10 +19,15 @@
 //   answer the card or do anything else. Its tokens are metered like any session, under start reason `manager_check`
 //   with `judge: advise` (D160), so Budget & audit counts them.
 // - **The advice** (`kernel_card_advise`): a summary of at most three short sentences, one line per option, and at most
-//   one recommended option per question (with its note, for example "1, 2" for Fix selected) and a one-line reason,
+//   one recommended option per question (with its note, if it takes one) and a one-line reason,
 //   each in plain words (`plainWordsProblem`, D137 extended): refused otherwise, with the words that broke the rule, so
 //   the wake can say it again. A question it leaves without a recommendation takes Loomwright's own "(Recommended)"
 //   option, if one is marked; a card the Manager never advises shows Loomwright's mark alone.
+// - **Finding numbers** ("1, 2") are a note only for AUT-DISMISS's Fix selected (`strayNumbers`). The click sends the note
+//   to the run as the owner's own words, and card 356 (SUP-PUBLISH, "Push and open PR", 2026-12-24) sent a "1, 2"
+//   that matches the wake's example (most likely copied from it). On any other question a note without a word in it is dropped: the option
+//   is still the advice, and a refusal could cost the card all of it (one wake per card, never retried). On an
+//   AUT-DISMISS question the numbers do name findings, so with another pick the two disagree and the advice is refused.
 // - **One click** is offered only when every question has a recommendation that passes the owner's two bars: D105 (a
 //   flagged finding the pick leaves unfixed must be named, by its number, in the summary or the reason, and the card
 //   then says in the kernel's words that the click is the owner's ruling on it) and D120's refusal words (an option
@@ -40,7 +45,7 @@ import { STOPS_WORK } from "../approvals/standing-answers.js";
 import { defineTool } from "../features/contribution.js";
 import type { ContributedTool, DueWorkFn } from "../features/contribution.js";
 import { KERNEL_TOOL_PREFIX } from "../features/catalogue.js";
-import { isFixSelected, numbersOnlyNote } from "../loomwright/answer-picks.js";
+import { isFixSelected, numbersOnlyNote, picksFindings } from "../loomwright/answer-picks.js";
 import { DISMISS_HEADER, flaggedFindings, leftUnfixed } from "../loomwright/dismiss-guard.js";
 import type { FlaggedFinding } from "../loomwright/dismiss-guard.js";
 import { dismissedFindings } from "../loomwright/dismiss-introduced.js";
@@ -212,10 +217,16 @@ function flaggedOf(store: Store, approvalId: number, questions: readonly OwnerQu
 const namesNumber = (text: string, n: number): boolean => new RegExp(`(?<![0-9A-Za-z#])${n}(?![0-9A-Za-z])`).test(text);
 
 /**
+ * Whether `note` is numbers with no word in it ("1, 2", "#1", quotes around them too) on a pick that takes no finding
+ * numbers (anything but AUT-DISMISS's Fix selected), so it would tell the run nothing. Pure.
+ */
+const strayNumbers = (header: string, label: string, note: string | undefined): boolean => note !== undefined && /\d/.test(note) && !/\p{L}/u.test(note) && !picksFindings(header, label);
+
+/**
  * Whether the recommended `picks` may be taken in one click, and the kernel's ruling lines to show beside it. Pure over
  * its inputs. The two bars: D105 (a flagged finding a pick leaves unfixed is named by its number in `summary` or
  * `reason`) and D120's refusal words (a pick or its note that stops, drops, discards, abandons, deletes, dismisses or
- * waives).
+ * waives). A note of stray numbers (advice stored before they were dropped) is refused too.
  */
 export function oneClickOf(
   questions: readonly OwnerQuestion[],
@@ -234,6 +245,7 @@ export function oneClickOf(
     }
     const text = `${pick.label} ${pick.note ?? ""}`;
     if (STOPS_WORK.test(text) || answerNeeds(text).reason) refusal ??= `"${pick.label}" stops, drops, discards, abandons, deletes, dismisses or waives, so you pick it yourself`;
+    if (strayNumbers(q.header, pick.label, pick.note)) refusal ??= `its note is only numbers ("${pick.note}"), which mean nothing with "${pick.label}", so you pick it yourself`;
     const left = leftUnfixed(pick.label, isFixSelected(pick.label) ? (pick.findings ?? []).join(", ") : pick.note, flagged.get(i) ?? []);
     for (const f of left) {
       if (f.finding === null || !namesNumber(said, f.finding)) {
@@ -305,6 +317,7 @@ export function recordManagerAdvice(store: Store, callerSession: number, input: 
   const reason = (input.reason ?? "").trim();
   const questions: AdviceQuestion[] = [];
   const picks: (AdvicePick | null)[] = [];
+  const dropped: string[] = [];
   for (const [i, q] of qs.entries()) {
     const given = input.questions[i] as AdviceInput["questions"][number];
     const labels = q.options.map((o) => o.label);
@@ -322,13 +335,17 @@ export function recordManagerAdvice(store: Store, callerSession: number, input: 
     if (rec !== null) {
       if (!labels.includes(rec.label)) return no("not_an_option", `recommend one of question ${i + 1}'s options exactly: ${labels.map((l) => JSON.stringify(l)).join(", ")}`);
       const note = rec.note?.trim() ?? "";
-      if (q.header.trim() === DISMISS_HEADER && isFixSelected(rec.label)) {
+      if (picksFindings(q.header, rec.label)) {
         const drafts = dismissedFindings(q.question).map((d) => d.finding).filter((n): n is number => n !== null);
         const named = numbersOnlyNote(note);
         if (named === undefined || named.length === 0) return no("needs_findings", `"${rec.label}" needs its note to be the finding numbers to fix, and nothing else (for example "1, 2")`);
         const unknown = named.filter((n) => !drafts.includes(n));
         if (unknown.length > 0) return no("needs_findings", `the question lists findings ${drafts.join(", ")}; ${unknown.join(", ")} is not one of them`);
         pick = { label: rec.label, note: named.join(", "), findings: named };
+      } else if (strayNumbers(q.header, rec.label, note)) {
+        if (q.header.trim() === DISMISS_HEADER) return no("findings_not_asked", `"${rec.label}" takes no finding numbers: recommend the "Fix selected" option if you mean only those, or leave the note out`);
+        dropped.push(`the note ${JSON.stringify(note)} on "${rec.label}" was left out: that option takes no numbers, and the note goes to the run as the owner's own words`);
+        pick = { label: rec.label };
       } else if (note !== "") {
         const p = lineProblem("the recommendation's note", note, MAX_ADVICE_NOTE, 2);
         if (p !== undefined) return no("not_plain", p);
@@ -359,6 +376,7 @@ export function recordManagerAdvice(store: Store, callerSession: number, input: 
   return {
     ok: true,
     recorded: true,
+    ...(dropped.length === 0 ? {} : { dropped_notes: dropped }),
     one_click: advice.one_click.ok ? "offered" : `not offered: ${advice.one_click.why}`,
     ...(advice.one_click.ok ? {} : { hint: "Fix what stops the one-click button and call kernel_card_advise again if it can be fixed; the latest advice is what the owner sees." }),
   };
@@ -468,12 +486,13 @@ export function adviseWakeText(store: Store, c: HeldCard, project: CardProject, 
     `Studio holds card ${c.id} for the owner (${why === "held" ? "held for the owner" : why === "escalated" ? "escalated to the owner" : "the Manager did not answer it"}). You advise; you cannot answer it, and nothing you write is sent to the run. Only the owner decides.`,
     `Your one job: call ${CARD_ADVISE_TOOL} once with approval_id ${c.id}, after reading what you need:`,
     `- summary: at most ${MAX_SUMMARY_SENTENCES} short sentences (under ${MAX_SENTENCE_WORDS} words each) on what happened and what is being decided, in plain words a non-engineer reads in ten seconds. No file names, test ids, row or phase numbers, gate codes, commit ids, commands or tool names: say what each thing means for the owner instead.`,
-    "- questions: one entry per question, in order. options: every option with its label exactly and one plain line (says) on what picking it will do. recommended: the label you would pick, with a note when it takes one (an AUT-DISMISS \"Fix selected\" takes the finding numbers alone, for example \"1, 2\"), or null if you can't tell.",
+    "- questions: one entry per question, in order. options: every option with its label exactly and one plain line (says) on what picking it will do. recommended: the label you would pick, or null if you can't tell. Leave its note out unless the run needs more than the label: if the owner takes your pick, the note goes to the run as the owner's own words.",
     "- reason: one plain line on why that pick.",
     "The kernel refuses text that is not plain and tells you which words broke the rule: say it again in plain words.",
     ...c.questions.flatMap((q, i) => [
       fence(`${c.questions.length === 1 ? "" : `Question ${i + 1}, `}${q.header}: ${q.question}\nOptions: ${q.options.map((o) => (o.description === "" ? o.label : `${o.label} (${o.description})`)).join(" | ")}`),
       `${c.questions.length === 1 ? "The" : `Question ${i + 1}'s`} option labels, to copy exactly: ${q.options.map((o) => JSON.stringify(o.label)).join(", ")}.`,
+      ...q.options.filter((o) => picksFindings(q.header, o.label)).map((o) => `If you recommend it, ${JSON.stringify(o.label)} needs a note of the finding numbers to fix and nothing else, for example "1, 2". No other option takes numbers.`),
       ...(loomwrightPick(q) === undefined ? [] : [`Loomwright marks ${JSON.stringify(loomwrightPick(q))} as its recommendation.`]),
       ...((flagged.get(i) ?? []).length === 0
         ? []
