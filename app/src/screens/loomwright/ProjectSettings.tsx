@@ -33,6 +33,8 @@
 //   Lanes       D175: Loomwright's owner-only `parallel` ("Lanes at once in a new run", `./LaneDefaultSetting.tsx`): Not
 //               set (0) or 2 to 10, read and saved as the path lists are; Loomwright reads it only while Wave PR is
 //               off, so under Wave PR on the picker is off and says why.
+//   Item states D193: whether Studio reads this project's Loomwright item list again by itself after a change
+//               (`./ItemRefreshSetting.tsx`), off until the owner turns it on. Studio's own setting, kept by the kernel.
 //   Overlaps    D80: "When a merge overlaps a live lane": Warn (Loomwright's default), Refuse or Off, and the three
 //               limits of a simple conflict, read with Loomwright's `merge-overlap-policy get` for the project's repo and
 //               saved on the owner's Save through Loomwright's one writer (`merge-overlap-policy set … --owner-command`,
@@ -58,6 +60,7 @@ import { readManager, readManagerAnswers, readOverlapPolicy, readQuestionSetting
 import { timeText } from "./model";
 import { About, Note, SettingList, SettingPanel, SettingRow } from "./parts";
 import { AiRoutingSummaryRow } from "./AiRoutingTab";
+import { ItemRefreshSetting } from "./ItemRefreshSetting";
 import type { TabProps } from "./ProjectTabs";
 import { MergeSetting } from "./MergeSetting";
 import { CleanupSetting } from "./CleanupSetting";
@@ -597,6 +600,7 @@ export function ProjectSettingsTab({ api, workspace, pollMs }: TabProps) {
         <PathListSetting key={`risk_paths:${workspace}`} api={api} workspace={workspace} pollMs={pollMs} listKey="risk_paths" />
         <PathListSetting key={`append_files:${workspace}`} api={api} workspace={workspace} pollMs={pollMs} listKey="append_files" />
         <LaneDefaultSetting key={`lane_default:${workspace}`} api={api} workspace={workspace} pollMs={pollMs} />
+        <ItemRefreshSetting key={`item_refresh:${workspace}`} api={api} workspace={workspace} pollMs={pollMs} />
         <MergeOverlapSettings key={`overlap:${workspace}`} api={api} workspace={workspace} pollMs={pollMs} />
         <AiRoutingSummaryRow key={`routing:${workspace}`} api={api} workspace={workspace} pollMs={pollMs} />
       </SettingList>

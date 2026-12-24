@@ -73,8 +73,15 @@ describe("a run's finished check-off beats a saved board that still says open (p
   });
 
   it("a board state that says more than open still wins", () => {
-    for (const state of ["parked", "in_flight", "pr_open", "conflict", "brief_shipped", "merged_unstamped", "abandoned"]) {
+    for (const state of ["parked", "conflict", "merged_unstamped", "abandoned"]) {
       expect(viewOf([item(P[0], { run_check: "done", status: "done" })], board(state)).items[0]).toMatchObject({ state, settled_by: null });
+    }
+  });
+
+  it("D193: a board that saw it still being built was read before the check-off too", () => {
+    for (const state of ["in_flight", "pr_open", "brief_shipped"]) {
+      expect(viewOf([item(P[0], { run_check: "done", status: "open" })], board(state)).items[0]).toMatchObject({ state: "done", settled_by: "run", board: state, pending: false });
+      expect(viewOf([item(P[0], { run_check: "open", status: "open" })], board(state)).items[0]).toMatchObject({ state, settled_by: null, pending: true });
     }
   });
 

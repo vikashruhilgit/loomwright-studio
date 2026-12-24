@@ -26,11 +26,6 @@
   color: var(--ink);
   font-variant-numeric: tabular-nums;
 }
-.lw-req-source {
-  font-size: var(--type-caption-size);
-  line-height: var(--type-caption-line);
-}
-
 /* A section: a label-sized heading with its count, then hairline rows. */
 .lw-req-section {
   display: flex;
@@ -131,82 +126,83 @@
   display: none;
 }
 
-/* D187: the item table. One row per item: title and path, state, run, PR, lane, actions. In a narrow panel each row
-   stacks: the item, then its known facts with their names, then its actions. */
-.lw-req-filter {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
-  gap: var(--space-2) var(--space-4);
-}
-.lw-req-filter > :first-child {
-  width: 280px;
-  max-width: 100%;
-}
-.lw-req-table-wrap {
+/* D193: a list of items in a box: an optional head, then one row per item with its title, one plain line and its facts
+   on the right. In a narrow panel the facts drop under the text. The Runs tab draws its folder lines the same way. */
+.lw-req-box {
   container-type: inline-size;
+  min-width: 0;
   border: 1px solid var(--hairline);
   border-radius: var(--radius-md);
   background: var(--surface);
   overflow: hidden;
 }
-.lw-req-table {
-  width: 100%;
-  border-collapse: collapse;
-  table-layout: fixed;
+.lw-req-rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
-.lw-req-table th {
+.lw-req-box-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+  min-height: var(--row-height);
   padding: var(--space-2) var(--space-3);
-  font-size: var(--type-label-size);
-  line-height: var(--type-label-line);
-  font-weight: var(--type-label-weight);
-  letter-spacing: var(--type-label-tracking);
-  text-align: left;
-  color: var(--ink-tertiary);
+  background: var(--surface-sunken);
 }
-.lw-req-table th:nth-child(2) {
-  width: 118px;
+.lw-req-box-head > .lw-req-row-side {
+  margin-left: auto;
 }
-.lw-req-table[data-columns="plain"] th:nth-child(2) {
-  width: 220px;
-}
-.lw-req-table[data-columns="all"] th:nth-child(3) {
-  width: 132px;
-}
-.lw-req-table[data-columns="all"] th:nth-child(4) {
-  width: 76px;
-}
-.lw-req-table[data-columns="all"] th:nth-child(5) {
-  width: 64px;
-}
-.lw-req-table th:last-child {
-  width: 158px;
-}
-.lw-req-table td {
-  box-sizing: border-box;
-  padding: var(--space-2) var(--space-3);
-  vertical-align: top;
+.lw-req-box-title {
+  min-width: 0;
+  color: var(--ink);
+  font-weight: var(--type-body-strong-weight);
   overflow-wrap: anywhere;
 }
-.lw-req-item > tr:first-child > td {
+.lw-req-box-head + .lw-req-rows > .lw-req-row:first-child,
+.lw-req-row + .lw-req-row {
   border-top: 1px solid var(--hairline);
 }
-.lw-req-item > .lw-req-panel-row > td {
-  padding: 0;
+.lw-req-row-head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-1) var(--space-4);
+  min-height: var(--row-height);
+  padding: var(--space-2) var(--space-3);
 }
-.lw-req-state {
+.lw-req-row-text {
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
-  gap: var(--space-1);
+  gap: var(--space-0-5);
+  min-width: 0;
+}
+.lw-req-row-side {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-1) var(--space-3);
+}
+.lw-req-why,
+.lw-req-built {
+  max-width: 80ch;
   font-size: var(--type-caption-size);
   line-height: var(--type-caption-line);
+  color: var(--ink-secondary);
+  overflow-wrap: anywhere;
 }
-.lw-req-cell-actions > .lw-req-file-actions {
-  justify-content: flex-end;
+.lw-req-built {
+  color: var(--attention);
+}
+.lw-req-anchor {
+  min-width: 0;
+  scroll-margin-top: calc(var(--control-height) + var(--space-5));
 }
 .lw-req-show-more {
-  align-self: flex-start;
+  width: 100%;
+  padding: var(--space-2) var(--space-3);
+  border-top: 1px solid var(--hairline);
 }
 .lw-req-evidence {
   margin: 0 0 var(--space-3);
@@ -222,53 +218,42 @@
   gap: var(--space-1);
   margin-bottom: var(--space-3);
 }
-@container (max-width: 44rem) {
-  .lw-req-table,
-  .lw-req-table > tbody {
-    display: block;
+@container (max-width: 40rem) {
+  .lw-req-row-head {
+    grid-template-columns: minmax(0, 1fr);
   }
-  .lw-req-table > thead {
-    display: none;
+  .lw-req-row-head > .lw-req-row-side {
+    justify-content: flex-start;
   }
-  .lw-req-item > tr:first-child {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--space-2) var(--space-4);
-    padding: var(--space-3);
-  }
-  .lw-req-item + .lw-req-item > tr:first-child {
-    border-top: 1px solid var(--hairline);
-  }
-  .lw-req-item > tr:first-child > td {
-    border-top: 0;
-    padding: 0;
-  }
-  .lw-req-item > tr:first-child > .lw-req-cell-item {
-    flex: 1 0 100%;
-  }
-  .lw-req-item > tr:first-child > td[data-none] {
-    display: none;
-  }
-  .lw-req-table td[data-label="Run"]::before,
-  .lw-req-table td[data-label="PR"]::before,
-  .lw-req-table td[data-label="Lane"]::before {
-    content: attr(data-label) " ";
-    color: var(--ink-tertiary);
-  }
-  .lw-req-state {
-    flex-direction: row;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--space-2);
-  }
-  .lw-req-item > tr:first-child > .lw-req-cell-actions {
-    margin-left: auto;
-  }
-  .lw-req-panel-row:not([hidden]),
-  .lw-req-panel-row:not([hidden]) > td {
-    display: block;
-  }
+}
+
+/* What the page says about an old or missing item list. */
+.lw-req-band {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-4);
+  padding: var(--space-3);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-md);
+  background: var(--surface-sunken);
+}
+.lw-req-band[data-problem="true"] {
+  border-color: var(--attention);
+  background: var(--attention-soft);
+}
+.lw-req-band > p {
+  flex: 1 1 320px;
+  max-width: 80ch;
+}
+.lw-req-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-8) var(--space-4);
+  text-align: center;
 }
 
 /* Conversations. */

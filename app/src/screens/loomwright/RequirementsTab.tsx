@@ -1,31 +1,40 @@
-// D135, D187: the Loomwright project's Requirements tab, the first and default one. Every requirement item once: its file
-// joined by path to the `/backlog` board's row (state, run, PR, lane; `requirement-items.ts`), under one state filter that
-// starts on the unfinished ones. Then the proposed items, the plan docs and the board's stale runs, the files written in
-// the checkout but not published, and the owner's conversations with Loomwright's `/product-owner`. `?thread=<id>` opens
-// one conversation (`RequirementThread`).
+// D135, D187, D193: the Loomwright project's Requirements tab, the first and default one. Every requirement item once,
+// in one of five groups behind one quick filter (`requirement-groups.ts`): To do (opens first), Drafts to decide, Parked,
+// Done and abandoned, Plans and notes. The Runs tab reads the same list, so both show the same items and counts. Then the
+// owner's conversations with Loomwright's `/product-owner`; `?thread=<id>` opens one (`RequirementThread`).
 //
-// Studio reads and shows; Loomwright owns the format and the state (invariant 4): every state is the board's own word,
-// and with no usable board the files still list and one line says why the states are missing. Every file name, title and
-// board value is untrusted text, rendered as text; a preview is `Markdown`, which never builds a link or sets HTML.
-// "New requirement" and "Discuss" start a kernel-owned session in the owner's name (the kernel refuses a session's
-// start); nothing here writes a file or the meta branch.
-import { useId, useMemo, useState } from "react";
-import type { LoomwrightBacklogPlan, LoomwrightReportState, RequirementFile, RequirementThreadSummary, RequirementsResponse, StudioBridge } from "../../api/contract";
+// Studio reads and shows; Loomwright owns the format and the state (invariant 4). With no usable board, each row stands on
+// the run files and its own file, and one line says so. Every file name, title and board value is untrusted text, rendered
+// as text; a preview is `Markdown`, which never builds a link or sets HTML. "New requirement" and "Discuss" start a
+// kernel-owned session in the owner's name (the kernel refuses a session's start); nothing here writes a file or the meta
+// branch.
+import { type ReactNode, useEffect, useId, useMemo, useState } from "react";
+import type { LoomwrightAutomateRun, LoomwrightBacklogPlan, RequirementFile, RequirementThreadSummary, RequirementsResponse, StudioBridge } from "../../api/contract";
 import { Badge, type BadgeTone } from "../../components/Badge/Badge";
 import { Button } from "../../components/Button/Button";
 import { Icon } from "../../components/icons";
-import { SelectField } from "../../components/Input/Input";
-import { replyProblem, usePolledRead } from "./cockpit-api";
-import { type BacklogView, type StaleRun, agoText, matchesSearch, planView, readBacklog, reportAbsence, reportNamed, searchTerms, staleWords, timeText, uncheckedVersion } from "./model";
-import { NoMatch, Note } from "./parts";
+import { safe } from "../settings/model";
+import { FilterChip } from "../tasks/TasksFilterBar";
+import { readAutomateRuns, refreshWorkspace, replyProblem, usePolledRead } from "./cockpit-api";
+import { type BacklogView, type StaleRun, agoText, boardRuns, matchesSearch, planView, readBacklog, reportAbsence, reportNamed, searchTerms, staleWords, timeText, uncheckedVersion } from "./model";
+import { About, NoMatch, Note } from "./parts";
 import type { TabProps } from "./ProjectTabs";
-import { type ItemContext, ItemTable } from "./RequirementItems";
+import { FoldedBox, ItemBox, type ItemContext, PrLink } from "./RequirementItems";
 import { MAX_REQUIREMENT_TEXT } from "./RequirementPreview";
 import { RequirementThread } from "./RequirementThread";
-import { FILTER_ALL, FILTER_UNSETTLED, type ItemRow, NO_FILES, filterKeeps, filterOptions, itemLists, rowMatches } from "./requirement-items";
+import { useOpenedByLink } from "./RunCard";
+import { ITEM_GROUPS, type ItemGroup, NOTE_KINDS, type SharedItem, byFolder, doneOrder, draftGroups, folderWords, itemCount, itemMatches, noteKind, placed, sharedItems } from "./requirement-groups";
+import { NO_FILES } from "./requirement-items";
 import { readPendingApprovals, readRequirements, startRequirementThread } from "./requirements-api";
-import { workspaceLink } from "./route";
+import { automateRunLink, workspaceLink } from "./route";
+import { useRunReads } from "./run-reads";
+import { type Run, itemsDone, runName } from "./runs-model";
+import "../tasks/tasks.css";
+import "./runs.css";
 import "./requirements.css";
+
+/** The kernel lists unfinished runs first, so this many name every run an item can be in. */
+const RUN_NAMES = 10;
 
 /** A conversation's state in the list, from its last turn and its pending cards. */
 export function threadState(t: RequirementThreadSummary, waiting: boolean): { readonly words: string; readonly tone: BadgeTone } {
@@ -41,31 +50,17 @@ export function threadState(t: RequirementThreadSummary, waiting: boolean): { re
  * board states with the Runs tab's own `planView`: "Plan · 5 of 7 items still to do". Null for any other file,
  * or from a kernel that sends no `plan_items`.
  */
-export function planWords(file: RequirementFile, states: ReadonlyMap<string, string>): string | null {
+export function planWords(file: RequirementFile, states: ReadonlyMap<string, string>, runs?: ReadonlyMap<string, string>): string | null {
   if (file.plan_items === undefined) return null;
   const n = file.plan_items.length;
   if (n === 0) return "Plan · no checklist items";
   const plan: LoomwrightBacklogPlan = { kind: "plan", path: file.path, origin: file.place === "meta" ? "meta" : "checkout", title: file.title, status: null, index: false, items: file.plan_items, runs: [] };
-  const { pending, inRun } = planView(plan, states);
+  const { pending, inRun } = planView(plan, states, runs);
   const items = n === 1 ? "item" : "items";
   // D186: items a running run holds are that run's work: neither still to do nor finished, as the Runs tab says.
   const running = inRun > 0 ? `${inRun} in a running run` : null;
   if (pending === 0) return running === null ? `Plan · nothing left to do (${n} ${items})` : `Plan · ${inRun} of ${n} ${items} in a running run`;
   return `Plan · ${pending} of ${n} ${items} still to do${running === null ? "" : ` · ${running}`}`;
-}
-
-/** D186: when the board behind the states was read, in brackets; a failed refresh's own time is never called the board's. */
-export function boardReadWords(report: Pick<LoomwrightReportState, "finished_at" | "age_seconds" | "stale"> | undefined): string {
-  if (report === undefined || report.finished_at === null) return "";
-  if (report.stale) return ` (an earlier one: ${staleWords(report)})`;
-  return ` (read at ${timeText(report.finished_at)}${report.age_seconds === null ? "" : `, ${agoText(report.age_seconds)}`})`;
-}
-
-/** A list's empty line: the true empty state, or what left it empty: the search, the Show filter, or both. */
-export function emptyWords(list: { readonly total: number; readonly matching: number }, searching: boolean, empty: string, kind: string): string {
-  if (list.total === 0) return empty;
-  if (list.matching === 0 && searching) return `No ${kind} matches this search.`;
-  return searching ? `No ${kind} that matches this search is in this state.` : `No ${kind} is in this state.`;
 }
 
 /** The deep link to a conversation. */
@@ -181,11 +176,6 @@ function boardProblem(project: TabProps["data"], view: BacklogView): string | nu
   return view.kind === "ok" ? null : "This backlog report's shape is not understood, so nothing is shown from it.";
 }
 
-/** The board's own counts, as its report gives them. */
-function boardTotals(view: Extract<BacklogView, { kind: "ok" }>): string {
-  return [`${view.itemCount} items`, `${view.followUp ?? "?"} follow up`, `${view.unknown ?? "?"} unknown`, `${view.staleRuns.length} stale ${view.staleRuns.length === 1 ? "run" : "runs"}`].join(" · ");
-}
-
 function StaleRuns({ runs }: { readonly runs: readonly StaleRun[] }) {
   return (
     <section className="lw-req-section" aria-label="Stale runs">
@@ -211,69 +201,235 @@ function StaleRuns({ runs }: { readonly runs: readonly StaleRun[] }) {
   );
 }
 
-function RequirementsList({ api, workspace, data: project, pollMs, query = "" }: TabProps) {
+/** How old the item list must be before the page says so by itself; until then the age is behind the quiet line. */
+const OLD_LIST_S = 12 * 3600;
+
+/** What the page says about the item list it stands on: that it can't be read, that it is an earlier one, or that it is old. */
+function ListBand({ api, workspace, data: project, problem, reload }: Pick<TabProps, "api" | "workspace" | "data" | "reload"> & { readonly problem: string | null }) {
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState<string | null>(null);
+  const report = reportNamed(project.reports, "backlog");
+  const stale = project.stale_bodies.backlog === true || report?.stale === true;
+  const old = report?.age_seconds != null && report.age_seconds >= OLD_LIST_S;
+  if (problem === null && !stale && !old && failed === null) return null;
+  const again = (): void => {
+    setBusy(true);
+    setFailed(null);
+    void refreshWorkspace(api, workspace, ["backlog"]).then((r) => {
+      setBusy(false);
+      if (r.kind !== "ok") setFailed(replyProblem("POST /loomwright/workspaces/:id/refresh", r));
+      reload();
+    });
+  };
+  return (
+    <div className="lw-req-band" data-problem={problem === null && !stale ? undefined : "true"} data-testid="lw-req-band">
+      <p>
+        {problem !== null ? (
+          <>
+            <strong>{problem}</strong> Each item stands on its own file and the run files, so one whose PR merged outside a run may still show as to do.
+          </>
+        ) : stale ? (
+          <>
+            <strong>{`This is an earlier item list: ${staleWords(report)}.`}</strong> Items finished since then already show as done.
+          </>
+        ) : (
+          <>
+            <strong>{`Item states were read ${agoText(report?.age_seconds ?? 0)}${report?.finished_at == null ? "" : `, at ${timeText(report.finished_at)}`}.`}</strong> Items finished since then already show as done, and new files are listed.
+          </>
+        )}
+        {failed === null ? null : <span className="loomwright-problem">{` Not read: ${failed}.`}</span>}
+      </p>
+      {report?.declared === true ? (
+        <Button size="row" variant="secondary" loading={busy || report.running} onClick={again} data-testid="lw-req-read-again">
+          {problem === null ? "Read again" : "Try again"}
+        </Button>
+      ) : null}
+    </div>
+  );
+}
+
+/** One section of To do: its heading with the count, one line, then its boxes. */
+function Section({ title, count, note, testId, children }: { readonly title: string; readonly count: number; readonly note?: ReactNode; readonly testId: string; readonly children: ReactNode }) {
+  return (
+    <section className="lw-runs-section" aria-label={title} data-testid={testId}>
+      <h3 className="lw-runs-heading">
+        {title} <span className="lw-runs-count">{count}</span>
+      </h3>
+      {note === undefined ? null : <p className="loomwright-quiet">{note}</p>}
+      {children}
+    </section>
+  );
+}
+
+function TodoGroup({ items, runs, ctx, folder }: { readonly items: readonly SharedItem[]; readonly runs: readonly LoomwrightAutomateRun[]; readonly ctx: ItemContext; readonly folder: string | undefined }) {
+  const ready = placed(items, "ready");
+  const blocked = placed(items, "blocked");
+  const inRun = placed(items, "in_run");
+  const linked = useOpenedByLink<HTMLDivElement>(folder !== undefined);
+  const runIds = [...new Set(inRun.map((i) => i.run ?? ""))];
+  return (
+    <>
+      {ready.length === 0 ? null : (
+        <Section title="Ready to start" count={ready.length} note="Not in any run." testId="lw-req-ready">
+          {byFolder(ready).map((g) => (
+            <div key={g.folder} ref={g.folder === folder ? linked : undefined} className="lw-req-anchor" data-testid="lw-req-folder" data-folder={g.folder}>
+              <ItemBox
+                label={folderWords(g.folder)}
+                items={g.items}
+                ctx={ctx}
+                head={
+                  <>
+                    <span className="lw-req-box-title loomwright-mono">{folderWords(g.folder)}</span>
+                    <span className="loomwright-quiet">{itemCount(g.items.length)}</span>
+                  </>
+                }
+              />
+            </div>
+          ))}
+        </Section>
+      )}
+      {blocked.length === 0 ? null : (
+        <Section title="Can't start yet" count={blocked.length} testId="lw-req-blocked">
+          <ItemBox label="Can't start yet" items={blocked} ctx={ctx} />
+        </Section>
+      )}
+      {inRun.length === 0 ? null : (
+        <Section title="In a run" count={inRun.length} testId="lw-req-in-run">
+          {runIds.map((id) => {
+            const run = runs.find((r): r is Run => r.kind === "run" && r.run_id === id);
+            return (
+              <ItemBox
+                key={id}
+                label={`In run ${id}`}
+                items={inRun.filter((i) => (i.run ?? "") === id)}
+                ctx={ctx}
+                head={
+                  <>
+                    <span className="lw-req-box-title">{run === undefined ? safe(id) : runName(run)}</span>
+                    <span className="lw-req-row-side">
+                      {run === undefined ? null : <span className="loomwright-quiet">{itemsDone(run)}</span>}
+                      <a className="loomwright-link" href={automateRunLink(ctx.workspace, id)}>
+                        See the run
+                      </a>
+                    </span>
+                  </>
+                }
+              />
+            );
+          })}
+        </Section>
+      )}
+    </>
+  );
+}
+
+function DraftsGroup({ items, ctx, searching }: { readonly items: readonly SharedItem[]; readonly ctx: ItemContext; readonly searching: boolean }) {
+  return (
+    <>
+      <p className="loomwright-quiet">Findings from finished reviews, and ideas nobody has decided on. None of them runs until it is a requirement.</p>
+      {draftGroups(items).map((g, i) => (
+        <FoldedBox
+          key={`${g.id}:${String(searching)}`}
+          label={g.title}
+          title={safe(g.title)}
+          note={
+            <>
+              {g.pr === null ? null : <PrLink api={ctx.api} repo={ctx.repo} pr={g.pr} />}
+              <span className="loomwright-quiet">{`${g.items.length} ${g.items.length === 1 ? "draft" : "drafts"}`}</span>
+            </>
+          }
+          items={g.items}
+          ctx={ctx}
+          open={i === 0 || searching}
+        />
+      ))}
+    </>
+  );
+}
+
+function NotesGroup({ items, ctx, searching, stale }: { readonly items: readonly SharedItem[]; readonly ctx: ItemContext; readonly searching: boolean; readonly stale: readonly StaleRun[] }) {
+  return (
+    <>
+      <p className="loomwright-quiet">Read only, and never counted as work.</p>
+      {NOTE_KINDS.map((k) => {
+        const of = items.filter((i) => noteKind(i) === k.id);
+        return of.length === 0 ? null : <FoldedBox key={`${k.id}:${String(searching)}`} label={k.label} title={k.label} note={<span className="loomwright-quiet">{of.length}</span>} items={of} ctx={ctx} open={searching} />;
+      })}
+      {stale.length === 0 || searching ? null : <StaleRuns runs={stale} />}
+    </>
+  );
+}
+
+const EMPTY: Readonly<Record<Exclude<ItemGroup, "todo">, string>> = { drafts: "No draft waits for a decision.", parked: "Nothing is parked.", done: "Nothing is done or abandoned yet.", notes: "No plan doc or note." };
+
+const isGroup = (v: string | undefined): v is ItemGroup => ITEM_GROUPS.some((g) => g.id === v);
+
+/** What the quiet line under the filter holds: where the files and states come from. */
+function AboutList({ project, view }: { readonly project: TabProps["data"]; readonly view: RequirementsResponse | undefined }) {
+  const report = reportNamed(project.reports, "backlog");
+  const where = view === undefined ? null : view.meta === null ? "this checkout's .supervisor/requirements" : `${view.meta.branch}${view.meta.freshness?.fetched_at == null ? "" : `, fetched ${timeText(view.meta.freshness.fetched_at)}`}, and this checkout`;
+  const read = report === undefined || report.finished_at === null || report.stale || report.age_seconds === null || report.age_seconds >= OLD_LIST_S ? null : agoText(report.age_seconds);
+  return (
+    <About label={read === null ? "About this list" : `About this list: item states read ${read}`} testId="lw-req-about">
+      {where === null ? null : <p>{`The files are read from ${where}.`}</p>}
+      <p>An item's state is Loomwright's own: its saved item list, plus what runs and the items' own files say since. An item in a run is that run's until the run finishes it.</p>
+      <p>"Looks already built" is a warning, not a state: a merged PR says it builds the item, or Loomwright lists a possible match. Loomwright's /backlog --verify settles it.</p>
+      <p>
+        Studio can read the item list again by itself after a change.{" "}
+        <a className="loomwright-link" href={workspaceLink(project.workspace_id, "run-settings")}>
+          Turn that on in Run settings
+        </a>
+      </p>
+    </About>
+  );
+}
+
+function RequirementsList({ api, workspace, data: project, args, pollMs, reload, query = "" }: TabProps) {
   const polled = usePolledRead(`requirements:${workspace}`, () => readRequirements(api, workspace), (b) => b.threads.some((t) => t.last_turn === "running"), pollMs);
   const approvals = usePolledRead(`requirements-cards:${workspace}`, () => readPendingApprovals(api), () => polled.read.lastOk?.threads.some((t) => t.last_turn === "running") === true, pollMs);
+  const runReads = useRunReads(api, workspace, project.path, pollMs);
+  const runsRead = usePolledRead(`requirements-runs:${workspace}`, () => readAutomateRuns(api, workspace, 0, RUN_NAMES), () => runReads.reads.lanes.some((l) => !l.settled), pollMs);
   const [form, setForm] = useState<{ readonly refines: RequirementFile | null } | null>(null);
-  const [picked, setPicked] = useState(FILTER_UNSETTLED);
-  // The Proposed fold: the owner's own click, else open only when every row on show is in it.
-  const [proposedPick, setProposedPick] = useState<boolean | null>(null);
+  const [group, setGroup] = useState<ItemGroup>(isGroup(args.show) ? args.show : "todo");
+  useEffect(() => {
+    if (isGroup(args.show)) setGroup(args.show);
+    else if (args.folder !== undefined) setGroup("todo");
+  }, [args.show, args.folder]);
   const body = project.bodies.backlog;
   const data: RequirementsResponse | undefined = polled.read.lastOk;
   const board = useMemo(() => readBacklog(body), [body]);
   const problem = boardProblem(project, board);
   const boardOk = problem === null && board.kind === "ok" ? board : null;
-  const lists = useMemo(() => itemLists(data ?? NO_FILES, boardOk), [data, boardOk]);
+  const { lanes } = runReads.reads;
+  const shared = useMemo(() => sharedItems(data ?? NO_FILES, boardOk, lanes), [data, boardOk, lanes]);
   const latest = polled.read.latest;
-  // The files' first read is on its way: rows would say "no file" of every item, so none is drawn yet.
-  if (data === undefined && (latest === undefined || latest.kind === "ok")) return <Note testId="lw-req-state">Reading the project's requirements…</Note>;
+  // Until the files and the lanes have been read once, a row could only guess where its item stands, so none is drawn.
+  if (!runReads.landed || (data === undefined && (latest === undefined || latest.kind === "ok"))) return <Note testId="lw-req-state">Reading the project's requirements…</Note>;
   const filesProblem = data === undefined && latest !== undefined && latest.kind !== "ok" ? replyProblem("GET /loomwright/workspaces/:id/requirements", latest) : null;
 
-  const report = reportNamed(project.reports, "backlog");
   const waiting = waitingSessions(approvals.read.lastOk?.approvals);
   const terms = searchTerms(query);
   const searching = terms.length > 0;
-  const filterable = boardOk === null ? [] : [...lists.requirements, ...lists.proposed];
-  const options = filterOptions(filterable, filterable.filter((r) => rowMatches(terms, r)));
-  // A state that left the board takes its option with it: the filter is then the default again.
-  const filter = boardOk === null ? FILTER_ALL : options.some((o) => o.value === picked) ? picked : FILTER_UNSETTLED;
-  const narrowed = (rows: readonly ItemRow[]) => {
-    const matching = rows.filter((r) => rowMatches(terms, r));
-    return { total: rows.length, matching: matching.length, rows: matching.filter((r) => filterKeeps(filter, r)) };
-  };
-  const requirements = narrowed(lists.requirements);
-  const proposed = narrowed(lists.proposed);
-  // Not published and Plans are not filtered by state: one waits to be published whatever its state, the other has none.
-  const drafts = lists.drafts.filter((r) => rowMatches(terms, r));
-  const plans = lists.plans.filter((r) => rowMatches(terms, r));
-  const allThreads = data?.threads ?? [];
-  const threads = allThreads.filter((t) => matchesSearch(terms, t.title, t.refines));
+  const matching = shared.all.filter((i) => itemMatches(terms, i));
+  const of = (g: ItemGroup): readonly SharedItem[] => matching.filter((i) => i.group === g);
+  const items = of(group);
+  const threads = (data?.threads ?? []).filter((t) => matchesSearch(terms, t.title, t.refines));
   const open = threads.filter((t) => t.status === "open");
   const closed = threads.filter((t) => t.status === "closed");
-  const discuss = (file: RequirementFile): void => setForm({ refines: file });
-  const nothing = searching && requirements.matching + proposed.matching + drafts.length + plans.length + threads.length === 0;
-  const hiddenMatches = searching ? requirements.matching + proposed.matching - requirements.rows.length - proposed.rows.length : 0;
-  const proposedOpen = proposedPick ?? (requirements.rows.length === 0 && proposed.rows.length > 0);
-  const pick = (value: string): void => {
-    setPicked(value);
-    setProposedPick(null);
-  };
+  const nothing = searching && matching.length + threads.length === 0;
+  const elsewhere = searching && items.length === 0 ? ITEM_GROUPS.filter((g) => g.id !== group && of(g.id).length > 0) : [];
   const states = new Map(boardOk === null ? [] : boardOk.groups.flatMap((g) => g.items.map((i): [string, string] => [i.key, i.state])));
-  const ctx: ItemContext = { api, workspace, repo: project.repo, boardRead: boardOk !== null, filesRead: data !== undefined, planCount: (f) => planWords(f, states) };
-  const withDiscuss: ItemContext = { ...ctx, onDiscuss: discuss };
-  const where = data === undefined ? null : data.meta === null ? "this checkout's .supervisor/requirements (not in branch mode)" : `${data.meta.branch}${data.meta.freshness?.fetched_at == null ? "" : `, fetched ${timeText(data.meta.freshness.fetched_at)}`}`;
-  const changed = data === undefined ? 0 : data.drafts.length - lists.drafts.length;
+  const runs = boardRuns(body);
+  const ctx: ItemContext = { api, workspace, repo: project.repo, lanes, onDiscuss: (file) => setForm({ refines: file }), planCount: (f) => planWords(f, states, runs) };
+  const plain: ItemContext = { ...ctx, onDiscuss: undefined };
+  const drafts = shared.all.filter((i) => i.group === "drafts").length;
   return (
-    <div className="loomwright-area lw-req" data-testid="lw-req">
+    <div className="lw-runs lw-req" data-testid="lw-req">
       <div className="lw-req-head">
-        <div className="lw-req-head-text">
-          {data === undefined ? null : (
-            <p className="lw-req-summary" data-testid="lw-req-summary">
-              {[`${data.requirements.length} ${data.requirements.length === 1 ? "requirement" : "requirements"}`, `${lists.drafts.length} not published`, ...(changed === 0 ? [] : [`${changed} changed here`]), `${data.proposed.length} proposed`].join(" · ")}
-            </p>
-          )}
-          {boardOk === null ? null : <p className="loomwright-quiet lw-req-source" data-testid="lw-req-totals">{`On the board: ${boardTotals(boardOk)}.`}</p>}
-          <p className="loomwright-quiet lw-req-source">{[where === null ? null : `Read from ${where}.`, boardOk === null ? null : `States, runs, PRs and lanes are the /backlog board's${boardReadWords(report)}.`].filter((w) => w !== null).join(" ")}</p>
+        <div className="tasks-chips" role="group" aria-label="Filter requirements" data-testid="lw-req-filter">
+          {ITEM_GROUPS.map((g) => (
+            <FilterChip key={g.id} group="state" pressed={group === g.id} label={g.label} count={of(g.id).length} testId={`lw-req-filter-${g.id}`} onPress={() => setGroup(g.id)} />
+          ))}
         </div>
         {form === null ? (
           <Button variant="primary" onClick={() => setForm({ refines: null })} data-testid="lw-req-new-open">
@@ -281,13 +437,14 @@ function RequirementsList({ api, workspace, data: project, pollMs, query = "" }:
           </Button>
         ) : null}
       </div>
+      <AboutList project={project} view={data} />
       {filesProblem === null ? null : (
         <p className="loomwright-problem" data-testid="lw-req-state">
-          {`The requirements can't be read: ${filesProblem}.${boardOk === null ? "" : " Only the board's rows are listed."}`}
+          {`The requirement files can't be read: ${filesProblem}.${boardOk === null ? "" : " Only the items in Loomwright's list are shown."}`}
         </p>
       )}
-      {problem === null ? null : <Note testId="lw-req-board-absent">{`${problem} So this tab shows no states, runs, PRs or lanes.`}</Note>}
-      {boardOk !== null && (project.stale_bodies.backlog === true || report?.stale === true) ? <Note testId="lw-req-board-stale">{`Stale: ${staleWords(report)}; this is an earlier good result.`}</Note> : null}
+      <ListBand api={api} workspace={workspace} data={project} problem={problem} reload={reload} />
+      {runReads.problem === null ? null : <Note testId="lw-req-reads-problem">{runReads.problem}</Note>}
       {data?.meta?.error == null ? null : <p className="loomwright-problem">{`The meta branch ${data.meta.branch} can't be read (${data.meta.error}), so only this checkout's files are listed.`}</p>}
       {data === undefined || data.checkout_error === null ? null : <p className="loomwright-problem">{`This checkout's requirement folder can't be read (${data.checkout_error}).`}</p>}
       {data?.truncated === true ? <Note>The checkout holds more requirement files than Studio lists; some are left out.</Note> : null}
@@ -311,11 +468,13 @@ function RequirementsList({ api, workspace, data: project, pollMs, query = "" }:
             Conversations
             <span className="lw-req-count">{open.length}</span>
           </h3>
-          <ul className="lw-req-threads">
-            {open.map((t) => (
-              <ThreadRow key={t.id} workspace={workspace} thread={t} waiting={t.session_ids.some((s) => waiting.has(s))} />
-            ))}
-          </ul>
+          {open.length === 0 ? null : (
+            <ul className="lw-req-threads">
+              {open.map((t) => (
+                <ThreadRow key={t.id} workspace={workspace} thread={t} waiting={t.session_ids.some((s) => waiting.has(s))} />
+              ))}
+            </ul>
+          )}
           {closed.length === 0 ? null : (
             <details className="lw-req-more">
               <summary>{`${closed.length} closed`}</summary>
@@ -328,59 +487,46 @@ function RequirementsList({ api, workspace, data: project, pollMs, query = "" }:
           )}
         </section>
       )}
-      {data === undefined || data.meta === null ? null : (
-        <ItemTable
-          label="Not published"
-          rows={drafts}
-          total={lists.drafts.length}
-          empty={emptyWords({ total: lists.drafts.length, matching: drafts.length }, searching, "No new file waits to be published.", "draft")}
-          ctx={withDiscuss}
-        />
-      )}
-      {boardOk === null ? null : (
-        <div className="lw-req-filter">
-          <SelectField label="Show, in Requirements and Proposed" value={filter} onChange={(e) => pick(e.target.value)} data-testid="lw-req-filter">
-            {options.map((o) => (
-              <option key={o.value} value={o.value}>
-                {o.label}
-              </option>
-            ))}
-          </SelectField>
-          {hiddenMatches === 0 ? null : (
-            <p className="loomwright-note" data-testid="lw-req-hidden-matches">
-              {`${hiddenMatches} more ${hiddenMatches === 1 ? "item matches" : "items match"} in other states. `}
-              <button type="button" className="loomwright-link" onClick={() => pick(FILTER_ALL)}>
-                Show every item
+      <p className="loomwright-sr-only" role="status" data-testid="lw-req-status">
+        {`${items.length} listed under ${ITEM_GROUPS.find((g) => g.id === group)?.label ?? ""}`}
+      </p>
+      {items.length > 0 ? (
+        group === "todo" ? (
+          <TodoGroup items={items} runs={runsRead.read.lastOk?.runs ?? []} ctx={ctx} folder={args.folder} />
+        ) : group === "drafts" ? (
+          <DraftsGroup items={items} ctx={ctx} searching={searching} />
+        ) : group === "notes" ? (
+          <NotesGroup items={items} ctx={plain} searching={searching} stale={boardOk?.staleRuns ?? []} />
+        ) : (
+          <ItemBox key={group} label={group === "parked" ? "Parked" : "Done and abandoned"} items={group === "done" ? doneOrder(items) : items} ctx={ctx} />
+        )
+      ) : nothing ? null : searching ? (
+        <p className="loomwright-note" data-testid="lw-req-none">
+          {`Nothing here matches "${safe(query.trim())}".`}
+          {elsewhere.map((g) => (
+            <span key={g.id}>
+              {" "}
+              <button type="button" className="loomwright-link" onClick={() => setGroup(g.id)}>
+                {`${of(g.id).length} under ${g.label}`}
               </button>
-            </p>
+            </span>
+          ))}
+        </p>
+      ) : group !== "todo" ? (
+        <p className="loomwright-quiet" data-testid="lw-req-none">
+          {EMPTY[group]}
+        </p>
+      ) : (
+        <div className="lw-req-empty" data-testid="lw-req-none">
+          <h3 className="lw-runs-heading">Nothing to do</h3>
+          <p className="loomwright-quiet">{shared.all.length === 0 ? "This project has no requirement yet." : `Every requirement is done, abandoned or parked.${drafts === 0 ? "" : ` ${drafts} ${drafts === 1 ? "draft" : "drafts"} from earlier reviews still ${drafts === 1 ? "waits" : "wait"} for a decision.`}`}</p>
+          {drafts === 0 ? null : (
+            <Button variant="secondary" onClick={() => setGroup("drafts")}>
+              Look at the drafts
+            </Button>
           )}
         </div>
       )}
-      <ItemTable
-        key={`requirements:${filter}`}
-        label="Requirements"
-        rows={requirements.rows}
-        total={requirements.total}
-        empty={emptyWords(requirements, searching, data === undefined ? "No requirement is listed." : data.meta === null ? "This checkout has no requirement files yet." : `${data.meta.branch} has no requirement files yet.`, "requirement")}
-        ctx={withDiscuss}
-      />
-      <details className="lw-req-more" data-testid="lw-req-proposed" open={proposedOpen}>
-        <summary
-          onClick={(e) => {
-            // The fold is React's (`proposedOpen`), so the native toggle is stopped; Enter and Space click too.
-            e.preventDefault();
-            setProposedPick(!proposedOpen);
-          }}
-        >
-          {`Proposed (${proposed.rows.length === proposed.total ? proposed.total : `${proposed.rows.length} of ${proposed.total}`})`}
-        </summary>
-        <ItemTable key={`proposed:${filter}`} label="Proposed" rows={proposed.rows} total={proposed.total} empty={emptyWords(proposed, searching, "No proposed items.", "proposed item")} ctx={withDiscuss} />
-      </details>
-      <details className="lw-req-more" data-testid="lw-req-plans">
-        <summary>{`Plans (${plans.length})`}</summary>
-        <ItemTable label="Plans" rows={plans} total={lists.plans.length} empty={emptyWords({ total: lists.plans.length, matching: plans.length }, searching, "No plan docs.", "plan doc")} plain ctx={ctx} />
-      </details>
-      {boardOk === null ? null : <StaleRuns runs={boardOk.staleRuns} />}
     </div>
   );
 }

@@ -7,6 +7,7 @@
 // Nothing here decides policy: a mode, a start's outcome and single drain are the kernel's answers, shown as given.
 import { useCallback, useEffect, useRef, useState } from "react";
 import type {
+  ItemRefreshResponse,
   AiRoutingResponse,
   DetectResponse,
   ApiRequest,
@@ -112,6 +113,10 @@ export const readWorkspace = (api: StudioBridge, id: number): Promise<Reply<Loom
 
 export const refreshWorkspace = (api: StudioBridge, id: number, reports?: readonly string[]): Promise<Reply<LoomwrightRefreshResponse>> =>
   send(api, { method: "POST", path: "/loomwright/workspaces/:id/refresh", params: { id }, body: reports === undefined ? {} : { reports } });
+
+/** D193: whether this project's item list is read again by itself, and the owner's switch for it. */
+export const readItemRefresh = (api: StudioBridge, id: number): Promise<Reply<ItemRefreshResponse>> => send(api, { method: "GET", path: "/loomwright/workspaces/:id/item-refresh", params: { id } });
+export const setItemRefresh = (api: StudioBridge, id: number, on: boolean): Promise<Reply<ItemRefreshResponse>> => send(api, { method: "PUT", path: "/loomwright/workspaces/:id/item-refresh", params: { id }, body: { on } });
 
 /** The owner's Catch up: adopt this install's unchanged pin scripts, then refresh every project on it. */
 export const catchUpWorkspace = (api: StudioBridge, id: number): Promise<Reply<LoomwrightCatchUpResponse>> =>

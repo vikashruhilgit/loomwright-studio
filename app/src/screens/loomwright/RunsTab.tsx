@@ -11,14 +11,12 @@
 // say so in the open. What is only background (what Start does in this mode, what the badges mean, how old the board
 // is, which meta commit was read) sits behind one quiet line.
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { LoomwrightAutomateRun, LoomwrightAutomateRunsResponse, RunQueueResponse } from "../../api/contract";
+import type { LoomwrightAutomateRun, LoomwrightAutomateRunsResponse } from "../../api/contract";
 import { Badge } from "../../components/Badge/Badge";
 import { Button } from "../../components/Button/Button";
 import { CopyButton } from "../../components/CopyValue/CopyValue";
 import { useResource } from "../../store/react";
-import type { Reply } from "../schedules/model";
 import { safe } from "../settings/model";
-import { readPausedRuns } from "../tasks/ParkedRunCard";
 import { FilterChip } from "../tasks/TasksFilterBar";
 import { FinishedRow, Pager } from "./FinishedRuns";
 import { StartNote, useStartContext } from "./PageStart";
@@ -27,60 +25,53 @@ import { PlanRow } from "./PlanRows";
 import type { TabProps } from "./ProjectTabs";
 import { RunCard } from "./RunCard";
 import { StudioActions, lastActionRuns } from "./StudioActions";
-import { readAutomateRuns, readLanes, readRunQueue, replyProblem, usePolledRead } from "./cockpit-api";
-import { agoText, boardAgeWords, boardStates, laneOfRunId, matchesSearch, planView, reportNamed, runningView, searchTerms } from "./model";
+import { readAutomateRuns, replyProblem, usePolledRead } from "./cockpit-api";
+import { agoText, boardAgeWords, boardRuns, boardStates, laneOfRunId, matchesSearch, planView, readBacklog, reportNamed, runningView, searchTerms } from "./model";
 import { About, Chevron, NoMatch, Note } from "./parts";
 import { planRunState } from "./planRun";
-import type { PlanRunReads } from "./planRun";
-import { lanesLink, workspaceLink } from "./route";
+import { useRunReads } from "./run-reads";
+import type { ItemContext } from "./RequirementItems";
+import { type SharedItem, byFolder, folderWords, itemCount, itemMatches, itemTitle, placed as placedItems, sharedItems } from "./requirement-groups";
+import { NO_FILES } from "./requirement-items";
+import { readRequirements } from "./requirements-api";
+import { lanesLink, requirementsFolderLink, workspaceLink } from "./route";
 import { AUTOMATE_RUNS_PAGE, PLAN_BADGE_LEGEND, RUN_FILTERS, SEARCH_DEBOUNCE_MS, cardRunning, cardsFor, metaWords, placePlans, restWords, runCards, runUnfinished } from "./runs-model";
 import type { PlanRowView, RunFilter } from "./runs-model";
 import "../tasks/tasks.css";
 import "./runs.css";
 
 const RUNS_ROUTE = "GET /loomwright/workspaces/:id/automate-runs";
-const NO_READS: PlanRunReads = { paused: [], lanes: [], running: null, known: false };
-
-interface RunReads {
-  readonly reads: PlanRunReads;
-  readonly queue: RunQueueResponse | undefined;
-  /** Reads that failed, in words; the cards then show what the others said. */
-  readonly problem: string | null;
-}
-
-/**
- * What this checkout's runs are doing now: which are parked (`GET /automate/paused-runs`), their lanes and the running
- * session. Read again while any run is unfinished.
- */
-function useRunReads(api: TabProps["api"], workspace: number, checkout: string, pollMs: number): RunReads & { readonly reload: () => void } {
-  const { read, reload } = usePolledRead(
-    `plan-run-reads:${workspace}`,
-    async (): Promise<Reply<RunReads>> => {
-      const [paused, lanes, queue] = await Promise.all([readPausedRuns(api), readLanes(api, workspace), readRunQueue(api)]);
-      const failed = [paused.ok ? null : "which runs are parked", lanes.kind === "ok" ? null : "the lanes"].filter((w): w is string => w !== null);
-      return {
-        kind: "ok",
-        status: 200,
-        body: {
-          reads: {
-            paused: paused.ok ? paused.body.runs.filter((r) => r.checkout === checkout) : [],
-            lanes: lanes.kind === "ok" ? lanes.body.runs : [],
-            running: queue.kind === "ok" ? (queue.body.checkouts.find((c) => c.checkout === checkout)?.running ?? null) : null,
-            known: paused.ok,
-          },
-          queue: queue.kind === "ok" ? queue.body : undefined,
-          problem: failed.length === 0 ? null : `Studio can't read ${failed.join(" or ")} right now, so a run's card may be missing what it waits for.`,
-        },
-      };
-    },
-    (body) => body.reads.paused.length > 0 || body.reads.running !== null || body.reads.lanes.some((l) => !l.settled) || (body.queue?.queued.length ?? 0) > 0,
-    pollMs,
-  );
-  return { reads: read.lastOk?.reads ?? NO_READS, queue: read.lastOk?.queue, problem: read.lastOk?.problem ?? null, reload };
-}
-
 /** What Start does in this mode, in a few words; the whole sentence is behind the line that shows it. */
 const START_WORDS = { ask: "Start asks for your approval first", manual: "Start queues the run at once", auto: "Start queues the run at once" } as const;
+
+/** D193: items by folder, one line each; choosing and starting them is on Requirements. */
+function FolderLines({ workspace, items, link, label }: { readonly workspace: number; readonly items: readonly SharedItem[]; readonly link: string; readonly label: string }) {
+  return (
+    <ul className="lw-req-box lw-req-rows" aria-label={label}>
+      {byFolder(items).map((g) => {
+        const only = g.items.length === 1 ? (g.items[0] as SharedItem) : undefined;
+        const built = g.items.filter((i) => i.built !== null).length;
+        return (
+          <li key={g.folder} className="lw-req-row" data-testid="loomwright-runs-folder" data-folder={g.folder} data-items={g.items.length}>
+            <div className="lw-req-row-head">
+              <div className="lw-req-row-text">
+                <span className="lw-req-box-title loomwright-mono">{folderWords(g.folder)}</span>
+                <span className="lw-req-why">{only === undefined ? itemCount(g.items.length) : safe(itemTitle(only))}</span>
+                {only?.why == null ? null : <span className="lw-req-why">{only.why}</span>}
+              </div>
+              <div className="lw-req-row-side">
+                {built === 0 ? null : <Badge tone="attention">{only !== undefined ? "Looks already built" : `${built} ${built === 1 ? "looks" : "look"} already built`}</Badge>}
+                <a className="loomwright-link" href={requirementsFolderLink(workspace, g.folder)} aria-label={`${link} in ${folderWords(g.folder)}`}>
+                  {link}
+                </a>
+              </div>
+            </div>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
 
 const isRow = (r: LoomwrightAutomateRun, id: string): boolean => r.run_id === id || (r.kind === "run" && (r.lane_runs ?? []).some((l) => l.run_id === id));
 
@@ -94,6 +85,8 @@ export function RunsTab({ api, workspace, data, args, pollMs, query = "" }: TabP
   const { reads } = runReads;
   const approvals = useResource("approvals", api)?.data?.approvals;
   const startBase = useStartContext(api, workspace, data, pollMs);
+  // D193: the same files Requirements reads, so both tabs stand on one list.
+  const filesRead = usePolledRead(`requirements:${workspace}`, () => readRequirements(api, workspace), () => false, pollMs);
 
   // The kernel searches every run, so the query goes to it once typing pauses; a new search starts at page one.
   const [searched, setSearched] = useState(query.trim());
@@ -134,7 +127,7 @@ export function RunsTab({ api, workspace, data, args, pollMs, query = "" }: TabP
   const linkRead = usePolledRead(onPage ? "" : `run:${workspace}:${wanted}`, () => readAutomateRuns(api, workspace, 0, AUTOMATE_RUNS_PAGE, wanted ?? ""), () => false, pollMs);
 
   // 28r: a Refresh reads the workspace again once its meta fetch landed; read the runs again then too.
-  const reloads = [headRead.reload, tailRead.reload, runReads.reload];
+  const reloads = [headRead.reload, tailRead.reload, runReads.reload, filesRead.reload];
   const reloadAll = useRef(reloads);
   reloadAll.current = reloads;
   const seenData = useRef(data);
@@ -160,12 +153,26 @@ export function RunsTab({ api, workspace, data, args, pollMs, query = "" }: TabP
   const board = data.bodies.backlog;
   const report = reportNamed(data.reports, "backlog");
   const states = useMemo(() => boardStates(board), [board]);
+  const stateRuns = useMemo(() => boardRuns(board), [board]);
+  const files = filesRead.read.lastOk;
+  const { lanes } = reads;
+  const shared = useMemo(() => {
+    const view = readBacklog(board);
+    return sharedItems(files ?? NO_FILES, view.kind === "ok" ? view : null, lanes);
+  }, [files, board, lanes]);
+  // Until the files and the lanes have been read once, a count would only be a guess.
+  const itemsKnown = runReads.landed && files !== undefined;
+  const items = itemsKnown ? shared.all.filter((i) => itemMatches(terms, i)) : [];
+  const readyItems = placedItems(items, "ready");
+  const blockedItems = placedItems(items, "blocked");
+  const itemCtx: ItemContext = { api, workspace, repo: data.repo, lanes };
+  const filesProblem = files === undefined && filesRead.read.latest !== undefined && filesRead.read.latest.kind !== "ok" ? replyProblem("GET /loomwright/workspaces/:id/requirements", filesRead.read.latest) : null;
   // A `plan=` link narrows the plans to the one it names until the owner types a search.
   const planTerms = searching ? terms : searchTerms(args.plan ?? "");
   const narrowed = planTerms.length > 0;
   // The plans don't depend on the search, so a search whose read failed still lists them.
   const planDocs = head?.plans ?? earlier?.plans ?? [];
-  const planRows: readonly PlanRowView[] = planDocs.map((plan) => ({ plan, view: planView(plan, states), state: planRunState(plan, reads) }));
+  const planRows: readonly PlanRowView[] = planDocs.map((plan) => ({ plan, view: planView(plan, states, stateRuns), state: planRunState(plan, reads) }));
   const placed = placePlans(planRows, cardIds);
   const matches = (v: PlanRowView): boolean => matchesSearch(planTerms, v.plan.path, v.plan.title, ...v.plan.items.map((i) => i.path));
   const ready = placed.ready.filter(matches);
@@ -180,10 +187,11 @@ export function RunsTab({ api, workspace, data, args, pollMs, query = "" }: TabP
   const linkedRun = onPage ? undefined : linkRead.read.lastOk?.runs.find((r) => isRow(r, wanted ?? ""));
 
   const counts: Readonly<Record<RunFilter, number>> = {
-    all: cards.length + liveIds.length + ready.length + doneTotal,
+    all: cards.length + liveIds.length + readyItems.length + blockedItems.length + ready.length + doneTotal,
     needs: cardsFor("needs", cards).length,
     running: cards.filter(cardRunning).length + liveIds.length,
-    ready: ready.length,
+    ready: readyItems.length,
+    blocked: blockedItems.length,
     done: doneTotal,
   };
   const filterLabel = RUN_FILTERS.find((f) => f.id === filter)?.label ?? "";
@@ -208,13 +216,13 @@ export function RunsTab({ api, workspace, data, args, pollMs, query = "" }: TabP
     boardAge !== null && report !== undefined && !report.stale && report.age_seconds !== null ? `item states read ${agoText(report.age_seconds)}` : null,
   ].filter((w): w is string => w !== null);
 
-  const liveSection = shownCards.length > 0 || (shows("running") && (liveIds.length > 0 || sessions.length > 0 || live.problem !== null)) || (!searching && filter !== "ready" && filter !== "done");
+  const liveSection = shownCards.length > 0 || (shows("running") && (liveIds.length > 0 || sessions.length > 0 || live.problem !== null)) || (!searching && filter !== "ready" && filter !== "blocked" && filter !== "done");
   return (
     <div className="lw-runs" data-testid="loomwright-runs" aria-busy={settling || undefined}>
       {head === undefined ? null : (
         <div className="tasks-chips" role="group" aria-label="Filter runs" data-testid="loomwright-runs-filter">
           {RUN_FILTERS.map((f) => (
-            <FilterChip key={f.id} group="state" pressed={filter === f.id} label={f.label} count={counts[f.id]} alert={f.id === "needs"} testId={`loomwright-runs-filter-${f.id}`} onPress={() => setFilter(f.id)} />
+            <FilterChip key={f.id} group="state" pressed={filter === f.id} label={f.label} {...(f.id === "all" || (!itemsKnown && (f.id === "ready" || f.id === "blocked")) ? {} : { count: counts[f.id] })} alert={f.id === "needs"} testId={`loomwright-runs-filter-${f.id}`} onPress={() => setFilter(f.id)} />
           ))}
         </div>
       )}
@@ -259,7 +267,7 @@ export function RunsTab({ api, workspace, data, args, pollMs, query = "" }: TabP
               {shownCards.map((card) => {
                 const id = openId(card.run);
                 const plan = placed.onCard.find((p) => p.state.kind !== "start" && p.state.runId === card.run.run_id);
-                return <RunCard key={card.run.run_id} api={api} workspace={workspace} pollMs={pollMs} card={card} plan={plan} reads={reads} open={opened.has(id)} toggle={toggle(id)} linked={id === wanted} />;
+                return <RunCard key={card.run.run_id} api={api} workspace={workspace} pollMs={pollMs} card={card} plan={plan} reads={reads} items={itemsKnown ? shared.all.filter((i) => i.place === "in_run" && i.run === card.run.run_id) : []} itemCtx={itemCtx} open={opened.has(id)} toggle={toggle(id)} linked={id === wanted} />;
               })}
             </ul>
           )}
@@ -299,11 +307,47 @@ export function RunsTab({ api, workspace, data, args, pollMs, query = "" }: TabP
         </section>
       )}
 
-      {!shows("ready") || (head === undefined && planDocs.length === 0) || (searching && ready.length + rest.length === 0) ? null : (
-        <section className="lw-runs-section" aria-label="Ready to start" data-testid="loomwright-backlogs">
+      {!shows("ready") || (searching && readyItems.length === 0) ? null : (
+        <section className="lw-runs-section" aria-label="Ready to start" data-testid="loomwright-runs-ready">
           <h3 className="lw-runs-heading">
-            Ready to start <span className="lw-runs-count">{ready.length}</span>
+            Ready to start {itemsKnown ? <span className="lw-runs-count">{readyItems.length}</span> : null}
           </h3>
+          {filesProblem !== null ? (
+            <p className="loomwright-problem">{`The requirement files can't be read: ${filesProblem}.`}</p>
+          ) : !itemsKnown ? (
+            <Note>Reading the project's requirements…</Note>
+          ) : readyItems.length === 0 ? (
+            <p className="loomwright-quiet">
+              {"Every open item is in a run or waiting. "}
+              <a className="loomwright-link" href={workspaceLink(workspace, "requirements")}>
+                Add work in Requirements
+              </a>
+            </p>
+          ) : (
+            <>
+              <p className="loomwright-quiet">The same items as Requirements. Open a folder there to choose among its items.</p>
+              <FolderLines workspace={workspace} items={readyItems} link="Choose items" label="Items ready to start" />
+            </>
+          )}
+        </section>
+      )}
+
+      {!shows("blocked") || (blockedItems.length === 0 && filter !== "blocked") ? null : (
+        <section className="lw-runs-section" aria-label="Can't start yet" data-testid="loomwright-runs-blocked">
+          <h3 className="lw-runs-heading">
+            {"Can't start yet "}
+            <span className="lw-runs-count">{blockedItems.length}</span>
+          </h3>
+          {blockedItems.length === 0 ? <p className="loomwright-quiet">Nothing is held back.</p> : <FolderLines workspace={workspace} items={blockedItems} link="See why" label="Items that can't start yet" />}
+        </section>
+      )}
+
+      {!shows("ready") || (head === undefined && planDocs.length === 0) || (searching && ready.length + rest.length === 0) ? null : (
+        <section className="lw-runs-section" aria-label="Plans" data-testid="loomwright-backlogs">
+          <h3 className="lw-runs-heading">
+            Plans <span className="lw-runs-count">{ready.length}</span>
+          </h3>
+          {ready.length === 0 ? null : <p className="loomwright-quiet">A plan starts all its open items at once, in its own order. They are among the items above.</p>}
           {start.blocked === null || ready.length === 0 ? null : <StartNote ctx={start} />}
           {states === null && planDocs.length > 0 ? <Note testId="loomwright-backlogs-no-board">{"The backlog report hasn't been read, so items show each plan's own check marks. Refresh reads it."}</Note> : null}
           {boardAge !== null && report?.stale === true && planDocs.length > 0 ? <Note testId="loomwright-backlogs-board-age">{boardAge}</Note> : null}

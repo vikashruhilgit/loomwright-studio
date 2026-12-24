@@ -4,7 +4,7 @@
 // each stamp records.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { Approval, LaneRunView, LoomwrightAutomateRun, LoomwrightAutomateRunsResponse, LoomwrightBacklogPlan, LoomwrightWorkspaceResponse, PausedRunView } from "../../api/contract";
+import type { Approval, LaneRunView, LoomwrightAutomateRun, LoomwrightAutomateRunsResponse, LoomwrightBacklogPlan, LoomwrightWorkspaceResponse, PausedRunView, RequirementFacts, RequirementFile } from "../../api/contract";
 import { fakeBridge, ok } from "../../store/fake-bridge";
 import { RunsTab } from "./RunsTab";
 import { AUTOMATE_RUNS_PAGE, laneNames, laneSummaryText, metaWords, placePlans, planName, restWords, runCards, runName, runTimes, stepAnswerer } from "./runs-model";
@@ -260,7 +260,7 @@ describe("RunsTab, lc-7", () => {
       ["wright-aware/c", "done"],
     ]));
     const plans = await screen.findAllByTestId("loomwright-plan");
-    expect(screen.getByTestId("loomwright-runs-filter-ready").textContent).toBe("Ready to start 1");
+    expect(within(screen.getByTestId("loomwright-backlogs")).getByRole("heading", { level: 3 }).textContent).toBe("Plans 1");
     expect(plans.map((p) => [p.getAttribute("data-plan"), p.getAttribute("data-never-run")])).toEqual([[P28L.path, "true"]]);
     expect(within(plans[0] as HTMLElement).getByTestId("loomwright-plan-facts").textContent).toBe("phase-8-28 · Never run · 1 to start · read from the meta branch");
     fireEvent.click(screen.getByTestId("loomwright-backlogs-all"));
@@ -785,16 +785,19 @@ describe("D188: the quick filter", () => {
     });
     if (over.pausedFails !== true) fake.route("GET /automate/paused-runs", () => ok({ runs: [], unreadable: [] }));
     fake.route("GET /loomwright/workspaces/:id/lanes", () => ok({ workspace_id: 5, runs: [liveLanes([laneView("L1", "removed"), laneView("L2", "running"), laneView("L3", "awaiting_merge", { pr: PR(7) })])] }));
+    // D193: the project's files, the same read Requirements makes. L2 and one more are still in the live run.
+    const req = (name: string, facts: Partial<RequirementFacts> = {}): RequirementFile => ({ path: `${RQ}/${name}.md`, title: name, place: "checkout", local: null, size: 1, board: null, facts: { run_check: null, run_checked_in: null, status: "open", queued_in: null, note: false, lacks: [], built_by: null, draft: null, ...facts } });
+    fake.route("GET /loomwright/workspaces/:id/requirements", () => ok({ workspace_id: 5, meta: null, requirements: [req("x/L2", { queued_in: LIVE_ID }), req("x/later", { queued_in: LIVE_ID }), req("y/one", { built_by: { number: 1258, title: "t" } }), req("y/two"), req("z/vague", { lacks: ["touches"] })], plans: [], proposed: [], drafts: [], checkout_error: null, truncated: false, board_read: false, threads: [] }));
     const props = { api: fake.bridge, workspace: 5, data: workspace(5, { bodies: {} }), reload: () => undefined, action: null, pollMs: 10_000 };
     const view = render(<RunsTab {...props} args={over.args ?? {}} query={over.query ?? ""} />);
     return { fake, show: (next: { readonly args?: Record<string, string>; readonly query?: string }) => view.rerender(<RunsTab {...props} args={next.args ?? {}} query={next.query ?? ""} />) };
   }
-  const chips = (): (string | null)[] => ["all", "needs", "running", "ready", "done"].map((f) => screen.getByTestId(`loomwright-runs-filter-${f}`).textContent);
+  const chips = (): (string | null)[] => ["all", "needs", "running", "ready", "blocked", "done"].map((f) => screen.getByTestId(`loomwright-runs-filter-${f}`).textContent);
   const pick = (f: string): void => void fireEvent.click(screen.getByTestId(`loomwright-runs-filter-${f}`));
 
   it("counts what each filter lists, and shows only that", async () => {
     mountAll();
-    await waitFor(() => expect(chips()).toEqual(["All 61", "Needs you 1", "Running 1", "Ready to start 1", "Done 59"]));
+    await waitFor(() => expect(chips()).toEqual(["All", "Needs you 1", "Running 1", "Ready to start 2", "Can't start yet 1", "Done 59"]));
     const shown = () => ({ cards: screen.queryAllByTestId("loomwright-run-card").length, plans: screen.queryAllByTestId("loomwright-plan").length, done: screen.queryAllByTestId("loomwright-automate-run").length });
     // The live run and its plan show once: on the card.
     expect(shown()).toEqual({ cards: 1, plans: 1, done: 49 });
@@ -814,6 +817,21 @@ describe("D188: the quick filter", () => {
     expect(shown().done).toBe(10);
   });
 
+  it("D193: shows the items of Requirements: a run's own on its card, the rest by folder with a link to choose them", async () => {
+    mountAll();
+    const card = await screen.findByTestId("loomwright-run-card");
+    await waitFor(() => expect(within(card).getByTestId("loomwright-run-items-left").textContent).toBe("2 items left: 1 in the lanes above, 1 more here"));
+    expect(within(card).getAllByTestId("lw-req-file").map((r) => r.getAttribute("data-path"))).toEqual([`${RQ}/x/later.md`]);
+    const ready = screen.getByTestId("loomwright-runs-ready");
+    expect(within(ready).getAllByTestId("loomwright-runs-folder").map((f) => [f.getAttribute("data-folder"), f.getAttribute("data-items")])).toEqual([["y", "2"]]);
+    expect(ready.textContent).toContain("1 looks already built");
+    expect(within(ready).getByRole("link", { name: "Choose items in y" }).getAttribute("href")).toBe("#/loomwright/5/requirements?folder=y");
+    expect(screen.getByTestId("loomwright-runs-blocked").textContent).toContain("Doesn't say which files it changes");
+    pick("blocked");
+    expect(screen.queryByTestId("loomwright-run-card")).toBeNull();
+    expect(screen.getAllByTestId("loomwright-runs-folder")).toHaveLength(1);
+  });
+
   it("works with the search: the counts are the matches, and the filter stays", async () => {
     const { show } = mountAll();
     await screen.findByTestId("loomwright-run-card");
@@ -821,7 +839,7 @@ describe("D188: the quick filter", () => {
     show({ query: "finished 1" });
     // The earlier answer stays on show while the new one is read, then the counts follow.
     expect(screen.getAllByTestId("loomwright-automate-run").length).toBeGreaterThan(0);
-    await waitFor(() => expect(chips()).toEqual(["All 11", "Needs you 0", "Running 0", "Ready to start 0", "Done 11"]));
+    await waitFor(() => expect(chips()).toEqual(["All", "Needs you 0", "Running 0", "Ready to start 0", "Can't start yet 0", "Done 11"]));
     expect(screen.getAllByTestId("loomwright-automate-run")).toHaveLength(11);
     show({ query: "zebra" });
     expect((await screen.findByTestId("loomwright-search-none")).textContent).toContain("zebra");

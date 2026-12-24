@@ -17,6 +17,9 @@
 //   #/loomwright/<workspace id>/requirements[?thread=<id>]  D135, D187: every requirement item with its board state,
 //                                                        run, PR and lane, the /product-owner conversations, and the
 //                                                        conversation that opens
+//   #/loomwright/<workspace id>/requirements?show=<group>|folder=<name>
+//                                                        D193: the group it opens on (todo, drafts, parked, done,
+//                                                        notes), or To do at one folder
 //   #/loomwright/<workspace id>/backlog[?…]              D187: the old Backlog tab's link; opens Requirements with the
 //                                                        same query fields
 //
@@ -98,6 +101,11 @@ export function parseLoomwrightHash(hash: string): LoomwrightRoute {
 /** The hash of `workspace`'s `tab` (default Requirements): `#/loomwright/<id>/<tab>`. */
 export function workspaceLink(workspace: number, tab: LoomwrightTab = DEFAULT_LOOMWRIGHT_TAB): string {
   return `#/loomwright/${encodeURIComponent(String(workspace))}/${tab}`;
+}
+
+/** D193: the Requirements tab's To do list, at `folder`'s items: `#/loomwright/<id>/requirements?folder=<name>`. */
+export function requirementsFolderLink(workspace: number, folder: string): string {
+  return `${workspaceLink(workspace, "requirements")}?${folder === "" ? "show=todo" : `folder=${encodeURIComponent(folder)}`}`;
 }
 
 /** 2026-12-19: one /automate run's page, the Runs tab with that run open: `#/loomwright/<id>/runs?run=<run id>`. */
