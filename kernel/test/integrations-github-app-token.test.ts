@@ -8,6 +8,7 @@
 // it, a lifetime of at most 10 minutes) and answers an installation token with
 // its permissions and an hour's life. Every secret string (the `pem`, its
 // encoding, each JWT and each installation token) is a needle on every result.
+import { D39_APP_PERMISSIONS } from "./fixtures/github-app-permissions.js";
 import { createVerify, generateKeyPairSync } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -196,40 +197,25 @@ describe("the App's Keychain items and constants", () => {
     for (const s of all) expect(WRITE_ARG.test(s)).toBe(true);
   });
 
-  it("GITHUB_APP_PERMISSIONS is the frozen every-repository-permission set: write each, except metadata at read", () => {
+  it("GITHUB_APP_PERMISSIONS is the frozen list of what Studio uses (D185): the session's four at write, three at read, nothing else", () => {
     expect(Object.isFrozen(GITHUB_APP_PERMISSIONS)).toBe(true);
     expect(GITHUB_APP_PERMISSIONS).toEqual({
-      actions: "write",
-      administration: "write",
-      artifact_metadata: "write",
-      attestations: "write",
+      administration: "read",
       checks: "write",
-      code_quality: "write",
-      codespaces: "write",
       contents: "write",
-      dependabot_secrets: "write",
-      deployments: "write",
-      discussions: "write",
-      environments: "write",
       issues: "write",
-      merge_queues: "write",
       metadata: "read",
-      packages: "write",
-      pages: "write",
       pull_requests: "write",
-      repository_custom_properties: "write",
-      repository_hooks: "write",
-      repository_projects: "write",
-      secret_scanning_alerts: "write",
-      secrets: "write",
-      security_events: "write",
-      statuses: "write",
-      vulnerability_alerts: "write",
-      workflows: "write",
+      statuses: "read",
     });
-    expect(Object.entries(GITHUB_APP_PERMISSIONS).filter(([, level]) => level !== "write")).toEqual([["metadata", "read"]]);
-    // `single_file` needs a list of paths a manifest cannot give, so it is not asked for.
-    expect(Object.keys(GITHUB_APP_PERMISSIONS)).not.toContain("single_file");
+    // Every write is one a session's token asks for: GitHub gives a down-scoped token only what the App holds.
+    expect(Object.fromEntries(Object.entries(GITHUB_APP_PERMISSIONS).filter(([, level]) => level === "write"))).toEqual(SESSION_TOKEN_PERMISSIONS);
+  });
+
+  it("an App still holding D39's wider set holds everything Studio needs, and reads as holding more", () => {
+    expect(holdsPermissions(D39_APP_PERMISSIONS, GITHUB_APP_PERMISSIONS)).toBe(true);
+    expect(exceedsPermissions(D39_APP_PERMISSIONS, GITHUB_APP_PERMISSIONS)).toBe(true);
+    expect(exceedsPermissions(GITHUB_APP_PERMISSIONS, GITHUB_APP_PERMISSIONS)).toBe(false);
   });
 
   it("SESSION_TOKEN_PERMISSIONS is the frozen four at write, a subset of the App's, with no administration, secrets, workflows or settings", () => {

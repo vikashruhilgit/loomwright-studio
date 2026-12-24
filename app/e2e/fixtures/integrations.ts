@@ -301,7 +301,7 @@ export function connectorRow(state: Exclude<ConnectorState, "none" | AppState>):
 /**
  * The GitHub row of an App connection. `app-created`: Create is done, so the App's slug is known and nothing is installed
  * (a `rejected` row without an installation, which the screen reads as not connected). `app-connected`: installed, with
- * the permissions GitHub reported (D39's levels), the two repos chosen at install and an access token that expires within the hour.
+ * the permissions Studio needs (D185), the two repos chosen at install and an access token that expires within the hour.
  * `app-revoked`: GitHub refused the key after the install (`rejected`, slug and installation kept, the last read kept).
  */
 export function appConnectorRow(state: AppState): Connector {
@@ -311,9 +311,9 @@ export function appConnectorRow(state: AppState): Connector {
     kind: "github",
     status: statusOf(state),
     account_login: created ? null : ACCOUNT,
-    // D39: the App holds every repository permission at write, except Metadata (read). An install that predates it
+    // D185: the App holds exactly what Studio needs. An install made read-only
     // (`app-needs-permissions`) still holds the old read set: the kernel reads it `needs_permissions` until GitHub reports the new one.
-    permissions: created ? null : state === "app-needs-permissions" ? { metadata: "read", pull_requests: "read", contents: "read" } : { metadata: "read", pull_requests: "write", contents: "write" },
+    permissions: created ? null : state === "app-needs-permissions" ? { metadata: "read", pull_requests: "read", contents: "read" } : { administration: "read", checks: "write", contents: "write", issues: "write", metadata: "read", pull_requests: "write", statuses: "read" },
     permissions_source: created ? null : "reported",
     permissions_declared_at: null,
     method: "app",

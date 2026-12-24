@@ -1,0 +1,32 @@
+// Every repository permission D39 had the App hold, as GitHub reports it for an App made or
+// raised before D185: what such an install's token carries until its owner cuts it on GitHub.
+// A literal on purpose, so it can't follow the constant it is compared with.
+export const D39_APP_PERMISSIONS: Readonly<Record<string, string>> = Object.freeze({
+  actions: "write",
+  administration: "write",
+  artifact_metadata: "write",
+  attestations: "write",
+  checks: "write",
+  code_quality: "write",
+  codespaces: "write",
+  contents: "write",
+  dependabot_secrets: "write",
+  deployments: "write",
+  discussions: "write",
+  environments: "write",
+  issues: "write",
+  merge_queues: "write",
+  metadata: "read",
+  packages: "write",
+  pages: "write",
+  pull_requests: "write",
+  repository_custom_properties: "write",
+  repository_hooks: "write",
+  repository_projects: "write",
+  secret_scanning_alerts: "write",
+  secrets: "write",
+  security_events: "write",
+  statuses: "write",
+  vulnerability_alerts: "write",
+  workflows: "write",
+});

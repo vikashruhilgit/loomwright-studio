@@ -55,48 +55,31 @@ export const GITHUB_APP_JWT_LIFETIME_SECONDS = 600;
 export const GITHUB_APP_TOKEN_RENEW_MS = 5 * 60_000;
 
 /**
- * Every repository permission the Studio GitHub App holds (D39), and the manifest
- * asks for (`app-setup.ts`): each at `write`, except `metadata`, which GitHub
- * only grants at `read`. The list is GitHub's repository permissions for Apps
- * (`app-permissions` in GitHub's REST description, API version 2022-11-28),
- * without `single_file` (it needs a list of paths a manifest cannot give); the
- * source is cited in `docs/architecture/github-app-setup.md`. An install whose
- * minted token reports less than this reads `needs_permissions`.
+ * The repository permissions Studio's GitHub App needs (D185), and all the manifest
+ * asks for (`app-setup.ts`): each one a GitHub call Studio makes, at the level
+ * GitHub's docs name for it (the endpoint table is in
+ * `docs/architecture/github-app-setup.md`). The four at `write` are
+ * `SESSION_TOKEN_PERMISSIONS`, because GitHub gives a down-scoped token only what
+ * the App itself holds. `administration` is read for a branch's protection and
+ * `statuses` for a commit's status; GitHub grants `metadata` with any other. An
+ * install whose minted token reports less than this reads `needs_permissions`; one
+ * that reports more (an App made when D39 asked for everything) works and reads
+ * `connected`.
  */
 export const GITHUB_APP_PERMISSIONS: Readonly<Record<string, string>> = Object.freeze({
-  actions: "write",
-  administration: "write",
-  artifact_metadata: "write",
-  attestations: "write",
+  administration: "read",
   checks: "write",
-  code_quality: "write",
-  codespaces: "write",
   contents: "write",
-  dependabot_secrets: "write",
-  deployments: "write",
-  discussions: "write",
-  environments: "write",
   issues: "write",
-  merge_queues: "write",
   metadata: "read",
-  packages: "write",
-  pages: "write",
   pull_requests: "write",
-  repository_custom_properties: "write",
-  repository_hooks: "write",
-  repository_projects: "write",
-  secret_scanning_alerts: "write",
-  secrets: "write",
-  security_events: "write",
-  statuses: "write",
-  vulnerability_alerts: "write",
-  workflows: "write",
+  statuses: "read",
 });
 
 /**
  * What a session's installation token may hold (D39): Pull requests, Contents,
  * Issues and Checks, each at write. Never administration, secrets, workflows or
- * settings, although the App holds them. `mintScoped` refuses a token that
+ * settings, whatever the App holds. `mintScoped` refuses a token that
  * reports more than this.
  */
 export const SESSION_TOKEN_PERMISSIONS: Readonly<Record<string, string>> = Object.freeze({

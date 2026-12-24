@@ -45,14 +45,22 @@ function untouched(repo: string): RepoPolicy {
 /** The kernel's reach: the stored list changes only when `?refresh=1` re-reads GitHub, as in `connector.ts`'s `refreshRepos`. */
 function reachKernel() {
   let installed = false;
+  // D185: what the App holds on GitHub, and what the kernel last read of it (it follows on a refresh).
+  let held = appConnectorRow("app-connected").permissions;
+  let permissions = held;
   let stored: string[] = [...START_REPOS];
   let verifiedAt = new Date(Date.now() - 2 * 3_600_000).toISOString();
-  const row = (): Connector => ({ ...appConnectorRow("app-connected"), app_public: true, reachable_repos: [...stored], verified_at: verifiedAt });
+  const row = (): Connector => ({ ...appConnectorRow("app-connected"), app_public: true, permissions, reachable_repos: [...stored], verified_at: verifiedAt });
   const refreshes: number[] = [];
   return {
     /** The owner installed the App on `NEW_REPO` on GitHub: the next refresh reads it. */
     install(): void {
       installed = true;
+    },
+    /** The App holds `next` on GitHub; `read` is whether the kernel has already read it. */
+    hold(next: Connector["permissions"], read: boolean): void {
+      held = next;
+      if (read) permissions = next;
     },
     refreshes,
     routes: {
@@ -62,6 +70,7 @@ function reachKernel() {
           refreshes.push(Date.now());
           stored = installed ? [...START_REPOS, NEW_REPO] : [...START_REPOS];
           verifiedAt = new Date().toISOString();
+          permissions = held;
         }
         return { status: 200, body: { repos: [...stored], verified_at: verifiedAt } satisfies ConnectorReposResponse };
       },
@@ -74,9 +83,10 @@ function reachKernel() {
   };
 }
 
-async function open(): Promise<{ readonly page: Page; readonly kernel: ReturnType<typeof reachKernel> }> {
+async function open(prepare?: (kernel: ReturnType<typeof reachKernel>) => void): Promise<{ readonly page: Page; readonly kernel: ReturnType<typeof reachKernel> }> {
   const fx = integrationsFixture({ connector: "app-connected" });
   const kernel = reachKernel();
+  prepare?.(kernel);
   fixture = await startFixtureKernel({ ...fx.options, routes: { ...fx.options.routes, ...kernel.routes } });
   fx.attach(fixture);
   app = await launchApp(fixture.env);
@@ -152,4 +162,25 @@ test("Repo policy reads the same reach: after an install on GitHub, coming back 
   const before = kernel.refreshes.length;
   await page.getByTestId("integrations-policy-refresh").click();
   await expect.poll(() => kernel.refreshes.length).toBe(before + 1);
+});
+
+test("D185: an App holding more than Studio needs says so in one line with a link to the App; once it is cut on GitHub, coming back clears the line", async ({}, testInfo) => {
+  const needed = appConnectorRow("app-connected").permissions;
+  const { page, kernel } = await open((k) => k.hold({ ...needed, administration: "write", secrets: "write", statuses: "write", workflows: "write" }, true));
+  const extra = page.getByTestId("integrations-app-extra");
+  await expect(extra).toContainText("This App holds more than Studio needs");
+  await expect(page.getByTestId("integrations-status"), "it works as it is").toContainText("connected");
+  await expect(page.getByTestId("integrations-upgrade")).toHaveCount(0);
+  await extra.scrollIntoViewIfNeeded();
+  for (const colorScheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
+    await shoot(page, `github-card-holds-more-${colorScheme}`, testInfo);
+  }
+
+  await page.getByTestId("integrations-app-extra-link").click();
+  await expect.poll(opened).toEqual([`https://github.com/settings/apps/${APP_SLUG}`]);
+  kernel.hold(needed, false);
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(extra).toHaveCount(0);
+  await expect(page.getByTestId("integrations-permissions").getByRole("listitem")).toHaveCount(Object.keys(needed ?? {}).length);
 });

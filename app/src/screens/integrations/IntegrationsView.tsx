@@ -75,6 +75,7 @@ import {
   githubRow,
   hasToken,
   isAppConnection,
+  holdsMoreThanNeeded,
   isOffline,
   MCP_KINDS,
   type RowDot,
@@ -702,6 +703,8 @@ export function IntegrationsView({ api, registry = commandRegistry }: Integratio
       installOpened.current = false;
       setOverride({ repos: reply.body.repos, verifiedAt: reply.body.verified_at, basis: latestRead.current.latest });
       reloadPolicies();
+      // D185: a cut on GitHub changes the App's permissions with no status change, so no event says to read them again.
+      if (holdsMoreThanNeeded(view.row?.permissions ?? null)) refetch();
     } else if (!quiet) setNotice({ text: `Couldn't refresh the repos: ${replyText(reply)}` });
   };
   const refreshOnItsOwn = useRef(refreshRepos);
