@@ -9,10 +9,12 @@
 // D170: when the checkout's live run is a per-PR parallel run that can take more items, the kernel adds the plan's open
 // items to it instead of queueing a second run; the row says what was added, or why it couldn't join and was queued.
 // That start answers `running` while Loomwright adds the items, so the row reads the start again until it settles.
+// D186: a Start in Ask waits on an approval card, usually approved on another screen, so the row follows that start too,
+// and picks it up again when the owner comes back: its answer always shows here.
 // D175: opening Options reads Loomwright's own `parallel-resolve` once (`GET …/parallel-resolve`): a repo with an
 // owner-set lanes-at-once default prefills Parallel with it, and a Parallel left at that value sends no flag (the same
 // run). "One item at a time" sends `--parallel 0`, Loomwright's sequential run whatever the default says.
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { LoomwrightActionMode, LoomwrightActionRun, LoomwrightBacklogPlan, LoomwrightWorkspaceResponse, ParallelPrefill, RunQueueResponse, StudioBridge } from "../../api/contract";
 import { Button } from "../../components/Button/Button";
 import { TextField } from "../../components/Input/Input";
@@ -54,9 +56,12 @@ export const PARALLEL_MAX = 10;
 /** D60 (owner, 2026-12-06): Parallel is offered only for a plan with this many items or more still to do. */
 export const PARALLEL_MIN_OPEN_ITEMS = 2;
 
-/** Whether a plan with `items` may run in parallel mode: two or more items still unchecked. Pure. */
-export function parallelOffered(items: readonly { readonly checked: boolean }[]): boolean {
-  return items.filter((i) => !i.checked).length >= PARALLEL_MIN_OPEN_ITEMS;
+/**
+ * Whether a plan with `items` may run in parallel mode: two or more items still to do, counted as the kernel counts them
+ * at the start (`openItemCount`, D186): unticked in the plan, and not stamped done or abandoned in their own file. Pure.
+ */
+export function parallelOffered(items: readonly Pick<LoomwrightBacklogPlan["items"][number], "checked" | "status">[]): boolean {
+  return items.filter((i) => !i.checked && i.status !== "done" && i.status !== "abandoned").length >= PARALLEL_MIN_OPEN_ITEMS;
 }
 
 /** The owner's three optional Loomwright flags for a Start, as typed (empty: Loomwright's own default). */
@@ -136,6 +141,8 @@ export function startShownOf(run: Pick<LoomwrightActionRun, "status" | "outcome"
     const why = outcome.startsWith("queued: ") && dash > 0 ? safe(outcome.slice(dash + 3)) : undefined;
     return { kind: "queued", queueId: queuedIdOf(outcome), text: safe(outcome === "" ? "Queued." : outcome), ...(why === undefined || why === "" ? {} : { why }) };
   }
+  // The kernel's words for the owner's own Deny; a card that is gone keeps its own.
+  if (run.status === "denied" && (outcome === "" || outcome.startsWith("the owner denied it"))) return { kind: "problem", text: "You declined the approval card, so nothing started." };
   return { kind: "problem", text: `The start ended ${safe(run.status)}${run.outcome === null ? "" : `: ${safe(run.outcome)}`}.` };
 }
 
@@ -188,14 +195,36 @@ export interface StartContext {
   readonly pollMs?: number;
 }
 
-/** Read start `run` every `pollMs` until it is no longer `running` (at most `FOLLOW_START_MS`), then show it. */
-async function followStart(api: StudioBridge, run: number, pollMs: number): Promise<StartShown> {
-  const until = Date.now() + FOLLOW_START_MS;
+/**
+ * D186: this window's starts that have not answered yet, by project and plan. The owner leaves the page to approve a
+ * start's card, which unmounts the row; the row reads its start here when it is back.
+ */
+const UNANSWERED = new Map<string, number>();
+
+/** Forget every unanswered start. A seam for tests. */
+export function forgetStarts(): void {
+  UNANSWERED.clear();
+}
+
+/**
+ * Read start `run` every `pollMs` until it settles, then answer with how it shows; null once `live` says the row is
+ * gone. While it waits on its approval card or adds items to the live run, `onWaiting` hears of it. The card may wait
+ * for as long as the owner likes; the add is followed for at most `FOLLOW_START_MS`.
+ */
+async function followStart(api: StudioBridge, run: number, pollMs: number, live: () => boolean, onWaiting: (run: LoomwrightActionRun) => void): Promise<StartShown | null> {
+  let until: number | null = null;
   for (;;) {
-    await new Promise((done) => setTimeout(done, pollMs));
     const reply = await readActionRun(api, run);
-    if (reply.kind === "ok" && reply.body.run.status !== "running") return startShownOf(reply.body.run);
-    if (Date.now() >= until) return { kind: "problem", text: "The start is still adding items to the running run. Its outcome shows in Actions once it settles." };
+    if (!live()) return null;
+    if (reply.kind === "ok") {
+      const { status } = reply.body.run;
+      if (status !== "running" && status !== "awaiting_approval") return startShownOf(reply.body.run);
+      onWaiting(reply.body.run);
+      if (status === "running") until ??= Date.now() + FOLLOW_START_MS;
+    }
+    if (until !== null && Date.now() >= until) return { kind: "problem", text: "The start is still adding items to the running run. Its outcome shows in Actions once it settles." };
+    await new Promise((done) => setTimeout(done, pollMs));
+    if (!live()) return null;
   }
 }
 
@@ -290,6 +319,32 @@ export function ReadyHint({ api, workspace }: { readonly api: StudioBridge; read
 export function StartButton({ ctx, plan, label = "Start" }: { readonly ctx: StartContext; readonly plan: Pick<LoomwrightBacklogPlan, "kind" | "origin" | "path" | "title" | "items">; readonly label?: string }) {
   const [busy, setBusy] = useState(false);
   const [shown, setShown] = useState<StartShown | null>(null);
+  // D186: the start this row waits on, picked up again after the row was gone (`UNANSWERED`).
+  const startKey = `${ctx.workspace}:${plan.path}`;
+  const [following, setFollowing] = useState<number | null>(() => UNANSWERED.get(startKey) ?? null);
+  const onStarted = useRef(ctx.onStarted);
+  onStarted.current = ctx.onStarted;
+  const pollMs = ctx.pollMs ?? POLL_MS;
+  useEffect(() => {
+    if (following === null) return;
+    let live = true;
+    const waiting = (run: LoomwrightActionRun): void => {
+      // D170: `running` is Loomwright adding the items to the live run.
+      setBusy(run.status === "running");
+      setShown(run.status === "awaiting_approval" ? { kind: "ask", approval: run.approval_id } : null);
+    };
+    void followStart(ctx.api, following, pollMs, () => live, waiting).then((answer) => {
+      if (answer === null) return;
+      UNANSWERED.delete(startKey);
+      setFollowing(null);
+      setBusy(false);
+      setShown(answer);
+      onStarted.current?.();
+    });
+    return () => {
+      live = false;
+    };
+  }, [following, startKey, ctx.api, pollMs]);
   const [options, setOptions] = useState(false);
   const [flags, setFlags] = useState<StartFlagsText>(NO_FLAGS);
   // D175: what Loomwright says a run without --parallel takes here, read once when Options opens; the typed Parallel
@@ -326,6 +381,8 @@ export function StartButton({ ctx, plan, label = "Start" }: { readonly ctx: Star
   };
   const start = async (): Promise<void> => {
     if (!("args" in checked)) return;
+    UNANSWERED.delete(startKey);
+    setFollowing(null);
     setBusy(true);
     setShown(null);
     const reply = await startAction(ctx.api, ctx.workspace, PAGE_RUN_ACTION, { args: ["--backlog", plan.path, ...checked.args] });
@@ -333,12 +390,13 @@ export function StartButton({ ctx, plan, label = "Start" }: { readonly ctx: Star
     if (reply.kind === "refused") setShown({ kind: "problem", text: startRefusalText(reply.error, reply.message) });
     else if (reply.kind !== "ok") setShown({ kind: "problem", text: `Nothing started: ${replyProblem("POST …/actions/automate/start", reply)}.` });
     else if (reply.body.mode === "manual") setShown({ kind: "manual", text: safe(reply.body.step) });
-    else if (reply.body.run.status === "awaiting_approval") setShown({ kind: "ask", approval: reply.body.run.approval_id });
-    else if (reply.body.run.status === "running") {
-      // D170: Loomwright is adding the items to the live run; read the start again until it settles.
-      setBusy(true);
-      setShown(await followStart(ctx.api, reply.body.run.id, ctx.pollMs ?? POLL_MS));
-      setBusy(false);
+    else if (reply.body.run.status === "awaiting_approval" || reply.body.run.status === "running") {
+      // Read the start again until it settles: the owner's card (D186), then Loomwright's add to the live run (D170).
+      const { id, status, approval_id } = reply.body.run;
+      if (status === "running") setBusy(true);
+      else setShown({ kind: "ask", approval: approval_id });
+      UNANSWERED.set(startKey, id);
+      setFollowing(id);
     } else setShown(startShownOf(reply.body.run));
     ctx.onStarted?.();
   };
