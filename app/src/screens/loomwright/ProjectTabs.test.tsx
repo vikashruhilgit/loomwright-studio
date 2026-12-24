@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // A workspace's project tabs (lc-3, AC2 and AC7) on the workspace read (`GET /loomwright/workspaces/:id`); the
 // Requirements tab, which holds the backlog report's rows (D187), has its own file (`RequirementsTab.test.tsx`).
-// Runs with live runs, lanes, sessions and recent cockpit runs; Cleanup's janitor rows, each with its own Run or its
+// Runs before its run files are read (`RunsTab.test.tsx` has the rest); Cleanup's janitor rows, each with its own Run or its
 // reason (a `none` row, a `force-unlock` fixed exception); Setup's checks in order with progress and fixes; Insights'
 // other reports or one line. A report the install does not declare says so in one line, never an empty table.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -32,7 +32,7 @@ describe("a Loomwright version Studio has not checked", () => {
 });
 
 describe("Runs", () => {
-  it("shows the live runs, lanes and sessions, and recent cockpit runs newest first", () => {
+  it("shows a live run the list doesn't hold yet, live sessions, and Studio's own actions folded, newest first", () => {
     const data = workspace(1, {
       running: { loomwright: { state: "live", run_ids: ["automate-1", "automate-1-L2"] }, sessions: [{ id: 3, agent: "wright", status: "running" }] },
       actions: [
@@ -41,37 +41,25 @@ describe("Runs", () => {
       ],
     });
     const panel = within(show("runs", data));
-    expect(panel.getByTestId("loomwright-runs-state").textContent).toBe("A Loomwright run is live.");
-    const liveRun = panel.getByTestId("loomwright-live-run");
-    expect(within(liveRun).getByRole("link", { name: "Open run automate-1" }).textContent).toBe("Run automate-1");
-    expect(within(liveRun).getByRole("link", { name: "Open run automate-1" }).getAttribute("href")).toBe("#/loomwright/1/automate-runs?run=automate-1");
-    expect(within(liveRun).getByRole("link", { name: "Open the lanes of automate-1" }).getAttribute("href")).toBe("#/loomwright/1/lanes?run=automate-1");
-    const liveLane = panel.getByTestId("loomwright-live-lane");
-    expect(liveLane.textContent).toBe("Lane automate-1-L2");
-    expect(within(liveLane).getByRole("link", { name: "Open lane automate-1-L2" }).getAttribute("href")).toBe("#/loomwright/1/lanes?run=automate-1&lane=L2");
+    // The run file isn't in the list yet, so the workspace read's id stands in: one row per run, never per lane.
+    expect(panel.getByTestId("loomwright-live-run").textContent).toBe("Runningautomate-1QueueLanes");
+    expect(within(panel.getByTestId("loomwright-live-run")).getByRole("link", { name: "Lanes" }).getAttribute("href")).toBe("#/loomwright/1/lanes?run=automate-1");
     const session = panel.getByTestId("loomwright-live-session");
     expect(session.textContent).toContain("session 3 (wright, running)");
     expect(within(session).getByRole("link", { name: "Open in Sessions" }).getAttribute("href")).toBe("#/sessions");
-    expect(panel.getAllByTestId("loomwright-recent-run").map((r) => r.textContent?.split(" · ")[0])).toEqual(["janitor-act", "backlog"]);
+    const actions = panel.getByTestId("loomwright-studio-actions") as HTMLDetailsElement;
+    expect(actions.open).toBe(false);
+    expect(actions.querySelector("summary")?.textContent).toBe("Studio actions (2)");
+    expect(panel.getAllByTestId("loomwright-recent-run").map((r) => within(r).getByTitle(/./).getAttribute("title"))).toEqual(["janitor-act", "backlog"]);
   });
-});
 
-describe("Runs, live row links", () => {
-  it("opens a live run's page with its id encoded, and gives a run with no live lane no Lanes link", () => {
+  it("renders a live run's id as text and encodes it in its link", () => {
     const id = "automate 2026&x=<b>";
     const data = workspace(3, { running: { loomwright: { state: "live", run_ids: [id] }, sessions: [] } });
-    const row = within(within(show("runs", data)).getByTestId("loomwright-live-run"));
-    const link = row.getByRole("link", { name: `Open run ${id}` });
-    expect(link.getAttribute("href")).toBe("#/loomwright/1/automate-runs?run=automate%202026%26x%3D%3Cb%3E");
-    expect(link.textContent).toBe(`Run ${id}`);
-    expect(link.querySelector("b")).toBeNull();
-    expect(row.queryByRole("link", { name: /lanes/ })).toBeNull();
-  });
-
-  it("opens a live lane's block on its parent run's Lanes page", () => {
-    const data = workspace(3, { running: { loomwright: { state: "live", run_ids: ["automate-2026-12-17-202218-L3"] }, sessions: [] } });
-    const lane = within(within(show("runs", data)).getByTestId("loomwright-live-lane"));
-    expect(lane.getByRole("link", { name: "Open lane automate-2026-12-17-202218-L3" }).getAttribute("href")).toBe("#/loomwright/1/lanes?run=automate-2026-12-17-202218&lane=L3");
+    const row = within(show("runs", data)).getByTestId("loomwright-live-run");
+    expect(row.textContent).toContain(id);
+    expect(row.querySelector("b")).toBeNull();
+    expect(within(row).getByRole("link", { name: "Lanes" }).getAttribute("href")).toBe("#/loomwright/1/lanes?run=automate%202026%26x%3D%3Cb%3E");
   });
 });
 

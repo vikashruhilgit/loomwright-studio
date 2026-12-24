@@ -38,7 +38,7 @@ export function threadState(t: RequirementThreadSummary, waiting: boolean): { re
 
 /**
  * A plan doc's state line. The board tracks items, never a plan doc, so a plan is counted by its checklist items'
- * board states with the Automate runs tab's own `planView`: "Plan · 5 of 7 items still to do". Null for any other file,
+ * board states with the Runs tab's own `planView`: "Plan · 5 of 7 items still to do". Null for any other file,
  * or from a kernel that sends no `plan_items`.
  */
 export function planWords(file: RequirementFile, states: ReadonlyMap<string, string>): string | null {
@@ -48,7 +48,7 @@ export function planWords(file: RequirementFile, states: ReadonlyMap<string, str
   const plan: LoomwrightBacklogPlan = { kind: "plan", path: file.path, origin: file.place === "meta" ? "meta" : "checkout", title: file.title, status: null, index: false, items: file.plan_items, runs: [] };
   const { pending, inRun } = planView(plan, states);
   const items = n === 1 ? "item" : "items";
-  // D186: items a running run holds are that run's work: neither still to do nor finished, as the Automate runs tab says.
+  // D186: items a running run holds are that run's work: neither still to do nor finished, as the Runs tab says.
   const running = inRun > 0 ? `${inRun} in a running run` : null;
   if (pending === 0) return running === null ? `Plan · nothing left to do (${n} ${items})` : `Plan · ${inRun} of ${n} ${items} in a running run`;
   return `Plan · ${pending} of ${n} ${items} still to do${running === null ? "" : ` · ${running}`}`;

@@ -1,5 +1,5 @@
 // lq5: the project's Queue tab. 2026-12-11 (owner): the Queue is the live or parked run's own queue; Start and the
-// list of every run live on the Automate runs tab, so the two no longer list the same backlogs.
+// list of every run live on the Runs tab, so the two no longer list the same backlogs.
 //
 //   Runs       this checkout's live or parked runs (`QueueRuns.tsx`): each run's state and Resume in its head (#429's
 //              `PlanRunHead`/`PlanRunBody`: running, parked or stranded, its wave progress, the reply box), then its

@@ -117,7 +117,7 @@ describe("D136: the live starts of 2026-12-17", () => {
     expect(notes()).toHaveLength(1);
     expect(note?.title).toBe("The run you started did not start");
     expect(note?.body).toContain("The run's coordinator stopped before it created the run. Nothing was queued or launched.");
-    expect(note?.body).toContain("use Start on the plan in the project's Automate runs tab");
+    expect(note?.body).toContain("use Start on the plan in the project's Runs tab");
     expect(note?.body).toContain("Two requirement files conflict with the remote copy:");
     expect(note?.body).not.toMatch(/\/loomwright:automate|git show|--backlog|\/tmp\/studio-work/);
     expect(settledEvents()).toEqual([{ run_id: 15, workspace_id: 3, outcome: "failed", why: "no_run_file", notification_id: expect.any(Number) }]);

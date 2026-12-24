@@ -268,9 +268,9 @@ test("lanes parked: the row keeps the parallel framing, frames the session's wor
   await screenshots(page, "lanes-parked", testInfo);
 });
 
-test("done: no card; the Queue points to Automate runs, where Start is", async ({}, testInfo) => {
+test("done: no card; the Queue points to Runs, where Start is", async ({}, testInfo) => {
   const page = await open({ plan: { ...plan("done"), items: items.map((i, n) => ({ ...i, checked: n < 3 })) }, parked: [], running: null, lanes: [] });
-  await expect(page.getByTestId("loomwright-queue-runs-none")).toHaveText("No run is live or parked in this project. Start one on Automate runs");
+  await expect(page.getByTestId("loomwright-queue-runs-none")).toHaveText("No run is live or parked in this project. Start one on Runs");
   await expect(row(page)).toHaveCount(0);
   await screenshots(page, "done", testInfo);
 });
@@ -353,33 +353,26 @@ async function shot(page: Page, locator: ReturnType<Page["locator"]>, name: stri
 
 const planRow = (page: Page, path: string) => page.locator(`[data-testid="loomwright-backlogs"] [data-testid="loomwright-plan"][data-plan="${path}"]`);
 
-test("a run whose items span several plans: only its own plan carries it; the others say they share items, never Resume", async ({}, testInfo) => {
-  const { page, live } = await openShared("#/loomwright/1/automate-runs");
-  const own = planRow(page, PLAN);
-  await expect(own.getByTestId("loomwright-plan-run")).toHaveAttribute("data-state", "stranded");
-  await expect(own.getByTestId("loomwright-plan-run")).toHaveAttribute("data-run", RUN);
-  await expect(own.getByTestId("loomwright-plan-run-progress")).toHaveText("Wave 1 done (PR #1148 merged, 3 lanes closed out) · wave 2 under way");
-  // Exactly one row on the tab carries the run's state, and no row names a lane's run file.
-  await expect(page.getByTestId("loomwright-plan-run")).toHaveCount(1);
-  await expect(page.locator(`[data-testid="loomwright-plan-run"][data-run*="-L"]`)).toHaveCount(0);
+test("a run whose items span several plans: one card carries it and its own plan; the others say they share items, never Resume", async ({}, testInfo) => {
+  const { page, live } = await openShared("#/loomwright/1/runs");
+  const card = page.getByTestId("loomwright-run-card");
+  await expect(card).toHaveCount(1);
+  await expect(card).toHaveAttribute("data-run", RUN);
+  await expect(card).toHaveAttribute("data-state", "stranded");
+  await expect(card.getByTestId("loomwright-plan-run-progress")).toHaveText("Wave 1 done (PR #1148 merged, 3 lanes closed out) · wave 2 under way");
+  await expect(card.getByTestId("loomwright-run-plan")).toHaveAttribute("data-plan", PLAN);
+  // The run's own plan has no second row, and nothing on the tab names a lane's run file as a run.
+  await expect(planRow(page, PLAN)).toHaveCount(0);
+  await expect(page.locator(`[data-testid="loomwright-automate-run"][data-run*="${RUN}-L"]`)).toHaveCount(0);
   const shared = page.locator(`[data-testid="loomwright-backlogs"] [data-testid="loomwright-plan-shared-run"][data-run="${RUN}"]`);
   expect(await shared.count()).toBeGreaterThanOrEqual(2);
-  for (const note of await shared.all()) await expect(note).toContainText(`of its items are in run ${RUN}, which another plan started.`);
   await expect(page.getByTestId("loomwright-plan-run-resume")).toHaveCount(0);
-  if (!live) await expect(planRow(page, HOST).getByTestId("loomwright-plan-shared-run")).toHaveText(`5 of its items are in run ${RUN}, which another plan started. See that run`);
-  await shot(page, page.getByTestId("loomwright-backlogs"), live ? "live-backlogs" : "shared-backlogs", testInfo);
-
-  const sections = page.getByTestId("loomwright-automate-section");
-  await expect(sections.first()).toHaveAttribute("data-section", "in_progress");
-  const inProgress = sections.first().getByTestId("loomwright-automate-run");
-  await expect(inProgress).toHaveCount(1);
-  await expect(inProgress).toHaveAttribute("data-run", RUN);
-  await expect(inProgress.getByTestId("loomwright-automate-lane-summary")).toHaveText("Lanes: L1–L3 done · L4, L5 waiting for merge");
-  await expect(page.locator(`[data-testid="loomwright-automate-run"][data-run*="${RUN}-L"]`)).toHaveCount(0);
-  await expect(sections.nth(1)).toHaveAttribute("data-section", "done");
-  await inProgress.getByTestId("loomwright-automate-lane-summary").click();
-  await expect(inProgress.getByTestId("loomwright-automate-lane-run")).toHaveCount(5);
-  await shot(page, sections.first(), live ? "live-runs-in-progress" : "shared-runs-in-progress", testInfo);
+  if (!live) {
+    await expect(planRow(page, HOST).getByTestId("loomwright-plan-shared-run")).toHaveText(`5 of its items are in run ${RUN}`);
+    // The lanes as the paused-runs read lists them: one waits for the wave's merge, two stopped.
+    await expect(card.getByTestId("loomwright-automate-lane")).toHaveCount(3);
+  }
+  await shot(page, page.getByTestId("loomwright-runs"), live ? "live-runs" : "shared-runs", testInfo);
 });
 
 test("the Queue tab's card for that run: stranded, Resume, wave progress, and no card for a lane", async ({}, testInfo) => {

@@ -53,15 +53,14 @@ describe("the Loomwright screen definition", () => {
 
 describe("ProjectTabs", () => {
   it("shows the project tabs and the Actions area, in order, each a link to its route", () => {
-    expect(PROJECT_TABS.map((t) => t.label)).toEqual(["Requirements", "Runs", "Automate runs", "Queue", "Lanes", "Run settings", "AI routing", "Cleanup", "Setup", "Insights", "Actions"]);
+    expect(PROJECT_TABS.map((t) => t.label)).toEqual(["Requirements", "Runs", "Queue", "Lanes", "Run settings", "AI routing", "Cleanup", "Setup", "Insights", "Actions"]);
     render(<ProjectTabs api={fakeBridge().bridge} workspace={5} tab="requirements" data={undefined} state="" reload={() => undefined} action={null} args={{}} pollMs={10} />);
     const strip = screen.getByRole("navigation", { name: "Project" });
     const links = within(strip).getAllByRole("link");
-    expect(links.map((a) => a.textContent)).toEqual(["Requirements", "Runs", "Automate runs", "Queue", "Lanes", "Run settings", "AI routing", "Cleanup", "Setup", "Insights", "Actions"]);
+    expect(links.map((a) => a.textContent)).toEqual(["Requirements", "Runs", "Queue", "Lanes", "Run settings", "AI routing", "Cleanup", "Setup", "Insights", "Actions"]);
     expect(links.map((a) => a.getAttribute("href"))).toEqual([
       "#/loomwright/5/requirements",
       "#/loomwright/5/runs",
-      "#/loomwright/5/automate-runs",
       "#/loomwright/5/queue",
       "#/loomwright/5/lanes",
       "#/loomwright/5/run-settings",
@@ -77,7 +76,7 @@ describe("ProjectTabs", () => {
     const data = workspace(5, { running: { loomwright: { state: "live", run_ids: ["automate-1", "automate-1-L2"] }, sessions: [{ id: 3, agent: "wright", status: "running" }] } });
     render(<ProjectTabs api={fakeBridge().bridge} workspace={5} tab="runs" data={data} state="" reload={() => undefined} action={null} args={{}} pollMs={10} />);
     const strip = screen.getByRole("navigation", { name: "Project" });
-    const runs = within(strip).getByRole("link", { name: "Runs 3 live" });
+    const runs = within(strip).getByRole("link", { name: "Runs 1 run live" });
     const setup = within(strip).getByRole("link", { name: "Setup 3 not ready" });
     expect(runs.querySelector(".badge")?.getAttribute("data-tone")).toBe("accent");
     expect(setup.querySelector(".badge")?.getAttribute("data-tone")).toBe("attention");
@@ -88,7 +87,6 @@ describe("ProjectTabs", () => {
     const expected: Record<string, string> = {
       requirements: "lw-req-state",
       runs: "loomwright-runs",
-      "automate-runs": "loomwright-automate-runs-state",
       queue: "loomwright-queue",
       lanes: "lanes-state",
       "run-settings": "loomwright-run-settings",

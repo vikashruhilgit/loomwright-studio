@@ -1,0 +1,190 @@
+// D188 (owner, 2026-12-24): Runs and Automate runs are one tab. In the built app against the fixture kernel: the live
+// run once, on its card, with its plan; what waits on the owner; the quick filter and its counts, alone and with the
+// search, by mouse and keyboard; a plan wholly inside a run offers no Start; 94 finished runs in pages; the old links;
+// and what the tab says for a parked run, no runs, a missing board and failed reads. Nothing overflows at 820px.
+// It writes light and dark screenshots to the test's output dir, or to `RUNS_SHOTS=<dir>`. Run `npm run build` first.
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
+import { expect, test } from "@playwright/test";
+import type { ElectronApplication, Page, TestInfo } from "@playwright/test";
+import { launchApp } from "./electron-harness";
+import { startFixtureKernel } from "./fixture-kernel";
+import type { FixtureKernel } from "./fixture-kernel";
+import { LIVE_RUN, PARKED_RUN, PLAN_INSIDE, PLAN_READY, boardOf, finishedRuns, idle, liveScene, parkedPaused, parkedRun, readyPlan, runsRoutes } from "./fixtures/runs";
+import type { RunsScene } from "./fixtures/runs";
+
+let app: ElectronApplication | undefined;
+let fixture: FixtureKernel | undefined;
+const pageErrors: string[] = [];
+
+test.afterEach(async () => {
+  await app?.close();
+  app = undefined;
+  await fixture?.close();
+  fixture = undefined;
+  expect(pageErrors.splice(0), "the window logged no uncaught page errors").toEqual([]);
+});
+
+async function open(scene: RunsScene, hash = "#/loomwright/1/runs"): Promise<Page> {
+  fixture = await startFixtureKernel({ routes: runsRoutes(scene) as never });
+  app = await launchApp(fixture.env);
+  const page = await app.firstWindow();
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+  await expect(page.getByTestId("sidebar")).toBeVisible();
+  await page.setViewportSize({ width: 1280, height: 1000 });
+  await go(page, hash);
+  await expect(page.getByTestId("loomwright-runs")).toBeVisible();
+  return page;
+}
+
+const go = (page: Page, hash: string): Promise<void> =>
+  page.evaluate((h) => {
+    window.location.hash = h;
+  }, hash);
+const chip = (page: Page, f: string) => page.getByTestId(`loomwright-runs-filter-${f}`);
+const chips = (page: Page): Promise<string[]> => page.getByTestId("loomwright-runs-filter").getByRole("button").allTextContents();
+const listed = async (page: Page): Promise<readonly number[]> => [await page.getByTestId("loomwright-run-card").count(), await page.getByTestId("loomwright-plan").count(), await page.getByTestId("loomwright-automate-run").count()];
+
+/** The tab at both widths and themes; at each, nothing is wider than the tab. */
+async function shots(page: Page, name: string, testInfo: TestInfo): Promise<void> {
+  const dir = process.env.RUNS_SHOTS;
+  if (dir !== undefined) mkdirSync(dir, { recursive: true });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  for (const [width, size] of [[1280, "wide"], [820, "narrow"]] as const) {
+    await page.setViewportSize({ width, height: 1000 });
+    for (const theme of ["light", "dark"]) {
+      await page.evaluate((value) => {
+        document.documentElement.dataset.theme = value;
+      }, theme);
+      await expect.poll(() => page.evaluate(() => getComputedStyle(document.documentElement).colorScheme)).toBe(theme);
+      const wide = await page.getByTestId("loomwright-runs").evaluate((el) => [el.scrollWidth, el.clientWidth]);
+      expect(wide[0], `${name} fits its tab at ${width}px`).toBeLessThanOrEqual(wide[1] as number);
+      const file = `runs-${name}-${size}-${theme}.png`;
+      await page.getByTestId("loomwright-runs").screenshot({ path: dir === undefined ? testInfo.outputPath(file) : join(dir, file), animations: "disabled" });
+    }
+  }
+  await page.setViewportSize({ width: 1280, height: 1000 });
+}
+
+test("a live parallel run shows once, with its plan, its lanes at work and what waits on the owner", async ({}, testInfo) => {
+  const page = await open(liveScene());
+  const card = page.getByTestId("loomwright-run-card");
+  await expect(card).toHaveCount(1);
+  await expect(card).toContainText("2 things need you");
+  await expect(card.getByTestId("loomwright-automate-facts")).toContainText("5 of 11 items done · 5 lanes at once");
+  const lanes = card.getByTestId("loomwright-automate-lane");
+  await expect(lanes).toHaveCount(4);
+  await expect(lanes.nth(0)).toHaveAttribute("data-needs", "true");
+  await expect(lanes.nth(1)).toHaveAttribute("data-needs", "true");
+  await expect(lanes.nth(2)).not.toHaveAttribute("data-needs", "true");
+  await expect(card.getByTestId("loomwright-automate-lanes-rest")).toHaveText("Other lanes: 5 done.");
+  await expect(card.getByTestId("loomwright-run-plan")).toContainText("Plan: All open items, one parallel run");
+  await expect(card.getByTestId("loomwright-automate-lanes-open")).toHaveAttribute("href", `#/loomwright/1/lanes?run=${LIVE_RUN}`);
+  // Only the plan with something to start has Start; the one inside the run says which run has its items.
+  await expect(page.getByTestId("loomwright-plan")).toHaveCount(1);
+  await expect(page.getByTestId("loomwright-plan")).toHaveAttribute("data-plan", PLAN_READY);
+  await page.getByTestId("loomwright-backlogs-all").click();
+  const inside = page.locator(`[data-testid="loomwright-plan"][data-plan="${PLAN_INSIDE}"]`);
+  await expect(inside.getByTestId("loomwright-plan-start-button")).toHaveCount(0);
+  await expect(inside.getByTestId("loomwright-plan-all-in-run")).toHaveText(`All 2 items left are in run ${LIVE_RUN}`);
+  await page.getByTestId("loomwright-backlogs-all").click();
+  const actions = page.getByTestId("loomwright-studio-actions");
+  await expect(actions.getByTestId("loomwright-recent-run").first()).toBeHidden();
+  await expect(page.getByTestId("loomwright-live-session")).toContainText("session 91 (lw-manager, running)");
+  await shots(page, "live", testInfo);
+});
+
+test("the quick filter's counts are what it lists, alone and with the search, by mouse and keyboard", async ({}, testInfo) => {
+  const page = await open(liveScene());
+  await expect.poll(() => chips(page)).toEqual(["All 96", "Needs you 1", "Running 1", "Ready to start 1", "Done 94"]);
+  for (const [f, want] of [["needs", [1, 0, 0]], ["running", [1, 0, 0]], ["ready", [0, 1, 0]], ["done", [0, 0, 49]], ["all", [1, 1, 49]]] as const) {
+    await chip(page, f).click();
+    await expect(chip(page, f)).toHaveAttribute("aria-pressed", "true");
+    await expect.poll(() => listed(page), f).toEqual(want);
+    await shots(page, `filter-${f}`, testInfo);
+  }
+  // Keyboard: Tab moves between the filters, Space presses one.
+  await chip(page, "ready").focus();
+  await page.keyboard.press("Tab");
+  await expect(chip(page, "done")).toBeFocused();
+  await page.keyboard.press("Space");
+  await expect(chip(page, "done")).toHaveAttribute("aria-pressed", "true");
+  // Pages: 94 finished runs, none twice.
+  const range = page.getByTestId("loomwright-automate-range");
+  await expect(range).toHaveText("1 to 49 of 94");
+  await page.getByTestId("loomwright-automate-older").click();
+  await expect(range).toHaveText("50 to 94 of 94");
+  await expect.poll(() => listed(page)).toEqual([0, 0, 45]);
+  // The search narrows every count and keeps the filter.
+  await page.getByTestId("loomwright-search-input").fill("audit trail");
+  await expect.poll(() => chips(page)).toEqual(["All 12", "Needs you 0", "Running 0", "Ready to start 0", "Done 12"]);
+  await expect.poll(() => listed(page)).toEqual([0, 0, 12]);
+  await chip(page, "needs").click();
+  await expect.poll(() => listed(page)).toEqual([0, 0, 0]);
+  await expect(page.getByTestId("loomwright-runs-filter-none")).toHaveText('Nothing under Needs you matches "audit trail". 12 matches under All.');
+  await shots(page, "search-needs", testInfo);
+  await chip(page, "all").click();
+  await page.getByTestId("loomwright-search-input").fill("archive-gaps");
+  await expect(page.getByTestId("loomwright-backlogs-rest-state")).toContainText("1 in a run");
+  await expect(page.getByTestId("loomwright-runs")).not.toHaveAttribute("aria-busy", "true");
+  await shots(page, "search-all", testInfo);
+  await page.getByTestId("loomwright-search-input").fill("zebra");
+  await expect(page.getByTestId("loomwright-search-none")).toBeVisible();
+  await shots(page, "search-none", testInfo);
+});
+
+test("old links open the right thing: the tab, a run on a later page, a lane's run file, and a plan", async ({}, testInfo) => {
+  const old = finishedRuns(94)[80]!.run_id;
+  const page = await open(liveScene(), `#/loomwright/1/automate-runs?run=${old}`);
+  const linked = page.getByTestId("loomwright-runs-linked").getByTestId("loomwright-automate-run");
+  await expect(linked).toHaveAttribute("data-run", old);
+  await expect(linked.getByTestId("loomwright-automate-item").first()).toBeVisible();
+  await expect(linked).toBeInViewport();
+  await expect(linked.getByTestId("loomwright-run-details")).toBeVisible();
+  await shots(page, "linked", testInfo);
+  await go(page, `#/loomwright/1/automate-runs?run=${LIVE_RUN}-L7`);
+  await expect(page.getByTestId("loomwright-run-card").getByTestId("loomwright-automate-item").first()).toBeVisible();
+  await go(page, `#/loomwright/1/automate-runs?plan=${encodeURIComponent(PLAN_READY)}`);
+  await expect(page.getByTestId("loomwright-plan")).toHaveCount(1);
+  await expect(page.getByTestId("loomwright-plan")).toHaveAttribute("data-plan", PLAN_READY);
+  await go(page, "#/loomwright/1/automate-runs");
+  await expect(page.getByRole("link", { name: /^Runs/, exact: false }).and(page.locator('[aria-current="page"]'))).toHaveCount(1);
+});
+
+test("a parked run leads with what it waits for, and its Resume is on the Queue tab", async ({}, testInfo) => {
+  const page = await open(liveScene({ runs: [parkedRun, ...finishedRuns(3)], paused: [parkedPaused], lanes: [], approvals: [], running: { loomwright: { state: "parked", run_ids: [] }, sessions: [] }, plans: [readyPlan], board: boardOf([readyPlan]) }));
+  const card = page.getByTestId("loomwright-run-card");
+  await expect(card).toHaveAttribute("data-run", PARKED_RUN);
+  await expect(card).toHaveAttribute("data-state", "parked");
+  await expect(card.getByTestId("loomwright-run-need")).toContainText("PR #381 waits for your merge.");
+  await expect.poll(() => chips(page)).toEqual(["All 5", "Needs you 1", "Running 0", "Ready to start 1", "Done 3"]);
+  await shots(page, "parked", testInfo);
+});
+
+test("no runs, a missing board, a failed read and an unreadable run state each say so", async ({}, testInfo) => {
+  const scene = liveScene({ runs: [], paused: [], lanes: [], approvals: [], running: idle, plans: [], board: boardOf([]), actions: [], meta: { meta: null }, attention: 0 });
+  const page = await open(scene);
+  await expect(page.getByTestId("loomwright-runs-idle")).toHaveText("No run is live or parked in this project.");
+  await expect(page.getByTestId("loomwright-runs-done-none")).toBeVisible();
+  await shots(page, "empty", testInfo);
+  const again = async (next: RunsScene): Promise<void> => {
+    Object.assign(scene, { runsAnswer: undefined }, next);
+    await go(page, "#/loomwright");
+    await expect(page.getByTestId("loomwright-runs")).toHaveCount(0);
+    await go(page, "#/loomwright/1/runs");
+  };
+  await again(liveScene({ board: undefined }));
+  await expect(page.getByTestId("loomwright-backlogs-no-board")).toContainText("Refresh reads it");
+  await shots(page, "no-board", testInfo);
+  await again(liveScene({ meta: { meta: { branch: "loomwright-meta", error: "git_failed" } } as never, running: { loomwright: { error: "run_state_unreadable", message: "bad lock file" }, sessions: [] } as never }));
+  await expect(page.getByTestId("loomwright-runs-problem")).toContainText("The run state can't be read");
+  await expect(page.getByTestId("loomwright-automate-meta")).toContainText("can't be read (git_failed)");
+  await shots(page, "unreadable", testInfo);
+  await again(liveScene({ runsAnswer: { status: 409, body: { error: "run_state_unreadable", message: "Loomwright's run files can't be read" } } }));
+  await expect(page.getByTestId("loomwright-automate-runs-state")).toContainText("This project's runs can't be read right now.");
+  await expect(page.getByTestId("loomwright-live-run")).toContainText(LIVE_RUN);
+  await shots(page, "failed", testInfo);
+  scene.runsAnswer = undefined;
+  await page.getByTestId("loomwright-runs-retry").click();
+  await expect(page.getByTestId("loomwright-run-card")).toHaveCount(1);
+});

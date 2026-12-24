@@ -6,7 +6,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ReadyCheckResponse, ReadyCheckRow } from "../../api/contract";
 import { fakeBridge, ok } from "../../store/fake-bridge";
 import { IDLE_POLL_MS } from "./cockpit-api";
-import { ReadyHint } from "./PageStart";
 import { ReadyCheck, readySummary } from "./ReadyCheck";
 
 afterEach(cleanup);
@@ -147,36 +146,5 @@ describe("ReadyCheck", () => {
     fake.route("GET /loomwright/workspaces/:id/ready-check", () => ({ ok: false as const, status: 409, body: { error: "workspace_unavailable", message: "/x reads missing" } }));
     render(<ReadyCheck api={fake.bridge} workspace={3} pollMs={10_000} />);
     expect((await screen.findByTestId("loomwright-ready")).textContent).toMatch(/^Ready check: /);
-  });
-});
-
-describe("ReadyHint", () => {
-  it("is one line beside Start when rows need a look, and nothing when the check reads clean", async () => {
-    const fake = fakeBridge();
-    let rows = WARN_ROWS;
-    fake.route("GET /loomwright/workspaces/:id/ready-check", () => ok(answer(rows)));
-    const { unmount } = render(<ReadyHint api={fake.bridge} workspace={3} />);
-    expect((await screen.findByTestId("loomwright-start-ready")).textContent).toBe("Ready check: 2 things to check first, in the panel above the tabs. Start still works.");
-    unmount();
-    rows = OK_ROWS;
-    render(<ReadyHint api={fake.bridge} workspace={3} />);
-    await waitFor(() => expect(fake.requests.length).toBe(2));
-    expect(screen.queryByTestId("loomwright-start-ready")).toBeNull();
-  });
-
-  it("reads the check again at the idle interval, so rows that need a look later still show", async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-    try {
-      const fake = fakeBridge();
-      let rows = OK_ROWS;
-      fake.route("GET /loomwright/workspaces/:id/ready-check", () => ok(answer(rows)));
-      render(<ReadyHint api={fake.bridge} workspace={3} />);
-      await waitFor(() => expect(fake.requests.length).toBe(1));
-      rows = WARN_ROWS;
-      await vi.advanceTimersByTimeAsync(IDLE_POLL_MS);
-      expect((await screen.findByTestId("loomwright-start-ready")).textContent).toMatch(/^Ready check: 2 things/);
-    } finally {
-      vi.useRealTimers();
-    }
   });
 });

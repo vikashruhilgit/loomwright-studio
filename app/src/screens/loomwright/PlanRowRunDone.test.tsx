@@ -9,10 +9,14 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { LoomwrightActionRun, LoomwrightBacklogPlan, LoomwrightReportState } from "../../api/contract";
 import { fakeBridge, ok } from "../../store/fake-bridge";
-import { BacklogsSection, settledWords } from "./AutomateRunsTab";
+import { PlanRow } from "./PlanRows";
+import { RunsTab } from "./RunsTab";
+import { AUTOMATE_RUNS_PAGE, placePlans, settledWords } from "./runs-model";
+import { workspace } from "./test-fixtures";
 import { StartButton, forgetStarts, parallelOffered } from "./PageStart";
 import type { StartContext } from "./PageStart";
 import { boardAgeWords, boardStates, planView } from "./model";
+import { planRunState } from "./planRun";
 import type { PlanRunReads } from "./planRun";
 
 beforeEach(forgetStarts);
@@ -91,23 +95,32 @@ describe("a run's finished check-off beats a saved board that still says open (p
 
 const REPORT = { report: "backlog", status: "ok", finished_at: "2026-12-23T04:34:23.044Z", age_seconds: 104_000, stale: false, has_result: true } as LoomwrightReportState;
 
+/** The row as the Runs tab lists it: with Start only when the plan is ready to start. */
+function showPlan(p: LoomwrightBacklogPlan, board: unknown, start: StartContext, reads: PlanRunReads) {
+  const row = { plan: p, view: planView(p, boardStates(board)), state: planRunState(p, reads) };
+  const { ready } = placePlans([row], new Set());
+  return render(<ul><PlanRow workspace={3} row={row} lanes={reads.lanes} start={ready.length === 1 ? start : undefined} /></ul>);
+}
+
 describe("the plan row, live case", () => {
   const start = (): StartContext => ({ api: fakeBridge().bridge, workspace: 3, blocked: null, mode: "auto", pollMs: 5 });
 
-  it("reads as in a running run, with Start off and a link to that run", async () => {
-    render(<BacklogsSection workspace={3} plans={[LIVE]} board={OPEN} boardReport={REPORT} query="" start={start()} reads={reads} />);
+  it("reads as in a running run, with no Start and a link to that run", async () => {
+    showPlan(LIVE, OPEN, start(), reads);
     const row = screen.getByTestId("loomwright-plan");
-    expect(within(row).getByText("In a running run")).toBeTruthy();
+    expect(within(row).getByText("In a run")).toBeTruthy();
     expect(within(row).getByTestId("loomwright-plan-facts").textContent).toBe("archive-gaps-2026-12-21 · 2 in a running run · 1 done · 1 run");
-    expect((within(row).getByTestId("loomwright-plan-start-button") as HTMLButtonElement).disabled).toBe(true);
-    expect(within(row).getByTestId("loomwright-plan-all-in-run-link").getAttribute("href")).toBe(`#/loomwright/3/automate-runs?run=${RUN}`);
-    fireEvent.click(within(row).getByRole("button", { name: "Items" }));
+    expect(within(row).queryByTestId("loomwright-plan-start-button")).toBeNull();
+    expect(within(row).getByTestId("loomwright-plan-all-in-run-link").getAttribute("href")).toBe(`#/loomwright/3/runs?run=${RUN}`);
+    fireEvent.click(within(row).getByRole("button", { expanded: false }));
     expect((await within(row).findAllByTestId("loomwright-plan-item-place"))[0]?.textContent).toBe("Done in a run (the saved board still says open)");
   });
 
-  it("says how old the board is", () => {
-    render(<BacklogsSection workspace={3} plans={[LIVE]} board={OPEN} boardReport={REPORT} query="" start={start()} reads={reads} />);
-    expect(screen.getByTestId("loomwright-backlogs-board-age").textContent).toMatch(/^Item states: the backlog board read at \d\d:\d\d, 23 Dec \(1 d ago\), plus what runs and the items' own files have finished since\. Refresh reads the board again\.$/);
+  it("the page says how old the board is, behind its About line", async () => {
+    const fake = fakeBridge();
+    fake.route("GET /loomwright/workspaces/:id/automate-runs", () => ok({ workspace_id: 3, total: 0, offset: 0, limit: AUTOMATE_RUNS_PAGE, runs: [], meta: null, plans: [LIVE] }));
+    render(<RunsTab api={fake.bridge} workspace={3} data={workspace(3, { bodies: { backlog: OPEN }, reports: [REPORT] })} reload={() => undefined} action={null} args={{}} pollMs={10_000} />);
+    expect((await screen.findByTestId("loomwright-backlogs-board-age")).textContent).toMatch(/^Item states: the backlog board read at \d\d:\d\d, 23 Dec \(1 d ago\), plus what runs and the items' own files have finished since\. Refresh reads the board again\.$/);
   });
 
   it("never calls a failed refresh's time the board's age", () => {

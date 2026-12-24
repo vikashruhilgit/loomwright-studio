@@ -412,7 +412,7 @@ describe("the detail", () => {
     const card = (id: number, extra: object, started_by?: Approval["started_by"]) =>
       approval(id, { requesting_agent: "wright", playbook: null, action: "Loomwright automate in loomwright", payload: { ...payload, ...extra }, display: "Project: loomwright\nAction: Loomwright command automate", ...(started_by === undefined ? {} : { started_by }) });
     await mount({ approvals: [card(279, { cwd: "/Users/o/loomwright", summary }, "owner"), card(280, {}, "owner"), card(281, { cwd: "/w", summary }, "wright")] });
-    await waitFor(() => expect(screen.getByTestId("approval-source").textContent).toBe("You started this from the Automate runs page"));
+    await waitFor(() => expect(screen.getByTestId("approval-source").textContent).toBe("You started this from the Runs page"));
     // Never "wright", "no session" or "Requested by Wright in chat" on the owner's own start.
     expect(screen.queryByTestId("approval-agent")).toBeNull();
     expect(screen.queryByTestId("approval-session")).toBeNull();

@@ -50,7 +50,7 @@ describe("the overview", () => {
     expect(first.getByTestId("loomwright-refreshed").textContent).toMatch(/^Refreshed \d\d:\d\d, 3 Dec \(5 min ago\)$/);
     // D131: what runs leads the card: the run links to its page, the lane to its block, the session is a line.
     const now = within(first.getByTestId("loomwright-running"));
-    expect(now.getByRole("link", { name: "automate-9" }).getAttribute("href")).toBe("#/loomwright/1/automate-runs?run=automate-9");
+    expect(now.getByRole("link", { name: "automate-9" }).getAttribute("href")).toBe("#/loomwright/1/runs?run=automate-9");
     // An id with no stamp is its own title, so it is not repeated beside the link.
     expect(now.getByTestId("loomwright-running-run").textContent).toBe("automate-9");
     expect(now.getByRole("link", { name: "L2" }).getAttribute("href")).toBe("#/loomwright/1/lanes?run=automate-9&lane=L2");

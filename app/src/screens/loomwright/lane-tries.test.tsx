@@ -7,7 +7,9 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { LanePutOff, LaneRunView, LaneView } from "../../api/contract";
 import { fakeBridge, ok } from "../../store/fake-bridge";
 import { laneRowText, laneSummary } from "../tasks/ParkedRunCard";
-import { RunLanes } from "./AutomateRunsTab";
+import type { LoomwrightAutomateRun } from "../../api/contract";
+import { RunCard } from "./RunCard";
+import { runCards } from "./runs-model";
 import { foldTries, putOffWords, rowCounts } from "./lane-tries";
 import { itemPlaceWords, laneTally, laneTallyText, queueItems } from "./planRun";
 
@@ -73,11 +75,12 @@ describe("the other places that show lanes", () => {
     expect(itemPlaceWords(CONFIG, RUN, [{ parent_run_id: RUN, lanes: LANES, fill: null }])).toBe(`L25 in run ${RUN}: deferred, waiting to be tried again. ${NO_PR}`);
   });
 
-  it("a run's detail lists one line per item, its earlier tries closed under it", async () => {
+  it("a run's card lists one line per item, its earlier tries closed under it", async () => {
     const fake = fakeBridge();
-    const run: LaneRunView = { lane_run: 1, parent_run_id: RUN, coordinator_session: 339, agent: "lw-manager", settled: false, coordinator_tokens: 0, lane_tokens: 0, lanes: LANES, questions: [], read_error: null, not_cli_login: [], last_stop: null, fill: null };
-    fake.route("GET /loomwright/workspaces/:id/lanes", () => ok({ workspace_id: 5, runs: [run] }));
-    render(<RunLanes api={fake.bridge} workspace={5} runId={RUN} pollMs={60_000} />);
+    const lanes: LaneRunView = { lane_run: 1, parent_run_id: RUN, coordinator_session: 339, agent: "lw-manager", settled: false, coordinator_tokens: 0, lane_tokens: 0, lanes: LANES, questions: [], read_error: null, not_cli_login: [], last_stop: null, fill: null };
+    const run: LoomwrightAutomateRun = { kind: "run", origin: "checkout", run_id: RUN, title: "", status: "running", pause_reason: null, source: null, parallel: 5, items: [], checked: 0, first_at: null, last_at: null };
+    const reads = { paused: [], lanes: [lanes], running: null, known: true };
+    render(<RunCard api={fake.bridge} workspace={5} pollMs={60_000} card={runCards([run], reads, [])[0]!} plan={undefined} reads={reads} open={false} toggle={() => undefined} linked={false} />);
     const rows = await screen.findAllByTestId("loomwright-automate-lane");
     expect(rows.map((r) => r.dataset.lane)).toEqual(["L25", "L26"]);
     expect(rows[0]?.textContent).toContain(`deferred, waiting to be tried again`);

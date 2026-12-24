@@ -1,5 +1,5 @@
-// lq5: starting a page run of `/automate`, shared by every plan row that offers Start (the Automate runs tab's Backlogs
-// section and the Queue tab's plan list). A start is the cockpit's `automate` start with exactly
+// lq5: starting a page run of `/automate`, shared by every plan row that offers Start (the Runs tab's Ready to start
+// list, D188). A start is the cockpit's `automate` start with exactly
 // `{args: ["--backlog", <path>, ...flags]}` (lq2, D56; lq8, D60: the owner's optional `--limit`, `--parallel` and
 // `--max-tokens`, under Options, empty meaning Loomwright's default); the kernel keeps the action's owner-set mode (Manual shows the command,
 // Ask raises an approval card, Auto queues the Manager's run). A listed plan doc can start whether the page read it
@@ -19,7 +19,7 @@ import type { LoomwrightActionMode, LoomwrightActionRun, LoomwrightBacklogPlan, 
 import { Button } from "../../components/Button/Button";
 import { TextField } from "../../components/Input/Input";
 import { safe } from "../settings/model";
-import { POLL_MS, readActionRun, readManager, readParallelPrefill, readReadyCheck, replyProblem, setMode, startAction, usePolledRead } from "./cockpit-api";
+import { POLL_MS, readActionRun, readManager, readParallelPrefill, replyProblem, setMode, startAction, usePolledRead } from "./cockpit-api";
 import { effectiveMode } from "./model";
 import { actionLink, workspaceLink } from "./route";
 
@@ -295,23 +295,7 @@ export function StartNote({ ctx }: { readonly ctx: StartContext }) {
           {problem}
         </p>
       )}
-      <ReadyHint api={ctx.api} workspace={ctx.workspace} />
     </>
-  );
-}
-
-/**
- * D61: one line beside Start when the Ready check has rows to look at. It never blocks Start (what counts as ready is
- * the owner's); it points at the panel above the tabs. Nothing when the check reads clean or can't be read.
- */
-export function ReadyHint({ api, workspace }: { readonly api: StudioBridge; readonly workspace: number }) {
-  const { read } = usePolledRead(`start-ready:${workspace}`, () => readReadyCheck(api, workspace), () => false, POLL_MS);
-  const body = read.lastOk;
-  if (body === undefined || body.attention === 0) return null;
-  return (
-    <p className="loomwright-note" data-testid="loomwright-start-ready" data-attention={body.attention}>
-      {`Ready check: ${body.attention} thing${body.attention === 1 ? "" : "s"} to check first, in the panel above the tabs. Start still works.`}
-    </p>
   );
 }
 
