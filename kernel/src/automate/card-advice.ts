@@ -23,7 +23,7 @@
 //   each in plain words (`plainWordsProblem`, D137 extended): refused otherwise, with the words that broke the rule, so
 //   the wake can say it again. A question it leaves without a recommendation takes Loomwright's own "(Recommended)"
 //   option, if one is marked; a card the Manager never advises shows Loomwright's mark alone.
-// - **Finding numbers** ("1, 2") are a note only for AUT-DISMISS's Fix selected (`strayNumbers`). The click sends the note
+// - **Finding numbers** (D200): "1, 2" is a note only for AUT-DISMISS's Fix selected (`strayNumbers`). The click sends the note
 //   to the run as the owner's own words, and card 356 (SUP-PUBLISH, "Push and open PR", 2026-12-24) sent a "1, 2"
 //   that matches the wake's example (most likely copied from it). On any other question a note without a word in it is dropped: the option
 //   is still the advice, and a refusal could cost the card all of it (one wake per card, never retried). On an
