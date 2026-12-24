@@ -1061,6 +1061,34 @@ function itemStatuses(checkout: string, paths: readonly string[], meta: MetaRunR
 }
 
 /**
+ * What `runs` (newest first) say about one item: `run_check` and `queued_in` (`BacklogPlanItem`). The newest run that
+ * queued it has its latest check-off. A lane's run file answers only when its parent run doesn't name the item (D186):
+ * the parent's row is the item's, and a put-off lane leaves an unchecked copy behind after a later lane finished it.
+ */
+function runFactsOf(runs: readonly RunHistoryRun[]): (path: string) => { readonly run_check: RunItemCheck | null; readonly queued_in: string | null } {
+  const checks = new Map(runs.map((r) => [r.run_id, new Map([...r.items].reverse().map((i) => [i.path, i.check]))]));
+  const checkIn = (r: RunHistoryRun, path: string): RunItemCheck | undefined => checks.get(r.run_id)?.get(path);
+  return (path) => {
+    const run = runs.find((r) => checkIn(r, path) !== undefined && (r.lane === null || checks.get(r.lane.parent_run_id)?.has(path) !== true));
+    const holder = runs.find((r) => r.lane === null && r.origin === "checkout" && r.status !== "done" && r.items.some((i) => i.path === path && i.check === "open"));
+    return { run_check: run === undefined ? null : (checkIn(run, path) ?? null), queued_in: holder?.run_id ?? null };
+  };
+}
+
+/**
+ * D186: what the runs and the items' own files say about `paths` now, for a reader that has its own plan docs (the
+ * Requirements tab): the same facts `readBacklogPlans` gives each plan item. No run facts when the run folder can't be read.
+ */
+export function readItemFacts(checkout: string, paths: readonly string[], meta?: MetaRunRead): (path: string) => Required<Pick<BacklogPlanItem, "run_check" | "status" | "queued_in">> {
+  const wanted = [...new Set(paths)];
+  if (wanted.length === 0) return () => ({ run_check: null, status: null, queued_in: null });
+  const all = collectRuns(checkout, meta);
+  const facts = runFactsOf(all.ok ? all.rows.filter((r): r is RunHistoryRun => r.kind === "run") : []);
+  const statuses = itemStatuses(checkout, wanted, meta);
+  return (path) => ({ ...facts(path), status: statuses.get(path) ?? null });
+}
+
+/**
  * Every plan doc of `checkout` and its meta branch (each path once, the checkout's wins), newest first by the date in
  * its name, each with the runs in `rows` that worked on it: a run whose `## Source` names the doc, or whose Queue
  * names one of its items.
@@ -1102,21 +1130,12 @@ export function readBacklogPlans(checkout: string, rows: readonly RunHistoryRow[
     })
     .slice(0, MAX_PLANS);
   const statuses = itemStatuses(checkout, [...new Set(answered.flatMap((p) => p.items.map((i) => i.path)))], meta);
+  const facts = runFactsOf(runs);
   return answered.map((plan) => {
       const items = new Set(plan.items.map((i) => i.path));
-      // `runs` is newest first, so the first run that queued an item has its latest check-off.
-      const runCheck = (path: string): RunItemCheck | null => {
-        for (const r of runs) {
-          const hit = r.items.find((i) => i.path === path);
-          if (hit !== undefined) return hit.check;
-        }
-        return null;
-      };
-      const queuedIn = (path: string): string | null =>
-        runs.find((r) => r.lane === null && r.origin === "checkout" && r.status !== "done" && r.items.some((i) => i.path === path && i.check === "open"))?.run_id ?? null;
       return {
         ...plan,
-        items: plan.items.map((i) => ({ ...i, run_check: runCheck(i.path), status: statuses.get(i.path) ?? null, queued_in: queuedIn(i.path) })),
+        items: plan.items.map((i) => ({ ...i, ...facts(i.path), status: statuses.get(i.path) ?? null })),
         runs: runs.flatMap((r): BacklogPlanRun[] => {
           // A lane's run file is its parent's lane, never a plan's run (seen live: `-L5` claimed four plans' rows).
           if (r.lane !== null) return [];

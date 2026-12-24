@@ -109,7 +109,7 @@ import { approvedStepNote, heldCommandOf } from "./held-step-note.js";
 import { firstLine, hasParallelResolve, initCheck, parallelResolve, runScript } from "./lanes.js";
 import type { ParallelResolve } from "./lanes.js";
 import type { InitCheck, ScriptRun } from "./lanes.js";
-import { PARALLEL_AUTH_PROVIDER, PARALLEL_MIN_OPEN_ITEMS, PARALLEL_SEQUENTIAL, isParallel, openItemCount, parseRunFlagArgs } from "../automate/run-flags.js";
+import { PARALLEL_AUTH_PROVIDER, PARALLEL_MIN_OPEN_ITEMS, PARALLEL_SEQUENTIAL, isParallel, openItemCount, parseRunFlagArgs, startItemPaths } from "../automate/run-flags.js";
 import type { RunFlags } from "../automate/run-flags.js";
 import type { PageRunAttribution } from "./project-crew.js";
 import type { JanitorRunner } from "./attempt-leftovers.js";
@@ -776,7 +776,7 @@ export function pageRunPlan(
     const check = (deps.parallelInitCheck ?? initCheck)(target.installPath, ws, flags.parallel as number);
     if (!check.ok) return { error: "parallel_refused", message: `Loomwright refuses --parallel ${flags.parallel as number}: ${check.reason}` };
   }
-  return { manager: page.manager, attribution: page.attribution, backlog: want, title: plan.title, flags, owner_flags: ownerFlags, items: plan.items.filter((i) => !i.checked).map((i) => i.path) };
+  return { manager: page.manager, attribution: page.attribution, backlog: want, title: plan.title, flags, owner_flags: ownerFlags, items: startItemPaths(plan.items) };
 }
 
 /**
