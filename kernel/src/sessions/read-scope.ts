@@ -14,7 +14,7 @@
 //    passes: exactly the policy's own `Glob` / `Grep`. It adds no tool the policy does not grant, and the kernel's
 //    PreToolUse gate still decides every call first.
 // 2. **The reads are scoped to the Manager's runs** (`ReadScope`, set only by the brain handler for a Manager wake,
-//    `managerReadScope` in `../automate/manager-reads.ts`): `Read`, `Glob` and `Grep` must name a path inside a root
+//    `managerReadScope` in `../automate/manager-reads.ts`, and by a question card's check, `projectReadScope`, D199): `Read`, `Glob` and `Grep` must name a path inside a root
 //    (each project checkout the agent manages, its `<checkout>-lanes/` folder, Loomwright's state under the data dir,
 //    the agent's memory, the session's Loomwright install); the kernel's GitHub read tools must name a repo the agent's
 //    projects name. Anything else is denied `read_scope`. Reads only: a wake has no write tool (D45's charter scope),
@@ -42,6 +42,8 @@ export interface ReadScope {
   readonly roots: readonly string[];
   /** `<owner>/<repo>`: the repos the kernel's GitHub read tools may name (case-insensitive). */
   readonly repos: readonly string[];
+  /** D199: refuse a Glob that could take a folder for a missing file (`folderBlindGlob`). */
+  readonly folderSafeGlob?: true;
 }
 
 /** The claude tools whose CLI listing needs an opt-in (item 1 above). */
@@ -76,6 +78,18 @@ function globBase(pattern: string): string {
   return out.join("/") || "/";
 }
 
+/**
+ * The pattern to use instead of `pattern`, when its last segment could name a folder; undefined when it is fine. Glob
+ * matches files only, so `**\/samples*` answers "No files found" beside a full `samples/` folder, and a live check
+ * reported that folder missing (D199, `docs/evidence/p24-only-listed-tools.md`). A last segment with a dot, or of stars alone, is left as it is.
+ */
+export function folderBlindGlob(pattern: string): string | undefined {
+  const cut = pattern.lastIndexOf("/") + 1;
+  const last = pattern.slice(cut);
+  if (last === "" || /[.{}]/.test(last) || /^\*+$/.test(last)) return undefined;
+  return `${pattern.slice(0, cut)}{${last},${last}/**}`;
+}
+
 /** The resolved directories of `scope`'s roots (computed per call: a root may come into being during a run). */
 function rootsOf(scope: ReadScope): string[] {
   return scope.roots.map((r) => resolvedPath(r));
@@ -107,6 +121,8 @@ export function readScopeVerdict(scope: ReadScope, tool: string, input: unknown,
     if (tool === "Glob") {
       const pattern = typeof args.pattern === "string" ? args.pattern : "";
       if (pattern.split("/").includes("..")) return { ok: false, detail: "read_scope: a Glob pattern may not hold a .. segment" };
+      const wider = scope.folderSafeGlob === true ? folderBlindGlob(pattern) : undefined;
+      if (wider !== undefined) return { ok: false, detail: `read_scope: Glob lists files, never folders, so this pattern would miss a folder of that name. Use ${JSON.stringify(wider)}` };
       if (isAbsolute(pattern)) named.push(globBase(pattern));
     }
   }
@@ -124,7 +140,7 @@ export function readScopeVerdict(scope: ReadScope, tool: string, input: unknown,
 export function withRoots(scope: ReadScope, extra: readonly (string | undefined)[]): ReadScope {
   const roots = [...scope.roots];
   for (const e of extra) if (e !== undefined && e !== "" && !roots.includes(e)) roots.push(e);
-  return Object.freeze({ roots: Object.freeze(roots), repos: scope.repos });
+  return Object.freeze({ ...scope, roots: Object.freeze(roots) });
 }
 
 /** `<checkout>-lanes`: every run's lane folders of a project (`../loomwright/lanes.ts` `lanesRootOf` without the run). */

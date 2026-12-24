@@ -89,7 +89,7 @@ export function adviseCardOf(sourceRef: string | null): number | undefined {
 
 // ---- Which cards, which project ------------------------------------------------------------------------------------
 
-interface HeldCard {
+export interface HeldCard {
   readonly id: number;
   readonly requesting_session: number | null;
   readonly requested_at: string;
@@ -98,7 +98,7 @@ interface HeldCard {
 }
 
 /** Every pending owner-question card, oldest first. */
-function pendingQuestionCards(store: Store): HeldCard[] {
+export function pendingQuestionCards(store: Store): HeldCard[] {
   const rows = store
     .prepare<[], { id: number; requesting_session: number | null; requested_at: string; payload_json: string }>(
       "SELECT id, requesting_session, requested_at, payload_json FROM approvals WHERE status = 'pending' AND json_valid(payload_json) AND json_extract(payload_json, '$.kind') = 'owner_question' ORDER BY id",
@@ -198,7 +198,7 @@ export function loomwrightPick(q: OwnerQuestion): string | undefined {
 // ---- The checks ----------------------------------------------------------------------------------------------------
 
 /** The flagged findings (D105) of each AUT-DISMISS question of card `approvalId`, by question index. */
-function flaggedOf(store: Store, approvalId: number, questions: readonly OwnerQuestion[]): Map<number, FlaggedFinding[]> {
+export function flaggedOf(store: Store, approvalId: number, questions: readonly OwnerQuestion[]): Map<number, FlaggedFinding[]> {
   const introduced = cardIntroduced(store, approvalId);
   const out = new Map<number, FlaggedFinding[]>();
   questions.forEach((q, i) => {
@@ -263,16 +263,43 @@ export interface AdviceInput {
 }
 
 /** Why `text` (`what`) is not one short plain line, or `undefined`. */
-function lineProblem(what: string, text: string, max: number, sentences: number): string | undefined {
+export function lineProblem(what: string, text: string, max: number, sentences: number, words = MAX_SENTENCE_WORDS): string | undefined {
   const t = text.trim();
   if (t === "") return `${what} is empty`;
   if (t.length > max) return `${what} is ${t.length} characters; keep it under ${max}`;
   const ss = sentencesOf(t);
   if (ss.length > sentences) return `${what} has ${ss.length} sentences; keep it to ${sentences === 1 ? "one" : `at most ${sentences}`}`;
-  const long = ss.find((s) => s.split(/\s+/).length > MAX_SENTENCE_WORDS);
-  if (long !== undefined) return `${what} has a sentence of ${long.split(/\s+/).length} words; keep each under ${MAX_SENTENCE_WORDS}`;
+  const long = ss.find((s) => s.split(/\s+/).length > words);
+  if (long !== undefined) return `${what} has a sentence of ${long.split(/\s+/).length} words; keep each under ${words}`;
   const plain = plainWordsProblem(t);
   return plain === undefined ? undefined : `${what} is not in plain words: ${plain}. Say what it means for the owner instead`;
+}
+
+/**
+ * A recommended answer to question `q` (the card's `i`th), checked: one of its own options exactly, with a plain note,
+ * or for an AUT-DISMISS "Fix selected" the numbers of findings the question lists. Pure.
+ */
+export function checkedPick(
+  q: OwnerQuestion,
+  i: number,
+  rec: { readonly label: string; readonly note?: string } | null,
+): { readonly ok: true; readonly pick: AdvicePick | null } | { readonly ok: false; readonly error: string; readonly message: string } {
+  if (rec === null) return { ok: true, pick: null };
+  const bad = (error: string, message: string): { readonly ok: false; readonly error: string; readonly message: string } => ({ ok: false, error, message });
+  const labels = q.options.map((o) => o.label);
+  if (!labels.includes(rec.label)) return bad("not_an_option", `recommend one of question ${i + 1}'s options exactly: ${labels.map((l) => JSON.stringify(l)).join(", ")}`);
+  const note = rec.note?.trim() ?? "";
+  if (q.header.trim() === DISMISS_HEADER && isFixSelected(rec.label)) {
+    const drafts = dismissedFindings(q.question).map((d) => d.finding).filter((n): n is number => n !== null);
+    const named = numbersOnlyNote(note);
+    if (named === undefined || named.length === 0) return bad("needs_findings", `"${rec.label}" needs its note to be the finding numbers to fix, and nothing else (for example "1, 2")`);
+    const unknown = named.filter((n) => !drafts.includes(n));
+    if (unknown.length > 0) return bad("needs_findings", `the question lists findings ${drafts.join(", ")}; ${unknown.join(", ")} is not one of them`);
+    return { ok: true, pick: { label: rec.label, note: named.join(", "), findings: named } };
+  }
+  if (note === "") return { ok: true, pick: { label: rec.label } };
+  const p = lineProblem("the recommendation's note", note, MAX_ADVICE_NOTE, 2);
+  return p === undefined ? { ok: true, pick: { label: rec.label, note } } : bad("not_plain", p);
 }
 
 /** The advise wake session that may advise card `approvalId`, or `undefined`. */
@@ -317,26 +344,9 @@ export function recordManagerAdvice(store: Store, callerSession: number, input: 
       if (p !== undefined) return no("not_plain", p);
       options.push({ label: o.label, says: o.says.trim() });
     }
-    let pick: AdvicePick | null = null;
-    const rec = given.recommended ?? null;
-    if (rec !== null) {
-      if (!labels.includes(rec.label)) return no("not_an_option", `recommend one of question ${i + 1}'s options exactly: ${labels.map((l) => JSON.stringify(l)).join(", ")}`);
-      const note = rec.note?.trim() ?? "";
-      if (q.header.trim() === DISMISS_HEADER && isFixSelected(rec.label)) {
-        const drafts = dismissedFindings(q.question).map((d) => d.finding).filter((n): n is number => n !== null);
-        const named = numbersOnlyNote(note);
-        if (named === undefined || named.length === 0) return no("needs_findings", `"${rec.label}" needs its note to be the finding numbers to fix, and nothing else (for example "1, 2")`);
-        const unknown = named.filter((n) => !drafts.includes(n));
-        if (unknown.length > 0) return no("needs_findings", `the question lists findings ${drafts.join(", ")}; ${unknown.join(", ")} is not one of them`);
-        pick = { label: rec.label, note: named.join(", "), findings: named };
-      } else if (note !== "") {
-        const p = lineProblem("the recommendation's note", note, MAX_ADVICE_NOTE, 2);
-        if (p !== undefined) return no("not_plain", p);
-        pick = { label: rec.label, note };
-      } else {
-        pick = { label: rec.label };
-      }
-    }
+    const checked = checkedPick(q, i, given.recommended ?? null);
+    if (!checked.ok) return no(checked.error, checked.message);
+    const pick = checked.pick;
     picks.push(pick);
     questions.push({ question: q.question, options, recommended: pick });
   }
@@ -446,7 +456,7 @@ function escalationOf(store: Store, id: number): { readonly reason: string; read
 }
 
 /** Where an advisor reads the card's run: absolute paths, inside D96's read scope. */
-function evidenceLines(store: Store, project: CardProject, c: HeldCard): string[] {
+export function evidenceLines(store: Store, project: CardProject, c: HeldCard): string[] {
   const root = resolvedPath(project.checkout);
   const sup = `${root}/.supervisor`;
   if (project.lane === undefined) return [`the run's files under ${sup}/automate/`, `its state ${sup}/state.md`, `its briefs and requirements under ${sup}/jobs/ and ${sup}/requirements/`];

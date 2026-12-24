@@ -1,6 +1,6 @@
 # Help me decide: design notes
 
-**Status: approved by the owner on 2026-12-24, with all three recommended choices:** no main button when the check and LW Manager differ; the hold ends 15 minutes after the help or the last follow-up, and the owner can change that per project; Sonnet does the check. Nothing is built yet. Open [`help-me-decide.html`](../../mockups/help-me-decide.html) in a browser, or the owner's private copy: https://claude.ai/artifact/BbMykJatwK4fL7XoaLFzZr. A hash opens one view: `#<state>-<approvals|chat>-<wide|narrow>-<light|dark>`, with the states `before`, `checking`, `agree`, `unconfirmed`, `disagree`, `followup`, `failed`, `blocked`, `outdated` and `gone`.
+**Status: approved by the owner on 2026-12-24, with all three recommended choices:** no main button when the check and LW Manager differ; the hold ends 15 minutes after the help or the last follow-up, and the owner can change that per project; Sonnet does the check. **Built:** part 1, the check itself (D199, `kernel/src/loomwright/card-check.ts`). Nothing can start it yet: the button waits for the hold. Open [`help-me-decide.html`](../../mockups/help-me-decide.html) in a browser, or the owner's private copy: https://claude.ai/artifact/BbMykJatwK4fL7XoaLFzZr. A hash opens one view: `#<state>-<approvals|chat>-<wide|narrow>-<light|dark>`, with the states `before`, `checking`, `agree`, `unconfirmed`, `disagree`, `followup`, `failed`, `blocked`, `outdated` and `gone`.
 
 The page itself holds the five-question review, the one-button reasoning, the three decided choices, the costs and the build plan in plain words. This file holds what a builder needs.
 
@@ -13,7 +13,7 @@ The page itself holds the five-question review, the one-button reasoning, the th
 5. **No solid ground, no pick.** If no fact that decides the answer could be confirmed, there is no recommendation and no button.
 6. **Main button.** One main button when both agree. None when they differ (choice 1). With no earlier advice, the check's pick is the main button.
 7. **Once per question.** The result is keyed by the card and its question text; twin cards (D78) share it. A second press while one runs joins it. "Check again" shows only after a failure or when out of date.
-8. **Refusals.** Kill switch, pause, update hold (D93), restart, budget and session limit refuse at once, with the reason. Nothing is queued and no hold is placed. The kill switch and "Stop the check" end a running check. A check is stopped after 3 minutes; its tokens still count.
+8. **Refusals.** Kill switch, pause, update hold (D93), restart, budget and session limit refuse at once, with the reason. Nothing is queued and no hold is placed. The kill switch and "Stop the check" end a running check. A check is stopped after 3 minutes. Studio learns a session's tokens only when its turn ends, so a stopped check shows "not measured", never 0 (the mockup's "22k tokens" on a failed check is not possible today).
 9. **Out of date.** The question text changed, the card was decided or withdrawn, or the pull request's head moved in the readings Studio already takes. No new polling. The check's answer button goes away.
 10. **Scope.** Question cards only, not push, merge or settings approvals.
 
@@ -41,7 +41,7 @@ The end time is stored when the hold is placed (3 minutes for the check plus 15)
 
 ## Decisions this would change
 
-None is replaced. The build records one new decision with the next free number.
+None is replaced. D199 records part 1; the hold (D90, D100) gets its own decision with part 2.
 
 | Decision | Change |
 |---|---|
@@ -82,7 +82,7 @@ Limits of these numbers:
 - Later results were on disk and on GitHub. The sessions were told to ignore them; that can't be proved.
 - They read GitHub through `gh`. The build uses the kernel's reads and its own prompt, so cost and time will move.
 - Sonnet and Haiku were compared on one card.
-- Studio's crew runs on Sonnet 5.5 today (same list price as 5.6), and its `haiku` alias resolves to Haiku 4.5. The build should name its model in full.
+- Studio's crew runs on Sonnet 5.5 (same list price as 5.6), so the build names `claude-sonnet-5-5` in full. Its first live checks, on a small made-up project, took 30 to 39 seconds and 8,937 to 13,392 tokens ([p24](../../../evidence/p24-only-listed-tools.md)). Real cards read more.
 - Card 356 was checked, but only after it was settled, so it isn't in the table.
 - The mockup's text is shortened from these results. The waiting, end and change times, the failed check's 22k tokens and the "question gone" answer are examples.
 
@@ -90,8 +90,8 @@ Limits of these numbers:
 
 | Pull request | Holds | Done when |
 |---|---|---|
-| 1. The check | Table, start and stop routes, session, tool policy, refusals, once per question | Tests show no writing tool, no Manager advice before the pick, one session for two presses, and each refusal |
-| 2. The hold | Timed hold, its end, the re-offer, the notification | Tests cover a restart in the middle and a Manager answer racing the press |
+| 1. The check (built) | Table, start and stop in the kernel, session, tool policy, refusals, once per question. The HTTP routes moved to part 2, so nothing can start a check without the hold | Tests show no writing tool, no Manager advice before the pick, one session for two presses, and each refusal |
+| 2. The hold | The start and stop routes, the timed hold, its end, the re-offer, the notification | Tests cover a restart in the middle and a Manager answer racing the press |
 | 3. The card | The button and states in `CardAdvicePanel`, with D192 loaders | The four places show the same help, light and dark, 1280px and 900px |
 | 4. Follow-ups and out of date | The box, the resumed session, the notice | A moved head or changed question removes the check's button |
 | 5. Live check | Real cards in the installed app | Cost and time recorded beside the table above |
