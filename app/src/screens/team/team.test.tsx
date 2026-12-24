@@ -12,7 +12,7 @@ import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AgentDetailResponse, ApiRequest, ApiResult, Approval, BrainMessage, EventFrame, RosterEntry, SessionSummary, StatusBody } from "../../api/contract";
 import { createCommandRegistry } from "../../commands/registry";
 import type { CommandRegistry } from "../../commands/registry";
@@ -1153,7 +1153,7 @@ describe("Wright's inspector", () => {
     fireEvent.change(within(inspector).getByLabelText("Field"), { target: { value: "effort" } });
     fireEvent.change(within(inspector).getByLabelText("Value"), { target: { value: "high" } });
     fireEvent.click(within(inspector).getByRole("button", { name: "Set" }));
-    expect((await within(inspector).findByTestId("team-insp-notice")).textContent).toBe("Effort set to high. The next session uses it.");
+    expect((await within(inspector).findByTestId("team-insp-notice")).textContent).toBe("Effort set to high. The next session on its own model uses it; a playbook's run doesn't.");
     // The set answer is not what is shown: the roster's own read is.
     expect(within(inspector).getByTestId("team-insp-limits").textContent).toContain("Effortnot set · the model's default");
     kernel.roster = kernel.roster.map((e) => (e.id === "wright" ? { ...e, effort: "high" } : e));
@@ -1635,5 +1635,26 @@ describe("D143: the model, effort and workspace pickers", () => {
     fireEvent.change(effort, { target: { value: "none" } });
     fireEvent.click(within(inspector).getByRole("button", { name: "Set" }));
     await waitFor(() => expect(requests(kernel, "POST /agents/:id/set")[0]).toMatchObject({ body: { field: "effort", value: "none" } }));
+  });
+
+  it("a level picked before the model list arrived, which the list then rules out, is not sent by Set (D197)", async () => {
+    const member = { ...MASON, model: "opus" };
+    const kernel = await startTeam({ roster: [WRIGHT, member, PIM], details: { mason: detail(member), pim: detail(PIM) } });
+    let answer!: () => void;
+    const listed = new Promise<void>((resolve) => (answer = resolve));
+    const request = kernel.fake.bridge.request.bind(kernel.fake.bridge);
+    kernel.fake.route("GET /detect", () => ok(DETECT));
+    vi.spyOn(kernel.fake.bridge, "request").mockImplementation((async (...args: Parameters<typeof request>) => {
+      if (JSON.stringify(args[0]).includes("/detect")) await listed;
+      return request(...args);
+    }) as typeof request);
+    kernel.fake.route("POST /agents/:id/set", () => ({ ok: false, status: 400, body: { error: "invalid_input", message: "pick a level" } }));
+    const inspector = await openInspector("Mason");
+    fireEvent.change(within(inspector).getByLabelText("Field"), { target: { value: "effort" } });
+    fireEvent.change(within(inspector).getByTestId("team-set-value"), { target: { value: "xhigh" } });
+    answer();
+    await waitFor(() => expect((within(inspector).getByTestId("team-set-value") as HTMLSelectElement).value).toBe(""));
+    fireEvent.click(within(inspector).getByRole("button", { name: "Set" }));
+    await waitFor(() => expect(requests(kernel, "POST /agents/:id/set")[0]).toMatchObject({ body: { field: "effort", value: "" } }));
   });
 });

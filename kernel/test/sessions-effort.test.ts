@@ -87,13 +87,18 @@ describe("the saved effort on a launch", () => {
     ]);
   });
 
-  it("an inherited CLAUDE_CODE_EFFORT_LEVEL is dropped only when a level is sent", async () => {
+  it("an inherited CLAUDE_CODE_EFFORT_LEVEL is dropped when a level is saved, sent or not, and kept when none is", async () => {
     const authProvider = stubProvider({ buildEnv: (base) => ({ ...stripCredentialEnv(base), ANTHROPIC_API_KEY: "k" }) });
     const s = setup({ authProvider, baseEnv: { PATH: "/usr/bin", CLAUDE_CODE_EFFORT_LEVEL: "max" } });
     await startThenResume(s, "low", null);
     expect(s.calls.map((c) => (c.options.env as Record<string, string>).CLAUDE_CODE_EFFORT_LEVEL)).toEqual([undefined, "max"]);
     // No model list was read: the level is sent, and the event says it was not checked.
     expect(s.said()).toEqual([{ saved: "low", sent: "low", model: startParams(tmp).model, reason: null, checked: false }]);
+    // Saved but not sent: the session must run at the model's default, as the event says, not at the inherited level.
+    s.store.close();
+    const t = setup({ authProvider, baseEnv: { PATH: "/usr/bin", CLAUDE_CODE_EFFORT_LEVEL: "max" }, effortLevelsOf: () => ["low"] });
+    await startThenResume(t, "xhigh", "xhigh");
+    expect(t.calls.map((c) => [c.options.effort, (c.options.env as Record<string, string>).CLAUDE_CODE_EFFORT_LEVEL])).toEqual([[undefined, undefined], [undefined, undefined]]);
   });
 });
 

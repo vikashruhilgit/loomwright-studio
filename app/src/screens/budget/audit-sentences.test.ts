@@ -691,6 +691,11 @@ describe("D197's effort sentence", () => {
     expect(at({ saved: "low", sent: "low", model: "claude-sonnet-5-5", reason: null, checked: true })).toBe("Session 7 was started at low effort on claude-sonnet-5-5.");
   });
 
+  it("doesn't claim a level it could not check", () => {
+    for (const payload of [{ saved: "high", sent: "high", model: "claude-haiku-4-5", reason: null, checked: false }, { sent: "high", model: "claude-haiku-4-5" }])
+      expect(at(payload)).toBe("Session 7 asked for high effort on claude-haiku-4-5; Studio had no model list to check that it takes one.");
+  });
+
   it("says why a saved level was not used, each reason in words", () => {
     const unused = (reason: string | null): string => at({ saved: "xhigh", sent: null, model: "claude-haiku-4-5", reason, checked: true });
     const lead = "Session 7 ran at its model's default effort: the saved effort, xhigh, was not used because ";

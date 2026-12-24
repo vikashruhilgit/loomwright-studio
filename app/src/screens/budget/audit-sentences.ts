@@ -747,6 +747,7 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     const reason = f("reason");
     const saved = f("saved") ?? "an unknown level";
     const model = f("model") ?? "its model";
+    if (sent !== undefined && fields(p).checked !== true) return `${sessionNo(r)} asked for ${sent} effort on ${model}; Studio had no model list to check that it takes one.`;
     if (sent !== undefined) return `${sessionNo(r)} was started at ${sent} effort on ${model}.`;
     const why =
       reason === "model_takes_none" ? `${model} takes no effort level`

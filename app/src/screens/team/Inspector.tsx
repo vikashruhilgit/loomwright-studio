@@ -46,7 +46,7 @@ import { formatTokens } from "../../components/Card/Card";
 import { SelectField, TextField } from "../../components/Input/Input";
 import { UsageBadge } from "../../components/UsageBadge";
 import { addAgentWorkspace, archiveAgent, setAgentField, turnAgent } from "./actions";
-import { EffortField, PickField, effortNote, modelOptions, useDetectedModels } from "./pickers";
+import { EffortField, PickField, effortNote, effortOptions, modelOptions, useDetectedModels } from "./pickers";
 import { Connectors, type GithubLevel, changeCapabilityGrant, changeGithubGrant, changeMcpGrant, githubLevel, mcpGrantRows } from "./Connectors";
 import {
   CLEAR_VALUE,
@@ -368,8 +368,10 @@ function SetField({
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (busy) return;
+    // What the owner sees is what is sent: a level the model list has since ruled out shows as none picked.
+    const hidden = field === "effort" && value !== CLEAR_VALUE && !effortOptions(models, model).some((o) => o.value === value);
     // The field stays picked. Words typed since (the owner left and came back) are not the ones this Set sent.
-    if (await onSet(field, value)) setDraft((now) => (now?.field === field && now.value === value ? { field, value: "" } : now));
+    if (await onSet(field, hidden ? "" : value)) setDraft((now) => (now?.field === field && now.value === value ? { field, value: "" } : now));
   };
   const clears = field !== "model" && field !== "permission_mode";
   return (
@@ -466,7 +468,7 @@ export function Inspector({ api, agent, avatar, detail, wrightSet, connectors, o
       }
       const shown = outcome.body.new === null ? "cleared" : `set to ${String(outcome.body.new)}`;
       // D197: a session already running keeps the level it started with.
-      const when = field === "effort" ? " The next session uses it." : "";
+      const when = field === "effort" ? " The next session on its own model uses it; a playbook's run doesn't." : "";
       setNotice({ kind: "ok", text: outcome.body.changed ? `${FIELD_LABELS[field]} ${shown}.${when}` : `${FIELD_LABELS[field]} was already ${outcome.body.new === null ? "unset" : String(outcome.body.new)}.` });
       if (lead) onWrightSet(field as WrightSetField, outcome.body.new === null ? CLEAR_VALUE : String(outcome.body.new));
       return true;

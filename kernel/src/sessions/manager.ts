@@ -573,8 +573,8 @@ interface LaunchConfig {
   readonly number: number;
   readonly prompt: string;
   readonly model: string;
-  /** The level to send (D197, `#effortOf`); undefined ⇒ the model's own default. */
-  readonly effort: EffortLevel | undefined;
+  /** The level to send (D197, `#effortOf`); null ⇒ one is saved but not sent; undefined ⇒ none is saved. */
+  readonly effort: EffortLevel | null | undefined;
   readonly permissionMode: AllowedPermissionMode;
   readonly cwd: string;
   readonly env: ChildEnv;
@@ -592,7 +592,7 @@ interface ResumeContext {
   readonly prompt: string;
   readonly model: string;
   /** The level every retry attempt sends (D197), decided once when the resume began. */
-  readonly effort: EffortLevel | undefined;
+  readonly effort: EffortLevel | null | undefined;
   readonly permissionMode: AllowedPermissionMode;
   readonly cwd: string;
   readonly loomwrightPath: string;
@@ -2116,7 +2116,8 @@ export class SessionManager {
       markStreamEnded = resolve;
     });
     const launchEnv: ChildEnv = { ...config.env, ...TOOL_DEFERRAL_OFF };
-    // An inherited override would win over the owner's saved level (probe 24). With no level to send it stays as it was.
+    // An inherited override would win over the owner's saved level, or over the model's default when that level isn't
+    // sent (probe 24). With nothing saved it stays as it was.
     if (config.effort !== undefined) delete launchEnv[EFFORT_ENV];
     const attempt: Attempt = {
       number: config.number,
@@ -2161,7 +2162,7 @@ export class SessionManager {
 
     const options: Options = {
       model: config.model,
-      ...(config.effort === undefined ? {} : { effort: config.effort }),
+      ...(config.effort === undefined || config.effort === null ? {} : { effort: config.effort }),
       permissionMode: config.permissionMode,
       cwd: config.cwd,
       settingSources: [],
@@ -2254,14 +2255,14 @@ export class SessionManager {
 
   /**
    * The level to send for the agent's `saved` effort on `model` (D197), and its one `session_effort` event: a level
-   * that is not sent is recorded with its reason, never dropped without a word. Nothing saved: no level, no event.
+   * that is not sent (null) is recorded with its reason, never dropped without a word. Nothing saved: undefined, no event.
    */
-  #effortOf(id: number, auth: AuthProvider, model: string, saved: string | null | undefined): EffortLevel | undefined {
+  #effortOf(id: number, auth: AuthProvider, model: string, saved: string | null | undefined): EffortLevel | null | undefined {
     if (!isNonEmptyString(saved)) return undefined;
     const offered = this.#effortLevelsOf?.(auth.id, model);
     const { sent, reason } = decideEffort(saved, offered);
     this.#recordSafely(SESSION_EFFORT_EVENT, id, { saved, sent: sent ?? null, model, reason, checked: offered !== undefined });
-    return sent;
+    return sent ?? null;
   }
 
   #launchResumeAttempt(live: LiveSession, ctx: ResumeContext, number: number): Attempt {
