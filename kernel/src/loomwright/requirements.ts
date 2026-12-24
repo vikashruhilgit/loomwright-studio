@@ -164,7 +164,7 @@ export interface BoardState {
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const clip = (v: unknown, max: number): string => (typeof v === "string" ? v.replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, "").slice(0, max) : "");
 
-/** A row's candidate PR numbers, at most three (the board lists the likeliest first). */
+/** A row's candidate PR numbers, at most three (the board lists the likeliest first). Checked shape: D193 in `docs/OPEN_QUESTIONS.md`. */
 function candidatesOf(raw: unknown): readonly number[] {
   if (!Array.isArray(raw)) return [];
   return raw.flatMap((c: unknown) => (isRecord(c) && typeof c.number === "number" && Number.isSafeInteger(c.number) && c.number > 0 ? [c.number] : [])).slice(0, 3);
@@ -354,13 +354,13 @@ function metaFilesOf(meta: MetaBranch): MetaFiles | { readonly error: string } {
 }
 
 /** `view` with every item's facts (D186 for a plan's items, D193 for every file): the runs, the files, the evidence. */
-function withItemFacts(view: RequirementsView, checkout: string, meta: MetaRunRead | undefined, texts: ReadonlyMap<string, TextFacts>, dataDir: string): RequirementsView {
+function withItemFacts(view: RequirementsView, checkout: string, meta: MetaRunRead | undefined, texts: ReadonlyMap<string, TextFacts>, dataDir: string, repo: string | null): RequirementsView {
   const lists = [view.requirements, view.plans, view.proposed, view.drafts];
   const files = lists.flat();
   const facts = readItemFacts(checkout, files.flatMap((f) => (f.plan_items === undefined ? [f.path] : f.plan_items.map((i) => i.path))), meta);
   const keyOf = (path: string): string => path.slice(REQUIREMENTS_DIR.length + 1).replace(/\.md$/, "");
   const items = files.filter((f) => !isPlanDoc(f.path) && !isProposed(f.path) && !isNote(f.path)).map((f) => keyOf(f.path));
-  const built = builtBy(items, readBuilt(dataDir, view.workspace_id)?.pulls ?? []);
+  const built = builtBy(items, readBuilt(dataDir, view.workspace_id, repo)?.pulls ?? []);
   const titles = new Map(files.map((f) => [f.path, f.title]));
   const fileFacts = (f: RequirementFile): FileFacts => {
     const own = texts.get(f.path) ?? { note: isNote(f.path), lacks: [], draft: null };
@@ -378,8 +378,8 @@ function withItemFacts(view: RequirementsView, checkout: string, meta: MetaRunRe
   return { ...view, requirements: filled(view.requirements), plans: filled(view.plans), proposed: filled(view.proposed), drafts: filled(view.drafts) };
 }
 
-/** The tab's read of workspace `workspace` (its saved id and checkout path). Never throws. */
-export function requirementsView(store: Store, workspace: { readonly id: number; readonly path: string }): RequirementsView {
+/** The tab's read of workspace `workspace` (its saved id, checkout path and repo). Never throws. */
+export function requirementsView(store: Store, workspace: { readonly id: number; readonly path: string; readonly repo: string | null }): RequirementsView {
   const board = boardStates(store, workspace.id);
   const boardOf = (path: string): BoardState | null => board.get(path) ?? null;
   const walk = walkCheckoutRequirements(workspace.path);
@@ -393,7 +393,7 @@ export function requirementsView(store: Store, workspace: { readonly id: number;
     // Not in branch mode: the checkout's folder is where the requirements are.
     const files = checkout.map((f): RequirementFile => ({ path: f.path, title: titleOf(f.path, f.text), place: "checkout", local: null, size: f.size, board: boardOf(f.path), ...planItemsOf(f.path, f.text) }));
     const view: RequirementsView = { ...base, meta: null, requirements: files.filter((f) => !isPlanDoc(f.path) && !isProposed(f.path)), plans: files.filter((f) => isPlanDoc(f.path)), proposed: files.filter((f) => isProposed(f.path)), drafts: [] };
-    return withItemFacts(view, workspace.path, undefined, texts, store.dataDir);
+    return withItemFacts(view, workspace.path, undefined, texts, store.dataDir, workspace.repo);
   }
   const metaFiles = read.ok ? metaFilesOf(read.meta) : { error: read.reason };
   const metaHead = { branch: read.ok ? read.meta.branch : read.branch, commit: read.ok ? read.meta.commit : null, freshness, error: "error" in metaFiles ? metaFiles.error : null };
@@ -428,7 +428,7 @@ export function requirementsView(store: Store, workspace: { readonly id: number;
     proposed: [...onMeta.filter((f) => isProposed(f.path)), ...localProposed].sort(byPath),
     drafts: drafts.sort(byPath),
   };
-  return withItemFacts(view, workspace.path, read, texts, store.dataDir);
+  return withItemFacts(view, workspace.path, read, texts, store.dataDir, workspace.repo);
 }
 
 /** One file's text for the preview, or why it can't be read. */

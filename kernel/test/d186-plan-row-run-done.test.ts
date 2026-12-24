@@ -70,7 +70,7 @@ describe("a plan item's check-off (`run_check`)", () => {
 it("the Requirements tab's plan items carry the same facts", () => {
   const store = new Store({ dataDir: join(tmp, "data") });
   try {
-    const v = requirementsView(store, { id: 3, path: ws });
+    const v = requirementsView(store, { id: 3, path: ws, repo: null });
     expect(v.plans.find((p) => p.path === PLAN)?.plan_items).toEqual(FACTS);
   } finally {
     store.close();

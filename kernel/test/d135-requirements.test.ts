@@ -146,7 +146,7 @@ describe("requirementsView: what the tab lists", () => {
     writeLocal(`${R}/proposed/local-idea.md`, "# A local idea\n");
     const id = saveRow();
     board(id, [{ path: `${R}/2026-12-01-000000-same.md`, state: "in_flight", evidence: "lane L2", pr: 12, pr_state: "OPEN" }, { path: "../evil.md", state: "done" }]);
-    const v = requirementsView(store, { id, path: checkout });
+    const v = requirementsView(store, { id, path: checkout, repo: null });
     expect(v.meta).toMatchObject({ branch: META, error: null });
     expect(v.requirements.map((f) => [f.path, f.title, f.local])).toEqual([
       [`${R}/2026-12-01-000000-same.md`, "Same story", "same"],
@@ -180,7 +180,7 @@ describe("requirementsView: what the tab lists", () => {
     writeFileSync(join(checkout, ".gitignore"), ".supervisor/\n");
     writeLocal(`${R}/a.md`, "# A\n");
     writeLocal(`${R}/_BACKLOG-x.md`, "# plan\n- [ ] a.md\n");
-    const v = requirementsView(store, { id: saveRow(), path: checkout });
+    const v = requirementsView(store, { id: saveRow(), path: checkout, repo: null });
     expect(v.meta).toBeNull();
     expect(v.requirements.map((f) => [f.path, f.place, f.local])).toEqual([[`${R}/a.md`, "checkout", null]]);
     expect(v.plans.map((f) => f.path)).toEqual([`${R}/_BACKLOG-x.md`]);
@@ -190,7 +190,7 @@ describe("requirementsView: what the tab lists", () => {
 
   it("a meta branch the checkout names but has no ref for reads as an error, with the checkout's files as drafts", () => {
     writeLocal(`${R}/a.md`, "# A\n");
-    const v = requirementsView(store, { id: saveRow(), path: checkout });
+    const v = requirementsView(store, { id: saveRow(), path: checkout, repo: null });
     expect(v.meta).toMatchObject({ branch: META, commit: null, error: "no_ref" });
     expect(v.drafts.map((f) => f.path)).toEqual([`${R}/a.md`]);
   });

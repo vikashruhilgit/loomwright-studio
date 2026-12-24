@@ -123,12 +123,27 @@ describe("a file's facts", () => {
     write(`${R}/proposed/${RUN}-L1--01-x--dismissed-ab.md`, `# Dismissed finding: z\n\n## Status: proposed\n\n- **Run:** ${RUN}-L1\n- **Item:** ${R}/a/01-x.md\n- **PR:** https://github.com/o/r/pull/12\n- **Decision:** undecided\n\n### Entry 1\n### Entry 2\n`);
     write(`.supervisor/automate/${RUN}.md`, `# Automate Run: x\n## Status: running\n## Run Config\n- parallel: 5\n## Queue\n- [x] ${R}/a/01-x.md\n- [ ] ${R}/a/02-y.md\n## Current\n## Progress\n`);
     await readBuiltAfterBoard(store.dataDir, 3, "o/r", "b", () => reads([{ number: 9, title: "built", body: "Requirement: `a/02`", merged_at: null }]), () => T0);
-    const v = requirementsView(store, { id: 3, path: ws });
+    const v = requirementsView(store, { id: 3, path: ws, repo: "o/r" });
     const all = new Map([...v.requirements, ...v.plans, ...v.proposed, ...v.drafts].map((f): [string, RequirementFile] => [f.path.slice(R.length + 1), f]));
     expect(all.get("a/01-x.md")?.facts).toEqual({ run_check: "done", run_checked_in: RUN, status: "open", queued_in: null, note: false, lacks: [], built_by: null, draft: null });
     expect(all.get("a/02-y.md")?.facts).toMatchObject({ queued_in: RUN, lacks: ["touches", "depends_on"], built_by: { number: 9, title: "built" } });
     expect([all.get("a/00-overview.md")?.facts?.note, all.get("loose-plan.md")?.facts?.note]).toEqual([true, true]);
     expect([...all.values()].find((f) => f.facts?.draft != null)?.facts?.draft).toEqual({ item: `${R}/a/01-x.md`, item_title: "X", run: `${RUN}-L1`, pr: 12, decision: "undecided", findings: 2 });
+  });
+
+  it("shows merged pull requests only while the workspace is on the repo they were read from", async () => {
+    const ws = makeCheckout(tmp, "loomwright", "https://github.com/o/r.git");
+    mkdirSync(join(ws, R, "a"), { recursive: true });
+    writeFileSync(join(ws, R, "a/02-y.md"), "# Y\n\n## Status: pending\n");
+    await readBuiltAfterBoard(store.dataDir, 3, "o/r", "b", () => reads([{ number: 9, title: "built", body: "Requirement: `a/02`", merged_at: null }]), () => T0);
+    const builtOn = (repo: string | null) => {
+      const v = requirementsView(store, { id: 3, path: ws, repo });
+      return [...v.requirements, ...v.drafts].map((f) => [f.path, f.facts?.built_by]);
+    };
+    const path = `${R}/a/02-y.md`;
+    expect(builtOn("o/r")).toEqual([[path, { number: 9, title: "built" }]]);
+    expect(builtOn("o/r2")).toEqual([[path, null]]);
+    expect(builtOn(null)).toEqual([[path, null]]);
   });
 
   it("reads the two sections as Loomwright's own check does", () => {

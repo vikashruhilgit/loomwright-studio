@@ -86,12 +86,13 @@ export function builtBy(items: readonly string[], pulls: readonly BuiltPull[]): 
 
 const fileOf = (dataDir: string, workspaceId: number): string => join(dataDir, LOOMWRIGHT_REPORTS_DIR, String(workspaceId), FILE);
 
-/** The workspace's kept read, or undefined: none, unreadable, or another repo's. */
-export function readBuilt(dataDir: string, workspaceId: number, repo?: string): BuiltRead | undefined {
+/** The workspace's kept read for `repo` (its saved repo now), or undefined: no repo, none kept, unreadable, or another repo's. */
+export function readBuilt(dataDir: string, workspaceId: number, repo: string | null): BuiltRead | undefined {
+  if (repo === null) return undefined;
   try {
     const raw = JSON.parse(readFileSync(fileOf(dataDir, workspaceId), "utf8")) as Partial<BuiltRead>;
     if (typeof raw.repo !== "string" || typeof raw.board !== "string" || !Array.isArray(raw.pulls)) return undefined;
-    if (repo !== undefined && raw.repo !== repo) return undefined;
+    if (raw.repo !== repo) return undefined;
     const pulls = (raw.pulls as Partial<BuiltPull>[]).filter((p): p is BuiltPull => typeof p?.number === "number" && Array.isArray(p.names) && p.names.every((n) => typeof n === "string"));
     return { repo: raw.repo, board: raw.board, read_at: raw.read_at ?? null, failed_at: raw.failed_at ?? null, pulls };
   } catch {
