@@ -50,7 +50,8 @@ function reachKernel() {
   let permissions = held;
   let stored: string[] = [...START_REPOS];
   let verifiedAt = new Date(Date.now() - 2 * 3_600_000).toISOString();
-  const row = (): Connector => ({ ...appConnectorRow("app-connected"), app_public: true, permissions, reachable_repos: [...stored], verified_at: verifiedAt });
+  let expiresAt = appConnectorRow("app-connected").expires_at;
+  const row = (): Connector => ({ ...appConnectorRow("app-connected"), expires_at: expiresAt, app_public: true, permissions, reachable_repos: [...stored], verified_at: verifiedAt });
   const refreshes: number[] = [];
   return {
     /** The owner installed the App on `NEW_REPO` on GitHub: the next refresh reads it. */
@@ -61,6 +62,10 @@ function reachKernel() {
     hold(next: Connector["permissions"], read: boolean): void {
       held = next;
       if (read) permissions = next;
+    },
+    /** The kernel sends `at` as the row's expiry. */
+    expiry(at: string): void {
+      expiresAt = at;
     },
     refreshes,
     routes: {
@@ -183,4 +188,17 @@ test("D185: an App holding more than Studio needs says so in one line with a lin
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await expect(extra).toHaveCount(0);
   await expect(page.getByTestId("integrations-permissions").getByRole("listitem")).toHaveCount(Object.keys(needed ?? {}).length);
+});
+
+test("an App connection shows no expiry date, only that its token renews, even when the kernel sends an old date", async ({}, testInfo) => {
+  // The date the owner saw on 2026-12-24, weeks past, on a connection that worked.
+  const { page } = await open((k) => k.expiry("2026-11-09T14:07:17.000Z"));
+  const access = page.getByTestId("integrations-app-access");
+  await expect(access).toBeVisible();
+  for (const colorScheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
+    await shoot(page, `github-card-access-token-${colorScheme}`, testInfo);
+  }
+  await expect(access).toHaveText("lasts about an hourrenews automatically");
+  await expect(page.getByTestId("integrations-status")).toContainText("connected");
 });

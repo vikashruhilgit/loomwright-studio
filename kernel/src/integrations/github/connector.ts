@@ -279,9 +279,14 @@ const COLUMNS =
 /** A `connectors` row as SQLite returns it: `method` is null for a row from before migration 19 (never backfilled). */
 type StoredRow = Omit<ConnectorRow, "method"> & { readonly method: string | null };
 
-/** The read boundary: a null (or unknown) method is read as `token`, so nothing downstream sees a missing one. */
+/**
+ * The read boundary: a null (or unknown) method is read as `token`, so nothing downstream sees a missing one. An
+ * App row reads no expiry: its token is minted when needed and held in memory only, so a stored date soon goes past
+ * on a connection that works. Rows installed before that rule still hold their first token's date.
+ */
 function rowOf(stored: StoredRow): ConnectorRow {
-  return { ...stored, method: CONNECTOR_METHODS.find((m) => m === stored.method) ?? "token" };
+  const method = CONNECTOR_METHODS.find((m) => m === stored.method) ?? "token";
+  return { ...stored, method, expires_at: method === "app" ? null : stored.expires_at };
 }
 
 /** Every `connectors` row, by id. */

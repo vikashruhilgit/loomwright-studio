@@ -211,13 +211,18 @@ function permissionsText(c: ConnectorLike): string {
   return entries.length === 0 ? "-" : entries.map(([name, level]) => `${shown(name)}: ${text(level)}`).join(", ");
 }
 
+/** When its token expires; an App's renews itself, so it has no date. */
+function expiryText(c: ConnectorLike): string {
+  return c.method === "app" ? "renews automatically" : text(c.expires_at);
+}
+
 /** One line per connector. */
 export function formatConnectors(connectors: readonly ConnectorLike[]): string {
   if (connectors.length === 0) return "no connectors (studio connectors github set connects GitHub)\n";
   return connectors
     .map((c) => {
       const account = c.account_login == null ? "" : ` as ${text(c.account_login)}`;
-      return `${text(c.kind)}: ${text(c.status)}${account}; expires ${text(c.expires_at)}; verified ${text(c.verified_at)}; ${reposOf(c).length} reachable repos\n`;
+      return `${text(c.kind)}: ${text(c.status)}${account}; ${c.method === "app" ? "token" : "expires"} ${expiryText(c)}; verified ${text(c.verified_at)}; ${reposOf(c).length} reachable repos\n`;
     })
     .join("");
 }
@@ -243,7 +248,7 @@ export function formatGitHubStatus(c: ConnectorLike | undefined): string {
     `  account: ${text(c.account_login)}`,
     `  permissions: ${permissionsText(c)}`,
     `  permissions source: ${permissionsSourceText(c)}`,
-    `  expires: ${text(c.expires_at)}`,
+    `  expires: ${expiryText(c)}`,
     `  verified: ${text(c.verified_at)}`,
     `  reachable repos (${repos.length}): ${repos.length === 0 ? "-" : repos.map(shown).join(", ")}`,
   ]

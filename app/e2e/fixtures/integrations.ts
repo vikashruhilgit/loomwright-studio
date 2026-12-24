@@ -301,7 +301,7 @@ export function connectorRow(state: Exclude<ConnectorState, "none" | AppState>):
 /**
  * The GitHub row of an App connection. `app-created`: Create is done, so the App's slug is known and nothing is installed
  * (a `rejected` row without an installation, which the screen reads as not connected). `app-connected`: installed, with
- * the permissions Studio needs (D185), the two repos chosen at install and an access token that expires within the hour.
+ * the permissions Studio needs (D185), the two repos chosen at install and no expiry (an App's token renews itself).
  * `app-revoked`: GitHub refused the key after the install (`rejected`, slug and installation kept, the last read kept).
  */
 export function appConnectorRow(state: AppState): Connector {
@@ -320,7 +320,7 @@ export function appConnectorRow(state: AppState): Connector {
     app_slug: APP_SLUG,
     installation_id: created ? null : APP_INSTALLATION,
     reachable_repos: created ? null : [...APP_REPOS],
-    expires_at: state === "app-connected" || state === "app-needs-permissions" ? new Date(Date.now() + 55 * 60_000).toISOString() : null,
+    expires_at: null,
     verified_at: created ? null : new Date(Date.now() - (state === "app-revoked" ? 3 * 3_600_000 : 0)).toISOString(),
     created_at: CREATED,
     updated_at: new Date().toISOString(),

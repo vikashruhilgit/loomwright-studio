@@ -304,10 +304,10 @@ export function createGitHubAppPort(deps: GitHubAppPortDeps = {}): GitHubAppPort
       store
         .prepare(
           `UPDATE connectors SET status = ?, account_login = ?, permissions_json = ?, reachable_repos_json = ?,
-             expires_at = ?, verified_at = ?, permissions_source = 'reported', permissions_declared_at = NULL,
+             expires_at = NULL, verified_at = ?, permissions_source = 'reported', permissions_declared_at = NULL,
              method = 'app', app_slug = ?, installation_id = ?, previous_app_slug = NULL, previous_app_id = NULL, app_public = NULL, updated_at = ? WHERE id = ?`,
         )
-        .run(status, accountOf(repos.data), JSON.stringify(minted.permissions), JSON.stringify(repos.data.map((x) => x.full_name)), minted.expires_at, at, slug, installationId, at, r.id);
+        .run(status, accountOf(repos.data), JSON.stringify(minted.permissions), JSON.stringify(repos.data.map((x) => x.full_name)), at, slug, installationId, at, r.id);
       const updated = githubConnectorRow(store) as ConnectorRow;
       statusEvent(store, updated, at, undefined, "reported");
       return updated;
