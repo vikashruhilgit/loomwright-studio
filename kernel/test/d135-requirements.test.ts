@@ -128,7 +128,7 @@ describe("requirement paths and blob ids", () => {
 });
 
 /** What the runs and the item's file say about a plan item (D186) when no run queued it and its file has no status line. */
-const NO_FACTS = { run_check: null, status: null, queued_in: null };
+const NO_FACTS = { run_check: null, run_checked_in: null, status: null, queued_in: null };
 
 describe("requirementsView: what the tab lists", () => {
   it("lists the meta branch's items, plans and proposed, the checkout's drafts, and each item's board state", () => {
@@ -152,7 +152,7 @@ describe("requirementsView: what the tab lists", () => {
       [`${R}/2026-12-01-000000-same.md`, "Same story", "same"],
       [`${R}/2026-12-02-000000-edited.md`, "Edited", "changed_here"],
     ]);
-    expect(v.requirements[0]?.board).toEqual({ state: "in_flight", evidence: "lane L2", pr: 12, pr_state: "OPEN" });
+    expect(v.requirements[0]?.board).toEqual({ state: "in_flight", evidence: "lane L2", pr: 12, pr_state: "OPEN", candidates: [] });
     expect(v.requirements[1]?.board).toBeNull();
     expect(v.plans.map((f) => f.path)).toEqual([`${R}/_BACKLOG-2026-12-02-plan.md`]);
     // A plan doc carries its checklist items (read under any heading), so the tab counts it by its items' states.

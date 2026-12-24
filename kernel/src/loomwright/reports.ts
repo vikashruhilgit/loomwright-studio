@@ -1203,7 +1203,7 @@ async function retryPass(deps: ReportsDeps, workspace: ReportWorkspace, due: rea
  * Loomwright's own `machine-load` verdict (`state`: `ok`, `busy`, `overloaded`), run fresh for this pass; `null` when
  * the install declares no such report, it is itself one of the due retries, or its answer can't be read.
  */
-async function machineLoadState(deps: ReportsDeps, workspace: ReportWorkspace, due: readonly string[]): Promise<string | null> {
+export async function machineLoadState(deps: ReportsDeps, workspace: ReportWorkspace, due: readonly string[]): Promise<string | null> {
   if (due.includes(MACHINE_LOAD_REPORT)) return null;
   const answer = refreshReports(deps, workspace, [MACHINE_LOAD_REPORT]);
   if (!answer.ok) return null;

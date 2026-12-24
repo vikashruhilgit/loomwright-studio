@@ -1,0 +1,204 @@
+// D193: the facts both tabs read each item by, the "looks already built" evidence, and the item list's own refresh.
+// Fixtures only: no real GitHub call, no Loomwright install, no run.
+import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { engageKillSwitch } from "../src/api/kill-switch.js";
+import { createGitHubClient } from "../src/integrations/github/client.js";
+import type { GitHubMergedPull, GitHubMergedPullReads } from "../src/integrations/types.js";
+import { builtBy, readBuilt, readBuiltAfterBoard, requirementNames } from "../src/loomwright/built-evidence.js";
+import type { LoomwrightContract } from "../src/loomwright/contract.js";
+import { ITEM_REFRESH_FILE, ITEM_REFRESH_MIN_MS, ITEM_REFRESH_WAIT_MS, itemRefreshOn, runDueItemRefreshes, setItemRefresh } from "../src/loomwright/item-refresh.js";
+import type { DueReportDeps } from "../src/loomwright/reports.js";
+import { lacksOf, requirementsView } from "../src/loomwright/requirements.js";
+import type { RequirementFile } from "../src/loomwright/requirements.js";
+import { Store } from "../src/store/store.js";
+import { makeCheckout } from "./fixtures/loomwright-run-files/harness.js";
+
+const R = ".supervisor/requirements";
+const RUN = "automate-2026-12-17-202218";
+const T0 = new Date("2026-12-24T12:00:00.000Z");
+/** The three live cases (loomwright PRs 1258, 1254 and 1174), each with its body's own words. */
+const LIVE: readonly GitHubMergedPull[] = [
+  { number: 1258, title: "retry GitHub network errors", merged_at: "2026-12-20T07:35:37Z", body: "## Why\nThe lane sat parked. Requirement: `automate-followups/41` (loomwright-meta f8129dd8)." },
+  { number: 1254, title: "the owner can add items to a live parallel run", merged_at: "2026-12-19T14:25:28Z", body: "**What.** Requirement `parallel-automate/26`, on `loomwright-meta`.\n- `already_done` reads `backlog-for-clients/2026-12-18-182433-a-run-never-builds`." },
+  { number: 1174, title: "lane-answer takes a typed answer", merged_at: "2026-12-12T00:00:00Z", body: "Requirement: `.supervisor/requirements/lane-answer-other/2026-12-12-140000-lane-answer-takes-a-typed-answer.md`" },
+];
+const ITEMS = ["automate-followups/41-network-retry-and-resume", "parallel-automate/26-a-live-run-takes-more-items", "lane-answer-other/2026-12-12-140000-lane-answer-takes-a-typed-answer", "backlog-for-clients/2026-12-18-182433-a-run-never-builds"];
+
+let tmp: string;
+let store: Store;
+beforeEach(() => {
+  tmp = mkdtempSync(join(tmpdir(), "d193-"));
+  store = new Store({ dataDir: join(tmp, "data") });
+});
+afterEach(() => {
+  if (store.isOpen) store.close();
+  rmSync(tmp, { recursive: true, force: true });
+});
+
+const reads = (pulls: readonly GitHubMergedPull[] | null): GitHubMergedPullReads & { calls: number } => ({
+  calls: 0,
+  searchMergedPulls() {
+    this.calls += 1;
+    return Promise.resolve(pulls === null ? { ok: false as const, error: "unreachable" as const } : { ok: true as const, data: pulls, rateLimit: { limit: 30, remaining: 29, reset_at: null } }) as never;
+  },
+});
+
+describe("looks already built", () => {
+  it("finds the three live cases and not the item a body only mentions", () => {
+    const pulls = LIVE.map((p) => ({ number: p.number, title: p.title, merged_at: p.merged_at, names: requirementNames(p.body) }));
+    expect([...builtBy(ITEMS, pulls)].map(([k, p]) => [k, p.number])).toEqual([[ITEMS[0], 1258], [ITEMS[1], 1254], [ITEMS[2], 1174]]);
+  });
+
+  it("ignores a requirement named for later, and a name two items share", () => {
+    expect(requirementNames("New requirement: `a/01`\nFollow-up requirement `a/02`\nrequirement `../x y`\nRequirement: `a/03`")).toEqual(["a/03"]);
+    const pull = { number: 1, title: "x", merged_at: null, names: ["01-fix", "a/01"] };
+    expect(builtBy(["a/01-fix", "b/01-fix"], [pull]).size).toBe(1);
+    expect(builtBy(["a/01-fix", "a/01-other"], [pull]).size).toBe(1);
+    expect(builtBy(["a/01-one", "a/01-other"], [pull]).size).toBe(0);
+  });
+
+  it("reads once per board read, keeps earlier pull requests, and keeps the last answer when GitHub fails", async () => {
+    const run = (board: string, c: GitHubMergedPullReads) => readBuiltAfterBoard(store.dataDir, 3, "o/r", board, () => c, () => T0);
+    const first = reads(LIVE);
+    expect(await run("b1", first)).toBe(true);
+    expect(await run("b1", first)).toBe(false);
+    expect(first.calls).toBe(1);
+    await run("b2", reads([]));
+    expect(readBuilt(store.dataDir, 3, "o/r")?.pulls.map((p) => p.number)).toEqual([1258, 1254, 1174]);
+    await run("b3", reads(null));
+    const kept = readBuilt(store.dataDir, 3, "o/r");
+    expect([kept?.pulls.length, kept?.failed_at, kept?.board]).toEqual([3, T0.toISOString(), "b3"]);
+    expect(JSON.stringify(kept)).not.toContain("parked");
+    expect(readBuilt(store.dataDir, 3, "o/other")).toBeUndefined();
+  });
+
+  it("asks GitHub for one page of the repo's merged pull requests, with GET", async () => {
+    const seen: string[] = [];
+    const client = createGitHubClient({
+      readToken: () => `github_pat_${"a".repeat(40)}`,
+      fetch: ((url: string | URL, init?: { method?: string }) => {
+        seen.push(`${init?.method ?? "GET"} ${String(url)}`);
+        return Promise.resolve(new Response(JSON.stringify({ items: [{ number: 7, title: "t", body: null, pull_request: { merged_at: "2026-12-20T00:00:00Z" } }] }), { status: 200 }));
+      }) as never,
+    });
+    const answer = await client.searchMergedPulls("o/r", "requirement");
+    expect(answer).toMatchObject({ ok: true, data: [{ number: 7, title: "t", body: "", merged_at: "2026-12-20T00:00:00Z" }] });
+    expect(seen).toEqual(["GET https://api.github.com/search/issues?q=repo%3Ao%2Fr%20is%3Apr%20is%3Amerged%20requirement%20in%3Abody&sort=created&order=desc&per_page=100"]);
+  });
+});
+
+describe("a file's facts", () => {
+  it("carries the run's word, the missing sections, the note mark, the draft's origin and the evidence", async () => {
+    const ws = makeCheckout(tmp, "loomwright", "https://github.com/o/r.git");
+    const write = (rel: string, text: string): void => {
+      mkdirSync(join(ws, rel, ".."), { recursive: true });
+      writeFileSync(join(ws, rel), text);
+    };
+    write(`${R}/a/01-x.md`, "# X\n\n## Status: pending\n\n## Depends on\nnone\n\n## Touches\nsrc/a.ts\n");
+    write(`${R}/a/02-y.md`, "# Y\n\n## Status: pending\n");
+    write(`${R}/a/00-overview.md`, "# Overview\n");
+    write(`${R}/loose-plan.md`, "# Loose\n");
+    write(`${R}/proposed/${RUN}-L1--01-x--dismissed-ab.md`, `# Dismissed finding: z\n\n## Status: proposed\n\n- **Run:** ${RUN}-L1\n- **Item:** ${R}/a/01-x.md\n- **PR:** https://github.com/o/r/pull/12\n- **Decision:** undecided\n\n### Entry 1\n### Entry 2\n`);
+    write(`.supervisor/automate/${RUN}.md`, `# Automate Run: x\n## Status: running\n## Run Config\n- parallel: 5\n## Queue\n- [x] ${R}/a/01-x.md\n- [ ] ${R}/a/02-y.md\n## Current\n## Progress\n`);
+    await readBuiltAfterBoard(store.dataDir, 3, "o/r", "b", () => reads([{ number: 9, title: "built", body: "Requirement: `a/02`", merged_at: null }]), () => T0);
+    const v = requirementsView(store, { id: 3, path: ws });
+    const all = new Map([...v.requirements, ...v.plans, ...v.proposed, ...v.drafts].map((f): [string, RequirementFile] => [f.path.slice(R.length + 1), f]));
+    expect(all.get("a/01-x.md")?.facts).toEqual({ run_check: "done", run_checked_in: RUN, status: "open", queued_in: null, note: false, lacks: [], built_by: null, draft: null });
+    expect(all.get("a/02-y.md")?.facts).toMatchObject({ queued_in: RUN, lacks: ["touches", "depends_on"], built_by: { number: 9, title: "built" } });
+    expect([all.get("a/00-overview.md")?.facts?.note, all.get("loose-plan.md")?.facts?.note]).toEqual([true, true]);
+    expect([...all.values()].find((f) => f.facts?.draft != null)?.facts?.draft).toEqual({ item: `${R}/a/01-x.md`, item_title: "X", run: `${RUN}-L1`, pr: 12, decision: "undecided", findings: 2 });
+  });
+
+  it("reads the two sections as Loomwright's own check does", () => {
+    const text = (touches: string, depends: string): string => `## Touches\n${touches}\n\n## Depends on\n${depends}\n`;
+    expect(lacksOf(text("unknown", "none"))).toEqual([]);
+    expect(lacksOf(text("a/b.ts\nc.md", "07\n12a.md"))).toEqual([]);
+    expect(lacksOf(text("- a/b.ts", "item 7"))).toEqual(["touches", "depends_on"]);
+    expect(lacksOf("```\n## Touches\na\n```\n")).toEqual(["touches", "depends_on"]);
+  });
+});
+
+describe("keep item states fresh", () => {
+  const ran: string[] = [];
+  let load: string;
+  let clock: Date;
+  let ws: { id: number; path: string };
+  let deps: DueReportDeps;
+  const touch = (at: Date): void => {
+    const dir = join(ws.path, ".supervisor", "automate");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "r.md"), "x");
+    utimesSync(join(dir, "r.md"), at, at);
+    utimesSync(dir, new Date(0), new Date(0));
+  };
+  const tick = async (): Promise<readonly string[]> => Promise.all(runDueItemRefreshes(deps).map((r) => r.done));
+
+  beforeEach(() => {
+    ran.length = 0;
+    load = "ok";
+    clock = T0;
+    const install = join(tmp, "install");
+    mkdirSync(join(install, "scripts"), { recursive: true });
+    const report = (name: string): object => ({ name, script: `scripts/${name}.sh`, args: ["--json"], schema_version: null, typical_seconds: null, host_mode_safe: "unknown", scope: null });
+    for (const n of ["backlog", "machine-load", "janitor"]) writeFileSync(join(install, "scripts", `${n}.sh`), "#!/bin/sh\n");
+    const contract = { plugin_name: "loomwright", plugin_version: "19.1.0", contract_schema_version: 1, agents: [], commands: [], skills: [], result_schemas: [], hooks: [], host_switch: { env: "LOOMWRIGHT_HOST_MODE", state_dir_env: "LOOMWRIGHT_STATE_DIR", effect: "host mode" }, cockpit: { reports: ["backlog", "machine-load", "janitor"].map(report), actions: null, setup: null, signals: null, command_effects_declared: false, dropped: [] } } as unknown as LoomwrightContract;
+    const path = join(tmp, "ws");
+    mkdirSync(path, { recursive: true });
+    const id = store.prepare<[string, string, string], number>("INSERT INTO saved_workspaces (path, repo, added_at, last_used_at) VALUES (?, NULL, ?, ?) RETURNING id").pluck().get(path, T0.toISOString(), T0.toISOString()) as number;
+    ws = { id, path };
+    deps = {
+      store,
+      now: () => clock,
+      resolveInstall: () => ({ installPath: install, contract }),
+      run: (script: string) => {
+        const name = script.split("/").pop()!.replace(/\.sh$/, "");
+        ran.push(name);
+        return Promise.resolve(JSON.stringify(name === "machine-load" ? { state: load } : { items: [] }));
+      },
+      baseEnv: { PATH: "/usr/bin:/bin" },
+      warn: () => undefined,
+      listWorkspaces: () => [{ ...ws, state: "ready" }],
+    } as unknown as DueReportDeps;
+  });
+
+  it("is off until the owner turns it on, for that path only", () => {
+    expect(itemRefreshOn(store.dataDir, ws)).toBe(false);
+    expect(runDueItemRefreshes(deps)).toEqual([]);
+    setItemRefresh(store.dataDir, ws, true, T0);
+    expect([itemRefreshOn(store.dataDir, ws), itemRefreshOn(store.dataDir, { ...ws, path: "/other" })]).toEqual([true, false]);
+    setItemRefresh(store.dataDir, ws, false, T0);
+    expect(itemRefreshOn(store.dataDir, ws)).toBe(false);
+    writeFileSync(join(store.dataDir, ITEM_REFRESH_FILE), "[");
+    expect(setItemRefresh(store.dataDir, ws, true, T0)).toBe(false);
+  });
+
+  it("reads only the item list, at most once an hour, only after a change", async () => {
+    setItemRefresh(store.dataDir, ws, true, T0);
+    expect(await tick()).toEqual(["read"]);
+    expect(ran).toEqual(["machine-load", "backlog"]);
+    touch(new Date(T0.getTime() + 60_000));
+    clock = new Date(T0.getTime() + ITEM_REFRESH_MIN_MS - 1000);
+    expect(await tick()).toEqual([]);
+    clock = new Date(T0.getTime() + ITEM_REFRESH_MIN_MS);
+    expect(await tick()).toEqual(["read"]);
+    clock = new Date(T0.getTime() + 3 * ITEM_REFRESH_MIN_MS);
+    expect(await tick()).toEqual([]);
+  });
+
+  it("waits while the Mac is busy or its load can't be read, and does nothing under the kill switch", async () => {
+    setItemRefresh(store.dataDir, ws, true, T0);
+    load = "overloaded";
+    expect(await tick()).toEqual(["busy"]);
+    expect(await tick()).toEqual([]);
+    clock = new Date(T0.getTime() + ITEM_REFRESH_WAIT_MS);
+    load = 7 as unknown as string;
+    expect(await tick()).toEqual(["busy"]);
+    expect(ran).toEqual(["machine-load", "machine-load"]);
+    engageKillSwitch(store, T0.toISOString());
+    clock = new Date(T0.getTime() + 2 * ITEM_REFRESH_WAIT_MS);
+    expect(runDueItemRefreshes(deps)).toEqual([]);
+  });
+});

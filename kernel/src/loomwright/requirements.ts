@@ -28,8 +28,9 @@ import { lstatSync, readdirSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { isInsideResolved } from "../protected-paths.js";
 import type { Store } from "../store/store.js";
-import { parsePlanDoc, readItemFacts } from "../automate/run-history.js";
+import { isNotAnItem, parsePlanDoc, readItemFacts } from "../automate/run-history.js";
 import type { BacklogPlanItem, MetaRunRead } from "../automate/run-history.js";
+import { builtBy, readBuilt } from "./built-evidence.js";
 import { readBounded } from "./bounded-read.js";
 import { metaReadOf } from "./meta-mirror.js";
 import type { MetaFreshness } from "./meta-mirror.js";
@@ -156,10 +157,18 @@ export interface BoardState {
   readonly evidence: string;
   readonly pr: number | null;
   readonly pr_state: string | null;
+  /** The board's own guesses at a merged PR for an item it has no merge evidence for (`candidates`): numbers only. */
+  readonly candidates: readonly number[];
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const clip = (v: unknown, max: number): string => (typeof v === "string" ? v.replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, "").slice(0, max) : "");
+
+/** A row's candidate PR numbers, at most three (the board lists the likeliest first). */
+function candidatesOf(raw: unknown): readonly number[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.flatMap((c: unknown) => (isRecord(c) && typeof c.number === "number" && Number.isSafeInteger(c.number) && c.number > 0 ? [c.number] : [])).slice(0, 3);
+}
 
 /** Each board row's state by its `path`, from the project's last good `/backlog` body; empty when there is none. */
 export function boardStates(store: Store, workspaceId: number): ReadonlyMap<string, BoardState> {
@@ -171,7 +180,7 @@ export function boardStates(store: Store, workspaceId: number): ReadonlyMap<stri
   for (const raw of cached.body.items as unknown[]) {
     if (!isRecord(raw) || typeof raw.path !== "string" || !isRequirementPath(raw.path)) continue;
     const pr = typeof raw.pr === "number" && Number.isSafeInteger(raw.pr) && raw.pr > 0 ? raw.pr : null;
-    out.set(raw.path, { state: clip(raw.state, 60) || "unknown", evidence: clip(raw.evidence, 300), pr, pr_state: clip(raw.pr_state, 40) || null });
+    out.set(raw.path, { state: clip(raw.state, 60) || "unknown", evidence: clip(raw.evidence, 300), pr, pr_state: clip(raw.pr_state, 40) || null, candidates: candidatesOf(raw.candidates) });
   }
   return out;
 }
@@ -203,6 +212,8 @@ export interface RequirementFile {
    * board states: the board tracks items, never a plan doc. Absent on any other file, and when the text wasn't read.
    */
   readonly plan_items?: readonly PlanItem[];
+  /** D193: what this file is and what is known of it now. Absent on a plan doc. */
+  readonly facts?: FileFacts;
 }
 
 /**
@@ -210,6 +221,88 @@ export interface RequirementFile {
  * say about it now (`readItemFacts`), so the tab never counts a finished item as still to do because the board is old.
  */
 export type PlanItem = BacklogPlanItem;
+
+/** D193: the file as an item: what the runs and its own file say now, and what its text says about starting it. */
+export interface FileFacts extends Required<Pick<BacklogPlanItem, "run_check" | "run_checked_in" | "status" | "queued_in">> {
+  /** Loomwright never runs it (`isNotAnItem`, or a `*-plan.md` directly in the requirement folder). */
+  readonly note: boolean;
+  /** Sections a live run's add asks for that the text lacks. Loomwright's own check decides; this only says it early. */
+  readonly lacks: readonly ("touches" | "depends_on")[];
+  /** The merged PR that says it builds this item (`built-evidence.ts`), or null. */
+  readonly built_by: { readonly number: number; readonly title: string } | null;
+  /** A dismissed review finding's own header lines, or null for any other file. */
+  readonly draft: DraftFacts | null;
+}
+
+/** Where a dismissed finding came from, from its header lines (untrusted text). */
+export interface DraftFacts {
+  readonly item: string | null;
+  readonly item_title: string | null;
+  readonly run: string | null;
+  readonly pr: number | null;
+  /** The owner's or the run's decision; `undecided` drafts are asked about by their run first. */
+  readonly decision: string | null;
+  readonly findings: number;
+}
+
+/** `path` is one of the files Loomwright's item set leaves out. */
+export function isNote(path: string): boolean {
+  return isNotAnItem(path) || (path.startsWith(`${REQUIREMENTS_DIR}/`) && path.indexOf("/", REQUIREMENTS_DIR.length + 1) < 0 && path.endsWith("-plan.md"));
+}
+
+/** The lines of `text`'s one `## <name>` section outside code fences, or null when it is missing, repeated or fenced. */
+function sectionLines(text: string, name: string): readonly string[] | null {
+  let fence = false;
+  let inside = false;
+  let seen = 0;
+  const lines: string[] = [];
+  for (const line of text.split("\n")) {
+    if (line.startsWith("```")) {
+      if (inside) return null;
+      fence = !fence;
+    } else if (!fence && (line.startsWith("# ") || line.startsWith("## "))) {
+      inside = line === `## ${name}`;
+      if (inside) seen += 1;
+    } else if (!fence && line === "<!-- loomwright:requirement-closeout -->") inside = false;
+    else if (inside && line.trim() !== "") lines.push(line);
+  }
+  return seen === 1 && lines.length > 0 ? lines : null;
+}
+
+/** What a live run's add would miss in `text` (Loomwright's `plan-waves --lint` grammar, read only as a hint). */
+export function lacksOf(text: string): readonly ("touches" | "depends_on")[] {
+  const touches = sectionLines(text, "Touches");
+  const depends = sectionLines(text, "Depends on");
+  const isPath = (l: string): boolean => /^[A-Za-z0-9._/@+-]+$/.test(l) && !l.startsWith("/") && !l.includes("//") && !l.split("/").some((p) => p === "." || p === "..");
+  const okTouches = touches !== null && ((touches.length === 1 && touches[0] === "unknown") || touches.every((l) => l !== "unknown" && isPath(l)));
+  const okDepends = depends !== null && ((depends.length === 1 && depends[0] === "none") || depends.every((l) => /^[0-9]{1,3}$/.test(l) || (isPath(l) && l.endsWith(".md"))));
+  return [...(okTouches ? [] : ["touches" as const]), ...(okDepends ? [] : ["depends_on" as const])];
+}
+
+/** A dismissed finding's header lines (`proposed/*--dismissed-*.md`), or null for any other file. */
+function draftOf(path: string, text: string): Omit<DraftFacts, "item_title"> | null {
+  if (!isProposed(path) || !path.includes("--dismissed-")) return null;
+  const line = (key: string): string | null => clip(new RegExp(`^- \\*\\*${key}:\\*\\*[ \\t]*(.+)$`, "m").exec(text)?.[1]?.trim(), 300) || null;
+  const pr = /\/pull\/([1-9][0-9]{0,8})\/?$/.exec(line("PR") ?? "")?.[1];
+  return { item: line("Item"), run: line("Run"), pr: pr === undefined ? null : Number(pr), decision: line("Decision"), findings: text.match(/^### Entry\b/gm)?.length ?? 0 };
+}
+
+/** What a file's text alone says (`FileFacts` without the runs, the board and GitHub). */
+type TextFacts = Pick<FileFacts, "note" | "lacks"> & { readonly draft: Omit<DraftFacts, "item_title"> | null };
+
+/** Text facts by blob id and path, so a repeated read parses only what changed. */
+const TEXT_FACTS = new Map<string, TextFacts>();
+const MAX_TEXT_FACTS = 5000;
+
+function textFacts(path: string, id: string, text: string | undefined): TextFacts {
+  const key = `${id}:${path}`;
+  const known = TEXT_FACTS.get(key);
+  if (known !== undefined) return known;
+  const facts: TextFacts = { note: isNote(path), lacks: text === undefined ? [] : lacksOf(text), draft: text === undefined ? null : draftOf(path, text) };
+  if (TEXT_FACTS.size >= MAX_TEXT_FACTS) TEXT_FACTS.clear();
+  if (text !== undefined) TEXT_FACTS.set(key, facts);
+  return facts;
+}
 
 /** `plan_items` for a plan doc whose text was read, else nothing (spread into a `RequirementFile`). */
 function planItemsOf(path: string, text: string | undefined): { readonly plan_items?: readonly PlanItem[] } {
@@ -260,12 +353,28 @@ function metaFilesOf(meta: MetaBranch): MetaFiles | { readonly error: string } {
   return { meta, entries, texts };
 }
 
-/** `view` with each plan item's facts from the runs and the items' own files (D186). */
-function withItemFacts(view: RequirementsView, checkout: string, meta: MetaRunRead | undefined): RequirementsView {
+/** `view` with every item's facts (D186 for a plan's items, D193 for every file): the runs, the files, the evidence. */
+function withItemFacts(view: RequirementsView, checkout: string, meta: MetaRunRead | undefined, texts: ReadonlyMap<string, TextFacts>, dataDir: string): RequirementsView {
   const lists = [view.requirements, view.plans, view.proposed, view.drafts];
-  const facts = readItemFacts(checkout, lists.flatMap((l) => l.flatMap((f) => (f.plan_items ?? []).map((i) => i.path))), meta);
-  const filled = (files: readonly RequirementFile[]): RequirementFile[] =>
-    files.map((f) => (f.plan_items === undefined ? f : { ...f, plan_items: f.plan_items.map((i) => ({ ...i, ...facts(i.path) })) }));
+  const files = lists.flat();
+  const facts = readItemFacts(checkout, files.flatMap((f) => (f.plan_items === undefined ? [f.path] : f.plan_items.map((i) => i.path))), meta);
+  const keyOf = (path: string): string => path.slice(REQUIREMENTS_DIR.length + 1).replace(/\.md$/, "");
+  const items = files.filter((f) => !isPlanDoc(f.path) && !isProposed(f.path) && !isNote(f.path)).map((f) => keyOf(f.path));
+  const built = builtBy(items, readBuilt(dataDir, view.workspace_id)?.pulls ?? []);
+  const titles = new Map(files.map((f) => [f.path, f.title]));
+  const fileFacts = (f: RequirementFile): FileFacts => {
+    const own = texts.get(f.path) ?? { note: isNote(f.path), lacks: [], draft: null };
+    const pull = built.get(keyOf(f.path));
+    return {
+      ...facts(f.path),
+      note: own.note,
+      lacks: own.lacks,
+      built_by: pull === undefined ? null : { number: pull.number, title: pull.title },
+      draft: own.draft === null ? null : { ...own.draft, item_title: own.draft.item === null ? null : (titles.get(own.draft.item) ?? null) },
+    };
+  };
+  const filled = (list: readonly RequirementFile[]): RequirementFile[] =>
+    list.map((f) => (f.plan_items !== undefined ? { ...f, plan_items: f.plan_items.map((i) => ({ ...i, ...facts(i.path) })) } : isPlanDoc(f.path) ? f : { ...f, facts: fileFacts(f) }));
   return { ...view, requirements: filled(view.requirements), plans: filled(view.plans), proposed: filled(view.proposed), drafts: filled(view.drafts) };
 }
 
@@ -276,13 +385,15 @@ export function requirementsView(store: Store, workspace: { readonly id: number;
   const walk = walkCheckoutRequirements(workspace.path);
   const checkout = walk.ok ? walk.files : [];
   const local = new Map(checkout.map((f) => [f.path, f]));
+  // What each file's text says: the checkout's copy, the one a run here reads, else the meta branch's.
+  const texts = new Map(checkout.map((f) => [f.path, textFacts(f.path, f.id, f.text)]));
   const { read, freshness } = metaReadOf(store.dataDir, workspace);
   const base = { workspace_id: workspace.id, checkout_error: walk.ok ? null : walk.reason, truncated: walk.ok && walk.truncated, board_read: board.size > 0 };
   if (read === undefined) {
     // Not in branch mode: the checkout's folder is where the requirements are.
     const files = checkout.map((f): RequirementFile => ({ path: f.path, title: titleOf(f.path, f.text), place: "checkout", local: null, size: f.size, board: boardOf(f.path), ...planItemsOf(f.path, f.text) }));
     const view: RequirementsView = { ...base, meta: null, requirements: files.filter((f) => !isPlanDoc(f.path) && !isProposed(f.path)), plans: files.filter((f) => isPlanDoc(f.path)), proposed: files.filter((f) => isProposed(f.path)), drafts: [] };
-    return withItemFacts(view, workspace.path, undefined);
+    return withItemFacts(view, workspace.path, undefined, texts, store.dataDir);
   }
   const metaFiles = read.ok ? metaFilesOf(read.meta) : { error: read.reason };
   const metaHead = { branch: read.ok ? read.meta.branch : read.branch, commit: read.ok ? read.meta.commit : null, freshness, error: "error" in metaFiles ? metaFiles.error : null };
@@ -290,6 +401,7 @@ export function requirementsView(store: Store, workspace: { readonly id: number;
   if (!("error" in metaFiles)) {
     for (const e of metaFiles.entries.values()) {
       const mine = local.get(e.path);
+      if (mine === undefined) texts.set(e.path, textFacts(e.path, e.id, metaFiles.texts.get(e.path)));
       const copy: LocalCopy = mine === undefined ? "none" : idFor(mine, e.id.length) === e.id ? "same" : "changed_here";
       onMeta.push({ path: e.path, title: titleOf(e.path, metaFiles.texts.get(e.path)), place: "meta", local: copy, size: e.size, board: boardOf(e.path), ...planItemsOf(e.path, metaFiles.texts.get(e.path)) });
     }
@@ -316,7 +428,7 @@ export function requirementsView(store: Store, workspace: { readonly id: number;
     proposed: [...onMeta.filter((f) => isProposed(f.path)), ...localProposed].sort(byPath),
     drafts: drafts.sort(byPath),
   };
-  return withItemFacts(view, workspace.path, read);
+  return withItemFacts(view, workspace.path, read, texts, store.dataDir);
 }
 
 /** One file's text for the preview, or why it can't be read. */
