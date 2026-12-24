@@ -160,7 +160,7 @@ export const itemTitle = (i: Pick<ItemRow, "file" | "key">): string => (i.file =
 /** The warning on an item that looks built: its evidence, and the way to be sure. Never "done". */
 export function builtWords(sign: BuiltSign): string {
   const prs = sign.prs.map((n) => `PR ${n}`).join(", ");
-  const says = sign.how === "named" ? `${prs} is merged and says it builds this.` : `Loomwright lists ${prs} as a possible match, by title only.`;
+  const says = sign.how === "named" ? `${prs} is merged and says it builds this.` : `Loomwright lists ${prs} as a possible match, by its branch name or title only.`;
   return `${says} Run /backlog --verify in Loomwright to be sure before you start it.`;
 }
 

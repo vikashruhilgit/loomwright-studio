@@ -129,6 +129,9 @@ describe("a file's facts", () => {
     expect(all.get("a/02-y.md")?.facts).toMatchObject({ queued_in: RUN, lacks: ["touches", "depends_on"], built_by: { number: 9, title: "built" } });
     expect([all.get("a/00-overview.md")?.facts?.note, all.get("loose-plan.md")?.facts?.note]).toEqual([true, true]);
     expect([...all.values()].find((f) => f.facts?.draft != null)?.facts?.draft).toEqual({ item: `${R}/a/01-x.md`, item_title: "X", run: `${RUN}-L1`, pr: 12, decision: "undecided", findings: 2 });
+    // Moved to another repo, the draft's number would link to that repo's unrelated PR.
+    const moved = requirementsView(store, { id: 3, path: ws, repo: "o/r2" });
+    expect([...moved.proposed, ...moved.drafts].flatMap((f) => (f.facts?.draft == null ? [] : [f.facts.draft.pr]))).toEqual([null]);
   });
 
   it("shows merged pull requests only while the workspace is on the repo they were read from", async () => {

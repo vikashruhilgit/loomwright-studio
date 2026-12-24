@@ -562,7 +562,7 @@ export interface BacklogItem {
   readonly run: string | null;
   /** The lane working it; null when none. */
   readonly lane: string | null;
-  /** D193: merged PRs the board lists as possible matches for an item it has no merge evidence for (weak: by title). */
+  /** D193: merged PRs the board lists as possible matches for an item it has no merge evidence for (weak: by branch name or title). */
   readonly candidates?: readonly number[];
 }
 

@@ -239,6 +239,7 @@ export interface DraftFacts {
   readonly item: string | null;
   readonly item_title: string | null;
   readonly run: string | null;
+  /** Its PR, or null when its link names another repo than the project's (the app links by number). */
   readonly pr: number | null;
   /** The owner's or the run's decision; `undecided` drafts are asked about by their run first. */
   readonly decision: string | null;
@@ -279,16 +280,19 @@ export function lacksOf(text: string): readonly ("touches" | "depends_on")[] {
   return [...(okTouches ? [] : ["touches" as const]), ...(okDepends ? [] : ["depends_on" as const])];
 }
 
+/** A draft's own text: `DraftFacts` before its item's title, with the repo its PR link names. */
+type DraftText = Omit<DraftFacts, "item_title"> & { readonly pr_repo: string | null };
+
 /** A dismissed finding's header lines (`proposed/*--dismissed-*.md`), or null for any other file. */
-function draftOf(path: string, text: string): Omit<DraftFacts, "item_title"> | null {
+function draftOf(path: string, text: string): DraftText | null {
   if (!isProposed(path) || !path.includes("--dismissed-")) return null;
   const line = (key: string): string | null => clip(new RegExp(`^- \\*\\*${key}:\\*\\*[ \\t]*(.+)$`, "m").exec(text)?.[1]?.trim(), 300) || null;
-  const pr = /\/pull\/([1-9][0-9]{0,8})\/?$/.exec(line("PR") ?? "")?.[1];
-  return { item: line("Item"), run: line("Run"), pr: pr === undefined ? null : Number(pr), decision: line("Decision"), findings: text.match(/^### Entry\b/gm)?.length ?? 0 };
+  const link = /([^/\s]+\/[^/\s]+)\/pull\/([1-9][0-9]{0,8})\/?$/.exec(line("PR") ?? "");
+  return { item: line("Item"), run: line("Run"), pr: link === null ? null : Number(link[2]), pr_repo: link?.[1] ?? null, decision: line("Decision"), findings: text.match(/^### Entry\b/gm)?.length ?? 0 };
 }
 
 /** What a file's text alone says (`FileFacts` without the runs, the board and GitHub). */
-type TextFacts = Pick<FileFacts, "note" | "lacks"> & { readonly draft: Omit<DraftFacts, "item_title"> | null };
+type TextFacts = Pick<FileFacts, "note" | "lacks"> & { readonly draft: DraftText | null };
 
 /** Text facts by blob id and path, so a repeated read parses only what changed. */
 const TEXT_FACTS = new Map<string, TextFacts>();
@@ -362,6 +366,11 @@ function withItemFacts(view: RequirementsView, checkout: string, meta: MetaRunRe
   const items = files.filter((f) => !isPlanDoc(f.path) && !isProposed(f.path) && !isNote(f.path)).map((f) => keyOf(f.path));
   const built = builtBy(items, readBuilt(dataDir, view.workspace_id, repo)?.pulls ?? []);
   const titles = new Map(files.map((f) => [f.path, f.title]));
+  const draftFacts = ({ pr_repo, ...d }: DraftText): DraftFacts => ({
+    ...d,
+    pr: repo !== null && pr_repo?.toLowerCase() !== repo.toLowerCase() ? null : d.pr,
+    item_title: d.item === null ? null : (titles.get(d.item) ?? null),
+  });
   const fileFacts = (f: RequirementFile): FileFacts => {
     const own = texts.get(f.path) ?? { note: isNote(f.path), lacks: [], draft: null };
     const pull = built.get(keyOf(f.path));
@@ -370,7 +379,7 @@ function withItemFacts(view: RequirementsView, checkout: string, meta: MetaRunRe
       note: own.note,
       lacks: own.lacks,
       built_by: pull === undefined ? null : { number: pull.number, title: pull.title },
-      draft: own.draft === null ? null : { ...own.draft, item_title: own.draft.item === null ? null : (titles.get(own.draft.item) ?? null) },
+      draft: own.draft === null ? null : draftFacts(own.draft),
     };
   };
   const filled = (list: readonly RequirementFile[]): RequirementFile[] =>
