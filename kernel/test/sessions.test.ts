@@ -416,6 +416,7 @@ describe("startSession: query options (AC1)", () => {
     const { options, prompt } = calls[0] as QueryCall;
 
     expect(options.settingSources).toEqual([]);
+    expect(options.strictMcpConfig).toBe(true);
     expect(options.plugins).toEqual([{ type: "local", path: pluginDir }]);
     expect(options.env).toEqual({
       PATH: "/usr/bin",
@@ -1994,6 +1995,7 @@ describe("resumeSession (AC6)", () => {
       expect(call.options.resume).toBe(SID);
       expect(call.options).not.toHaveProperty("sessionId");
       expect(call.options.settingSources).toEqual([]);
+      expect(call.options.strictMcpConfig).toBe(true);
       expect(call.options.plugins).toEqual([{ type: "local", path: pluginDir }]);
       expect(call.options.model).toBe("claude-haiku-4-5");
       expect(call.options.permissionMode).toBe("default");
