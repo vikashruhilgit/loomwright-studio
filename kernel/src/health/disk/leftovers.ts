@@ -1,7 +1,7 @@
 // The disk page's Loomwright leftovers section (D133): each saved project's latest stored `/janitor` report (the one
 // the cockpit already ran and keeps, `loomwright_report_results`), read again here, never re-derived. Its lanes,
 // worktrees, stale run state, storage and beside-the-checkout clones, each with janitor's size, action and reason,
-// and a link to the project's Cleanup tab, where janitor's guarded `act` re-checks the row before it clears it
+// and a link to the project's Cleanup section, where janitor's guarded `act` re-checks the row before it clears it
 // (invariant 4, D71). Studio never acts on a Loomwright row from here. Reads only the kernel's own stored files.
 import { join } from "node:path";
 import type { Store } from "../../store/store.js";

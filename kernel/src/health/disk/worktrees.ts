@@ -37,7 +37,7 @@ export interface WorktreeScanDeps {
   readonly exec: ExecFn;
   readonly git: string;
   readonly checkouts: readonly string[];
-  /** Saved workspace ids by checkout path: the Cleanup tab's link. */
+  /** Saved workspace ids by checkout path: the Cleanup section's link. */
   readonly workspaceIds: Readonly<Record<string, number>>;
   readonly now: () => Date;
 }

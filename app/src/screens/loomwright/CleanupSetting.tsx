@@ -1,4 +1,4 @@
-// D151: the project's close-out cleanup setting in Run settings, Loomwright's per-repo automation-profile key `cleanup`.
+// D151: the project's close-out cleanup setting in Merging and lanes, Loomwright's per-repo automation-profile key `cleanup`.
 // Loomwright reads it itself at each close-out step (a page run, a parallel run's lanes, a playbook run): with `auto` it
 // cleans each leftover it judges safe after a merge with no question; with `ask` (its default) it asks, or parks an
 // unattended run. Studio cleans nothing and passes no flag. The value is Loomwright's, read through its cockpit report

@@ -1,4 +1,4 @@
-// lq5: the Loomwright page's Queue and Run settings tabs in the built app against the fixture kernel. It asserts what
+// lq5: the Loomwright page's Queue and Settings tabs in the built app against the fixture kernel. It asserts what
 // the owner's clicks send (a Start is exactly `--backlog <a listed plan doc>`, a reorder is the owner's move route, a
 // question-settings save is the owner's PUT) and what the page says (the blocking parked run first, why a run waits,
 // "answers nothing" while unset, the merge setting, D119). The run limit (D55) is one machine setting: its one control is

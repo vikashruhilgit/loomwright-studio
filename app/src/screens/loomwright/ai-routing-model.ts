@@ -1,4 +1,4 @@
-// D147: the AI routing tab's words, pure. Loomwright owns every seat, provider, default and rule; this file only says
+// D147: the AI for each step section's words, pure. Loomwright owns every seat, provider, default and rule; this file only says
 // them in the owner's words: which stage a seat belongs to, what the step does, what a provider is called, and why a
 // seat runs where it does (Loomwright's own SOURCE / REASON, never a reason Studio made up). A seat or reason this
 // file doesn't know is still shown, under "Other steps" or in Loomwright's own word, never dropped.

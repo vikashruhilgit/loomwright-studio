@@ -1,4 +1,4 @@
-// D172: the project's two path lists in Run settings, Loomwright's owner-only automation-profile keys `risk_paths`
+// D172: the project's two path lists in Merging and lanes, Loomwright's owner-only automation-profile keys `risk_paths`
 // (loomwright#1269: which changed paths make a PR high-risk for the merge gate) and `append_files` (loomwright#1270:
 // exact files many items only append to, which a per-PR parallel run leaves out of its overlap check). Loomwright reads
 // both itself; Studio reads and passes neither. Each value is Loomwright's, read through its cockpit report and saved

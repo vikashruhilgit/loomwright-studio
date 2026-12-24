@@ -6,7 +6,7 @@
 //   Loomwright's janitor guarded helper (ruling 3), once the installed janitor reports a storage group; until then
 //   each row says so and offers nothing.
 // - Each saved checkout's Claude Code worktrees (`.claude/worktrees`) and Loomwright lanes folder (`<checkout>-lanes`):
-//   the first is the host's (report only), the second Loomwright's (cleared through the Cleanup tab's janitor rows).
+//   the first is the host's (report only), the second Loomwright's (cleared through the Cleanup section's janitor rows).
 // - Studio's own data dir, split into its named parts and the rest (the database and settings): report only until a
 //   check proves a delete loses nothing (D71).
 // - Claude Code's scratch roots (`/private/tmp/claude-<uid>`, or `$TMPDIR/claude-<uid>`): the host's, report only.
@@ -23,10 +23,10 @@ export interface StorageRow {
   readonly what: string;
   readonly path: string;
   readonly size_mb: number | null;
-  /** `janitor`: the Cleanup tab's guarded janitor rows clear it. `report`: no one in Studio clears it. */
+  /** `janitor`: the Cleanup section's guarded janitor rows clear it. `report`: no one in Studio clears it. */
   readonly action: StorageAction;
   readonly why: string;
-  /** The saved workspace a checkout row belongs to (the Cleanup tab's link), or null. */
+  /** The saved workspace a checkout row belongs to (the Cleanup section's link), or null. */
   readonly workspace_id: number | null;
 }
 

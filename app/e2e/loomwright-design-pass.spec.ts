@@ -1,5 +1,5 @@
 // The Loomwright pages' design pass (D130) in the built app against the fixture kernel: the overview with its
-// machine settings, a project page's head and its Run settings, Queue and Lanes tabs. Each page's light and dark
+// machine settings, a project page's head and its Settings, Queue and Lanes tabs. Each page's light and dark
 // screenshot goes to the test's output dir, or to `DESIGN_PASS_SHOTS=<dir>` (the PR's before/after evidence). Run
 // `npm run build` first.
 //

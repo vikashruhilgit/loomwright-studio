@@ -1,4 +1,4 @@
-// The "This machine" settings group and the project's Run settings tab (D139) in the built app against the fixture
+// The "This machine" settings group and the project's Settings tab (D139) in the built app against the fixture
 // kernel, in the owner's own state of 2026-12-18: 2 runs at once, no lane limit with 3 lanes running, nobody watching
 // the machine, Stuck lanes on its default. Each element's light and dark screenshot goes to the test's output dir, or
 // to `SETTINGS_ROWS_SHOTS=<dir>` (the PR's before/after evidence). Run `npm run build` first.
@@ -265,7 +265,7 @@ test("This machine: four settings, one row pattern", async ({}, testInfo) => {
   await shots(page, machine, "machine", testInfo);
 });
 
-test("Run settings: the project's settings", async ({}, testInfo) => {
+test("Settings: the project's settings", async ({}, testInfo) => {
   const page = await open("#/loomwright/1/run-settings");
   const panel = page.getByTestId("loomwright-panel-run-settings");
   await expect(panel.getByTestId("loomwright-settings-merge-now")).toBeVisible();

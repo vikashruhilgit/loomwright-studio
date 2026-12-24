@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // D175: a Start's Parallel prefilled from Loomwright's own `parallel-resolve` (the project's lanes-at-once default,
-// Run settings). A Parallel left at that default sends no flag (Loomwright resolves the same count, so the run is the
+// Merging and lanes). A Parallel left at that default sends no flag (Loomwright resolves the same count, so the run is the
 // same); "One item at a time" sends `--parallel 0`; an install without the reader offers no such box, and a prefill
 // Studio can't read is said in words.
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";

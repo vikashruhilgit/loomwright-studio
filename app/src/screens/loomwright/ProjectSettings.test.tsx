@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// lq5: the Run settings tab. The Manager picker (any crew member but Wright; the kernel's refusal in words), the
+// lq5: the Settings tab. The Manager picker (any crew member but Wright; the kernel's refusal in words), the
 // question kinds from the active catalog (human-only and policy-exempt codes listed but not selectable; unset answers
 // nothing), the answer cap, the merge setting (D119), and the Manager's answers. The run limit is not here (it is the
 // overview's, `RunLimit.test.tsx`); this tab never shows or edits it.
@@ -91,7 +91,7 @@ describe("words", () => {
   });
 });
 
-describe("Run settings", () => {
+describe("Settings", () => {
   it("shows the merge setting (no placeholder) and, with nothing set, says the Manager answers nothing and runs start one at a time", async () => {
     const fake = kernel();
     mount(fake);
@@ -407,7 +407,7 @@ describe("Run settings", () => {
   });
 });
 
-describe("Run settings, select all", () => {
+describe("Settings, select all", () => {
   it("Select all ticks every kind the Manager may answer (never a locked one), Clear all unticks them, and Save is off until something changed", async () => {
     const fake = kernel();
     fake.route("PUT /loomwright/workspaces/:id/manager/questions", (req) => ok({ ...fake.state.settings, ...(req.body as object) }));
@@ -427,7 +427,7 @@ describe("Run settings, select all", () => {
   });
 });
 
-describe("Run settings, auto mode (D65)", () => {
+describe("Settings, auto mode (D65)", () => {
   it("is hidden for a kernel that doesn't report it, and the save body then keeps its two keys", async () => {
     const fake = kernel();
     mount(fake);

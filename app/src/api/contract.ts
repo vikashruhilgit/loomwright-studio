@@ -3451,7 +3451,7 @@ export interface HealthKillResponse {
   readonly deduped: boolean;
 }
 
-/** A storage row of the Optimise list. `janitor`: the Cleanup tab's janitor rows clear it; `report`: nothing in Studio does. */
+/** A storage row of the Optimise list. `janitor`: the Cleanup section's janitor rows clear it; `report`: nothing in Studio does. */
 export interface HealthStorageRow {
   readonly id: string;
   readonly what: string;
@@ -3459,7 +3459,7 @@ export interface HealthStorageRow {
   readonly size_mb: number | null;
   readonly action: "report" | "janitor";
   readonly why: string;
-  /** The saved workspace a checkout row belongs to: its Cleanup tab is `#/loomwright/<id>/cleanup`. */
+  /** The saved workspace a checkout row belongs to: its Cleanup section is `#/loomwright/<id>/cleanup`. */
   readonly workspace_id: number | null;
 }
 

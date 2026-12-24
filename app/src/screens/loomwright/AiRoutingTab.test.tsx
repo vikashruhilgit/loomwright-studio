@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// D147: the AI routing tab. It shows each step grouped by stage, what it runs on and why in words, the providers this
+// D147: the AI for each step section. It shows each step grouped by stage, what it runs on and why in words, the providers this
 // Mac has with what this repo allows, and the can't-run setting; it shows why on an install that doesn't report
 // routing. On an install that declares Loomwright's routing actions (step 3) the owner changes it: one Save for the
 // steps and the setting, Allow… held on an approval card, Remove in one click. Without them it writes nothing.
@@ -53,7 +53,7 @@ function kernel(first: AiRoutingView, mac: DetectResponse = detect([{ id: "claud
 
 const mount = (fake: FakeBridge) => render(<AiRoutingTab api={fake.bridge} workspace={5} data={workspaceRead(5)} reload={() => undefined} action={null} args={{}} pollMs={10_000} />);
 
-describe("the AI routing tab", () => {
+describe("the AI for each step section", () => {
   it("shows every step in its stage, in run order, with what it does, what it runs on and why", async () => {
     mount(kernel(available(status())));
     const plan = await screen.findByTestId("loomwright-routing-stage-plan");

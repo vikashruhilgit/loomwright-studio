@@ -7,7 +7,7 @@
 //                     stops, drops or discards work, one that waives or dismisses) is listed with the kernel's reason
 //                     and can't be picked, never hidden.
 //   The Manager       "Let the Manager answer <kind>": the kind is added to the project's allowed kinds (D57, the same
-//                     owner route as Run settings, `PUT …/manager/questions`). Only a kind Loomwright lets a policy
+//                     owner route as Manager and questions, `PUT …/manager/questions`). Only a kind Loomwright lets a policy
 //                     answer can be added; in auto mode (D65) the Manager answers every kind already, and the panel says so.
 //
 // Nothing is made standing or routed unless the owner presses the button. Every value from the card or the kernel is

@@ -936,7 +936,7 @@ a.loomwright-item-main:focus-visible {
   margin: 0 0 var(--space-2);
 }
 
-/* lq5: the Queue tab (Start picker, queue rows with their reorder controls, parked runs) and the Run settings tab. */
+/* lq5: the Queue tab (Start picker, queue rows with their reorder controls, parked runs) and the Settings tab. */
 .loomwright-queue-start-row {
   display: flex;
   flex-wrap: wrap;
@@ -2174,7 +2174,7 @@ a.loomwright-item-main:focus-visible {
   text-underline-offset: 3px;
 }
 
-/* D147: the AI routing tab. Built from the D139 surfaces (SettingPanel, SettingList): one intro line, the providers
+/* D147: the AI for each step section. Built from the D139 surfaces (SettingPanel, SettingList): one intro line, the providers
    this Mac has, then one panel per stage whose steps share three columns on every stage (what the step does, what it
    runs on, why), so a reader scans one column down the whole page. Tone is carried by the "why" column's ink alone:
    a step that falls back reads in attention, one that stops in danger; a default reads secondary. */
