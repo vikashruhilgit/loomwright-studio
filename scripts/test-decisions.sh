@@ -42,6 +42,18 @@ expect "the docs check passes on both" 0 bash scripts/check-docs.sh
 bash scripts/decisions.sh | grep -q '^D1  The first. \[amended by D[3-7]\]$' && ok "the list names the amendment" || bad "the list names the amendment"
 bash scripts/decisions.sh D1 | grep -q '^- D[3-7] Amends D1: only on Tuesdays.$' && ok "the older decision shows it" || bad "the older decision shows it"
 
+# Later decisions that only mention one in their text: shown after it, whole numbers only.
+printf '# D8\n\n**The eighth.** Changes what D2 says, not D10.\n' > docs/decisions/D8.md
+printf '# D10\n\n**The tenth.** Comes after D8, and D1 too.\n\n- Amends D8: shorter.\n' > docs/decisions/D10.md
+printf '# D11\n\n**The eleventh.** See D10.\n' > docs/decisions/D11.md
+mentions() { bash scripts/decisions.sh "$1" | sed -n '/^## Later decisions that mention /,$p' | grep '^D'; }
+[ "$(mentions D2)" = "D8  The eighth. [amended by D10]" ] && ok "a mention in a later decision is shown" || bad "a mention in a later decision is shown"
+[ "$(mentions D10)" = "D11  The eleventh." ] && ok "an earlier decision's mention is not" || bad "an earlier decision's mention is not"
+[ "$(mentions D1)" = "D10  The tenth." ] && ok "D1 does not match D10, nor repeat the one that amends it" || bad "D1 does not match D10, nor repeat the one that amends it"
+bash scripts/decisions.sh D8 > "$tmp/out"
+grep -q '^- D10 Amends D8: shorter.$' "$tmp/out" && ! grep -q '^## Later decisions' "$tmp/out" && ok "an amendment is not listed twice" || bad "an amendment is not listed twice"
+rm -f docs/decisions/D8.md docs/decisions/D10.md docs/decisions/D11.md
+
 # A number nobody claimed: used on a pushed branch, it is skipped; used twice, the merge is refused.
 for s in x y; do git checkout -q -b "$s" main; printf '# D20\n\n**From %s.**\n' "$s" > docs/decisions/D20.md; git add -A; git commit -qm "$s"; done
 git checkout -q x && git push -q origin x

@@ -4,8 +4,12 @@
 # conflict each time one merged (evidence: docs/evidence/decisions-split/README.md).
 #
 #   bash scripts/decisions.sh               list every decision, one line each, with its amendments
-#   bash scripts/decisions.sh D135          print D135, then every later decision that amends it
+#   bash scripts/decisions.sh D135          print D135, then every later decision that amends it,
+#                                           then every other later decision that mentions it
 #   bash scripts/decisions.sh new "Title"   claim the next free number and write its file
+#
+# "Amends" means a line "- Amends D135: ...". Before 2026-12-24 an amendment was written only in
+# the text, so it shows up as a mention: read those too.
 #
 # bash 3.2, git, grep, sed, awk only.
 set -u
@@ -34,9 +38,15 @@ list() {
 show() {
   [ -f "$dir/$1.md" ] || die "there is no $dir/$1.md"
   cat "$dir/$1.md"
-  local later
+  local later mentions
   later=$(grep -E "^- (Amends|Supersedes) $1: " "$dir"/D*.md | sed -E 's#^.*/(D[0-9]+)\.md:- #- \1 #')
   [ -z "$later" ] || printf '\n## Changed later by\n\n%s\n' "$later"
+  mentions=$(grep -lE "(^|[^[:alnum:]])$1([^[:alnum:]]|\$)" "$dir"/D*.md | sed -E 's#^.*/(D[0-9]+)\.md$#\1#' | tr '\n' ' ')
+  mentions=$(list | awk -v self="${1#D}" -v mentions="$mentions" -v later="$(printf '%s\n' "$later" | awk '{ printf "%s ", $2 }')" '
+    BEGIN { k = split(mentions, a, " "); for (i = 1; i <= k; i++) want[a[i]] = 1
+            k = split(later, a, " "); for (i = 1; i <= k; i++) delete want[a[i]] }
+    ($1 in want) && substr($1, 2) + 0 > self + 0')
+  [ -z "$mentions" ] || printf '\n## Later decisions that mention %s\n\n%s\n' "$1" "$mentions"
 }
 
 # The highest number in use: files here, files on any pushed branch, and numbers claimed.
@@ -77,5 +87,5 @@ case "${1:-}" in
   "") list ;;
   new) new "${2:-}" ;;
   D[0-9]*) show "$1" ;;
-  *) sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2 ;;
+  *) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2 ;;
 esac

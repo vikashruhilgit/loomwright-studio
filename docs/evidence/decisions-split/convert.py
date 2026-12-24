@@ -34,8 +34,8 @@ Don't reopen a decision without new evidence. If you have it, add a new decision
 
 ## Read them
 
-- Every decision, one line each: `bash scripts/decisions.sh`
-- One decision, with every later one that amends it: `bash scripts/decisions.sh D135`
+- Every decision, one line each: `bash scripts/decisions.sh`. It marks only the amendments written in the line form shown under "Add one".
+- One decision, then every later one that amends it, then every later one that mentions it: `bash scripts/decisions.sh D135`. Before 2026-12-24 an amendment was written only in the text, so read the ones that mention it too.
 - By word: search `docs/decisions/`.
 
 Read the list first, then the ones your work touches.

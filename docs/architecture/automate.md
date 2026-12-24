@@ -44,7 +44,7 @@ The descriptions of `kernel_automate_merge_check` and `kernel_pr_route` no longe
 
 [D44](../decisions/D44.md) records the owner's choice (2026-11-12, confirmed 2026-11-13): the kernel starts a live ticket playbook's `/automate` run as a kernel-owned SDK session, so no crew charter carries `Skill` or a Loomwright shell prefix (invariant 3) and the kernel owns the run's start, stop, budget and attribution (invariant 2). It supersedes D43's "the playbook's own run session runs `/automate`" and "no kernel tool or approval starts a session" clauses, for the ticket run. The rejected option was a scoped grant in the crew charter: `Skill` limited to named Loomwright skills plus exact helper and `git`/`gh` prefixes. The code is `kernel/src/automate/launch.ts`.
 
-D45 (approved 2026-11-16; [DECISIONS](../DECISIONS.md)) extends the same path to two more commands, so the triage fix and the merge are kernel sessions too. It also makes every kernel run policy admit Loomwright's own named driver scripts by exact path. There are four kinds of kernel run (`AUTOMATE_RUN_KINDS`; `resume` is phase 8 item 23j's), one path, one payload key and one work step:
+D45 (approved 2026-11-16; [DECISIONS](../decisions/D45.md)) extends the same path to two more commands, so the triage fix and the merge are kernel sessions too. It also makes every kernel run policy admit Loomwright's own named driver scripts by exact path. There are four kinds of kernel run (`AUTOMATE_RUN_KINDS`; `resume` is phase 8 item 23j's), one path, one payload key and one work step:
 
 | Kind | Queued by | Prompt (kernel-built) | Run policy |
 |---|---|---|---|
