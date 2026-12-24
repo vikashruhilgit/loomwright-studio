@@ -382,6 +382,7 @@ export const RUN_FILTERS = [
   { id: "needs", label: "Needs you" },
   { id: "running", label: "Running" },
   { id: "ready", label: "Ready to start" },
+  { id: "blocked", label: "Can't start yet" },
   { id: "done", label: "Done" },
 ] as const;
 export type RunFilter = (typeof RUN_FILTERS)[number]["id"];

@@ -80,7 +80,7 @@ describe("the other places that show lanes", () => {
     const lanes: LaneRunView = { lane_run: 1, parent_run_id: RUN, coordinator_session: 339, agent: "lw-manager", settled: false, coordinator_tokens: 0, lane_tokens: 0, lanes: LANES, questions: [], read_error: null, not_cli_login: [], last_stop: null, fill: null };
     const run: LoomwrightAutomateRun = { kind: "run", origin: "checkout", run_id: RUN, title: "", status: "running", pause_reason: null, source: null, parallel: 5, items: [], checked: 0, first_at: null, last_at: null };
     const reads = { paused: [], lanes: [lanes], running: null, known: true };
-    render(<RunCard api={fake.bridge} workspace={5} pollMs={60_000} card={runCards([run], reads, [])[0]!} plan={undefined} reads={reads} open={false} toggle={() => undefined} linked={false} />);
+    render(<RunCard api={fake.bridge} workspace={5} pollMs={60_000} card={runCards([run], reads, [])[0]!} plan={undefined} reads={reads} items={[]} itemCtx={{ api: fake.bridge, workspace: 5, repo: null, lanes: [lanes] }} open={false} toggle={() => undefined} linked={false} />);
     const rows = await screen.findAllByTestId("loomwright-automate-lane");
     expect(rows.map((r) => r.dataset.lane)).toEqual(["L26", "L25"]);
     expect(rows[1]?.textContent).toContain(`deferred, waiting to be tried again`);

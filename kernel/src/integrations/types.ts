@@ -438,6 +438,21 @@ export interface GitHubRepoPolicyReads {
   getPullMergeState(repo: string, number: number): Promise<GitHubResponse<GitHubPullMergeState>>;
 }
 
+/** One merged pull request as a search answers it: enough to read which requirement it says it builds (D193). */
+export interface GitHubMergedPull {
+  readonly number: number;
+  readonly title: string;
+  /** Untrusted text. */
+  readonly body: string;
+  readonly merged_at: string | null;
+}
+
+/** D193: the read behind "looks already built". Apart from `GitHubClient`, so only the real client carries it. */
+export interface GitHubMergedPullReads {
+  /** `GET /search/issues`: the newest merged pull requests of `repo` whose body holds `word`; one page of 100. */
+  searchMergedPulls(repo: string, word: string): Promise<GitHubResponse<readonly GitHubMergedPull[]>>;
+}
+
 // ---- The GitHub App connect (D36) ------------------------------------------------------
 
 /**

@@ -41,7 +41,8 @@ export interface TasksFilterBarProps {
 interface ChipProps {
   readonly pressed: boolean;
   readonly label: string;
-  readonly count: number;
+  /** Absent when the filter has no one number to give (the Runs tab's All: it lists runs and items). */
+  readonly count?: number;
   /** D196: how sure the count is. Left out: it is known. */
   readonly trust?: CountTrust;
   readonly testId: string;
@@ -54,9 +55,9 @@ interface ChipProps {
   readonly onPress: () => void;
 }
 
-/** A filter as a toggle button with its count: the Tasks board's, and the Loomwright Runs tab's (D188). */
+/** A filter as a toggle button with its count: the Tasks board's, and the Loomwright Runs and Requirements tabs' (D188, D193). */
 export function FilterChip({ pressed, label, count, trust = "known", testId, dot, group, alert, onPress }: ChipProps) {
-  const text = trustedCount(count, trust);
+  const text = count === undefined ? "" : trustedCount(count, trust);
   const empty = count === 0;
   return (
     <button
@@ -70,10 +71,16 @@ export function FilterChip({ pressed, label, count, trust = "known", testId, dot
       data-testid={testId}
     >
       {dot === undefined || empty ? null : <span className="tasks-dot" data-column={dot} aria-hidden="true" />}
-      {label} <span className="tasks-chip-count">
-        {text}
-        {text === String(count) ? null : <span className="tasks-vh">{count === 0 ? " not known yet" : " or more"}</span>}
-      </span>
+      {label}
+      {count === undefined ? null : (
+        <>
+          {" "}
+          <span className="tasks-chip-count">
+            {text}
+            {text === String(count) ? null : <span className="tasks-vh">{count === 0 ? " not known yet" : " or more"}</span>}
+          </span>
+        </>
+      )}
     </button>
   );
 }

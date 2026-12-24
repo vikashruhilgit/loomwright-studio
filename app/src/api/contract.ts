@@ -102,7 +102,7 @@ export type RouteOrigin =
   | "d166"
   | "d172"
   | "d174"
-  | "d175";
+  | "d175" | "d193";
 
 export interface ContractRoute {
   readonly method: HttpMethod;
@@ -339,6 +339,8 @@ export const CONTRACT_ROUTES: readonly ContractRoute[] = Object.freeze([
   { method: "PUT", path: "/loomwright/workspaces/:id/append-files", origin: "d172" },
   { method: "GET", path: "/loomwright/workspaces/:id/lane-default", origin: "d175" },
   { method: "PUT", path: "/loomwright/workspaces/:id/lane-default", origin: "d175" },
+  { method: "GET", path: "/loomwright/workspaces/:id/item-refresh", origin: "d193" },
+  { method: "PUT", path: "/loomwright/workspaces/:id/item-refresh", origin: "d193" },
   { method: "GET", path: "/loomwright/workspaces/:id/parallel-resolve", origin: "d175" },
   { method: "GET", path: "/loomwright/workspaces/:id/requirements", origin: "d135" },
   { method: "GET", path: "/loomwright/workspaces/:id/requirements/file", origin: "d135" },
@@ -2623,6 +2625,8 @@ export interface ContractRouteMap {
   "POST /loomwright/workspaces/:id/actions/:action/start": Route<NoQuery, LoomwrightActionStartBody, LoomwrightActionStartResponse>;
   "GET /loomwright/action-runs/:id": Route<NoQuery, undefined, LoomwrightActionRunResponse>;
   "PUT /loomwright/workspaces/:id/schedule": Route<NoQuery, LoomwrightScheduleSetBody, LoomwrightScheduleResponse>;
+  "GET /loomwright/workspaces/:id/item-refresh": Route<NoQuery, never, ItemRefreshResponse>;
+  "PUT /loomwright/workspaces/:id/item-refresh": Route<NoQuery, ItemRefreshSetBody, ItemRefreshResponse>;
   "POST /loomwright/workspaces/:id/readiness": Route<NoQuery, undefined, LoomwrightReadinessRunResponse>;
   "POST /loomwright/workspaces/:id/catch-up": Route<NoQuery, undefined, LoomwrightCatchUpResponse>;
   "POST /loomwright/action-runs/:id/stop": Route<NoQuery, undefined, LoomwrightActionRunResponse>;
@@ -4640,7 +4644,7 @@ export interface LoomwrightBacklogPlan {
    * `queued_in` (D170, 2026-12-22): the newest unfinished run in this checkout whose Queue still holds the item
    * unchecked, else null; absent from an older kernel (read as none).
    */
-  readonly items: readonly { readonly path: string; readonly checked: boolean; readonly run_check?: LoomwrightRunItemCheck | null; readonly status?: LoomwrightItemStatus | null; readonly queued_in?: string | null }[];
+  readonly items: readonly { readonly path: string; readonly checked: boolean; readonly run_check?: LoomwrightRunItemCheck | null; readonly run_checked_in?: string | null; readonly status?: LoomwrightItemStatus | null; readonly queued_in?: string | null }[];
   /**
    * Its runs, newest first. `parallel` and `waves` (2026-12-11, the Queue row's run state) are absent from an older
    * kernel; `waves` is null for a run with no `- parallel: N`. A lane's run file is never one of them.
@@ -5598,6 +5602,33 @@ export interface RequirementBoardState {
   readonly evidence: string;
   readonly pr: number | null;
   readonly pr_state: string | null;
+  /** D193: the board's own guesses at a merged PR for an item with no merge evidence; absent from an older kernel. */
+  readonly candidates?: readonly number[];
+}
+
+/** D193: what a requirement file is and what is known of it now. Mirrors `FileFacts`. */
+export interface RequirementFacts {
+  readonly run_check: "done" | "skipped" | "abandoned" | "open" | null;
+  readonly run_checked_in: string | null;
+  readonly status: LoomwrightItemStatus | null;
+  readonly queued_in: string | null;
+  /** Loomwright never runs it: an overview, a readme, a note for a step run by hand. */
+  readonly note: boolean;
+  /** Sections a live run's add asks for that the file lacks. */
+  readonly lacks: readonly ("touches" | "depends_on")[];
+  /** The merged PR whose text says it builds this item. */
+  readonly built_by: { readonly number: number; readonly title: string } | null;
+  /** A dismissed review finding's origin; null on any other file. */
+  readonly draft: { readonly item: string | null; readonly item_title: string | null; readonly run: string | null; readonly pr: number | null; readonly decision: string | null; readonly findings: number } | null;
+}
+
+/** `GET` and `PUT …/item-refresh` (D193): whether the project's item list is read again by itself. */
+export interface ItemRefreshResponse {
+  readonly workspace_id: number;
+  readonly on: boolean;
+}
+export interface ItemRefreshSetBody {
+  readonly on: boolean;
 }
 
 export interface RequirementFile {
@@ -5611,6 +5642,8 @@ export interface RequirementFile {
   /** A plan doc's checklist items (the board tracks items, never a plan doc); absent on other files and from an older kernel. */
   /** D186: each with the facts the Runs tab's plans carry (`run_check`, `status`, `queued_in`); absent from an older kernel. */
   readonly plan_items?: LoomwrightBacklogPlan["items"];
+  /** D193: absent on a plan doc and from an older kernel. */
+  readonly facts?: RequirementFacts;
 }
 
 export interface RequirementMetaFreshness {

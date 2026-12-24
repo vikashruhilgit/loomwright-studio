@@ -44,6 +44,7 @@ describe("CONTRACT_ROUTES", () => {
       "PUT /loomwright/workspaces/:id/risk-paths d172",
       "PUT /loomwright/workspaces/:id/append-files d172",
       "PUT /loomwright/workspaces/:id/lane-default d175",
+      "PUT /loomwright/workspaces/:id/item-refresh d193",
       "PUT /loomwright/workspaces/:id/ai-routing d148",
       "PUT /gateway/telegram/text-mode d77",
     ]);
