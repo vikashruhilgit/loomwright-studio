@@ -195,6 +195,8 @@ describe("the console contribution", () => {
       "PUT /loomwright/workspaces/:id/append-files",
       "GET /loomwright/workspaces/:id/lane-default",
       "PUT /loomwright/workspaces/:id/lane-default",
+      "GET /loomwright/workspaces/:id/item-refresh",
+      "PUT /loomwright/workspaces/:id/item-refresh",
       "GET /loomwright/workspaces/:id/parallel-resolve",
       "GET /loomwright/workspaces/:id/ai-routing",
       "PUT /loomwright/workspaces/:id/ai-routing",

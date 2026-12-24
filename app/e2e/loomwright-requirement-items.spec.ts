@@ -1,9 +1,8 @@
-// D187 (the Backlog tab's spec of 2026-12-11, moved): the Requirements tab's item table in the built app against the
-// fixture kernel. An old Backlog link opens it. One row per requirement item with its state, run, PR and lane, the state
-// filter, a board row with no file and a file with no board row, and (for a Loomwright version Studio has not checked)
-// the plain "hasn't checked" line over the files. Hundreds of long-named items page, and in a narrow window no row is
-// wider than the panel. It writes each state's light and dark screenshot: to the test's output dir, or to
-// `REQUIREMENT_ITEMS_SHOTS=<dir>`. Run `npm run build` first.
+// D187, D193: the Requirements tab's groups in the built app against the fixture kernel. An old Backlog link opens it.
+// Every item is in one group with its place and reason, an item only the board names included; and for a Loomwright
+// version Studio has not checked, the files still list under a line that says so. Hundreds of long-named items page, and
+// in a narrow window no row is wider than the panel. It writes each state's light and dark screenshot: to the test's
+// output dir, or to `REQUIREMENT_ITEMS_SHOTS=<dir>`. Run `npm run build` first.
 //
 // The e2e project has no `jsx`, so the test ids below are repeated from `RequirementsTab.tsx` and `RequirementItems.tsx`.
 import { mkdirSync, statSync } from "node:fs";
@@ -157,61 +156,60 @@ async function screenshots(page: Page, name: string, testInfo: TestInfo): Promis
   }
 }
 
-test("one row per item with its state, run, PR and lane; done hidden until the filter shows it; no _BACKLOG row", async ({}, testInfo) => {
+const shown = (page: Page) => page.getByTestId("lw-req-file").evaluateAll((rows) => rows.map((r) => r.getAttribute("data-path")));
+
+test("every item is in one group with its place and reason; no _BACKLOG row among the work", async ({}, testInfo) => {
   const page = await open(workspace());
   const strip = page.getByRole("navigation", { name: "Project" }).getByRole("link");
   await expect(strip.first()).toHaveText("Requirements");
   await expect(strip.first()).toHaveAttribute("aria-current", "page");
   await expect(page.getByRole("link", { name: "Backlog", exact: true })).toHaveCount(0);
-  const items = page.getByTestId("lw-req").getByRole("region", { name: "Requirements", exact: true });
-  const rows = items.getByTestId("lw-req-file");
-  await expect(rows).toHaveCount(6);
-  await expect(items.getByText("wave2/_BACKLOG")).toHaveCount(0);
-  const first = rows.first();
-  await expect(first).toHaveAttribute("data-path", `${R}/wave2/lane-host-state-stable.md`);
-  await expect(first).toHaveAttribute("data-state", "in_flight");
-  await expect(first).toContainText("Changed here, not published");
-  await expect(first.getByTestId("lw-req-run")).toHaveText("20261211-061200");
-  await expect(first.getByTestId("lw-req-pr")).toHaveText("#1162 open");
-  await expect(first.getByTestId("lw-req-lane")).toHaveText("L1");
-  await expect(rows.last()).toContainText("Not on the board");
-  await screenshots(page, "default", testInfo);
-  await page.getByTestId("lw-req-filter").selectOption("state:done");
-  await expect(rows).toHaveCount(2);
-  // The board names this one, and no file was listed for it: it still shows, and says so.
-  await expect(rows.first()).toHaveAttribute("data-path", "wave1/lane-children-gate-union");
-  await expect(rows.first().getByTestId("lw-req-no-file")).toBeVisible();
+  await expect(page.getByTestId("lw-req-filter").getByRole("button")).toHaveText(["To do 5", "Drafts to decide 0", "Parked 1", "Done and abandoned 2", "Plans and notes 1"]);
+  await expect(page.getByTestId("lw-req-ready").getByTestId("lw-req-file")).toHaveCount(2);
+  const blocked = page.getByTestId("lw-req-blocked");
+  await expect(blocked.locator(`[data-path="${R}/wave2/lane-host-state-stable.md"]`)).toContainText("Lane L1 was working on it when the item list was read.");
+  await expect(blocked.locator(`[data-path="${R}/wave1/worker-push-before-stop.md"]`)).toContainText("its own file disagrees");
+  await screenshots(page, "todo", testInfo);
+  await page.getByTestId("lw-req-filter-parked").click();
+  await expect(page.getByTestId("lw-req-file")).toContainText("waits for the owner's ruling");
+  // The board names one done item with no file: it still shows.
+  await page.getByTestId("lw-req-filter-done").click();
+  expect(await shown(page)).toEqual(["wave1/lane-children-gate-union", `${R}/wave1/push-retry-gate-marker.md`]);
   await screenshots(page, "done", testInfo);
+  await page.getByTestId("lw-req-filter-notes").click();
+  await page.getByRole("button", { name: "Show Plan docs" }).click();
+  await expect(page.getByTestId("lw-req-file")).toContainText("Wave 2 plan");
 });
 
 test("a Loomwright version Studio has not checked says so plainly, and the files still list", async ({}, testInfo) => {
   const page = await open(
     workspace({ loomwright: { plugin_version: "18.16.0" }, catch_up: { plugin_version: "18.16.0", from_version: null, pending: [], withheld: [], effects: "unread" }, reports: [], bodies: {} } as Partial<LoomwrightWorkspaceResponse>),
   );
-  await expect(page.getByTestId("lw-req-board-absent")).toHaveText("Studio hasn't checked Loomwright 18.16.0 yet, so it doesn't read its backlog report. So this tab shows no states, runs, PRs or lanes.");
-  await expect(page.getByTestId("lw-req").getByRole("region", { name: "Requirements", exact: true }).getByTestId("lw-req-file")).toHaveCount(7);
-  await expect(page.getByTestId("lw-req-filter")).toHaveCount(0);
+  await expect(page.getByTestId("lw-req-band")).toContainText("Studio hasn't checked Loomwright 18.16.0 yet, so it doesn't read its backlog report.");
+  await expect(page.getByTestId("lw-req-file")).toHaveCount(7);
   await screenshots(page, "unchecked", testInfo);
 });
 
 test("hundreds of long-named items page, and nothing is wider than a narrow window's panel", async ({}, testInfo) => {
   const long = "a-merge-verdict-records-every-reason-it-was-held-for-and-says-which-of-them-a-later-head-settled";
   const names = Array.from({ length: 260 }, (_, i) => `archive-approved/2026-12-06-${String(i).padStart(3, "0")}-${long}`);
-  const items = names.map((name, i) => item(name, i % 2 === 0 ? "open" : "in_flight", i % 2 === 0 ? {} : { run: ".supervisor/automate/automate-2026-12-17-202218.md", lane: "L30", pr: 1300 + i, pr_state: "OPEN" }));
-  const board = { ...BOARD, item_count: items.length, totals: { open: 130, in_flight: 130, follow_up: 0, unknown: 0 }, items };
+  const items = names.map((name, i) => item(name, "open"));
+  const board = { ...BOARD, item_count: items.length, totals: { open: 260, follow_up: 0, unknown: 0 }, items };
   const list = { ...LIST, requirements: names.map((name, i) => file(name, `Item ${i}: a merge verdict records every reason it was held for, and says which of them a later head settled`)), plans: [], drafts: [] };
   const page = await open(workspace({ bodies: { backlog: board } }), list);
-  const rows = page.getByTestId("lw-req").getByRole("region", { name: "Requirements", exact: true }).getByTestId("lw-req-file");
+  const rows = page.getByTestId("lw-req-ready").getByTestId("lw-req-file");
+  await expect(rows).toHaveCount(100);
+  await page.getByTestId("lw-req-more").click();
   await expect(rows).toHaveCount(200);
   await page.getByTestId("lw-req-more").click();
   await expect(rows).toHaveCount(260);
   for (const width of [1280, 760]) {
     await page.setViewportSize({ width, height: 900 });
-    const over = await page.getByTestId("lw-req").getByRole("region", { name: "Requirements", exact: true }).evaluate((el) => {
+    const over = await page.getByTestId("lw-req").evaluate((el) => {
       const right = el.getBoundingClientRect().right;
-      return [...el.querySelectorAll("td, td *")].filter((n) => n.getBoundingClientRect().right > right + 1).length;
+      return [...el.querySelectorAll(".lw-req-row, .lw-req-row *")].filter((n) => n.getBoundingClientRect().right > right + 1).length;
     });
-    expect(over, `cells past the panel's edge at ${width}px`).toBe(0);
+    expect(over, `parts past the panel's edge at ${width}px`).toBe(0);
     await page.getByTestId("lw-req-filter").scrollIntoViewIfNeeded();
     const dir = process.env.REQUIREMENT_ITEMS_SHOTS;
     const name = `items-long-${width}.png`;

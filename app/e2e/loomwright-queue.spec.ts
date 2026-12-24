@@ -246,13 +246,13 @@ test("Queue: the blocking parked run first, this project's runs in order with wh
   await expect.poll(() => s.moves).toEqual([["502", { position: 1 }]]);
 });
 
-test("Runs: Ready to start lists the plans with something to start; the control counts and reveals the folder and settled plan, without Start; Start sends --backlog", async ({}, testInfo) => {
+test("Runs: Plans lists the plans with something to start; the control counts and reveals the folder and settled plan, without Start; Start sends --backlog", async ({}, testInfo) => {
   const s = state();
   const page = await open(s, "runs");
   const start = page.getByTestId("loomwright-backlogs");
   const plans = start.getByTestId("loomwright-plan");
   await expect(plans).toHaveCount(2);
-  await expect(page.getByTestId("loomwright-runs-filter-ready")).toHaveText("Ready to start 2");
+  await expect(start.getByRole("heading", { level: 3 })).toHaveText("Plans 2");
   const all = start.getByTestId("loomwright-backlogs-all");
   await expect(all).toHaveText("Show 2 with nothing to start: 1 settled, 1 folder");
   await screenshots(page, "runs-start", testInfo);

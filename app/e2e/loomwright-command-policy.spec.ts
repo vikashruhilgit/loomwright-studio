@@ -142,7 +142,7 @@ test("setup's card: a module picker with each module's own effect, and Run sends
 
 test("an install Studio has not checked says so on the Requirements tab", async ({}, testInfo) => {
   const page = await open("#/loomwright/1/requirements");
-  const note = page.getByTestId("lw-req-board-absent");
-  await expect(note).toHaveText("Studio hasn't checked Loomwright 18.16.0 yet, so it doesn't read its backlog report. So this tab shows no states, runs, PRs or lanes.");
-  await screenshots(page, page.getByTestId("lw-req-board-absent"), "unchecked", testInfo);
+  const note = page.getByTestId("lw-req-band");
+  await expect(note).toContainText("Studio hasn't checked Loomwright 18.16.0 yet, so it doesn't read its backlog report. Each item stands on its own file and the run files");
+  await screenshots(page, note, "unchecked", testInfo);
 });

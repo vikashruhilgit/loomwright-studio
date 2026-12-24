@@ -69,6 +69,8 @@ import type {
   GitHubRateLimit,
   GitHubRepo,
   GitHubRepoInfo,
+  GitHubMergedPull,
+  GitHubMergedPullReads,
   GitHubRepoPolicyReads,
   GitHubResponse,
   GitHubTokenInfo,
@@ -931,7 +933,7 @@ export function repoOfPath(path: string | undefined): string | undefined {
 }
 
 /** Builds the real client. Nothing runs (no Keychain read, no request) until a method is called. */
-export function createGitHubClient(deps: GitHubClientDeps = {}): GitHubClient & GitHubRepoPolicyReads {
+export function createGitHubClient(deps: GitHubClientDeps = {}): GitHubClient & GitHubRepoPolicyReads & GitHubMergedPullReads {
   const maxBodyBytes = deps.maxBodyBytes ?? GITHUB_DEFAULT_MAX_BODY_BYTES;
   const maxPages = deps.maxPages ?? GITHUB_DEFAULT_MAX_PAGES;
   let keychain: KeychainReader | undefined = deps.keychain;
@@ -1132,6 +1134,22 @@ export function createGitHubClient(deps: GitHubClientDeps = {}): GitHubClient & 
         (p) => (filters.draft === undefined || p.draft === filters.draft) && (filters.author === undefined || p.author === filters.author),
       );
       return { ok: true, data, rateLimit: res.rateLimit };
+    },
+
+    async searchMergedPulls(repo: string, word: string): Promise<GitHubResponse<readonly GitHubMergedPull[]>> {
+      const r = repoPath(repo);
+      if (r === undefined || !/^[a-z]{1,40}$/.test(word)) return unreachable();
+      // The search path names no repo, so the token is taken for the repo it asks about.
+      const s = await begin(`/repos/${r}`);
+      if (s === undefined) return unreachable();
+      const q = encodeURIComponent(`repo:${repo} is:pr is:merged ${word} in:body`);
+      return getJsonOn(s, `/search/issues?q=${q}&sort=created&order=desc&per_page=${PER_PAGE}`, (body) =>
+        list(record(body)["items"]).map((v) => {
+          const p = record(v);
+          const merged = record(p["pull_request"] ?? {})["merged_at"];
+          return { number: int(p["number"]), title: textOrEmpty(p["title"]), body: textOrEmpty(p["body"]), merged_at: typeof merged === "string" ? merged : null };
+        }),
+      );
     },
 
     async getPull(repo: string, number: number): Promise<GitHubResponse<GitHubPull>> {
