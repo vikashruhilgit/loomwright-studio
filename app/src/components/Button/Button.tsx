@@ -8,11 +8,12 @@
 // - `kbd` shows the shortcut chip after the label. The chip is hidden from
 //   assistive tech so the accessible name stays the label; pass
 //   `aria-keyshortcuts` (for example "Meta+Shift+K") to announce the shortcut.
-// - `loading` sets `aria-busy="true"`, swaps the icon for a 12px CSS spinner in
+// - `loading` sets `aria-busy="true"`, swaps the icon for the small loader (`../Loader`) in
 //   the same slot and keeps the label. A loading button ignores clicks
 //   (`aria-disabled`) but stays focusable, so focus is never lost mid-action.
 // - `disabled` is the native attribute; the label never changes to explain it.
 import type { ComponentPropsWithRef, MouseEvent, ReactNode } from "react";
+import { Loader } from "../Loader/Loader";
 import "./Button.css";
 
 export type ButtonVariant = "primary" | "secondary" | "ghost" | "danger";
@@ -48,7 +49,7 @@ export function Button({
   };
   const slot = loading ? (
     <span className="btn-icon" aria-hidden="true">
-      <span className="btn-spinner" data-testid="btn-spinner" />
+      <Loader testId="btn-spinner" />
     </span>
   ) : icon ? (
     <span className="btn-icon" aria-hidden="true">

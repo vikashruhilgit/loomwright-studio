@@ -6,7 +6,7 @@ Lists are the app's main surface: the sidebar, the Crew roster, sessions, approv
 
 **Data rows:** an 8px StatusDot, the subject in `body-strong`, a `caption` meta line in `ink-tertiary` with tabular numbers, and a right-aligned column for the secondary fact (model, tokens, time). Selected: `accent-soft`; hover: `surface`. Keyboard: `↑ ↓` or `J K` move, `Enter` opens, focus ring on the row.
 
-**Loading:** skeleton rows on `surface-sunken` at the same height as real rows, so nothing shifts when data lands. **Empty:** the screen's empty state, not an empty list; an empty Crew group says "No specialists yet. Wright proposes one when a duty needs it."
+**Loading:** skeleton rows ([Loader](../Loader/README.md)'s bars) at the same height as real rows, so nothing shifts when data lands. **Empty:** the screen's empty state, not an empty list; an empty Crew group says "No specialists yet. Wright proposes one when a duty needs it."
 
 **Provide:** items with a stable key, the status, subject, meta, and the selection handler. Streaming updates to a row's meta (running time, tokens, last line) change text only, never height.
 

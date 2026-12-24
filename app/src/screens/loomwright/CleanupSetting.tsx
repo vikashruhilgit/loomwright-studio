@@ -12,7 +12,7 @@ import { Button } from "../../components/Button/Button";
 import { SelectField } from "../../components/Input/Input";
 import { safe } from "../settings/model";
 import { readCleanupMode, replyProblem, setCleanupMode, usePolledRead } from "./cockpit-api";
-import { Note, SettingRow } from "./parts";
+import { Note, ReadNote, SettingRow } from "./parts";
 import { repoLine, sourceWords } from "./WaveSetting";
 import { useOwnerDraft } from "./ProjectSettings";
 
@@ -66,8 +66,7 @@ export function CleanupSetting({ api, workspace, pollMs }: { readonly api: Studi
   const [said, setSaid] = useState<string | null>(null);
   if (cleanup === undefined || cleanup.state === "reading") {
     const latest = read.latest;
-    const text = cleanup !== undefined ? "Reading Loomwright's cleanup setting…" : latest === undefined || latest.kind === "ok" ? "Reading the cleanup setting…" : `The cleanup setting can't be read: ${replyProblem("GET /loomwright/workspaces/:id/cleanup-mode", latest)}.`;
-    return <SettingRow title="Cleanup after a merge" testId="loomwright-settings-cleanup-row" status={<Note testId="loomwright-settings-cleanup-state">{text}</Note>} about={cleanupAbout(null)} />;
+    return <SettingRow title="Cleanup after a merge" testId="loomwright-settings-cleanup-row" status={<ReadNote testId="loomwright-settings-cleanup-state" latest={cleanup === undefined ? latest : undefined} reading={cleanup === undefined ? "Reading the cleanup setting…" : "Reading Loomwright's cleanup setting…"} failed="The cleanup setting can't be read" route={"GET /loomwright/workspaces/:id/cleanup-mode"} />} about={cleanupAbout(null)} />;
   }
   if (cleanup.state === "absent")
     return (

@@ -39,6 +39,7 @@ import {
   processName,
   sourceText,
 } from "./model";
+import { LargeLoader } from "../../components/Loader/Loader";
 import { useKept } from "../../shell/navigation";
 
 type Problem = { readonly kind: "unreachable" } | { readonly kind: "unsupported" } | { readonly kind: "failed"; readonly text: string };
@@ -416,7 +417,7 @@ export function HealthScreen({ api, pollMs }: HealthScreenProps) {
     <div className="health" data-testid={IDS.screen}>
       <div className="health-tbar">
         <p className="health-detail" data-testid={IDS.source}>
-          {reading === undefined ? (busy ? "Reading the machine…" : "") : `${sourceText(reading)} ${freshnessText(freshness, TIME.format(new Date(reading.at)))}`}
+          {reading === undefined ? "" : `${sourceText(reading)} ${freshnessText(freshness, TIME.format(new Date(reading.at)))}`}
         </p>
         <span className="health-spacer" />
         <Button size="row" variant="secondary" loading={busy} onClick={refetch} data-testid={IDS.refresh}>
@@ -424,6 +425,7 @@ export function HealthScreen({ api, pollMs }: HealthScreenProps) {
         </Button>
       </div>
       {problem === undefined ? null : <ProblemLine problem={problem} held={reading !== undefined} />}
+      {reading === undefined && busy && problem === undefined ? <LargeLoader text="Reading the machine…" testId="health-loading" onRetry={refetch} /> : null}
       {reading === undefined ? null : (
         <div className="health-body">
           <Machine reading={reading} home={home} />

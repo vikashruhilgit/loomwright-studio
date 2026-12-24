@@ -717,7 +717,7 @@ describe("the status panel", () => {
     render(<MenubarPanel actions={createMenubarActions()} />);
     await settle();
     expect(panelState()).toBe("loading");
-    expect(screen.getByTestId("menubar-loading").textContent).toContain("Reading the kernel's state");
+    expect(screen.getByTestId("menubar-loading").previousElementSibling?.textContent).toContain("Reading the kernel's state");
     expect(screen.queryAllByRole("button")).toEqual([]);
   });
 
@@ -1222,7 +1222,7 @@ describe("the Recent list", () => {
     const recent = screen.getByTestId("menubar-recent");
     await waitFor(() => expect(recent.querySelectorAll(".list-skeleton").length).toBeGreaterThan(0));
     expect(recent.querySelector('[aria-busy="true"]')).not.toBeNull();
-    expect(recent.querySelector(".btn-spinner, [role='progressbar']")).toBeNull();
+    expect(recent.querySelector(".ld, [role='progressbar']")).toBeNull();
     expect(recentRows()).toEqual([]);
     expect(within(recent).queryByText(RECENT_EMPTY_TEXT)).toBeNull();
   });

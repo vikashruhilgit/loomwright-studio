@@ -25,6 +25,8 @@ import { ParkedRunCard, UnclosedRunCard, parkedRunKey } from "./ParkedRunCard";
 import { TicketPrCard, ticketAvatarState, waitingApprovalOf } from "./TicketPrCard";
 import { DismissSession } from "./DismissSession";
 import "./tasks.css";
+import { Loading, MOVING_BARS } from "../../components/Loader/Loader";
+import { SkeletonRows } from "../../components/Skeleton";
 
 export const EMPTY_TITLE = "No tasks yet.";
 export const EMPTY_NOTE =
@@ -97,27 +99,20 @@ export function TasksEmpty() {
 export function TasksLoading() {
   return (
     <TasksFrame state="loading">
-      <div className="tasks-scroll" aria-busy="true">
-        <span className="tasks-vh" role="status">
-          Loading tasks
-        </span>
+      <Loading text="Loading tasks" className="tasks-scroll">
         <div className="tasks-board">
-          {["Waiting on you", "Working", "Parked", "Done today"].map((label) => (
+          {["Waiting on you", "Working", "Parked", "Done today"].map((label, column) => (
             <div key={label} className="tasks-col">
               <div className="tasks-col-head">
                 <span className="tasks-col-label">{label}</span>
               </div>
-              {[0, 1].map((n) => (
-                <div key={n} className="tasks-skel" aria-hidden="true">
-                  <i />
-                  <i />
-                  <i />
-                </div>
-              ))}
+              {/* The first card of each column moves: four in all. */}
+              <SkeletonRows prefix="tasks" rows={1} from={column} />
+              <SkeletonRows prefix="tasks" rows={1} from={MOVING_BARS} />
             </div>
           ))}
         </div>
-      </div>
+      </Loading>
     </TasksFrame>
   );
 }

@@ -2,6 +2,7 @@
 // status dot, the loading skeleton and the on/off switch. Each glyph is decorative
 // (`aria-hidden`): the text beside it names the thing.
 import type { ReactNode } from "react";
+import { Skeleton as SharedSkeleton } from "../../components/Skeleton";
 import type { Tone } from "./model";
 
 export const WarnGlyph = () => (
@@ -17,19 +18,7 @@ export function Dot({ tone }: { readonly tone: Tone }) {
 
 /** `rows` placeholder rows while a read is in flight; `what` is the status text's object ("Loading the auth provider"). */
 export function Skeleton({ testId, what, rows }: { readonly testId: string; readonly what: string; readonly rows: number }) {
-  return (
-    <div className="settings-skels" data-testid={testId} aria-busy="true">
-      <span className="settings-sr-only" role="status">
-        {`Loading ${what}`}
-      </span>
-      {Array.from({ length: rows }, (_, i) => (
-        <div key={i} className="settings-skel" aria-hidden="true">
-          <i />
-          <i />
-        </div>
-      ))}
-    </div>
-  );
+  return <SharedSkeleton prefix="settings" testId={testId} what={what} rows={rows} bars={2} />;
 }
 
 export interface SwitchProps {

@@ -123,12 +123,9 @@
   font-weight: var(--type-body-strong-weight);
 }
 
-/* Loading: static bars on surface-sunken, never a spinner (the List skeleton's look). */
-.menubar-skeleton {
-  display: block;
+/* Loading: the shared skeleton bars, never a spinner. */
+.menubar-loading > .menubar-skeleton {
   height: var(--space-3);
-  border-radius: var(--radius-xs);
-  background: var(--surface-sunken);
 }
 .menubar-skeleton:nth-of-type(2) {
   width: 70%;

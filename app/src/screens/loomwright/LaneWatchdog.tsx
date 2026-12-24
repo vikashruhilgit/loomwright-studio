@@ -10,7 +10,7 @@ import { Button } from "../../components/Button/Button";
 import { SelectField, TextField } from "../../components/Input/Input";
 import { safe } from "../settings/model";
 import { readLaneWatchdog, replyProblem, setLaneWatchdog, usePolledRead } from "./cockpit-api";
-import { Note, SettingRow } from "./parts";
+import { ReadNote, SettingRow } from "./parts";
 import { useOwnerDraft, wholeOrEmpty } from "./ProjectSettings";
 
 /** The watchdog's period bounds (`PUT /automate/lane-watchdog`). */
@@ -67,7 +67,7 @@ export function LaneWatchdog({ api, pollMs }: { readonly api: StudioBridge; read
   if (setting === undefined) {
     const latest = read.latest;
     return (
-      <SettingRow id="lane-watchdog" title="Stuck lanes" testId="loomwright-lane-watchdog" status={<Note testId="loomwright-lane-watchdog-state">{latest === undefined || latest.kind === "ok" ? "Reading the stuck-lane setting…" : `The stuck-lane setting can't be read: ${replyProblem("GET /automate/lane-watchdog", latest)}.`}</Note>} about={ABOUT} />
+      <SettingRow id="lane-watchdog" title="Stuck lanes" testId="loomwright-lane-watchdog" status={<ReadNote testId="loomwright-lane-watchdog-state" latest={latest} reading="Reading the stuck-lane setting…" failed="The stuck-lane setting can't be read" route="GET /automate/lane-watchdog" />} about={ABOUT} />
     );
   }
   const shown = form.draft ?? { minutes: String(setting.effective.after_minutes), action: setting.effective.action };

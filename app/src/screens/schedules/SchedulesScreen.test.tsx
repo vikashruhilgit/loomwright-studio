@@ -269,7 +269,9 @@ describe("the states", () => {
     const loading = await screen.findByTestId(IDS.loading);
     expect(loading.getAttribute("aria-busy")).toBe("true");
     expect(loading.querySelectorAll(".schedules-skel")).toHaveLength(4);
-    expect(within(loading).getByRole("status").textContent).toBe("Loading the schedule");
+    // Beside the busy region, not in it: assistive tech may hold back what changes inside `aria-busy`.
+    expect(loading.previousElementSibling?.getAttribute("role")).toBe("status");
+    expect(loading.previousElementSibling?.textContent).toBe("Loading the schedule");
     expect(screen.queryByTestId(IDS.timeline)).toBeNull();
     release(ok({ entries: kernel.entries }));
     await screen.findByTestId(IDS.timeline);

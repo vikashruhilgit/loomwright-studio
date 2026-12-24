@@ -95,12 +95,7 @@ export function PlaybookHistory({ playbook, versions, onBack }: PlaybookHistoryP
             </div>
           </div>
         ) : (
-          <div aria-busy="true">
-            <span className="pb-vh" role="status">
-              Loading versions
-            </span>
-            <Skeleton rows={3} />
-          </div>
+          <Skeleton rows={3} what="versions" />
         )
       ) : list.length === 0 ? (
         <p className="pb-cap">The kernel has no version recorded for this playbook.</p>

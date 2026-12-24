@@ -372,7 +372,7 @@ export function BudgetScreen({ api, registry = commandRegistry, now = () => new 
               {usage.start_reasons === undefined ? null : <ReasonTable windows={usage.start_reasons} />}
               <AgentTable limits={agentLimits(usage)} roster={roster} />
               <PlaybookTable limits={playbookLimits(usage)} playbooks={playbooks} roster={roster} />
-              <Latest rows={auditRows(latestView.shown?.page, playbooks, roster, nowDate).slice(0, LATEST_COUNT)} loading={latestView.shown === undefined} offline={offline} now={nowDate} onOpen={() => openAudit()} />
+              <Latest rows={auditRows(latestView.shown?.page, playbooks, roster, nowDate).slice(0, LATEST_COUNT)} loading={latestView.shown === undefined} failed={latestView.latest !== undefined && latestView.latest.kind !== "ok"} onRetry={refetchLatest} offline={offline} now={nowDate} onOpen={() => openAudit()} />
             </div>
           </div>
           <Inspector

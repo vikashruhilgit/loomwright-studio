@@ -196,8 +196,10 @@ test("no runs, a missing board, a failed read and an unreadable run state each s
   await expect(page.getByTestId("loomwright-automate-meta")).toContainText("can't be read (git_failed)");
   await shots(page, "unreadable", testInfo);
   await again(liveScene({ runsAnswer: { status: 409, body: { error: "run_state_unreadable", message: "Loomwright's run files can't be read" } } }));
-  await expect(page.getByTestId("loomwright-automate-runs-state")).toContainText("This project's runs can't be read right now.");
-  await expect(page.getByTestId("loomwright-live-run")).toContainText(LIVE_RUN);
+  // D192: back on the tab, the earlier reading stays; the page and the line over it both say it is not a new one.
+  await expect(page.getByTestId("loomwright-automate-runs-stale")).toContainText("The last read failed, so this is the earlier good one.");
+  await expect(page.getByTestId("loomwright-earlier-reading")).toContainText("The new read failed.");
+  await expect(page.getByTestId("loomwright-run-card")).toContainText(LIVE_RUN);
   await shots(page, "failed", testInfo);
   scene.runsAnswer = undefined;
   await page.getByTestId("loomwright-runs-retry").click();

@@ -7,6 +7,9 @@ import { Badge, type BadgeTone } from "../../components/Badge/Badge";
 import { safe } from "../settings/model";
 import { type ReportView, linkArgs, noMatchWords, reportView } from "./model";
 import { actionLink } from "./route";
+import { Loading, LoadingLine, SkeletonLines, type SkeletonShape } from "../../components/Loader/Loader";
+import { replyProblem } from "./cockpit-api";
+import type { Reply } from "../schedules/model";
 import { useKept } from "../../shell/navigation";
 
 /** lc-8: the line a filtered list shows when nothing matches the search. */
@@ -166,11 +169,37 @@ export function SettingList({ title, note, testId, children }: { readonly title:
 }
 
 /** One plain line: why an area has nothing to show, or a state. */
-export function Note({ testId, children }: { readonly testId?: string; readonly children: string }) {
+export function Note({ testId, children }: { readonly testId?: string | undefined; readonly children: string }) {
   return (
     <p className="loomwright-note" data-testid={testId}>
       {children}
     </p>
+  );
+}
+
+export interface ReadNoteProps {
+  readonly testId?: string;
+  /** The read's newest answer; none yet is loading. */
+  readonly latest: Reply<unknown> | undefined;
+  /** What is being read: "Reading the run queue…". */
+  readonly reading: string;
+  /** What a failure says, before its reason: "The run queue can't be read". */
+  readonly failed: string;
+  readonly route: string;
+  /** A section's skeleton. Without it the note is one line. */
+  readonly shape?: SkeletonShape;
+  readonly count?: number;
+  readonly onRetry?: () => void;
+}
+
+/** Where a read's content will land while there is none: loading until an answer, then why there is nothing. */
+export function ReadNote({ testId, latest, reading, failed, route, shape, count, onRetry }: ReadNoteProps) {
+  if (latest !== undefined && latest.kind !== "ok") return <Note testId={testId}>{`${failed}: ${replyProblem(route, latest)}.`}</Note>;
+  if (shape === undefined) return <LoadingLine text={reading} testId={testId} onRetry={onRetry} className="loomwright-note" />;
+  return (
+    <Loading text={reading} testId={testId} onRetry={onRetry}>
+      <SkeletonLines shape={shape} count={count} />
+    </Loading>
   );
 }
 

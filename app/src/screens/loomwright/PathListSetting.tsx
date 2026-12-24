@@ -13,7 +13,7 @@ import { Button } from "../../components/Button/Button";
 import { safe } from "../settings/model";
 import { readAppendFiles, readRiskPaths, replyProblem, setAppendFiles, setRiskPaths, usePolledRead } from "./cockpit-api";
 import type { Reply } from "../schedules/model";
-import { Note, SettingRow } from "./parts";
+import { Note, ReadNote, SettingRow } from "./parts";
 import { repoLine } from "./WaveSetting";
 import { useOwnerDraft } from "./ProjectSettings";
 
@@ -147,8 +147,7 @@ export function PathListSetting({ api, workspace, pollMs, listKey }: { readonly 
   if (view?.state === "undeclared") return null;
   if (view === undefined || view.state === "reading") {
     const latest = read.latest;
-    const text = view !== undefined ? `Reading Loomwright's ${w.title.toLowerCase()}…` : latest === undefined || latest.kind === "ok" ? "Reading this setting…" : `This setting can't be read: ${replyProblem(`GET ${calls.path}`, latest)}.`;
-    return <SettingRow title={w.title} testId={`${w.testId}-row`} status={<Note testId={`${w.testId}-state`}>{text}</Note>} about={about(w, null)} />;
+    return <SettingRow title={w.title} testId={`${w.testId}-row`} status={<ReadNote testId={`${w.testId}-state`} latest={view === undefined ? latest : undefined} reading={view === undefined ? "Reading this setting…" : `Reading Loomwright's ${w.title.toLowerCase()}…`} failed="This setting can't be read" route={`GET ${calls.path}`} />} about={about(w, null)} />;
   }
   if (view.state === "absent")
     return (

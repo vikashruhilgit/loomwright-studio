@@ -129,16 +129,17 @@
   align-items: center;
   gap: var(--space-3);
 }
-.chat-skeleton-dot {
+.chat-skeleton-row {
+  --ld-ground: var(--ground);
+}
+.chat-skeleton-row > .chat-skeleton-dot {
+  flex: none;
   width: 24px;
   height: 24px;
   border-radius: var(--radius-full);
-  background: var(--surface-sunken);
 }
-.chat-skeleton-line {
+.chat-skeleton-row > .chat-skeleton-line {
   height: 12px;
-  border-radius: var(--radius-xs);
-  background: var(--surface-sunken);
 }
 
 .chat-card {

@@ -20,6 +20,8 @@ import { Dock } from "./shell/Dock";
 import { Sidebar } from "./shell/Sidebar";
 import { Titlebar } from "./shell/Titlebar";
 import { useKernelConnection } from "./store/connection";
+import { useLiveStore } from "./store/react";
+import { LargeLoader } from "./components/Loader/Loader";
 
 const modules = import.meta.glob<ScreenModule>("./screens/*/index.tsx", { eager: true });
 
@@ -68,6 +70,28 @@ function useScreenCommands(registry: CommandRegistry): void {
   );
 }
 
+/** The app's start gets this long before the large loader takes the page (the loaders' own 0.2 seconds). */
+const START_GRACE_MS = 200;
+
+/**
+ * Whether Studio itself is still starting: the kernel has not answered once. The screen under it is already mounted, so
+ * its reads run and nothing is slower; `.content[data-starting]` keeps it out of sight, skeletons included. Over at the
+ * first answer, good or bad, or when the owner stops waiting, and never back: a kernel lost later is the red band's.
+ */
+function useStarting(api: StudioBridge, connecting: boolean): { readonly on: boolean; readonly stop: () => void } {
+  const answered = useLiveStore(api).status !== undefined || !connecting;
+  const [phase, setPhase] = useState<"grace" | "starting" | "over">("grace");
+  useEffect(() => {
+    if (answered) setPhase("over");
+  }, [answered]);
+  useEffect(() => {
+    if (phase !== "grace") return undefined;
+    const timer = setTimeout(() => setPhase("starting"), START_GRACE_MS);
+    return () => clearTimeout(timer);
+  }, [phase]);
+  return { on: phase === "starting" && !answered, stop: () => setPhase("over") };
+}
+
 export interface AppProps {
   /** Defaults to `window.api`. */
   readonly api?: StudioBridge;
@@ -84,6 +108,7 @@ export function App({ api, registry = commandRegistry }: AppProps) {
   const current = useHashScreen();
   const [folded, setFolded] = useState(() => window.localStorage.getItem(SIDEBAR_FOLDED) === "1");
   useScreenCommands(registry);
+  const starting = useStarting(bridge, connection.state === "connecting");
   useLayoutEffect(() => navigation.install(), []);
   useNavigationInputs(bridge, registry);
   const Screen = current.Component;
@@ -100,7 +125,8 @@ export function App({ api, registry = commandRegistry }: AppProps) {
         <main className="main">
           <Titlebar screen={current} />
           <NavStatus />
-          <div className="content">
+          <div className="content" data-starting={starting.on ? "" : undefined}>
+            {starting.on ? <LargeLoader text="Connecting to the kernel…" testId="studio-starting" onStop={starting.stop} /> : null}
             {reach.shellBand ? <KernelBand /> : null}
             <NavNotice />
             {connection.state === "not_installed" ? <NotInstalledState dataDir={connection.dataDir} /> : <Screen />}

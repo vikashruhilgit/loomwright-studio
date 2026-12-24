@@ -9,7 +9,7 @@ import { Button } from "../../components/Button/Button";
 import { TextField } from "../../components/Input/Input";
 import { safe } from "../settings/model";
 import { readLaneLimit, replyProblem, setLaneLimit, usePolledRead } from "./cockpit-api";
-import { Note, SettingRow } from "./parts";
+import { Note, ReadNote, SettingRow } from "./parts";
 import { useOwnerDraft, wholeOrEmpty } from "./ProjectSettings";
 
 /** D139: the row's status: what is in effect, and the lanes the kernel last saw running (the box shows the number). */
@@ -41,7 +41,7 @@ export function LaneLimit({ api, pollMs }: { readonly api: StudioBridge; readonl
   if (view === undefined) {
     const latest = read.latest;
     return (
-      <SettingRow id="lane-limit" title="Lanes at once" testId="loomwright-lane-limit" status={<Note testId="loomwright-lane-limit-state">{latest === undefined || latest.kind === "ok" ? "Reading the lane limit…" : `The lane limit can't be read: ${replyProblem("GET /automate/lane-limit", latest)}.`}</Note>} about={about(32)} />
+      <SettingRow id="lane-limit" title="Lanes at once" testId="loomwright-lane-limit" status={<ReadNote testId="loomwright-lane-limit-state" latest={latest} reading="Reading the lane limit…" failed="The lane limit can't be read" route="GET /automate/lane-limit" />} about={about(32)} />
     );
   }
   const max = view.max;

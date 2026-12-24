@@ -138,6 +138,24 @@ describe("the Lanes page", () => {
     expect(within(blocks[2] as HTMLElement).queryByTestId("lanes-stop")).toBeNull();
   });
 
+  it("an open run with no lane working says so; with one working, one waiting, a finished run or unread states it does not", async () => {
+    const finished = [lane({ kernel_state: "done", state: null, tell: "closed" })];
+    const shows = async (run: LanePageView): Promise<string | undefined> => {
+      const fake = fakeBridge();
+      fake.route("GET /loomwright/workspaces/:id/lanes/:run_id", () => ok({ workspace_id: 5, run }));
+      render(<LanesTab {...props(fake.bridge, { run: RUN, focus: "working" })} />);
+      await screen.findByTestId("lanes-page");
+      const said = screen.queryByTestId("lanes-idle")?.textContent;
+      cleanup();
+      return said;
+    };
+    expect(await shows(page({ lanes: finished }))).toBe("No lane is working right now. The run is still open, and its lanes so far are below.");
+    expect(await shows(page())).toBeUndefined();
+    expect(await shows(page({ lanes: [lane({ kernel_state: "awaiting_input", state: "awaiting_input" })] }))).toBeUndefined();
+    expect(await shows(page({ lanes: finished, settled: true }))).toBeUndefined();
+    expect(await shows(page({ lanes: finished, lane_states_read: false }))).toBeUndefined();
+  });
+
   it("answers a lane's question through the Queue tab's own answer route", async () => {
     const fake = fakeBridge();
     let answered = false;
