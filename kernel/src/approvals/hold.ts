@@ -156,10 +156,13 @@ export function holdApproval(store: Store, input: HoldInput, now: Date): Approva
   });
 }
 
+/** D190: the rule that holds a question asked again because the answer Loomwright kept for it (`option`) never reached the lane. */
+export const HELD_ANSWER_LOST = "held_answer_lost";
+
 /** D92: why the kernel held a card: the Manager picked an option the catalog marks owner-only. */
 export interface KernelHoldInput {
   readonly id: number;
-  /** The rule that held it (`owner_only_option`). */
+  /** The rule that held it (`owner_only_option`; D190: `HELD_ANSWER_LOST`). */
   readonly rule: string;
   /** The gate code and the option the Manager picked. */
   readonly kind: string;

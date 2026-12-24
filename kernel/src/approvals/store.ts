@@ -46,6 +46,8 @@ import type { LaneAnsweredElsewhere, LaneTwinOf } from "./replace.js";
 import { answeredByName, answeredByOf } from "./provenance.js";
 import type { AnsweredBy } from "./provenance.js";
 import { checkOwnerAnswers, ownerQuestionsOf } from "../sessions/owner-question.js";
+import { laneDeliveryOf, lostAnswerBehind } from "./lane-delivery.js";
+import type { LaneDelivery } from "./lane-delivery.js";
 import { shownAdviceOf } from "./advice.js";
 import type { CardAdvice } from "./advice.js";
 import { mirroredPartsOf } from "../loomwright/lane-mirror.js";
@@ -310,6 +312,14 @@ export interface ApprovalView {
    * (`./hold.ts`). Present only then.
    */
   readonly owner_hold?: { readonly held_at: string };
+  /**
+   * D190: on a lane question's card, where an answer Loomwright kept stands (`./lane-delivery.ts`): waiting to be handed
+   * to the lane, delivered, lost (`returned_as` asks the question again), or over with the lane or run. The card is
+   * decided while it waits, except one the owner held for themselves. Absent when Loomwright took the answer at once.
+   */
+  readonly lane_delivery?: LaneDelivery;
+  /** D190: on the card that asks a lane question again because its kept answer was lost: the earlier card and that answer. */
+  readonly asks_again?: { readonly card: number; readonly label: string };
   /**
    * D90: on a decided question card, who chose the answer, as Studio recorded it on the `approval_decided` event
    * (`./provenance.ts`): the owner, the project Manager (with its mode), another crew member, Loomwright's policy, or
@@ -682,12 +692,16 @@ export function approvalView(store: Store, row: ApprovalRow): ApprovalView {
   const advice = shownAdviceOf(store, row.id);
   const payload = parsed(raw);
   const startedBy = cockpitStarterOf(store, row, payload);
+  const delivery = row.requesting_session === null ? laneDeliveryOf(store, row.id) : undefined;
+  const asksAgain = row.requesting_session === null ? lostAnswerBehind(store, row.id) : undefined;
   return {
     ...rest, payload, playbook: approvalPlaybook(store, row), ...(display === null ? {} : { display }), ...apply, ...(refused === undefined ? {} : { other_refused: refused }),
     ...(typeof heldAt === "string" ? { owner_hold: { held_at: heldAt } } : {}),
     ...(choices === undefined ? {} : { choices }),
     ...(advice === undefined ? {} : { advice }),
     ...(startedBy === undefined ? {} : { started_by: startedBy }),
+    ...(delivery === undefined ? {} : { lane_delivery: delivery }),
+    ...(asksAgain === undefined ? {} : { asks_again: asksAgain }),
   };
 }
 

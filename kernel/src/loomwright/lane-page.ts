@@ -34,7 +34,7 @@ import { appendEvent } from "../loop/internal.js";
 import type { Store } from "../store/store.js";
 import { laneUsageOf } from "../automate/lane-usage.js";
 import { isRunId } from "../automate/run-state.js";
-import { firstLine, isLaneDirOf, isLaneName, laneInbox, laneScriptOf, parentRunFileOf, parseLaneStatus, psRead, readLaneTable, readLanesOf, realStopDeps, runScript, stopLane } from "./lanes.js";
+import { firstLine, isLaneDirOf, isLaneName, laneInbox, laneScriptOf, parentRunFileOf, parseLaneStatus, psRead, readLaneTable, readLanesOf, realStopDeps, runScript, shownLaneState, stopLane } from "./lanes.js";
 import type { LaneCounts, LaneKernelState, LaneStopOutcome, PsRead, ScriptRun, StopLaneDeps } from "./lanes.js";
 import { laneProgress } from "./lane-log.js";
 import type { LaneLogLine } from "./lane-log.js";
@@ -338,7 +338,7 @@ export function laneNextOf(state: string | null, mode: "wave" | "per_pr" | null,
     case "running":
       return { who: "loomwright", words: "The lane: it is working" };
     case "answer_pending":
-      return { who: "loomwright", words: "Loomwright: it hands the lane your answer and the lane goes on" };
+      return { who: "loomwright", words: "Loomwright: it hands the lane its answer once it can start it again, and the lane goes on" };
     case "held_for_load":
       return slotHeld
         ? { who: "loomwright", words: "Studio: it starts the lane when a lane slot frees (your lanes at once, all runs)" }
@@ -507,7 +507,7 @@ export async function lanePage(store: Store, checkout: string, parentRunId: stri
     if (inbox.ok) questions = await questionViews(store, run, install, r, inbox.questions, answersScopeQuestion(install) && answersScopeQuestion((deps.answerInstallOf ?? deps.installOf)(r.coordinator_session)));
     else readError = readError ?? inbox.reason;
   }
-  const kernelStates = new Map((kernel?.states ?? []).map((s) => [s.lane, s.state]));
+  const kernelStates = new Map((kernel?.states ?? []).map((s) => [s.lane, shownLaneState(s)]));
   let noteInstall: string | undefined;
   try {
     noteInstall = r.settled_at === null ? deps.activeInstall?.() : undefined;

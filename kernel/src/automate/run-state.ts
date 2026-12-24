@@ -43,7 +43,7 @@
 import { closeSync, lstatSync, openSync, readFileSync, readSync, readdirSync } from "node:fs";
 import type { BigIntStats } from "node:fs";
 import { join } from "node:path";
-import { isLaneDirOf, isRunId, psRead, readLaneTable, readLanesOf } from "../loomwright/lanes.js";
+import { isLaneDirOf, isRunId, psRead, readLaneTable, readLanesOf, shownLaneState } from "../loomwright/lanes.js";
 import { countsWithTries, readLaneTries } from "../loomwright/lane-tries.js";
 import type { LanePutOff } from "../loomwright/lane-tries.js";
 import type { LaneCounts, LaneKernelState, LaneTableRow, LiveLane, PsRead } from "../loomwright/lanes.js";
@@ -424,7 +424,7 @@ export function readRunState(checkout: string, opts: { readonly ps?: PsRead; rea
       const table = readLaneTable(checkout, runId);
       if (table === undefined) return { ok: false, reason: "lane_table_unreadable" };
       if (table.length > 0) tables.set(runId, table);
-      kernelStates.set(runId, new Map(lanes.states.map((l) => [l.lane, l.state])));
+      kernelStates.set(runId, new Map(lanes.states.map((l) => [l.lane, shownLaneState(l)])));
       laneFiles.set(runId, laneFolderFiles(checkout, runId, table, lanes.states));
       const putOff = readLaneTries(checkout, runId, table);
       tries.set(runId, putOff);

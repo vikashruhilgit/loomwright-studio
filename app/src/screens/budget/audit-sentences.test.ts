@@ -634,6 +634,12 @@ describe("D90: who chose an answer", () => {
     expect(AUDIT_SENTENCES.approval_held!({ id: 191, by: "kernel", rule: "dismiss_flagged_finding", kind: "AUT-DISMISS", option: "Fix none (follow-up all)", proposed_by: "lw-manager" }, r)).toBe(
       'Studio held question card 191 for you: lw-manager picked "Fix none (follow-up all)" on AUT-DISMISS, which would leave a finding marked for your ruling, or introduced by the PR, unfixed, so it was not applied.',
     );
+    // D190: a kept answer, what became of it, and the card that asks again.
+    expect(AUDIT_SENTENCES.approval_answer_held!({ id: 356, lane: "L31", label: "Push and open PR" }, r)).toBe('The answer "Push and open PR" to question card 356 is waiting to reach lane L31: Loomwright hands it over when it can start the lane again.');
+    expect(AUDIT_SENTENCES.approval_answer_settled!({ id: 356, lane: "L31", label: "Push and open PR", outcome: "delivered" }, r)).toBe('The answer "Push and open PR" to question card 356 reached lane L31.');
+    expect(AUDIT_SENTENCES.approval_answer_settled!({ id: 356, lane: "L31", label: "Push and open PR", outcome: "lost", returned_as: 361 }, r)).toBe('The answer "Push and open PR" to question card 356 never reached lane L31, so card 361 asks you again.');
+    expect(AUDIT_SENTENCES.approval_answer_settled!({ id: 356, lane: "L31", label: "Push and open PR", outcome: "run_closed" }, r)).toContain("the run closed first");
+    expect(AUDIT_SENTENCES.approval_held!({ id: 361, by: "kernel", rule: "held_answer_lost", kind: "SUP-PUBLISH", option: "Push and open PR", lane: "L31" }, r)).toBe('Studio asks you again on question card 361: the earlier answer "Push and open PR" never reached lane L31.');
     expect(
       AUDIT_SENTENCES.lane_answer_relayed!(
         { by: "lw-coordinator", session: 551, lane: "L10", parent_run_id: "automate-x", label: "Re-plan now", answered_by: { role: "manager", agent: "lw-manager", mode: "auto", session: 550 } },

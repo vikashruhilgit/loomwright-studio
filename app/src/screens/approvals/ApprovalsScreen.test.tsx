@@ -711,6 +711,23 @@ describe("decisions", () => {
     expect(document.activeElement).toBe(screen.getByTestId("approval-outcome"));
   });
 
+  it("D190: a lane question answered while it is on screen shows who answered and follows the answer to the lane", async () => {
+    const question = { header: "SUP-PUBLISH", question: "Push?", multiSelect: false, options: [{ label: "Push and open PR", description: "" }, { label: "Keep local", description: "" }] };
+    const lane = approval(1, { payload: { kind: "owner_question", tool: "AskUserQuestion", source: "lane-question", lane: "L31", lane_run: 2, parent_run_id: "automate-x", tool_use_id: "toolu_1", questions: [question] } });
+    const waiting = { state: "waiting" as const, label: "Push and open PR", held_at: "2026-12-24T12:22:15.000Z", answered_by: { role: "manager" as const, agent: "lw-manager", mode: "auto" as const } };
+    const { fake, kernel } = await mount({ approvals: [lane, approval(2)] });
+    const settled: Approval = { ...lane, status: "approved", decision: "once", decided_by: "lw-manager", decided_at: "2026-12-24T12:22:15.000Z", answers: { "Push?": "Push and open PR" }, lane_delivery: waiting };
+    kernel.approvals = [approval(2)];
+    kernel.decided = [settled];
+    act(() => fake.emit(event("approval_answer_held")));
+    await waitFor(() => expect(screen.getByTestId("approval-outcome").textContent).toContain("Your Manager answered: Push and open PR. It reaches lane L31 when Loomwright can start the lane again"));
+    expect(screen.getByTestId("approvals-count").textContent).toBe("1 pending");
+    kernel.decided = [{ ...settled, lane_delivery: { ...waiting, state: "delivered" } }];
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    act(() => fake.emit(event("approval_answer_settled")));
+    await waitFor(() => expect(screen.getByTestId("approval-outcome").textContent).toContain("Your Manager answered: Push and open PR. Lane L31 has it."));
+  });
+
   it("a messages read that fails after a decision says the agent's message couldn't be read", async () => {
     const one = approval(1);
     const { fake } = await mount({ approvals: [one] });

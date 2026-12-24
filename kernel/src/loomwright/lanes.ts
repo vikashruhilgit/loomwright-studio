@@ -455,6 +455,50 @@ export function readLaneAnswer(laneDir: string, toolUseId: string): LaneAnswerFi
   return { answers: answers as Record<string, string>, label: values.join(" / "), note: text(b.note), source: text(b.source), via: text(b.via), at: text(b.at) };
 }
 
+/** The largest kept-answer file read: a few labels and a note. */
+const MAX_HELD_FILE_BYTES = 64 * 1024;
+
+/** The lane question a card or a kept answer belongs to. */
+export interface LaneQuestionRef {
+  readonly lane: string;
+  readonly tool_use_id: string;
+}
+
+/** An answer Loomwright keeps: as `LaneAnswerFile`, its `answers` keyed by part number ("0", "1", …), with `held_at`. */
+export type HeldAnswer = LaneAnswerFile & { readonly held_at: string };
+
+/**
+ * The answer Loomwright keeps for question `q` of run `r`, or `undefined` when it keeps none for it: no file, one for
+ * another question, one it could not read itself, or the lane's answer file already exists (delivered). Loomwright
+ * writes the answer file before it removes the kept one, so reading the kept file first never misses a delivery.
+ */
+export function readHeldAnswer(r: { readonly checkout: string; readonly parent_run_id: string }, q: LaneQuestionRef): HeldAnswer | undefined {
+  if (!isRunId(r.parent_run_id) || !isLaneName(q.lane) || !isToolUseId(q.tool_use_id) || q.tool_use_id === SCOPE_HOLD_ID) return undefined;
+  const file = join(r.checkout, ".supervisor", "automate", `${r.parent_run_id}.${q.lane}.answer-pending.json`);
+  let doc: Record<string, unknown>;
+  try {
+    const st = statSync(file);
+    if (!st.isFile() || st.size > MAX_HELD_FILE_BYTES) return undefined;
+    const parsed = JSON.parse(readFileSync(file, "utf8")) as unknown;
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return undefined;
+    doc = parsed as Record<string, unknown>;
+  } catch {
+    return undefined;
+  }
+  if (doc.lane !== q.lane || doc.tool_use_id !== q.tool_use_id) return undefined;
+  // `other`: a part the owner answered in their own words (Loomwright's own CLI), keyed the same way.
+  const answers: Record<string, string> = {};
+  for (const part of [doc.answers, doc.other]) {
+    if (typeof part !== "object" || part === null) continue;
+    for (const [k, v] of Object.entries(part)) if (/^\d{1,2}$/.test(k) && typeof v === "string") answers[k] = v;
+  }
+  const keys = Object.keys(answers).sort((a, b) => Number(a) - Number(b));
+  if (keys.length === 0 || readLaneAnswer(`${lanesRootOf(r.checkout, r.parent_run_id)}/${q.lane}`, q.tool_use_id) !== undefined) return undefined;
+  const text = (v: unknown): string | null => (typeof v === "string" ? v : null);
+  const heldAt = text(doc.held_at) ?? "";
+  return { answers, label: keys.map((k) => answers[k]).join(" / "), note: text(doc.note), source: null, via: text(doc.via), at: heldAt === "" ? null : heldAt, held_at: heldAt };
+}
+
 /** One row of a parent's `.lanes` table (`automate-lanes.sh` D6: TSV, `-` empty). */
 export interface LaneTableRow {
   readonly lane: string;
@@ -594,6 +638,17 @@ export function laneProcAlive(row: LaneTableRow, ps: PsRead): boolean {
 export interface LiveLane {
   readonly lane: string;
   readonly state: "running" | "awaiting_input" | "resuming";
+  /** D190: with `awaiting_input`, every question it waits on has an answer Loomwright keeps (`readHeldAnswer`). */
+  readonly answer_held?: true;
+}
+
+/**
+ * D190: how a lane's state is shown to the owner: one whose answer Loomwright keeps reads `resuming` (answered, not
+ * started again yet), never "waiting on you". Only what is shown: the kernel's own checks read `state`, since the lane
+ * has no session and starts on the Loomwright installed then, exactly as an unanswered one. Pure.
+ */
+export function shownLaneState<S extends string>(l: { readonly state: S; readonly answer_held?: true }): S | "resuming" {
+  return l.answer_held === true ? "resuming" : l.state;
 }
 
 /** How long after an answer a lane with no live process still reads `resuming` (Loomwright's `LOOMWRIGHT_LANES_RESUME_GRACE_S` default, 120). */
@@ -608,7 +663,7 @@ const QUESTION_FILE = /^([A-Za-z0-9_-]{1,120})\.json$/;
  * moved to `questions/superseded/`, which this never reads). And whether an answer was written within
  * `LANE_RESUME_GRACE_MS` of `nowMs`. A missing inbox is none; any other read failure throws.
  */
-function inboxOf(laneDir: string, nowMs: number): { readonly pending: number; readonly recentAnswer: boolean } {
+function inboxOf(laneDir: string, nowMs: number): { readonly pending: readonly string[]; readonly recentAnswer: boolean } {
   const inbox = join(laneDir, ".supervisor", "inbox");
   const list = (dir: string): string[] => {
     try {
@@ -620,9 +675,9 @@ function inboxOf(laneDir: string, nowMs: number): { readonly pending: number; re
     }
   };
   const answers = new Set(list(join(inbox, "answers")));
-  let pending = 0;
+  const pending: string[] = [];
   for (const name of list(join(inbox, "questions"))) {
-    if (QUESTION_FILE.test(name) && !answers.has(name) && statSync(join(inbox, "questions", name)).isFile()) pending += 1;
+    if (QUESTION_FILE.test(name) && !answers.has(name) && statSync(join(inbox, "questions", name)).isFile()) pending.push(name.slice(0, -".json".length));
   }
   let recentAnswer = false;
   for (const name of answers) {
@@ -634,8 +689,8 @@ function inboxOf(laneDir: string, nowMs: number): { readonly pending: number; re
 }
 
 /**
- * Every lane of a run counted by where it stands: in flight (`running`, which includes `resuming`, and `waiting` on the
- * owner's answer), `done` (Loomwright removed it: closed out), `closing` (D168: its work finished, by its own run file,
+ * Every lane of a run counted by where it stands: in flight (`running`, which includes `resuming` and, D190, a lane
+ * whose answer Loomwright keeps, and `waiting` on the owner's answer), `done` (Loomwright removed it: closed out), `closing` (D168: its work finished, by its own run file,
  * and only its close-out is left), `abandoned`, and `stopped` (its process ended with no question, no fresh answer and
  * no finished work: parked for the coordinator, stalled or died).
  */
@@ -728,11 +783,11 @@ export function readLanesOf(
   parentRunId: string,
   ps: PsRead = psRead,
   nowMs: number = Date.now(),
-): { readonly live: LiveLane[]; readonly states: readonly { readonly lane: string; readonly state: LaneKernelState }[]; readonly counts: LaneCounts | null } | undefined {
+): { readonly live: LiveLane[]; readonly states: readonly { readonly lane: string; readonly state: LaneKernelState; readonly answer_held?: true }[]; readonly counts: LaneCounts | null } | undefined {
   const table = readLaneTable(checkout, parentRunId);
   if (table === undefined) return undefined;
   const live: LiveLane[] = [];
-  const states: { lane: string; state: LaneKernelState }[] = [];
+  const states: { lane: string; state: LaneKernelState; answer_held?: true }[] = [];
   let done = 0;
   let closing = 0;
   let abandoned = 0;
@@ -756,19 +811,22 @@ export function readLanesOf(
       }
       // A path outside this run's lanes folder is never read.
       const ours = isLaneDirOf(row.path, checkout, parentRunId);
-      const inbox = ours ? inboxOf(row.path, nowMs) : { pending: 0, recentAnswer: false };
+      const inbox = ours ? inboxOf(row.path, nowMs) : { pending: [], recentAnswer: false };
       // D168: Loomwright's own order: a question first, then the run file's finished work, then the answer-relaunch gap.
-      const state: LaneKernelState = inbox.pending > 0 ? "awaiting_input" : ours && laneWorkFinished(row) ? "closing" : inbox.recentAnswer ? "resuming" : "stopped";
+      const state: LaneKernelState = inbox.pending.length > 0 ? "awaiting_input" : ours && laneWorkFinished(row) ? "closing" : inbox.recentAnswer ? "resuming" : "stopped";
       if (state === "stopped") stopped += 1;
       else if (state === "closing") closing += 1;
-      else live.push({ lane: row.lane, state });
-      states.push({ lane: row.lane, state });
+      // D190: every question it waits on has an answer Loomwright keeps, so it waits on Loomwright, not on the owner.
+      const held = state === "awaiting_input" && inbox.pending.every((id) => readHeldAnswer({ checkout, parent_run_id: parentRunId }, { lane: row.lane, tool_use_id: id }) !== undefined);
+      const mark = held ? { answer_held: true as const } : {};
+      if (state !== "stopped" && state !== "closing") live.push({ lane: row.lane, state, ...mark });
+      states.push({ lane: row.lane, state, ...mark });
     }
   } catch {
     return undefined;
   }
   if (table.length === 0) return { live, states, counts: null };
-  const waiting = live.filter((l) => l.state === "awaiting_input").length;
+  const waiting = live.filter((l) => l.state === "awaiting_input" && l.answer_held !== true).length;
   return { live, states, counts: { total: table.length, running: live.length - waiting, waiting, done, closing, abandoned, stopped } };
 }
 

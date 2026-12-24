@@ -21,6 +21,7 @@
 //   makes exactly those numbers, so that question shows no note box.
 import { useId } from "react";
 import type { Approval, AnsweredBy } from "../../api/contract";
+import { deliverySentence } from "./delivery";
 import { DISMISS_HEADER, dismissDrafts, isFixSelected } from "./dismiss";
 import type { DismissDraft } from "./dismiss";
 import { introducedLines, introducedOf } from "./introduced";
@@ -95,6 +96,14 @@ export function laneQuestionOf(a: Approval): { readonly lane: string; readonly r
 /** The gate line of a lane question card (S5), by its state. Every value read from the payload goes through `printable`. */
 function laneGateText(a: Approval, lane: { readonly lane: string; readonly run: string; readonly held: boolean }, verb: string): string {
   const l = printable(lane.lane);
+  // D190: an answer Loomwright keeps for the lane. Only a card the owner holds still asks while one waits.
+  const delivery = deliverySentence(a);
+  if (delivery !== undefined) {
+    return a.status === "pending" ? `${delivery} You kept this card for yourself, so it stays open: ${verb} replaces that answer with yours. Decline leaves it as it is.` : delivery;
+  }
+  if (a.status === "pending" && a.asks_again !== undefined) {
+    return `Asked again: the answer on card #${a.asks_again.card}, "${printable(a.asks_again.label)}", never reached lane ${l}. The lane waits until you answer; ${verb} sends your choice to it. Decline leaves the lane waiting; you can still answer it on the Loomwright page, Lanes tab.`;
+  }
   if (a.status === "pending" && lane.held) {
     return `Lane ${l} of run ${printable(lane.run)} is held before it writes code until you decide. ${verb} sends your choice to Loomwright, which decides the lane with it. Decline leaves the lane held; you can still decide it on the Loomwright page, Lanes tab.`;
   }

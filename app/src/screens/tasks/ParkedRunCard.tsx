@@ -334,7 +334,7 @@ function LaneSummaryLine({ counts, workspace, runId }: { readonly counts: LaneCo
 }
 
 /** A lane's state in the owner's words. */
-const LANE_STATE_WORDS = table<string>({ running: "running", awaiting_input: "waiting for your answer on the Loomwright page's Queue tab", resuming: "resuming from your answer" });
+const LANE_STATE_WORDS = table<string>({ running: "running", awaiting_input: "waiting for your answer on the Loomwright page's Queue tab", resuming: "resuming from its answer" });
 
 /** What a run with lanes in flight is doing, in one line: `Lanes still working: L1 running, L2 waiting for …`. */
 export function lanesText(lanes: NonNullable<PausedRunView["lanes"]>): string {

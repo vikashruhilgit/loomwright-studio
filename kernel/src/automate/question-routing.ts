@@ -74,8 +74,8 @@ import { INTRODUCED_FIELD, introducedFactsOf } from "../loomwright/dismiss-intro
 import type { IntroducedFacts } from "../loomwright/dismiss-introduced.js";
 import { isBlockCode, recordBlock } from "./question-blocks.js";
 import type { BlockTarget } from "./question-blocks.js";
-import { LANE_QUESTION_NOTIFIED_EVENT, MAX_LANE_PARTS, answerLane, installOfSession, laneCardsOf, scopeGateOf, scopeWaitOf } from "../loomwright/lane-view.js";
-import { SCOPE_HOLD_ID, isLaneName, isToolUseId, laneInbox, lanesRootOf, runScript } from "../loomwright/lanes.js";
+import { ANSWER_HELD, LANE_QUESTION_NOTIFIED_EVENT, MAX_LANE_PARTS, answerLane, heldAnswerText, installOfSession, laneCardsOf, scopeGateOf, scopeWaitOf } from "../loomwright/lane-view.js";
+import { SCOPE_HOLD_ID, isLaneName, isToolUseId, laneInbox, lanesRootOf, readHeldAnswer, runScript } from "../loomwright/lanes.js";
 import type { LaneQuestionPart, ScriptRun } from "../loomwright/lanes.js";
 import type { LaneRunRow } from "../loomwright/lane-watch.js";
 import { projectManager } from "../loomwright/project-crew.js";
@@ -1368,9 +1368,13 @@ export function escalateRunQuestion(
     const refused = groundProblem(store, found.workspaceId, ground, undefined) ?? ownerFacingProblem(store, found.workspaceId, input, settled);
     if (refused !== undefined) return refused;
     const { lane, tool_use_id } = input.lane;
+    // D190: a question whose answer Loomwright keeps is not the owner's to answer again.
+    const kept = readHeldAnswer(found.run, input.lane);
+    if (kept !== undefined) return no(ANSWER_HELD, heldAnswerText(lane, kept.label));
     const reason = input.reason.trim().slice(0, MAX_REASON);
     // D96: the escalation reaches the owner as a card. A lane question with a card of its own names it; one without gets one.
-    const laneCard = laneCardsOf(store).find((c) => c.lane_run === found.run.id && c.lane === lane && c.tool_use_id === tool_use_id)?.approval_id;
+    // D190: the newest one, as a question whose answer was lost is asked again on a new card.
+    const laneCard = laneCardsOf(store).filter((c) => c.lane_run === found.run.id && c.lane === lane && c.tool_use_id === tool_use_id).at(-1)?.approval_id;
     const target = { kind: "lane" as const, lane_run: found.run.id, parent_run_id: found.run.parent_run_id, lane, tool_use_id };
     const carried = escalationEvidence(store, input, ground, found.workspaceId, found.checkout, found.run.parent_run_id, agent, laneCard === undefined, laneCitationRoots(found.run.checkout, found.run.parent_run_id, lane));
     if ("ok" in carried) return carried;
