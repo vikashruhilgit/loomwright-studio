@@ -1,39 +1,31 @@
-// D135: the Loomwright project's Requirements tab. The project's requirement files with the `/backlog` board's word
-// on each, the drafts the product-owner has written in the checkout but not published, the proposed items and plan
-// docs, and the owner's conversations with Loomwright's `/product-owner`. `?thread=<id>` opens one conversation
-// (`RequirementThread`).
+// D135, D187: the Loomwright project's Requirements tab, the first and default one. Every requirement item once: its file
+// joined by path to the `/backlog` board's row (state, run, PR, lane; `requirement-items.ts`), under one state filter that
+// starts on the unfinished ones. Then the proposed items, the plan docs and the board's stale runs, the files written in
+// the checkout but not published, and the owner's conversations with Loomwright's `/product-owner`. `?thread=<id>` opens
+// one conversation (`RequirementThread`).
 //
-// Studio reads and shows; Loomwright owns the format and the state (invariant 4). Every file name, title and board
-// word is untrusted text, rendered as text; a preview is `Markdown`, which never builds a link or sets HTML.
+// Studio reads and shows; Loomwright owns the format and the state (invariant 4): every state is the board's own word,
+// and with no usable board the files still list and one line says why the states are missing. Every file name, title and
+// board value is untrusted text, rendered as text; a preview is `Markdown`, which never builds a link or sets HTML.
 // "New requirement" and "Discuss" start a kernel-owned session in the owner's name (the kernel refuses a session's
 // start); nothing here writes a file or the meta branch.
-import { useId, useState } from "react";
+import { useId, useMemo, useState } from "react";
 import type { LoomwrightBacklogPlan, LoomwrightReportState, RequirementFile, RequirementThreadSummary, RequirementsResponse, StudioBridge } from "../../api/contract";
 import { Badge, type BadgeTone } from "../../components/Badge/Badge";
 import { Button } from "../../components/Button/Button";
 import { Icon } from "../../components/icons";
+import { SelectField } from "../../components/Input/Input";
 import { replyProblem, usePolledRead } from "./cockpit-api";
-import { agoText, boardKey, matchesSearch, planView, reportNamed, searchTerms, staleWords, stateWords, timeText } from "./model";
+import { type BacklogView, type StaleRun, agoText, matchesSearch, planView, readBacklog, reportAbsence, reportNamed, searchTerms, staleWords, timeText, uncheckedVersion } from "./model";
 import { NoMatch, Note } from "./parts";
 import type { TabProps } from "./ProjectTabs";
-import { MAX_REQUIREMENT_TEXT, RequirementPreview } from "./RequirementPreview";
+import { type ItemContext, ItemTable } from "./RequirementItems";
+import { MAX_REQUIREMENT_TEXT } from "./RequirementPreview";
 import { RequirementThread } from "./RequirementThread";
+import { FILTER_ALL, FILTER_UNSETTLED, type ItemRow, NO_FILES, filterKeeps, filterOptions, itemLists, rowMatches } from "./requirement-items";
 import { readPendingApprovals, readRequirements, startRequirementThread } from "./requirements-api";
 import { workspaceLink } from "./route";
 import "./requirements.css";
-
-/** The board states' badge tones, as the Backlog tab draws them; any other state is neutral. */
-export const BOARD_TONE: Readonly<Record<string, BadgeTone>> = Object.freeze({
-  done: "ok",
-  in_flight: "accent",
-  pr_open: "accent",
-  conflict: "danger",
-  unknown: "danger",
-  parked: "parked",
-  open: "attention",
-  pending: "attention",
-  merged_unstamped: "attention",
-});
 
 /** A conversation's state in the list, from its last turn and its pending cards. */
 export function threadState(t: RequirementThreadSummary, waiting: boolean): { readonly words: string; readonly tone: BadgeTone } {
@@ -42,13 +34,6 @@ export function threadState(t: RequirementThreadSummary, waiting: boolean): { re
   if (t.last_turn === "running") return { words: "Working", tone: "accent" };
   if (t.last_turn === "failed" || t.last_turn === "lost") return { words: "Stopped with a problem", tone: "danger" };
   return { words: "Your turn", tone: "neutral" };
-}
-
-/** What the checkout's copy is, in words, or null when there is nothing to say. */
-export function localWords(f: RequirementFile): string | null {
-  if (f.local === "only_here") return f.place === "checkout" ? "Not published" : null;
-  if (f.local === "changed_here") return "Changed here, not published";
-  return null;
 }
 
 /**
@@ -69,106 +54,23 @@ export function planWords(file: RequirementFile, states: ReadonlyMap<string, str
   return `Plan · ${pending} of ${n} ${items} still to do${running === null ? "" : ` · ${running}`}`;
 }
 
-/** Each listed file's board state by the board's item name (`boardKey`), the map `planView` reads. */
-export function itemStates(files: readonly RequirementFile[]): ReadonlyMap<string, string> {
-  const out = new Map<string, string>();
-  for (const f of files) if (f.board !== null) out.set(boardKey(f.path), f.board.state);
-  return out;
-}
-
 /** D186: when the board behind the states was read, in brackets; a failed refresh's own time is never called the board's. */
-export function boardReadWords(read: boolean, report: Pick<LoomwrightReportState, "finished_at" | "age_seconds" | "stale"> | undefined): string {
-  if (!read) return " (no board read yet: refresh the project)";
+export function boardReadWords(report: Pick<LoomwrightReportState, "finished_at" | "age_seconds" | "stale"> | undefined): string {
   if (report === undefined || report.finished_at === null) return "";
   if (report.stale) return ` (an earlier one: ${staleWords(report)})`;
   return ` (read at ${timeText(report.finished_at)}${report.age_seconds === null ? "" : `, ${agoText(report.age_seconds)}`})`;
 }
 
-/** A list's empty line: the true empty state, or, when a search left it empty, that nothing matches. */
-export function emptyWords(searching: boolean, total: number, empty: string, kind: string): string {
-  return searching && total > 0 ? `No ${kind} matches this search.` : empty;
+/** A list's empty line: the true empty state, or what left it empty: the search, the Show filter, or both. */
+export function emptyWords(list: { readonly total: number; readonly matching: number }, searching: boolean, empty: string, kind: string): string {
+  if (list.total === 0) return empty;
+  if (list.matching === 0 && searching) return `No ${kind} matches this search.`;
+  return searching ? `No ${kind} that matches this search is in this state.` : `No ${kind} is in this state.`;
 }
 
 /** The deep link to a conversation. */
 export function threadLink(workspace: number, thread: number): string {
   return `${workspaceLink(workspace, "requirements")}?thread=${thread}`;
-}
-
-
-interface FileRowProps {
-  readonly api: StudioBridge;
-  readonly workspace: number;
-  readonly file: RequirementFile;
-  readonly onDiscuss?: (file: RequirementFile) => void;
-  /** The board's item states (`itemStates`), for a plan doc's count. */
-  readonly states?: ReadonlyMap<string, string>;
-}
-
-function FileRow({ api, workspace, file, onDiscuss, states }: FileRowProps) {
-  const [open, setOpen] = useState(false);
-  const previewId = useId();
-  const local = localWords(file);
-  const plan = planWords(file, states ?? new Map());
-  return (
-    <li className="lw-req-file" data-testid="lw-req-file" data-path={file.path} data-open={open ? "true" : undefined}>
-      <div className="lw-req-file-row">
-        <div className="lw-req-file-name">
-          <span className="lw-req-file-title">{file.title}</span>
-          <span className="loomwright-mono loomwright-quiet">{file.path}</span>
-        </div>
-        <div className="lw-req-file-state">
-          {plan !== null && file.board === null ? (
-            <span className="loomwright-quiet" data-testid="lw-req-plan-count" title="The /backlog board tracks items, not plan docs: this counts the plan's checklist items by their board states">
-              {plan}
-            </span>
-          ) : file.board === null ? (
-            <span className="loomwright-quiet" title="The /backlog board has no row for this file">
-              Not on the board
-            </span>
-          ) : (
-            <span title={file.board.evidence === "" ? undefined : file.board.evidence}>
-              <Badge tone={BOARD_TONE[file.board.state] ?? "neutral"}>{stateWords(file.board.state)}</Badge>
-              {file.board.pr === null ? null : <span className="loomwright-quiet">{` #${file.board.pr}${file.board.pr_state === null ? "" : ` ${file.board.pr_state.toLowerCase()}`}`}</span>}
-            </span>
-          )}
-          {local === null ? null : <span className="lw-req-local">{local}</span>}
-        </div>
-        <div className="lw-req-file-actions">
-          <Button size="row" variant="ghost" aria-expanded={open} aria-controls={previewId} onClick={() => setOpen(!open)}>
-            {open ? "Hide" : "Preview"}
-          </Button>
-          {onDiscuss === undefined ? null : (
-            <Button size="row" variant="secondary" onClick={() => onDiscuss(file)}>
-              Discuss
-            </Button>
-          )}
-        </div>
-      </div>
-      <div id={previewId} className="lw-req-preview" hidden={!open}>
-        {open ? <RequirementPreview api={api} workspace={workspace} file={file} /> : null}
-      </div>
-    </li>
-  );
-}
-
-function FileList({ label, files, empty, ...rest }: { readonly label: string; readonly files: readonly RequirementFile[]; readonly empty: string } & Omit<FileRowProps, "file">) {
-  return (
-    <section className="lw-req-section" aria-label={label}>
-      <h3 className="lw-req-heading">
-        {label}
-        <span className="lw-req-count">{files.length}</span>
-      </h3>
-      {files.length === 0 ? (
-        <Note>{empty}</Note>
-      ) : (
-        <ul className="lw-req-files">
-          {files.map((f) => (
-            <FileRow key={`${f.place}:${f.path}`} file={f} {...rest} />
-          ))}
-        </ul>
-      )}
-    </section>
-  );
 }
 
 /** The New requirement / Discuss form: the owner's words, the brainstorm switch, Start. */
@@ -272,38 +174,106 @@ export function waitingSessions(approvals: readonly { readonly status: string; r
   return new Set((approvals ?? []).filter((a) => a.status === "pending" && a.requesting_session !== null).map((a) => a.requesting_session as number));
 }
 
+/** Why the board gives no states, in one line, or null when it was read. */
+function boardProblem(project: TabProps["data"], view: BacklogView): string | null {
+  const absence = reportAbsence(reportNamed(project.reports, "backlog"), project.bodies.backlog, "backlog", uncheckedVersion(project));
+  if (absence !== null) return absence;
+  return view.kind === "ok" ? null : "This backlog report's shape is not understood, so nothing is shown from it.";
+}
+
+/** The board's own counts, as its report gives them. */
+function boardTotals(view: Extract<BacklogView, { kind: "ok" }>): string {
+  return [`${view.itemCount} items`, `${view.followUp ?? "?"} follow up`, `${view.unknown ?? "?"} unknown`, `${view.staleRuns.length} stale ${view.staleRuns.length === 1 ? "run" : "runs"}`].join(" · ");
+}
+
+function StaleRuns({ runs }: { readonly runs: readonly StaleRun[] }) {
+  return (
+    <section className="lw-req-section" aria-label="Stale runs">
+      <h3 className="lw-req-heading">
+        Stale runs
+        <span className="lw-req-count">{runs.length}</span>
+      </h3>
+      {runs.length === 0 ? (
+        <Note>No stale runs.</Note>
+      ) : (
+        <ul className="loomwright-items">
+          {runs.map((run, index) => (
+            <li key={`${run.runFile}-${index}`} className="loomwright-item" data-testid="loomwright-stale-run">
+              <span className="loomwright-item-main">
+                <span className="loomwright-mono">{run.runFile}</span>
+              </span>
+              <span className="loomwright-quiet loomwright-item-evidence">{run.reason}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
 function RequirementsList({ api, workspace, data: project, pollMs, query = "" }: TabProps) {
   const polled = usePolledRead(`requirements:${workspace}`, () => readRequirements(api, workspace), (b) => b.threads.some((t) => t.last_turn === "running"), pollMs);
   const approvals = usePolledRead(`requirements-cards:${workspace}`, () => readPendingApprovals(api), () => polled.read.lastOk?.threads.some((t) => t.last_turn === "running") === true, pollMs);
   const [form, setForm] = useState<{ readonly refines: RequirementFile | null } | null>(null);
+  const [picked, setPicked] = useState(FILTER_UNSETTLED);
+  // The Proposed fold: the owner's own click, else open only when every row on show is in it.
+  const [proposedPick, setProposedPick] = useState<boolean | null>(null);
+  const body = project.bodies.backlog;
   const data: RequirementsResponse | undefined = polled.read.lastOk;
-  if (data === undefined) {
-    const latest = polled.read.latest;
-    return <Note testId="lw-req-state">{latest === undefined || latest.kind === "ok" ? "Reading the project's requirements…" : `The requirements can't be read: ${replyProblem("GET /loomwright/workspaces/:id/requirements", latest)}.`}</Note>;
-  }
+  const board = useMemo(() => readBacklog(body), [body]);
+  const problem = boardProblem(project, board);
+  const boardOk = problem === null && board.kind === "ok" ? board : null;
+  const lists = useMemo(() => itemLists(data ?? NO_FILES, boardOk), [data, boardOk]);
+  const latest = polled.read.latest;
+  // The files' first read is on its way: rows would say "no file" of every item, so none is drawn yet.
+  if (data === undefined && (latest === undefined || latest.kind === "ok")) return <Note testId="lw-req-state">Reading the project's requirements…</Note>;
+  const filesProblem = data === undefined && latest !== undefined && latest.kind !== "ok" ? replyProblem("GET /loomwright/workspaces/:id/requirements", latest) : null;
+
+  const report = reportNamed(project.reports, "backlog");
   const waiting = waitingSessions(approvals.read.lastOk?.approvals);
   const terms = searchTerms(query);
-  const keep = (f: RequirementFile): boolean => matchesSearch(terms, f.title, f.path, f.board?.state ?? null, f.board === null ? null : stateWords(f.board.state));
-  const requirements = data.requirements.filter(keep);
-  const drafts = data.drafts.filter(keep);
-  const proposed = data.proposed.filter(keep);
-  const plans = data.plans.filter(keep);
-  const threads = data.threads.filter((t) => matchesSearch(terms, t.title, t.refines));
+  const searching = terms.length > 0;
+  const filterable = boardOk === null ? [] : [...lists.requirements, ...lists.proposed];
+  const options = filterOptions(filterable, filterable.filter((r) => rowMatches(terms, r)));
+  // A state that left the board takes its option with it: the filter is then the default again.
+  const filter = boardOk === null ? FILTER_ALL : options.some((o) => o.value === picked) ? picked : FILTER_UNSETTLED;
+  const narrowed = (rows: readonly ItemRow[]) => {
+    const matching = rows.filter((r) => rowMatches(terms, r));
+    return { total: rows.length, matching: matching.length, rows: matching.filter((r) => filterKeeps(filter, r)) };
+  };
+  const requirements = narrowed(lists.requirements);
+  const proposed = narrowed(lists.proposed);
+  // Not published and Plans are not filtered by state: one waits to be published whatever its state, the other has none.
+  const drafts = lists.drafts.filter((r) => rowMatches(terms, r));
+  const plans = lists.plans.filter((r) => rowMatches(terms, r));
+  const allThreads = data?.threads ?? [];
+  const threads = allThreads.filter((t) => matchesSearch(terms, t.title, t.refines));
   const open = threads.filter((t) => t.status === "open");
   const closed = threads.filter((t) => t.status === "closed");
   const discuss = (file: RequirementFile): void => setForm({ refines: file });
-  const where = data.meta === null ? "this checkout's .supervisor/requirements (not in branch mode)" : `${data.meta.branch}${data.meta.freshness?.fetched_at == null ? "" : `, fetched ${timeText(data.meta.freshness.fetched_at)}`}`;
-  const searching = terms.length > 0;
-  const states = itemStates([...data.requirements, ...data.drafts, ...data.proposed]);
-  const nothing = terms.length > 0 && requirements.length + drafts.length + proposed.length + plans.length + threads.length === 0;
+  const nothing = searching && requirements.matching + proposed.matching + drafts.length + plans.length + threads.length === 0;
+  const hiddenMatches = searching ? requirements.matching + proposed.matching - requirements.rows.length - proposed.rows.length : 0;
+  const proposedOpen = proposedPick ?? (requirements.rows.length === 0 && proposed.rows.length > 0);
+  const pick = (value: string): void => {
+    setPicked(value);
+    setProposedPick(null);
+  };
+  const states = new Map(boardOk === null ? [] : boardOk.groups.flatMap((g) => g.items.map((i): [string, string] => [i.key, i.state])));
+  const ctx: ItemContext = { api, workspace, repo: project.repo, boardRead: boardOk !== null, filesRead: data !== undefined, planCount: (f) => planWords(f, states) };
+  const withDiscuss: ItemContext = { ...ctx, onDiscuss: discuss };
+  const where = data === undefined ? null : data.meta === null ? "this checkout's .supervisor/requirements (not in branch mode)" : `${data.meta.branch}${data.meta.freshness?.fetched_at == null ? "" : `, fetched ${timeText(data.meta.freshness.fetched_at)}`}`;
+  const changed = data === undefined ? 0 : data.drafts.length - lists.drafts.length;
   return (
     <div className="loomwright-area lw-req" data-testid="lw-req">
       <div className="lw-req-head">
         <div className="lw-req-head-text">
-          <p className="lw-req-summary" data-testid="lw-req-summary">
-            {[`${data.requirements.length} ${data.requirements.length === 1 ? "requirement" : "requirements"}`, `${data.drafts.length} not published`, `${data.proposed.length} proposed`].join(" · ")}
-          </p>
-          <p className="loomwright-quiet lw-req-source">{`Read from ${where}. States are the /backlog board's${boardReadWords(data.board_read, reportNamed(project.reports, "backlog"))}.`}</p>
+          {data === undefined ? null : (
+            <p className="lw-req-summary" data-testid="lw-req-summary">
+              {[`${data.requirements.length} ${data.requirements.length === 1 ? "requirement" : "requirements"}`, `${lists.drafts.length} not published`, ...(changed === 0 ? [] : [`${changed} changed here`]), `${data.proposed.length} proposed`].join(" · ")}
+            </p>
+          )}
+          {boardOk === null ? null : <p className="loomwright-quiet lw-req-source" data-testid="lw-req-totals">{`On the board: ${boardTotals(boardOk)}.`}</p>}
+          <p className="loomwright-quiet lw-req-source">{[where === null ? null : `Read from ${where}.`, boardOk === null ? null : `States, runs, PRs and lanes are the /backlog board's${boardReadWords(report)}.`].filter((w) => w !== null).join(" ")}</p>
         </div>
         {form === null ? (
           <Button variant="primary" onClick={() => setForm({ refines: null })} data-testid="lw-req-new-open">
@@ -311,9 +281,16 @@ function RequirementsList({ api, workspace, data: project, pollMs, query = "" }:
           </Button>
         ) : null}
       </div>
-      {data.meta?.error == null ? null : <p className="loomwright-problem">{`The meta branch ${data.meta.branch} can't be read (${data.meta.error}), so only this checkout's files are listed.`}</p>}
-      {data.checkout_error === null ? null : <p className="loomwright-problem">{`This checkout's requirement folder can't be read (${data.checkout_error}).`}</p>}
-      {data.truncated ? <Note>The checkout holds more requirement files than Studio lists; some are left out.</Note> : null}
+      {filesProblem === null ? null : (
+        <p className="loomwright-problem" data-testid="lw-req-state">
+          {`The requirements can't be read: ${filesProblem}.${boardOk === null ? "" : " Only the board's rows are listed."}`}
+        </p>
+      )}
+      {problem === null ? null : <Note testId="lw-req-board-absent">{`${problem} So this tab shows no states, runs, PRs or lanes.`}</Note>}
+      {boardOk !== null && (project.stale_bodies.backlog === true || report?.stale === true) ? <Note testId="lw-req-board-stale">{`Stale: ${staleWords(report)}; this is an earlier good result.`}</Note> : null}
+      {data?.meta?.error == null ? null : <p className="loomwright-problem">{`The meta branch ${data.meta.branch} can't be read (${data.meta.error}), so only this checkout's files are listed.`}</p>}
+      {data === undefined || data.checkout_error === null ? null : <p className="loomwright-problem">{`This checkout's requirement folder can't be read (${data.checkout_error}).`}</p>}
+      {data?.truncated === true ? <Note>The checkout holds more requirement files than Studio lists; some are left out.</Note> : null}
       {form === null ? null : (
         <NewRequirement
           key={form.refines?.path ?? "new"}
@@ -351,16 +328,59 @@ function RequirementsList({ api, workspace, data: project, pollMs, query = "" }:
           )}
         </section>
       )}
-      {data.meta === null ? null : <FileList label="Not published" files={drafts} empty={emptyWords(searching, data.drafts.length, "Nothing here waits to be published.", "draft")} api={api} workspace={workspace} onDiscuss={discuss} states={states} />}
-      <FileList label="Requirements" files={requirements} empty={emptyWords(searching, data.requirements.length, data.meta === null ? "This checkout has no requirement files yet." : `${data.meta.branch} has no requirement files yet.`, "requirement")} api={api} workspace={workspace} onDiscuss={discuss} />
-      <details className="lw-req-more" data-testid="lw-req-proposed">
-        <summary>{`Proposed (${proposed.length})`}</summary>
-        <FileList label="Proposed" files={proposed} empty={emptyWords(searching, data.proposed.length, "No proposed items.", "proposed item")} api={api} workspace={workspace} onDiscuss={discuss} />
+      {data === undefined || data.meta === null ? null : (
+        <ItemTable
+          label="Not published"
+          rows={drafts}
+          total={lists.drafts.length}
+          empty={emptyWords({ total: lists.drafts.length, matching: drafts.length }, searching, "No new file waits to be published.", "draft")}
+          ctx={withDiscuss}
+        />
+      )}
+      {boardOk === null ? null : (
+        <div className="lw-req-filter">
+          <SelectField label="Show, in Requirements and Proposed" value={filter} onChange={(e) => pick(e.target.value)} data-testid="lw-req-filter">
+            {options.map((o) => (
+              <option key={o.value} value={o.value}>
+                {o.label}
+              </option>
+            ))}
+          </SelectField>
+          {hiddenMatches === 0 ? null : (
+            <p className="loomwright-note" data-testid="lw-req-hidden-matches">
+              {`${hiddenMatches} more ${hiddenMatches === 1 ? "item matches" : "items match"} in other states. `}
+              <button type="button" className="loomwright-link" onClick={() => pick(FILTER_ALL)}>
+                Show every item
+              </button>
+            </p>
+          )}
+        </div>
+      )}
+      <ItemTable
+        key={`requirements:${filter}`}
+        label="Requirements"
+        rows={requirements.rows}
+        total={requirements.total}
+        empty={emptyWords(requirements, searching, data === undefined ? "No requirement is listed." : data.meta === null ? "This checkout has no requirement files yet." : `${data.meta.branch} has no requirement files yet.`, "requirement")}
+        ctx={withDiscuss}
+      />
+      <details className="lw-req-more" data-testid="lw-req-proposed" open={proposedOpen}>
+        <summary
+          onClick={(e) => {
+            // The fold is React's (`proposedOpen`), so the native toggle is stopped; Enter and Space click too.
+            e.preventDefault();
+            setProposedPick(!proposedOpen);
+          }}
+        >
+          {`Proposed (${proposed.rows.length === proposed.total ? proposed.total : `${proposed.rows.length} of ${proposed.total}`})`}
+        </summary>
+        <ItemTable key={`proposed:${filter}`} label="Proposed" rows={proposed.rows} total={proposed.total} empty={emptyWords(proposed, searching, "No proposed items.", "proposed item")} ctx={withDiscuss} />
       </details>
       <details className="lw-req-more" data-testid="lw-req-plans">
         <summary>{`Plans (${plans.length})`}</summary>
-        <FileList label="Plans" files={plans} empty={emptyWords(searching, data.plans.length, "No plan docs.", "plan doc")} api={api} workspace={workspace} states={states} />
+        <ItemTable label="Plans" rows={plans} total={lists.plans.length} empty={emptyWords({ total: lists.plans.length, matching: plans.length }, searching, "No plan docs.", "plan doc")} plain ctx={ctx} />
       </details>
+      {boardOk === null ? null : <StaleRuns runs={boardOk.staleRuns} />}
     </div>
   );
 }

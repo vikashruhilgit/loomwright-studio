@@ -38,9 +38,9 @@ const LIST: RequirementsResponse = {
   workspace_id: 1,
   meta: { branch: "loomwright-meta", commit: "9f1c2ab", freshness: { source: "mirror", fetched_at: AT, last_failure: null }, error: null },
   requirements: [
-    file(`${R}/01-sign-in.md`, "Sign in by email link", { board: { state: "done", evidence: "## Status: done", pr: 41, pr_state: "MERGED" } }),
-    file(`${R}/02-offline-notes.md`, "Write notes offline", { board: { state: "in_flight", evidence: "lane L1 building", pr: 44, pr_state: "OPEN" } }),
-    file(`${R}/03-share-link.md`, "Share a note by link", { board: { state: "open", evidence: "## Status: pending", pr: null, pr_state: null }, local: "changed_here" }),
+    file(`${R}/01-sign-in.md`, "Sign in by email link"),
+    file(`${R}/02-offline-notes.md`, "Write notes offline"),
+    file(`${R}/03-share-link.md`, "Share a note by link", { local: "changed_here" }),
   ],
   plans: [file(`${R}/_BACKLOG.md`, "Backlog plan")],
   proposed: [file(`${R}/proposed/04-dark-mode.md`, "Dark mode")],
@@ -53,6 +53,20 @@ const LIST: RequirementsResponse = {
     { id: 2, title: "Refine sharing", refines: `${R}/03-share-link.md`, brainstorm: false, status: "closed", created_at: AT, updated_at: AT, turns: 1, last_turn: "done", session_ids: [60] },
   ],
 } as RequirementsResponse;
+
+/** The `/backlog` board's rows for the files above. */
+const BOARD = {
+  schema_version: 1,
+  item_count: 3,
+  state_filter: null,
+  totals: { done: 1, in_flight: 1, open: 1, follow_up: 0, unknown: 0 },
+  items: [
+    { item: "01-sign-in", path: `${R}/01-sign-in.md`, state: "done", evidence: "## Status: done", run: ".supervisor/automate/20261217-090000.md", lane: null, pr: 41, pr_state: "MERGED" },
+    { item: "02-offline-notes", path: `${R}/02-offline-notes.md`, state: "in_flight", evidence: "lane L1 building", run: ".supervisor/automate/20261218-080000.md", lane: "L1", pr: 44, pr_state: "OPEN" },
+    { item: "03-share-link", path: `${R}/03-share-link.md`, state: "open", evidence: "## Status: pending", run: null, lane: null, pr: null, pr_state: null },
+  ],
+  stale_runs: [],
+};
 
 const DRAFT = `# Tag notes
 
@@ -127,14 +141,14 @@ function workspace(): LoomwrightWorkspaceResponse {
     repo: "owner/notes-app",
     state: "ready",
     loomwright: { plugin_version: "18.28.0" },
-    reports: [],
+    reports: [{ report: "backlog", source: "pinned", plugin_version: "18.28.0", status: "ok", reason: null, started_at: AT, finished_at: AT, age_seconds: 60, has_result: true, stale: false, running: false, host_mode_unsafe: false, declared: true, scope: null }],
     signals: [],
     schedule: null,
     readiness: { running: false, result: null },
     catch_up: { plugin_version: "18.28.0", from_version: null, pending: [], withheld: [], effects: "pinned" },
     running: { loomwright: { state: "none", run_ids: [] }, sessions: [] },
     actions: [],
-    bodies: {},
+    bodies: { backlog: BOARD },
     stale_bodies: {},
   } as unknown as LoomwrightWorkspaceResponse;
 }

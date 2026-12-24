@@ -1,10 +1,10 @@
 // 2026-12-11 (owner): Studio reads what Loomwright declares about each command. In the built app against the fixture
 // kernel: setup's card offers its modules as a picker, each with its own effect (base-branch only changes the
 // checkout, never "Pushes or opens PRs"), and a Run sends [module, value]; an install Studio has not checked says so
-// on the Backlog tab instead of "does not declare". It writes each view's light and dark screenshot: to the test's
+// on the Requirements tab instead of "does not declare". It writes each view's light and dark screenshot: to the test's
 // output dir, or to `COMMAND_POLICY_SHOTS=<dir>`. Run `npm run build` first.
 //
-// The e2e project has no `jsx`, so the test ids below are repeated from `ActionCard.tsx` and `BacklogTab.tsx`.
+// The e2e project has no `jsx`, so the test ids below are repeated from `ActionCard.tsx` and `RequirementsTab.tsx`.
 import { mkdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
@@ -140,9 +140,9 @@ test("setup's card: a module picker with each module's own effect, and Run sends
   await expect.poll(() => startBodies).toEqual([{ args: ["base-branch", "main"] }]);
 });
 
-test("an install Studio has not checked says so on the Backlog tab", async ({}, testInfo) => {
-  const page = await open("#/loomwright/1/backlog");
-  const note = page.getByTestId("loomwright-backlog-absent");
-  await expect(note).toHaveText("Studio hasn't checked Loomwright 18.16.0 yet, so it doesn't read its backlog report.");
-  await screenshots(page, page.getByTestId("loomwright-backlog-absent"), "unchecked", testInfo);
+test("an install Studio has not checked says so on the Requirements tab", async ({}, testInfo) => {
+  const page = await open("#/loomwright/1/requirements");
+  const note = page.getByTestId("lw-req-board-absent");
+  await expect(note).toHaveText("Studio hasn't checked Loomwright 18.16.0 yet, so it doesn't read its backlog report. So this tab shows no states, runs, PRs or lanes.");
+  await screenshots(page, page.getByTestId("lw-req-board-absent"), "unchecked", testInfo);
 });

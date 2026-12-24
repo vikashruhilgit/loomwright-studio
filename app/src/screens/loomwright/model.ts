@@ -68,9 +68,9 @@ export function forcedManualWords(reason: LoomwrightForcedManual): string {
   }
 }
 
-/** The project tab that shows a report's rows, where the page has one (the janitor report is the Cleanup tab). */
-export function reportTab(report: string): "cleanup" | "backlog" | null {
-  return report === "janitor" ? "cleanup" : report === "backlog" ? "backlog" : null;
+/** The project tab that shows a report's rows, where the page has one (the janitor report is the Cleanup tab, the backlog report the Requirements tab). */
+export function reportTab(report: string): "cleanup" | "requirements" | null {
+  return report === "janitor" ? "cleanup" : report === "backlog" ? "requirements" : null;
 }
 
 /**
@@ -80,7 +80,7 @@ export function reportTab(report: string): "cleanup" | "backlog" | null {
 export function handledByWords(entry: Pick<LoomwrightCatalogueEntry, "name" | "handled_by">): string | null {
   if (typeof entry.handled_by !== "string" || entry.handled_by === "") return null;
   const tab = reportTab(entry.name);
-  const where = tab === "cleanup" ? " on the Cleanup tab" : tab === "backlog" ? " on the Backlog tab" : "";
+  const where = tab === "cleanup" ? " on the Cleanup tab" : tab === "requirements" ? " on the Requirements tab" : "";
   return `Studio runs ${entry.name}'s report itself and clears the rows you pick${where}, through Loomwright's ${entry.handled_by} action. Its own session would need scripts the safety kernel never admits.`;
 }
 
@@ -547,6 +547,8 @@ export const BACKLOG_COLLAPSED: ReadonlySet<string> = new Set(["done", "abandone
 
 export interface BacklogItem {
   readonly item: string;
+  /** What a requirement file is joined by (D187): its `path` as the board names items (`boardKey`), else `item`. */
+  readonly key: string;
   readonly state: string;
   readonly evidence: string;
   /** `#123` for a PR number, else the board's own text; null when it names none. */
@@ -618,7 +620,7 @@ export function readBacklog(body: unknown): BacklogView {
     if (isRunBacklogDoc(name)) continue;
     const prNumber = typeof raw.pr === "number" && Number.isSafeInteger(raw.pr) && raw.pr > 0 ? raw.pr : null;
     const pr = prNumber !== null ? `#${prNumber}` : textOrNull(raw.pr);
-    const item: BacklogItem = { item: name, state, evidence: text(raw.evidence), pr, prNumber, prState: textOrNull(raw.pr_state), run: textOrNull(raw.run), lane: textOrNull(raw.lane) };
+    const item: BacklogItem = { item: name, key: boardKey(text(raw.path)) || name, state, evidence: text(raw.evidence), pr, prNumber, prState: textOrNull(raw.pr_state), run: textOrNull(raw.run), lane: textOrNull(raw.lane) };
     const list = byState.get(state);
     if (list === undefined) byState.set(state, [item]);
     else list.push(item);
