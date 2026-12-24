@@ -114,7 +114,7 @@ describe("approvalSourceText", () => {
     approval({ requesting_agent: "wright", requesting_session: null, playbook: null, started_by, payload: { source: "cockpit", action, project: "loomwright", cwd: "/w", summary: "Start a run of a plan (7 items) in loomwright." } });
 
   it("D171: a cockpit card names its real starter from the run row; Wright's keeps its wording", () => {
-    expect(approvalSourceText(cockpit("owner"))).toBe("You started this from the Automate runs page");
+    expect(approvalSourceText(cockpit("owner"))).toBe("You started this from the Runs page");
     expect(approvalSourceText(cockpit("owner", "backlog"))).toBe("You started this from the project's Loomwright page");
     expect(approvalSourceText(cockpit("signal"))).toBe("A Loomwright report signal started this");
     expect(approvalSourceText(cockpit("wright"))).toBe("Requested by Wright in chat");

@@ -167,7 +167,7 @@ function decided(store: Store, chain: readonly number[], reason: string, decisio
 
 /** What a failed start tells the owner: the title, why in plain words, and the next step. Pure. */
 export function failureNotice(why: StartFailure, detail: { readonly refusal?: string; readonly ended?: string; readonly said?: string | null }): { readonly title: string; readonly body: string; readonly outcome: string } {
-  const again = "To try again, use Start on the plan in the project's Automate runs tab once the cause is dealt with.";
+  const again = "To try again, use Start on the plan in the project's Runs tab once the cause is dealt with.";
   let reason: string;
   let next = again;
   switch (why) {

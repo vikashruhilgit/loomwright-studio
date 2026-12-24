@@ -439,6 +439,14 @@ The owner couldn't copy text in most of the app (System health's "Heaviest proce
 - **No secret is copyable.** The auth and settings screens show no token or key; the API key field is a password field, whose Cut and Copy the menu keeps off.
 - Screenshots, light and dark: [design/evidence/copy-and-paste](design/evidence/copy-and-paste/README.md) (fixture kernel), and [live](design/evidence/copy-and-paste/live/README.md) against the owner's live kernel (Automate runs and System health).
 
+**The Loomwright project page's Runs tab (D188, 2026-12-24).** Runs and Automate runs are one tab, built from what the app already had; no new token.
+
+- **Quick filter:** the Tasks board's filter chips (`FilterChip`), each with its count. Needs you takes the attention tone while it is above zero.
+- **A run card** (`RunCard.tsx`) leads with name, status, progress and what waits on the owner. The attention tone is only for what waits on the owner. A lane is one line: its number, its item, its state in plain words and its PR.
+- **Rows** for finished runs and plans are two lines: the name, which opens the row, and one line of facts. A badge shows only where it says more than the section's heading does.
+- **Below 520px of card width** a lane's state goes under its item. The rule follows the card's own width, not the window's.
+- Screenshots, light and dark: [design/evidence/loomwright-runs-tab](design/evidence/loomwright-runs-tab/README.md) (fixture kernel).
+
 ## Not in v1 (deferred to GUI v2 or later)
 
 A group thread with several agents, and any tool connectors beyond GitHub and Loomwright. The playbook and memory work this list used to carry is designed in Phase 7: GUI v2, above.

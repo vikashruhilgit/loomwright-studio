@@ -16,7 +16,7 @@ describe("parseLoomwrightHash", () => {
   });
 
   it("reads each project tab and the Actions area", () => {
-    expect(LOOMWRIGHT_TABS).toEqual(["requirements", "runs", "automate-runs", "queue", "lanes", "run-settings", "ai-routing", "cleanup", "setup", "insights", "actions"]);
+    expect(LOOMWRIGHT_TABS).toEqual(["requirements", "runs", "queue", "lanes", "run-settings", "ai-routing", "cleanup", "setup", "insights", "actions"]);
     for (const tab of LOOMWRIGHT_TABS) expect(parseLoomwrightHash(`#/loomwright/12/${tab}`), tab).toMatchObject({ kind: "workspace", workspace: 12, tab });
   });
 
@@ -82,9 +82,15 @@ describe("workspaceLink and actionLink", () => {
 });
 
 describe("automateRunLink", () => {
-  it("opens the Automate runs tab on the run, its id URL-encoded, and parses back to that run", () => {
+  it("opens the Runs tab on the run, its id URL-encoded, and parses back to that run", () => {
     const link = automateRunLink(3, "automate 1&x=#y");
-    expect(link).toBe("#/loomwright/3/automate-runs?run=automate%201%26x%3D%23y");
-    expect(parseLoomwrightHash(link)).toEqual({ kind: "workspace", workspace: 3, tab: "automate-runs", action: null, args: { run: "automate 1&x=#y" } });
+    expect(link).toBe("#/loomwright/3/runs?run=automate%201%26x%3D%23y");
+    expect(parseLoomwrightHash(link)).toEqual({ kind: "workspace", workspace: 3, tab: "runs", action: null, args: { run: "automate 1&x=#y" } });
+  });
+
+  it("old Automate runs links open the Runs tab, keeping their run, lane file or plan (D188)", () => {
+    expect(parseLoomwrightHash("#/loomwright/3/automate-runs")).toEqual({ kind: "workspace", workspace: 3, tab: "runs", action: null, args: {} });
+    expect(parseLoomwrightHash("#/loomwright/3/automate-runs?run=automate-1-L2")).toEqual({ kind: "workspace", workspace: 3, tab: "runs", action: null, args: { run: "automate-1-L2" } });
+    expect(parseLoomwrightHash("#/loomwright/3/automate-runs?plan=x%2F_BACKLOG-b.md")).toEqual({ kind: "workspace", workspace: 3, tab: "runs", action: null, args: { plan: "x/_BACKLOG-b.md" } });
   });
 });

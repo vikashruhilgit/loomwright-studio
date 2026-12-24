@@ -13,13 +13,14 @@ import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import type { LaneRunView, LoomwrightBacklogPlan } from "../../api/contract";
 import { fakeBridge } from "../../store/fake-bridge";
-import { BacklogsSection, splitBacklogs, tickedWords } from "./AutomateRunsTab";
+import { PlanRow } from "./PlanRows";
+import { placePlans, tickedWords } from "./runs-model";
 import { runOutcomeWords } from "./ActionCard";
-import { planCountWords, planView } from "./model";
+import { boardStates, planCountWords, planView } from "./model";
 import { startShownOf } from "./PageStart";
 import { auditSentence } from "../budget/audit-sentences";
 import type { StartContext } from "./PageStart";
-import { allInRunWords, itemPlaceWords, prWords } from "./planRun";
+import { allInRunWords, itemPlaceWords, planRunState, prWords } from "./planRun";
 import type { PlanRunReads } from "./planRun";
 
 afterEach(cleanup);
@@ -75,6 +76,13 @@ const LANES: LaneRunView = {
 
 const reads = (lanes: readonly LaneRunView[] = [LANES]): PlanRunReads => ({ paused: [], lanes, running: null, known: true });
 
+/** The row as the Runs tab lists it: with Start only when the plan is ready to start. */
+function showPlan(p: LoomwrightBacklogPlan, board: unknown, start: StartContext, reads: PlanRunReads) {
+  const row = { plan: p, view: planView(p, boardStates(board)), state: planRunState(p, reads) };
+  const { ready } = placePlans([row], new Set());
+  return render(<ul><PlanRow workspace={3} row={row} lanes={reads.lanes} start={ready.length === 1 ? start : undefined} /></ul>);
+}
+
 describe("the plan's view of a running run's items (planView)", () => {
   it("counts the run's items and the plan's ticks apart from open work", () => {
     const view = planView(plan(), new Map(BOARD.items.map((i) => [i.item, i.state])));
@@ -101,9 +109,10 @@ describe("the plan's view of a running run's items (planView)", () => {
     ]);
   });
 
-  it("a plan whose items a running run holds stays on the default list", () => {
+  it("a plan whose items a running run holds is not ready to start", () => {
     const view = planView(plan(), new Map(BOARD.items.map((i) => [i.item, i.state])));
-    expect(splitBacklogs([{ plan: plan(), view }]).open).toHaveLength(1);
+    const placed = placePlans([{ plan: plan(), view, state: planRunState(plan(), reads()) }], new Set());
+    expect([placed.ready.length, placed.rest.length]).toEqual([0, 1]);
   });
 });
 
@@ -128,24 +137,23 @@ describe("where each item is, in words", () => {
   });
 });
 
-describe("the plan row (BacklogsSection), live case", () => {
+describe("the plan row, live case", () => {
   const start = (): StartContext => ({ api: fakeBridge().bridge, workspace: 3, blocked: null, mode: "auto", pollMs: 5 });
 
-  it("shows the run's items where they are, the new badge and counts, and a disabled Start that links to the run", () => {
-    render(<BacklogsSection workspace={3} plans={[plan()]} board={BOARD} query="" start={start()} reads={reads()} />);
+  it("says its items are in the run, counts them, and offers no Start but the run's link (D188)", () => {
+    showPlan(plan(), BOARD, start(), reads());
     const row = screen.getByTestId("loomwright-plan");
-    expect(within(row).getByText("In a running run")).toBeTruthy();
+    expect(within(row).getByText("In a run")).toBeTruthy();
     expect(within(row).getByTestId("loomwright-plan-facts").textContent).toBe("5 in a running run · 2 done in this plan · 1 run");
     expect(within(row).queryByText(/still to do/)).toBeNull();
-    const button = within(row).getByTestId("loomwright-plan-start-button") as HTMLButtonElement;
-    expect(button.disabled).toBe(true);
-    expect(within(row).getByTestId("loomwright-plan-all-in-run").textContent).toMatch(`All its items are already in run ${RUN}; Start adds nothing new.`);
-    expect(within(row).getByTestId("loomwright-plan-all-in-run-link").getAttribute("href")).toBe(`#/loomwright/3/automate-runs?run=${encodeURIComponent(RUN)}`);
+    expect(within(row).queryByTestId("loomwright-plan-start-button")).toBeNull();
+    expect(within(row).getByTestId("loomwright-plan-all-in-run").textContent).toBe(`All 5 items left are in run ${RUN}`);
+    expect(within(row).getByTestId("loomwright-plan-all-in-run-link").getAttribute("href")).toBe(`#/loomwright/3/runs?run=${encodeURIComponent(RUN)}`);
   });
 
   it("lists each item's place once opened", async () => {
-    render(<BacklogsSection workspace={3} plans={[plan()]} board={BOARD} query="" start={start()} reads={reads()} />);
-    screen.getByRole("button", { name: "Items" }).click();
+    showPlan(plan(), BOARD, start(), reads());
+    screen.getByRole("button", { expanded: false }).click();
     const lines = (await screen.findAllByTestId("loomwright-plan-item-place")).map((e) => e.textContent);
     expect(lines).toEqual([
       "Done in this plan (ticked), but the board still reads it open",
@@ -161,10 +169,9 @@ describe("the plan row (BacklogsSection), live case", () => {
   it("an item not in the run keeps Start live and is still to do", () => {
     const p = plan();
     const mixed: LoomwrightBacklogPlan = { ...p, items: [...p.items, { path: R("999999"), checked: false, run_check: null, status: "open", queued_in: null }] };
-    render(<BacklogsSection workspace={3} plans={[mixed]} board={BOARD} query="" start={start()} reads={reads()} />);
+    showPlan(mixed, BOARD, start(), reads());
     const row = screen.getByTestId("loomwright-plan");
-    expect(within(row).getByText("Open")).toBeTruthy();
-    expect(within(row).getByTestId("loomwright-plan-facts").textContent).toBe("1 still to do · 5 in a running run · 1 open · 2 done in this plan · 1 run");
+    expect(within(row).getByTestId("loomwright-plan-facts").textContent).toBe("1 to start · 5 in a running run · 2 done in this plan · 1 run");
     expect((within(row).getByTestId("loomwright-plan-start-button") as HTMLButtonElement).disabled).toBe(false);
     expect(within(row).queryByTestId("loomwright-plan-all-in-run")).toBeNull();
   });

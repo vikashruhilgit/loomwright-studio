@@ -238,7 +238,7 @@ test("Queue: the blocking parked run first, this project's runs in order with wh
   await expect(page.getByTestId("loomwright-queue-others")).toContainText("1 more run is queued in other projects");
   await screenshots(page, "queue", testInfo);
 
-  // Start is on Automate runs now; the Queue lists no plans.
+  // Start is on Runs; the Queue lists no plans.
   await expect(page.getByTestId("loomwright-queue-start")).toHaveCount(0);
   await expect(page.getByTestId("loomwright-plan")).toHaveCount(0);
 
@@ -246,19 +246,20 @@ test("Queue: the blocking parked run first, this project's runs in order with wh
   await expect.poll(() => s.moves).toEqual([["502", { position: 1 }]]);
 });
 
-test("Automate runs: Start lists plan docs with work by default; Show all names and reveals the hidden folder and settled plan; Start sends --backlog", async ({}, testInfo) => {
+test("Runs: Ready to start lists the plans with something to start; the control counts and reveals the folder and settled plan, without Start; Start sends --backlog", async ({}, testInfo) => {
   const s = state();
-  const page = await open(s, "automate-runs");
+  const page = await open(s, "runs");
   const start = page.getByTestId("loomwright-backlogs");
   const plans = start.getByTestId("loomwright-plan");
   await expect(plans).toHaveCount(2);
-  await expect(start.getByTestId("loomwright-backlogs-state")).toHaveText("Backlogs: 2 plan docs with work still to do · 2 never run");
+  await expect(page.getByTestId("loomwright-runs-filter-ready")).toHaveText("Ready to start 2");
   const all = start.getByTestId("loomwright-backlogs-all");
-  await expect(all).toHaveText("Show all 4 backlogs (2 hidden: 1 folder and 1 settled plan doc)");
-  await screenshots(page, "automate-runs-start", testInfo);
+  await expect(all).toHaveText("Show 2 with nothing to start: 1 settled, 1 folder");
+  await screenshots(page, "runs-start", testInfo);
   await all.click();
   await expect(plans).toHaveCount(4);
-  await expect(all).toHaveText("Show only plan docs with work to do");
+  await expect(all).toHaveText("Hide 2 with nothing to start: 1 settled, 1 folder");
+  await expect(start.getByTestId("loomwright-plan-start-button")).toHaveCount(2);
   const docs = start.locator(`[data-testid="loomwright-plan"][data-plan=".supervisor/requirements/docs/_BACKLOG-docs.md"]`);
   await docs.getByTestId("loomwright-plan-start-button").click();
   await expect(docs.getByTestId("loomwright-plan-start-outcome")).toHaveText("Queued at position 2.");
@@ -314,12 +315,12 @@ test("Runs at once: one control on the overview beside Watch this machine; the Q
   await screenshots(page, "run-limit-overview", testInfo);
 });
 
-test("Automate runs: every plan row has Start, and the badges are explained", async ({}, testInfo) => {
+test("Runs: every plan ready to start has Start, and the badges are explained", async ({}, testInfo) => {
   const s = state();
-  const page = await open(s, "automate-runs");
+  const page = await open(s, "runs");
   const plans = page.getByTestId("loomwright-plan");
   await expect(plans).toHaveCount(2);
   await expect(plans.nth(0).getByTestId("loomwright-plan-start-button")).toBeEnabled();
-  await expect(page.getByTestId("loomwright-backlogs-legend")).toContainText("Never run: it has items to do");
-  await screenshots(page, "automate-runs", testInfo);
+  await expect(page.getByTestId("loomwright-backlogs-legend")).toContainText("Settled: every item is done or closed");
+  await screenshots(page, "runs", testInfo);
 });

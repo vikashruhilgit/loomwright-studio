@@ -1,13 +1,18 @@
 // @vitest-environment jsdom
-// lc-6: the Automate runs tab: every /automate run, newest first, a page at a time; a run opens to its items with
-// their check-off or reason, the live item, their PRs (opened only through the bridge) and the job each stamp records.
+// D188: the one Runs tab. Its cards, plans and finished runs, the quick filter and its counts, links to one run, and
+// what a run opens to: its items with their check-off or reason, their PRs (opened only through the bridge) and the job
+// each stamp records.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { LaneRunView, LoomwrightAutomateRun, LoomwrightAutomateRunsResponse, LoomwrightBacklogPlan, LoomwrightWorkspaceResponse } from "../../api/contract";
+import type { Approval, LaneRunView, LoomwrightAutomateRun, LoomwrightAutomateRunsResponse, LoomwrightBacklogPlan, LoomwrightWorkspaceResponse, PausedRunView } from "../../api/contract";
 import { fakeBridge, ok } from "../../store/fake-bridge";
-import { AUTOMATE_RUNS_PAGE, AutomateRunsTab, hiddenWords, laneNames, laneSummaryText, metaWords, runSections, runningPlansFirst, splitBacklogs, stepAnswerer } from "./AutomateRunsTab";
+import { RunsTab } from "./RunsTab";
+import { AUTOMATE_RUNS_PAGE, laneNames, laneSummaryText, metaWords, placePlans, planName, restWords, runCards, runName, runTimes, stepAnswerer } from "./runs-model";
+import type { PlanRowView } from "./runs-model";
 import { IDLE_POLL_MS } from "./cockpit-api";
 import { boardStates, planView } from "./model";
+import { planRunState } from "./planRun";
+import type { PlanRunReads } from "./planRun";
 import { entry, workspace } from "./test-fixtures";
 
 const PR = (n: number): string => `https://github.com/acme/widgets/pull/${n}`;
@@ -48,6 +53,8 @@ const PAUSED: LoomwrightAutomateRun = {
   last_at: "2026-11-30T09:15:00Z",
 };
 
+const OLDER: LoomwrightAutomateRun = { ...(DONE as Extract<LoomwrightAutomateRun, { kind: "run" }>), run_id: "automate-2026-10-01-080000", title: "older work" };
+
 const PROBLEM: LoomwrightAutomateRun = { kind: "problem", origin: "checkout", run_id: "automate-2026-11-01-000000", error: "run_file_too_large", message: "this run file is larger than 1048576 bytes" };
 
 function page(runs: readonly LoomwrightAutomateRun[], over: Partial<LoomwrightAutomateRunsResponse> = {}): LoomwrightAutomateRunsResponse {
@@ -59,7 +66,7 @@ function mount(answer: (offset: number) => LoomwrightAutomateRunsResponse, args:
   fake.route("GET /loomwright/workspaces/:id/automate-runs", (req) => ok(answer(Number(req.query?.offset ?? "0"))));
   const openExternal = vi.fn(async () => true);
   const api = { ...fake.bridge, openExternal };
-  render(<AutomateRunsTab api={api} workspace={5} data={data} reload={() => undefined} action={null} args={args} pollMs={10} />);
+  render(<RunsTab api={api} workspace={5} data={data} reload={() => undefined} action={null} args={args} pollMs={10} />);
   return { fake, openExternal };
 }
 
@@ -67,26 +74,28 @@ afterEach(() => {
   cleanup();
 });
 
-describe("AutomateRunsTab", () => {
-  it("lists runs in progress, then done ones, with their status, facts and a problem row for a file it can't show; runs start closed", async () => {
-    // The kernel orders a page in progress first; the tab splits it into two sections.
+describe("RunsTab", () => {
+  it("shows an unfinished run as a card and the rest as finished rows, with a problem row for a file it can't show; runs start closed", async () => {
     mount(() => page([PAUSED, DONE, PROBLEM]));
-    const runs = await screen.findAllByTestId("loomwright-automate-run");
-    expect(runs.map((r) => [r.getAttribute("data-run"), r.getAttribute("data-status")])).toEqual([
-      ["automate-2026-11-30-080000", "paused"],
-      ["automate-2026-12-03-162227", "done"],
-    ]);
-    expect(screen.getAllByTestId("loomwright-automate-section").map((s) => s.querySelector("h4")?.textContent)).toEqual(["In progress (1)", "Done (2)"]);
-    expect(screen.getByTestId("loomwright-automate-runs-state").textContent).toBe("3 runs · showing 1 to 3, in progress first, then newest first");
-    expect(within(runs[1] as HTMLElement).getByTestId("loomwright-automate-facts").textContent).toContain("From backlog .supervisor/requirements/lw-cockpit/_BACKLOG.md · 2 lanes at once · 2 of 2 items checked off");
-    expect(within(runs[0] as HTMLElement).getByText("Paused: awaiting_merge")).toBeTruthy();
+    const card = await screen.findByTestId("loomwright-run-card");
+    expect(card.getAttribute("data-run")).toBe("automate-2026-11-30-080000");
+    expect(within(card).getByTestId("loomwright-automate-facts").textContent).toMatch(/^1 of 2 items done · started /);
+    const [done] = screen.getAllByTestId("loomwright-automate-run");
+    expect(screen.getAllByTestId("loomwright-automate-run")).toHaveLength(1);
+    expect([done?.getAttribute("data-run"), done?.getAttribute("data-status")]).toEqual(["automate-2026-12-03-162227", "done"]);
+    expect(within(done as HTMLElement).getByTestId("loomwright-automate-facts").textContent).toMatch(/^2 of 2 items done · /);
     expect(screen.getByTestId("loomwright-automate-problem").textContent).toContain("Can't be shown: this run file is larger than 1048576 bytes");
     expect(screen.queryAllByTestId("loomwright-automate-item")).toHaveLength(0);
+    expect(within(done as HTMLElement).queryByText(/automate-2026-12-03-162227/)).toBeNull();
+    fireEvent.click(within(done as HTMLElement).getByRole("button", { name: "backlog the cockpit" }));
+    expect(within(done as HTMLElement).getByTestId("loomwright-automate-source").textContent).toBe("From backlog .supervisor/requirements/lw-cockpit/_BACKLOG.md");
+    expect(within(done as HTMLElement).getByText("automate-2026-12-03-162227")).toBeTruthy();
   });
 
   it("opens a run to its items: check-off or reason, the live item, PRs and the job its stamp records, never a guess", async () => {
     const { openExternal } = mount(() => page([PAUSED, DONE]));
-    const [paused, done] = await screen.findAllByTestId("loomwright-automate-run");
+    const paused = await screen.findByTestId("loomwright-run-card");
+    const done = screen.getByTestId("loomwright-automate-run");
     fireEvent.click(within(done as HTMLElement).getByRole("button", { expanded: false }));
     const items = within(done as HTMLElement).getAllByTestId("loomwright-automate-item");
     expect(within(items[0] as HTMLElement).getAllByTestId("loomwright-automate-pr").map((b) => b.textContent)).toEqual(["PR #348", "Wave PR #351"]);
@@ -100,38 +109,47 @@ describe("AutomateRunsTab", () => {
     expect(live[1]?.getAttribute("data-current")).toBe("true");
     expect(within(live[1] as HTMLElement).getByTestId("loomwright-automate-current").textContent).toBe("Now: awaiting_merge on feature/03-live");
     // The word "job" is only ever the brief line: outside those lines, nothing on the tab says it.
-    const root = screen.getByTestId("loomwright-automate-runs").cloneNode(true) as HTMLElement;
+    const root = screen.getByTestId("loomwright-runs").cloneNode(true) as HTMLElement;
     for (const brief of root.querySelectorAll('[data-testid="loomwright-automate-brief"]')) brief.remove();
     expect(root.textContent).not.toMatch(/job/i);
   });
 
   it("opens the run a deep link's ?run= names", async () => {
     mount(() => page([PAUSED, DONE]), { run: "automate-2026-11-30-080000" });
-    const [paused, done] = await screen.findAllByTestId("loomwright-automate-run");
+    const paused = await screen.findByTestId("loomwright-run-card");
+    const done = screen.getByTestId("loomwright-automate-run");
     expect(within(done as HTMLElement).queryAllByTestId("loomwright-automate-item")).toHaveLength(0);
     expect(within(paused as HTMLElement).getAllByTestId("loomwright-automate-item")).toHaveLength(2);
   });
 
   it("pages to older and newer runs by offset", async () => {
-    const { fake } = mount((offset) => page(offset === 0 ? [DONE] : [PAUSED], { total: AUTOMATE_RUNS_PAGE + 1, offset }));
-    await screen.findByText("automate-2026-12-03-162227", { exact: false });
+    const { fake } = mount((offset) => page([offset === 0 ? DONE : OLDER], { total: AUTOMATE_RUNS_PAGE + 1, offset }));
+    await screen.findByText("backlog the cockpit");
     expect(screen.queryByTestId("loomwright-automate-newer")).toBeNull();
     fireEvent.click(screen.getByTestId("loomwright-automate-older"));
-    await screen.findByText("automate-2026-11-30-080000", { exact: false });
+    await screen.findByText("older work");
+    expect(screen.queryByText("backlog the cockpit")).toBeNull();
     expect(fake.requestsTo("GET /loomwright/workspaces/:id/automate-runs").map((r) => r.req.query?.offset)).toContain(String(AUTOMATE_RUNS_PAGE));
     expect(screen.queryByTestId("loomwright-automate-older")).toBeNull();
     fireEvent.click(screen.getByTestId("loomwright-automate-newer"));
-    await screen.findByText("automate-2026-12-03-162227", { exact: false });
+    await screen.findByText("backlog the cockpit");
   });
 
   it("says when there are no runs, and why when the read is refused", async () => {
     mount(() => page([]));
-    await waitFor(() => expect(screen.getByTestId("loomwright-automate-runs-state").textContent).toBe("No /automate run has run in this workspace yet."));
+    expect((await screen.findByTestId("loomwright-runs-done-none")).textContent).toBe("No run has finished in this project yet.");
+    expect(screen.getByTestId("loomwright-runs-idle").textContent).toBe("No run is live or parked in this project.");
     cleanup();
     const fake = fakeBridge();
     fake.route("GET /loomwright/workspaces/:id/automate-runs", () => ({ ok: false, status: 409, body: { error: "workspace_unavailable", message: "/x reads missing" } }));
-    render(<AutomateRunsTab api={fake.bridge} workspace={5} data={workspace(5)} reload={() => undefined} action={null} args={{}} pollMs={10} />);
-    await waitFor(() => expect(screen.getByTestId("loomwright-automate-runs-state").textContent).toContain("The runs can't be read"));
+    render(<RunsTab api={fake.bridge} workspace={5} data={workspace(5)} reload={() => undefined} action={null} args={{}} pollMs={10} />);
+    await waitFor(() => expect(screen.getByTestId("loomwright-automate-runs-state").textContent).toContain("This project's runs can't be read right now. "));
+    expect(screen.getByTestId("loomwright-automate-runs-state").textContent).toContain("/x reads missing");
+    expect(screen.queryByTestId("loomwright-runs-filter")).toBeNull();
+    // Try again reads once more, and the page comes back.
+    fake.route("GET /loomwright/workspaces/:id/automate-runs", () => ok(page([DONE])));
+    fireEvent.click(screen.getByTestId("loomwright-runs-retry"));
+    await screen.findByTestId("loomwright-automate-run");
   });
 });
 
@@ -161,25 +179,25 @@ describe("a parallel run's lanes", () => {
     fake.route("GET /loomwright/workspaces/:id/lanes", () =>
       ok({ workspace_id: 5, runs: [laneRun(RUNNING.run_id, [lane({ state: "awaiting_input", reason: "question toolu_1", questions: 1 }), lane({ lane: "L2", item: null, state: "scope_hold" })])] }),
     );
-    render(<AutomateRunsTab api={fake.bridge} workspace={5} data={workspace(5)} reload={() => undefined} action={null} args={{}} pollMs={10} />);
+    render(<RunsTab api={fake.bridge} workspace={5} data={workspace(5)} reload={() => undefined} action={null} args={{}} pollMs={10} />);
     const lanes = await screen.findAllByTestId("loomwright-automate-lane");
     expect(lanes.map((l) => [l.getAttribute("data-lane"), l.getAttribute("data-state")])).toEqual([
       ["L1", "awaiting_input"],
       ["L2", "scope_hold"],
     ]);
-    expect(lanes[0]?.textContent).toBe("L1 awaiting input .supervisor/requirements/a.md (question toolu_1)A question waits for your answer on the Queue tab.");
-    expect(lanes[1]?.textContent).toBe("L2 scope hold");
-    // A finished run reads no lanes.
-    const [, done] = screen.getAllByTestId("loomwright-automate-run");
-    expect(within(done as HTMLElement).queryByTestId("loomwright-automate-lanes")).toBeNull();
+    expect(within(lanes[0] as HTMLElement).getByTestId("loomwright-automate-lane-question").getAttribute("href")).toBe("#/loomwright/5/queue");
+    expect(lanes[0]?.textContent).toBe("L1aasks you a questionAnswer in Queue");
+    expect(lanes[1]?.textContent).toBe("L2No item yetscope hold");
+    // A finished run has no lane rows until it is opened.
+    expect(within(screen.getByTestId("loomwright-automate-run")).queryByTestId("loomwright-automate-lane")).toBeNull();
   });
 
   it("shows nothing when the kernel links no lanes to the run", async () => {
     const fake = fakeBridge();
     fake.route("GET /loomwright/workspaces/:id/automate-runs", () => ok(page([RUNNING])));
     fake.route("GET /loomwright/workspaces/:id/lanes", () => ok({ workspace_id: 5, runs: [laneRun("automate-other", [lane({})])] }));
-    render(<AutomateRunsTab api={fake.bridge} workspace={5} data={workspace(5)} reload={() => undefined} action={null} args={{}} pollMs={10} />);
-    await screen.findByTestId("loomwright-automate-run");
+    render(<RunsTab api={fake.bridge} workspace={5} data={workspace(5)} reload={() => undefined} action={null} args={{}} pollMs={10} />);
+    await screen.findByTestId("loomwright-run-card");
     await waitFor(() => expect(fake.requestsTo("GET /loomwright/workspaces/:id/lanes").length).toBeGreaterThan(0));
     expect(screen.queryByTestId("loomwright-automate-lanes")).toBeNull();
   });
@@ -210,7 +228,7 @@ function withBoard(items: readonly [string, string][]): LoomwrightWorkspaceRespo
   return workspace(5, { bodies: { backlog: { schema_version: 1, item_count: items.length, totals, items: items.map(([item, state]) => ({ item, state, evidence: "" })), stale_runs: [] } } });
 }
 
-describe("AutomateRunsTab, lc-7", () => {
+describe("RunsTab, lc-7", () => {
   it("says which meta branch it read, and a meta run reading `running` is never shown as live", async () => {
     const stale: LoomwrightAutomateRun = { ...(DONE as Extract<LoomwrightAutomateRun, { kind: "run" }>), origin: "meta", run_id: "automate-2026-10-20-112616-L2", status: "running" };
     mount(() => page([stale], { meta: { branch: "loomwright-meta", commit: "60ab8b4b1dae817f3e0970e4eb0f01ca039afffb" } }));
@@ -225,7 +243,7 @@ describe("AutomateRunsTab, lc-7", () => {
     Reflect.deleteProperty(navigator, "clipboard");
     const row = screen.getByTestId("loomwright-automate-run");
     expect(row.textContent).toContain("Running (not live here)");
-    expect(within(row).getByTestId("loomwright-automate-facts").textContent).toMatch(/^Read from loomwright-meta · /);
+    expect(within(row).getByTestId("loomwright-automate-facts").textContent).toMatch(/ · read from loomwright-meta$/);
   });
 
   it("says why when the meta branch can't be read", async () => {
@@ -241,15 +259,15 @@ describe("AutomateRunsTab, lc-7", () => {
       ["auth-switch/b", "abandoned"],
       ["wright-aware/c", "done"],
     ]));
-    expect((await screen.findByTestId("loomwright-backlogs-state")).textContent).toBe("Backlogs: 1 plan doc with work still to do · 1 never run");
-    const plans = screen.getAllByTestId("loomwright-plan");
+    const plans = await screen.findAllByTestId("loomwright-plan");
+    expect(screen.getByTestId("loomwright-runs-filter-ready").textContent).toBe("Ready to start 1");
     expect(plans.map((p) => [p.getAttribute("data-plan"), p.getAttribute("data-never-run")])).toEqual([[P28L.path, "true"]]);
-    expect(within(plans[0] as HTMLElement).getByTestId("loomwright-plan-facts").textContent).toBe("phase-8-28 · Never run · 1 still to do · 1 open · read from the meta branch");
+    expect(within(plans[0] as HTMLElement).getByTestId("loomwright-plan-facts").textContent).toBe("phase-8-28 · Never run · 1 to start · read from the meta branch");
     fireEvent.click(screen.getByTestId("loomwright-backlogs-all"));
     const all = screen.getAllByTestId("loomwright-plan");
     expect(all.map((p) => p.getAttribute("data-pending"))).toEqual(["1", "0", "0"]);
-    expect(within(all[1] as HTMLElement).getByTestId("loomwright-plan-facts").textContent).toBe("auth-switch · Nothing left to do · 1 done · 1 abandoned · 1 run · read from the meta branch");
-    expect(within(all[2] as HTMLElement).getByTestId("loomwright-plan-facts").textContent).toBe("wright-aware · Nothing left to do · 1 done · no run · read from the meta branch");
+    expect(within(all[1] as HTMLElement).getByTestId("loomwright-plan-facts").textContent).toBe("auth-switch · 1 done · 1 abandoned · 1 run · read from the meta branch");
+    expect(within(all[2] as HTMLElement).getByTestId("loomwright-plan-facts").textContent).toBe("wright-aware · 1 done · read from the meta branch");
   });
 
   it("marks an index-stamped plan with open items and no run as never run: the stamp is the doc's, not its items'", async () => {
@@ -261,10 +279,10 @@ describe("AutomateRunsTab, lc-7", () => {
   it("opens a plan to its items with board states, and links each run that worked on it to that run", async () => {
     mount(() => page([DONE], { plans: [PAUTH] }), {}, withBoard([["auth-switch/a", "open"]]));
     const row = await screen.findByTestId("loomwright-plan");
-    fireEvent.click(within(row).getByRole("button", { name: "Items" }));
+    fireEvent.click(within(row).getByTitle(PAUTH.path));
     expect(within(row).getAllByTestId("loomwright-plan-item").map((i) => i.getAttribute("data-state"))).toEqual(["open", "none"]);
     expect(within(row).getAllByTestId("loomwright-plan-item")[1]?.textContent).toContain("Not on the board");
-    expect(within(row).getByRole("link").getAttribute("href")).toBe("#/loomwright/5/automate-runs?run=automate-2026-11-28-074140");
+    expect(within(within(row).getByTestId("loomwright-plan-runs")).getByRole("link").getAttribute("href")).toBe("#/loomwright/5/runs?run=automate-2026-11-28-074140");
   });
 
   it("counts an item the board has no row for as settled when a run checked it off", async () => {
@@ -290,7 +308,7 @@ describe("AutomateRunsTab, lc-7", () => {
 
 // ---- lc-9: folder backlogs and a run's details on click ------------------------------------------------------------
 
-describe("AutomateRunsTab, lc-9", () => {
+describe("RunsTab, lc-9", () => {
   it("opening a run reads its details: where from, run config, current block and its whole timeline", async () => {
     const fake = fakeBridge();
     fake.route("GET /loomwright/workspaces/:id/automate-runs", () => ok(page([DONE])));
@@ -308,7 +326,7 @@ describe("AutomateRunsTab, lc-9", () => {
         progress_cut: 3,
       }),
     );
-    render(<AutomateRunsTab api={fake.bridge} workspace={5} data={workspace(5)} reload={() => undefined} action={null} args={{}} pollMs={10} />);
+    render(<RunsTab api={fake.bridge} workspace={5} data={workspace(5)} reload={() => undefined} action={null} args={{}} pollMs={10} />);
     const row = await screen.findByTestId("loomwright-automate-run");
     expect(fake.requestsTo("GET /loomwright/workspaces/:id/automate-runs/:run_id")).toHaveLength(0);
     fireEvent.click(within(row).getByRole("button", { expanded: false }));
@@ -343,9 +361,11 @@ describe("AutomateRunsTab, lc-9", () => {
     // A folder backlog waits behind Show all, even with work in it: Start can't take a folder.
     fireEvent.click(await screen.findByTestId("loomwright-backlogs-all"));
     const row = await screen.findByTestId("loomwright-plan");
-    expect(row.textContent).toContain("Folder: archive-approved");
+    expect(row.textContent).toContain("archive-approvedFolder");
+    expect(row.textContent).toContain("Start takes a plan doc");
+    expect(within(row).queryByTestId("loomwright-plan-start-button")).toBeNull();
     expect(row.getAttribute("data-never-run")).toBe("true");
-    expect(within(row).getByTestId("loomwright-plan-facts").textContent).toBe("Never run · 2 still to do · 2 open · 1 done · read from the meta branch");
+    expect(within(row).getByTestId("loomwright-plan-facts").textContent).toBe("Never run · 2 to start · 1 done · read from the meta branch");
   });
 
   it("counts parked, proposed and follow-up items by name, never as still to do, from the board or the item's own stamp", async () => {
@@ -371,10 +391,10 @@ describe("AutomateRunsTab, lc-9", () => {
     fireEvent.click(await screen.findByTestId("loomwright-backlogs-all"));
     const row = await screen.findByTestId("loomwright-plan");
     expect(row.getAttribute("data-pending")).toBe("1");
-    expect(within(row).getByTestId("loomwright-plan-facts").textContent).toBe("Never run · 1 still to do · 1 proposed · 2 parked · 1 follow up · 1 brief shipped · read from the meta branch");
+    expect(within(row).getByTestId("loomwright-plan-facts").textContent).toBe("Never run · 1 to start (1 brief shipped) · 2 parked · 1 proposed · 1 follow up · read from the meta branch");
   });
 
-  it("badges a plan Waiting, not Settled, when nothing is left to run but parked work remains", async () => {
+  it("counts parked work in a folder with nothing left to run, never as settled", async () => {
     const folder: LoomwrightBacklogPlan = {
       kind: "folder",
       path: `${RQ}/provider-routing`,
@@ -390,12 +410,11 @@ describe("AutomateRunsTab, lc-9", () => {
     };
     mount(() => page([DONE], { plans: [folder] }), {}, withBoard([]));
     // Nothing to run, so it is hidden with the settled plans until the owner shows all.
-    expect((await screen.findByTestId("loomwright-backlogs-state")).textContent).toBe("Backlogs: 0 plan docs with work still to do");
-    fireEvent.click(screen.getByTestId("loomwright-backlogs-all"));
+    fireEvent.click(await screen.findByTestId("loomwright-backlogs-all"));
     const row = screen.getByTestId("loomwright-plan");
     expect(row.getAttribute("data-pending")).toBe("0");
-    expect(row.textContent).toContain("Waiting");
-    expect(within(row).getByTestId("loomwright-plan-facts").textContent).toBe("Nothing left to do · 1 parked · 1 done · 1 run · read from the meta branch");
+    expect(row.textContent).toContain("Folder");
+    expect(within(row).getByTestId("loomwright-plan-facts").textContent).toBe("1 done · 1 parked · 1 run · read from the meta branch");
   });
 
   it("takes a run's done check-off or the item's own stamp over a board that has no row or says only open", async () => {
@@ -411,7 +430,7 @@ describe("AutomateRunsTab, lc-9", () => {
     // Nothing is left to do (D186: the run finished c), so the plan waits behind Show all.
     fireEvent.click(await screen.findByTestId("loomwright-backlogs-all"));
     const row = (await screen.findAllByTestId("loomwright-plan"))[0] as HTMLElement;
-    fireEvent.click(within(row).getByRole("button", { name: "Items" }));
+    fireEvent.click(within(row).getByRole("button", { expanded: false }));
     expect(within(row).getAllByTestId("loomwright-plan-item").map((i) => i.getAttribute("data-state"))).toEqual(["done", "abandoned", "done"]);
     // D186 (2026-12-24): a run finished c while the saved board reads it open: done, and its line says both. (Before, by
     // D170, only the plan's tick settled it, so it read "done in this plan"; unticked, it was still to do.)
@@ -456,7 +475,7 @@ describe("D117: who answered a Timeline step", () => {
         ],
       }),
     );
-    render(<AutomateRunsTab api={fake.bridge} workspace={5} data={workspace(5)} reload={() => undefined} action={null} args={{}} pollMs={10} />);
+    render(<RunsTab api={fake.bridge} workspace={5} data={workspace(5)} reload={() => undefined} action={null} args={{}} pollMs={10} />);
     const row = await screen.findByTestId("loomwright-automate-run");
     fireEvent.click(within(row).getByRole("button", { expanded: false }));
     const details = await within(row).findByTestId("loomwright-run-details");
@@ -467,7 +486,7 @@ describe("D117: who answered a Timeline step", () => {
   });
 });
 
-describe("AutomateRunsTab, lq5", () => {
+describe("RunsTab, lq5", () => {
   const CHECKOUT_PLAN: LoomwrightBacklogPlan = {
     kind: "plan",
     path: ".supervisor/requirements/lw-queue/_BACKLOG-lq.md",
@@ -488,13 +507,13 @@ describe("AutomateRunsTab, lq5", () => {
       expect(req.body).toEqual({ args: ["--backlog", CHECKOUT_PLAN.path] });
       return ok({ mode: "auto", run: { id: 1, workspace_id: 5, action: "automate", args: null, started_by: "owner", mode_at_start: "auto", approval_id: null, session_id: null, status: "done", outcome: "queued: run queue 7, lw-manager's run", started_at: "t", finished_at: "t" }, step: null, deduped: false });
     });
-    render(<AutomateRunsTab api={fake.bridge} workspace={5} data={workspace(5, { bodies: {}, actions: [entry("automate", { mode: "auto" })] })} reload={() => undefined} action={null} args={{}} pollMs={10_000} />);
+    render(<RunsTab api={fake.bridge} workspace={5} data={workspace(5, { bodies: {}, actions: [entry("automate", { mode: "auto" })] })} reload={() => undefined} action={null} args={{}} pollMs={10_000} />);
     const plans = await screen.findAllByTestId("loomwright-plan");
     const buttons = plans.map((p) => within(p).getByTestId("loomwright-plan-start-button") as HTMLButtonElement);
     await waitFor(() => expect(buttons.map((b) => b.disabled)).toEqual([false, false]));
     expect(within(plans[1] as HTMLElement).getByTestId("loomwright-plan-start-options")).toBeTruthy();
     expect(within(plans[1] as HTMLElement).getByTestId("loomwright-plan-start").textContent).not.toMatch(/can't start it/);
-    expect(screen.getByTestId("loomwright-backlogs-legend").textContent).toMatch(/Open: a run has worked on it and items are still to do/);
+    expect(screen.getByTestId("loomwright-backlogs-legend").textContent).toMatch(/Settled: every item is done or closed/);
     fireEvent.click(buttons[0] as HTMLButtonElement);
     // Off the Queue tab the queue isn't read, so the row points there for the place.
     expect((await within(plans[0] as HTMLElement).findByTestId("loomwright-plan-start-outcome")).textContent).toBe("Queued. See the Queue tab for its place.");
@@ -506,7 +525,7 @@ describe("AutomateRunsTab, lq5", () => {
     fake.route("GET /loomwright/workspaces/:id/automate-runs/:run_id", () => ok({ workspace_id: 5, run: DONE, meta: null, config: [], current: [], progress: [], progress_cut: 0 }));
     const answer = (id: number, run_id: string) => ({ id, at: "2026-12-06T10:00:00.000Z", by: "lw-manager", kind: "run_stop_question", workspace_id: 5, run_id, session: 1, question: `Q${id}`, answer: "Yes", citations: [{ file: "a.md", quote: "q" }] });
     fake.route("GET /loomwright/workspaces/:id/manager/answers", () => ok({ workspace_id: 5, answers: [answer(2, DONE.run_id), answer(1, "other-run")] }));
-    render(<AutomateRunsTab api={fake.bridge} workspace={5} data={workspace(5)} reload={() => undefined} action={null} args={{}} pollMs={10_000} />);
+    render(<RunsTab api={fake.bridge} workspace={5} data={workspace(5)} reload={() => undefined} action={null} args={{}} pollMs={10_000} />);
     const row = await screen.findByTestId("loomwright-automate-run");
     fireEvent.click(within(row).getByRole("button", { expanded: false }));
     const answers = await within(row).findByTestId("loomwright-run-answers");
@@ -517,7 +536,7 @@ describe("AutomateRunsTab, lq5", () => {
 
 // 2026-12-11: the Manager's answers on an opened run were read once (`busy` was `() => false`), so a new auto-mode
 // answer or waiver never showed until the tab was remounted.
-describe("AutomateRunsTab, live answers", () => {
+describe("RunsTab, live answers", () => {
   const answer = (id: number, run_id: string) => ({ id, at: "2026-12-06T10:00:00.000Z", by: "lw-manager", kind: "run_stop_question", workspace_id: 5, run_id, session: 1, question: `Q${id}`, answer: "Yes", citations: [{ file: "a.md", quote: "q" }] });
 
   function mountOpened(run: LoomwrightAutomateRun, pollMs: number) {
@@ -526,7 +545,7 @@ describe("AutomateRunsTab, live answers", () => {
     fake.route("GET /loomwright/workspaces/:id/automate-runs", () => ok(page([run])));
     fake.route("GET /loomwright/workspaces/:id/automate-runs/:run_id", () => ok({ workspace_id: 5, run, meta: null, config: [], current: [], progress: [], progress_cut: 0 }));
     fake.route("GET /loomwright/workspaces/:id/manager/answers", () => ok({ workspace_id: 5, answers }));
-    render(<AutomateRunsTab api={fake.bridge} workspace={5} data={workspace(5)} reload={() => undefined} action={null} args={{ run: run.kind === "run" ? run.run_id : "" }} pollMs={pollMs} />);
+    render(<RunsTab api={fake.bridge} workspace={5} data={workspace(5)} reload={() => undefined} action={null} args={{ run: run.kind === "run" ? run.run_id : "" }} pollMs={pollMs} />);
     return { fake, answer: (a: ReturnType<typeof answer>) => (answers = [a, ...answers]) };
   }
 
@@ -560,7 +579,7 @@ describe("AutomateRunsTab, live answers", () => {
   });
 });
 
-describe("AutomateRunsTab, 28r: the meta branch's source and freshness", () => {
+describe("RunsTab, 28r: the meta branch's source and freshness", () => {
   const META = { branch: "loomwright-meta", commit: "4c994eb7aa00000000000000000000000000000a" };
   const NOW = Date.parse("2026-12-06T12:12:00.000Z");
 
@@ -593,10 +612,10 @@ describe("AutomateRunsTab, 28r: the meta branch's source and freshness", () => {
       return ok(page([], { meta: META, meta_freshness: { source: "checkout", fetched_at: null, last_failure: null } }));
     });
     const props = { api: fake.bridge, workspace: 5, reload: () => undefined, action: null, args: {}, pollMs: 10_000 };
-    const view = render(<AutomateRunsTab {...props} data={workspace(5)} />);
+    const view = render(<RunsTab {...props} data={workspace(5)} />);
     await screen.findByTestId("loomwright-automate-meta");
     expect(reads).toBe(1);
-    view.rerender(<AutomateRunsTab {...props} data={workspace(5)} />);
+    view.rerender(<RunsTab {...props} data={workspace(5)} />);
     await waitFor(() => expect(reads).toBe(2));
   });
 });
@@ -615,61 +634,66 @@ describe("the default backlog list: plan docs with work, the rest behind Show al
   ];
   const shownPaths = (): (string | null)[] => screen.queryAllByTestId("loomwright-plan").map((p) => p.getAttribute("data-plan"));
 
-  it("splits by kind and by the board's pending count, and names what Show all adds", () => {
+  const NO_RUNS: PlanRunReads = { paused: [], lanes: [], running: null, known: true };
+  const rowsOf = (plans: readonly LoomwrightBacklogPlan[], reads: PlanRunReads = NO_RUNS): readonly PlanRowView[] => {
     const states = boardStates(withBoard(BOARD).bodies.backlog);
-    const views = [CONFLICTED, FOLDER, SETTLED, P28L].map((p) => ({ plan: p, view: planView(p, states) }));
-    const split = splitBacklogs(views);
-    expect(split.open.map((v) => v.plan.path)).toEqual([CONFLICTED.path, P28L.path]);
-    expect([split.folders, split.settled]).toEqual([1, 1]);
-    expect(hiddenWords(1, 1)).toBe("1 folder and 1 settled plan doc");
-    expect(hiddenWords(38, 0)).toBe("38 folders");
-    expect(hiddenWords(0, 23)).toBe("23 settled plan docs");
-    expect(hiddenWords(0, 0)).toBe("");
+    return plans.map((p) => ({ plan: p, view: planView(p, states), state: planRunState(p, reads) }));
+  };
+
+  it("splits by kind and by the board's pending count, and names what the control hides", () => {
+    const placed = placePlans(rowsOf([CONFLICTED, FOLDER, SETTLED, P28L]), new Set());
+    expect(placed.ready.map((v) => v.plan.path)).toEqual([CONFLICTED.path, P28L.path]);
+    expect(placed.rest.map((v) => v.plan.path)).toEqual([SETTLED.path, FOLDER.path]);
+    expect(restWords(placed.rest)).toBe("1 settled, 1 folder");
+    expect(restWords([])).toBe("");
   });
 
-  it("shows only plan docs with work by default; Show all reveals folders and settled plans after them, and hides them again", async () => {
+  it("puts a plan whose own run is on a card there, never in the list; with no card for it, it waits with no Start", () => {
+    const live = plan(`${RQ}/c/_BACKLOG-all.md`, [[`${RQ}/c/1.md`, false]], [{ run_id: "automate-2026-12-17-202218", status: "running", origin: "checkout", own: true }]);
+    const rows = rowsOf([P28L, live]);
+    const onCard = placePlans(rows, new Set(["automate-2026-12-17-202218"]));
+    expect([onCard.ready, onCard.onCard, onCard.rest].map((l) => l.map((v) => v.plan.path))).toEqual([[P28L.path], [live.path], []]);
+    const none = placePlans(rows, new Set());
+    expect([none.ready, none.onCard, none.rest].map((l) => l.map((v) => v.plan.path))).toEqual([[P28L.path], [], [live.path]]);
+    // Before the paused-runs read lands the plan is still not ready: a click must never start a second run.
+    expect(placePlans(rowsOf([live], { ...NO_RUNS, known: false }), new Set()).ready).toEqual([]);
+  });
+
+  it("shows only plans with something to start; the control reveals settled plans and folders, without Start, and hides them again", async () => {
     mount(() => page([DONE], { plans: [FOLDER, SETTLED, CONFLICTED, P28L] }), {}, withBoard(BOARD));
-    expect((await screen.findByTestId("loomwright-backlogs-state")).textContent).toBe("Backlogs: 2 plan docs with work still to do · 2 never run");
+    const toggle = await screen.findByTestId("loomwright-backlogs-all");
     expect(shownPaths()).toEqual([CONFLICTED.path, P28L.path]);
     expect(screen.queryByTestId("loomwright-backlogs-none")).toBeNull();
-    const toggle = screen.getByTestId("loomwright-backlogs-all");
-    expect(toggle.textContent).toBe("Show all 4 backlogs (2 hidden: 1 folder and 1 settled plan doc)");
+    expect(toggle.textContent).toBe("Show 2 with nothing to start: 1 settled, 1 folder");
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
     fireEvent.click(toggle);
-    expect(shownPaths()).toEqual([CONFLICTED.path, P28L.path, FOLDER.path, SETTLED.path]);
-    expect(toggle.textContent).toBe("Show only plan docs with work to do");
-    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(shownPaths()).toEqual([CONFLICTED.path, P28L.path, SETTLED.path, FOLDER.path]);
+    expect(screen.getAllByTestId("loomwright-plan-start-button")).toHaveLength(2);
+    expect(toggle.textContent).toBe("Hide 2 with nothing to start: 1 settled, 1 folder");
     fireEvent.click(toggle);
     expect(shownPaths()).toEqual([CONFLICTED.path, P28L.path]);
   });
 
-  it("says so when no plan doc has work, and still offers the hidden backlogs", async () => {
+  it("says so when no plan has anything to start, and still offers the hidden ones", async () => {
     mount(() => page([DONE], { plans: [FOLDER, SETTLED] }), {}, withBoard(BOARD));
-    expect((await screen.findByTestId("loomwright-backlogs-state")).textContent).toBe("Backlogs: 0 plan docs with work still to do");
-    expect(screen.getByTestId("loomwright-backlogs-none").textContent).toBe("No plan doc has work still to do.");
+    expect((await screen.findByTestId("loomwright-backlogs-none")).textContent).toBe("No plan has anything to start. Add work in Requirements");
     expect(shownPaths()).toEqual([]);
     fireEvent.click(screen.getByTestId("loomwright-backlogs-all"));
-    expect(screen.queryByTestId("loomwright-backlogs-none")).toBeNull();
-    expect(shownPaths()).toEqual([FOLDER.path, SETTLED.path]);
+    expect(shownPaths()).toEqual([SETTLED.path, FOLDER.path]);
   });
 
-  it("offers no toggle when nothing is hidden, and a search reaches a hidden folder without it", async () => {
+  it("offers no control when nothing is hidden, and a search reaches a hidden folder without it", async () => {
     mount(() => page([DONE], { plans: [CONFLICTED] }), {}, withBoard(BOARD));
     await screen.findByTestId("loomwright-plan");
     expect(screen.queryByTestId("loomwright-backlogs-all")).toBeNull();
     cleanup();
-    tabsWith([FOLDER, CONFLICTED], "archive");
+    const fake = fakeBridge();
+    fake.route("GET /loomwright/workspaces/:id/automate-runs", () => ok(page([DONE], { plans: [FOLDER, CONFLICTED] })));
+    render(<RunsTab api={fake.bridge} workspace={5} data={withBoard(BOARD)} reload={() => undefined} action={null} args={{}} pollMs={IDLE_POLL_MS} query="archive" />);
     await waitFor(() => expect(shownPaths()).toEqual([FOLDER.path]));
-    expect(screen.getByTestId("loomwright-backlogs-state").textContent).toBe("Backlogs: 1 of 1 matching with work still to do");
+    expect(screen.getByTestId("loomwright-backlogs-rest-state").textContent).toBe("Matching, with nothing to start (1 folder)");
     expect(screen.queryByTestId("loomwright-backlogs-all")).toBeNull();
   });
-
-  /** The tab with `query` already typed (the screen's search box passes it down). */
-  function tabsWith(plans: readonly LoomwrightBacklogPlan[], query: string): void {
-    const fake = fakeBridge();
-    fake.route("GET /loomwright/workspaces/:id/automate-runs", () => ok(page([DONE], { plans })));
-    render(<AutomateRunsTab api={fake.bridge} workspace={5} data={withBoard(BOARD)} reload={() => undefined} action={null} args={{}} pollMs={IDLE_POLL_MS} query={query} />);
-  }
 });
 
 describe("lane words (2026-12-11)", () => {
@@ -687,25 +711,160 @@ describe("lane words (2026-12-11)", () => {
 });
 
 
-// 2026-12-23 (owner): the running run leads, on the Runs list and among the backlog plans.
-describe("running first (2026-12-23)", () => {
-  it("runSections lists a running run before a paused one inside In progress", () => {
-    const RUNNING: LoomwrightAutomateRun = { ...(PAUSED as Extract<LoomwrightAutomateRun, { kind: "run" }>), run_id: "automate-2026-12-17-202218", status: "running", pause_reason: null };
-    const sections = runSections([PAUSED, RUNNING, DONE]);
-    expect(sections.map((s) => [s.key, s.runs.map((r) => r.run_id)])).toEqual([
-      ["in_progress", ["automate-2026-12-17-202218", "automate-2026-11-30-080000"]],
-      ["done", ["automate-2026-12-03-162227"]],
+// ---- D188: the cards, what needs the owner, and the quick filter ----------------------------------------------------
+
+type Run = Extract<LoomwrightAutomateRun, { kind: "run" }>;
+const LIVE_ID = "automate-2026-12-17-202218";
+const LIVE: Run = { ...(DONE as Run), run_id: LIVE_ID, title: `${LIVE_ID} \u2014 all open items`, status: "running", parallel: 5, checked: 1, waves: { current: null, built: [], closed_out: 1, mode: "off" } };
+const SOLO = PAUSED as Run;
+const parkedView = (over: Partial<PausedRunView> = {}): PausedRunView => ({ agent: "lw-manager", checkout: "/w/5", repo: null, run_id: SOLO.run_id, title: "", pause_reason: "awaiting_merge", item: null, pr: PR(31), stranded: false, blocked: null, resume_at: null, ...over });
+const laneView = (lane: string, state: string, over: Partial<LaneRunView["lanes"][number]> = {}): LaneRunView["lanes"][number] => ({ lane, item: `${RQ}/x/${lane}.md`, state, reason: null, pr: null, questions: 0, counted_tokens: 0, partial: false, ...over });
+const liveLanes = (lanes: LaneRunView["lanes"]): LaneRunView => ({ lane_run: 1, parent_run_id: LIVE_ID, coordinator_session: 88, agent: "lw-manager", settled: false, coordinator_tokens: 0, lane_tokens: 0, lanes, questions: [], read_error: null, not_cli_login: [], last_stop: null });
+const readsOf = (over: Partial<PlanRunReads> = {}): PlanRunReads => ({ paused: [], lanes: [], running: null, known: true, ...over });
+const needsOf = (run: Run, reads: PlanRunReads, approvals: readonly Approval[] = []) => runCards([run], reads, approvals)[0]?.needs;
+
+describe("D188: what a card needs from the owner", () => {
+  it("a lane's question and a per-PR lane's merge; a lane that works, waits for a retry or is done needs nothing", () => {
+    const lanes = liveLanes([laneView("L1", "done"), laneView("L2", "running"), laneView("L3", "awaiting_merge", { pr: PR(7) }), laneView("L4", "awaiting_input", { questions: 1 }), laneView("L5", "awaiting_merge", { put_off: { item: "waiting", retried_as: null, reason: "x" } as never })]);
+    expect(needsOf(LIVE, readsOf({ lanes: [lanes] }))).toEqual([
+      { kind: "merge", lane: "L3", pr: PR(7) },
+      { kind: "question", lane: "L4", approval: null },
     ]);
   });
 
-  it("runningPlansFirst moves a plan whose run is running ahead of Never run and Open plans, keeping the rest in order", () => {
-    const never = plan(`${RQ}/a/_BACKLOG-never.md`, [[`${RQ}/a/1.md`, false]]);
-    const open = plan(`${RQ}/b/_BACKLOG-open.md`, [[`${RQ}/b/1.md`, false]], [{ run_id: "automate-2026-12-01-000000", status: "done", origin: "meta" }]);
-    const live = plan(`${RQ}/c/_BACKLOG-all.md`, [[`${RQ}/c/1.md`, false]], [{ run_id: "automate-2026-12-17-202218", status: "running", origin: "checkout", own: true }], { title: "All open items, one parallel run" });
-    const reads = { paused: [], lanes: [], running: null, known: true };
-    const order = runningPlansFirst([never, open, live].map((p) => ({ plan: p })), reads).map((v) => v.plan.title);
-    expect(order).toEqual(["All open items, one parallel run", "_BACKLOG-never.md", "_BACKLOG-open.md"]);
-    // Before the paused-runs read lands (the row reads "Reading its run"), the plan's own run already ranks it first.
-    expect(runningPlansFirst([never, open, live].map((p) => ({ plan: p })), { ...reads, known: false }).map((v) => v.plan.title)[0]).toBe("All open items, one parallel run");
+  it("in a wave run the lanes wait for the wave's one PR, which is the owner's only merge", () => {
+    const wave: Run = { ...LIVE, waves: { current: 2, built: [{ wave: 1, pr: 90, merged: false } as never], closed_out: 0 } as never };
+    expect(needsOf(wave, readsOf({ lanes: [liveLanes([laneView("L3", "awaiting_merge", { pr: PR(7) })])] }))).toEqual([{ kind: "merge", lane: null, pr: "#90", wave: true }]);
+  });
+
+  it("a run parked on its PR, a parked or stranded run, and a question card of the run's own session", () => {
+    expect(needsOf(SOLO, readsOf({ paused: [parkedView()] }))).toEqual([{ kind: "merge", lane: null, pr: PR(31) }]);
+    expect(needsOf({ ...SOLO, pause_reason: "budget" }, readsOf({ paused: [parkedView({ pause_reason: "budget" })] }))).toEqual([{ kind: "parked", reason: "budget", stranded: false }]);
+    expect(needsOf(LIVE, readsOf({ paused: [parkedView({ run_id: LIVE_ID, pause_reason: null, stranded: true })] }))).toEqual([{ kind: "parked", reason: null, stranded: true }]);
+    const card = { id: 9, status: "pending", requesting_session: 88, requesting_agent: "lw-manager", payload: { kind: "owner_question", tool: "AskUserQuestion", questions: [{ question: "Q?", header: "H", multiSelect: false, options: [{ label: "A", description: "" }, { label: "B", description: "" }] }] } } as unknown as Approval;
+    expect(needsOf(LIVE, readsOf({ lanes: [liveLanes([laneView("L2", "running")])] }), [card, { ...card, id: 10, requesting_session: 5 }])).toEqual([{ kind: "question", lane: null, approval: 9 }]);
+  });
+
+  it("a card that needs the owner leads, then the running one; a run the kernel no longer lists is no card", () => {
+    const reads = readsOf({ paused: [parkedView()] });
+    expect(runCards([LIVE, SOLO, DONE], reads, []).map((c) => c.run.run_id)).toEqual([SOLO.run_id, LIVE_ID]);
+    expect(runCards([SOLO], readsOf(), [])).toEqual([]);
+  });
+});
+
+describe("D188: names and times say each thing once", () => {
+  it("drops the run id a title repeats, and Loomwright's own ending on a plan doc's heading", () => {
+    expect(runName(LIVE)).toBe("all open items");
+    expect(runName({ run_id: LIVE_ID, title: "" })).toBe("Automate run");
+    expect(planName({ path: "a/_B.md", title: "Archive gaps \u2014 plan doc (index document, not an implementable item)" })).toBe("Archive gaps");
+    expect(planName({ path: "a/_B.md", title: "Writers of files (plan doc, not an implementable item)" })).toBe("Writers of files");
+    expect(planName({ path: "a/_B.md", title: "Fix the plan doc (parser)" })).toBe("Fix the plan doc (parser)");
+    expect(planName({ path: "a/_B.md", title: "" })).toBe("_B.md");
+  });
+
+  it("names a day once when a run started and ended on it", () => {
+    const day = new Date(2026, 11, 3, 9, 0).toISOString();
+    expect(runTimes({ first_at: day, last_at: new Date(2026, 11, 3, 11, 30).toISOString() })).toBe("09:00 to 11:30, 3 Dec");
+    expect(runTimes({ first_at: day, last_at: new Date(2026, 11, 4, 11, 30).toISOString() })).toBe("09:00, 3 Dec to 11:30, 4 Dec");
+    expect(runTimes({ first_at: null, last_at: null })).toBeNull();
+  });
+});
+
+describe("D188: the quick filter", () => {
+  const LIVE_PLAN = plan(`${RQ}/_BACKLOG-all.md`, [[`${RQ}/x/L2.md`, false]], [{ run_id: LIVE_ID, status: "running", origin: "checkout", own: true }], { title: "All open items" });
+  const TOTAL = 60;
+
+  function mountAll(over: { readonly args?: Record<string, string>; readonly query?: string; readonly pausedFails?: boolean; readonly filterRuns?: boolean } = {}) {
+    const fake = fakeBridge();
+    const done = Array.from({ length: TOTAL - 1 }, (_, i): Run => ({ ...(DONE as Run), run_id: `automate-2026-09-01-0000${String(i).padStart(2, "0")}`, title: `finished ${i}` }));
+    fake.route("GET /loomwright/workspaces/:id/automate-runs", (req) => {
+      const q = req.query?.q;
+      const rows = [LIVE, ...done].filter((r) => q === undefined || `${r.run_id} ${r.title}`.includes(String(q)));
+      const offset = Number(req.query?.offset ?? "0");
+      return ok(page(rows.slice(offset, offset + AUTOMATE_RUNS_PAGE), { total: rows.length, offset, plans: [P28L, LIVE_PLAN] }));
+    });
+    if (over.pausedFails !== true) fake.route("GET /automate/paused-runs", () => ok({ runs: [], unreadable: [] }));
+    fake.route("GET /loomwright/workspaces/:id/lanes", () => ok({ workspace_id: 5, runs: [liveLanes([laneView("L1", "done"), laneView("L2", "running"), laneView("L3", "awaiting_merge", { pr: PR(7) })])] }));
+    const props = { api: fake.bridge, workspace: 5, data: workspace(5, { bodies: {} }), reload: () => undefined, action: null, pollMs: 10_000 };
+    const view = render(<RunsTab {...props} args={over.args ?? {}} query={over.query ?? ""} />);
+    return { fake, show: (next: { readonly args?: Record<string, string>; readonly query?: string }) => view.rerender(<RunsTab {...props} args={next.args ?? {}} query={next.query ?? ""} />) };
+  }
+  const chips = (): (string | null)[] => ["all", "needs", "running", "ready", "done"].map((f) => screen.getByTestId(`loomwright-runs-filter-${f}`).textContent);
+  const pick = (f: string): void => void fireEvent.click(screen.getByTestId(`loomwright-runs-filter-${f}`));
+
+  it("counts what each filter lists, and shows only that", async () => {
+    mountAll();
+    await waitFor(() => expect(chips()).toEqual(["All 61", "Needs you 1", "Running 1", "Ready to start 1", "Done 59"]));
+    const shown = () => ({ cards: screen.queryAllByTestId("loomwright-run-card").length, plans: screen.queryAllByTestId("loomwright-plan").length, done: screen.queryAllByTestId("loomwright-automate-run").length });
+    // The live run and its plan show once: on the card.
+    expect(shown()).toEqual({ cards: 1, plans: 1, done: 49 });
+    expect(screen.getByTestId("loomwright-run-plan").textContent).toBe("Plan: All open items \u00b7 1 of its items isn't in this run");
+    pick("needs");
+    expect(shown()).toEqual({ cards: 1, plans: 0, done: 0 });
+    pick("running");
+    expect(shown()).toEqual({ cards: 1, plans: 0, done: 0 });
+    pick("ready");
+    expect(shown()).toEqual({ cards: 0, plans: 1, done: 0 });
+    pick("done");
+    expect(shown()).toEqual({ cards: 0, plans: 0, done: 49 });
+    expect(screen.getByTestId("loomwright-runs-filter-done").getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByTestId("loomwright-automate-range").textContent).toBe("1 to 49 of 59");
+    fireEvent.click(screen.getByTestId("loomwright-automate-older"));
+    await waitFor(() => expect(screen.getByTestId("loomwright-automate-range").textContent).toBe("50 to 59 of 59"));
+    expect(shown().done).toBe(10);
+  });
+
+  it("works with the search: the counts are the matches, and the filter stays", async () => {
+    const { show } = mountAll();
+    await screen.findByTestId("loomwright-run-card");
+    pick("done");
+    show({ query: "finished 1" });
+    // The earlier answer stays on show while the new one is read, then the counts follow.
+    expect(screen.getAllByTestId("loomwright-automate-run").length).toBeGreaterThan(0);
+    await waitFor(() => expect(chips()).toEqual(["All 11", "Needs you 0", "Running 0", "Ready to start 0", "Done 11"]));
+    expect(screen.getAllByTestId("loomwright-automate-run")).toHaveLength(11);
+    show({ query: "zebra" });
+    expect((await screen.findByTestId("loomwright-search-none")).textContent).toContain("zebra");
+  });
+
+  it("a lane that waits on the owner leads the card's lanes and links to its PR; done lanes are one count", async () => {
+    mountAll();
+    const card = await screen.findByTestId("loomwright-run-card");
+    const lanes = await within(card).findAllByTestId("loomwright-automate-lane");
+    expect(lanes.map((l) => [l.getAttribute("data-lane"), l.getAttribute("data-needs")])).toEqual([["L3", "true"], ["L2", null]]);
+    expect(lanes[0]?.textContent).toBe("L3x/L3waits for your mergePR #7");
+    expect(within(card).getByTestId("loomwright-automate-lanes-rest").textContent).toBe("Other lanes: 1 done.");
+    expect(within(card).getByRole("link", { name: "Lanes" }).getAttribute("href")).toBe(`#/loomwright/5/lanes?run=${LIVE_ID}`);
+    expect(card.textContent).toContain("1 thing needs you");
+  });
+
+  it("a link to a finished run on a later page finds it by its id, opens it and clears the filter", async () => {
+    const { show, fake } = mountAll();
+    await screen.findByTestId("loomwright-run-card");
+    pick("ready");
+    show({ args: { run: "automate-2026-09-01-000055" } });
+    const linked = await screen.findByTestId("loomwright-runs-linked");
+    expect(within(linked).getByTestId("loomwright-automate-run").getAttribute("data-run")).toBe("automate-2026-09-01-000055");
+    expect(within(linked).getAllByTestId("loomwright-automate-item").length).toBeGreaterThan(0);
+    expect(screen.getByTestId("loomwright-runs-filter-all").getAttribute("aria-pressed")).toBe("true");
+    expect(fake.requestsTo("GET /loomwright/workspaces/:id/automate-runs").map((r) => r.req.query?.q)).toContain("automate-2026-09-01-000055");
+    show({ args: { run: "automate-gone" } });
+    await waitFor(() => expect(screen.getByTestId("loomwright-runs-linked-state").textContent).toBe("Run automate-gone isn't among this project's runs."));
+  });
+
+  it("a plan= link narrows the plans to that one, and offers every plan again", async () => {
+    mountAll({ args: { plan: P28L.path } });
+    await waitFor(() => expect(screen.getAllByTestId("loomwright-plan").map((p) => p.getAttribute("data-plan"))).toEqual([P28L.path]));
+    expect(screen.getByTestId("loomwright-backlogs-every").getAttribute("href")).toBe("#/loomwright/5/runs");
+    cleanup();
+    mountAll({ args: { plan: LIVE_PLAN.path } });
+    expect((await screen.findByTestId("loomwright-backlogs-none")).textContent).toContain("it is on the run's card above");
+  });
+
+  it("says when it can't read which runs are parked, and never offers the live plan's Start meanwhile", async () => {
+    mountAll({ pausedFails: true });
+    expect((await screen.findByTestId("loomwright-runs-reads-problem")).textContent).toContain("can't read which runs are parked");
+    expect(screen.getByTestId("loomwright-run-card").getAttribute("data-state")).toBe("reading");
+    expect(screen.getAllByTestId("loomwright-plan").map((p) => p.getAttribute("data-plan"))).toEqual([P28L.path]);
   });
 });

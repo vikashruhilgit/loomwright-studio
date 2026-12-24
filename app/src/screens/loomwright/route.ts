@@ -5,9 +5,11 @@
 //   #/loomwright/<workspace id>[/<tab>][?action=<name>[&<field>=<value>…]]
 //                                                        one saved workspace's tab (default Requirements), and on the
 //                                                        Actions area the action it opens with and its inputs
-//   #/loomwright/<workspace id>/automate-runs[?run=<run id>][&plan=<plan doc path>]
-//                                                        lc-6: every /automate run, the run that opens expanded, and
-//                                                        (2026-12-11) the plan doc its Start list opens searched for
+//   #/loomwright/<workspace id>/runs[?run=<run id>][&plan=<plan doc path>]
+//                                                        D188: every /automate run and the plans to start, the run
+//                                                        that opens expanded, and the plan doc the list narrows to
+//   #/loomwright/<workspace id>/automate-runs[?…]        D188: the old Automate runs tab's link; opens Runs with the
+//                                                        same query fields
 //   #/loomwright/<workspace id>/lanes[?run=<parent run id>[&lane=<lane>]]
 //                                                        one parallel run's Lanes page and the lane it opens on (no
 //                                                        run: what runs now, then the finished runs)
@@ -24,7 +26,7 @@
 // looks up in the resolved contract; nothing here runs anything.
 
 /** The project tabs and the Actions area, in the order the tab strip shows them. */
-export const LOOMWRIGHT_TABS = ["requirements", "runs", "automate-runs", "queue", "lanes", "run-settings", "ai-routing", "cleanup", "setup", "insights", "actions"] as const;
+export const LOOMWRIGHT_TABS = ["requirements", "runs", "queue", "lanes", "run-settings", "ai-routing", "cleanup", "setup", "insights", "actions"] as const;
 
 export type LoomwrightTab = (typeof LOOMWRIGHT_TABS)[number];
 
@@ -32,7 +34,10 @@ export type LoomwrightTab = (typeof LOOMWRIGHT_TABS)[number];
 export const DEFAULT_LOOMWRIGHT_TAB: LoomwrightTab = "requirements";
 
 /** Tabs that were merged into another, by their old route segment: an old link opens the tab that has their content. */
-const MERGED_TABS: ReadonlyMap<string, LoomwrightTab> = new Map([["backlog", "requirements"]]);
+const MERGED_TABS: ReadonlyMap<string, LoomwrightTab> = new Map([
+  ["backlog", "requirements"],
+  ["automate-runs", "runs"],
+]);
 
 /** What a `#/loomwright…` hash names. */
 export type LoomwrightRoute =
@@ -95,9 +100,9 @@ export function workspaceLink(workspace: number, tab: LoomwrightTab = DEFAULT_LO
   return `#/loomwright/${encodeURIComponent(String(workspace))}/${tab}`;
 }
 
-/** 2026-12-19: one /automate run's page, the Automate runs tab with that run open: `#/loomwright/<id>/automate-runs?run=<run id>`. */
+/** 2026-12-19: one /automate run's page, the Runs tab with that run open: `#/loomwright/<id>/runs?run=<run id>`. */
 export function automateRunLink(workspace: number, runId: string): string {
-  return `${workspaceLink(workspace, "automate-runs")}?run=${encodeURIComponent(runId)}`;
+  return `${workspaceLink(workspace, "runs")}?run=${encodeURIComponent(runId)}`;
 }
 
 /** The Lanes page of parallel run `runId` in `workspace`: `#/loomwright/<id>/lanes?run=<run id>`. */

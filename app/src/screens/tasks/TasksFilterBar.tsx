@@ -49,7 +49,8 @@ interface ChipProps {
   readonly onPress: () => void;
 }
 
-function Chip({ pressed, label, count, testId, dot, group, alert, onPress }: ChipProps) {
+/** A filter as a toggle button with its count: the Tasks board's, and the Loomwright Runs tab's (D188). */
+export function FilterChip({ pressed, label, count, testId, dot, group, alert, onPress }: ChipProps) {
   const empty = count === 0;
   return (
     <button
@@ -96,7 +97,7 @@ export function TasksFilterBar({ filter, onFilter, stateCounts, kindCounts, show
       </span>
       <div className="tasks-chips" role="group" aria-label="Filter by state" data-testid="tasks-state-chips">
         {STATE_CHIPS.filter((c) => c.id !== "other" || showOther || filter.state === "other").map((c) => (
-          <Chip
+          <FilterChip
             key={c.id}
             group="state"
             pressed={filter.state === c.id}
@@ -114,7 +115,7 @@ export function TasksFilterBar({ filter, onFilter, stateCounts, kindCounts, show
       </span>
       <div className="tasks-chips" role="group" aria-label="Filter by kind" data-testid="tasks-kind-chips">
         {KIND_CHIPS.map((c) => (
-          <Chip key={c.id} group="kind" pressed={filter.kind === c.id} label={c.label} count={kindCounts[c.id]} testId={`tasks-chip-kind-${c.id}`} onPress={() => onFilter({ ...filter, kind: c.id })} />
+          <FilterChip key={c.id} group="kind" pressed={filter.kind === c.id} label={c.label} count={kindCounts[c.id]} testId={`tasks-chip-kind-${c.id}`} onPress={() => onFilter({ ...filter, kind: c.id })} />
         ))}
       </div>
       <div className="tasks-filter-status">

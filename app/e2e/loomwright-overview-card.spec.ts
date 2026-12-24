@@ -157,7 +157,7 @@ test("the workspace card leads with the run and what needs the owner", async ({}
   await expect(card.getByTestId("loomwright-readiness")).toHaveText("Readiness not checked yet");
   // The run, in words, links to its page.
   const run = card.getByTestId("loomwright-running").getByRole("link", { name: "Automate run" });
-  await expect(run).toHaveAttribute("href", `#/loomwright/1/automate-runs?run=${RUN}`);
+  await expect(run).toHaveAttribute("href", `#/loomwright/1/runs?run=${RUN}`);
   await expect(card.getByTestId("loomwright-running")).toContainText(RUN);
   // What needs the owner: each signal with its link.
   await expect(card.getByRole("heading", { level: 3, name: "Needs you" })).toBeVisible();

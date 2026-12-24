@@ -367,7 +367,7 @@ export function charterDisplayParts(display: string): CharterDisplayParts | unde
 /** Where an approval with no playbook was asked from. The contract has no `source` field: every one reads this. */
 export const IN_CHAT = "in chat";
 
-/** The Loomwright command the Automate runs page starts (the kernel's `PAGE_RUN_COMMAND`). */
+/** The Loomwright command the Runs page starts (the kernel's `PAGE_RUN_COMMAND`). */
 const PAGE_RUN_COMMAND = "automate";
 
 /** D171: a cockpit Ask card's payload fields the card shows (`cwd`, `summary`, `action`), each only when a string. */
@@ -383,11 +383,11 @@ export function cockpitCardOf(a: Approval): { readonly cwd?: string; readonly su
 
 /**
  * D171: who started a cockpit Ask card's run, in words (the kernel's `started_by`, read from the run row): the owner
- * ("You started this from the Automate runs page", or the project's Loomwright page for any other action), a report
+ * ("You started this from the Runs page", or the project's Loomwright page for any other action), a report
  * signal, or `undefined` for Wright and every other card, which keep `approvalSourceText`'s wording.
  */
 export function cockpitStarterText(a: Approval): string | undefined {
-  if (a.started_by === "owner") return cockpitCardOf(a)?.action === PAGE_RUN_COMMAND ? "You started this from the Automate runs page" : "You started this from the project's Loomwright page";
+  if (a.started_by === "owner") return cockpitCardOf(a)?.action === PAGE_RUN_COMMAND ? "You started this from the Runs page" : "You started this from the project's Loomwright page";
   if (a.started_by === "signal") return "A Loomwright report signal started this";
   return undefined;
 }

@@ -316,7 +316,7 @@ describe("the item table", () => {
     const two = rowOf("two");
     expect(two.getAttribute("data-state")).toBe("open");
     expect(within(two).getByText("Title two")).toBeTruthy();
-    expect(within(two).getByTestId("lw-req-run").querySelector("a")?.getAttribute("href")).toBe("#/loomwright/5/automate-runs?run=automate-1");
+    expect(within(two).getByTestId("lw-req-run").querySelector("a")?.getAttribute("href")).toBe("#/loomwright/5/runs?run=automate-1");
     expect(within(two).getByTestId("lw-req-lane").textContent).toBe("automate-1-L2");
     expect(within(two).getByTestId("lw-req-pr").textContent).toBe("None");
     expect([...filter.options].map((o) => o.textContent)).toEqual(["Not done or abandoned (4)", "Every item (7)", "open (2)", "follow up (1)", "done (2)", "abandoned (1)", "Not on the board (1)"]);
