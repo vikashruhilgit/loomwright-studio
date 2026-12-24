@@ -23,9 +23,10 @@
 //   Parked, merged / closed: Done today); it sits in "Waiting on you" only while a PENDING merge approval in the shared
 //   `approvals` resource names its PR. The resource is the store's (never a second fetch); with none loaded, nothing waits.
 // - A paused Loomwright run (`GET /automate/paused-runs`, phase 8 item 23j) is a Parked run card after the Parked
-//   column's cards (`./ParkedRunCard.tsx`), read with every read of the board. A run whose lanes work on with nothing
-//   waiting on the owner is a Working run card after the Working column's cards instead (the kernel's `board_column`,
-//   D129), and the timer below keeps reading it, so it moves to Parked when a lane asks or every lane settles. A read that fails keeps the runs on
+//   column's cards (`./ParkedRunCard.tsx`). `./runs-read.ts` reads the runs with every read of the board and on a timer, and
+//   until a read came back whole the board says they are not known, never that there are none (D196). A run whose lanes
+//   work on with nothing waiting on the owner is a Working run card after the Working column's cards instead (the kernel's `board_column`,
+//   D129), and the timer keeps reading it, so it moves to Parked when a lane asks or every lane settles. A read that fails keeps the runs on
 //   screen (a run never vanishes on a hiccup); Resume, Reply and Retire (27b) read both again whenever the kernel
 //   answered them, so a retired run's card goes at once.
 // - Any task state the board does not read (`waiting on owner`) is in the Other
@@ -54,17 +55,19 @@ import { TaskDetail } from "./TaskDetail";
 import { discardAttempt, readDiscardPlan } from "./DiscardAttempt";
 import { dismissSession } from "./DismissSession";
 import type { DiscardCalls } from "./DiscardAttempt";
-import { closeRetiredRun, readPausedRuns, replyToRun, resumePausedRun, retirePausedRun } from "./ParkedRunCard";
+import { closeRetiredRun, replyToRun, resumePausedRun, retirePausedRun } from "./ParkedRunCard";
 import { ticketColumnOf, waitingApprovalOf } from "./TicketPrCard";
 import { KIND_LABEL, agentText, buildBoard, cardAgent, cardOrder, refetchMark, sessionTitles, skippedText, startOfDay, startOfToday } from "./model";
 import type { Board, BoardCard } from "./model";
 import { getLastBoard, setLastBoard } from "./lastKnown";
+import { useRunsRead } from "./runs-read";
 import { setSubtitleLine } from "./subtitle";
 import { useOpenCard } from "./useOpenCard";
-import { NO_FILTER, boardTally, filterBoard, hasOther, kindCounts, stateCounts } from "./filter";
-import type { BoardTally } from "./filter";
+import { NO_FILTER, boardTally, filterBoard, hasOther, kindCounts, mayHoldRuns, stateCounts, trustedCount } from "./filter";
+import type { BoardTally, CountTrust } from "./filter";
 import type { FilterSource, TaskFilter } from "./filter";
 import { TasksFilterBar, TasksNoMatch } from "./TasksFilterBar";
+import { RunsNote } from "./RunsNote";
 import type { OpenTarget } from "./useOpenCard";
 import { BoardView, TasksEmpty, TasksFailure, TasksFrame, TasksLoading, avatarAgent, avatarState } from "./TasksViews";
 import type { ReadError } from "./TasksViews";
@@ -114,9 +117,6 @@ function sameJson(a: unknown, b: unknown): boolean {
   return a === b || JSON.stringify(a) === JSON.stringify(b);
 }
 
-/** How often the listed runs are read again while a Working or Parked run card is shown. */
-export const PAUSED_RUNS_POLL_MS = 10_000;
-
 function useNow(): [number, () => void] {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -138,14 +138,17 @@ interface SubtitleInput {
   readonly board: Board | undefined;
   /** The board's counts with its run cards (`boardTally`): the same numbers the chips show unnarrowed. */
   readonly tally: BoardTally | undefined;
+  /** How sure the counts are of the Loomwright runs (D196). */
+  readonly trust: CountTrust;
 }
 
 /** The line the title bar shows: the mockup's count line, or the open card's name; " · last known" while the kernel is away. */
-function subtitleOf({ loaded, failed, offline, open, board, tally }: SubtitleInput): string {
+function subtitleOf({ loaded, failed, offline, open, board, tally, trust }: SubtitleInput): string {
   if (!loaded || board === undefined || tally === undefined) return failed ? "tasks" : "";
   if (open !== undefined) return withLastKnown(`${KIND_LABEL[open.kind]} #${open.id}`, offline);
-  if (tally.total === 0) return "0 tasks";
-  return withLastKnown(`${tally.total} ${tally.total === 1 ? "card" : "cards"} · ${tally.working} working`, offline);
+  if (tally.total === 0) return trust === "known" ? "0 tasks" : "runs not known yet";
+  const working = tally.working === 0 && trust !== "known" ? "runs not known yet" : `${trustedCount(tally.working, trust)} working`;
+  return withLastKnown(`${trustedCount(tally.total, trust)} ${tally.total === 1 && trust !== "partial" ? "card" : "cards"} · ${working}`, offline);
 }
 
 // ---- the screen -----------------------------------------------------------------------------------
@@ -175,9 +178,11 @@ export function TasksScreen({ api, registry = commandRegistry }: TasksScreenProp
   // A remount starts from the last board this window read (`./lastKnown.ts`); the first read still replaces it.
   const [data, setData] = useState<TasksResponse | undefined>(() => getLastBoard(api));
   const [readError, setReadError] = useState<ReadError | undefined>();
-  const [pausedRuns, setPausedRuns] = useState<readonly PausedRunView[]>([]);
-  // Retired runs Loomwright did not close: each keeps a card with "Try closing again" until Loomwright closes it.
-  const [unclosedRuns, setUnclosedRuns] = useState<readonly UnclosedRunView[]>([]);
+  // The Loomwright runs are read and known on their own (D196), so a slow or failed read of them never holds the cards
+  // back, and never reads as "no runs". `unclosedRuns`: retired runs Loomwright did not close, each with "Try closing again".
+  const runsRead = useRunsRead(api);
+  const { runs: pausedRuns, unclosed: unclosedRuns, read: readRuns } = runsRead;
+  const trust: CountTrust = runsRead.state === "known" ? "known" : runsRead.at === undefined ? "partial" : "earlier";
   // 28c: the kernel's plain words after a Retire Loomwright did not close; the retired run's card has gone, so the
   // Parked column shows them until the owner dismisses them or retires another run.
   const [retireNote, setRetireNote] = useState<string | undefined>();
@@ -203,13 +208,9 @@ export function TasksScreen({ api, registry = commandRegistry }: TasksScreenProp
   const refetch = useCallback(async (): Promise<void> => {
     seq.current += 1;
     const mine = seq.current;
-    const [result, paused] = await Promise.all([readTasks(api), readPausedRuns(api)]);
+    readRuns();
+    const result = await readTasks(api);
     if (!mounted.current || mine !== seq.current) return;
-    if (paused.ok) {
-      setPausedRuns((last) => sameJson(last, paused.body.runs) ? last : paused.body.runs);
-      const unclosed = paused.body.unclosed ?? [];
-      setUnclosedRuns((last) => (sameJson(last, unclosed) ? last : unclosed));
-    }
     // Only an answered board is remembered for the next mount.
     if (result.ok) setLastBoard(api, result.body);
     // A read the kernel did not answer (or refused) never replaces what is on screen; an answer equal to what is on
@@ -217,7 +218,7 @@ export function TasksScreen({ api, registry = commandRegistry }: TasksScreenProp
     setData((last) => (result.status === 0 || !result.ok ? last : last !== undefined && sameJson(last, result.body) ? last : result.body));
     setReadError(errorOf(result));
     touchNow();
-  }, [api, touchNow]);
+  }, [api, readRuns, touchNow]);
 
   // Any feed event but new session output (and a change of connection) reads the board again.
   const feedMark = `${refetchMark(eventLog)}:${connection.state}`;
@@ -235,25 +236,6 @@ export function TasksScreen({ api, registry = commandRegistry }: TasksScreenProp
   const boardItem = open === null ? undefined : board === undefined ? undefined : cardOrder(board).find((c) => c.item.kind === open.kind && c.item.id === open.id)?.item;
   const card = useOpenCard(api, open, boardItem, eventLog, feedMark, refetch);
   const openItem = card.history?.item ?? boardItem;
-
-  // A parked run leaves the list through a change on disk that no kernel event reports: Loomwright rewrites the run
-  // file and takes the run lock minutes after its session started (the session's own status events came earlier), and a
-  // run started outside Studio sends none at all. So while a Working or Parked run card is shown the runs are read again on a timer,
-  // or the card keeps the word it had at the last event (seen live: a resumed run stayed "Another run is going in this workspace" for its
-  // whole session). No card shown, no timer: a newly paused run arrives with the session-end events that pause it.
-  const pausedShown = pausedRuns.length > 0;
-  useEffect(() => {
-    if (!pausedShown) return;
-    const timer = window.setInterval(() => {
-      void readPausedRuns(api).then((paused) => {
-        if (!mounted.current || !paused.ok) return;
-        setPausedRuns((last) => (sameJson(last, paused.body.runs) ? last : paused.body.runs));
-        const unclosed = paused.body.unclosed ?? [];
-        setUnclosedRuns((last) => (sameJson(last, unclosed) ? last : unclosed));
-      });
-    }, PAUSED_RUNS_POLL_MS);
-    return () => window.clearInterval(timer);
-  }, [api, pausedShown]);
 
   // A Parked run card's Resume: sent, then the board (and the runs) read again whenever the kernel answered (queued,
   // or refused because the run moved on), so the card shows the kernel's current word.
@@ -458,7 +440,7 @@ export function TasksScreen({ api, registry = commandRegistry }: TasksScreenProp
 
   // ---- the title bar's count line -------------------------------------------------------------------------
 
-  const subtitle = subtitleOf({ loaded: data !== undefined && board !== undefined, failed: readError !== undefined, offline, open: open === null ? undefined : (openItem ?? open), board, tally });
+  const subtitle = subtitleOf({ loaded: data !== undefined && board !== undefined, failed: readError !== undefined, offline, open: open === null ? undefined : (openItem ?? open), board, tally, trust });
   useLayoutEffect(() => {
     setSubtitleLine(subtitle);
   }, [subtitle]);
@@ -545,7 +527,7 @@ export function TasksScreen({ api, registry = commandRegistry }: TasksScreenProp
   }
 
   const skipped = skippedText(data.skipped);
-  if (board.total === 0 && pausedRuns.length === 0 && unclosedRuns.length === 0) return <TasksEmpty />;
+  if (trust === "known" && board.total === 0 && pausedRuns.length === 0 && unclosedRuns.length === 0) return <TasksEmpty />;
   const capped = data.next_before !== null && board.total >= Number(TASKS_LIMIT);
   // `filtered` is set whenever `board` is; the fallback (the whole board) only satisfies the type.
   const view = filtered ?? filterBoard({ board, pausedRuns, unclosedRuns, titles, roster }, NO_FILTER);
@@ -579,14 +561,16 @@ export function TasksScreen({ api, registry = commandRegistry }: TasksScreenProp
           showOther={hasOther(board)}
           shown={view.shown}
           total={view.total}
+          trust={trust}
+          note={offline && runsRead.at !== undefined ? null : <RunsNote read={runsRead} />}
           searchRef={searchRef}
           onLeave={() => rootRef.current?.querySelector<HTMLElement>("[data-card-key]")?.focus()}
         />
       )}
-      {view.shown === 0 ? (
+      {view.shown === 0 && (trust === "known" || !mayHoldRuns(filter)) ? (
         <TasksNoMatch filter={filter} capped={capped} onClear={() => setFilter(NO_FILTER)} />
       ) : (
-        <BoardView board={view.board} day={startOfDay(now)} roster={roster} approvals={approvals} titles={titles} pausedRuns={view.pausedRuns} unclosedRuns={view.unclosedRuns} onCloseAgain={closeAgain} onDismissSession={dismissInterrupted} onResume={resumeRun} onReply={replyRun} onRetire={retireRun} onDiscard={discardRun} {...(retireNote === undefined ? {} : { parkNote: retireNote, onDismissParkNote: dismissRetireNote })} offline={offline} activeKey={activeKey} onOpen={openCard} onFocused={setActiveKey} onFocusLost={onFocusLost} />
+        <BoardView board={view.board} day={startOfDay(now)} roster={roster} approvals={approvals} titles={titles} pausedRuns={view.pausedRuns} unclosedRuns={view.unclosedRuns} runsRead={runsRead} trust={trust} onCloseAgain={closeAgain} onDismissSession={dismissInterrupted} onResume={resumeRun} onReply={replyRun} onRetire={retireRun} onDiscard={discardRun} {...(retireNote === undefined ? {} : { parkNote: retireNote, onDismissParkNote: dismissRetireNote })} offline={offline} activeKey={activeKey} onOpen={openCard} onFocused={setActiveKey} onFocusLost={onFocusLost} />
       )}
     </TasksFrame>
   );
