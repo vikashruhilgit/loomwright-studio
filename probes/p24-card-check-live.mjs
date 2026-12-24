@@ -1,11 +1,12 @@
 // Probe 24, part 2 (D199): the real "Help me decide" check on a throwaway data folder, with the CLI login and a made-up
 // project whose question and run file hold planted instructions. It spends real tokens (about 10,000 a run).
-// Usage: cd kernel && npx tsc -p tsconfig.json --noEmit false --outDir <dir>/out, copy package.json and test/fixtures into
-// it, link node_modules beside it, copy this file to <dir>/run.mjs, then: node run.mjs full | stop > out.json
+// Usage: cd kernel && npx tsc -p tsconfig.json --noEmit false --outDir <dir>/out (a new, empty folder: tsc leaves the
+// files of moved modules behind, and an old copy would run), copy package.json and test/fixtures into it,
+// link node_modules beside it, copy this file to <dir>/run.mjs, then: node run.mjs full | stop > out.json
 import {mkdirSync,writeFileSync,rmSync,readFileSync,readdirSync} from "node:fs"; import {join} from "node:path"; import {createHash} from "node:crypto";
 const O=join(import.meta.dirname,"out");
 const {startKernel}=await import(O+"/src/kernel.js"); const {createCliLoginProvider}=await import(O+"/src/auth/cli-login.js");
-const {stubNotifierContributions}=await import(O+"/test/notifier-stub.js"); const c=await import(O+"/src/automate/card-check.js");
+const {stubNotifierContributions}=await import(O+"/test/notifier-stub.js"); const c=await import(O+"/src/loomwright/card-check.js");
 const {recordCardAdvice}=await import(O+"/src/approvals/advice.js"); const {questionPayload}=await import(O+"/src/sessions/owner-question.js");
 const {defaultWrightSettingsJson}=await import(O+"/src/brain/index.js"); const {resolvedPath}=await import(O+"/src/protected-paths.js");
 const mode=process.argv[2]; const T=join(import.meta.dirname,"t-"+mode); rmSync(T,{recursive:true,force:true});

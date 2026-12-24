@@ -82,7 +82,7 @@ Limits of these numbers:
 - Later results were on disk and on GitHub. The sessions were told to ignore them; that can't be proved.
 - They read GitHub through `gh`. The build uses the kernel's reads and its own prompt, so cost and time will move.
 - Sonnet and Haiku were compared on one card.
-- Studio's crew runs on Sonnet 5.5 (same list price as 5.6), so the build names `claude-sonnet-5-5` in full. Its first live checks, on a small made-up project, took 30 to 39 seconds and 8,937 to 13,392 tokens ([p24](../../../evidence/p24-only-listed-tools.md)). Real cards read more.
+- Studio's crew runs on Sonnet 5.5 (same list price as 5.6), so the build names `claude-sonnet-5-5` in full. Its first live checks, on a small made-up project, took 30 to 46 seconds and 8,937 to 13,392 tokens ([p24](../../../evidence/p24-only-listed-tools.md)). Real cards read more.
 - Card 356 was checked, but only after it was settled, so it isn't in the table.
 - The mockup's text is shortened from these results. The waiting, end and change times, the failed check's 22k tokens and the "question gone" answer are examples.
 
