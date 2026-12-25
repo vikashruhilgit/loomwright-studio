@@ -439,13 +439,14 @@ export { continuationQueued };
 /**
  * Whether the project's settings let its Manager answer `kind` now: settings saved with a
  * non-empty allowed list naming `kind`, and `kind` still policy-answerable in the active catalog. `undefined` = yes.
+ * A catalog given as a function is read only when the settings leave it to decide.
  */
-export function kindRefusal(settings: QuestionSettings | undefined, kind: string, catalog: CatalogRead): ManagerResult | undefined {
+export function kindRefusal(settings: QuestionSettings | undefined, kind: string, catalog: CatalogRead | (() => CatalogRead)): ManagerResult | undefined {
   // D65: auto mode answers every kind, human-only and policy-exempt codes and ad-hoc headers included.
   if (settings?.auto_mode === true) return undefined;
   if (settings === undefined || settings.allowed_kinds.length === 0) return no("answers_nothing", "the owner has not allowed any kind for this project");
   if (!settings.allowed_kinds.includes(kind)) return no("kind_not_allowed", `the owner has not allowed ${kind} for this project`);
-  const state = kindState(kind, catalog);
+  const state = kindState(kind, typeof catalog === "function" ? catalog() : catalog);
   if (state !== "selectable") return no(state === "human_only" ? "human_only_code" : state, `${kind} reads ${state} in the active Loomwright catalog`);
   return undefined;
 }

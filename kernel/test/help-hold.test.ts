@@ -7,6 +7,7 @@ import { DEFAULT_HELP_HOLD_MINUTES, HELP_HOLD_ENDED_EVENT, endDueHelpHolds, help
 import { cardHold, holdApproval, laneQuestionHold, liftApprovalHold, ownerHoldOf } from "../src/approvals/hold.js";
 import { decideApproval, requestApproval } from "../src/approvals/store.js";
 import { cardProject, managerMayAnswer, ownersNow, pendingQuestionCards } from "../src/automate/card-advice.js";
+import type { CardProject, HeldCard } from "../src/automate/card-advice.js";
 import { ESCALATED_EVENT, answerLaneQuestion, answerRunQuestion, parseCatalog, setQuestionSettings } from "../src/automate/question-routing.js";
 import type { CatalogRead } from "../src/automate/question-routing.js";
 import { resetRunFileSweep, wakeManagersOnRunEvents } from "../src/automate/run-events.js";
@@ -81,6 +82,9 @@ const notices = (): { title: string; body: string }[] => store.prepare<[], { tit
 const deliver = (base: string): void => void store.prepare("UPDATE event_queue SET status = 'done' WHERE source_ref = ? OR source_ref LIKE ?").run(base, `${base}#%`);
 const place = (id: number, min: number, managerWaits = true) => placeHelpHold(store, { approvalId: id, workspaceId: ws, manager: MANAGER, managerWaits, checkMs: CHECK_MS }, at(min));
 const answer = (id: number, min: number) => answerRunQuestion(store, manager(), { approval_id: id, answer: "Skip", citations: cite }, CATALOG, at(min));
+
+const kindsCatalog = (): CatalogRead => ({ ok: true, version: "19.1.0", rows: parseCatalog(["LP-CLARIFY\thuman-only\tAnswer|Skip\tp", "LP-SCOPE\tallowed\tExtend Touches|Stop\tp", "AUT-X\tallowed\tA|B\tp"].join("\n")) });
+const allow = (kinds: readonly string[], auto = false): void => expect(setQuestionSettings(store, ws, { allowed_kinds: kinds, auto_mode: auto }, kindsCatalog(), T0)).toEqual({ ok: true });
 
 describe("a run's card", () => {
   it("is refused to the Manager while the owner is being helped, and offered to it once more when the time is up", () => {
@@ -210,6 +214,32 @@ describe("a run's card", () => {
     expect(managerMayAnswer(store, c, project, at(1))).toBe(false);
   });
 
+  it("a card the Manager's answer would be refused on is never said to wait for it", () => {
+    const catalog = kindsCatalog();
+    const c = (id: number) => pendingQuestionCards(store).find((x) => x.id === id)!;
+    const project = cardProject(store, c(card()))!;
+    const ask = (q: OwnerQuestion): number => requestApproval(store, { agent: MANAGER, sessionId: run, action: questionAction([q]), payload: questionPayload([q]), source: "rail" }, T0).id;
+    const other = card();
+    allow(["LP-SCOPE"]);
+    // Another kind is allowed: false before the sweep and after it, and the catalog isn't even read.
+    const unread = () => { throw new Error("read"); };
+    expect(managerMayAnswer(store, c(other), project, at(0.5), unread)).toBe(false);
+    wakeManagersOnRunEvents(store, at(0.5), catalog);
+    expect(managerMayAnswer(store, c(other), project, at(0.6), unread)).toBe(false);
+    // This kind is allowed, until the catalog stops letting a policy answer it.
+    const scope = ask(Q("LP-SCOPE", ["Extend Touches", "Stop"], "scope?"));
+    expect(managerMayAnswer(store, c(scope), project, at(0.7), () => catalog)).toBe(true);
+    expect(managerMayAnswer(store, c(scope), project, at(0.7), () => ({ ok: true, version: "19.1.0", rows: parseCatalog("LP-SCOPE\thuman-only\tExtend Touches|Stop\tp") }))).toBe(false);
+    expect(managerMayAnswer(store, c(scope), project, at(0.7), () => ({ ok: false, reason: "gone" }))).toBe(false);
+    // A run's multi-select question is the owner's in either mode.
+    const multi = ask({ ...Q("LP-SCOPE", ["Extend Touches", "Stop"], "which?"), multiSelect: true });
+    expect(managerMayAnswer(store, c(multi), project, at(0.7), () => catalog)).toBe(false);
+    allow([], true);
+    wakeManagersOnRunEvents(store, at(0.7), catalog);
+    expect(managerMayAnswer(store, c(other), project, at(0.7), unread)).toBe(true);
+    expect(managerMayAnswer(store, c(multi), project, at(0.7), unread)).toBe(false);
+  });
+
   it("a refused check puts back what was there, and an answer refused in that moment is offered again", () => {
     const id = card();
     const ref = `lw-manager-question:${id}`;
@@ -303,6 +333,39 @@ describe("a lane's card", () => {
     expect(managerMayAnswer(store, held, project, at(5))).toBe(false);
     rmSync(file);
     expect(managerMayAnswer(store, held, project, at(5))).toBe(true);
+  });
+
+  it("a lane question waits for the Manager only when its own kind may be answered", async () => {
+    const catalog = kindsCatalog();
+    allow(["LP-SCOPE"]);
+    const asked = async (tool_use_id: string, header: string | null) => {
+      inbox = [{ lane: "L10", tool_use_id, question: `${tool_use_id}?`, asked_at: at(4).toISOString(), header, options: ["Extend Touches", "Stop"] }];
+      await notifyLaneQuestions(store, { run: scripts, installOf, now: () => at(4) });
+      const c = pendingQuestionCards(store).find((x) => x.payload.tool_use_id === tool_use_id)!;
+      return { c, project: cardProject(store, c)! };
+    };
+    const may = (x: { c: HeldCard; project: CardProject }, min = 4.5) => managerMayAnswer(store, x.c, x.project, at(min), () => catalog);
+    const other = await asked("toolu_other", "LP-CLARIFY");
+    expect(may(other)).toBe(false);
+    wakeManagersOnRunEvents(store, at(4.5), catalog);
+    expect(may(other)).toBe(false);
+    const mine = await asked("toolu_mine", "LP-SCOPE");
+    expect(may(mine)).toBe(true);
+    // Unlike a run's card, a lane's multi-select question is the Manager's to answer (D152).
+    expect(may({ ...mine, c: { ...mine.c, questions: mine.c.questions.map((q) => ({ ...q, multiSelect: true })) } })).toBe(true);
+    const bare = await asked("toolu_bare", null);
+    expect(may(bare)).toBe(false);
+    // A held lane's card, as the inbox pass writes it: its gate is its question's header.
+    const target = { source: "lane-question", lane_run: laneRun, lane: "L10", parent_run_id: RUN, tool_use_id: "scope_hold", hold_key: "k" };
+    const q = Q("LP-SCOPE", ["Extend Touches", "Stop"], "L10 plans more files.");
+    const id = requestApproval(store, { agent: MANAGER, sessionId: null, action: "Lane L10 is held", payload: { ...questionPayload([q]), ...target }, source: "tool" }, at(4)).id;
+    const c = pendingQuestionCards(store).find((x) => x.id === id)!;
+    const held = { c, project: cardProject(store, c)! };
+    expect(may(held)).toBe(true);
+    allow(["AUT-X"], false);
+    expect(may(held)).toBe(false);
+    allow([], true);
+    expect(may(bare)).toBe(true);
   });
 
   it("a stop question that names the lane is refused as held, and is not offered again when the hold ends", () => {
