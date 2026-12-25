@@ -57,7 +57,9 @@ describe("the AI for each step section", () => {
   it("shows every step in its stage, in run order, with what it does, what it runs on and why", async () => {
     mount(kernel(available(status())));
     const plan = await screen.findByTestId("loomwright-routing-stage-plan");
-    expect(within(plan).getByRole("heading").textContent).toBe("Plan");
+    expect(plan.querySelector("summary")?.textContent).toBe("Plan Before any code is writtenAll 3 on Claude");
+    // Folded: one line per stage until the owner opens one.
+    expect(STAGES.map((st) => (screen.getByTestId(`loomwright-routing-stage-${st.id}`) as HTMLDetailsElement).open)).toEqual(STAGES.map(() => false));
     for (const stage of STAGES) {
       const panel = screen.getByTestId(`loomwright-routing-stage-${stage.id}`);
       expect(Array.from(panel.querySelectorAll("li")).map((li) => li.getAttribute("data-testid"))).toEqual(stage.seats.map((s) => `loomwright-routing-step-${s}`));
@@ -67,7 +69,7 @@ describe("the AI for each step section", () => {
     expect(worker.getAttribute("title")).toBe("Loomwright step: worker");
     // Only the three write steps carry the badge.
     expect(Array.from(document.querySelectorAll(".loomwright-routing-step")).filter((li) => li.textContent?.includes("Edits code")).map((li) => li.getAttribute("data-testid"))).toEqual(["worker", "heal_fix", "drain_fix"].map((s) => `loomwright-routing-step-${s}`));
-    expect(screen.getByTestId("loomwright-routing-stage-pr").textContent).toContain("Once the PR is open · All on Claude");
+    expect(screen.getByTestId("loomwright-routing-stage-pr").textContent).toContain("Once the PR is openAll 4 on Claude");
     expect(screen.getByTestId("loomwright-routing-intro").textContent).toMatch(/^acme\/widgets/);
   });
 
@@ -90,6 +92,10 @@ describe("the AI for each step section", () => {
     expect(red.textContent).toContain("StoppedStops: Gemini isn't installed where runs start, and Strict is on");
     expect(red.getAttribute("data-tone")).toBe("stopped");
     expect(screen.getByTestId("loomwright-routing-stage-self-heal").textContent).toContain("3 on Claude · 1 on Grok");
+    // A closed stage still says that a step isn't where the project asked.
+    expect(screen.getByTestId("loomwright-routing-stage-pr").querySelector("summary")?.textContent).toContain("2 not on the AI you chose");
+    expect(screen.getByTestId("loomwright-routing-stage-one-off").querySelector("summary")?.textContent).toContain("1 stopped");
+    expect(screen.getByTestId("loomwright-routing-stage-plan").querySelector("summary")?.textContent).not.toContain("you chose");
     expect(screen.getByTestId("loomwright-routing-unavailable-now").textContent).toBe("Stop the step and tell me. Set for this project.");
     expect(document.body.textContent).not.toMatch(/provider_not_granted|write_not_granted|_strict/);
   });
@@ -195,9 +201,11 @@ describe("changing the routing", () => {
     mount(fake);
     const menu = (await screen.findByTestId("loomwright-routing-pick-refute")) as HTMLSelectElement;
     expect(Array.from(menu.options).map((o) => o.textContent)).toEqual(["Claude (default)", "Grok", "Codex"]);
-    expect((screen.getByTestId("loomwright-routing-save") as HTMLButtonElement).disabled).toBe(true);
+    // Nothing to save, so no Save bar.
+    expect(screen.queryByTestId("loomwright-routing-save")).toBeNull();
     pick("loomwright-routing-pick-refute", "grok");
     expect(sent).toEqual([]);
+    expect(screen.getByTestId("loomwright-routing-stage-self-heal").querySelector("summary")?.textContent).toContain("1 not saved");
     expect(screen.getByTestId("loomwright-routing-step-refute").getAttribute("data-changed")).toBe("true");
     expect(screen.getByTestId("loomwright-routing-step-unsaved-refute").textContent).toBe("Not saved yet. Now: Claude");
     expect(screen.getByTestId("loomwright-routing-needs-refute").textContent).toContain("Grok isn't allowed for this repo yet, so this step uses Claude until you allow it");
@@ -208,7 +216,7 @@ describe("changing the routing", () => {
     fireEvent.click(screen.getByTestId("loomwright-routing-save"));
     await waitFor(() => expect(screen.getByTestId("loomwright-routing-said").textContent).toBe("Saved by Loomwright. The next run uses it."));
     expect(sent).toEqual([{ method: "PUT", path: "/loomwright/workspaces/:id/ai-routing", body: { seats: { refute: "grok" } } }]);
-    expect(screen.getByTestId("loomwright-routing-foot-state").textContent).toMatch(/^Nothing here changes until you press Save/);
+    expect(screen.queryByTestId("loomwright-routing-foot-state")).toBeNull();
   });
 
   it("a stage's one menu sets every step in it; Undo changes puts them back; the can't-run setting saves with them", async () => {
@@ -223,9 +231,11 @@ describe("changing the routing", () => {
     expect((screen.getByTestId("loomwright-routing-stage-pick-pr") as HTMLSelectElement).value).toBe("mixed");
     fireEvent.click(screen.getByTestId("loomwright-routing-undo"));
     expect((screen.getByTestId("loomwright-routing-pick-drain_reviewer") as HTMLSelectElement).value).toBe("");
-    expect(screen.getByTestId("loomwright-routing-foot-state").textContent).toMatch(/^Nothing here changes/);
+    expect(screen.queryByTestId("loomwright-routing-foot-state")).toBeNull();
     pick("loomwright-routing-pick-red_team", "codex");
-    fireEvent.click(within(screen.getByTestId("loomwright-routing-unavailable-pick")).getByLabelText("Stop the step and tell me"));
+    const cant = screen.getByTestId("loomwright-routing-unavailable-pick") as HTMLSelectElement;
+    expect(Array.from(cant.options).map((o) => o.textContent)).toEqual(["Use Claude instead (default)", "Stop the step and tell me"]);
+    fireEvent.change(cant, { target: { value: "strict" } });
     expect(screen.getByTestId("loomwright-routing-unavailable-now").textContent).toBe("Not saved yet.");
     expect(screen.getByTestId("loomwright-routing-foot-state").textContent).toBe("2 changes not saved yet.");
     fireEvent.click(screen.getByTestId("loomwright-routing-save"));
@@ -306,6 +316,39 @@ describe("changing the routing", () => {
   });
 });
 
+describe("when the section doesn't know", () => {
+  const down = (): ApiResult<never> => ({ ok: false, status: 500, body: { error: "boom", message: "The report timed out." } }) as ApiResult<never>;
+
+  it("a first read that fails never claims Claude: it says so, why, and offers another try", async () => {
+    const fake = kernel(available(status()));
+    fake.route("GET /loomwright/workspaces/:id/ai-routing", down);
+    mount(fake);
+    await waitFor(() => expect(screen.getByTestId("loomwright-routing-state").textContent).toBe("Can't read which AI runs each step. It may not be Claude. (The report timed out.) Try again"));
+    expect(screen.queryByTestId("loomwright-routing-stage-plan")).toBeNull();
+    expect(screen.getByTestId("loomwright-ai-routing").textContent).not.toContain("Claude runs every step");
+  });
+
+  it("a failed read of this Mac says so beside the list, and calls nothing missing", async () => {
+    const fake = kernel(available(status()));
+    fake.route("GET /detect", down);
+    mount(fake);
+    await waitFor(() => expect(screen.getByTestId("loomwright-routing-detect-problem").textContent).toBe("Can't tell which AIs are on this Mac. (The report timed out.) Try again"));
+    expect(screen.queryByTestId("loomwright-routing-providers-absent")).toBeNull();
+    expect(screen.getByTestId("loomwright-routing-provider-claude").textContent).toContain("Not checked");
+  });
+
+  it("an answer from an earlier read stays, and says when it was read", async () => {
+    const fake = kernel(available(status()));
+    render(<AiRoutingTab api={fake.bridge} workspace={5} data={workspaceRead(5)} reload={() => undefined} action={null} args={{}} pollMs={10_000} />);
+    await screen.findByTestId("loomwright-routing-stage-plan");
+    expect(screen.queryByTestId("loomwright-routing-old")).toBeNull();
+    fake.route("GET /loomwright/workspaces/:id/ai-routing", down);
+    fireEvent.click(screen.getByTestId("loomwright-routing-refresh"));
+    await waitFor(() => expect(screen.getByTestId("loomwright-routing-old").textContent).toMatch(/^Read at \d\d:\d\d\. It may have changed since\. Try again$/));
+    expect(screen.getByTestId("loomwright-routing-stage-plan")).toBeTruthy();
+  });
+});
+
 describe("the routing in one line", () => {
   it("opens the section, and is absent until Loomwright answered", async () => {
     mount(kernel(available(status({ refute: { provider: "grok" } }))));
@@ -352,6 +395,7 @@ describe("the words (pure)", () => {
 
   it("summaries count by provider", () => {
     expect(stageSummary([seat("worker")])).toBe("On Claude");
+    expect(stageSummary([seat("a"), seat("b")])).toBe("All 2 on Claude");
     expect(stageSummary([seat("a", { provider: null }), seat("b")])).toBe("1 stopped · 1 on Claude");
     expect(routingSummary(status())).toBe("All 17 steps on Claude");
     // Each outcome off Claude gets its own count (review of #534): never one total over a joined list.

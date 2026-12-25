@@ -112,10 +112,8 @@ describe("the setup count", () => {
     show("setup", workspace(5, readiness(check("a", "ok"), check("setup:providers", "unknown", { fix: null }))));
     expect(strip().getByRole("link", { name: "Settings" })).toBeTruthy();
     const panel = within(screen.getByTestId("loomwright-panel-setup"));
-    expect(panel.getByText("1 not checked")).toBeTruthy();
-    expect(panel.queryByText(/to fix/)).toBeNull();
-    // "Ready" is only for a finished check with nothing left open.
-    expect(within(screen.getByTestId("loomwright-setup-head")).queryByText("Ready")).toBeNull();
+    // "All … ready" is only for a finished check with nothing left open.
+    expect(panel.getByTestId("loomwright-setup-progress").textContent).toBe("Nothing to fix. 1 ready, 1 not checked.");
   });
 
   it("shows on the strip and in the list", () => {
@@ -135,6 +133,14 @@ describe("the setup count", () => {
     cleanup();
     show("run-settings", workspace(5, { readiness: { running: true, result: null } }));
     expect(list().getByRole("link", { name: "Setup checks Checking" })).toBeTruthy();
+  });
+});
+
+describe("a setup check that failed as a whole", () => {
+  it("is said in the list and on the strip, never shown as nothing to fix", () => {
+    show("run-settings", workspace(5, readiness(check("readiness", "unknown", { evidence: "the readiness run failed: boom" }))));
+    expect(strip().getByRole("link", { name: "Settings Setup check failed" }).querySelector(".badge")?.textContent).toBe("?");
+    expect(list().getByRole("link", { name: "Setup checks Check failed" })).toBeTruthy();
   });
 });
 

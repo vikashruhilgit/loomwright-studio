@@ -448,15 +448,11 @@ a.loomwright-item-main:focus-visible {
   gap: var(--space-2);
   margin-left: auto;
 }
-.loomwright-item-evidence,
-.loomwright-row-run {
+.loomwright-item-evidence {
   order: 1;
   flex: 1 0 100%;
   min-width: 0;
   overflow-wrap: anywhere;
-}
-.loomwright-row-run {
-  order: 2;
 }
 .loomwright-check-copy > .loomwright-item-evidence {
   flex-basis: 100%;
@@ -509,13 +505,6 @@ a.loomwright-item-main:focus-visible {
 .loomwright-check-mark[data-state="missing"],
 .loomwright-check-mark[data-state="partial"] {
   color: var(--attention);
-}
-.loomwright-row-run {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: var(--space-1);
-  flex-basis: 100%;
 }
 /* Actions catalogue: one row in a surface list. The name leads; effect, mode and Run
    share that line. Description, what it changes, and the last run are one quiet band under it. */
@@ -2454,7 +2443,7 @@ a.loomwright-item-main:focus-visible {
 }
 
 /* D147: the AI for each step section. Built from the D139 surfaces (SettingPanel, SettingList): one intro line, the providers
-   this Mac has, then one panel per stage whose steps share three columns on every stage (what the step does, what it
+   this Mac has, then one fold per stage whose steps share three columns on every stage (what the step does, what it
    runs on, why), so a reader scans one column down the whole page. Tone is carried by the "why" column's ink alone:
    a step that falls back reads in attention, one that stops in danger; a default reads secondary. */
 .loomwright-routing-intro {
@@ -2576,9 +2565,8 @@ a.loomwright-item-main:focus-visible {
   gap: var(--space-1) var(--space-2);
   color: var(--attention);
 }
-/* "Every step in this stage": the stage's one choice, set apart above its steps, its menu in the steps' menu column.
-   Scoped under the panel body so it beats that body's `> div` column rule. */
-.loomwright-panel-body > .loomwright-routing-stage-pick {
+/* "Every step in this stage": the stage's one choice, set apart above its steps, its menu in the steps' menu column. */
+.loomwright-routing-stage-pick {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 13rem minmax(0, 1.1fr);
   column-gap: var(--space-4);
@@ -2586,30 +2574,6 @@ a.loomwright-item-main:focus-visible {
   padding-bottom: var(--space-2);
   margin-bottom: var(--space-2);
   border-bottom: 1px solid var(--hairline);
-}
-.loomwright-routing-radios {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-1) var(--space-4);
-  margin: 0;
-  padding: 0;
-  border: 0;
-  min-width: 0;
-}
-.loomwright-routing-radio {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
-  color: var(--ink);
-  cursor: pointer;
-}
-.loomwright-routing-radios:disabled .loomwright-routing-radio {
-  cursor: default;
-  color: var(--ink-secondary);
-}
-.loomwright-routing-radio input {
-  accent-color: var(--accent);
-  margin: 0;
 }
 /* The Save bar: what changes and what Loomwright's check sends, beside the one Save. */
 .loomwright-routing-foot {
@@ -2655,7 +2619,7 @@ a.loomwright-item-main:focus-visible {
 @media (max-width: 760px) {
   .loomwright-routing-provider,
   .loomwright-routing-step,
-  .loomwright-panel-body > .loomwright-routing-stage-pick {
+  .loomwright-routing-stage-pick {
     grid-template-columns: minmax(0, 1fr);
     row-gap: 2px;
   }
@@ -2727,4 +2691,126 @@ a.loomwright-item-main:focus-visible {
 }
 .lanes-tries-list[open] > summary .loomwright-chevron {
   transform: rotate(90deg);
+}
+
+/* D202, the Upkeep sections and the AI steps: rows on one surface, each a name, what it means and one action, and folds that open to
+   more of them. What the check or Loomwright itself said stays under a row, small. */
+.loomwright-upkeep {
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  padding: 0 var(--space-4);
+  container-type: inline-size;
+}
+.loomwright-upkeep,
+.loomwright-upkeep-rows {
+  list-style: none;
+  margin: 0;
+}
+.loomwright-upkeep-rows {
+  padding: 0;
+}
+.loomwright-upkeep-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0 var(--space-3);
+  align-items: start;
+  padding: var(--space-3) 0;
+}
+.loomwright-upkeep-row:has(> .loomwright-check-mark) {
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+}
+.loomwright-upkeep-row + .loomwright-upkeep-row,
+.loomwright-upkeep > .loomwright-fold + .loomwright-fold,
+.loomwright-upkeep > .loomwright-upkeep-rows:not(:empty) + .loomwright-fold {
+  border-top: 1px solid var(--hairline);
+}
+.loomwright-upkeep-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  max-width: 72ch;
+  color: var(--ink-secondary);
+  overflow-wrap: anywhere;
+}
+.loomwright-upkeep-title {
+  margin: 0;
+  color: var(--ink);
+  font-family: var(--type-body-strong-family);
+  font-size: var(--type-body-strong-size);
+  line-height: var(--type-body-strong-line);
+  font-weight: var(--type-body-strong-weight);
+}
+.loomwright-upkeep-line {
+  margin: 0;
+}
+.loomwright-upkeep-detail {
+  margin: 0;
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-line);
+  color: var(--ink-secondary);
+  overflow-wrap: anywhere;
+}
+.loomwright-upkeep-detail > p,
+.loomwright-upkeep-empty > p {
+  margin: 0;
+}
+ul.loomwright-upkeep-detail {
+  padding-left: var(--space-4);
+}
+.loomwright-upkeep-copy > .loomwright-more > summary {
+  width: fit-content;
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-line);
+}
+.loomwright-upkeep-copy > .loomwright-more[open] > summary {
+  margin-bottom: var(--space-1);
+}
+.loomwright-upkeep-outcome {
+  grid-column: 1 / -1;
+}
+.loomwright-upkeep-empty {
+  padding-block: var(--space-4);
+  color: var(--ink-secondary);
+}
+.loomwright-fold > summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  padding: var(--space-3) 0;
+  cursor: pointer;
+  list-style: none;
+  color: var(--ink);
+}
+.loomwright-fold > summary::-webkit-details-marker {
+  display: none;
+}
+.loomwright-fold > summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.loomwright-fold[open] > summary > .loomwright-chevron {
+  transform: rotate(90deg);
+}
+.loomwright-fold-title {
+  flex: 1 1 14rem;
+  min-width: 0;
+}
+.loomwright-fold-title > strong {
+  font-weight: var(--type-body-strong-weight);
+}
+.loomwright-fold-side {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  color: var(--ink-secondary);
+}
+.loomwright-fold-body {
+  padding: 0 0 var(--space-3) var(--space-5);
+}
+.loomwright-fold-body > section + section {
+  margin-top: var(--space-4);
 }

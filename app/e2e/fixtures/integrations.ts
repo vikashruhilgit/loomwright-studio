@@ -422,8 +422,8 @@ export function integrationsFixture(options: IntegrationsFixtureOptions = {}): I
   let nextId = 1;
   /** `storeApp` has recorded the App's slug on the token row (a row the kernel keeps, even after a Disconnect). */
   let slugStored = false;
-  /** The repos a `?refresh=1` read has added. */
-  let refreshed = false;
+  /** When a `?refresh=1` read last added its repo to the ones the kernel stores (`undefined`: not since the last connect). */
+  let refreshedAt: string | undefined;
   // Phase 8.
   const mcpConnects: AnyMcpKind[] = [];
   const mcpConnectBodies: unknown[] = [];
@@ -445,9 +445,13 @@ export function integrationsFixture(options: IntegrationsFixtureOptions = {}): I
     state = next;
     if (next !== "none") kernel?.appendEvent(event("connector_status", { connector_id: 1, kind: "github", status: statusOf(next) }));
   };
-  /** The row `GET /connectors` answers: for a token's row, with the App's slug once `storeApp` recorded it (nothing else changes). */
+  /**
+   * The row `GET /connectors` answers: the repos of the last refresh and when it read them, which the kernel stores on the row
+   * (`refreshRepos` in `connector.ts`); and for a token's row, the App's slug once `storeApp` recorded it.
+   */
   const answerRow = (current: Exclude<ConnectorState, "none">): Connector => {
-    const row = rowOf(current);
+    const fresh = rowOf(current);
+    const row = refreshedAt === undefined || fresh.reachable_repos === null ? fresh : { ...fresh, reachable_repos: [...fresh.reachable_repos, REFRESHED_REPO], verified_at: refreshedAt };
     return slugStored && row.method !== "app" ? { ...row, app_slug: APP_SLUG } : row;
   };
   /** A token is in use: connected, expiring or expired. */
@@ -527,7 +531,7 @@ export function integrationsFixture(options: IntegrationsFixtureOptions = {}): I
         },
       };
     }
-    refreshed = false;
+    refreshedAt = undefined;
     change("connected");
     return { status: 200, body: { connector: connectorRow("connected") } satisfies ConnectorChangeResponse };
   };
@@ -687,10 +691,10 @@ export function integrationsFixture(options: IntegrationsFixtureOptions = {}): I
         },
         "GET /connectors/github/repos": (req) => {
           repoReads.push({ ...req.query });
-          if (req.query.refresh === "1") refreshed = true;
+          if (req.query.refresh === "1") refreshedAt = new Date().toISOString();
           const own = state === "app-connected" || state === "app-revoked" || state === "app-needs-permissions" ? APP_REPOS : REPOS;
-          const repos = refreshed ? [...own, REFRESHED_REPO] : [...own];
-          return { status: 200, body: { repos, verified_at: new Date().toISOString() } satisfies ConnectorReposResponse };
+          const repos = refreshedAt === undefined ? [...own] : [...own, REFRESHED_REPO];
+          return { status: 200, body: { repos, verified_at: refreshedAt ?? new Date().toISOString() } satisfies ConnectorReposResponse };
         },
       },
     },

@@ -60,6 +60,26 @@ export function About({ label = "About", testId, children }: { readonly label?: 
   );
 }
 
+/**
+ * One line that opens to more (D202's Upkeep sections, the AI steps): a native `<details>`, so Back puts it back as it
+ * was. `open` is where it starts, and moves it when it changes (a search that finds something inside).
+ */
+export function Fold({ title, note, side, open = false, testId, children }: { readonly title: string; readonly note?: string; readonly side?: ReactNode; readonly open?: boolean; readonly testId: string; readonly children: ReactNode }) {
+  return (
+    <details className="loomwright-fold" open={open} data-testid={testId}>
+      <summary>
+        <Chevron />
+        <span className="loomwright-fold-title">
+          <strong>{title}</strong>
+          {note === undefined ? null : <span className="loomwright-quiet"> {note}</span>}
+        </span>
+        {side === undefined ? null : <span className="loomwright-fold-side">{side}</span>}
+      </summary>
+      <div className="loomwright-fold-body">{children}</div>
+    </details>
+  );
+}
+
 /** The info glyph About uses, drawn in the current colour. */
 function AboutGlyph() {
   return (
@@ -221,12 +241,12 @@ export function Unread({ testId, polled, reading, failed, route, shape, count }:
 }
 
 /** D203: the value on show is from an earlier read and the newest one failed: when it was read, and a way to read it again. */
-export function OldRead({ testId, polled, words = "It may have changed since." }: { readonly testId: string; readonly polled: ReadStand; readonly words?: string }) {
+export function OldRead({ testId, polled, words = "It may have changed since.", verb = "Read" }: { readonly testId: string; readonly polled: ReadStand; readonly words?: string; readonly verb?: string }) {
   const { latest, lastOk } = polled.read;
   if (lastOk === undefined || polled.lastOkAt === undefined || latest === undefined || latest.kind === "ok") return null;
   return (
     <p className="loomwright-note" role="status" data-testid={testId} data-read="old">
-      {`Read at ${timeText(new Date(polled.lastOkAt).toISOString()).slice(0, 5)}. ${words} `}
+      {`${verb} at ${timeText(new Date(polled.lastOkAt).toISOString()).slice(0, 5)}. ${words} `}
       <TryAgain polled={polled} />
     </p>
   );
