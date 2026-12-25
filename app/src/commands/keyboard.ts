@@ -10,6 +10,7 @@
 // Mechanism only: two currently enabled commands sharing a shortcut are a
 // collision. The key runs neither and the pair is reported, never silently
 // resolved, as the registry refuses two owners of one id.
+import { keyIsHeld } from "./hands-off";
 import type { CommandRegistry, RegisteredCommand } from "./registry";
 
 /** A parsed shortcut: the exact modifier set plus one key, lower-cased. */
@@ -266,6 +267,12 @@ export function installKeyboardMap(options: KeyboardMapOptions): () => void {
     // approve, `⌘3` would navigate). The key is left alone, not prevented, so the
     // confirm's own Tab, Enter, Space and Esc still work.
     if (confirmPending) return;
+
+    // The window just moved by itself: this key was meant for the screen that is gone (D219).
+    if (keyIsHeld(event)) {
+      event.preventDefault();
+      return;
+    }
 
     // A single-key shortcut (no modifier, or ⇧ alone) never fires into a text
     // field, past the open palette, or out of an IME composition.

@@ -5,9 +5,11 @@
 //   GET   /wright/access                                   each access: given or not, and whether a card waits
 //   PUT   /wright/access  {access, given}                  the owner's switch in Settings (refused to a session)
 //
-// The one access today is `live_work`: `kernel_live_work` (`../loomwright/live-work.ts`), a read of what is running now.
-// The tool it opens is never in the proposed tool list, so no silent upgrade can ever add it: a grant is a row of
-// `wright_access` that only the owner's own decision writes, and both places that honour it read that row.
+// `live_work` opens `kernel_live_work` (`../loomwright/live-work.ts`), a read of what is running now. `open_screens`
+// opens `kernel_open_screen` (`./open-screen.ts`, D219), which moves the owner's window and does nothing else. Each is
+// asked for, given and taken back by itself. A tool an access opens is never in the proposed tool list, so no silent
+// upgrade can ever add it: a grant is a row of `wright_access` that only the owner's own decision writes, and both places
+// that honour it read that row.
 //
 // - Every call of the request is held for the owner by the kernel's rail (the full name is in `ALWAYS_HELD_TOOLS` and
 //   `KERNEL_APPLIED_ACTIONS`), so no "always" covers one and Wright can never give itself anything (invariant 3).
@@ -40,8 +42,11 @@ export const ACCESS_REQUEST_FULL_NAME = `mcp__kernel__${ACCESS_REQUEST_TOOL_NAME
 /** `live_work`'s tool, by its full SDK name. */
 export const LIVE_WORK_FULL_NAME = "mcp__kernel__kernel_live_work";
 
+/** `open_screens`'s tool, by its full SDK name. */
+export const OPEN_SCREEN_FULL_NAME = "mcp__kernel__kernel_open_screen";
+
 /** Every access the owner can give, closed in code (the column has no SQL CHECK). */
-export const WRIGHT_ACCESS = Object.freeze(["live_work"] as const);
+export const WRIGHT_ACCESS = Object.freeze(["live_work", "open_screens"] as const);
 export type WrightAccess = (typeof WRIGHT_ACCESS)[number];
 
 /** What one access opens, and the words the owner decides it by. */
@@ -50,6 +55,8 @@ interface AccessWords {
   readonly title: string;
   readonly could: string;
   readonly couldNot: string;
+  /** What it does, for Wright, once given. */
+  readonly limit: string;
 }
 
 const WORDS: Readonly<Record<WrightAccess, AccessWords>> = Object.freeze({
@@ -58,6 +65,14 @@ const WORDS: Readonly<Record<WrightAccess, AccessWords>> = Object.freeze({
     title: "Let Wright see live work",
     could: "look at what is running in your projects now: the runs, their lanes, the cards waiting on you and the pull requests Studio follows.",
     couldNot: "start or stop work, answer a card, approve, send, merge, delete or spend.",
+    limit: "It only reads.",
+  }),
+  open_screens: Object.freeze({
+    tools: Object.freeze([OPEN_SCREEN_FULL_NAME]),
+    title: "Let Wright open screens",
+    could: "open any screen in this window when you ask.",
+    couldNot: "press a button, approve, send, delete or spend.",
+    limit: "It only moves the window. If the owner's last message asked to see something, open it now.",
   }),
 });
 
@@ -113,6 +128,18 @@ export function hasWrightAccess(store: Store, access: WrightAccess): boolean {
   return store.prepare<[string], number>("SELECT given FROM wright_access WHERE access = ?").pluck().get(access) === 1;
 }
 
+/** Why `access` is not Wright's to use now, and what to do about it, for a tool's own refusal. */
+export function accessNotGiven(store: Store, access: WrightAccess): string {
+  const now = accessState(store, access);
+  const next =
+    now.waiting_approval !== null
+      ? `approval ${now.waiting_approval} already asks the owner for it`
+      : now.refused
+        ? "they said not now or took it back: they can turn it on in Settings, under Kernel, and you don't ask again"
+        : "ask them once with kernel_access_request";
+  return `the owner has not given you ${access} (${next})`;
+}
+
 /** The full names of the tools the given accesses open: what joins Wright's own chat sessions. */
 export function wrightAccessTools(store: Store): readonly string[] {
   return WRIGHT_ACCESS.filter((a) => hasWrightAccess(store, a)).flatMap((a) => WORDS[a].tools);
@@ -162,7 +189,7 @@ function requestBeforeHold(a: RequestArgs, ctx: ContributedToolContext): HeldToo
 function requestOnApproval(a: RequestArgs, ctx: { readonly store: Store; readonly now: () => Date; readonly approval: AppliedApproval }): ApprovalApplyOutcome {
   if (ctx.approval.agent !== WRIGHT_ID) return { refused: "not_lead", text: "The kernel gave nothing: only Wright, the lead, can hold this access." };
   setWrightAccess(ctx.store, a.access, true, ctx.now().toISOString(), { approvalId: ctx.approval.id, sessionId: ctx.approval.sessionId });
-  return { applied: `The owner gave you ${a.access} on approval ${ctx.approval.id}: ${WORDS[a.access].tools.map((t) => t.replace(/^mcp__kernel__/, "")).join(", ")} is in your tools from now on. It only reads. The owner can take it back in Settings.` };
+  return { applied: `The owner gave you ${a.access} on approval ${ctx.approval.id}: ${WORDS[a.access].tools.map((t) => t.replace(/^mcp__kernel__/, "")).join(", ")} is in your tools from now on. ${WORDS[a.access].limit} The owner can take it back in Settings.` };
 }
 
 export const accessRequestTool = defineTool({
@@ -171,9 +198,10 @@ export const accessRequestTool = defineTool({
   job: "general",
   description:
     // The first sentence is the catalogue's purpose line (`purposeOf`): keep it short.
-    "Ask the owner, once, to let you see live work. " +
+    "Ask the owner once to see live work or open screens. " +
     "Wright only. access live_work opens kernel_live_work: what is running in the owner's projects now (runs, lanes, waiting cards, pull requests), read only. " +
-    "Call it when the owner asks what is running now and kernel_live_work is not in your tools. The kernel shows the owner fixed words saying what you could and couldn't do; end your turn. " +
+    "access open_screens opens kernel_open_screen: it moves the owner's window to a screen they ask to see, and presses nothing. " +
+    "Call it when the owner asks for one of these and its tool is not in your tools. Each is its own card. The kernel shows the owner fixed words saying what you could and couldn't do; end your turn. " +
     `If they say not now, you are not asked to repeat it and it is refused: they can turn it on in Settings. Refused (nothing held) with one of: ${ACCESS_REQUEST_REFUSALS.join(", ")}.`,
   shape: {
     access: z.enum(WRIGHT_ACCESS),

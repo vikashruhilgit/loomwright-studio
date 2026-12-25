@@ -4,7 +4,7 @@
 import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { navigation, usePlaceName } from "./navigation";
-import { placeOf, placeText } from "./place";
+import { placeHash, placeOf, placeText } from "./place";
 import type { PlaceItem } from "./place";
 
 let stop: () => void = () => undefined;
@@ -85,5 +85,39 @@ describe("placeOf", () => {
     expect(words("#/memory", { kind: "memory_file", id: "wright/role.md" })).toBe("memory/wright/role.md");
     expect(words("#/team", { kind: "agent", id: "pim" })).toBe("pim in Team");
     expect(words("#/settings/away")).toBe("Settings");
+  });
+});
+
+describe("a place Wright asks to show (D219)", () => {
+  it.each([
+    [{ screen: "memory" }, "#/memory"],
+    [{ screen: "approvals", item: { kind: "approval", id: "12" } }, "#/approvals/12"],
+    [{ screen: "sessions", item: { kind: "session", id: "4" } }, "#/sessions/4"],
+    [{ screen: "team", item: { kind: "agent", id: "mason" } }, "#/team/mason"],
+    [{ screen: "loomwright" }, "#/loomwright"],
+    [{ screen: "loomwright", project: 3, tab: "requirements" }, "#/loomwright/3/requirements"],
+    [{ screen: "loomwright", project: 3, tab: "runs", run: "automate-1" }, "#/loomwright/3/runs?run=automate-1"],
+    [{ screen: "loomwright", project: 3, tab: "lanes", run: "automate-1", item: { kind: "lane", id: "L34" } }, "#/loomwright/3/lanes?run=automate-1&lane=L34"],
+  ])("%j is %s, and reads back as the same place", (place, hash) => {
+    const open = placeHash(place);
+    expect(open).toEqual({ place, hash });
+    const item = "item" in place && place.item !== undefined ? (place.item as PlaceItem) : undefined;
+    expect(placeOf(hash, item)).toEqual(place);
+  });
+
+  it.each([
+    [undefined],
+    ["#/approvals/12"],
+    [{ screen: "chat" }],
+    [{ screen: "https://example.com" }],
+    [{ screen: "approvals", item: { kind: "approval", id: "12?x" } }],
+    [{ screen: "approvals", item: null }],
+    [{ screen: "tasks", item: { kind: "task", id: "4" } }],
+    [{ screen: "loomwright", tab: "lanes" }],
+    [{ screen: "loomwright", project: 3, tab: "elsewhere" }],
+    [{ screen: "loomwright", project: 3, tab: "setup", run: "automate-1" }],
+    [{ screen: "loomwright", project: 3, tab: "lanes", item: { kind: "lane", id: "L34" } }],
+  ])("%j is no place to open", (raw) => {
+    expect(placeHash(raw)).toBeUndefined();
   });
 });

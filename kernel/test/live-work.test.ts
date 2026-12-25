@@ -240,7 +240,7 @@ describe("only with the owner's yes, only Wright", () => {
     give(false);
     const after = await look();
     expect(after.error).toBe("access_not_given");
-    expect(String(after.message)).toContain("Don't ask again");
+    expect(String(after.message)).toContain("you don't ask again");
   });
 
   it("is never proposed and never a crew grant", () => {

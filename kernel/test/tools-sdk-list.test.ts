@@ -28,6 +28,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
+import { OPEN_SCREEN_TABS } from "../src/brain/open-screen.js";
+import { PLACE_SCREENS } from "../src/brain/place.js";
 import { CHARTER_PERMISSION_MODES } from "../src/agents/charter-files.js";
 import { AVATAR_HUES, AVATAR_SHAPES } from "../src/agents/types.js";
 import { APPROVAL_STATUS_FILTERS, SESSION_STATUS_FILTERS } from "../src/brain/studio-tools.js";
@@ -180,7 +182,9 @@ const CLOSED_VALUE_SETS: Readonly<Record<string, readonly ClosedValueSet[]>> = {
   // D52: a skill proposal has no closed set; its name grammar and bounds are pinned in `brain-skill-propose.test.ts`.
   kernel_skill_propose: [],
   // D217: what Wright may ask to see is a closed set; the read it opens has none.
-  kernel_access_request: [{ path: "access", enum: ["live_work"] }],
+  kernel_access_request: [{ path: "access", enum: ["live_work", "open_screens"] }],
+  // D219: the screens and the Loomwright tabs a place can name.
+  kernel_open_screen: [{ path: "screen", enum: PLACE_SCREENS }, { path: "tab", enum: OPEN_SCREEN_TABS }, { path: "project", positiveInteger: true }],
   kernel_live_work: [{ path: "workspace", positiveInteger: true }],
   // D70: the machine watcher's proposal: its action is a closed set.
   kernel_health_propose: [{ path: "action", enum: ["hold_run", "release_run", "stop_lane", "kill_pid", "cleanup"] }],
@@ -251,9 +255,9 @@ afterEach(() => {
 });
 
 describe("the shipped kernel tools list through the Agent SDK", () => {
-  it("(a) every name of kernelToolNames is listed (53 in all), each with an object input schema", async () => {
+  it("(a) every name of kernelToolNames is listed (54 in all), each with an object input schema", async () => {
     const expected = kernelToolNames(SHIPPED);
-    expect(expected).toHaveLength(53);
+    expect(expected).toHaveLength(54);
     const listed = await listKernelTools(SHIPPED);
     expect(listed.map((t) => t.name).sort()).toEqual([...expected].sort());
     for (const t of listed) expect((t.inputSchema as { type?: unknown }).type, t.name).toBe("object");
@@ -287,6 +291,7 @@ describe("the shipped kernel tools list through the Agent SDK", () => {
         "kernel_live_work",
         "kernel_memory_propose",
         "kernel_merge_approval_request",
+        "kernel_open_screen",
         "kernel_playbook_create",
         "kernel_playbook_update",
         "kernel_pr_route",
@@ -322,8 +327,8 @@ describe("the shipped kernel tools list through the Agent SDK", () => {
     expect(() => LISTING_CTX.store.dataDir).toThrow("tool listing only");
     expect(() => LISTING_CTX.sessions.getSession(1)).toThrow("tool listing only");
     expect(() => LISTING_CTX.sessions.stopSession(1)).toThrow("tool listing only");
-    expect(kernelToolDefinitions(LISTING_CTX, SHIPPED)).toHaveLength(53);
-    await expect(listKernelTools(SHIPPED)).resolves.toHaveLength(53);
+    expect(kernelToolDefinitions(LISTING_CTX, SHIPPED)).toHaveLength(54);
+    await expect(listKernelTools(SHIPPED)).resolves.toHaveLength(54);
   });
 });
 

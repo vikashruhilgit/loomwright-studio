@@ -3,7 +3,8 @@
 //
 // The kernel refuses a whole message whose place is outside its grammar, so anything that does not fit is left out
 // here instead: a message is never held up by where it was written.
-import { parseLoomwrightHash } from "../screens/loomwright/route";
+import { LOOMWRIGHT_TABS, automateRunLink, lanesLink, laneLink, parseLoomwrightHash, workspaceLink } from "../screens/loomwright/route";
+import type { LoomwrightTab } from "../screens/loomwright/route";
 import type { AskPlace } from "../api/contract";
 import { TAB_NAMES, placeName } from "./place-name";
 
@@ -88,6 +89,36 @@ export function placeOf(hash: string, item: PlaceItem | undefined): AskPlace | u
     ...((route.tab === "lanes" || route.tab === "runs") && isPlaceWord(run) ? { run } : {}),
     ...(open !== undefined && isPlaceItem(screen, open.kind, String(open.id)) ? { item: { kind: open.kind, id: String(open.id) } } : {}),
   };
+}
+
+/**
+ * The address of a place Wright asked to show (D219): `placeOf` the other way round. `raw` is an event's payload, so it is
+ * checked again here against the same closed grammar and rebuilt; undefined when it is no place this window has an
+ * address for. The address is made here, from names and ids: none ever travels.
+ */
+export function placeHash(raw: unknown): { readonly place: AskPlace; readonly hash: string } | undefined {
+  if (typeof raw !== "object" || raw === null) return undefined;
+  const { screen: on, tab, project, run, item } = raw as { readonly [K in keyof AskPlace]?: unknown };
+  if (!(PLACE_SCREENS as readonly unknown[]).includes(on)) return undefined;
+  const screen = on as PlaceScreen;
+  let picked: AskPlace["item"];
+  if (item !== undefined) {
+    const { kind, id } = (item ?? {}) as { readonly kind?: unknown; readonly id?: unknown };
+    if (typeof kind !== "string" || typeof id !== "string" || !isPlaceItem(screen, kind, id)) return undefined;
+    picked = { kind, id };
+  }
+  if (screen !== "loomwright") {
+    if (picked === undefined) return { place: { screen }, hash: `#/${screen}` };
+    const addressed = screen === "team" || screen === "approvals" || screen === "sessions" ? picked.kind === PLACE_SCREEN_ITEMS[screen]?.[0] : false;
+    return addressed ? { place: { screen, item: picked }, hash: `#/${screen}/${encodeURIComponent(picked.id)}` } : undefined;
+  }
+  if (project === undefined) return tab === undefined && run === undefined && picked === undefined ? { place: { screen }, hash: "#/loomwright" } : undefined;
+  if (!isPlaceProject(project) || !(LOOMWRIGHT_TABS as readonly unknown[]).includes(tab) || (run !== undefined && !isPlaceWord(run))) return undefined;
+  const page = tab as LoomwrightTab;
+  if (picked !== undefined && (picked.kind !== "lane" || page !== "lanes" || run === undefined)) return undefined;
+  if (run !== undefined && page !== "lanes" && page !== "runs") return undefined;
+  const hash = run === undefined ? workspaceLink(project, page) : picked !== undefined ? laneLink(project, run, picked.id) : page === "lanes" ? lanesLink(project, run) : automateRunLink(project, run);
+  return { place: { screen, tab: page, project, ...(run === undefined ? {} : { run }), ...(picked === undefined ? {} : { item: picked }) }, hash };
 }
 
 const ITEM_WORDS: Readonly<Record<PlaceItemKind, string>> = {
