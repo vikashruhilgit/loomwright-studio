@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // D176: the GitHub connector says what the owner does on GitHub to reach more repos and to reuse or delete the App a
 // Disconnect left. Studio installs nothing and changes no App: every step is a link the owner opens. The pinned parts:
-// the Repo policy pane's unreached repos and their links, the Connect sheet's Reconnect (the key file is read once,
+// GitHub's pane's unreached repos and their links, the Connect sheet's Reconnect (the key file is read once,
 // sent once, never shown) and the words naming the App that stays on GitHub.
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
@@ -78,11 +78,10 @@ async function startWith(row: Connector, unreached: unknown = UNREACHED): Promis
   return kernel;
 }
 
-describe("Repo policy lists the saved workspaces' repos the App can't reach", () => {
+describe("GitHub's pane lists the saved workspaces' repos the App can't reach", () => {
   it("gives each its next step; the links open only GitHub's own pages and nothing is written", async () => {
     const full = { administration: "write", contents: "write", metadata: "read", pull_requests: "write" };
     const kernel = await startWith(appConnector("connected", { permissions: full }));
-    fireEvent.click(screen.getByTestId(IDS.rowPolicy));
     const reach = await screen.findByTestId(IDS.reach);
     expect(reach.textContent).toContain("2 saved workspaces' repos the App can't reach");
     expect(reach.textContent).toContain("Studio never installs the App or changes it");
@@ -113,7 +112,6 @@ describe("Repo policy lists the saved workspaces' repos the App can't reach", ()
     expect(reachStepOf(UNREACHED[1] as UnreachedRepo, appConnector("connected", { app_public: true }))).toMatchObject({ kind: "other_account", appPublic: true });
     expect(reachStepOf(UNREACHED[1] as UnreachedRepo, appConnector("connected", { app_public: false }))).toMatchObject({ appPublic: false });
     const kernel = await startWith(appConnector("connected", { app_public: true }));
-    fireEvent.click(screen.getByTestId(IDS.rowPolicy));
     const reach = await screen.findByTestId(IDS.reach);
     const other = within(reach).getAllByTestId(IDS.reachItem)[1] as HTMLElement;
     expect(within(other).getByTestId(IDS.reachPublic).textContent).toContain("The App is public, so vendsy can install it");
@@ -128,7 +126,6 @@ describe("Repo policy lists the saved workspaces' repos the App can't reach", ()
 
   it("D177: a private App says so plainly, and keeps both steps", async () => {
     await startWith(appConnector("connected", { app_public: false }));
-    fireEvent.click(screen.getByTestId(IDS.rowPolicy));
     const reach = await screen.findByTestId(IDS.reach);
     const other = within(reach).getAllByTestId(IDS.reachItem)[1] as HTMLElement;
     expect(other.textContent).toContain("The App is private");
@@ -138,8 +135,7 @@ describe("Repo policy lists the saved workspaces' repos the App can't reach", ()
 
   it("shows nothing extra when every saved workspace is reached, or the kernel sends no unreached", async () => {
     await startWith(appConnector("connected"), "absent");
-    fireEvent.click(screen.getByTestId(IDS.rowPolicy));
-    await screen.findByTestId(IDS.policyEmpty);
+    await waitFor(() => expect(screen.getAllByTestId(IDS.policyCard).length).toBeGreaterThan(0));
     expect(screen.queryByTestId(IDS.reach)).toBeNull();
   });
 });
@@ -264,7 +260,7 @@ describe("Disconnect says the App stays on GitHub", () => {
     await startWith(appConnector("connected"));
     fireEvent.click(screen.getByTestId(IDS.disconnect));
     const words = await screen.findByTestId(IDS.appConfirm);
-    expect(words.textContent).toContain(`Disconnect only forgets the key: ${APP_SLUG} stays on GitHub, and Connect can reconnect it later instead of creating another App.`);
+    expect(words.textContent).toContain(`${APP_SLUG} stays on GitHub, and Connect can use it again later.`);
     expect(screen.getByTestId(IDS.appConfirmApps)).toBeTruthy();
   });
 });

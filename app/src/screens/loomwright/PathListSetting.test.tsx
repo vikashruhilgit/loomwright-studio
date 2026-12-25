@@ -10,7 +10,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { PathListKey, PathListView } from "../../api/contract";
 import { type FakeBridge, fakeBridge, ok } from "../../store/fake-bridge";
 import { refused } from "./test-fixtures";
-import { PathListSetting, entryProblem, linesOf, listProblem, listSourceWords } from "./PathListSetting";
+import { PathListSetting, entryProblem, linesOf, listProblem, listSourceWords, usePathListRead } from "./PathListSetting";
 
 afterEach(cleanup);
 
@@ -31,7 +31,12 @@ function kernel(key: PathListKey, first: PathListView): Fake {
   return fake;
 }
 
-const mount = (fake: FakeBridge, key: PathListKey) => render(<PathListSetting api={fake.bridge} workspace={5} pollMs={10_000} listKey={key} />);
+function Harness({ fake, listKey, merges }: { readonly fake: FakeBridge; readonly listKey: PathListKey; readonly merges?: boolean }) {
+  return <PathListSetting api={fake.bridge} workspace={5} polled={usePathListRead(fake.bridge, 5, 10_000, listKey)} listKey={listKey} merges={merges} />;
+}
+const mount = (fake: FakeBridge, key: PathListKey, merges?: boolean) => render(<Harness fake={fake} listKey={key} merges={merges} />);
+/** Opens the row's box; it opens by itself only while it holds unsaved text. */
+const open = async (key: PathListKey) => fireEvent.click(await screen.findByTestId(`${ID[key]}-edit`));
 const box = (key: PathListKey) => screen.getByTestId(`${ID[key]}-value`) as HTMLTextAreaElement;
 const saveButton = (key: PathListKey) => screen.getByTestId(`${ID[key]}-save`) as HTMLButtonElement;
 
@@ -39,14 +44,50 @@ describe("the risk path list", () => {
   it("unset: says Loomwright's built-in check, what still always waits, and fills in nothing", async () => {
     mount(kernel("risk_paths", available([], "default")), "risk_paths");
     expect((await screen.findByTestId("loomwright-settings-risk-source")).textContent).toBe("Not set: Loomwright's built-in check.");
-    expect(screen.getByTestId("loomwright-settings-risk-help").textContent).toMatch(/built-in check flags a PR that touches any skills\/, agents\/, commands\/ or hooks\/ path/);
-    expect(screen.getByTestId("loomwright-settings-risk-always").textContent).toMatch(/still waits for you: test and lint configs, guard scripts, hooks\.json, CI workflows/);
+    expect(screen.getByTestId("loomwright-settings-risk-help").textContent).toBe("With no list, Loomwright's own check decides which PRs wait for you.");
+    expect(screen.queryByTestId("loomwright-settings-risk-value")).toBeNull();
+    expect(screen.getByTestId("loomwright-settings-risk-edit").textContent).toBe("Add entries");
+    const about = document.getElementById(screen.getByTestId("loomwright-settings-risk-about").getAttribute("aria-controls") ?? "")?.textContent;
+    expect(about).toMatch(/flags changes to skills, agents, commands or hooks, words such as token, and changes over 400 lines/);
+    expect(about).toMatch(/Protected files always wait for you, whatever the list says: test and lint setups, guard scripts/);
+    expect(about).toContain("Only you can set this list. Wright and the Manager can only suggest one.");
+    expect(about).toContain("Loomwright keeps this for acme/widgets");
+    await open("risk_paths");
     expect(box("risk_paths").value).toBe("");
+    expect(screen.getByRole("textbox", { name: "One path per line" })).toBeTruthy();
     expect(screen.getByTestId("loomwright-settings-risk-example").textContent).toContain(".github/workflows/  hooks/  agents/  commands/  command-parts/  scripts/guard-*");
     expect(saveButton("risk_paths").disabled).toBe(true);
-    const about = document.getElementById(screen.getByTestId("loomwright-settings-risk-about").getAttribute("aria-controls") ?? "");
-    expect(about?.textContent).toContain("Loomwright refuses it from inside a run or lane");
-    expect(about?.textContent).toContain("Loomwright keeps this for acme/widgets");
+  });
+
+  it("closed: shows the first three entries and how many more, and opens on Edit", async () => {
+    mount(kernel("risk_paths", available(["hooks/", "agents/", "commands/", "a/", "b/"], "profile")), "risk_paths");
+    expect((await screen.findByTestId("loomwright-settings-risk-entries")).textContent).toBe("hooks/, agents/, commands/, and 2 more");
+    const edit = screen.getByTestId("loomwright-settings-risk-edit");
+    expect([edit.textContent, edit.getAttribute("aria-expanded")]).toEqual(["Edit 5 entries", "false"]);
+    fireEvent.click(edit);
+    expect([edit.textContent, edit.getAttribute("aria-expanded")]).toEqual(["Close", "true"]);
+    expect(box("risk_paths").value.split("\n")).toHaveLength(5);
+    fireEvent.click(edit);
+    expect(screen.queryByTestId("loomwright-settings-risk-value")).toBeNull();
+  });
+
+  it("stays open while it holds unsaved text, and Undo drops that text", async () => {
+    mount(kernel("risk_paths", available(["hooks/"], "profile")), "risk_paths");
+    await open("risk_paths");
+    fireEvent.change(box("risk_paths"), { target: { value: "hooks/\nagents/" } });
+    // No way to fold it away until it is saved or undone.
+    expect(screen.queryByTestId("loomwright-settings-risk-edit")).toBeNull();
+    fireEvent.click(screen.getByTestId("loomwright-settings-risk-undo"));
+    expect(screen.queryByTestId("loomwright-settings-risk-value")).toBeNull();
+    expect(screen.getByTestId("loomwright-settings-risk-entries").textContent).toBe("hooks/");
+  });
+
+  it("says it only matters when Loomwright merges, where the owner merges", async () => {
+    mount(kernel("risk_paths", available(["hooks/"], "profile")), "risk_paths", false);
+    expect((await screen.findByTestId("loomwright-settings-risk-help")).textContent).toBe("Only matters when Loomwright merges.");
+    cleanup();
+    mount(kernel("risk_paths", available(["hooks/"], "profile")), "risk_paths", true);
+    expect((await screen.findByTestId("loomwright-settings-risk-help")).textContent).toBe("A PR that changes one of these waits for you.");
   });
 
   it("saves the owner's list only on Save, one entry per line, then shows where it came from", async () => {
@@ -57,15 +98,15 @@ describe("the risk path list", () => {
       return ok({ ok: true, risk_paths: fake.state.view });
     });
     mount(fake, "risk_paths");
-    await screen.findByTestId("loomwright-settings-risk-value");
+    await open("risk_paths");
     fireEvent.change(box("risk_paths"), { target: { value: " hooks/ \n\nscripts/guard-*\n" } });
     expect(fake.state.sent).toEqual([]);
-    expect(screen.getByTestId("loomwright-settings-risk-unsaved").textContent).toBe("Not saved yet.");
+    expect(screen.getByTestId("loomwright-settings-risk-unsaved").textContent).toBe("Not saved yet. It counts from the next time Loomwright checks a PR, including PRs already waiting.");
     fireEvent.click(saveButton("risk_paths"));
     await waitFor(() => expect(screen.getByTestId("loomwright-settings-risk").getAttribute("data-count")).toBe("2"));
     expect(fake.state.sent).toEqual([{ value: ["hooks/", "scripts/guard-*"] }]);
     expect(screen.getByTestId("loomwright-settings-risk").getAttribute("data-source")).toBe("profile");
-    expect(screen.getByTestId("loomwright-settings-risk-saved").textContent).toBe("Saved by Loomwright. The merge gate uses it the next time it checks a PR.");
+    expect(screen.getByTestId("loomwright-settings-risk-saved").textContent).toBe("Saved. It counts from the next time Loomwright checks a PR, including PRs already waiting.");
     await waitFor(() => expect(screen.getByTestId("loomwright-settings-risk-source").textContent).toBe("Set for this repo: 2 entries."));
   });
 
@@ -76,7 +117,7 @@ describe("the risk path list", () => {
       return ok({ ok: true, risk_paths: fake.state.view });
     });
     mount(fake, "risk_paths");
-    await screen.findByTestId("loomwright-settings-risk-value");
+    await open("risk_paths");
     fireEvent.change(box("risk_paths"), { target: { value: "hooks/\n../secrets" } });
     expect(screen.getByTestId("loomwright-settings-risk-invalid").textContent).toMatch(/"\.\.\/secrets" starts with \/, has \/\/ or has a \. or \.\. part/);
     expect(saveButton("risk_paths").disabled).toBe(true);
@@ -87,7 +128,7 @@ describe("the risk path list", () => {
     const fake = kernel("risk_paths", available(["hooks/"], "profile"));
     fake.route(`PUT ${ROUTE.risk_paths}`, () => refused(409, "refused", "Loomwright didn't save it: automation_profile_refused owner_only"));
     mount(fake, "risk_paths");
-    await screen.findByTestId("loomwright-settings-risk-value");
+    await open("risk_paths");
     expect(box("risk_paths").value).toBe("hooks/");
     fireEvent.change(box("risk_paths"), { target: { value: "agents/" } });
     fireEvent.click(saveButton("risk_paths"));
@@ -100,17 +141,17 @@ describe("the append-only file list", () => {
   it("unset: says what an item does without a list; set: says it is the repo's own", async () => {
     mount(kernel("append_files", available([], "default")), "append_files");
     expect((await screen.findByTestId("loomwright-settings-append-source")).textContent).toBe("Not set: Loomwright's built-in check.");
-    expect(screen.getByTestId("loomwright-settings-append-help").textContent).toBe("Without a list, an item waits while any running lane lists a file it lists.");
-    expect(screen.getByTestId("loomwright-settings-append-always").textContent).toMatch(/Every other shared file still makes an item wait, and wave runs don't read this list/);
+    expect(screen.getByTestId("loomwright-settings-append-help").textContent).toBe("With no list, an item waits while a running lane lists the same file.");
+    expect(screen.getByTestId("loomwright-settings-append").textContent).toMatch(/Any other shared file still makes an item wait\..*It counts only while each lane opens its own PR/);
     cleanup();
     mount(kernel("append_files", available(["loomwright/capabilities.json"], "profile")), "append_files");
     expect((await screen.findByTestId("loomwright-settings-append-source")).textContent).toBe("Set for this repo: 1 entry.");
-    expect(screen.getByTestId("loomwright-settings-append-help").textContent).toMatch(/two items that share only these files can run side by side/);
+    expect(screen.getByTestId("loomwright-settings-append-help").textContent).toBe("Two items that share only these files can still run side by side.");
   });
 
   it("refuses a pattern: append_files takes exact files only", async () => {
     mount(kernel("append_files", available([], "default")), "append_files");
-    await screen.findByTestId("loomwright-settings-append-value");
+    await open("append_files");
     fireEvent.change(box("append_files"), { target: { value: "scripts/guard-*" } });
     expect(screen.getByTestId("loomwright-settings-append-invalid").textContent).toMatch(/no \* or \?/);
     expect(saveButton("append_files").disabled).toBe(true);

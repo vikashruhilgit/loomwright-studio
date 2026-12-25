@@ -15,5 +15,6 @@ so a retaken picture replaces the one in this folder.
 | Cleanup | `cleanup-*` |
 | Setup never checked, no janitor report | `not-known-*` |
 
-The settings keep the rows they had. The design they move to next is in
+Merging and lanes, and Manager and questions, were retaken with the second change's wording (D203); its own states are in
+[project-settings-choices](../project-settings-choices/README.md). The approved design is in
 [project-settings-mockup](../project-settings-mockup/README.md).

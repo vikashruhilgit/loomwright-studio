@@ -5,10 +5,10 @@ import { type ReactNode, useId } from "react";
 import type { LoomwrightReportState, LoomwrightSignalHit, LoomwrightSignalSeverity } from "../../api/contract";
 import { Badge, type BadgeTone } from "../../components/Badge/Badge";
 import { safe } from "../settings/model";
-import { type ReportView, linkArgs, noMatchWords, reportView } from "./model";
+import { type ReportView, linkArgs, noMatchWords, reportView, timeText } from "./model";
 import { actionLink } from "./route";
 import { Loading, LoadingLine, SkeletonLines, type SkeletonShape } from "../../components/Loader/Loader";
-import { replyProblem } from "./cockpit-api";
+import { type PolledRead, replyProblem } from "./cockpit-api";
 import type { Reply } from "../schedules/model";
 import { useKept } from "../../shell/navigation";
 
@@ -70,6 +70,16 @@ function AboutGlyph() {
   );
 }
 
+/** About beside a setting's title: a button that opens the text elsewhere in the row or card (`controls`). */
+export function AboutToggle({ open, controls, onToggle, testId }: { readonly open: boolean; readonly controls: string; readonly onToggle: () => void; readonly testId: string }) {
+  return (
+    <button type="button" className="loomwright-about-toggle" aria-expanded={open} aria-controls={controls} onClick={onToggle} data-testid={testId}>
+      <AboutGlyph />
+      About
+    </button>
+  );
+}
+
 /**
  * D139: one setting as one row, the same on every Loomwright settings list (This machine, a project's Settings).
  * Left: the title, with About beside it, and one short status line in plain words: what is in effect, where it comes
@@ -114,10 +124,7 @@ export function SettingRow({
         <div className="loomwright-setting-head">
           <h3 className="loomwright-setting-title">{title}</h3>
           {about === undefined ? null : (
-            <button type="button" className="loomwright-about-toggle" aria-expanded={open} aria-controls={aboutId} onClick={() => setOpen((o) => !o)} data-testid={`${testId}-about`}>
-              <AboutGlyph />
-              About
-            </button>
+            <AboutToggle open={open} controls={aboutId} onToggle={() => setOpen((o) => !o)} testId={`${testId}-about`} />
           )}
         </div>
         {status}
@@ -152,7 +159,7 @@ export function SettingPanel({ title, note, testId, children }: { readonly title
   );
 }
 
-/** D139: a titled list of setting rows on one surface: "This machine" on the overview, "This project" in Settings. */
+/** D139: a titled list of setting rows on one surface: "This machine" on the overview, a group of rows in Settings. */
 export function SettingList({ title, note, testId, children }: { readonly title: string; readonly note?: string; readonly testId: string; readonly children: ReactNode }) {
   const headId = useId();
   return (
@@ -165,6 +172,71 @@ export function SettingList({ title, note, testId, children }: { readonly title:
       </header>
       <div className="loomwright-machine-list">{children}</div>
     </section>
+  );
+}
+
+/** D203: one of the choices a `ChoiceList` shows: its name and one line on what it means. */
+export interface Choice<V extends string> {
+  readonly value: V;
+  readonly title: string;
+  readonly detail: string;
+}
+
+/** D203: a choice that matters too much for a picker: every option in full view, one line each on what it means. */
+export function ChoiceList<V extends string>({ labelledBy, choices, value, disabled, onPick, testId }: { readonly labelledBy: string; readonly choices: readonly Choice<V>[]; readonly value: V; readonly disabled: boolean; readonly onPick: (next: V) => void; readonly testId: string }) {
+  const name = useId();
+  return (
+    <div className="loomwright-choices" role="radiogroup" aria-labelledby={labelledBy} data-testid={testId}>
+      {choices.map((c) => (
+        <label key={c.value} className="loomwright-choice">
+          <input type="radio" name={name} value={c.value} checked={value === c.value} disabled={disabled} onChange={() => onPick(c.value)} data-testid={`${testId}-${c.value}`} />
+          <span>
+            <span className="loomwright-choice-title">{c.title}</span> <span className="loomwright-quiet">{c.detail}</span>
+          </span>
+        </label>
+      ))}
+    </div>
+  );
+}
+
+/** What a setting's card or row needs from its read to say where the value stands. */
+export type ReadStand = Pick<PolledRead<unknown>, "read" | "reload" | "lastOkAt">;
+
+/** D203: what a setting row says with no value: never a default, and never that nothing is set. */
+export const ROW_READING = "Reading this setting…";
+export const ROW_UNREAD = "Can't read this setting. What Loomwright will do is not known here.";
+
+/** D203: a setting with no value yet: reading, or `failed` with the reason and a way to read it again. */
+export function Unread({ testId, polled, reading, failed, route, shape, count }: { readonly testId: string; readonly polled: ReadStand; readonly reading: string; readonly failed: string; readonly route: string; readonly shape?: SkeletonShape; readonly count?: number }) {
+  const { latest } = polled.read;
+  if (latest === undefined || latest.kind === "ok") return <ReadNote testId={testId} latest={undefined} reading={reading} failed={failed} route={route} shape={shape} count={count} />;
+  // The kernel's own words where it gave any; the address and code only when there is nothing else to say.
+  const said = latest.kind === "refused" ? latest.message : null;
+  return (
+    <p className="loomwright-note" role="status" data-testid={testId} data-read="failed">
+      {`${failed} (${said === null || said === undefined || said === "" ? replyProblem(route, latest) : safe(said)}) `}
+      <TryAgain polled={polled} />
+    </p>
+  );
+}
+
+/** D203: the value on show is from an earlier read and the newest one failed: when it was read, and a way to read it again. */
+export function OldRead({ testId, polled, words = "It may have changed since." }: { readonly testId: string; readonly polled: ReadStand; readonly words?: string }) {
+  const { latest, lastOk } = polled.read;
+  if (lastOk === undefined || polled.lastOkAt === undefined || latest === undefined || latest.kind === "ok") return null;
+  return (
+    <p className="loomwright-note" role="status" data-testid={testId} data-read="old">
+      {`Read at ${timeText(new Date(polled.lastOkAt).toISOString()).slice(0, 5)}. ${words} `}
+      <TryAgain polled={polled} />
+    </p>
+  );
+}
+
+function TryAgain({ polled }: { readonly polled: ReadStand }) {
+  return (
+    <button type="button" className="loomwright-inline-action" onClick={polled.reload}>
+      Try again
+    </button>
   );
 }
 

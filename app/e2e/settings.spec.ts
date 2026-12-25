@@ -82,9 +82,15 @@ test.afterEach(async () => {
 const byId = (page: Page, id: string): Locator => page.getByTestId(id);
 const switchNamed = (page: Page, name: string): Locator => page.getByRole("switch", { name });
 
-/** One settings pane is on screen. A bare `#/settings` opens Account. */
-async function showPane(page: Page, name: "Account" | "This Mac" | "Kernel" | "Threads" | "Workspaces" | "Away"): Promise<void> {
+/** One settings pane is on screen. A bare `#/settings` opens AI providers. */
+async function showPane(page: Page, name: "AI providers" | "This Mac" | "Kernel" | "Threads" | "Workspaces" | "Away"): Promise<void> {
   await page.getByRole("navigation", { name: "Settings" }).getByRole("button", { name }).click();
+}
+
+/** Claude's Details: the account's facts and the token's commands. Open by themselves when the token needs the owner. */
+async function openDetails(page: Page): Promise<void> {
+  await page.getByRole("button", { name: "Details: Claude", exact: true }).click();
+  await expect(byId(page, IDS.auth)).toBeVisible();
 }
 
 // ---- The fake OS and the preferences file, as the main process wrote them ----------------------------------------------
@@ -141,7 +147,7 @@ async function open(fx: SettingsFixture, options: OpenOptions = {}): Promise<Pag
 async function openPopulated(options: SettingsFixtureOptions = {}): Promise<{ readonly fx: SettingsFixture; readonly page: Page }> {
   const fx = settingsFixture(options);
   const page = await open(fx);
-  await expect(byId(page, IDS.auth)).toBeVisible();
+  await openDetails(page);
   await expect(byId(page, IDS.login)).toBeEnabled();
   return { fx, page };
 }
@@ -300,7 +306,7 @@ test("the waiting state (expiring): an attention band naming the days, a renew s
   await screenshots(page, "waiting", testInfo);
 });
 
-test("the loading state: skeleton rows for the auth provider and the kernel, the app's own settings already there, then the screen", async ({}, testInfo) => {
+test("the loading state: skeleton rows for how Claude is paid for and the kernel, the app's own settings already there, then the screen", async ({}, testInfo) => {
   const fx = settingsFixture();
   fx.holdSettings();
   const page = await open(fx);
@@ -313,10 +319,10 @@ test("the loading state: skeleton rows for the auth provider and the kernel, the
   // The app's own settings do not wait for the kernel.
   await showPane(page, "This Mac");
   await expect(byId(page, IDS.login)).toBeEnabled();
-  await showPane(page, "Account");
+  await showPane(page, "AI providers");
   await screenshots(page, "loading", testInfo);
   fx.releaseSettings();
-  await expect(byId(page, IDS.auth)).toBeVisible();
+  await openDetails(page);
   await expect(loading).toHaveCount(0);
 });
 
@@ -327,7 +333,7 @@ test("the error state: a route-failure card that names the settings request and 
   const card = byId(page, IDS.error);
   await expect(card).toBeVisible();
   await expect(card).toHaveAttribute("role", "alert");
-  await expect(card.getByRole("heading", { level: 3 })).toHaveText("Couldn't load the auth provider");
+  await expect(card.getByRole("heading", { level: 3 })).toHaveText("Couldn't load how Claude is paid for");
   await expect(card).toContainText("settings request failed (500)");
   await expect(byId(page, IDS.errorDetail)).toHaveText("GET /settings · 500 · store_unreadable");
   await expect(page.getByTestId("kernel-unreachable-band")).toHaveCount(0);
@@ -338,7 +344,7 @@ test("the error state: a route-failure card that names the settings request and 
   await screenshots(page, "error", testInfo);
   fx.failSettings(false);
   await byId(page, IDS.retry).click();
-  await expect(byId(page, IDS.auth)).toBeVisible();
+  await openDetails(page);
   await expect(card).toHaveCount(0);
 });
 
@@ -502,7 +508,7 @@ test("AC7: when the kernel stops the shared band shows over the last data, 'last
   await byId(page, IDS.themeDark).click();
   await expect(byId(page, IDS.themeDark)).toHaveAttribute("aria-pressed", "true");
   expect(osCalls()?.calls.filter((c) => c.op === "reveal"), "a disabled Reveal opened nothing").toEqual([]);
-  await showPane(page, "Account");
+  await showPane(page, "AI providers");
   await screenshots(page, "unreachable", testInfo);
 
   // Leave Settings and come back while the kernel is still down: a new mount that starts from the last data, never 'Status unknown'.
@@ -514,7 +520,7 @@ test("AC7: when the kernel stops the shared band shows over the last data, 'last
   await page.evaluate(() => {
     window.location.hash = "#/settings";
   });
-  await expect(byId(page, IDS.auth)).toBeVisible();
+  await openDetails(page);
   await expect(byId(page, IDS.unknown), "a remount while the kernel is down is not 'Status unknown'").toHaveCount(0);
   await expect(byId(page, IDS.error)).toHaveCount(0);
   await expect(byId(page, SUBTITLE)).toHaveText("last known");
@@ -599,7 +605,7 @@ test("item 18 AC4: an account equal to the provider's id reads 'personal subscri
     return answer.status !== 200 ? answer : { ...answer, body: { ...body, provider: { ...body.provider, account: body.provider.id } } };
   };
   const page = await open(fx);
-  await expect(byId(page, IDS.auth)).toBeVisible();
+  await openDetails(page);
   expect(await textOf(page, IDS.provider)).toBe("subscription-token");
   expect(await textOf(page, IDS.account)).toBe("personal subscription");
 });
@@ -608,12 +614,12 @@ test("the window never scrolls: Settings scrolls inside its pane, and an absolut
   // Live 2026-11-19: the Workspaces section's screen-reader live region (`position: absolute`) took the document as its
   // containing block, so the document grew to its foot and the wheel scrolled the whole window past the content.
   const page = await open(settingsFixture());
-  await expect(byId(page, IDS.auth)).toBeVisible();
+  await openDetails(page);
   await expect(byId(page, "settings-workspaces-live")).toBeAttached();
   const doc = () => page.evaluate(() => ({ scrollHeight: document.scrollingElement!.scrollHeight, clientHeight: document.scrollingElement!.clientHeight, scrollTop: document.scrollingElement!.scrollTop }));
   const at = await doc();
   expect(at.scrollHeight, "the document is no taller than the window").toBe(at.clientHeight);
-  // Account fits the default window. A short window is what makes the pane overflow, so the wheel has a scroller to move.
+  // A tall window may hold the whole page. A short window is what makes the pane overflow, so the wheel has a scroller to move.
   await app?.evaluate(({ BrowserWindow }) => {
     BrowserWindow.getAllWindows()[0]?.setContentSize(1180, 360);
   });
@@ -785,7 +791,7 @@ test("AC9: an auth_ event with a changed view updates the screen with no reload,
   );
   const before = await boxes(page, IDS.row);
   expect(before, "the provider's six rows and the kernel's three are in the document").toHaveLength(9);
-  expect(before.filter((b) => b !== null), "the account pane's six rows are the ones on screen").toHaveLength(6);
+  expect(before.filter((b) => b !== null), "the AI providers pane's six rows are the ones on screen").toHaveLength(6);
   const readsBefore = fx.reads();
 
   fx.update({ data_dir: "/Users/owner/.loomwright-studio-new", notifier: "terminal-notifier", loomwright: { status: "ok", install_path: "/Users/owner/.claude/plugins/loomwright-next", plugin_version: "17.23.0", contract_schema_version: 1, host_switch: true } });
@@ -829,7 +835,7 @@ test("AC10: every switch, button, group and status has an accessible name, the s
   await expect(root.getByRole("switch", { name: "Away pause is off" })).toHaveCount(1);
   // Each pane shows its own section. Threads and Workspaces have their own specs.
   for (const [pane, region] of [
-    ["Account", "Auth provider"],
+    ["AI providers", "AIs on this Mac"],
     ["Kernel", "Kernel"],
     ["This Mac", "This app"],
     ["Threads", "Threads"],
@@ -839,12 +845,12 @@ test("AC10: every switch, button, group and status has an accessible name, the s
     await showPane(page, pane);
     await expect(root.getByRole("region", { name: region }), region).toBeVisible();
   }
-  await showPane(page, "Account");
+  await showPane(page, "AI providers");
   await expect(root.getByRole("region", { name: "Change it in your terminal" })).toBeVisible();
-  await expect(root.getByRole("heading", { level: 2 })).toHaveText(["Auth provider", "Change it in your terminal"]);
+  await expect(root.getByRole("heading", { level: 2 })).toHaveText(["AIs on this Mac", "Which AI does each step"]);
   await showPane(page, "Kernel");
   await expect(root.getByRole("button", { name: "Reveal in Finder" })).toBeVisible();
-  await showPane(page, "Account");
+  await showPane(page, "AI providers");
   for (const command of COMMANDS) await expect(root.getByRole("button", { name: `Copy command: ${command}` })).toHaveCount(1);
   for (const button of await root.getByRole("button").all()) await expect(button).toHaveAccessibleName(/\S/);
   // Every status dot has its word beside it: the dot is hidden from assistive tech, the word is the signal.

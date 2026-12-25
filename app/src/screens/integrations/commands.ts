@@ -21,7 +21,7 @@
 //   Connect Jira / Connect ClickUp / Connect Slack
 //                           (phase 8) disabled only while the kernel is unreachable; they select the connector and press
 //                           its Connect, the same handler as the pane's button (a connected one just shows its pane)
-//   Open repo policy        (phase 8) disabled while the kernel is unreachable; shows the repo policy cards
+//   Choose who approves a merge  disabled while the kernel is unreachable; shows GitHub's repos and each one's rule
 import { useEffect, useRef } from "react";
 import type { Command, CommandRegistry } from "../../commands/registry";
 
@@ -45,8 +45,8 @@ export interface IntegrationsCommandHandlers {
   readonly connectClickup: () => void;
   /** The Slack pane, and its one-click Connect when Slack is not connected (D76: the build carries the app's client ID). */
   readonly connectSlack: () => void;
-  /** The repo policy pane. */
-  readonly repoPolicy: () => void;
+  /** GitHub's repos and who approves a merge in each. */
+  readonly mergeRules: () => void;
 }
 
 /** What decides `enabled`, read at the moment the palette asks. */
@@ -131,12 +131,12 @@ export function integrationsCommands(flags: () => IntegrationsCommandFlags, hand
       run: () => handlers().connectSlack(),
     },
     {
-      id: "integrations.repo-policy",
-      title: "Open repo policy",
+      id: "integrations.merge-rules",
+      title: "Choose who approves a merge",
       group: INTEGRATIONS_GROUP,
-      keywords: ["merge", "protection", "reviews", "solo", "repos", "github"],
+      keywords: ["repo policy", "merge", "protection", "reviews", "solo", "repos", "github"],
       enabled: () => !flags().offline,
-      run: () => handlers().repoPolicy(),
+      run: () => handlers().mergeRules(),
     },
   ];
 }

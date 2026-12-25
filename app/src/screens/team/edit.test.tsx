@@ -111,6 +111,13 @@ describe("the Edit form (D198)", () => {
     expect(saves(s)).toEqual([{ version: "v1", changes: { effort: "high", limits: { tokens_per_day: 200000 } } }]);
   });
 
+  it("says under the Model menu why no other AI is there, with the way to AI providers (D210)", async () => {
+    await openEdit();
+    const model = within(await screen.findByRole("form", { name: "Edit Mason" })).getByRole("group", { name: "Model" });
+    expect(model.textContent).toContain("Crew run on Claude only.");
+    expect(within(model).getByRole("link", { name: "See AI providers" }).getAttribute("href")).toBe("#/settings/ai-providers");
+  });
+
   it("asks before it gives more, in the kernel's words, and saves only with the kernel's confirm", async () => {
     const s = await openEdit();
     s.fake.route("POST /agents/:id/edit", (req) =>

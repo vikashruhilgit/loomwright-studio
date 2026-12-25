@@ -71,6 +71,8 @@ export const PHASE_7_EXIT_ROUTE_KEYS = [
   // Settings, and the data directory Memory prints; each crew member's detail for Settings → Threads (phase 8 item 17c);
   // the saved workspaces Settings → Workspaces lists (phase 8 item 18c); the away setting Settings → Away reads (D51).
   "GET /settings",
+  "GET /detect",
+  "GET /detect/sign-ins",
   "GET /agents/:id",
   "GET /workspaces",
   "GET /away",
@@ -109,6 +111,8 @@ export const PHASE_7_EXIT_ROUTE_KEYS = [
   "POST /connectors/github/disconnect",
   "POST /connectors/github/app/setup",
   "POST /connectors/github/app/setup/cancel",
+  // D205: GitHub's pane reads each repo's merge rule when it opens.
+  "GET /repos/policy",
   // D77: the Telegram row and pane read these on mount.
   "GET /gateway",
   "GET /gateway/telegram",
@@ -208,6 +212,9 @@ export function phase7ExitFixture(init: Phase7ExitInit = {}): Phase7ExitFixture 
     "GET /events/tail": () => ({ status: 200, body: { events: [] } satisfies EventsResponse }),
     "GET /health/summary": () => ({ status: 200, body: { summary: { at: "2026-12-10T00:00:00.000Z", load1: null, cpus: 8, swap_used_mb: null, pressure: null, warnings: [] } } satisfies HealthSummaryResponse }),
     "GET /settings": g("GET /settings"),
+    // Settings › AI providers looks at this Mac and at the two sign-ins when it opens (D201).
+    "GET /detect": g("GET /detect"),
+    "GET /detect/sign-ins": g("GET /detect/sign-ins"),
     "GET /agents/:id": g("GET /agents/:id"),
     "GET /workspaces": g("GET /workspaces"),
     "GET /away": g("GET /away"),
@@ -241,6 +248,7 @@ export function phase7ExitFixture(init: Phase7ExitInit = {}): Phase7ExitFixture 
     // Integrations.
     "GET /connectors": i("GET /connectors"),
     "GET /connectors/github/repos": i("GET /connectors/github/repos"),
+    "GET /repos/policy": i("GET /repos/policy"),
     "POST /connectors/github/token": i("POST /connectors/github/token"),
     "POST /connectors/github/disconnect": i("POST /connectors/github/disconnect"),
     "POST /connectors/github/app/setup": i("POST /connectors/github/app/setup"),

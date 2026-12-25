@@ -1,6 +1,6 @@
 # Integrations redesign mockup: review, structure and build plan
 
-Status: approved by the owner on 2026-12-25 with its three choices (D205). Build steps 1 (kernel) and 2 (the list, the first-time page, the Slack, ClickUp and Jira tick boxes, the "LW Studio" words) are done; step 3 (GitHub, Telegram) is not. Mockup: `docs/design/mockups/integrations-redesign.html` (one file; its token block is `app/src/styles/tokens.css`, its buttons and avatars are the app's own), private artifact https://claude.ai/artifact/DKmHZJSBEGtAV7LDyBZeiK. Situations open by hash: `#none`, `#some`, `#partly`, `#many`, `#off`, `#broken`, `#soon`, `#first`, `#failed`, `#kernel`.
+Status: approved by the owner on 2026-12-25 with its three choices (D205). All three build steps are done: 1 (kernel), 2 (the list, the first-time page, the Slack, ClickUp and Jira tick boxes, the "LW Studio" words) and 3 (GitHub, Telegram). Mockup: `docs/design/mockups/integrations-redesign.html` (one file; its token block is `app/src/styles/tokens.css`, its buttons and avatars are the app's own), private artifact https://claude.ai/artifact/DKmHZJSBEGtAV7LDyBZeiK. Situations open by hash: `#none`, `#some`, `#partly`, `#many`, `#off`, `#broken`, `#soon`, `#first`, `#failed`, `#kernel`.
 
 ## What the kernel did before the build (main at 175bb5b6)
 

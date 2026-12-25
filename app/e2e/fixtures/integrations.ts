@@ -79,6 +79,8 @@ import type {
   RepoPolicy,
   RepoPolicySetBody,
   RosterEntry,
+  TelegramPairResponse,
+  TelegramResponse,
 } from "../../src/api/contract";
 import type { FixtureAnswer, FixtureKernel, FixtureKernelOptions, FixtureRequest } from "../fixture-kernel";
 import { cannedGateway, cannedTelegram } from "../fixture-kernel";
@@ -214,6 +216,10 @@ export interface IntegrationsFixtureOptions {
   readonly roster?: readonly RosterEntry[];
   /** Tools every connected MCP kind also offers that no group names. */
   readonly otherTools?: readonly string[];
+  /** How Telegram stands from the start (default: no bot). */
+  readonly telegram?: Partial<TelegramResponse["telegram"]>;
+  /** Whether questions go to the phone (default: they do not). */
+  readonly remote?: boolean;
 }
 
 export interface IntegrationsFixture {
@@ -458,7 +464,7 @@ export function integrationsFixture(options: IntegrationsFixtureOptions = {}): I
   let roster: readonly RosterEntry[] = options.roster ?? rosterOf(options.masonTools);
   const grantSets: { id: string; body: unknown }[] = [];
   let refuseGrant = false;
-  /** One kind's grant as the ticks write it (`slack:<tool>[,<tool>...]` or `slack:none`). */
+  /** One kind's grant as the page writes it: `slack:<tool>[,<tool>...]` or `slack:none`, and GitHub's level as `github`, `github:write` or `github:none`. */
   const setGrant = (req: FixtureRequest): FixtureAnswer => {
     const id = req.params.id ?? "";
     grantSets.push({ id, body: req.body });
@@ -467,13 +473,14 @@ export function integrationsFixture(options: IntegrationsFixtureOptions = {}): I
       return { status: 500, body: { error: "settings_write_failed", message: "the settings file could not be written" } };
     }
     const value = String((req.body as { readonly value?: unknown }).value);
-    const at = value.indexOf(":");
-    const kind = value.slice(0, at);
-    const tools = value.slice(at + 1) === "none" ? [] : value.slice(at + 1).split(",");
-    roster = roster.map((agent) => (agent.id === id ? { ...agent, connector_grants: { ...agent.connector_grants, [kind]: tools } } : agent));
+    const [kind = "", rest = "read"] = value.split(":");
+    const { [kind]: _before, ...others } = (roster.find((agent) => agent.id === id)?.connector_grants ?? {}) as Record<string, unknown>;
+    const grant = rest === "none" ? {} : { [kind]: kind === "github" ? rest : rest.split(",") };
+    roster = roster.map((agent) => (agent.id === id ? { ...agent, connector_grants: { ...others, ...grant } as RosterEntry["connector_grants"] } : agent));
     kernel?.appendEvent(event("agent_settings_set", { agent_id: id, field: "connectors" }));
     return { status: 200, body: { agent: roster.find((agent) => agent.id === id) } };
   };
+  const telegram: TelegramResponse["telegram"] = { ...cannedTelegram().telegram, ...options.telegram };
   const mcpKindOf = (req: FixtureRequest): AnyMcpKind | undefined => ALL_MCP_KINDS.find((kind) => kind === req.params.kind);
   const unknownKind: FixtureAnswer = { status: 404, body: { error: "unknown_connector" } };
   /** `owner/name` of a policy route's params. */
@@ -601,8 +608,12 @@ export function integrationsFixture(options: IntegrationsFixtureOptions = {}): I
       routes: {
         "GET /agents": () => ({ status: 200, body: { agents: roster } }),
         "POST /agents/:id/set": setGrant,
-        "GET /gateway": () => ({ status: 200, body: cannedGateway() }),
-        "GET /gateway/telegram": () => ({ status: 200, body: cannedTelegram() }),
+        "GET /gateway": () => ({ status: 200, body: { ...cannedGateway(), settings: { ...cannedGateway().settings, remote: options.remote === true } } }),
+        "GET /gateway/telegram": () => ({ status: 200, body: { telegram } }),
+        "POST /gateway/telegram/pair": () => ({
+          status: 200,
+          body: { telegram, pairing: { code: "E2E-PAIR-CODE", link: "https://t.me/studio_fixture_bot?start=E2E-PAIR-CODE", expires_at: new Date(Date.now() + 10 * 60_000).toISOString() } } satisfies TelegramPairResponse,
+        }),
         // Mason's detail only, and only for the kinds he is given tools of; every other crew member is a 404 (unknown, as before phase 8).
         "GET /agents/:id": ({ params }) => (params.id === "mason" ? { status: 200, body: masonDetail(options.masonTools) } : { status: 404, body: { error: "unknown_agent" } }),
         "GET /connectors": async () => {

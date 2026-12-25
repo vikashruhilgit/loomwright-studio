@@ -494,3 +494,8 @@ export function useGoneAfterReturn(state: "reading" | "here" | "gone", goUp: () 
     if (state === "gone" && navigation.arrival === "return") run.current();
   });
 }
+
+/** Whether any of these drafts is held: for a mark that says a page out of view has changes not saved. */
+export function useAnyDraft(keys: readonly string[]): boolean {
+  return useSyncExternalStore(drafts.subscribe, () => keys.some((key) => drafts.has(key)));
+}

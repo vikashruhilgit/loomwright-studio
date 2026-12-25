@@ -117,7 +117,7 @@ import type { DueWorkContext, EventSessions, LoomwrightInstallSettings } from ".
 import { resolveLoomwrightInstall } from "../loomwright/active-install.js";
 import { PAGE_RUN_COMMAND, cockpitActionsOf, cockpitModesOf, continueRelayedCockpitRuns, endSignalEpisode, getCockpitRun, joinRetriesDue, reconcileCockpitRuns, setCockpitMode, settleCockpitApprovals, startCockpitAction, stopCockpitRun } from "../loomwright/actions.js";
 import { managerStatus, offerManagerSetup, projectManager, setProjectManager } from "../loomwright/project-crew.js";
-import { managerAnswers, managerSuggestions, readGateCatalog, setQuestionSettings, settingsView } from "../automate/question-routing.js";
+import { MANAGER_ANSWERS_MAX, managerAnswersPage, managerSuggestions, readGateCatalog, setQuestionSettings, settingsView } from "../automate/question-routing.js";
 import { setHealthExecutors } from "../automate/health-propose.js";
 import { holdReleaseWith, realProcessDeps } from "../loomwright/health-executors.js";
 import { machineWatchView, setMachineWatch } from "../automate/machine-watch.js";
@@ -1025,11 +1025,19 @@ const setHelpHoldRoute = withEngine((_engine, req) => {
   return { status: 200, body: settingsView(req.store, ws.id, readGateCatalog()) };
 });
 
-/** lq3 (D57): every answer the project's Manager gave, newest first (question, answer, citations, run, time); lq5: and its "run next" suggestions, newest per queued run. */
+/**
+ * lq3 (D57): the answers the project's Manager gave, newest first (question, answer, citations, run, time), a page of
+ * them with the count of all (D203: `limit`, 1 to 100 and 100 when absent; `before`, an answer's id); lq5: and its "run
+ * next" suggestions, newest per queued run.
+ */
 const managerAnswersRoute = withEngine((_engine, req) => {
   const ws = workspaceParam(req);
   if (isResponse(ws)) return ws;
-  return { status: 200, body: { workspace_id: ws.id, answers: managerAnswers(req.store, ws.id), suggestions: managerSuggestions(req.store, ws.id) } };
+  const limit = queryInt(req.query.limit, MANAGER_ANSWERS_MAX, 1, MANAGER_ANSWERS_MAX);
+  const before = req.query.before ?? "";
+  if (limit === undefined || (before !== "" && !POSITIVE_INT.test(before))) return refusal("invalid_input", `limit must be a whole number from 1 to ${MANAGER_ANSWERS_MAX}, and before an answer's id`);
+  const page = managerAnswersPage(req.store, ws.id, { limit, ...(before === "" ? {} : { before: Number(before) }) });
+  return { status: 200, body: { workspace_id: ws.id, ...page, suggestions: managerSuggestions(req.store, ws.id) } };
 });
 
 /** D70: the one Studio-wide "Watch this machine" switch, its watcher's grant, the owner's rule and the latest crossing. */

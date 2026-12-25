@@ -64,7 +64,10 @@ import type { CockpitStatus } from "./cockpit-contract.js";
 import { readLoomwrightContract } from "./contract.js";
 import { PIN_HASHES, effectsOf, isExactCockpitPin, resolveInstallCockpit } from "./pin-adoption.js";
 import type { CatchUpEffects, PinHashes } from "./pin-adoption.js";
+import { RUNS, isNewerRelease } from "./update-state.js";
 import { VERSION_NOTES_DIR, VERSION_NOTE_SOURCE, safeVersionComponent } from "./version-note.js";
+
+export { currentUpdateRun, isNewerRelease } from "./update-state.js";
 
 /** The marketplace the update refreshes. A constant: never taken from a request. */
 export const UPDATE_MARKETPLACE = "atelier";
@@ -502,8 +505,6 @@ export interface PluginUpdateDeps {
   readonly pinHashes?: PinHashes;
 }
 
-const RUNS = new WeakMap<Store, UpdateRun>();
-
 const displayCommand = (args: readonly string[]): string => ["claude", ...args].join(" ");
 
 /** The two commands as the page shows them. */
@@ -668,11 +669,6 @@ export function isPluginUpdateStart(method: string | undefined, path: string): b
 /** The owner-only paths (`isPluginUpdateStart`): exact, never a prefix. */
 const OWNER_UPDATE_PATHS: readonly string[] = ["/loomwright/plugin-update", "/loomwright/plugin-update/unattended", "/loomwright/plugin-update/hold", "/loomwright/plugin-update/hold/cancel", "/loomwright/plugin-update/hold/stop"];
 
-/** The current or last update's record (in memory), or null: D93's hold reads how the update it started ended. */
-export function currentUpdateRun(store: Store): UpdateRun | null {
-  return RUNS.get(store) ?? null;
-}
-
 /** Tests only: forget `store`'s update record. */
 export function resetPluginUpdateForTests(store: Store): void {
   RUNS.delete(store);
@@ -729,21 +725,6 @@ export function setUnattendedUpdate(store: Store, enabled: boolean, now: Date): 
 export function parseUnattendedBody(body: unknown): { readonly ok: true; readonly enabled: boolean } | { readonly ok: false; readonly message: string } {
   if (!isObject(body) || Object.keys(body).length !== 1 || typeof body.enabled !== "boolean") return { ok: false, message: "the body is exactly {enabled: true | false}" };
   return { ok: true, enabled: body.enabled };
-}
-
-const RELEASE = /^(\d{1,15})\.(\d{1,15})\.(\d{1,15})$/;
-
-/** Whether `to` is a higher `MAJOR.MINOR.PATCH` than `from`. Anything else (a pre-release, an unreadable text) is never newer. */
-export function isNewerRelease(from: string, to: string): boolean {
-  const a = RELEASE.exec(from);
-  const b = RELEASE.exec(to);
-  if (a === null || b === null) return false;
-  for (let i = 1; i <= 3; i++) {
-    const x = Number(a[i]);
-    const y = Number(b[i]);
-    if (x !== y) return y > x;
-  }
-  return false;
 }
 
 /** An unattended start's deps: the update's, plus whether the owner paused the kernel. */

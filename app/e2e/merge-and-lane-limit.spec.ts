@@ -115,27 +115,27 @@ async function screenshots(page: Page, name: string, testInfo: TestInfo, target:
   }
 }
 
-test("Merging and lanes: Merging is the project's merge setting in the owner's words; Save sends exactly the owner's PUT", async ({}, testInfo) => {
+test("Merging and lanes: who merges a PR is three choices in full view; a pick says what it means, and Save sends exactly the owner's PUT", async ({}, testInfo) => {
   const s: State = { merge: "ask", mergeSource: "default", lanes: null, puts: [] };
   const page = await open(s, "#/loomwright/1/run-settings");
   const form = page.getByTestId("loomwright-settings-merge");
   await expect(form).toHaveAttribute("data-value", "ask");
-  await expect(form.getByTestId("loomwright-settings-merge-now")).toContainText("Studio itself never merges. Loomwright's default.");
-  await expect(page.getByTestId("loomwright-run-settings")).not.toContainText("not set up in Studio yet");
-  const pick = form.getByTestId("loomwright-settings-merge-value");
-  // D139: the picker names each choice shortly; its full words are its tooltip (and in About).
-  await expect(pick.locator("option")).toHaveText(["Merge when green", "I merge by hand", "Park ready for me"]);
-  await expect(pick.locator("option").nth(0)).toHaveAttribute("title", "Merge automatically when everything is green");
-  await expect(pick.locator("option").nth(2)).toHaveAttribute("title", "Park each PR ready for me (Loomwright's default)");
-  await expect(form.getByTestId("loomwright-settings-merge-save")).toBeDisabled();
-  await expect(form.getByTestId("loomwright-settings-merge-save")).toBeHidden();
-  await pick.selectOption("auto");
+  const group = form.getByRole("radiogroup", { name: "Who merges a PR" });
+  await expect(group.getByRole("radio")).toHaveCount(3);
+  await expect(group.getByRole("radio", { name: "Loomwright gets each PR ready and I merge it" })).toBeChecked();
+  await expect(form.getByTestId("loomwright-settings-merge-waits")).toContainText("Every PR. Loomwright stops when it is ready and tells you.");
+  await expect(form.getByTestId("loomwright-settings-merge-save")).toHaveCount(0);
+  await group.getByRole("radio", { name: "Loomwright merges when everything is green" }).check();
+  // What it will merge, and what still waits, is in view before Save.
+  await expect(form.getByTestId("loomwright-settings-merge-itself")).toContainText("Only when Loomwright's whole merge check passes.");
+  await expect(form.getByTestId("loomwright-settings-merge-waits")).toContainText("Any PR where one check fails or can't be read");
   await expect(form.getByTestId("loomwright-settings-merge-unsaved")).toBeVisible();
+  await expect(page.getByRole("navigation", { name: "Settings" }).getByRole("link", { name: "Merging and lanes Unsaved" })).toBeVisible();
   expect(s.puts).toEqual([]);
   await screenshots(page, "merge-unsaved", testInfo, "loomwright-settings-merge");
   await form.getByTestId("loomwright-settings-merge-save").click();
   await expect(form).toHaveAttribute("data-value", "auto");
-  await expect(form.getByTestId("loomwright-settings-merge-saved")).toContainText("Saved by Loomwright");
+  await expect(form.getByTestId("loomwright-settings-merge-saved")).toContainText("Saved. An ordinary run follows it from its next item");
   expect(s.puts).toEqual([["/loomwright/workspaces/1/merge-mode", { value: "auto" }]]);
 });
 

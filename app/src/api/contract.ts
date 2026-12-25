@@ -2770,7 +2770,7 @@ export interface ContractRouteMap {
   "GET /loomwright/workspaces/:id/manager/questions": Route<NoQuery, undefined, ProjectQuestionSettingsResponse>;
   "PUT /loomwright/workspaces/:id/manager/questions": Route<NoQuery, ProjectQuestionSettingsBody, ProjectQuestionSettingsResponse>;
   "PUT /loomwright/workspaces/:id/manager/help-hold": Route<NoQuery, { readonly minutes: number }, ProjectQuestionSettingsResponse>;
-  "GET /loomwright/workspaces/:id/manager/answers": Route<NoQuery, undefined, ManagerAnswersResponse>;
+  "GET /loomwright/workspaces/:id/manager/answers": Route<ManagerAnswersQuery, undefined, ManagerAnswersResponse>;
   "GET /loomwright/machine-watch": Route<NoQuery, undefined, MachineWatchResponse>;
   "PUT /loomwright/machine-watch": Route<NoQuery, MachineWatchBody, MachineWatchResponse>;
   "GET /loomwright/workspaces/:id/lanes": Route<NoQuery, undefined, WorkspaceLanesResponse>;
@@ -3381,6 +3381,15 @@ export interface ProjectQuestionSettingsBody {
 /** How a saved kind reads against the active catalog now. */
 export type QuestionKindState = "selectable" | "human_only" | "policy_exempt" | "unknown" | "catalog_unreadable";
 
+/** One kind of question in Loomwright's catalog. */
+export interface QuestionCatalogCode {
+  readonly code: string;
+  readonly policy: string;
+  readonly labels: readonly string[];
+  /** D203: what the question is about, in Loomwright's own words; empty when it gives none. Absent from an older kernel. */
+  readonly purpose?: string;
+}
+
 export interface ProjectQuestionSettingsResponse {
   readonly workspace_id: number;
   readonly allowed_kinds: readonly { readonly kind: string; readonly state: QuestionKindState }[];
@@ -3404,7 +3413,7 @@ export interface ProjectQuestionSettingsResponse {
   /** What the owner may choose now: `run_stop_question` and every policy-answerable catalog code. */
   readonly selectable: readonly string[];
   readonly catalog:
-    | { readonly version: string; readonly codes: readonly { readonly code: string; readonly policy: string; readonly labels: readonly string[] }[] }
+    | { readonly version: string; readonly codes: readonly QuestionCatalogCode[] }
     | { readonly error: string };
 }
 
@@ -3474,9 +3483,21 @@ export interface ManagerSuggestion {
   readonly reason: string;
 }
 
+/** D203: one page of answers: `limit` (1 to 100; 100 when absent), and `before`, the id of the oldest answer already shown. */
+export interface ManagerAnswersQuery {
+  readonly limit?: string;
+  readonly before?: string;
+}
+
 export interface ManagerAnswersResponse {
   readonly workspace_id: number;
   readonly answers: readonly ManagerAnswer[];
+  /** D203: every answer there is, not only this page's. Absent from an older kernel. */
+  readonly total?: number;
+  /** D203: when the first was given; null with none. */
+  readonly first_at?: string | null;
+  /** D203: how many questions the Manager handed back to the owner. */
+  readonly handed?: number;
   /** lq5: newest per queued run, newest first. Absent from an lq3 kernel. */
   readonly suggestions?: readonly ManagerSuggestion[];
 }
