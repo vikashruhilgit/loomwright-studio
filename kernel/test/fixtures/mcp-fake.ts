@@ -98,6 +98,8 @@ export interface FakeMcpOptions {
   readonly accessTtlSeconds?: number | null;
   /** Issue refresh tokens. Default true. */
   readonly refreshTokens?: boolean;
+  /** The one client the owner made here (D212): the token endpoint refuses any other id or secret, `invalid_client`. */
+  readonly ownerClient?: { readonly id: string; readonly secret: string };
   /** Registration returns this `client_secret`. */
   readonly clientSecret?: string;
   /** Hold every `authorization_code` token answer until this settles. */
@@ -121,7 +123,7 @@ export interface FakeMcpOptions {
 }
 
 /** How the refresh grant answers. */
-export type RefreshMode = "ok" | "invalid_grant" | "unavailable";
+export type RefreshMode = "ok" | "invalid_grant" | "unavailable" | "other_refusal" | "no_network";
 
 export interface FakeMcp {
   readonly origin: string;
@@ -142,6 +144,8 @@ export interface FakeMcp {
   refreshMode: RefreshMode;
   /** Pad the access tokens issued from now on to this many characters (`undefined`: not padded). */
   accessTokenLength: number | undefined;
+  /** The claims of the `id_token` answered beside each access token (`undefined`: none is answered). `aud` and `iss` default to right ones. */
+  idClaims: Record<string, unknown> | undefined;
   /** Make every issued access token stop working (the server expired them). */
   expireAccess(): void;
   /** Every secret string it issued or received: tokens, codes, the client secret, verifiers. */
@@ -184,7 +188,7 @@ export async function startFakeMcp(options: FakeMcpOptions = {}): Promise<FakeMc
   let currentAccess = "";
   let currentRefresh = "";
   let counter = 0;
-  const state = { refreshMode: "ok" as RefreshMode, accessTokenLength: options.accessTokenLength };
+  const state = { idClaims: undefined as Record<string, unknown> | undefined, refreshMode: "ok" as RefreshMode, accessTokenLength: options.accessTokenLength };
 
   const mint = (prefix: string, length?: number): string => {
     counter++;
@@ -240,6 +244,10 @@ export async function startFakeMcp(options: FakeMcpOptions = {}): Promise<FakeMc
       const form = Object.fromEntries(new URLSearchParams(await readBody(req)).entries());
       tokenRequests.push(form);
       if (form["code_verifier"] !== undefined) issuedSecrets.push(form["code_verifier"]);
+      if (options.ownerClient !== undefined) {
+        issuedSecrets.push(options.ownerClient.secret);
+        if (form["client_id"] !== options.ownerClient.id || form["client_secret"] !== options.ownerClient.secret) return send(res, 401, { error: "invalid_client" });
+      }
       if (form["grant_type"] === "authorization_code") {
         if (options.tokenGate !== undefined) await options.tokenGate;
         const entry = codes.get(form["code"] ?? "");
@@ -249,6 +257,8 @@ export async function startFakeMcp(options: FakeMcpOptions = {}): Promise<FakeMc
       } else if (form["grant_type"] === "refresh_token") {
         if (state.refreshMode === "invalid_grant") return send(res, 400, { error: "invalid_grant", error_description: "refresh token revoked" });
         if (state.refreshMode === "unavailable") return send(res, 503, "temporarily unavailable");
+        if (state.refreshMode === "other_refusal") return send(res, 400, { error: "deleted_client" });
+        if (state.refreshMode === "no_network") return void req.socket.destroy();
         if (form["refresh_token"] !== currentRefresh) return send(res, 400, { error: "invalid_grant" });
       } else {
         return send(res, 400, { error: "unsupported_grant_type" });
@@ -257,7 +267,14 @@ export async function startFakeMcp(options: FakeMcpOptions = {}): Promise<FakeMc
       validAccess.add(currentAccess);
       if (options.refreshTokens !== false) currentRefresh = mint("rt");
       const ttl = options.accessTtlSeconds === undefined ? 3600 : options.accessTtlSeconds;
+      let idToken: string | undefined;
+      if (state.idClaims !== undefined) {
+        const part = (value: unknown): string => Buffer.from(JSON.stringify(value)).toString("base64url");
+        idToken = `${part({ alg: "RS256" })}.${part({ iss: origin, aud: form["client_id"], ...state.idClaims })}.${mint("sig")}`;
+        issuedSecrets.push(idToken);
+      }
       return send(res, 200, {
+        ...(idToken === undefined ? {} : { id_token: idToken }),
         access_token: currentAccess,
         token_type: options.tokenType ?? "Bearer",
         ...(ttl === null ? {} : { expires_in: ttl }),
@@ -325,6 +342,12 @@ export async function startFakeMcp(options: FakeMcpOptions = {}): Promise<FakeMc
     },
     set refreshMode(mode: RefreshMode) {
       state.refreshMode = mode;
+    },
+    get idClaims() {
+      return state.idClaims;
+    },
+    set idClaims(claims: Record<string, unknown> | undefined) {
+      state.idClaims = claims;
     },
     get accessTokenLength() {
       return state.accessTokenLength;

@@ -703,7 +703,7 @@ describe("the refresh (AC4, AC7)", () => {
     expect(mcpProxyTools(env.store, { jira: ["search_issues"] })).toEqual([]);
   });
 
-  it("a transient failure keeps the row connected and retries after the back-off; the same failure past the expiry reads expired", async () => {
+  it("a transient failure keeps the row connected and retries after the back-off", async () => {
     const r = await rig();
     await connectKind(r);
     r.f.refreshMode = "unavailable";
@@ -729,10 +729,50 @@ describe("the refresh (AC4, AC7)", () => {
     expect(readMcpCredential(r.kc.reader, "jira")?.access_token).toBe(r.f.access());
   });
 
-  it("a transient failure that lasts until the token's expiry reads expired", async () => {
+  it("a Mac that wakes with a lapsed token and no network yet stays connected, and renews when the network is back", async () => {
     const r = await rig();
     await connectKind(r);
+    // Asleep past the token's hour: no renewal was tried while it still worked.
+    env.advance(9 * 3600 * 1000);
     r.f.refreshMode = "unavailable";
+    await r.connector.refreshDue(env.store, env.now());
+    expect(mcpRow(env.store, "jira")?.status).toBe("connected");
+    expect(notifications()).toEqual([]);
+    r.f.refreshMode = "ok";
+    env.advance(MCP_TRANSIENT_RETRY_MS);
+    await r.connector.refreshDue(env.store, env.now());
+    expect(mcpRow(env.store, "jira")?.status).toBe("connected");
+    expect(readMcpCredential(r.kc.reader, "jira")?.access_token).toBe(r.f.access());
+    expect(Date.parse(mcpRow(env.store, "jira")?.token_expiry ?? "")).toBeGreaterThan(env.now().getTime());
+  });
+
+  it.each(["no_network", "unavailable"] as const)("a service that does not answer (%s) never ends a sign-in: hours past the expiry it is still asked once a minute, and nobody is told to reconnect", async (mode) => {
+    const r = await rig();
+    await connectKind(r);
+    r.f.refreshMode = mode;
+    env.advance(3600 * 1000 + 1000);
+    const before = r.f.tokenRequests.length;
+    for (let minute = 0; minute < 5; minute++) {
+      await r.connector.refreshDue(env.store, env.now());
+      // Inside the back-off nothing is asked, though the token has lapsed.
+      env.advance(MCP_TRANSIENT_RETRY_MS / 2);
+      await r.connector.refreshDue(env.store, env.now());
+      env.advance(MCP_TRANSIENT_RETRY_MS / 2);
+    }
+    expect(r.f.tokenRequests).toHaveLength(before + 5);
+    expect(mcpRow(env.store, "jira")?.status).toBe("connected");
+    expect(notifications()).toEqual([]);
+    // The service answers again, with a no: now it has ended.
+    r.f.refreshMode = "invalid_grant";
+    await r.connector.refreshDue(env.store, env.now());
+    expect(mcpRow(env.store, "jira")?.status).toBe("expired");
+    expect(notifications()).toHaveLength(1);
+  });
+
+  it("a service that keeps answering something Studio cannot use reads expired at the token's expiry, on time", async () => {
+    const r = await rig();
+    await connectKind(r);
+    r.f.refreshMode = "other_refusal";
     nearExpiry();
     await r.connector.refreshDue(env.store, env.now());
     expect(mcpRow(env.store, "jira")?.status).toBe("connected");
@@ -820,7 +860,7 @@ describe("the refresh (AC4, AC7)", () => {
     expect(mcpRow(env.store, "jira")?.status).toBe("connected");
   });
 
-  it("a Keychain that cannot be read is retried, and reads expired only once the token has lapsed", async () => {
+  it("a Keychain that cannot be read (locked) is retried, and never reads expired: signing in again would not help", async () => {
     const r = await rig();
     await connectKind(r);
     const unreadable = createMcpConnector({
@@ -834,7 +874,12 @@ describe("the refresh (AC4, AC7)", () => {
     expect(mcpRow(env.store, "jira")?.status).toBe("connected");
     env.advance(5 * 60 * 1000);
     await unreadable.refreshDue(env.store, env.now());
-    expect(mcpRow(env.store, "jira")?.status).toBe("expired");
+    expect(mcpRow(env.store, "jira")?.status).toBe("connected");
+    expect(notifications()).toEqual([]);
+    // Unlocked: the next try renews.
+    env.advance(MCP_TRANSIENT_RETRY_MS);
+    await r.connector.refreshDue(env.store, env.now());
+    expect(readMcpCredential(r.kc.reader, "jira")?.access_token).toBe(r.f.access());
   });
 
   it("a renewal that cannot be put back reads expired", async () => {

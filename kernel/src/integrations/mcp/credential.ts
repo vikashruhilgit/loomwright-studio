@@ -15,6 +15,11 @@
 // `MCP_CREDENTIAL_MAX_CHARS` is refused before anything is written, and the
 // caller still reads the item back after writing it.
 //
+// A service that registers no client for Studio needs the owner's own (D212):
+// its ID and secret are a second item, `loomwright-studio-mcp-<kind>-client`,
+// so a sign-in that ends, or was never finished, does not lose them (Google
+// shows a secret once). Same value form, same rules.
+//
 // Nothing here logs, and no error carries a value: a failure is a fixed
 // sentence.
 //
@@ -26,6 +31,11 @@ import type { McpKind } from "./rows.js";
 /** The Keychain item's service for `kind`: `loomwright-studio-mcp-<kind>`. */
 export function mcpKeychainService(kind: McpKind): string {
   return `loomwright-studio-mcp-${kind}`;
+}
+
+/** The Keychain item's service for the owner's own client of `kind`: `loomwright-studio-mcp-<kind>-client`. */
+export function mcpClientKeychainService(kind: McpKind): string {
+  return `${mcpKeychainService(kind)}-client`;
 }
 
 /** The Keychain item's account label: a fixed constant, never a login or the OS user name. */
@@ -47,6 +57,12 @@ export interface McpCredential {
   readonly client_secret?: string;
   /** The authorization server's address, as discovery found it. */
   readonly authorization_server_url: string;
+}
+
+/** A client the owner made at the service and typed into Studio (D212). */
+export interface McpOwnerClient {
+  readonly client_id: string;
+  readonly client_secret: string;
 }
 
 const PREFIX = "v1.";
@@ -89,6 +105,11 @@ export function encodeCredential(credential: McpCredential): string {
     ...(credential.client_secret === undefined ? {} : { s: credential.client_secret }),
     u: credential.authorization_server_url,
   };
+  return encode(compact);
+}
+
+/** `compact` as a Keychain value, or the `RangeError` `encodeCredential` documents. */
+function encode(compact: Record<string, string>): string {
   const value = `${PREFIX}${escape(JSON.stringify(compact))}`;
   if (value.length > MCP_CREDENTIAL_MAX_CHARS) throw new RangeError("the MCP credential is too long for one Keychain item");
   return value;
@@ -98,8 +119,8 @@ function optionalString(value: unknown): string | undefined {
   return typeof value === "string" && value !== "" ? value : undefined;
 }
 
-/** The credential `value` holds, or `undefined` when it is not one (never a throw, never an echo of the value). */
-export function decodeCredential(value: string): McpCredential | undefined {
+/** The object a Keychain value holds, or `undefined` when it is not one. */
+function decode(value: string): Record<string, unknown> | undefined {
   if (!value.startsWith(PREFIX)) return undefined;
   const json = unescape(value.slice(PREFIX.length));
   if (json === undefined) return undefined;
@@ -110,7 +131,13 @@ export function decodeCredential(value: string): McpCredential | undefined {
     return undefined;
   }
   if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return undefined;
-  const o = parsed as Record<string, unknown>;
+  return parsed as Record<string, unknown>;
+}
+
+/** The credential `value` holds, or `undefined` when it is not one (never a throw, never an echo of the value). */
+export function decodeCredential(value: string): McpCredential | undefined {
+  const o = decode(value);
+  if (o === undefined) return undefined;
   const access = optionalString(o["a"]);
   const clientId = optionalString(o["c"]);
   const authServer = optionalString(o["u"]);
@@ -136,4 +163,18 @@ export function decodeCredential(value: string): McpCredential | undefined {
 export function readMcpCredential(reader: KeychainReader, kind: McpKind): McpCredential | undefined {
   const value = reader.read(mcpKeychainService(kind));
   return value === undefined ? undefined : decodeCredential(value);
+}
+
+/** The owner's client as its Keychain value. Throws `RangeError` (no value in it) when it is too long. */
+export function encodeOwnerClient(client: McpOwnerClient): string {
+  return encode({ c: client.client_id, s: client.client_secret });
+}
+
+/** The owner's stored client of `kind`, or `undefined` when there is none. A Keychain failure other than "not found" throws. */
+export function readOwnerClient(reader: KeychainReader, kind: McpKind): McpOwnerClient | undefined {
+  const value = reader.read(mcpClientKeychainService(kind));
+  const o = value === undefined ? undefined : decode(value);
+  const id = optionalString(o?.["c"]);
+  const secret = optionalString(o?.["s"]);
+  return id === undefined || secret === undefined ? undefined : { client_id: id, client_secret: secret };
 }

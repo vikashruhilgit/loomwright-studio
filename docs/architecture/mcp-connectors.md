@@ -10,6 +10,7 @@ The kernel provides the mechanism and the owner sets the policy (invariant 1). *
 |---|---|
 | `connector.ts` | The `mcpPart`, the row writes, the Keychain swap, the renewal (due work), the disconnect, `mcpConnectorGate` and `listMcpConnections` |
 | `trackers.ts` | The Jira and ClickUp definitions (`MCP_TRACKERS`: address, the one listing tool, the name the owner reads) and the kernel's ticket reader (`createMcpTicketReader`), which the two poll sources call. See [Ticket sources](#ticket-sources) |
+| `account.ts` | The account's address, read from the OpenID token (D212) |
 | `oauth.ts` | Metadata discovery, dynamic registration, PKCE `S256`, the `state`, the loopback listener, the code exchange, the refresh call |
 | `client.ts` | `tools/list` and `tools/call` over Streamable HTTP with the bearer token, and the guarded `fetch` every remote call uses |
 | `routes.ts` | The three owner routes |
@@ -30,7 +31,7 @@ browser   GET http://127.0.0.1:<port>/callback?code=&state=   (the window's own 
 ```
 
 - **Discovery.** Protected-resource metadata first (`/.well-known/oauth-protected-resource…`, RFC 9728), then the authorization server's metadata (RFC 8414). A server with no protected-resource metadata is treated as its own authorization server, as the MCP spec allows. The metadata must offer the `code` response type and, when it lists PKCE methods, `S256`; its authorization, token and registration endpoints must pass the URL policy below. Anything else is `discovery_failed`.
-- **Registration.** Dynamic (RFC 7591), when the server offers a `registration_endpoint`: a public client (`token_endpoint_auth_method: none` when the server allows it) for the `authorization_code` and `refresh_token` grants, with the loopback redirect. A server with no registration endpoint is `registration_unsupported`: Studio has no pre-registered client. A client secret the server returns anyway is kept in the Keychain item and used for the refresh.
+- **Registration.** Dynamic (RFC 7591), when the server offers a `registration_endpoint`: a public client (`token_endpoint_auth_method: none` when the server allows it) for the `authorization_code` and `refresh_token` grants, with the loopback redirect. A server with no registration endpoint is `registration_unsupported`, unless its definition carries a client ([Slack](#slack-one-click-through-the-builds-app-d75-d76)) or asks for the owner's ([below](#the-owners-own-client-and-which-account-signed-in-d212)). A client secret the server returns anyway is kept in the Keychain item and used for the refresh.
 - **The request.** Built in `oauth.ts`: `response_type=code`, `client_id`, `redirect_uri`, `state`, `code_challenge` with `code_challenge_method=S256`, and `resource` (RFC 8707, the server's address); `scope` only when the connector's definition names one.
 - **The window.** The redirect is the connect's own listener, bound to `127.0.0.1` and nothing else, on an OS-picked port, for the one window only. There is no kernel API route for it and no unauthenticated route. It copies [D36](github-app-setup.md)'s window: in memory only, at most one open (a second connect is refused `connect_in_progress`), 10 minutes long, closed on settle, expiry or cancel, and lost on a restart. The `state` is 256 random bits, compared in constant time and spent before anything is awaited, so a replay finds none; a wrong or missing one is refused and the window stays as it was. A request whose `Host` is not the listener's own address is refused (DNS rebinding). Every page is one fixed text per outcome and echoes nothing from the request.
 - **Completion** runs on the connector's queue: list the tools with the new token (a token that cannot list is `tools_list_failed` and nothing is stored), plan the proxy names, write the Keychain item, then the row. The row is `connected` only when the Keychain read-back matches what was written.
@@ -46,9 +47,13 @@ browser   GET http://127.0.0.1:<port>/callback?code=&state=   (the window's own 
 | `authorization_denied`, `window_expired`, `cancelled` | 409 | The window ended without a sign-in |
 | `credential_failed`, `connect_failed`, `keychain_failed`, `connector_failed` | 500 | Storing or an unexpected failure; nothing was kept |
 | `no_connector` | 404 | Disconnect of a kind with no row |
+| `client_required` | 409 | The service needs the owner's own client, and none is typed or kept |
+| `client_id_invalid`, `client_secret_invalid`, `client_not_accepted` | 422 | The typed client can't be right, or the service takes none |
+| `account_unknown` | 502 | The service did not say which account signed in |
+| `account_changed` | 409 | Another account than the one on the row; nothing changed |
 | `client_unavailable` | 409 | Slack, in a build that carries no Slack app ([Slack](#slack-one-click-through-the-builds-app-d75-d76)) |
 
-The first group answers the connect call itself; the rest are how a window settles (the owner sees them as a fixed page and one `connector_status` event with `refused`; a cancel leaves no event). An unknown `:kind` (GitHub has its own routes) is 404 `unknown_kind`, a body on any of the three is 400 `invalid_body`. A route never throws: any failure is a fixed `connector_failed` answer, so the API's `route_failed` event (which records a clipped error message) is never written for these routes.
+The first group answers the connect call itself; the rest are how a window settles (the owner sees them as a fixed page and one `connector_status` event with `refused`; a cancel leaves no event). An unknown `:kind` (GitHub has its own routes) is 404 `unknown_kind`, a body that is not an object, or half a client, is 400 `invalid_body`. A route never throws: any failure is a fixed `connector_failed` answer, so the API's `route_failed` event (which records a clipped error message) is never written for these routes.
 
 **The URL policy** (`client.ts`) applies to the server address, every discovered endpoint and every redirect: `https` only, no credentials in the URL. `http` to a loopback host is allowed only when a test turns it on. Every call has a 30-second deadline. A POST is never redirected (a refresh token or a code is never forwarded to another host), a GET follows at most three redirects, each checked again, and an OAuth answer is read up to 1 MiB.
 
@@ -62,7 +67,7 @@ A replace is delete, add, read back (never an overwrite). When a renewal's new v
 
 ## The row
 
-`mcp_connections` (migration 20) keeps the kind, the server address, the status, the tools and the token expiry; it never holds a secret. `granted_tools` is JSON text, one entry per kept server tool: `{name, proxy, read_only, description, schema}`. `name` is the server's own name (untrusted text), `proxy` the kernel's name for it, `read_only` the server's `readOnlyHint === true`, and `description` and `schema` the server's text, control characters stripped and clipped to 300 and 1500 characters, which a proxy's description is made from. `description` and `schema` are an addition to the `{name, proxy, read_only}` the design notes list: a session's tool list is built without a network call, so the text it shows has to be on the row.
+`mcp_connections` (migration 20) keeps the kind, the server address, the status, the tools, the token expiry and, since migration 52, the account's address (`account_address`, `null` for a service that names none; not in any answer yet); it never holds a secret. `granted_tools` is JSON text, one entry per kept server tool: `{name, proxy, read_only, description, schema}`. `name` is the server's own name (untrusted text), `proxy` the kernel's name for it, `read_only` the server's `readOnlyHint === true`, and `description` and `schema` the server's text, control characters stripped and clipped to 300 and 1500 characters, which a proxy's description is made from. `description` and `schema` are an addition to the `{name, proxy, read_only}` the design notes list: a session's tool list is built without a network call, so the text it shows has to be on the row.
 
 The statuses used are `connected`, `expired` and `disconnected`. A row is *in use* when it is `connected` or `expiring`.
 
@@ -77,8 +82,12 @@ Due work on every loop tick (`mcpRefreshDueWork`). A `connected` row whose `toke
 | The server refuses for good (`invalid_grant`, `invalid_client`, `unauthorized_client`) | `expired` now |
 | No sign-in in the Keychain | `expired` |
 | No refresh token | `expired` at the access token's expiry |
-| No answer, a deadline, a server error, an unreadable answer | The row stays `connected`; retried after 60 seconds; `expired` if the token's expiry passes first |
+| The service did not answer, or not now (no network, a deadline, a 5xx, 408, 425, 429) | The row stays `connected`; retried every 60 seconds, however long it lasts (D212) |
+| The Keychain could not be read | The same |
+| The service answered something Studio can't use (another refusal, an unreadable answer) | The row stays `connected`; retried after 60 seconds; `expired` at the token's expiry |
 | The new value does not stick in the Keychain | The old value is put back and the renewal is retried; `expired` only if the old value cannot be restored |
+
+**Why no answer never ends a sign-in (D212).** It says nothing about the sign-in. A Mac that sleeps past a one-hour token wakes with a lapsed one and often no network yet; the first try used to mark the row `expired`, which stops the renewal and asks the owner to sign in again for nothing. While a token is lapsed, a call that needs it is refused `connector_expired`.
 
 `expired` is written once per outage, with one `connector_status` event and one notification (`kernel:mcp_connector_expired_<kind>`, "The <kind> connection needs you"), on the transition only. The owner reconnects in Integrations; a connect replaces the sign-in.
 
@@ -99,7 +108,7 @@ Phase 8 item 07 turns a Jira or ClickUp connection into two poll sources, `jira.
 
 A tool name is data, not trust. Before any call the reader checks that the row's stored tool list (the one recorded from the server's own `tools/list` at connect) has the name, and fails `tool_unavailable` with no call otherwise. So a wrong guess is a named failure, never a call to an unknown tool. A test asserts that every name in `MCP_TRACKERS` is in its kind's pinned fixture.
 
-**Where the Jira site lives.** The connection row does not record it (`mcp_connections` keeps its six columns; there is no migration). A `jira.issues` poll names its own `site` (for example `acme.atlassian.net`) in its filters, and the kernel sends it as Atlassian's `cloudId`, which Atlassian documents as accepting the site URL. A poll is one tool call: there is no round trip to list accessible sites. A `clickup.tasks` poll is scoped by its `list` or `space` filter, so it names no workspace.
+**Where the Jira site lives.** The connection row does not record it (`mcp_connections` has no column for it). A `jira.issues` poll names its own `site` (for example `acme.atlassian.net`) in its filters, and the kernel sends it as Atlassian's `cloudId`, which Atlassian documents as accepting the site URL. A poll is one tool call: there is no round trip to list accessible sites. A `clickup.tasks` poll is scoped by its `list` or `space` filter, so it names no workspace.
 
 **The specs.** Neither takes `repos`. Both are stored as `{source, filters, interval_seconds}`; a `repos` field is `invalid_spec`, and a filter key the source does not take is `poll_filter_unknown`. There is no default filter, interval or dedupe key (invariant 1): Wright may propose them in a draft, and the owner sets them.
 
@@ -195,6 +204,18 @@ Slack is the first connector that is not a ticket source. It is an MCP kind (`sl
 - A `slack.messages` poll source. It waits until a live `tools/list` and a read show Slack's real answer shape, as ClickUp's reader did.
 - Several workspaces at once (D76, staged). Rows, Keychain items, proxy names and grants are per kind today, so one Slack workspace connects at a time. A second workspace needs an app that can be installed there (a Marketplace listing, or its own build).
 - Approvals answered from Slack (Socket Mode, a bot on the same app), deferred by D75 to the messaging gateway.
+
+## The owner's own client, and which account signed in (D212)
+
+Google's server registers no client, and Studio can't ship one, so the owner makes one there. This is the mechanism; no shipped definition uses it yet (Gmail's comes with its tools).
+
+- **`ownerClient: {idPattern}`** on a definition says the service needs one. `POST /connectors/mcp/<kind>/connect` then takes `{client_id, client_secret}`, both or neither. They are trimmed and checked before anything else happens; a refusal names which one is wrong and never repeats it.
+- **Kept apart from the sign-in**, in the Keychain item `loomwright-studio-mcp-<kind>-client`, written once the window is open and before the owner is sent to the browser. So a sign-in they don't finish, or one that ended, doesn't lose a secret the service shows once. A connect without a body uses the kept one. Disconnect deletes both items.
+- **The secret goes to the token endpoint only**, for the exchange and each renewal. It is never in the address the browser opens.
+- **`account: "id_token"`** records who signed in: the `email` claim of the OpenID token answered beside the access token (the definition's `scope` asks for `openid email`), checked to be for this client and from this server. The signature is not checked again, because the token came straight from the token endpoint (OpenID Connect Core 3.1.3.7). The token itself is dropped. The address is on the row only, never in an event or a log.
+- **Another account changes nothing.** A connect that comes back as a different address than the row's is `account_changed`: the sign-in, the row and the kept client stay as they were. Disconnect first, which also clears the ticks (D205). The address is kept until then, even when a sign-in is lost.
+
+Tests: `kernel/test/integrations-mcp-owner-client.test.ts`, over the fake server with a definition of their own.
 
 ## The proxy tools
 

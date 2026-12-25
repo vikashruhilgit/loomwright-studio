@@ -76,9 +76,11 @@ export interface McpRow {
   /** JSON text: the kept tools (`McpStoredTool[]`); null before the first connect. */
   readonly granted_tools: string | null;
   readonly token_expiry: string | null;
+  /** The address of the account the sign-in is for, when the service names one (`account.ts`); kept until the owner disconnects. */
+  readonly account_address: string | null;
 }
 
-const COLUMNS = "id, kind, server_url, status, granted_tools, token_expiry";
+const COLUMNS = "id, kind, server_url, status, granted_tools, token_expiry, account_address";
 
 /** The row of `kind`, or `undefined`. */
 export function mcpRow(store: Store, kind: McpKind): McpRow | undefined {
