@@ -66,13 +66,13 @@ import type { McpCredential, McpOwnerClient } from "./credential.js";
 import { createMcpOAuth, refreshMcpTokens, McpRefreshError } from "./oauth.js";
 import type { McpConnectRefusal, McpGrant, McpOAuth, McpWindowOutcome } from "./oauth.js";
 import { mcpRoutes } from "./routes.js";
-import { GMAIL_MCP_URL, GMAIL_PERMISSIONS, GMAIL_SCOPES, GOOGLE_CLIENT_ID, GOOGLE_REVOKE_URL } from "./gmail.js";
+import { GMAIL_MCP_URL, GMAIL_OPTIONAL_PERMISSIONS, GMAIL_PERMISSIONS, GMAIL_SCOPES, GOOGLE_CLIENT_ID, GOOGLE_REVOKE_URL } from "./gmail.js";
 import { isUsableMcpStatus, mcpRow, mcpRows, storedToolsOf } from "./rows.js";
 import type { McpKind, McpRow } from "./rows.js";
 import { planProxyTools } from "./tools.js";
 import type { McpDropCounts } from "./tools.js";
 import { SLACK_CALLBACK_PORT, SLACK_MCP_URL, SLACK_SCOPE, slackBuildClientId } from "./slack.js";
-import { MCP_TRACKERS, trackerCapabilities } from "./trackers.js";
+import { MCP_TRACKERS, MCP_TRACKER_CAPABILITIES, trackerCapabilities } from "./trackers.js";
 import type { McpCapabilityView } from "./trackers.js";
 
 /** How long before the access token expires the connector renews it: the safety kernel's, fixed. */
@@ -107,6 +107,11 @@ export interface McpServerDefinition {
   readonly account?: "id_token";
   /** Permissions the owner can leave out on the service's page, each by an id: a sign-in without one is `permission_missing` and connects nothing. */
   readonly permissions?: readonly { readonly id: string; readonly scope: string }[];
+  /**
+   * Permissions a sign-in asks for only when the owner wants what they allow: named in the connect, or already held by
+   * the row, whose stored list then names `tool`. One asked for is needed like any other.
+   */
+  readonly optional?: readonly { readonly id: string; readonly scope: string; readonly tool: string }[];
   /** Where the service is told to end a sign-in when the owner disconnects (RFC 7009). */
   readonly revokeUrl?: string;
   /** The service's name in a notification. Default: the kind. */
@@ -144,13 +149,14 @@ export const MCP_SERVERS: Readonly<Partial<Record<McpKind, McpServerDefinition>>
     ownerClient: Object.freeze({ idPattern: GOOGLE_CLIENT_ID }),
     account: "id_token" as const,
     permissions: GMAIL_PERMISSIONS,
+    optional: GMAIL_OPTIONAL_PERMISSIONS,
     revokeUrl: GOOGLE_REVOKE_URL,
     label: "Gmail",
   }),
 });
 
 /** Every code a connector call answers with when it does not succeed. */
-export type McpErrorCode = McpConnectRefusal | "no_connector" | "keychain_failed" | "connector_failed" | "client_unavailable" | "client_required" | "client_id_invalid" | "client_secret_invalid" | "client_not_accepted";
+export type McpErrorCode = McpConnectRefusal | "no_connector" | "keychain_failed" | "connector_failed" | "client_unavailable" | "client_required" | "client_id_invalid" | "client_secret_invalid" | "client_not_accepted" | "permission_unknown";
 
 /** A call that did not succeed: a closed code and one fixed sentence. */
 export interface McpFailure {
@@ -179,9 +185,10 @@ export interface McpConnectOpened {
 export interface McpConnector {
   /**
    * Open the connect window for `kind`: where the owner goes, and when it closes. `client` is the owner's own
-   * (D212), for a service that needs one; left out, the one kept from an earlier connect is used.
+   * (D212), for a service that needs one; left out, the one kept from an earlier connect is used. `permissions` are the
+   * ids of optional permissions to ask for too; those the row already has are always asked for again.
    */
-  connect(store: Store, kind: McpKind, now: () => Date, client?: McpOwnerClient): Promise<McpConnectOpened | McpFailure>;
+  connect(store: Store, kind: McpKind, now: () => Date, client?: McpOwnerClient, permissions?: readonly string[]): Promise<McpConnectOpened | McpFailure>;
   /** Close the open window if it is for `kind`. */
   cancel(kind: McpKind): { readonly cancelled: boolean };
   /**
@@ -225,6 +232,8 @@ export interface McpConnectionView {
   readonly capabilities: readonly McpCapabilityView[] | null;
   /** The listed tools no capability names (named, never granted by a capability tick); `null` with `capabilities`. */
   readonly other_tools: readonly string[] | null;
+  /** What the service has not been asked to allow yet, by the permission's id and in the owner's words (Gmail: sending). */
+  readonly can_ask: readonly { readonly id: string; readonly label: string }[];
   readonly token_expiry: string | null;
   /** The account the sign-in is for, when the service names one (Gmail: the mailbox); `null` for the others and once disconnected. */
   readonly account_address: string | null;
@@ -241,6 +250,12 @@ function listedToolNames(text: string | null): string[] | null {
   return storedToolsOf(text).map((t) => t.name);
 }
 
+/** The optional permissions `row`'s sign-in does not have, each in the words of the tick it is for. */
+function unasked(row: McpRow, listed: readonly string[]): { id: string; label: string }[] {
+  const ticks: readonly { readonly label: string; readonly tools: readonly string[] }[] = MCP_TRACKER_CAPABILITIES[row.kind] ?? [];
+  return (MCP_SERVERS[row.kind]?.optional ?? []).filter((p) => !listed.includes(p.tool)).map((p) => ({ id: p.id, label: ticks.find((c) => c.tools.includes(p.tool))?.label ?? p.id }));
+}
+
 /** `row` as the contract's `McpConnection`. */
 export function mcpConnectionView(row: McpRow): McpConnectionView {
   const listed = listedToolNames(row.granted_tools);
@@ -252,6 +267,7 @@ export function mcpConnectionView(row: McpRow): McpConnectionView {
     granted_tools: storedToolsOf(row.granted_tools).map((t) => t.name),
     capabilities: words === null ? null : words.capabilities,
     other_tools: words === null ? null : words.other_tools,
+    can_ask: isUsableMcpStatus(row.status) || row.status === "expired" ? unasked(row, listed ?? []) : [],
     token_expiry: row.token_expiry,
     account_address: row.account_address,
   };
@@ -306,6 +322,7 @@ const MESSAGES: Readonly<Record<McpErrorCode, string>> = Object.freeze({
   client_id_invalid: "that does not look like this service's client ID",
   client_secret_invalid: "that does not look like a client secret",
   client_not_accepted: "this service takes no client ID or secret",
+  permission_unknown: "this service has no such permission to ask for",
 });
 
 /** A client secret: printable, no space. Services do not document a shape, so none is assumed. */
@@ -420,7 +437,7 @@ export function createMcpConnector(deps: McpConnectorDeps = {}): McpConnector {
   }
 
   /** What a connect does once the browser came back and the code was exchanged. Runs on the credential queue. */
-  async function complete(store: Store, kind: McpKind, def: McpServerDefinition, grant: McpGrant, now: () => Date): Promise<McpWindowOutcome<McpConnectSummary>> {
+  async function complete(store: Store, kind: McpKind, def: McpServerDefinition, grant: McpGrant, now: () => Date, optional: readonly string[]): Promise<McpWindowOutcome<McpConnectSummary>> {
     // 0. Which account this is. Another one than the row's would be used under ticks the owner gave for the first (D205), so it changes nothing.
     let account: string | undefined;
     if (def.account !== undefined) {
@@ -436,7 +453,8 @@ export function createMcpConnector(deps: McpConnectorDeps = {}): McpConnector {
     // Every permission asked for, or nothing: a half connection would fail later, in the middle of an agent's work.
     if (def.permissions !== undefined && grant.scope !== undefined) {
       const granted = new Set(grant.scope.split(/\s+/));
-      const missing = def.permissions.filter((p) => !granted.has(p.scope)).map((p) => p.id);
+      const asked = [...def.permissions, ...(def.optional ?? []).filter((p) => optional.includes(p.id))];
+      const missing = asked.filter((p) => !granted.has(p.scope)).map((p) => p.id);
       if (missing.length > 0) return { ok: false, reason: "permission_missing", missing };
     }
 
@@ -447,7 +465,7 @@ export function createMcpConnector(deps: McpConnectorDeps = {}): McpConnector {
     } catch {
       return { ok: false, reason: "tools_list_failed" };
     }
-    const plan = planProxyTools(kind, raw);
+    const plan = planProxyTools(kind, raw, optional);
     const credential: McpCredential = {
       access_token: grant.accessToken,
       ...(grant.refreshToken === undefined ? {} : { refresh_token: grant.refreshToken }),
@@ -516,10 +534,15 @@ export function createMcpConnector(deps: McpConnectorDeps = {}): McpConnector {
     }
   }
 
-  async function connect(store: Store, kind: McpKind, now: () => Date, typed?: McpOwnerClient): Promise<McpConnectOpened | McpFailure> {
+  async function connect(store: Store, kind: McpKind, now: () => Date, typed?: McpOwnerClient, permissions: readonly string[] = []): Promise<McpConnectOpened | McpFailure> {
     try {
       const def = serverFor(kind, store);
       if (def === undefined) return failure("server_not_configured");
+      const offered = def.optional ?? [];
+      if (permissions.some((id) => !offered.some((p) => p.id === id))) return failure("permission_unknown");
+      const has = new Set(storedToolsOf(mcpRow(store, kind)?.granted_tools ?? null).map((t) => t.name));
+      const optional = offered.filter((p) => permissions.includes(p.id) || has.has(p.tool));
+      const scope = [...(def.scope === undefined ? [] : [def.scope]), ...optional.map((p) => p.scope)].join(" ");
       let client: { readonly client_id: string; readonly client_secret?: string } | undefined;
       if (typed !== undefined && def.ownerClient === undefined) return failure("client_not_accepted");
       if (def.builtInClient !== undefined) {
@@ -534,13 +557,13 @@ export function createMcpConnector(deps: McpConnectorDeps = {}): McpConnector {
       const opened = await oauth.open<McpConnectSummary>({
         kind,
         serverUrl: def.url,
-        ...(def.scope === undefined ? {} : { scope: def.scope }),
+        ...(scope === "" ? {} : { scope }),
         ...(client === undefined ? {} : { client }),
         ...(def.port === undefined ? {} : { port: def.port }),
         ...(def.redirectHost === undefined ? {} : { redirectHost: def.redirectHost }),
         ...(def.tokenTypes === undefined ? {} : { tokenTypes: def.tokenTypes }),
         now,
-        onReturn: (grant) => exclusive(() => complete(store, kind, def, grant, now)),
+        onReturn: (grant) => exclusive(() => complete(store, kind, def, grant, now, optional.map((p) => p.id))),
       });
       if (!opened.ok) return failure(opened.error);
       // Kept only once the window is open (a refused connect changes nothing) and before the owner is sent anywhere: a sign-in they do not finish keeps it.

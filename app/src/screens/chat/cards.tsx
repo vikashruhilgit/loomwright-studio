@@ -13,6 +13,7 @@ import type { PolicyField } from "../../components/PlaybookPolicy/PlaybookPolicy
 import type { ResourceName } from "../../store/resources";
 import { MEMORY_ALWAYS_REFUSED, isMemoryProposal } from "../approvals/MemoryProposalCard";
 import { accessRequestOf } from "../approvals/AccessRequestCard";
+import { type EmailApproval, EmailCard, emailApprovalOf, emailTitle } from "../approvals/EmailCard";
 import { SKILL_ALWAYS_REFUSED, isSkillProposal } from "../approvals/SkillProposalCard";
 import { EMPTY_DRAFT, incompleteText, waiverNoteMissing, QuestionCard, laneQuestionOf, ownerQuestionsOf, questionBody, questionComplete } from "../approvals/QuestionCard";
 import type { OwnerQuestion, QuestionDraft } from "../approvals/QuestionCard";
@@ -48,6 +49,8 @@ export function ApprovalCard(props: ApprovalCardProps) {
   const questions = ownerQuestionsOf(props.approval);
   // Another agent's approval renders nothing in this thread, a question included (EventCard's own rule).
   if (questions !== undefined) return props.approval.requesting_agent === props.agent ? <QuestionApprovalCard {...props} questions={questions} /> : null;
+  const email = emailApprovalOf(props.approval);
+  if (email !== undefined) return props.approval.requesting_agent === props.agent ? <EmailApprovalCard {...props} email={email} /> : null;
   return <ActionApprovalCard {...props} />;
 }
 
@@ -110,6 +113,43 @@ function QuestionApprovalCard({ api, approval, agent, questions }: ApprovalCardP
           </button>
         </div>
         <HelpHoldLine state={help} disabled={busy !== null} />
+      </div>
+      <Refusal text={refusal} />
+    </div>
+  );
+}
+
+/** An email to send (D220): the whole email, as on the Approvals screen, with the kernel's two answers. */
+function EmailApprovalCard({ api, approval, agent, email }: ApprovalCardProps & { readonly email: EmailApproval }) {
+  const [refusal, setRefusal] = useState("");
+  const { busy, act } = useCardAction();
+  const held = heldChoiceLabels(approval);
+  const answer = (path: "/approvals/:id/approve" | "/approvals/:id/deny"): void =>
+    act(path, async () => {
+      const outcome = await write(api, path, { id: approval.id }, path === "/approvals/:id/approve" ? { decision: "once" } : undefined, approvalChanges(agent));
+      setRefusal(outcome.ok ? "" : outcome.text);
+    });
+  const title = emailTitle(approval, email);
+  return (
+    <div className="chat-approval" data-approval={approval.id}>
+      <div className="eventcard-approval" role="group" aria-label={title}>
+        <div className="eventcard-approval-header">
+          <span>{`Waiting on you · ${title}`}</span>
+        </div>
+        <div className="eventcard-approval-body">
+          <EmailCard approval={approval} email={email} />
+        </div>
+        <div className="eventcard-approval-actions">
+          <button type="button" className="eventcard-btn eventcard-btn-primary" disabled={busy !== null || held === undefined} onClick={() => answer("/approvals/:id/approve")}>
+            {held?.once ?? "Send"}
+          </button>
+          <button type="button" className="eventcard-btn eventcard-btn-danger" disabled={busy !== null} onClick={() => answer("/approvals/:id/deny")}>
+            {held?.deny ?? "Don't send"}
+          </button>
+          <button type="button" className="eventcard-btn eventcard-btn-ghost" onClick={() => navigate(`#/approvals/${approval.id}`)}>
+            Open in Approvals
+          </button>
+        </div>
       </div>
       <Refusal text={refusal} />
     </div>

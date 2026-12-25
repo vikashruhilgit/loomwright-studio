@@ -145,10 +145,11 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
  * (`unknown`: untrusted). Pure: no store, no network. See the file header for
  * the naming rule; the checks run in this order per tool (unnamed, bad schema,
  * too long) and then collisions are found among the survivors. Gmail's tools
- * are never proxied: the kernel's own email actions are planned instead (D214).
+ * are never proxied: the kernel's own email actions are planned instead (D214),
+ * and `optional` names the optional permissions the sign-in has.
  */
-export function planProxyTools(kind: McpKind, raw: readonly unknown[]): McpPlan {
-  if (kind === "gmail") return planEmailActions(raw);
+export function planProxyTools(kind: McpKind, raw: readonly unknown[], optional: readonly string[] = []): McpPlan {
+  if (kind === "gmail") return planEmailActions(raw, optional);
   const counts = { unnamed: 0, too_long: 0, collision: 0, bad_schema: 0 };
   const droppedNames: string[] = [];
   const drop = (reason: keyof McpDropCounts, name: unknown): void => {

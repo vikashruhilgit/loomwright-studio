@@ -17,7 +17,7 @@
 // Every string from the kernel or the vendor (the workspace address, tool names, a refusal's code and `message`) is untrusted
 // data: a React text child, never markup.
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
-import type { EventFrame, McpCapability, McpConnectBody, McpConnection, McpConnectionKind, RosterEntry, StudioBridge, TruncatedEventFrame } from "../../api/contract";
+import type { EventFrame, McpCapability, McpOwnerClient, McpConnection, McpConnectionKind, RosterEntry, StudioBridge, TruncatedEventFrame } from "../../api/contract";
 import { Button } from "../../components/Button/Button";
 import { Dialog } from "../../components/Dialog/Dialog";
 import { capabilityState } from "../team/Connectors";
@@ -58,6 +58,14 @@ export type McpPhase =
 export interface McpAttempt {
   readonly kind: McpConnectionKind;
   readonly phase: McpPhase;
+  /** The tick this connect is for (D220): the connection stays as it is unless the service allows more. */
+  readonly more?: MoreAccess;
+}
+
+/** A tick the service must allow first: the permission asked for, and who the owner ticked. */
+export interface MoreAccess {
+  readonly permission: string;
+  readonly agent: string;
 }
 
 export interface McpController {
@@ -67,7 +75,12 @@ export interface McpController {
    * Press Connect for `kind`: one connect call, then the vendor's page. Does nothing while an attempt runs or the kind is
    * connected. `client` is the owner's own, just typed (D212); it is passed on and never kept here.
    */
-  readonly connect: (kind: McpConnectionKind, client?: McpConnectBody) => void;
+  readonly connect: (kind: McpConnectionKind, client?: McpOwnerClient) => void;
+  /** Ask the service to allow more of a connected kind: the same sign-in, for the tick the owner just made. */
+  readonly askMore: (kind: McpConnectionKind, more: MoreAccess) => void;
+  /** The service allowed it: the tick is saved by the pane, which then calls `taken`. */
+  readonly allowed: { readonly kind: McpConnectionKind; readonly more: MoreAccess } | undefined;
+  readonly taken: () => void;
   /** Cancel the attempt: one `…/connect/cancel` call once a window is open. */
   readonly cancel: () => void;
   /** "Open <vendor> again": the same `authorize_url`, with no second connect call. */
@@ -108,7 +121,7 @@ export function useMcpConnect(api: StudioBridge, events: readonly (EventFrame | 
   // Events at or before this id were there before the attempt began.
   const seen = useRef(newestId(events));
 
-  const setAttempt = useCallback((next: McpAttempt | undefined) => {
+  const put = useCallback((next: McpAttempt | undefined) => {
     attemptRef.current = next;
     setAttemptState(next);
   }, []);
@@ -126,21 +139,30 @@ export function useMcpConnect(api: StudioBridge, events: readonly (EventFrame | 
   const refuse = useCallback(
     (run: Run, view: McpRefusalView) => {
       if (runRef.current !== run || run.cancelWanted) return;
-      setAttempt({ kind: run.kind, phase: { kind: "refused", ...view } });
+      const more = attemptRef.current?.more;
+      put({ kind: run.kind, phase: { kind: "refused", ...view }, ...(more === undefined ? {} : { more }) });
     },
-    [setAttempt],
+    [put],
   );
 
-  const connect = useCallback(
-    (kind: McpConnectionKind, client?: McpConnectBody) => {
+  const [allowed, setAllowed] = useState<McpController["allowed"]>(undefined);
+  const taken = useCallback(() => setAllowed(undefined), []);
+  /** What a connected kind was last asked for: "Try again", or the key typed again, asks for the same. */
+  const asked = useRef<McpController["allowed"]>(undefined);
+
+  const start = useCallback(
+    (kind: McpConnectionKind, client?: McpOwnerClient) => {
       if (inProgress(attemptRef.current)) return;
-      if (mcpStateOf(mcpRowOf(rowsRef.current, kind)) === "connected") return;
+      const more = mcpStateOf(mcpRowOf(rowsRef.current, kind)) !== "connected" || asked.current?.kind !== kind ? undefined : asked.current.more;
+      if (mcpStateOf(mcpRowOf(rowsRef.current, kind)) === "connected" && more === undefined) return;
+      const setAttempt = (next: McpAttempt | undefined) => put(next === undefined || more === undefined ? next : { ...next, more });
+      const body = more === undefined ? client : { ...client, permissions: [more.permission] };
       const run: Run = { kind, opened: false, cancelWanted: false, cancelSent: false, abandoned: false, url: undefined };
       runRef.current = run;
       seen.current = newestId(eventsRef.current);
       setAttempt({ kind, phase: { kind: "starting" } });
       void (async () => {
-        const reply = await connectMcp(api, kind, client);
+        const reply = await connectMcp(api, kind, body);
         if (reply.kind === "ok") run.opened = true;
         // Cancelled (or the screen went away) while the call was out: the window that just opened is closed again, and nothing is opened.
         if (run.cancelWanted || run.abandoned) {
@@ -168,17 +190,26 @@ export function useMcpConnect(api: StudioBridge, events: readonly (EventFrame | 
         }
       })();
     },
-    [api, refuse, sendCancel, setAttempt],
+    [api, refuse, sendCancel, put],
+  );
+  const connect = start;
+  const askMore = useCallback(
+    (kind: McpConnectionKind, more: MoreAccess) => {
+      if (inProgress(attemptRef.current)) return;
+      asked.current = { kind, more };
+      start(kind);
+    },
+    [start],
   );
 
   const cancel = useCallback(() => {
     const run = runRef.current;
     if (run === undefined || !inProgress(attemptRef.current)) return;
     run.cancelWanted = true;
-    setAttempt(undefined);
+    put(undefined);
     // Before the connect call is answered there is nothing to cancel yet: the answer's handler cancels the window it opened.
     if (run.opened) void sendCancel(run);
-  }, [sendCancel, setAttempt]);
+  }, [sendCancel, put]);
 
   const reopen = useCallback(() => {
     const run = runRef.current;
@@ -191,8 +222,8 @@ export function useMcpConnect(api: StudioBridge, events: readonly (EventFrame | 
   }, [api, refuse, sendCancel]);
 
   const dismiss = useCallback(() => {
-    if (attemptRef.current?.phase.kind === "refused") setAttempt(undefined);
-  }, [setAttempt]);
+    if (attemptRef.current?.phase.kind === "refused") put(undefined);
+  }, [put]);
 
   // The feed: events newer than the attempt. A refusal of this kind ends a window that is waiting. Success is not read from
   // an event: it is the connectors read that follows one, below.
@@ -211,10 +242,16 @@ export function useMcpConnect(api: StudioBridge, events: readonly (EventFrame | 
 
   // The row now reads connected: the connect is over, and the pane shows the connection.
   const waitingKind = attempt?.phase.kind === "waiting" ? attempt.kind : undefined;
-  const waitingConnected = waitingKind !== undefined && mcpStateOf(mcpRowOf(rows, waitingKind)) === "connected";
+  // A connect for one more permission is over once the row no longer lists it as something to ask for.
+  const waitingRow = waitingKind === undefined ? undefined : mcpRowOf(rows, waitingKind);
+  const waitingMore = attempt?.more;
+  const waitingConnected = mcpStateOf(waitingRow) === "connected" && (waitingMore === undefined || !(waitingRow?.can_ask ?? []).some((p) => p.id === waitingMore.permission));
   useEffect(() => {
-    if (waitingConnected) setAttempt(undefined);
-  }, [waitingConnected, setAttempt]);
+    if (!waitingConnected || waitingKind === undefined) return;
+    if (waitingMore !== undefined) setAllowed({ kind: waitingKind, more: waitingMore });
+    asked.current = undefined;
+    put(undefined);
+  }, [waitingConnected, waitingKind, waitingMore, put]);
 
   // The window's clock: once `expires_at` passes, the connect has timed out.
   const expiresAt = attempt?.phase.kind === "waiting" ? attempt.phase.expiresAt : undefined;
@@ -240,7 +277,7 @@ export function useMcpConnect(api: StudioBridge, events: readonly (EventFrame | 
     [sendCancel],
   );
 
-  return { attempt, connect, cancel, reopen, dismiss };
+  return { attempt, connect, askMore, allowed, taken, cancel, reopen, dismiss };
 }
 
 // ---- A confirm is left through Cancel or Escape ----------------------------------------------------------
@@ -283,12 +320,13 @@ interface ConnectedProps {
   readonly row: McpConnection;
   readonly expired: boolean;
   readonly offline: boolean;
+  readonly controller: McpController;
   readonly roster: readonly RosterEntry[] | undefined;
   readonly rosterError: boolean;
 }
 
 /** The connected pane under its head: who can use it, what they would see, the boxes, then the folded names. */
-function Connected({ api, kind, row, expired, offline, roster, rosterError }: ConnectedProps) {
+function Connected({ api, kind, row, expired, offline, controller, roster, rosterError }: ConnectedProps) {
   const { name, sees } = MCP_VENDORS[kind];
   const gmail = kind === "gmail";
   const ticks = useTicks(api, kind);
@@ -298,11 +336,25 @@ function Connected({ api, kind, row, expired, offline, roster, rosterError }: Co
   // The sentence follows the boxes: a tick just saved counts before the roster is read again.
   const use = crew === undefined ? undefined : mcpUse(crew.map((agent) => ({ ...agent, connector_grants: withHeld(agent, kind, ticks.heldBy(agent)) })), kind, row);
   const locked = offline || expired;
+  const askable = row.can_ask ?? [];
+  const sends = gmail && row.granted_tools.includes("email_send");
+  const [asking, setAsking] = useState<MoreAccess | undefined>(undefined);
+  useEscape(asking !== undefined, () => setAsking(undefined));
+  // The service allowed what a tick needed: that tick is set now, as the owner asked.
+  const { allowed, taken } = controller;
+  const allowedFor = allowed?.kind === kind ? crew?.find((agent) => agent.id === allowed.more.agent) : undefined;
+  const allowedCapability = allowed?.kind === kind ? capabilities?.find((c) => c.id === allowed.more.permission) : undefined;
+  const { toggle } = ticks;
+  useEffect(() => {
+    if (allowedFor === undefined || allowedCapability === undefined || offline) return;
+    taken();
+    toggle(allowedFor, allowedCapability, true);
+  }, [allowedFor, allowedCapability, offline, taken, toggle]);
 
   let mark: { readonly tone: "ok" | "waiting" | "danger" | "none"; readonly title: string; readonly text: string };
   if (offline) mark = { tone: "none", title: `Studio can't check ${name} right now`, text: "These are the last ticks Studio read. You can change them once the kernel answers." };
   else if (use === undefined || crew === undefined) mark = expired ? { tone: "danger", title: "Not working until you reconnect", text: "" } : { tone: "ok", title: "Connected", text: rosterError ? "Couldn't read the team, so the ticks can't be shown." : "Reading the team…" };
-  else if (expired) mark = { tone: "danger", title: "Not working until you reconnect", text: use.users.length === 0 ? "" : `${peopleText(use.users, use.total)} can't use ${name} until then. The ticks below are kept and work again as soon as you reconnect.` };
+  else if (expired) mark = { tone: "danger", title: "Not working until you reconnect", text: use.users.length === 0 ? "" : `${peopleText(use.users, use.total)} can't use ${name} until then. The ticks below are kept and work again as soon as you reconnect.${sends ? " Emails waiting for your approval stay unsent." : ""}` };
   else if (use.users.length > 0) mark = { tone: "ok", title: `Connected. ${peopleText(use.users, use.total)} can use it`, text: "A change is saved straight away and counts from the next time they start work." };
   else if (use.unsure) mark = { tone: "ok", title: "Connected", text: "Some of the ticks couldn't be read." };
   else mark = { tone: "waiting", title: "Connected, but nobody can use it yet", text: "Tick what each of them may do. Nothing is ticked until you tick it." };
@@ -370,7 +422,7 @@ function Connected({ api, kind, row, expired, offline, roster, rosterError }: Co
           </a>
         </p>
       ) : (
-        <TickBoxes kind={kind} crew={crew} capabilities={capabilities} ticks={ticks} locked={locked} />
+        <TickBoxes kind={kind} crew={crew} capabilities={capabilities} ticks={ticks} locked={locked} askable={askable} onAsk={(agent, permission) => setAsking({ permission, agent: agent.id })} />
       )}
       {gmail && !expired && readers !== undefined ? <OpenAccessNote readers={[...readers.all, ...readers.some]} total={crew?.length ?? 0} /> : null}
       {partly.length === 0 ? null : (
@@ -410,9 +462,9 @@ function Connected({ api, kind, row, expired, offline, roster, rosterError }: Co
             {gmail ? (
               <>
                 <dt>Google allows Studio to</dt>
-                <dd>Read email and manage drafts</dd>
+                <dd>{sends ? "Read email, manage drafts and send email" : "Read email and manage drafts"}</dd>
                 <dt>Studio never</dt>
-                <dd>Sends, deletes or forwards email, or changes filters and settings</dd>
+                <dd>{`Sends ${sends ? "an email without your yes to that email" : "email"}, deletes or forwards email, or changes filters and settings`}</dd>
               </>
             ) : null}
             <dt>Address</dt>
@@ -445,8 +497,29 @@ function Connected({ api, kind, row, expired, offline, roster, rosterError }: Co
       </div>
       <SavedToast
         saved={saved}
-        words={saved === undefined ? "" : saved.what.on ? `${saved.agent.display_name} gets “${saved.what.capability.label}” the next time it starts work.` : `${saved.agent.display_name} no longer has “${saved.what.capability.label}”.`}
+        words={saved === undefined ? "" : saved.what.on && saved.what.capability.id === "send" && gmail ? `${saved.agent.display_name} can ask to send the next time it starts work. Every email still asks you first.` : saved.what.on ? `${saved.agent.display_name} gets “${saved.what.capability.label}” the next time it starts work.` : `${saved.agent.display_name} no longer has “${saved.what.capability.label}”.`}
       />
+      {asking === undefined ? null : (
+        <Dialog
+          kind="decision"
+          wide
+          title="Let Google send for Studio?"
+          description="So far Google lets Studio read email and write drafts, not send. To tick this box, allow sending on Google's page."
+          action={{
+            label: "Continue to Google",
+            onAction: () => {
+              setAsking(undefined);
+              controller.askMore(kind, asking);
+            },
+          }}
+          cancelLabel="Cancel"
+          onCancel={() => setAsking(undefined)}
+        >
+          <p className="integrations-flush" data-testid={IDS.gmailAskSend}>
+            After that, every email still waits for you, with its recipients, subject and full text.
+          </p>
+        </Dialog>
+      )}
     </>
   );
 }
@@ -501,14 +574,14 @@ export interface McpConnectProps {
   readonly onChanged: () => void;
 }
 
-function Wait({ kind, phase, controller }: { readonly kind: McpConnectionKind; readonly phase: Extract<McpPhase, { kind: "starting" | "waiting" }>; readonly controller: McpController }) {
+function Wait({ kind, phase, more, controller }: { readonly kind: McpConnectionKind; readonly more: boolean; readonly phase: Extract<McpPhase, { kind: "starting" | "waiting" }>; readonly controller: McpController }) {
   const { vendor, app } = MCP_VENDORS[kind];
   const closes = phase.kind === "waiting" ? closesAtText(phase.expiresAt) : undefined;
   return (
     <section className="integrations-sec" data-testid={IDS.mcpWait} data-phase={phase.kind} data-expires-at={phase.kind === "waiting" ? phase.expiresAt : undefined}>
       <ServiceTile service={kind} size="big" />
       <h2 className="integrations-title">Finish in your browser</h2>
-      <p>{`${vendor}'s own page is open there. ${kind === "gmail" ? "Choose the same mailbox and allow Studio" : `Allow “${app}”`}, then come back. Studio never sees your password.`}</p>
+      <p>{`${vendor}'s own page is open there. ${kind === "gmail" ? `Choose the same mailbox, leave every box ticked and allow Studio${more ? ". This time it also asks to send email" : ""}` : `Allow “${app}”`}, then come back. Studio never sees your password.`}</p>
       <ul className="integrations-box" aria-label="Consent steps">
         <li>
           <span className="integrations-dot" data-state={phase.kind === "starting" ? "working" : "ok"} aria-hidden="true" />
@@ -548,7 +621,7 @@ function Wait({ kind, phase, controller }: { readonly kind: McpConnectionKind; r
   );
 }
 
-function Refused({ kind, refusal, message, missing, controller, offline }: { readonly kind: McpConnectionKind; readonly refusal: McpRefusal; readonly message: string | undefined; readonly missing: readonly string[] | undefined; readonly controller: McpController; readonly offline: boolean }) {
+function Refused({ kind, refusal, message, missing, more, controller, offline }: { readonly kind: McpConnectionKind; readonly more: boolean; readonly refusal: McpRefusal; readonly message: string | undefined; readonly missing: readonly string[] | undefined; readonly controller: McpController; readonly offline: boolean }) {
   const copy = mcpRefusalCopy(kind, refusal, missing);
   const unavailable = refusal.kind === "code" && refusal.code === "client_unavailable";
   return (
@@ -557,7 +630,7 @@ function Refused({ kind, refusal, message, missing, controller, offline }: { rea
         <p>
           <b>{copy.title}</b>
         </p>
-        <p>{copy.text}</p>
+        <p>{more ? `Nothing changed. ${MCP_VENDORS[kind].name} is still connected, and still can't send.` : copy.text}</p>
         {/* client_unavailable's own words already say it; the kernel's message would say it again. */}
         {message === undefined || unavailable ? null : <p data-testid={IDS.mcpRefusedMessage}>{message}</p>}
       </div>
@@ -565,7 +638,7 @@ function Refused({ kind, refusal, message, missing, controller, offline }: { rea
       {unavailable ? (
         <p className="integrations-cap">{`A build of Studio made with a ${MCP_VENDORS[kind].vendor} app connects in one click.`}</p>
       ) : (
-        <p className="integrations-cap">You can try again. To connect, choose Allow on the page that opens.</p>
+        <p className="integrations-cap">{more ? "You can try again. Leave every box ticked on Google's page." : "You can try again. To connect, choose Allow on the page that opens."}</p>
       )}
       <div className="integrations-actions">
         <Button variant={unavailable ? "primary" : "secondary"} onClick={controller.dismiss} data-testid={IDS.mcpDismiss}>
@@ -697,9 +770,9 @@ export function McpConnect({ api, kind, row, hasData, phase, offline, controller
     designed = attempt.phase.kind === "refused" ? "refused" : "connecting";
     body =
       attempt.phase.kind === "refused" ? (
-        <Refused kind={kind} refusal={attempt.phase.refusal} message={attempt.phase.message} missing={attempt.phase.missing} controller={controller} offline={offline} />
+        <Refused kind={kind} refusal={attempt.phase.refusal} message={attempt.phase.message} missing={attempt.phase.missing} more={attempt.more !== undefined} controller={controller} offline={offline} />
       ) : (
-        <Wait kind={kind} phase={attempt.phase} controller={controller} />
+        <Wait kind={kind} phase={attempt.phase} more={attempt.more !== undefined} controller={controller} />
       );
   } else if (state === "none") {
     designed = "none";
@@ -751,7 +824,7 @@ export function McpConnect({ api, kind, row, hasData, phase, offline, controller
             {untried}
           </div>
         )}
-        {row === undefined ? null : <Connected key={kind} api={api} kind={kind} row={row} expired={expired} offline={offline} roster={roster} rosterError={rosterError} />}
+        {row === undefined ? null : <Connected key={kind} api={api} kind={kind} row={row} expired={expired} offline={offline} controller={controller} roster={roster} rosterError={rosterError} />}
       </>
     );
   }
@@ -788,7 +861,7 @@ export function McpConnect({ api, kind, row, hasData, phase, offline, controller
         >
           <p className="integrations-flush" data-testid={IDS.mcpDisconnectConfirm}>
             {kind === "gmail"
-              ? "Studio deletes the sign-in and the key from this Mac and tells Google to end it. Drafts already in your mailbox stay there. To connect again you repeat the setup."
+              ? "Studio deletes the sign-in and the key from this Mac and tells Google to end it. Drafts already in your mailbox stay there. Emails waiting for your approval are not sent. To connect again you repeat the setup."
               : `This removes Studio's sign-in from this Mac. To remove Studio at ${vendor} too:`}
           </p>
           {kind === "gmail" ? null : (

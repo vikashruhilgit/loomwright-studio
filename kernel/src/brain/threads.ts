@@ -183,7 +183,11 @@ export function recordMessageThread(
  * approvals table by SQL: this module never imports the approvals module.
  */
 export function approvalContinuation(store: Store, approvalId: number, agent: string): { readonly continues: number; readonly threadId: number } | undefined {
-  const session = store.prepare<[number], number | null>("SELECT requesting_session FROM approvals WHERE id = ?").pluck().get(approvalId);
+  // An email card (D220) is the kernel's own, and names the session that asked in its payload.
+  const session = store
+    .prepare<[number], number | null>("SELECT COALESCE(requesting_session, CASE WHEN json_extract(payload_json, '$.source') = 'email-send' THEN json_extract(payload_json, '$.asked_session') END) FROM approvals WHERE id = ?")
+    .pluck()
+    .get(approvalId);
   if (typeof session !== "number") return undefined;
   const row = store.prepare<[number, string], number>("SELECT id FROM brain_messages WHERE session_id = ? AND agent = ? ORDER BY id DESC LIMIT 1").pluck().get(session, agent);
   if (typeof row !== "number") return undefined;

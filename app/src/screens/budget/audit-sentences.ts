@@ -391,6 +391,27 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     const g = reader(p);
     return `The ${g("kind") ?? "connector"} connector is ${g("status") ?? "unknown"}${paren(withText(words(g("refused")), "refused: "))}.`;
   },
+  email_send_settled: (p) => {
+    const g = reader(p);
+    const card = numbered("card", g("approval_id"));
+    // D220: the card's own account of the email is on Approvals; this row names no recipient, subject or text.
+    const became: Readonly<Record<string, string>> = {
+      sent: "the email was sent",
+      service_asks: "Gmail asked you a question of its own first; nothing was sent yet",
+      unknown: "Studio can't tell if the email was sent, and asked you to look",
+      changed: "the draft had changed, so nothing was sent and Studio asked you again",
+      not_reached: "Gmail could not be reached; nothing was sent, and Studio asked you again",
+      asked_again: "you said it wasn't sent, so Studio asked you again",
+      refused: "Gmail did not send the email",
+      denied: "you said no; nothing was sent",
+      withdrawn: "the mailbox was disconnected; nothing was sent",
+      replaced: "a newer card took its place; nothing was sent",
+      owner_says_sent: "you said the email was sent",
+    };
+    const outcome = g("outcome") ?? "";
+    return `Email, ${card}: ${Object.hasOwn(became, outcome) ? became[outcome] : "it ended in a way this page doesn't know"}.`;
+  },
+  email_send_started: (p) => `On your yes to ${numbered("card", reader(p)("approval_id"))}, the kernel asked Gmail to send the email.`,
   draft_output_recorded: (p) => {
     const g = reader(p);
     const tool = g("tool");

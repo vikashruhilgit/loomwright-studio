@@ -62,6 +62,9 @@ const GOOGLE_PAGES: ReadonlySet<string> = new Set([
   "https://myaccount.google.com/connections",
 ]);
 
+/** D220: a page of the owner's Gmail (a draft, a sent email, the Sent folder). The one address with a fragment: Gmail names its pages there. */
+const GMAIL_PAGE = /^https:\/\/mail\.google\.com\/mail\/(?:u\/[0-9]{1,2}\/)?(?:\?[A-Za-z0-9=&._~%-]{0,200})?#[A-Za-z0-9/?=&:._~%+-]{1,300}$/;
+
 /** The addresses the kernel itself answered: one live MCP authorize URL per kind, and the App upgrade URL. */
 export interface KernelUrls {
   readonly mcp: Readonly<Record<string, { readonly url: string; readonly expiresAt: number }>>;
@@ -161,6 +164,7 @@ function isKernelAnswered(url: string, kernel: KernelUrls, now: number): boolean
  */
 export function isAllowedExternal(url: unknown, kernelPort: number, kernel: KernelUrls = NO_KERNEL_URLS, now: number = Date.now()): boolean {
   if (typeof url !== "string") return false;
+  if (GMAIL_PAGE.test(url)) return true;
   let parsed: URL;
   try {
     parsed = new URL(url);

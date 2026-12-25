@@ -120,6 +120,8 @@ export interface FakeMcpOptions {
   readonly tokenType?: string;
   /** What `tools/call` answers; default one text block naming the tool. */
   readonly callResult?: (name: string, args: unknown) => unknown;
+  /** Answer one `tools/call` below the result: a status and body, an event stream, a dropped connection, or no answer. `undefined`: as usual. */
+  readonly rawCall?: (name: string, params: Record<string, unknown>) => { readonly status?: number; readonly body?: unknown; readonly stream?: unknown; readonly drop?: true; readonly hang?: true } | undefined;
 }
 
 /** How the refresh grant answers. */
@@ -316,6 +318,11 @@ export async function startFakeMcp(options: FakeMcpOptions = {}): Promise<FakeMc
       if (message.method === "tools/call") {
         if (options.hangCall === true) return;
         const name = message.params?.name ?? "";
+        const raw = options.rawCall?.(name, message.params as Record<string, unknown>);
+        if (raw?.hang === true) return;
+        if (raw?.drop === true) return void req.socket.destroy();
+        if (raw?.stream !== undefined) return send(res, 200, `event: message\ndata: ${JSON.stringify({ jsonrpc: "2.0", id: message.id, result: raw.stream })}\n\n`, { "content-type": "text/event-stream" });
+        if (raw !== undefined) return send(res, raw.status ?? 200, raw.body === undefined ? "" : { jsonrpc: "2.0", id: message.id, ...(raw.body as object) });
         const custom = options.callResult?.(name, message.params?.arguments);
         return reply(custom ?? { content: [{ type: "text", text: `result of ${name}` }] });
       }

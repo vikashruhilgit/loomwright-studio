@@ -159,6 +159,8 @@ export const MCP_GROUPS: Readonly<Record<AnyMcpKind, readonly McpCapability[]>> 
     { id: "draft", label: "Write drafts", changes: true, tools: ["email_draft"] },
   ],
 };
+/** D220: the tick Google is asked for only when the owner first wants it. */
+const SEND = { id: "send", label: "Send email" } as const;
 /** The tools Mason holds, when the fixture gives him any (`masonTools`): the reads, not the tool that changes things. */
 export const MASON_MCP_TOOLS: Readonly<Record<McpKind, readonly string[]>> = {
   jira: ["getJiraIssue", "searchJiraIssues"],
@@ -375,14 +377,16 @@ function rowOf(state: Exclude<ConnectorState, "none">): Connector {
 }
 
 /** The `mcp_connections` row of `kind` in `state`; `none` has no row. Dates are relative to now. */
-function mcpConnectionRow(kind: AnyMcpKind, state: Exclude<McpRowState, "none">, other: readonly string[]): McpConnection {
+function mcpConnectionRow(kind: AnyMcpKind, state: Exclude<McpRowState, "none">, other: readonly string[], sends: boolean): McpConnection {
   const live = state === "connected" || state === "expired";
+  const more = kind === "gmail" && sends;
   return {
     kind,
     server_url: live ? MCP_SERVER[kind] : null,
     status: state,
-    granted_tools: live ? [...MCP_TOOLS[kind], ...other] : [],
-    capabilities: live ? MCP_GROUPS[kind] : [],
+    granted_tools: live ? [...MCP_TOOLS[kind], ...(more ? ["email_send"] : []), ...other] : [],
+    capabilities: live ? [...MCP_GROUPS[kind], ...(more ? [{ ...SEND, changes: true, tools: ["email_send"] }] : [])] : [],
+    can_ask: live && kind === "gmail" && !sends ? [SEND] : [],
     other_tools: live ? other : [],
     token_expiry: state === "connected" ? new Date(Date.now() + 55 * 60_000).toISOString() : null,
     account_address: kind === "gmail" && live ? MAILBOX : null,
@@ -447,6 +451,9 @@ export function integrationsFixture(options: IntegrationsFixtureOptions = {}): I
   const mcp: Record<AnyMcpKind, McpRowState> = { jira: options.mcp?.jira ?? "none", clickup: options.mcp?.clickup ?? "none", slack: options.mcp?.slack ?? "none", gmail: options.mcp?.gmail ?? "none" };
   /** Gmail: the kernel has the owner's key (D212), which it keeps once a window opened with it. */
   let gmailKey = options.mcp?.gmail !== undefined && options.mcp.gmail !== "none" && options.mcp.gmail !== "disconnected";
+  /** Gmail: Google was asked to allow sending, and did (D220). */
+  let gmailSends = false;
+  let gmailAskedToSend = false;
   let mcpRefusal: McpConnectRefusal | undefined;
   let upgradeUrl: string | null = options.upgradeUrl === undefined ? UPGRADE_URL : options.upgradeUrl;
   let policies: RepoPolicy[] = (options.policies ?? []).map((policy) => ({ ...policy }));
@@ -470,6 +477,7 @@ export function integrationsFixture(options: IntegrationsFixtureOptions = {}): I
   const connectorIdOf = (kind: AnyMcpKind): number => (kind === "jira" ? 2 : kind === "clickup" ? 3 : kind === "slack" ? 4 : 5);
   const setMcp = (kind: AnyMcpKind, next: McpRowState): void => {
     mcp[kind] = next;
+    if (kind === "gmail") gmailSends = next === "connected" ? gmailSends || gmailAskedToSend : next === "expired" && gmailSends;
   };
   const changeMcp = (kind: AnyMcpKind, next: McpRowState): void => {
     setMcp(kind, next);
@@ -516,7 +524,9 @@ export function integrationsFixture(options: IntegrationsFixtureOptions = {}): I
     mcpConnectBodies.push(req.body);
     if (mcpRefusal !== undefined) return { status: mcpRefusal.status, body: { error: mcpRefusal.error, ...(mcpRefusal.message === undefined ? {} : { message: mcpRefusal.message }), connector: kind } };
     if (kind === "gmail") {
-      if (req.body !== undefined) gmailKey = true;
+      const asked = (req.body ?? {}) as { client_id?: unknown; permissions?: readonly string[] };
+      if (asked.client_id !== undefined) gmailKey = true;
+      gmailAskedToSend = asked.permissions?.includes("send") === true;
       if (!gmailKey) return { status: 409, body: { error: "client_required", message: "this service needs a client of the owner's own", connector: kind } };
     }
     // The vendor's consent page, a distinct address per call (the single-use state); any host, https only.
@@ -642,7 +652,7 @@ export function integrationsFixture(options: IntegrationsFixtureOptions = {}): I
             void kernel?.close();
             return new Promise<FixtureAnswer>(() => undefined);
           }
-          const mcpConnections = ALL_MCP_KINDS.flatMap((kind) => (mcp[kind] === "none" ? [] : [mcpConnectionRow(kind, mcp[kind] as Exclude<McpRowState, "none">, options.otherTools ?? [])]));
+          const mcpConnections = ALL_MCP_KINDS.flatMap((kind) => (mcp[kind] === "none" ? [] : [mcpConnectionRow(kind, mcp[kind] as Exclude<McpRowState, "none">, options.otherTools ?? [], gmailSends)]));
           return { status: 200, body: { connectors: state === "none" ? [] : [answerRow(state)], mcp_connections: mcpConnections } satisfies ConnectorsResponse };
         },
         "POST /connectors/mcp/:kind/connect": mcpConnect,

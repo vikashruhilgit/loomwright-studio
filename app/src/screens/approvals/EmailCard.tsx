@@ -1,0 +1,182 @@
+// Wright's or a crew member's ask to send an email (D212, D220; `docs/design/mockups/email-connections.html`): the whole
+// email exactly as it would go out, and what became of it. Drawn on the Approvals screen and in the thread alike, so the
+// owner never answers one without having the full text in front of them.
+//
+// The kernel files these cards and gives their two answers (`choices`); it sends the email itself, and only while the draft
+// in Gmail is still what the card shows. Every word of the email, and of Gmail's own question, is untrusted: React text
+// children through `printable`, never markup, and no link inside it can be clicked.
+import type { ReactNode } from "react";
+import type { Approval, StudioBridge } from "../../api/contract";
+import { openExternalUrl } from "../integrations/actions";
+import { CheckGlyph, ExternalGlyph, WarnGlyph } from "../integrations/parts";
+import { Button } from "../../components/Button/Button";
+import { printable } from "./printable";
+import "../integrations/integrations.css";
+import "./approvals.css";
+
+/** Gmail writes its question in Markdown. Only its bold is drawn, so an address reads as an address; the rest stays as sent. */
+function emphasised(message: string) {
+  return message.split(/\*\*([^*\n]+)\*\*/).map((part, i) => (i % 2 === 1 ? <b key={i}>{printable(part)}</b> : printable(part, true)));
+}
+
+/** The kernel's `EMAIL_SEND_CARD_SOURCE` (`kernel/src/approvals/store.ts`). */
+export const EMAIL_SEND_CARD_SOURCE = "email-send";
+
+export const GMAIL_SENT_URL = "https://mail.google.com/mail/#sent";
+
+export interface EmailApproval {
+  readonly stage: "send" | "service" | "unknown";
+  readonly note: "changed" | "not_reached" | "asked_again" | undefined;
+  readonly from: string;
+  readonly to: readonly string[];
+  readonly cc: readonly string[];
+  readonly bcc: readonly string[];
+  readonly subject: string;
+  readonly body: string;
+  /** The email also has a formatted version, which its text may not show in full. */
+  readonly formatted: boolean;
+  /** The draft's page in Gmail. */
+  readonly url: string | undefined;
+  /** Gmail's own question. */
+  readonly question: { readonly title: string; readonly message: string } | undefined;
+}
+
+const record = (value: unknown): Readonly<Record<string, unknown>> | undefined => (typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined);
+const text = (value: unknown): string => (typeof value === "string" ? value : "");
+const texts = (value: unknown): string[] => (Array.isArray(value) ? value.filter((v): v is string => typeof v === "string") : []);
+
+/** The email card approval `a` is, or `undefined`. */
+export function emailApprovalOf(a: Pick<Approval, "payload">): EmailApproval | undefined {
+  const payload = record(a.payload);
+  const email = record(payload?.email);
+  if (payload?.source !== EMAIL_SEND_CARD_SOURCE || email === undefined) return undefined;
+  const { stage, note } = payload;
+  const question = record(payload.question);
+  return {
+    stage: stage === "service" || stage === "unknown" ? stage : "send",
+    note: note === "changed" || note === "not_reached" || note === "asked_again" ? note : undefined,
+    from: text(email.from),
+    to: texts(email.to),
+    cc: texts(email.cc),
+    bcc: texts(email.bcc),
+    subject: text(email.subject),
+    body: text(email.body),
+    formatted: text(email.html) !== "",
+    url: text(email.url) === "" ? undefined : text(email.url),
+    question: question === undefined ? undefined : { title: text(question.title), message: text(question.message) },
+  };
+}
+
+/** The card's title: what is asked, or what became of it. */
+export function emailTitle(a: Pick<Approval, "status" | "email_send">, email: EmailApproval): string {
+  if (a.status === "pending") return email.stage === "unknown" ? "Studio can't tell if this was sent" : email.stage === "service" ? "Gmail asks you too" : "Send this email?";
+  switch (a.email_send?.outcome) {
+    case undefined:
+      return email.stage === "unknown" ? "Checking the draft" : "Sending the email";
+    case "sent":
+    case "owner_says_sent":
+      return "Email sent";
+    case "unknown":
+      return "Studio can't tell if this was sent";
+    case "service_asks":
+      return "Gmail asks you too";
+    default:
+      return "Not sent";
+  }
+}
+
+/** The list row's words under an email card: what it is, and its subject. */
+export function emailRowTitle(email: EmailApproval): string {
+  const subject = email.subject === "" ? "no subject" : printable(email.subject);
+  return `${email.stage === "unknown" ? "Was this sent?" : "Send an email"} · ${subject}`;
+}
+
+const NOTES: Readonly<Record<NonNullable<EmailApproval["note"]>, { readonly title: string; readonly text: string }>> = {
+  changed: { title: "Nothing was sent.", text: "The draft was changed in Gmail after the last card appeared. This is the draft as it is now. Read it again before you send it." },
+  not_reached: { title: "Nothing was sent.", text: "Studio couldn't use Gmail when you said yes. If this happens again, look at Gmail in Integrations." },
+  asked_again: { title: "You said it wasn't sent.", text: "This is the draft as it is now." },
+};
+
+function Band({ tone, title, children }: { readonly tone: "attention" | "danger" | "ok"; readonly title: string; readonly children?: ReactNode }) {
+  return (
+    <div className="approvals-email-band" data-tone={tone} data-testid="email-band">
+      {tone === "ok" ? <CheckGlyph /> : <WarnGlyph />}
+      <p>
+        <b>{title}</b> {children}
+      </p>
+    </div>
+  );
+}
+
+/** Opens a page of the owner's Gmail in their browser. */
+export function OpenInGmail({ api, url, children }: { readonly api: StudioBridge; readonly url: string; readonly children: ReactNode }) {
+  return (
+    <Button variant="secondary" icon={<ExternalGlyph />} onClick={() => void openExternalUrl(api, url)} data-testid="email-open">
+      {children}
+    </Button>
+  );
+}
+
+export interface EmailCardProps {
+  readonly approval: Pick<Approval, "status" | "email_send">;
+  readonly email: EmailApproval;
+}
+
+/** What is asked or what happened, then the email itself. */
+export function EmailCard({ approval, email }: EmailCardProps) {
+  const pending = approval.status === "pending";
+  const ended = approval.email_send;
+  const people = (list: readonly string[]) => (list.length === 0 ? "Nobody" : list.map((p, i) => <span key={`${i}:${p}`}>{printable(p)}</span>));
+  return (
+    <div className="approvals-email" data-testid="email-card" data-stage={email.stage} data-outcome={ended?.outcome}>
+      {!pending ? (
+        ended === undefined ? null : (
+          <Band tone={ended.outcome === "sent" || ended.outcome === "owner_says_sent" || ended.outcome === "denied" ? "ok" : ended.outcome === "unknown" ? "danger" : "attention"} title={printable(ended.text)} />
+        )
+      ) : email.stage === "unknown" ? (
+        <Band tone="danger" title="The connection dropped while sending.">
+          Look in your Gmail Sent folder. Studio won&apos;t send it again unless you say so.
+        </Band>
+      ) : email.stage === "service" ? (
+        <Band tone="attention" title="Nothing was sent yet.">
+          You said yes in Studio, and Gmail wants your answer as well. It asks this itself for each email to other people. Studio passes your answer on, for this one email.
+        </Band>
+      ) : (
+        <>
+          {email.note === undefined ? null : (
+            <Band tone="attention" title={NOTES[email.note].title}>
+              {NOTES[email.note].text}
+            </Band>
+          )}
+          <p className="approvals-email-lead">If you allow it, Studio sends exactly this from your Gmail, once.</p>
+        </>
+      )}
+      {pending && email.question !== undefined ? (
+        <blockquote className="approvals-email-question" data-testid="email-question">
+          <span className="approvals-label">Gmail&apos;s question</span>
+          {email.question.title === "" ? null : <b>{printable(email.question.title)}</b>}
+          <p>{emphasised(email.question.message)}</p>
+        </blockquote>
+      ) : null}
+      <section className="approvals-email-mail" aria-label="The email">
+        <dl>
+          <dt>From</dt>
+          <dd>{printable(email.from)}</dd>
+          <dt>To</dt>
+          <dd className="approvals-email-people">{people(email.to)}</dd>
+          <dt>Cc</dt>
+          <dd className="approvals-email-people">{people(email.cc)}</dd>
+          <dt>Bcc</dt>
+          <dd className="approvals-email-people">{people(email.bcc)}</dd>
+          <dt>Subject</dt>
+          <dd className="approvals-email-people">{email.subject === "" ? "None" : printable(email.subject)}</dd>
+        </dl>
+        <div className="approvals-email-text" data-testid="email-text">
+          {email.body === "" ? <i>This email has no text.</i> : printable(email.body.replace(/\r\n?/g, "\n"), true)}
+        </div>
+      </section>
+      {email.formatted ? <p className="approvals-note">This email also has formatting, such as links or bold text, that isn&apos;t shown here. Open it in Gmail to see it.</p> : null}
+      {pending ? <p className="approvals-note">Only you can answer this. There is no “Always” for sending email.</p> : null}
+    </div>
+  );
+}

@@ -259,13 +259,144 @@ function requestTool(serverUrl: string, accessToken: string, name: string, args:
  */
 export async function callMcpToolData(serverUrl: string, accessToken: string, name: string, args: Record<string, unknown>, options: McpHttpOptions = {}): Promise<{ readonly data: unknown; readonly is_error: boolean }> {
   const res = await requestTool(serverUrl, accessToken, name, args, options);
-  let data: unknown = res.structuredContent;
-  if (data === undefined) {
+  return { data: answerData(res), is_error: res.isError === true };
+}
+
+/** An answer's structured content, else its text parsed as JSON, else `undefined`. */
+function answerData(res: z.infer<typeof CallAnswer>): unknown {
+  if (res.structuredContent !== undefined) return res.structuredContent;
+  try {
+    return JSON.parse((Array.isArray(res.content) ? res.content : []).map(blockText).join("\n"));
+  } catch {
+    return undefined;
+  }
+}
+
+// ---- A call the service may answer with a question ----------------------------------
+
+/** The protocol a call that may be asked about is made in (Google's elicitation guide, read 2026-12-26): stateless, one POST per call. */
+const ASKING_PROTOCOL = "2026-07-28";
+
+/** The longest answer read from such a call. */
+const MAX_ASKING_BYTES = 4 * 1024 * 1024;
+
+/** The question a service put before running a call, as it came (untrusted), and what must be sent back with the owner's answer. */
+export interface McpQuestion {
+  readonly key: string;
+  readonly field: string;
+  readonly title: string;
+  readonly message: string;
+  /** The choices offered, in order: the value sent back and its words. */
+  readonly options: readonly { readonly value: string; readonly label: string }[];
+  readonly state: string;
+}
+
+/** The owner's answer to an `McpQuestion`. */
+export interface McpQuestionAnswer {
+  readonly key: string;
+  readonly field: string;
+  readonly value: string;
+  readonly state: string;
+}
+
+/**
+ * How such a call ended. `answered`: the tool ran, or the service refused it (`is_error`, with the service's own HTTP-like
+ * `error_code` when it gives one). `asks`: it did not run; the service wants the owner's answer first. `refused`: it did
+ * not run. Anything that leaves it unknown whether the tool ran is a thrown `McpClientError`.
+ */
+export type McpAskingResult =
+  | { readonly kind: "answered"; readonly data: unknown; readonly is_error: boolean; readonly error_code: number | undefined }
+  | { readonly kind: "asks"; readonly question: McpQuestion }
+  | { readonly kind: "refused" };
+
+/** JSON-RPC errors that say the call never ran: a bad request, method or argument, and a client that can't show a question. */
+const NEVER_RAN: readonly number[] = Object.freeze([-32600, -32601, -32602, -32700, -32021]);
+
+const asRecord = (value: unknown): Record<string, unknown> | undefined => (typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined);
+const asText = (value: unknown): string => (typeof value === "string" ? value : "");
+
+/** The JSON-RPC answer in a body that is JSON, or an event stream whose `data:` lines carry it. */
+function rpcAnswer(body: string, eventStream: boolean): Record<string, unknown> | undefined {
+  const candidates = eventStream ? body.split(/\r?\n\r?\n/).map((e) => e.split(/\r?\n/).filter((l) => l.startsWith("data:")).map((l) => l.slice(5).trimStart()).join("\n")) : [body];
+  for (const text of candidates) {
     try {
-      data = JSON.parse((res.content ?? []).map(blockText).join("\n"));
+      const message = asRecord(JSON.parse(text));
+      if (message !== undefined && message["id"] === 1 && ("result" in message || "error" in message)) return message;
     } catch {
-      // Not JSON: `undefined`.
+      // Not an answer: the next event may be.
     }
   }
-  return { data, is_error: res.isError === true };
+  return undefined;
+}
+
+/** The one form question in an `input_required` result; `undefined` when it is not one Studio can show. */
+function questionOf(result: Record<string, unknown>): McpQuestion | undefined {
+  const entries = Object.entries(asRecord(result["inputRequests"]) ?? {});
+  const [key, raw] = entries[0] ?? [];
+  const request = asRecord(raw);
+  const params = asRecord(request?.["params"]);
+  if (key === undefined || entries.length !== 1 || request?.["method"] !== "elicitation/create" || params === undefined || typeof result["requestState"] !== "string") return undefined;
+  const fields = Object.entries(asRecord(asRecord(params["requestedSchema"])?.["properties"]) ?? {});
+  const [field, rawField] = fields[0] ?? [];
+  const schema = asRecord(rawField);
+  if (field === undefined || fields.length !== 1 || schema === undefined || !Array.isArray(schema["enum"])) return undefined;
+  const names = Array.isArray(schema["enumNames"]) ? schema["enumNames"] : [];
+  const options = schema["enum"].flatMap((value, i) => (typeof value === "string" ? [{ value, label: asText(names[i]) || value }] : []));
+  return { key, field, title: asText(schema["title"]), message: asText(params["message"]), options, state: result["requestState"] };
+}
+
+/**
+ * Call `name`, saying that Studio can put the service's own question to the owner. With `answer`, the same call again
+ * carrying the owner's answer. One POST, never retried here: the caller decides what an unknown end means.
+ */
+export async function callMcpToolAsking(serverUrl: string, accessToken: string, name: string, args: Record<string, unknown>, answer: McpQuestionAnswer | undefined, options: McpHttpOptions = {}): Promise<McpAskingResult> {
+  const body = {
+    jsonrpc: "2.0",
+    id: 1,
+    method: "tools/call",
+    params: {
+      name,
+      arguments: args,
+      ...(answer === undefined ? {} : { requestState: answer.state, inputResponses: { [answer.key]: { action: "accept", content: { [answer.field]: answer.value } } } }),
+      _meta: {
+        "io.modelcontextprotocol/protocolVersion": ASKING_PROTOCOL,
+        "io.modelcontextprotocol/clientInfo": { name: "Loomwright Studio", version: "1" },
+        "io.modelcontextprotocol/clientCapabilities": { elicitation: { form: {} } },
+      },
+    },
+  };
+  let status: number;
+  let text: string | undefined;
+  let eventStream: boolean;
+  try {
+    const res = await transportFetch(options)(serverUrl, {
+      method: "POST",
+      headers: { authorization: `Bearer ${accessToken}`, "content-type": "application/json", accept: "application/json, text/event-stream", "mcp-protocol-version": ASKING_PROTOCOL },
+      body: JSON.stringify(body),
+    });
+    status = res.status;
+    eventStream = (res.headers.get("content-type") ?? "").includes("text/event-stream");
+    text = await readBoundedText(res.body, MAX_ASKING_BYTES);
+  } catch (err) {
+    throw classify(err);
+  }
+  if (status === 401 || status === 403) throw new McpClientError("unauthorized");
+  const message = text === undefined ? undefined : rpcAnswer(text, eventStream);
+  const error = asRecord(message?.["error"]);
+  if (error !== undefined) {
+    if (NEVER_RAN.includes(error["code"] as number)) return { kind: "refused" };
+    throw new McpClientError("protocol");
+  }
+  const result = asRecord(message?.["result"]);
+  if (result === undefined) {
+    if (status >= 400 && status < 500 && status !== 408) return { kind: "refused" };
+    throw new McpClientError("protocol");
+  }
+  if (result["resultType"] === "input_required") {
+    const question = questionOf(result);
+    // It did not run, and a question Studio can't show can't be answered.
+    return question === undefined ? { kind: "refused" } : { kind: "asks", question };
+  }
+  const code = asRecord(asRecord(result["_meta"])?.["google.com/error"])?.["code"];
+  return { kind: "answered", data: answerData(result as z.infer<typeof CallAnswer>), is_error: result["isError"] === true, error_code: typeof code === "number" ? code : undefined };
 }

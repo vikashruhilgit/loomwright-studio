@@ -23,7 +23,7 @@
 // The kernel is `startKernel` over `SHIPPED_CONTRIBUTIONS` with `triggers`, `integrations`
 // and `automate` rebuilt over the fakes (the shipped tracker, write tools and ticket reader
 // would reach the real Keychain and GitHub), wrapped in `stubNotifierContributions`:
-//   - integrations: all seven `INTEGRATIONS_PARTS`, in order; `github-tools` and
+//   - integrations: all eight `INTEGRATIONS_PARTS`, in order; `github-tools` and
 //     `repo-policy` rebuilt over `FakeGitHubClient`, the other five as shipped
 //   - automate: the three parts rebuilt with `{ client }` over the same fake
 //   - triggers: one due work, `fireDueTriggers` then `firePollTriggers` with a ticket reader
@@ -511,7 +511,7 @@ describe.skipIf(!notifierGuardInstalled())("phase 8 exit: tickets become PRs, co
       // A shipped part's due work that reaches the real Keychain is named here (the guard refuses the exec).
       return part.dueWork === undefined ? part : { ...part, dueWork: part.dueWork.map((w) => watched(part.name, w, offences, carried)) };
     });
-    expect(integrationParts.map((p) => p.name)).toEqual(["github-connector", "github-routes", "github-tools", "drafts", "mcp", "repo-policy", "github-app-routes"]);
+    expect(integrationParts.map((p) => p.name)).toEqual(["github-connector", "github-routes", "github-tools", "drafts", "mcp", "email", "repo-policy", "github-app-routes"]);
     const integrations = integrationsContributionOf(integrationParts);
     const automate = automateContributionOf(
       AUTOMATE_PARTS.map((part) => {

@@ -603,7 +603,7 @@ describe("the automate feature (phase_8_foundation)", () => {
 
 describe("the integrations parts mcp and repo-policy (phase_8_foundation)", () => {
   it("sit before github-app-routes, which stays last; mcp (item 06) and repo-policy (item 08) are filled", () => {
-    expect(INTEGRATIONS_PARTS.map((p) => p.name).slice(-3)).toEqual(["mcp", "repo-policy", "github-app-routes"]);
+    expect(INTEGRATIONS_PARTS.map((p) => p.name).slice(-4)).toEqual(["mcp", "email", "repo-policy", "github-app-routes"]);
     expect(INTEGRATIONS_PARTS.at(-1)).toBe(githubAppRoutesPart);
     for (const part of [mcpPart, repoPolicyPart]) {
       expect(INTEGRATIONS_PARTS).toContain(part);

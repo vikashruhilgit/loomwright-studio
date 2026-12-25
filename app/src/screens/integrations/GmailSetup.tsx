@@ -98,7 +98,7 @@ export function GmailStart({ attempt, controller, blocked }: Pick<GmailSetupProp
       <ul className="integrations-facts">
         <ConnectFact glyph={<LockGlyph />}>You sign in on Google&apos;s own page. Studio never sees your password.</ConnectFact>
         <ConnectFact glyph={<BoxGlyph />}>Nobody can use it until you say who. Everyone starts with nothing.</ConnectFact>
-        <ConnectFact glyph={<CheckGlyph />}>Studio can&apos;t send, delete or forward email.</ConnectFact>
+        <ConnectFact glyph={<CheckGlyph />}>Studio can&apos;t delete or forward email. It can send only if you allow that later, and it asks you about every email.</ConnectFact>
         <ConnectFact glyph={<WarnGlyph />}>The first time takes three short steps. Use your own Gmail, not a work one.</ConnectFact>
       </ul>
       <Button variant="primary" disabled={blocked !== undefined || starting} title={blocked} onClick={() => controller.connect("gmail")} data-testid={IDS.mcpConnect}>

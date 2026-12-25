@@ -120,6 +120,18 @@ describe("the machine watch's lines claim a wake only when the event records one
   });
 });
 
+describe("an email's send lines (D220)", () => {
+  it("claims a sent email only for outcome sent or the owner's word", () => {
+    expect(auditSentence("email_send_started", { approval_id: 12 }, refs())).toBe("On your yes to card #12, the kernel asked Gmail to send the email.");
+    expect(auditSentence("email_send_settled", { approval_id: 12, outcome: "sent" }, refs())).toBe("Email, card #12: the email was sent.");
+    for (const outcome of ["service_asks", "unknown", "changed", "not_reached", "asked_again", "refused", "denied", "withdrawn", "replaced", "later", undefined]) {
+      const line = auditSentence("email_send_settled", { approval_id: 12, outcome }, refs());
+      expect(line).toContain("card #12");
+      expect(line).not.toMatch(/the email was sent\.$/);
+    }
+  });
+});
+
 describe("a Manager escalation card's settle line says what the kernel did (D96)", () => {
   it("names the card and claims a sent reply only for outcome replied", () => {
     expect(auditSentence("manager_escalation_settled", { approval_id: 12, outcome: "replied" }, refs())).toBe(

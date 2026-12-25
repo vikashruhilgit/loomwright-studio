@@ -92,6 +92,7 @@ import { EMPTY_DRAFT, QUESTION_ALWAYS_REFUSED, incompleteText, QuestionCard, ans
 import type { QuestionDraft } from "./QuestionCard";
 import { CardAdvicePanel } from "./CardAdvice";
 import { AccessRequestCard, accessRequestOf } from "./AccessRequestCard";
+import { EmailCard, GMAIL_SENT_URL, OpenInGmail, emailApprovalOf, emailRowTitle, emailTitle } from "./EmailCard";
 import { SKILL_ALWAYS_REFUSED, SkillProposalCard, isSkillProposal, skillProposalOf } from "./SkillProposalCard";
 import { payloadText, printable } from "./printable";
 import { HELD_ALWAYS_REFUSED, IN_CHAT, MERGE_ALWAYS_REFUSED, approvalLink, approvalSourceText, approvalSubject, charterDisplayParts, cockpitCardOf, cockpitStarterText, heldChoiceLabels, isCharterApproval, isMergeApproval, mergeApprovalOf } from "./subject";
@@ -180,6 +181,9 @@ function decisionWord(a: Approval): string {
   if (a.status === "pending") return a.owner_hold === undefined ? "waiting on you" : "held for you";
   // 23s: the kernel withdrew it when the owner discarded its run's attempt. Stored as denied, but nobody decided it.
   if (a.withdrawn_for_discard !== undefined) return "withdrawn";
+  // D220: what became of the email says more than the answer.
+  const email = emailApprovalOf(a);
+  if (email !== undefined) return emailTitle(a, email).toLowerCase();
   // D190: answered, but the lane does not have it (yet).
   if (a.lane_delivery?.state === "waiting") return "answered, waiting for the lane";
   if (a.lane_delivery?.state === "lost") return "answer lost, asked again";
@@ -215,6 +219,12 @@ function cwdOf(a: Approval, sessions: readonly SessionSummary[] | undefined): st
   const session = a.requesting_session === null ? undefined : sessions?.find((s) => s.id === a.requesting_session);
   if (typeof session?.cwd === "string") return printable(session.cwd);
   return cockpitCardOf(a) === undefined ? "cwd unknown" : undefined;
+}
+
+/** The list row's title: an email card's subject is the owner's to see here, never in the card's `action`. */
+function rowTitle(a: Approval): string {
+  const email = emailApprovalOf(a);
+  return email === undefined ? (accessRequestOf(a)?.title ?? printable(a.action)) : emailRowTitle(email);
 }
 
 /** The list row's who and where: a cockpit card the owner or a signal started names that, else the agent and where it asked. */
@@ -426,7 +436,7 @@ function ApprovalsInbox({ api, registry }: { readonly api: StudioBridge; readonl
   // D190: a lane question whose answer Loomwright keeps leaves the pending list with its answer still on the way. Opened
   // from a notification's link, answered here, or on screen when the Manager answered it, it shows who answered and where
   // the answer stands instead of only "no longer waiting on you"; re-read with the list while that can still change.
-  const settling = [...outcomes.values()].some((a) => a.status === "approved" && laneQuestionOf(a) !== undefined && (a.lane_delivery === undefined || a.lane_delivery.state === "waiting"));
+  const settling = [...outcomes.values()].some((a) => a.status === "approved" && laneQuestionOf(a) !== undefined && (a.lane_delivery === undefined || a.lane_delivery.state === "waiting")) || [...outcomes.values()].some((a) => a.email_send === undefined && emailApprovalOf(a) !== undefined);
   // With Show decided on, that read already brings it.
   const followed = !showDecided && (goneId !== null || settling);
   useEffect(() => {
@@ -434,7 +444,7 @@ function ApprovalsInbox({ api, registry }: { readonly api: StudioBridge; readonl
     let live = true;
     void send<ApprovalsResponse>(api, { method: "GET", path: "/approvals", query: { all: "1" } }).then((result) => {
       if (!live || result?.ok !== true) return;
-      const answers = result.body.approvals.filter((a) => a.status !== "pending" && a.lane_delivery !== undefined);
+      const answers = result.body.approvals.filter((a) => a.status !== "pending" && (a.lane_delivery !== undefined || a.email_send !== undefined));
       setOutcomes((current) => {
         const news = answers.filter((a) => (a.id === goneId || current.has(a.id)) && JSON.stringify(current.get(a.id)) !== JSON.stringify(a));
         return news.length === 0 ? current : new Map([...current, ...news.map((a) => [a.id, a] as const)]);
@@ -705,7 +715,7 @@ function ApprovalsInbox({ api, registry }: { readonly api: StudioBridge; readonl
         // A decided row is settled, not a live state: `idle`, with the decision in its words.
         status: a.status === "pending" ? "waiting" : "idle",
         statusLabel: decisionWord(a),
-        subject: accessRequestOf(a)?.title ?? printable(a.action),
+        subject: rowTitle(a),
         meta: `${rowWho(a)}${a.status === "pending" ? `${a.help === undefined ? "" : HELP_META[a.help]}${a.owner_hold === undefined ? "" : " · held for you"}` : ` · ${decisionWord(a)}`}`,
         aside: clock(a.requested_at),
       })),
@@ -994,6 +1004,8 @@ function ApprovalDetail({
   const memory = memoryProposalOf(a);
   const skill = skillProposalOf(a);
   const access = accessRequestOf(a);
+  // D220: an email to send, drawn whole; its payload is the same words again.
+  const email = emailApprovalOf(a);
   // 28o: a run's question to the owner, answered once with a pick per question.
   const questions = ownerQuestionsOf(a);
   const help = useCardHelp(api, questions === undefined ? undefined : a);
@@ -1069,7 +1081,7 @@ function ApprovalDetail({
     <section className="approvals-detail" aria-labelledby={titleId} data-testid="approval-detail" data-approval-id={a.id} ref={sectionRef} tabIndex={-1}>
       <header className="approvals-head">
         <h2 className="approvals-title" id={titleId} data-testid="approval-action">
-          {access?.title ?? printable(a.action)}
+          {email === undefined ? (access?.title ?? printable(a.action)) : emailTitle(a, email)}
         </h2>
         <div className="approvals-meta">
           {/* D171: a cockpit card the owner or a signal started names that starter alone, never an agent or "no session". */}
@@ -1089,7 +1101,7 @@ function ApprovalDetail({
             #{a.id} · requested <time dateTime={a.requested_at}>{clock(a.requested_at)}</time>
           </span>
         </div>
-        {cwd === undefined ? null : (
+        {cwd === undefined || email !== undefined ? null : (
           <div className="approvals-cwd">
             <span className="approvals-label">cwd</span>
             <code className="approvals-mono" data-testid="approval-cwd">
@@ -1125,6 +1137,7 @@ function ApprovalDetail({
       {memory === undefined ? null : <MemoryProposalCard proposal={memory} />}
       {skill === undefined ? null : <SkillProposalCard key={a.id} api={api} proposal={skill} live={pending} />}
       {access === undefined ? null : <AccessRequestCard request={access} />}
+      {email === undefined ? null : <EmailCard approval={a} email={email} />}
       {questions === undefined ? null : (
         // D169: the card's advice first (summary, Use recommended, the other options), the form under Details.
         <CardAdvicePanel approval={a} questions={questions} onSend={onAnswer} draft={questionDraft} onDraft={onQuestionDraft} busy={busyDecision === "once"} disabled={disabled} help={help} shortcut>
@@ -1167,7 +1180,7 @@ function ApprovalDetail({
         displayWell
       )}
 
-      {summary === undefined && access === undefined ? (
+      {summary === undefined && access === undefined && email === undefined ? (
         payloadWell
       ) : (
         // D171 (after D137/D169): what the exact lines and payload say, one click away; the plain summary is above.
@@ -1215,6 +1228,15 @@ function ApprovalDetail({
             <Button variant="danger" kbd="D" aria-keyshortcuts="D" loading={busyOn("deny")} disabled={off("deny")} onClick={() => onDecide("deny")}>
               {questions !== undefined ? "Decline" : held !== undefined ? held.deny : "Deny"}
             </Button>
+            {email === undefined ? null : email.stage === "unknown" ? (
+              <OpenInGmail api={api} url={GMAIL_SENT_URL}>
+                Open Sent in Gmail
+              </OpenInGmail>
+            ) : email.url === undefined ? null : (
+              <OpenInGmail api={api} url={email.url}>
+                Open the draft in Gmail
+              </OpenInGmail>
+            )}
           </div>
           {/* D90: a question can be kept for the owner, out of auto mode's and the Manager's reach. D206: once help was
               asked for, one line says who may answer and when, and carries that choice. */}
@@ -1277,6 +1299,7 @@ interface OutcomeProps {
 }
 
 function Outcome({ approval: a, message, messagesError, focusRef }: OutcomeProps) {
+  const email = emailApprovalOf(a) !== undefined;
   return (
     <div className="approvals-outcome" data-testid="approval-outcome" role="status" ref={focusRef} tabIndex={-1}>
       <p className="approvals-decision">
@@ -1296,7 +1319,8 @@ function Outcome({ approval: a, message, messagesError, focusRef }: OutcomeProps
           {a.apply_detail === undefined ? null : <pre className="approvals-pre approvals-pre-inline">{printable(a.apply_detail, true)}</pre>}
         </div>
       )}
-      <div className="approvals-well">
+      {/* An email's agent is told once it is known what became of it, so nothing is on its way before that. */}
+      {email && message === undefined && messagesError === undefined ? null : <div className="approvals-well">
         <div className="approvals-well-head">
           <span>The message {printable(a.requesting_agent)} gets</span>
           <span className="approvals-spacer" />
@@ -1319,7 +1343,7 @@ function Outcome({ approval: a, message, messagesError, focusRef }: OutcomeProps
             Couldn't read the agent's messages{message === undefined ? "" : "; this one is from the last read that answered"}. {errorText(messagesError)}
           </p>
         )}
-      </div>
+      </div>}
     </div>
   );
 }

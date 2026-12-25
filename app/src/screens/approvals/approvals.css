@@ -900,3 +900,76 @@
 .approvals-advice > .btn {
   justify-self: start;
 }
+
+/* An email to send (D220): what is asked, then the email itself, which never scrolls inside the card. */
+.approvals-email {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  color: var(--ink);
+}
+.approvals-email p {
+  margin: 0;
+}
+.approvals-email-band {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--surface-sunken);
+  overflow-wrap: anywhere;
+}
+.approvals-email-band[data-tone="attention"] {
+  background: var(--attention-soft);
+}
+.approvals-email-band[data-tone="danger"] {
+  background: var(--danger-soft);
+}
+.approvals-email-band .integrations-glyph {
+  margin-top: 3px;
+}
+.approvals-email-question {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: 0;
+  padding: var(--space-3) var(--space-4);
+  border-left: 2px solid var(--attention);
+  overflow-wrap: anywhere;
+}
+.approvals-email-question p {
+  white-space: pre-wrap;
+}
+.approvals-email-mail {
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+}
+.approvals-email-mail dl {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--space-1) var(--space-4);
+  margin: 0;
+  padding: var(--space-3) var(--space-4);
+  border-bottom: 1px solid var(--hairline);
+}
+.approvals-email-mail dt {
+  color: var(--ink-secondary);
+}
+.approvals-email-mail dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.approvals-email-people {
+  font-weight: 600;
+}
+.approvals-email-people > span {
+  display: block;
+}
+.approvals-email-text {
+  padding: var(--space-4);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
