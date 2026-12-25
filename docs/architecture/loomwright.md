@@ -89,7 +89,7 @@ For Loomwright 17.2.0 these are `LOOMWRIGHT_HOST_MODE` and `LOOMWRIGHT_HOST_STAT
 
 ## The `kernel_loomwright_capabilities` tool
 
-The `loomwright` feature contributes three kernel tools: `kernel_loomwright_capabilities`, described here, and Wright's two cockpit tools (`kernel_loomwright_state` and `kernel_loomwright_action`, [below](#wrights-two-cockpit-tools-lc-4)). `kernel_loomwright_capabilities` takes no arguments. It reads the contract of the calling session's own install (the row's `loomwright_path`) and returns only these fields (values illustrative):
+The `loomwright` feature contributes four kernel tools: `kernel_loomwright_capabilities`, described here, Wright's two cockpit tools (`kernel_loomwright_state` and `kernel_loomwright_action`, [below](#wrights-two-cockpit-tools-lc-4)) and `kernel_live_work`, what is running now, once the owner allows it ([brain](brain.md#what-the-owner-lets-wright-see-d217)). `kernel_loomwright_capabilities` takes no arguments. It reads the contract of the calling session's own install (the row's `loomwright_path`) and returns only these fields (values illustrative):
 
 ```json
 {

@@ -438,6 +438,7 @@ describe("approvalApplierOf: the kernel-applied actions' applier over the contri
     expect(tools.filter((t) => t.applyOnApproval !== undefined).map((t) => `${KERNEL_MCP_SERVER_NAME}:${t.name}`)).toEqual([
       `${KERNEL_MCP_SERVER_NAME}:kernel_memory_propose`,
       `${KERNEL_MCP_SERVER_NAME}:kernel_skill_propose`,
+      `${KERNEL_MCP_SERVER_NAME}:kernel_access_request`,
       `${KERNEL_MCP_SERVER_NAME}:kernel_playbook_enable`,
       `${KERNEL_MCP_SERVER_NAME}:kernel_agent_create`,
       `${KERNEL_MCP_SERVER_NAME}:kernel_agent_update`,

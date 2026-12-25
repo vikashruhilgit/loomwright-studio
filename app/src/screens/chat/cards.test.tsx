@@ -544,6 +544,21 @@ describe("cards", () => {
     expect(k.posted("POST /approvals/:id/approve").map((r) => [r.params, r.body])).toEqual([[{ id: 202 }, { decision: "once" }]]);
   });
 
+  it("D217: Wright's access card reads in the kernel's plain words, with Allow and Not now", async () => {
+    const access = approval(12, {
+      action: "kernel_access_request",
+      payload: { source: "rail", tool: "mcp__kernel__kernel_access_request", input: { access: "live_work", idempotency_key: "k1" } },
+      display: "Let Wright see live work\nWright could: look.\nWright still couldn't: spend.\nYou can take this back in Settings, under Kernel.",
+      choices: [{ label: "Allow", decision: "once" }, { label: "Not now", decision: "deny" }],
+    });
+    const view = await renderChat(kit({ threads: { wright: thread([], { pending_approvals: [access] }) } }));
+    const card = view.container.querySelector('[data-approval="12"]') as HTMLElement;
+    expect((await within(card).findAllByRole("button")).map((b) => b.textContent)).toEqual(["AllowA", "Not nowD", "Full payload"]);
+    expect(card.textContent).toContain("Let Wright see live work");
+    expect(card.textContent).toContain("Wright could: look.");
+    expect(card.textContent).not.toContain("kernel_access_request");
+  });
+
   it("D107: Leave it on a kernel-held card denies it", async () => {
     const stall = approval(31, { payload: { source: "run-stall" }, choices: [{ label: "Resume it", decision: "once" }, { label: "Leave it", decision: "deny" }] });
     const k = kit({ threads: { wright: thread([], { pending_approvals: [stall] }) } });

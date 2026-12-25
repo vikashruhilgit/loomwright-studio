@@ -283,8 +283,8 @@ describe("the catalogue in Wright's drafting context (AC2, AC9)", () => {
     for (const t of CATALOGUE.tools) expect(lines.some((l) => l.startsWith(`- ${t.name}: ${t.purpose}`)), t.name).toBe(!WRIGHT_ONLY_TOOLS.has(t.name));
   });
 
-  it("lc-4 AC4: the two Wright-only cockpit tools are catalogued (job general) but never crew-grantable: in neither catalogueText nor allowedToolsForJobs", () => {
-    const names = ["kernel_loomwright_state", "kernel_loomwright_action"];
+  it("lc-4 AC4: the two Wright-only cockpit tools (and D217's request and live-work read) are catalogued (job general) but never crew-grantable: in neither catalogueText nor allowedToolsForJobs", () => {
+    const names = ["kernel_loomwright_state", "kernel_loomwright_action", "kernel_live_work", "kernel_access_request"];
     expect([...WRIGHT_ONLY_TOOLS]).toEqual(names);
     expect(Object.isFrozen(WRIGHT_ONLY_TOOLS)).toBe(true);
     for (const name of names) {

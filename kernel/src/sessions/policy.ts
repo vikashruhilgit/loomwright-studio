@@ -863,6 +863,8 @@ export const PROTECTED_DATA_DIRS: readonly string[] = ["config", "app"];
  * - `mcp__kernel__kernel_health_propose`: the machine watcher's proposal to hold
  *   or release a run, stop a lane, kill a pid or clean up a janitor row (D70);
  *   the owner decides every one, and the kernel carries it out on `once`.
+ * - `mcp__kernel__kernel_access_request`: more for Wright to see (D217). It lasts until the owner takes it back, so the
+ *   owner gives each one themself.
  */
 export const ALWAYS_HELD_TOOLS: readonly string[] = Object.freeze([
   "mcp__kernel__kernel_playbook_enable",
@@ -873,6 +875,7 @@ export const ALWAYS_HELD_TOOLS: readonly string[] = Object.freeze([
   "mcp__kernel__kernel_memory_propose",
   "mcp__kernel__kernel_skill_propose",
   "mcp__kernel__kernel_health_propose",
+  "mcp__kernel__kernel_access_request",
 ]);
 
 /**

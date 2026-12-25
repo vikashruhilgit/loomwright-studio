@@ -345,6 +345,18 @@ The place is kept in the queued message's own payload, so there is no new table,
 
 In the app each screen names its selection with `usePlaceName`'s third argument, and `navigation.cameFrom()` gives the composer the last place before Chat. The composer shows it ("You had open: Approval #12"), and the owner can remove it before sending. `GET /threads/:agent` returns it on the message (`place`, null for none), and the thread shows it under the owner's words.
 
+### What the owner lets Wright see (D217)
+
+`kernel/src/brain/access.ts`. An access opens tools that are never in the proposed list, so an upgrade can't add them. There is one, `live_work`, and it opens `kernel_live_work`.
+
+- **The ask.** `kernel_access_request(access, idempotency_key)`, Wright only, always held. The card shows `accessDisplay`: kernel words, nothing Wright wrote. It is refused, holding nothing, when the access is given, a card for it waits, or the owner said no or took it back (`ACCESS_REQUEST_REFUSALS`). On Allow the kernel writes the `wright_access` row (migration 54) and `wright_access_given`.
+- **The switch.** `GET /wright/access` lists each access: given, since when, a waiting card, and whether Wright may still ask. `PUT /wright/access` `{access, given}` is the owner's switch in Settings, under Kernel (`WrightAccessSection.tsx`). A session is refused it. Giving it there withdraws a card that still asks; taking it back records `wright_access_taken_back`.
+- **Where it takes effect.** The message handler adds the opened tools to Wright's own chat session, in memory, so Wright's settings file never changes. The tool reads the row again on every call. A playbook run of Wright's does not get it.
+
+`kernel_live_work(workspace?, run?)` (`kernel/src/loomwright/live-work.ts`) answers with each project's runs and lanes, the pending cards, and the pull requests in `pr_tracks` that are still open; with `run`, one parallel run lane by lane. The console registers its reader over the functions behind the Lanes and Automate runs routes, so the two can't disagree. It writes nothing, runs only Loomwright's `lane-status`, and never asks GitHub. Everything read is inside one `<untrusted-data source="live-work">` wrapper of at most 24 000 characters, cut by whole rows, with what was left out counted in `cut`. A read that fails is named in place (`not_read`) and hides nothing else.
+
+**Tests:** `kernel/test/wright-access.test.ts`, `kernel/test/live-work.test.ts` (the whole store and checkout compared before and after), `app/e2e/wright-access.spec.ts`.
+
 ### Studio right now
 
 `kernel/src/brain/studio-view.ts` builds the section (`studioView(store, agent, {now, timeZone, self})`) once per message, in the handler's step c, at one `now()`, and once per playbook run, right before the playbook prompt. It reads each fact through the reader the owner's route uses, so the agent and the app never disagree: `listAgents`, `listPlaybooks` (all), `listTriggers` (all), `listApprovals`, and the `GET /schedule`, `GET /sessions?status=running|starting` and `GET /budget/usage?days=1` handlers, called in-process through their exported route arrays with a read-only request. Only the four "Recent mistakes" queries are its own SQL (no route serves them), all read-only. It reads no agent's own settings: `self` is the model and tool-policy status the caller's step b already read (for Wright, `readWrightToolPolicy`'s status and the `proposedToolsMissing` count, a raw read that never writes; for a crew member, its charter policy's status).

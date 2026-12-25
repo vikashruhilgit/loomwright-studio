@@ -179,6 +179,9 @@ const CLOSED_VALUE_SETS: Readonly<Record<string, readonly ClosedValueSet[]>> = {
   kernel_memory_propose: [{ path: "file", enum: ["lessons", "preferences", "people"] }],
   // D52: a skill proposal has no closed set; its name grammar and bounds are pinned in `brain-skill-propose.test.ts`.
   kernel_skill_propose: [],
+  // D217: what Wright may ask to see is a closed set; the read it opens has none.
+  kernel_access_request: [{ path: "access", enum: ["live_work"] }],
+  kernel_live_work: [{ path: "workspace", positiveInteger: true }],
   // D70: the machine watcher's proposal: its action is a closed set.
   kernel_health_propose: [{ path: "action", enum: ["hold_run", "release_run", "stop_lane", "kill_pid", "cleanup"] }],
 };
@@ -248,9 +251,9 @@ afterEach(() => {
 });
 
 describe("the shipped kernel tools list through the Agent SDK", () => {
-  it("(a) every name of kernelToolNames is listed (51 in all), each with an object input schema", async () => {
+  it("(a) every name of kernelToolNames is listed (53 in all), each with an object input schema", async () => {
     const expected = kernelToolNames(SHIPPED);
-    expect(expected).toHaveLength(51);
+    expect(expected).toHaveLength(53);
     const listed = await listKernelTools(SHIPPED);
     expect(listed.map((t) => t.name).sort()).toEqual([...expected].sort());
     for (const t of listed) expect((t.inputSchema as { type?: unknown }).type, t.name).toBe("object");
@@ -271,15 +274,17 @@ describe("the shipped kernel tools list through the Agent SDK", () => {
     const listed = await listKernelTools(SHIPPED);
     const problems = listed.flatMap((t) => (CLOSED_VALUE_SETS[t.name] ?? []).map((set) => closedSetProblem(t.inputSchema, set)).filter((p) => p !== undefined).map((p) => `${t.name}: ${p}`));
     expect(problems).toEqual([]);
-    // The table is not vacuous: the thirteen tools with closed sets are each checked.
+    // The table is not vacuous: every tool with closed sets is checked.
     expect(Object.entries(CLOSED_VALUE_SETS).filter(([, sets]) => sets.length > 0).map(([name]) => name).sort()).toEqual(
       [
+        "kernel_access_request",
         "kernel_agent_create",
         "kernel_agent_update",
         "kernel_approval_list",
         "kernel_event_list",
         "kernel_github_pr_diff",
         "kernel_health_propose",
+        "kernel_live_work",
         "kernel_memory_propose",
         "kernel_merge_approval_request",
         "kernel_playbook_create",
@@ -317,8 +322,8 @@ describe("the shipped kernel tools list through the Agent SDK", () => {
     expect(() => LISTING_CTX.store.dataDir).toThrow("tool listing only");
     expect(() => LISTING_CTX.sessions.getSession(1)).toThrow("tool listing only");
     expect(() => LISTING_CTX.sessions.stopSession(1)).toThrow("tool listing only");
-    expect(kernelToolDefinitions(LISTING_CTX, SHIPPED)).toHaveLength(51);
-    await expect(listKernelTools(SHIPPED)).resolves.toHaveLength(51);
+    expect(kernelToolDefinitions(LISTING_CTX, SHIPPED)).toHaveLength(53);
+    await expect(listKernelTools(SHIPPED)).resolves.toHaveLength(53);
   });
 });
 

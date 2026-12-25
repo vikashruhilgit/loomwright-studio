@@ -146,6 +146,7 @@ import { laneSlotsDue } from "../automate/lane-slots.js";
 import type { ReportInstall, ReportRunner, ReportsDeps, ServedReportBody } from "../loomwright/reports.js";
 import { isRunId } from "../automate/run-state.js";
 import type { RunStateRead } from "../automate/run-state.js";
+import { registerLiveWorkReader } from "../loomwright/live-work.js";
 import { answerLane, installOfSession, laneAnswerInputOf, laneQuestionsDue, laneReadInstallOf, workspaceLanes } from "../loomwright/lane-view.js";
 import { continueOneLane, lanePage, laneStopInputOf, stopOneLane } from "../loomwright/lane-page.js";
 import { isClientNoteId, laneNoteInputOf, laneNoteStatus, tellLane } from "../loomwright/lane-note.js";
@@ -431,6 +432,16 @@ export function registerLoomwrightCockpit(store: Store, deps: LoomwrightCockpitD
     },
     start: (req) => startCockpitAction(actions, req),
   });
+  // D217: Wright's live-work read, over the same functions as the Lanes and Automate runs routes below.
+  const unregisterLiveWork = registerLiveWorkReader(store, {
+    workspaces: () => listSavedWorkspaces(store),
+    runs: (ws) => {
+      const read = readAutomateHistory(ws.path, 0, RUN_HISTORY_DEFAULT_LIMIT, metaReadOf(store.dataDir, ws).read);
+      return read.ok ? { ok: true, total: read.page.total, runs: read.page.runs } : { ok: false, reason: read.reason };
+    },
+    lanes: (ws) => lanesRead(engine, ws),
+    lanePage: (ws, runId) => lanePage(store, ws.path, runId, laneReadDeps(engine, ws)),
+  });
   // D70: what carries out the watcher's proposal once the owner approved its card: the owner's own lane Stop and the
   // cockpit's janitor-act, with the project's active Loomwright for the hold script. No kill here: System health's
   // guarded kill (`../health/kill.ts`) is registered as `kill` once it lands, so Studio keeps one kill path.
@@ -478,6 +489,7 @@ export function registerLoomwrightCockpit(store: Store, deps: LoomwrightCockpitD
       setMergeOverlapReader(store, undefined);
     }
     unregisterTools();
+    unregisterLiveWork();
     unregisterReadiness();
     unregisterRelay();
   };
@@ -1060,11 +1072,18 @@ const setMachineWatchRoute = withEngine((_engine, req) => {
   return { status: 200, body: set.view };
 });
 
+/** What a lane read of `ws` runs Loomwright from: the one place the Lanes tab, the Lanes page and Wright's live-work read (D217) take it. */
+const laneReadDeps = (engine: Engine, ws: SavedWorkspace) => ({
+  installOf: laneReadInstallOf(engine.store, () => engine.resolveInstall(ws.path).installPath),
+  answerInstallOf: (id: number) => installOfSession(engine.store, id),
+});
+const lanesRead = (engine: Engine, ws: SavedWorkspace) => workspaceLanes(engine.store, ws.path, laneReadDeps(engine, ws));
+
 /** lq8 (D60): every kernel-started parallel run in the workspace's checkout: its lanes, questions, usage and last stop. */
 const lanesRoute = withEngine(async (engine, req) => {
   const ws = workspaceParam(req);
   if (isResponse(ws)) return ws;
-  return { status: 200, body: { workspace_id: ws.id, runs: await workspaceLanes(req.store, ws.path, { installOf: laneReadInstallOf(req.store, () => engine.resolveInstall(ws.path).installPath), answerInstallOf: (id) => installOfSession(req.store, id) }) } };
+  return { status: 200, body: { workspace_id: ws.id, runs: await lanesRead(engine, ws) } };
 });
 
 /** lq8 (D60): the owner's answer to one lane question (`lane-answer`, a lane held `scope_hold` included (D79: Loomwright runs the decision), with the lane command env). The API server refuses it to a session. */
@@ -1086,8 +1105,7 @@ const lanePageRoute = withEngine(async (engine, req) => {
   if (isResponse(ws)) return ws;
   const runId = req.params.run_id ?? "";
   const view = await lanePage(req.store, ws.path, runId, {
-    installOf: laneReadInstallOf(req.store, () => engine.resolveInstall(ws.path).installPath),
-    answerInstallOf: (id) => installOfSession(req.store, id),
+    ...laneReadDeps(engine, ws),
     activeInstall: () => activeInstallOf(engine, ws.path),
     // D174: the Re-check shows only on an install that declares the re-drain as Studio can run it.
     redrainDeclared: () => {

@@ -39,6 +39,7 @@ import { isPageRunStart } from "../loomwright/run-join.js";
 import { isAgentWorkspaceAdd } from "../agents/charter-reach.js";
 import { isAgentSettingsWrite } from "../agents/edit.js";
 import { isMachineWatchWrite } from "../automate/machine-watch.js";
+import { isWrightAccessWrite } from "../brain/access.js";
 import { isDiskActionWrite } from "../console/disk.js";
 import { isRequirementWrite } from "../console/requirements.js";
 import { isHealthActionWrite } from "../console/health.js";
@@ -869,6 +870,12 @@ export async function startApiServer(options: ApiServerOptions, deps: ApiServerD
       // D70: the machine watch and its watcher are the owner's; a kernel-started session (the watcher included) never sets them.
       req.resume();
       send(res, 403, { error: "session_refused", message: "the machine watch is the owner's to set: a session can't name a watcher or turn it on" });
+      return;
+    }
+    if (isWrightAccessWrite(req.method, path) && seenClientOf(req.headers) === "session") {
+      // D217: what Wright may see is the owner's to give; a kernel-started session (Wright included) may only ask on a card.
+      req.resume();
+      send(res, 403, { error: "session_refused", message: "what Wright may see is the owner's to set: a session can only ask for it" });
       return;
     }
     if (isMergeOverlapPolicyWrite(req.method, path) && seenClientOf(req.headers) === "session") {
