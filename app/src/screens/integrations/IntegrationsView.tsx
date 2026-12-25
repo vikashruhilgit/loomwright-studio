@@ -372,7 +372,7 @@ interface Notice {
 }
 
 interface RepoOverride extends RepoList {
-  /** The connectors answer this list was read after: a newer answer replaces it. */
+  /** The connectors answer this list was read after: a later one replaces it, unless GitHub was read earlier for that one. */
   readonly basis: ConnectorsRead["latest"];
 }
 
@@ -380,6 +380,11 @@ const TOKEN_PENDING = "GitHub is still checking the last token. Try again once i
 
 /** A reach read this recent is not re-read on its own (opening GitHub's pane, the window coming back); Refresh always re-reads. */
 export const REACH_STALE_MS = 30_000;
+
+/** GitHub was read for `a` after it was read for `b`. An unknown time is never the newer one. */
+function readLater(a: string | null, b: string | null): boolean {
+  return a !== null && b !== null && Date.parse(a) > Date.parse(b);
+}
 
 /** What is open of the Connect sheet: its mode, and whether it starts on the choice between the App and a token. */
 interface SheetState {
@@ -697,8 +702,10 @@ export function IntegrationsView({ api, registry = commandRegistry }: Integratio
   const previousApp = slugOf(githubRow(read.lastOk)?.previous_app_slug);
   // Reconnect is offered only when the kernel can do it (it kept the App's id); otherwise the App is named for deletion only.
   const reconnectable = previousApp !== undefined && githubRow(read.lastOk)?.previous_app_reconnectable === true;
-  // The refreshed repos stand until a newer connectors answer lands (which carries the kernel's own copy).
-  const repos: RepoList = override !== undefined && override.basis === read.latest ? override : { repos: row?.reachable_repos ?? [], verifiedAt: row?.verified_at ?? null };
+  // The refreshed repos stand until a connectors answer lands that carries them or a newer read of GitHub. One the kernel gave
+  // before the refresh can land after it: the kernel dates every list it stores (`verified_at`), so the older list never wins.
+  const stored: RepoList = { repos: row?.reachable_repos ?? [], verifiedAt: row?.verified_at ?? null };
+  const repos = override !== undefined && (override.basis === read.latest || readLater(override.verifiedAt, stored.verifiedAt)) ? override : stored;
   reachReadAt.current = repos.verifiedAt;
   const roster = agents?.data?.agents;
   const rosterError = roster === undefined && agents?.error !== undefined;

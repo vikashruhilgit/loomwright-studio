@@ -262,6 +262,21 @@ describe("focus after a palette run (AC1)", () => {
     expect(document.activeElement).toBe(input);
   });
 
+  it("a control outside the screen that takes focus once the screen is on show keeps it (Back in the title bar)", async () => {
+    const s = shell(2);
+    const back = document.createElement("button");
+    document.body.prepend(back);
+    mountWith();
+    await runFromPalette("Memory");
+    // The screen is on show, and the host's own move is still two frames away: the owner gets to Back first.
+    await act(async () => {
+      while (s.content.querySelector('[data-testid="screen-memory"]') === null) await new Promise((resolve) => setTimeout(resolve, 0));
+      back.focus();
+    });
+    await later();
+    expect(document.activeElement).toBe(back);
+  });
+
   it("Esc closes the palette with focus back on the control that opened it, and nothing moves it later", async () => {
     const s = shell(2);
     mountWith();
