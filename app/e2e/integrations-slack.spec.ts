@@ -19,7 +19,7 @@ import type { ElectronApplication, Locator, Page, TestInfo } from "@playwright/t
 import { launchApp } from "./electron-harness";
 import { startFixtureKernel } from "./fixture-kernel";
 import type { FixtureKernel } from "./fixture-kernel";
-import { MCP_SERVER, MCP_TOOLS, integrationsFixture } from "./fixtures/integrations";
+import { MCP_GROUPS, MCP_SERVER, integrationsFixture, leaveFirstPage } from "./fixtures/integrations";
 import type { IntegrationsFixture, IntegrationsFixtureOptions } from "./fixtures/integrations";
 
 const EVIDENCE = process.env.PHASE9_SLACK_EVIDENCE === "1";
@@ -43,7 +43,7 @@ const IDS = {
   mcpExpired: "integrations-mcp-expired",
   mcpReconnect: "integrations-mcp-reconnect",
   mcpWorkspace: "integrations-mcp-workspace",
-  mcpTool: "integrations-mcp-tool",
+  mcpTick: "integrations-mcp-tick",
   mcpRefused: "integrations-mcp-refused",
   mcpRetry: "integrations-mcp-retry",
 } as const;
@@ -92,6 +92,7 @@ async function launchWith(options: IntegrationsFixtureOptions = {}): Promise<{ r
     window.location.hash = "#/integrations";
   });
   await expect(page.getByTestId(IDS.screen)).toBeVisible();
+  if (fx.startsEmpty) await leaveFirstPage(page);
   const running = fixture;
   await expect.poll(() => running.requests.some((request) => request.path === "/events/stream")).toBe(true);
   return { fx, page };
@@ -155,9 +156,10 @@ test("D76: Slack connects in one click: Connect sends no body and opens exactly 
   fx.changeMcp("slack", "connected");
   await expect(pane).toHaveAttribute("data-state", "connected");
   await expect(byId(page, IDS.mcpWorkspace)).toHaveText(MCP_SERVER.slack);
-  await expect(byId(page, IDS.rowSlack)).toContainText("connected");
-  const tools = await byId(page, IDS.mcpTool).evaluateAll((rows) => rows.map((r) => r.getAttribute("data-tool")));
-  expect(tools).toEqual([...MCP_TOOLS.slack]);
+  await expect(byId(page, IDS.rowSlack)).toContainText("Nobody can use it yet");
+  // One box per group and agent, none ticked.
+  await expect(byId(page, IDS.mcpTick)).toHaveCount(MCP_GROUPS.slack.length * 3);
+  await expect(pane.locator("input:checked")).toHaveCount(0);
   expect(fx.mcpCancels).toEqual([]);
   await shoot(page, "slack-connected", testInfo);
   expect(page.url()).toBe(home);

@@ -174,7 +174,7 @@ Slack is the first connector that is not a ticket source. It is an MCP kind (`sl
 
 **Seen in Settings.** `GET /settings` carries `build: {slack_app}`, whether this build carries the Slack app (`slackBuildClientId()` read afresh; a boolean, never the ID), and Settings › Kernel shows it as "Slack app: in this build" or "not in this build", before Connect is ever clicked.
 
-**The manifest** (`slackAppManifest()`): the app name "Wright"; the user scopes in `SLACK_USER_SCOPES` (full access: history, read and `search:read.*` for every conversation type and files, users and profiles, reactions, `chat:write`, `im:write` and `mpim:write`, canvases, lists, files and emoji); the one redirect `http://localhost:47253/callback`; `pkce_enabled: true`; `is_mcp_enabled: true`; no bot user, no Socket Mode and no token rotation. An app made from an older manifest needs its manifest updated on its Slack settings page once (scopes and `is_mcp_enabled`).
+**The manifest** (`slackAppManifest()`): the app name "LW Studio" (D205; the Integrations page tells the owner to allow that name, so an app made under the old name "Wright" is renamed at api.slack.com/apps); the user scopes in `SLACK_USER_SCOPES` (full access: history, read and `search:read.*` for every conversation type and files, users and profiles, reactions, `chat:write`, `im:write` and `mpim:write`, canvases, lists, files and emoji); the one redirect `http://localhost:47253/callback`; `pkce_enabled: true`; `is_mcp_enabled: true`; no bot user, no Socket Mode and no token rotation. An app made from an older manifest needs its manifest updated on its Slack settings page once (scopes and `is_mcp_enabled`).
 
 **The connect.**
 

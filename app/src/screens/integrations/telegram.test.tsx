@@ -54,8 +54,9 @@ const select = (testId: string) => fireEvent.click(screen.getByTestId(testId));
 describe("Telegram on Integrations (D77 build 3)", () => {
   it("lists Telegram; not connected, its pane opens BotFather and takes a token in a password field", async () => {
     const { kernel } = await start();
-    await waitFor(() => expect(screen.getByTestId(IDS.rowTelegram).textContent).toContain("not connected"));
-    select(IDS.rowTelegram);
+    // Nothing is connected, so it is offered on the first-time page.
+    fireEvent.click(await screen.findByRole("button", { name: "Set up Telegram" }));
+    expect(screen.getByTestId(IDS.rowTelegram).textContent).toContain("Not connected");
     await waitFor(() => expect(screen.getByTestId(IDS.telegramToken)).toBeTruthy());
     expect(screen.getByTestId(IDS.telegramToken).getAttribute("type")).toBe("password");
     select(IDS.telegramBotfather);
@@ -65,7 +66,7 @@ describe("Telegram on Integrations (D77 build 3)", () => {
 
   it("Save token sends it once, clears the field and never shows it; a refusal is shown in words", async () => {
     const s = await start();
-    select(IDS.rowTelegram);
+    fireEvent.click(await screen.findByRole("button", { name: "Set up Telegram" }));
     const field = (await waitFor(() => screen.getByTestId(IDS.telegramToken))) as HTMLInputElement;
     s.tokenAnswer = () => refused(422, { error: "token_refused", message: "Telegram refused this token" });
     fireEvent.change(field, { target: { value: BOT_TOKEN } });
@@ -112,7 +113,7 @@ describe("Telegram on Integrations (D77 build 3)", () => {
 
   it("a revoked token shows on the row and the pane", async () => {
     await start({ ...PAIRED, poll: "unauthorized" });
-    await waitFor(() => expect(screen.getByTestId(IDS.rowTelegram).textContent).toContain("token refused"));
+    await waitFor(() => expect(screen.getByTestId(IDS.rowTelegram).textContent).toContain("Needs a new token"));
     select(IDS.rowTelegram);
     await waitFor(() => expect(screen.getByTestId(IDS.telegramPoll).textContent).toContain("Telegram refused the stored token"));
   });

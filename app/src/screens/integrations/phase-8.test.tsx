@@ -8,8 +8,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { AgentDetailResponse, ApiRequest, Connector, McpConnection, McpConnectionKind, RepoPolicy, RepoPolicySetBody, RosterEntry } from "../../api/contract";
 import { ok } from "../../store/fake-bridge";
 import { INTEGRATIONS_OWNER } from "./commands";
-import { APP_PERMISSIONS_TEXT, BILLING_PLANS_URL, INTEGRATIONS_TEST_IDS as IDS, acceptBody, detectionOf, mcpRefusalOfCode, mcpRefusalOfEvent, policyRowMeta, presetBody, repoSettingsUrl, splitRepo, toolCell } from "./model";
-import { mcpToolsHeld } from "../team/model";
+import { APP_PERMISSIONS_TEXT, BILLING_PLANS_URL, INTEGRATIONS_TEST_IDS as IDS, acceptBody, detectionOf, mcpRefusalOfCode, mcpRefusalOfEvent, policyRowMeta, presetBody, repoSettingsUrl, splitRepo } from "./model";
 import { UNREACHABLE, WRIGHT, agent, appConnector, connector, createKernel, deferred, emit, mountScreen, refused, requests, sleep } from "./test-support";
 import type { Kernel } from "./test-support";
 
@@ -145,7 +144,7 @@ describe("Connect on ClickUp (R1)", () => {
     const { kernel } = started;
     select(IDS.rowClickup);
     expect(state()).toBe("none");
-    expect(screen.getByRole("heading", { level: 2 }).textContent).toBe("Connect ClickUp so a playbook can read your tickets.");
+    expect(screen.getByRole("heading", { level: 2 }).textContent).toBe("Connect ClickUp");
     fireEvent.click(screen.getByTestId(IDS.mcpConnect));
     await waitFor(() => expect(screen.getByTestId(IDS.mcpWait).getAttribute("data-phase")).toBe("waiting"));
     expect(requests(kernel, CONNECT)).toEqual([{ method: "POST", path: "/connectors/mcp/:kind/connect", params: { kind: "clickup" } }]);
@@ -156,7 +155,8 @@ describe("Connect on ClickUp (R1)", () => {
     expect(screen.getByTestId(IDS.mcpWaitCloses).textContent).toMatch(/^This window closes at \d\d:\d\d, or when ClickUp answers\.$/);
     expect(within(wait).getByRole("button", { name: "Cancel" })).toBeTruthy();
     // The list row follows the attempt.
-    expect(screen.getByTestId(IDS.rowClickup).textContent).toContain("connecting");
+    expect(screen.getByTestId(IDS.rowClickup).textContent).toContain("Waiting for you in the browser");
+    expect(wait.textContent).toContain("Allow “Loomwright Studio”");
   });
 
   it("shows the workspace and the granted tools once a connector_status event is followed by a read that shows the row connected", async () => {
@@ -166,8 +166,8 @@ describe("Connect on ClickUp (R1)", () => {
     emit(started.kernel, "connector_status", { connector_id: 2, kind: "clickup", status: "connected" });
     await waitFor(() => expect(state()).toBe("connected"));
     expect(screen.getByTestId(IDS.mcpWorkspace).textContent).toBe(WORKSPACE);
-    expect(screen.getAllByTestId(IDS.mcpTool).map((row) => row.getAttribute("data-tool"))).toEqual([...CLICKUP_TOOLS]);
-    expect(screen.getByTestId(IDS.rowClickup).textContent).toContain(`connected · ${WORKSPACE}`);
+    expect(screen.getByTestId(IDS.mcpDetails).textContent).toContain(CLICKUP_TOOLS.join(", "));
+    expect(within(screen.getByRole("group", { name: "Connected" })).getByTestId(IDS.rowClickup)).toBeTruthy();
     // Success is the read, not the event: the one connect call is all the pane ever sent.
     expect(requests(started.kernel, CONNECT)).toHaveLength(1);
     expect(requests(started.kernel, CANCEL)).toHaveLength(0);
@@ -345,50 +345,12 @@ describe("a connect that ends refused (S1)", () => {
 });
 
 describe("a connected or expired MCP row (S1)", () => {
-  it("shows the workspace, the tools, and which crew member holds each (Wright's per-tool grant is unknown, not 'not granted')", async () => {
-    const wrightWithClickup = agent("wright", "Wright", ["clickup"]);
-    const mason = agent("mason", "Mason", ["github", "clickup"]);
-    const pim = agent("pim", "Pim", []);
-    const started = await start(
-      {
-        mcp: [mcpRow("clickup")],
-        details: { mason: detailOf(mason, { clickup: ["get_task", "search_tasks"] }) },
-      },
-      [wrightWithClickup, mason, pim],
-    );
-    select(IDS.rowClickup);
-    await waitFor(() => expect(requests(started.kernel, "GET /agents/:id")).toEqual([{ method: "GET", path: "/agents/:id", params: { id: "mason" } }]));
-    const cell = (tool: string, id: string): string | null => {
-      const row = screen.getAllByTestId(IDS.mcpTool).find((r) => r.getAttribute("data-tool") === tool);
-      return within(row as HTMLElement).getAllByTestId(IDS.mcpToolCell).find((c) => c.getAttribute("data-agent-id") === id)?.getAttribute("data-state") ?? null;
-    };
-    await waitFor(() => expect(cell("get_task", "mason")).toBe("granted"));
-    expect(cell("search_tasks", "mason")).toBe("granted");
-    expect(cell("update_task", "mason")).toBe("not_granted");
-    expect(cell("get_task", "pim")).toBe("not_granted");
-    expect(cell("get_task", "wright")).toBe("unknown");
-    expect(screen.getByTestId(IDS.mcpTeam).getAttribute("href")).toBe("#/team");
-    expect(screen.getByTestId(IDS.mcpTools).closest("section")?.textContent).toContain("Wright's per-tool grant is read in Team");
-    // Studio shows no "Read / Changes things" badge the contract cannot back.
-    expect(screen.getByTestId(IDS.mcpTools).textContent).not.toMatch(/Changes things/);
-  });
-
-  it("reads a crew member's tools as unknown, not 'not granted', when its detail cannot be read", async () => {
-    const mason = agent("mason", "Mason", ["clickup"]);
-    await start({ mcp: [mcpRow("clickup")] }, [WRIGHT, mason]);
-    select(IDS.rowClickup);
-    await waitFor(() => expect(screen.getAllByTestId(IDS.mcpToolCell).length).toBeGreaterThan(0));
-    await sleep(50);
-    const masonCells = screen.getAllByTestId(IDS.mcpToolCell).filter((c) => c.getAttribute("data-agent-id") === "mason");
-    expect(masonCells.map((c) => c.getAttribute("data-state"))).toEqual(["unknown", "unknown", "unknown"]);
-  });
-
   it("an expired connection has its own copy, a Reconnect, and Disconnect", async () => {
     const started = await start({ mcp: [mcpRow("clickup", "expired")] });
     select(IDS.rowClickup);
     expect(state()).toBe("expired");
-    expect(screen.getByTestId(IDS.mcpExpired).textContent).toContain("ClickUp no longer accepts Studio's token");
-    expect(screen.getByTestId(IDS.rowClickup).textContent).toContain("expired");
+    expect(screen.getByTestId(IDS.mcpExpired).textContent).toContain("ClickUp signed Studio out.");
+    expect(screen.getByTestId(IDS.rowClickup).textContent).toContain("Needs reconnecting");
     expect(screen.getByTestId(IDS.mcpDisconnect)).toBeTruthy();
     fireEvent.click(screen.getByTestId(IDS.mcpReconnect));
     await waitFor(() => expect(requests(started.kernel, CONNECT)).toHaveLength(1));
@@ -401,7 +363,7 @@ describe("a connected or expired MCP row (S1)", () => {
     fireEvent.click(screen.getByTestId(IDS.mcpDisconnect));
     const dialog = screen.getByRole("alertdialog");
     expect(dialog.textContent).toContain("Disconnect ClickUp?");
-    expect(screen.getByTestId(IDS.mcpDisconnectConfirm).textContent).toContain("Studio can't remove its access at ClickUp.");
+    expect(screen.getByTestId(IDS.mcpDisconnectConfirm).textContent).toContain("To remove Studio at ClickUp too:");
     expect(requests(started.kernel, DISCONNECT)).toHaveLength(0);
 
     fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
@@ -444,10 +406,10 @@ describe("a connected or expired MCP row (S1)", () => {
     expect(state()).toBe("connected");
   });
 
-  it("Jira always carries the 'Work account · stub only' note, and ClickUp does not", async () => {
+  it("Jira always says it has not been tried with a real account, and ClickUp does not", async () => {
     await start({ mcp: [mcpRow("jira")] });
     select(IDS.rowJira);
-    expect(screen.getByTestId(IDS.mcpStub).textContent).toContain("Work account · stub only");
+    expect(screen.getByTestId(IDS.mcpStub).textContent).toContain("has not been tried with a real Jira account yet");
     select(IDS.rowClickup);
     expect(screen.queryByTestId(IDS.mcpStub)).toBeNull();
     // The not-connected Jira pane carries it too.
@@ -476,7 +438,7 @@ describe("the GitHub App's 'needs new permissions' (R2, S2)", () => {
     await waitFor(() => expect(screen.getByTestId(IDS.upgrade)).toBeTruthy());
     expect(screen.getByTestId(IDS.detail).getAttribute("data-method")).toBe("app");
     expect(screen.getByTestId(IDS.upgrade).textContent).toContain("Needs new permissions");
-    expect(screen.getByTestId(IDS.listMeta).textContent).toBe("needs new permissions · octo-owner · GitHub App");
+    expect(screen.getByTestId(IDS.listMeta).textContent).toBe("Needs new permissions");
     await waitFor(() => expect((screen.getByTestId(IDS.upgradeAccept) as HTMLButtonElement).disabled).toBe(false));
     expect(requests(started.kernel, UPGRADE)).toEqual([{ method: "GET", path: "/connectors/github/app/upgrade" }]);
     expect(screen.getByTestId(IDS.upgradeAddress).textContent).toBe(UPGRADE_URL);
@@ -509,7 +471,7 @@ describe("the GitHub App's 'needs new permissions' (R2, S2)", () => {
     await waitFor(() => expect(screen.queryByTestId(IDS.upgrade)).toBeNull());
     expect(screen.getByTestId(IDS.detail).getAttribute("data-method")).toBe("app");
     expect(screen.getByTestId(IDS.status).textContent).toContain("connected");
-    expect(screen.getByTestId(IDS.listMeta).textContent).toBe("connected · octo-owner · GitHub App");
+    expect(screen.getByTestId(IDS.listMeta).textContent).toBe("Mason can use it");
   });
 
   it("Check now re-reads the connectors", async () => {
@@ -556,11 +518,11 @@ describe("the repo policy pane and its empty state (R5)", () => {
     const started = await start();
     await sleep(50);
     expect(requests(started.kernel, POLICIES)).toHaveLength(0);
-    expect(screen.getByTestId(IDS.rowPolicy).textContent).toContain("open to read the repos");
+    expect(screen.getByTestId(IDS.rowPolicy).textContent).toContain("Open to read the repos");
     select(IDS.rowPolicy);
     await waitFor(() => expect(screen.getByTestId(IDS.policyEmpty).textContent).toContain("No repos reached yet."));
     expect(requests(started.kernel, POLICIES)).toHaveLength(1);
-    expect(screen.getByTestId(IDS.rowPolicy).textContent).toContain("no repos reached yet");
+    expect(screen.getByTestId(IDS.rowPolicy).textContent).toContain("No repos reached yet");
     // Leaving the pane and coming back does not read again.
     select(IDS.listRow);
     select(IDS.rowPolicy);
@@ -586,7 +548,7 @@ describe("the repo policy pane and its empty state (R5)", () => {
     expect(requests(kernel, POLICIES)).toHaveLength(0);
     select(IDS.rowPolicy);
     await waitFor(() => expect(screen.getByTestId(IDS.policyError).textContent).toContain("Couldn't read the repo policies"));
-    expect(screen.getByTestId(IDS.rowPolicy).textContent).toBe("Repo policystatus unknown");
+    expect(screen.getByTestId(IDS.rowPolicy).textContent).toBe("Repo policyCan't check right now");
     expect(screen.queryByTestId(IDS.readError)).toBeNull();
     select(IDS.listRow);
     expect(screen.getByTestId(IDS.empty)).toBeTruthy();
@@ -897,9 +859,9 @@ describe("with no connector at all (R5)", () => {
     const started = await start();
     expect(screen.getByTestId(IDS.empty).textContent).toContain("Connect GitHub so a playbook can read your PRs.");
     expect(screen.getByRole("button", { name: "Connect GitHub" })).toBeTruthy();
-    expect(screen.getByTestId(IDS.listMeta).textContent).toBe("not connected");
-    expect(screen.getByTestId(IDS.rowJira).textContent).toContain("not connected");
-    expect(screen.getByTestId(IDS.rowClickup).textContent).toContain("not connected");
+    expect(screen.getByTestId(IDS.listMeta).textContent).toBe("Not connected");
+    expect(screen.getByTestId(IDS.rowJira).textContent).toContain("Not connected");
+    expect(screen.getByTestId(IDS.rowClickup).textContent).toContain("Not connected");
     select(IDS.rowJira);
     expect(screen.getAllByRole("button", { name: "Connect Jira" })).toHaveLength(1);
     select(IDS.rowClickup);
@@ -913,8 +875,8 @@ describe("with no connector at all (R5)", () => {
   it("reads a connectors answer with no mcp_connections field as no MCP row", async () => {
     const kernel = createKernel({ connectors: () => ok({ connectors: [] }) });
     await mountScreen(kernel);
-    expect(screen.getByTestId(IDS.rowJira).textContent).toContain("not connected");
-    expect(screen.getByTestId(IDS.rowClickup).textContent).toContain("not connected");
+    expect(screen.getByTestId(IDS.rowJira).textContent).toContain("Not connected");
+    expect(screen.getByTestId(IDS.rowClickup).textContent).toContain("Not connected");
   });
 
   it("selecting GitHub's row returns to GitHub's pane", async () => {
@@ -931,14 +893,14 @@ describe("with no connector at all (R5)", () => {
 // ---- The list is one tab stop ---------------------------------------------------------------------------------
 
 describe("the connector list by keyboard", () => {
-  const rows = [IDS.listRow, IDS.rowPolicy, IDS.rowJira, IDS.rowClickup];
+  const rows = [IDS.listRow, IDS.rowPolicy, IDS.rowSlack, IDS.rowClickup, IDS.rowJira];
   const tabIndexes = (): (string | null)[] => rows.map((id) => screen.getByTestId(id).getAttribute("tabindex"));
 
   it("is one tab stop, the selected row, so Tab from GitHub's row still goes to the detail's controls", async () => {
     await start({ connectors: [connector("connected")] });
-    expect(tabIndexes()).toEqual(["0", "-1", "-1", "-1"]);
+    expect(tabIndexes()).toEqual(["0", "-1", "-1", "-1", "-1"]);
     select(IDS.rowJira);
-    expect(tabIndexes()).toEqual(["-1", "-1", "0", "-1"]);
+    expect(tabIndexes()).toEqual(["-1", "-1", "-1", "-1", "0"]);
   });
 
   it("moves focus between the rows with Up, Down, Home and End, and selects only on Enter or a click", async () => {
@@ -948,13 +910,13 @@ describe("the connector list by keyboard", () => {
     fireEvent.keyDown(github, { key: "ArrowDown" });
     expect(document.activeElement).toBe(screen.getByTestId(IDS.rowPolicy));
     fireEvent.keyDown(document.activeElement ?? github, { key: "ArrowDown" });
-    expect(document.activeElement).toBe(screen.getByTestId(IDS.rowJira));
+    expect(document.activeElement).toBe(screen.getByTestId(IDS.rowSlack));
     fireEvent.keyDown(document.activeElement ?? github, { key: "End" });
     expect(document.activeElement).toBe(screen.getByTestId(IDS.rowTelegram));
     fireEvent.keyDown(document.activeElement ?? github, { key: "ArrowDown" });
     expect(document.activeElement).toBe(screen.getByTestId(IDS.rowTelegram));
     fireEvent.keyDown(document.activeElement ?? github, { key: "ArrowUp" });
-    expect(document.activeElement).toBe(screen.getByTestId(IDS.rowSlack));
+    expect(document.activeElement).toBe(screen.getByTestId(IDS.rowJira));
     fireEvent.keyDown(document.activeElement ?? github, { key: "ArrowUp" });
     expect(document.activeElement).toBe(screen.getByTestId(IDS.rowClickup));
     // Moving focus selected nothing.
@@ -1068,24 +1030,10 @@ describe("the phase 8 view model", () => {
 
   it("words the policy row from the reads", () => {
     const set = policyOf("a/b", { kind: "solo" });
-    expect(policyRowMeta({ phase: "idle", repos: [], error: undefined }, false).text).toBe("open to read the repos");
-    expect(policyRowMeta({ phase: "loading", repos: [], error: undefined }, false).text).toBe("checking…");
-    expect(policyRowMeta({ phase: "ready", repos: [set], error: undefined }, false)).toEqual({ dot: "ok", text: "all repos set" });
+    expect(policyRowMeta({ phase: "idle", repos: [], error: undefined }, false).text).toBe("Open to read the repos");
+    expect(policyRowMeta({ phase: "loading", repos: [], error: undefined }, false).text).toBe("Checking…");
+    expect(policyRowMeta({ phase: "ready", repos: [set], error: undefined }, false)).toEqual({ dot: "ok", text: "All repos set" });
     expect(policyRowMeta({ phase: "ready", repos: [set, policyOf("a/c")], error: undefined }, false)).toEqual({ dot: "waiting", text: "1 of 2 repos set" });
-    expect(policyRowMeta({ phase: "ready", repos: [set], error: undefined }, true).text).toBe("status unknown · kernel unreachable");
-  });
-});
-
-describe("one reading of `connectors` for Team and Integrations", () => {
-  it("reads the array form and null as 'no MCP tools held' on both screens' path, and an unreadable shape as unknown", () => {
-    const mason = agent("mason", "Mason", ["github", "jira"]);
-    for (const connectors of [["github"], null, undefined]) {
-      const details = new Map([["mason", detailOf(mason, connectors)]]);
-      expect(mcpToolsHeld({ connectors }, "jira")).toEqual([]);
-      expect(toolCell(mason, "jira", "getJiraIssue", details)).toBe("not_granted");
-    }
-    const odd = new Map([["mason", detailOf(mason, "jira")]]);
-    expect(mcpToolsHeld({ connectors: "jira" }, "jira")).toBeUndefined();
-    expect(toolCell(mason, "jira", "getJiraIssue", odd)).toBe("unknown");
+    expect(policyRowMeta({ phase: "ready", repos: [set], error: undefined }, true).text).toBe("Can't check right now");
   });
 });

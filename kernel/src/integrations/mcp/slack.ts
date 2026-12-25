@@ -6,7 +6,7 @@
 // Slack's authorization server offers no dynamic client registration (probed
 // 2026-12-11: its `/.well-known/oauth-authorization-server` has no
 // `registration_endpoint`), so D38's connect cannot register a client for it.
-// The client is the "Wright" app, made once from `slackAppManifest()`. Its
+// The client is the "LW Studio" app, made once from `slackAppManifest()`. Its
 // client ID is a build value (`STUDIO_SLACK_CLIENT_ID` when `scripts/build.mjs`
 // runs, written into the build's `build-config.json`), never a line in this
 // public repository: it names the workspace the app lives in. A PKCE client ID
@@ -85,11 +85,11 @@ export const SLACK_USER_SCOPES: readonly string[] = Object.freeze([
 /** The scope string a connect asks for. */
 export const SLACK_SCOPE = SLACK_USER_SCOPES.join(",");
 
-/** The "Wright" app's manifest: an internal app, user scopes only, PKCE, the one redirect, and Slack's MCP server turned on. No bot, no events, no secret. */
+/** The "LW Studio" app's manifest (D205: the name the owner allows on Slack's page; the app's Integrations page says the same one): an internal app, user scopes only, PKCE, the one redirect, and Slack's MCP server turned on. No bot, no events, no secret. */
 export function slackAppManifest(): Record<string, unknown> {
   return {
     display_information: {
-      name: "Wright",
+      name: "LW Studio",
       description: "Wright, powered by Claude: searches and reads Slack, and posts only with your approval, for Loomwright Studio.",
     },
     oauth_config: {

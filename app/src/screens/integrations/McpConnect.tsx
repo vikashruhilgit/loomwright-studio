@@ -1,7 +1,8 @@
-// Jira and ClickUp (phase 8, MCP connect): the mockup's `cnPane` states (`docs/design/mockups/phase-8.html`) for one
-// kind: not connected (Connect), connecting (the wait, with the window's close time, and Cancel), connected (the
-// workspace, the tools and which crew member is granted each, a pointer to Team), `expired`, refused (each ending with its
-// own copy), and Disconnect behind a confirm. Jira always carries the "Work account · stub only" note.
+// Slack, ClickUp and Jira: one pane for one kind (`docs/design/mockups/integrations-redesign.html`, D205): not connected
+// (what it gives, what to know, Connect), connecting (the wait, with the window's close time, and Cancel), connected (who can
+// use it, what they would see, and the tick boxes of `./ticks.tsx`), signed out (the ticks kept and locked, with Reconnect),
+// refused (each ending with its own copy), and Disconnect behind a confirm. Names, addresses and the Keychain item are under
+// Details; the tools no capability names are under Other tools, and no box gives them.
 //
 // The flow is the GitHub App setup's (`AppSetupSheet.tsx`): one `POST /connectors/mcp/:kind/connect` guarded by a run
 // object, the returned `authorize_url` opened through the open-external channel (the window never navigates, and a `false`
@@ -11,14 +12,16 @@
 // single (`connect_in_progress`), so one `useMcpConnect` lives in the screen and survives switching between the panes.
 //
 // Every string from the kernel or the vendor (the workspace address, tool names, a refusal's code and `message`) is untrusted
-// data: a React text child, never markup. The crew grant per tool is read from each crew member's `GET /agents/:id`
-// (`settings.content.connectors[<kind>]`); Wright has no detail route, so its per-tool grant reads "unknown".
-import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from "react";
-import type { AgentDetailResponse, EventFrame, McpConnection, McpConnectionKind, RosterEntry, StudioBridge, TruncatedEventFrame } from "../../api/contract";
+// data: a React text child, never markup.
+import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import type { EventFrame, McpCapability, McpConnection, McpConnectionKind, RosterEntry, StudioBridge, TruncatedEventFrame } from "../../api/contract";
 import { Button } from "../../components/Button/Button";
 import { Dialog } from "../../components/Dialog/Dialog";
+import { ToastStack } from "../../components/Toast/Toast";
+import { clockText } from "../tasks/model";
+import { capabilityState } from "../team/Connectors";
 import { orderRoster } from "../team/model";
-import { cancelMcp, connectMcp, disconnectMcp, openExternalUrl, readAgent } from "./actions";
+import { cancelMcp, connectMcp, disconnectMcp, openExternalUrl } from "./actions";
 import { MAX_TIMER_MS, closesAtText, msUntil } from "./app-setup";
 import {
   INTEGRATIONS_TEST_IDS as IDS,
@@ -32,12 +35,12 @@ import {
   mcpRefusalOfReply,
   mcpRowOf,
   mcpStateOf,
-  needsToolRead,
+  mcpUse,
+  peopleText,
   replyText,
-  toolCell,
-  whenText,
 } from "./model";
-import { CheckGlyph, ExternalGlyph, WarnGlyph } from "./parts";
+import { CheckGlyph, ChevronGlyph, ConnectFacts, ExternalGlyph, EyeGlyph, ServiceTile, WarnGlyph } from "./parts";
+import { TickBoxes, type Ticks, useTicks } from "./ticks";
 import "./integrations.css";
 import { Bar, Loading } from "../../components/Loader/Loader";
 
@@ -255,104 +258,196 @@ export function useEscape(active: boolean, onEscape: () => void): void {
   }, [active]);
 }
 
-// ---- The crew's tools -------------------------------------------------------------------------------------
+// ---- Who can use it ------------------------------------------------------------------------------------------
 
-/**
- * Each crew member's `GET /agents/:id`, for the members that may hold `kind`, read while the kind is connected. A detail
- * that cannot be read stays out of the map: its cells read "unknown", never "not granted".
- */
-function useCrewDetails(api: StudioBridge, roster: readonly RosterEntry[] | undefined, kind: McpConnectionKind, active: boolean): ReadonlyMap<string, AgentDetailResponse> {
-  const [details, setDetails] = useState<ReadonlyMap<string, AgentDetailResponse>>(() => new Map());
-  const generation = useRef(0);
-  useEffect(() => {
-    if (!active || roster === undefined) return;
-    generation.current += 1;
-    const mine = generation.current;
-    const ids = roster.filter((agent) => needsToolRead(agent, kind)).map((agent) => agent.id);
-    void Promise.all(ids.map(async (id) => [id, await readAgent(api, id)] as const)).then((answers) => {
-      if (generation.current !== mine) return;
-      const next = new Map<string, AgentDetailResponse>();
-      for (const [id, reply] of answers) if (reply.kind === "ok") next.set(id, reply.body);
-      setDetails(next);
-    });
-    return () => {
-      generation.current += 1;
-    };
-  }, [api, roster, kind, active]);
-  return details;
+/** The agents whose ticks give them a reading group: all of every one they have, or part. "They see what you see" is said of these. */
+function readersOf(crew: readonly RosterEntry[], capabilities: readonly McpCapability[], ticks: Ticks): { readonly all: RosterEntry[]; readonly some: RosterEntry[] } {
+  const reading = capabilities.filter((capability) => !capability.changes);
+  const has = (agent: RosterEntry, status: "granted" | "partly") => {
+    const held = ticks.heldBy(agent);
+    return held !== undefined && reading.some((capability) => capabilityState(capability, held).status === status);
+  };
+  const all = crew.filter((agent) => has(agent, "granted"));
+  return { all, some: crew.filter((agent) => !all.includes(agent) && has(agent, "partly")) };
 }
 
-interface ToolsProps {
+interface ConnectedProps {
+  readonly api: StudioBridge;
   readonly kind: McpConnectionKind;
-  readonly tools: readonly string[];
+  readonly row: McpConnection;
+  readonly expired: boolean;
+  readonly offline: boolean;
   readonly roster: readonly RosterEntry[] | undefined;
   readonly rosterError: boolean;
-  readonly details: ReadonlyMap<string, AgentDetailResponse>;
-  readonly stale: boolean;
 }
 
-/** The tools table (`toolsTable`): the server's tool names, and for each crew member whether it holds the tool. */
-function Tools({ kind, tools, roster, rosterError, details, stale }: ToolsProps) {
-  const id = useId();
-  const { name } = MCP_VENDORS[kind];
-  const crew = roster === undefined ? [] : orderRoster(roster);
+/** The connected pane under its head: who can use it, what they would see, the boxes, then the folded names. */
+function Connected({ api, kind, row, expired, offline, roster, rosterError }: ConnectedProps) {
+  const { name, sees } = MCP_VENDORS[kind];
+  const ticks = useTicks(api, kind);
+  const { failure, saved } = ticks;
+  const [dismissed, setDismissed] = useState(0);
+  const crew = roster === undefined ? undefined : orderRoster(roster);
+  const capabilities = row.capabilities ?? undefined;
+  // The sentence follows the boxes: a tick just saved counts before the roster is read again.
+  const use = crew === undefined ? undefined : mcpUse(crew.map((agent) => ({ ...agent, connector_grants: withHeld(agent, kind, ticks.heldBy(agent)) })), kind, row);
+  const locked = offline || expired;
+
+  let mark: { readonly tone: "ok" | "waiting" | "danger" | "none"; readonly title: string; readonly text: string };
+  if (offline) mark = { tone: "none", title: `Studio can't check ${name} right now`, text: "These are the last ticks Studio read. You can change them once the kernel answers." };
+  else if (use === undefined || crew === undefined) mark = expired ? { tone: "danger", title: "Not working until you reconnect", text: "" } : { tone: "ok", title: "Connected", text: rosterError ? "Couldn't read the team, so the ticks can't be shown." : "Reading the team…" };
+  else if (expired) mark = { tone: "danger", title: "Not working until you reconnect", text: use.users.length === 0 ? "" : `${peopleText(use.users, use.total)} can't use ${name} until then. The ticks below are kept and work again as soon as you reconnect.` };
+  else if (use.users.length > 0) mark = { tone: "ok", title: `Connected. ${peopleText(use.users, use.total)} can use it`, text: "A change is saved straight away and counts from the next time they start work." };
+  else if (use.unsure) mark = { tone: "ok", title: "Connected", text: "Some of the ticks couldn't be read." };
+  else mark = { tone: "waiting", title: "Connected, but nobody can use it yet", text: "Tick what each of them may do. Nothing is ticked until you tick it." };
+
+  const readers = crew === undefined || capabilities === undefined ? undefined : readersOf(crew, capabilities, ticks);
+  const partly =
+    crew === undefined || capabilities === undefined
+      ? []
+      : capabilities.flatMap((capability) =>
+          crew.flatMap((agent) => {
+            const held = ticks.heldBy(agent);
+            return held !== undefined && capabilityState(capability, held).status === "partly" ? [{ agent, capability, held: capability.tools.filter((tool) => held.includes(tool)) }] : [];
+          }),
+        );
+  const other = row.other_tools ?? [];
+
   return (
-    <section className="integrations-sec" aria-labelledby={`${id}-tools`}>
-      <div className="integrations-sech">
-        <h3 className="integrations-label" id={`${id}-tools`}>{`Tools · ${tools.length}`}</h3>
-        <span className="integrations-cap">{stale ? "last listed by the server" : "listed by the server"}</span>
-        <span className="integrations-spacer" />
-        <a className="integrations-link" href="#/team" data-testid={IDS.mcpTeam}>
-          Set grants in Team
-        </a>
+    <>
+      <div className="integrations-say" data-testid={IDS.mcpSay} data-tone={mark.tone}>
+        <h3>
+          {mark.tone === "ok" ? <CheckGlyph /> : <WarnGlyph />}
+          {mark.title}
+        </h3>
+        {mark.text === "" ? null : <p>{mark.text}</p>}
       </div>
-      {tools.length === 0 ? (
-        <p className="integrations-cap">The server listed no tools Studio could keep.</p>
-      ) : (
-        <table className="integrations-table" data-testid={IDS.mcpTools}>
-          <caption className="integrations-sr-only">{`${name} tools and the crew member granted each`}</caption>
-          <thead>
-            <tr>
-              <th scope="col">Tool</th>
-              {crew.map((agent) => (
-                <th scope="col" key={agent.id}>
-                  {agent.display_name}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {tools.map((tool) => (
-              <tr key={tool} data-testid={IDS.mcpTool} data-tool={tool}>
-                <th scope="row">
-                  <span className="integrations-mono">{tool}</span>
-                </th>
-                {crew.map((agent) => {
-                  const cell = toolCell(agent, kind, tool, details);
-                  return (
-                    <td key={agent.id} data-testid={IDS.mcpToolCell} data-agent-id={agent.id} data-state={cell}>
-                      {cell === "granted" ? (
-                        <span className="integrations-badge" data-tone="ok">
-                          <CheckGlyph />
-                          Granted
-                        </span>
-                      ) : (
-                        <span className="integrations-cap">{cell === "unknown" ? "Unknown" : "Not granted"}</span>
-                      )}
-                    </td>
-                  );
-                })}
-              </tr>
-            ))}
-          </tbody>
-        </table>
+      {expired || readers === undefined ? null : (
+        <div className="integrations-inband" data-tone="neutral" data-testid={IDS.mcpSees}>
+          <EyeGlyph />
+          <span>
+            {readers.all.length === 0 && readers.some.length === 0 ? (
+              `${name} treats whoever you tick as you. The boxes that read or search show them everything your account can see, ${sees}.`
+            ) : (
+              <>
+                {readers.all.length === 0 ? null : (
+                  <>
+                    <b>{`${peopleText(readers.all, crew?.length ?? 0)} can see everything your ${name} account can see,`}</b>
+                    {` ${sees}. `}
+                  </>
+                )}
+                {readers.some.length === 0 ? null : `${peopleText(readers.some, crew?.length ?? 0)} can see some of ${readers.all.length === 0 ? `what your ${name} account can see, ${sees}` : "it"}. `}
+                {`${name} treats them as you.`}
+              </>
+            )}
+          </span>
+        </div>
       )}
-      <p className="integrations-cap">
-        {roster === undefined ? (rosterError ? "Couldn't read the team. " : "Reading the team… ") : ""}
-        Each crew member sees only the tools you grant it. The grant is set per agent in Team, never here. Wright&apos;s per-tool grant is read in Team, not shown here.
-      </p>
-    </section>
+      {failure === undefined ? null : (
+        <div className="integrations-inband" data-tone="danger" role="alert" data-testid={IDS.mcpTickFailed}>
+          <WarnGlyph />
+          <span>
+            <b>That tick wasn&apos;t saved.</b> {`${failure.agent.display_name}'s “${failure.capability.label}” is as it was. ${failure.message}`}
+          </span>
+          <Button size="row" variant="secondary" disabled={locked} onClick={() => ticks.toggle(failure.agent, failure.capability, failure.on)} data-testid={IDS.mcpTickRetry}>
+            Try again
+          </Button>
+        </div>
+      )}
+      {crew === undefined ? null : capabilities === undefined ? (
+        <p className="integrations-flush" data-testid={IDS.mcpPlainUnavailable}>
+          {`The plain list of what ${name} can do is unavailable, so there are no boxes to tick here. `}
+          <a className="integrations-link" href="#/team">
+            Set it by tool name in Team
+          </a>
+        </p>
+      ) : (
+        <TickBoxes kind={kind} crew={crew} capabilities={capabilities} ticks={ticks} locked={locked} />
+      )}
+      {partly.length === 0 ? null : (
+        <p className="integrations-cap integrations-flush" data-testid={IDS.mcpPartly}>
+          {`${partly.map(({ agent, capability }) => `${agent.display_name} has only part of “${capability.label}”.`).join(" ")} Click the box once to give all of it, twice to take it away. Details lists the parts.`}
+        </p>
+      )}
+      <div>
+        {other.length === 0 ? null : (
+          <details className="integrations-more-fold" data-testid={IDS.mcpOther}>
+            <summary>
+              <ChevronGlyph />
+              {`Other tools (${other.length})`}
+            </summary>
+            <div className="integrations-names">
+              <p>{`${name} also offers these. Studio has no plain description for them yet, so no box above gives them to anyone.`}</p>
+              <ul className="integrations-mono">
+                {other.map((tool) => (
+                  <li key={tool}>{tool}</li>
+                ))}
+              </ul>
+            </div>
+          </details>
+        )}
+        <details className="integrations-more-fold" data-testid={IDS.mcpDetails}>
+          <summary>
+            <ChevronGlyph />
+            Details
+          </summary>
+          <dl className="integrations-kv">
+            <dt>Signed in as</dt>
+            <dd>{`You, through ${name}'s own sign-in page`}</dd>
+            <dt>Sign-in</dt>
+            <dd>
+              {expired ? "Ended. " : "Renews by itself. "}Kept in this Mac&apos;s Keychain as <span className="integrations-mono">{mcpKeychainItem(kind)}</span> and never shown.
+            </dd>
+            <dt>Address</dt>
+            <dd>
+              <span className="integrations-mono" data-testid={IDS.mcpWorkspace}>
+                {row.server_url ?? "unknown"}
+              </span>
+            </dd>
+            <dt>Kind of connection</dt>
+            <dd>{`MCP, ${row.granted_tools.length} ${row.granted_tools.length === 1 ? "tool" : "tools"}`}</dd>
+          </dl>
+          <div className="integrations-names">
+            {(capabilities ?? []).map((capability) => (
+              <div key={capability.id}>
+                <b>{capability.label}</b>
+                <p className="integrations-mono">{capability.tools.join(", ")}</p>
+                {partly
+                  .filter((part) => part.capability === capability)
+                  .map((part) => (
+                    <p key={part.agent.id}>
+                      {`${part.agent.display_name} has: `}
+                      <span className="integrations-mono">{part.held.join(", ")}</span>
+                    </p>
+                  ))}
+              </div>
+            ))}
+            {capabilities === undefined ? <p className="integrations-mono">{row.granted_tools.join(", ")}</p> : null}
+          </div>
+        </details>
+      </div>
+      <ToastStack
+        toasts={
+          saved === undefined || saved.key === dismissed
+            ? []
+            : [
+                {
+                  id: `tick-${saved.key}`,
+                  status: { state: "ok", label: "Saved", verified: { at: clockText(saved.at) } },
+                  title: "Saved",
+                  body: saved.on ? `${saved.agent.display_name} gets “${saved.capability.label}” the next time it starts work.` : `${saved.agent.display_name} no longer has “${saved.capability.label}”.`,
+                },
+              ]
+        }
+        onDismiss={() => setDismissed(saved?.key ?? 0)}
+      />
+    </>
   );
+}
+
+/** `agent`'s grants with `kind` as the boxes show it; an unknown one stays unknown. */
+function withHeld(agent: RosterEntry, kind: McpConnectionKind, held: readonly string[] | undefined): RosterEntry["connector_grants"] {
+  return held === undefined ? agent.connector_grants : { ...agent.connector_grants, [kind]: held };
 }
 
 // ---- The pane --------------------------------------------------------------------------------------------------
@@ -367,7 +462,6 @@ export interface McpConnectProps {
   /** The connectors read's phase: `loading` before the first answer, `unreachable` and `error` when it failed. */
   readonly phase: Phase;
   readonly offline: boolean;
-  readonly now: Date;
   readonly controller: McpController;
   readonly roster: readonly RosterEntry[] | undefined;
   readonly rosterError: boolean;
@@ -376,12 +470,13 @@ export interface McpConnectProps {
 }
 
 function Wait({ kind, phase, controller }: { readonly kind: McpConnectionKind; readonly phase: Extract<McpPhase, { kind: "starting" | "waiting" }>; readonly controller: McpController }) {
-  const { vendor } = MCP_VENDORS[kind];
+  const { vendor, app } = MCP_VENDORS[kind];
   const closes = phase.kind === "waiting" ? closesAtText(phase.expiresAt) : undefined;
   return (
     <section className="integrations-sec" data-testid={IDS.mcpWait} data-phase={phase.kind} data-expires-at={phase.kind === "waiting" ? phase.expiresAt : undefined}>
-      <h3 className="integrations-label">{`Waiting for you at ${vendor}`}</h3>
-      <p>{`Studio opened ${vendor}'s consent page in your browser. Approve “Loomwright Studio” there. ${vendor} shows you what Studio is asking for, and Studio never sees your ${vendor} password.`}</p>
+      <ServiceTile service={kind} size="big" />
+      <h2 className="integrations-title">Finish in your browser</h2>
+      <p>{`${vendor}'s own page is open there. Allow “${app}”, then come back. Studio never sees your password.`}</p>
       <ul className="integrations-box" aria-label="Consent steps">
         <li>
           <span className="integrations-dot" data-state={phase.kind === "starting" ? "working" : "ok"} aria-hidden="true" />
@@ -397,7 +492,7 @@ function Wait({ kind, phase, controller }: { readonly kind: McpConnectionKind; r
         </li>
         <li>
           <span className="integrations-dot" data-state="idle" aria-hidden="true" />
-          <span>Studio keeps the token in the Keychain</span>
+          <span>Studio keeps the sign-in on this Mac</span>
           <span className="integrations-badge">next</span>
         </li>
       </ul>
@@ -454,8 +549,8 @@ function Refused({ kind, refusal, message, controller, offline }: { readonly kin
   );
 }
 
-export function McpConnect({ api, kind, row, hasData, phase, offline, now, controller, roster, rosterError, onChanged }: McpConnectProps) {
-  const { name, vendor, revoke } = MCP_VENDORS[kind];
+export function McpConnect({ api, kind, row, hasData, phase, offline, controller, roster, rosterError, onChanged }: McpConnectProps) {
+  const { name, vendor, revoke, gives } = MCP_VENDORS[kind];
   const state = mcpStateOf(row);
   const attempt = controller.attempt?.kind === kind ? controller.attempt : undefined;
   // The kernel's one window is another kind's: Connect waits for it.
@@ -463,7 +558,6 @@ export function McpConnect({ api, kind, row, hasData, phase, offline, now, contr
   const [confirming, setConfirming] = useState(false);
   const [notice, setNotice] = useState<string | undefined>(undefined);
   const disconnecting = useRef(false);
-  const details = useCrewDetails(api, roster, kind, state !== "none" && hasData);
   useEscape(confirming, () => setConfirming(false));
 
   // The row went away while the confirm was open (disconnected elsewhere): there is nothing left to confirm.
@@ -478,7 +572,8 @@ export function McpConnect({ api, kind, row, hasData, phase, offline, now, contr
     disconnecting.current = false;
     setConfirming(false);
     if (reply.kind === "ok") {
-      setNotice(undefined);
+      const kept = (reply.body.grants?.not_cleared ?? []).map((id) => roster?.find((agent) => agent.id === id)?.display_name ?? id);
+      setNotice(kept.length === 0 ? undefined : `${name} is disconnected, but Studio couldn't clear the ticks of ${kept.join(", ")}: their settings file can't be read. Check them before you connect again.`);
       onChanged();
     } else {
       setNotice(`Couldn't disconnect ${name}: ${replyText(reply)}`);
@@ -487,14 +582,12 @@ export function McpConnect({ api, kind, row, hasData, phase, offline, now, contr
 
   const dis = offline ? { disabled: true, title: "Needs the kernel" } : {};
   const connectDis = offline ? { disabled: true, title: "Needs the kernel" } : busyElsewhere ? { disabled: true, title: "Another connect is open. Finish or cancel it first." } : {};
-  const stub =
+  const untried =
     kind === "jira" ? (
-      <div className="integrations-inband" data-tone="attention" role="note" data-testid={IDS.mcpStub}>
+      <>
         <WarnGlyph />
-        <span>
-          <b>Work account · stub only.</b> Jira here is the owner&apos;s work account. Studio is built and tested against a stand-in Atlassian server, and this connection is never exercised live.
-        </span>
-      </div>
+        <span>Studio&apos;s Jira connection has not been tried with a real Jira account yet.</span>
+      </>
     ) : null;
 
   let designed: string;
@@ -528,36 +621,26 @@ export function McpConnect({ api, kind, row, hasData, phase, offline, now, contr
     designed = "none";
     body = (
       <div className="integrations-empty">
-        <h2>{kind === "slack" ? "Connect Slack so Wright and your crew can search, read and, with your approval, post." : `Connect ${name} so a playbook can read your tickets.`}</h2>
-        <p>{`Studio works with none. ${name} connects over MCP: you approve Studio at ${vendor} in your browser, the token stays in the Keychain, and each crew member sees only the tools you grant it.${kind === "clickup" ? " This is your personal ClickUp." : kind === "slack" ? " Studio acts as you, and every post, reaction or edit waits for your approval." : ""}`}</p>
+        <ServiceTile service={kind} size="big" />
+        <h2>{`Connect ${name}`}</h2>
+        <p>{gives}</p>
+        <ConnectFacts signIn={`You sign in on ${name}'s own page. Studio never sees your password.`}>{untried === null ? null : <li data-testid={IDS.mcpStub}>{untried}</li>}</ConnectFacts>
         <Button variant="primary" onClick={() => controller.connect(kind)} data-testid={IDS.mcpConnect} {...connectDis}>
           {`Connect ${name}`}
         </Button>
+        <p className="integrations-cap">Studio works fine without it.</p>
       </div>
     );
   } else {
     const expired = state === "expired";
     designed = state;
-    const stale = expired || offline;
     body = (
       <>
         <div className="integrations-dhead">
+          <ServiceTile service={kind} size="big" />
           <h2>{name}</h2>
-          <span className="integrations-badge" data-tone="neutral">
-            MCP
-          </span>
-          {kind === "clickup" ? (
-            <span className="integrations-badge" data-tone="neutral">
-              personal
-            </span>
-          ) : null}
           <span className="integrations-spacer" />
-          {expired ? (
-            <Button size="row" variant="primary" onClick={() => controller.connect(kind)} data-testid={IDS.mcpReconnect} {...connectDis}>
-              Reconnect
-            </Button>
-          ) : null}
-          <Button size="row" variant="danger" onClick={() => setConfirming(true)} data-testid={IDS.mcpDisconnect} {...dis}>
+          <Button size="row" variant="secondary" onClick={() => setConfirming(true)} data-testid={IDS.mcpDisconnect} {...dis}>
             Disconnect
           </Button>
         </div>
@@ -565,56 +648,26 @@ export function McpConnect({ api, kind, row, hasData, phase, offline, now, contr
           <div className="integrations-inband" data-tone="danger" role="alert" data-testid={IDS.mcpExpired}>
             <WarnGlyph />
             <span>
-              {kind === "slack"
-                ? "Slack no longer accepts Studio's token: Studio tried to refresh it and failed. Slack reads and posts stop until you reconnect."
-                : `${vendor} no longer accepts Studio's token: Studio tried to refresh it and failed. Playbooks that read ${name} tickets park. Reconnect to resume.`}
+              <b>{`${vendor} signed Studio out.`}</b> Your browser opens so you can allow it again.
             </span>
+            <Button size="row" variant="primary" onClick={() => controller.connect(kind)} data-testid={IDS.mcpReconnect} {...connectDis}>
+              Reconnect
+            </Button>
           </div>
         ) : null}
-        <dl className="integrations-kv">
-          <dt>Status</dt>
-          <dd>
-            {offline ? (
-              <span className="integrations-cap">Unknown while the kernel is unreachable · last read</span>
-            ) : (
-              <>
-                <span className="integrations-dot" data-state={expired ? "danger" : "ok"} aria-hidden="true" />
-                {expired ? "expired" : "connected"}
-              </>
-            )}
-          </dd>
-          <dt>Workspace</dt>
-          <dd>
-            <span className="integrations-mono" data-testid={IDS.mcpWorkspace}>
-              {row?.server_url ?? "unknown"}
-            </span>
-          </dd>
-          <dt>Tokens</dt>
-          <dd>
-            <span>
-              Kept in the Keychain as <span className="integrations-mono">{mcpKeychainItem(kind)}</span>. The values are never shown.
-            </span>
-          </dd>
-          {row?.token_expiry == null || expired ? null : (
-            <>
-              <dt>Access token</dt>
-              <dd>
-                <span>{`expires ${whenText(row.token_expiry, now)}`}</span>
-                <span className="integrations-badge" data-tone="neutral">
-                  renews automatically
-                </span>
-              </dd>
-            </>
-          )}
-        </dl>
-        <Tools kind={kind} tools={row?.granted_tools ?? []} roster={roster} rosterError={rosterError} details={details} stale={stale} />
+        {untried === null ? null : (
+          <div className="integrations-inband" data-tone="neutral" role="note" data-testid={IDS.mcpStub}>
+            {untried}
+          </div>
+        )}
+        {row === undefined ? null : <Connected key={kind} api={api} kind={kind} row={row} expired={expired} offline={offline} roster={roster} rosterError={rosterError} />}
       </>
     );
   }
 
+  const users = mcpUse(roster, kind, row);
   return (
     <div className="integrations-detail" aria-label={name} data-testid={IDS.mcp} data-kind={kind} data-state={designed}>
-      {stub}
       {notice === undefined ? null : (
         <p className="integrations-notice" data-tone="danger" role="alert" data-testid={IDS.mcpNotice}>
           {notice}
@@ -626,17 +679,13 @@ export function McpConnect({ api, kind, row, hasData, phase, offline, now, contr
           kind="confirm"
           wide
           title={`Disconnect ${name}?`}
-          description={
-            kind === "slack"
-              ? "Deletes the token from the Keychain and drops every crew grant on it. Slack reads and posts stop until you connect again."
-              : `Deletes the tokens from the Keychain and drops every crew grant on them. Playbooks that read ${name} tickets park until you connect again.`
-          }
+          description={`${users === undefined ? "Every tick is cleared." : users.users.length === 0 ? "Nobody is using it." : `${peopleText(users.users, users.total)} can't use it any more, and every tick is cleared.`} Playbooks that need ${name} wait until you connect it again.`}
           action={{ label: "Disconnect", onAction: () => void confirmDisconnect() }}
           cancelLabel="Cancel"
           onCancel={() => setConfirming(false)}
         >
           <p className="integrations-flush" data-testid={IDS.mcpDisconnectConfirm}>
-            {`Studio can't remove its access at ${vendor}. That part stays yours:`}
+            {`This removes Studio's sign-in from this Mac. To remove Studio at ${vendor} too:`}
           </p>
           <ul className="integrations-steps">
             <li>{`${revoke}.`}</li>
