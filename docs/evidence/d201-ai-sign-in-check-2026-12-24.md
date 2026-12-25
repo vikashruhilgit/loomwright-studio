@@ -22,4 +22,9 @@
 
 **Cursor's key variable** was checked on 2026-12-25: `cursor-agent --help` (version 2026.11.22) says of `--api-key`: "API key for authentication (can also use CURSOR_API_KEY env var)".
 
-**Not checked.** The installed app itself with this build; a real tool that hangs (a script that ignores a polite stop, and its child, stand in for it in the tests); a sign-in with an API key instead of an account, for either tool (Grok's sentence for it was read from the tool's own text, not seen on screen; what `cursor-agent status` answers when only a key is set was not seen, which is why "signed out" with a key set reads "not known"); other versions of either tool, whose words may change: an unfamiliar answer reads "not known".
+**Only a key set** was checked on 2026-12-25 (Grok 1.0.97, Cursor 2026.11.22), with an empty scratch home folder and made-up keys:
+
+- Grok, with `XAI_API_KEY` set: `grok models` says "You are using XAI_API_KEY." and lists models. The key was not real, so the sentence says a key is set, never that xAI accepts it. Studio reads it as "not known".
+- Cursor, with `CURSOR_API_KEY` set: `cursor-agent status --format json` answers `isAuthenticated: false`. So "signed out" doesn't settle it when a key is set, and Studio reads "not known" then.
+
+**Not checked.** The installed app itself with this build; a real tool that hangs (a script that ignores a polite stop, and its child, stand in for it in the tests); a sign-in with a real, accepted API key, for either tool; a Grok deployment key (its sentence was read from the tool's own text, not seen on screen, and reads "not known"); other versions of either tool, whose words may change: an unfamiliar answer reads "not known".

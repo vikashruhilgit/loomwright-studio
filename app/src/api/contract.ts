@@ -4949,7 +4949,7 @@ export interface SignInRow {
   /** Null unless found. `unknown`: it didn't answer in time, or not in words Studio knows. */
   readonly login: "logged_in" | "not_logged_in" | "unknown" | null;
   /** Only when the tool says which. */
-  readonly via: "account" | "api_key" | null;
+  readonly via: "account" | null;
   /** Null when the list was not read. */
   readonly models: readonly { readonly id: string; readonly label: string; readonly default: boolean }[] | null;
 }
