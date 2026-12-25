@@ -103,6 +103,7 @@ import { handlePlaybookMessage } from "../playbooks/runs.js";
 import type { Store } from "../store/store.js";
 import { relayCockpitDecision } from "../loomwright/actions.js";
 import { relayRequirementDecision } from "../loomwright/requirement-threads.js";
+import { wrightAccessTools } from "./access.js";
 import { MAX_MESSAGE_CHARS, buildContext, loomwrightSummaryOf } from "./context.js";
 import type { ContextInput, LoomwrightSummary } from "./context.js";
 import { cutChars, ensureMemoryFiles, wrightMemoryDir } from "./memory.js";
@@ -477,6 +478,10 @@ export function brainMessageHandler(deps: BrainHandlerDeps = {}): EventHandler {
       fail(plan.detail);
       return;
     }
+    // D217: what the owner lets Wright see joins its own chat's tools here, in memory only (never its settings file); the
+    // guide below lists it with them.
+    const access = agent === "wright" ? wrightAccessTools(store) : [];
+    if (access.length > 0) session = { ...session, policy: { ...session.policy, allowedTools: [...new Set([...session.policy.allowedTools, ...access])] } };
     // The guide's tool list: the loop's catalogue (absent: the guide says the list is unavailable) and this session's allowed tools.
     const guideOf = { ...(ctx.catalogue === undefined ? {} : { catalogue: ctx.catalogue }), allowedTools: session.policy.allowedTools };
     // Studio right now: read once, at one instant, and given to every prompt below (a fresh start, a resume, a replay).

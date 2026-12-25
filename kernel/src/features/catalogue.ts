@@ -165,9 +165,9 @@ export const KERNEL_TOOL_PREFIX = "mcp__kernel__";
  * `../loomwright/cockpit-tools.ts`, which refuse any other caller `not_lead`). The catalogue still lists them (it
  * describes every registered tool), but they are never crew-grantable: `catalogueText`, `allowedToolsForJobs` and
  * `jobLackingTools` leave them out, and `validateCharter` (`../agents/charter-files.ts`) refuses a charter that lists
- * one. Names without the `mcp__kernel__` prefix. The one list of them.
+ * one. So are the live-work read and the request for it (D217). Names without the `mcp__kernel__` prefix. The one list of them.
  */
-export const WRIGHT_ONLY_TOOLS: ReadonlySet<string> = Object.freeze(new Set(["kernel_loomwright_state", "kernel_loomwright_action"]));
+export const WRIGHT_ONLY_TOOLS: ReadonlySet<string> = Object.freeze(new Set(["kernel_loomwright_state", "kernel_loomwright_action", "kernel_live_work", "kernel_access_request"]));
 
 /** Whether `tool` (a catalogue tool) may be granted to a crew member: every tool but `WRIGHT_ONLY_TOOLS`. */
 const crewGrantable = (tool: CatalogueTool): boolean => !WRIGHT_ONLY_TOOLS.has(tool.name);

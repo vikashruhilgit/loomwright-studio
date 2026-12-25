@@ -95,6 +95,9 @@ export const APPROVAL_AUDIT_KINDS = ["approval_requested", "approval_decided", "
  * `kernel_health_propose` is applied by the automate feature (D70,
  * `../automate/health-propose.ts`): on the owner's `once` the kernel carries the
  * machine watcher's proposal out through the existing guarded path.
+ *
+ * `kernel_access_request` is applied by the brain feature (D217, `../brain/access.ts`): on the owner's `once` the
+ * kernel records that Wright has the access it asked for.
  */
 export const KERNEL_APPLIED_ACTIONS = [
   "mcp__kernel__kernel_playbook_enable",
@@ -103,6 +106,7 @@ export const KERNEL_APPLIED_ACTIONS = [
   "mcp__kernel__kernel_memory_propose",
   "mcp__kernel__kernel_skill_propose",
   "mcp__kernel__kernel_health_propose",
+  "mcp__kernel__kernel_access_request",
 ] as const;
 
 /**
@@ -1035,13 +1039,18 @@ export const KERNEL_HELD_CHOICES: Readonly<Record<string, readonly [HeldCardChoi
   [MANAGER_ESCALATION_CARD_SOURCE]: [{ label: "Send its recommendation", decision: "once" }, { label: "I'll answer it", decision: "deny" }],
 } satisfies Record<string, readonly [HeldCardChoice, HeldCardChoice]>);
 
+/** D217: the two answers of Wright's access card, held from its session: a plain yes, or a no that is never asked again. */
+const ACCESS_CHOICES: readonly [HeldCardChoice, HeldCardChoice] = Object.freeze([{ label: "Allow", decision: "once" }, { label: "Not now", decision: "deny" }]) as readonly [HeldCardChoice, HeldCardChoice];
+
 /**
  * The answers of approval `row` when it is a kernel-held action card (no requesting session, no questions, a source in
- * `KERNEL_HELD_CHOICES`), else `undefined`: the card takes the ordinary Allow once / Always / Deny, or its questions.
+ * `KERNEL_HELD_CHOICES`) or Wright's access card (D217), else `undefined`: the card takes the ordinary Allow once / Always / Deny, or its questions.
  */
 export function heldChoicesOf(row: Pick<ApprovalRow, "payload_json" | "requesting_session">): readonly HeldCardChoice[] | undefined {
-  if (row.requesting_session !== null) return undefined;
   const payload = parsed(row.payload_json);
+  if (row.requesting_session !== null) {
+    return typeof payload === "object" && payload !== null && (payload as { tool?: unknown }).tool === "mcp__kernel__kernel_access_request" ? ACCESS_CHOICES : undefined;
+  }
   if (ownerQuestionsOf(payload) !== undefined) return undefined;
   const source = typeof payload === "object" && payload !== null ? (payload as { source?: unknown }).source : undefined;
   return typeof source === "string" && Object.hasOwn(KERNEL_HELD_CHOICES, source) ? KERNEL_HELD_CHOICES[source] : undefined;

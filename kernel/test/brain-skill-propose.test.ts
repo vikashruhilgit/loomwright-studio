@@ -143,7 +143,7 @@ function crew(store: Store, id = "mason"): void {
 
 describe("kernel_skill_propose: the tool and its closed sets", () => {
   it("rides on the brain contribution after kernel_memory_propose, always held and kernel-applied, job general", () => {
-    expect(TOOLS.map((t) => t.name).slice(-2)).toEqual(["kernel_memory_propose", SKILL_PROPOSE_TOOL_NAME]);
+    expect(TOOLS.map((t) => t.name).slice(-3)).toEqual(["kernel_memory_propose", SKILL_PROPOSE_TOOL_NAME, "kernel_access_request"]);
     expect(ALWAYS_HELD_TOOLS).toContain(FULL);
     expect(KERNEL_APPLIED_ACTIONS).toContain(FULL);
     expect(skillProposeTool.job).toBe("general");
@@ -184,11 +184,11 @@ describe("kernel_skill_propose: the tool and its closed sets", () => {
 
 describe("AC12 (owner Q2): Wright's proposed list, the wa-f way", () => {
   it("a fresh data dir's wright.json holds the skill proposal right after the 32-tool list before it, which is a past list; the 33-tool list ending in it is one too (lc-4)", () => {
-    // lc-4 appended Wright's two cockpit tools after it: they are the list's last two.
-    const LC4 = ["mcp__kernel__kernel_loomwright_state", "mcp__kernel__kernel_loomwright_action"];
+    // lc-4 appended Wright's two cockpit tools after it, and D217 the request to see live work.
+    const LC4 = ["mcp__kernel__kernel_loomwright_state", "mcp__kernel__kernel_loomwright_action", "mcp__kernel__kernel_access_request"];
     const written = JSON.parse(defaultWrightSettingsJson()) as { tool_policy: { allowedTools: string[] } };
-    expect(written.tool_policy.allowedTools.slice(-3)).toEqual([FULL, ...LC4]);
-    expect(PROPOSED_ALLOWED_TOOLS.slice(-3)).toEqual([FULL, ...LC4]);
+    expect(written.tool_policy.allowedTools.slice(-4)).toEqual([FULL, ...LC4]);
+    expect(PROPOSED_ALLOWED_TOOLS.slice(-4)).toEqual([FULL, ...LC4]);
     // Read from the start (oldest first): the 32-tool list is the fifth.
     const before = PAST_PROPOSED_TOOL_LISTS[4] as readonly string[];
     expect(before).toHaveLength(32);
@@ -199,7 +199,7 @@ describe("AC12 (owner Q2): Wright's proposed list, the wa-f way", () => {
     expect(held.at(-1)).toBe(FULL);
     // On disk too: the file readWrightSettings creates holds it.
     expect(readWrightSettings(dataDir)).toMatchObject({ ok: false, error: "model_unset" });
-    expect((JSON.parse(readFileSync(wrightSettingsPath(dataDir), "utf8")) as { tool_policy: { allowedTools: string[] } }).tool_policy.allowedTools.slice(-3)).toEqual([FULL, ...LC4]);
+    expect((JSON.parse(readFileSync(wrightSettingsPath(dataDir), "utf8")) as { tool_policy: { allowedTools: string[] } }).tool_policy.allowedTools.slice(-4)).toEqual([FULL, ...LC4]);
   });
 
   it("Wright's call is still held (the list only lets it ask)", async () => {

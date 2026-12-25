@@ -91,6 +91,7 @@ import { StandingAnswerPanel } from "./StandingAnswer";
 import { EMPTY_DRAFT, QUESTION_ALWAYS_REFUSED, incompleteText, QuestionCard, answeredBySentence, answeredElsewhereSentence, isOwnerQuestion, laneQuestionOf, ownerQuestionsOf, questionBody, questionComplete } from "./QuestionCard";
 import type { QuestionDraft } from "./QuestionCard";
 import { CardAdvicePanel } from "./CardAdvice";
+import { AccessRequestCard, accessRequestOf } from "./AccessRequestCard";
 import { SKILL_ALWAYS_REFUSED, SkillProposalCard, isSkillProposal, skillProposalOf } from "./SkillProposalCard";
 import { payloadText, printable } from "./printable";
 import { HELD_ALWAYS_REFUSED, IN_CHAT, MERGE_ALWAYS_REFUSED, approvalLink, approvalSourceText, approvalSubject, charterDisplayParts, cockpitCardOf, cockpitStarterText, heldChoiceLabels, isCharterApproval, isMergeApproval, mergeApprovalOf } from "./subject";
@@ -704,7 +705,7 @@ function ApprovalsInbox({ api, registry }: { readonly api: StudioBridge; readonl
         // A decided row is settled, not a live state: `idle`, with the decision in its words.
         status: a.status === "pending" ? "waiting" : "idle",
         statusLabel: decisionWord(a),
-        subject: printable(a.action),
+        subject: accessRequestOf(a)?.title ?? printable(a.action),
         meta: `${rowWho(a)}${a.status === "pending" ? `${a.help === undefined ? "" : HELP_META[a.help]}${a.owner_hold === undefined ? "" : " · held for you"}` : ` · ${decisionWord(a)}`}`,
         aside: clock(a.requested_at),
       })),
@@ -992,6 +993,7 @@ function ApprovalDetail({
   const merge = mergeApprovalOf(a);
   const memory = memoryProposalOf(a);
   const skill = skillProposalOf(a);
+  const access = accessRequestOf(a);
   // 28o: a run's question to the owner, answered once with a pick per question.
   const questions = ownerQuestionsOf(a);
   const help = useCardHelp(api, questions === undefined ? undefined : a);
@@ -1067,7 +1069,7 @@ function ApprovalDetail({
     <section className="approvals-detail" aria-labelledby={titleId} data-testid="approval-detail" data-approval-id={a.id} ref={sectionRef} tabIndex={-1}>
       <header className="approvals-head">
         <h2 className="approvals-title" id={titleId} data-testid="approval-action">
-          {printable(a.action)}
+          {access?.title ?? printable(a.action)}
         </h2>
         <div className="approvals-meta">
           {/* D171: a cockpit card the owner or a signal started names that starter alone, never an agent or "no session". */}
@@ -1122,6 +1124,7 @@ function ApprovalDetail({
       {merge === undefined ? null : <MergeApprovalCard merge={merge} api={api} live={pending} />}
       {memory === undefined ? null : <MemoryProposalCard proposal={memory} />}
       {skill === undefined ? null : <SkillProposalCard key={a.id} api={api} proposal={skill} live={pending} />}
+      {access === undefined ? null : <AccessRequestCard request={access} />}
       {questions === undefined ? null : (
         // D169: the card's advice first (summary, Use recommended, the other options), the form under Details.
         <CardAdvicePanel approval={a} questions={questions} onSend={onAnswer} draft={questionDraft} onDraft={onQuestionDraft} busy={busyDecision === "once"} disabled={disabled} help={help} shortcut>
@@ -1131,7 +1134,8 @@ function ApprovalDetail({
       {/* D120: make this kind's answer standing, or let the Manager answer it; each undoable here or in Settings. */}
       {questions === undefined ? null : <StandingAnswerPanel key={`standing-${a.id}`} api={api} approval={a} questions={questions} draft={questionDraft} />}
 
-      {a.display === undefined || (summary !== undefined && charter === undefined) ? null : charter !== undefined ? (
+      {/* D217: the access card above is its display, in the kernel's words. */}
+      {a.display === undefined || access !== undefined || (summary !== undefined && charter === undefined) ? null : charter !== undefined ? (
         // Keyed by approval, so the details' open state never carries over to another approval. A pending one carries
         // the Ask or change box (phase 8 item 18d), posting into the thread Wright drafted it in.
         <CharterDisplay
@@ -1163,7 +1167,7 @@ function ApprovalDetail({
         displayWell
       )}
 
-      {summary === undefined ? (
+      {summary === undefined && access === undefined ? (
         payloadWell
       ) : (
         // D171 (after D137/D169): what the exact lines and payload say, one click away; the plain summary is above.

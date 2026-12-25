@@ -33,6 +33,7 @@ import { askSubcommand, messagesSubcommand } from "./cli.js";
 import { brainMessageHandler } from "./handler.js";
 import { memoryProposeTool } from "./memory-propose.js";
 import { skillProposeTool } from "./skill-propose.js";
+import { accessRequestTool, wrightAccessRoutes } from "./access.js";
 import { brainRoutes } from "./routes.js";
 import { studioTools } from "./studio-tools.js";
 
@@ -107,8 +108,8 @@ export type { LookupAnswer, LookupRefusal } from "./studio-tools.js";
 
 export const brainContribution: FeatureContribution = Object.freeze({
   name: "brain",
-  tools: Object.freeze([...studioTools, memoryProposeTool, skillProposeTool]),
-  routes: brainRoutes,
+  tools: Object.freeze([...studioTools, memoryProposeTool, skillProposeTool, accessRequestTool]),
+  routes: Object.freeze([...brainRoutes, ...wrightAccessRoutes]),
   subcommands: Object.freeze([askSubcommand(), messagesSubcommand()]),
   handlers: Object.freeze({ message: brainMessageHandler() }),
 });

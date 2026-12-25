@@ -401,6 +401,23 @@
 .approvals-merge-row .approvals-label {
   margin: 0;
 }
+/* Wright's access card (D217): its sentences, and the line under them. */
+/* Each label sits over its sentence, so a narrow window never squeezes the words. */
+.approvals-access-body {
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-1);
+}
+.approvals-access-body .approvals-merge-row + .approvals-merge-row .approvals-label {
+  margin-top: var(--space-3);
+}
+.approvals-access-text {
+  margin: 0;
+}
+.approvals-access-foot {
+  margin: 0;
+  padding: 0 var(--space-4) var(--space-4);
+  color: var(--ink-secondary);
+}
 .approvals-merge-value {
   display: flex;
   flex-wrap: wrap;

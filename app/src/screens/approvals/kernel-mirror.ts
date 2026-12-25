@@ -19,6 +19,7 @@ export const KERNEL_APPLIED_ACTIONS = {
   mcp__kernel__kernel_memory_propose: "The kernel adds this entry, dated, to the agent's memory file when you allow it.",
   mcp__kernel__kernel_skill_propose: "The kernel saves this skill to the agent's skills folder when you allow it, replacing the whole file if one is there.",
   mcp__kernel__kernel_health_propose: "The kernel carries out this machine action (hold, release, lane stop, kill or clean-up) when you allow it, after checking it again.",
+  mcp__kernel__kernel_access_request: "Wright gets this when you allow it, until you take it back in Settings.",
 } as const satisfies Readonly<Record<string, string>>;
 
 /**
@@ -31,6 +32,9 @@ export const ALWAYS_REFUSED = "always needs an approval the rail held from a pla
 
 /** The action the rail files a skill proposal under (the kernel's `SKILL_PROPOSE_TOOL_NAME`, `skill-propose.ts`). */
 export const SKILL_PROPOSAL_ACTION = "kernel_skill_propose";
+
+/** The action the rail files Wright's access request under (the kernel's `ACCESS_REQUEST_TOOL_NAME`, `brain/access.ts`, D217). */
+export const ACCESS_REQUEST_ACTION = "kernel_access_request";
 
 /** A skill name's grammar (the kernel's `SKILL_NAME_PATTERN`, `skills.ts`): anything else is refused before the hold. */
 export const SKILL_NAME_PATTERN = /^[a-z0-9]+(-[a-z0-9]+)*$/;

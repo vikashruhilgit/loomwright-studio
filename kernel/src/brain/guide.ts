@@ -35,8 +35,8 @@
 import { KERNEL_TOOL_PREFIX } from "../features/catalogue.js";
 import type { ToolCatalogue } from "../features/catalogue.js";
 
-/** The Wright guide's limit at its largest (every catalogue tool allowed, `MAX_GUIDE_SKILLS` maximal skills listed), in characters, as `buildContext` renders it. 26 800 since D169 added the advise job's line. */
-export const MAX_WRIGHT_GUIDE_CHARS = 26_800;
+/** The Wright guide's limit at its largest (every catalogue tool allowed, `MAX_GUIDE_SKILLS` maximal skills listed), in characters, as `buildContext` renders it. 27 000 since D217 added live work (D169's advise line made it 26 800). */
+export const MAX_WRIGHT_GUIDE_CHARS = 27_000;
 /** The crew guide's limit at its largest (every catalogue tool allowed, `MAX_GUIDE_SKILLS` maximal skills listed), in characters, as `buildContext` renders it. */
 export const MAX_CREW_GUIDE_CHARS = 20_000;
 
@@ -374,7 +374,7 @@ the owner.`;
  * included). Its fixed text always appears; the command and signal lines get the rest, and one last line counts what
  * is not shown.
  */
-export const MAX_LOOMWRIGHT_GUIDE_CHARS = 2_500;
+export const MAX_LOOMWRIGHT_GUIDE_CHARS = 2_850;
 
 /** A name the subsection shows as written: plain letters, digits and `._:-`, at most 64. Anything else is counted, never shown. */
 const GUIDE_NAME = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/;
@@ -390,6 +390,8 @@ Each /loomwright:<command>'s effect (read only reads; local-write writes files o
 export const LOOMWRIGHT_GUIDE_RULES = `Modes are the owner's: Manual (the default) returns the owner's steps and runs nothing; Ask creates an approval card; Auto starts the run. You never set a mode or a schedule.
 
 Asked about a project's Loomwright state, answer from kernel_loomwright_state with each report's age, and offer a refresh when a report is stale. Start an action only with kernel_loomwright_action.
+
+Asked what is running now (runs, lanes, cards, pull requests), read kernel_live_work, never answer from memory. If you don't have it, ask once with kernel_access_request; if that is refused, name Settings, under Kernel.
 
 On "Ask Wright to update this playbook", propose a new version with kernel_playbook_update and offer kernel_playbook_dry_run; the owner approves or discards it.`;
 
