@@ -279,17 +279,21 @@ function runSessionsOf(store: Store, run: LaneRunRow): number[] {
 }
 
 /** The pending card that puts `lane`'s wait in front of someone, or `undefined`: the lane's, a watchdog card, or a coordinator's card. */
-function pendingCardOf(store: Store, run: LaneRunRow, lane: string): number | undefined {
+function pendingCardOf(store: Store, run: LaneRunRow, lane: string, exceptSource = ""): number | undefined {
   const sessions = runSessionsOf(store, run);
   return store
     .prepare<(number | string)[], number>(
       `SELECT id FROM approvals WHERE status = 'pending' AND (
-         (json_valid(payload_json) AND json_extract(payload_json, '$.lane_run') = ? AND json_extract(payload_json, '$.lane') = ?)
+         (json_valid(payload_json) AND json_extract(payload_json, '$.lane_run') = ? AND json_extract(payload_json, '$.lane') = ?
+           AND COALESCE(json_extract(payload_json, '$.source'), '') <> ?)
          OR requesting_session IN (${sessions.map(() => "?").join(", ")})) ORDER BY id LIMIT 1`,
     )
     .pluck()
-    .get(run.id, lane, ...sessions);
+    .get(run.id, lane, exceptSource, ...sessions);
 }
+
+/** D209: `pendingCardOf`, less the watchdog's own card, which decides nothing about the lane: it only offers a wake. */
+export const undecidedCardOf = (store: Store, run: LaneRunRow, lane: string): number | undefined => pendingCardOf(store, run, lane, LANE_WATCHDOG_CARD_SOURCE);
 
 /** What will act on the run without anyone deciding, or `undefined`: a queued launch, a live run session, a live lock holder. */
 /** D124: the backstop yields to anything that acts or is coming; the rule is the supervisor's (`backstopYield`). */
@@ -455,7 +459,7 @@ function settledOutcomes(store: Store, laneRun: number, wait: number): string[] 
 }
 
 /** Whether the owner said no to a card of this wait. */
-function settledLeft(store: Store, laneRun: number, wait: number): boolean {
+export function settledLeft(store: Store, laneRun: number, wait: number): boolean {
   return settledOutcomes(store, laneRun, wait).includes("left");
 }
 

@@ -16,6 +16,7 @@
 // | `./run-refill.ts` `watchRunRefill` | a per-PR run with a free lane and an item `lane-fill --starts` says can start now, its coordinator ended (D159) | `refill_watch` |
 // | `./actions.ts` `joinLiveRun` | the owner's start added items to a live run and Loomwright's `queue_added` fire resumed its coordinator under its claim, with the kernel as host launcher (D170) | `queue_add` |
 // | `./lane-parallel.ts` `changeLaneParallel` | the owner raised a live per-PR run's lane count and Loomwright's `parallel_raised` fire resumed its coordinator under its claim, with the kernel as host launcher (D175) | `lane_parallel` |
+// | `./update-wake.ts` `watchUpdateWake` | a newer Loomwright was installed while a lane of the run was already stuck (D209) | `loomwright_update` |
 //
 // Outside the kernel's wakes, the owner's Resume and Reply (`../gui/paused-runs.ts`, `../automate/escalation-card.ts`)
 // and the update hold's resume (`./update-hold.ts`) queue their own launches. They are the owner's or the hold's, not a
@@ -47,6 +48,8 @@
 // - **A free lane with items that can start now** (D159) belongs to the refill watch, and only after the coordinator ended
 //   (`wakeBlock`). It does not yield to an open `lane-wait` step: that step waits for lane events, never a free slot. Its
 //   transition is the set of items, so an unchanged set wakes once.
+// - **A Loomwright update installed while a lane was stuck** (D209) belongs to the update wake, once per version and run.
+//   The lane's own events stay the lane watch's: this one is about the install, and names no lane key.
 // - **The owner's start that joined a live run** (D170) belongs to the start. Loomwright's own `queue_added` fire decides
 //   the resume (it probes the run lock and takes its claim); the kernel is only its host launcher, one wake per start
 //   (`queue-add <cockpit run>`), and it is the owner's own action, so D162's limit never holds it.
@@ -79,7 +82,7 @@ import type { LaneRunRow } from "./lane-watch.js";
 import { holdRepeatWake } from "./wake-stop.js";
 
 /** Who may wake a run's coordinator, each for its own transition. */
-export type WakeOwner = "lane_watch" | "run_step" | "watchdog" | "watchdog_card" | "run_stall_card" | "step_loop_card" | "run_login_card" | "owner_continue" | "refill_watch" | "queue_add" | "lane_parallel";
+export type WakeOwner = "lane_watch" | "run_step" | "watchdog" | "watchdog_card" | "run_stall_card" | "step_loop_card" | "run_login_card" | "owner_continue" | "refill_watch" | "queue_add" | "lane_parallel" | "loomwright_update";
 
 /** The transitions, each with its one owner, what it is, and whether a wake that came after it covers it. */
 export const WAKE_OWNERS: Readonly<Record<WakeOwner, { readonly transition: string; readonly covered_by_later_wake: boolean }>> = Object.freeze({
@@ -94,6 +97,7 @@ export const WAKE_OWNERS: Readonly<Record<WakeOwner, { readonly transition: stri
   refill_watch: { transition: "a per-PR run's free lane with items Loomwright's planner can start now, its coordinator ended (D159), once per set of items", covered_by_later_wake: false },
   queue_add: { transition: "the owner's start added items to a live run and Loomwright's queue_added fire resumed its coordinator (D170), once per start", covered_by_later_wake: false },
   lane_parallel: { transition: "the owner raised a live run's lane count and Loomwright's parallel_raised fire resumed its coordinator (D175), once per press", covered_by_later_wake: false },
+  loomwright_update: { transition: "a newer Loomwright was installed while a lane of the run was already stuck (D209), once per version and run", covered_by_later_wake: false },
 });
 
 /** The `by` each owner's wake records (unchanged by D124); the lane watch's wakes have none. */
@@ -109,6 +113,7 @@ const BY: Readonly<Record<WakeOwner, string | undefined>> = Object.freeze({
   refill_watch: "refill_watch",
   queue_add: "queue_add",
   lane_parallel: "lane_parallel",
+  loomwright_update: "loomwright_update",
 });
 
 /** D162: the wake owners that carry the owner's own decision (Continue, or a yes or Retry on a card): never held. */

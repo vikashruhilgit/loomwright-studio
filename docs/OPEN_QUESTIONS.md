@@ -463,6 +463,11 @@ Each of these needs a probe of the real SDK or CLI, with the finding recorded.
 - **Verified 2026-12-20:** the field shapes Studio reads are those of #1258's own builder (`_lanes_escalation_json`, `automate-lanes.d/handmerge.sh`) and schema (`docs/result-schemas/lane-status-json.md`), read in a clean clone of the merged branch; `used` counts every `network retry <k>:` Progress line, the owner's `--resume` re-drain included (`automate-next-step.sh` RECONCILE). Both sides' tests are built from run automate-2026-12-17-202218 lane L6.
 - **Not verified:** a live network park and a live Retry. **To check once installed:** run `lane-status <run file> --json` against the installed release and confirm a parked lane carries `escalation.cause: network` with `network_retry.state` `waiting` or `exhausted`, and that `lane-launch --resume-run` on it writes a `network retry <k>:` line and re-drains; then pin the real output in `kernel/test/d163-lane-network-retry.test.ts` as a fixture.
 
+### D209: the wake after a Loomwright update (NEEDS VERIFICATION on the live run)
+
+- **Verified by test only:** the live ledger of 2026-12-25 replayed on a scratch store (`kernel/test/d209-update-wake.test.ts`). It fails on the code before D209.
+- **To check once installed:** after the next Loomwright update with a lane stuck since before it, expect one `coordinator_wake` event with `owner: loomwright_update` about two minutes after the install, and no second one for that version.
+
 ### D159: the refill after a partial close-out (NEEDS VERIFICATION on the live run)
 
 - **Not yet shipped (2026-12-19):** Loomwright's side, [loomwright#1257](https://github.com/vikashruhilgit/loomwright/pull/1257) (`lane-fill --starts`, `fleet-closeout`'s `refill —` line, the Stop guard's REFILL DUE block), is open; the newest install on this Mac is 18.31.0, which has none of it. Until it ships, the kernel's `refill_watch` reads the plain `lane-fill` and is the only refill path. Probed 2026-12-19 against the installed 18.31.0 on a scratch copy of the run file: `lane-fill <run file> --starts` exits 1 with `automate-lanes: usage: lane-fill <parent_runfile> [--max N] [--write] — unknown option --starts` on stderr, which `startsUnknown` matches, so the fallback runs.
