@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 /// <reference types="node" />
 // The Team screen (phase 5 item 14) against a scripted bridge (`fake-bridge.ts`):
-// the cards (AC1, AC2), the inspector's enforced permissions (AC3), rename / set /
-// off / on through the owner routes with the card updated only by the feed (AC4),
+// the cards (AC1, AC2), the inspector's enforced permissions (AC3), off / on
+// through the owner routes with the card updated only by the feed (AC4),
 // Wright's inspector (AC5), the New crew member form and `POST /agents` (AC6),
 // "Ask Wright to draft it" (AC7), the ⌘K commands (AC8), keyboard reachability
 // and focus (AC9), the `#/team/<id>` route an approval's Open in Team opens, and
@@ -12,7 +12,7 @@ import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AgentDetailResponse, ApiRequest, ApiResult, Approval, BrainMessage, EventFrame, RosterEntry, SessionSummary, StatusBody } from "../../api/contract";
 import { createCommandRegistry } from "../../commands/registry";
 import type { CommandRegistry } from "../../commands/registry";
@@ -26,7 +26,6 @@ import {
   EMPTY_FORM,
   NEVER_CATEGORIES,
   PERMISSION_MODES,
-  WRIGHT_SET_FIELDS,
   charterOf,
   enforcedToolPolicy,
   limitOf,
@@ -39,6 +38,7 @@ import {
   sharedNames,
   taskLineFor,
 } from "./model";
+import { EFFORT_LEVELS } from "./pickers";
 import { TeamView } from "./TeamView";
 
 // Sources are read from disk: vitest stubs CSS imports, and the kernel lives outside the app's Vite root.
@@ -87,6 +87,7 @@ function entry(overrides: Partial<RosterEntry> & Pick<RosterEntry, "id" | "displ
     created_by: "owner",
     approval_id: null,
     model: "claude-sonnet",
+    effort: null,
     settings_error: null,
     tokens_today: 0,
     tokens_per_day: null,
@@ -929,60 +930,6 @@ describe("a crew member's inspector", () => {
     expect(limits.textContent).not.toContain("no limit");
   });
 
-  it("renames through POST /agents/:id/rename; the card changes only when the feed reports it", async () => {
-    const kernel = await startTeam();
-    kernel.fake.route("POST /agents/:id/rename", (req) => ok({ agent: { id: req.params?.id }, changed: true }));
-    const inspector = await openInspector("Mason");
-    fireEvent.click(within(inspector).getByRole("button", { name: "Rename" }));
-    const dialog = await screen.findByRole("dialog", { name: "Rename Mason" });
-    fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "Mason R." } });
-    fireEvent.click(within(dialog).getByRole("button", { name: /^Rename/ }));
-    await waitFor(() => expect(requests(kernel, "POST /agents/:id/rename")).toHaveLength(1));
-    expect(requests(kernel, "POST /agents/:id/rename")[0]).toMatchObject({ params: { id: "mason" }, body: { display_name: "Mason R." } });
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    // No local edit: the card still reads the kernel's last answer.
-    expect(card("Mason")).toBeTruthy();
-    kernel.roster = kernel.roster.map((a) => (a.id === "mason" ? { ...a, display_name: "Mason R." } : a));
-    emit(kernel, "agent_renamed");
-    await waitFor(() => expect(card("Mason R.")).toBeTruthy());
-  });
-
-  it("shows a rename refusal's error and message in the dialog, as text", async () => {
-    const kernel = await startTeam();
-    kernel.fake.route("POST /agents/:id/rename", () => refused(400, { error: "invalid_input", message: "display_name: must not be blank", field: "display_name" }));
-    await openInspector("Mason");
-    fireEvent.click(screen.getByRole("button", { name: "Rename" }));
-    const dialog = await screen.findByRole("dialog", { name: "Rename Mason" });
-    fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: " " } });
-    fireEvent.keyDown(within(dialog).getByLabelText("Name"), { key: "Enter" });
-    expect(await within(dialog).findByText("invalid_input: display_name: must not be blank")).toBeTruthy();
-    expect(screen.getByRole("dialog")).toBeTruthy();
-  });
-
-  it("sets a scalar field through POST /agents/:id/set with {field, value} as strings, and shows a refusal as text", async () => {
-    const kernel = await startTeam();
-    let answer: ApiResult<unknown> = ok({ agent: {}, field: "limits.tokens_per_day", old: null, new: 250000, changed: true });
-    kernel.fake.route("POST /agents/:id/set", () => answer);
-    const inspector = await openInspector("Mason");
-    const fields = within(inspector).getByLabelText("Field") as HTMLSelectElement;
-    expect([...fields.options].map((o) => o.value)).toEqual(["model", "effort", "permission_mode", "limits.tokens_per_day", "limits.sessions_at_once", "limits.delegation_depth"]);
-    fireEvent.change(fields, { target: { value: "limits.tokens_per_day" } });
-    fireEvent.change(within(inspector).getByLabelText("Value"), { target: { value: "250000" } });
-    fireEvent.click(within(inspector).getByRole("button", { name: "Set" }));
-    await waitFor(() => expect(requests(kernel, "POST /agents/:id/set")).toHaveLength(1));
-    expect(requests(kernel, "POST /agents/:id/set")[0]).toMatchObject({ params: { id: "mason" }, body: { field: "limits.tokens_per_day", value: "250000" } });
-    expect((await within(inspector).findByTestId("team-insp-notice")).textContent).toBe("Tokens per day set to 250000.");
-
-    answer = refused(400, { error: "invalid_input", message: "limits.sessions_at_once must be a positive whole number, or none (no limit)" });
-    fireEvent.change(fields, { target: { value: "limits.sessions_at_once" } });
-    fireEvent.change(within(inspector).getByLabelText("Value"), { target: { value: "lots" } });
-    fireEvent.click(within(inspector).getByRole("button", { name: "Set" }));
-    await waitFor(() =>
-      expect(within(inspector).getByRole("alert").textContent).toBe("invalid_input: limits.sessions_at_once must be a positive whole number, or none (no limit)"),
-    );
-    expect(requests(kernel, "POST /agents/:id/set")[1]).toMatchObject({ body: { field: "limits.sessions_at_once", value: "lots" } });
-  });
-
   it("turns a member off through POST /agents/:id/off and an off member on through /on; the card follows the feed", async () => {
     const kernel = await startTeam();
     kernel.fake.route("POST /agents/:id/off", () => ok({ agent: {}, changed: true }));
@@ -1097,99 +1044,38 @@ describe("the inspector header avatar", () => {
   });
 });
 
-describe("the rename dialog", () => {
-  it("reads the live roster entry: a rename from the feed retitles it, and it closes when the agent leaves", async () => {
-    const kernel = await startTeam();
-    const inspector = await openInspector("Mason");
-    fireEvent.click(within(inspector).getByRole("button", { name: "Rename" }));
-    await screen.findByRole("dialog", { name: "Rename Mason" });
-    kernel.roster = kernel.roster.map((a) => (a.id === "mason" ? { ...a, display_name: "Mason R." } : a));
-    emit(kernel, "agent_renamed");
-    await screen.findByRole("dialog", { name: "Rename Mason R." });
-    kernel.roster = kernel.roster.filter((a) => a.id !== "mason");
-    emit(kernel, "agent_deleted");
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    // The id coming back does not reopen it.
-    kernel.roster = [...kernel.roster, MASON];
-    emit(kernel, "agent_created");
-    await waitFor(() => expect(card("Mason")).toBeTruthy());
-    expect(screen.queryByRole("dialog")).toBeNull();
-  });
-});
-
 // ---- AC5: Wright's inspector ------------------------------------------------------------------
 
 describe("Wright's inspector", () => {
-  it("sets Wright's model through POST /agents/wright/set", async () => {
+  it("shows its permission mode and tool policy read-only, and its delegation depth as the Edit form reads it (D198)", async () => {
     const kernel = await startTeam();
-    kernel.fake.route("POST /agents/:id/set", () => ok({ agent: WRIGHT, field: "model", old: "claude-opus", new: "claude-sonnet", changed: true }));
-    const inspector = await openInspector("Wright");
-    fireEvent.change(within(inspector).getByLabelText("Field"), { target: { value: "model" } });
-    fireEvent.change(within(inspector).getByLabelText("Value"), { target: { value: "claude-sonnet" } });
-    fireEvent.click(within(inspector).getByRole("button", { name: "Set" }));
-    await waitFor(() => expect(requests(kernel, "POST /agents/:id/set")).toHaveLength(1));
-    expect(requests(kernel, "POST /agents/:id/set")[0]).toMatchObject({ method: "POST", path: "/agents/:id/set", params: { id: "wright" }, body: { field: "model", value: "claude-sonnet" } });
-  });
-
-  it("offers no tool_policy or permission_mode control: only the WrightSetField fields, the rest read-only with edit wright.json", async () => {
-    await startTeam();
-    const inspector = await openInspector("Wright");
-    const fields = within(inspector).getByLabelText("Field") as HTMLSelectElement;
-    expect([...fields.options].map((o) => o.value)).toEqual(["model", "effort", "limits.tokens_per_day", "limits.sessions_at_once", "limits.delegation_depth"]);
-    expect([...fields.options].map((o) => o.value)).toEqual([...WRIGHT_SET_FIELDS]);
-    expect(within(inspector).getByTestId("team-wright-readonly").textContent).toBe("read-only · edit wright.json");
-    expect(inspector.textContent).toContain("Tool policyread-only · edit wright.json");
-    expect(within(inspector).queryByRole("button", { name: "Rename" })).toBeNull();
-    expect(within(inspector).queryByRole("button", { name: /Turn (on|off)/ })).toBeNull();
-    // No route reports Wright's effort or delegation depth: both say so rather than guess.
-    expect(within(inspector).getAllByText("not reported", { selector: "dd" })).toHaveLength(2);
-  });
-
-  it("shows the effort Wright was set to this session, since no route reports it", async () => {
-    const kernel = await startTeam();
-    kernel.fake.route("POST /agents/:id/set", () => ok({ agent: WRIGHT, field: "effort", old: null, new: "high", changed: true }));
-    const inspector = await openInspector("Wright");
-    fireEvent.change(within(inspector).getByLabelText("Field"), { target: { value: "effort" } });
-    fireEvent.change(within(inspector).getByLabelText("Value"), { target: { value: "high" } });
-    fireEvent.click(within(inspector).getByRole("button", { name: "Set" }));
-    await waitFor(() => expect(within(inspector).getAllByText("not reported", { selector: "dd" })).toHaveLength(1));
-    // Known only from this session's set answer, and marked so: no route reads it back.
-    expect(within(inspector).getByText("high · set this session", { selector: "dd" })).toBeTruthy();
-  });
-
-  it("after a set, a roster refetch that says wright.json does not read ok shows the model, effort and delegation as unknown", async () => {
-    const kernel = await startTeam();
-    let answer: ApiResult<unknown> = ok({ agent: WRIGHT, field: "model", old: "claude-opus", new: "claude-sonnet", changed: true });
-    kernel.fake.route("POST /agents/:id/set", () => answer);
+    let depth: number | null = 2;
+    kernel.fake.route("GET /agents/:id/edit", () => ok({ id: "wright", version: "v", sessions_running: 0, role: null, manages: [], values: { model: "claude-opus", effort: null, limits: { tokens_per_day: null, sessions_at_once: null, delegation_depth: depth } } }));
     const inspector = await openInspector("Wright");
     const limits = within(inspector).getByTestId("team-insp-limits");
-    const set = async (field: string, value: string) => {
-      fireEvent.change(within(inspector).getByLabelText("Field"), { target: { value: field } });
-      fireEvent.change(within(inspector).getByLabelText("Value"), { target: { value } });
-      fireEvent.click(within(inspector).getByRole("button", { name: "Set" }));
-      await waitFor(() => expect(within(inspector).getByTestId("team-insp-notice")).toBeTruthy());
-    };
-    await set("model", "claude-sonnet");
-    answer = ok({ agent: WRIGHT, field: "effort", old: null, new: "high", changed: true });
-    await set("effort", "high");
-    await waitFor(() => expect(limits.textContent).toContain("Efforthigh · set this session"));
-    // The set answer is not the model shown: the roster's own read is, and here it has not been refetched yet.
-    expect(limits.textContent).toContain("Modelclaude-opus");
-
+    expect(within(inspector).getByTestId("team-wright-readonly").textContent).toBe("read-only · edit wright.json");
+    expect(inspector.textContent).toContain("Tool policyread-only · edit wright.json");
+    expect(within(inspector).getByRole("button", { name: "Edit" })).toBeTruthy();
+    expect(within(inspector).queryByRole("button", { name: /Turn (on|off)/ })).toBeNull();
+    await waitFor(() => expect(limits.textContent).toContain("Delegation2"));
+    // Another save elsewhere: the roster event reads it again.
+    depth = null;
+    kernel.roster = kernel.roster.map((a) => (a.id === "wright" ? { ...a, effort: "high" } : a));
+    emit(kernel, "agent_updated");
+    await waitFor(() => expect(limits.textContent).toContain("Delegationno limit"));
+    expect(limits.textContent).toContain("Efforthigh");
+    // A file that no longer reads ok makes each of them unknown.
     kernel.roster = kernel.roster.map((a) => (a.id === "wright" ? { ...a, model: null, settings_error: "settings_invalid" } : a));
-    emit(kernel, "agent_settings_set");
-    await waitFor(() => expect(within(card("Wright")).getByText("model unknown")).toBeTruthy());
-    await waitFor(() => expect(limits.textContent).toContain("Modelunknown"));
+    emit(kernel, "agent_updated");
+    await waitFor(() => expect(limits.textContent).toContain("Delegationunknown"));
+    expect(limits.textContent).toContain("Modelunknown");
     expect(limits.textContent).toContain("Effortunknown");
-    expect(limits.textContent).toContain("Delegationunknown");
-    expect(limits.textContent).not.toContain("claude-sonnet");
-    expect(limits.textContent).not.toContain("high");
+  });
 
-    // Once the file reads ok again, the dropped set answer does not come back: the file may now say otherwise.
-    kernel.roster = kernel.roster.map((a) => (a.id === "wright" ? { ...a, model: "claude-haiku", settings_error: null } : a));
-    emit(kernel, "agent_settings_set");
-    await waitFor(() => expect(limits.textContent).toContain("Modelclaude-haiku"));
-    expect(within(inspector).getAllByText("not reported", { selector: "dd" })).toHaveLength(2);
+  it("says its delegation depth is not reported when it can't be read", async () => {
+    await startTeam();
+    const inspector = await openInspector("Wright");
+    expect(within(inspector).getAllByText("not reported", { selector: "dd" })).toHaveLength(1);
   });
 
   it("never requests GET /agents/wright, on open or after a roster event", async () => {
@@ -1336,6 +1222,10 @@ describe("New crew member", () => {
     expect([...hue.options].map((o) => o.value)).toEqual(["", ...kernelHues]);
   });
 
+  it("the effort levels are the kernel's EFFORT_LEVELS (D197)", () => {
+    expect([...EFFORT_LEVELS]).toEqual(kernelFrozenList(read("../../../../kernel/src/sessions/effort.ts"), "EFFORT_LEVELS"));
+  });
+
   it("the permission-mode select offers exactly the keys of the kernel's charter PERMISSION_MODES", async () => {
     const kernelModes = kernelPermissionModes(kernelCharterFiles);
     expect([...PERMISSION_MODES]).toEqual(kernelModes);
@@ -1372,20 +1262,18 @@ describe("the ⌘K commands", () => {
     expect(kernel.registry.list().every((c) => c.owner === "team" && c.id.startsWith("team."))).toBe(true);
     expect(ids).toEqual([
       "team.new-crew-member",
-      "team.set.wright",
+      "team.edit.wright",
       "team.grant-github.wright",
       "team.revoke-github.wright",
       "team.thread.wright",
-      "team.rename.mason",
-      "team.set.mason",
+      "team.edit.mason",
       "team.on.mason",
       "team.off.mason",
       "team.grant-github.mason",
       "team.revoke-github.mason",
       "team.github-write.mason",
       "team.thread.mason",
-      "team.rename.pim",
-      "team.set.pim",
+      "team.edit.pim",
       "team.on.pim",
       "team.off.pim",
       "team.grant-github.pim",
@@ -1404,22 +1292,14 @@ describe("the ⌘K commands", () => {
   it("each command runs the same route as its button", async () => {
     const kernel = await startTeam();
     kernel.fake.route("POST /agents/:id/off", () => ok({ agent: {}, changed: true }));
-    kernel.fake.route("POST /agents/:id/rename", () => ok({ agent: {}, changed: true }));
     await act(async () => {
       await kernel.registry.get("team.off.mason")?.run();
     });
     expect(requests(kernel, "POST /agents/:id/off")[0]).toMatchObject({ params: { id: "mason" } });
     expect(screen.getByTestId("team-notice").textContent).toBe("Mason: turned off.");
 
-    act(() => void kernel.registry.get("team.rename.pim")?.run());
-    const dialog = await screen.findByRole("dialog", { name: "Rename Pim" });
-    fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "Pimm" } });
-    fireEvent.click(within(dialog).getByRole("button", { name: /^Rename/ }));
-    await waitFor(() => expect(requests(kernel, "POST /agents/:id/rename")[0]).toMatchObject({ params: { id: "pim" }, body: { display_name: "Pimm" } }));
-
-    act(() => void kernel.registry.get("team.set.wright")?.run());
-    const inspector = await screen.findByTestId("team-inspector");
-    await waitFor(() => expect(document.activeElement).toBe(within(inspector).getByLabelText("Field")));
+    act(() => void kernel.registry.get("team.edit.pim")?.run());
+    expect(await screen.findByRole("heading", { name: /Edit Pim/ })).toBeTruthy();
 
     act(() => void kernel.registry.get("team.new-crew-member")?.run());
     expect(await screen.findByTestId("team-new")).toBeTruthy();
@@ -1560,11 +1440,13 @@ describe("D143: the model, effort and workspace pickers", () => {
     expect([...modelSelect.options].map((o) => o.textContent)).toEqual(["Pick a model", "Opus · opus", "Haiku · haiku", "Other…"]);
     fireEvent.change(modelSelect, { target: { value: "opus" } });
     const effort = within(form).getByTestId("team-effort") as HTMLSelectElement;
-    expect([...effort.options].map((o) => o.value)).toEqual(["", "low", "medium", "high", "max", "\u0000other"]);
+    expect([...effort.options].map((o) => o.value)).toEqual(["", "low", "medium", "high", "max"]);
     fireEvent.change(effort, { target: { value: "high" } });
-    // Haiku has no levels: the effort field is the typed one.
+    // Haiku takes no level: the field is off and says so (D197).
     fireEvent.change(modelSelect, { target: { value: "haiku" } });
-    expect(within(form).getByTestId("team-effort").tagName).toBe("INPUT");
+    expect((within(form).getByTestId("team-effort") as HTMLSelectElement).disabled).toBe(true);
+    expect((within(form).getByTestId("team-effort") as HTMLSelectElement).value).toBe("");
+    expect(within(form).getByText("Haiku takes no effort level")).toBeTruthy();
     fireEvent.change(modelSelect, { target: { value: "opus" } });
 
     fireEvent.click(within(form).getByRole("checkbox", { name: "o/notes · /Users/o/code/notes" }));
@@ -1573,6 +1455,31 @@ describe("D143: the model, effort and workspace pickers", () => {
     fireEvent.click(within(form).getByRole("button", { name: "Create" }));
     await waitFor(() => expect(requests(kernel, "POST /agents")).toHaveLength(1));
     expect(requests(kernel, "POST /agents")[0]?.body).toMatchObject({ model: "opus", effort: "high", workspaces: ["/Users/o/code/notes", "/Users/o/code/extra"] });
+  });
+
+  it("a level picked before the model was changed to one without levels is not sent", async () => {
+    const kernel = await startTeam();
+    kernel.fake.route("GET /detect", () => ok(DETECT));
+    kernel.fake.route("GET /workspaces", () => ok(SAVED));
+    kernel.fake.route("POST /agents", () => ({ ok: true, status: 201, body: { agent: { id: "scout" }, files: [], files_error: null } }));
+    const form = await openNewForm();
+    const modelSelect = await within(form).findByTestId("team-model");
+    fireEvent.change(modelSelect, { target: { value: "opus" } });
+    fireEvent.change(within(form).getByTestId("team-effort"), { target: { value: "high" } });
+    fireEvent.change(modelSelect, { target: { value: "haiku" } });
+    type(form, "Id", "scout");
+    fireEvent.click(within(form).getByRole("button", { name: "Create" }));
+    await waitFor(() => expect(requests(kernel, "POST /agents")).toHaveLength(1));
+    expect(requests(kernel, "POST /agents")[0]?.body).not.toHaveProperty("effort");
+  });
+
+  it("the inspector says when the saved effort is not used on the member's model (D197)", async () => {
+    const haiku = { ...MASON, model: "haiku" };
+    const base = detail(haiku);
+    const kernel = await startTeam({ roster: [WRIGHT, haiku, PIM], details: { mason: { ...base, settings: { ...base.settings, content: { ...(base.settings.content as object), effort: "medium" } } }, pim: detail(PIM) } });
+    kernel.fake.route("GET /detect", () => ok(DETECT));
+    const inspector = await openInspector("Mason");
+    await waitFor(() => expect(within(inspector).getByTestId("team-insp-limits").textContent).toContain("Effortmedium · not used: Haiku takes no effort level"));
   });
 
   it("Other… opens a typed field for a model Studio didn't list", async () => {
@@ -1589,19 +1496,5 @@ describe("D143: the model, effort and workspace pickers", () => {
     fireEvent.click(within(form).getByRole("button", { name: "Create" }));
     await waitFor(() => expect(requests(kernel, "POST /agents")).toHaveLength(1));
     expect(requests(kernel, "POST /agents")[0]?.body).toMatchObject({ model: "claude-opus-4-8", workspaces: ["/Users/o/code/notes"] });
-  });
-
-  it("the inspector's Set offers the models for Model, and the levels plus Clear for Effort", async () => {
-    const kernel = await startTeam();
-    kernel.fake.route("GET /detect", () => ok(DETECT));
-    kernel.fake.route("POST /agents/:id/set", () => ok({ agent: {}, field: "effort", old: null, new: null, changed: true }));
-    const inspector = await openInspector("Mason");
-    await waitFor(() => expect([...(within(inspector).getByTestId("team-set-value") as HTMLSelectElement).options].map((o) => o.value)).toEqual(["", "opus", "haiku", "\u0000other"]));
-    fireEvent.change(within(inspector).getByLabelText("Field"), { target: { value: "effort" } });
-    const effort = within(inspector).getByTestId("team-set-value") as HTMLSelectElement;
-    expect([...effort.options].map((o) => o.textContent)).toEqual(["Pick a level", "Clear: no value", "low", "medium", "high", "max", "Other…"]);
-    fireEvent.change(effort, { target: { value: "none" } });
-    fireEvent.click(within(inspector).getByRole("button", { name: "Set" }));
-    await waitFor(() => expect(requests(kernel, "POST /agents/:id/set")[0]).toMatchObject({ body: { field: "effort", value: "none" } }));
   });
 });

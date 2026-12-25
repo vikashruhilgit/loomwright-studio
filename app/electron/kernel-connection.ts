@@ -57,12 +57,15 @@ export const REQUEST_TIMEOUT_MS = 10_000;
 export const LONG_REQUEST_TIMEOUT_MS = 600_000;
 
 /**
- * The contract routes (`"<METHOD> <path>"`) that get `LONG_REQUEST_TIMEOUT_MS`. D116: Tell this lane too. The kernel
+ * The contract routes (`"<METHOD> <path>"`) that get `LONG_REQUEST_TIMEOUT_MS`. A lane's Stop: Loomwright's
+ * `lane-remove --stop` may take 180 s, and at 10 s the page said the kernel took too long while the stop was working
+ * (live 2026-12-25). D116: Tell this lane too. The kernel
  * reads the lane's state, then runs Loomwright's `lane-launch` under its own 180 s timeout; on 2026-12-16 at about 90%
  * kernel CPU one took 16 s, the 10 s deadline said "the kernel took too long to answer", and the note was queued.
- * D156's guard-off relaunch and D163's network Retry run the same `lane-launch`.
+ * D156's guard-off relaunch and D163's network Retry run the same `lane-launch`. So does Continue on a lane the owner
+ * stopped (D208).
  */
-export const LONG_REQUEST_ROUTES: ReadonlySet<string> = new Set(["GET /automate/paused-runs/:run_id/discard-plan", "POST /automate/paused-runs/:run_id/discard", "POST /loomwright/workspaces/:id/lanes/tell", "POST /loomwright/workspaces/:id/lanes/guard-off-relaunch", "POST /loomwright/workspaces/:id/lanes/network-retry"]);
+export const LONG_REQUEST_ROUTES: ReadonlySet<string> = new Set(["GET /automate/paused-runs/:run_id/discard-plan", "POST /automate/paused-runs/:run_id/discard", "POST /loomwright/workspaces/:id/lanes/tell", "POST /loomwright/workspaces/:id/lanes/stop", "POST /loomwright/workspaces/:id/lanes/continue", "POST /loomwright/workspaces/:id/lanes/guard-off-relaunch", "POST /loomwright/workspaces/:id/lanes/network-retry"]);
 
 /**
  * The deadline of the lane reads, which run Loomwright's `lane-status` (and `--inbox`) and read every lane's process
@@ -76,8 +79,9 @@ export const SLOW_READ_TIMEOUT_MS = 60_000;
  * The contract routes (`"<METHOD> <path>"`) that get `SLOW_READ_TIMEOUT_MS`. The health reads answer from the
  * kernel's cached sample once there is one; only the first, which waits for `machine-health.sh` (up to its 30 s
  * limit), needs the room: measured 2026-12-12 at load 15 to 20 on 12 CPUs, `GET /health` took 10 s to 13 s.
+ * D201: the sign-in check looks for the tools, then gives each up to 20 s to answer.
  */
-export const SLOW_READ_ROUTES: ReadonlySet<string> = new Set(["GET /loomwright/workspaces/:id/lanes", "GET /loomwright/workspaces/:id/lanes/:run_id", "GET /health", "GET /health/summary"]);
+export const SLOW_READ_ROUTES: ReadonlySet<string> = new Set(["GET /loomwright/workspaces/:id/lanes", "GET /loomwright/workspaces/:id/lanes/:run_id", "GET /health", "GET /health/summary", "GET /detect/sign-ins", "POST /detect/sign-ins/refresh"]);
 
 const TOKEN_SHAPE = /^[0-9a-f]{64}$/;
 

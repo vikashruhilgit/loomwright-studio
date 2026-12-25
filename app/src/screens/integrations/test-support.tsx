@@ -165,7 +165,8 @@ export function createKernel(setup: Setup = {}): Kernel {
 /** Render the screen over `kernel` and wait until the first connectors answer is on it. */
 export async function mountScreen(kernel: Kernel): Promise<void> {
   render(<IntegrationsView api={kernel.fake.bridge} registry={kernel.registry} />);
-  await waitFor(() => expect(screen.getByTestId(IDS.listMeta).textContent).not.toBe("checking…"));
+  // With everything known to be not connected, the first-time page stands in for the list.
+  await waitFor(() => expect((screen.queryByTestId(IDS.first) ?? screen.getByTestId(IDS.listMeta)).textContent).not.toBe("Checking…"));
 }
 
 export async function startScreen(setup: Setup = {}): Promise<Kernel> {

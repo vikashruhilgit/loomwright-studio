@@ -23,6 +23,7 @@
 // declares no report for it, and D53 runs only declared reports. Until it does, an item's waiting reason is the
 // record's, labelled with the record's time. Pure.
 
+import { LANE_OWNER_STOPPED_STATE } from "./lane-owner-stop.js";
 import { uncheckedQueueItems } from "./run-close.js";
 import type { LaneFill, LaneFillSlot } from "./lane-page.js";
 
@@ -120,6 +121,8 @@ function laneGroup(state: string | null): { key: string; words: string } {
       return { key: "closing", words: "merged, closing out" };
     case "scope_hold":
       return { key: "scope_hold", words: "waiting for the coordinator's file check" };
+    case LANE_OWNER_STOPPED_STATE:
+      return { key: "stopped_by_owner", words: "stopped by you" };
     case "escalated":
     case "failed":
     case "drain_died":

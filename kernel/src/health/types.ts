@@ -83,8 +83,13 @@ export interface ProcessReading {
 
 /** Loomwright's own lane-admission state (`machine-load.sh`), shown as a fact about Loomwright, never as Studio's verdict. */
 export interface AdmissionReading {
+  /** `ok`, `busy`, `overloaded` or `unknown`: the worse of the load and the memory pressure. At `overloaded` every new
+   *  lane is held; at `busy` a new lane waits only when another started moments before (`automate-lanes.d/launch.sh`). */
   readonly state: string;
   readonly reason: string | null;
+  /** The one-minute load Loomwright counts as busy, and as overloaded, on this machine; null when it gave none. */
+  readonly busy_at: number | null;
+  readonly overloaded_at: number | null;
 }
 
 /** What the active Loomwright offers this page. Each tool is found by its script in the active install, never guessed. */

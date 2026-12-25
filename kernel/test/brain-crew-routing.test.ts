@@ -315,7 +315,7 @@ describe("a message for an active crew member runs its own session (AC1)", () =>
       model: MASON_MODEL,
       permissionMode: "acceptEdits",
       cwd: join(dataDir, "memory", "mason"),
-      policy: { allowedTools: ["Read", "Glob"], allowedBashPrefixes: [], never: ["git_push"] },
+      policy: { allowedTools: ["Read", "Glob"], allowedBashPrefixes: [], never: ["git_push"], ownerGrants: true },
     });
     const prompt = start.prompt;
     expect(prompt.startsWith("## memory/mason/role.md\n\n# Mason\n")).toBe(true);
@@ -334,6 +334,36 @@ describe("a message for an active crew member runs its own session (AC1)", () =>
     expect(prompt.indexOf("## memory/mason/lessons.md")).toBeLessThan(prompt.indexOf("## Shared notes"));
     expect(prompt.indexOf("## Shared notes: memory/shared/b-team.md")).toBeLessThan(prompt.indexOf("## Loomwright"));
     await vi.waitFor(() => expect(getBrainMessageByQueueId(store, id)).toMatchObject({ status: "replied", reply_text: "ok" }));
+  });
+
+  it("the saved effort goes with the agent's own model: a member's start and resume, and Wright's (D197)", async () => {
+    const store = openStore();
+    addMason(store);
+    const setEffort = (agent: string, effort: string): void => {
+      const file = join(dataDir, "config", "agents", `${agent}.json`);
+      writeFileSync(file, JSON.stringify({ ...(JSON.parse(readFileSync(file, "utf8")) as object), effort }));
+    };
+    setWrightModel();
+    setEffort("wright", "max");
+    setEffort("mason", "low");
+    const sessions = stubSessions(store);
+    const ask = async (agent: string, taskId?: number): Promise<void> => {
+      const { id } = enqueueMessage(store, { text: "hi", agent, ...(taskId === undefined ? {} : { taskId }) });
+      ensureBrainMessage(store, { queueId: id, agent, source: "ask", text: "hi" }, new Date());
+      await handler()(eventCtx(store, id, sessions));
+    };
+    await ask("mason");
+    await ask("wright");
+    expect(sessions.starts.map((s) => [s.agent, s.effort])).toEqual([
+      ["mason", "low"],
+      ["wright", "max"],
+    ]);
+    // An interrupted session is resumed with the effort saved now, not the one it started with.
+    const task = Number(store.prepare("INSERT INTO tasks (title, state) VALUES ('t', 'open')").run().lastInsertRowid);
+    store.prepare("UPDATE sessions SET status = 'interrupted', sdk_session_id = 's', task_id = ? WHERE agent = 'mason'").run(task);
+    setEffort("mason", "high");
+    await ask("mason", task);
+    expect(sessions.resumes.map(([, p]) => p.effort)).toEqual(["high"]);
   });
 
   it("Wright's context is unchanged: no shared notes, the same bytes with or without agent: wright", () => {

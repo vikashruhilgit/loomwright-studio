@@ -42,6 +42,7 @@ import { resolvedPath } from "../protected-paths.js";
 import type { Store } from "../store/store.js";
 import { isRunId } from "../automate/run-state.js";
 import { readBounded } from "./bounded-read.js";
+import { withOwnerStopReleased } from "./lane-owner-stop.js";
 import { isLaneDirOf, isLaneName, laneScriptOf, psRead, readLaneTable, readLanesOf, runScript } from "./lanes.js";
 import type { LaneKernelState, PsRead, ScriptRun } from "./lanes.js";
 import type { LaneRunRow } from "./lane-watch.js";
@@ -325,12 +326,18 @@ async function tellOnce(store: Store, r: LaneRunRow, input: LaneNoteInput, deps:
   try {
     mkdirSync(dir, { recursive: true, mode: 0o700 });
     writeFileSync(file, input.note, { encoding: "utf8", mode: 0o600, flag: "wx" });
-    const out = await (deps.run ?? runScript)(
-      laneScriptOf(install),
-      ["lane-launch", row.path, "--owner-command", r.owner_command, "--resume-run", row.run_id, "--owner-note-file", file],
-      { cwd: r.checkout, env, timeoutMs: 180_000 },
+    const run = deps.run ?? runScript;
+    const args = ["lane-launch", row.path, "--owner-command", r.owner_command, "--resume-run", row.run_id, "--owner-note-file", file];
+    // A note to a lane the owner stopped brings it back, as their Continue does (`./lane-owner-stop.ts`).
+    const sent = await withOwnerStopReleased(
+      { run, install, checkout: r.checkout, parentRunId: r.parent_run_id, lane: input.lane },
+      async () => {
+        const out = await run(laneScriptOf(install), args, { cwd: r.checkout, env, timeoutMs: 180_000 });
+        return noteOutcome(input.lane, out.code, out.stdout, out.stderr);
+      },
+      (told) => told.ok,
     );
-    result = noteOutcome(input.lane, out.code, out.stdout, out.stderr);
+    result = sent.released ? sent.result : { ok: false, error: "stop_not_released", message: `Not sent to ${input.lane}: it stays stopped, because Loomwright did not release it (${sent.why}). Try again.` };
   } catch (err) {
     result = { ok: false, error: "lane_launch_failed", message: `the note could not be handed to Loomwright: ${firstOf(err)}` };
   } finally {

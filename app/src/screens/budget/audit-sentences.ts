@@ -193,7 +193,10 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
   },
   agent_updated: (p, r) => {
     const g = reader(p);
-    return `${agentOf(r, g("id"), "An agent")} was updated${withText(listed(fields(p).fields), ": ")}${paren(withText(g("approval_id"), "approval "))}.`;
+    const approval = g("approval_id");
+    const confirmed = listed(fields(p).confirmed);
+    const change = `${agentOf(r, g("id"), "An agent")} was updated${g("by") === "owner" ? " by the owner" : ""}${withText(listed(fields(p).fields), ": ")}${approval === undefined ? "" : ` (approval ${approval})`}.`;
+    return confirmed === undefined ? change : `${change} The owner confirmed what it gains: ${confirmed}.`;
   },
   api_key_ceiling_reached: (p, r) => `Playbook ${playbookOf(p, r) ?? "unknown"} reached its API-key fallback ceiling.`,
   api_key_fallback_admitted: (p, r) => {
@@ -739,6 +742,22 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     const pre = amount(f.pre_tokens);
     const post = amount(f.post_tokens);
     return `${sessionNo(r)}'s conversation was compacted by Claude${pre === undefined ? "" : ` from ${pre} tokens`}${post === undefined ? "" : ` to ${post}`}; some detail may be gone.`;
+  },
+  // {saved, sent, model, reason, checked}: the agent's saved effort at a start or resume; `sent` null when not used (D197).
+  session_effort: (p, r) => {
+    const f = reader(p);
+    const sent = f("sent");
+    const reason = f("reason");
+    const saved = f("saved") ?? "an unknown level";
+    const model = f("model") ?? "its model";
+    if (sent !== undefined && fields(p).checked !== true) return `${sessionNo(r)} asked for ${sent} effort on ${model}; Studio could not check that it takes one.`;
+    if (sent !== undefined) return `${sessionNo(r)} was started at ${sent} effort on ${model}.`;
+    const why =
+      reason === "model_takes_none" ? `${model} takes no effort level`
+      : reason === "level_not_offered" ? `${model} doesn't offer it`
+      : reason === "not_a_level" ? "it is not an effort level"
+      : "the reason was not recorded";
+    return `${sessionNo(r)} ran at its model's default effort: the saved effort, ${saved}, was not used because ${why}.`;
   },
   // {thread, agent, message_id, tokens, limit}: the thread passed the owner's rollover size, so its summary was asked for.
   thread_rollover_summary_queued: (p, r) => {

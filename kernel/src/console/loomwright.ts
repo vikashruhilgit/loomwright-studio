@@ -716,8 +716,8 @@ const startRoute = withEngine(async (engine, req) => {
   const id = idParam(req.params.id);
   if (id === undefined) return notFound("saved workspace", req.params.id);
   const body = req.body ?? {};
-  if (typeof body !== "object" || body === null || Array.isArray(body)) return refusal("invalid_input", "the body must be a JSON object {args?, input?}");
-  const { args, input } = body as { args?: unknown; input?: unknown };
+  if (typeof body !== "object" || body === null || Array.isArray(body)) return refusal("invalid_input", "the body must be a JSON object {args?, input?, items?}");
+  const { args, input, items } = body as { args?: unknown; input?: unknown; items?: unknown };
   const started = await startCockpitAction(engine.actions, {
     workspaceId: id,
     action: req.params.action ?? "",
@@ -727,6 +727,7 @@ const startRoute = withEngine(async (engine, req) => {
     ownerJoin: req.caller !== undefined && req.caller.client !== "session",
     ...(args === undefined ? {} : { args: args as readonly string[] }),
     ...(input === undefined ? {} : { input: input as Readonly<Record<string, string>> }),
+    ...(items === undefined ? {} : { items }),
   });
   if (!started.ok) {
     if (started.error === "workspace_unknown") return notFound("saved workspace", req.params.id);
@@ -1099,19 +1100,21 @@ const laneStopRoute = withEngine(async (engine, req) => {
   const input = laneStopInputOf(req.body);
   if ("error" in input) return refusal("invalid_input", `the body needs ${input.error}`);
   const stopped = await stopOneLane(req.store, ws.path, input, { installOf: (id) => installOfSession(req.store, id), now: engine.deps.now });
-  return stopped.ok ? { status: 200, body: { ok: true, outcome: stopped.outcome } } : refusal(stopped.error, stopped.message);
+  return stopped.ok ? { status: 200, body: { ok: true, outcome: stopped.outcome, hold: stopped.hold } } : refusal(stopped.error, stopped.message);
 });
 
 /**
  * D123: the owner's Continue on one stalled lane: one coordinator wake through `continueOneLane`, refused while anything
- * is live or coming, and idempotent. The API server refuses it to a session (owner-only, as Stop).
+ * is live or coming, and idempotent. On a lane the owner stopped it also releases that stop, and the kernel starts the
+ * lane itself while the coordinator is busy. The API server refuses it to a session (owner-only, as Stop).
  */
 const laneContinueRoute = withEngine(async (engine, req) => {
   const ws = workspaceParam(req);
   if (isResponse(ws)) return ws;
   const input = laneStopInputOf(req.body);
   if ("error" in input) return refusal("invalid_input", `the body needs ${input.error}`);
-  const out = await continueOneLane(req.store, ws.path, input, { installOf: (id) => installOfSession(req.store, id), now: engine.deps.now });
+  const lanes = engine.deps.lanes;
+  const out = await continueOneLane(req.store, ws.path, input, { installOf: (id) => installOfSession(req.store, id), now: engine.deps.now, ...(lanes === undefined ? {} : { envOf: lanes.laneCommandEnv }) });
   return out.ok ? { status: 200, body: out } : refusal(out.error, out.message);
 });
 

@@ -17,7 +17,7 @@ import { useCallback, useEffect, useId, useRef, useState } from "react";
 import type { ApiRequest, ApiResult, GatewayResponse, StudioBridge, TelegramChannelView, TelegramPairResponse, TelegramResponse } from "../../api/contract";
 import { Button } from "../../components/Button/Button";
 import { timeText } from "../../components/format";
-import { type Reply, type RowDot, INTEGRATIONS_TEST_IDS as IDS, replyOf, replyText } from "./model";
+import { type Reply, type RowDot, CANT_CHECK, INTEGRATIONS_TEST_IDS as IDS, replyOf, replyText } from "./model";
 import { Bar, Loading } from "../../components/Loader/Loader";
 
 const BOTFATHER = "https://t.me/BotFather";
@@ -70,13 +70,13 @@ export function useTelegram(api: StudioBridge): { readonly read: TelegramRead; r
 /** The list row's dot and words. */
 export function telegramRowMeta(read: TelegramRead, offline: boolean): { readonly dot: RowDot; readonly text: string } {
   const t = read.telegram;
-  if (offline) return { dot: "none", text: "status unknown" };
-  if (t === undefined) return { dot: "none", text: read.error === undefined ? "reading…" : "status unknown" };
-  if (t.token_stored !== true) return { dot: "none", text: "not connected" };
-  if (!t.paired) return { dot: "waiting", text: "token saved · not paired" };
-  if (t.poll === "unauthorized") return { dot: "danger", text: "token refused" };
-  if (t.poll === "unreachable" || t.poll === "conflict") return { dot: "danger", text: "can't reach Telegram" };
-  return { dot: "ok", text: read.remote === true ? "paired · Remote mode on" : "paired" };
+  if (offline) return { dot: "none", text: CANT_CHECK };
+  if (t === undefined) return { dot: "none", text: read.error === undefined ? "Checking…" : CANT_CHECK };
+  if (t.token_stored !== true) return { dot: "none", text: "Not connected" };
+  if (!t.paired) return { dot: "waiting", text: "Your phone isn't paired yet" };
+  if (t.poll === "unauthorized") return { dot: "danger", text: "Needs a new token" };
+  if (t.poll === "unreachable" || t.poll === "conflict") return { dot: "danger", text: "Can't reach Telegram" };
+  return { dot: "ok", text: read.remote === true ? "Questions go to your phone" : "Connected, sending is off" };
 }
 
 /** How the long poll stands, in words, or nothing when it is fine. */

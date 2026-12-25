@@ -9,7 +9,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { cpus, freemem, homedir, loadavg, platform, tmpdir, totalmem } from "node:os";
 import { join, resolve } from "node:path";
 import { type LiveStudioSession, type StudioSelf, attributeProcesses, topPids } from "./attribute.js";
-import { readLoomwrightMachine } from "./loomwright-sample.js";
+import { parseAdmission, readLoomwrightMachine } from "./loomwright-sample.js";
 import { PS_ARGS, parseDf, parseLsofCwd, parseMeminfo, parsePressureLevel, parsePs, parseSwapUsage } from "./parse.js";
 import type { PsRow } from "./parse.js";
 import type { AdmissionReading, DiskReading, HealthReading, LoadReading, LoomwrightHealthCapability, MemoryReading, ProcessReading } from "./types.js";
@@ -237,10 +237,7 @@ async function readAdmission(deps: HealthDeps, ctx: HealthContext): Promise<Admi
   if (!deps.fileExists(script)) return null;
   const run = await deps.exec("/bin/bash", [script, "--json"]);
   try {
-    const j = JSON.parse(run.stdout) as { state?: unknown; busy_at?: unknown; overloaded_at?: unknown };
-    if (typeof j.state !== "string") return null;
-    const levels = typeof j.busy_at === "number" && typeof j.overloaded_at === "number" ? `its defaults: busy at load ${j.busy_at}, overloaded at ${j.overloaded_at}` : null;
-    return { state: j.state, reason: levels };
+    return parseAdmission(JSON.parse(run.stdout));
   } catch {
     return null;
   }

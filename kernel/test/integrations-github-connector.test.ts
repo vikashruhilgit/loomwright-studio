@@ -10,9 +10,10 @@
 // The token never appears anywhere: every test that sets one checks every
 // table of the store, every response body and the CLI's output for it.
 import { D39_APP_PERMISSIONS } from "./fixtures/github-app-permissions.js";
-import { writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { agentSettingsPath } from "../src/agents/settings.js";
 import { securityCliKeychainDeleter } from "../src/auth/keychain.js";
 import type { ExecFileSyncLike, KeychainDeleter, KeychainReader, KeychainWriter } from "../src/auth/keychain.js";
 import { API_TOKEN_KEYCHAIN_SERVICE, startApiServer } from "../src/api/index.js";
@@ -715,6 +716,21 @@ describe("the expiry check (AC8)", () => {
     expect(notifications()).toHaveLength(2);
     expect(statusEvents().map((e) => e["status"])).toEqual(["connected", "expiring", "expired"]);
     expectNoToken(notifications());
+  });
+
+  it("D205: a token that expires, and the new one put in its place, leave every GitHub tick alone (only Disconnect clears them)", async () => {
+    await connectExpiringIn(DAY);
+    const file = agentSettingsPath(env.store.dataDir, "wright");
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, JSON.stringify({ connectors: { github: "write" } }));
+    const before = readFileSync(file, "utf8");
+    env.advance(2 * DAY);
+    githubExpiryDueWork({ store: env.store, now: env.now });
+    expect(rowNow()?.["status"]).toBe("expired");
+    expect(readFileSync(file, "utf8")).toBe(before);
+    await connectExpiringIn(30 * DAY);
+    expect(rowNow()?.["status"]).toBe("connected");
+    expect(readFileSync(file, "utf8")).toBe(before);
   });
 
   it("a token set with 1 day left gets the 1-day notification only, never the 14-day one after it", async () => {

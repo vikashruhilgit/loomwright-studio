@@ -94,18 +94,30 @@ export function managerScopeGaps(store: Store, agent: string): string[] {
   const read = readAgentSettings(store.dataDir, agent);
   if (!read.ok) return [`settings_unreadable: ${read.error}`];
   const s = read.settings;
-  const gaps: string[] = [];
-  for (const tool of s.policy.allowedTools) if (MANAGER_FORBIDDEN_TOOLS.includes(tool)) gaps.push(`tool: ${tool}`);
-  for (const prefix of s.policy.allowedBashPrefixes ?? []) {
+  const gaps = policyGaps(s.policy.allowedTools, s.policy.allowedBashPrefixes ?? []);
+  if (s.githubWrite === true) gaps.push("connector: github write");
+  else if ((s.connectors ?? []).includes("github")) gaps.push("connector: github (a page run gets no GitHub token, so this grant denies every gh call in it)");
+  return [...gaps, ...neverGaps(s.never ?? [])];
+}
+
+function policyGaps(tools: readonly string[], prefixes: readonly string[]): string[] {
+  const gaps = tools.filter((tool) => MANAGER_FORBIDDEN_TOOLS.includes(tool)).map((tool) => `tool: ${tool}`);
+  for (const prefix of prefixes) {
     const p = prefix.trim();
     if (/^(bash|sh|zsh)(\s|$)/.test(p) || /loomwright/i.test(p) || /\.sh(\s|$)/.test(p)) gaps.push(`bash prefix: ${p}`);
   }
-  if (s.githubWrite === true) gaps.push("connector: github write");
-  else if ((s.connectors ?? []).includes("github")) gaps.push("connector: github (a page run gets no GitHub token, so this grant denies every gh call in it)");
-  for (const category of s.never ?? []) {
-    if (PAGE_RUN_NEEDS.includes(category)) gaps.push(`never: ${category} (a page run needs it; each such call is still held for the owner)`);
-  }
   return gaps;
+}
+
+function neverGaps(never: readonly string[]): string[] {
+  return never.filter((c) => (PAGE_RUN_NEEDS as readonly string[]).includes(c)).map((c) => `never: ${c} (a page run needs it; each such call is still held for the owner)`);
+}
+
+/** `managerScopeGaps`' rules over a settings file not yet written (the owner's Edit, D198); connectors, which an edit never changes, left out. */
+export function settingsScopeGaps(settings: Readonly<Record<string, unknown>>): string[] {
+  const list = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
+  const policy = (typeof settings.tool_policy === "object" && settings.tool_policy !== null ? settings.tool_policy : {}) as Readonly<Record<string, unknown>>;
+  return [...policyGaps(list(policy.allowedTools), list(policy.allowedBashPrefixes)), ...neverGaps(list(settings.never))];
 }
 
 /** A slot write's refusal (no row written), or the slot as it is after. */

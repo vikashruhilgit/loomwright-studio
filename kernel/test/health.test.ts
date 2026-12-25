@@ -205,7 +205,7 @@ describe("readHealth", () => {
         { mount: "/System/Volumes/Data", holds: ["home", "tmp"], free_mb: 100, total_mb: 977 },
         { mount: "/", holds: ["root"], free_mb: 100, total_mb: 977 },
       ],
-      admission: { state: "overloaded", reason: "its defaults: busy at load 24, overloaded at 36" },
+      admission: { state: "overloaded", reason: "its defaults: busy at load 24, overloaded at 36", busy_at: 24, overloaded_at: 36 },
       processes_note: null,
     });
     expect(r.processes.map((p) => [p.pid, p.owner.kind, p.kill.offered])).toEqual([
@@ -213,6 +213,16 @@ describe("readHealth", () => {
       [30, "other", false],
     ]);
     expect(d.calls.some((c) => c.startsWith("/usr/sbin/lsof -a -d cwd -Fn -p 10,30"))).toBe(true);
+  });
+
+  it("passes a limit Loomwright didn't give as null, never a guess, from either of its scripts", async () => {
+    const load = deps({ ...KERNEL_ANSWERS, [`/bin/bash ${LW}/scripts/machine-load.sh --json`]: '{"state":"busy","busy_at":24,"overloaded_at":null}' }, [`${LW}/scripts/machine-load.sh`]);
+    expect((await readHealth(ctx(), load)).admission).toEqual({ state: "busy", reason: null, busy_at: 24, overloaded_at: null });
+    const health = parseLoomwrightMachine(JSON.stringify({ ...MACHINE, admission: { state: "ok" } }), [], ctx(), NOW, 1);
+    expect(health.ok && health.reading.admission).toEqual({ state: "ok", reason: null, busy_at: null, overloaded_at: null });
+    // Not an answer: no admission at all.
+    const broken = deps({ ...KERNEL_ANSWERS, [`/bin/bash ${LW}/scripts/machine-load.sh --json`]: "null" }, [`${LW}/scripts/machine-load.sh`]);
+    expect((await readHealth(ctx(), broken)).admission).toBeNull();
   });
 
   it("never throws when every tool fails: numbers it can't read are null, and the process table says why", async () => {
@@ -273,7 +283,7 @@ describe("readHealth", () => {
   it("reads Loomwright's machine-health.sh when the active install has it, and adds only Studio's sessions", async () => {
     const d = deps({ [`/bin/bash ${LW}/scripts/machine-health.sh --json`]: JSON.stringify(MACHINE), "/bin/ps": PS_TEXT }, [`${LW}/scripts/machine-health.sh`, `${LW}/scripts/automate-hold.sh`]);
     const r = await readHealth(ctx(), d);
-    expect(r).toMatchObject({ source: "loomwright", fallback_reason: null, loomwright: { machine_health: true, hold: true }, load: { one: 40.5, five: 33, fifteen: 21 }, memory: { pressure: "warn", swap_used_mb: 2800 }, admission: { state: "overloaded" } });
+    expect(r).toMatchObject({ source: "loomwright", fallback_reason: null, loomwright: { machine_health: true, hold: true }, load: { one: 40.5, five: 33, fifteen: 21 }, memory: { pressure: "warn", swap_used_mb: 2800 }, admission: { state: "overloaded", busy_at: 24, overloaded_at: 36 } });
     // available_mb: null stays null, never guessed from free_mb; compressed_mb passes through.
     expect(r.memory).toEqual({ total_mb: 24576, free_mb: 900, available_mb: null, compressed_mb: 3000, pressure: "warn", swap_used_mb: 2800, swap_total_mb: 4096 });
     expect(r).toMatchObject({ disks: [{ mount: "/", holds: ["home", "tmp"], free_mb: 42000, total_mb: 470000 }] });

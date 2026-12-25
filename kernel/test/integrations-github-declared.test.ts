@@ -10,12 +10,13 @@
 // real Keychain, GitHub or a notifier. The token is a needle on every path:
 // each response, every table of the store, the CLI's output and every
 // captured log line.
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import Database from "better-sqlite3";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MockInstance } from "vitest";
+import { agentSettingsPath } from "../src/agents/settings.js";
 import type { KeychainDeleter, KeychainReader, KeychainWriter } from "../src/auth/keychain.js";
 import type { CliApiClient, ContributedRoute, ContributedRouteResponse } from "../src/features/index.js";
 import { DECLARATION_PROMPT, connectorsSubcommand, formatGitHubStatus, isDeclaration } from "../src/integrations/cli.js";
@@ -214,9 +215,9 @@ describe("migration 18: connector_permissions_source (AC6)", () => {
   const columnsOf = (db: Store): string[] => db.prepare<[], string>("SELECT name FROM pragma_table_info('connectors')").pluck().all();
 
   it("is version 18 (tenth to last: migrations 19 to 27 sit above it), and the shipped list is contiguous from 1", () => {
-    expect(migrations.at(-31)).toBe(connectorPermissionsSource);
+    expect(migrations.at(-32)).toBe(connectorPermissionsSource);
     expect([connectorPermissionsSource.version, connectorPermissionsSource.name]).toEqual([18, "connector_permissions_source"]);
-    expect(migrations.map((m) => m.version)).toEqual(Array.from({ length: 48 }, (_, i) => i + 1));
+    expect(migrations.map((m) => m.version)).toEqual(Array.from({ length: 49 }, (_, i) => i + 1));
   });
 
   it("upgrades a v17 store: both columns are added (nullable TEXT, no default, no CHECK), the existing row keeps its values and reads null for both, and the integrity check passes", () => {
@@ -410,8 +411,14 @@ describe("a declared connect (AC2)", () => {
     });
     expect(refreshed.status).toBe(200);
     expect(rowNow()).toMatchObject({ status: "connected", permissions_source: "declared", permissions_declared_at: T0, verified_at: env.now().toISOString() });
+    // D205: Disconnect clears GitHub's tick (Wright's here) and keeps every other one.
+    const wright = agentSettingsPath(env.store.dataDir, "wright");
+    mkdirSync(dirname(wright), { recursive: true });
+    writeFileSync(wright, JSON.stringify({ connectors: { github: "write", slack: ["slack_read_channel"] } }));
     const off = await call(c, "POST", "/connectors/github/disconnect");
     expect(off.status).toBe(200);
+    expect((off.body as { grants: unknown }).grants).toEqual({ cleared: ["wright"], not_cleared: [] });
+    expect(JSON.parse(readFileSync(wright, "utf8"))).toEqual({ connectors: { slack: ["slack_read_channel"] } });
     expect(rowNow()).toMatchObject({ status: "disconnected", permissions_source: "declared", permissions_declared_at: T0 });
     expect(connectorOf(off)).toMatchObject({ permissions: null, permissions_source: "declared", permissions_declared_at: T0 });
     expectNoToken(refreshed.body, off.body);

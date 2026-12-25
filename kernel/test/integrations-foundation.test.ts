@@ -325,29 +325,29 @@ describe("migration 17: phase_6_foundation (AC1)", () => {
   it("is version 17, and migration 18 (connector_permissions_source, its own tests in integrations-github-declared.test.ts) and 19 (connector_app, in integrations-github-app-migration.test.ts) sit above it, 19 directly below 20 (phase_8_foundation), 21 (playbook_merge_requirement), 22 (thread_continuity), 23 (playbook_jobs), 24 (saved_workspaces), 25 (playbook_target_repo), 26 (auth_provider_rejection) and 27 (loomwright_cockpit, last)", () => {
     expect(migrations.at(16)).toBe(phase6Foundation);
     expect([phase6Foundation.version, phase6Foundation.name]).toEqual([17, "phase_6_foundation"]);
-    expect(migrations.at(-31)).toBe(connectorPermissionsSource);
+    expect(migrations.at(-32)).toBe(connectorPermissionsSource);
     expect([connectorPermissionsSource.version, connectorPermissionsSource.name]).toEqual([18, "connector_permissions_source"]);
-    expect(migrations.at(-30)).toBe(connectorApp);
+    expect(migrations.at(-31)).toBe(connectorApp);
     expect([connectorApp.version, connectorApp.name]).toEqual([19, "connector_app"]);
-    expect(migrations.at(-29)).toBe(phase8Foundation);
+    expect(migrations.at(-30)).toBe(phase8Foundation);
     expect([phase8Foundation.version, phase8Foundation.name]).toEqual([20, "phase_8_foundation"]);
-    expect(migrations.at(-28)).toBe(playbookMergeRequirement);
+    expect(migrations.at(-29)).toBe(playbookMergeRequirement);
     expect([playbookMergeRequirement.version, playbookMergeRequirement.name]).toEqual([21, "playbook_merge_requirement"]);
-    expect(migrations.at(-27)).toBe(threadContinuity);
+    expect(migrations.at(-28)).toBe(threadContinuity);
     expect([threadContinuity.version, threadContinuity.name]).toEqual([22, "thread_continuity"]);
-    expect(migrations.at(-26)).toBe(playbookJobs);
+    expect(migrations.at(-27)).toBe(playbookJobs);
     expect([playbookJobs.version, playbookJobs.name]).toEqual([23, "playbook_jobs"]);
-    expect(migrations.at(-25)).toBe(savedWorkspaces);
-    expect(migrations.at(-24)).toBe(playbookTargetRepo);
-    expect(migrations.at(-23)).toBe(authProviderRejection);
-    expect(migrations.at(-22)).toBe(loomwrightCockpit);
-    expect(migrations.at(-21)).toBe(loomwrightModeReset);
+    expect(migrations.at(-26)).toBe(savedWorkspaces);
+    expect(migrations.at(-25)).toBe(playbookTargetRepo);
+    expect(migrations.at(-24)).toBe(authProviderRejection);
+    expect(migrations.at(-23)).toBe(loomwrightCockpit);
+    expect(migrations.at(-22)).toBe(loomwrightModeReset);
     expect([savedWorkspaces.version, savedWorkspaces.name]).toEqual([24, "saved_workspaces"]);
   });
 
   it("on a fresh store creates connectors and draft_outputs with exactly their columns, and adds playbooks.mode / mode_set_by and playbook_runs.item_ref / item_revision", () => {
     const store = open();
-    expect(store.appliedMigrations().map((m) => [m.version, m.name]).at(-1)).toEqual([48, "connector_app_public"]);
+    expect(store.appliedMigrations().map((m) => [m.version, m.name]).at(-1)).toEqual([49, "card_checks"]);
     // Migration 17's columns, then the two migration 18 adds, then the three migration 19 adds at the end.
     expect(columnsOf(store, "connectors")).toEqual([
       "id",
@@ -428,7 +428,7 @@ describe("migration 17: phase_6_foundation (AC1)", () => {
     expect(before.tables).not.toContain("draft_outputs");
 
     const store = open();
-    expect(store.appliedMigrations().map((m) => [m.version, m.name]).at(-1)).toEqual([48, "connector_app_public"]);
+    expect(store.appliedMigrations().map((m) => [m.version, m.name]).at(-1)).toEqual([49, "card_checks"]);
     expect(store.prepare("SELECT mode, mode_set_by FROM playbooks WHERE id = 1").get()).toEqual({ mode: "draft", mode_set_by: null });
     expect(store.prepare("SELECT item_ref, item_revision FROM playbook_runs WHERE id = 1").get()).toEqual({ item_ref: null, item_revision: null });
     store.close();
@@ -452,7 +452,7 @@ describe("migration 17: phase_6_foundation (AC1)", () => {
       // and migration 27 (loomwright_cockpit, its own tests in store.test.ts) its three loomwright_* tables and their primary-key indexes,
       // and migration 30 (automate_run_queue, lq1) its one automate_run_order table, migration 31 (project_crew, lq2) loomwright_project_crew,
       // migration 32 (project_question_settings, lq3) project_question_settings, migration 33 (lane_runs, lq8) its four lane_* tables and lane_usage's index, migration 34 (events_read_index) its two events indexes, migration 38 (messaging_gateway) its five gateway_* tables and their indexes, migration 41 (standing_answers, D120) its one table and its live index, migration 42 (events_by_kind_index, D142) its one events index, migration 43 (automate_run_step_session_index, D145) its one work_steps index, migration 44 (requirement_threads, D135) its three requirement_* tables and their indexes, migration 46 (usage_alerts, D161) its one table and its two indexes, plus SQLite's internal sqlite_sequence (loomwright_action_runs.id is the store's first AUTOINCREMENT key).
-      const phase8 = (o: { name: string }): boolean => /repo_policies|pr_tracks|mcp_connections|brain_threads|brain_message_threads|saved_workspaces|loomwright_(report_results|action_modes|action_runs)|automate_run_order|loomwright_project_crew|project_question_settings|lane_(runs|usage|log_reads|sessions)|^sqlite_sequence$|events_by_session_kind_id|events_trigger_miss_by_trigger|events_by_kind_id|work_steps_automate_run_session|^gateway_|^sqlite_autoindex_gateway_|^standing_answers|^requirement_(threads|turns|relays)|^usage_alerts/.test(o.name);
+      const phase8 = (o: { name: string }): boolean => /card_checks|repo_policies|pr_tracks|mcp_connections|brain_threads|brain_message_threads|saved_workspaces|loomwright_(report_results|action_modes|action_runs)|automate_run_order|loomwright_project_crew|project_question_settings|lane_(runs|usage|log_reads|sessions)|^sqlite_sequence$|events_by_session_kind_id|events_trigger_miss_by_trigger|events_by_kind_id|work_steps_automate_run_session|^gateway_|^sqlite_autoindex_gateway_|^standing_answers|^requirement_(threads|turns|relays)|^usage_alerts/.test(o.name);
       const after = objectsOf(db).filter((o) => !phase8(o));
       expect(after.filter((o) => named(o) && !altered(o))).toEqual(before.objects.filter((o) => !altered(o)));
       expect(after.filter((o) => !named(o)).map((o) => [o.type, o.name])).toEqual([
@@ -485,7 +485,7 @@ describe("migration 17: phase_6_foundation (AC1)", () => {
     db.exec("DELETE FROM schema_migrations WHERE version >= 17");
     db.close();
     const rerun = open();
-    expect(rerun.appliedMigrations().map((m) => [m.version, m.name]).at(-1)).toEqual([48, "connector_app_public"]);
+    expect(rerun.appliedMigrations().map((m) => [m.version, m.name]).at(-1)).toEqual([49, "card_checks"]);
     rerun.close();
     expect(snap()).toEqual(before);
   });
@@ -901,7 +901,7 @@ describe("the session seams (AC7, AC8)", () => {
 
   it("an agent with connectors [github] in its settings: the tool is listed", async () => {
     const { kernel, fakes } = await kernelWith(["github"]);
-    await kernel.sessions.startSession(startParams(tmp));
+    await kernel.sessions.startSession(startParams(tmp, { policy: { allowedTools: ["Read"], allowedBashPrefixes: [], ownerGrants: true } }));
     await vi.waitFor(() => expect(fakes.calls).toHaveLength(1));
     expect(listedTools(fakes)).toEqual(expect.arrayContaining(["kernel_fake_plain", "kernel_fake_github_read"]));
   });
@@ -909,13 +909,14 @@ describe("the session seams (AC7, AC8)", () => {
   it("a granted agent's playbook session: the gate's policy input carries mode draft and connectors [github]; the caller's policy is never mutated, and its own mode/connectors never reach the gate", async () => {
     const { kernel, fakes } = await kernelWith(["github"]);
     const playbook = createPlaybook(kernel.store, { agent: "wright", name: "Review", intent: "review PRs", trigger: CRON }, NOW).playbook;
-    const policy = Object.freeze({ allowedTools: ["Read"], allowedBashPrefixes: [], mode: "live", connectors: [] }) as unknown as ToolPolicy;
+    const policy = Object.freeze({ allowedTools: ["Read"], allowedBashPrefixes: [], mode: "live", connectors: [], ownerGrants: true }) as unknown as ToolPolicy;
     await kernel.sessions.startSession(startParams(tmp, { policy, playbook: playbook.id, playbookVersion: playbook.version }));
     await vi.waitFor(() => expect(fakes.calls).toHaveLength(1));
     await gate(fakes);
-    expect(gateInput()).toEqual({ allowedTools: ["Read"], allowedBashPrefixes: [], mode: "draft", connectors: ["github"] });
+    // D205: the grant adds the four GitHub reads.
+    expect(gateInput()).toEqual({ allowedTools: ["Read", "mcp__kernel__kernel_github_pr_get", "mcp__kernel__kernel_github_pr_files", "mcp__kernel__kernel_github_pr_comments", "mcp__kernel__kernel_github_pr_diff"], allowedBashPrefixes: [], mode: "draft", connectors: ["github"], ownerGrants: true });
     expect(Object.isFrozen(gateInput())).toBe(true);
-    expect(policy).toEqual({ allowedTools: ["Read"], allowedBashPrefixes: [], mode: "live", connectors: [] });
+    expect(policy).toEqual({ allowedTools: ["Read"], allowedBashPrefixes: [], mode: "live", connectors: [], ownerGrants: true });
   });
 
   it("the manager alone fills them, failing closed: a connectorsFor that throws grants none, an unknown kind is dropped, a stored mode outside the list reads draft; a resume fills them again", async () => {
@@ -956,9 +957,9 @@ describe("the session seams (AC7, AC8)", () => {
         .run(sid, pluginDir, playbook.id).lastInsertRowid,
     );
     store.prepare("UPDATE playbooks SET mode = 'draft' WHERE id = ?").run(playbook.id);
-    await manager.resumeSession(id, { permissionMode: "default", cwd: tmp, policy: { allowedTools: [], allowedBashPrefixes: [] } });
+    await manager.resumeSession(id, { permissionMode: "default", cwd: tmp, policy: { allowedTools: [], allowedBashPrefixes: [], ownerGrants: true } });
     await gate(fakes, 1);
-    expect(gateInput()).toEqual({ allowedTools: [], allowedBashPrefixes: [], mode: "draft", connectors: ["github"] });
+    expect(gateInput()).toEqual({ ownerGrants: true, allowedTools: ["mcp__kernel__kernel_github_pr_get", "mcp__kernel__kernel_github_pr_files", "mcp__kernel__kernel_github_pr_comments", "mcp__kernel__kernel_github_pr_diff"], allowedBashPrefixes: [], mode: "draft", connectors: ["github"] });
     expect(seen).toEqual([[], ["github"]]);
     await manager.stopAll();
   });

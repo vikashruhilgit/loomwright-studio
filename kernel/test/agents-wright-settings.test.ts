@@ -159,6 +159,8 @@ describe("POST /agents/wright/set (AC1)", () => {
       expect([r.body.old, r.body.new, r.body.changed], f).toEqual([old, next, true]);
     }
     const read = readAgentSettings(env.dataDir, "wright");
+    // D197: the roster reports Wright's effort, like a crew member's.
+    expect(((await api("GET", "/agents")).body.agents as { id: string; effort: unknown }[])[0]).toMatchObject({ id: "wright", effort: "low" });
     expect(read.ok && [read.settings.effort, read.settings.limits]).toEqual(["low", { tokens_per_day: 5000, sessions_at_once: 3, delegation_depth: 1 }]);
     expect(events(env.store, "agent_settings_set").every((e) => e.payload.by === "owner" && e.payload.id === "wright")).toBe(true);
 

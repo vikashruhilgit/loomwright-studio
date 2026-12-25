@@ -1267,9 +1267,16 @@ a.loomwright-item-main:focus-visible {
   margin: 0;
   padding: 0;
   list-style: none;
-  font-size: var(--type-caption-size);
-  line-height: var(--type-caption-line);
   overflow-wrap: anywhere;
+}
+.lanes-progress-line {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr);
+  gap: var(--space-3);
+}
+.lanes-progress-at {
+  color: var(--ink-secondary);
+  font-variant-numeric: tabular-nums;
 }
 .lanes-progress-line[data-kind="error"] {
   color: var(--danger);
@@ -1359,6 +1366,7 @@ a.loomwright-item-main:focus-visible {
   padding-left: var(--space-5);
 }
 .lanes-list-wrap {
+  container: lanes-list / inline-size;
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
@@ -1398,7 +1406,7 @@ a.loomwright-item-main:focus-visible {
   font-weight: 600;
 }
 .lanes-row-title {
-  flex: 1 1 14rem;
+  flex: 1 1 8rem;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1407,11 +1415,11 @@ a.loomwright-item-main:focus-visible {
 }
 .lanes-row-meta {
   display: inline-flex;
-  flex-wrap: wrap;
+  flex: none;
   align-items: center;
-  justify-content: flex-end;
-  gap: var(--space-2) var(--space-3);
+  gap: var(--space-3);
   margin-left: auto;
+  max-width: 100%;
 }
 .lanes-row-elapsed {
   white-space: nowrap;
@@ -1419,13 +1427,6 @@ a.loomwright-item-main:focus-visible {
 }
 .lanes-row-pr {
   white-space: nowrap;
-}
-.lanes-lane-where {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-1) var(--space-3);
-  margin: 0;
 }
 /* A folded lane: its row only. */
 .lanes-lane-collapsed {
@@ -1442,17 +1443,137 @@ a.loomwright-item-main:focus-visible {
   color: inherit;
   font: inherit;
 }
+.lanes-lane {
+  gap: var(--space-4);
+}
 .lanes-lane-body {
   display: flex;
   flex-direction: column;
-  gap: var(--space-2);
+  gap: var(--space-4);
   min-width: 0;
 }
-.lanes-stop {
-  display: inline-flex;
+/* The one block under a lane's head: what is happening and what the owner can do about it. */
+.lanes-state {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-md);
+  background: var(--surface-sunken);
+}
+.lanes-state[data-tone="attention"] {
+  background: var(--attention-soft);
+}
+.lanes-state p {
+  margin: 0;
+  max-width: 76ch;
+  overflow-wrap: anywhere;
+}
+.lanes-state p + p {
+  margin-top: var(--space-1);
+}
+/* A question's row is this block's own content, not a card in it. */
+.lanes-state .loomwright-items {
+  border: 0;
+  background: none;
+}
+.lanes-state .loomwright-items > .loomwright-item {
+  padding-inline: 0;
+}
+/* Its "L5 asks" badge has the block's own colour, so it starts where the words under it do. */
+.lanes-state[data-tone="attention"] .loomwright-item > span > .badge:first-child {
+  padding-inline: 0;
+}
+.lanes-state .loomwright-items > :first-child {
+  padding-top: 0;
+}
+.lanes-state .loomwright-items > :last-child {
+  padding-bottom: 0;
+}
+.lanes-state strong {
+  font-weight: 600;
+}
+.lanes-state:focus {
+  outline: none;
+}
+.lanes-state:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.lanes-state .btn:disabled {
+  background: var(--surface);
+  border-color: var(--hairline);
+}
+.lanes-acts,
+.lanes-continue {
+  display: flex;
   flex-wrap: wrap;
   align-items: center;
+  gap: var(--space-2) var(--space-3);
+}
+.lanes-more > summary {
+  width: fit-content;
+  color: var(--ink-secondary);
+  cursor: pointer;
+}
+.lanes-more-body {
+  display: flex;
+  flex-direction: column;
   gap: var(--space-2);
+  margin-top: var(--space-2);
+  color: var(--ink-secondary);
+}
+/* Four short facts: one row, or two rows of two. */
+.lanes-facts {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--space-3) var(--space-4);
+}
+@container lanes-list (max-width: 44rem) {
+  .lanes-facts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+/* The long ones, a row each: item, branch, wave, files. */
+.lanes-about {
+  display: grid;
+  grid-template-columns: 72px minmax(0, 1fr);
+  gap: var(--space-2) var(--space-4);
+  align-items: baseline;
+  margin: 0;
+}
+.lanes-about dt {
+  font-family: var(--type-caption-family);
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-line);
+  color: var(--ink-secondary);
+}
+.lanes-about dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.lanes-files,
+.lanes-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.lanes-files {
+  gap: var(--space-1);
+}
+.lanes-files > p {
+  margin: 0;
+}
+.lanes-heading,
+.lanes-tell .loomwright-tell-title {
+  margin: 0;
+  font-family: var(--type-body-family);
+  font-size: var(--type-body-size);
+  line-height: var(--type-body-line);
+  font-weight: 600;
+  letter-spacing: normal;
+  color: var(--ink);
 }
 /* D156: the owner's one-shot guard-off relaunch of a stalled lane, and the note a relaunched lane keeps. */
 .lanes-guard-off {
@@ -1460,6 +1581,9 @@ a.loomwright-item-main:focus-visible {
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2);
+}
+.lanes-guard-off[data-asking] {
+  flex-basis: 100%;
 }
 .lanes-guard-off > p {
   flex-basis: 100%;

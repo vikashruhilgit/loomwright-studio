@@ -1,0 +1,57 @@
+== launch both
+$ lane-launch L1
+lane-launch: launched L1 (pid 81156, session stub-81412) (launch)
+  exit 0
+$ lane-launch L2
+lane-launch: launched L2 (pid 82829, session stub-83228) (launch)
+  exit 0
+{"lane":"L1","state":"running","reason":"","hold":null}
+{"lane":"L2","state":"running","reason":"","hold":null}
+== phase launch-pad in L1
+$ phase-launch
+phase-launch: launched launch-pad (pid 86846, session stub-87217) (launch) — wait with phase-wait
+  exit 0
+== kernel process: before the restart
+
+
+  lanes at the start: {"L1":"running","L2":"running"}
+  the owner stops L1: {"ok":true,"outcome":{"lane":"L1","outcome":"stopped","detail":"lane-remove: refused — L1 — branch lane has 1 commit(s) not on origin; its _lane-run wrapper was sent TERM and ended; its planning session was sent TERM and ended"},"hold":{"held":true}}
+  L1's planning session still runs: false
+  lanes: {"L1":"died (held: stopped by the owner (Studio))","L2":"running"}
+  the lane watch: [{"lane_run":1,"woke":false,"why":"nothing_new","keys":[]}]
+  the Manager answers Restart L1: {"ok":false,"error":"owner_hold","message":"the owner stopped L1 at 2026-12-25T08:47:58Z. It is held: do not restart, defer or drop it, and only the owner's Continue brings it back. Leave this question to the owner"}
+  a coordinator tries the relaunch: exit 4: lane-launch: HELD — L1 — hold: owner since 2026-12-25T08:47:58Z
+  claude started since the stop: 0
+
+      Tests  1 passed | 1 skipped (2)
+   Start at  14:17:56
+   Duration  8.78s (tests 82%, transform 13%, import 4%)
+
+== kernel process: after the restart
+
+
+  lanes: {"L1":"held_for_load (held: stopped by the owner (Studio))","L2":"running"}
+  what a coordinator is told: The owner stopped L1 (at 2026-12-25T08:47:58Z) (the kernel's record). It is held, so a launch is refused. Do not restart, defer, drop or remove it, and do not ask about it; only the owner's own Continue on the Lanes page brings it back. Go on with the run's other lanes.
+  the Manager's Restart L1 after the restart: refused again
+  Continue (a launch had been refused): {"ok":true,"outcome":"started","lane":"L1"}
+  lanes: {"L1":"running","L2":"running"}
+  stopped again: {"L1":"died (held: stopped by the owner (Studio))","L2":"running"}
+  Continue (the coordinator busy): {"ok":true,"outcome":"started","lane":"L1"}
+  lanes: {"L1":"running","L2":"running"}
+  L2's process ended by itself: {"L1":"died (held: stopped by the owner (Studio))","L2":"died"}
+  the lane watch: [{"lane_run":1,"woke":true,"queue_id":2,"keys":["state L2 died"]}]
+  Continue (the coordinator idle): {"ok":true,"outcome":"queued","queue_id":3,"lane":"L1"}
+
+      Tests  1 passed | 1 skipped (2)
+   Start at  14:18:05
+   Duration  34.49s (tests 90%, transform 8%, import 2%)
+
+== the run file's Progress
+- 2026-12-25T08:47:58Z hold: entered — owner — L1 — stopped by the owner (Studio)
+- 2026-12-25T08:48:19Z hold: released — owner — L1
+- 2026-12-25T08:48:25Z hold: entered — owner — L1 — stopped by the owner (Studio)
+- 2026-12-25T08:48:27Z hold: released — owner — L1
+- 2026-12-25T08:48:32Z hold: entered — owner — L1 — stopped by the owner (Studio)
+- 2026-12-25T08:48:38Z hold: released — owner — L1
+== cleanup
+done

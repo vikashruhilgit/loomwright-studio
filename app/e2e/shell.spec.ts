@@ -103,7 +103,7 @@ test("AC1: stopping the fixture's listener shows the one shared band over Integr
     window.location.hash = "#/integrations";
   });
   await expect(byId(page, IDS.screen)).toBeVisible();
-  await expect(byId(page, IDS.listMeta)).toHaveText(`connected · ${ACCOUNT}`);
+  await expect(byId(page, IDS.listMeta)).toHaveText("Mason can use it");
   await expect(byId(page, "kernel-unreachable-band")).toHaveCount(0);
   const writes = [IDS.replace, IDS.switchToApp, IDS.disconnect, IDS.refresh];
   for (const id of writes) await expect(byId(page, id)).toBeEnabled();
@@ -112,7 +112,7 @@ test("AC1: stopping the fixture's listener shows the one shared band over Integr
   await kernel.stop();
   await expectOneSharedBand(page);
   // The last row stays, read as unknown, and is never "not connected" or the empty state.
-  await expect(byId(page, IDS.listMeta)).toHaveText("status unknown · kernel unreachable");
+  await expect(byId(page, IDS.listMeta)).toHaveText("Can't check right now");
   await expect(byId(page, "integrations-account")).toHaveText(ACCOUNT);
   for (const id of writes) {
     await expect(byId(page, id)).toBeDisabled();
@@ -127,7 +127,7 @@ test("AC1: stopping the fixture's listener shows the one shared band over Integr
   await expect(byId(page, "kernel-unreachable-band")).toHaveCount(0, { timeout: STATE_TIMEOUT_MS });
   await expect(byId(page, "kernel-reconnecting-band")).toHaveCount(0);
   await expect(byId(page, IDS.band)).toHaveCount(0);
-  await expect(byId(page, IDS.listMeta)).toHaveText(`connected · ${ACCOUNT}`);
+  await expect(byId(page, IDS.listMeta)).toHaveText("Mason can use it");
   for (const id of writes) await expect(byId(page, id)).toBeEnabled();
 });
 
@@ -277,7 +277,7 @@ test("AC3/AC4/AC6/AC7: the sidebar and title bar match the mockup, at rest and w
     window.location.hash = "#/integrations";
   });
   await expect(byId(page, IDS.screen)).toBeVisible();
-  await expect(byId(page, IDS.listMeta)).toHaveText(`connected · ${ACCOUNT}`);
+  await expect(byId(page, IDS.listMeta)).toHaveText("Mason can use it");
 
   const sidebar = byId(page, "sidebar");
   const nav = sidebar.getByRole("navigation", { name: "Screens" });
@@ -320,7 +320,7 @@ test("AC3/AC4/AC6/AC7: the sidebar and title bar match the mockup, at rest and w
   const gone = page.getByRole("status", { name: "Kernel: kernel unreachable" });
   await expect(gone).toBeVisible({ timeout: STATE_TIMEOUT_MS });
   await expect(gone).toHaveText("kernel unreachable");
-  await expect(byId(page, IDS.listMeta)).toHaveText("status unknown · kernel unreachable");
+  await expect(byId(page, IDS.listMeta)).toHaveText("Can't check right now");
   // The action sits at the band's right (the full geometry is pinned on all seven screens above).
   await expect(byId(page, "kernel-unreachable-band").getByRole("button", { name: KERNEL_LOG })).toBeVisible();
   await screenshots(page, "integrations-unreachable", testInfo);

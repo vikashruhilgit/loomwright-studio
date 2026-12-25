@@ -86,6 +86,7 @@ export type RouteOrigin =
   | "d119"
   | "d120"
   | "d176"
+  | "d198"
   | "d121"
   | "d123"
   | "d133"
@@ -102,7 +103,9 @@ export type RouteOrigin =
   | "d166"
   | "d172"
   | "d174"
-  | "d175" | "d193";
+  | "d175"
+  | "d193"
+  | "d201";
 
 export interface ContractRoute {
   readonly method: HttpMethod;
@@ -195,6 +198,8 @@ export const CONTRACT_ROUTES: readonly ContractRoute[] = Object.freeze([
   { method: "POST", path: "/agents", origin: "agents" },
   { method: "POST", path: "/agents/:id/rename", origin: "agents" },
   { method: "POST", path: "/agents/:id/set", origin: "agents" },
+  { method: "GET", path: "/agents/:id/edit", origin: "d198" },
+  { method: "POST", path: "/agents/:id/edit", origin: "d198" },
   { method: "POST", path: "/agents/:id/workspaces/add", origin: "d115" },
   { method: "POST", path: "/agents/:id/off", origin: "agents" },
   { method: "POST", path: "/agents/:id/on", origin: "agents" },
@@ -245,6 +250,8 @@ export const CONTRACT_ROUTES: readonly ContractRoute[] = Object.freeze([
   { method: "PUT", path: "/settings/api-key", origin: "d42" },
   { method: "GET", path: "/detect", origin: "d143" },
   { method: "POST", path: "/detect/refresh", origin: "d143" },
+  { method: "GET", path: "/detect/sign-ins", origin: "d201" },
+  { method: "POST", path: "/detect/sign-ins/refresh", origin: "d201" },
   { method: "GET", path: "/connectors/github/app/upgrade", origin: "p8-item-03" },
   { method: "POST", path: "/connectors/mcp/:kind/connect", origin: "p8-item-06" },
   { method: "POST", path: "/connectors/mcp/:kind/connect/cancel", origin: "p8-item-06" },
@@ -1053,6 +1060,14 @@ export interface PlaybookRunResponse {
 
 // ---- Agents ----------------------------------------------------------------------------
 
+/** D205: one agent's grants, by kind (`RosterEntry.connector_grants`). */
+export interface ConnectorGrants {
+  readonly github?: "read" | "write";
+  readonly jira?: readonly string[];
+  readonly clickup?: readonly string[];
+  readonly slack?: readonly string[];
+}
+
 export interface RosterEntry {
   readonly id: string;
   readonly display_name: string;
@@ -1061,6 +1076,8 @@ export interface RosterEntry {
   readonly created_by: string | null;
   readonly approval_id: number | null;
   readonly model: string | null;
+  /** D197: the saved effort level; null when none is set (or the file does not read ok). Optional: a kernel before D197 sends none, read as not reported. */
+  readonly effort?: string | null;
   readonly settings_error: string | null;
   readonly tokens_today: number;
   readonly tokens_per_day: number | null;
@@ -1073,6 +1090,11 @@ export interface RosterEntry {
    * grant still types; a missing value reads as unknown, never as no grant.
    */
   readonly connectors?: readonly ConnectorKind[] | null;
+  /**
+   * D205: what each grant holds: GitHub's level and, per MCP kind, the server's tool names. A kind with no grant is
+   * absent and `{}` is none; `null` when its settings file does not read ok. Optional: a kernel before D205 sends none, read as unknown.
+   */
+  readonly connector_grants?: ConnectorGrants | null;
   /** hk-1: when the owner archived it; null when not (always for Wright). Optional: a kernel before hk-1 sends none. */
   readonly archived_at?: IsoTime | null;
   /** hk-1: its usage state against the owner's window. Optional, as above. */
@@ -1222,6 +1244,53 @@ export interface AgentChangeResponse {
 
 /** The fields `POST /agents/:id/set` takes for a crew member. */
 export type AgentSetField = "model" | "effort" | "permission_mode" | "limits.tokens_per_day" | "limits.sessions_at_once" | "limits.delegation_depth";
+
+/** D198: the values `GET /agents/:id/edit` opens the form with. Wright's holds only the model, effort and limits. */
+export interface AgentEditValues {
+  readonly model: string | null;
+  readonly effort: string | null;
+  readonly limits: { readonly tokens_per_day: number | null; readonly sessions_at_once: number | null; readonly delegation_depth: number | null };
+  readonly display_name?: string;
+  readonly avatar?: { readonly shape: string; readonly hue: string };
+  readonly persona?: string;
+  readonly duties?: readonly string[];
+  readonly boundaries?: readonly string[];
+  readonly permission_mode?: string | null;
+  readonly tool_policy?: { readonly allowedTools: readonly string[]; readonly allowedBashPrefixes: readonly string[] };
+  readonly never?: readonly string[];
+  readonly workspaces?: readonly string[];
+}
+
+/** D198: `GET /agents/:id/edit`. */
+export interface AgentEditResponse {
+  readonly id: string;
+  /** What a save must send back: it stands for the settings file, the row and `role.md` as they were read. */
+  readonly version: string;
+  readonly values: AgentEditValues;
+  /** `edited`: the owner's own text, so the wording changes there; `missing`: written again before the next message. Null for Wright. */
+  readonly role: { readonly state: "written" | "edited" | "missing"; readonly file: string } | null;
+  /** The projects it is the Manager of. */
+  readonly manages: readonly { readonly path: string; readonly repo: string | null }[];
+}
+
+/** D198: `POST /agents/:id/edit`. Only what changed; a null effort or limit clears it. `confirm` is the value of the refusal being answered. */
+export interface AgentEditBody {
+  readonly version: string;
+  readonly changes: Readonly<Record<string, unknown>>;
+  readonly confirm?: string;
+}
+
+export interface AgentEditSaved {
+  readonly id: string;
+  readonly fields: readonly string[];
+  readonly changed: boolean;
+}
+
+/** D198: what a save would let the member do that it can't today, in the kernel's words (`409 confirm_required`). */
+export interface AgentAccessGain {
+  readonly field: "permission_mode" | "tools" | "bash" | "never" | "workspaces";
+  readonly text: string;
+}
 
 /**
  * Item 07: the fields `POST /agents/wright/set` takes. `permission_mode` (and
@@ -1591,6 +1660,8 @@ export interface ConnectorTokenBody {
 /** `POST /connectors/github/token` and `POST /connectors/github/disconnect` answer the row after the change, never the token. */
 export interface ConnectorChangeResponse {
   readonly connector: Connector;
+  /** D205, a disconnect only: the agents whose grant of this kind was removed, and those whose settings file could not be changed. */
+  readonly grants?: { readonly cleared: readonly string[]; readonly not_cleared: readonly string[] };
 }
 
 export interface ConnectorReposQuery {
@@ -2088,7 +2159,7 @@ export interface BudgetCapWindowReading {
  * session); the kernel never backfills one. `lane_builds` (D189) is not a start reason: it is the use of a parallel
  * run's lanes, which their coordinator records, so it is work and never counts as the coordinator's.
  */
-export type BudgetStartReason = "owner_chat" | "playbook_trigger" | "run_work" | "lane_builds" | "coordinator_wake" | "manager_check" | "message" | "other" | "unknown";
+export type BudgetStartReason = "owner_chat" | "playbook_trigger" | "run_work" | "lane_builds" | "coordinator_wake" | "manager_check" | "message" | "owner_help" | "other" | "unknown";
 
 /** D160: one start reason's use over a window. `cost_estimate_usd` is an "≈ at API rates" estimate only (D24). */
 export interface BudgetStartReasonRow {
@@ -2538,6 +2609,8 @@ export interface ContractRouteMap {
   "POST /agents": Route<NoQuery, AgentCreateBody, AgentCreateResponse>;
   "POST /agents/:id/rename": Route<NoQuery, AgentRenameBody, AgentChangeResponse>;
   "POST /agents/:id/set": Route<NoQuery, AgentSetBody, AgentSetResponse>;
+  "GET /agents/:id/edit": Route<NoQuery, undefined, AgentEditResponse>;
+  "POST /agents/:id/edit": Route<NoQuery, AgentEditBody, AgentEditSaved>;
   "POST /agents/:id/off": Route<NoQuery, undefined, AgentChangeResponse>;
   "POST /agents/:id/on": Route<NoQuery, undefined, AgentChangeResponse>;
   "GET /events": Route<EventsQuery, undefined, EventsResponse>;
@@ -2584,6 +2657,8 @@ export interface ContractRouteMap {
   "PUT /settings/api-key": Route<NoQuery, ApiKeyBody, ApiKeyResponse>;
   "GET /detect": Route<NoQuery, undefined, DetectResponse>;
   "POST /detect/refresh": Route<NoQuery, undefined, DetectResponse>;
+  "GET /detect/sign-ins": Route<NoQuery, undefined, SignInsResponse>;
+  "POST /detect/sign-ins/refresh": Route<NoQuery, undefined, SignInsResponse>;
   "GET /connectors/github/app/upgrade": Route<NoQuery, undefined, GitHubAppUpgradeResponse>;
   "POST /connectors/mcp/:kind/connect": Route<NoQuery, undefined, McpConnectResponse>;
   "POST /connectors/mcp/:kind/connect/cancel": Route<NoQuery, undefined, GitHubAppSetupCancelResponse>;
@@ -2919,6 +2994,21 @@ export interface LaneDetail {
   readonly end?: LaneEnd | null;
   /** D184: set only for a lane that was put off, not lost; absent from an older kernel. */
   readonly put_off?: LanePutOff | null;
+  /** The owner's Stop on this lane, running now or why nothing runs it; absent from an older kernel. */
+  readonly owner_stop?: LaneOwnerStop | null;
+}
+
+/**
+ * The owner's Stop on one lane (`ownerStopOf` in `kernel/src/loomwright/lane-page.ts`): the kernel is carrying it out
+ * since `at`, or it is why nothing runs the lane. `held` (D208): it stays stopped until the owner continues it; else
+ * (Loomwright did not hold it, or an older kernel) the run's coordinator may start the lane again.
+ */
+export interface LaneOwnerStop {
+  readonly state: "stopping" | "stopped";
+  readonly at: string;
+  /** What Loomwright said (data). */
+  readonly detail: string;
+  readonly held?: boolean;
 }
 
 /**
@@ -3174,13 +3264,12 @@ export interface LaneTellResponse {
 /**
  * D123: the owner's Continue on one stalled lane: one wake of the run's coordinator, which continues the lane as
  * Loomwright's protocol says. `already_queued`: a resume of the run was already waiting, so nothing new was queued.
+ * On a lane the owner stopped it releases that stop first, and may start the lane itself: `started`, or `waiting` for
+ * the machine to have room, when Loomwright starts it.
  */
-export interface LaneContinueResponse {
-  readonly ok: true;
-  readonly outcome: "queued" | "already_queued";
-  readonly queue_id: number;
-  readonly lane: string;
-}
+export type LaneContinueResponse =
+  | { readonly ok: true; readonly outcome: "queued" | "already_queued"; readonly queue_id: number; readonly lane: string }
+  | { readonly ok: true; readonly outcome: "started" | "waiting"; readonly lane: string };
 
 /** D123: for a lane Loomwright reads `stalled` or `died`: whether Continue acts now (`ready`), or what will move it instead. */
 export interface LaneContinueState {
@@ -3191,6 +3280,8 @@ export interface LaneContinueState {
 export interface LaneStopResponse {
   readonly ok: true;
   readonly outcome: { readonly lane: string; readonly outcome: "removed" | "stopped" | "term_sent" | "not_running" | "failed"; readonly detail: string };
+  /** Whether the lane stays stopped until the owner continues it, or why it may be started again; null once it is removed. Absent from an older kernel. */
+  readonly hold?: { readonly held: true } | { readonly held: false; readonly why: string } | null;
 }
 
 /** One lane session (`lane_sessions`), nested under its coordinator on the Sessions page. */
@@ -3414,7 +3505,13 @@ export interface HealthReading {
   readonly disks: readonly { readonly mount: string; readonly holds: readonly string[]; readonly free_mb: number; readonly total_mb: number }[];
   readonly processes: readonly HealthProcess[];
   readonly processes_note: string | null;
-  readonly admission: { readonly state: string; readonly reason: string | null } | null;
+  readonly admission: {
+    readonly state: string;
+    readonly reason: string | null;
+    /** The one-minute load Loomwright counts as busy, and as overloaded; null when it gave none. Absent from a kernel older than these fields. */
+    readonly busy_at?: number | null;
+    readonly overloaded_at?: number | null;
+  } | null;
   /** Loomwright's own warnings, in its words (D70 ruling 2: low free disk warns at Loomwright's level). Studio ships none. */
   readonly warnings: readonly string[];
 }
@@ -4483,6 +4580,8 @@ export interface LoomwrightModeSetBody {
 export interface LoomwrightActionStartBody {
   readonly args?: readonly string[];
   readonly input?: Readonly<Record<string, string>>;
+  /** D194: the requirement files the owner ticked, for a run of exactly those (the `automate` action only, in place of `--backlog`). */
+  readonly items?: readonly string[];
 }
 
 /** One action run (`loomwright_action_runs`). */
@@ -4953,6 +5052,26 @@ export interface DetectResponse {
   readonly models: Readonly<Record<string, DetectedModels>>;
   /** The auth provider this kernel's sessions run on, whose models a picker offers; null when the kernel doesn't say. */
   readonly in_use?: string | null;
+}
+
+/** D201: one AI tool's sign-in, by its own free check. `signed in` never says a Loomwright run can use it. */
+export interface SignInRow {
+  readonly id: string;
+  readonly name: string;
+  /** Null when this Mac could not be read: not the same as not installed. */
+  readonly found: boolean | null;
+  /** Null unless found. `unknown`: it didn't answer in time, or not in words Studio knows. */
+  readonly login: "logged_in" | "not_logged_in" | "unknown" | null;
+  /** Only when the tool says which. */
+  readonly via: "account" | null;
+  /** Null when the list was not read. */
+  readonly models: readonly { readonly id: string; readonly label: string; readonly default: boolean }[] | null;
+}
+
+/** D201: `GET /detect/sign-ins` and `POST /detect/sign-ins/refresh`. Never an account name, an email or a credential. */
+export interface SignInsResponse {
+  readonly checked_at: string;
+  readonly tools: readonly SignInRow[];
 }
 
 /** lq8 (D60): `PUT /settings/runs-auth-provider`: the provider Loomwright's runs use, or `null` for Studio's session provider. */
@@ -5702,8 +5821,21 @@ export interface RequirementsResponse {
   readonly checkout_error: string | null;
   readonly truncated: boolean;
   readonly board_read: boolean;
+  /** D194: what starting an item would do now; null with no usable Loomwright here, absent from an older kernel. */
+  readonly start?: StartOutlook | null;
+  /** D194: the items waiting in this project's queued runs; absent from an older kernel. */
+  readonly waiting?: readonly { readonly path: string; readonly queue_id: number }[];
   readonly threads: readonly RequirementThreadSummary[];
 }
+
+/**
+ * What the owner's start would do now. `new`: a run of its own. `wait`: a run of its own behind the running one, which
+ * can't take items (`why`). `join`: the items go to the running run; `room` is how many more its limit leaves (null: no limit).
+ */
+export type StartOutlook =
+  | { readonly how: "new"; readonly run_id: null; readonly limit: null; readonly room: null; readonly why: null }
+  | { readonly how: "wait"; readonly run_id: string | null; readonly limit: null; readonly room: null; readonly why: string }
+  | { readonly how: "join"; readonly run_id: string; readonly limit: number | null; readonly room: number | null; readonly why: null };
 
 /** `GET …/requirements/file`: one file's text (untrusted), for the preview. */
 export interface RequirementFileResponse {
