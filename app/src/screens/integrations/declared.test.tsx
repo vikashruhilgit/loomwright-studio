@@ -26,26 +26,25 @@ function declaredRow(overrides: Partial<Connector> = {}): Connector {
   return connector("connected", { permissions: null, permissions_source: "declared", permissions_declared_at: DECLARED_AT, ...overrides });
 }
 
-const permissionsSection = (): HTMLElement => screen.getByRole("region", { name: "Permissions" });
+const permissionsSection = (): HTMLElement => screen.getByRole("region", { name: "GitHub allows it to" });
 
 describe("a connected row whose permissions the owner declared", () => {
-  it("reads 'Read-only, declared by you' with the declaration time, and no checked permission list", async () => {
+  it("reads 'Only read, declared by you' with the declaration time, and no checked permission list", async () => {
     await startScreen({ connectors: () => ok({ connectors: [declaredRow()] }) });
     const section = permissionsSection();
-    expect(section.textContent).toContain("Read-only, declared by you.");
+    expect(section.textContent).toMatch(/^GitHub allows it toOnly read, declared by you/);
     expect(section.textContent).toMatch(/declared by you \S+/);
     expect(section.textContent).toContain("Studio keeps this as your word, not as something it checked");
     expect(screen.queryByTestId(IDS.permissions)).toBeNull();
     expect(within(section).queryByRole("list")).toBeNull();
-    expect(section.textContent).not.toContain("No permissions reported");
-    expect(screen.getByTestId(IDS.detailHeader).textContent).toContain("read-only · declared");
+    expect(section.textContent).not.toContain("no permissions");
   });
 
-  it("says 'verified' or 'read from GitHub' nowhere in the permissions section or the status line", async () => {
+  it("says 'verified' or 'GitHub reports' nowhere in the permissions section or the status line", async () => {
     await startScreen({ connectors: () => ok({ connectors: [declaredRow()] }) });
     for (const text of [permissionsSection().textContent ?? "", screen.getByTestId(IDS.status).textContent ?? ""]) {
       expect(text).not.toMatch(/verified/i);
-      expect(text).not.toMatch(/read from GitHub/i);
+      expect(text).not.toMatch(/GitHub reports it/i);
     }
     // What the kernel did check, said as such.
     expect(screen.getByTestId(IDS.status).textContent).toContain("account and repos checked");
@@ -60,12 +59,12 @@ describe("a connected row whose permissions the owner declared", () => {
 
   it("keeps the declared wording when the token is expiring, and on an expired one says only 'checked'", async () => {
     await startScreen({ connectors: () => ok({ connectors: [declaredRow({ status: "expiring", expires_at: new Date(Date.now() + 8 * 86_400_000).toISOString() })] }) });
-    expect(permissionsSection().textContent).toContain("Read-only, declared by you.");
+    expect(permissionsSection().textContent).toMatch(/^GitHub allows it toOnly read, declared by you/);
     expect(screen.getByTestId(IDS.status).textContent).not.toMatch(/verified/i);
     cleanup();
     await startScreen({ connectors: () => ok({ connectors: [declaredRow({ status: "expired", expires_at: new Date(Date.now() - 3 * 86_400_000).toISOString() })] }) });
-    expect(permissionsSection().textContent).toContain("Read-only, declared by you.");
-    expect(permissionsSection().textContent).not.toMatch(/verified|read from GitHub/i);
+    expect(permissionsSection().textContent).toMatch(/^GitHub allows it toOnly read, declared by you/);
+    expect(permissionsSection().textContent).not.toMatch(/verified|GitHub reports it/i);
   });
 
   it("ignores any permission list on a declared row: the owner's word is the whole section", async () => {
@@ -76,13 +75,12 @@ describe("a connected row whose permissions the owner declared", () => {
 });
 
 describe("a reported row is unchanged", () => {
-  it.each([["reported"], [null]] as const)("source %s: the checked list, with 'read from GitHub' and 'verified'", async (source) => {
+  it.each([["reported"], [null]] as const)("source %s: the checked list, said to be GitHub's, with when it was read", async (source) => {
     await startScreen({ connectors: () => ok({ connectors: [connector("connected", { permissions_source: source, permissions_declared_at: null })] }) });
     const list = screen.getByTestId(IDS.permissions);
-    expect(within(list).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["MetadataRead-only", "ContentsRead-only", "Pull requestsRead-only"]);
-    expect(permissionsSection().textContent).toContain("read from GitHub");
+    expect(within(list).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["Metadata: Read-only", "Contents: Read-only", "Pull requests: Read-only"]);
+    expect(permissionsSection().textContent).toContain("As GitHub reports it, read ");
     expect(permissionsSection().textContent).not.toContain("declared by you");
-    expect(screen.getByTestId(IDS.status).textContent).toMatch(/verified/);
-    expect(screen.getByTestId(IDS.detailHeader).textContent).not.toContain("declared");
+    expect(screen.getByTestId(IDS.status).textContent).toMatch(/^Working · checked /);
   });
 });

@@ -1,5 +1,8 @@
 # Connectors: one GitHub reach for the GitHub card and Repo policy
 
+History: since D205 there is one pane, with the repos and their merge rules together, so the spec now takes `before-install` and
+`after-install` there. The `repo-policy` pictures below are of the pane it replaced.
+
 Before and after screenshots of the Integrations screen, from the built app against the fixture kernel
 (`app/e2e/integrations-reach.spec.ts`). The fixture keeps the kernel's real behaviour: the stored reach changes only on
 `GET /connectors/github/repos?refresh=1`, and `GET /repos/policy` answers from that stored reach.

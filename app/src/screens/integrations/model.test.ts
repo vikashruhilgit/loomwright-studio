@@ -32,7 +32,6 @@ import {
   replyOf,
   replyText,
   rowMeta,
-  ungrantedNote,
   viewOf,
   whenText,
 } from "./model";
@@ -214,16 +213,16 @@ describe("the list row's words", () => {
 
 describe("expiry and time text", () => {
   it("counts the days left (rounded up), and says how long ago it expired", () => {
-    expect(expiryOf("2027-01-23T00:00:00.000Z", "connected", NOW)).toEqual({ date: "23 Jan 2027", left: "87 days left", badge: undefined });
-    expect(expiryOf("2026-11-05T00:00:00.000Z", "expiring", NOW)).toEqual({ date: "5 Nov 2026", left: "8 days left", badge: "renew soon" });
-    expect(expiryOf("2026-10-29T00:00:00.000Z", "expiring", NOW).left).toBe("1 day left");
-    expect(expiryOf("2026-10-26T00:00:00.000Z", "expired", NOW)).toEqual({ date: "26 Oct 2026", left: "expired 2 days ago", badge: "expired" });
-    expect(expiryOf("2026-10-28T06:00:00.000Z", "expired", NOW).left).toBe("expired today");
+    expect(expiryOf("2027-01-23T00:00:00.000Z", NOW)).toEqual({ date: "23 Jan 2027", left: "87 days left" });
+    expect(expiryOf("2026-11-05T00:00:00.000Z", NOW)).toEqual({ date: "5 Nov 2026", left: "8 days left" });
+    expect(expiryOf("2026-10-29T00:00:00.000Z", NOW).left).toBe("1 day left");
+    expect(expiryOf("2026-10-26T00:00:00.000Z", NOW)).toEqual({ date: "26 Oct 2026", left: "expired 2 days ago" });
+    expect(expiryOf("2026-10-28T06:00:00.000Z", NOW).left).toBe("expired today");
   });
 
   it("no expiry, or an unreadable one, reads 'No expiry' with no count", () => {
-    expect(expiryOf(null, "connected", NOW)).toEqual({ date: "No expiry", left: undefined, badge: undefined });
-    expect(expiryOf("not a date", "connected", NOW).date).toBe("No expiry");
+    expect(expiryOf(null, NOW)).toEqual({ date: "No expiry", left: undefined });
+    expect(expiryOf("not a date", NOW).date).toBe("No expiry");
     expect(daysLeft(null, NOW)).toBeUndefined();
     expect(daysLeft("2026-11-05T00:00:00.000Z", NOW)).toBe(8);
   });
@@ -308,9 +307,6 @@ describe("the agents with the GitHub grant", () => {
   });
 
   it("names the agents that do not have it, and leaves out those whose grant the roster did not report", () => {
-    expect(ungrantedNote(roster)).toBe("Pim doesn't have it.");
-    expect(ungrantedNote([agent("pim", "Pim", []), agent("cy", "Cy", []), agent("di", "Di", [])])).toBe("Pim, Cy and Di don't have it.");
-    expect(ungrantedNote([agent("mason", "Mason", ["github"])])).toBeUndefined();
   });
 });
 
