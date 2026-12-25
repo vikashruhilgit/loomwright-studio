@@ -21,7 +21,7 @@ import { Button } from "../../components/Button/Button";
 import { Dialog } from "../../components/Dialog/Dialog";
 import { SelectField, TextField } from "../../components/Input/Input";
 import { askWright, createAgent } from "./actions";
-import { PickField, TextArea, WorkspacePicker, effortOptions, modelOptions, useDetectedModels, useSavedWorkspaces } from "./pickers";
+import { EffortField, PickField, TextArea, WorkspacePicker, effortOptions, modelOptions, useDetectedModels, useSavedWorkspaces } from "./pickers";
 import { AVATAR_HUES, AVATAR_SHAPES, type CharterForm, EMPTY_FORM, NEVER_CATEGORIES, PERMISSION_MODES, charterOf, linesOf, toolsOf } from "./model";
 import { useDraft } from "../../shell/navigation";
 
@@ -96,7 +96,9 @@ export function NewCrewMember({ api, onCancel: leave, onCreated }: NewCrewMember
     setBusy(true);
     setRefusal(undefined);
     try {
-      const outcome = await createAgent(api, charterOf(form));
+      // A level the chosen model doesn't take shows as Default, so it isn't sent either.
+      const effort = effortOptions(models ?? [], form.model).some((o) => o.value === form.effort) ? form.effort : "";
+      const outcome = await createAgent(api, charterOf({ ...form, effort }));
       if (outcome.ok) {
         setForm(EMPTY_FORM);
         setDescription("");
@@ -216,7 +218,7 @@ export function NewCrewMember({ api, onCancel: leave, onCreated }: NewCrewMember
           <legend className="team-new-legend">Model</legend>
           <div className="team-new-row team-new-row-3">
             <PickField label="Model" value={form.model} onChange={pick("model")} options={modelOptions(models ?? [])} blank="Pick a model" testId="team-model" />
-            <PickField label="Effort" value={form.effort} onChange={pick("effort")} options={effortOptions(models ?? [], form.model)} blank="Default" hint="Optional" testId="team-effort" />
+            <EffortField label="Effort" value={form.effort} onChange={pick("effort")} models={models ?? []} model={form.model} blank="Default" hint="Optional" testId="team-effort" />
             <SelectField label="Permission mode" value={form.permissionMode} onChange={set("permissionMode")} data-testid="team-permission-mode">
               <option value="">Pick a mode</option>
               {PERMISSION_MODES.map((m) => (

@@ -75,7 +75,6 @@ import {
   agentFilePaths,
   createAgent,
   displayNameSchema,
-  effortSchema,
   modelSchema,
 } from "./charter-files.js";
 import { TICKET_SOURCES } from "./charter-files.js";
@@ -89,6 +88,7 @@ import { agentSettingsPath, mergeConnectorsGrant, parseMcpGrantValue, readAgentS
 import type { AgentSettings, ConnectorsGrantChange, ConnectorsObjectGrant } from "./settings.js";
 import { replaceSettingsFile } from "./settings-write.js";
 import { isValidAgentId } from "./types.js";
+import { EFFORT_LEVELS, isEffortLevel } from "../sessions/effort.js";
 import type { AgentPart, AgentVerb, AgentStatus } from "./types.js";
 
 /** The lead agent: listed first, never a crew member (`reserved` for show, rename, off, on and every field `set` does not take for it). */
@@ -142,6 +142,8 @@ export interface RosterEntry {
   readonly created_by: string | null;
   readonly approval_id: number | null;
   readonly model: string | null;
+  /** The saved effort; null when none is set, or (with `settings_error`) the file does not read ok. */
+  readonly effort: string | null;
   /** The settings reader's refusal code when the file does not read ok; null otherwise. */
   readonly settings_error: string | null;
   /** Today's counted tokens (the budget's per-agent day total, the host's local day). */
@@ -210,6 +212,7 @@ function wrightEntry(store: Store, now: Date, window: UsageWindow = readUsageWin
     created_by: null,
     approval_id: null,
     model: read?.ok === true ? read.settings.model : null,
+    effort: read?.ok === true ? read.settings.effort : null,
     settings_error: read === undefined || read.ok ? null : read.error,
     tokens_today: agentCountedTokens(store, WRIGHT_ID, localDay(now)),
     tokens_per_day: wrightLimits?.tokens_per_day ?? null,
@@ -234,6 +237,7 @@ function memberEntry(store: Store, row: AgentRow, now: Date, homeDir: string, wi
     created_by: row.created_by,
     approval_id: row.approval_id,
     model: read.ok ? read.settings.model : null,
+    effort: read.ok ? read.settings.effort : null,
     settings_error: read.ok ? null : read.error,
     tokens_today: agentCountedTokens(store, row.id, localDay(now)),
     tokens_per_day: read.ok ? (read.settings.limits?.tokens_per_day ?? null) : null,
@@ -521,7 +525,7 @@ function parseSetValue(field: SettableField, raw: string): { readonly value: Set
   }
   if (field === "effort") {
     if (raw === CLEAR_VALUE) return { value: null };
-    return effortSchema.safeParse(raw).success ? { value: raw } : { message: "effort must be 1-64 characters with no whitespace, control or bidi character, or none" };
+    return isEffortLevel(raw) ? { value: raw } : { message: `effort must be one of ${EFFORT_LEVELS.join(", ")}, or none (the model's own default)` };
   }
   if (field === "permission_mode") {
     return (CHARTER_PERMISSION_MODES as readonly string[]).includes(raw) ? { value: raw } : { message: `permission_mode must be one of ${CHARTER_PERMISSION_MODES.join(", ")}` };

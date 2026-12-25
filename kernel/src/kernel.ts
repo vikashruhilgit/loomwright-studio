@@ -8,6 +8,7 @@
 import { withdrawOwnerQuestions } from "./approvals/replace.js";
 import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
+import { CARD_CHECK_TOOLS, recoverCardChecks } from "./loomwright/card-check.js";
 import { registerProposedToolsAudit } from "./agents/past-tool-lists.js";
 import { WRIGHT_ID, readAgentSettings } from "./agents/settings.js";
 import type { AgentLimits } from "./agents/settings.js";
@@ -571,6 +572,8 @@ export async function startKernel(options: KernelOptions = {}, deps: KernelDeps 
           const marker = await startRunStep(store, request, now());
           return { step: marker.step, denyText: runStepDenyText(marker) };
         },
+        // D197: which effort levels a session's model takes, from the model list already read (none read: the CLI decides).
+        effortLevelsOf: (provider, model) => detector.effortLevelsOf?.(provider, model),
         // The console's session output log (a no-op until phase 5 item 03 fills it in).
         onOutput: (sessionId, message) => recordSessionOutput(store, sessionId, message),
         // The owner's pause refuses every start and resume first (it never stops a running session).
@@ -585,13 +588,15 @@ export async function startKernel(options: KernelOptions = {}, deps: KernelDeps 
         // write tools: the agent's `github: write` grant, read by the same reader as above; none for no agent or a throw): it only narrows.
         // An MCP connector's proxy tools are built per launch from the agent's per-tool grant and the connector's stored tool list;
         // the filter keeps only the granted ones, and the pre-hold check below still sees only the contributed tools.
-        mcpServers: ({ sessionId, agent, connectors }) => {
+        mcpServers: ({ sessionId, agent, connectors, only }) => {
           const grants = mcpGrantsOf(agent);
           return {
             [KERNEL_MCP_SERVER_NAME]: createKernelMcpServer(
               { store, sessions: manager, sessionId, now, ...githubOf },
-              toolsForConnectors([...contributions.tools, ...proxyToolsOf(store, grants)], connectors, writeGrantOf(dataDir, agent), grants),
+              // D199: a card's check records through two tools no contribution holds, so no other session is ever offered them.
+              toolsForConnectors([...contributions.tools, ...proxyToolsOf(store, grants), ...(only === undefined ? [] : CARD_CHECK_TOOLS)], connectors, writeGrantOf(dataDir, agent), grants),
               toolCatalogue,
+              only,
             ),
           };
         },
@@ -616,6 +621,8 @@ export async function startKernel(options: KernelOptions = {}, deps: KernelDeps 
     setMachineHealthSource(healthWatchSource(HEALTH_SAMPLER, store, () => manager.loomwrightStatus()));
     // 28o: no session is live yet, so a question card still pending from before this start can never be answered.
     withdrawOwnerQuestions(store, null, "kernel_start", now().toISOString());
+    // D199: a check of a question card that a stopped kernel left running is closed, and its session never resumed.
+    recoverCardChecks(store, now());
     // S1, invariant 2: a card delivery a stopped kernel claimed and never finished is finished now (in the background:
     // it runs Loomwright's lane commands, and never throws).
     void recoverCardDeliveries(store, { installOf: (id) => installOfSession(store, id), envOf: (id) => manager.laneCommandEnv(id), now });
@@ -634,11 +641,11 @@ export async function startKernel(options: KernelOptions = {}, deps: KernelDeps 
       // use the manager's lane command env and stop.
       runAuthProviderId: () => manager.runAuthProviderId,
       lanes: { laneCommandEnv: (id) => manager.laneCommandEnv(id), stopSession: (id, options) => manager.stopSession(id, options ?? {}) },
-      // Wright's own model and permission mode (the owner's settings), read at each cockpit command start.
+      // Wright's own model, effort and permission mode (the owner's settings), read at each cockpit command start.
       wrightSettings: () => {
         try {
           const r = readAgentSettings(dataDir, WRIGHT_ID);
-          return r.ok ? { model: r.settings.model, permissionMode: r.settings.permissionMode } : undefined;
+          return r.ok ? { model: r.settings.model, effort: r.settings.effort, permissionMode: r.settings.permissionMode } : undefined;
         } catch {
           return undefined;
         }
