@@ -1737,6 +1737,34 @@ describe("a session of an agent granted MCP tools (AC2, AC3, AC9, AC10)", () => 
     for (const id of ["wright", "scout"]) expect(mcpToolGrantsFor(dataDir)(id)).not.toHaveProperty("jira");
   });
 
+  it("D205: an expired sign-in keeps every tick (Wright, active, off and archived members): nobody can use the service until the owner signs in again, then the same ticks work", async () => {
+    for (const id of ["scout", "resting", "retired"]) create(id);
+    for (const id of ["wright", "scout", "resting", "retired"]) expect((await setConnectors(id, "jira:search_issues")).status).toBe(200);
+    kernel.store.prepare("UPDATE agents SET status = 'off' WHERE id IN ('resting', 'retired')").run();
+    kernel.store.prepare("UPDATE agents SET archived_at = ? WHERE id = 'retired'").run(T0);
+    const all = ["wright", "scout", "resting", "retired"];
+    const files = () => all.map((id) => readFileSync(settingsFile(id), "utf8"));
+    const before = files();
+    // The server refuses the renewal for good: the real path to `expired`, not a hand-set row.
+    r.f.refreshMode = "invalid_grant";
+    kernel.store.prepare("UPDATE mcp_connections SET token_expiry = ? WHERE kind = 'jira'").run(new Date(env.now().getTime() + 1_000).toISOString());
+    await r.connector.refreshDue(kernel.store, env.now());
+    expect(mcpRow(kernel.store, "jira")?.status).toBe("expired");
+    expect(files()).toEqual(before);
+    for (const id of ["wright", "scout"]) expect(mcpNames((await start(id, OWN)).listed), id).toEqual([]);
+    // Signing in again: no file changed, and the ticks work as before.
+    r.f.refreshMode = "ok";
+    const opened = await r.connector.connect(kernel.store, "jira", env.now);
+    if (!opened.ok) throw new Error(opened.error);
+    await r.f.browse(opened.authorize_url);
+    expect((await opened.done).ok).toBe(true);
+    expect(files()).toEqual(before);
+    for (const id of ["wright", "scout"]) {
+      const s = await start(id, OWN);
+      expect((await gate(s.call, READ_FULL, { arguments_json: "{}" })).permissionDecision, id).toBe("allow");
+    }
+  });
+
   it("D205: a settings file Disconnect can't read is left as it is and named; the service is still disconnected", async () => {
     create("scout");
     writeFileSync(settingsFile("scout"), "not json");
