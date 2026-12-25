@@ -469,6 +469,9 @@ function QuestionSettings({ api, workspace, pollMs, polled }: Pick<TabProps, "ap
                 <strong>Choices that throw work away</strong>, where Loomwright marks them yours
               </li>
               <li>
+                <strong>Any question about a lane you stopped</strong>
+              </li>
+              <li>
                 <strong>Any question you hold</strong>
                 {" with “Leave for me”"}
               </li>

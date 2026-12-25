@@ -471,7 +471,7 @@ describe("Settings, who answers a run's questions (D65, D203)", () => {
     expect(screen.queryByTestId("loomwright-settings-questions-save")).toBeNull();
     fireEvent.click(pick("all"));
     const yours = screen.getByTestId("loomwright-settings-still-yours").textContent ?? "";
-    for (const words of ["Approvals: pushing, opening a PR", "Risky questions, and ones that leave the plan", "Choices that throw work away", "“Leave for me”"]) expect(yours).toContain(words);
+    for (const words of ["Approvals: pushing, opening a PR", "Risky questions, and ones that leave the plan", "Choices that throw work away", "Any question about a lane you stopped", "“Leave for me”"]) expect(yours).toContain(words);
     expect(screen.queryByTestId("loomwright-settings-kind")).toBeNull();
     expect(screen.getByTestId("loomwright-settings-kinds-kept").textContent).toBe("Your 1 ticked kind is kept for when you switch this off.");
     fireEvent.click(screen.getByTestId("loomwright-settings-questions-save"));
