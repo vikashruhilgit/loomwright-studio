@@ -137,7 +137,7 @@ describe("a card that mirrors a lane's question (S1)", () => {
     expect(JSON.parse(answers[0]?.input ?? "null")).toEqual({ answers: { "0": "Keep parked" }, note: NOTE });
     expect(laneAnswered()[0]).toMatchObject({ by: "owner", client: "app", label: "Keep parked", note: NOTE });
     expect(laneAnswered()[0]).not.toHaveProperty("approval_id");
-    answer(id, "Waive this step");
+    answer(id, "Waive this step", NOTE);
     // The lane's question is gone from the inbox; the notified record is what ties the card to it.
     store
       .prepare("INSERT INTO events (at, kind, actor, task_id, session_id, payload_json) VALUES (?, 'lane_question_notified', 'kernel', NULL, ?, ?)")

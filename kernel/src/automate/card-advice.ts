@@ -47,7 +47,7 @@ import { STOPS_WORK } from "../approvals/standing-answers.js";
 import { defineTool } from "../features/contribution.js";
 import type { ContributedTool, DueWorkFn } from "../features/contribution.js";
 import { KERNEL_TOOL_PREFIX } from "../features/catalogue.js";
-import { isFixSelected, numbersOnlyNote, picksFindings } from "../loomwright/answer-picks.js";
+import { answerNeeds, isFixSelected, isWaiver, numbersOnlyNote, picksFindings, waiverNeedsNote } from "../loomwright/answer-picks.js";
 import { DISMISS_HEADER, flaggedFindings, leftUnfixed } from "../loomwright/dismiss-guard.js";
 import type { FlaggedFinding } from "../loomwright/dismiss-guard.js";
 import { dismissedFindings } from "../loomwright/dismiss-introduced.js";
@@ -63,7 +63,7 @@ import type { OwnerQuestion } from "../sessions/owner-question.js";
 import type { Store } from "../store/index.js";
 import { laneTwinOf } from "./lane-twin.js";
 import { OWNER_WORDING_RULE, plainWordsProblem, sentencesOf } from "./owner-words.js";
-import { ESCALATED_EVENT, QUESTION_NOTICE_DEFER_MS, answerNeeds, cardIntroduced, kindRefusal, laneParts, laneQuestionKind, questionSettings, runContextOf } from "./question-routing.js";
+import { ESCALATED_EVENT, QUESTION_NOTICE_DEFER_MS, cardIntroduced, kindRefusal, laneParts, laneQuestionKind, questionSettings, runContextOf } from "./question-routing.js";
 
 export { CARD_ADVICE_EVENT };
 
@@ -326,10 +326,19 @@ export function lineProblem(what: string, text: string, max: number, sentences: 
   return plain === undefined ? undefined : `${what} is not in plain words: ${plain}. Say what it means for the owner instead`;
 }
 
+/** What a recommended waiver's note is, for the session that writes it. */
+const WAIVER_NOTE_ASK = "one or two plain sentences, in the owner's voice, on why this step can wait until after the merge. The owner reads and edits it before anything is sent";
+
+/** The prompt lines for the options of `q` that need a note if recommended (an AUT-WAIVE waiver). Pure. */
+export function waiverNoteLines(q: OwnerQuestion): string[] {
+  return q.options.filter((o) => isWaiver(q.header, o.label)).map((o) => `If you recommend it, ${JSON.stringify(o.label)} needs a note: ${WAIVER_NOTE_ASK}.`);
+}
+
 /**
  * A recommended answer to question `q` (the card's `i`th), checked: one of its own options exactly, with a plain note,
  * or for an AUT-DISMISS "Fix selected" the numbers of findings the question lists. A note of stray numbers is left out
- * (`dropped` says so, for the caller's session) or, on an AUT-DISMISS question, refused (D200). Pure.
+ * (`dropped` says so, for the caller's session) or, on an AUT-DISMISS question, refused (D200). A waiver needs a note in
+ * words, which the owner reads and edits before sending it (D215). Pure.
  */
 export function checkedPick(
   q: OwnerQuestion,
@@ -349,6 +358,7 @@ export function checkedPick(
     if (unknown.length > 0) return bad("needs_findings", `the question lists findings ${drafts.join(", ")}; ${unknown.join(", ")} is not one of them`);
     return { ok: true, pick: { label: rec.label, note: named.join(", "), findings: named } };
   }
+  if (waiverNeedsNote(q.header, rec.label, note)) return bad("needs_note", `"${rec.label}" needs a note: ${WAIVER_NOTE_ASK}`);
   if (strayNumbers(q.header, rec.label, note)) {
     if (q.header.trim() === DISMISS_HEADER) return bad("findings_not_asked", `"${rec.label}" takes no finding numbers: recommend the "Fix selected" option if you mean only those, or leave the note out`);
     return { ok: true, pick: { label: rec.label }, dropped: `the note ${JSON.stringify(note)} on "${rec.label}" was left out: that option takes no numbers, and the note goes to the run as the owner's own words` };
@@ -544,6 +554,7 @@ export function adviseWakeText(store: Store, c: HeldCard, project: CardProject, 
       fence(`${c.questions.length === 1 ? "" : `Question ${i + 1}, `}${q.header}: ${q.question}\nOptions: ${q.options.map((o) => (o.description === "" ? o.label : `${o.label} (${o.description})`)).join(" | ")}`),
       `${c.questions.length === 1 ? "The" : `Question ${i + 1}'s`} option labels, to copy exactly: ${q.options.map((o) => JSON.stringify(o.label)).join(", ")}.`,
       ...q.options.filter((o) => picksFindings(q.header, o.label)).map((o) => `If you recommend it, ${JSON.stringify(o.label)} needs a note of the finding numbers to fix and nothing else, for example "1, 2". No other option takes numbers.`),
+      ...waiverNoteLines(q),
       ...(loomwrightPick(q) === undefined ? [] : [`Loomwright marks ${JSON.stringify(loomwrightPick(q))} as its recommendation.`]),
       ...((flagged.get(i) ?? []).length === 0
         ? []

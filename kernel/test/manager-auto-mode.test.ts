@@ -14,7 +14,6 @@ import {
   LOOMWRIGHT_STATE_ROOT,
   POST_MERGE_TASK_KIND,
   answerLaneQuestion,
-  answerNeeds,
   answerRunQuestion,
   escalateRunQuestion,
   openPostMergeFollowUps,
@@ -28,6 +27,7 @@ import { resetRunFileSweep, wakeManagersOnRunEvents } from "../src/automate/run-
 import { AUTOMATE_RUN_KEY } from "../src/automate/run-sessions.js";
 import type { ContributedRouteRequest } from "../src/features/contribution.js";
 import { notifyLaneQuestions } from "../src/loomwright/lane-view.js";
+import { answerNeeds } from "../src/loomwright/answer-picks.js";
 import { lanesRootOf } from "../src/loomwright/lanes.js";
 import type { ScriptRun } from "../src/loomwright/lanes.js";
 import { resolvedPath } from "../src/protected-paths.js";

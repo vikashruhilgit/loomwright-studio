@@ -12,7 +12,7 @@
 // shown as text. This module imports nothing that loads the Agent SDK, so the `studio` CLI and the approvals store
 // can use it.
 
-import { FIX_SELECTED_LABEL, checkFindings, findingsNote, numbersOnlyNote, picksFindings } from "../loomwright/answer-picks.js";
+import { FIX_SELECTED_LABEL, checkFindings, findingsNote, numbersOnlyNote, picksFindings, waiverNeedsNote, waiverNoteMessage } from "../loomwright/answer-picks.js";
 
 /** The SDK tool a run asks the owner with. */
 export const OWNER_QUESTION_TOOL = "AskUserQuestion";
@@ -156,7 +156,7 @@ export function ownerQuestionsOf(payload: unknown): readonly OwnerQuestion[] | u
  * D152: `findings` is optional, per question the draft numbers an AUT-DISMISS "Fix selected on this PR" pick fixes
  * (`../loomwright/answer-picks.ts`). Such a pick needs them, given here or as a note of numbers alone (Loomwright's own
  * form), and its note becomes exactly those numbers, which is what Loomwright reads them from. Findings on any other
- * question, or beside a note of other words, are refused.
+ * question, or beside a note of other words, are refused. An AUT-WAIVE waiver with no note is refused too (D215).
  */
 export function checkOwnerAnswers(questions: readonly OwnerQuestion[], answers: unknown, notes: unknown, other?: unknown, findings?: unknown): OwnerAnswers | { readonly error: string } {
   if (!isRecord(answers)) return { error: "answers must be an object of question text to the chosen option" };
@@ -217,6 +217,10 @@ export function checkOwnerAnswers(questions: readonly OwnerQuestion[], answers: 
     const checked = checkFindings(q.question, given, note);
     if ("error" in checked) return { error: checked.message };
     kept[q.question] = findingsNote(checked.findings);
+  }
+  for (const q of questions) {
+    const label = out[q.question] ?? "";
+    if (typed[q.question] === undefined && waiverNeedsNote(q.header, label, kept[q.question])) return { error: waiverNoteMessage(label) };
   }
   return Object.keys(kept).length === 0 ? { answers: out, ...withOther } : { answers: out, notes: kept, ...withOther };
 }

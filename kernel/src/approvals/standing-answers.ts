@@ -47,9 +47,9 @@ import { ownerQuestionsOf } from "../sessions/owner-question.js";
 import type { OwnerQuestion } from "../sessions/owner-question.js";
 import type { Store } from "../store/index.js";
 import { laneTwinOf } from "../automate/lane-twin.js";
-import { LANE_NO_HEADER, RUN_STOP_QUESTION, answerNeeds, cardIntroduced, dismissLeftUnfixed, workspaceOfLaunch } from "../automate/question-routing.js";
+import { LANE_NO_HEADER, RUN_STOP_QUESTION, cardIntroduced, dismissLeftUnfixed, workspaceOfLaunch } from "../automate/question-routing.js";
 import { runLaunchOf } from "../automate/run-sessions.js";
-import { picksFindings } from "../loomwright/answer-picks.js";
+import { answerNeeds, picksFindings } from "../loomwright/answer-picks.js";
 
 export const STANDING_ANSWER_SET_EVENT = "standing_answer_set";
 export const STANDING_ANSWER_REVOKED_EVENT = "standing_answer_revoked";

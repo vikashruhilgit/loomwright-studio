@@ -50,7 +50,7 @@ import { AdmissionRefusedError } from "../sessions/types.js";
 import type { StopSessionOptions } from "../sessions/manager.js";
 import type { SessionHandle, SessionStatus, StartSessionParams, ToolPolicy } from "../sessions/types.js";
 import type { Store } from "../store/index.js";
-import { MAX_ADVICE_NOTE, MAX_ADVICE_OPTIONS, MAX_ADVICE_QUESTIONS, MAX_OPTION_LINE, cardProject, checkedPick, evidenceLines, flaggedOf, lineProblem, managerMayAnswer, oneClickOf, pendingQuestionCards } from "../automate/card-advice.js";
+import { MAX_ADVICE_NOTE, MAX_ADVICE_OPTIONS, MAX_ADVICE_QUESTIONS, MAX_OPTION_LINE, cardProject, checkedPick, evidenceLines, flaggedOf, lineProblem, managerMayAnswer, oneClickOf, pendingQuestionCards, waiverNoteLines } from "../automate/card-advice.js";
 import type { CardProject, HeldCard } from "../automate/card-advice.js";
 import { laneCardOfTwin } from "../automate/lane-twin.js";
 import { projectReadScope } from "../automate/manager-reads.js";
@@ -282,6 +282,7 @@ export function cardCheckPrompt(store: Store, c: HeldCard, project: CardProject,
     ...c.questions.flatMap((q, i) => [
       fenced("QUESTION", `${many ? `Question ${i + 1}, ` : ""}${q.header}: ${q.question}\nOptions: ${q.options.map((o) => (o.description === "" ? o.label : `${o.label} (${o.description})`)).join(" | ")}`, id),
       `${many ? `Question ${i + 1}'s` : "The"} option labels, to copy exactly: ${q.options.map((o) => JSON.stringify(o.label)).join(", ")}.`,
+      ...waiverNoteLines(q),
       ...((flagged.get(i) ?? []).length === 0 ? [] : [`Finding ${(flagged.get(i) ?? []).map((f) => f.finding ?? "?").join(", ")} is the owner's to rule on. If your pick leaves one unfixed, say so by its number in why.`]),
     ]),
     `Where to read (absolute paths, read only): ${evidenceLines(store, project, c).join("; ")}.${repo === undefined ? "" : ` For pull requests, use the GitHub pull request tools with repo ${JSON.stringify(repo)}.`} You can't run tests or commands.`,

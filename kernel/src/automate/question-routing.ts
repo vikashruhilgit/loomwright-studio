@@ -60,7 +60,7 @@ import { KERNEL_TOOL_PREFIX } from "../features/catalogue.js";
 import { defineTool } from "../features/contribution.js";
 import type { ContributedTool } from "../features/contribution.js";
 import { catalogLabel, labelsMatch, offeredLabel, ownerOnlyPick, pickRefusal, policyAnswerable, readGateCatalog } from "../loomwright/gate-catalog.js";
-import { FIX_SELECTED_LABEL, MAX_FINDINGS, checkFindings, findingsNote, joinPicks, picksFindings, pickOptions } from "../loomwright/answer-picks.js";
+import { FIX_SELECTED_LABEL, MAX_FINDINGS, answerNeeds, checkFindings, findingsNote, joinPicks, picksFindings, pickOptions } from "../loomwright/answer-picks.js";
 import type { CatalogRead } from "../loomwright/gate-catalog.js";
 import { requestEscalationCard } from "./escalation-card.js";
 import { prsAskedOf, settledPrsMessage, settledPrsOf, trackedSettledPrsOf } from "./escalation-prs.js";
@@ -523,16 +523,6 @@ export interface AnswerInput {
  */
 function noteFor(input: { readonly note?: string; readonly reason?: string }): string | undefined {
   return [input.note, input.reason].map((t) => t?.trim() ?? "").find((t) => t !== "");
-}
-
-/** D65: the words that make an answer need a reason (abandon, delete, dismiss, waive, in any form). */
-const NEEDS_REASON = /\b(abandon|delet|dismiss|waiv)/i;
-/** D65: a waive, which also needs its post-merge validation. */
-const IS_WAIVE = /\bwaiv/i;
-
-/** D65: what an answer's text (the chosen option, or a stop answer) needs beyond its citation. Pure. */
-export function answerNeeds(text: string): { readonly reason: boolean; readonly validation: boolean } {
-  return { reason: NEEDS_REASON.test(text), validation: IS_WAIVE.test(text) };
 }
 
 interface AnswerExtras {

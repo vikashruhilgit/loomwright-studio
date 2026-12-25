@@ -14,7 +14,7 @@
 // A question with several parts (S10) is one card: one choice per part, one Submit that sends every part together.
 // Everything read from Loomwright renders as React text only; PR links only for github.com URLs, opened in the browser
 // through the allowlisted `openExternal` channel (S11: the window itself opens no new window).
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
 import type { LaneAnswerResponse, LaneQuestion, LaneQuestionPart, LaneRunView, ScopeHoldView, StudioBridge } from "../../api/contract";
 import { Badge } from "../../components/Badge/Badge";
 import { Button } from "../../components/Button/Button";
@@ -27,6 +27,7 @@ import { answerLane, readLanes, replyProblem, usePolledRead } from "./cockpit-ap
 import { Note } from "./parts";
 import { waitingSentence } from "../approvals/delivery";
 import { pendingLaneCards } from "../approvals/LaneQuestionAnswer";
+import { WAIVER_NOTE_LABEL, WAIVER_NOTE_WHY, hasWords, isWaiver } from "../approvals/waiver";
 import { useResource } from "../../store/react";
 import { lanesLink } from "./route";
 import { CopyButton } from "../../components/CopyValue/CopyValue";
@@ -112,7 +113,8 @@ export function HeldAnswerLine({ lane, held }: { readonly lane: string; readonly
 /**
  * One pending lane question with its options as buttons: the one answer path (the Queue tab and the Lanes page).
  * S2: an optional note, typed before an option is chosen, goes with the answer to Loomwright's `lane-answer`, which
- * records it word for word and gives it to the lane (an AUT-WAIVE records it as the waiver's words).
+ * records it word for word and gives it to the lane. An AUT-WAIVE waiver needs it (D215): without one the first press
+ * asks for it, and the waiver's button stays off until it has words.
  */
 export function QuestionRow(props: { readonly api: StudioBridge; readonly workspace: number; readonly parentRunId: string; readonly q: LaneQuestion; readonly onAnswered: () => void }) {
   const { q } = props;
@@ -134,7 +136,14 @@ function OnePartQuestionRow({ api, workspace, parentRunId, q, onAnswered }: { re
   const [busy, setBusy] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [note, setNote] = useDraft(`lane-answer:${parentRunId}:${q.lane}:${q.tool_use_id}:note`, "");
+  const [waiving, setWaiving] = useState(false);
+  const noteBox = useRef<HTMLSpanElement>(null);
   const answer = async (label: string): Promise<void> => {
+    if (isWaiver(q.header, label) && !hasWords(note)) {
+      setWaiving(true);
+      noteBox.current?.querySelector("input")?.focus();
+      return;
+    }
     setBusy(label);
     setProblem(null);
     const reply = await answerLane(api, workspace, { parent_run_id: parentRunId, lane: q.lane, tool_use_id: q.tool_use_id, label, ...(note.trim() === "" ? {} : { note }) });
@@ -154,10 +163,11 @@ function OnePartQuestionRow({ api, workspace, parentRunId, q, onAnswered }: { re
       {isOptoutGate(q.header) ? <OptoutOwnerLine /> : null}
       <span className="loomwright-start">
         {q.options.length === 0 ? null : (
-          <span className="loomwright-lane-note">
+          <span className="loomwright-lane-note" ref={noteBox}>
             <TextField
-              label="Note (optional)"
-              hint="Goes to the lane with the option you choose, word for word."
+              label={waiving ? WAIVER_NOTE_LABEL : "Note (optional)"}
+              hint={waiving ? WAIVER_NOTE_WHY : "Goes to the lane with the option you choose, word for word."}
+              required={waiving}
               maxLength={LANE_NOTE_MAX}
               value={note}
               disabled={busy !== null}
@@ -167,8 +177,8 @@ function OnePartQuestionRow({ api, workspace, parentRunId, q, onAnswered }: { re
           </span>
         )}
         {q.options.map((label) => (
-          <Button key={label} size="row" variant="secondary" loading={busy === label} disabled={busy !== null} onClick={() => void answer(label)} data-testid="loomwright-lane-answer">
-            {safe(label)}
+          <Button key={label} size="row" variant="secondary" loading={busy === label} disabled={busy !== null || (waiving && isWaiver(q.header, label) && !hasWords(note))} onClick={() => void answer(label)} data-testid="loomwright-lane-answer">
+            {waiving && isWaiver(q.header, label) ? `Send: ${safe(label)}` : safe(label)}
           </Button>
         ))}
         {q.options.length === 0 ? <span className="loomwright-quiet">No options can be read; answer it with Loomwright.</span> : null}
@@ -197,7 +207,9 @@ function PartsQuestionRow({ api, workspace, parentRunId, q, parts, onAnswered }:
   const chosen = parts.map((_, i) => picks[i]);
   const answerable = parts.every((p) => p.options.length > 0);
   const labels = chosen.filter((c): c is string => c !== undefined);
-  const complete = labels.length === parts.length;
+  const waiving = parts.some((p, i) => isWaiver(p.header, chosen[i] ?? ""));
+  const noteMissing = waiving && !hasWords(note);
+  const complete = labels.length === parts.length && !noteMissing;
   const submit = async (): Promise<void> => {
     if (!complete) return;
     setBusy(true);
@@ -239,8 +251,9 @@ function PartsQuestionRow({ api, workspace, parentRunId, q, parts, onAnswered }:
         {answerable ? (
           <span className="loomwright-lane-note">
             <TextField
-              label="Note (optional)"
-              hint="Goes to the lane with your answers, word for word."
+              label={waiving ? WAIVER_NOTE_LABEL : "Note (optional)"}
+              hint={waiving ? WAIVER_NOTE_WHY : "Goes to the lane with your answers, word for word."}
+              required={waiving}
               maxLength={LANE_NOTE_MAX}
               value={note}
               disabled={busy}
@@ -256,7 +269,7 @@ function PartsQuestionRow({ api, workspace, parentRunId, q, parts, onAnswered }:
         ) : (
           <span className="loomwright-quiet">Some parts have no options Studio can read; answer it with Loomwright.</span>
         )}
-        {answerable && !complete ? <span className="loomwright-quiet">{`Choose one option for each of the ${parts.length} parts, then Submit.`}</span> : null}
+        {answerable && labels.length < parts.length ? <span className="loomwright-quiet">{`Choose one option for each of the ${parts.length} parts, then Submit.`}</span> : null}
         {problem === null ? null : (
           <span className="loomwright-problem" role="alert">
             {problem}

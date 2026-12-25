@@ -26,6 +26,7 @@ import {
 import { BIDI_AND_SEPARATORS, CONTROLS } from "./printable";
 import { GITHUB_PR_COMMITS_CAP, INTRODUCED_FIELD } from "./introduced";
 import { DISMISS_HEADER, dismissDrafts, isFixSelected } from "./dismiss";
+import { WAIVE_HEADER } from "./waiver";
 import type { Approval } from "../../api/contract";
 
 // The kernel's files are read from disk (`process.getBuiltinModule`: the
@@ -65,6 +66,16 @@ function approval(overrides: Partial<Approval> = {}): Approval {
 }
 
 describe("the kernel mirror", () => {
+  it("D215: a waiver, and a note with words in it, are read as the kernel reads them", () => {
+    const kernelPicks = nodeFs.readFileSync(`${KERNEL}/loomwright/answer-picks.ts`, "utf8");
+    const appWaiver = nodeFs.readFileSync(`${here}/waiver.ts`, "utf8");
+    expect(/export const WAIVE_HEADER = "([^"]+)";/.exec(kernelPicks)?.[1]).toBe(WAIVE_HEADER);
+    expect(kernelPicks).toContain("const IS_WAIVE = /\\bwaiv/i;");
+    expect(kernelPicks).toContain("header?.trim() === WAIVE_HEADER && answerNeeds(label).validation");
+    expect(appWaiver).toContain("header?.trim() === WAIVE_HEADER && /\\bwaiv/i.test(label)");
+    for (const source of [kernelPicks, appWaiver]) expect(source).toContain('/\\p{L}/u.test(note ?? "")');
+  });
+
   it("D152: the AUT-DISMISS draft list is read as the kernel reads it, and Fix selected is the kernel's label", () => {
     const kernelPicks = nodeFs.readFileSync(`${KERNEL}/loomwright/answer-picks.ts`, "utf8");
     for (const line of ["const re = /(?:^|[\\s;:])(\\d{1,3})\\.\\s+\"/g;", "if (n !== marks.length + 1) continue;", "const draft = seg.search(/\"\\s+[—–-]+\\s+draft\\s/);"]) {

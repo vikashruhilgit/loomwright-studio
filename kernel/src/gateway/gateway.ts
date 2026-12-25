@@ -658,7 +658,7 @@ function sendQuestion(store: Store, reg: Registration, channel: string, row: Mes
   if (v !== draft.v) return [ack("Your answers changed: check them and send again."), ...rerenders(store, card, [{ row }], now)];
   const id = Number(card.ref.slice("approval:".length));
   if (draft.declined === true) return decide(channel, card, { id, decision: "deny" }, ack, row);
-  if (!draftComplete(card, draft)) return [ack("Answer every question first.")];
+  if (!draftComplete(card, draft)) return [ack("Answer every question first, and add a note to a waiver.")];
   const answers: Record<string, string | string[]> = {};
   const other: Record<string, string> = {};
   const notes: Record<string, string> = {};
