@@ -607,6 +607,7 @@ export const START_REASON_LABELS: Readonly<Record<string, { readonly name: strin
   coordinator_wake: { name: "Coordinator wakes", note: "The kernel woke a run's coordinator for a lane event, a step's end, the watchdog or a refill" },
   manager_check: { name: "Manager checks", note: "A Manager's look after a run session ended, or at a question, card or run state" },
   message: { name: "Crew messages", note: "A message from one session or crew member to another" },
+  owner_help: { name: "Help me decide", note: "Checks you asked for on a question card" },
   other: { name: "Other", note: "Anything else the kernel started" },
   unknown: { name: "Not recorded", note: "Sessions from before Studio recorded why a session started" },
 });

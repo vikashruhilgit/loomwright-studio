@@ -328,7 +328,7 @@ describe("the per-call deadline", () => {
     expect(await conn.request({ method: "GET", path: "/automate/paused-runs" })).toEqual({ ok: false, status: 0, connection: { state: "unreachable", reason: "timeout" } });
     expect(await conn.request({ method: "GET", path: "/health" })).toEqual({ ok: true, status: 200, body: { runs: [] } });
     // The health reads too: the first one waits for machine-health.sh (measured 10 s to 13 s at load 15 to 20 on 12 CPUs).
-    expect(SLOW_READ_ROUTES).toEqual(new Set(["GET /loomwright/workspaces/:id/lanes", "GET /loomwright/workspaces/:id/lanes/:run_id", "GET /health", "GET /health/summary"]));
+    expect(SLOW_READ_ROUTES).toEqual(new Set(["GET /loomwright/workspaces/:id/lanes", "GET /loomwright/workspaces/:id/lanes/:run_id", "GET /health", "GET /health/summary", "GET /detect/sign-ins", "POST /detect/sign-ins/refresh"]));
     // Above the worst lane-page read measured on the live kernel (48 s at load 78 on 12 CPUs).
     expect(SLOW_READ_TIMEOUT_MS).toBeGreaterThan(48_000);
   });

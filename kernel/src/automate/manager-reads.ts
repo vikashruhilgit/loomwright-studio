@@ -43,3 +43,13 @@ export function managerReadScope(store: Store, agent: string, memoryDir: string)
   roots.add(resolve(memoryDir));
   return Object.freeze({ roots: Object.freeze([...roots]), repos: Object.freeze([...repos]) });
 }
+
+/**
+ * D199: what the check of one question card reads: its project's checkout, that checkout's lane folders and its repo.
+ * Narrower than a Manager's: no other project, no agent's memory, and no Loomwright host state.
+ */
+export function projectReadScope(store: Store, workspaceId: number): ReadScope {
+  const w = store.prepare<[number], { path: string; repo: string | null }>("SELECT path, repo FROM saved_workspaces WHERE id = ?").get(workspaceId);
+  if (w === undefined) return NO_READS;
+  return Object.freeze({ roots: Object.freeze([resolve(w.path), lanesFolderOf(w.path)]), repos: Object.freeze(w.repo === null || w.repo === "" ? [] : [w.repo]) });
+}

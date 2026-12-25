@@ -35,14 +35,32 @@ export function modelOptions(models: readonly DetectedModel[]): readonly PickOpt
   return models.map((m) => ({ value: m.value, label: m.display_name === m.value || m.display_name === "" ? m.value : `${m.display_name} · ${m.value}`, ...(m.description === "" ? {} : { title: m.description }) }));
 }
 
+/** Every effort level there is, lowest first (the kernel's `EFFORT_LEVELS`): it refuses any other word. */
+export const EFFORT_LEVELS: readonly string[] = Object.freeze(["low", "medium", "high", "xhigh", "max"]);
+
+const listedModel = (models: readonly DetectedModel[], model: string): DetectedModel | undefined => models.find((m) => m.value === model || m.resolved === model);
+
 /**
- * The effort levels to offer for `model`: that model's own when it is listed, else every level any listed model has
- * (the model was typed by hand, so Studio can't say which apply). Empty: the plain field.
+ * The effort levels to offer for `model`: that model's own when it is listed (none, for a model that takes none), else
+ * every level (the model was typed by hand or no list was read, so Studio can't say which apply).
  */
 export function effortOptions(models: readonly DetectedModel[], model: string): readonly PickOption[] {
-  const own = models.find((m) => m.value === model || m.resolved === model);
-  const levels = own !== undefined ? own.effort : [...new Set(models.flatMap((m) => m.effort))];
-  return levels.map((e) => ({ value: e, label: e }));
+  return (listedModel(models, model)?.effort ?? EFFORT_LEVELS).map((e) => ({ value: e, label: e }));
+}
+
+/**
+ * What the saved `effort` does on `model` when it does anything but apply (D197): not used, with the reason, or that
+ * Studio can't check. `null` effort: the model's default. `undefined`: it applies as shown, or no list was read.
+ */
+export function effortNote(models: readonly DetectedModel[], model: string | null, effort: string | null): string | undefined {
+  if (effort === null) return "the model's default";
+  if (!EFFORT_LEVELS.includes(effort)) return `not used: the levels are ${EFFORT_LEVELS.join(", ")}`;
+  if (models.length === 0 || model === null) return undefined;
+  const own = listedModel(models, model);
+  if (own === undefined) return `can't check it: ${model} isn't in this Mac's model list`;
+  if (own.effort.includes(effort)) return undefined;
+  const name = own.display_name === "" ? own.value : own.display_name;
+  return own.effort.length === 0 ? `not used: ${name} takes no effort level` : `not used: ${name} takes ${own.effort.join(", ")}`;
 }
 
 /** `GET /detect` once on mount: the models to offer, `undefined` until it answers. A refusal or a thrown call reads as none. */
@@ -160,6 +178,46 @@ export function PickField({ label, value, onChange, options, blank, extra = [], 
         />
       ) : null}
     </div>
+  );
+}
+
+export interface EffortFieldProps {
+  readonly label: string;
+  readonly value: string;
+  readonly onChange: (value: string) => void;
+  readonly models: readonly DetectedModel[];
+  /** The model the level is for: a listed one narrows the levels to its own. */
+  readonly model: string;
+  readonly blank: string;
+  readonly extra?: readonly PickOption[];
+  readonly hint?: string;
+  readonly testId?: string;
+}
+
+/**
+ * The effort levels `model` takes, as a plain select: no Other…, since the kernel refuses any other word. A listed
+ * model that takes none turns the field off and says so.
+ */
+export function EffortField({ label, value, onChange, models, model, blank, extra = [], hint, testId }: EffortFieldProps) {
+  const options = effortOptions(models, model);
+  const offered = [...extra, ...options];
+  const name = listedModel(models, model)?.display_name;
+  return (
+    <SelectField
+      label={label}
+      hint={options.length === 0 ? `${name || model} takes no effort level` : hint}
+      value={offered.some((o) => o.value === value) ? value : ""}
+      disabled={offered.length === 0}
+      onChange={(e) => onChange(e.target.value)}
+      data-testid={testId}
+    >
+      <option value="">{blank}</option>
+      {offered.map((o) => (
+        <option key={o.value} value={o.value}>
+          {o.label}
+        </option>
+      ))}
+    </SelectField>
   );
 }
 

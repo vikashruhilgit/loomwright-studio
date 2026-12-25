@@ -17,7 +17,7 @@
 // Contract gaps (no kernel or contract change here; Subtask 2 records them in
 // the evidence README): `RosterEntry` has no role or current task, so a crew
 // member's role is its charter persona from `GET /agents/:id` and the task is
-// its running brain message on a live session (`GET /sessions`); no route reports Wright's effort or delegation
+// its running brain message on a live session (`GET /sessions`); no route reports Wright's delegation
 // depth; and `AgentCard` needs a numeric limit and has no sessions or status
 // slot, so the card is composed here from `CardGrid` and the `card-*` classes.
 import { type KeyboardEvent, type Ref, useCallback, useEffect, useId, useRef, useState } from "react";
@@ -416,7 +416,7 @@ export function TeamView({ api, registry = commandRegistry }: TeamViewProps) {
     if (renameGone) setRenamingId(undefined);
   }, [renameGone]);
 
-  // Wright's effort and delegation depth are known only from this session's set answers. Once the
+  // Wright's delegation depth is known only from this session's set answers. Once the
   // roster says wright.json does not read ok, those answers are dropped: a later file may say otherwise.
   const wright = roster.find(isWright);
   const wrightUnread = wright !== undefined && !settingsRead(wright);

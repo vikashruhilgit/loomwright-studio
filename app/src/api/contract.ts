@@ -102,7 +102,9 @@ export type RouteOrigin =
   | "d166"
   | "d172"
   | "d174"
-  | "d175" | "d193";
+  | "d175"
+  | "d193"
+  | "d201";
 
 export interface ContractRoute {
   readonly method: HttpMethod;
@@ -245,6 +247,8 @@ export const CONTRACT_ROUTES: readonly ContractRoute[] = Object.freeze([
   { method: "PUT", path: "/settings/api-key", origin: "d42" },
   { method: "GET", path: "/detect", origin: "d143" },
   { method: "POST", path: "/detect/refresh", origin: "d143" },
+  { method: "GET", path: "/detect/sign-ins", origin: "d201" },
+  { method: "POST", path: "/detect/sign-ins/refresh", origin: "d201" },
   { method: "GET", path: "/connectors/github/app/upgrade", origin: "p8-item-03" },
   { method: "POST", path: "/connectors/mcp/:kind/connect", origin: "p8-item-06" },
   { method: "POST", path: "/connectors/mcp/:kind/connect/cancel", origin: "p8-item-06" },
@@ -1061,6 +1065,8 @@ export interface RosterEntry {
   readonly created_by: string | null;
   readonly approval_id: number | null;
   readonly model: string | null;
+  /** D197: the saved effort level; null when none is set (or the file does not read ok). Optional: a kernel before D197 sends none, read as not reported. */
+  readonly effort?: string | null;
   readonly settings_error: string | null;
   readonly tokens_today: number;
   readonly tokens_per_day: number | null;
@@ -2088,7 +2094,7 @@ export interface BudgetCapWindowReading {
  * session); the kernel never backfills one. `lane_builds` (D189) is not a start reason: it is the use of a parallel
  * run's lanes, which their coordinator records, so it is work and never counts as the coordinator's.
  */
-export type BudgetStartReason = "owner_chat" | "playbook_trigger" | "run_work" | "lane_builds" | "coordinator_wake" | "manager_check" | "message" | "other" | "unknown";
+export type BudgetStartReason = "owner_chat" | "playbook_trigger" | "run_work" | "lane_builds" | "coordinator_wake" | "manager_check" | "message" | "owner_help" | "other" | "unknown";
 
 /** D160: one start reason's use over a window. `cost_estimate_usd` is an "≈ at API rates" estimate only (D24). */
 export interface BudgetStartReasonRow {
@@ -2584,6 +2590,8 @@ export interface ContractRouteMap {
   "PUT /settings/api-key": Route<NoQuery, ApiKeyBody, ApiKeyResponse>;
   "GET /detect": Route<NoQuery, undefined, DetectResponse>;
   "POST /detect/refresh": Route<NoQuery, undefined, DetectResponse>;
+  "GET /detect/sign-ins": Route<NoQuery, undefined, SignInsResponse>;
+  "POST /detect/sign-ins/refresh": Route<NoQuery, undefined, SignInsResponse>;
   "GET /connectors/github/app/upgrade": Route<NoQuery, undefined, GitHubAppUpgradeResponse>;
   "POST /connectors/mcp/:kind/connect": Route<NoQuery, undefined, McpConnectResponse>;
   "POST /connectors/mcp/:kind/connect/cancel": Route<NoQuery, undefined, GitHubAppSetupCancelResponse>;
@@ -4940,6 +4948,26 @@ export interface DetectResponse {
   readonly models: Readonly<Record<string, DetectedModels>>;
   /** The auth provider this kernel's sessions run on, whose models a picker offers; null when the kernel doesn't say. */
   readonly in_use?: string | null;
+}
+
+/** D201: one AI tool's sign-in, by its own free check. `signed in` never says a Loomwright run can use it. */
+export interface SignInRow {
+  readonly id: string;
+  readonly name: string;
+  /** Null when this Mac could not be read: not the same as not installed. */
+  readonly found: boolean | null;
+  /** Null unless found. `unknown`: it didn't answer in time, or not in words Studio knows. */
+  readonly login: "logged_in" | "not_logged_in" | "unknown" | null;
+  /** Only when the tool says which. */
+  readonly via: "account" | null;
+  /** Null when the list was not read. */
+  readonly models: readonly { readonly id: string; readonly label: string; readonly default: boolean }[] | null;
+}
+
+/** D201: `GET /detect/sign-ins` and `POST /detect/sign-ins/refresh`. Never an account name, an email or a credential. */
+export interface SignInsResponse {
+  readonly checked_at: string;
+  readonly tools: readonly SignInRow[];
 }
 
 /** lq8 (D60): `PUT /settings/runs-auth-provider`: the provider Loomwright's runs use, or `null` for Studio's session provider. */

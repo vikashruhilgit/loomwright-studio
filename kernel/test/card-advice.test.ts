@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createAgent } from "../src/agents/charter-files.js";
-import { CARD_ADVICE_EVENT, shownAdviceOf } from "../src/approvals/advice.js";
+import { CARD_ADVICE_EVENT, recordCardAdvice, shownAdviceOf } from "../src/approvals/advice.js";
 import { kernelHoldApproval } from "../src/approvals/hold.js";
 import { approvalRoutes } from "../src/approvals/routes.js";
 import { approvalView, getApproval, requestApproval } from "../src/approvals/store.js";
@@ -318,6 +318,85 @@ describe("replay of card 276 (lane L7, auto mode)", () => {
   });
 });
 
+// Card 356 (lane L31, SUP-PUBLISH, 2026-12-24; read-only studio.db): advise session 1199 recommended "Push and open PR"
+// with the note "1, 2", copied from the wake's Fix selected example. The question numbers nothing, and the owner's "Use
+// recommended" click sent the note to the lane as the owner's own.
+describe("a note of numbers where the pick takes no finding numbers (card 356)", () => {
+  const ASK_356 =
+    "The feature branch for the run-start config check (part 1 of 3) now holds all 5 steps, merged cleanly. `ci-local --affected` passed 48/48 on the merged branch, and the version check is OK, with a changelog fragment and no bump. Two acceptance checks, V3 and V4, are NOT verified: they need you to run the commands at the end of docs/evidence/config-integrity.md. Main has two newer commits, but neither touches these files. Push the branch and open the PR now? The PR would list V3/V4 under 'Not verified', and the review-and-fix phase follows. It never merges.";
+  const q356: OwnerQuestion = { question: ASK_356, header: "SUP-PUBLISH", multiSelect: false, options: ["Push and open PR", "Hold"].map((label) => ({ label, description: "" })) };
+  const advice356 = (approval_id: number, note?: string) => ({
+    approval_id,
+    summary: "The feature branch passed all automated tests and version checks. Two manual validations need your terminal. Push and open the PR now for review, or hold to complete those validations first.",
+    questions: [
+      {
+        options: [
+          { label: "Push and open PR", says: "Push the branch and open a PR against main with V3 and V4 marked unverified for review." },
+          { label: "Hold", says: "Keep the branch local so you can run the manual validations first." },
+        ],
+        recommended: { label: "Push and open PR", ...(note === undefined ? {} : { note }) },
+      },
+    ],
+    reason: "All automated work is complete and the unverified checks are designed to run separately, so opening the PR now lets review proceed without delay.",
+  });
+
+  /** Card 356's question as a run's card, with its advise wake's session and text. */
+  function card356(): { id: number; session: number; text: string } {
+    const run = Number(store.prepare("INSERT INTO sessions (agent, status, cwd) VALUES (?, 'running', ?)").run(MANAGER, checkout).lastInsertRowid);
+    const payload = { agent: MANAGER, automate_run: { kind: "backlog", checkout, repo: "vikashruhilgit/loomwright", workspace_id: ws, backlog: ".supervisor/requirements/x/_BACKLOG.md" } };
+    const q = Number(store.prepare("INSERT INTO event_queue (kind, payload_json, status) VALUES ('message', ?, 'done')").run(JSON.stringify(payload)).lastInsertRowid);
+    store.prepare("INSERT INTO work_steps (key, status, result_json) VALUES (?, 'done', ?)").run(`event:${q}:automate-run`, JSON.stringify({ session_id: run }));
+    const id = requestApproval(store, { agent: MANAGER, sessionId: run, action: questionAction([q356]), payload: questionPayload([q356]), source: "rail" }, ASKED).id;
+    expect(adviseHeldCards(store, LATER)).toContain(id);
+    const wake = adviseQueue().find((w) => w.source_ref === adviseRef(id))!;
+    const session = Number(store.prepare("INSERT INTO sessions (agent, status, cwd, model) VALUES (?, 'running', ?, ?)").run(MANAGER, store.dataDir, ADVISE_MODEL).lastInsertRowid);
+    store.prepare("INSERT INTO brain_messages (queue_id, agent, source, text, status, session_id) VALUES (?, ?, 'ask', 'advise', 'running', ?)").run(wake.id, MANAGER, session);
+    return { id, session, text: (JSON.parse(wake.payload_json) as { text: string }).text };
+  }
+
+  it.each(["1, 2", '"1, 2"', "#1"])("the note %j is dropped, the wake is told, and the click sends the label alone", (note) => {
+    const { id, session } = card356();
+    const out = recordManagerAdvice(store, session, advice356(id, note), LATER);
+    expect(out).toMatchObject({ ok: true, one_click: "offered" });
+    const shown = shownAdviceOf(store, id)!;
+    expect(shown.questions[0]!.recommended).toEqual({ label: "Push and open PR" });
+    const body = recommendedBody(shown);
+    expect(body).toEqual({ answers: { [ASK_356]: "Push and open PR" } });
+    expect(recommendedClickProblem(store, id, body)).toBeUndefined();
+    expect((out as { dropped_notes?: string[] }).dropped_notes?.[0]).toContain('"Push and open PR"');
+  });
+
+  it("a note in words is kept", () => {
+    const { id, session } = card356();
+    const out = recordManagerAdvice(store, session, advice356(id, "Run the 2 manual checks before merging."), LATER);
+    expect(out).not.toHaveProperty("dropped_notes");
+    expect(shownAdviceOf(store, id)!.questions[0]!.recommended).toEqual({ label: "Push and open PR", note: "Run the 2 manual checks before merging." });
+  });
+
+  it("advice stored before this rule, with the note still on it, can't be clicked through", () => {
+    const { id, session } = card356();
+    recordManagerAdvice(store, session, advice356(id), LATER);
+    const { at: _at, ...stored } = shownAdviceOf(store, id)!;
+    recordCardAdvice(store, { ...stored, questions: [{ ...stored.questions[0]!, recommended: { label: "Push and open PR", note: "1, 2" } }] }, LATER);
+    expect(recommendedClickProblem(store, id, recommendedBody(shownAdviceOf(store, id)!))).toContain("only numbers");
+  });
+
+  it("on an AUT-DISMISS question the numbers do name findings, so with any pick but Fix selected they are refused", () => {
+    adviseHeldCards(store, LATER);
+    const out = recordManagerAdvice(store, adviseSession(), { ...ADVICE({ label: "Fix all listed on this PR", note: "1, 2" }), approval_id: card }, LATER);
+    expect(out).toMatchObject({ ok: false, error: "findings_not_asked" });
+    expect(shownAdviceOf(store, card)).toBeUndefined();
+  });
+
+  it("the wake shows the finding-numbers example only on a card that offers Fix selected", () => {
+    const { text } = card356();
+    expect(text).not.toContain("1, 2");
+    expect(text).not.toContain("Fix selected");
+    const dismiss = (JSON.parse(adviseQueue().find((w) => w.source_ref === adviseRef(card))!.payload_json) as { text: string }).text;
+    expect(dismiss).toContain('"Fix selected on this PR" needs a note of the finding numbers to fix and nothing else, for example "1, 2"');
+  });
+});
+
 describe("Loomwright's own recommendation", () => {
   it("a run card whose option Loomwright marks (Recommended) shows it at once, as Loomwright's, before any Manager advice", () => {
     const run = Number(store.prepare("INSERT INTO sessions (agent, status, cwd) VALUES (?, 'running', ?)").run(MANAGER, checkout).lastInsertRowid);
@@ -364,6 +443,8 @@ describe("the advise wake's session", () => {
     expect(resumes).toEqual([]);
     expect(starts).toHaveLength(1);
     expect(starts[0]).toMatchObject({ agent: MANAGER, model: ADVISE_MODEL, besideRuns: true, startReason: { kind: "manager_check", detail: { judge: "advise", ref: "lw-manager-advise" } } });
+    // D197: the small model is the kernel's choice, so the Manager's own effort does not go with it.
+    expect(starts[0]).not.toHaveProperty("effort");
     expect(starts[0]!.policy.allowedTools).toEqual(["Read", "Glob", "Grep", "mcp__kernel__kernel_card_advise"]);
     expect(starts[0]!.policy.allowedBashPrefixes).toEqual([]);
     expect(starts[0]!.policy.readScope?.roots).toEqual(expect.arrayContaining([expect.stringMatching(/\/loomwright$/)]));
