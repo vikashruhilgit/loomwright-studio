@@ -1,5 +1,5 @@
 // D80 in the built app against the fixture kernel: the Lanes page's files and the open PR that overlaps a live lane,
-// the merge approval card's "Overlaps live lanes" row, and Merging and lanes' "When a merge overlaps a live lane". Every D80
+// the merge approval card's "Overlaps live lanes" row, and Merging and lanes' "If a merge clashes with a running lane". Every D80
 // answer here is STUBBED (no installed Loomwright ships MERGE_OVERLAP_JSON yet; loomwright#1168 is unmerged): the
 // fixture serves what the kernel would serve from Loomwright's `merge-overlap --json`, shaped as its schema example.
 // It writes light and dark screenshots to the test's output dir, or to `OVERLAP_SHOTS=<dir>`. Run `npm run build` first.

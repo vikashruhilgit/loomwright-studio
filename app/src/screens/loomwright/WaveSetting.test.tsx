@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// D99: the wave PR switch in Merging and lanes. It shows Loomwright's value (its default said as such), saves only on the
+// D99: "PRs from lanes" in Merging and lanes. It shows Loomwright's value (its default said as such), saves only on the
 // owner's Save through `PUT …/wave-mode`, shows Loomwright's refusal in words, and on an install that doesn't answer
 // the key (18.22.0) shows why and no control.
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";

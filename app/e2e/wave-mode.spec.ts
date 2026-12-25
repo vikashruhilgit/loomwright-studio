@@ -1,4 +1,4 @@
-// D99 in the built app against the fixture kernel: Merging and lanes' "Parallel runs" wave PR switch. The fixture serves
+// D99 in the built app against the fixture kernel: Merging and lanes' "PRs from lanes". The fixture serves
 // what the kernel serves from Loomwright's `automation-profile.sh get --json` (the `wave` key, loomwright#1200, merged
 // but not yet released, so it is STUBBED here), and an 18.22.0 install that has the get/set but no `wave` key.
 // It writes light and dark screenshots to the test's output dir, or to `WAVE_SHOTS=<dir>`. Run `npm run build` first.
