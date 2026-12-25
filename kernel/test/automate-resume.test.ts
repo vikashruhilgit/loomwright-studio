@@ -114,6 +114,7 @@ describe("GET /automate/paused-runs (23j)", () => {
     const res = await call("GET");
     expect(res.status).toBe(200);
     expect(res.body).toEqual({
+      going: [],
       runs: [{ agent: "mason", checkout, repo: "o/r", run_id: RUN_ID, title: "Studio tickets — cheer.sh", pause_reason: "trail_pr_open", item: null, pr: null, stranded: false, lanes: [], lane_counts: null, lane_runs: [], parked_lanes: [], workspace_id: null, blocked: null, resume_at: null, last_session: null, reply_blocked: null, board_column: "parked" }],
       unreadable: [],
       unclosed: [],
@@ -163,7 +164,7 @@ describe("GET /automate/paused-runs (23j)", () => {
 
   it("an unreadable run state is listed as unreadable, never as no runs", async () => {
     writeRun("my run", "# Automate Run: spaced\n## Status: paused\n");
-    expect(listPausedRuns(store)).toEqual({ runs: [], unreadable: [{ agent: "mason", checkout, reason: "run_file_name_unusable" }], unclosed: [] });
+    expect(listPausedRuns(store)).toEqual({ runs: [], going: [], unreadable: [{ agent: "mason", checkout, reason: "run_file_name_unusable" }], unclosed: [] });
   });
 });
 

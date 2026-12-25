@@ -21,6 +21,11 @@ jobs:
       - name: Check docs
         run: bash scripts/check-docs.sh
 
+      # Decision numbers are claimed so two open PRs never take the same one, and
+      # two PRs that each add a decision never conflict.
+      - name: Test the decision scripts
+        run: bash scripts/test-decisions.sh
+
       # Root TypeScript steps: dormant. They activate only if a package.json is
       # ever added at the repo root; there is none (the kernel lives in kernel/),
       # so they are skipped. The kernel steps further down key on

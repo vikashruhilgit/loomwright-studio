@@ -4,7 +4,7 @@ Phase 6 is done when this holds in the running system ([`docs/ROADMAP.md`](../RO
 
 The deterministic half is in CI: `kernel/test/phase-6-exit.test.ts` runs one real in-process kernel with the fake GitHub client, stand-in sessions, one injected clock and a stub notifier, and walks the eight steps below; `app/e2e/phase-6-exit.spec.ts` shows the Integrations screen's connect, a draft card in the reviewer's thread and the collapsed skip card against the fixture kernel. This runbook is the live half: the kernel installed as a launchd agent, the packaged `Loomwright Studio.app`, a real Wright, a real reviewer, a real fine-grained GitHub token and a private sandbox repo, on this Mac. Phase 5's live run is the precedent ([runbook](phase-5-exit-runbook.md), [evidence](phase-5-exit-live-2026-10-25.json)).
 
-The owner decides when this runs. It uses the owner's subscription, launchd service, screen and GitHub account. The owner runs it, or has an agent run it while watching the screen ([D33](../DECISIONS.md), [D35](../DECISIONS.md)). Either way, every decision in the app (Allow once on the charter and on the enable, the dedupe key and the model set on the playbook card, and any Turn off in cleanup) is the owner's: the owner clicks it, or, under D35, names it (with its value) in chat before the run and the agent clicks it, recorded as "the agent, on the owner's word". The harness never decides an approval. Every `owner` field below holds only what the owner reports seeing, and the evidence file's `run_by` says who ran it and who clicked each decision.
+The owner decides when this runs. It uses the owner's subscription, launchd service, screen and GitHub account. The owner runs it, or has an agent run it while watching the screen ([D33](../decisions/D33.md), [D35](../decisions/D35.md)). Either way, every decision in the app (Allow once on the charter and on the enable, the dedupe key and the model set on the playbook card, and any Turn off in cleanup) is the owner's: the owner clicks it, or, under D35, names it (with its value) in chat before the run and the agent clicks it, recorded as "the agent, on the owner's word". The harness never decides an approval. Every `owner` field below holds only what the owner reports seeing, and the evidence file's `run_by` says who ran it and who clicked each decision.
 
 ## Prerequisites for the run
 
@@ -200,7 +200,7 @@ Record it as failed (or `not_exercised`), with what you saw, in the evidence fil
 
 ## The evidence file
 
-Commit `docs/evidence/phase-6-exit-live-<YYYY-MM-DD>.json` after a passing run, in the same commit as the `docs/ROADMAP.md` change (below). It has phase 5's shape, `run_by` included ([D33](../DECISIONS.md)). Copy the machine-observed values from the harness summary; type your own observations into the `owner` fields. Never paste env, a token or a path to a credential. The file does not exist until the run passes: this runbook names it, it does not link it.
+Commit `docs/evidence/phase-6-exit-live-<YYYY-MM-DD>.json` after a passing run, in the same commit as the `docs/ROADMAP.md` change (below). It has phase 5's shape, `run_by` included ([D33](../decisions/D33.md)). Copy the machine-observed values from the harness summary; type your own observations into the `owner` fields. Never paste env, a token or a path to a credential. The file does not exist until the run passes: this runbook names it, it does not link it.
 
 ```json
 {
