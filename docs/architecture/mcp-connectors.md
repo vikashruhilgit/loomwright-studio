@@ -239,7 +239,7 @@ Gmail's server is Google's, but no agent is offered Google's tools. Code: `kerne
 - **Failures** are fixed codes (`email_refused`, `email_unreadable`, `email_unauthorized`, …) with none of the server's words. A save whose answer was lost says the draft may exist, and tells the agent not to try again by itself.
 - **The session log** keeps none of it: [session output](session-output.md#rows).
 - **The page.** `app/src/screens/integrations/GmailSetup.tsx` is the three steps; the rest is the pane every MCP service has (`McpConnect.tsx`). [Pictures](../evidence/integrations-gmail/README.md). Google's two fixed pages are allowed whole in `app/electron/open-external.ts`.
-- **The warning beside the ticks** comes from `open_access` on `GET /agents` ([the roster](agents.md)).
+- **The warning beside the ticks** comes from `open_access` on each `GET /agents` entry: the ways an agent's tool policy lets it send text off this Mac with no card, `"web"` (WebFetch or WebSearch) and `"commands"` (an allowed command not on a short list of local, read-only ones). It is `null` when the settings file does not read ok.
 
 ## The proxy tools
 
