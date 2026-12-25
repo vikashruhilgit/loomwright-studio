@@ -16,7 +16,7 @@
 //   /agents/wright/set`, item 07). Its permission mode and tool policy are
 //   shown read-only with "edit wright.json". `GET /agents/wright` is never
 //   called (the kernel refuses it `409 reserved`). Its model is the roster's
-//   live read. Its effort and delegation depth read "not reported" unless set
+//   live read. Its delegation depth reads "not reported" unless set
 //   this session, when the value is marked "set this session" (no route reads
 //   it back), and "unknown" while the roster says wright.json does not read ok.
 // - Both: a Connectors row (phase 6 item 08) with the GitHub grant and the
@@ -46,7 +46,7 @@ import { formatTokens } from "../../components/Card/Card";
 import { SelectField, TextField } from "../../components/Input/Input";
 import { UsageBadge } from "../../components/UsageBadge";
 import { addAgentWorkspace, archiveAgent, setAgentField, turnAgent } from "./actions";
-import { PickField, effortOptions, modelOptions, useDetectedModels } from "./pickers";
+import { EffortField, PickField, effortNote, effortOptions, modelOptions, useDetectedModels } from "./pickers";
 import { Connectors, type GithubLevel, changeCapabilityGrant, changeGithubGrant, changeMcpGrant, githubLevel, mcpGrantRows } from "./Connectors";
 import {
   CLEAR_VALUE,
@@ -80,7 +80,7 @@ export type DetailState =
   | { readonly status: "ok"; readonly detail: AgentDetailResponse }
   | { readonly status: "error"; readonly message: string };
 
-/** Wright's values the owner set this session (`AgentSetResponse.new`): no route reports its effort or delegation depth. */
+/** Wright's values the owner set this session (`AgentSetResponse.new`): no route reports its delegation depth. */
 export type WrightSetValues = Partial<Record<WrightSetField, string>>;
 
 /** The avatar's state and label action, as the agent's card shows them (TeamView's `avatarFor`). */
@@ -348,12 +348,15 @@ function SetField({
   onSet,
   selectRef,
   models,
+  model,
 }: {
   /** Whose field: what is typed is kept for this member only. */
   readonly agent: string;
   readonly fields: readonly AgentSetField[];
   /** D143: the models this Mac's provider offers, for the Model and Effort values; none: typed fields. */
   readonly models: readonly DetectedModel[];
+  /** The agent's model now: Effort offers its levels. */
+  readonly model: string;
   readonly busy: boolean;
   readonly onSet: (field: AgentSetField, value: string) => Promise<boolean>;
   readonly selectRef: RefObject<HTMLSelectElement | null>;
@@ -365,8 +368,10 @@ function SetField({
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (busy) return;
+    // What the owner sees is what is sent: a level the model list has since ruled out shows as none picked.
+    const hidden = field === "effort" && value !== CLEAR_VALUE && !effortOptions(models, model).some((o) => o.value === value);
     // The field stays picked. Words typed since (the owner left and came back) are not the ones this Set sent.
-    if (await onSet(field, value)) setDraft((now) => (now?.field === field && now.value === value ? { field, value: "" } : now));
+    if (await onSet(field, hidden ? "" : value)) setDraft((now) => (now?.field === field && now.value === value ? { field, value: "" } : now));
   };
   const clears = field !== "model" && field !== "permission_mode";
   return (
@@ -393,16 +398,25 @@ function SetField({
             </option>
           ))}
         </SelectField>
-      ) : field === "model" || field === "effort" ? (
+      ) : field === "effort" ? (
+        <EffortField
+          label="Value"
+          value={value}
+          onChange={setValue}
+          models={models}
+          model={model}
+          blank="Pick a level"
+          extra={[{ value: CLEAR_VALUE, label: "Clear: the model's default" }]}
+          testId="team-set-value"
+        />
+      ) : field === "model" ? (
         <PickField
           key={field}
           label="Value"
           value={value}
           onChange={setValue}
-          options={field === "model" ? modelOptions(models) : effortOptions(models, "")}
-          blank={field === "model" ? "Pick a model" : "Pick a level"}
-          extra={clears ? [{ value: CLEAR_VALUE, label: "Clear: no value" }] : []}
-          hint={clears ? `${CLEAR_VALUE} clears it` : undefined}
+          options={modelOptions(models)}
+          blank="Pick a model"
           testId="team-set-value"
         />
       ) : (
@@ -453,7 +467,9 @@ export function Inspector({ api, agent, avatar, detail, wrightSet, connectors, o
         return false;
       }
       const shown = outcome.body.new === null ? "cleared" : `set to ${String(outcome.body.new)}`;
-      setNotice({ kind: "ok", text: outcome.body.changed ? `${FIELD_LABELS[field]} ${shown}.` : `${FIELD_LABELS[field]} was already ${outcome.body.new === null ? "unset" : String(outcome.body.new)}.` });
+      // D197: a session already running keeps the level it started with.
+      const when = field !== "effort" ? "" : outcome.body.new === null ? " The next session runs at the model's default." : " The next session on its own model uses it; a playbook's run doesn't.";
+      setNotice({ kind: "ok", text: outcome.body.changed ? `${FIELD_LABELS[field]} ${shown}.${when}` : `${FIELD_LABELS[field]} was already ${outcome.body.new === null ? "unset" : String(outcome.body.new)}.` });
       if (lead) onWrightSet(field as WrightSetField, outcome.body.new === null ? CLEAR_VALUE : String(outcome.body.new));
       return true;
     } finally {
@@ -549,13 +565,18 @@ export function Inspector({ api, agent, avatar, detail, wrightSet, connectors, o
   const mcpSettings = lead ? undefined : content;
   const value = (field: AgentSetField, absent: string): string => settingText(content, field, absent);
   const model = isRecord(content) ? value("model", "not set") : rosterModel(agent);
-  // Wright's effort and delegation depth: no route reports them, so a value is shown only as this
+  // Wright's delegation depth: no route reports it, so a value is shown only as this
   // session's set answer, marked so, and only while the roster says wright.json reads ok.
   const wrightValue = (field: WrightSetField): string => {
     if (!settingsRead(agent)) return UNKNOWN;
     const set = wrightSet[field];
     return set === undefined ? "not reported" : `${set} · ${SET_THIS_SESSION}`;
   };
+  // D197: a member's effort from its settings, Wright's from the roster (undefined: an older kernel sent none). The
+  // note says when the saved level is not used, and why; there is none while the level itself is not known.
+  const effortText = !lead ? value("effort", "not set") : !settingsRead(agent) ? UNKNOWN : agent.effort === undefined ? "not reported" : (agent.effort ?? "not set");
+  const effortSaved = effortText === UNKNOWN || effortText === "not reported" ? undefined : effortText === "not set" ? null : effortText;
+  const effortSays = effortSaved === undefined ? undefined : effortNote(models ?? [], agent.model, effortSaved);
 
   return (
     <aside className="team-insp" aria-labelledby={headingId} data-testid="team-inspector" onKeyDown={onKeyDown}>
@@ -619,7 +640,14 @@ export function Inspector({ api, agent, avatar, detail, wrightSet, connectors, o
           <dt>Model</dt>
           <dd>{lead ? rosterModel(agent) : model}</dd>
           <dt>Effort</dt>
-          <dd>{lead ? wrightValue("effort") : value("effort", "not set")}</dd>
+          <dd>
+            {effortText}
+            {effortSaved === undefined || effortSays === undefined ? null : (
+              <span className="team-insp-note" data-testid="team-effort-note">
+                {` · ${effortSays}`}
+              </span>
+            )}
+          </dd>
           <dt>Today</dt>
           <dd className="team-tabular">{tokensLine(agent)}</dd>
           <dt>Sessions</dt>
@@ -638,7 +666,7 @@ export function Inspector({ api, agent, avatar, detail, wrightSet, connectors, o
           ) : null}
         </dl>
         {agent.settings_error === null ? null : <p className="team-insp-error">Settings: {agent.settings_error}</p>}
-        <SetField agent={agent.id} fields={lead ? WRIGHT_SET_FIELDS : CREW_SET_FIELDS} busy={busy} onSet={onSet} selectRef={selectRef} models={models ?? []} />
+        <SetField agent={agent.id} fields={lead ? WRIGHT_SET_FIELDS : CREW_SET_FIELDS} busy={busy} onSet={onSet} selectRef={selectRef} models={models ?? []} model={agent.model ?? ""} />
       </Section>
 
       <Section title="Connectors" note="granted per agent" testId="team-insp-connectors">

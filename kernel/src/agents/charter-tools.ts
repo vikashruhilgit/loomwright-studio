@@ -98,6 +98,7 @@ import type { ContributedToolContext } from "../features/contribution.js";
 import { MCP_KINDS, isUsableMcpStatus, mcpRow, storedToolsOf } from "../integrations/mcp/rows.js";
 import { TRACKER_READ_CAPABILITY, trackerCapabilities } from "../integrations/mcp/trackers.js";
 import { NO_REF, appendEvent } from "../loop/internal.js";
+import { EFFORT_LEVELS } from "../sessions/effort.js";
 import { NEVER_CATEGORIES } from "../sessions/policy.js";
 import type { AllowedPermissionMode, HeldToolVerdict } from "../sessions/types.js";
 import type { Store } from "../store/store.js";
@@ -535,7 +536,7 @@ const limitChange = z.number().int().positive().nullable().optional();
 const changesSchema = z
   .object({
     model: z.string().optional(),
-    effort: z.string().nullable().optional(),
+    effort: z.enum(EFFORT_LEVELS).nullable().optional(),
     permission_mode: z.enum(CHARTER_PERMISSION_MODES as [AllowedPermissionMode, ...AllowedPermissionMode[]]).optional(),
     tool_policy: z.object({ allowedTools: z.array(z.string()), allowedBashPrefixes: z.array(z.string()) }).strict().optional(),
     never: z.array(z.enum(NEVER_CATEGORIES)).optional(),

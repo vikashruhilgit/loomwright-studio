@@ -1190,6 +1190,8 @@ async function startRun(ctx: EventContext, run: Run, queuedContinuation?: Contin
     played === undefined ? { version: undefined, model: resumed?.model ?? settings.model } : runVersionOf(store, played.playbook, played.pb, played.caller, resumed);
   // A page run that starts a session needs the Manager's model (a resume in place keeps its own session's).
   if (played === undefined && !resumeInterrupted && (model === null || model === undefined || model === "")) return skip("model_unset: the crew member's settings name no model");
+  // D197: the effort goes with the model it was saved for: a page run is on the agent's own, a playbook's run on the playbook's.
+  const effortOf = played === undefined ? { effort: settings.effort } : {};
   const playbookVersion = version === null || version === undefined ? {} : { playbookVersion: version };
   const playbookOf = played === undefined ? {} : { playbook: played.playbook };
   const taskId = played?.caller.task_id ?? null;
@@ -1213,11 +1215,12 @@ async function startRun(ctx: EventContext, run: Run, queuedContinuation?: Contin
       : { kind: "run_work", detail: { run_kind: run.kind, ...("run_id" in run && typeof run.run_id === "string" ? { run_id: run.run_id } : {}), ...(continuation === undefined ? {} : { via: "continue", continues: continuation.session }) } };
   try {
     handle = resumeInterrupted && continuation !== undefined
-      ? await sessions.resumeSession(continuation.session, { prompt, permissionMode: settings.permissionMode, cwd: checkout, policy, ...playbookOf, ...playbookVersion, claimHolder, ...claimOwners })
+      ? await sessions.resumeSession(continuation.session, { prompt, ...effortOf, permissionMode: settings.permissionMode, cwd: checkout, policy, ...playbookOf, ...playbookVersion, claimHolder, ...claimOwners })
       : await sessions.startSession({
       agent: run.agent,
       prompt,
       model,
+      ...effortOf,
       permissionMode: settings.permissionMode,
       cwd: checkout,
       policy,

@@ -71,6 +71,7 @@ export const WRIGHT: RosterEntry = {
   created_by: null,
   approval_id: null,
   model: "claude-opus-5-5",
+  effort: null,
   settings_error: null,
   tokens_today: 48_200,
   tokens_per_day: 500_000,
@@ -316,13 +317,15 @@ export interface TeamFixtureOptions {
   readonly clickupHeld?: readonly string[];
   /** D143: `GET /detect` lists this Mac's models and `GET /workspaces` one saved folder, so the form offers pickers. Default false: no answer, typed fields. */
   readonly detected?: boolean;
+  /** D197: `medium` is saved for Mason (Sonnet) and Ada (Haiku, which takes no level), and `high` for Wright. */
+  readonly efforts?: boolean;
 }
 
 /** D143's canned detection: the models an idle session on the login in use is offered, as `GET /detect` answers them. */
 const DETECTED_MODELS = [
-  { value: "default", resolved: null, display_name: "Default (recommended)", description: "Opus 5.5 · Most capable for complex work", effort: ["low", "medium", "high", "xhigh", "max"] },
-  { value: "sonnet", resolved: null, display_name: "Sonnet", description: "Sonnet 5.5 · Best for everyday tasks", effort: ["low", "medium", "high", "max"] },
-  { value: "haiku", resolved: null, display_name: "Haiku", description: "Haiku 5.5 · Fastest for quick answers", effort: [] },
+  { value: "default", resolved: "claude-opus-5-5", display_name: "Default (recommended)", description: "Opus 5.5 · Most capable for complex work", effort: ["low", "medium", "high", "xhigh", "max"] },
+  { value: "sonnet", resolved: "claude-sonnet-5", display_name: "Sonnet", description: "Sonnet 5.5 · Best for everyday tasks", effort: ["low", "medium", "high", "max"] },
+  { value: "haiku", resolved: "claude-haiku-4-5", display_name: "Haiku", description: "Haiku 5.5 · Fastest for quick answers", effort: [] },
 ];
 
 export interface TeamFixture {
@@ -362,7 +365,8 @@ export function teamFixture(options: TeamFixtureOptions = {}): TeamFixture {
     charter: MASON_CHARTER,
     settings: settingsOf(MASON, "default", MASON_TOOL_POLICY, MASON_NEVER, ["/srv/repos/site", "/srv/repos/notes-cli"]),
   });
-  let crew: CrewMember[] = [mason(), ada()];
+  const medium = (m: CrewMember): CrewMember => (options.efforts === true ? { ...m, entry: { ...m.entry, effort: "medium" }, settings: { ...(m.settings as object), effort: "medium" } } : m);
+  let crew: CrewMember[] = [medium(mason()), medium(ada())];
   if (options.collision === true) crew = [reviewer(REVIEWER_OLD), ada(), reviewer(REVIEWER_NEW)];
   if (options.crew === false) crew = [];
   const approvals: Approval[] = options.waiting === true ? [MASON_APPROVAL] : [];
@@ -372,7 +376,7 @@ export function teamFixture(options: TeamFixtureOptions = {}): TeamFixture {
   const renames: { id: string; body: unknown }[] = [];
   const asks: unknown[] = [];
   const sets: { id: string; body: unknown }[] = [];
-  const wright: { entry: RosterEntry } = { entry: { ...WRIGHT } };
+  const wright: { entry: RosterEntry } = { entry: { ...WRIGHT, ...(options.efforts === true ? { effort: "high" } : {}) } };
   /** Each agent's GitHub level once a set changed it; until then the roster's grant (read when it holds GitHub). */
   const levels = new Map<string, GithubLevel>();
   /** Each agent's ClickUp tools once a set changed them; Mason's start from `clickupHeld`. */

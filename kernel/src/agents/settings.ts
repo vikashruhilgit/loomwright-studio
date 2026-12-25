@@ -289,7 +289,7 @@ export interface AgentLimits {
 /** Settings a session can start with. `never`, `limits`, `workspaces` and `connectors` are present only when the file sets them. */
 export interface AgentSettings {
   readonly model: string;
-  /** Recorded, not applied: the session manager has no effort option. */
+  /** Sent to the SDK on each start and resume on this agent's own model, when that model takes it (D197, `../sessions/effort.ts`). */
   readonly effort: string | null;
   readonly permissionMode: AllowedPermissionMode;
   readonly policy: ToolPolicy;

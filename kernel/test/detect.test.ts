@@ -220,6 +220,19 @@ describe("model rows", () => {
   });
 });
 
+describe("a model's effort levels (D197)", () => {
+  it("answers from the lists read, by value or resolved id, per provider; undefined before any read or for an unlisted model", async () => {
+    const detector = new Detector(() => [{ id: "cli-login", ready: () => true, env: () => ({}) }], {
+      machine: async () => MACHINE,
+      lister: async () => [{ ...row("opus"), resolved: "claude-opus-5-5", effort: ["low", "high"] }, row("haiku")],
+    });
+    expect(detector.effortLevelsOf("cli-login", "opus")).toBeUndefined();
+    await detector.read();
+    expect(["opus", "claude-opus-5-5", "haiku", "typed"].map((m) => detector.effortLevelsOf("cli-login", m))).toEqual([["low", "high"], ["low", "high"], [], undefined]);
+    expect(detector.effortLevelsOf("api-key", "opus")).toBeUndefined();
+  });
+});
+
 const MACHINE: MachineReading = { checked_at: "2026-12-18T10:00:00.000Z", shell_ok: true, clis: [], env: [], files: [], mcp_servers: [], apps: [] };
 
 describe("Detector", () => {
