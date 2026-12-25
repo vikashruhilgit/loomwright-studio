@@ -103,7 +103,7 @@ function minus(next: ModelShare, prev: ModelShare | undefined): ModelShare {
  * Whether stream line `m` shows a new CLI process in a log whose current process is `session`'s: its `SessionStart` hook
  * as it starts or resumes (Loomwright's plugin always has one; `compact` and `clear` run inside a process), or an `init`
  * of another session. A restart that shows neither is read as the same process, so its lost turn is left out, never
- * counted twice.
+ * counted twice. Evidence: `docs/OPEN_QUESTIONS.md`, "SessionStart fires on a resume too".
  */
 function startsProcess(m: Record<string, unknown>, session: string | null, current: string | null): boolean {
   if (m.type !== "system") return false;
