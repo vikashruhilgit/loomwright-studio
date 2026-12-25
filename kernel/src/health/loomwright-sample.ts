@@ -188,13 +188,13 @@ function readProcesses(j: Obj, table: readonly PsRow[], ctx: HealthContext, nowM
   return out.sort((a, b) => b.cpu_pct - a.cpu_pct || b.rss_mb - a.rss_mb);
 }
 
-function readAdmissionOf(j: Obj): AdmissionReading | null {
-  const m = isObj(j.machine) ? j.machine : isObj(j.admission) ? j.admission : null;
+/** `machine-load.sh --json`'s object, whether read on its own or inside `machine-health.sh`'s answer. */
+export function parseAdmission(m: unknown): AdmissionReading | null {
   const state = str(m, "state");
   if (state === null) return null;
   const busy = num(m, "busy_at");
   const over = num(m, "overloaded_at");
-  return { state, reason: busy !== null && over !== null ? `its defaults: busy at load ${busy}, overloaded at ${over}` : null };
+  return { state, reason: busy !== null && over !== null ? `its defaults: busy at load ${busy}, overloaded at ${over}` : null, busy_at: busy, overloaded_at: over };
 }
 
 /** At most this many of Loomwright's warnings are carried, each clipped: they are shown as text, never as markup. */
@@ -235,7 +235,7 @@ export function parseLoomwrightMachine(stdout: string, table: readonly PsRow[], 
       disks: readDisks(j),
       processes: ctx.withoutProcesses === true ? [] : readProcesses(j, table, ctx, nowMs),
       processes_note: ctx.withoutProcesses !== true && table.length === 0 ? "The kernel could not read the process table, so Studio's sessions are not marked and no kill is offered." : null,
-      admission: readAdmissionOf(j),
+      admission: parseAdmission(isObj(j.machine) ? j.machine : j.admission),
       warnings: readWarnings(j),
     },
   };
