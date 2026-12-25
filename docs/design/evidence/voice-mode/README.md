@@ -1,6 +1,6 @@
 # Talk to Wright: design notes
 
-**Status: proposed on 2026-12-25, waiting for the owner.** No product code exists. Open [`voice-mode.html`](../../mockups/voice-mode.html), or the owner's private copy: https://claude.ai/artifact/7RypiyLBi98Qu5twX7wyNg. A hash opens one view: `#<view>-<wide|narrow>-<light|dark>`, add `-spool` for the other character. Views: `walk0` to `walk9` (a talk), `vote0` to `vote3` (approving by voice), `listen`, `pause`, `work`, `speak`, `cutin`, `unsure`, `other`, `muted`, `quiet`, `call`, `but`, `halt`, `named`, `float`, `floatask`, `error`, `busy`, `first`, `mac`, `denied`, `none`, `access`, `prefs`, `never`, `nameoff`, `refused`, `tryname`, `tryok`, `tryweak`, `words`, `paused` and `chat`.
+**Status: proposed on 2026-12-25, waiting for the owner.** No product code exists. Open [`voice-mode.html`](../../mockups/voice-mode.html), or the owner's private copy: https://claude.ai/artifact/7RypiyLBi98Qu5twX7wyNg. A hash opens one view: `#<view>-<wide|narrow>-<light|dark>`, add `-spool`, `-jelly`, `-turtle` or `-octo` for another character. Views: `walk0` to `walk9` (a talk), `vote0` to `vote3` (approving by voice), `listen`, `pause`, `work`, `speak`, `cutin`, `unsure`, `other`, `muted`, `quiet`, `call`, `but`, `halt`, `named`, `float`, `floatask`, `error`, `busy`, `first`, `mac`, `denied`, `none`, `access`, `prefs`, `never`, `nameoff`, `refused`, `tryname`, `tryok`, `tryweak`, `words`, `char`, `cmenu`, `paused` and `chat`.
 
 The page holds the recommendation, limits, safety, what is kept, costs, three choices, the build plan and the unproven list in plain words. This file holds the evidence and what a builder needs. Code was read at `0fd5b267`. The microphone was never used and no speech tool was run.
 
@@ -89,11 +89,26 @@ Not chosen: the Kokoro voice (its fallback uses GPL code, a problem for a produc
 
 ## The character
 
-Wright's whale drawn larger, or a spool. The state is in the thread's shape first, so it reads without colour or motion. One gesture of at most 1.2 s on a state change, then nothing; none under reduced motion. In the mockup, `document.getAnimations()` reports 0 running after 3 s. That says nothing about a real window.
+Wright's whale drawn larger is the default; the owner can change it (below). The state is in the thread's shape first, so it reads without colour or motion. One gesture of at most 1.2 s on a state change, then nothing; none under reduced motion. In the mockup, `document.getAnimations()` reports 0 running after 3 s. That says nothing about a real window.
 
 **Inside Studio (first):** the free foot of the sidebar, hidden when the sidebar is too short, and the strip during a talk. No new window or permission.
 
 **Floating (last, opt-in):** a second, small window that hugs the drawing. What Electron offers, from its [docs](https://www.electronjs.org/docs/latest/api/browser-window) and from [Orca's public source](https://github.com/stablyai/orca/blob/main/src/main/window/pet/pet-window.ts), read as prior art, not to be copied: always on top at the `floating` level, `type: 'panel'` and `focusable: false` so it never takes the keyboard, `setVisibleOnAllWorkspaces` with `visibleOnFullScreen` left off by default. No macOS permission was found to be needed: NEEDS VERIFICATION on Studio's build. Also unverified: following Do Not Disturb, and keeping it out of screen sharing. Save the spot per display and clamp it into view when displays change; Orca [had to fix this](https://github.com/stablyai/orca/pull/79489). It hides while Studio is in front, and never shows Allow or Deny.
+
+**Changing it** (asked for by the owner, 2026-12-25). One setting, `whale` by default, read by the Avatar component, so every place that draws Wright follows, old chat messages included. The brand rule "Wright is never the logo" keeps the app and menu-bar icons out of it.
+
+| Look | Source | Note |
+|---|---|---|
+| Whale | `creatures.ts`, redrawn larger | Default. Stays reserved for Wright even when not worn |
+| Jellyfish, turtle, octopus | `creatures.ts`, scaled up as they are | Add a crown anchor, eye positions for listening and muted, and a left-hand thread anchor |
+| Spool | New, large and small | **D23 lists "spools and a shuttle" as rejected.** Offering it needs the owner's yes and an amendment |
+
+- Today `creatureFor` hard-codes the whale for Wright, and D23 says "Wright is the crowned whale". Letting it change amends D23 and the brand book. The accent colour and crown stay Wright's alone.
+- No clash with the crew: a creature worn by a crew member is shown as taken, and the charter picker leaves out Wright's current one. A crew member that somehow gets it later keeps its own hue and has no crown.
+- Each look: 7 states x 2 themes x 2 sizes = 28 pictures, the idle check below, and a unit test that every look has every state. Only the chosen look is drawn, so the load does not add up.
+- First release: whale, spool, jellyfish; turtle instead of the spool if D23's rejection stands. The turtle's head is small, so its eyes and crown read worst.
+- The owner's own picture: not proposed. It can't carry the thread, so it would need a separate state mark.
+- Changing the look changes no name, voice, starting name, charter or permission.
 
 **Idle check:** 5 minutes still, Studio in the background, character on and then off. Compare CPU and memory of Studio's processes, and count painted frames with a performance trace (expected: 0). Proposed limits: under 0.1% of one core, under 60 MB more. The memory limit is a guess and may prove too tight for an Electron window.
 
@@ -174,10 +189,10 @@ A small throwaway app outside Studio. The owner says about 20 sentences, half wi
 | Shortcuts | ⌘J is new and works while Studio is in front. It is not in the app's registered list. It starts and stops the talk |
 
 | D65, D77, approval gate | Voice approval adds one more owner-side client beside the messaging gateway. **Needs its own decision record** |
-| D23, D192, avatars and motion | The character is the same whale. Its idle must rest: today's avatar idles are endless CSS animations, which the large one must not copy |
+| D23, D192, avatars and motion | **Amends D23** if the look can change (see "The character"). The default is the same whale. Its idle must rest: today's avatar idles are endless CSS animations, which the large one must not copy |
 
 No decision was added; that waits for the owner's answer.
 
 ## Checked
 
-Fourth version: every new or changed view was looked at in light and dark, and a script opened every view in both themes and widths. The talk, the approval, the settings switches, both Never choices and the first-use switch were clicked. No script errors, no sideways page scroll. Not opened in the Studio app. No microphone, speech, name or battery test was run. Pictures: [explaining a card](walk3-wide-light.png), [a merge needs a press](walk7-wide-dark.png), [time to cancel](vote2-wide-light.png), [an unclear answer](but-wide-dark.png), [floating](floatask-wide-light.png), [first use](first-wide-light.png), [a thinking pause](pause-wide-light.png), [muted](muted-wide-dark.png), [talk settings](prefs-wide-light.png), [both limits on Never](never-wide-dark.png), [a weak name](tryweak-wide-light.png), [in chat](chat-wide-dark.png).
+Fifth version: every new or changed view was looked at in light and dark, and a script opened every view in both themes and widths. The talk, the approval, the settings switches, both Never choices, the character setting, the right-click menu and the first-use switch were clicked. No script errors, no sideways page scroll. Not opened in the Studio app. No microphone, speech, name or battery test was run. Pictures: [explaining a card](walk3-wide-light.png), [a merge needs a press](walk7-wide-dark.png), [time to cancel](vote2-wide-light.png), [an unclear answer](but-wide-dark.png), [floating](floatask-wide-light.png), [first use](first-wide-light.png), [a thinking pause](pause-wide-light.png), [muted](muted-wide-dark.png), [talk settings](prefs-wide-light.png), [both limits on Never](never-wide-dark.png), [a weak name](tryweak-wide-light.png), [changing the character](char-jelly-wide-light.png), [the spool in chat](chat-spool-wide-dark.png), [in chat](chat-wide-dark.png).

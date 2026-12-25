@@ -412,6 +412,13 @@ button.sw{border:0;padding:0}button.sw[disabled]{opacity:.5}
 .dots{display:flex;gap:8px;align-items:center}.dots i{width:12px;height:12px;border-radius:50%;border:1.500px solid var(--border)}.dots i.y{background:var(--accent);border-color:var(--accent)}
 .pop .sr{padding:0;border:0}
 .nv{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px}
+/* Reused sea creatures: the small drawing scaled up, so the strokes are scaled back down. */
+.wc .sm .o{stroke-width:.93;stroke-dasharray:1.800 1.100}.wc .sm .l{stroke-width:.72;stroke-dasharray:1.250 1}
+.chs{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:var(--space-2);width:100%}
+.chs button{display:grid;justify-items:center;align-content:start;gap:4px;padding:var(--space-2);border:1px solid var(--border);border-radius:var(--radius-md);background:var(--surface);color:inherit;font:inherit;font-weight:500}
+.chs button[aria-pressed="true"]{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent);background:var(--accent-soft)}.chs button[disabled]{opacity:.55}
+.sr.st2>.chs{justify-self:stretch}
+.inmenu{position:absolute;z-index:5;left:16px;bottom:148px}
 </style>
 </head>
 <body>
@@ -435,10 +442,24 @@ button.sw{border:0;padding:0}button.sw[disabled]{opacity:.5}
 <h2>Meet Wright on screen</h2>
 <p>You talk to the character, and it shows what's going on. The loose thread carries the state, as Studio's small avatars do today, so the shape tells you even without colour or movement.</p>
 <div class="cast">
-<div><h3>A. The whale, grown up</h3><p><strong>My pick.</strong> It's Wright's own crowned whale from Chat, drawn larger. You already know it, and it's the only one with a crown.</p><div class="poses" id="cast-whale"></div></div>
-<div><h3>B. The spool</h3><p>A bobbin of thread with two eyes. Clearly from a loom, and friendlier face-on, but it would be a second face for Wright.</p><div class="poses" id="cast-spool"></div></div>
+<div><h3>Whale</h3><p><strong>My pick to start with.</strong> It's Wright's own crowned whale from Chat, drawn larger. You already know it.</p><div class="poses" id="cast-whale"></div></div>
+<div><h3>Spool</h3><p>A bobbin of thread with two eyes. Clearly from a loom, and friendlier face-on. <strong>You turned down spools as avatars once before,</strong> so this one needs your yes.</p><div class="poses" id="cast-spool"></div></div>
+<div><h3>Jellyfish</h3><p>Studio's own sea creature, made larger. Two eyes and trailing threads.</p><div class="poses" id="cast-jelly"></div></div>
+<div><h3>Turtle</h3><p>Also reused. Calm, but its head is small, so its eye and crown are harder to see.</p><div class="poses" id="cast-turtle"></div></div>
+<div><h3>Octopus</h3><p>Also reused. The most lively, but crew members often look like this. LW Manager does.</p><div class="poses" id="cast-octo"></div></div>
 </div>
-<p style="margin-top:24px"><strong>Its name is Wright.</strong> One partner, one name. “Studio bot” would sound like someone else.</p>
+<p style="margin-top:24px"><strong>Its name is Wright,</strong> whatever it looks like. One partner, one name.</p>
+<h2>Changing the character</h2>
+<p>In Settings, under “Wright on screen”, or right-click Wright and choose “Change character”. Try “Character” above: the change shows at once.</p>
+<ul class="pts" style="margin-top:16px">
+<li><strong>It changes everywhere in Studio:</strong> sidebar, talk strip, chat (older messages too) and the floating window. Two faces for one partner would confuse. Studio's own app icon and menu-bar icon don't change.</li>
+<li><strong>Only the look changes.</strong> The name Wright, its voice and the name that starts a talk stay the same.</li>
+<li><strong>Wright never looks like the crew.</strong> Only Wright wears the crown and the accent colour. A creature a crew member already has can't be picked, and new crew members aren't offered Wright's.</li>
+<li><strong>Every character does the same job.</strong> Each shows all the states above and must pass the same limits at rest. Only the chosen one is loaded, so more choices don't use more battery.</li>
+<li><strong>What each extra one costs:</strong> a sea creature reuses Studio's drawing and needs only its crown, eyes and thread placed. The spool needs new drawings, large and small. Each one adds 28 pictures to check: 7 states, light and dark, large and small. They're checked again whenever a state changes.</li>
+<li><strong>Ship three first:</strong> whale, spool and jellyfish. They look the least alike. If you still don't want a spool, the turtle takes its place. The octopus can wait, since crew members often use it.</li>
+<li><strong>Your own picture: not now.</strong> A photo has no thread or eyes, so it can't show listening or waiting on you. If you miss it later, it could work in chat only, with the state shown beside it.</li>
+</ul>
 <h2>Where it lives</h2>
 <div class="tbl"><table class="txt">
 <tr><th></th><th>Inside Studio</th><th>Floating above other apps</th></tr>
@@ -593,7 +614,7 @@ button.sw{border:0;padding:0}button.sw[disabled]{opacity:.5}
 <div class="pick">
 <div><h3>1. What may you approve by voice?</h3><p><b>I recommend: everyday cards only.</b> Off until you turn it on, and merging stays a tap. The safest other way is no voice approval at all. The other direction, merging by voice too, saves one press and lets anyone in the room merge.</p></div>
 <div><h3>2. How good must the name be to ship switched on?</h3><p><b>I recommend: the three limits above.</b> At most 1 false start a day, 1 miss in 20, and 15 minutes of battery in 9 hours. If it fails, you see the numbers and choose: ship it switched off, or accept it as it is. Looser limits ship sooner, but a microphone that starts by itself soon gets turned off.</p></div>
-<div><h3>3. Which character, and where?</h3><p><b>I recommend: the whale, called Wright, inside Studio first.</b> It's already Wright's face and covers nothing. The spool is the other look. Floating above other apps can follow once this feels right.</p></div>
+<div><h3>3. Which character should Wright start as?</h3><p><b>I recommend: the whale.</b> It's already Wright's face in chat, so nothing looks new until you change it. You can switch at any time in Settings. The spool is the friendliest other choice, but it's a new face.</p></div>
 </div>
 <p style="margin-top:24px"><strong>You've already decided</strong> that a talk has only Start and Stop, and that starting with a name is on from the beginning.</p>
 <p style="margin-top:12px"><strong>I've assumed two more things.</strong> Say so if you disagree: speech is handled on your Mac, not by an online service, and Sonnet 5.6 answers when you talk, at half the price of Opus. Both can change later in Settings.</p>
@@ -610,6 +631,7 @@ button.sw{border:0;padding:0}button.sw[disabled]{opacity:.5}
 <li><span><strong>Wright hears you.</strong> Start, Stop, mute, noticing you've finished, and the character. Replies show as text. <em>Test:</em> recorded sample pauses and noise, no sound file ever written, and the character draws nothing at rest. <em>Live check:</em> ten minutes of questions without touching anything.</span></li>
 <li><span><strong>Wright answers aloud, and you can cut in.</strong> <em>Test:</em> Wright never answers its own voice, and cutting in stops it at once. <em>Live check:</em> the first walk-through above, on speakers and then on headphones.</span></li>
 <li><span><strong>Starting with a name.</strong> Your own name, “Try it”, the battery setting. <em>Test:</em> nothing is kept before the name, and the microphone closes when the screen turns off. <em>Live check:</em> a full working day against the three limits. <strong>Parts 7 to 9 reach you together as the first voice version.</strong></span></li>
+<li><span><strong>Changing the character.</strong> The setting, the menu and the first three looks. <em>Test:</em> every look has every state, and one the crew uses can't be picked. <em>Live check:</em> switch during a talk, then look at chat and the sidebar.</span></li>
 <li><span><strong>Approving by voice.</strong> Its own decision record first. <em>Test:</em> every card kind lands in its group, an unknown one needs a tap, “yes, but” is refused, and a restart in the 4 seconds does nothing. <em>Live check:</em> one stuck lane, then try to trick it with a video and with a second person.</span></li>
 <li><span><strong>Wright floating above other apps.</strong> <em>Test:</em> moving, unplugging a display, hiding for good. <em>Live check:</em> 5 minutes at rest against the limits above.</span></li>
 </ol>
@@ -649,15 +671,27 @@ const seg=(name,k,items,cur)=>`<fieldset><legend>${name}</legend><div>${items.ma
 const b=(txt,cls,act='',extra='')=>`<button type="button" class="btn ${cls}" ${act?`data-act="${act}"`:''} ${extra}>${txt}</button>`;
 const kbd=k=>`<span class="kbd">${k}</span>`;
 /* The character: a body, a loose thread that carries the state, and one sound mark at the front. */
+const SEA={
+ jelly:['M6 15a10 8 0 0 1 20 0c-3 2-7 3-10 3s-7-1-10-3z','M6 15a10 8 0 0 1 20 0c-3 2-7 3-10 3s-7-1-10-3z','M10 18c-1 4 1 7 0 11M14 19c-1 4 1 7 0 10M18 19c1 4-1 7 0 10M22 18c1 4-1 7 0 11M10 12c2-2 10-2 12 0','13 14 1 19 14 1',[16,2.5]],
+ turtle:['M5 17a10 7 0 1 0 20 0a10 7 0 1 0-20 0zM24 15a3 3 0 1 0 6 0a3 3 0 1 0-6 0z','M5 17a10 7 0 1 0 20 0a10 7 0 1 0-20 0zM24 15a3 3 0 1 0 6 0a3 3 0 1 0-6 0z','M8 17h14M11 12l2 5M19 12l-2 5M11 22l2-5M19 22l-2-5M8 12l-4-3M8 22l-4 3M22 22l3 3','28 14 1',[15,5]],
+ octo:['M8 12a8 8 0 1 0 16 0a8 8 0 1 0-16 0z','M8 12a8 8 0 1 0 16 0a8 8 0 1 0-16 0z','M9 18c-2 4-4 7-2 11M13 19c-1 4-1 8 1 11M19 19c1 4 1 8-1 11M23 18c2 4 4 7 2 11','13 12 1.2 19 12 1.2',[16,0]],
+ spool:['M8 3h16v4H8zM8 25h16v4H8zM10 7h12c2 6 2 12 0 18H10c-2-6-2-12 0-18z','M8 3h16v4H8zM8 25h16v4H8zM10 7c-2 6-2 12 0 18M22 7c2 6 2 12 0 18','M10 11h12M10 20h12M10 22.500h12','13 15.500 1.3 19 15.500 1.3',[16,-1]]};
+const sea=(x,y,k)=>`<g class="sm" transform="translate(${x} ${y}) scale(2.8)"><path class="f" d="${SEA[k][0]}"/><path class="o" d="${SEA[k][1]}"/><path class="l" d="${SEA[k][2]}"/></g>`;
+const cr=(x,y,k)=>`<path class="c" transform="translate(${x} ${y}) scale(${k})" d="M0 0l3-14 8 7 6-12 5 12 8-6 1 15z"/>`;
+const NAMES=[['whale','Whale'],['spool','Spool'],['jelly','Jellyfish'],['turtle','Turtle'],['octo','Octopus']];
 const BODY={
  whale:{b:'<path class="f" d="M22 54c0-20 16-30 36-30s34 11 34 28-15 28-36 28S22 72 22 54z"/><path class="f" d="M26 46C14 44 7 36 5 24c8 1 13 5 16 11 4-6 10-9 17-8-2 9-6 15-12 19z"/><path class="o" d="M22 54c0-20 16-30 36-30s34 11 34 28-15 28-36 28S22 72 22 54z"/><path class="o" d="M26 46C14 44 7 36 5 24c8 1 13 5 16 11 4-6 10-9 17-8"/><path class="l" d="M40 70c14 6 32 5 44-3M44 62c12 4 28 3 40-3M52 80c-2 6-7 9-12 9"/>',c:'<path class="c" d="M56 25l3-14 8 7 6-12 5 12 8-6 1 15z"/>',e:[77,48],t:[20,60],s:[95,50]},
- spool:{b:'<path class="f" d="M26 14h44a5 5 0 0 1 0 12H26a5 5 0 0 1 0-12zM26 72h44a5 5 0 0 1 0 12H26a5 5 0 0 1 0-12z"/><path class="f" d="M32 26h32c7 15 7 31 0 46H32c-7-15-7-31 0-46z"/><path class="o" d="M26 14h44a5 5 0 0 1 0 12H26a5 5 0 0 1 0-12zM26 72h44a5 5 0 0 1 0 12H26a5 5 0 0 1 0-12z"/><path class="l" d="M30 33h36M28 40h11M57 40h11M28 56h40M29 63h38"/><path class="o" d="M32 26c-7 15-7 31 0 46M64 26c7 15 7 31 0 46"/>',c:'',e:[57,48,41,48],t:[27,66],s:[76,48]}};
+ spool:{b:'<path class="f" d="M26 14h44a5 5 0 0 1 0 12H26a5 5 0 0 1 0-12zM26 72h44a5 5 0 0 1 0 12H26a5 5 0 0 1 0-12z"/><path class="f" d="M32 26h32c7 15 7 31 0 46H32c-7-15-7-31 0-46z"/><path class="o" d="M26 14h44a5 5 0 0 1 0 12H26a5 5 0 0 1 0-12zM26 72h44a5 5 0 0 1 0 12H26a5 5 0 0 1 0-12z"/><path class="l" d="M30 33h36M28 40h11M57 40h11M28 56h40M29 63h38"/><path class="o" d="M32 26c-7 15-7 31 0 46M64 26c7 15 7 31 0 46"/>',c:cr(37,15,.7),e:[57,48,41,48],t:[27,66],s:[76,48]},
+ jelly:{b:sea(15,8,'jelly'),c:cr(44,31,1),e:[51.4,47,68.2,47],t:[32,52],s:[92,46]},
+ turtle:{b:sea(12,8,'turtle'),c:cr(78,42,.62),e:[89.500,48],t:[26,60],s:[99,48]},
+ octo:{b:sea(15,9,'octo'),c:cr(44,24,1),e:[51.4,43,68.2,43],t:[38,52],s:[86,42]}};
 const THREAD={idle:'c-9 3-12 12-6 20',listen:'c-9 3-12 12-6 20',speak:'c-9 3-12 12-6 20',work:'c-14-2-18 13-8 17s18-9 7-12-15 10-4 14',wait:'C2 58-6 34 4 22c7-8 14 2 6 7-7 4-12-4-7-12',muted:'c-4 6-3 14-2 24',done:'c-8 2-10 8-8 12-9-8-14 4-4 4s10-6 6-6 0 12 8 6-2-10-4-4'};
 const chr=(st,s,who)=>{const w=BODY[who||S.ch],[x,y]=w.s,off=st==='muted';
  const eyes=w.e.reduce((a,v,i,l)=>i%2?a:a+(off?`<path class="y" d="M${v-4} ${l[i+1]}h8"/>`:`<circle class="k" cx="${v}" cy="${l[i+1]}" r="${st==='listen'||st==='wait'?4.6:3.8}"/>`),'');
  const front={listen:`<path class="y" d="M${x+4} ${y-7}c5 4 5 10 0 14M${x+11} ${y-13}c9 8 9 18 0 26"/>`,speak:`<path class="y" d="M${x+3} ${y}q3-9 6 0t6 0 6 0"/>`,muted:`<path class="y" d="M${x+5} ${y-5}l10 10M${x+15} ${y-5}l-10 10"/>`}[st]||'';
  return `<span class="wc" data-s="${st}" style="--s:${s}px" aria-hidden="true"><svg viewBox="0 0 120 96"><g class="rig">${w.b}${w.c}${eyes}<path class="y" d="M${w.t} ${THREAD[st]}"/></g>${front}</svg></span>`};
-const WRIGHT=s=>`<span class="bot" style="--s:${s}px;--bot:var(--accent)" aria-hidden="true"><svg viewBox="-2 -2 36 36"><ellipse class="fill" cx="18" cy="17" rx="10" ry="7"/><path class="fill" d="M9 17c-3-1-5-3-6-6 0 4 0 8 0 12 1-3 3-5 6-6z"/><ellipse class="st" cx="18" cy="17" rx="10" ry="7"/><path class="st" d="M9 17c-3-1-5-3-6-6 0 4 0 8 0 12 1-3 3-5 6-6z"/><path class="ln" d="M17 24c-1 3 0 5 2 6M12 20c3 1 7 1 10 0M23 9c0-2 1-3 2-4M22 9c0-2-1-3-2-4"/><circle class="knot" cx="24" cy="15" r="1.3"/><path class="crown" d="M9.500 8.500l1.500-5 3 3 2-4.500 2 4.500 3-3 1.500 5z"/></svg></span>`;
+const small=k=>{const [f,o,l,e,c]=SEA[k],n=e.split(' ');let q='';for(let i=0;i<n.length;i+=3)q+=`<circle class="knot" cx="${n[i]}" cy="${n[i+1]}" r="${n[i+2]}"/>`;return `<path class="fill" d="${f}"/><path class="st" d="${o}"/><path class="ln" d="${l}"/>${q}<path class="crown" d="M${c[0]-6.5} ${c[1]+4.5}l1.500-5 3 3 2-4.500 2 4.500 3-3 1.500 5z"/>`};
+const WRIGHT=s=>`<span class="bot" style="--s:${s}px;--bot:var(--accent)" aria-hidden="true"><svg viewBox="-2 -2 36 36">${S.ch==='whale'?`<ellipse class="fill" cx="18" cy="17" rx="10" ry="7"/><path class="fill" d="M9 17c-3-1-5-3-6-6 0 4 0 8 0 12 1-3 3-5 6-6z"/><ellipse class="st" cx="18" cy="17" rx="10" ry="7"/><path class="st" d="M9 17c-3-1-5-3-6-6 0 4 0 8 0 12 1-3 3-5 6-6z"/><path class="ln" d="M17 24c-1 3 0 5 2 6M12 20c3 1 7 1 10 0M23 9c0-2 1-3 2-4M22 9c0-2-1-3-2-4"/><circle class="knot" cx="24" cy="15" r="1.3"/><path class="crown" d="M9.500 8.500l1.500-5 3 3 2-4.500 2 4.500 3-3 1.500 5z"/>`:small(S.ch)}</svg></span>`;
 const lvl=on=>`<span class="lvl ${on?'on':''}" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>`;
 
 /* The talk strip. Each is [tone, state line, words]. It has no buttons: Start and Stop live in the title bar. */
@@ -729,6 +763,8 @@ const STATES=[
  ['tryname','Try a name','settings',null,'Your own name for starting a talk. You say it five times, then talk normally for a minute.'],
  ['tryok','Name works','settings',null,'Both halves matter: it was heard, and it didn\'t start by accident.'],
  ['tryweak','Weak name','settings',null,'The warning shows as you type. You can still try it, and still use it.'],
+ ['char','Character','settings',null,'Pick one and look at the bottom left: Wright changes at once. A creature a crew member wears can\'t be picked.'],
+ ['cmenu','Character\'s menu','appr',null,'Right-click Wright anywhere for this. Change character opens the setting.'],
  ['words','Words to get right','settings',null,'Spelling help only. These words never start a talk.'],
  ['chat','In chat','chat',null,'How a talk lands in Wright\'s chat: your words, Wright\'s words, what was opened and what you pressed.']];
 
@@ -775,6 +811,7 @@ ${sr2('Words to get right','Helps Studio spell these when you say them. They don
 ${grp('On this Mac')}
 ${sr('Talk to Wright','Turn this off and Start talk, the name and the character all go away.',sw('tw','1'))}
 ${sr('Wright on screen','In Studio\'s sidebar. Hidden stays hidden.',sw('ws',S.ws))}
+${sr2('Character','Changes how Wright looks everywhere in Studio, at once. Its name and the name that starts a talk stay the same.',`<div class="chs" role="group" aria-label="Character">${NAMES.map(([v,l])=>`<button type="button" id="pch-${v}" data-k="ch" data-v="${v}" aria-pressed="${S.ch===v}" ${v==='octo'?'disabled':''}>${chr('idle',64,v)}${l}${v==='octo'?'<span class="cap">Used by LW Manager</span>':''}</button>`).join('')}</div>`)}
 ${sr('What is kept','Sound is never saved. Your words and Wright\'s are kept in Wright\'s chat, on this Mac.',b('Open chat','gho sm','noop'))}</div></div>`};
 const five=n=>`<span class="dots" role="img" aria-label="${n} of 5 heard">${'<i class="y"></i>'.repeat(n)}${'<i></i>'.repeat(5-n)}<b>${n} of 5</b></span>`;
 const POP={
@@ -790,7 +827,7 @@ let S={st:'walk',step:0,sz:innerWidth>=1220?'wide':'narrow',ch:'whale',said:'',n
 const cur=()=>{if(WALKS[S.st]){const w=WALKS[S.st][S.step];return{scr:w[0],strip:w[1],note:w[2],next:w[3],ms:w[4]}}const s=STATES.find(x=>x[0]===S.st);return{scr:s[2],strip:s[3],note:s[4]}};
 const MOOD={listen:'listen',work:'work',speak:'speak',muted:'muted',call:'muted',first:'idle',mac:'idle',denied:'muted',none:'muted',unsure:'wait',but:'wait',halt:'listen',pause:'listen',cutin:'listen',other:'listen',quiet:'wait',busy:'muted',error:'work',access:'wait',floatask:'wait'};
 const mood=()=>S.st==='walk'?['wait','listen','work','speak','listen','speak','listen','wait','done','idle'][S.step]:S.st==='vote'?['wait','listen','wait','listen'][S.step]:MOOD[S.st]||'idle';
-const floating=ask=>`<div class="win desk" data-size="${S.sz}"><div class="menub"><span>Studio</span><span>Fri 14:06</span></div><div class="other" aria-label="Another app">Another app${'<i></i>'.repeat(9)}</div><div class="flo">${ask?`<section class="bub"><p><b>1 card waits for you</b></p><p class="cap">Merge PR #612. This one needs your tap in Studio.</p><div class="acts">${b('Open the card','pri sm','noop')}${b('Later','gho sm','noop')}</div></section>`:`<div class="mnu" role="group" aria-label="Right-click menu">${['Start talk','Make smaller','Back into Studio','Hide until tomorrow','Turn off for good'].map(x=>`<button type="button" data-act="noop">${x}</button>`).join('')}</div>`}<button type="button" class="home" data-act="noop" aria-label="Talk to Wright">${chr(ask?'wait':'idle',112)}</button></div></div>`;
+const floating=ask=>`<div class="win desk" data-size="${S.sz}"><div class="menub"><span>Studio</span><span>Fri 14:06</span></div><div class="other" aria-label="Another app">Another app${'<i></i>'.repeat(9)}</div><div class="flo">${ask?`<section class="bub"><p><b>1 card waits for you</b></p><p class="cap">Merge PR #612. This one needs your tap in Studio.</p><div class="acts">${b('Open the card','pri sm','noop')}${b('Later','gho sm','noop')}</div></section>`:`<div class="mnu" role="group" aria-label="Right-click menu">${['Start talk','Change character','Make smaller','Back into Studio','Hide until tomorrow','Turn off for good'].map(x=>`<button type="button" data-act="${x==='Change character'?'char':'noop'}">${x}</button>`).join('')}</div>`}<button type="button" class="home" data-act="noop" aria-label="Talk to Wright">${chr(ask?'wait':'idle',112)}</button></div></div>`;
 function win(){
  if(S.st==='float'||S.st==='floatask')return floating(S.st==='floatask');
  const c=cur(),[title,at]=TITLE[c.scr],on=!!c.strip&&S.st!=='busy',off=['muted','call'].includes(S.st),n=['done','chat','woken'].includes(c.scr)?2:3;
@@ -800,24 +837,24 @@ function win(){
  const t=c.strip,typed=c.scr==='chat'||c.scr==='access'?'<div class="comp"><div>Message Wright<span class="btn pri sm">Send</span></div></div>':'';
  const talkb=`<div class="talkctl">${on?`<span class="micon ${off?'':'on'}">${off?'Microphone off':'Microphone on'}</span>`:S.st==='paused'?'<span class="micon">Microphone off: on battery</span>':S.nm&&!['first','mac','denied','none','access','refused','tryname','tryweak'].includes(S.st)?'<span class="micon on">Microphone on: say “Hey Studio”</span>':''}${on?b('<span class="sq"></span>Stop talk '+kbd('⌘J'),'sec talkbtn','end'):b(icon(S.st==='denied'||S.st==='none'?'micoff':'mic','s')+'Start talk '+kbd('⌘J'),'sec talkbtn','start')}</div>`;
  const foot=typed+(t?`<section class="talk ${t[0]}" aria-label="Talk with Wright">${on?`<button type="button" class="home" data-act="${off?'unmute':'mute'}" aria-label="${off?'Unmute':'Mute'}" title="${off?'Unmute':'Mute'}">${chr(mood(),84)}</button>`:chr(mood(),84)}<div role="status"><p class="st">${t[1]}</p><p class="say">${t[2]}</p></div><div class="acts">${t[3]||''}</div></section>`:'')||'<div></div>';
- const over=POP[S.st]?`<section class="pop" aria-label="Talk">${POP[S.st]}</section>`:S.st==='mac'?`<div class="veil"><section class="mac" aria-label="Sketch of the macOS question">${icon('mic')}<b>“Loomwright Studio” would like to access the microphone.</b><p class="cap">Studio waits for “Hey Studio” and listens while you talk. Your voice is turned into words on this Mac and no sound is saved.</p><div class="acts">${b('Don\'t Allow','sec','denied')}${b('Allow','sec','allowed')}</div></section></div>`:'';
+ const over=S.st==='cmenu'?`<div class="mnu inmenu" role="group" aria-label="Wright's menu">${[['Start talk','start'],['Change character','char'],['Hide until tomorrow','noop'],['Turn off for good','noop']].map(([x,a])=>`<button type="button" data-act="${a}">${x}</button>`).join('')}</div>`:POP[S.st]?`<section class="pop" aria-label="Talk">${POP[S.st]}</section>`:S.st==='mac'?`<div class="veil"><section class="mac" aria-label="Sketch of the macOS question">${icon('mic')}<b>“Loomwright Studio” would like to access the microphone.</b><p class="cap">Studio waits for “Hey Studio” and listens while you talk. Your voice is turned into words on this Mac and no sound is saved.</p><div class="acts">${b('Don\'t Allow','sec','denied')}${b('Allow','sec','allowed')}</div></section></div>`:'';
  return `<div class="win" data-size="${S.sz}"><span class="lights" aria-hidden="true"><i></i><i></i><i></i></span>${side}<div class="main"><div class="tbar">${back}<h2>${title}</h2>${talkb}</div>${body}<div>${foot}</div></div><div class="dock">${icon('pulse','s')}${icon('list','s')}<b>${n}</b>${icon('pause','s')}${icon('look','s')}<span class="r">${icon('gear','s')}</span></div>${over}</div>`}
 const dark=()=>{const t=document.documentElement.dataset.theme;return t?t==='dark':matchMedia('(prefers-color-scheme:dark)').matches};
 function draw(focus){
  const c=cur(),w=!!WALKS[S.st];
- $('#ctl').innerHTML=seg('Try it','st',[['walk','Walk through a talk'],['vote','Approve by voice']],S.st)+seg('Or look at one state','st',STATES,S.st)+seg('Character','ch',[['whale','Whale'],['spool','Spool']],S.ch)+seg('Window','sz',[['wide','Wide'],['narrow','Narrow']],S.sz)+seg('Theme','th',[['light','Light'],['dark','Dark']],dark()?'dark':'light');
+ $('#ctl').innerHTML=seg('Try it','st',[['walk','Walk through a talk'],['vote','Approve by voice']],S.st)+seg('Or look at one state','st',STATES,S.st)+seg('Character','ch',NAMES,S.ch)+seg('Window','sz',[['wide','Wide'],['narrow','Narrow']],S.sz)+seg('Theme','th',[['light','Light'],['dark','Dark']],dark()?'dark':'light');
  $('#guide').innerHTML=`<p aria-live="polite">${w?`<b>${S.step+1} of ${WALKS[S.st].length}.</b> `:''}${S.said||c.note}</p>${w?`<div class="acts">${b('Back','sec','prev',S.step?'':'disabled')}${b(c.next,'pri','next','id="next"')}</div>`:''}`;
- const top=$('#stage .rows')?.scrollTop;$('#stage').innerHTML=win();const rows=$('#stage .rows'),to={never:'#g-Ending',words:'#g-During'}[S.st];
+ const top=$('#stage .rows')?.scrollTop;$('#stage').innerHTML=win();const rows=$('#stage .rows'),to={never:'#g-Ending',words:'#g-During',char:'#g-On'}[S.st];
  if(rows)rows.scrollTop=focus&&!/^#st-/.test(focus)?top||0:to?$(to).offsetTop-rows.offsetTop-8:0;
  if(focus)$(focus)?.focus({preventScroll:true});
  clearTimeout(timer);
  if(w&&c.ms&&!S.freeze)timer=setTimeout(()=>{S.step++;S.said='';draw()},c.ms)}
 const POSES=[['idle','Idle'],['listen','Listening'],['work','Working'],['speak','Speaking'],['wait','Waiting on you'],['muted','Muted'],['done','Done']];
-for(const who of ['whale','spool'])$('#cast-'+who).innerHTML=POSES.map(([s,l])=>`<figure>${chr(s,104,who)}<figcaption>${l}</figcaption></figure>`).join('');
+for(const [who] of NAMES)$('#cast-'+who).innerHTML=POSES.map(([s,l])=>`<figure>${chr(s,104,who)}<figcaption>${l}</figcaption></figure>`).join('');
 const write=()=>history.replaceState(null,'','#'+(WALKS[S.st]?S.st+S.step:S.st));
 const preset=st=>{S.nm=st==='nameoff'?'':'1';S.bt=st==='paused'?'pause':'keep';S.q=st==='never'?'never':'2';S.l=st==='never'?'never':'30'};
 function go(st,step=0){preset(st);S.st=st;S.step=step;S.said='';S.freeze=false;write()}
-function fromHash(){const p=location.hash.slice(1).split('-'),m=/^(walk|vote)(\d)$/.exec(p[0]);if(m&&WALKS[m[1]][m[2]]){S.st=m[1];S.step=+m[2];S.freeze=true}else if(STATES.some(s=>s[0]===p[0]))S.st=p[0];preset(S.st);for(const x of p.slice(1)){if(/^(wide|narrow)$/.test(x))S.sz=x;if(/^(whale|spool)$/.test(x))S.ch=x;if(/^(light|dark)$/.test(x))document.documentElement.dataset.theme=x}}
+function fromHash(){const p=location.hash.slice(1).split('-'),m=/^(walk|vote)(\d)$/.exec(p[0]);if(m&&WALKS[m[1]][m[2]]){S.st=m[1];S.step=+m[2];S.freeze=true}else if(STATES.some(s=>s[0]===p[0]))S.st=p[0];preset(S.st);for(const x of p.slice(1)){if(/^(wide|narrow)$/.test(x))S.sz=x;if(/^(whale|spool|jelly|turtle|octo)$/.test(x))S.ch=x;if(/^(light|dark)$/.test(x))document.documentElement.dataset.theme=x}}
 const say=t=>{S.said=t;draw()};
 function act(a){
  const w=S.st==='walk',v=S.st==='vote';
@@ -829,10 +866,11 @@ function act(a){
  else if(a==='end')go('chat');
  else if(a==='mute')go('muted');
  else if(a==='unmute')S.st==='call'?S.said='The other app has the microphone. End the call first.':go('listen');
- else if(['mac','denied','prefs','tryname','tryweak'].includes(a))go(a);
+ else if(['char','mac','denied','prefs','tryname','tryweak'].includes(a))go(a);
  else if(a==='allowed')go('walk',1);
  else S.said='In Studio this would work. This drawing stops here.';
  draw()}
+document.addEventListener('contextmenu',e=>{if(e.target.closest('#stage .side .home')){e.preventDefault();go('cmenu');draw()}});
 document.addEventListener('click',e=>{
  const c=e.target.closest('button');if(!c||c.disabled)return;
  if(c.dataset.k){const{k,v}=c.dataset;if(k==='th')document.documentElement.dataset.theme=v;else if(k==='st')go(v);else S[k]=v;return draw('#'+c.id)}
