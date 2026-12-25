@@ -188,6 +188,12 @@ export function timeText(iso: string): string {
   return `${hh}:${mm}, ${at.getDate()} ${dateText(at, { month: "short" }, "en-GB")}`;
 }
 
+/** A day in words, "11 December", for "since …"; an unreadable time as it came. */
+export function dayText(iso: string): string {
+  const at = new Date(iso);
+  return Number.isNaN(at.getTime()) ? safe(iso) : dateText(at, { day: "numeric", month: "long" }, "en-GB");
+}
+
 /** The workspace's last refresh: the newest finished report run, and its age; null when none has finished. */
 export function lastRefresh(reports: readonly LoomwrightReportState[]): { readonly at: string; readonly ageSeconds: number | null } | null {
   let best: LoomwrightReportState | null = null;
@@ -928,7 +934,7 @@ export function checkStateWords(state: LoomwrightReadinessCheck["state"]): strin
   }
 }
 
-/** The reports the backlog and Cleanup tabs already show; Insights shows the rest. */
+/** The reports the backlog and Cleanup sections already show; Insights shows the rest. */
 export const TAB_REPORTS: ReadonlySet<string> = new Set(["backlog", "janitor"]);
 
 /**

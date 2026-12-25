@@ -1,4 +1,4 @@
-// D99 in the built app against the fixture kernel: Merging and lanes' "Parallel runs" wave PR switch. The fixture serves
+// D99 in the built app against the fixture kernel: Merging and lanes' "PRs from lanes". The fixture serves
 // what the kernel serves from Loomwright's `automation-profile.sh get --json` (the `wave` key, loomwright#1200, merged
 // but not yet released, so it is STUBBED here), and an 18.22.0 install that has the get/set but no `wave` key.
 // It writes light and dark screenshots to the test's output dir, or to `WAVE_SHOTS=<dir>`. Run `npm run build` first.
@@ -92,7 +92,7 @@ async function screenshots(page: Page, name: string, testInfo: TestInfo, target:
   }
 }
 
-test("Merging and lanes: the wave PR switch shows Loomwright's default and the cost of off, and saves nothing unasked", async ({}, testInfo) => {
+test("Merging and lanes: PRs from lanes shows Loomwright's default and the cost of off, and saves nothing unasked", async ({}, testInfo) => {
   const page = await open(AVAILABLE);
   const form = page.getByTestId("loomwright-settings-wave");
   await expect(form).toHaveAttribute("data-value", "on");
@@ -103,7 +103,7 @@ test("Merging and lanes: the wave PR switch shows Loomwright's default and the c
   await expect(form.getByTestId("loomwright-settings-wave-value")).toHaveValue("off");
   await expect(form.getByTestId("loomwright-settings-wave-unsaved")).toBeVisible();
   // The cost of off is in view before Save: the status says what the pick does.
-  await expect(form.getByTestId("loomwright-settings-wave-now")).toContainText("Each lane gets its own PR; no wave PR; more CI and review runs.");
+  await expect(form.getByTestId("loomwright-settings-wave-now")).toContainText("Every lane opens its own PR. More checks and reviews run.");
   expect(fixture?.requests.some((r) => r.method === "PUT")).toBe(false);
   await screenshots(page, "available", testInfo, "loomwright-settings-wave");
 });
