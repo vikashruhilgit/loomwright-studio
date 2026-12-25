@@ -1,7 +1,7 @@
 // The brain's routes on the loopback API (reached only with the bearer
 // token): what `studio ask` and `studio messages` call.
 //
-//   POST /ask            body {text, agent?, workspace?, continues?, references?} (text 1-8000 characters, not blank)
+//   POST /ask            body {text, agent?, workspace?, continues?, references?, place?} (text 1-8000 characters, not blank)
 //                        202 {message_id, queue_id}
 //   GET  /messages/:id   200 the `brain_messages` row (status, session_id, reply_text, detail, …)
 //   GET  /messages       200 {messages: [...]}, newest last: the 50 newest rows
@@ -23,9 +23,12 @@
 // it is not a positive integer); `409 history_too_large` with `{thread, size,
 // bound}` (a reference past `MAX_THREAD_HISTORY_CHARS`, or all of them past
 // `MAX_THREAD_HISTORY_TOTAL_CHARS`, `thread` null; `400 invalid_body` for
-// malformed `references` or one naming no thread). `agent` absent is Wright,
+// malformed `references` or one naming no thread). `place` is what
+// the owner had open when they wrote (`./place.ts`, D216): `400 invalid_body` when it is
+// not in that grammar, or when the message is not for Wright (a crew member sees
+// only its own items). `agent` absent is Wright,
 // answered exactly as before crew members existed. Otherwise it queues the
-// message for the agent (payload `{text, agent}`, plus `workspace` when
+// message for the agent (payload `{text, agent}`, plus `workspace` and `place` when
 // given) and writes its row (`queued`, source `ask`, `from_agent` null, depth
 // 0) in ONE transaction, the queue row first (the row's `queue_id` references
 // it), with its thread data (`./threads.ts`) when it carries `continues` or
@@ -38,6 +41,8 @@ import { enqueueEvent } from "../loop/queue.js";
 import { MAX_MESSAGE_CHARS } from "./context.js";
 import { listedWorkspace } from "./handler.js";
 import { ensureBrainMessage, getBrainMessage, listBrainMessages } from "./messages.js";
+import { parsePlace } from "./place.js";
+import type { MessagePlace } from "./place.js";
 import { readWrightSettings } from "./settings.js";
 import { continuesCheck, parseReferences, recordMessageThread, referenceProblem, referencesHistory } from "./threads.js";
 import type { ThreadReference } from "./threads.js";
@@ -104,7 +109,7 @@ export function continuationWorkspaces(dataDir: string, agent: string): { readon
 async function ask(req: ContributedRouteRequest): Promise<ContributedRouteResponse> {
   const body = req.body;
   if (typeof body !== "object" || body === null || Array.isArray(body)) return { status: 400, body: { error: "invalid_body", message: "the body must be a JSON object {text}" } };
-  const { text, agent: rawAgent, workspace, continues, references: rawReferences } = body as { text?: unknown; agent?: unknown; workspace?: unknown; continues?: unknown; references?: unknown };
+  const { text, agent: rawAgent, workspace, continues, references: rawReferences, place: rawPlace } = body as { text?: unknown; place?: unknown; agent?: unknown; workspace?: unknown; continues?: unknown; references?: unknown };
   const problem = askTextProblem(text);
   if (problem !== undefined) return { status: 400, body: { error: "invalid_body", message: problem } };
   if (workspace !== undefined && typeof workspace !== "string") return { status: 400, body: { error: "invalid_body", message: "workspace must be a string" } };
@@ -116,6 +121,13 @@ async function ask(req: ContributedRouteRequest): Promise<ContributedRouteRespon
     const parsed = parseReferences(rawReferences);
     if (!parsed.ok) return { status: 400, body: { error: "invalid_body", message: parsed.message } };
     references = parsed.references;
+  }
+  let place: MessagePlace | undefined;
+  if (rawPlace !== undefined) {
+    const parsed = parsePlace(rawPlace);
+    if (!parsed.ok) return { status: 400, body: { error: "invalid_body", message: parsed.message } };
+    if (rawAgent !== undefined && rawAgent !== ASK_AGENT) return { status: 400, body: { error: "invalid_body", message: "place is only for a message to Wright" } };
+    place = parsed.place;
   }
   if (isKillSwitchEngaged(req.store)) return { status: 409, body: { error: "kill_switch_engaged" } };
 
@@ -153,7 +165,7 @@ async function ask(req: ContributedRouteRequest): Promise<ContributedRouteRespon
 
   const at = req.now();
   const { messageId, queueId } = req.store.transaction(() => {
-    const payload = { text: text as string, agent, ...(rowWorkspace === null ? {} : { workspace: rowWorkspace }) };
+    const payload = { text: text as string, agent, ...(rowWorkspace === null ? {} : { workspace: rowWorkspace }), ...(place === undefined ? {} : { place }) };
     const queued = enqueueEvent(req.store, { kind: "message", payload }, at);
     const row = ensureBrainMessage(
       req.store,

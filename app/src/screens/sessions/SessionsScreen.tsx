@@ -366,7 +366,7 @@ function SessionsView({ api, registry }: { readonly api: StudioBridge; readonly 
     setSelectedId(null);
     navigation.fallBack("#/sessions", `Session #${goneId} is no longer listed, so this is the list of sessions.`);
   });
-  usePlaceName(selected === undefined ? undefined : `Session #${selected.id}`);
+  usePlaceName(selected === undefined ? undefined : `Session #${selected.id}`, undefined, selected === undefined ? undefined : { kind: "session", id: selected.id });
   useLayoutEffect(() => {
     if (selected !== undefined) lastShown.current = selected;
   });

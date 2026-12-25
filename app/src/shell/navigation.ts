@@ -13,6 +13,9 @@
 // - Until `install()` (a unit test of one screen), nothing is kept and Back has nowhere to go.
 import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState, useSyncExternalStore } from "react";
 import type { Dispatch, SetStateAction } from "react";
+import type { AskPlace } from "../api/contract";
+import { placeOf } from "./place";
+import type { PlaceItem } from "./place";
 import { placeName } from "./place-name";
 import { readView, restoreView } from "./view-memory";
 import type { ViewMemory } from "./view-memory";
@@ -34,6 +37,8 @@ interface Step {
   name: string | undefined;
   /** The project (or other owner) the place belongs to: said only when it differs from where the owner is. */
   context: string | undefined;
+  /** What the screen has selected, for a message to Wright (`cameFrom`). */
+  item: PlaceItem | undefined;
   /** The part of the page the owner left from (`data-nav-place`), the most exact name. */
   leftFrom: string | undefined;
   kept: Map<string, unknown>;
@@ -171,6 +176,7 @@ export class Navigation {
     if (hash !== step.hash) {
       step.hash = hash;
       step.name = undefined;
+      step.item = undefined;
       step.leftFrom = undefined;
       step.kept = new Map();
       step.memory = undefined;
@@ -212,12 +218,27 @@ export class Navigation {
     if (this.#installed) this.#steps[this.#at]?.kept.set(key, value);
   }
 
-  name(name: string | undefined, context: string | undefined): void {
+  name(name: string | undefined, context: string | undefined, item?: PlaceItem): void {
     const step = this.#installed ? this.#steps[this.#at] : undefined;
-    if (step === undefined || (step.name === name && step.context === context)) return;
+    if (step === undefined) return;
+    step.item = item;
+    if (step.name === name && step.context === context) return;
     step.name = name;
     step.context = context;
     this.#changed();
+  }
+
+  /**
+   * The last place before this one that is not Chat, for a message to Wright: what the owner means by "this card".
+   * `key` changes when they go to another place or select something else, so a place they removed stays removed.
+   */
+  cameFrom(): { readonly key: string; readonly place: AskPlace } | undefined {
+    for (let at = this.#at - 1; at >= 0; at -= 1) {
+      const step = this.#steps[at];
+      const place = step === undefined ? undefined : placeOf(step.hash, step.item);
+      if (step !== undefined && place !== undefined) return { key: `${step.id}:${JSON.stringify(place)}`, place };
+    }
+    return undefined;
   }
 
   onMove(listener: Move): () => void {
@@ -241,7 +262,7 @@ export class Navigation {
   #step(view: string, from: number | null): Step {
     const id = this.#nextId;
     this.#nextId += 1;
-    return { id, hash: window.location.hash, view, from, name: undefined, context: undefined, leftFrom: undefined, kept: new Map(), memory: undefined };
+    return { id, hash: window.location.hash, view, from, name: undefined, context: undefined, item: undefined, leftFrom: undefined, kept: new Map(), memory: undefined };
   }
 
   /** Writes this step's number on the browser's own entry, so a move to it is recognised. */
@@ -464,10 +485,13 @@ export function useDraft<T>(key: string, initial: T): [T, (next: SetStateAction<
   return [value, set];
 }
 
-/** Names the place on show for the Back control of the next one; `undefined` leaves it to the address. */
-export function usePlaceName(name: string | undefined, context?: string): void {
+/**
+ * Names the place on show for the Back control of the next one; `undefined` leaves it to the address. `item` is what is
+ * selected here, which a message to Wright names (`cameFrom`).
+ */
+export function usePlaceName(name: string | undefined, context?: string, item?: PlaceItem): void {
   useLayoutEffect(() => {
-    navigation.name(name, context);
+    navigation.name(name, context, item);
   });
 }
 

@@ -18,6 +18,8 @@
 // lists them as not yet served until their item lands. They add the app's one
 // `PUT` (the memory write), which the kernel already accepts.
 
+import type { PlaceItemKind, PlaceScreen } from "../shell/place";
+
 /** An HTTP method the API serves. `DELETE` is only the owner's skill file delete (`DELETE /memory/file`, D52). */
 export type HttpMethod = "GET" | "POST" | "PUT" | "DELETE";
 
@@ -613,6 +615,21 @@ export interface AskBody {
   readonly workspace?: string;
   readonly continues?: number;
   readonly references?: readonly AskReference[];
+  readonly place?: AskPlace;
+}
+
+/**
+ * D216: what the owner had open when they wrote to Wright (`MessagePlace` in `kernel/src/brain/place.ts`): the screen
+ * and the selected thing, names and ids only. `tab`, `project` and `run` belong to the Loomwright screen. The kernel
+ * refuses anything outside its closed grammar (`app/src/shell/place.ts` holds the same one), and one on a message to
+ * anybody but Wright, as `400 invalid_body`.
+ */
+export interface AskPlace {
+  readonly screen: PlaceScreen;
+  readonly tab?: string;
+  readonly project?: number;
+  readonly run?: string;
+  readonly item?: { readonly kind: PlaceItemKind; readonly id: string };
 }
 
 /** Why `POST /ask` refuses a `continues` id: `CONTINUES_INVALID_REASONS` in `kernel/src/brain/threads.ts`. */
@@ -1576,6 +1593,8 @@ export interface ThreadMessageFields {
   readonly continuation?: "resumed" | "replayed" | null;
   /** The title its session carries; null when it had no session. */
   readonly session_title?: string | null;
+  /** D216: what the owner had open when they sent it; null for any other message. */
+  readonly place?: AskPlace | null;
 }
 
 /** Phase 8 item 17: one thread's figures, in tokens only (D24). */

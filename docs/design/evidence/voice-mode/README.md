@@ -1,6 +1,6 @@
 # Talk to Wright: design notes
 
-**Status: proposed on 2026-12-25, waiting for the owner.** No product code exists. Open [`voice-mode.html`](../../mockups/voice-mode.html), or the owner's private copy: https://claude.ai/artifact/7RypiyLBi98Qu5twX7wyNg. A hash opens one view: `#<view>-<wide|narrow>-<light|dark>`, add `-spool`, `-jelly`, `-turtle` or `-octo` for another character. Views: `walk0` to `walk9` (a talk), `vote0` to `vote3` (approving by voice), `listen`, `pause`, `work`, `speak`, `cutin`, `unsure`, `other`, `muted`, `quiet`, `call`, `but`, `halt`, `named`, `float`, `floatask`, `error`, `busy`, `first`, `mac`, `denied`, `none`, `access`, `prefs`, `never`, `nameoff`, `refused`, `tryname`, `tryok`, `tryweak`, `words`, `char`, `cmenu`, `paused` and `chat`.
+**Status: approved by the owner on 2026-12-25 ([D216](../../../decisions/D216.md)).** Part 1 of the plan (Wright knows your screen) is built, with no sound in it: [what was checked](../wright-knows-your-screen/README.md). Nothing with sound is built or tried. Open [`voice-mode.html`](../../mockups/voice-mode.html), or the owner's private copy: https://claude.ai/artifact/7RypiyLBi98Qu5twX7wyNg. A hash opens one view: `#<view>-<wide|narrow>-<light|dark>`, add `-spool`, `-jelly`, `-turtle` or `-octo` for another character. Views: `walk0` to `walk9` (a talk), `vote0` to `vote3` (approving by voice), `listen`, `pause`, `work`, `speak`, `cutin`, `unsure`, `other`, `muted`, `quiet`, `call`, `but`, `halt`, `named`, `float`, `floatask`, `error`, `busy`, `first`, `mac`, `denied`, `none`, `access`, `prefs`, `never`, `nameoff`, `refused`, `tryname`, `tryok`, `tryweak`, `words`, `char`, `cmenu`, `paused` and `chat`.
 
 The page holds the recommendation, limits, safety, what is kept, costs, three choices, the build plan and the unproven list in plain words. This file holds the evidence and what a builder needs. Code was read at `0fd5b267`. The microphone was never used and no speech tool was run.
 
@@ -12,7 +12,7 @@ The page holds the recommendation, limits, safety, what is kept, costs, three ch
 | What is going on | "Studio right now" in every prompt: crew, playbooks, running sessions, approvals waiting, limits. No lanes, runs or pull requests | `kernel/src/brain/studio-view.ts` |
 | Loomwright | Stored reports with their age, not live lanes | `kernel/src/loomwright/cockpit-tools.ts` |
 | Approvals | Can list, can't decide | `kernel/src/brain/studio-tools.ts` |
-| Current screen, selected item | **Missing** | |
+| Current screen, selected item | Missing when this was written; built as part 1 | `kernel/src/brain/place.ts`, `app/src/shell/place.ts` |
 | Open a screen | **Missing.** Every move in the app is a hash change that presses nothing (D191), and deep links are a closed, navigation-only list: both are the pattern to copy | `app/src/shell/navigation.ts`, `app/electron/deeplink.ts` |
 | Live lanes, runs, pull requests | **Missing** for Wright. The app already reads them over `GET /loomwright/workspaces/:id/lanes` and `/automate-runs` | kernel routes |
 | Replies as they are written | **Missing.** The whole reply is stored at the end | `kernel/src/brain/handler.ts` |

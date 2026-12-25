@@ -5,7 +5,8 @@
 // lessons, the Loomwright manifest summary, the kernel's "Studio right now"
 // section when the caller gives one (`studio`: built from the store by
 // `./studio-view.ts`, already wrapped as data), the current local time with
-// its IANA zone, then the message. Wright's are `memory/wright/*`. A crew member's
+// its IANA zone, what the owner had open when they sent it (`place`, D216: `./place.ts`),
+// then the message. Wright's are `memory/wright/*`. A crew member's
 // are `memory/<id>/*`, then every `memory/shared/*.md` (regular files, in name
 // order), each headed "Shared notes" and not wrapped (the owner's notes);
 // Wright's context has no shared notes. Bounded: each memory file is cut at
@@ -158,6 +159,8 @@ export interface ContextInput {
    * no section (the context is exactly what it was before it existed).
    */
   readonly studio?: string;
+  /** "What the owner has open" (`placeSection`, `./place.ts`), already wrapped as data: right after `## Now`, kept whole. Absent: no section. */
+  readonly place?: string;
 }
 
 /** The line a resumed thread's prompt starts with, in place of the memory, guide and Loomwright sections. */
@@ -303,12 +306,13 @@ export function buildContext(input: ContextInput): string {
   // Kept whole like the time and the message: never in the fill list, so never cut.
   const guide = resumed ? "" : render(guideSection(agent, input));
   const time: Section = { heading: "Now", body: localTimeLine(input.now, input.timeZone), name: "the time" };
+  const place: Section[] = input.place === undefined ? [] : [{ heading: "What the owner has open", body: input.place, name: "what the owner has open" }];
   const history: Section[] = (input.history ?? []).map((h) => ({ heading: h.heading, body: h.body, name: h.heading }));
   const message = messageSection(input.source, input.text);
 
   // Kept whole like the guide, and in a resumed thread too (read fresh for every message).
   const studio = input.studio ?? "";
-  const tail = [time, ...history, message].map(render).join("\n");
+  const tail = [time, ...place, ...history, message].map(render).join("\n");
   // The guide's and the Studio section's lengths (and their separators) come out of the budget before any memory section is placed.
   const budget = MAX_CONTEXT_CHARS - tail.length - NOTE_RESERVE - (guide === "" ? 0 : guide.length + 1) - (studio === "" ? 0 : studio.length + 1);
   const head: string[] = [];

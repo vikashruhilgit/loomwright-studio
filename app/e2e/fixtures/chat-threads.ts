@@ -167,7 +167,7 @@ export function chatThreadsFixture(): ChatThreadsFixture {
         const continued = body.continues === undefined ? undefined : list.find((m) => m.id === body.continues);
         if (body.continues !== undefined && continued === undefined) return { status: 409, body: { error: "continues_invalid", reason: "no_such_message", continues: body.continues } };
         const thread = continued?.thread_id ?? nextId;
-        list.push(row(nextId, agent, thread, body.text, null, { created_at: new Date().toISOString(), updated_at: new Date().toISOString() }));
+        list.push(row(nextId, agent, thread, body.text, null, { place: body.place ?? null, created_at: new Date().toISOString(), updated_at: new Date().toISOString() }));
         const f = figures[agent] ?? [];
         const existing = f.findIndex((x) => x.id === thread);
         if (existing >= 0) f[existing] = { ...f[existing]!, messages: f[existing]!.messages + 1 };

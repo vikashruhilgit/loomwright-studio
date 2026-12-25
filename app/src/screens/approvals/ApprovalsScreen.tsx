@@ -400,7 +400,7 @@ function ApprovalsInbox({ api, registry }: { readonly api: StudioBridge; readonl
     setSelectedId(null);
     navigation.fallBack("#/approvals", `Approval #${goneId} is no longer waiting on you, so this is the list of approvals.`);
   });
-  usePlaceName(selected === undefined ? undefined : `Approval #${selected.id}`);
+  usePlaceName(selected === undefined ? undefined : `Approval #${selected.id}`, undefined, selected === undefined ? undefined : { kind: "approval", id: selected.id });
   useLayoutEffect(() => {
     if (selected !== undefined) lastShown.current = selected;
   });

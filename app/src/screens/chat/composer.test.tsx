@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { ok } from "../../store/fake-bridge";
 import type { ThreadFigures, ThreadItem } from "../../api/contract";
 import { clock } from "./model";
+import { navigation } from "../../shell/navigation";
 import { agent, go, kit, message, renderChat, resetChat, thread } from "./testkit";
 import type { Kit } from "./testkit";
 
@@ -449,5 +450,70 @@ describe("composer: Reply", () => {
     await send();
     expect((await screen.findByRole("alert")).textContent).toBe("The kernel isn't reachable, so nothing was sent. Your text is kept; try again once it's back.");
     expect(composer().value).toBe("still here");
+  });
+});
+
+describe("what the owner had open (D216)", () => {
+  let stop: () => void = () => undefined;
+  afterEach(() => stop());
+
+  async function fromApproval(k: Kit, chat = "#/chat"): Promise<void> {
+    window.history.pushState(null, "", "#/approvals");
+    stop = navigation.install();
+    navigation.name("Approval #12", undefined, { kind: "approval", id: 12 });
+    window.history.pushState(null, "", chat);
+    await act(async () => {
+      window.dispatchEvent(new HashChangeEvent("hashchange"));
+    });
+    await renderChat(k, chat);
+  }
+
+  it("is shown before it is sent, and goes with the message", async () => {
+    const k = kit({ threads: { wright: thread([]) } });
+    await fromApproval(k);
+    expect(screen.getByTestId("chat-place").textContent).toBe("You had open: Approval #12");
+    await type("explain this card");
+    await send();
+    await waitFor(() => expect(k.posted("POST /ask")).toHaveLength(1));
+    expect(k.posted("POST /ask")[0]?.body).toEqual({ text: "explain this card", agent: "wright", place: { screen: "approvals", item: { kind: "approval", id: "12" } } });
+  });
+
+  it("removed, it is not sent and stays removed", async () => {
+    const k = kit({ threads: { wright: thread([]) } });
+    await fromApproval(k);
+    const remove = screen.getByRole("button", { name: "Don't tell Wright about Approval #12" });
+    remove.focus();
+    await act(async () => {
+      fireEvent.click(remove);
+    });
+    expect(screen.queryByTestId("chat-place")).toBeNull();
+    expect(document.activeElement).toBe(composer());
+    for (const text of ["one", "two"]) {
+      await type(text);
+      await send();
+    }
+    await waitFor(() => expect(k.posted("POST /ask")).toHaveLength(2));
+    expect(k.posted("POST /ask").map((r) => r.body)).toEqual([
+      { text: "one", agent: "wright" },
+      { text: "two", agent: "wright" },
+    ]);
+  });
+
+  it("is never offered or sent to a crew member", async () => {
+    const k = kit({ threads: { pim: thread([]) }, workspaces: { pim: [] } });
+    await fromApproval(k, "#/chat/pim");
+    expect(screen.queryByTestId("chat-place")).toBeNull();
+    await type("look", "Pim");
+    await send();
+    await waitFor(() => expect(k.posted("POST /ask")).toHaveLength(1));
+    expect(k.posted("POST /ask")[0]?.body).toEqual({ text: "look", agent: "pim" });
+  });
+
+  it("the sent message says what Wright was told, and one without a place says nothing", async () => {
+    const told = { ...message(1, { text: "explain this card" }), place: { screen: "approvals", item: { kind: "approval", id: "12" } } } as ThreadItem;
+    const k = kit({ threads: { wright: thread([told, { ...message(2, { text: "hello" }), place: null } as ThreadItem]) } });
+    await renderChat(k);
+    const lines = await screen.findAllByTestId("chat-sent-place");
+    expect(lines.map((l) => l.textContent)).toEqual(["Wright was told you had open: Approval #12"]);
   });
 });

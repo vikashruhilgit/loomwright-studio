@@ -291,7 +291,7 @@ export function MemoryScreen({ api, registry = commandRegistry }: MemoryScreenPr
   }, [subtitle]);
   useLayoutEffect(() => () => setMemorySubtitle(""), []);
 
-  usePlaceName(openPath === null ? undefined : `memory/${openPath}`);
+  usePlaceName(openPath === null ? undefined : `memory/${openPath}`, undefined, openPath === null ? undefined : { kind: "memory_file", id: openPath });
 
   // ---- moving between views -------------------------------------------------------------------------------------
 

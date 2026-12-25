@@ -330,7 +330,7 @@ function PlaybooksView({ api, registry }: { readonly api: StudioBridge; readonly
   usePublishSubtitle(view.kind === "list" ? { kind: "list" } : view.kind === "detail" && current !== undefined ? { kind: "detail", slug: current.slug } : { kind: "none" });
 
   const place = view.kind === "list" ? undefined : (current?.slug ?? `playbook #${view.id}`);
-  usePlaceName(place === undefined || view.kind === "list" || view.kind === "detail" ? place : `${view.kind === "edit" ? "Edit" : "History"} of ${place}`);
+  usePlaceName(place === undefined || view.kind === "list" || view.kind === "detail" ? place : `${view.kind === "edit" ? "Edit" : "History"} of ${place}`, undefined, openId === undefined ? undefined : { kind: "playbook", id: openId });
   // D191: Back or Forward to a playbook the kernel no longer lists lands on the list, and says so.
   useGoneAfterReturn(view.kind === "list" || current !== undefined ? "here" : playbooks === undefined ? "reading" : "gone", () => {
     setView(LIST_VIEW);

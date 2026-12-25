@@ -394,7 +394,7 @@ export function TeamView({ api, registry = commandRegistry }: TeamViewProps) {
     setSelectedId(undefined);
     navigation.fallBack("#/team", "That crew member is no longer on the team, so this is the whole crew.");
   });
-  usePlaceName(creating ? "New crew member" : selected === undefined ? undefined : editing ? `Edit ${selected.display_name}` : selected.display_name);
+  usePlaceName(creating ? "New crew member" : selected === undefined ? undefined : editing ? `Edit ${selected.display_name}` : selected.display_name, undefined, creating || selected === undefined ? undefined : { kind: "agent", id: selected.id });
   const closeInspector = () => {
     const id = selectedId;
     setSelectedId(undefined);
