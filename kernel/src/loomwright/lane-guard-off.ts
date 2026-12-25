@@ -29,6 +29,7 @@ import { resolvedPath } from "../protected-paths.js";
 import type { Store } from "../store/store.js";
 import { isRunId } from "../automate/run-state.js";
 import { CONTINUABLE_LANE_STATES } from "./coordinator-recovery.js";
+import { withOwnerStopReleased } from "./lane-owner-stop.js";
 import { isLaneDirOf, isLaneName, laneScriptOf, parentRunFileOf, parseLaneStatus, psRead, readLaneTable, readLanesOf, runScript } from "./lanes.js";
 import type { PsRead, ScriptRun } from "./lanes.js";
 import type { LaneRunRow } from "./lane-watch.js";
@@ -169,8 +170,16 @@ async function relaunchOnce(store: Store, r: LaneRunRow, input: GuardOffInput, d
   const args = ["lane-launch", row.path, "--owner-command", r.owner_command, ...(resume.form === "continue" ? ["--continue"] : ["--resume-run", resume.runId])];
   let result: GuardOffResult;
   try {
-    const out = await run(laneScriptOf(install), args, { cwd: r.checkout, env, timeoutMs: 180_000 });
-    result = guardOffOutcome(input.lane, resume.form, out.code, out.stdout, out.stderr);
+    // The owner's own relaunch brings back a lane they had stopped (`./lane-owner-stop.ts`).
+    const sent = await withOwnerStopReleased(
+      { run, install, checkout: r.checkout, parentRunId: r.parent_run_id, lane: input.lane },
+      async () => {
+        const out = await run(laneScriptOf(install), args, { cwd: r.checkout, env, timeoutMs: 180_000 });
+        return guardOffOutcome(input.lane, resume.form, out.code, out.stdout, out.stderr);
+      },
+      (out) => out.ok,
+    );
+    result = sent.released ? sent.result : { ok: false, error: "stop_not_released", message: `${input.lane} stays stopped: Loomwright did not release it (${sent.why}). Try again.` };
   } catch (err) {
     result = { ok: false, error: "lane_launch_failed", message: `the relaunch could not be handed to Loomwright: ${firstOf(err)}` };
   }

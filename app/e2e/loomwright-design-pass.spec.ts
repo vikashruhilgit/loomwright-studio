@@ -301,7 +301,7 @@ test("Run page: a parallel run's lanes", async ({}, testInfo) => {
   // A lane that can't be told now folds its box to one line with the reason; the box opens for a draft on a click.
   // Addressed by name: Working first puts L3's question above the running L1.
   const l1 = page.locator('[data-testid="lanes-lane"][data-lane="L1"]');
-  await expect(l1.getByTestId("lanes-tell-status")).toHaveText("The lane is working; it can be told once it parks.");
+  await expect(l1.getByTestId("lanes-tell-status")).toHaveText("You can write to it once it pauses.");
   await expect(l1.getByTestId("lanes-tell-text")).toBeHidden();
   await l1.getByTestId("lanes-tell").locator("summary").click();
   await expect(l1.getByTestId("lanes-tell-text")).toBeVisible();

@@ -83,6 +83,7 @@ import {
 } from "./question-routing.js";
 import type { CatalogRead, ManagerResult, QuestionSettings } from "./question-routing.js";
 import { endReason, resumeComing } from "../loomwright/coordinator-wake.js";
+import { ownerStoppedIn, ownerStoppedNote } from "../loomwright/lane-owner-stop.js";
 import { openRunStepsOf, sessionWorkFacts } from "../sessions/run-steps.js";
 import { stepKind } from "../sessions/step-loop.js";
 import { HOLD_STOP_REASON } from "../loomwright/update-hold.js";
@@ -396,6 +397,7 @@ function wakeCards(store: Store, p: Project, catalog: CatalogRead, now: Date, bl
         ...dismissFlagWake([{ kind, question: questions[0]?.question ?? "" }], (JSON.parse(row.payload_json) as Record<string, unknown>)[INTRODUCED_FIELD], "Question"),
         // D178: an AUT-OVERLAP's other lanes and earlier defers of the same item, as the kernel read them (facts only).
         ...overlapFactLines(overlapFacts(store, { checkout: resolvedPath(p.path), runId: activeRunId(store, p.path), kind, question: questions[0]?.question }), p.manager),
+        ...ownerStoppedLines(store, p.path),
         ...priorLines(store, p, activeRunId(store, p.path), { kind, lanes: lanesNamed(kind, questions[0]?.question) }),
         // D117: who answered this gate earlier in the run: only the owner's rulings are the owner's precedent.
         ...runRulingsLines(store, p.workspaceId, p.path, activeRunId(store, p.path), [kind]),
@@ -414,6 +416,7 @@ function wakeCards(store: Store, p: Project, catalog: CatalogRead, now: Date, bl
       ...questions.map((q, i) => fence(`Question ${i + 1}, ${q.header}: ${q.question}\nOptions: ${q.options.map((o) => o.label).join(" | ")}`)),
       ...questions.map((q, i) => exactLabelsLine(`Question ${i + 1}'s`, q.options.map((o) => o.label))),
       ...[labelsRefusedLine(catalog, row.id, questions)].filter((l): l is string => l !== undefined),
+      ...ownerStoppedLines(store, p.path),
       ...(multi
         ? [p.settings.auto_mode ? `It has a multi-select question, which stays the owner's: call kernel_run_question_escalate with approval_id ${row.id} and ground "cannot_answer".` : "It has a multi-select question: only the owner answers it."]
         : [
@@ -502,6 +505,7 @@ function wakeStops(store: Store, p: Project, catalog: CatalogRead, now: Date, bl
       ...workFactLines(store, id),
       stalledLine(coming, laneWaitStepOf(store, p.path, typeof ctx.launch.run.run_id === "string" ? ctx.launch.run.run_id : runId, coming)),
       ...ownerHeld,
+      ...ownerStoppedLines(store, p.path),
       ...optoutStopLines(store, catalog, last),
       ...(trackedPrsLineOf(store, p, last) ?? []),
       `If it asks a question: ${standing(store, p, RUN_STOP_QUESTION, catalog, `and session_id ${id}`)} Name it by session_id ${id}.`,
@@ -551,6 +555,12 @@ function heldLinesOf(store: Store, checkout: string, runId: string): string[] {
   return [
     `${held.map((h) => `Lane ${h.lane}'s question (card ${h.approval_id})`).join(", ")} ${held.length === 1 ? "is" : "are"} held for the owner to answer ("Leave for me", or an option only the owner picks, D92). Never answer it, not by this stop question and not by asking the run to answer it: the kernel refuses both. If the stop is about it, escalate with ground "cannot_answer".`,
   ];
+}
+
+/** The kernel's line about the lanes the owner stopped in this checkout's open runs, for every wake about a run. */
+function ownerStoppedLines(store: Store, checkout: string): string[] {
+  const note = ownerStoppedNote(ownerStoppedIn(store, checkout));
+  return note === undefined ? [] : [note];
 }
 
 /** Rows of `lane_question_notified` for this project's open linked runs, at or after the settings. */
@@ -632,6 +642,7 @@ function wakeLaneQuestions(store: Store, p: Project, catalog: CatalogRead, now: 
       auto
         ? autoStanding(p, row.parent_run_id, `and lane ${JSON.stringify(lane)}, or escalate with the same lane`)
         : `The owner allows you to answer ${kind}. Answer only from text you can quote from the run's backlog item or Launch Pad brief (under ${p.path}/.supervisor/requirements/ or .supervisor/jobs/, or the lane's own under the lane directory) or your memory, with kernel_run_question_answer and lane ${JSON.stringify(lane)}; otherwise call kernel_run_question_escalate with the same lane. Never guess.`,
+      ...ownerStoppedLines(store, row.checkout),
       ...priorLinesOfParts(store, p, row.parent_run_id, parts.map((part) => part.kind), e.lane),
       ...runRulingsLines(store, p.workspaceId, row.checkout, row.parent_run_id, parts.map((part) => part.kind)),
       lookupGuide(store, p.manager, laneEvidence(store, row.checkout, row.parent_run_id, e.lane, toolUseId)),

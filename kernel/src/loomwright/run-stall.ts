@@ -52,6 +52,7 @@ import { hasEnded } from "../sessions/types.js";
 import { WAKE_CAME_OUTCOME, withdrawKernelCard } from "../sessions/kernel-cards.js";
 import type { Store } from "../store/store.js";
 import { LANE_WORKING_STATES, endReason, queuedLaunchOf } from "./coordinator-wake.js";
+import { LANE_OWNER_STOPPED_STATE } from "./lane-owner-stop.js";
 import { requestWake } from "./wake-supervisor.js";
 import type { CoordinatorWakeDeps, WakeDoc } from "./coordinator-wake.js";
 import { readLaneWatchdog, waitKeysOf } from "./lane-watchdog.js";
@@ -322,11 +323,13 @@ function withdrawCards(store: Store, laneRun: number, at: string): void {
 
 /** The card's display: the facts, then as much of the coordinator's message as fits `MAX_DISPLAY`. Pure. */
 function displayOf(run: LaneRunRow, doc: WakeDoc, minutes: number, period: number, message: CoordinatorMessage | undefined): string {
-  const lanes = doc.lanes.length === 0 ? "none" : doc.lanes.map((l) => `${l.lane} ${l.state}`).join(", ");
+  const lanes = doc.lanes.length === 0 ? "none" : doc.lanes.map((l) => `${l.lane} ${l.state === LANE_OWNER_STOPPED_STATE ? "stopped by you" : l.state}`).join(", ");
+  const yours = doc.lanes.filter((l) => l.state === LANE_OWNER_STOPPED_STATE).map((l) => l.lane);
   const head = [
     `Run: ${run.parent_run_id} in ${run.checkout}`,
     `Still for ${minutes} min (the watchdog's period is ${period} min): no lane is working, no coordinator or Manager session is running or queued, and no card is pending.`,
     `Lanes: ${lanes}`,
+    ...(yours.length === 0 ? [] : [`You stopped ${yours.join(", ")}: the run can't finish while ${yours.length === 1 ? "it stays" : "they stay"} stopped, and approving this does not start ${yours.length === 1 ? "it" : "them"}. Press Continue on the Lanes page to bring ${yours.length === 1 ? "it" : "one"} back.`]),
   ];
   const tail = [
     "Approve: the kernel queues one resume of the run's coordinator (do first whatever its message above says it waits on). The launch checks the run again.",

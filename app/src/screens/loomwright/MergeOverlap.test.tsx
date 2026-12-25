@@ -196,6 +196,9 @@ describe("the Lanes page's merge overlap", () => {
     const [l6, l7] = byLaneNumber(screen.getAllByTestId("lanes-lane")).map((b) => within(b));
     expect(l6!.getByTestId("lanes-files-declared").textContent).toBe("Plans 5 files: a.sh, b.sh, c.sh, d.sh, e.sh");
     expect(l6!.getByTestId("lanes-files-changed").textContent).toBe("Has changed 1 file: a.sh");
+    // Only the paths are in the code font, not the sentence around them.
+    expect(l6!.getByTestId("lanes-files-changed").className).not.toContain("mono");
+    expect(l6!.getByTestId("lanes-files-changed").querySelector(".loomwright-mono")?.textContent).toBe("a.sh");
     expect(l6!.getByTestId("lanes-overlap-pr").textContent).toBe("PR #1157 (not in this wave) shares 4 files with L6: a.sh, b.sh, c.sh, d.sh, conflict: simple (1 file, 2 hunks, largest 5 lines)");
     expect(l7!.queryByTestId("lanes-overlap-pr")).toBeNull();
     expect(screen.getByTestId("lanes-overlap-summary").textContent).toBe("Merges into the base: 2 open PRs checked: 1 shares files with a live lane.");
