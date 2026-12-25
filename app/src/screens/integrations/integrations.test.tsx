@@ -489,7 +489,7 @@ describe("the ⌘K commands", () => {
     return found;
   };
 
-  it("registers Connect GitHub, Disconnect GitHub, Refresh reachable repos, Switch GitHub to the GitHub App, Connect Jira, Connect ClickUp, Connect Slack and Choose who approves a merge under owner integrations, and unregisters them on unmount", async () => {
+  it("registers Connect GitHub, Disconnect GitHub, Refresh reachable repos, Switch GitHub to the GitHub App, Connect Jira, Connect ClickUp, Connect Slack, Connect Gmail and Choose who approves a merge under owner integrations, and unregisters them on unmount", async () => {
     const kernel = await startScreen();
     expect(owned(kernel)).toEqual([
       "integrations.connect-github",
@@ -499,6 +499,7 @@ describe("the ⌘K commands", () => {
       "integrations.connect-jira",
       "integrations.connect-clickup",
       "integrations.connect-slack",
+      "integrations.connect-gmail",
       "integrations.merge-rules",
     ]);
     expect(kernel.registry.list().map((c) => c.title)).toEqual([
@@ -509,6 +510,7 @@ describe("the ⌘K commands", () => {
       "Connect Jira",
       "Connect ClickUp",
       "Connect Slack",
+      "Connect Gmail",
       "Choose who approves a merge",
     ]);
     cleanup();

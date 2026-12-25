@@ -915,7 +915,7 @@ describe("the connector list by keyboard", () => {
     const github = screen.getByTestId(IDS.listRow);
     github.focus();
     fireEvent.keyDown(github, { key: "ArrowDown" });
-    expect(document.activeElement).toBe(screen.getByTestId(IDS.rowSlack));
+    expect(document.activeElement).toBe(screen.getByTestId(IDS.rowGmail));
     fireEvent.keyDown(document.activeElement ?? github, { key: "End" });
     expect(document.activeElement).toBe(screen.getByTestId(IDS.rowTelegram));
     fireEvent.keyDown(document.activeElement ?? github, { key: "ArrowDown" });
@@ -945,7 +945,7 @@ describe("the phase 8 palette commands (S5)", () => {
     const started = await start();
     const owned = (): string[] => started.kernel.registry.list().filter((c) => c.owner === INTEGRATIONS_OWNER).map((c) => c.id);
     for (const id of IDS_OF) expect(owned()).toContain(id);
-    expect(started.kernel.registry.list().filter((c) => c.owner === INTEGRATIONS_OWNER)).toHaveLength(8);
+    expect(started.kernel.registry.list().filter((c) => c.owner === INTEGRATIONS_OWNER)).toHaveLength(9);
     cleanup();
     expect(owned()).toEqual([]);
   });

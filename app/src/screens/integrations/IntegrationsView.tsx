@@ -25,7 +25,7 @@
 // setting up the App`. Nothing here disconnects: the token goes only when the kernel records the install, and a
 // cancel or a failure leaves the connection as it was.
 //
-// Slack, ClickUp, Jira and Telegram each have a list row that selects their pane. This screen only mounts the views and holds
+// Gmail, Slack, ClickUp, Jira and Telegram each have a list row that selects their pane. This screen only mounts the views and holds
 // their read state: the `mcp_connections` of the one `GET /connectors` read, the one MCP connect (the kernel's window is
 // single, so it lives here and survives switching panes), and the `GET /repos/policy` read (made when GitHub's pane is first
 // shown with a connection). The list is one tab stop (the selected row; Up and Down move between the rows), so Tab from
@@ -170,6 +170,7 @@ function moveBetweenRows(event: ReactKeyboardEvent<HTMLDivElement>): void {
 
 const PANE_ROWS: Readonly<Record<Pane, { readonly name: string; readonly testId: string }>> = {
   github: { name: "GitHub", testId: IDS.listRow },
+  gmail: { name: "Gmail", testId: IDS.rowGmail },
   slack: { name: "Slack", testId: IDS.rowSlack },
   clickup: { name: "ClickUp", testId: IDS.rowClickup },
   jira: { name: "Jira", testId: IDS.rowJira },
@@ -177,7 +178,7 @@ const PANE_ROWS: Readonly<Record<Pane, { readonly name: string; readonly testId:
 };
 
 /** The services Wright and the crew use, in the list's order. Telegram reaches the owner, so it has its own group. */
-const CREW_SERVICES = ["github", "slack", "clickup", "jira"] as const;
+const CREW_SERVICES = ["github", "gmail", "slack", "clickup", "jira"] as const;
 type CrewService = (typeof CREW_SERVICES)[number];
 
 /** Whether a service is connected; `undefined` until something says so. An expired sign-in is still a connection. */
@@ -246,6 +247,7 @@ function ListPane({ connections, metas, selected, onSelect, rowRef }: ListPanePr
 
 const FIRST_GIVES: Readonly<Record<CrewService | "telegram", string>> = {
   github: "Read pull requests and issues, and let playbooks comment or push when you say yes.",
+  gmail: MCP_VENDORS.gmail.gives,
   slack: MCP_VENDORS.slack.gives,
   clickup: MCP_VENDORS.clickup.gives,
   jira: MCP_VENDORS.jira.gives,
@@ -423,6 +425,7 @@ export function IntegrationsView({ api, registry = commandRegistry }: Integratio
   const mcpConnected = (kind: McpConnectionKind) => (hasData ? mcpStateOf(mcpRowOf(mcpRows, kind)) !== "none" : undefined);
   const connections: Connections = {
     github: hasData ? view.state !== "none" : undefined,
+    gmail: mcpConnected("gmail"),
     slack: mcpConnected("slack"),
     clickup: mcpConnected("clickup"),
     jira: mcpConnected("jira"),
@@ -661,7 +664,7 @@ export function IntegrationsView({ api, registry = commandRegistry }: Integratio
     installOpened.current = true;
   }, []);
 
-  /** Jira's and ClickUp's Connect, from the pane's button and the palette alike: the pane, then the one connect call. */
+  /** An MCP service's Connect, from the pane's button and the palette alike: the pane, then the one connect call. */
   const connectKind = (kind: McpConnectionKind) => {
     if (offline) return;
     setSelected(kind);
@@ -693,6 +696,7 @@ export function IntegrationsView({ api, registry = commandRegistry }: Integratio
       connectJira: () => connectKind("jira"),
       connectClickup: () => connectKind("clickup"),
       connectSlack: () => connectKind("slack"),
+      connectGmail: () => connectKind("gmail"),
       mergeRules: showRules,
     },
   );
@@ -746,6 +750,7 @@ export function IntegrationsView({ api, registry = commandRegistry }: Integratio
   const mcpMeta = (kind: McpConnectionKind) => mcpRowMeta(mcpRowOf(mcpRows, kind), view, connectingKind === kind, hasData, roster, kind);
   const metas: Readonly<Record<Pane, RowMeta>> = {
     github: settling ? { dot: "idle", text: CHECKING } : githubMeta,
+    gmail: mcpMeta("gmail"),
     slack: mcpMeta("slack"),
     clickup: mcpMeta("clickup"),
     jira: mcpMeta("jira"),

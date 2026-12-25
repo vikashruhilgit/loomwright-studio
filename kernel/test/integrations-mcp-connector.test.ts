@@ -13,7 +13,7 @@ import { join } from "node:path";
 import type { HookCallback, HookInput, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { agentFilePaths, agentSettingsPath, createAgent } from "../src/agents/index.js";
-import { rosterOf, rosterRoutes } from "../src/agents/roster.js";
+import { openAccessOf, rosterOf, rosterRoutes } from "../src/agents/roster.js";
 import { decideApproval, listApprovals } from "../src/approvals/index.js";
 import { defaultWrightSettingsJson } from "../src/brain/index.js";
 import { mcpProxyToolsFor, mcpToolGrantsFor, startKernel } from "../src/kernel.js";
@@ -216,7 +216,7 @@ describe("connecting (AC1, AC5)", () => {
     expect(storedToolsOf(row?.granted_tools ?? null).map((t) => t.name)).toEqual(["search_issues", "create_issue"]);
     expect(listMcpConnections(env.store)).toEqual([
       // The fake server's tool names are in no capability, so they are all `other_tools` (named, never hidden).
-      { kind: "jira", server_url: r.f.mcpUrl, status: "connected", granted_tools: ["search_issues", "create_issue"], capabilities: [], other_tools: ["search_issues", "create_issue"], token_expiry: new Date(T0_MS + 3600 * 1000).toISOString() },
+      { kind: "jira", server_url: r.f.mcpUrl, status: "connected", granted_tools: ["search_issues", "create_issue"], capabilities: [], other_tools: ["search_issues", "create_issue"], token_expiry: new Date(T0_MS + 3600 * 1000).toISOString(), account_address: null },
     ]);
 
     // One event, with the counts and no secret.
@@ -1107,12 +1107,12 @@ describe("GET /connectors carries mcp_connections (AC11)", () => {
     const body = res.body as { connectors: unknown[]; mcp_connections: Record<string, unknown>[] };
     expect(body.connectors).toEqual([]);
     expect(body.mcp_connections).toEqual([
-      { kind: "jira", server_url: r.f.mcpUrl, status: "connected", granted_tools: ["search_issues", "create_issue"], capabilities: [], other_tools: ["search_issues", "create_issue"], token_expiry: new Date(T0_MS + 3600 * 1000).toISOString() },
+      { kind: "jira", server_url: r.f.mcpUrl, status: "connected", granted_tools: ["search_issues", "create_issue"], capabilities: [], other_tools: ["search_issues", "create_issue"], token_expiry: new Date(T0_MS + 3600 * 1000).toISOString(), account_address: null },
       // No tool list was ever stored: the plain list cannot be built (null, never an empty one), so the app falls back to the raw list.
-      { kind: "clickup", server_url: null, status: "disconnected", granted_tools: [], capabilities: null, other_tools: null, token_expiry: null },
+      { kind: "clickup", server_url: null, status: "disconnected", granted_tools: [], capabilities: null, other_tools: null, token_expiry: null, account_address: null },
     ]);
     // Exactly the contract's fields: no id, no proxy names, no read-only flags, no token.
-    for (const row of body.mcp_connections) expect(Object.keys(row).sort()).toEqual(["capabilities", "granted_tools", "kind", "other_tools", "server_url", "status", "token_expiry"]);
+    for (const row of body.mcp_connections) expect(Object.keys(row).sort()).toEqual(["account_address", "capabilities", "granted_tools", "kind", "other_tools", "server_url", "status", "token_expiry"]);
     const text = JSON.stringify(res.body);
     for (const leak of ["kernel_mcp_", "read_only", "proxy", "access_token", "refresh_token", ...r.f.secrets()]) expect(text, leak).not.toContain(leak);
   });
@@ -1835,6 +1835,17 @@ describe("a session of an agent granted MCP tools (AC2, AC3, AC9, AC10)", () => 
     rmSync(settingsFile("wright"));
     expect(rosterOf(kernel.store, env.now())[0]?.connector_grants).toEqual({});
     expect(existsSync(settingsFile("wright"))).toBe(false);
+  });
+
+  it("the roster says which agents have a way out no card guards: web tools, or a command that may reach the network", () => {
+    expect(openAccessOf({ allowedTools: ["Read", "Write"], allowedBashPrefixes: [] })).toEqual([]);
+    expect(openAccessOf({ allowedTools: ["Read", "WebFetch"], allowedBashPrefixes: ["git status", "ls"] })).toEqual(["web"]);
+    expect(openAccessOf({ allowedTools: ["WebSearch"], allowedBashPrefixes: ["git status", "npm test"] })).toEqual(["web", "commands"]);
+    // Only an exact word counts as local: a longer name, or a bare `git`, may do anything.
+    for (const prefix of ["lsof", "git", "git fetch", "curl", "python3"]) expect(openAccessOf({ allowedTools: [], allowedBashPrefixes: [prefix] }), prefix).toEqual(["commands"]);
+    create("scout");
+    writeFileSync(settingsFile("scout"), "not json");
+    expect(rosterOf(kernel.store, env.now()).find((e) => e.id === "scout")?.open_access).toBeNull();
   });
 
   it("a member with no MCP grant gains nothing", async () => {

@@ -162,6 +162,11 @@ export interface RosterEntry {
    * absent, `{}` is none. Null when the settings file does not read ok (unknown, never none). Wright with no file yet: `{}`.
    */
   readonly connector_grants: ConnectorsObjectGrant | null;
+  /**
+   * The ways its tool policy lets it send text off this Mac with no card (`openAccessOf`): the web tools, or commands that
+   * may. The page says so beside an email tick. Null when the settings file does not read ok (unknown, never none).
+   */
+  readonly open_access: readonly OpenAccess[] | null;
   /** When the owner archived it (hk-1); null when it is not (always for Wright). */
   readonly archived_at: string | null;
   /** Its usage state and last use, against the owner's window (hk-1). */
@@ -194,6 +199,20 @@ function grantsOf(settings: AgentSettings): ConnectorsObjectGrant {
   return { ...github, ...settings.mcpGrants };
 }
 
+/** A way out of this Mac that no card guards. */
+export type OpenAccess = "web" | "commands";
+
+/** The command prefixes that only read this Mac. Any other may reach the network or run code that does, so it counts as open. */
+const LOCAL_PREFIX = /^(?:ls|cat|head|tail|wc|grep|pwd|echo|date|jq|diff|git (?:status|log|diff|show|branch))(?: |$)/;
+
+/** What `policy` leaves open: the web tools it allows, and any command prefix not known to only read this Mac. Errs toward saying so. */
+export function openAccessOf(policy: { readonly allowedTools: readonly string[]; readonly allowedBashPrefixes: readonly string[] }): readonly OpenAccess[] {
+  return [
+    ...(policy.allowedTools.some((t) => t === "WebFetch" || t === "WebSearch") ? (["web"] as const) : []),
+    ...(policy.allowedBashPrefixes.some((p) => !LOCAL_PREFIX.test(p.trim())) ? (["commands"] as const) : []),
+  ];
+}
+
 /**
  * Wright's entry. Its settings are read only when `wright.json` exists, so a
  * listing never creates it (the brain's first message, `POST /ask` or the
@@ -221,6 +240,7 @@ function wrightEntry(store: Store, now: Date, window: UsageWindow = readUsageWin
     sessions_at_once: wrightLimits?.sessions_at_once ?? null,
     connectors: read?.ok === true ? (read.settings.connectors ?? []) : null,
     connector_grants: read === undefined ? {} : read.ok ? grantsOf(read.settings) : null,
+    open_access: read === undefined ? [] : read.ok ? openAccessOf(read.settings.policy) : null,
     archived_at: null,
     usage: usageOf({ on: true, archived: false, lastUsedAt: agentLastUsedAt(store, WRIGHT_ID) }, window, now),
     workspace_mismatches: 0,
@@ -246,6 +266,7 @@ function memberEntry(store: Store, row: AgentRow, now: Date, homeDir: string, wi
     sessions_at_once: read.ok ? (read.settings.limits?.sessions_at_once ?? null) : null,
     connectors: read.ok ? (read.settings.connectors ?? []) : null,
     connector_grants: read.ok ? grantsOf(read.settings) : null,
+    open_access: read.ok ? openAccessOf(read.settings.policy) : null,
     archived_at: row.archived_at,
     usage: usageOf({ on: row.status === "active", archived: row.archived_at !== null, lastUsedAt: agentLastUsedAt(store, row.id) }, window, now),
     workspace_mismatches: charterReach(store, row.id, row.display_name, read.ok ? (read.settings.workspaces ?? []) : null, homeDir).mismatches?.length ?? null,

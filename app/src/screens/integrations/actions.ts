@@ -22,6 +22,7 @@ import type {
   GitHubAppSetupCancelResponse,
   GitHubAppSetupResponse,
   GitHubAppUpgradeResponse,
+  McpConnectBody,
   McpConnectResponse,
   McpConnectionKind,
   RepoPoliciesResponse,
@@ -96,9 +97,10 @@ export function cancelAppSetup(api: StudioBridge): Promise<Reply<GitHubAppSetupC
 /**
  * `POST /connectors/mcp/:kind/connect`: opens the one setup window. The answer is the vendor's `authorize_url` to open
  * in the system browser, and when the window closes. The browser's return lands on the kernel's own loopback listener.
+ * `client` is the owner's own (D212, Gmail): it travels as a pasted token does, and only when it was just typed.
  */
-export function connectMcp(api: StudioBridge, kind: McpConnectionKind): Promise<Reply<McpConnectResponse>> {
-  return send<McpConnectResponse>(api, { method: "POST", path: "/connectors/mcp/:kind/connect", params: { kind } });
+export function connectMcp(api: StudioBridge, kind: McpConnectionKind, client?: McpConnectBody): Promise<Reply<McpConnectResponse>> {
+  return send<McpConnectResponse>(api, { method: "POST", path: "/connectors/mcp/:kind/connect", params: { kind }, ...(client === undefined ? {} : { body: client }) });
 }
 
 /** `POST /connectors/mcp/:kind/connect/cancel`: closes the open window, if it is this kind's. */

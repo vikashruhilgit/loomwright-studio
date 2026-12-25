@@ -146,6 +146,11 @@ export interface FakeMcp {
   accessTokenLength: number | undefined;
   /** The claims of the `id_token` answered beside each access token (`undefined`: none is answered). `aud` and `iss` default to right ones. */
   idClaims: Record<string, unknown> | undefined;
+  /** The `scope` the token answer names (`undefined`: it names none). */
+  scope: string | undefined;
+  /** The form of each `/revoke` call, and what it answers (200 by default). */
+  readonly revocations: Record<string, string>[];
+  revokeAnswer: { readonly status: number; readonly body: unknown };
   /** Make every issued access token stop working (the server expired them). */
   expireAccess(): void;
   /** Every secret string it issued or received: tokens, codes, the client secret, verifiers. */
@@ -188,7 +193,8 @@ export async function startFakeMcp(options: FakeMcpOptions = {}): Promise<FakeMc
   let currentAccess = "";
   let currentRefresh = "";
   let counter = 0;
-  const state = { idClaims: undefined as Record<string, unknown> | undefined, refreshMode: "ok" as RefreshMode, accessTokenLength: options.accessTokenLength };
+  const revocations: Record<string, string>[] = [];
+  const state = { scope: undefined as string | undefined, revokeAnswer: { status: 200, body: {} } as FakeMcp["revokeAnswer"], idClaims: undefined as Record<string, unknown> | undefined, refreshMode: "ok" as RefreshMode, accessTokenLength: options.accessTokenLength };
 
   const mint = (prefix: string, length?: number): string => {
     counter++;
@@ -240,6 +246,10 @@ export async function startFakeMcp(options: FakeMcpOptions = {}): Promise<FakeMc
       back.searchParams.set("state", q["state"] as string);
       return send(res, 302, "", { location: back.toString() });
     }
+    if (req.method === "POST" && url.pathname === "/revoke") {
+      revocations.push(Object.fromEntries(new URLSearchParams(await readBody(req)).entries()));
+      return send(res, state.revokeAnswer.status, state.revokeAnswer.body);
+    }
     if (req.method === "POST" && url.pathname === "/token") {
       const form = Object.fromEntries(new URLSearchParams(await readBody(req)).entries());
       tokenRequests.push(form);
@@ -277,6 +287,7 @@ export async function startFakeMcp(options: FakeMcpOptions = {}): Promise<FakeMc
         ...(idToken === undefined ? {} : { id_token: idToken }),
         access_token: currentAccess,
         token_type: options.tokenType ?? "Bearer",
+        ...(state.scope === undefined ? {} : { scope: state.scope }),
         ...(ttl === null ? {} : { expires_in: ttl }),
         ...(options.refreshTokens === false ? {} : { refresh_token: currentRefresh }),
       });
@@ -342,6 +353,19 @@ export async function startFakeMcp(options: FakeMcpOptions = {}): Promise<FakeMc
     },
     set refreshMode(mode: RefreshMode) {
       state.refreshMode = mode;
+    },
+    revocations,
+    get scope() {
+      return state.scope;
+    },
+    set scope(scope: string | undefined) {
+      state.scope = scope;
+    },
+    get revokeAnswer() {
+      return state.revokeAnswer;
+    },
+    set revokeAnswer(answer: FakeMcp["revokeAnswer"]) {
+      state.revokeAnswer = answer;
     },
     get idClaims() {
       return state.idClaims;
