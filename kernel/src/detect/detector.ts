@@ -1,5 +1,5 @@
 // D143: one cached reading of this Mac plus each ready provider's model list, for `GET /detect`. Read on demand only
-// (the Settings and Team screens ask), reused for ten minutes, and refreshed when the owner clicks Check again. Two
+// (Team's inspector and New crew member form and Loomwright's AI routing tab ask), reused for ten minutes, and refreshed when the owner clicks Check again. Two
 // requests at once share one reading. Nothing runs on a timer: an idle kernel probes nothing.
 import { readMachine } from "./machine.js";
 import type { MachineDeps, MachineReading } from "./machine.js";
@@ -22,6 +22,8 @@ export interface DetectReading {
 /** What a route sees: reads only. */
 export interface DetectorView {
   read(options?: { readonly force?: boolean }): Promise<DetectReading>;
+  /** D197: the levels `model` takes on `providerId`, from the longest list read so far; `undefined` when it is not in one. Starts no read. */
+  effortLevelsOf?(providerId: string, model: string): readonly string[] | undefined;
 }
 
 export const DETECT_TTL_MS = 10 * 60_000;
@@ -45,6 +47,10 @@ export class Detector implements DetectorView {
   constructor(sources: () => readonly ModelSource[], deps: DetectorDeps = {}) {
     this.#sources = sources;
     this.#deps = deps;
+  }
+
+  effortLevelsOf(providerId: string, model: string): readonly string[] | undefined {
+    return this.#cache.get(providerId)?.rows.find((m) => m.value === model || m.resolved === model)?.effort;
   }
 
   read(options: { readonly force?: boolean } = {}): Promise<DetectReading> {

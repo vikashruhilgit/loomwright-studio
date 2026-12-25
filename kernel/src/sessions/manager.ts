@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { query as sdkQuery } from "@anthropic-ai/claude-agent-sdk";
 import type {
   CanUseTool,
+  EffortLevel,
   HookCallback,
   HookJSONOutput,
   Options,
@@ -62,6 +63,7 @@ import type { MintedGithubToken, TrackedProcess } from "./github-session-auth.js
 import { DRY_RUN_DENY_MESSAGE, classifyDryRunCall, dryRunUsage } from "./dry-run.js";
 import { GITHUB_CLI_DENY_REASON, draftDecision, draftDenyReason, draftPayloadOf, githubCliDecision } from "./draft-mode.js";
 import { latestOrphanReason } from "./orphans.js";
+import { EFFORT_ENV, SESSION_EFFORT_EVENT, decideEffort } from "./effort.js";
 import { SESSION_COMPACTED_EVENT, SESSION_CONTEXT_EVENT, contextTokensOf, contextWindowOf } from "./context-size.js";
 import { readScopeVerdict, scopedGithubToolNames, searchToolOptIn } from "./read-scope.js";
 import { ALWAYS_HELD_TOOLS, boundaryDecision, boundaryDenyReason, classifyToolCall, decideToolUse, freezePolicy, mayCreateRunFile, NEVER_CATEGORIES, runFileWrite, runGateView, runSystemPrompt, safeRunFileCreation, shellCommandOf, writeToolPath } from "./policy.js";
@@ -571,6 +573,8 @@ interface LaunchConfig {
   readonly number: number;
   readonly prompt: string;
   readonly model: string;
+  /** The level to send (D197, `#effortOf`); null ⇒ one is saved but not sent; undefined ⇒ none is saved. */
+  readonly effort: EffortLevel | null | undefined;
   readonly permissionMode: AllowedPermissionMode;
   readonly cwd: string;
   readonly env: ChildEnv;
@@ -587,6 +591,8 @@ interface LaunchConfig {
 interface ResumeContext {
   readonly prompt: string;
   readonly model: string;
+  /** The level every retry attempt sends (D197), decided once when the resume began. */
+  readonly effort: EffortLevel | null | undefined;
   readonly permissionMode: AllowedPermissionMode;
   readonly cwd: string;
   readonly loomwrightPath: string;
@@ -1013,6 +1019,7 @@ export class SessionManager {
   readonly #onOutput: ((sessionId: number, message: SDKMessage) => void) | undefined;
   readonly #admission: ((request: AdmissionRequest) => AdmissionDecision) | undefined;
   readonly #mcpServers: SessionManagerOptions["mcpServers"];
+  readonly #effortLevelsOf: SessionManagerOptions["effortLevelsOf"];
   readonly #heldToolCheck: HeldToolCheck | undefined;
   readonly #runSteps: SessionManagerOptions["runSteps"];
   readonly #questionAnswered: SessionManagerOptions["questionAnswered"];
@@ -1072,6 +1079,7 @@ export class SessionManager {
     this.#onOutput = options.onOutput;
     this.#admission = options.admission;
     this.#mcpServers = options.mcpServers;
+    this.#effortLevelsOf = options.effortLevelsOf;
     this.#heldToolCheck = options.heldToolCheck;
     this.#runSteps = options.runSteps;
     this.#questionAnswered = options.questionAnswered;
@@ -1328,6 +1336,7 @@ export class SessionManager {
         number: 1,
         prompt: params.prompt,
         model: params.model,
+        effort: this.#effortOf(id, auth, params.model, params.effort),
         permissionMode,
         cwd: params.cwd,
         env: withHostSwitch(withClaimHolder({ ...env, ...githubEnv }, claimHolder, claimOwners), loomwright.hostSwitch, stateDir),
@@ -1654,6 +1663,7 @@ export class SessionManager {
     const ctx: ResumeContext = {
       prompt: params.prompt ?? DEFAULT_RESUME_PROMPT,
       model: row.model,
+      effort: this.#effortOf(id, auth, row.model, params.effort),
       permissionMode,
       cwd: params.cwd,
       loomwrightPath: row.loomwright_path,
@@ -2106,13 +2116,17 @@ export class SessionManager {
     const streamEnded = new Promise<void>((resolve) => {
       markStreamEnded = resolve;
     });
+    const launchEnv: ChildEnv = { ...config.env, ...TOOL_DEFERRAL_OFF };
+    // An inherited override would win over the owner's saved level, or over the model's default when that level isn't
+    // sent (probe 25). With nothing saved it stays as it was.
+    if (config.effort !== undefined) delete launchEnv[EFFORT_ENV];
     const attempt: Attempt = {
       number: config.number,
       input: new InputChannel(),
       abortController: new AbortController(),
       stderrTail: new StderrTail(),
       closeInputOnResult: config.closeInputOnResult,
-      env: { ...config.env, ...TOOL_DEFERRAL_OFF },
+      env: launchEnv,
       confirmed: !config.resumeMode,
       credentialFingerprint: live.auth.credentialFingerprintOf?.(config.env),
       credentialAccepted: false,
@@ -2149,6 +2163,7 @@ export class SessionManager {
 
     const options: Options = {
       model: config.model,
+      ...(config.effort === undefined || config.effort === null ? {} : { effort: config.effort }),
       permissionMode: config.permissionMode,
       cwd: config.cwd,
       settingSources: [],
@@ -2164,7 +2179,7 @@ export class SessionManager {
       ...(live.policy.onlyAllowedTools === true ? { tools: live.policy.allowedTools.filter((t) => !t.startsWith("mcp__")) } : {}),
       plugins: [{ type: "local", path: config.loomwrightPath }],
       // Start and resume share this line, so they cannot diverge; the kernel's value wins.
-      env: { ...config.env, ...TOOL_DEFERRAL_OFF },
+      env: launchEnv,
       includeHookEvents: true,
       hooks: { PreToolUse: [{ hooks: [this.#gate(live)] }] },
       // 28o: the SDK gives a session the AskUserQuestion tool only with a `canUseTool`, so a session whose policy
@@ -2242,6 +2257,18 @@ export class SessionManager {
     void this.#killAttemptGroup(live, attempt).then(attempt.markSpawnKilled);
   }
 
+  /**
+   * The level to send for the agent's `saved` effort on `model` (D197), and its one `session_effort` event: a level
+   * that is not sent (null) is recorded with its reason, never dropped without a word. Nothing saved: undefined, no event.
+   */
+  #effortOf(id: number, auth: AuthProvider, model: string, saved: string | null | undefined): EffortLevel | null | undefined {
+    if (!isNonEmptyString(saved)) return undefined;
+    const offered = this.#effortLevelsOf?.(auth.id, model);
+    const { sent, reason } = decideEffort(saved, offered);
+    this.#recordSafely(SESSION_EFFORT_EVENT, id, { saved, sent: sent ?? null, model, reason, checked: offered !== undefined });
+    return sent ?? null;
+  }
+
   #launchResumeAttempt(live: LiveSession, ctx: ResumeContext, number: number): Attempt {
     let env: ChildEnv;
     try {
@@ -2263,6 +2290,7 @@ export class SessionManager {
       number,
       prompt: ctx.prompt,
       model: ctx.model,
+      effort: ctx.effort,
       permissionMode: ctx.permissionMode,
       cwd: ctx.cwd,
       env: withHostSwitch(withClaimHolder({ ...env, ...ctx.githubEnv }, ctx.claimHolder, ctx.claimOwners), ctx.hostSwitch, stateDir),

@@ -683,3 +683,25 @@ describe("D161's usage-check sentences", () => {
     expect(auditSentence("usage_alert_cleared", { alert: 4, by: "cause_stopped" }, refs())).toBe("An unusual-use alert cleared: its cause stopped.");
   });
 });
+
+describe("D197's effort sentence", () => {
+  const at = (payload: unknown): string => auditSentence("session_effort", payload, refs({ sessionId: 7 }));
+
+  it("says the level a session started with", () => {
+    expect(at({ saved: "low", sent: "low", model: "claude-sonnet-5-5", reason: null, checked: true })).toBe("Session 7 was started at low effort on claude-sonnet-5-5.");
+  });
+
+  it("doesn't claim a level it could not check", () => {
+    for (const payload of [{ saved: "high", sent: "high", model: "claude-haiku-4-5", reason: null, checked: false }, { sent: "high", model: "claude-haiku-4-5" }])
+      expect(at(payload)).toBe("Session 7 asked for high effort on claude-haiku-4-5; Studio could not check that it takes one.");
+  });
+
+  it("says why a saved level was not used, each reason in words", () => {
+    const unused = (reason: string | null): string => at({ saved: "xhigh", sent: null, model: "claude-haiku-4-5", reason, checked: true });
+    const lead = "Session 7 ran at its model's default effort: the saved effort, xhigh, was not used because ";
+    expect(unused("model_takes_none")).toBe(`${lead}claude-haiku-4-5 takes no effort level.`);
+    expect(unused("level_not_offered")).toBe(`${lead}claude-haiku-4-5 doesn't offer it.`);
+    expect(unused("not_a_level")).toBe(`${lead}it is not an effort level.`);
+    expect(unused(null)).toBe(`${lead}the reason was not recorded.`);
+  });
+});

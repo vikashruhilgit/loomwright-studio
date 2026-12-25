@@ -67,10 +67,10 @@ async function boot(): Promise<void> {
   );
 }
 
-function writeWright(limits?: Record<string, number>): void {
+function writeWright(limits?: Record<string, number>, effort?: string): void {
   const file = agentSettingsPath(dataDir, "wright");
   mkdirSync(join(file, ".."), { recursive: true });
-  writeFileSync(file, JSON.stringify({ ...(JSON.parse(defaultWrightSettingsJson()) as object), model: "claude-sonnet-5-5", ...(limits === undefined ? {} : { limits }) }));
+  writeFileSync(file, JSON.stringify({ ...(JSON.parse(defaultWrightSettingsJson()) as object), model: "claude-sonnet-5-5", ...(limits === undefined ? {} : { limits }), ...(effort === undefined ? {} : { effort }) }));
 }
 
 /** A lane's own question card, as the inbox pass writes it. */
@@ -172,6 +172,14 @@ describe("the check's session (D199)", () => {
     expect(Object.keys(toolsOf(lastCall())).sort()).toEqual([CARD_CHECK_DIFFERS_TOOL, CARD_CHECK_RECORD_TOOL, "kernel_github_pr_comments", "kernel_github_pr_diff", "kernel_github_pr_files", "kernel_github_pr_get"]);
     expect(options.cwd).toBe(kernel.store.dataDir);
     expect(kernel.store.prepare("SELECT agent, start_reason FROM sessions WHERE id = ?").get(r.check.session)).toEqual({ agent: "wright", start_reason: "owner_help" });
+  });
+
+  it("runs at its model's default effort, not Wright's: a saved level goes with the model it was saved for (D197)", async () => {
+    writeWright(undefined, "xhigh");
+    const r = await start();
+    expect(lastCall().options.model).toBe(CARD_CHECK_MODEL);
+    expect(lastCall().options).not.toHaveProperty("effort");
+    expect(kernel.store.prepare("SELECT COUNT(*) AS n FROM events WHERE kind = 'session_effort' AND session_id = ?").get(r.check.session)).toEqual({ n: 0 });
   });
 
   it("every write, shell, answer and merge tool is refused by the gate, and reads stop at the project", async () => {
