@@ -12,8 +12,8 @@ import { useCallback, useEffect, useId, useRef, useState } from "react";
 import type { StudioBridge } from "../../api/contract";
 import { Button } from "../../components/Button/Button";
 import { openExternalUrl, readUpgrade } from "./actions";
-import { APP_PERMISSIONS_TEXT, INTEGRATIONS_TEST_IDS as IDS, SESSION_TOKEN_PERMISSIONS, replyText } from "./model";
-import { CheckGlyph, ExternalGlyph, WarnGlyph } from "./parts";
+import { APP_PERMISSIONS_TEXT, INTEGRATIONS_TEST_IDS as IDS, replyText } from "./model";
+import { ExternalGlyph, WarnGlyph } from "./parts";
 import "./integrations.css";
 
 export interface AppUpgradeProps {
@@ -82,24 +82,27 @@ export function AppUpgrade({ api, offline, onCheck }: AppUpgradeProps) {
     <section className="integrations-sec" aria-labelledby={`${id}-head`} data-testid={IDS.upgrade}>
       <div className="integrations-inband" data-tone="attention" role="status">
         <WarnGlyph />
-        <span>This App holds fewer permissions than Studio now asks for. Reads keep working. A live playbook can&apos;t act on GitHub until you accept the new permissions on github.com, and nothing changes until GitHub reports them.</span>
-      </div>
-      <div className="integrations-sech">
-        <h3 className="integrations-label" id={`${id}-head`}>
-          Needs new permissions
-        </h3>
-        <span className="integrations-badge" data-tone="attention">
-          Needs new permissions
+        <span>
+          <b id={`${id}-head`}>Your GitHub App needs new permissions.</b> Reading still works. Playbooks can&apos;t change anything on GitHub until you accept them there.
         </span>
-        <span className="integrations-spacer" />
+        <Button size="row" variant="secondary" onClick={check} data-testid={IDS.upgradeCheck} {...dis}>
+          Check now
+        </Button>
         <Button size="row" variant="primary" icon={<ExternalGlyph />} disabled={offline || url === null} title={offline ? "Needs the kernel" : undefined} onClick={() => void accept()} data-testid={IDS.upgradeAccept}>
           Accept on GitHub
         </Button>
-        <Button size="row" variant="ghost" onClick={check} data-testid={IDS.upgradeCheck} {...dis}>
-          Check now
-        </Button>
       </div>
-      <p className="integrations-cap" data-testid={IDS.upgradeNeeds}>{`Studio needs ${APP_PERMISSIONS_TEXT}.`}</p>
+      <p className="integrations-cap" data-testid={IDS.upgradeNeeds}>
+        {`Studio needs ${APP_PERMISSIONS_TEXT}.`}
+        {url === null ? null : (
+          <>
+            {" Accept opens "}
+            <span className="integrations-mono" data-testid={IDS.upgradeAddress}>
+              {url}
+            </span>
+          </>
+        )}
+      </p>
       {address.phase === "error" ? (
         <p className="integrations-notice" data-tone="danger" role="alert" data-testid={IDS.upgradeError}>
           {`Couldn't read where to accept the new permissions: ${address.text}`}
@@ -107,37 +110,14 @@ export function AppUpgrade({ api, offline, onCheck }: AppUpgradeProps) {
       ) : null}
       {address.phase === "ready" && address.url === null ? (
         <p className="integrations-cap" data-testid={IDS.upgradeError}>
-          The kernel has no address to accept at right now. Press Check now to ask again.
+          Studio has no page to open for this right now. Press Check now to ask again.
         </p>
       ) : null}
-      {url === null ? null : (
-        <dl className="integrations-kv">
-          <dt>Accept at</dt>
-          <dd>
-            <span className="integrations-mono" data-testid={IDS.upgradeAddress}>
-              {url}
-            </span>
-            <span className="integrations-cap">the address the kernel gives Studio</span>
-          </dd>
-        </dl>
-      )}
       {openFailed ? (
         <p className="integrations-notice" data-tone="danger" role="alert" data-testid={IDS.upgradeError}>
           Studio couldn&apos;t open that address in your browser. Nothing changed on GitHub.
         </p>
       ) : null}
-      <h3 className="integrations-label">Session tokens are down-scoped</h3>
-      <p data-testid={IDS.upgradeScope}>
-        A session never gets all the App holds. Each session token is cut down to <b>Pull requests, Contents, Issues and Checks</b>, and to the repos that session works on. The App&apos;s key stays in the Keychain. Merging stays with Loomwright&apos;s gate.
-      </p>
-      <ul className="integrations-perm" aria-label="What a session token holds">
-        {SESSION_TOKEN_PERMISSIONS.map((permission) => (
-          <li key={permission}>
-            <CheckGlyph />
-            <b>{permission}</b>
-          </li>
-        ))}
-      </ul>
     </section>
   );
 }

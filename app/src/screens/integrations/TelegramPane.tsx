@@ -8,16 +8,21 @@
 //   3. Pair: a one-time code good for 10 minutes and the `t.me/<bot>?start=<code>` link that sends it. The first
 //      `/start <code>` from a private chat pins that account; everything else is refused by the kernel.
 //
-// Once paired: Remote mode (every decision goes to the phone as it is held; `/away` and `/back` do the same from the
-// chat), the text mode (C8: full by default, brief sends no approval buttons), Unpair (the token stays) and Disconnect
-// (the token goes too). Every write goes to the kernel and the pane shows the kernel's answer, never a local edit.
+// Not set up, the pane says what it gives and what to know, and "Set up Telegram" shows those steps. Once paired: Remote mode
+// ("Send every question to my phone": each decision goes to the phone as it is held; `/away` and `/back` do the same from
+// the chat), and Disconnect behind a confirm (the token goes too). Under Details: the bot, the text mode (C8: full by
+// default, brief sends no approval buttons), Pair again and Unpair (the token stays). Every write goes to the kernel and the pane shows the kernel's answer, never a local edit.
 //
 // Every string from the kernel or Telegram (the bot's @username) is untrusted data: a React text child, never markup.
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import type { ApiRequest, ApiResult, GatewayResponse, StudioBridge, TelegramChannelView, TelegramPairResponse, TelegramResponse } from "../../api/contract";
 import { Button } from "../../components/Button/Button";
+import { Dialog } from "../../components/Dialog/Dialog";
 import { timeText } from "../../components/format";
+import { useEscape } from "./McpConnect";
 import { type Reply, type RowDot, CANT_CHECK, INTEGRATIONS_TEST_IDS as IDS, replyOf, replyText } from "./model";
+import { CheckGlyph, ChevronGlyph, LockGlyph, ClockGlyph, ServiceTile, WarnGlyph } from "./parts";
+import "./integrations.css";
 import { Bar, Loading } from "../../components/Loader/Loader";
 
 const BOTFATHER = "https://t.me/BotFather";
@@ -83,13 +88,13 @@ export function telegramRowMeta(read: TelegramRead, offline: boolean): { readonl
 function pollLine(t: TelegramChannelView): string | undefined {
   switch (t.poll) {
     case "unauthorized":
-      return "Telegram refused the stored token (it was revoked, or the bot deleted). Paste a new token from @BotFather.";
+      return "Telegram no longer accepts this bot's token (it was replaced, or the bot was deleted). Disconnect, then set Telegram up again with a new token.";
     case "unreachable":
-      return "Telegram can't be reached right now. Studio keeps trying; decisions stay answerable here.";
+      return "Telegram can't be reached right now. Studio keeps trying, and you can still answer everything here.";
     case "conflict":
-      return "Another program is reading this bot's messages (or a webhook is set on it). Give Studio its own bot.";
+      return "Another program is already using this bot. Disconnect, then set Telegram up again with a bot made only for Studio.";
     case "keychain_failed":
-      return "The Keychain couldn't be read for the token. Studio tries again in a minute.";
+      return "Studio couldn't read the bot's token from this Mac's Keychain. It tries again in a minute.";
     default:
       return undefined;
   }
@@ -112,21 +117,25 @@ export function TelegramPane({ api, read, offline, refetch, replace }: TelegramP
   const t = read.telegram;
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | undefined>(undefined);
-  const [pairing, setPairing] = useState<TelegramPairResponse["pairing"] | undefined>(undefined);
+  /** The code in hand, and the pairing it is to replace (`paired_at`, null for the first): a newer one means the phone answered. */
+  const [pairing, setPairing] = useState<(TelegramPairResponse["pairing"] & { readonly replaces: string | null }) | undefined>(undefined);
   const [filled, setFilled] = useState(false);
+  const [settingUp, setSettingUp] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  useEscape(confirming, () => setConfirming(false));
   const tokenRef = useRef<HTMLInputElement>(null);
   const fieldId = useId();
 
   // A pairing in flight: ask again until the phone's /start lands (or the code expires).
-  const waiting = pairing !== undefined && t?.paired !== true;
+  const waiting = pairing !== undefined;
   useEffect(() => {
     if (!waiting) return;
     const timer = window.setInterval(refetch, PAIRING_POLL_MS);
     return () => window.clearInterval(timer);
   }, [waiting, refetch]);
   useEffect(() => {
-    if (t?.paired === true) setPairing(undefined);
-  }, [t?.paired]);
+    if (pairing !== undefined && t?.paired === true && t.paired_at !== pairing.replaces) setPairing(undefined);
+  }, [pairing, t?.paired, t?.paired_at]);
 
   const write = async <R extends TelegramResponse>(request: ApiRequest, onOk?: (body: R) => void): Promise<void> => {
     setBusy(true);
@@ -150,9 +159,15 @@ export function TelegramPane({ api, read, offline, refetch, replace }: TelegramP
       setFilled(false);
     });
   };
-  const pair = (): void => void write<TelegramPairResponse>({ method: "POST", path: "/gateway/telegram/pair", body: {} }, (body) => setPairing(body.pairing));
+  const pair = (): void => void write<TelegramPairResponse>({ method: "POST", path: "/gateway/telegram/pair", body: {} }, (body) => setPairing({ ...body.pairing, replaces: body.telegram.paired_at }));
   const unpair = (): void => void write({ method: "POST", path: "/gateway/telegram/unpair", body: {} }, () => setPairing(undefined));
-  const disconnect = (): void => void write({ method: "POST", path: "/gateway/telegram/disconnect", body: {} }, () => setPairing(undefined));
+  const disconnect = (): void => {
+    setConfirming(false);
+    void write({ method: "POST", path: "/gateway/telegram/disconnect", body: {} }, () => {
+      setPairing(undefined);
+      setSettingUp(false);
+    });
+  };
   const textMode = (mode: "full" | "brief"): void => void write({ method: "PUT", path: "/gateway/telegram/text-mode", body: { text_mode: mode } });
   const setRemote = async (on: boolean): Promise<void> => {
     setBusy(true);
@@ -167,6 +182,18 @@ export function TelegramPane({ api, read, offline, refetch, replace }: TelegramP
   };
 
   const disabled = offline || busy;
+  const head = (action: "disconnect" | undefined) => (
+    <div className="integrations-dhead">
+      <ServiceTile service="telegram" size="big" />
+      <h2>Telegram</h2>
+      <span className="integrations-spacer" />
+      {action === undefined ? null : (
+        <Button size="row" variant="secondary" disabled={disabled} title={offline ? "Needs the kernel" : undefined} onClick={() => setConfirming(true)} data-testid={IDS.telegramDisconnect}>
+          Disconnect
+        </Button>
+      )}
+    </div>
+  );
   let body;
   if (t === undefined) {
     body = read.error === undefined ? (
@@ -180,25 +207,43 @@ export function TelegramPane({ api, read, offline, refetch, replace }: TelegramP
         <p>{`Couldn't read Telegram's setup: ${read.error}`}</p>
       </div>
     );
+  } else if (t.token_stored !== true && !settingUp) {
+    body = (
+      <div className="integrations-empty">
+        <ServiceTile service="telegram" size="big" />
+        <h2>Connect Telegram</h2>
+        <p>Get Studio&apos;s questions on your phone and answer them there.</p>
+        <ul className="integrations-facts">
+          <li>
+            <ClockGlyph />
+            <span>You make a small bot in Telegram, paste its token here once, and pair your phone. About three steps.</span>
+          </li>
+          <li>
+            <LockGlyph />
+            <span>Only your own account can answer it.</span>
+          </li>
+        </ul>
+        {t.token_stored === null ? <p className="integrations-notice" data-tone="danger">Studio couldn&apos;t read this Mac&apos;s Keychain, so it can&apos;t tell whether Telegram is already set up.</p> : null}
+        <Button variant="primary" disabled={disabled} title={offline ? "Needs the kernel" : undefined} onClick={() => setSettingUp(true)} data-testid={IDS.telegramStart}>
+          Set up Telegram
+        </Button>
+        <p className="integrations-cap">Studio works fine without it.</p>
+      </div>
+    );
   } else if (t.token_stored !== true) {
     body = (
       <>
-        <div className="integrations-dhead">
-          <h2>Telegram</h2>
-          <span className="integrations-cap">optional</span>
-        </div>
-        <p>Answer Studio's approvals and questions from your phone. Decisions go to Telegram only in Remote mode, or by a timer you set; nothing streams.</p>
+        {head(undefined)}
         <ol className="integrations-steps">
           <li>
-            Open <strong>@BotFather</strong> in Telegram, send <span className="integrations-mono">/newbot</span>, and pick a name and a username for Studio's bot.{" "}
-            <Button variant="secondary" disabled={api.openExternal === undefined} onClick={() => open(BOTFATHER)} data-testid={IDS.telegramBotfather}>
+            Open <strong>@BotFather</strong> in Telegram, send <span className="integrations-mono">/newbot</span>, and pick a name and a username for Studio&apos;s bot.{" "}
+            <Button size="row" variant="secondary" disabled={api.openExternal === undefined} onClick={() => open(BOTFATHER)} data-testid={IDS.telegramBotfather}>
               Open BotFather
             </Button>
           </li>
-          <li>Copy the token BotFather sends back (it looks like 123456789:AAE…) and paste it here. Studio keeps it in the Keychain only.</li>
-          <li>Pair your own chat with the bot, in one tap.</li>
+          <li>Copy the token BotFather sends back (it looks like 123456789:AAE…) and paste it here. Studio keeps it in this Mac&apos;s Keychain and never shows it.</li>
+          <li>Pair your phone with the bot, in one tap.</li>
         </ol>
-        {t.token_stored === null ? <p className="integrations-notice" data-tone="danger">The Keychain couldn't be read to check for a stored token.</p> : null}
         <form
           className="integrations-sec"
           onSubmit={(event) => {
@@ -224,6 +269,9 @@ export function TelegramPane({ api, read, offline, refetch, replace }: TelegramP
             />
           </div>
           <div className="integrations-actions">
+            <Button variant="secondary" disabled={busy} onClick={() => setSettingUp(false)}>
+              Cancel
+            </Button>
             <Button type="submit" variant="primary" disabled={disabled || !filled} data-testid={IDS.telegramSave}>
               {busy ? "Checking with Telegram…" : "Save token"}
             </Button>
@@ -236,67 +284,103 @@ export function TelegramPane({ api, read, offline, refetch, replace }: TelegramP
     const bot = t.bot_username === null ? "your bot" : `@${t.bot_username}`;
     body = (
       <>
-        <div className="integrations-dhead">
-          <h2>Telegram</h2>
-          <span className="integrations-cap" data-testid={IDS.telegramState}>
-            {t.paired ? `${bot} · paired` : `${bot} · not paired`}
-          </span>
-        </div>
+        {head("disconnect")}
         {problem === undefined ? null : (
-          <p className="integrations-notice" data-tone="danger" role="alert" data-testid={IDS.telegramPoll}>
-            {problem}
-          </p>
-        )}
-        {t.paired ? (
-          <>
-            <p>{`Your Telegram account is paired with ${bot}. Only that account, in its private chat with the bot, is accepted.`}</p>
-            <label className="integrations-check">
-              <input type="checkbox" checked={read.remote === true} disabled={disabled || read.remote === undefined} onChange={(event) => void setRemote(event.currentTarget.checked)} data-testid={IDS.telegramRemote} />
-              <span>Remote mode: send every decision to Telegram the moment it's held (from the chat: /away and /back).</span>
-            </label>
-            <div className="integrations-sec">
-              <p className="integrations-label">Card text</p>
-              <div className="integrations-chips" role="group" aria-label="Card text">
-                <button type="button" className="integrations-chip" aria-pressed={t.text_mode === "full"} disabled={disabled} onClick={() => textMode("full")} data-testid={IDS.telegramFull}>
-                  Full
-                </button>
-                <button type="button" className="integrations-chip" aria-pressed={t.text_mode === "brief"} disabled={disabled} onClick={() => textMode("brief")} data-testid={IDS.telegramBrief}>
-                  Brief
-                </button>
-              </div>
-              <p className="integrations-cap">Full sends each card as Studio shows it, with its buttons. Brief sends the header and project only, with no buttons: answer in Studio. Card text leaves this Mac for Telegram's servers.</p>
-            </div>
-            <p className="integrations-cap">This chat can do what you can do in Studio. Turn on Telegram's two-step verification, and Unpair here if the phone is lost.</p>
-          </>
-        ) : pairing === undefined ? (
-          <p>{`Pair your own Telegram account with ${bot}: Studio makes a one-time code good for 10 minutes.`}</p>
-        ) : (
-          <div className="integrations-sec" data-testid={IDS.telegramPairing}>
-            <p>{`Within 10 minutes (until ${timeOf(pairing.expires_at)}), open the link on the phone or Mac where your Telegram is, and press Start. Or send this to ${bot} in a private chat:`}</p>
-            <p className="integrations-mono" data-testid={IDS.telegramCode}>{`/start ${pairing.code}`}</p>
-            <div className="integrations-actions">
-              <Button variant="primary" disabled={api.openExternal === undefined} onClick={() => open(pairing.link)} data-testid={IDS.telegramOpenLink}>
-                Open the pairing link
-              </Button>
-            </div>
-            <p className="integrations-cap" role="status">
-              Waiting for your /start…
-            </p>
+          <div className="integrations-inband" data-tone="danger" role="alert" data-testid={IDS.telegramPoll}>
+            <WarnGlyph />
+            <span>{problem}</span>
           </div>
         )}
-        <div className="integrations-actions">
-          <Button variant={t.paired ? "secondary" : "primary"} disabled={disabled} onClick={pair} data-testid={IDS.telegramPair}>
-            {t.paired ? "Pair again" : pairing === undefined ? "Pair" : "New code"}
-          </Button>
-          {t.paired ? (
-            <Button variant="secondary" disabled={disabled} onClick={unpair} data-testid={IDS.telegramUnpair}>
-              Unpair
-            </Button>
-          ) : null}
-          <Button variant="secondary" disabled={disabled} onClick={disconnect} data-testid={IDS.telegramDisconnect}>
-            Disconnect
-          </Button>
-        </div>
+        {t.paired && pairing === undefined ? (
+          <>
+            <div className="integrations-say" data-testid={IDS.telegramState} data-tone={offline ? "none" : problem === undefined ? "ok" : "danger"}>
+              <h3>
+                {!offline && problem === undefined ? <CheckGlyph /> : <WarnGlyph />}
+                {offline ? "Studio can't check Telegram right now" : problem === undefined ? "Connected to your phone" : "Not reaching your phone right now"}
+              </h3>
+              <p>Only your own Telegram account can answer. From that chat you can do whatever you can do in Studio, so disconnect it here if you lose the phone.</p>
+            </div>
+            <label className="integrations-check">
+              <input type="checkbox" checked={read.remote === true} disabled={disabled || read.remote === undefined} onChange={(event) => void setRemote(event.currentTarget.checked)} data-testid={IDS.telegramRemote} />
+              <span>
+                <b>Send every question to my phone</b>
+                <span className="integrations-cap integrations-block">Remote mode. You can also type /away or /back in the chat.</span>
+              </span>
+            </label>
+          </>
+        ) : (
+          <>
+            <div className="integrations-say" data-testid={IDS.telegramState} data-tone="waiting">
+              <h3>
+                <WarnGlyph />
+                {t.paired ? "Pair another phone" : "One step left: pair your phone"}
+              </h3>
+              <p>{pairing === undefined ? `Studio makes a one-time code, good for 10 minutes, that tells ${bot} the phone is yours.` : `Before ${timeOf(pairing.expires_at)}, open the link on the phone or Mac where your Telegram is, and press Start. Or send the code to ${bot} in a private chat.`}</p>
+            </div>
+            {pairing === undefined ? null : (
+              <div className="integrations-sec" data-testid={IDS.telegramPairing}>
+                <p className="integrations-mono" data-testid={IDS.telegramCode}>{`/start ${pairing.code}`}</p>
+                <p className="integrations-cap" role="status">
+                  Waiting for your phone…
+                </p>
+              </div>
+            )}
+            <div className="integrations-actions" data-align="start">
+              {pairing === undefined ? null : (
+                <Button variant="primary" disabled={api.openExternal === undefined} onClick={() => open(pairing.link)} data-testid={IDS.telegramOpenLink}>
+                  Open the pairing link
+                </Button>
+              )}
+              <Button variant={pairing === undefined ? "primary" : "secondary"} disabled={disabled} onClick={pair} data-testid={IDS.telegramPair}>
+                {pairing === undefined ? "Pair my phone" : "New code"}
+              </Button>
+              {t.paired ? (
+                <Button variant="ghost" onClick={() => setPairing(undefined)}>
+                  Keep the phone I have
+                </Button>
+              ) : null}
+            </div>
+          </>
+        )}
+        <details className="integrations-more-fold" data-testid={IDS.telegramDetails}>
+          <summary>
+            <ChevronGlyph />
+            Details
+          </summary>
+          <dl className="integrations-kv">
+            <dt>Bot</dt>
+            <dd className={t.bot_username === null ? undefined : "integrations-mono"}>{t.bot_username === null ? "Telegram hasn't said its name yet" : bot}</dd>
+            <dt>Sign-in</dt>
+            <dd>Kept in this Mac&apos;s Keychain and never shown.</dd>
+            <dt>What it sends</dt>
+            <dd>
+              <fieldset className="integrations-choices">
+                <legend className="integrations-sr-only">What it sends</legend>
+                <label className="integrations-check">
+                  <input type="radio" name={`${fieldId}-text`} checked={t.text_mode === "full"} disabled={disabled} onChange={() => textMode("full")} data-testid={IDS.telegramFull} />
+                  <span>Each question in full, with its buttons</span>
+                </label>
+                <label className="integrations-check">
+                  <input type="radio" name={`${fieldId}-text`} checked={t.text_mode === "brief"} disabled={disabled} onChange={() => textMode("brief")} data-testid={IDS.telegramBrief} />
+                  <span>Only its title and project, with no buttons. You answer in Studio.</span>
+                </label>
+              </fieldset>
+            </dd>
+          </dl>
+          <div className="integrations-names">
+            <p>What it sends leaves this Mac and passes through Telegram&apos;s servers. Turn on two-step verification in Telegram to keep the chat yours.</p>
+            {t.paired && pairing === undefined ? (
+              <div className="integrations-links" data-layout="row">
+                <Button size="row" variant="secondary" disabled={disabled} onClick={pair} data-testid={IDS.telegramPair}>
+                  Pair another phone
+                </Button>
+                <Button size="row" variant="secondary" disabled={disabled} onClick={unpair} data-testid={IDS.telegramUnpair}>
+                  Unpair this phone
+                </Button>
+              </div>
+            ) : null}
+          </div>
+        </details>
       </>
     );
   }
@@ -309,6 +393,16 @@ export function TelegramPane({ api, read, offline, refetch, replace }: TelegramP
         </p>
       )}
       {body}
+      {confirming ? (
+        <Dialog
+          kind="confirm"
+          title="Disconnect Telegram?"
+          description="Studio's questions stop going to your phone. You can still answer them here."
+          action={{ label: "Disconnect", onAction: disconnect }}
+          cancelLabel="Cancel"
+          onCancel={() => setConfirming(false)}
+        />
+      ) : null}
     </div>
   );
 }

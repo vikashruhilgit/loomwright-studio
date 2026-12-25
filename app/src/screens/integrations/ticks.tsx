@@ -3,113 +3,40 @@
 // first. When the columns do not fit the pane the same boxes are listed by person, so nothing scrolls sideways.
 //
 // A tick posts through `changeMcpGrant`, the same call as Team's row. What an agent holds is the roster's
-// `connector_grants`; between the kernel's yes and the roster's next answer, `useTicks` keeps the set it saved, so a
-// second tick builds on the first and never undoes it. One agent's saves go one at a time, in the order ticked.
+// `connector_grants`, with the ticks just saved over it (`./saves.tsx`).
 // `connector_grants` missing or null is unknown: its boxes are locked and say so, never shown as empty.
 //
 // Agent names, labels and tool names are the kernel's or the server's text: React text children, never markup.
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { McpCapability, McpConnectionKind, RosterEntry, StudioBridge } from "../../api/contract";
 import { Avatar } from "../../components/Avatar/Avatar";
 import { type CapabilityState, capabilityState, changeMcpGrant, nextCapabilityTools } from "../team/Connectors";
 import { INTEGRATIONS_TEST_IDS as IDS, MCP_VENDORS, mcpHeldBy } from "./model";
 import { ChevronGlyph } from "./parts";
+import { type Saves, useSaves } from "./saves";
 
-export interface TickFailure {
-  readonly agent: RosterEntry;
-  readonly capability: McpCapability;
-  readonly on: boolean;
-  readonly message: string;
-}
-
-export interface TickSaved {
-  readonly key: number;
-  /** When the kernel said yes. */
-  readonly at: string;
-  readonly agent: RosterEntry;
+/** One tick or untick of a group. */
+export interface TickChange {
   readonly capability: McpCapability;
   readonly on: boolean;
 }
 
-export interface Ticks {
+export interface Ticks extends Pick<Saves<readonly string[], TickChange>, "failure" | "saved"> {
   /** What `agent` holds of the kind, with the ticks just saved; `undefined` is unknown. */
   readonly heldBy: (agent: RosterEntry) => readonly string[] | undefined;
   readonly toggle: (agent: RosterEntry, capability: McpCapability, on: boolean) => void;
-  readonly failure: TickFailure | undefined;
-  readonly saved: TickSaved | undefined;
 }
-
-/** The kernel's own sentence, without the error code `outcomeOf` puts before it; a code alone is said in words. */
-function plainReason(text: string): string {
-  const words = text.replace(/^[a-z]+(?:_[a-z]+)+(?:: |$)/, "");
-  return words === "" ? "Studio could not save it." : `${words.charAt(0).toUpperCase()}${words.slice(1)}${/[.!?]$/.test(words) ? "" : "."}`;
-}
-
-/** How long a saved set stands over the roster's: the feed's `agent_settings_set` has the roster read again well within it. */
-export const SAVED_HOLD_MS = 5_000;
 
 export function useTicks(api: StudioBridge, kind: McpConnectionKind): Ticks {
-  /** What each agent's boxes show while its saves run and until the roster has caught up. */
-  const [shown, setShown] = useState<ReadonlyMap<string, readonly string[]>>(() => new Map());
-  const [failure, setFailure] = useState<TickFailure | undefined>(undefined);
-  const [saved, setSaved] = useState<TickSaved | undefined>(undefined);
-  const wanted = useRef(new Map<string, readonly string[]>());
-  /** The last set the kernel said yes to, while it stands over the roster's: what a refused tick goes back to. */
-  const confirmed = useRef(new Map<string, readonly string[]>());
-  const chains = useRef(new Map<string, Promise<void>>());
-  const timers = useRef(new Map<string, number>());
-  const count = useRef(0);
-  const gone = useRef(false);
-
-  const want = useCallback((id: string, tools: readonly string[] | undefined) => {
-    window.clearTimeout(timers.current.get(id));
-    if (tools === undefined) {
-      wanted.current.delete(id);
-      confirmed.current.delete(id);
-    }
-    else wanted.current.set(id, tools);
-    if (!gone.current) setShown(new Map(wanted.current));
-  }, []);
-
-  useEffect(() => {
-    gone.current = false;
-    const running = timers.current;
-    return () => {
-      gone.current = true;
-      for (const timer of running.values()) window.clearTimeout(timer);
-    };
-  }, []);
-
-  const heldBy = (agent: RosterEntry) => shown.get(agent.id) ?? mcpHeldBy(agent, kind);
-
+  const { valueOf, latest, change, failure, saved } = useSaves<readonly string[], TickChange>(
+    (agent) => mcpHeldBy(agent, kind),
+    (agent, tools, { capability, on }) => changeMcpGrant(api, agent, kind, tools, { label: capability.label, on }),
+  );
   const toggle = (agent: RosterEntry, capability: McpCapability, on: boolean) => {
-    const base = wanted.current.get(agent.id) ?? mcpHeldBy(agent, kind);
-    if (base === undefined) return;
-    const next = nextCapabilityTools(base, capability, on);
-    want(agent.id, next);
-    setFailure(undefined);
-    const before = chains.current.get(agent.id) ?? Promise.resolve();
-    const run = before.then(async () => {
-      const outcome = await changeMcpGrant(api, agent, kind, next, { label: capability.label, on });
-      if (gone.current) return;
-      const newest = wanted.current.get(agent.id) === next;
-      if (!outcome.ok) {
-        // Back to what the kernel last took. A later tick already on its way carries this change with it and says its own outcome.
-        if (newest) {
-          want(agent.id, confirmed.current.get(agent.id));
-          setFailure({ agent, capability, on, message: plainReason(outcome.text) });
-        }
-      } else {
-        confirmed.current.set(agent.id, next);
-        count.current += 1;
-        setSaved({ key: count.current, at: new Date().toISOString(), agent, capability, on });
-      }
-      if (newest && confirmed.current.has(agent.id)) timers.current.set(agent.id, window.setTimeout(() => want(agent.id, undefined), SAVED_HOLD_MS));
-    });
-    chains.current.set(agent.id, run);
+    const base = latest(agent);
+    if (base !== undefined) change(agent, nextCapabilityTools(base, capability, on), { capability, on });
   };
-
-  return { heldBy, toggle, failure, saved };
+  return { heldBy: valueOf, toggle, failure, saved };
 }
 
 interface BoxProps {

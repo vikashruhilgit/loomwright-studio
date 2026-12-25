@@ -282,28 +282,14 @@
   /* A badge is one word group: it never breaks inside itself when the header is tight. */
   white-space: nowrap;
 }
-/* The token detail's three buttons (Replace token, Switch to GitHub App, Disconnect) travel together, right-aligned: when the
-   pane is too narrow for them beside the title they drop to a line of their own, never clipped at the pane's edge. */
 .integrations-dhead {
   flex: none;
   flex-wrap: wrap;
   row-gap: var(--space-2);
 }
-.integrations-dactions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: flex-end;
-  gap: var(--space-2);
-  margin-left: auto;
-}
 .integrations-badge[data-tone="attention"] {
   background: var(--attention-soft);
   color: var(--attention);
-}
-.integrations-badge[data-tone="danger"] {
-  background: var(--danger-soft);
-  color: var(--danger);
 }
 .integrations-badge[data-tone="ok"] {
   background: var(--ok-soft);
@@ -339,15 +325,6 @@
   gap: var(--space-2);
   min-height: var(--row-height);
 }
-.integrations-label {
-  margin: 0;
-  font-size: var(--type-label-size);
-  line-height: var(--type-label-line);
-  font-weight: var(--type-label-weight);
-  letter-spacing: var(--type-label-tracking);
-  text-transform: uppercase;
-  color: var(--ink-tertiary);
-}
 .integrations-perm,
 .integrations-box {
   display: flex;
@@ -362,13 +339,6 @@
   align-items: center;
   gap: var(--space-2);
   min-height: var(--row-height);
-}
-.integrations-perm .integrations-glyph {
-  color: var(--ok);
-}
-.integrations-level {
-  color: var(--ink-secondary);
-  margin-left: var(--space-1);
 }
 .integrations-box {
   border: 1px solid var(--hairline);
@@ -385,38 +355,6 @@
   color: var(--ink-tertiary);
 }
 
-.integrations-cards {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-3);
-}
-.integrations-agent {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
-  padding: var(--space-3);
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius-md);
-  background: var(--surface);
-  color: var(--ink);
-  text-decoration: none;
-}
-.integrations-agent:hover {
-  box-shadow: var(--shadow-1);
-}
-.integrations-agent:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: 2px;
-}
-.integrations-agent-text {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-}
-.integrations-agent-name {
-  font-weight: var(--type-body-strong-weight);
-}
 .integrations-sec > .integrations-cap,
 .integrations-sec > p {
   margin: 0;
@@ -625,17 +563,10 @@
   .integrations-option {
     transition-duration: 0s;
   }
-  .integrations-agent {
-    transition-duration: 0s;
-  }
 }
 
 /* phase 8: the Jira and ClickUp pane, the App upgrade and the repo policy card (docs/design/mockups/phase-8.html).
    Tokens only: no raw colour. */
-.integrations-badge[data-tone="parked"] {
-  background: var(--parked-soft);
-  color: var(--parked);
-}
 .integrations-block {
   display: block;
 }
@@ -654,71 +585,8 @@
   height: 12px;
 }
 
-/* The repo policy pane: the repo chips and the card. */
-.integrations-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-}
-.integrations-chip {
-  padding: var(--space-1) var(--space-3);
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius-full);
-  background: var(--surface);
-  color: var(--ink);
-  font-family: var(--type-mono-family);
-  font-size: var(--type-mono-size);
-  line-height: var(--type-mono-line);
-  cursor: pointer;
-}
-.integrations-chip[aria-pressed="true"] {
-  border-color: var(--accent);
-  background: var(--accent-soft);
-}
-.integrations-chip:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: 2px;
-}
-.integrations-card {
-  display: flex;
-  flex-direction: column;
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius-md);
-  background: var(--surface);
-}
-.integrations-card-head {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-  padding: var(--space-3) var(--space-4);
-  border-bottom: 1px solid var(--hairline);
-}
-.integrations-card-head h3 {
-  margin: 0;
-  font-family: var(--type-mono-family);
-  font-size: var(--type-body-strong-size);
-  font-weight: var(--type-body-strong-weight);
-  overflow-wrap: anywhere;
-}
-.integrations-card-body {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-4);
-  padding: var(--space-4);
-}
-.integrations-card-foot {
-  padding: var(--space-3) var(--space-4);
-  border-top: 1px solid var(--hairline);
-}
 .integrations-kv-row {
   display: contents;
-}
-.integrations-card .integrations-kv dd .integrations-badge {
-  margin-left: var(--space-2);
-}
-.integrations-card h4 {
-  margin: 0;
 }
 .integrations-presets {
   display: flex;
@@ -930,6 +798,153 @@
 }
 .integrations-inband > .btn {
   flex: none;
+}
+
+/* GitHub's pane: a level per person, then a line per repo. */
+.integrations-plain {
+  gap: var(--space-3);
+}
+.integrations-plain h3 {
+  margin: 0;
+  font-size: var(--type-body-strong-size);
+  line-height: var(--type-body-strong-line);
+  font-weight: var(--type-body-strong-weight);
+}
+.integrations-plain h3:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.integrations-levels,
+.integrations-repos {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.integrations-levels li {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-3);
+  padding: var(--space-2) 0;
+  border-bottom: 1px solid var(--hairline);
+}
+.integrations-level-who {
+  display: flex;
+  flex: 1 1 140px;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0 var(--space-2);
+  min-width: 0;
+}
+.integrations-level-who b {
+  overflow-wrap: anywhere;
+}
+.integrations-actions[data-align="start"] {
+  flex-wrap: wrap;
+  justify-content: flex-start;
+}
+.integrations-choices {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.integrations-seg {
+  display: inline-flex;
+  flex: none;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+.integrations-seg label {
+  position: relative;
+  cursor: pointer;
+}
+.integrations-seg label + label {
+  border-left: 1px solid var(--border);
+}
+.integrations-seg input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: inherit;
+}
+.integrations-seg span {
+  display: grid;
+  place-items: center;
+  min-width: 56px;
+  height: var(--row-height);
+  padding: 0 10px;
+  color: var(--ink-secondary);
+}
+.integrations-seg input:checked + span {
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 600;
+}
+.integrations-seg input:focus-visible + span {
+  outline: 2px solid var(--focus);
+  outline-offset: -4px;
+}
+.integrations-seg input:checked:focus-visible + span {
+  outline-color: var(--on-accent);
+}
+.integrations-seg label:has(input:disabled) {
+  opacity: 0.65;
+  cursor: default;
+}
+.integrations-plain > .integrations-kv {
+  grid-template-columns: 48px minmax(0, 1fr);
+  max-width: 68ch;
+}
+.integrations-plain > .integrations-kv dt {
+  color: var(--ink);
+  font-weight: 500;
+}
+.integrations-plain > .integrations-kv dd {
+  color: var(--ink-secondary);
+}
+.integrations-repos > li {
+  padding: var(--space-2) 0;
+  border-bottom: 1px solid var(--hairline);
+}
+.integrations-repos > li > p {
+  margin: 0;
+}
+.integrations-repo {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+  min-height: var(--row-height);
+}
+.integrations-repo-name {
+  flex: 1 1 180px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.integrations-repo-unset {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--attention);
+}
+.integrations-rule {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-3) 0 var(--space-2);
+}
+.integrations-rule p {
+  margin: 0;
+  max-width: 68ch;
+}
+.integrations-rule .integrations-inband {
+  margin: 0;
 }
 
 /* The tick boxes: one row per thing the service does, one column per person. */

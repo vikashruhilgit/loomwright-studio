@@ -100,7 +100,7 @@ describe("the list", () => {
     await mountScreen(kernel);
     const rowsOf = (group: string) => within(screen.getByRole("group", { name: group })).getAllByRole("option").map((el) => el.getAttribute("data-testid"));
     expect(rowsOf("Connected")).toEqual([IDS.rowSlack, IDS.rowClickup]);
-    expect(rowsOf("Not connected")).toEqual([IDS.listRow, IDS.rowPolicy, IDS.rowJira]);
+    expect(rowsOf("Not connected")).toEqual([IDS.listRow, IDS.rowJira]);
     expect(rowsOf("Reaching you on your phone")).toEqual([IDS.rowTelegram]);
     expect(screen.getByTestId(IDS.rowSlack).getAttribute("aria-selected")).toBe("true");
     await waitFor(() => expect(screen.getByTestId(IDS.rowSlack).textContent).toBe("SlackNobody can use it yet"));

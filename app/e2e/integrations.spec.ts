@@ -50,7 +50,6 @@ const IDS = {
   appAccess: "integrations-app-access",
   appAgain: "integrations-app-again",
   appCancel: "integrations-app-cancel",
-  appChecked: "integrations-app-checked",
   appClose: "integrations-app-close",
   appConfirm: "integrations-app-confirm",
   appConfirmApps: "integrations-app-confirm-apps",
@@ -67,8 +66,6 @@ const IDS = {
   appSetup: "integrations-app-setup",
   appStep1: "integrations-app-step-1",
   appStep2: "integrations-app-step-2",
-  agentCard: "integrations-agent",
-  agentsNote: "integrations-agents-note",
   band: "integrations-band",
   choice: "integrations-choice",
   choiceApp: "integrations-choice-app",
@@ -76,6 +73,8 @@ const IDS = {
   choiceToken: "integrations-choice-token",
   count: "integrations-count",
   detail: "integrations-detail",
+  details: "integrations-details",
+  policyCard: "integrations-policy-card",
   detailHeader: "integrations-detail-header",
   disconnect: "integrations-disconnect",
   empty: "integrations-empty",
@@ -90,6 +89,7 @@ const IDS = {
   replace: "integrations-replace",
   repos: "integrations-repos",
   reposHeading: "integrations-repos-heading",
+  say: "integrations-say",
   screen: "screen-integrations",
   sheet: "integrations-sheet",
   sheetCancel: "integrations-sheet-cancel",
@@ -260,6 +260,15 @@ async function tabTo(page: Page, target: Locator, what: string, max = 60): Promi
 
 const byId = (page: Page, id: string): Locator => page.getByTestId(id);
 
+/** Opens the pane's Details (the account, the sign-in, the permissions and the token's own buttons are folded away). */
+async function openDetails(page: Page): Promise<void> {
+  const details = byId(page, IDS.details);
+  if ((await details.getAttribute("open")) === null) await details.locator(":scope > summary").click();
+  await expect(details).toHaveAttribute("open", "");
+}
+/** The repos of the list, in order (each line also says who approves a merge there). */
+const repoLines = (page: Page): Locator => byId(page, IDS.policyCard).locator("b.integrations-repo-name");
+
 /** From the focused token field: Tab to the confirmation, Space ticks it, Shift+Tab returns to the field. */
 async function tickByKeyboard(page: Page): Promise<void> {
   const box = byId(page, IDS.sheetDeclare);
@@ -276,7 +285,7 @@ test("AC9: the pasted token reaches the kernel through the main process, the fie
   const { fx, page: opening } = launchWith();
   const page = await opening;
   await expect(byId(page, IDS.empty)).toBeVisible();
-  await expect(byId(page, IDS.empty).getByRole("heading", { level: 2 })).toHaveText("Connect GitHub so a playbook can read your PRs.");
+  await expect(byId(page, IDS.empty).getByRole("heading", { level: 2 })).toHaveText("Connect GitHub");
   await expect(byId(page, IDS.listMeta)).toHaveText("Not connected");
   await screenshots(page, "not-connected", testInfo);
 
@@ -398,21 +407,20 @@ test("AC10: empty, then connected with its account, permissions, expiry, repos a
   await expect(detail).toHaveAttribute("data-state", "connected");
   await expect(byId(page, IDS.empty)).toHaveCount(0);
   await expect(byId(page, IDS.listMeta)).toHaveText("Mason can use it");
-  await expect(byId(page, IDS.status)).toContainText("connected");
+  await expect(byId(page, IDS.status)).toContainText("Working · ");
+  await screenshots(page, "connected", testInfo);
+  await openDetails(page);
   await expect(byId(page, IDS.account)).toHaveText(ACCOUNT);
   await expect(byId(page, IDS.expires)).toContainText("88 days left");
-  await expect(byId(page, IDS.permissions).getByRole("listitem")).toHaveText([/^Metadata\s*Read-only$/, /^Pull requests\s*Read-only$/, /^Contents\s*Read-only$/]);
-  await expect(byId(page, IDS.reposHeading)).toHaveText(`Reachable repos · ${REPOS.length}`);
-  await expect(byId(page, IDS.repos).getByRole("listitem")).toHaveText([...REPOS]);
-  await expect(detail.getByRole("heading", { level: 3, name: "Agents with the GitHub grant · 1" })).toBeVisible();
-  const cards = byId(page, IDS.agentCard);
-  await expect(cards).toHaveCount(1);
-  await expect(cards).toHaveAttribute("data-agent-id", "mason");
-  await expect(cards).toContainText("Mason");
-  await expect(byId(page, IDS.agentsNote)).toContainText("Wright and Ada don't have it.");
+  await expect(byId(page, IDS.permissions).getByRole("listitem")).toHaveText(["Metadata: Read-only", "Pull requests: Read-only", "Contents: Read-only"]);
+  await expect(repoLines(page)).toHaveCount(REPOS.length);
+  await expect(repoLines(page)).toHaveText([...REPOS]);
+  // Who can use it, each at their own level; nobody has one the roster does not say.
+  await expect(byId(page, IDS.say)).toContainText("Connected. Mason can use it");
+  await expect(page.getByRole("radiogroup", { name: "GitHub level for Mason" }).getByRole("radio", { name: "Read" })).toBeChecked();
+  for (const name of ["Wright", "Ada"]) await expect(page.getByRole("radiogroup", { name: `GitHub level for ${name}` }).getByRole("radio", { name: "None" })).toBeChecked();
   await expect(byId(page, IDS.replace)).toBeVisible();
   await expect(byId(page, IDS.disconnect)).toBeVisible();
-  await screenshots(page, "connected", testInfo);
 
   // Disconnect asks first: no request until the owner confirms.
   await byId(page, IDS.disconnect).click();
@@ -464,7 +472,6 @@ test("AC10: a connector_status event with a changed GET /connectors answer updat
   await expect(detail).toHaveAttribute("data-state", "expiring");
   await expect(byId(page, IDS.listMeta)).toHaveText("Sign-in ends in 8 days");
   await expect(byId(page, IDS.inBand)).toBeVisible();
-  await expect(byId(page, IDS.expires)).toContainText("renew soon");
   await settle(page);
 
   expect(reads(), "the event made the screen read GET /connectors again").toBeGreaterThan(readsBefore);
@@ -474,31 +481,29 @@ test("AC10: a connector_status event with a changed GET /connectors answer updat
   expect(seen.loading, "the screen never flashed its loading state").toBe(false);
 });
 
-test("expiring: the attention band, the renew soon badge and Replace token as the primary button", async ({}, testInfo) => {
+test("expiring: the attention band, with Renew as the primary button", async ({}, testInfo) => {
   const { page: opening } = launchWith({ connector: "expiring" });
   const page = await opening;
   await expect(byId(page, IDS.detail)).toHaveAttribute("data-state", "expiring");
   const band = byId(page, IDS.inBand);
-  await expect(band).toContainText("The token expires in 8 days");
+  await expect(band).toContainText("This sign-in ends in 8 days");
   await expect(band).toHaveAttribute("data-tone", "attention");
-  await expect(byId(page, IDS.expires)).toContainText("renew soon");
   await expect(byId(page, IDS.listMeta)).toHaveText("Sign-in ends in 8 days");
   await expect(byId(page, IDS.replace)).toHaveAttribute("data-variant", "primary");
-  await expect(byId(page, IDS.disconnect)).toHaveAttribute("data-variant", "danger");
   await screenshots(page, "expiring", testInfo);
 });
 
-test("expired: the danger band, the expired badge, the last read repos, and Replace token as the primary button that opens the replace sheet", async ({}, testInfo) => {
+test("expired: the danger band, the last read repos, and Renew as the primary button that opens the replace sheet", async ({}, testInfo) => {
   const { page: opening } = launchWith({ connector: "expired" });
   const page = await opening;
   await expect(byId(page, IDS.detail)).toHaveAttribute("data-state", "expired");
   const band = byId(page, IDS.inBand);
-  await expect(band).toContainText("The token expired on");
+  await expect(band).toContainText("This sign-in ended on");
   await expect(band).toHaveAttribute("role", "alert");
   await expect(band).toHaveAttribute("data-tone", "danger");
   await expect(byId(page, IDS.expires)).toContainText("expired 3 days ago");
   await expect(byId(page, IDS.listMeta)).toHaveText("Needs reconnecting");
-  await expect(byId(page, IDS.repos).getByRole("listitem")).toHaveText([...REPOS]);
+  await expect(repoLines(page)).toHaveText([...REPOS]);
   await expect(byId(page, IDS.replace)).toHaveAttribute("data-variant", "primary");
   await screenshots(page, "expired", testInfo);
 
@@ -612,6 +617,8 @@ test("AC11: by keyboard alone, connect, cancel, refuse, replace the token, refre
   ]);
 
   // Replace token: the sheet in replace mode; the new token is posted and the field is empty afterwards.
+  await tabTo(page, byId(page, IDS.details).locator(":scope > summary"), "Details");
+  await kb.press("Enter");
   await tabTo(page, byId(page, IDS.replace), "Replace token");
   await kb.press("Enter");
   await expect(sheet).toHaveAttribute("data-mode", "replace");
@@ -629,19 +636,16 @@ test("AC11: by keyboard alone, connect, cancel, refuse, replace the token, refre
   await expect(detail).toHaveAttribute("data-state", "connected");
   await expectNoToken(page, "after the keyboard-driven connect and replace");
 
-  // The header's Tab order is the mockup's: Replace token, then Switch to GitHub App, then Disconnect (the switch itself is
-  // `integrations-switch.spec.ts`).
+  // Under Details, the token's two buttons in order; the head keeps only Disconnect (the switch itself is `integrations-switch.spec.ts`).
   await tabTo(page, byId(page, IDS.replace), "Replace token");
   await kb.press("Tab");
   await expect(byId(page, IDS.switchToApp)).toBeFocused();
-  await kb.press("Tab");
-  await expect(byId(page, IDS.disconnect)).toBeFocused();
 
   // Refresh re-reads the repos from GitHub (`?refresh=1`) and shows the answer.
-  await expect(byId(page, IDS.reposHeading)).toHaveText(`Reachable repos · ${REPOS.length}`);
+  await expect(repoLines(page)).toHaveCount(REPOS.length);
   await tabTo(page, byId(page, IDS.refresh), "Refresh");
   await kb.press("Enter");
-  await expect(byId(page, IDS.reposHeading)).toHaveText(`Reachable repos · ${REPOS.length + 1}`);
+  await expect(repoLines(page)).toHaveCount(REPOS.length + 1);
   await expect(byId(page, IDS.repos)).toContainText(REFRESHED_REPO);
   expect(fx.repoReads).toContainEqual({ refresh: "1" });
 
@@ -685,7 +689,7 @@ test("AC1, AC2, AC6: Install GitHub App makes one setup call and opens the setup
   const { fx, page: opening } = launchWith();
   const page = await opening;
   const home = page.url();
-  await expect(byId(page, IDS.empty)).toContainText("a GitHub App you install, which holds the permissions you accept on GitHub, or a read-only token you create");
+  await expect(byId(page, IDS.empty)).toContainText("You choose on GitHub which repos Studio may reach.");
 
   // Connect GitHub opens the choice, and choosing nothing calls nothing.
   await byId(page, IDS.emptyConnect).click();
@@ -738,30 +742,27 @@ test("AC1, AC2, AC6: Install GitHub App makes one setup call and opens the setup
   const detail = byId(page, IDS.detail);
   await expect(detail).toHaveAttribute("data-state", "connected");
   await expect(detail).toHaveAttribute("data-method", "app");
-  await expect(byId(page, IDS.detailHeader)).toContainText("GitHub App");
+  await openDetails(page);
   await expect(byId(page, IDS.listMeta)).toHaveText("Mason can use it");
-  await expect(byId(page, IDS.status)).toContainText("connected");
+  await expect(byId(page, IDS.status)).toContainText("Working · ");
   await expect(byId(page, IDS.account)).toHaveText(ACCOUNT);
   await expect(byId(page, IDS.appName), "the slug stands in the App row, because Connector carries no App name").toHaveText(APP_SLUG);
   await expect(byId(page, IDS.appInstallation)).toHaveText(String(APP_INSTALLATION));
-  await expect(byId(page, IDS.appKey)).toContainText("The value is never shown");
-  await expect(byId(page, IDS.appAccess), "no date: the token renews itself").toHaveText("lasts about an hourrenews automatically");
-  await expect(detail.getByRole("heading", { level: 3, name: "Permissions" })).toBeVisible();
-  await expect(byId(page, IDS.detailHeader), "only a token is read-only (D39)").not.toContainText("read-only");
-  await expect(byId(page, IDS.appChecked)).toHaveText("As GitHub reports them for this App.");
+  await expect(byId(page, IDS.appKey)).toContainText("never shown");
+  await expect(byId(page, IDS.appAccess), "no date: the token renews itself").toContainText("Renews by itself.");
   await expect(byId(page, IDS.permissions).getByRole("listitem")).toHaveText([
-    /^Administration\s*Read-only$/,
-    /^Checks\s*Read and write$/,
-    /^Contents\s*Read and write$/,
-    /^Issues\s*Read and write$/,
-    /^Metadata\s*Read-only$/,
-    /^Pull requests\s*Read and write$/,
-    /^Statuses\s*Read-only$/,
+    "Administration: Read-only",
+    "Checks: Read and write",
+    "Contents: Read and write",
+    "Issues: Read and write",
+    "Metadata: Read-only",
+    "Pull requests: Read and write",
+    "Statuses: Read-only",
   ]);
   await expect(page.getByTestId("integrations-app-extra"), "an App holding exactly what Studio needs has no line about more (D185)").toHaveCount(0);
   await expect(byId(page, IDS.appSessionScope)).toContainText("Pull requests, Contents, Issues and Checks");
-  await expect(byId(page, IDS.reposHeading)).toHaveText(`Repos chosen at install · ${APP_REPOS.length}`);
-  await expect(byId(page, IDS.repos).getByRole("listitem"), "exactly the row's reachable_repos").toHaveText([...APP_REPOS]);
+  await expect(repoLines(page)).toHaveCount(APP_REPOS.length);
+  await expect(repoLines(page), "exactly the row's reachable_repos").toHaveText([...APP_REPOS]);
   await expect(byId(page, IDS.replace), "an App has no Replace token").toHaveCount(0);
   await expect(byId(page, IDS.inBand), "an App has no expiry band").toHaveCount(0);
   await expect(byId(page, IDS.disconnect)).toBeVisible();
@@ -773,8 +774,8 @@ test("AC1, AC2, AC6: Install GitHub App makes one setup call and opens the setup
   await byId(page, IDS.disconnect).click();
   const confirm = page.getByRole("alertdialog", { name: "Disconnect GitHub?" });
   await expect(confirm).toBeVisible();
-  await expect(confirm).toContainText("Deletes the App's key from the Keychain.");
-  await expect(byId(page, IDS.appConfirm)).toContainText("Studio can't remove the App from GitHub");
+  await expect(confirm).toContainText("every level is cleared");
+  await expect(byId(page, IDS.appConfirm)).toContainText("This removes the App's key from this Mac.");
   expect(fx.disconnects, "nothing is sent while the confirm is open").toEqual([]);
   await screenshots(page, "app-disconnect", testInfo);
   await byId(page, IDS.appConfirmInstalled).click();
@@ -898,12 +899,11 @@ test("revoked: GitHub no longer accepts the App: the danger band, the last-read 
   await expect(band).toHaveAttribute("role", "alert");
   await expect(band).toHaveAttribute("data-tone", "danger");
   await expect(byId(page, IDS.listMeta)).toHaveText("Needs reconnecting");
-  await expect(byId(page, IDS.status)).toContainText("rejected");
-  await expect(byId(page, IDS.appAccess)).toContainText("None: GitHub refused the App's key");
-  await expect(byId(page, IDS.repos).getByRole("listitem"), "the last-read repos are kept").toHaveText([...APP_REPOS]);
+  await expect(byId(page, IDS.status)).toContainText("GitHub refused the App's key");
+  await expect(byId(page, IDS.appAccess), "nothing renews").toHaveCount(0);
+  await expect(repoLines(page), "the last-read repos are kept").toHaveText([...APP_REPOS]);
   await expect(byId(page, IDS.replace)).toHaveCount(0);
   await expect(byId(page, IDS.appSetUpAgain)).toHaveAttribute("data-variant", "primary");
-  await expect(byId(page, IDS.disconnect)).toHaveAttribute("data-variant", "danger");
   await screenshots(page, "app-revoked", testInfo);
 
   await byId(page, IDS.appSetUpAgain).click();
@@ -928,7 +928,7 @@ test("unreachable (App): when the kernel goes away mid-read the last App data st
   await expect(byId(page, IDS.detail)).toHaveAttribute("data-state", "connected");
   await expect(byId(page, IDS.appName)).toHaveText(APP_SLUG);
   await expect(byId(page, IDS.status)).toContainText("Unknown while the kernel is unreachable");
-  await expect(byId(page, IDS.appAccess)).toHaveText("lasts about an hourrenews automatically");
+  await expect(byId(page, IDS.appAccess)).toContainText("Renews by itself.");
   for (const id of [IDS.disconnect, IDS.refresh]) await expect(byId(page, id)).toBeDisabled();
   await expect(byId(page, IDS.replace)).toHaveCount(0);
   await screenshots(page, "app-unreachable", testInfo);
