@@ -34,6 +34,7 @@ import {
   stateTool,
   versionWatchDueWork,
 } from "../src/loomwright/index.js";
+import { liveWorkTool } from "../src/loomwright/live-work.js";
 import type { LoomwrightContract } from "../src/loomwright/index.js";
 import { hostSwitchNameProblem } from "../src/loomwright/contract.js";
 import { loomwrightSessionErrorCode } from "../src/sessions/index.js";
@@ -764,18 +765,18 @@ describe("loomwrightCapabilities and kernel_loomwright_capabilities (AC8)", () =
     expect(JSON.parse(JSON.stringify(caps.hooks_by_host_mode))).toEqual(JSON.parse('{"__proto__":1,"redirects":3,"skips":1,"unaffected":2}'));
   });
 
-  it("is loomwrightContribution's first tool (then lc-4's two cockpit tools): kernel_ name, empty shape, one-line description", () => {
+  it("is loomwrightContribution's first tool (then lc-4's two cockpit tools and D217's live-work read): kernel_ name, empty shape, one-line description", () => {
     expect(loomwrightContribution.name).toBe("loomwright");
-    expect(loomwrightContribution.tools).toEqual([capabilitiesTool, stateTool, actionTool]);
+    expect(loomwrightContribution.tools).toEqual([capabilitiesTool, stateTool, actionTool, liveWorkTool]);
     expect(capabilitiesTool.name).toBe("kernel_loomwright_capabilities");
     expect(capabilitiesTool.shape).toEqual({});
     expect(capabilitiesTool.description).not.toMatch(/\n/);
     expect(SHIPPED_CONTRIBUTIONS[0]).toBe(loomwrightContribution);
   });
 
-  it("the loomwright contribution registers its three tools and the version watcher's due work, and nothing else (no route, subcommand or handler)", () => {
+  it("the loomwright contribution registers its four tools and the version watcher's due work, and nothing else (no route, subcommand or handler)", () => {
     const merged = mergeContributions([loomwrightContribution], PHASE1_RESERVED);
-    expect(merged.tools.map((t) => t.name)).toEqual(["kernel_loomwright_capabilities", "kernel_loomwright_state", "kernel_loomwright_action"]);
+    expect(merged.tools.map((t) => t.name)).toEqual(["kernel_loomwright_capabilities", "kernel_loomwright_state", "kernel_loomwright_action", "kernel_live_work"]);
     expect(merged.routes).toEqual([]);
     expect(merged.subcommands).toEqual([]);
     expect(merged.handlers).toEqual({});

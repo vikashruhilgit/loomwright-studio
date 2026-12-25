@@ -199,7 +199,7 @@ function crew(): { wright: number; mason: number; rhea: number } {
 describe("the six tools ride on the brain contribution", () => {
   it("are kernel_session_list, kernel_session_get, kernel_event_list, kernel_approval_list, kernel_budget_usage and kernel_settings_get, all job look_up_studio, none a phase 1 name", () => {
     expect(studioTools.map((t) => t.name)).toEqual([...STUDIO_TOOL_NAMES]);
-    expect(brainContribution.tools?.map((t) => t.name)).toEqual([...STUDIO_TOOL_NAMES, "kernel_memory_propose", "kernel_skill_propose"]);
+    expect(brainContribution.tools?.map((t) => t.name)).toEqual([...STUDIO_TOOL_NAMES, "kernel_memory_propose", "kernel_skill_propose", "kernel_access_request"]);
     for (const t of studioTools) {
       expect(t.job, t.name).toBe("look_up_studio");
       expect(t.applyOnApproval, t.name).toBeUndefined();
@@ -717,13 +717,15 @@ describe("the proposed Wright tool list (AC9)", () => {
   const D52 = "mcp__kernel__kernel_skill_propose";
   /** lc-4 appended Wright's two Loomwright cockpit tools after D52's. */
   const LC4 = ["mcp__kernel__kernel_loomwright_state", "mcp__kernel__kernel_loomwright_action"];
+  /** D217 appended the request to see live work. */
+  const D217 = "mcp__kernel__kernel_access_request";
 
   it("holds all six mcp__kernel__ names, appended after Grep (then wa-f's memory proposal, D52's skill proposal and lc-4's two cockpit tools); the 25-tool list before them stays a past list", () => {
     for (const name of SIX) expect(PROPOSED_ALLOWED_TOOLS).toContain(name);
-    expect(PROPOSED_ALLOWED_TOOLS.slice(PROPOSED_ALLOWED_TOOLS.indexOf("Grep") + 1)).toEqual([...SIX, WA_F, D52, ...LC4]);
+    expect(PROPOSED_ALLOWED_TOOLS.slice(PROPOSED_ALLOWED_TOOLS.indexOf("Grep") + 1)).toEqual([...SIX, WA_F, D52, ...LC4, D217]);
     const last = PAST_PROPOSED_TOOL_LISTS.find((l) => l.length === 25) as readonly string[];
     expect(last).toHaveLength(25);
-    expect(PROPOSED_ALLOWED_TOOLS.filter((t) => !last.includes(t))).toEqual([...SIX, WA_F, D52, ...LC4]);
+    expect(PROPOSED_ALLOWED_TOOLS.filter((t) => !last.includes(t))).toEqual([...SIX, WA_F, D52, ...LC4, D217]);
   });
 
   it("an unedited 25-tool proposed wright.json under a registered audit sink gets the six through wa-c's upgrade", () => {
@@ -740,6 +742,6 @@ describe("the proposed Wright tool list (AC9)", () => {
     for (const name of SIX) expect(written.tool_policy.allowedTools).toContain(name);
     const upgraded = store.prepare<[], string>("SELECT payload_json FROM events WHERE kind = 'wright_tool_policy_upgraded'").pluck().all();
     expect(upgraded).toHaveLength(1);
-    expect((JSON.parse(upgraded[0] as string) as { added: string[] }).added).toEqual([...SIX, WA_F, D52, ...LC4]);
+    expect((JSON.parse(upgraded[0] as string) as { added: string[] }).added).toEqual([...SIX, WA_F, D52, ...LC4, D217]);
   });
 });

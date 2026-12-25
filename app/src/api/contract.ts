@@ -107,6 +107,7 @@ export type RouteOrigin =
   | "d174"
   | "d175"
   | "d193"
+  | "d217"
   | "d195"
   | "d201";
 
@@ -315,6 +316,8 @@ export const CONTRACT_ROUTES: readonly ContractRoute[] = Object.freeze([
   { method: "GET", path: "/loomwright/workspaces/:id/manager/answers", origin: "lq3" },
   { method: "GET", path: "/loomwright/machine-watch", origin: "d70" },
   { method: "PUT", path: "/loomwright/machine-watch", origin: "d70" },
+  { method: "GET", path: "/wright/access", origin: "d217" },
+  { method: "PUT", path: "/wright/access", origin: "d217" },
   { method: "GET", path: "/loomwright/workspaces/:id/lanes", origin: "lq8" },
   { method: "POST", path: "/loomwright/workspaces/:id/lanes/answer", origin: "lq8" },
   { method: "GET", path: "/loomwright/workspaces/:id/lanes/:run_id", origin: "lq8" },
@@ -2814,6 +2817,8 @@ export interface ContractRouteMap {
   "GET /loomwright/workspaces/:id/manager/answers": Route<ManagerAnswersQuery, undefined, ManagerAnswersResponse>;
   "GET /loomwright/machine-watch": Route<NoQuery, undefined, MachineWatchResponse>;
   "PUT /loomwright/machine-watch": Route<NoQuery, MachineWatchBody, MachineWatchResponse>;
+  "GET /wright/access": Route<NoQuery, undefined, WrightAccessResponse>;
+  "PUT /wright/access": Route<NoQuery, WrightAccessBody, WrightAccessResponse>;
   "GET /loomwright/workspaces/:id/lanes": Route<NoQuery, undefined, WorkspaceLanesResponse>;
   "POST /loomwright/workspaces/:id/lanes/answer": Route<NoQuery, LaneAnswerBody, LaneAnswerResponse>;
   "GET /loomwright/workspaces/:id/lanes/:run_id": Route<NoQuery, undefined, LanePageResponse>;
@@ -3512,6 +3517,28 @@ export interface MachineWatchResponse {
 /** The owner's write: the crew member to watch, or null for off. */
 export interface MachineWatchBody {
   readonly watcher: string | null;
+}
+
+/** D217: one thing the owner can let Wright see beyond its tool list. Today only `live_work`. */
+export interface WrightAccessState {
+  readonly access: string;
+  readonly given: boolean;
+  readonly changed_at: string | null;
+  /** The card in Approvals that asks for it now, or null. */
+  readonly waiting_approval: number | null;
+  /** The owner said "Not now" or took it back: Wright does not ask again. */
+  readonly refused: boolean;
+}
+
+/** `GET` and `PUT /wright/access`. */
+export interface WrightAccessResponse {
+  readonly access: readonly WrightAccessState[];
+}
+
+/** The owner's switch. A session is refused. */
+export interface WrightAccessBody {
+  readonly access: "live_work";
+  readonly given: boolean;
 }
 
 /** One answer the project's Manager gave (a `run_question_answered` event), newest first. */

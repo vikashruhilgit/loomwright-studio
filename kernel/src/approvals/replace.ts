@@ -81,6 +81,26 @@ export function withdrawReplaced(store: Store, subject: string, newId: number, a
 }
 
 /**
+ * Withdraw every pending approval that names `subject` because the owner settled what it asks somewhere else (D217: they
+ * gave the access in Settings). The same withdraw as `withdrawReplaced`, its event recording `settled_elsewhere: true`:
+ * it queues no message and approves nothing. Returns the withdrawn ids, oldest first.
+ */
+export function withdrawSubject(store: Store, subject: string, at: string): number[] {
+  return store.transaction(() => {
+    const withdrawn: number[] = [];
+    for (const row of store.prepare<[number, string], { id: number; action: string; requesting_session: number | null }>(SAME_SUBJECT).all(0, subject)) {
+      const changed = store
+        .prepare("UPDATE approvals SET status = 'denied', decision = 'deny', decided_by = ?, decided_at = ? WHERE id = ? AND status = 'pending'")
+        .run(WITHDRAWN_BY, at, row.id).changes;
+      if (changed !== 1) continue;
+      appendEvent(store, "approval_decided", { sessionId: row.requesting_session, taskId: null }, { id: row.id, decision: "deny", by: WITHDRAWN_BY, action: row.action, settled_elsewhere: true }, at);
+      withdrawn.push(row.id);
+    }
+    return withdrawn;
+  });
+}
+
+/**
  * Why the kernel withdrew a pending owner question (28o): its session ended while it waited, or a kernel start found it;
  * or (S5) a lane question's card whose question Loomwright no longer lists as pending (answered on the Lanes tab or by
  * the Manager, asked again under a new id, or its lane gone), or whose run closed.

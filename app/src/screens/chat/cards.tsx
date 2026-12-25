@@ -12,6 +12,7 @@ import { POLICY_FIELDS, PolicyEditor, modePolicyRow, policyRows, provenance } fr
 import type { PolicyField } from "../../components/PlaybookPolicy/PlaybookPolicy";
 import type { ResourceName } from "../../store/resources";
 import { MEMORY_ALWAYS_REFUSED, isMemoryProposal } from "../approvals/MemoryProposalCard";
+import { accessRequestOf } from "../approvals/AccessRequestCard";
 import { SKILL_ALWAYS_REFUSED, isSkillProposal } from "../approvals/SkillProposalCard";
 import { EMPTY_DRAFT, incompleteText, waiverNoteMissing, QuestionCard, laneQuestionOf, ownerQuestionsOf, questionBody, questionComplete } from "../approvals/QuestionCard";
 import type { OwnerQuestion, QuestionDraft } from "../approvals/QuestionCard";
@@ -128,6 +129,7 @@ function ActionApprovalCard({ api, approval, agent, playbooks }: ApprovalCardPro
   const skill = isSkillProposal(approval);
   // D107: a kernel-held card (the run-login card's Retry / Leave it, ...) says what the kernel will do, and has no Always.
   const held = heldChoiceLabels(approval);
+  const access = accessRequestOf(approval);
   const decide = (decision: "once" | "always"): void =>
     act(decision, async () => {
       const outcome = await write(api, "/approvals/:id/approve", params, { decision }, changes);
@@ -141,8 +143,8 @@ function ActionApprovalCard({ api, approval, agent, playbooks }: ApprovalCardPro
         approval={{
           id: String(approval.id),
           requestingAgent: approval.requesting_agent,
-          title: approval.action,
-          summary: approval.display ?? approval.action,
+          title: access?.title ?? approval.action,
+          summary: access?.lines.map((l) => (l.label === undefined ? l.text : `${l.label}: ${l.text}`)).join("\n") ?? approval.display ?? approval.action,
           reason: approvalSourceText(approval),
         }}
         onAllowOnce={() => decide("once")}

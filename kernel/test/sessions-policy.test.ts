@@ -713,6 +713,7 @@ describe("ALWAYS_HELD_TOOLS (phase 3 foundation)", () => {
       "mcp__kernel__kernel_memory_propose",
       "mcp__kernel__kernel_skill_propose",
       "mcp__kernel__kernel_health_propose",
+      "mcp__kernel__kernel_access_request",
     ]);
     expect(Object.isFrozen(ALWAYS_HELD_TOOLS)).toBe(true);
   });

@@ -116,6 +116,11 @@ const UPGRADE_STEPS: Readonly<Record<string, string>> = {
   record: "recording the change failed",
 };
 
+/** D217: an access in the owner's words. */
+function accessWords(access: string | undefined): string {
+  return access === "live_work" || access === undefined ? "live work" : access;
+}
+
 /** A failed upgrade step in words: its `UPGRADE_STEPS` text, "the <step> step failed" for one it does not know, else "a step failed". */
 function stepFailed(step: string | undefined): string {
   if (step === undefined) return "a step failed";
@@ -237,6 +242,8 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
         .join("; ");
       return `The kernel withdrew ${g("id") === undefined ? "a question card" : `approval ${g("id")}`}: every lane question it relayed is settled${each === "" ? "" : ` (${each})`}${withText(g("action"), " · ")}.`;
     }
+    // D217: the owner gave the access in Settings while its card still asked for it.
+    if (fields(p).settled_elsewhere === true) return `The kernel withdrew ${g("id") === undefined ? "a card" : `approval ${g("id")}`}: you settled what it asked in Settings.`;
     const chose = answeredByClause(fields(p).answered_by);
     const by = chose !== undefined && !chose.startsWith("by you") ? ` ${chose}` : withText(g("by"), " by ");
     return `${numbered("approval", g("id"))} was ${g("decision") ?? "decided"}${by}${withText(g("client"), " in ")}${withText(g("action"), " · ")}.`;
@@ -1541,6 +1548,12 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     const g = reader(p);
     return `Wake-up${withText(g("wakeup_id"), " #")} is due ${timeOf(fields(p).due_at, r) ?? "later"}${withText(g("reason"), ": ")}.`;
   },
+  // D217: the owner let Wright see something more, on its card or in Settings: `{access, by, approval_id}`.
+  wright_access_given: (p) => {
+    const g = reader(p);
+    return `You let Wright see ${accessWords(g("access"))}, ${g("approval_id") === undefined ? "in Settings" : `on approval ${g("approval_id")}`}.`;
+  },
+  wright_access_taken_back: (p) => `You took back Wright's view of ${accessWords(reader(p)("access"))}.`,
   // wa-c: the kernel brought an unedited proposed tool list up to its current proposal (`upgradeProposedTools`): `{file, backup, added}`.
   wright_tool_policy_upgraded: (p) => {
     const f = fields(p);

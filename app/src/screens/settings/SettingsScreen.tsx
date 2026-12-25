@@ -53,6 +53,7 @@ import {
 } from "./model";
 import { Skeleton, Switch, WarnGlyph } from "./parts";
 import { ThreadsSection } from "./ThreadsSection";
+import { WrightAccessSection } from "./WrightAccessSection";
 import { MISSING_TOOLS_HEADING, WRIGHT_SETTINGS_FILE, type WrightToolsView, missingToolWords, toolPolicyStatusText, wrightToolsSummary } from "./tool-policy";
 import { useSettingsRead, usePreferences } from "./useSettings";
 import { WorkspacesSection } from "./WorkspacesSection";
@@ -236,6 +237,7 @@ export function SettingsScreen({ api, registry = commandRegistry }: SettingsScre
           </section>
         ) : null}
         {view?.wrightTools !== undefined && view.wrightTools !== null ? <WrightToolsSection tools={view.wrightTools} /> : null}
+        {view === undefined ? null : <WrightAccessSection api={api} offline={offline} />}
         </div>
 
         <div hidden={!show("mac")}>

@@ -85,6 +85,8 @@ export const PROPOSED_ALLOWED_TOOLS: readonly string[] = Object.freeze([
   // lc-4: Wright's two Loomwright cockpit tools (job `general`, Wright only: never crew-grantable).
   "mcp__kernel__kernel_loomwright_state",
   "mcp__kernel__kernel_loomwright_action",
+  // D217: it only asks; the live-work read it asks for is never in this list, so no upgrade ever adds it.
+  "mcp__kernel__kernel_access_request",
 ]);
 
 /** The file written on a fresh data dir: no model (the owner picks one), the proposed tool policy. */
