@@ -1060,6 +1060,14 @@ export interface PlaybookRunResponse {
 
 // ---- Agents ----------------------------------------------------------------------------
 
+/** D205: one agent's grants, by kind (`RosterEntry.connector_grants`). */
+export interface ConnectorGrants {
+  readonly github?: "read" | "write";
+  readonly jira?: readonly string[];
+  readonly clickup?: readonly string[];
+  readonly slack?: readonly string[];
+}
+
 export interface RosterEntry {
   readonly id: string;
   readonly display_name: string;
@@ -1082,6 +1090,11 @@ export interface RosterEntry {
    * grant still types; a missing value reads as unknown, never as no grant.
    */
   readonly connectors?: readonly ConnectorKind[] | null;
+  /**
+   * D205: what each grant holds: GitHub's level and, per MCP kind, the server's tool names. A kind with no grant is
+   * absent and `{}` is none; `null` when its settings file does not read ok. Optional: a kernel before D205 sends none, read as unknown.
+   */
+  readonly connector_grants?: ConnectorGrants | null;
   /** hk-1: when the owner archived it; null when not (always for Wright). Optional: a kernel before hk-1 sends none. */
   readonly archived_at?: IsoTime | null;
   /** hk-1: its usage state against the owner's window. Optional, as above. */
@@ -1647,6 +1660,8 @@ export interface ConnectorTokenBody {
 /** `POST /connectors/github/token` and `POST /connectors/github/disconnect` answer the row after the change, never the token. */
 export interface ConnectorChangeResponse {
   readonly connector: Connector;
+  /** D205, a disconnect only: the agents whose grant of this kind was removed, and those whose settings file could not be changed. */
+  readonly grants?: { readonly cleared: readonly string[]; readonly not_cleared: readonly string[] };
 }
 
 export interface ConnectorReposQuery {

@@ -500,7 +500,8 @@ export function brainMessageHandler(deps: BrainHandlerDeps = {}): EventHandler {
     // D169: an advise wake reads and advises only: the charter's file reads plus the advise tool, no shell, on the
     // smallest model, and always a fresh session (never a resume of the agent's interrupted one, whose tools differ).
     const advise = managerWake && adviseCardOf(event.sourceRef) !== undefined;
-    const scoped = readScope === undefined ? session.policy : { ...session.policy, readScope };
+    // D205: what the owner ticked for this agent applies in its own chat and wakes, never in an advise wake.
+    const scoped = { ...session.policy, ...(readScope === undefined ? {} : { readScope }), ...(advise ? {} : { ownerGrants: true as const }) };
     const policy = advise ? { ...scoped, allowedTools: advisePolicyTools(session.policy.allowedTools), allowedBashPrefixes: [] } : scoped;
     const wakeModel = advise ? ADVISE_MODEL : model;
     let handle: SessionHandle | undefined;

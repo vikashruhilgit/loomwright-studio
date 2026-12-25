@@ -6,6 +6,7 @@ import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { agentFilePaths, agentSettingsPath, agentsContribution, createAgent } from "../src/agents/index.js";
 import { gainsOf, isAgentSettingsWrite, mergeDuties } from "../src/agents/edit.js";
+import { clearConnectorGrants } from "../src/agents/settings-write.js";
 import { startApiServer } from "../src/api/index.js";
 import type { ApiServer } from "../src/api/index.js";
 import { SESSION_MARKER_HEADER } from "../src/console/away.js";
@@ -212,6 +213,20 @@ describe("a change made elsewhere is never overwritten", () => {
     writeFileSync(settingsFile(), JSON.stringify({ ...settings(), permission_mode: "auto" }));
     expect((await save({ version: f.version, changes, confirm: asked.body.confirm })).body.error).toBe("changed");
     expect((await save({ version: (await form()).version, changes, confirm: asked.body.confirm })).body.error).toBe("confirm_required");
+  });
+
+  it.each(["mason", "wright"])("never brings back %s's ticks of a service disconnected while the form was open (D205)", async (id) => {
+    if (id === "wright") expect((await save({ version: (await form(id)).version, changes: { model: "claude-opus-5-6" } }, id)).status).toBe(200);
+    writeFileSync(settingsFile(id), JSON.stringify({ ...settings(id), connectors: { github: "write", jira: ["getIssue"] } }));
+    const f = await form(id);
+    expect(clearConnectorGrants({ store: env.store, now: env.now }, "github")).toEqual({ cleared: [id], not_cleared: [] });
+    const changes = id === "wright" ? { effort: "high" } : { effort: "high", persona: "New words." };
+    expect(await save({ version: f.version, changes }, id)).toMatchObject({ status: 409, body: { error: "changed" } });
+    expect(settings(id).connectors).toEqual({ jira: ["getIssue"] });
+    // Load the new settings, then save: the edit lands, the other service's tick stays, and the cleared one stays gone.
+    expect((await save({ version: (await form(id)).version, changes }, id)).status).toBe(200);
+    expect(settings(id)).toMatchObject({ effort: "high", connectors: { jira: ["getIssue"] } });
+    if (id === "mason") expect(readFileSync(roleFile(), "utf8")).not.toMatch(/github/i);
   });
 
   it("keeps the first of two saves from the same opened form", async () => {

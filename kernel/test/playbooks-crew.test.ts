@@ -425,7 +425,7 @@ describe("a crew playbook's dry run and enable (AC2, AC3, AC4)", () => {
         model: PLAYBOOK_MODEL,
         permissionMode: "acceptEdits",
         cwd: agentMemoryDir(dataDir, "mason"),
-        policy: { ...MASON_POLICY, never: MASON_NEVER },
+        policy: { ...MASON_POLICY, never: MASON_NEVER, ownerGrants: true },
         dryRun: true,
         playbook: id,
         playbookVersion: 1,
@@ -692,7 +692,7 @@ describe("a crew playbook's fire and run now (AC5)", () => {
       model: PLAYBOOK_MODEL,
       permissionMode: "acceptEdits",
       cwd: agentMemoryDir(dataDir, "mason"),
-      policy: { ...MASON_POLICY, never: MASON_NEVER },
+      policy: { ...MASON_POLICY, never: MASON_NEVER, ownerGrants: true },
       playbook: p.id,
       playbookVersion: 1,
     });

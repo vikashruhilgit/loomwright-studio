@@ -16,10 +16,9 @@
 //
 // A saved edit also becomes the member's stored charter, so a file re-created later (`ensureAgentFiles`) is the edited
 // one, never the wider or older one from its creation.
-import { createHash, randomBytes } from "node:crypto";
-import { readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, join } from "node:path";
 import { z } from "zod";
 import { MAX_SETTINGS_BYTES } from "../brain/settings.js";
 import type { ContributedRouteRequest, ContributedRouteResponse } from "../features/contribution.js";
@@ -35,6 +34,8 @@ import { charterReach } from "./charter-reach.js";
 import { getAgent } from "./registry.js";
 import type { AgentRow } from "./registry.js";
 import { agentSettingsPath, readAgentSettings } from "./settings.js";
+import { ConcurrentEditError, replaceTogether } from "./settings-write.js";
+import type { FileWrite } from "./settings-write.js";
 import { isValidAgentId } from "./types.js";
 
 const WRIGHT_ID = "wright";
@@ -91,10 +92,6 @@ function bytesOf(file: string, limited = true): Buffer | null {
     if ((err as { code?: unknown }).code === "ENOENT") return null;
     throw err;
   }
-}
-
-function sameBytes(a: Buffer | null, b: Buffer | null): boolean {
-  return a === null || b === null ? a === b : a.equals(b);
 }
 
 function hashOf(...parts: readonly (Buffer | string | null)[]): string {
@@ -251,42 +248,6 @@ function managerRefusal(store: Store, row: AgentRow, old: Body, next: Body): Con
   return undefined;
 }
 
-class ChangedMeanwhile extends Error {}
-
-interface Write {
-  readonly file: string;
-  readonly was: Buffer | null;
-  readonly text: string;
-}
-
-/** Write each file as a temporary sibling, then in one transaction compare what is there now, run `record` and rename them in order. */
-function commit(store: Store, unchanged: readonly { file: string; was: Buffer | null }[], writes: readonly Write[], record: () => void): void {
-  const temps = writes.map((w) => join(dirname(w.file), `.${basename(w.file)}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`));
-  const renamed: Write[] = [];
-  try {
-    writes.forEach((w, i) => writeFileSync(temps[i] as string, w.text, { flag: "wx", mode: 0o600 }));
-    store.transaction(() => {
-      for (const u of unchanged) if (!sameBytes(bytesOf(u.file, false), u.was)) throw new ChangedMeanwhile();
-      record();
-      writes.forEach((w, i) => {
-        renameSync(temps[i] as string, w.file);
-        renamed.push(w);
-      });
-    });
-  } catch (err) {
-    // A later rename or the commit failed: the files already replaced go back to what they were, as the rows do.
-    for (const w of renamed) if (w.was !== null) writeFileSync(w.file, w.was, { mode: 0o600 });
-    for (const t of temps) {
-      try {
-        unlinkSync(t);
-      } catch {
-        // Renamed, or never written.
-      }
-    }
-    throw err;
-  }
-}
-
 function changedRefusal(name: string): ContributedRouteResponse {
   return refusal(409, "changed", `${name}'s settings changed since this form opened; nothing was saved`);
 }
@@ -317,7 +278,7 @@ export async function saveEdit(req: ContributedRouteRequest, onTokenLimit: (stor
     if (lead) return saveWright(store, o, changes, at, done);
     return saveMember(store, o as Opened & { row: AgentRow }, changes, confirm, at, done);
   } catch (err) {
-    if (err instanceof ChangedMeanwhile) return changedRefusal(name);
+    if (err instanceof ConcurrentEditError) return changedRefusal(name);
     throw err;
   }
 }
@@ -360,7 +321,7 @@ function saveWright(store: Store, o: Opened, raw: EditChanges, at: string, done:
     fields.push(`limits.${key}`);
   }
   if (fields.length === 0) return done(fields);
-  commit(store, [{ file: o.file, was: bytes }], [{ file: o.file, was: bytes, text: `${JSON.stringify(next, null, 2)}\n` }], () => {
+  replaceTogether(store, [{ file: o.file, was: bytes }], [{ file: o.file, was: bytes, text: `${JSON.stringify(next, null, 2)}\n` }], () => {
     appendEvent(store, "agent_updated" satisfies AgentAuditKind, NO_REF, { id: WRIGHT_ID, fields, by: "owner" }, at);
   });
   return done(fields);
@@ -400,7 +361,7 @@ function saveMember(store: Store, o: Opened & { row: AgentRow }, raw: EditChange
   // The connectors a create proposed stay in the stored charter; the grant itself is the settings file's, which an edit never touches.
   const stored = { ...merged.charter, ...(charter.connectors === undefined ? {} : { connectors: charter.connectors }) } as Charter;
   const roleFile = o.roleFile as string;
-  const writes: Write[] = [];
+  const writes: FileWrite[] = [];
   // role.md first: the settings file is what the kernel enforces, so it is the last thing to change.
   const read = readAgentSettings(store.dataDir, row.id, { homeDir: homedir() });
   // Against the stored charter's name, not the row's: a rename changed only the row, and the file must match the charter
@@ -409,7 +370,7 @@ function saveMember(store: Store, o: Opened & { row: AgentRow }, raw: EditChange
     writes.push({ file: roleFile, was: o.roleBytes, text: renderRoleMd(stored, read.ok ? read.settings.connectors : undefined) });
   }
   if (merged.fileChanged) writes.push({ file: o.file, was: bytes, text: merged.text });
-  commit(store, [{ file: o.file, was: bytes }, { file: roleFile, was: o.roleBytes }], writes, () => {
+  replaceTogether(store, [{ file: o.file, was: bytes }, { file: roleFile, was: o.roleBytes }], writes, () => {
     store
       .prepare("UPDATE agents SET display_name = ?, avatar_shape = ?, avatar_hue = ?, charter_json = ?, updated_at = ? WHERE id = ?")
       .run(merged.displayName, merged.avatar.shape, merged.avatar.hue, JSON.stringify(stored), at, row.id);

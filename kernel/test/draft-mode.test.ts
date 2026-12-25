@@ -86,7 +86,7 @@ function setup(connectors?: readonly ConnectorKind[]) {
   /** Start a session (a playbook's when `playbook` is given); returns its id and its gate. */
   async function session(policy: ToolPolicy, extra: { playbook?: number; agent?: string; dryRun?: boolean } = {}) {
     const { playbook: pb, ...rest } = extra;
-    const handle = await manager.startSession(startParams(tmp, { policy, ...rest, ...(pb === undefined ? {} : { playbook: pb, playbookVersion: 1 }) }));
+    const handle = await manager.startSession(startParams(tmp, { policy: { ...policy, ownerGrants: true }, ...rest, ...(pb === undefined ? {} : { playbook: pb, playbookVersion: 1 }) }));
     const hook = fakes.calls[fakes.calls.length - 1]?.options.hooks?.PreToolUse?.[0]?.hooks[0] as HookCallback;
     const gate = async (tool: string, input: unknown): Promise<Decision> => {
       const hookInput = { hook_event_name: "PreToolUse", tool_name: tool, tool_input: input, tool_use_id: "toolu_1", session_id: "s", transcript_path: "/dev/null", cwd: tmp } as unknown as HookInput;
