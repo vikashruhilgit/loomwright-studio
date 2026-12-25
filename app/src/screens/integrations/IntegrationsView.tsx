@@ -1,8 +1,8 @@
-// Integrations' view (phase 6 item 11): the GitHub connector, built to the
-// approved mockup (`docs/design/mockups/integrations.html`). A list pane with
-// the GitHub row (phase 8 adds three below it), and a detail pane that is the empty state, the
-// connected / expiring / expired detail, or "status unknown"; the Connect
-// GitHub sheet (`./ConnectSheet.tsx`), the Disconnect confirm and Integrations'
+// Integrations' view, to the approved redesign (`docs/design/mockups/integrations-redesign.html`): with nothing connected and
+// nothing chosen, the first-time page (`FirstPage`); otherwise a list of the services, grouped by whether they are connected,
+// each with one line saying who can use it or what is wrong, beside the chosen service's pane. GitHub's own pane is still
+// phase 6's (`docs/design/mockups/integrations.html`): the empty state, the connected / expiring / expired detail, or
+// "status unknown"; the Connect GitHub sheet (`./ConnectSheet.tsx`), the Disconnect confirm and Integrations'
 // ⌘K commands.
 //
 // Data: `GET /connectors` is read here, on mount and again when a
@@ -27,7 +27,7 @@
 // setting up the App`. Nothing here disconnects: the token goes only when the kernel records the install, and a
 // cancel or a failure leaves the connection as it was.
 //
-// Phase 8: three more list rows (Repo policy, Jira, ClickUp) select the pane beside GitHub's. This screen only mounts the
+// Repo policy, Slack, ClickUp, Jira and Telegram each have a list row that selects their pane. This screen only mounts the
 // views (`./McpConnect.tsx`, `./AppUpgrade.tsx` through `AppDetail`, `./RepoPolicyCard.tsx`) and holds their read state: the
 // `mcp_connections` of the one `GET /connectors` read, the one MCP connect (the kernel's window is single, so it lives here
 // and survives switching panes), and the `GET /repos/policy` read (made when the Repo policy pane is first opened). The list is
@@ -44,7 +44,7 @@
 //
 // Every string from the kernel or GitHub (account, permission names, repo
 // names, refusals) is untrusted data: a React text child, never markup.
-import { type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type Ref, useCallback, useEffect, useId, useRef, useState } from "react";
+import { type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type Ref, Fragment, useCallback, useEffect, useId, useRef, useState } from "react";
 import type { Connector, ConnectorsResponse, McpConnectionKind, RosterEntry, StudioBridge } from "../../api/contract";
 import { commandRegistry } from "../../commands/registry";
 import type { CommandRegistry } from "../../commands/registry";
@@ -64,24 +64,29 @@ import type { SheetMode } from "./ConnectSheet";
 import { useIntegrationsCommands } from "./commands";
 import { McpConnect, useMcpConnect } from "./McpConnect";
 import { RepoPolicyPane, useRepoPolicies } from "./RepoPolicyCard";
-import { TelegramPane, telegramRowMeta, useTelegram } from "./TelegramPane";
+import { type TelegramRead, TelegramPane, telegramRowMeta, useTelegram } from "./TelegramPane";
 import {
   type ConnectorsRead,
   INTEGRATIONS_TEST_IDS as IDS,
   type IntegrationsView as View,
   type Reply,
+  CHECKING,
+  MCP_VENDORS,
   daysLeft,
   expiryOf,
   githubRow,
+  githubUse,
   hasToken,
   isAppConnection,
   holdsMoreThanNeeded,
   isOffline,
   MCP_KINDS,
-  type RowDot,
+  type RowMeta,
+  type UseCount,
   mcpRowMeta,
   mcpRowOf,
   mcpRowsOf,
+  mcpStateOf,
   needsUpgrade,
   permissionLines,
   policyRowMeta,
@@ -91,7 +96,7 @@ import {
   viewOf,
   whenText,
 } from "./model";
-import { AppsPageLink, CheckGlyph, ExternalLink, GitHubMark, GrantSection, RepoGlyph, WarnGlyph } from "./parts";
+import { AppsPageLink, CheckGlyph, ExternalLink, GitHubMark, GrantSection, RepoGlyph, type ServiceId, ServiceTile, WarnGlyph } from "./parts";
 import "./integrations.css";
 import { Bar, Loading } from "../../components/Loader/Loader";
 import { useKept } from "../../shell/navigation";
@@ -151,17 +156,8 @@ function useGithubConnectors(api: StudioBridge, eventId: number, live: boolean):
 
 // ---- Panes ------------------------------------------------------------------------------------------------
 
-/** The panes the list selects: GitHub's (the default) and the phase 8 ones. */
-type Pane = "github" | "policy" | "telegram" | McpConnectionKind;
-
-interface ExtraRowProps {
-  readonly testId: string;
-  readonly title: string;
-  readonly meta: { readonly dot: RowDot; readonly text: string };
-  readonly selected: boolean;
-  readonly onSelect: () => void;
-  readonly badge?: string;
-}
+/** The panes the list selects. */
+type Pane = ServiceId;
 
 /**
  * The list is one tab stop (the selected row), as a listbox is: Tab from it goes to the detail's controls, and Up, Down, Home
@@ -178,71 +174,144 @@ function moveBetweenRows(event: ReactKeyboardEvent<HTMLDivElement>): void {
   rows[next]?.focus();
 }
 
-/** A phase 8 list row: the same dot and words as GitHub's, selecting its own pane. */
-function ExtraRow({ testId, title, meta, selected, onSelect, badge }: ExtraRowProps) {
+const PANE_ROWS: Readonly<Record<Pane, { readonly name: string; readonly testId: string }>> = {
+  github: { name: "GitHub", testId: IDS.listRow },
+  policy: { name: "Repo policy", testId: IDS.rowPolicy },
+  slack: { name: "Slack", testId: IDS.rowSlack },
+  clickup: { name: "ClickUp", testId: IDS.rowClickup },
+  jira: { name: "Jira", testId: IDS.rowJira },
+  telegram: { name: "Telegram", testId: IDS.rowTelegram },
+};
+
+/** The services Wright and the crew use, in the list's order. Telegram reaches the owner, so it has its own group. */
+const CREW_SERVICES = ["github", "slack", "clickup", "jira"] as const;
+type CrewService = (typeof CREW_SERVICES)[number];
+
+/** Whether a service is connected; `undefined` until something says so. An expired sign-in is still a connection. */
+type Connections = Readonly<Record<CrewService | "telegram", boolean | undefined>>;
+
+interface RowProps {
+  readonly pane: Pane;
+  readonly meta: RowMeta;
+  readonly selected: boolean;
+  readonly onSelect: (pane: Pane) => void;
+  readonly rowRef: Ref<HTMLButtonElement> | undefined;
+}
+
+function Row({ pane, meta, selected, onSelect, rowRef }: RowProps) {
+  const github = pane === "github";
   return (
-    <button type="button" role="option" aria-selected={selected} tabIndex={selected ? 0 : -1} className="integrations-row" data-testid={testId} onClick={onSelect}>
-      <span className="integrations-dot" data-state={meta.dot} aria-hidden="true" />
+    <button ref={rowRef} type="button" role="option" aria-selected={selected} tabIndex={selected ? 0 : -1} className="integrations-row" data-testid={PANE_ROWS[pane].testId} onClick={() => onSelect(pane)}>
+      <ServiceTile service={pane} />
       <span className="integrations-row-text">
-        <span className="integrations-row-title">
-          {title}
-          {badge === undefined ? null : (
-            <span className="integrations-badge" data-tone="neutral">
-              {badge}
-            </span>
-          )}
+        <span className="integrations-row-title">{PANE_ROWS[pane].name}</span>
+        <span className="integrations-row-line" data-tone={meta.dot}>
+          <span className="integrations-dot" data-state={meta.dot} data-testid={github ? IDS.listDot : undefined} aria-hidden="true" />
+          <span data-testid={github ? IDS.listMeta : undefined}>{meta.text}</span>
         </span>
-        <span className="integrations-cap">{meta.text}</span>
       </span>
     </button>
   );
 }
 
 interface ListPaneProps {
-  readonly view: View;
-  readonly connecting: boolean;
-  readonly now: Date;
-  readonly rowRef: Ref<HTMLButtonElement>;
-  /** The App setup dialog is open: its words replace the row's. */
-  readonly setup: AppSetupPhase | undefined;
-  /** The dialog runs over a token in use: the row keeps the token's words and adds the setup's. */
-  readonly switching: boolean;
+  readonly connections: Connections;
+  readonly metas: Readonly<Record<Pane, RowMeta>>;
   readonly selected: Pane;
   readonly onSelect: (pane: Pane) => void;
-  /** The phase 8 rows' dots and words. */
-  readonly policyMeta: { readonly dot: RowDot; readonly text: string };
-  readonly mcpMeta: Readonly<Record<McpConnectionKind, { readonly dot: RowDot; readonly text: string }>>;
-  /** D77 build 3: the messaging gateway's Telegram row. */
-  readonly telegramMeta: { readonly dot: RowDot; readonly text: string };
+  /** GitHub's row: where focus goes when the control it was on is gone. */
+  readonly rowRef: Ref<HTMLButtonElement>;
 }
 
-/** The list pane: GitHub (the default row), then Repo policy, Jira, ClickUp and Slack, each with its dot and words. */
-function ListPane({ view, connecting, now, rowRef, setup, switching, selected, onSelect, policyMeta, mcpMeta, telegramMeta }: ListPaneProps) {
-  const meta = setup === undefined ? rowMeta(view, connecting, now) : switching ? switchRowMeta(setup, rowMeta(view, false, now)) : appRowMeta(setup);
+/** The list: what is connected, what is not, and Telegram. Repo policy stays beside GitHub, whose repos it is about. */
+function ListPane({ connections, metas, selected, onSelect, rowRef }: ListPaneProps) {
+  const ids = useId();
+  const among = (connected: boolean | undefined) => CREW_SERVICES.filter((service) => connections[service] === connected);
+  const groups: readonly { readonly title: string; readonly services: readonly Pane[] }[] = [
+    { title: "Connected", services: among(true) },
+    { title: "Not connected", services: among(false) },
+    { title: "For Wright and your crew", services: among(undefined) },
+    { title: "Reaching you on your phone", services: ["telegram"] },
+  ];
   return (
-    <div className="integrations-list" data-testid={IDS.list}>
-      <div role="listbox" aria-label="Connectors" onKeyDown={moveBetweenRows}>
-        <button ref={rowRef} type="button" role="option" aria-selected={selected === "github"} tabIndex={selected === "github" ? 0 : -1} className="integrations-row" data-testid={IDS.listRow} onClick={() => onSelect("github")}>
-          <span className="integrations-dot" data-state={meta.dot} data-testid={IDS.listDot} aria-hidden="true" />
-          <span className="integrations-row-text">
-            <span className="integrations-row-title">
-              <GitHubMark />
-              GitHub
-            </span>
-            <span className="integrations-cap" data-testid={IDS.listMeta}>
-              {meta.text}
-            </span>
-          </span>
-        </button>
-        <ExtraRow testId={IDS.rowPolicy} title="Repo policy" meta={policyMeta} selected={selected === "policy"} onSelect={() => onSelect("policy")} />
-        <ExtraRow testId={IDS.rowJira} title="Jira" badge="work · stub" meta={mcpMeta.jira} selected={selected === "jira"} onSelect={() => onSelect("jira")} />
-        <ExtraRow testId={IDS.rowClickup} title="ClickUp" meta={mcpMeta.clickup} selected={selected === "clickup"} onSelect={() => onSelect("clickup")} />
-        <ExtraRow testId={IDS.rowSlack} title="Slack" meta={mcpMeta.slack} selected={selected === "slack"} onSelect={() => onSelect("slack")} />
-        <ExtraRow testId={IDS.rowTelegram} title="Telegram" badge="decisions" meta={telegramMeta} selected={selected === "telegram"} onSelect={() => onSelect("telegram")} />
-      </div>
-      <p className="integrations-cap integrations-more">More connectors come later. Studio works with none connected.</p>
+    <div className="integrations-list" data-testid={IDS.list} role="listbox" aria-label="Integrations" onKeyDown={moveBetweenRows}>
+      {groups.map(({ title, services }, index) =>
+        services.length === 0 ? null : (
+          <div key={title} role="group" aria-labelledby={`${ids}-${index}`}>
+            <div className="integrations-group" id={`${ids}-${index}`}>
+              {title}
+            </div>
+            {services.map((service) => (
+              <Fragment key={service}>
+                <Row pane={service} meta={metas[service]} selected={selected === service} onSelect={onSelect} rowRef={service === "github" ? rowRef : undefined} />
+                {service === "github" ? <Row pane="policy" meta={metas.policy} selected={selected === "policy"} onSelect={onSelect} rowRef={undefined} /> : null}
+              </Fragment>
+            ))}
+          </div>
+        ),
+      )}
     </div>
   );
+}
+
+const FIRST_GIVES: Readonly<Record<CrewService | "telegram", string>> = {
+  github: "Read pull requests and issues, and let playbooks comment or push when you say yes.",
+  slack: MCP_VENDORS.slack.gives,
+  clickup: MCP_VENDORS.clickup.gives,
+  jira: MCP_VENDORS.jira.gives,
+  telegram: "Get Studio's questions on your phone and answer them there.",
+};
+
+/** The first-time page: nothing is connected and nothing was chosen. A button opens that service's pane, which connects it. */
+function FirstPage({ onSelect }: { readonly onSelect: (pane: Pane) => void }) {
+  const service = (kind: CrewService | "telegram") => {
+    const { name } = PANE_ROWS[kind];
+    const verb = kind === "telegram" ? "Set up" : "Connect";
+    return (
+      <li key={kind}>
+        <ServiceTile service={kind} />
+        <div>
+          <b>{name}</b>
+          <span className="integrations-cap">{FIRST_GIVES[kind]}</span>
+        </div>
+        <Button variant="secondary" aria-label={`${verb} ${name}`} onClick={() => onSelect(kind)} data-testid={IDS.firstConnect} data-kind={kind}>
+          {verb}
+        </Button>
+      </li>
+    );
+  };
+  return (
+    <div className="integrations-first" data-testid={IDS.first}>
+      <div>
+        <div>
+          <h2>Connect the tools you already use</h2>
+          <p>All of this is optional. Studio works without any of it. Once something is connected, you decide who may use it and for what.</p>
+        </div>
+        <section>
+          <h3>For Wright and your crew</h3>
+          <ul>{CREW_SERVICES.map(service)}</ul>
+        </section>
+        <section>
+          <h3>Reaching you on your phone</h3>
+          <ul>{service("telegram")}</ul>
+        </section>
+      </div>
+    </div>
+  );
+}
+
+/** Whether Telegram is set up; `undefined` while it can't be said. */
+function telegramConnected(read: TelegramRead): boolean | undefined {
+  return read.telegram === undefined ? undefined : read.telegram.token_stored === true;
+}
+
+/** The toolbar's words: how many services are connected, and how many of those want the owner. */
+function countText(connections: Connections, metas: Readonly<Record<Pane, RowMeta>>): string {
+  const all = [...CREW_SERVICES, "telegram" as const];
+  const connected = all.filter((service) => connections[service] === true);
+  if (connected.length === 0) return all.every((service) => connections[service] === false) ? "Nothing connected yet" : "";
+  const waiting = connected.filter((service) => metas[service].dot === "danger" || metas[service].dot === "waiting").length;
+  return `${connected.length} connected${waiting === 0 ? "" : ` · ${waiting} ${waiting === 1 ? "needs" : "need"} you`}`;
 }
 
 function EmptyDetail({
@@ -513,16 +582,32 @@ export function IntegrationsView({ api, registry = commandRegistry }: Integratio
   const switchable = switchToApp(view);
 
   // Phase 8: the pane the list selects, the MCP rows of the same connectors read, the one MCP connect and the repo policies.
-  const [selected, setSelected] = useKept<Pane>("integrations:selected", "github");
+  const [chosen, setSelected] = useKept<Pane | undefined>("integrations:selected", undefined);
   const mcpRows = mcpRowsOf(read.lastOk);
+  // D77 build 3: Telegram's setup, read once on mount (and after each of its writes).
+  const telegram = useTelegram(api);
+  const hasData = read.lastOk !== undefined;
+  const mcpConnected = (kind: McpConnectionKind) => (hasData ? mcpStateOf(mcpRowOf(mcpRows, kind)) !== "none" : undefined);
+  const connections: Connections = {
+    github: hasData ? view.state !== "none" : undefined,
+    slack: mcpConnected("slack"),
+    clickup: mcpConnected("clickup"),
+    jira: mcpConnected("jira"),
+    telegram: telegramConnected(telegram.read),
+  };
+  // Until the owner chooses, the first service that is connected. The first-time page needs every answer in: it never says
+  // "connect the tools you use" over a service Studio could not check.
+  const selected: Pane = chosen ?? CREW_SERVICES.find((service) => connections[service] === true) ?? (connections.telegram === true ? "telegram" : "github");
+  const nothing = chosen === undefined && view.phase === "ready" && CREW_SERVICES.every((service) => connections[service] === false);
+  /** Telegram's answer is still out, and it decides between the first-time page and the list: neither is claimed yet. */
+  const settling = nothing && connections.telegram === undefined && telegram.read.error === undefined;
+  const first = nothing && connections.telegram === false;
   const mcp = useMcpConnect(api, eventLog, mcpRows);
   // The policies are read when their pane is first opened: a screen nobody opens that pane on asks the kernel for nothing.
   const [policyOpened, setPolicyOpened] = useState(false);
   if (selected === "policy" && !policyOpened) setPolicyOpened(true);
   const policies = useRepoPolicies(api, newestConnectorEventId(eventLog), policyOpened);
   const reloadPolicies = policies.reload;
-  // D77 build 3: Telegram's setup, read once on mount (and after each of its writes).
-  const telegram = useTelegram(api);
 
   const [sheet, setSheet] = useState<SheetState | undefined>(undefined);
   const [app, setApp] = useState<AppRun | undefined>(undefined);
@@ -592,6 +677,7 @@ export function IntegrationsView({ api, registry = commandRegistry }: Integratio
     if (sheet === undefined) rememberOpener();
     setConfirming(false);
     setNotice(undefined);
+    if (chosen === undefined) setSelected("github");
     setSheet((open) => open ?? { mode, choice: mode === "connect" });
   };
   // One connection at a time: with an App connected, Connect GitHub waits for a disconnect.
@@ -671,6 +757,8 @@ export function IntegrationsView({ api, registry = commandRegistry }: Integratio
     }
     setSheet(undefined);
     setNotice(undefined);
+    // GitHub's pane stays the one shown once it is disconnected.
+    if (chosen === undefined) setSelected("github");
     setConfirming(true);
   };
 
@@ -778,7 +866,7 @@ export function IntegrationsView({ api, registry = commandRegistry }: Integratio
   const unknownNoData = read.lastOk === undefined && (view.phase === "error" || view.phase === "unreachable");
 
   let githubDetail: ReactNode;
-  if (view.phase === "loading") githubDetail = <UnknownDetail loading />;
+  if (view.phase === "loading" || settling) githubDetail = <UnknownDetail loading />;
   else if (unknownNoData) githubDetail = <UnknownDetail loading={false} />;
   else if (row === undefined) githubDetail = <EmptyDetail api={api} offline={offline} previousApp={previousApp} reconnectable={reconnectable} onConnect={() => openSheet("connect")} />;
   else if (appInUse)
@@ -816,12 +904,18 @@ export function IntegrationsView({ api, registry = commandRegistry }: Integratio
       />
     );
 
-  const hasData = read.lastOk !== undefined;
   const connectingKind = mcp.attempt !== undefined && (mcp.attempt.phase.kind === "starting" || mcp.attempt.phase.kind === "waiting") ? mcp.attempt.kind : undefined;
-  const mcpMeta = {
-    jira: mcpRowMeta(mcpRowOf(mcpRows, "jira"), view, connectingKind === "jira", hasData),
-    clickup: mcpRowMeta(mcpRowOf(mcpRows, "clickup"), view, connectingKind === "clickup", hasData),
-    slack: mcpRowMeta(mcpRowOf(mcpRows, "slack"), view, connectingKind === "slack", hasData),
+  const appSetup = app === undefined || appConnected ? undefined : appPhase;
+  const use: UseCount | undefined = githubUse(roster);
+  const githubMeta = appSetup === undefined ? rowMeta(view, connecting, now, use) : switching ? switchRowMeta(appSetup, rowMeta(view, false, now, use)) : appRowMeta(appSetup);
+  const mcpMeta = (kind: McpConnectionKind) => mcpRowMeta(mcpRowOf(mcpRows, kind), view, connectingKind === kind, hasData, roster, kind);
+  const metas: Readonly<Record<Pane, RowMeta>> = {
+    github: settling ? { dot: "idle", text: CHECKING } : githubMeta,
+    policy: policyRowMeta(policies.read, offline),
+    slack: mcpMeta("slack"),
+    clickup: mcpMeta("clickup"),
+    jira: mcpMeta("jira"),
+    telegram: telegramRowMeta(telegram.read, offline),
   };
   const mcpKind = MCP_KINDS.find((kind) => kind === selected);
   const detail: ReactNode =
@@ -833,7 +927,6 @@ export function IntegrationsView({ api, registry = commandRegistry }: Integratio
         hasData={hasData}
         phase={view.phase}
         offline={offline}
-        now={now}
         controller={mcp}
         roster={roster}
         rosterError={rosterError}
@@ -859,7 +952,7 @@ export function IntegrationsView({ api, registry = commandRegistry }: Integratio
     <div className="integrations" data-testid={IDS.screen}>
       <div className="integrations-tbar">
         <span className="integrations-cap" data-testid={IDS.count}>
-          1 connector · all optional
+          {offline ? "" : countText(connections, metas)}
         </span>
       </div>
       {offline && !reach.shellBand ? <KernelBand testId={IDS.band} /> : null}
@@ -873,10 +966,14 @@ export function IntegrationsView({ api, registry = commandRegistry }: Integratio
           {notice.text}
         </p>
       )}
-      <div className="integrations-split">
-        <ListPane view={view} connecting={connecting} now={now} rowRef={rowRef} setup={app === undefined || appConnected ? undefined : appPhase} switching={switching} selected={selected} onSelect={setSelected} policyMeta={policyRowMeta(policies.read, offline)} mcpMeta={mcpMeta} telegramMeta={telegramRowMeta(telegram.read, offline)} />
-        {detail}
-      </div>
+      {first ? (
+        <FirstPage onSelect={setSelected} />
+      ) : (
+        <div className="integrations-split">
+          <ListPane connections={connections} metas={metas} selected={selected} onSelect={setSelected} rowRef={rowRef} />
+          {detail}
+        </div>
+      )}
       {sheet === undefined ? null : (
         <ConnectSheet
           api={api}
@@ -915,7 +1012,7 @@ export function IntegrationsView({ api, registry = commandRegistry }: Integratio
           kind="confirm"
           wide
           title="Disconnect GitHub?"
-          description={`Deletes the App's key from the Keychain. ${view.state === "revoked" ? "Playbooks that need GitHub are already parked, and stay parked until you connect again." : "Playbooks that need GitHub park until you connect again."} Agents keep their grant.`}
+          description={`Deletes the App's key from the Keychain. ${view.state === "revoked" ? "Playbooks that need GitHub are already parked, and stay parked until you connect again." : "Playbooks that need GitHub park until you connect again."} Everyone who could use GitHub loses it: their access is cleared, so you give it again after you connect.`}
           action={{ label: "Disconnect", onAction: () => void confirmDisconnect() }}
           cancelLabel="Cancel"
           onCancel={() => setConfirming(false)}
@@ -943,7 +1040,7 @@ export function IntegrationsView({ api, registry = commandRegistry }: Integratio
         <Dialog
           kind="confirm"
           title="Disconnect GitHub?"
-          description={`Deletes the token from the Keychain. ${view.state === "expired" ? "Playbooks that need GitHub are already parked, and stay parked until you connect again." : "Playbooks that need GitHub park until you connect again."} Agents keep their grant.`}
+          description={`Deletes the token from the Keychain. ${view.state === "expired" ? "Playbooks that need GitHub are already parked, and stay parked until you connect again." : "Playbooks that need GitHub park until you connect again."} Everyone who could use GitHub loses it: their access is cleared, so you give it again after you connect.`}
           action={{ label: "Disconnect", onAction: () => void confirmDisconnect() }}
           cancelLabel="Cancel"
           onCancel={() => setConfirming(false)}

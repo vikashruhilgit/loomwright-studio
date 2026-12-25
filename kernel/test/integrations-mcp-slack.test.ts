@@ -174,6 +174,8 @@ describe("the Slack definition (D75, D76)", () => {
     expect(manifest["settings"]["is_mcp_enabled"]).toBe(true);
     expect(manifest["settings"]["org_deploy_enabled"]).toBe(false);
     expect(manifest["oauth_config"]["scopes"]["bot"]).toBeUndefined();
+    // D205: the owner's name for it, which the Integrations page tells them to allow.
+    expect(manifest["display_information"]["name"]).toBe("LW Studio");
     // Branding: Wright, powered by Claude; never the coding tool's name.
     expect(JSON.stringify(manifest)).not.toMatch(/claude code/i);
   });
