@@ -7,7 +7,7 @@
 // (Allow once and Deny only).
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { ApiRequest, ApiResult, Approval, BrainMessage, EventFrame, Grant, PlaybookListing, SessionSummary, StudioBridge } from "../../api/contract";
+import type { ApiRequest, ApiResult, Approval, BrainMessage, CardAdvice, CardHelp, EventFrame, Grant, PlaybookListing, SessionSummary, StudioBridge } from "../../api/contract";
 import { installKeyboardMap } from "../../commands/keyboard";
 import { createCommandRegistry } from "../../commands/registry";
 import type { CommandRegistry } from "../../commands/registry";
@@ -19,6 +19,7 @@ import { alwaysRefusalFor } from "./kernel-mirror";
 import { NOT_LOADED_HERE, READ_FAILED } from "../chat/CharterAsk";
 import { CHOOSE_ACCESS, RETRY_TRACKER_READ } from "../chat/CharterCard";
 import { NOT_IN_REQUEST } from "./MergeApprovalCard";
+import { KEEP, SUGGESTED, WAIVE, WAIVE_QUESTION, waiverAdvice, waiverCard, waiverHelp } from "./waiver-fixture";
 import { HELD_ALWAYS_REFUSED, MERGE_APPROVAL_ACTION, mergeApprovalOf } from "./subject";
 
 const ESC = "\u001b";
@@ -2197,3 +2198,192 @@ describe("D107: a kernel-held card's own answers", () => {
   });
 });
 
+
+// Live 2026-12-25 (card 374): LW Manager's advice came 2.5 minutes after the card. Chat showed it; Approvals kept the
+// card without it for an hour, because no `card_advice_recorded` event refreshed this list.
+describe("advice that arrives while the card is open", () => {
+  /** The card open on a feed that is already live: the first frame of a feed refreshes everything, which would hide a missing route. */
+  async function opened(): Promise<Mounted> {
+    const m = await mount({ approvals: [waiverCard()] });
+    act(() => m.fake.emit(event("notify")));
+    await act(async () => void (await new Promise((done) => setTimeout(done, 300))));
+    return m;
+  }
+  async function advised(m: Mounted, advice = waiverAdvice()): Promise<void> {
+    m.kernel.approvals = [waiverCard({ advice })];
+    act(() => m.fake.emit(event("card_advice_recorded")));
+    await screen.findByTestId("card-advice-summary");
+  }
+  const note = (): HTMLTextAreaElement => screen.getByTestId("question-note") as HTMLTextAreaElement;
+  const radio = (name: string): HTMLInputElement => screen.getByRole("radio", { name }) as HTMLInputElement;
+
+  it("shows at once, with the form folded under Details when nothing was begun", async () => {
+    const m = await opened();
+    expect(screen.queryByTestId("card-advice-summary")).toBeNull();
+    await advised(m);
+    expect(screen.getByTestId("advice-waiver").textContent).toContain(SUGGESTED);
+    expect(screen.getByTestId("question-card").closest("details")).toBe(screen.getByTestId("card-advice-details"));
+    m.unmount();
+  });
+
+  it("leaves a half-written answer where it is: same fields, pick, note and focus", async () => {
+    const m = await opened();
+    fireEvent.click(radio(KEEP));
+    const field = note();
+    field.focus();
+    fireEvent.change(field, { target: { value: "Half a sen" } });
+    await advised(m);
+    expect(note()).toBe(field);
+    expect(document.activeElement).toBe(field);
+    expect(field.value).toBe("Half a sen");
+    expect(radio(KEEP).checked).toBe(true);
+    expect(radio(WAIVE).checked).toBe(false);
+    expect(field.closest("details")).toBeNull();
+    // The advice is below, so nothing moves under the pointer.
+    expect(field.compareDocumentPosition(screen.getByTestId("card-advice-summary")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // Newer advice changes nothing in the form either.
+    m.kernel.approvals = [waiverCard({ advice: waiverAdvice({ label: KEEP }) })];
+    act(() => m.fake.emit(event("card_advice_recorded")));
+    await waitFor(() => expect(screen.getByRole("button", { name: `${WAIVE}…` })).toBeTruthy());
+    expect(document.activeElement).toBe(field);
+    expect(field.value).toBe("Half a sen");
+    expect(posts(m.fake, "POST /approvals/:id/approve")).toEqual([]);
+    m.unmount();
+  });
+
+  it("keeps the form in place for an owner who has only put the cursor in the note", async () => {
+    const m = await opened();
+    const field = note();
+    field.focus();
+    await advised(m);
+    expect(document.activeElement).toBe(field);
+    m.unmount();
+  });
+
+  it("the suggested note's button still fills the form in place, and keeps a note the owner wrote", async () => {
+    const m = await opened();
+    fireEvent.click(radio(KEEP));
+    await advised(m);
+    fireEvent.click(screen.getByTestId("advice-waiver-edit"));
+    expect(radio(WAIVE).checked).toBe(true);
+    expect(note().value).toBe(SUGGESTED);
+    expect(document.activeElement).toBe(note());
+    expect(ownerQuestion()).toBe(WAIVE_QUESTION);
+    m.unmount();
+  });
+
+  // "Help me decide" that finishes while the owner is answering must not take the form away either.
+  const agrees = waiverHelp(Date.now());
+  const check = (over: Partial<CardHelp["check"]>): CardHelp => ({ ...agrees, check: { ...agrees.check, ...over } });
+  const running = check({ status: "running", ended_at: null, result: null, compare: null, tokens: null });
+  const outdated = check({ out_of_date: "pull_request_moved" });
+  const noPick = check({ result: { ...agrees.check.result!, questions: agrees.check.result!.questions.map((q) => ({ ...q, recommended: null })) } });
+  const failed = check({ status: "failed", outcome: "took_too_long", result: null });
+  /** The kernel's card and help are now these, and the feed says so. `shows`: what the new view draws, or the view's name. */
+  async function helped(m: Mounted, help: CardHelp, advice: CardAdvice | undefined, shows: string): Promise<void> {
+    m.fake.route("GET /approvals/:id/help", () => ok({ help }));
+    const mark = help.check.status === "running" ? "checking" : help.check.status === "failed" ? "failed" : help.check.out_of_date !== null ? "out_of_date" : "ready";
+    m.kernel.approvals = [waiverCard({ help: mark, ...(advice === undefined ? {} : { advice }) })];
+    act(() => m.fake.emit(event("card_advice_recorded")));
+    if (shows.startsWith("help-")) await screen.findByTestId(shows, undefined, { timeout: 3000 });
+    else await waitFor(() => expect(screen.getByTestId("card-advice").dataset.help).toBe(shows), { timeout: 3000 });
+  }
+  function begin(): () => void {
+    fireEvent.click(radio(KEEP));
+    const field = note();
+    field.focus();
+    fireEvent.change(field, { target: { value: "Half a sen" } });
+    return () => {
+      expect(note()).toBe(field);
+      expect(document.activeElement).toBe(field);
+      expect(field.value).toBe("Half a sen");
+      expect(radio(KEEP).checked).toBe(true);
+      expect(field.closest("details")).toBeNull();
+    };
+  }
+  const isBelowForm = (id: string): boolean => (note().compareDocumentPosition(screen.getByTestId(id)) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+
+  it.each([
+    ["agree", agrees, waiverAdvice(), "agree", "help-facts"],
+    ["disagree", agrees, waiverAdvice({ label: KEEP }), "disagree", "help-two"],
+    ["check only, no advice", agrees, undefined, "check_only", "help-facts"],
+    ["no pick, no advice", noPick, undefined, "no_pick", "help-no-pick"],
+    ["failed, with advice", failed, waiverAdvice(), "failed", "help-failed"],
+    ["out of date, with advice", outdated, waiverAdvice(), "outdated", "help-outdated"],
+    ["out of date, no advice", outdated, undefined, "outdated", "help-outdated"],
+  ] as const)("a check that finishes leaves a begun form where it is: %s", async (_name, done, advice, view, shows) => {
+    const m = await opened();
+    const kept = begin();
+    if (advice !== undefined) {
+      await advised(m, advice);
+      kept();
+    }
+    await helped(m, running, advice, "help-checking");
+    kept();
+    await helped(m, done, advice, shows);
+    expect(screen.getByTestId("card-advice").dataset.help).toBe(view);
+    kept();
+    expect(isBelowForm(shows)).toBe(true);
+    // And through a second check, to another end.
+    await helped(m, running, advice, "help-checking");
+    kept();
+    await helped(m, agrees, advice, "help-facts");
+    kept();
+    expect(m.fake.requests.filter((r) => r.req.method === "POST")).toEqual([]);
+    m.unmount();
+  });
+
+  it("a form begun only while the check runs, or under help that is out of date, stays too", async () => {
+    const m = await opened();
+    await helped(m, running, undefined, "help-checking");
+    await helped(m, outdated, undefined, "help-outdated");
+    expect(isBelowForm("help-outdated")).toBe(false);
+    const kept = begin();
+    await helped(m, running, undefined, "help-checking");
+    kept();
+    await helped(m, agrees, undefined, "help-facts");
+    kept();
+    m.unmount();
+  });
+
+  // A coordinator's relay card can still wait with advice while the lane card its help belongs to is settled ("gone").
+  const gone: CardHelp = { ...agrees, pending: false };
+  it.each([
+    ["a new check", running, "checking"],
+    ["help that is out of date", outdated, "outdated"],
+    ["a check that failed", failed, "failed"],
+  ] as const)("a form begun under help for a settled question stays through %s", async (_name, next, shows) => {
+    const m = await opened();
+    await helped(m, gone, waiverAdvice(), "help-gone");
+    const kept = begin();
+    await helped(m, next, waiverAdvice(), shows);
+    kept();
+    await helped(m, agrees, waiverAdvice(), "agree");
+    kept();
+    m.unmount();
+  });
+
+  it.each([
+    ["with a result", gone],
+    ["with none", { ...failed, pending: false }],
+  ] as const)("a begun form stays when the help's question is settled, %s", async (_name, settled) => {
+    const m = await opened();
+    const kept = begin();
+    await helped(m, running, undefined, "help-checking");
+    kept();
+    await helped(m, settled, undefined, "gone");
+    kept();
+    m.unmount();
+  });
+
+  it("a check that finishes folds a form nobody has begun under Details", async () => {
+    const m = await opened();
+    await helped(m, running, undefined, "help-checking");
+    expect(isBelowForm("help-checking")).toBe(false);
+    await helped(m, agrees, undefined, "help-facts");
+    expect(screen.getByTestId("question-card").closest("details")).toBe(screen.getByTestId("card-advice-details"));
+    expect(isBelowForm("help-facts")).toBe(false);
+    m.unmount();
+  });
+});
+const ownerQuestion = (): string | null => screen.getByTestId("question-text").textContent;

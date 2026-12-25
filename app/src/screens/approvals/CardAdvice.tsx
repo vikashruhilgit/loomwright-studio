@@ -67,10 +67,14 @@ export function pickText(p: CardAdvicePick): string {
   return p.note === undefined || p.note === "" ? label : `${label} (${printable(p.note)})`;
 }
 
+/** Whether the owner has picked or written anything in the card's form. */
+const begun = (draft: QuestionDraft): boolean =>
+  Object.values(draft.picks).some((p) => p.length > 0) || Object.values(draft.notes).some((n) => n !== "") || Object.keys(draft.other ?? {}).length > 0 || Object.values(draft.findings ?? {}).some((f) => f.length > 0);
+
 export interface CardAdvicePanelProps {
   readonly approval: Approval;
   readonly questions: readonly OwnerQuestion[];
-  /** The card's own form (`QuestionCard`), folded under Details when there is advice. */
+  /** The card's own form (`QuestionCard`), folded under Details when there is advice (unless it was begun first). */
   readonly children: ReactNode;
   /** Send `draft` as the owner's answer; `recommended`: it is the card's one-click recommendation. */
   readonly onSend: (draft: QuestionDraft, recommended: boolean) => void;
@@ -161,12 +165,24 @@ export function CardAdvicePanel({ approval: a, questions, children, onSend, draf
   const [open, setOpen] = useState(false);
   // A press that needs the owner's note opens Details and puts the cursor in the note, which may be below the fold.
   const [toNote, setToNote] = useState(0);
-  const detailsRef = useRef<HTMLDetailsElement>(null);
+  const frameRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (toNote > 0) detailsRef.current?.querySelector<HTMLTextAreaElement>('[data-testid="question-note"]')?.focus();
+    if (toNote > 0) frameRef.current?.querySelector<HTMLTextAreaElement>('[data-testid="question-note"]')?.focus();
   }, [toNote]);
   const help = state?.help;
   const view = state === undefined ? "before" : helpViewOf(help, state.reading, advice);
+  // Advice can arrive, or a check finish, while the owner is answering. Folding the form under Details then would take
+  // the field they are typing in away (and their next letters would press the screen's A and D). A form already begun
+  // when the card changes stays where it is from then on, and what is new goes below it.
+  // Whether it was folded until now is read off the page, which still shows the last view, not worked out per view.
+  const now = `${view}:${advice !== undefined}`;
+  const [shown, setShown] = useState(now);
+  const [inPlace, setInPlace] = useState(false);
+  if (shown !== now) {
+    setShown(now);
+    const form = frameRef.current?.querySelector('[data-testid="question-card"]') ?? null;
+    if (form !== null && form.closest('[data-testid="card-advice-details"]') === null && (begun(draft) || form.contains(document.activeElement))) setInPlace(true);
+  }
   if (advice === undefined && (state === undefined || (a.status !== "pending" && help === undefined))) return <>{children}</>;
   const single = questions.length === 1 && questions[0]?.multiSelect !== true ? questions[0] : undefined;
   const result = help?.check.result ?? undefined;
@@ -182,7 +198,7 @@ export function CardAdvicePanel({ approval: a, questions, children, onSend, draf
   const noClick = (rec: Pick<CardAdvice, "questions" | "one_click">): ReactNode => {
     if (rec.one_click.ok) return null;
     const waiver = waiverIn(rec.questions.map((q) => q.recommended), questions);
-    if (waiver === undefined) return <p>{`Studio won't take it in one click: ${printable(rec.one_click.why)}. Pick it under Details.`}</p>;
+    if (waiver === undefined) return <p>{`Studio won't take it in one click: ${printable(rec.one_click.why)}. Pick it ${inPlace ? "in the form above" : "under Details"}.`}</p>;
     return (
       <div className="approvals-advice-waiver" data-testid="advice-waiver">
         <p>{waiver.note === undefined ? "It needs a note from you saying why." : `Suggested note: “${printable(waiver.note)}”`}</p>
@@ -225,16 +241,35 @@ export function CardAdvicePanel({ approval: a, questions, children, onSend, draf
     );
   };
   const details = (
-    <details ref={detailsRef} className="approvals-advice-details" open={open} onToggle={(e) => setOpen(e.currentTarget.open)} data-testid="card-advice-details">
+    <details className="approvals-advice-details" open={open} onToggle={(e) => setOpen(e.currentTarget.open)} data-testid="card-advice-details">
       <summary>Details: Loomwright&apos;s own words, every option and a note</summary>
       {children}
     </details>
   );
   const frame = (body: ReactNode): ReactNode => (
-    <div className="approvals-advice" data-testid="card-advice" {...(state === undefined ? {} : { "data-help": view })}>
+    <div ref={frameRef} className="approvals-advice" data-testid="card-advice" {...(state === undefined ? {} : { "data-help": view })}>
       {body}
     </div>
   );
+  /** The form shown plain. Always the same child of the frame, so React keeps its fields and focus in every view. */
+  const plain = (above: ReactNode, below: ReactNode = null): ReactNode =>
+    frame(
+      <>
+        {above}
+        {children}
+        {below}
+      </>,
+    );
+  /** `body` and the form: folded under it, or above it when the form was begun first. */
+  const withForm = (body: ReactNode): ReactNode =>
+    inPlace
+      ? plain(null, body)
+      : frame(
+          <>
+            {body}
+            {details}
+          </>,
+        );
   const refused =
     state?.refused === undefined ? null : (
       <HelpBand tone="attention" title={help === undefined || view !== "checking" ? "A check can't start right now" : "That didn't work"} testId="help-refused">
@@ -244,22 +279,33 @@ export function CardAdvicePanel({ approval: a, questions, children, onSend, draf
   const button = state === undefined ? undefined : <HelpButton state={state} disabled={disabled} shortcut={shortcut} />;
   /** The card's own advice, or its form in place when it has none: what stands while the check adds no answer. */
   const asBefore = (extra: ReactNode, opts: { readonly action?: ReactNode; readonly note?: string; readonly main?: boolean } = {}): ReactNode => {
-    if (advice === undefined) {
-      return frame(
+    const top = (
+      <>
+        {opts.action}
+        {extra}
+      </>
+    );
+    // Before a check, the button stays on top; a check's own part goes below a begun form.
+    const checked = inPlace && view !== "before";
+    if (advice === undefined) return checked ? plain(null, extra) : plain(top);
+    const oneClick = advice.one_click.ok && advice.questions.every((q) => q.recommended !== null);
+    const said = (action?: ReactNode): ReactNode => <Advice advice={advice} single={single !== undefined} main={opts.main ?? true} note={state === undefined ? undefined : (opts.note ?? "advice, not checked")} action={action} {...send} />;
+    const rest = others(advice.questions[0]?.options ?? [], advice.questions[0]?.recommended?.label, oneClick);
+    if (inPlace) {
+      return plain(
+        checked ? null : top,
         <>
-          {opts.action}
-          {extra}
-          {children}
+          {checked ? extra : null}
+          {said()}
+          {rest}
         </>,
       );
     }
-    const oneClick = advice.one_click.ok && advice.questions.every((q) => q.recommended !== null);
-    return frame(
+    return withForm(
       <>
-        <Advice advice={advice} single={single !== undefined} main={opts.main ?? true} note={state === undefined ? undefined : (opts.note ?? "advice, not checked")} action={opts.action} {...send} />
+        {said(opts.action)}
         {extra}
-        {others(advice.questions[0]?.options ?? [], advice.questions[0]?.recommended?.label, oneClick)}
-        {details}
+        {rest}
       </>,
     );
   };
@@ -288,13 +334,14 @@ export function CardAdvicePanel({ approval: a, questions, children, onSend, draf
     return asBefore(
       <>
         <HelpBand tone="danger" title={help.check.status === "stopped" ? "The check was stopped" : "The check didn't finish"} testId="help-failed" action={<HelpButton state={state} disabled={disabled} shortcut={shortcut} again />}>
-          {`${failedText(help)}${advice?.by === "manager" ? " LW Manager's advice above is still not checked." : ""}`}
+          {`${failedText(help)}${advice?.by === "manager" ? ` LW Manager's advice ${inPlace ? "below" : "above"} is still not checked.` : ""}`}
         </HelpBand>
         {refused}
       </>,
     );
   }
-  if (result === undefined) return <>{children}</>;
+  // Under a settled question, a check that never finished left nothing to show.
+  if (result === undefined) return plain(null);
   const picks = result.questions.map((q) => q.recommended);
   const facts = <HelpFacts help={help} result={result} />;
   const told = (
@@ -307,9 +354,9 @@ export function CardAdvicePanel({ approval: a, questions, children, onSend, draf
     </>
   );
   if (view === "gone") {
-    return frame(
+    return plain(
+      null,
       <>
-        {children}
         <HelpBand tone="neutral" title="This question is no longer waiting" testId="help-gone">
           The help below was for this question and is kept with it.
         </HelpBand>
@@ -318,7 +365,7 @@ export function CardAdvicePanel({ approval: a, questions, children, onSend, draf
     );
   }
   if (view === "outdated") {
-    return frame(
+    const old = (
       <>
         <HelpBand tone="attention" title="This help is out of date" testId="help-outdated" action={<HelpButton state={state} disabled={disabled} shortcut={shortcut} again />}>
           {outdatedText(help)}
@@ -330,9 +377,9 @@ export function CardAdvicePanel({ approval: a, questions, children, onSend, draf
           <summary>{`The help from ${clock(help.check.ended_at ?? help.check.started_at)}`}</summary>
           {told}
         </details>
-        {advice === undefined ? children : details}
-      </>,
+      </>
     );
+    return advice === undefined && !inPlace ? plain(old) : withForm(old);
   }
   if (view === "no_pick") {
     return asBefore(
@@ -369,7 +416,7 @@ export function CardAdvicePanel({ approval: a, questions, children, onSend, draf
     );
 
   if (view === "disagree" && advice !== undefined) {
-    return frame(
+    return withForm(
       <>
         {lead}
         <div className="help-two" data-testid="help-two">
@@ -401,13 +448,12 @@ export function CardAdvicePanel({ approval: a, questions, children, onSend, draf
         )}
         {facts}
         {others(says, undefined, false, "What each answer does")}
-        {details}
       </>,
     );
   }
   const agree = view === "agree";
   const clickable = checkClick && (!agree || advice?.one_click.ok === true);
-  return frame(
+  return withForm(
     <>
       {lead}
       <Rulings lines={result.rulings} />
@@ -424,7 +470,6 @@ export function CardAdvicePanel({ approval: a, questions, children, onSend, draf
       {doubts}
       {others(says, picks[0]?.label, clickable)}
       {facts}
-      {details}
     </>,
   );
 }
