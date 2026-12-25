@@ -127,14 +127,20 @@ test("Approvals: advice shows at once, and never moves an answer already begun",
   const note = page.getByTestId("question-note");
   await note.click();
   await page.keyboard.type("Half a sen");
-  const before = await note.boundingBox();
+  // Width is left out: advice makes the pane longer, and a classic scrollbar (Linux) then takes some of it.
+  const place = async () => {
+    const box = await note.boundingBox();
+    return box === null ? null : { x: box.x, y: box.y, height: box.height };
+  };
+  const before = await place();
+  expect(before).not.toBeNull();
   send("card_advice_recorded", waiverCard({ advice: waiverAdvice() }));
   await expect(page.getByTestId("advice-waiver")).toContainText(SUGGESTED);
   // "d" and "a" are the screen's Decline and Answer keys: they must still reach the note.
   await page.keyboard.type("tence, and add");
   await expect(note).toHaveValue("Half a sentence, and add");
   await expect(page.getByRole("radio", { name: KEEP })).toBeChecked();
-  expect(await note.boundingBox()).toEqual(before);
+  expect(await place()).toEqual(before);
   await pictures(page, "approvals-begun", testInfo);
 });
 
