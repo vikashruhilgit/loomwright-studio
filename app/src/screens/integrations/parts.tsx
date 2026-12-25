@@ -1,14 +1,9 @@
-// Marks and sections the Integrations screen's two detail panes share (the token's
-// `TokenDetail` in `IntegrationsView.tsx` and the App's `AppDetail`): the glyphs,
-// and the "Agents with the GitHub grant" section. Every string from the kernel
-// (agent names, models) is untrusted text, rendered as a React text child.
-import { type ReactNode, useId } from "react";
-import type { RosterEntry, StudioBridge } from "../../api/contract";
-import { Avatar } from "../../components/Avatar/Avatar";
-import { memberHash } from "../team/model";
+// Marks and small pieces the Integrations screen's panes share: the glyphs, a service's tile, what to know before
+// connecting, and the links to GitHub.
+import type { ReactNode } from "react";
+import type { StudioBridge } from "../../api/contract";
 import { openExternalUrl } from "./actions";
 import { GITHUB_APPS_TEXT, appPageUrl } from "./app-setup";
-import { INTEGRATIONS_TEST_IDS as IDS, grantedAgents, ungrantedNote } from "./model";
 import "./integrations.css";
 
 export function GitHubMark() {
@@ -37,16 +32,6 @@ export const CheckGlyph = () => (
     <path d="m5 12 5 5L20 7" />
   </Glyph>
 );
-export const RepoGlyph = () => (
-  <Glyph>
-    <path d="M4 19.5V5a2 2 0 0 1 2-2h14v14H6.5a2.5 2.5 0 0 0 0 5H20" />
-  </Glyph>
-);
-export const RefreshGlyph = () => (
-  <Glyph>
-    <path d="M3 12a9 9 0 0 1 15.5-6.2L21 8M21 3v5h-5M21 12a9 9 0 0 1-15.5 6.2L3 16M3 21v-5h5" />
-  </Glyph>
-);
 
 export const ChevronGlyph = () => (
   <Glyph>
@@ -59,7 +44,7 @@ export const EyeGlyph = () => (
     <circle cx="12" cy="12" r="3" />
   </Glyph>
 );
-const LockGlyph = () => (
+export const LockGlyph = () => (
   <Glyph>
     <rect x="4" y="11" width="16" height="10" rx="2" />
     <path d="M8 11V7a4 4 0 0 1 8 0v4" />
@@ -70,7 +55,7 @@ const BoxGlyph = () => (
     <rect x="4" y="4" width="16" height="16" rx="3" />
   </Glyph>
 );
-const ClockGlyph = () => (
+export const ClockGlyph = () => (
   <Glyph>
     <circle cx="12" cy="12" r="9" />
     <path d="M12 7v5l3 2" />
@@ -78,10 +63,9 @@ const ClockGlyph = () => (
 );
 
 /** The panes a service has a mark for. The marks beside GitHub's are Studio's own line drawings, not the services' logos. */
-export type ServiceId = "github" | "policy" | "slack" | "clickup" | "jira" | "telegram";
+export type ServiceId = "github" | "slack" | "clickup" | "jira" | "telegram";
 
 const MARKS: Readonly<Record<Exclude<ServiceId, "github">, ReactNode>> = {
-  policy: <path d="M4 19.5V5a2 2 0 0 1 2-2h14v14H6.5a2.5 2.5 0 0 0 0 5H20" />,
   slack: <path d="M9 3 7 21M17 3l-2 18M4 9h17M3 15h17" />,
   clickup: <path d="m5 11 7-6 7 6M5 16c4 5 10 5 14 0" />,
   jira: <path d="M12 3l9 9-9 9-9-9zM12 9.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z" />,
@@ -177,51 +161,5 @@ export function AppsPageLink({ api, slug, testId }: { readonly api: StudioBridge
     <p className="integrations-cap" data-testid={testId}>
       Your GitHub Apps are at <span className="integrations-mono">{GITHUB_APPS_TEXT}</span>
     </p>
-  );
-}
-
-export interface GrantSectionProps {
-  /** `undefined` until the roster is read. */
-  readonly roster: readonly RosterEntry[] | undefined;
-  readonly rosterError: boolean;
-}
-
-/** The agents the roster says hold GitHub, and who does not: the same for a token and for an App. */
-export function GrantSection({ roster, rosterError }: GrantSectionProps) {
-  const id = useId();
-  const granted = roster === undefined ? undefined : grantedAgents(roster);
-  const others = roster === undefined ? undefined : ungrantedNote(roster);
-  return (
-    <section className="integrations-sec" aria-labelledby={`${id}-grant`}>
-      <div className="integrations-sech">
-        <h3 className="integrations-label" id={`${id}-grant`}>
-          {granted === undefined ? "Agents with the GitHub grant" : `Agents with the GitHub grant · ${granted.length}`}
-        </h3>
-      </div>
-      {granted === undefined ? (
-        <p className="integrations-cap" data-testid={IDS.agentsNote}>
-          {rosterError ? "Couldn't read the team." : "Reading the team…"}
-        </p>
-      ) : (
-        <>
-          {granted.length === 0 ? null : (
-            <div className="integrations-cards" data-testid={IDS.agents}>
-              {granted.map((agent) => (
-                <a key={agent.id} className="integrations-agent" href={memberHash(agent.id)} data-testid={IDS.agentCard} data-agent-id={agent.id}>
-                  <Avatar agent={{ id: agent.id, name: agent.display_name, shape: agent.avatar.shape, hue: agent.avatar.hue }} state="idle" size={36} />
-                  <span className="integrations-agent-text">
-                    <span className="integrations-agent-name">{agent.display_name}</span>
-                    <span className="integrations-cap">{agent.model ?? "model not reported"}</span>
-                  </span>
-                </a>
-              ))}
-            </div>
-          )}
-          <p className="integrations-cap" data-testid={IDS.agentsNote}>
-            {`${granted.length === 0 ? "No agent has it. " : others === undefined ? "" : `${others} `}The grant is set per agent in Team.`}
-          </p>
-        </>
-      )}
-    </section>
   );
 }

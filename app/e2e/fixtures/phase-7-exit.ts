@@ -109,6 +109,8 @@ export const PHASE_7_EXIT_ROUTE_KEYS = [
   "POST /connectors/github/disconnect",
   "POST /connectors/github/app/setup",
   "POST /connectors/github/app/setup/cancel",
+  // D205: GitHub's pane reads each repo's merge rule when it opens.
+  "GET /repos/policy",
   // D77: the Telegram row and pane read these on mount.
   "GET /gateway",
   "GET /gateway/telegram",
@@ -241,6 +243,7 @@ export function phase7ExitFixture(init: Phase7ExitInit = {}): Phase7ExitFixture 
     // Integrations.
     "GET /connectors": i("GET /connectors"),
     "GET /connectors/github/repos": i("GET /connectors/github/repos"),
+    "GET /repos/policy": i("GET /repos/policy"),
     "POST /connectors/github/token": i("POST /connectors/github/token"),
     "POST /connectors/github/disconnect": i("POST /connectors/github/disconnect"),
     "POST /connectors/github/app/setup": i("POST /connectors/github/app/setup"),

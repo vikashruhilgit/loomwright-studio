@@ -17,8 +17,6 @@ import { type ReactNode, useCallback, useEffect, useRef, useState } from "react"
 import type { EventFrame, McpCapability, McpConnection, McpConnectionKind, RosterEntry, StudioBridge, TruncatedEventFrame } from "../../api/contract";
 import { Button } from "../../components/Button/Button";
 import { Dialog } from "../../components/Dialog/Dialog";
-import { ToastStack } from "../../components/Toast/Toast";
-import { clockText } from "../tasks/model";
 import { capabilityState } from "../team/Connectors";
 import { orderRoster } from "../team/model";
 import { cancelMcp, connectMcp, disconnectMcp, openExternalUrl } from "./actions";
@@ -40,6 +38,7 @@ import {
   replyText,
 } from "./model";
 import { CheckGlyph, ChevronGlyph, ConnectFacts, ExternalGlyph, EyeGlyph, ServiceTile, WarnGlyph } from "./parts";
+import { SavedToast } from "./saves";
 import { TickBoxes, type Ticks, useTicks } from "./ticks";
 import "./integrations.css";
 import { Bar, Loading } from "../../components/Loader/Loader";
@@ -286,7 +285,6 @@ function Connected({ api, kind, row, expired, offline, roster, rosterError }: Co
   const { name, sees } = MCP_VENDORS[kind];
   const ticks = useTicks(api, kind);
   const { failure, saved } = ticks;
-  const [dismissed, setDismissed] = useState(0);
   const crew = roster === undefined ? undefined : orderRoster(roster);
   const capabilities = row.capabilities ?? undefined;
   // The sentence follows the boxes: a tick just saved counts before the roster is read again.
@@ -347,9 +345,9 @@ function Connected({ api, kind, row, expired, offline, roster, rosterError }: Co
         <div className="integrations-inband" data-tone="danger" role="alert" data-testid={IDS.mcpTickFailed}>
           <WarnGlyph />
           <span>
-            <b>That tick wasn&apos;t saved.</b> {`${failure.agent.display_name}'s “${failure.capability.label}” is as it was. ${failure.message}`}
+            <b>That tick wasn&apos;t saved.</b> {`${failure.agent.display_name}'s “${failure.what.capability.label}” is as it was. ${failure.message}`}
           </span>
-          <Button size="row" variant="secondary" disabled={locked} onClick={() => ticks.toggle(failure.agent, failure.capability, failure.on)} data-testid={IDS.mcpTickRetry}>
+          <Button size="row" variant="secondary" disabled={locked} onClick={() => ticks.toggle(failure.agent, failure.what.capability, failure.what.on)} data-testid={IDS.mcpTickRetry}>
             Try again
           </Button>
         </div>
@@ -426,20 +424,9 @@ function Connected({ api, kind, row, expired, offline, roster, rosterError }: Co
           </div>
         </details>
       </div>
-      <ToastStack
-        toasts={
-          saved === undefined || saved.key === dismissed
-            ? []
-            : [
-                {
-                  id: `tick-${saved.key}`,
-                  status: { state: "ok", label: "Saved", verified: { at: clockText(saved.at) } },
-                  title: "Saved",
-                  body: saved.on ? `${saved.agent.display_name} gets “${saved.capability.label}” the next time it starts work.` : `${saved.agent.display_name} no longer has “${saved.capability.label}”.`,
-                },
-              ]
-        }
-        onDismiss={() => setDismissed(saved?.key ?? 0)}
+      <SavedToast
+        saved={saved}
+        words={saved === undefined ? "" : saved.what.on ? `${saved.agent.display_name} gets “${saved.what.capability.label}” the next time it starts work.` : `${saved.agent.display_name} no longer has “${saved.what.capability.label}”.`}
       />
     </>
   );

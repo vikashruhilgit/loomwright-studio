@@ -15,14 +15,14 @@ import type { RosterEntry } from "../src/api/contract";
 import { launchApp } from "./electron-harness";
 import { startFixtureKernel } from "./fixture-kernel";
 import type { FixtureKernel } from "./fixture-kernel";
-import { MCP_TOOLS, integrationsFixture, leaveFirstPage } from "./fixtures/integrations";
+import { MCP_TOOLS, POLICY_REPOS, integrationsFixture, leaveFirstPage, policyRepos } from "./fixtures/integrations";
 import type { IntegrationsFixture, IntegrationsFixtureOptions } from "./fixtures/integrations";
 import { ADA, MASON, WRIGHT } from "./fixtures/team";
 
 const EVIDENCE = process.env.INTEGRATIONS_TICKS_EVIDENCE === "1";
 const EVIDENCE_DIR = fileURLToPath(new URL("../../docs/evidence/integrations-redesign/", import.meta.url));
 const WIDTHS = { wide: 1180, narrow: 900 } as const;
-const SHOTS = ["first", "not-connected", "waiting", "nobody", "some", "partly", "many", "off", "failed", "kernel", "disconnect"] as const;
+const SHOTS = ["first", "not-connected", "waiting", "nobody", "some", "partly", "many", "off", "failed", "kernel", "disconnect", "github", "github-rule", "github-renew", "github-off", "telegram-off", "telegram-setup", "telegram-pair", "telegram"] as const;
 const EXPECTED = SHOTS.flatMap((state) => Object.keys(WIDTHS).flatMap((width) => ["light", "dark"].map((theme) => `${state}-${width}-${theme}.png`)));
 
 let app: ElectronApplication | undefined;
@@ -204,6 +204,80 @@ test("signed out keeps the ticks and locks them; so does a kernel that stops ans
   await expect(tick(page, "wright", "read")).toBeChecked();
   await expect(tick(page, "wright", "read")).toBeDisabled();
   await shoot(page, "kernel", testInfo);
+});
+
+const level = (page: Page, name: string, choice: string): Locator => page.getByRole("radiogroup", { name: `GitHub level for ${name}` }).getByRole("radio", { name: choice });
+/** The rules of the repos in reach: one set, the others not (a token also reaches the third). */
+const rules = (...repos: readonly string[]) =>
+  policyRepos()
+    .filter((policy) => repos.includes(policy.repo))
+    .map((policy) => (policy.repo === POLICY_REPOS.proposed ? { ...policy, kind: "studio_approval" as const, set_by: "owner" as const, set_at: new Date().toISOString() } : policy));
+
+test("GitHub: a level is saved for one of them, a rule for one repo, and an ended sign-in keeps and locks the levels", async ({}, testInfo) => {
+  const { fx, page } = await launch({ connector: "app-connected", policies: rules(POLICY_REPOS.proposed, POLICY_REPOS.none) });
+  await expect(level(page, "Wright", "None")).toBeChecked();
+  await level(page, "Wright", "Write").check();
+  await expect.poll(() => fx.grantSets).toEqual([{ id: "wright", body: { field: "connectors", value: "github:write" } }]);
+  await expect(level(page, "Wright", "Write")).toBeChecked();
+  await expect(id(page, "integrations-say")).toContainText("Wright and Mason can use it");
+  await expect(id(page, "integrations-row-github"), "the list says the same as the pane").toContainText("2 of 3 can use it");
+  await expect(page.locator('[data-testid="integrations-policy-card"][data-state="none"]')).toContainText("Not set");
+  await shoot(page, "github", testInfo);
+
+  const repo = page.locator(`[data-testid="integrations-policy-card"][data-repo="${POLICY_REPOS.none}"]`);
+  await repo.getByTestId("integrations-policy-change").click();
+  await page.locator(".toast").getByRole("button").first().click();
+  await expect(page.locator(".toast")).toHaveCount(0);
+  await repo.scrollIntoViewIfNeeded();
+  await shoot(page, "github-rule", testInfo);
+
+  fx.refuseNextGrant();
+  await level(page, "Ada", "Read").click();
+  await expect(id(page, "integrations-level-failed")).toContainText("That wasn't saved.");
+  await expect(level(page, "Ada", "None"), "a refused level goes back").toBeChecked();
+});
+
+test("GitHub: a token about to end offers Renew, and one that has ended keeps the levels and locks them", async ({}, testInfo) => {
+  const { fx, page } = await launch({ connector: "expiring", policies: rules(POLICY_REPOS.proposed, POLICY_REPOS.none, POLICY_REPOS.trust) });
+  await expect(id(page, "integrations-in-band")).toContainText("This sign-in ends in 8 days");
+  await expect(level(page, "Mason", "Read")).toBeEnabled();
+  await shoot(page, "github-renew", testInfo);
+  fx.change("expired");
+  await expect(id(page, "integrations-say")).toContainText("Not working until you reconnect");
+  await expect(level(page, "Mason", "Read")).toBeChecked();
+  await expect(level(page, "Mason", "Read")).toBeDisabled();
+  await shoot(page, "github-off", testInfo);
+});
+
+test("Telegram: Set up shows the steps, and nothing is sent by looking", async ({}, testInfo) => {
+  const { page } = await launch({ connector: "app-connected" });
+  await id(page, "integrations-row-telegram").click();
+  await expect(id(page, "integrations-telegram")).toContainText("Connect Telegram");
+  await shoot(page, "telegram-off", testInfo);
+  await id(page, "integrations-telegram-start").click();
+  await expect(id(page, "integrations-telegram-token")).toBeVisible();
+  await expect(id(page, "integrations-telegram-save")).toBeDisabled();
+  await shoot(page, "telegram-setup", testInfo);
+  expect(fixture?.requests.filter((request) => request.method !== "GET" && request.path.startsWith("/gateway"))).toEqual([]);
+});
+
+test("Telegram: a phone is paired with a one-time code, and once paired the page says so", async ({}, testInfo) => {
+  const bot = { token_stored: true, bot_username: "studio_fixture_bot", poll: "polling" } as const;
+  const first = await launch({ connector: "app-connected", telegram: bot });
+  await id(first.page, "integrations-row-telegram").click();
+  await expect(id(first.page, "integrations-telegram-state")).toContainText("One step left: pair your phone");
+  await id(first.page, "integrations-telegram-pair").click();
+  await expect(id(first.page, "integrations-telegram-code")).toHaveText("/start E2E-PAIR-CODE");
+  await shoot(first.page, "telegram-pair", testInfo);
+  await app?.close();
+  await fixture?.close();
+
+  const { page } = await launch({ connector: "app-connected", telegram: { ...bot, paired: true, paired_at: new Date().toISOString() }, remote: true });
+  await expect(id(page, "integrations-row-telegram")).toContainText("Questions go to your phone");
+  await id(page, "integrations-row-telegram").click();
+  await expect(id(page, "integrations-telegram-state")).toContainText("Connected to your phone");
+  await expect(id(page, "integrations-telegram-remote")).toBeChecked();
+  await shoot(page, "telegram", testInfo);
 });
 
 test("the evidence README lists every screenshot's state, and the folder holds exactly those files", () => {

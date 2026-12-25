@@ -119,10 +119,10 @@ describe("Switch to GitHub App on the token detail", () => {
     expect(tokenCalls(kernel)).toHaveLength(0);
   });
 
-  it("sits between Replace token and Disconnect in the header", async () => {
+  it("sits beside Replace token under Details, so the head keeps only Disconnect", async () => {
     await startScreen();
-    const names = [...screen.getByTestId(IDS.detailHeader).querySelectorAll("button")].map((b) => b.textContent);
-    expect(names).toEqual(["Replace token", "Switch to GitHub App", "Disconnect"]);
+    expect([...screen.getByTestId(IDS.detailHeader).querySelectorAll("button")].map((b) => b.textContent)).toEqual(["Disconnect"]);
+    expect([...screen.getByTestId(IDS.details).querySelectorAll("button")].map((b) => b.textContent)).toEqual(["Replace token", "Switch to GitHub App"]);
   });
 
   it("is not on an empty detail, a rejected or disconnected row, or a GitHub App (connected or revoked)", async () => {
@@ -139,9 +139,9 @@ describe("Switch to GitHub App on the token detail", () => {
     // The connection is the token's: its detail pane is the one on screen, with the token's rows.
     const detail = screen.getByTestId(IDS.detail);
     expect(detail.getAttribute("data-state")).toBe("connected");
-    expect(detail.getAttribute("data-method")).toBeNull();
+    expect(detail.getAttribute("data-method")).toBe("token");
     expect(screen.getByTestId(IDS.account).textContent).toBe("octo-owner");
-    expect(screen.getByTestId(IDS.status).textContent).toContain("connected");
+    expect(screen.getByTestId(IDS.status).textContent).toMatch(/^Working · /);
     expect(detail.textContent).toContain("loomwright-studio-github");
     expect(within(screen.getByTestId(IDS.repos)).getAllByRole("listitem")).toHaveLength(2);
     expect(screen.getByTestId(IDS.listDot).getAttribute("data-state")).toBe("ok");

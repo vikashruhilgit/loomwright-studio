@@ -318,7 +318,7 @@ function PolicyFooter({ offline }: { readonly offline: boolean }) {
     <div className="ticket-foot" data-testid="ticket-policy-note">
       <span className="ticket-foot-note ticket-foot-full">Set this repo's merge policy to move it on.</span>
       <Button size="row" aria-disabled={offline ? true : undefined} onClick={() => go("#/integrations", offline)}>
-        Open repo policy
+        Choose in Integrations
       </Button>
     </div>
   );

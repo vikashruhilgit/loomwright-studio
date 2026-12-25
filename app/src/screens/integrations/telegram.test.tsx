@@ -3,7 +3,7 @@
 // the token (sent once, never shown or kept), pair with a one-time code and link, then Remote mode, the text mode,
 // Unpair and Disconnect, each one call to the kernel. Over the scripted bridge of `test-support.tsx`; every value here
 // is invented fixture data.
-import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import type { ApiRequest, TelegramChannelView } from "../../api/contract";
 import { ok } from "../../store/fake-bridge";
@@ -57,7 +57,10 @@ describe("Telegram on Integrations (D77 build 3)", () => {
     // Nothing is connected, so it is offered on the first-time page.
     fireEvent.click(await screen.findByRole("button", { name: "Set up Telegram" }));
     expect(screen.getByTestId(IDS.rowTelegram).textContent).toContain("Not connected");
-    await waitFor(() => expect(screen.getByTestId(IDS.telegramToken)).toBeTruthy());
+    // The pane says what it gives first; the steps and the field come with "Set up Telegram".
+    expect(screen.getByRole("heading", { name: "Connect Telegram" })).toBeTruthy();
+    expect(screen.queryByTestId(IDS.telegramToken)).toBeNull();
+    select(IDS.telegramStart);
     expect(screen.getByTestId(IDS.telegramToken).getAttribute("type")).toBe("password");
     select(IDS.telegramBotfather);
     expect(kernel.opened).toEqual(["https://t.me/BotFather"]);
@@ -67,14 +70,15 @@ describe("Telegram on Integrations (D77 build 3)", () => {
   it("Save token sends it once, clears the field and never shows it; a refusal is shown in words", async () => {
     const s = await start();
     fireEvent.click(await screen.findByRole("button", { name: "Set up Telegram" }));
-    const field = (await waitFor(() => screen.getByTestId(IDS.telegramToken))) as HTMLInputElement;
+    select(IDS.telegramStart);
+    const field = screen.getByTestId(IDS.telegramToken) as HTMLInputElement;
     s.tokenAnswer = () => refused(422, { error: "token_refused", message: "Telegram refused this token" });
     fireEvent.change(field, { target: { value: BOT_TOKEN } });
     select(IDS.telegramSave);
     await waitFor(() => expect(screen.getByTestId(IDS.telegramNotice).textContent).toBe("Telegram refused this token"));
     s.tokenAnswer = () => ok({ telegram: (s.view = STORED) });
     select(IDS.telegramSave);
-    await waitFor(() => expect(screen.getByTestId(IDS.telegramState).textContent).toBe("@studio_fixture_bot · not paired"));
+    await waitFor(() => expect(screen.getByTestId(IDS.telegramState).textContent).toContain("One step left: pair your phone"));
     expect(requests(s.kernel, "POST /gateway/telegram/token").map((r) => r.body)).toEqual([{ token: BOT_TOKEN }, { token: BOT_TOKEN }]);
     expect(document.body.innerHTML).not.toContain(BOT_TOKEN.split(":")[1]);
   });
@@ -89,32 +93,53 @@ describe("Telegram on Integrations (D77 build 3)", () => {
     expect(s.kernel.opened).toEqual([LINK]);
     // The owner's /start lands: the pane's next read shows the pairing.
     s.view = PAIRED;
-    await waitFor(() => expect(screen.getByTestId(IDS.telegramState).textContent).toBe("@studio_fixture_bot · paired"), { timeout: 5_000 });
+    await waitFor(() => expect(screen.getByTestId(IDS.telegramState).textContent).toContain("Connected to your phone"), { timeout: 5_000 });
     expect(screen.queryByTestId(IDS.telegramPairing)).toBeNull();
     select(IDS.telegramRemote);
     await waitFor(() => expect(requests(s.kernel, "POST /gateway/remote").map((r) => r.body)).toEqual([{ on: true }]));
     await waitFor(() => expect((screen.getByTestId(IDS.telegramRemote) as HTMLInputElement).checked).toBe(true));
     select(IDS.telegramBrief);
-    await waitFor(() => expect(screen.getByTestId(IDS.telegramBrief).getAttribute("aria-pressed")).toBe("true"));
+    await waitFor(() => expect((screen.getByTestId(IDS.telegramBrief) as HTMLInputElement).checked).toBe(true));
     expect(requests(s.kernel, "PUT /gateway/telegram/text-mode").map((r) => r.body)).toEqual([{ text_mode: "brief" }]);
   });
 
-  it("Unpair keeps the token; Disconnect deletes it", async () => {
+  it("Unpair keeps the token; Disconnect asks first, then deletes it", async () => {
     const s = await start(PAIRED);
     select(IDS.rowTelegram);
     await waitFor(() => screen.getByTestId(IDS.telegramUnpair));
     select(IDS.telegramUnpair);
-    await waitFor(() => expect(screen.getByTestId(IDS.telegramState).textContent).toBe("@studio_fixture_bot · not paired"));
+    await waitFor(() => expect(screen.getByTestId(IDS.telegramState).textContent).toContain("One step left: pair your phone"));
     select(IDS.telegramDisconnect);
-    await waitFor(() => expect(screen.getByTestId(IDS.telegramToken)).toBeTruthy());
+    const confirm = screen.getByRole("alertdialog", { name: "Disconnect Telegram?" });
+    expect(confirm.textContent).toContain("Studio's questions stop going to your phone. You can still answer them here.");
+    fireEvent.click(within(confirm).getByRole("button", { name: "Cancel" }));
+    select(IDS.telegramDisconnect);
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(requests(s.kernel, "POST /gateway/telegram/disconnect")).toHaveLength(0);
+    select(IDS.telegramDisconnect);
+    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Disconnect" }));
+    await waitFor(() => expect(screen.getByTestId(IDS.telegramStart)).toBeTruthy());
     expect(requests(s.kernel, "POST /gateway/telegram/unpair")).toHaveLength(1);
     expect(requests(s.kernel, "POST /gateway/telegram/disconnect")).toHaveLength(1);
+  });
+
+  it("pairing another phone shows its code while the first stays paired, and ends when the new phone answers", async () => {
+    const s = await start(PAIRED);
+    select(IDS.rowTelegram);
+    await waitFor(() => screen.getByTestId(IDS.telegramPair));
+    select(IDS.telegramPair);
+    await waitFor(() => expect(screen.getByTestId(IDS.telegramCode).textContent).toBe(`/start ${CODE}`));
+    expect(screen.getByTestId(IDS.telegramState).textContent).toContain("Pair another phone");
+    s.view = { ...PAIRED, paired_at: "2026-12-25T10:00:00.000Z" };
+    await waitFor(() => expect(screen.queryByTestId(IDS.telegramPairing)).toBeNull(), { timeout: 5_000 });
+    expect(screen.getByTestId(IDS.telegramState).textContent).toContain("Connected to your phone");
   });
 
   it("a revoked token shows on the row and the pane", async () => {
     await start({ ...PAIRED, poll: "unauthorized" });
     await waitFor(() => expect(screen.getByTestId(IDS.rowTelegram).textContent).toContain("Needs a new token"));
     select(IDS.rowTelegram);
-    await waitFor(() => expect(screen.getByTestId(IDS.telegramPoll).textContent).toContain("Telegram refused the stored token"));
+    await waitFor(() => expect(screen.getByTestId(IDS.telegramPoll).textContent).toContain("Telegram no longer accepts this bot's token"));
   });
 });

@@ -1,8 +1,6 @@
-// The GitHub App's reach on the Connectors screen, in the built app against the fixture kernel: the GitHub card's repo
-// list with its Refresh and the App's installation actions, and the Repo policy pane reading the same reach. The case
-// it pins is the owner's: the App is installed on one more repo on GitHub, the owner comes back to Studio, and the Repo
-// policy pane shows that repo reached without a trip to the GitHub card (one refresh of the installation, shared by both
-// panes). Run `npm run build` first.
+// The GitHub App's reach in GitHub's pane, in the built app against the fixture kernel: the repo list with its Refresh and
+// the App's installation actions. The case it pins is the owner's: the App is installed on one more repo on GitHub, the
+// owner comes back to Studio, and the pane shows that repo reached. Run `npm run build` first.
 //
 // `shell.openExternal` is replaced in the main process before any click, so no run opens a real browser.
 //
@@ -128,7 +126,7 @@ async function shoot(page: Page, name: string, testInfo: TestInfo): Promise<void
   await page.screenshot({ path: join(dir, `${name}.png`) });
 }
 
-test("the GitHub card's repo list: a visible Refresh, and the installation actions beside it", async ({}, testInfo) => {
+test("the repo list: a visible Refresh, and the installation actions beside it", async ({}, testInfo) => {
   const { page, kernel } = await open();
   const heading = page.getByTestId("integrations-repos-heading");
   await heading.scrollIntoViewIfNeeded();
@@ -145,36 +143,34 @@ test("the GitHub card's repo list: a visible Refresh, and the installation actio
   await expect.poll(opened).toEqual([`https://github.com/settings/installations/${APP_INSTALLATION}`, `https://github.com/apps/${APP_SLUG}/installations/new`]);
 });
 
-test("Repo policy reads the same reach: after an install on GitHub, coming back to Studio shows the new repo", async ({}, testInfo) => {
+const lines = (page: Page) => page.getByTestId("integrations-policy-card");
+
+test("after an install on GitHub, coming back to Studio shows the new repo", async ({}, testInfo) => {
   const { page, kernel } = await open();
-  await page.getByTestId("integrations-row-policy").click();
-  await expect(page.getByTestId("integrations-policy-chip")).toHaveCount(START_REPOS.length);
+  await expect(lines(page)).toHaveCount(START_REPOS.length);
   await expect(page.locator(`[data-testid="integrations-reach-item"][data-repo="${NEW_REPO}"]`)).toBeVisible();
-  await shoot(page, "repo-policy-before-install", testInfo);
+  await expect.poll(() => kernel.refreshes.length, { message: "opening the pane re-read the old reach" }).toBe(1);
+  await shoot(page, "before-install", testInfo);
 
   // The owner adds the repo on GitHub (the installation link), then comes back to the window.
   await page.locator(`[data-testid="integrations-reach-item"][data-repo="${NEW_REPO}"] a`).click();
   kernel.install();
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
 
-  await expect(page.locator(`[data-testid="integrations-policy-chip"][data-repo="${NEW_REPO}"]`)).toBeVisible();
+  await expect(lines(page)).toHaveCount(START_REPOS.length + 1);
+  await expect(page.locator(`[data-testid="integrations-policy-card"][data-repo="${NEW_REPO}"]`)).toContainText("Not set");
   await expect(page.locator(`[data-testid="integrations-reach-item"][data-repo="${NEW_REPO}"]`)).toHaveCount(0);
-  await shoot(page, "repo-policy-after-install-reach", testInfo);
-  await page.getByRole("heading", { name: "Repo policy" }).scrollIntoViewIfNeeded();
-  await shoot(page, "repo-policy-after-install", testInfo);
-
-  // Its own Refresh re-reads GitHub, the same call as the GitHub card's.
-  const before = kernel.refreshes.length;
-  await page.getByTestId("integrations-policy-refresh").click();
-  await expect.poll(() => kernel.refreshes.length).toBe(before + 1);
+  await page.getByTestId("integrations-repos-heading").scrollIntoViewIfNeeded();
+  await shoot(page, "after-install", testInfo);
 });
 
 test("D185: an App holding more than Studio needs says so in one line with a link to the App; once it is cut on GitHub, coming back clears the line", async ({}, testInfo) => {
   const needed = appConnectorRow("app-connected").permissions;
   const { page, kernel } = await open((k) => k.hold({ ...needed, administration: "write", secrets: "write", statuses: "write", workflows: "write" }, true));
+  await page.getByTestId("integrations-details").locator(":scope > summary").click();
   const extra = page.getByTestId("integrations-app-extra");
   await expect(extra).toContainText("This App holds more than Studio needs");
-  await expect(page.getByTestId("integrations-status"), "it works as it is").toContainText("connected");
+  await expect(page.getByTestId("integrations-status"), "it works as it is").toContainText("Working · ");
   await expect(page.getByTestId("integrations-upgrade")).toHaveCount(0);
   await extra.scrollIntoViewIfNeeded();
   for (const colorScheme of ["light", "dark"] as const) {
@@ -193,12 +189,13 @@ test("D185: an App holding more than Studio needs says so in one line with a lin
 test("an App connection shows no expiry date, only that its token renews, even when the kernel sends an old date", async ({}, testInfo) => {
   // The date the owner saw on 2026-12-24, weeks past, on a connection that worked.
   const { page } = await open((k) => k.expiry("2026-11-09T14:07:17.000Z"));
+  await page.getByTestId("integrations-details").locator(":scope > summary").click();
   const access = page.getByTestId("integrations-app-access");
   await expect(access).toBeVisible();
   for (const colorScheme of ["light", "dark"] as const) {
     await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
     await shoot(page, `github-card-access-token-${colorScheme}`, testInfo);
   }
-  await expect(access).toHaveText("lasts about an hourrenews automatically");
-  await expect(page.getByTestId("integrations-status")).toContainText("connected");
+  await expect(access).toHaveText("Renews by itself.");
+  await expect(page.getByTestId("integrations-status")).toContainText("Working · ");
 });

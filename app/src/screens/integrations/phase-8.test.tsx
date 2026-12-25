@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { AgentDetailResponse, ApiRequest, Connector, McpConnection, McpConnectionKind, RepoPolicy, RepoPolicySetBody, RosterEntry } from "../../api/contract";
 import { ok } from "../../store/fake-bridge";
 import { INTEGRATIONS_OWNER } from "./commands";
-import { APP_PERMISSIONS_TEXT, BILLING_PLANS_URL, INTEGRATIONS_TEST_IDS as IDS, acceptBody, detectionOf, mcpRefusalOfCode, mcpRefusalOfEvent, policyRowMeta, presetBody, repoSettingsUrl, splitRepo } from "./model";
+import { APP_PERMISSIONS_TEXT, BILLING_PLANS_URL, INTEGRATIONS_TEST_IDS as IDS, acceptBody, detectionOf, mcpRefusalOfCode, mcpRefusalOfEvent, presetBody, repoSettingsUrl, splitRepo } from "./model";
 import { UNREACHABLE, WRIGHT, agent, appConnector, connector, createKernel, deferred, emit, mountScreen, refused, requests, sleep } from "./test-support";
 import type { Kernel } from "./test-support";
 
@@ -84,7 +84,9 @@ type Answered = ReturnType<typeof ok> | ReturnType<typeof refused> | typeof UNRE
 
 /** The screen over a kernel that answers the phase 8 routes from `world` (default: nothing connected, no repos reached). */
 async function start(init: Partial<World> = {}, roster?: RosterEntry[]): Promise<Started> {
-  const world: World = { connectors: [], mcp: [], policies: [], upgradeUrl: UPGRADE_URL, details: {}, ...init };
+  // GitHub's pane shows the rules of the repos the connection reaches: a world with rules has a connection that reaches them.
+  const reached: Connector[] = init.policies === undefined ? [] : [appConnector("connected", { reachable_repos: init.policies.map((p) => p.repo) })];
+  const world: World = { connectors: reached, mcp: [], policies: [], upgradeUrl: UPGRADE_URL, details: {}, ...init };
   const kernel = createKernel({ ...(roster === undefined ? {} : { roster }), connectors: () => ok({ connectors: world.connectors, mcp_connections: world.mcp }) });
   const answer: Started["answer"] = {
     connect: () => ok({ authorize_url: AUTHORIZE_URL, expires_at: inSeconds(600) }),
@@ -115,11 +117,18 @@ async function start(init: Partial<World> = {}, roster?: RosterEntry[]): Promise
 }
 
 const select = (testId: string) => fireEvent.click(screen.getByTestId(testId));
-/** Opens the Repo policy pane (the repos are read when it first opens) and waits for the first card. */
-async function openPolicy(): Promise<void> {
-  select(IDS.rowPolicy);
-  await screen.findByTestId(IDS.policyCard);
+const line = (repo: string): HTMLElement => {
+  const found = screen.getAllByTestId(IDS.policyCard).find((el) => el.getAttribute("data-repo") === repo);
+  if (found === undefined) throw new Error(`no line for ${repo}`);
+  return found;
+};
+/** Waits for the repos' rules, then opens the first repo's. */
+async function openRule(): Promise<void> {
+  fireEvent.click((await screen.findAllByTestId(IDS.policyChange))[0] as HTMLElement);
+  await screen.findByTestId(IDS.policyEditor);
 }
+/** Unread rules say so on their line. */
+const rulesRead = () => waitFor(() => expect(screen.getAllByTestId(IDS.policyChange).length).toBeGreaterThan(0));
 const state = (): string | null => screen.getByTestId(IDS.mcp).getAttribute("data-state");
 const feedLive = (kernel: Kernel) => waitFor(() => expect(kernel.fake.listenerCount()).toBeGreaterThan(0));
 const command = (kernel: Kernel, id: string) => {
@@ -437,7 +446,7 @@ describe("the GitHub App's 'needs new permissions' (R2, S2)", () => {
     const started = await start({ connectors: needs() });
     await waitFor(() => expect(screen.getByTestId(IDS.upgrade)).toBeTruthy());
     expect(screen.getByTestId(IDS.detail).getAttribute("data-method")).toBe("app");
-    expect(screen.getByTestId(IDS.upgrade).textContent).toContain("Needs new permissions");
+    expect(screen.getByTestId(IDS.upgrade).textContent).toContain("Your GitHub App needs new permissions.");
     expect(screen.getByTestId(IDS.listMeta).textContent).toBe("Needs new permissions");
     await waitFor(() => expect((screen.getByTestId(IDS.upgradeAccept) as HTMLButtonElement).disabled).toBe(false));
     expect(requests(started.kernel, UPGRADE)).toEqual([{ method: "GET", path: "/connectors/github/app/upgrade" }]);
@@ -448,17 +457,14 @@ describe("the GitHub App's 'needs new permissions' (R2, S2)", () => {
     expect(started.kernel.fake.requests.filter((r) => r.req.method !== "GET")).toEqual([]);
   });
 
-  it("states that session tokens are down-scoped to Pull requests, Contents, Issues and Checks", async () => {
+  it("states under Details that a session gets only Pull requests, Contents, Issues and Checks", async () => {
     await start({ connectors: needs() });
-    await waitFor(() => expect(screen.getByTestId(IDS.upgradeScope)).toBeTruthy());
-    expect(screen.getByTestId(IDS.upgradeScope).textContent).toContain("Pull requests, Contents, Issues and Checks");
-    expect(within(screen.getByTestId(IDS.upgrade)).getByRole("list", { name: "What a session token holds" }).textContent).toBe("Pull requestsContentsIssuesChecks");
+    expect(screen.getByTestId(IDS.appSessionScope).textContent).toContain("Pull requests, Contents, Issues and Checks only");
   });
 
   it("names what Studio needs, and never says the App may hold everything (D185)", async () => {
     await start({ connectors: needs() });
-    await waitFor(() => expect(screen.getByTestId(IDS.upgradeNeeds)).toBeTruthy());
-    expect(screen.getByTestId(IDS.upgradeNeeds).textContent).toBe(`Studio needs ${APP_PERMISSIONS_TEXT}.`);
+    await waitFor(() => expect(screen.getByTestId(IDS.upgradeNeeds).textContent).toBe(`Studio needs ${APP_PERMISSIONS_TEXT}. Accept opens ${UPGRADE_URL}`));
     expect(screen.getByTestId(IDS.upgrade).textContent).not.toContain("every permission");
   });
 
@@ -470,7 +476,7 @@ describe("the GitHub App's 'needs new permissions' (R2, S2)", () => {
     emit(started.kernel, "connector_status", { kind: "github", status: "connected" });
     await waitFor(() => expect(screen.queryByTestId(IDS.upgrade)).toBeNull());
     expect(screen.getByTestId(IDS.detail).getAttribute("data-method")).toBe("app");
-    expect(screen.getByTestId(IDS.status).textContent).toContain("connected");
+    expect(screen.getByTestId(IDS.status).textContent).toMatch(/^Working · /);
     expect(screen.getByTestId(IDS.listMeta).textContent).toBe("Mason can use it");
   });
 
@@ -491,7 +497,7 @@ describe("the GitHub App's 'needs new permissions' (R2, S2)", () => {
     cleanup();
 
     await start({ connectors: needs(), upgradeUrl: null });
-    await waitFor(() => expect(screen.getByTestId(IDS.upgradeError).textContent).toContain("no address to accept at"));
+    await waitFor(() => expect(screen.getByTestId(IDS.upgradeError).textContent).toContain("no page to open for this right now"));
     expect((screen.getByTestId(IDS.upgradeAccept) as HTMLButtonElement).disabled).toBe(true);
   });
 
@@ -513,54 +519,70 @@ describe("the GitHub App's 'needs new permissions' (R2, S2)", () => {
 
 // ---- R3, R4, S3: the repo policy card -------------------------------------------------------------------------
 
-describe("the repo policy pane and its empty state (R5)", () => {
-  it("reads GET /repos/policy when the pane is first opened, not on mount, and shows 'No repos reached yet.' when there are none", async () => {
-    const started = await start();
+describe("the repos and their rules in GitHub's pane", () => {
+  it("reads GET /repos/policy once the pane shows a connection, and never without one", async () => {
+    const none = await start();
     await sleep(50);
-    expect(requests(started.kernel, POLICIES)).toHaveLength(0);
-    expect(screen.getByTestId(IDS.rowPolicy).textContent).toContain("Open to read the repos");
-    select(IDS.rowPolicy);
-    await waitFor(() => expect(screen.getByTestId(IDS.policyEmpty).textContent).toContain("No repos reached yet."));
+    expect(requests(none.kernel, POLICIES)).toHaveLength(0);
+    cleanup();
+
+    const started = await start({ policies: [policyOf("octo-owner/site")] });
+    await rulesRead();
     expect(requests(started.kernel, POLICIES)).toHaveLength(1);
-    expect(screen.getByTestId(IDS.rowPolicy).textContent).toContain("No repos reached yet");
     // Leaving the pane and coming back does not read again.
+    select(IDS.rowJira);
     select(IDS.listRow);
-    select(IDS.rowPolicy);
     await sleep(50);
     expect(requests(started.kernel, POLICIES)).toHaveLength(1);
   });
 
-  it("lists a chip per reached repo and one card for the selected one", async () => {
-    await start({ policies: [policyOf("octo-owner/site"), policyOf("octo-owner/docs", { kind: "solo", set_by: "owner", set_at: new Date().toISOString() })] });
-    await openPolicy();
-    await waitFor(() => expect(screen.getAllByTestId(IDS.policyChip).map((c) => c.textContent)).toEqual(["octo-owner/site", "octo-owner/docs"]));
-    expect(screen.getByTestId(IDS.rowPolicy).textContent).toContain("1 of 2 repos set");
-    expect(screen.getByTestId(IDS.policyCard).getAttribute("data-repo")).toBe("octo-owner/site");
-    fireEvent.click(screen.getAllByTestId(IDS.policyChip)[1] as HTMLElement);
-    expect(screen.getByTestId(IDS.policyCard).getAttribute("data-repo")).toBe("octo-owner/docs");
-    expect(screen.getByTestId(IDS.policyCurrent).textContent).toContain("Solo");
+  it("gives each repo one line: its rule, or that it is not set and what that means", async () => {
+    await start({
+      policies: [policyOf("octo-owner/site"), policyOf("octo-owner/docs", { kind: "solo", set_by: "owner", set_at: new Date().toISOString() }), policyOf("octo-owner/api", { kind: "reviews", required_reviews: 1 })],
+    });
+    await rulesRead();
+    expect(line("octo-owner/site").textContent).toBe("octo-owner/siteNot setChoosePull requests here wait until you pick one.");
+    expect(line("octo-owner/docs").textContent).toBe("octo-owner/docsMerges by itself once the checks passChange");
+    expect(line("octo-owner/api").textContent).toBe("octo-owner/apiWaits for 1 review on GitHubChange");
+    expect(screen.queryByTestId(IDS.policyEditor)).toBeNull();
+    // Several can be open at once, each on its own line, and Close puts it away with nothing sent.
+    const button = within(line("octo-owner/docs")).getByRole("button", { name: "Change who approves a merge in octo-owner/docs" });
+    expect(button.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(button);
+    expect(within(line("octo-owner/docs")).getByTestId(IDS.policyEditor)).toBeTruthy();
+    fireEvent.click(within(line("octo-owner/docs")).getByRole("button", { name: "Close who approves a merge in octo-owner/docs" }));
+    expect(screen.queryByTestId(IDS.policyEditor)).toBeNull();
   });
 
-  it("keeps a failed policy read inside the policy pane, never the screen's read error", async () => {
-    const kernel = createKernel({ connectors: () => ok({ connectors: [] }) });
+  it("says a rule merges nothing where GitHub protects nothing, and keeps the rule of a repo Studio no longer reaches", async () => {
+    const site = policyOf("octo-owner/site", { kind: "solo", detected: detection({ protection: "unprotected" }) });
+    await start({ connectors: [appConnector("connected", { reachable_repos: [site.repo] })], policies: [site, policyOf("octo-owner/old", { kind: "studio_approval" })] });
+    await rulesRead();
+    expect(within(line(site.repo)).getByTestId(IDS.policyHeld).textContent).toContain("Nothing merges here yet");
+    expect(line("octo-owner/old").textContent).toContain("Studio can't reach this repo any more.");
+    cleanup();
+    await start({ policies: [{ ...site, trust_unprotected: true }] });
+    await rulesRead();
+    expect(screen.queryByTestId(IDS.policyHeld)).toBeNull();
+  });
+
+  it("a failed read of the rules keeps the repos and says so beside them, never as the screen's read error", async () => {
+    const kernel = createKernel({ connectors: () => ok({ connectors: [appConnector("connected")] }) });
     // The other suites' fake kernel answers no policy route at all (404).
     await mountScreen(kernel);
-    expect(requests(kernel, POLICIES)).toHaveLength(0);
-    select(IDS.rowPolicy);
-    await waitFor(() => expect(screen.getByTestId(IDS.policyError).textContent).toContain("Couldn't read the repo policies"));
-    expect(screen.getByTestId(IDS.rowPolicy).textContent).toBe("Repo policyCan't check right now");
+    await waitFor(() => expect(screen.getByTestId(IDS.policyError).textContent).toContain("Couldn't read who approves a merge"));
+    expect(line("octo-owner/site").textContent).toBe("octo-owner/siteCan't check right now");
+    expect(screen.queryByTestId(IDS.policyChange)).toBeNull();
     expect(screen.queryByTestId(IDS.readError)).toBeNull();
-    select(IDS.listRow);
-    expect(screen.getByTestId(IDS.empty)).toBeTruthy();
   });
 });
 
-describe("a card for a detected repo (S3)", () => {
+describe("choosing a repo's rule (S3)", () => {
   const SITE = "octo-owner/site";
 
   const pane = async (policy: RepoPolicy, init: Partial<World> = {}) => {
     const started = await start({ policies: [policy], ...init });
-    await openPolicy();
+    await openRule();
     return started;
   };
   const bodiesOf = (kernel: Kernel, key: string) => requests(kernel, key).map((r) => r.body);
@@ -575,12 +597,6 @@ describe("a card for a detected repo (S3)", () => {
     expect(detected.textContent).toContain("read today");
   });
 
-  it("a repo with kind null and a detection shows 'No policy: PRs park'", async () => {
-    await pane(policyOf(SITE));
-    expect(screen.getByTestId(IDS.policyNone).textContent).toBe("No policy: PRs park");
-    expect(screen.getByTestId(IDS.policyStatus).textContent).toContain("PRs on this repo park");
-  });
-
   it("sends nothing on mount or on choosing a preset: a write is one press of a button", async () => {
     const started = await pane(policyOf(SITE));
     fireEvent.click(screen.getAllByTestId(IDS.policyPreset)[0] as HTMLElement);
@@ -588,9 +604,9 @@ describe("a card for a detected repo (S3)", () => {
   });
 
   it.each([
-    ["solo", "Solo", { kind: "solo" }],
-    ["studio_approval", "Approve in Studio", { kind: "studio_approval" }],
-  ] as const)("the %s preset sends one POST /repos/policy/:owner/:repo with just its kind", async (kind, _label, body) => {
+    ["solo", "Merges by itself once the checks pass", { kind: "solo" }],
+    ["studio_approval", "Waits for you in Approvals", { kind: "studio_approval" }],
+  ] as const)("the %s preset sends one POST /repos/policy/:owner/:repo with just its kind", async (kind, label, body) => {
     const started = await pane(policyOf(SITE));
     const radio = screen.getAllByTestId(IDS.policyPreset).find((r) => r.getAttribute("data-kind") === kind) as HTMLElement;
     fireEvent.click(radio);
@@ -598,7 +614,10 @@ describe("a card for a detected repo (S3)", () => {
     await waitFor(() => expect(requests(started.kernel, SET_POLICY)).toHaveLength(1));
     expect(requests(started.kernel, SET_POLICY)).toEqual([{ method: "POST", path: "/repos/policy/:owner/:repo", params: { owner: "octo-owner", repo: "site" }, body }]);
     await waitFor(() => expect(screen.getByTestId(IDS.policyCurrent)).toBeTruthy());
-    expect(screen.getByTestId(IDS.policyCurrent).textContent).toContain(kind === "solo" ? "Solo" : "Approve in Studio");
+    expect(screen.getByTestId(IDS.policyCurrent).textContent).toBe(label);
+    // Saved: the choice is put away, the line says it, and the keyboard stays on the repo.
+    expect(screen.queryByTestId(IDS.policyEditor)).toBeNull();
+    expect(document.activeElement).toBe(screen.getByTestId(IDS.policyChange));
   });
 
   it("N GitHub reviews needs a whole number from 1 up, and sends it as required", async () => {
@@ -618,7 +637,7 @@ describe("a card for a detected repo (S3)", () => {
     expect(bodiesOf(started.kernel, SET_POLICY)).toStrictEqual([{ kind: "reviews", required: 3 }]);
   });
 
-  it("Re-detect sends one POST …/detect and shows the new detection", async () => {
+  it("Read again sends one POST …/detect and shows the new detection", async () => {
     const started = await pane(policyOf(SITE, { detected: detection({ protection: "unprotected", required_reviews: null, required_checks: [] }) }));
     expect(screen.getByTestId(IDS.policyDetected).textContent).toContain("None on main");
     started.world.policies = [policyOf(SITE)];
@@ -635,7 +654,7 @@ describe("a card for a detected repo (S3)", () => {
     started.answer.set = () => refused(409, { error: "policy_refused", message: "the kernel said no" });
     fireEvent.click(screen.getAllByTestId(IDS.policyPreset)[0] as HTMLElement);
     fireEvent.click(screen.getByTestId(IDS.policySet));
-    await waitFor(() => expect(screen.getByTestId(IDS.policyNotice).textContent).toContain("Couldn't set the policy: the kernel said no"));
+    await waitFor(() => expect(screen.getByTestId(IDS.policyNotice).textContent).toContain("Couldn't save this: the kernel said no"));
     expect(screen.queryByTestId(IDS.policyCurrent)).toBeNull();
   });
 
@@ -653,52 +672,39 @@ describe("a card for a detected repo (S3)", () => {
 describe("changing a policy that is set (S3)", () => {
   const SITE = "octo-owner/site";
 
-  it("Change policy shows the presets again, and a new pick sends one POST; Keep it as it is sends nothing", async () => {
+  it("Change opens on the rule that is set, Save is off until something changes, and a new pick sends one POST", async () => {
     const started = await start({ policies: [policyOf(SITE, { kind: "solo", set_by: "owner", set_at: new Date().toISOString() })] });
-    await openPolicy();
-    expect(screen.queryAllByTestId(IDS.policyPreset)).toHaveLength(0);
-    expect(screen.getByTestId(IDS.policyCurrent).textContent).toContain("set by owner");
-    fireEvent.click(screen.getByTestId(IDS.policyChange));
-    expect(screen.getAllByTestId(IDS.policyPreset)).toHaveLength(3);
-    fireEvent.click(screen.getByRole("button", { name: "Keep it as it is" }));
-    expect(screen.queryAllByTestId(IDS.policyPreset)).toHaveLength(0);
-    expect(requests(started.kernel, SET_POLICY)).toHaveLength(0);
+    await openRule();
+    expect(screen.getByTestId(IDS.policyEditor).textContent).toContain("Set by you today");
+    const radios = screen.getAllByTestId(IDS.policyPreset) as HTMLInputElement[];
+    expect(radios.map((r) => r.checked)).toEqual([true, false, false]);
+    expect((screen.getByTestId(IDS.policySet) as HTMLButtonElement).disabled).toBe(true);
 
-    fireEvent.click(screen.getByTestId(IDS.policyChange));
-    fireEvent.click(screen.getAllByTestId(IDS.policyPreset).find((r) => r.getAttribute("data-kind") === "studio_approval") as HTMLElement);
+    fireEvent.click(radios[1] as HTMLElement);
     fireEvent.click(screen.getByTestId(IDS.policySet));
     await waitFor(() => expect(requests(started.kernel, SET_POLICY)).toHaveLength(1));
     expect(requests(started.kernel, SET_POLICY)[0]?.body).toStrictEqual({ kind: "studio_approval" });
-    await waitFor(() => expect(screen.getByTestId(IDS.policyCurrent).textContent).toContain("Approve in Studio"));
+    await waitFor(() => expect(screen.getByTestId(IDS.policyCurrent).textContent).toBe("Waits for you in Approvals"));
+    expect(screen.getByText(`The rule for ${SITE} is saved.`)).toBeTruthy();
   });
 
-  it("re-reads GET /repos/policy on a connector_status event once it has been opened, so a newly reached repo appears", async () => {
-    const started = await start();
+  it("re-reads GET /repos/policy on a connector_status event, so a newly reached repo's rule appears", async () => {
+    const started = await start({ policies: [policyOf(SITE)] });
     await feedLive(started.kernel);
-    select(IDS.rowPolicy);
-    await waitFor(() => expect(screen.getByTestId(IDS.policyEmpty)).toBeTruthy());
+    await rulesRead();
     expect(requests(started.kernel, POLICIES)).toHaveLength(1);
-    started.world.policies = [policyOf(SITE)];
+    started.world.policies = [policyOf(SITE), policyOf("octo-owner/docs", { kind: "solo" })];
+    started.world.connectors = [appConnector("connected")];
     emit(started.kernel, "connector_status", { kind: "github", status: "connected" });
-    await waitFor(() => expect(requests(started.kernel, POLICIES)).toHaveLength(2));
-    await waitFor(() => expect(screen.getByTestId(IDS.rowPolicy).textContent).toContain("0 of 1 repos set"));
-  });
-
-  it("does not read twice for an event that was in the feed before the pane opened", async () => {
-    const started = await start();
-    await feedLive(started.kernel);
-    emit(started.kernel, "connector_status", { kind: "github", status: "connected" });
-    await waitFor(() => expect(requests(started.kernel, "GET /connectors")).toHaveLength(2));
-    select(IDS.rowPolicy);
-    await sleep(500);
-    expect(requests(started.kernel, POLICIES)).toHaveLength(1);
+    await waitFor(() => expect(line("octo-owner/docs").textContent).toContain("Merges by itself"));
+    expect(requests(started.kernel, POLICIES)).toHaveLength(2);
   });
 
   it("'Don't trust it' goes back to the three ways without sending", async () => {
     const started = await start({ policies: [unenforceable()] });
-    await openPolicy();
+    await openRule();
     fireEvent.click(screen.getByTestId(IDS.policyTrust));
-    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Trust unprotected" }));
+    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Trust it" }));
     expect(screen.getByTestId(IDS.policyTrusting)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Don't trust it" }));
     expect(screen.getByTestId(IDS.policyChoices)).toBeTruthy();
@@ -712,8 +718,8 @@ describe("Accept on a proposal (R4)", () => {
 
   it("sends exactly one POST with {kind: proposal.kind} for a solo proposal", async () => {
     const started = await start({ policies: [policyOf(TEAM, { proposal: { kind: "solo", required_reviews: null } })] });
-    await openPolicy();
-    expect(screen.getByTestId(IDS.policyProposal).textContent).toContain("Solo");
+    await openRule();
+    expect(screen.getByTestId(IDS.policyProposal).textContent).toContain("Studio suggests: Merges by itself once the checks pass.");
     fireEvent.click(screen.getByTestId(IDS.policyAccept));
     await waitFor(() => expect(requests(started.kernel, SET_POLICY)).toHaveLength(1));
     expect(requests(started.kernel, SET_POLICY)).toStrictEqual([{ method: "POST", path: "/repos/policy/:owner/:repo", params: { owner: "octo-owner", repo: "team-service" }, body: { kind: "solo" } }]);
@@ -721,20 +727,20 @@ describe("Accept on a proposal (R4)", () => {
 
   it("adds required: proposal.required_reviews when the kind is reviews, and a double press sends one", async () => {
     const started = await start({ policies: [policyOf(TEAM, { proposal: { kind: "reviews", required_reviews: 2 } })] });
-    await openPolicy();
-    expect(screen.getByTestId(IDS.policyProposal).textContent).toContain("2 GitHub reviews");
+    await openRule();
+    expect(screen.getByTestId(IDS.policyProposal).textContent).toContain("Waits for 2 reviews on GitHub");
     const accept = screen.getByTestId(IDS.policyAccept);
     fireEvent.click(accept);
     fireEvent.click(accept);
     await waitFor(() => expect(requests(started.kernel, SET_POLICY)).toHaveLength(1));
     await sleep(50);
     expect(requests(started.kernel, SET_POLICY)).toStrictEqual([{ method: "POST", path: "/repos/policy/:owner/:repo", params: { owner: "octo-owner", repo: "team-service" }, body: { kind: "reviews", required: 2 } }]);
-    await waitFor(() => expect(screen.getByTestId(IDS.policyCurrent).textContent).toContain("2 GitHub reviews"));
+    await waitFor(() => expect(screen.getByTestId(IDS.policyCurrent).textContent).toBe("Waits for 2 reviews on GitHub"));
   });
 
   it("offers no Accept where the detection made no proposal", async () => {
     await start({ policies: [policyOf(TEAM)] });
-    await openPolicy();
+    await openRule();
     expect(screen.queryByTestId(IDS.policyAccept)).toBeNull();
   });
 });
@@ -743,7 +749,7 @@ describe("a repo GitHub cannot protect (R3)", () => {
   const SCRATCH = "octo-owner/scratch";
   const open = async (init: Partial<World> = {}) => {
     const started = await start({ policies: [unenforceable(SCRATCH)], ...init });
-    await openPolicy();
+    await openRule();
     return started;
   };
   const writes = (kernel: Kernel) => kernel.fake.requests.filter((r) => r.req.method !== "GET");
@@ -754,7 +760,7 @@ describe("a repo GitHub cannot protect (R3)", () => {
     expect(within(ways).getAllByRole("listitem").map((li) => li.getAttribute("data-choice"))).toEqual(["make_public_or_upgrade", "trust_unprotected", "safe_mode"]);
     expect(screen.getByTestId(IDS.policyMakePublic).textContent).toBe("Make public on GitHub");
     expect(screen.getByTestId(IDS.policyUpgrade).textContent).toBe("Upgrade on GitHub");
-    expect(screen.getByTestId(IDS.policyTrust).textContent).toBe("Trust unprotected…");
+    expect(screen.getByTestId(IDS.policyTrust).textContent).toBe("Trust it…");
     expect(screen.getByTestId(IDS.policySafe).textContent).toBe("Use safe mode");
     expect(screen.queryAllByTestId(IDS.policyPreset)).toHaveLength(0);
     expect(screen.queryByTestId(IDS.policyAccept)).toBeNull();
@@ -763,7 +769,7 @@ describe("a repo GitHub cannot protect (R3)", () => {
 
   it("offers only the choices the proposal names", async () => {
     await start({ policies: [policyOf(SCRATCH, { detected: detection({ protection: "protection_unavailable" }), proposal: { kind: null, required_reviews: null, choices: ["safe_mode", "trust_unprotected"] } })] });
-    await openPolicy();
+    await openRule();
     expect(within(screen.getByTestId(IDS.policyChoices)).getAllByRole("listitem").map((li) => li.getAttribute("data-choice"))).toEqual(["trust_unprotected", "safe_mode"]);
   });
 
@@ -771,9 +777,9 @@ describe("a repo GitHub cannot protect (R3)", () => {
     const started = await open();
     fireEvent.click(screen.getByTestId(IDS.policyTrust));
     const dialog = screen.getByRole("alertdialog");
-    expect(dialog.textContent).toContain(`Trust ${SCRATCH} unprotected?`);
-    expect(screen.getByTestId(IDS.policyTrustConfirm).textContent).toContain("Waives condition 4 only");
-    expect(screen.getByTestId(IDS.policyTrustConfirm).textContent).toContain("Does not waive the high-risk park");
+    expect(dialog.textContent).toContain(`Trust ${SCRATCH} without protection?`);
+    expect(screen.getByTestId(IDS.policyTrustConfirm).textContent).toContain("Skips one check only: that GitHub protects the branch");
+    expect(screen.getByTestId(IDS.policyTrustConfirm).textContent).toContain("High-risk pull requests still wait for you.");
     expect(writes(started.kernel)).toEqual([]);
 
     fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
@@ -793,7 +799,7 @@ describe("a repo GitHub cannot protect (R3)", () => {
   it("after the confirm the owner picks a preset, and Set policy sends {kind: <the preset>, trust_unprotected: true} once", async () => {
     const started = await open();
     fireEvent.click(screen.getByTestId(IDS.policyTrust));
-    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Trust unprotected" }));
+    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Trust it" }));
     // The confirm is only the owner's yes: nothing is sent until a preset is picked and Set policy is pressed.
     expect(screen.queryByRole("alertdialog")).toBeNull();
     expect(writes(started.kernel)).toEqual([]);
@@ -811,16 +817,17 @@ describe("a repo GitHub cannot protect (R3)", () => {
     expect(requests(started.kernel, SET_POLICY)).toStrictEqual([
       { method: "POST", path: "/repos/policy/:owner/:repo", params: { owner: "octo-owner", repo: "scratch" }, body: { kind: "studio_approval", trust_unprotected: true } },
     ]);
-    await waitFor(() => expect(screen.getByTestId(IDS.policyCurrent).textContent).toContain("Unprotected, for this repo only"));
+    await waitFor(() => expect(screen.getByTestId(IDS.policyCurrent).textContent).toBe("Waits for you in Approvals"));
+    fireEvent.click(screen.getByTestId(IDS.policyChange));
+    expect(screen.getByTestId(IDS.policyEditor).textContent).toContain("You trusted this repo without GitHub's protection.");
   });
 
-  it("Safe mode sends no POST, leaves the repo with no policy and says its PRs park", async () => {
+  it("Safe mode sends no POST, leaves the repo with no rule and says its pull requests wait", async () => {
     const started = await open();
     fireEvent.click(screen.getByTestId(IDS.policySafe));
     expect(writes(started.kernel)).toEqual([]);
-    expect(screen.getByTestId(IDS.policySafeView).textContent).toContain("the repo stays with no policy, so its PRs park");
+    expect(screen.getByTestId(IDS.policySafeView).textContent).toContain("with no rule set, pull requests here wait and nothing merges");
     expect(screen.getByTestId(IDS.policyNone)).toBeTruthy();
-    expect(screen.getByTestId(IDS.policyStatus).textContent).toContain("Safe mode");
     fireEvent.click(screen.getByTestId(IDS.policySafeAgain));
     expect(screen.getByTestId(IDS.policyChoices)).toBeTruthy();
   });
@@ -845,7 +852,7 @@ describe("a repo GitHub cannot protect (R3)", () => {
 
   it("never builds a settings link from a repo name that is not GitHub's shape", async () => {
     const started = await start({ policies: [unenforceable("octo owner/scratch?x=1")] });
-    await openPolicy();
+    await openRule();
     fireEvent.click(screen.getByTestId(IDS.policyMakePublic));
     await waitFor(() => expect(screen.getByTestId(IDS.policyLinkError)).toBeTruthy());
     expect(started.kernel.opened).toEqual([]);
@@ -857,7 +864,7 @@ describe("a repo GitHub cannot protect (R3)", () => {
 describe("with no connector at all (R5)", () => {
   it("keeps the GitHub empty state and its Connect, and lists Jira and ClickUp as not connected with one Connect each", async () => {
     const started = await start();
-    expect(screen.getByTestId(IDS.empty).textContent).toContain("Connect GitHub so a playbook can read your PRs.");
+    expect(screen.getByTestId(IDS.empty).textContent).toContain("Read pull requests and issues");
     expect(screen.getByRole("button", { name: "Connect GitHub" })).toBeTruthy();
     expect(screen.getByTestId(IDS.listMeta).textContent).toBe("Not connected");
     expect(screen.getByTestId(IDS.rowJira).textContent).toContain("Not connected");
@@ -893,14 +900,14 @@ describe("with no connector at all (R5)", () => {
 // ---- The list is one tab stop ---------------------------------------------------------------------------------
 
 describe("the connector list by keyboard", () => {
-  const rows = [IDS.listRow, IDS.rowPolicy, IDS.rowSlack, IDS.rowClickup, IDS.rowJira];
+  const rows = [IDS.listRow, IDS.rowSlack, IDS.rowClickup, IDS.rowJira];
   const tabIndexes = (): (string | null)[] => rows.map((id) => screen.getByTestId(id).getAttribute("tabindex"));
 
   it("is one tab stop, the selected row, so Tab from GitHub's row still goes to the detail's controls", async () => {
     await start({ connectors: [connector("connected")] });
-    expect(tabIndexes()).toEqual(["0", "-1", "-1", "-1", "-1"]);
+    expect(tabIndexes()).toEqual(["0", "-1", "-1", "-1"]);
     select(IDS.rowJira);
-    expect(tabIndexes()).toEqual(["-1", "-1", "-1", "-1", "0"]);
+    expect(tabIndexes()).toEqual(["-1", "-1", "-1", "0"]);
   });
 
   it("moves focus between the rows with Up, Down, Home and End, and selects only on Enter or a click", async () => {
@@ -908,8 +915,6 @@ describe("the connector list by keyboard", () => {
     const github = screen.getByTestId(IDS.listRow);
     github.focus();
     fireEvent.keyDown(github, { key: "ArrowDown" });
-    expect(document.activeElement).toBe(screen.getByTestId(IDS.rowPolicy));
-    fireEvent.keyDown(document.activeElement ?? github, { key: "ArrowDown" });
     expect(document.activeElement).toBe(screen.getByTestId(IDS.rowSlack));
     fireEvent.keyDown(document.activeElement ?? github, { key: "End" });
     expect(document.activeElement).toBe(screen.getByTestId(IDS.rowTelegram));
@@ -934,7 +939,7 @@ describe("the connector list by keyboard", () => {
 // ---- S5: the palette ------------------------------------------------------------------------------------------
 
 describe("the phase 8 palette commands (S5)", () => {
-  const IDS_OF = ["integrations.connect-jira", "integrations.connect-clickup", "integrations.connect-slack", "integrations.repo-policy"] as const;
+  const IDS_OF = ["integrations.connect-jira", "integrations.connect-clickup", "integrations.connect-slack", "integrations.merge-rules"] as const;
 
   it("registers four more commands (Slack's from D75) under owner integrations, and unregisters them on unmount", async () => {
     const started = await start();
@@ -966,10 +971,11 @@ describe("the phase 8 palette commands (S5)", () => {
     expect(requests(started.kernel, CONNECT)).toHaveLength(0);
   });
 
-  it("Open repo policy shows the repo policy pane", async () => {
-    const started = await start();
-    act(() => void command(started.kernel, "integrations.repo-policy").run());
-    expect(screen.getByTestId(IDS.policy)).toBeTruthy();
+  it("Choose who approves a merge shows GitHub's pane, with the keyboard at its repos", async () => {
+    const started = await start({ policies: [policyOf("octo-owner/site")] });
+    select(IDS.rowJira);
+    act(() => void command(started.kernel, "integrations.merge-rules").run());
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId(IDS.reposHeading)));
   });
 
   it("all three are disabled while the kernel is unreachable, and do nothing", async () => {
@@ -1028,12 +1034,4 @@ describe("the phase 8 view model", () => {
     for (const payload of [null, "text", [], { kind: "jira" }, { kind: "jira", refused: "" }, { kind: "jira", refused: 3 }]) expect(mcpRefusalOfEvent(payload, "jira")).toBeUndefined();
   });
 
-  it("words the policy row from the reads", () => {
-    const set = policyOf("a/b", { kind: "solo" });
-    expect(policyRowMeta({ phase: "idle", repos: [], error: undefined }, false).text).toBe("Open to read the repos");
-    expect(policyRowMeta({ phase: "loading", repos: [], error: undefined }, false).text).toBe("Checking…");
-    expect(policyRowMeta({ phase: "ready", repos: [set], error: undefined }, false)).toEqual({ dot: "ok", text: "All repos set" });
-    expect(policyRowMeta({ phase: "ready", repos: [set, policyOf("a/c")], error: undefined }, false)).toEqual({ dot: "waiting", text: "1 of 2 repos set" });
-    expect(policyRowMeta({ phase: "ready", repos: [set], error: undefined }, true).text).toBe("Can't check right now");
-  });
 });

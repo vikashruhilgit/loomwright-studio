@@ -55,6 +55,7 @@ const INTEGRATIONS = {
   appStep2: "integrations-app-step-2",
   band: "integrations-band",
   detail: "integrations-detail",
+  details: "integrations-details",
   detailHeader: "integrations-detail-header",
   disconnect: "integrations-disconnect",
   listMeta: "integrations-row-meta",
@@ -261,15 +262,14 @@ const TOUR: readonly TourStop[] = [
       await expect(byId(page, INTEGRATIONS.listMeta)).toHaveText("Connected");
     },
     keys: async (page) => {
-      // Tab through the screen's controls: the connector row, then Replace token, Switch and Disconnect (integrations-switch.spec AC5).
+      // Tab through the screen's controls: the connector row, then the pane's Disconnect; the token's own buttons are under Details (integrations-switch.spec AC5).
       await tabToId(page, INTEGRATIONS.listRow);
       await page.keyboard.press("Tab");
-      await expect(byId(page, INTEGRATIONS.replace)).toBeFocused();
-      await page.keyboard.press("Tab");
-      await expect(byId(page, INTEGRATIONS.switchToApp)).toBeFocused();
-      await page.keyboard.press("Tab");
       await expect(byId(page, INTEGRATIONS.disconnect)).toBeFocused();
-      await page.keyboard.press("Shift+Tab");
+      await byId(page, INTEGRATIONS.details).locator(":scope > summary").focus();
+      await page.keyboard.press("Enter");
+      await tabToId(page, INTEGRATIONS.replace);
+      await page.keyboard.press("Tab");
       await expect(byId(page, INTEGRATIONS.switchToApp)).toBeFocused();
     },
   },
@@ -858,7 +858,7 @@ test("AC2: integrations: the token, the switch's two steps and its failure, the 
     token: async () => {
       await expect(detail).toHaveAttribute("data-state", "connected");
       await expect(byId(page, INTEGRATIONS.listMeta)).toHaveText("Connected");
-      await expect(byId(page, INTEGRATIONS.detailHeader).getByRole("button")).toHaveText(["Replace token", "Switch to GitHub App", "Disconnect"]);
+      await expect(byId(page, INTEGRATIONS.detailHeader).getByRole("button")).toHaveText(["Disconnect"]);
     },
     "token-to-app": async () => {
       await expect(setup).toHaveAttribute("data-phase", "create");
@@ -893,6 +893,7 @@ test("AC2: integrations: the token, the switch's two steps and its failure, the 
   await inBothThemes(page, checks.token);
 
   // Step 1: Switch to GitHub App, pressed with the keyboard. One setup call, the window stays put, nothing is disconnected.
+  await byId(page, INTEGRATIONS.details).locator(":scope > summary").click();
   await byId(page, INTEGRATIONS.switchToApp).focus();
   await page.keyboard.press("Enter");
   await expect(setup).toBeVisible();
