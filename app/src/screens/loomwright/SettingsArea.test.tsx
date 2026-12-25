@@ -5,7 +5,8 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import type { LoomwrightWorkspaceResponse } from "../../api/contract";
-import { fakeBridge } from "../../store/fake-bridge";
+import { fakeBridge, ok } from "../../store/fake-bridge";
+import { navigation } from "../../shell/navigation";
 import { placeName } from "../../shell/place-name";
 import { setupCount } from "./model";
 import { PROJECT_TABS, ProjectTabs } from "./ProjectTabs";
@@ -156,5 +157,28 @@ describe("the Cleanup count", () => {
     expect(link({ reports: [report("janitor", { status: "failed", stale: true })] })).toBe("Cleanup Not current");
     expect(link({ bodies: { janitor: { nonsense: true } } })).toBe("Cleanup Not known");
     expect(link({ reports: [report("janitor", { declared: false })], bodies: {} })).toBe("Cleanup Not reported");
+  });
+});
+
+describe("a section with changes that aren't saved", () => {
+  it("is marked in the list until they are saved or undone, also from another section", async () => {
+    const stop = navigation.install();
+    try {
+      const { fake, move } = show("run-settings");
+      fake.route("GET /loomwright/workspaces/:id/merge-mode", () => ok({ workspace_id: 5, merge: { state: "available", value: "ask", source: "default", repo: null, advisory: null, plugin_version: "19.1.0" } }));
+      move("cleanup");
+      move("run-settings");
+      fireEvent.click(await screen.findByTestId("loomwright-settings-merge-value-never"));
+      expect(list().getByRole("link", { name: "Merging and lanes Unsaved" })).toBeTruthy();
+      expect(list().getByRole("link", { name: "Manager and questions" })).toBeTruthy();
+      move("cleanup");
+      expect(list().getByRole("link", { name: "Merging and lanes Unsaved" })).toBeTruthy();
+      move("run-settings");
+      fireEvent.click(await screen.findByTestId("loomwright-settings-merge-undo"));
+      expect(list().getByRole("link", { name: "Merging and lanes" })).toBeTruthy();
+    } finally {
+      cleanup();
+      stop();
+    }
   });
 });

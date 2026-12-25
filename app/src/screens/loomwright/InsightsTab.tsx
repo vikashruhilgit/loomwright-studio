@@ -8,6 +8,7 @@ import { Badge } from "../../components/Badge/Badge";
 import { Button } from "../../components/Button/Button";
 import { safe } from "../settings/model";
 import { ActionCard } from "./ActionCard";
+import { ManagerAnswers } from "./ManagerAnswers";
 import { NoMatch, Note, ReportLine, SignalList } from "./parts";
 import {
   bodyText,
@@ -118,6 +119,8 @@ export function InsightActions({ api, workspace, data, pollMs, reload }: Pick<Ta
 export function InsightsTab({ api, data, workspace, pollMs, reload, query = "" }: TabProps) {
   const all = insightReports(data.reports);
   const actions = <InsightActions api={api} workspace={workspace} data={data} pollMs={pollMs} reload={reload} />;
+  // D203: what the Manager decided, moved here from Settings: a record to read, not something to set.
+  const answers = <ManagerAnswers key={workspace} api={api} workspace={workspace} pollMs={pollMs} query={query} />;
   const unchecked = uncheckedVersion(data);
   const terms = searchTerms(query);
   const reports = all.filter((report) => {
@@ -157,6 +160,7 @@ export function InsightsTab({ api, data, workspace, pollMs, reload, query = "" }
   if (all.length === 0) {
     return (
       <div className="loomwright-area" data-testid="loomwright-insights">
+        {answers}
         {actions}
         <Note testId="loomwright-insights-none">{unchecked === null ? NONE : `${uncheckedWords(unchecked)} so it doesn't read this project's other reports.`}</Note>
       </div>
@@ -203,6 +207,7 @@ export function InsightsTab({ api, data, workspace, pollMs, reload, query = "" }
   );
   return (
     <div className="loomwright-area" data-testid="loomwright-insights">
+      {full ? null : answers}
       {full ? null : actions}
       {full ? null : bar}
       {full ? null : content}

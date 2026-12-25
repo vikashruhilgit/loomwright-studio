@@ -1,26 +1,27 @@
-// D99: the project's wave PR switch in Merging and lanes, Loomwright's per-repo automation-profile key `wave`. On (Loomwright's
-// default): a parallel run builds one wave PR per wave. Off: each lane gets its own PR and no wave PR is built. The
+// D99, D203: "PRs from lanes" in Merging and lanes, Loomwright's per-repo automation-profile key `wave`. On (Loomwright's
+// default): a parallel run builds one PR for each wave. Off: each lane gets its own PR and no wave PR is built. The
 // value is Loomwright's, read through its cockpit report and saved through its cockpit action on the owner's Save
 // (`GET|PUT /loomwright/workspaces/:id/wave-mode`; the kernel refuses a kernel-started session). Studio shows no
 // default of its own: an unset key shows Loomwright's, said as such. An install that doesn't answer the key (18.22.0
 // and older, or a pinned cockpit) shows why and no control. Every kernel string renders as React text only.
 import { type ReactNode, useState } from "react";
-import type { StudioBridge, WaveModeView } from "../../api/contract";
+import type { StudioBridge, WaveModeResponse, WaveModeView } from "../../api/contract";
 import { Button } from "../../components/Button/Button";
 import { SelectField } from "../../components/Input/Input";
 import { safe } from "../settings/model";
-import { readWaveMode, replyProblem, setWaveMode, usePolledRead } from "./cockpit-api";
-import { Note, ReadNote, SettingRow } from "./parts";
+import { type PolledRead, readWaveMode, replyProblem, setWaveMode, usePolledRead } from "./cockpit-api";
+import { Note, OldRead, ROW_READING, ROW_UNREAD, SettingRow, Unread } from "./parts";
 import { useOwnerDraft } from "./ProjectSettings";
 
-/** Each value in the owner's words: what it does to a parallel run. */
-export const WAVE_WORDS: Readonly<Record<"on" | "off", string>> = Object.freeze({
-  on: "On: the lanes of each wave are integrated into one wave PR",
-  off: "Off: each lane gets its own PR; no wave PR; more CI and review runs",
-});
+const TITLE = "PRs from lanes";
+/** When a change counts, said beside an edit and after a save. */
+const WHEN = "It counts for runs that start from now.";
 
-/** D139: each value as the picker names it; `WAVE_WORDS` says what it does, on the status line. */
-export const WAVE_SHORT: Readonly<Record<"on" | "off", string>> = Object.freeze({ on: "On", off: "Off" });
+/** What each value does to a run with several lanes. */
+const EFFECT: Readonly<Record<"on" | "off", string>> = Object.freeze({
+  off: "Every lane opens its own PR. More checks and reviews run.",
+  on: "The lanes of a wave join into one PR, and you always merge that one.",
+});
 
 /** Which repo Loomwright keeps a per-repo value for, said in About. */
 export function repoLine(repo: string | null): ReactNode {
@@ -29,40 +30,35 @@ export function repoLine(repo: string | null): ReactNode {
 
 const waveAbout = (repo: string | null) => (
   <>
-    <p>
-    {"For parallel runs only (more than one lane at once). Loomwright reads it when a run creates its first lane, so a run already going keeps its mode. With it off, merge each lane's PR on its own; the lanes still behind the base pass CI and review again before they can merge. A repo that bumps its version in every PR should keep it on."}
-    </p>
+    <p>This is only for a run that works on several items at once. Loomwright reads it when a run creates its first lane, so a run already going keeps its way.</p>
+    <p>With one PR for each lane, a lane that falls behind the main branch passes its checks and review again before it can merge. Whether those PRs merge by themselves is set by who merges a PR, above.</p>
+    <p>A repo that changes its version number in every PR should use one PR for the wave.</p>
     {repoLine(repo)}
   </>
 );
-
-/** What a value does, without its "On:"/"Off:" (the picker shows that), as a sentence. */
-export function waveEffect(value: "on" | "off"): string {
-  const effect = WAVE_WORDS[value].replace(/^(On|Off): /, "");
-  return `${effect.charAt(0).toUpperCase()}${effect.slice(1)}.`;
-}
 
 /** Where the stored value comes from, for the status line. Loomwright keeps it per repo, which About says. */
 export function sourceWords(source: "profile" | "default"): string {
   return source === "default" ? "Loomwright's default." : "Set for this repo.";
 }
 
-export function WaveSetting({ api, workspace, pollMs }: { readonly api: StudioBridge; readonly workspace: number; readonly pollMs: number }) {
-  const polled = usePolledRead(`settings-wave:${workspace}`, () => readWaveMode(api, workspace), (r) => r.wave.state === "reading", pollMs);
+/** D203: read once for the section: this row and what merges by itself both need it. */
+export const useWaveRead = (api: StudioBridge, workspace: number, pollMs: number): PolledRead<WaveModeResponse> =>
+  usePolledRead(`settings-wave:${workspace}`, () => readWaveMode(api, workspace), (r) => r.wave.state === "reading", pollMs);
+
+export function WaveSetting({ api, workspace, polled }: { readonly api: StudioBridge; readonly workspace: number; readonly polled: PolledRead<WaveModeResponse> }) {
   const { read, reload } = polled;
   const wave: WaveModeView | undefined = read.lastOk?.wave;
   const form = useOwnerDraft<"on" | "off">(polled);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [said, setSaid] = useState<string | null>(null);
-  if (wave === undefined || wave.state === "reading") {
-    const latest = read.latest;
-    return <SettingRow title="Wave PR" testId="loomwright-settings-wave-row" status={<ReadNote testId="loomwright-settings-wave-state" latest={wave === undefined ? latest : undefined} reading={wave === undefined ? "Reading the wave PR setting…" : "Reading Loomwright's wave PR setting…"} failed="The wave PR setting can't be read" route={"GET /loomwright/workspaces/:id/wave-mode"} />} about={waveAbout(null)} />;
-  }
+  if (wave === undefined || wave.state === "reading")
+    return <SettingRow title={TITLE} testId="loomwright-settings-wave-row" status={<Unread testId="loomwright-settings-wave-state" polled={polled} reading={ROW_READING} failed={ROW_UNREAD} route={"GET /loomwright/workspaces/:id/wave-mode"} />} about={waveAbout(null)} />;
   if (wave.state === "absent")
     return (
       <SettingRow
-        title="Wave PR"
+        title={TITLE}
         testId="loomwright-settings-wave-absent"
         status={
           <p className="loomwright-setting-now" data-testid="loomwright-settings-wave-why">
@@ -89,22 +85,22 @@ export function WaveSetting({ api, workspace, pollMs }: { readonly api: StudioBr
       // 202: the action's mode put it on an Approvals card; nothing is saved until the owner approves it there.
       setSaid(reply.body.awaiting_approval ? "Not saved yet: it waits for your approval in Approvals." : "Not saved: Loomwright didn't confirm it.");
     } else {
-      setSaid("Saved by Loomwright. Runs that start from now use it.");
+      setSaid(`Saved. ${WHEN}`);
       form.saved();
     }
     reload();
   };
   return (
     <SettingRow
-      title="Wave PR"
+      title={TITLE}
       testId="loomwright-settings-wave"
       data={{ "data-value": wave.value, "data-source": wave.source }}
       status={
         <p className="loomwright-setting-now" data-testid="loomwright-settings-wave-now">
-          {`${waveEffect(shown)} `}
+          {`${EFFECT[shown]} `}
           {dirty ? (
             <span role="status" data-testid="loomwright-settings-wave-unsaved">
-              Not saved yet.
+              {`Not saved yet. ${WHEN}`}
             </span>
           ) : (
             sourceWords(wave.source)
@@ -112,19 +108,20 @@ export function WaveSetting({ api, workspace, pollMs }: { readonly api: StudioBr
         </p>
       }
       control={
-        <SelectField label="Wave PR" value={shown} disabled={busy} onChange={(e) => { form.edit(e.target.value === "off" ? "off" : "on"); setSaid(null); }} data-testid="loomwright-settings-wave-value">
-          <option value="on" title={WAVE_WORDS.on}>{WAVE_SHORT.on}</option>
-          <option value="off" title={WAVE_WORDS.off}>{WAVE_SHORT.off}</option>
+        <SelectField label={TITLE} value={shown} disabled={busy} onChange={(e) => { const next = e.target.value === "off" ? "off" : "on"; form.edit(next, next === wave.value); setSaid(null); }} data-testid="loomwright-settings-wave-value">
+          <option value="off">One PR for each lane</option>
+          <option value="on">One PR for the whole wave (default)</option>
         </SelectField>
       }
       actionShown={dirty || busy}
       action={
-        <Button variant="primary" loading={busy} disabled={!dirty} onClick={() => void save()} aria-label="Save wave PR setting" data-testid="loomwright-settings-wave-save">
+        <Button variant="primary" loading={busy} disabled={!dirty} onClick={() => void save()} aria-label={`Save ${TITLE}`} data-testid="loomwright-settings-wave-save">
           Save
         </Button>
       }
       about={waveAbout(wave.repo)}
     >
+      <OldRead testId="loomwright-settings-wave-old" polled={polled} />
       {wave.advisory === null ? null : <Note testId="loomwright-settings-wave-advisory">{`Loomwright: ${safe(wave.advisory)}`}</Note>}
       {said === null ? null : (
         <p className="loomwright-note" role="status" data-testid="loomwright-settings-wave-saved">

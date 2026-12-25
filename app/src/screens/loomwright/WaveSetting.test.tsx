@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { WaveModeView } from "../../api/contract";
 import { type FakeBridge, fakeBridge, ok } from "../../store/fake-bridge";
 import { refused } from "./test-fixtures";
-import { WAVE_SHORT, WAVE_WORDS, WaveSetting } from "./WaveSetting";
+import { WaveSetting, useWaveRead } from "./WaveSetting";
 
 afterEach(cleanup);
 
@@ -23,17 +23,19 @@ function kernel(first: WaveModeView): FakeBridge & { state: { wave: WaveModeView
   return fake;
 }
 
-const mount = (fake: FakeBridge) => render(<WaveSetting api={fake.bridge} workspace={5} pollMs={10_000} />);
+function Harness({ fake }: { readonly fake: FakeBridge }) {
+  return <WaveSetting api={fake.bridge} workspace={5} polled={useWaveRead(fake.bridge, 5, 10_000)} />;
+}
+const mount = (fake: FakeBridge) => render(<Harness fake={fake} />);
 
-describe("the wave PR switch", () => {
-  it("shows Loomwright's default as its default, and the consequence of off in the option", async () => {
+describe("PRs from lanes", () => {
+  it("shows Loomwright's default as its default, and what it does", async () => {
     mount(kernel(available("on", "default")));
-    // D139: the picker says On or Off; the status says what that does and where it comes from; About names the repo.
-    expect((await screen.findByTestId("loomwright-settings-wave-now")).textContent).toBe("The lanes of each wave are integrated into one wave PR. Loomwright's default.");
-    const pick = screen.getByTestId("loomwright-settings-wave-value") as HTMLSelectElement;
-    expect(Array.from(pick.options).map((o) => [o.textContent, o.title])).toEqual([
-      [WAVE_SHORT.on, WAVE_WORDS.on],
-      [WAVE_SHORT.off, "Off: each lane gets its own PR; no wave PR; more CI and review runs"],
+    expect((await screen.findByTestId("loomwright-settings-wave-now")).textContent).toBe("The lanes of a wave join into one PR, and you always merge that one. Loomwright's default.");
+    const pick = screen.getByRole("combobox", { name: "PRs from lanes" }) as HTMLSelectElement;
+    expect(Array.from(pick.options).map((o) => [o.value, o.textContent])).toEqual([
+      ["off", "One PR for each lane"],
+      ["on", "One PR for the whole wave (default)"],
     ]);
     expect(screen.getByTestId("loomwright-settings-wave").querySelector("[data-testid='loomwright-settings-repo']")?.textContent).toMatch(/for acme\/widgets/);
     expect((screen.getByTestId("loomwright-settings-wave-save") as HTMLButtonElement).disabled).toBe(true);
@@ -53,13 +55,13 @@ describe("the wave PR switch", () => {
     expect(fake.state.sent).toEqual([]);
     // The status shows what the pick does, and that it isn't saved; the consequence of off is in view before Save.
     expect(screen.getByTestId("loomwright-settings-wave-unsaved")).toBeTruthy();
-    expect(screen.getByTestId("loomwright-settings-wave-now").textContent).toBe("Each lane gets its own PR; no wave PR; more CI and review runs. Not saved yet.");
+    expect(screen.getByTestId("loomwright-settings-wave-now").textContent).toBe("Every lane opens its own PR. More checks and reviews run. Not saved yet. It counts for runs that start from now.");
     fireEvent.click(screen.getByTestId("loomwright-settings-wave-save"));
     await waitFor(() => expect(screen.getByTestId("loomwright-settings-wave").getAttribute("data-value")).toBe("off"));
     expect(fake.state.sent).toEqual([{ value: "off" }]);
-    expect(screen.getByTestId("loomwright-settings-wave-saved").textContent).toMatch(/Runs that start from now use it/);
+    expect(screen.getByTestId("loomwright-settings-wave-saved").textContent).toBe("Saved. It counts for runs that start from now.");
     expect(screen.getByTestId("loomwright-settings-wave-now").textContent).not.toMatch(/default/);
-    expect(screen.getByTestId("loomwright-settings-wave-now").textContent).toBe("Each lane gets its own PR; no wave PR; more CI and review runs. Set for this repo.");
+    expect(screen.getByTestId("loomwright-settings-wave-now").textContent).toBe("Every lane opens its own PR. More checks and reviews run. Set for this repo.");
   });
 
   it("shows Loomwright's refusal in words, and the value stays", async () => {
@@ -95,6 +97,15 @@ describe("the wave PR switch", () => {
 
   it("says it is reading while Loomwright's read runs", async () => {
     mount(kernel({ state: "reading", plugin_version: "18.23.0" }));
-    expect((await screen.findByTestId("loomwright-settings-wave-state")).textContent).toMatch(/Reading Loomwright's wave PR setting/);
+    expect((await screen.findByTestId("loomwright-settings-wave-state")).textContent).toMatch(/Reading this setting…/);
+  });
+
+  it("not read: says what Loomwright will do is not known, with no picker", async () => {
+    const fake = kernel(available("on", "default"));
+    fake.route("GET /loomwright/workspaces/:id/wave-mode", () => refused(500, "boom", "no"));
+    mount(fake);
+    await waitFor(() => expect(screen.getByTestId("loomwright-settings-wave-state").textContent).toContain("Can't read this setting. What Loomwright will do is not known here."));
+    expect(screen.queryByRole("combobox")).toBeNull();
+    expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
   });
 });

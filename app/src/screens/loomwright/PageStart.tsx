@@ -106,7 +106,7 @@ export function startFlagArgs(flags: StartFlagsText, parallelDefault: number | n
 
 /** D175: the Parallel hint, from what Loomwright says a run without --parallel takes here. */
 export function parallelHint(prefill: ParallelPrefill | null): string {
-  const lanes = `Lanes at once, ${PARALLEL_MIN} to ${PARALLEL_MAX}. Lanes push and open their own PRs; nothing merges.`;
+  const lanes = `Lanes at once, ${PARALLEL_MIN} to ${PARALLEL_MAX}. What happens to their PRs is set in Settings, under Merging and lanes.`;
   if (prefill?.state === "profile")
     return `${lanes} Filled from this project's default (${prefill.value}, in Settings); empty also runs ${prefill.value}. Tick One item at a time to run them in this checkout one by one.`;
   if (prefill?.state === "unreadable") return `${lanes} Studio couldn't read this project's default from Loomwright now; set a number, or tick One item at a time.`;
