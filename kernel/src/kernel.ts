@@ -44,6 +44,7 @@ import { PHASE1_RESERVED, mergeContributions } from "./features/contribution.js"
 import type { ContributedTool, FeatureContribution, MergedContributions } from "./features/contribution.js";
 import { SHIPPED_CONTRIBUTIONS } from "./features/index.js";
 import { loadCommandNeeds } from "./features/job-needs.js";
+import { emailTools } from "./integrations/email/tools.js";
 import { mcpProxyTools } from "./integrations/mcp/tools.js";
 import type { McpToolGrants } from "./integrations/mcp/tools.js";
 import { toolsForConnectors } from "./integrations/tool-filter.js";
@@ -333,13 +334,13 @@ export function mcpToolGrantsFor(dataDir: string): (agent: string | null) => Mcp
 
 /**
  * The MCP connector proxy tools `grants` names, built from `store`'s connector
- * rows (`mcpProxyTools`): the one proxy-list path, shared by the session's
+ * rows (`mcpProxyTools`), and its email tools (`emailTools`): the one proxy-list path, shared by the session's
  * listing (the `mcpServers` factory) and its policy (`mcpProxyToolsFor`).
  */
 function proxyToolsOf(store: Store, grants: McpToolGrants): readonly ContributedTool[] {
   // A proxy tool that can't be built (a name clash, a broken row) is not listed: a session lists fewer tools, never more.
   try {
-    return mcpProxyTools(store, grants);
+    return [...mcpProxyTools(store, grants), ...emailTools(store, grants)];
   } catch {
     return [];
   }

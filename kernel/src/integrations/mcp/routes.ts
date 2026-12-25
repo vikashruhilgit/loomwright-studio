@@ -5,7 +5,7 @@
 //   POST /connectors/mcp/:kind/connect/cancel   close it: {cancelled}
 //   POST /connectors/mcp/:kind/disconnect       delete the Keychain item, the row reads `disconnected`, every agent's grant of the kind is removed (D205): {connector, grants}
 //
-// `:kind` is `jira`, `clickup` or `slack`; anything else (GitHub has its own routes) is
+// `:kind` is `jira`, `clickup`, `slack` or `gmail`; anything else (GitHub has its own routes) is
 // 404 `unknown_kind`. Only connect takes a body, and only for a service the owner
 // brings their own client to (D212): `{client_id, client_secret}`, both or neither. No answer repeats them. The browser's return does not come
 // through these routes: it lands on the connect's own loopback listener
@@ -72,7 +72,7 @@ function failed(f: McpFailure): ContributedRouteResponse {
 /** The route's `:kind`, or the 404 answer when it is not an MCP kind. */
 function kindOf(req: ContributedRouteRequest): McpKind | ContributedRouteResponse {
   const kind = req.params["kind"];
-  if (!isMcpKind(kind)) return { status: 404, body: { error: "unknown_kind", message: "kind must be jira, clickup or slack" } };
+  if (!isMcpKind(kind)) return { status: 404, body: { error: "unknown_kind", message: "kind must be jira, clickup, slack or gmail" } };
   return kind;
 }
 

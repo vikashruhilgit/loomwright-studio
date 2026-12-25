@@ -1,6 +1,6 @@
 # Gmail connection: design notes
 
-**Status: approved by the owner on 2026-12-25, with its three choices ([D212](../../../decisions/D212.md)). The sign-in is built first ([MCP connectors](../../../architecture/mcp-connectors.md#the-owners-own-client-and-which-account-signed-in-d212)); nothing shows in the app yet.** The design, its three choices, the build order and the vendor sources are in one page: open [`email-connections.html`](../../mockups/email-connections.html) in a browser. The owner first asked for Gmail and Outlook, then confirmed on 2026-12-25 "It's only Gmail.", so Outlook is left out. This file holds only what a builder needs beyond it.
+**Status: approved by the owner on 2026-12-25, with its three choices ([D212](../../../decisions/D212.md)). The sign-in is built first ([MCP connectors](../../../architecture/mcp-connectors.md#the-owners-own-client-and-which-account-signed-in-d212)); search, read and drafts second ([Email](../../../architecture/mcp-connectors.md#email-d214), [D214](../../../decisions/D214.md)); nothing shows in the app yet.** The design, its three choices, the build order and the vendor sources are in one page: open [`email-connections.html`](../../mockups/email-connections.html) in a browser. The owner first asked for Gmail and Outlook, then confirmed on 2026-12-25 "It's only Gmail.", so Outlook is left out. This file holds only what a builder needs beyond it.
 
 ## Findings a builder needs
 

@@ -490,12 +490,15 @@ Each of these needs a probe of the real SDK or CLI, with the finding recorded.
 
 ### D212: Google's side of the Gmail sign-in (NEEDS VERIFICATION on the owner's own Gmail)
 
-The sign-in is tested only against the fake server. Nothing in the app reaches Google yet. The owner's first check, once the Gmail row is in, settles these:
+The sign-in and the email tools (D214) are tested only against the fake server. Nothing in the app reaches Google yet. The owner's first check, once the Gmail row is in, settles these:
 
 - [ ] Google's token answer to a personal desktop client carries a refresh token, and an `id_token` with the address when the sign-in asks for `openid email`.
 - [ ] It accepts the `resource` parameter and a loopback redirect on a random port.
 - [ ] The two narrow permissions (`gmail.messages.readonly`, `gmail.drafts`) can be asked for. Google's tool pages name them; its general list of Gmail permissions does not.
 - [ ] After the Mac sleeps for over an hour and wakes, the connection renews by itself, with no "needs you".
+- [ ] Search, reading a conversation, reading one email and saving a draft answer in the shapes Google's pages show (`kernel/src/integrations/email/gmail.ts` reads them).
+- [ ] Changing a draft works, and is refused after a file is attached to it in Gmail. That rests on `get_draft` refusing the `RAW` form of such a draft.
+- [ ] The largest read (48,000 bytes) reaches the agent whole, not as a file.
 
 ### D206: the button and the timed hold (NEEDS VERIFICATION on a real question card)
 

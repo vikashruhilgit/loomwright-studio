@@ -1,0 +1,71 @@
+// The Gmail connector's definition (D212, D214): Google's hosted MCP server,
+// reached with the owner's own client, and the kernel's email actions over it.
+//
+// Agents never get Google's tools. `planEmailActions` turns the server's list
+// into the kernel's own actions (`email_search`, `email_read`, `email_draft`),
+// each kept only when the server lists every tool it is carried out with, and
+// those are what the row stores and what the owner ticks. Anything else the
+// server offers (send, labels, trash, filters, forwarding) is not in
+// `EMAIL_ACTIONS`, so no tick, setting or agent can reach it. The tools a
+// session calls are `../email/tools.ts`; Google's calls and answer shapes are
+// `../email/gmail.ts`.
+//
+// Data only: the address, the permissions, what a client ID looks like and the
+// owner's words for each tick. The names, scopes and shapes were read from
+// Google's tool pages on 2026-12-25; that Google grants the two narrow scopes is
+// NEEDS VERIFICATION (`docs/OPEN_QUESTIONS.md`, D212).
+//
+// Imports: types only. `trackers.ts` and `tools.ts` import this file, so it must
+// import no value from either.
+import type { McpStoredTool } from "./rows.js";
+import type { McpPlan } from "./tools.js";
+import type { McpCapabilityDefinition } from "./trackers.js";
+
+/** Google's hosted Gmail MCP server (Streamable HTTP). */
+export const GMAIL_MCP_URL = "https://gmailmcp.googleapis.com/mcp/v1";
+
+/** What a sign-in asks for: who signed in, reading, and drafts. Neither can send: Google refuses a send under them. */
+export const GMAIL_SCOPES: readonly string[] = Object.freeze([
+  "openid",
+  "email",
+  "https://www.googleapis.com/auth/gmail.messages.readonly",
+  "https://www.googleapis.com/auth/gmail.drafts",
+]);
+
+/** A Google client's ID. */
+export const GOOGLE_CLIENT_ID = /^[0-9]{6,20}-[a-z0-9]{16,64}\.apps\.googleusercontent\.com$/;
+
+/** One thing the kernel does with email: the key of a grant, and the session's tool for it. */
+export interface EmailAction {
+  readonly action: string;
+  /** The kernel tool's name, without the `mcp__kernel__` prefix. */
+  readonly tool: string;
+  readonly read_only: boolean;
+  /** Google's tools it is carried out with: all of them must be listed. */
+  readonly needs: readonly string[];
+}
+
+/** Every email action, closed in code. */
+export const EMAIL_ACTIONS: readonly EmailAction[] = Object.freeze([
+  Object.freeze({ action: "email_search", tool: "kernel_email_search", read_only: true, needs: Object.freeze(["search_threads"]) }),
+  Object.freeze({ action: "email_read", tool: "kernel_email_read", read_only: true, needs: Object.freeze(["get_thread", "get_message"]) }),
+  Object.freeze({ action: "email_draft", tool: "kernel_email_draft", read_only: false, needs: Object.freeze(["create_draft", "update_draft", "get_draft"]) }),
+]);
+
+/** The two ticks, in the owner's words. */
+export const EMAIL_CAPABILITIES: readonly McpCapabilityDefinition[] = Object.freeze([
+  Object.freeze({ id: "read", label: "Search and read email", changes: false, tools: Object.freeze(["email_search", "email_read"]) }),
+  Object.freeze({ id: "draft", label: "Write drafts", changes: true, tools: Object.freeze(["email_draft"]) }),
+]);
+
+/**
+ * The email actions Google's raw `tools/list` entries can carry out. Google's
+ * own tools are left out on purpose, so they are not counted as dropped; an
+ * action the server cannot carry out is (`unnamed`, by the action's name).
+ */
+export function planEmailActions(raw: readonly unknown[]): McpPlan {
+  const listed = new Set(raw.map((t) => (typeof t === "object" && t !== null ? (t as { name?: unknown }).name : undefined)));
+  const missing = EMAIL_ACTIONS.filter((a) => !a.needs.every((n) => listed.has(n)));
+  const kept: McpStoredTool[] = EMAIL_ACTIONS.filter((a) => !missing.includes(a)).map((a) => ({ name: a.action, proxy: a.tool, read_only: a.read_only, description: "", schema: "{}" }));
+  return { kept, dropped: { unnamed: missing.length, too_long: 0, collision: 0, bad_schema: 0 }, dropped_names: missing.map((a) => a.action) };
+}

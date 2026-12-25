@@ -65,6 +65,7 @@ import type { McpCredential, McpOwnerClient } from "./credential.js";
 import { createMcpOAuth, refreshMcpTokens, McpRefreshError } from "./oauth.js";
 import type { McpConnectRefusal, McpGrant, McpOAuth, McpWindowOutcome } from "./oauth.js";
 import { mcpRoutes } from "./routes.js";
+import { GMAIL_MCP_URL, GMAIL_SCOPES, GOOGLE_CLIENT_ID } from "./gmail.js";
 import { isUsableMcpStatus, mcpRow, mcpRows, storedToolsOf } from "./rows.js";
 import type { McpKind, McpRow } from "./rows.js";
 import { planProxyTools } from "./tools.js";
@@ -125,6 +126,13 @@ export const MCP_SERVERS: Readonly<Partial<Record<McpKind, McpServerDefinition>>
     port: SLACK_CALLBACK_PORT,
     redirectHost: "localhost" as const,
     tokenTypes: Object.freeze(["bearer", "user"]),
+  }),
+  // D214: the owner's own Google client, and the mailbox's address on the row.
+  gmail: Object.freeze({
+    url: GMAIL_MCP_URL,
+    scope: GMAIL_SCOPES.join(" "),
+    ownerClient: Object.freeze({ idPattern: GOOGLE_CLIENT_ID }),
+    account: "id_token" as const,
   }),
 });
 

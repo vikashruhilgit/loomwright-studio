@@ -182,9 +182,10 @@ const ok = (body: unknown): McpTicketResult => ({ ok: true, text: JSON.stringify
 
 describe("the shipped definitions (AC11)", () => {
   it("MCP_SERVERS is exactly the Jira and ClickUp addresses, frozen", () => {
-    const { slack, ...trackers } = MCP_SERVERS;
+    const { slack, gmail, ...trackers } = MCP_SERVERS;
     expect(trackers).toEqual({ jira: { url: "https://mcp.atlassian.com/v1/mcp" }, clickup: { url: "https://mcp.clickup.com/mcp" } });
     expect(slack?.url).toBe("https://mcp.slack.com/mcp");
+    expect(gmail?.url).toBe("https://gmailmcp.googleapis.com/mcp/v1");
     expect(Object.isFrozen(MCP_SERVERS)).toBe(true);
     expect(Object.isFrozen(MCP_TRACKERS)).toBe(true);
     expect(TRACKER_KINDS.every((kind) => MCP_TRACKERS[kind].url === MCP_SERVERS[kind]?.url)).toBe(true);

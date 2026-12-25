@@ -15,6 +15,7 @@ The kernel provides the mechanism and the owner sets the policy (invariant 1). *
 | `client.ts` | `tools/list` and `tools/call` over Streamable HTTP with the bearer token, and the guarded `fetch` every remote call uses |
 | `routes.ts` | The three owner routes |
 | `slack.ts` | Slack's definition (D75, D76): the address, the fixed redirect port, the user scopes, the app manifest, the build's client ID and the pinned write list |
+| `gmail.ts` | Gmail's definition and the plan of the kernel's email actions (D214); the tools are in `../email/`. See [Email](#email-d214) |
 | `tools.ts` | The proxy-name plan (at connect) and `mcpProxyTools` (per session) |
 | `rows.ts`, `credential.ts` | The row's read side and the Keychain item's codec. Two small files so `tools.ts` and `connector.ts` read a row and an item without importing each other |
 
@@ -207,7 +208,7 @@ Slack is the first connector that is not a ticket source. It is an MCP kind (`sl
 
 ## The owner's own client, and which account signed in (D212)
 
-Google's server registers no client, and Studio can't ship one, so the owner makes one there. This is the mechanism; no shipped definition uses it yet (Gmail's comes with its tools).
+Google's server registers no client, and Studio can't ship one, so the owner makes one there. Gmail is the one shipped definition that uses it ([Email](#email-d214)).
 
 - **`ownerClient: {idPattern}`** on a definition says the service needs one. `POST /connectors/mcp/<kind>/connect` then takes `{client_id, client_secret}`, both or neither. They are trimmed and checked before anything else happens; a refusal names which one is wrong and never repeats it.
 - **Kept apart from the sign-in**, in the Keychain item `loomwright-studio-mcp-<kind>-client`, written once the window is open and before the owner is sent to the browser. So a sign-in they don't finish, or one that ended, doesn't lose a secret the service shows once. A connect without a body uses the kept one. Disconnect deletes both items.
@@ -216,6 +217,24 @@ Google's server registers no client, and Studio can't ship one, so the owner mak
 - **Another account changes nothing.** A connect that comes back as a different address than the row's is `account_changed`: the sign-in, the row and the kept client stay as they were. Disconnect first, which also clears the ticks (D205). The address is kept until then, even when a sign-in is lost.
 
 Tests: `kernel/test/integrations-mcp-owner-client.test.ts`, over the fake server with a definition of their own.
+
+## Email (D214)
+
+Gmail's server is Google's, but no agent is offered Google's tools. Code: `kernel/src/integrations/email/` (`tools.ts`: what a session calls; `gmail.ts`: the one file that knows Google's names and answers; `made-drafts.ts`) and `mcp/gmail.ts`. Tests: `kernel/test/integrations-email.test.ts`.
+
+| Action (the grant) | Session tool | Carried out with | The gate |
+|---|---|---|---|
+| `email_search` | `mcp__kernel__kernel_email_search` | `search_threads` | Ordinary |
+| `email_read` | `mcp__kernel__kernel_email_read` | `get_thread`, `get_message` | Ordinary |
+| `email_draft` | `mcp__kernel__kernel_email_draft` | `create_draft`, `update_draft`, `get_draft` | Outward (`email_draft`, category `mcp_write`), not held |
+
+- **At connect**, `planProxyTools` hands Gmail's list to `planEmailActions`. The row stores the kernel's actions, each only when the server lists every tool it needs. `granted_tools`, the ticks (`EMAIL_CAPABILITIES`) and the grant (`"gmail": ["email_search", "email_read"]`) all use those names.
+- **Permissions asked:** `openid email`, `gmail.messages.readonly` and `gmail.drafts`. Google refuses a send under them.
+- **`unheld`.** `classifyToolCall` marks a draft `outward` with `unheld: true`. `never`, draft mode and the dry run answer first, as for any outward call; only the hold is skipped. Any other `kernel_email_` name is a held `mcp_write`.
+- **What an agent reads** is JSON built from fields the kernel knows, inside one `<untrusted-data source="email:…">` wrapper, at most 48,000 bytes so the CLI doesn't move it to a file. Control, bidi and zero-width characters are dropped. The newest emails of a long conversation are kept first, and the ids of those left out are named.
+- **Drafts.** Plain text and plain addresses only. `email_drafts` (migration 53) holds the ids Studio made, per mailbox; a change to any other is `email_draft_not_studios`. Google's `update_draft` drops attachments and `get_draft` doesn't list them, but it answers the `RAW` form only for a draft without any, so a draft is changed only once that read works (`email_not_plain` otherwise).
+- **Failures** are fixed codes (`email_refused`, `email_unreadable`, `email_unauthorized`, …) with none of the server's words. A save whose answer was lost says the draft may exist, and tells the agent not to try again by itself.
+- **The session log** keeps none of it: [session output](session-output.md#rows).
 
 ## The proxy tools
 

@@ -237,12 +237,35 @@ function blockText(block: unknown): string {
  * server's text (untrusted: the caller wraps it as data).
  */
 export async function callMcpTool(serverUrl: string, accessToken: string, name: string, args: Record<string, unknown>, options: McpHttpOptions = {}): Promise<McpCallText> {
-  return withClient(serverUrl, accessToken, options, async (client) => {
-    const res = await client.request({ method: "tools/call", params: { name, arguments: args } }, CallAnswer, { timeout: options.timeoutMs ?? MCP_CALL_TIMEOUT_MS });
-    const parts = (res.content ?? []).map(blockText);
-    if (parts.length === 0 && res.structuredContent !== undefined) parts.push(JSON.stringify(res.structuredContent) ?? "");
-    const whole = parts.join("\n");
-    const truncated = whole.length > MCP_RESULT_MAX_CHARS;
-    return { text: truncated ? whole.slice(0, MCP_RESULT_MAX_CHARS) : whole, is_error: res.isError === true, truncated };
-  });
+  const res = await requestTool(serverUrl, accessToken, name, args, options);
+  const parts = (res.content ?? []).map(blockText);
+  if (parts.length === 0 && res.structuredContent !== undefined) parts.push(JSON.stringify(res.structuredContent) ?? "");
+  const whole = parts.join("\n");
+  const truncated = whole.length > MCP_RESULT_MAX_CHARS;
+  return { text: truncated ? whole.slice(0, MCP_RESULT_MAX_CHARS) : whole, is_error: res.isError === true, truncated };
+}
+
+/** The one `tools/call` request. */
+function requestTool(serverUrl: string, accessToken: string, name: string, args: Record<string, unknown>, options: McpHttpOptions): Promise<z.infer<typeof CallAnswer>> {
+  return withClient(serverUrl, accessToken, options, (client) =>
+    client.request({ method: "tools/call", params: { name, arguments: args } }, CallAnswer, { timeout: options.timeoutMs ?? MCP_CALL_TIMEOUT_MS }),
+  );
+}
+
+/**
+ * `callMcpTool` for a caller that reads the answer's fields: `data` is the
+ * answer's structured content, else its text parsed as JSON, else `undefined`.
+ * Untrusted and unchecked: the caller picks out what it knows.
+ */
+export async function callMcpToolData(serverUrl: string, accessToken: string, name: string, args: Record<string, unknown>, options: McpHttpOptions = {}): Promise<{ readonly data: unknown; readonly is_error: boolean }> {
+  const res = await requestTool(serverUrl, accessToken, name, args, options);
+  let data: unknown = res.structuredContent;
+  if (data === undefined) {
+    try {
+      data = JSON.parse((res.content ?? []).map(blockText).join("\n"));
+    } catch {
+      // Not JSON: `undefined`.
+    }
+  }
+  return { data, is_error: res.isError === true };
 }
