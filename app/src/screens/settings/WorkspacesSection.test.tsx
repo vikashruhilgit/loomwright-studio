@@ -507,7 +507,7 @@ describe("the states", () => {
 });
 
 describe("Loomwright readiness (lc-3 AC9)", () => {
-  it("a row with a cockpit readiness result shows 'N of M ready' as a link to that workspace's Setup tab", async () => {
+  it("a row with a cockpit readiness result shows 'N of M ready' as a link to that workspace's Setup checks section", async () => {
     const kernel = createKernel([ws(1, `${HOME}/code/a`, "o/r"), ws(2, `${HOME}/code/b`, "o/r")]);
     const checks = (ready: number, total: number) => Array.from({ length: total }, (_, i) => ({ id: `c${i}`, state: i < ready ? "ok" : "missing", evidence: "", fix: null }));
     const readiness = (id: number, result: boolean) => ({ running: false, result: result ? { workspace_id: id, path: "", started_at: "", finished_at: "", checks: checks(5, 8) } : null });

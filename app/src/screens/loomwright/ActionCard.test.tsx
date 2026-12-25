@@ -85,7 +85,7 @@ describe("what a card shows", () => {
     const el = card(fake, entry("janitor", { effect: "local-write", forced_manual: "policy_blocked", handled_by: "janitor-act" }));
     const c = within(el);
     expect(c.getByTestId("loomwright-forced").textContent).toBe(
-      "Studio runs janitor's report itself and clears the rows you pick on the Cleanup tab, through Loomwright's janitor-act action. Its own session would need scripts the safety kernel never admits.",
+      "Studio runs janitor's report itself and clears the rows you pick under Cleanup in Settings, through Loomwright's janitor-act action. Its own session would need scripts the safety kernel never admits.",
     );
     expect(c.queryByTestId("loomwright-run")).toBeNull();
     fireEvent.click(c.getByTestId("loomwright-open-tab"));

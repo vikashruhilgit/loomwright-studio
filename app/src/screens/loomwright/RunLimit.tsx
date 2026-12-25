@@ -1,6 +1,6 @@
 // D55's run limit ("Runs at once"), on the Loomwright overview beside "Watch this machine". It is one machine setting
 // (`<dataDir>/config/run-limit.json`), not a project's, so it lives with the other machine-wide control and not in any
-// project's Run settings tab (owner, 2026-12-13: "if its accross all project then why its in a project?"). Each
+// project's Settings tab (owner, 2026-12-13: "if its accross all project then why its in a project?"). Each
 // project's Queue tab shows the value read-only and links here (`RUN_LIMIT_LINK`). The write is the owner route
 // `PUT /automate/run-queue/limit` (refused to a kernel-started session); unset is one run at a time; the range is 1 to
 // `RUN_LIMIT_MAX`. Every kernel string renders as React text only.

@@ -148,7 +148,7 @@ export function answeredByWords(by: AnsweredBy): string {
   switch (by.role) {
     case "owner":
       // D120: the owner's standing answer chose it, not a click on this card.
-      return by.standing === undefined ? "you" : `your standing answer (#${by.standing}; undo it in the project's Run settings)`;
+      return by.standing === undefined ? "you" : `your standing answer (#${by.standing}; undo it in the project's Settings)`;
     case "manager":
       return `Manager${by.mode === "auto" ? " (auto mode)" : by.mode === "allowed_kinds" ? " (allowed kinds)" : ""}${by.agent === null ? "" : `, ${printable(by.agent)}`}`;
     case "agent":

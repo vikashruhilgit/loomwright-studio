@@ -1,5 +1,5 @@
 // D197: an agent's saved effort, applied to its sessions. The Agent SDK's `effort` option, probed on 0.3.284
-// (docs/evidence/p24-effort-option.md): the level reaches the request on a start and on a resume (a resume given none
+// (docs/evidence/p25-effort-option.md): the level reaches the request on a start and on a resume (a resume given none
 // goes back to the model's default); a level the model doesn't take is lowered or dropped by the CLI without a word; a
 // word that is no level is ignored with a line on stderr; and an inherited CLAUDE_CODE_EFFORT_LEVEL beats the option.
 // So the kernel decides here what to send, and says what it did not send in the session's `session_effort` event.

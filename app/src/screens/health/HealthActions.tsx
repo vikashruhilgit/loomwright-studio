@@ -5,7 +5,7 @@
 //   card naming the process; nothing is signalled until the owner approves that card in Approvals, and the kernel
 //   re-checks again before it signals.
 // - The Optimise list is facts with who may act: leftovers point at their row's Kill, storage rows are measured only on
-//   the owner's press, and a row Studio can't clear says so. A Loomwright row links to the project's Cleanup tab, where
+//   the owner's press, and a row Studio can't clear says so. A Loomwright row links to Cleanup in the project's Settings, where
 //   janitor's guarded helper clears what the owner ticks.
 // - Hold and Release call Loomwright's automate-hold.sh through the kernel (`POST /health/hold`), shown only when the
 //   active Loomwright has it.
@@ -153,7 +153,7 @@ export function Optimise({ api, reading, home }: { readonly api: StudioBridge; r
                 <td>
                   <span className="health-owner">{storageActionText(r.action)}</span>
                   <span className="health-detail">{r.why}</span>
-                  {r.action === "janitor" ? <a href={cleanupLink(r.workspace_id)}>Open the Cleanup tab</a> : null}
+                  {r.action === "janitor" ? <a href={cleanupLink(r.workspace_id)}>Open Cleanup</a> : null}
                 </td>
               </tr>
             ))}

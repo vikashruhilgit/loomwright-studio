@@ -19,7 +19,7 @@
 //   pending card for the same identity) instead of holding one of its own, and that part's due work signals after the
 //   owner's yes. Its identity is the reading's `started_at` and `cmd_hash`, not `lstart`. Until it lands on main and the
 //   cockpit registers it as the `kill` executor, the call is refused `not_available` and nothing is held.
-// - `cleanup`: one janitor row through the cockpit's own `janitor-act` action (the Cleanup tab's path), which re-reads
+// - `cleanup`: one janitor row through the cockpit's own `janitor-act` action (the Cleanup section's path), which re-reads
 //   janitor, refuses a force-unlock row, and in the owner's Ask mode holds its own card, as D70 says.
 //
 // An automatic hold or release never comes from here: only the owner's rule, through Loomwright's `automate-hold.sh tick`.

@@ -127,7 +127,7 @@ function killOffer(owner: ProcessOwner, sessionOnChain: boolean): KillOffer {
     case "studio":
       return { offered: false, why: studioKillWhy(owner.part) };
     case "loomwright":
-      return { offered: false, why: "Loomwright's: stop it through Loomwright (Cleanup tab, or lane-remove --stop for a lane)." };
+      return { offered: false, why: "Loomwright's: stop it through Loomwright (Cleanup in the project's Settings, or lane-remove --stop for a lane)." };
     case "other":
       return { offered: false, why: "Not Studio's or Loomwright's: report only. Close it in its own app or in Activity Monitor." };
     case "lane":

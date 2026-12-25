@@ -236,10 +236,16 @@ export interface ToolPolicy {
   readonly runWakeNote?: string;
   /**
    * D96: a project Manager's wake reads only inside these roots and repos (`./read-scope.ts`), and lists the kernel's
-   * GitHub read tools for those repos. Set only by the brain handler for a Manager wake (`managerReadScope`), never by
-   * a charter, a settings file or another session.
+   * GitHub read tools for those repos. Set only by the brain handler for a Manager wake (`managerReadScope`) and by the
+   * check of a question card (D199, `projectReadScope`), never by a charter or a settings file.
    */
   readonly readScope?: ReadScope;
+  /**
+   * D199: the session is offered only the tools `allowedTools` names, built-in and kernel alike, instead of every tool
+   * with the gate refusing the rest. Set only by the check of a question card (`../loomwright/card-check.ts`). The gate
+   * still decides every call; this only narrows what the session is told it has (`docs/evidence/p24-only-listed-tools.md`).
+   */
+  readonly onlyAllowedTools?: true;
   /**
    * The exact absolute paths `bash <path>` may run (`matchLoomwrightScript`,
    * `loomwright-scripts.ts`): `loomwrightScripts` under the install the
@@ -964,6 +970,8 @@ export interface McpServersContext {
   readonly sessionId: number;
   readonly agent: string | null;
   readonly task: number | null;
+  /** D199: the only tools to offer, by session name, for a session whose policy says `onlyAllowedTools`. Absent: no narrowing. */
+  readonly only?: readonly string[];
   /** The session's connector grants (`ToolPolicy.connectors`): the factory offers a `requiresConnector` tool only for these. */
   readonly connectors: readonly ConnectorKind[];
 }

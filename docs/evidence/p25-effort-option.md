@@ -1,8 +1,8 @@
-# Probe 24: the Agent SDK's `effort` option (D197)
+# Probe 25: the Agent SDK's `effort` option (D197)
 
 **Question.** What does `effort` do to the request a kernel session sends: on a start, on a resume, for a level the model doesn't take, for a word that is no level, and when the environment sets one too?
 
-**Run.** 2026-12-24, SDK 0.3.284 (the pinned one, with its bundled CLI), [`probes/p24-effort-option.mjs`](../../probes/p24-effort-option.mjs), under `env -i`, isolated like a kernel session (`settingSources: []`). The CLI talks to a stub Messages API on 127.0.0.1 with a fake key, and the probe reads `output_config.effort` in the request bodies: what is sent, at no cost. The Stop hook's `effort.level` agreed with the request in every case.
+**Run.** 2026-12-24, SDK 0.3.284 (the pinned one, with its bundled CLI), [`probes/p25-effort-option.mjs`](../../probes/p25-effort-option.mjs), under `env -i`, isolated like a kernel session (`settingSources: []`). The CLI talks to a stub Messages API on 127.0.0.1 with a fake key, and the probe reads `output_config.effort` in the request bodies: what is sent, at no cost. The Stop hook's `effort.level` agreed with the request in every case.
 
 | Model | No option | low | medium | high | xhigh | max |
 |---|---|---|---|---|---|---|

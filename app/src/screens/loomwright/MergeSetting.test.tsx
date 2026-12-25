@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// D119: the project's one merge setting in Run settings, Loomwright's `merge` key. It shows Loomwright's value (its
+// D119: the project's one merge setting in Merging and lanes, Loomwright's `merge` key. It shows Loomwright's value (its
 // default said as such), names the three choices in the owner's words, saves only on the owner's Save through
 // `PUT …/merge-mode`, shows Loomwright's refusal in words, and on an install that doesn't answer the key shows why and
 // no control. Before D119 the section was a placeholder ("not set up in Studio yet; merge PRs by hand").

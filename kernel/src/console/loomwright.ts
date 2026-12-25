@@ -716,8 +716,8 @@ const startRoute = withEngine(async (engine, req) => {
   const id = idParam(req.params.id);
   if (id === undefined) return notFound("saved workspace", req.params.id);
   const body = req.body ?? {};
-  if (typeof body !== "object" || body === null || Array.isArray(body)) return refusal("invalid_input", "the body must be a JSON object {args?, input?}");
-  const { args, input } = body as { args?: unknown; input?: unknown };
+  if (typeof body !== "object" || body === null || Array.isArray(body)) return refusal("invalid_input", "the body must be a JSON object {args?, input?, items?}");
+  const { args, input, items } = body as { args?: unknown; input?: unknown; items?: unknown };
   const started = await startCockpitAction(engine.actions, {
     workspaceId: id,
     action: req.params.action ?? "",
@@ -727,6 +727,7 @@ const startRoute = withEngine(async (engine, req) => {
     ownerJoin: req.caller !== undefined && req.caller.client !== "session",
     ...(args === undefined ? {} : { args: args as readonly string[] }),
     ...(input === undefined ? {} : { input: input as Readonly<Record<string, string>> }),
+    ...(items === undefined ? {} : { items }),
   });
   if (!started.ok) {
     if (started.error === "workspace_unknown") return notFound("saved workspace", req.params.id);

@@ -45,12 +45,16 @@ jobs:
           merge gate, optional integrations, API-key-first auth with no claude.ai login,
           branding ("Wright, powered by Claude", never "Claude Code"), memory as
           inspectable files, no role presets and token (not dollar) limits.
-        - docs/DECISIONS.md is settled: a PR that contradicts a decision must add a new
-          numbered decision superseding it, never silently edit or ignore one.
+        - The decisions are settled. Each is its own file, docs/decisions/D<n>.md;
+          docs/DECISIONS.md says how to add one. A PR that contradicts a decision must
+          add a new numbered decision superseding it, never silently edit or ignore one.
+          An amendment is a line in the NEW file ("- Amends D135: ..."), so an older
+          file that does not mention it is not a finding. To see what later changed
+          D135, Grep docs/decisions for "D135".
         - docs/OPEN_QUESTIONS.md lists claims marked NEEDS VERIFICATION. Code that builds
           on one without a recorded probe is a finding.
         - Until phase 1 lands the repo is docs and design (docs/, docs/design/). Review
-          docs for contradictions between files (VISION, DECISIONS, ARCHITECTURE, UI,
+          docs for contradictions between files (VISION, decisions/, ARCHITECTURE, UI,
           ROADMAP, DESIGN) and for count/version/path drift.
 
         Please review this pull request for:

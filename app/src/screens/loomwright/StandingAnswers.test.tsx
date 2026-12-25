@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// D120: the Run settings list of the project's standing answers. Live ones first with what each answers, how often it
+// D120: the Manager and questions list of the project's standing answers. Live ones first with what each answers, how often it
 // has, and Undo (one owner route); undone or replaced ones kept below for the record; a refusal is shown in words.
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
@@ -12,7 +12,7 @@ afterEach(cleanup);
 
 const row = (over: Partial<StandingAnswer> = {}): StandingAnswer => ({ id: 3, workspace_id: 5, playbook: null, kind: "LP-SAVE-NOTE", answer: "Save and exit", from_approval: 197, set_at: "2026-12-17T10:00:00.000Z", revoked_at: null, revoked_by: null, applied: 2, last_applied_at: "2026-12-17T12:00:00.000Z", ...over });
 
-describe("StandingAnswers (Run settings)", () => {
+describe("StandingAnswers (Manager and questions)", () => {
   it("lists live answers, undoes one with one POST, and keeps the undone one below", async () => {
     const fake = fakeBridge();
     let rows = [row(), row({ id: 1, kind: "LP-SCOPE", answer: "Extend Touches", revoked_at: "2026-12-16T09:00:00.000Z", revoked_by: "replaced" })];

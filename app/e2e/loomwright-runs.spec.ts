@@ -9,7 +9,8 @@ import { expect, test } from "@playwright/test";
 import type { ElectronApplication, Page, TestInfo } from "@playwright/test";
 import { launchApp } from "./electron-harness";
 import { startFixtureKernel } from "./fixture-kernel";
-import type { FixtureKernel } from "./fixture-kernel";
+import type { FixtureAnswer, FixtureKernel, FixtureRequest } from "./fixture-kernel";
+import type { LoomwrightActionStartBody } from "../src/api/contract";
 import { LIVE_RUN, PARKED_RUN, PLAN_INSIDE, PLAN_READY, boardOf, finishedRuns, idle, liveScene, longScene, parkedPaused, parkedRun, readyPlan, runsRoutes } from "./fixtures/runs";
 import type { RunsScene } from "./fixtures/runs";
 
@@ -25,8 +26,8 @@ test.afterEach(async () => {
   expect(pageErrors.splice(0), "the window logged no uncaught page errors").toEqual([]);
 });
 
-async function open(scene: RunsScene, hash = "#/loomwright/1/runs"): Promise<Page> {
-  fixture = await startFixtureKernel({ routes: runsRoutes(scene) as never });
+async function open(scene: RunsScene, hash = "#/loomwright/1/runs", routes: object = runsRoutes(scene)): Promise<Page> {
+  fixture = await startFixtureKernel({ routes: routes as never });
   app = await launchApp(fixture.env);
   const page = await app.firstWindow();
   page.on("pageerror", (error) => pageErrors.push(error.message));
@@ -118,6 +119,70 @@ test("a live parallel run shows once, with its plan, its lanes at work and what 
   await shots(page, "live", testInfo);
 });
 
+/** The kernel's page starts: what was sent, and what each answers. A start's items then stand where the kernel put them. */
+function starts(scene: RunsScene, outcome: string, after: (items: readonly string[]) => void) {
+  const sent: LoomwrightActionStartBody[] = [];
+  const route = (req: FixtureRequest): FixtureAnswer => {
+    const body = req.body as LoomwrightActionStartBody;
+    sent.push(body);
+    after(body.items ?? []);
+    return { status: 200, body: { mode: "auto", step: null, deduped: false, run: { id: 9, workspace_id: 1, action: "automate", args: null, status: "done", started_by: "owner", mode: "auto", approval_id: null, session_id: null, outcome, started_at: "2026-12-24T10:00:00.000Z", ended_at: "2026-12-24T10:00:01.000Z" } } };
+  };
+  return { sent, routes: { ...runsRoutes(scene), "POST /loomwright/workspaces/:id/actions/:action/start": route } };
+}
+
+const tick = (page: Page, name: string) => page.getByTestId("lw-req-ready").getByRole("checkbox", { name });
+
+test("D194: ticked items join the run that is going, and the page says what its limit leaves room for", async ({}, testInfo) => {
+  const scene = liveScene();
+  const s = starts(scene, "added: Added 2 items to the running run; they start as lanes free up.", (items) => {
+    scene.runs = scene.runs.map((r) => (r.kind === "run" && r.run_id === LIVE_RUN ? { ...r, items: [...r.items, ...items.map((path) => ({ path, check: "open" as const, pr: null }))] as never } : r));
+  });
+  const page = await open(scene, undefined, s.routes);
+  await page.getByRole("link", { name: "Choose items in docs" }).click();
+  await tick(page, "Every item in docs").check();
+  const dock = page.getByTestId("lw-req-dock");
+  await expect(dock).toBeInViewport();
+  await expect(dock.getByTestId("lw-req-dock-words")).toContainText("The run's limit is 14 items, which leaves room for 3");
+  // What the running run won't take has no tick, only its reason.
+  await expect(page.getByTestId("lw-req-blocked").getByRole("checkbox")).toHaveCount(0);
+  await reqShots(page, "ticked", testInfo);
+  const before = await page.getByTestId("lw-req-ready").getByTestId("lw-req-file").count();
+  await dock.getByRole("button", { name: "Add to the current run" }).click();
+  await expect(page.getByTestId("lw-req-dock-outcome")).toContainText("Added 2 items to the running run");
+  expect(s.sent).toHaveLength(1);
+  expect(s.sent[0]?.args).toEqual([]);
+  const items = s.sent[0]?.items ?? [];
+  await expect(page.getByTestId("lw-req-ready").getByTestId("lw-req-file")).toHaveCount(before - items.length);
+  await reqShots(page, "added", testInfo);
+});
+
+test("D194: with no run going the same ticks start one, which then waits in the queue on both tabs", async ({}, testInfo) => {
+  const scene = liveScene({ runs: finishedRuns(20), paused: [], lanes: [], approvals: [], running: idle });
+  const s = starts(scene, "queued: run queue 7, lw-manager's run", (items) => {
+    scene.waiting = items.map((path) => ({ path, queue_id: 7 }));
+  });
+  const page = await open(scene, undefined, s.routes);
+  await page.getByRole("link", { name: "Choose items in docs" }).click();
+  await tick(page, "Every item in docs").check();
+  const dock = page.getByTestId("lw-req-dock");
+  await dock.getByTestId("lw-req-dock-options").click();
+  await expect(dock.getByTestId("lw-req-dock-words")).toContainText("A new run works");
+  await reqShots(page, "new-run", testInfo);
+  await dock.getByRole("button", { name: "Start a run" }).click();
+  const n = s.sent[0]?.items?.length ?? 0;
+  expect(n).toBeGreaterThan(0);
+  await expect(page.getByTestId("lw-req-queued").getByTestId("lw-req-file")).toHaveCount(n);
+  await expect(page.getByTestId("lw-req-queued").getByRole("checkbox")).toHaveCount(0);
+  await page.evaluate(() => {
+    window.location.hash = "#/loomwright/1/runs";
+  });
+  await expect(page.getByTestId("loomwright-runs-queued").getByRole("heading", { level: 3 })).toHaveText(`Waiting to start ${n}`);
+  // The plan that names the same items no longer offers to run them a second time.
+  await expect(page.locator(`[data-testid="loomwright-plan"][data-plan="${PLAN_READY}"]`)).toHaveCount(0);
+  await shots(page, "waiting", testInfo);
+});
+
 test("Requirements and Runs show the same items: every count matches, and Choose items opens the folder there", async ({}, testInfo) => {
   const page = await open(liveScene());
   await expect.poll(() => chips(page)).toContain("Ready to start 5");
@@ -131,7 +196,7 @@ test("Requirements and Runs show the same items: every count matches, and Choose
   await expect(page.getByTestId("lw-req-filter").getByRole("button")).toHaveText(["To do 12", "Drafts to decide 3", "Parked 0", "Done and abandoned 9", "Plans and notes 8"]);
   const built = page.locator('[data-testid="lw-req-file"][data-built="named"]');
   await expect(built).toHaveCount(1);
-  await expect(built).toContainText("PR 398 is merged and says it builds this. Run /backlog --verify in Loomwright to be sure before you start it.");
+  await expect(built).toContainText("PR 398 is merged and says it builds this, so a run may find nothing left to do.");
   await reqShots(page, "todo", testInfo);
   await page.getByTestId("lw-req-filter-drafts").click();
   await reqShots(page, "drafts", testInfo);
