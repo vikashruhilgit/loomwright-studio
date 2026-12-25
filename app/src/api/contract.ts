@@ -2927,6 +2927,19 @@ export interface LaneDetail {
   readonly end?: LaneEnd | null;
   /** D184: set only for a lane that was put off, not lost; absent from an older kernel. */
   readonly put_off?: LanePutOff | null;
+  /** The owner's Stop on this lane, running now or why nothing runs it; absent from an older kernel. */
+  readonly owner_stop?: LaneOwnerStop | null;
+}
+
+/**
+ * The owner's Stop on one lane (`ownerStopOf` in `kernel/src/loomwright/lane-page.ts`): the kernel is carrying it out
+ * since `at`, or it is why nothing runs the lane. It holds nothing: the run's coordinator may start the lane again.
+ */
+export interface LaneOwnerStop {
+  readonly state: "stopping" | "stopped";
+  readonly at: string;
+  /** What Loomwright said (data). */
+  readonly detail: string;
 }
 
 /**

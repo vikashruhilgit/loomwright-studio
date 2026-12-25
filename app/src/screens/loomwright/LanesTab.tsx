@@ -87,15 +87,6 @@ const KERNEL_STATE: Readonly<Record<string, { readonly words: string; readonly t
   stopped: { words: "stopped", tone: "parked" },
 });
 
-/** A lane-stop outcome in words. */
-const STOP_OUTCOME: Readonly<Record<string, string>> = Object.freeze({
-  removed: "Loomwright stopped and removed it",
-  stopped: "it stopped; Loomwright kept its work, so it can be continued",
-  term_sent: "asked to stop; it still runs",
-  not_running: "it was not running",
-  failed: "it could not be stopped",
-});
-
 /** The CI word of the kernel's PR tracker. */
 const CI_WORDS: Readonly<Record<string, string>> = Object.freeze({ green: "passing", pending: "running", failing: "failing", none: "no checks" });
 
@@ -106,7 +97,29 @@ const STEP_MARK: Readonly<Record<string, string>> = Object.freeze({ done: "✓",
  * D123: whether Loomwright reads the lane stalled: its process is gone and its work is kept (`stalled`, or `died`). The
  * kernel's own word for it is "stopped", so the badge says stalled instead, with Loomwright's reason and Continue.
  */
-export const laneStalled = (lane: Pick<LaneDetail, "state">): boolean => lane.state === "stalled" || lane.state === "died";
+export const laneStalled = (lane: Pick<LaneDetail, "state" | "owner_stop">): boolean => lane.owner_stop == null && (lane.state === "stalled" || lane.state === "died");
+
+/** Whether nothing runs the lane because the owner stopped it: it asks nothing of them, and never reads stalled. */
+const stoppedByOwner = (lane: Pick<LaneDetail, "owner_stop">): boolean => lane.owner_stop?.state === "stopped";
+
+/** A lane's state block, right under its head: what is happening and what the owner can do. */
+function LaneNow({ tone, children, ...rest }: { readonly tone?: "attention"; readonly children: ReactNode; readonly "data-testid"?: string }) {
+  return (
+    <div className="lanes-state" data-tone={tone} {...rest}>
+      {children}
+    </div>
+  );
+}
+
+/** What the owner rarely needs (Loomwright's own words, the guard-off relaunch), folded in a state block. */
+function LaneMore({ children }: { readonly children: ReactNode }) {
+  return (
+    <details className="lanes-more">
+      <summary>Details</summary>
+      <div className="lanes-more-body">{children}</div>
+    </details>
+  );
+}
 
 /** D123: what Continue said, by the kernel's answer. */
 function continueSaid(lane: string, reply: Reply<LaneContinueResponse>): { readonly text: string; readonly problem: boolean } {
@@ -122,9 +135,10 @@ function continueSaid(lane: string, reply: Reply<LaneContinueResponse>): { reado
 /**
  * D123: Continue on a stalled lane: one click, no confirm (it only wakes the run's coordinator, which Loomwright drives).
  * Off, with the kernel's reason, while something will move the run anyway (a coordinator working, a resume queued, a
- * kernel step running). The kernel checks again and refuses a second wake.
+ * kernel step running). The kernel checks again and refuses a second wake. `quiet`: on a lane the owner stopped
+ * themselves it is offered, never pressed on them.
  */
-export function ContinueLane({ api, workspace, parentRunId, lane, state, onContinued }: { readonly api: TabProps["api"]; readonly workspace: number; readonly parentRunId: string; readonly lane: string; readonly state: LaneContinueState; readonly onContinued: () => void }) {
+export function ContinueLane({ api, workspace, parentRunId, lane, state, onContinued, quiet = false }: { readonly quiet?: boolean; readonly api: TabProps["api"]; readonly workspace: number; readonly parentRunId: string; readonly lane: string; readonly state: LaneContinueState; readonly onContinued: () => void }) {
   const [busy, setBusy] = useState(false);
   const [said, setSaid] = useState<{ readonly text: string; readonly problem: boolean } | null>(null);
   const go = async (): Promise<void> => {
@@ -137,7 +151,7 @@ export function ContinueLane({ api, workspace, parentRunId, lane, state, onConti
   const coming = state.state === "coming";
   return (
     <span className="lanes-continue" data-testid="lanes-continue" data-state={state.state}>
-      <Button size="row" variant="primary" loading={busy} disabled={busy || coming || (said !== null && !said.problem)} onClick={() => void go()} data-testid="lanes-continue-button">
+      <Button size="row" variant={quiet ? "secondary" : "primary"} loading={busy} disabled={busy || coming || (said !== null && !said.problem)} onClick={() => void go()} data-testid="lanes-continue-button">
         {`Continue ${safe(lane)}`}
       </Button>
       {said !== null ? (
@@ -146,7 +160,7 @@ export function ContinueLane({ api, workspace, parentRunId, lane, state, onConti
         </span>
       ) : coming && state.why !== null ? (
         <span className="loomwright-quiet" data-testid="lanes-continue-why">
-          {safe(state.why)}
+          {quiet ? "Off while the run is busy." : safe(state.why)}
         </span>
       ) : null}
     </span>
@@ -186,10 +200,11 @@ export function laneCompleted(lane: Pick<LaneDetail, "kernel_state" | "state" | 
 const ms = (iso: string | null): number => (iso === null ? Number.NaN : new Date(iso).getTime());
 
 /** The lane's elapsed time: start to end, or to now while it is in flight. */
-export function laneElapsed(lane: Pick<LaneDetail, "started_at" | "ended_at" | "kernel_state" | "holds">, now: number): string {
+export function laneElapsed(lane: Pick<LaneDetail, "started_at" | "ended_at" | "kernel_state" | "holds" | "owner_stop">, now: number): string {
   const start = ms(lane.started_at);
   if (!Number.isFinite(start)) return "—";
   let end = ms(lane.ended_at);
+  if (!Number.isFinite(end) && lane.owner_stop?.state === "stopped") end = ms(lane.owner_stop.at);
   if (!Number.isFinite(end)) {
     const live = lane.kernel_state === "running" || lane.kernel_state === "awaiting_input" || lane.kernel_state === "resuming";
     if (!live) return "—";
@@ -354,18 +369,43 @@ function useNow(on: boolean): number {
   return now;
 }
 
-function StepStrip({ lane }: { readonly lane: LaneDetail }) {
+/** The step strip. `idle`: nothing runs the lane, so the step it was on is not shown as going on. */
+function StepStrip({ lane, idle }: { readonly lane: LaneDetail; readonly idle: boolean }) {
   if (lane.steps.length === 0) return <p className="loomwright-quiet" data-testid="lanes-steps-none">Loomwright reports no steps for this lane yet.</p>;
   return (
     <ol className="lanes-steps" aria-label={`Steps of ${safe(lane.lane)}`} data-testid="lanes-steps">
-      {lane.steps.map((s) => (
-        <li key={s.id === "" ? s.name : s.id} className="lanes-step" data-state={s.state} data-testid="lanes-step" title={s.started_at === null ? safe(s.state) : `${safe(s.state)} since ${timeText(s.started_at)}`}>
-          <span aria-hidden="true">{STEP_MARK[s.state] ?? "·"}</span> {safe(s.name)}
-          <span className="lanes-visually-hidden">{` (${safe(s.state)})`}</span>
-        </li>
-      ))}
+      {lane.steps.map((s) => {
+        const halted = idle && s.state === "active";
+        const words = halted ? "not finished" : safe(s.state);
+        return (
+          <li key={s.id === "" ? s.name : s.id} className="lanes-step" data-state={halted ? "pending" : s.state} data-testid="lanes-step" title={s.started_at === null ? words : `${words}${halted ? ", started" : " since"} ${timeText(s.started_at)}`}>
+            <span aria-hidden="true">{STEP_MARK[halted ? "pending" : s.state] ?? "·"}</span> {safe(s.name)}
+            <span className="lanes-visually-hidden">{` (${words})`}</span>
+          </li>
+        );
+      })}
     </ol>
   );
+}
+
+/** A tool call in the owner's words; a tool Studio has no words for is named. */
+const TOOL_WORDS: Readonly<Record<string, string>> = Object.freeze({
+  Bash: "Ran a command",
+  Read: "Read a file",
+  Edit: "Changed a file",
+  Write: "Wrote a file",
+  Grep: "Searched the files",
+  Glob: "Searched the files",
+  Agent: "Started a helper",
+  Task: "Started a helper",
+  Skill: "Used a skill",
+});
+
+/** One progress line's words. Pure. */
+export function progressText(l: Pick<LaneLogLine, "kind" | "tool" | "text">): string {
+  if (l.kind !== "tool") return safe(l.text);
+  const did = TOOL_WORDS[l.tool ?? ""] ?? (l.tool === null ? "Used a tool" : `Used ${safe(l.tool)}`);
+  return l.text === "" ? did : `${did}: ${safe(l.text)}`;
 }
 
 function ProgressLines({ lines }: { readonly lines: readonly LaneLogLine[] }) {
@@ -374,53 +414,136 @@ function ProgressLines({ lines }: { readonly lines: readonly LaneLogLine[] }) {
     <ol className="lanes-progress" aria-label="Recent progress" data-testid="lanes-progress">
       {lines.map((l, i) => (
         <li key={`${i}:${l.at ?? ""}`} className="lanes-progress-line" data-kind={l.kind}>
-          {l.at === null ? null : <span className="loomwright-quiet">{`${timeText(l.at)} `}</span>}
-          {l.kind === "tool" ? <span className="loomwright-mono">{`${safe(l.tool ?? "tool")} `}</span> : null}
-          {safe(l.text)}
+          <span className="lanes-progress-at">{l.at === null ? "" : `${timeText(l.at)} `}</span>
+          <span>{progressText(l)}</span>
         </li>
       ))}
     </ol>
   );
 }
 
-/** Stop on one lane: asks first, then the kernel's `stopLane`; shows the outcome. */
-function StopLane({ api, workspace, parentRunId, lane, onStopped }: { readonly api: TabProps["api"]; readonly workspace: number; readonly parentRunId: string; readonly lane: string; readonly onStopped: () => void }) {
+/** What a Stop came to. `again`: the lane may still run, so Stop is offered once more. `detail` is Loomwright's (data). */
+interface StopSaid {
+  readonly lead: string;
+  readonly rest: string;
+  readonly problem: boolean;
+  readonly again: boolean;
+  readonly detail: string;
+  /** The lane is gone from the run: what it says stays true when the lane reads finished. */
+  readonly closed: boolean;
+}
+
+/** What the kernel's answer to a Stop means for the owner. Pure. */
+export function stopSaid(lane: string, reply: Reply<LaneStopResponse>): StopSaid {
+  const l = safe(lane);
+  const base = { rest: "", problem: false, again: false, detail: "", closed: false };
+  if (reply.kind === "refused") return { ...base, lead: safe(reply.message ?? reply.error), problem: true };
+  // No answer says nothing about the lane: the page's own reads do.
+  if (reply.kind !== "ok") return { ...base, lead: `Studio did not hear whether ${l} stopped.`, rest: "The state beside its name is read again every few seconds.", detail: replyProblem("POST …/lanes/stop", reply) };
+  const { outcome, detail } = reply.body.outcome;
+  if (outcome === "removed") return { ...base, lead: `You stopped ${l}.`, rest: "Its work was already saved, so Loomwright closed the lane.", closed: true };
+  if (outcome === "stopped") return { ...base, lead: `You stopped ${l}.`, rest: "Its work is kept." };
+  if (outcome === "not_running") return { ...base, lead: `${l} was not running, so there was nothing to stop.` };
+  if (outcome === "term_sent") return { ...base, lead: `${l} is still running.`, rest: "It was asked to stop and has not stopped yet.", problem: true, again: true, detail: `Loomwright says: ${safe(detail)}` };
+  return { ...base, lead: `${l} could not be stopped.`, problem: true, again: true, detail: detail === "" ? "" : `Loomwright says: ${safe(detail)}` };
+}
+
+/** Why Loomwright kept a stopped lane, in plain words, from its refusal to remove it; else its own words. Pure. */
+export function stopKeptWords(detail: string): string {
+  if (/metadata not pushed/.test(detail)) return "Its latest notes are not saved to GitHub yet, so Loomwright kept the lane.";
+  if (/commit\(s\) not on origin/.test(detail)) return "Some of its commits are not on GitHub yet, so Loomwright kept the lane.";
+  if (/dirty working tree/.test(detail)) return "It has changes that are not committed yet, so Loomwright kept the lane.";
+  return `Loomwright says: ${safe(detail)}`;
+}
+
+/** The owner's Stop on one lane: asked first, then the kernel's `stopLane`, and what it came to. */
+function useStopLane({ api, workspace, parentRunId, lane, onStopped }: { readonly api: TabProps["api"]; readonly workspace: number; readonly parentRunId: string; readonly lane: LaneDetail; readonly onStopped: () => void }) {
   const [phase, setPhase] = useState<"idle" | "asking" | "busy">("idle");
-  const [said, setSaid] = useState<{ readonly text: string; readonly problem: boolean } | null>(null);
-  const stop = async (): Promise<void> => {
+  const [said, setSaid] = useState<StopSaid | null>(null);
+  // Once the kernel's read says who stopped the lane, that is the record: a lane started again later has none of it.
+  const known = lane.owner_stop != null;
+  useEffect(() => {
+    if (known) setSaid(null);
+  }, [known]);
+  const go = async (): Promise<void> => {
+    setSaid(null);
     setPhase("busy");
-    const reply = await stopOneLane(api, workspace, { parent_run_id: parentRunId, lane });
+    const reply = await stopOneLane(api, workspace, { parent_run_id: parentRunId, lane: lane.lane });
     setPhase("idle");
-    if (reply.kind === "ok") {
-      const o: LaneStopResponse["outcome"] = reply.body.outcome;
-      setSaid({ text: `${safe(lane)}: ${STOP_OUTCOME[o.outcome] ?? safe(o.outcome)}${o.detail === "" ? "" : ` (${safe(o.detail)})`}.`, problem: o.outcome === "failed" });
-    } else if (reply.kind === "refused") setSaid({ text: safe(reply.message ?? reply.error), problem: true });
-    else setSaid({ text: replyProblem("POST …/lanes/stop", reply), problem: true });
+    setSaid(stopSaid(lane.lane, reply));
     onStopped();
   };
-  return (
-    <span className="lanes-stop" data-testid="lanes-stop">
-      {phase === "asking" ? (
-        <>
-          <span>{`Stop ${safe(lane)}? Loomwright stops it; if its work isn't safe yet, it keeps the lane so it can be continued.`}</span>
-          <Button size="row" variant="danger" onClick={() => void stop()} data-testid="lanes-stop-confirm">
-            {`Stop ${safe(lane)}`}
+  return {
+    asking: phase === "asking",
+    stopping: phase === "busy" || lane.owner_stop?.state === "stopping",
+    said: said === null || (laneFinished(lane.kernel_state) && !said.closed) ? null : said,
+    ask: () => {
+      setSaid(null);
+      setPhase("asking");
+    },
+    cancel: () => setPhase("idle"),
+    go,
+  };
+}
+
+/** The Stop question, that it is stopping, or what the Stop came to: a block of its own under the lane's head. */
+function StopBlock({ lane, stop }: { readonly lane: string; readonly stop: ReturnType<typeof useStopLane> }) {
+  const l = safe(lane);
+  const question = useRef<HTMLDivElement>(null);
+  const { asking, stopping, said } = stop;
+  // The Stop button turns off under the question, so the keyboard goes on from the question itself.
+  useEffect(() => {
+    if (asking) question.current?.focus({ preventScroll: true });
+  }, [asking]);
+  if (stopping) {
+    return (
+      <LaneNow data-testid="lanes-stopping">
+        <p role="status">
+          <strong>{`Stopping ${l}.`}</strong> This can take up to 3 minutes. You can leave this page.
+        </p>
+      </LaneNow>
+    );
+  }
+  if (asking) {
+    return (
+      <div ref={question} tabIndex={-1} role="group" aria-label={`Stop ${l}?`} className="lanes-state" data-testid="lanes-stop-question">
+        <div>
+          <p>
+            <strong>{`Stop ${l}?`}</strong>
+          </p>
+          <p>It stops working, and nothing it has done is lost. If some of that work is not saved to GitHub yet, the lane stays here so you can continue it.</p>
+        </div>
+        <div className="lanes-acts">
+          <Button size="row" variant="danger" onClick={() => void stop.go()} data-testid="lanes-stop-confirm">
+            {`Stop ${l}`}
           </Button>
-          <Button size="row" variant="ghost" onClick={() => setPhase("idle")}>
+          <Button size="row" variant="ghost" onClick={stop.cancel} data-testid="lanes-stop-cancel">
             Cancel
           </Button>
-        </>
-      ) : (
-        <Button size="row" variant="secondary" loading={phase === "busy"} disabled={phase === "busy"} onClick={() => setPhase("asking")} data-testid="lanes-stop-ask">
-          Stop
-        </Button>
+        </div>
+      </div>
+    );
+  }
+  if (said === null) return null;
+  return (
+    <LaneNow {...(said.problem ? { tone: "attention" as const } : {})} data-testid="lanes-stop-said">
+      <p role={said.problem ? "alert" : "status"}>
+        <strong>{said.lead}</strong>
+        {said.rest === "" ? null : ` ${said.rest}`}
+      </p>
+      {said.again ? (
+        <div className="lanes-acts">
+          <Button size="row" variant="secondary" onClick={() => void stop.go()} data-testid="lanes-stop-again">
+            {`Stop ${l} again`}
+          </Button>
+        </div>
+      ) : null}
+      {said.detail === "" ? null : (
+        <LaneMore>
+          <p>{said.detail}</p>
+        </LaneMore>
       )}
-      {said === null ? null : (
-        <span className={said.problem ? "loomwright-problem" : "loomwright-quiet"} role={said.problem ? "alert" : "status"} data-testid="lanes-stop-said">
-          {said.text}
-        </span>
-      )}
-    </span>
+    </LaneNow>
   );
 }
 
@@ -430,7 +553,7 @@ function StopLane({ api, workspace, parentRunId, lane, onStopped }: { readonly a
  * (`lane_states_read` false), "can't be read now", never "stopped" or "not on the lane table". A lane held after a
  * Serialize answer waits for another lane on purpose: "waiting for L5", never "stopped" (live 2026-12-19, L6).
  */
-function LaneStateBadge({ lane, statesRead, staleAt }: { readonly lane: LaneDetail; readonly statesRead: boolean; readonly staleAt: string | null }) {
+function LaneStateBadge({ lane, statesRead, staleAt, stopping = lane.owner_stop?.state === "stopping" }: { readonly stopping?: boolean; readonly lane: LaneDetail; readonly statesRead: boolean; readonly staleAt: string | null }) {
   // D184: a lane that was put off says so and who has its item now, never "abandoned".
   if (lane.put_off != null) {
     const words = putOffWords(lane.put_off);
@@ -446,6 +569,10 @@ function LaneStateBadge({ lane, statesRead, staleAt }: { readonly lane: LaneDeta
     ) : (
       <Badge tone="neutral">{`last read ${staleAt}: ${e.words}`}</Badge>
     );
+  }
+  if (stopping || stoppedByOwner(lane)) {
+    const words = stopping ? "stopping" : "stopped by you";
+    return <Badge tone="neutral">{staleAt === null ? words : `last read ${staleAt}: ${words}`}</Badge>;
   }
   // D123: never "stopped" for a lane Loomwright reads stalled: its process is gone and its work waits for Continue.
   if (laneStalled(lane) && staleAt === null) return <Badge tone="attention">stalled</Badge>;
@@ -620,14 +747,16 @@ function newerFirst(a: Pick<LaneDetail, "lane" | "started_at">, b: Pick<LaneDeta
  * the network that nothing retries (Retry), or a PR that moved since it parked (Re-check). Such a lane is never folded
  * away by default and always heads the page.
  */
-export function laneNeedsOwner(lane: Pick<LaneDetail, "kernel_state" | "state" | "questions" | "network" | "recheck">): boolean {
+export function laneNeedsOwner(lane: Pick<LaneDetail, "kernel_state" | "state" | "questions" | "network" | "recheck" | "owner_stop">): boolean {
+  // The owner's own Stop, running or done, asks nothing of them.
+  if (lane.owner_stop != null) return false;
   return lane.questions.some(asksOwner) || lane.kernel_state === "awaiting_input" || laneStalled(lane) || networkRetryable(lane) || lane.recheck != null;
 }
 
-/** Working first: needs the owner, then running, then the rest still open (D184: a put-off lane waiting to be tried again too), then done, then abandoned. */
+/** Working first: needs the owner, then running (and a lane the owner stopped, which stays where they stopped it), then the rest still open (D184: a put-off lane waiting to be tried again too), then done, then abandoned. */
 export function laneWorkRank(lane: LaneDetail): number {
   if (laneNeedsOwner(lane)) return 0;
-  if (lane.kernel_state === "running" || lane.kernel_state === "resuming") return 1;
+  if (lane.kernel_state === "running" || lane.kernel_state === "resuming" || lane.owner_stop != null) return 1;
   if (!laneCompleted(lane) || lane.put_off?.item === "waiting") return 2;
   return lane.kernel_state === "abandoned" ? 4 : 3;
 }
@@ -669,7 +798,7 @@ export function compactCount(n: number): string {
 /** The step a lane is on as a chip in its row: the step's own mark and tone, as in the step strip. */
 function StepChip({ lane }: { readonly lane: LaneDetail }) {
   const step = lane.steps.find((st) => st.state === "active" || st.state === "waiting" || st.state === "held" || st.state === "trouble");
-  if (step === undefined || laneCompleted(lane)) return null;
+  if (step === undefined || laneCompleted(lane) || laneStalled(lane) || stoppedByOwner(lane)) return null;
   return (
     <span className="lanes-step lanes-row-step" data-state={step.state} data-testid="lanes-row-step" title={`Step: ${safe(step.name)} (${safe(step.state)})`}>
       <span aria-hidden="true">{STEP_MARK[step.state] ?? "·"}</span> {safe(step.name)}
@@ -724,13 +853,18 @@ function LaneBlock({
     if (focused) rowRef.current?.scrollIntoView?.({ block: "start" });
   }, [focused]);
   const bodyId = useId();
-  const badge = <LaneStateBadge lane={lane} statesRead={run.lane_states_read !== false} staleAt={staleAt} />;
+  const stop = useStopLane({ api, workspace, parentRunId: run.parent_run_id, lane, onStopped: onChanged });
+  const { stopping } = stop;
+  const badge = <LaneStateBadge lane={lane} statesRead={run.lane_states_read !== false} staleAt={staleAt} stopping={stopping} />;
+  // Nothing runs it and it is not stopping: its own block says why, once.
+  const stalled = laneStalled(lane) && !stopping;
+  const mineStopped = stoppedByOwner(lane) && !stopping;
   // D184: a put-off lane's badge says where its item went; its fate is not said twice.
   const fate = lane.put_off != null ? null : (lane.end?.item_fate ?? null);
   const triesId = useId();
   // D168: a closing lane's badge already says Loomwright's done or merged.
   const closingSaid = lane.kernel_state === "closing" && (lane.state === "done" || lane.state === "merged");
-  const lwState = lane.state === null || lane.state === lane.kernel_state || closingSaid || (laneStalled(lane) && staleAt === null) ? null : <span className="loomwright-quiet" data-testid="lanes-lw-state">{`Loomwright: ${safe(lane.state.replace(/_/g, " "))}`}</span>;
+  const lwState = lane.state === null || lane.state === lane.kernel_state || closingSaid || stopping || lane.owner_stop != null || (laneStalled(lane) && staleAt === null) ? null : safe(lane.state.replace(/_/g, " "));
   const rowProps = { ref: rowRef, "data-focused": focused ? "true" : undefined, "data-testid": "lanes-lane", "data-lane": lane.lane, "data-state": lane.kernel_state ?? "unknown", "data-stale": staleAt === null ? undefined : "true", "data-collapsed": open ? undefined : "true", "data-nav-place": `Lane ${safe(lane.lane)}` };
   const elapsed = laneElapsed(lane, now);
   // One row, open or folded: lane, state, the item's short title, its step, elapsed, PR, and Stop on a live lane.
@@ -762,7 +896,11 @@ function LaneBlock({
           {lane.pr === null ? fate?.state === "done_by" && fate.pr !== null ? <PrLink api={api} pr={fate.pr} /> : <span className="loomwright-quiet">no PR</span> : <PrLink api={api} pr={lane.pr} />}
           {lane.pr_state === null ? null : <span className="loomwright-quiet">{` ${safe(lane.pr_state)}`}</span>}
         </span>
-        {stoppable(lane, run.settled) ? <StopLane api={api} workspace={workspace} parentRunId={run.parent_run_id} lane={lane.lane} onStopped={onChanged} /> : null}
+        {!stoppable(lane, run.settled) || mineStopped || stop.said?.again === true ? null : (
+          <Button size="row" variant="secondary" loading={stopping} disabled={stopping || stop.asking} onClick={stop.ask} aria-label={stopping ? `Stopping ${safe(lane.lane)}` : `Stop ${safe(lane.lane)}`} data-testid="lanes-stop-ask">
+            {stopping ? "Stopping" : "Stop"}
+          </Button>
+        )}
       </span>
     </div>
   );
@@ -771,6 +909,7 @@ function LaneBlock({
       {safe(lane.put_off.reason)}
     </p>
   );
+  const stopBlock = <StopBlock lane={lane.lane} stop={stop} />;
   const earlier = tries.length === 0 ? null : (
     <div className="lanes-tries" data-testid="lanes-tries">
       <button type="button" className="loomwright-disclose lanes-disclose loomwright-quiet" aria-expanded={triesOpen} aria-controls={triesId} aria-label={`${triesOpen ? "Hide" : "Show"} ${triesWords(tries.length)} of ${safe(lane.lane)}'s item`} onClick={onToggleTries} data-testid="lanes-tries-toggle">
@@ -788,6 +927,7 @@ function LaneBlock({
     return (
       <li className="loomwright-row lanes-lane lanes-lane-collapsed" {...rowProps}>
         {head}
+        {stopBlock}
         {why}
         {earlier}
       </li>
@@ -796,65 +936,39 @@ function LaneBlock({
   return (
     <li className="loomwright-row lanes-lane" {...rowProps}>
       {head}
+      {stopBlock}
       {why}
       {earlier}
       <div id={bodyId} className="lanes-lane-body">
-        {lane.item === null && lwState === null && (lane.continue == null || run.settled) ? null : (
-          <p className="lanes-lane-where">
-            {lane.item === null ? null : <span className="loomwright-mono loomwright-quiet lanes-summary-item" data-testid="lanes-item">{safe(lane.item)}</span>}
-            {lwState}
-            {lane.continue == null || run.settled ? null : <ContinueLane api={api} workspace={workspace} parentRunId={run.parent_run_id} lane={lane.lane} state={lane.continue} onContinued={onChanged} />}
-          </p>
+        {lane.end != null ? <EndNote api={api} workspace={workspace} lane={lane} end={lane.end} settled={run.settled} /> : null}
+        {mineStopped && lane.end == null ? <OwnerStopped api={api} workspace={workspace} run={run} lane={lane} onChanged={onChanged} /> : null}
+        {stalled && lane.end == null ? <StalledNote api={api} workspace={workspace} run={run} lane={lane} onChanged={onChanged} /> : null}
+        {lane.questions.length === 0 || stopping ? null : (
+          <LaneNow {...(lane.questions.some(asksOwner) ? { tone: "attention" as const } : {})}>
+            <ul className="loomwright-items" aria-label={`Questions from ${safe(lane.lane)}`} data-testid="lanes-questions">
+              {lane.questions.map((q) =>
+                q.scope === undefined ? (
+                  <QuestionRow key={q.tool_use_id} api={api} workspace={workspace} parentRunId={run.parent_run_id} q={q} onAnswered={onChanged} />
+                ) : (
+                  <ScopeHoldRow
+                    key={q.tool_use_id}
+                    api={api}
+                    workspace={workspace}
+                    parentRunId={run.parent_run_id}
+                    q={q}
+                    scope={q.scope}
+                    onAnswered={(o) => {
+                      setOutcome(o);
+                      onChanged();
+                    }}
+                  />
+                ),
+              )}
+            </ul>
+          </LaneNow>
         )}
-        <StepStrip lane={lane} />
-        <dl className="loomwright-facts">
-          <div>
-            <dt>Started</dt>
-            <dd data-testid="lanes-started">{lane.started_at === null ? "—" : timeText(lane.started_at)}</dd>
-          </div>
-          <div>
-            <dt>Tokens</dt>
-            <dd data-testid="lanes-tokens">{`${tokenWords(lane.counted_tokens)}${lane.partial ? " or more" : ""}`}</dd>
-          </div>
-          {lane.next == null ? null : (
-            <div>
-              <dt>Who acts next</dt>
-              <dd data-testid="lanes-next" data-who={lane.next.who}>
-                {safe(lane.next.words)}
-              </dd>
-            </div>
-          )}
-          {wave === null ? null : (
-            <div>
-              <dt>Goes out in</dt>
-              <dd data-testid="lanes-wave">
-                {wave}
-                {lane.wave?.pr == null ? null : (
-                  <>
-                    {" "}
-                    <PrLink api={api} pr={lane.wave.pr} />
-                  </>
-                )}
-              </dd>
-            </div>
-          )}
-          <div>
-            <dt>Branch</dt>
-            <dd data-testid="lanes-branch">{lane.branch === null ? "—" : <ClippedValue value={safe(lane.branch)} what="branch" mono />}</dd>
-          </div>
-          <div>
-            <dt>CI</dt>
-            <dd data-testid="lanes-ci">
-              {lane.ci !== null ? (CI_WORDS[lane.ci] ?? safe(lane.ci)) : lane.pr === null ? "—" : "not tracked by Studio"}
-              {lane.ci_slot?.state === "waiting" ? <span className="loomwright-quiet">{` (waiting for a CI slot${lane.ci_slot.position === null ? "" : `, position ${lane.ci_slot.position}`})`}</span> : null}
-            </dd>
-          </div>
-        </dl>
-        {lane.end != null ? (
-          <EndNote api={api} workspace={workspace} lane={lane} end={lane.end} settled={run.settled} />
-        ) : laneStalled(lane) ? (
-          <StalledNote lane={lane} />
-        ) : lane.reason === null ? null : (
+        {outcome === null ? null : <ScopeOutcomeNote outcome={outcome} />}
+        {lane.reason === null || lane.end != null || stalled || mineStopped || stopping ? null : (
           <p className="loomwright-quiet" data-testid="lanes-reason">
             {safe(lane.reason)}
           </p>
@@ -866,52 +980,150 @@ function LaneBlock({
         {/* D174: the lane's PR moved since it parked for the merge: the owner's Re-check runs Loomwright's review on it. */}
         {lane.recheck == null || run.settled ? null : <RecheckPr api={api} workspace={workspace} parentRunId={run.parent_run_id} lane={lane.lane} recheck={lane.recheck} onRechecked={onChanged} />}
         {lane.recheck_last == null ? null : <RecheckLastNote lane={lane.lane} last={lane.recheck_last} />}
-        {laneStalled(lane) && !run.settled ? <GuardOffRelaunch api={api} workspace={workspace} parentRunId={run.parent_run_id} lane={lane.lane} onRelaunched={onChanged} /> : null}
         {/* D149: a wait the stuck-lane watchdog leaves alone, and why: it is not stuck. */}
         {lane.waiting_for === undefined || lane.waiting_for === null ? null : <p className="loomwright-quiet" data-testid="lanes-waiting-for">{`Waiting on purpose for ${safe(lane.waiting_for)}. The stuck-lane watchdog leaves it alone.`}</p>}
-        <LaneFiles overlap={overlap} />
-        {lane.questions.length === 0 ? null : (
-          <ul className="loomwright-items" aria-label={`Questions from ${safe(lane.lane)}`} data-testid="lanes-questions">
-            {lane.questions.map((q) =>
-              q.scope === undefined ? (
-                <QuestionRow key={q.tool_use_id} api={api} workspace={workspace} parentRunId={run.parent_run_id} q={q} onAnswered={onChanged} />
-              ) : (
-                <ScopeHoldRow
-                  key={q.tool_use_id}
-                  api={api}
-                  workspace={workspace}
-                  parentRunId={run.parent_run_id}
-                  q={q}
-                  scope={q.scope}
-                  onAnswered={(o) => {
-                    setOutcome(o);
-                    onChanged();
-                  }}
-                />
-              ),
+        <StepStrip lane={lane} idle={laneStalled(lane) || stoppedByOwner(lane)} />
+        <dl className="loomwright-facts lanes-facts">
+          <div>
+            <dt>Started</dt>
+            <dd data-testid="lanes-started">{lane.started_at === null ? "—" : timeText(lane.started_at)}</dd>
+          </div>
+          <div>
+            <dt>Tokens</dt>
+            <dd data-testid="lanes-tokens">{`${countText(lane.counted_tokens)}${lane.partial ? " or more" : ""}`}</dd>
+          </div>
+          {lane.next == null ? null : (
+            <div>
+              <dt>Who acts next</dt>
+              <dd data-testid="lanes-next" data-who={lane.next.who}>
+                {stopping ? "Nobody: it is stopping" : safe(lane.next.words)}
+              </dd>
+            </div>
+          )}
+          <div>
+            <dt>Checks</dt>
+            <dd data-testid="lanes-ci">
+              {lane.ci !== null ? (CI_WORDS[lane.ci] ?? safe(lane.ci)) : lane.pr === null ? "No PR yet" : "not tracked by Studio"}
+              {lane.ci_slot?.state === "waiting" ? <span className="loomwright-quiet">{` (waiting for a CI slot${lane.ci_slot.position === null ? "" : `, position ${lane.ci_slot.position}`})`}</span> : null}
+            </dd>
+          </div>
+        </dl>
+        {lane.item === null && lwState === null && wave === null && lane.branch === null && overlap === undefined ? null : (
+          <dl className="lanes-about">
+            {lane.item === null ? null : (
+              <>
+                <dt>Item</dt>
+                <dd className="loomwright-mono" data-testid="lanes-item">
+                  {safe(lane.item)}
+                </dd>
+              </>
             )}
-          </ul>
+            {lane.branch === null ? null : (
+              <>
+                <dt>Branch</dt>
+                <dd data-testid="lanes-branch">
+                  <ClippedValue value={safe(lane.branch)} what="branch" mono />
+                </dd>
+              </>
+            )}
+            {lwState === null ? null : (
+              <>
+                <dt>Loomwright</dt>
+                <dd data-testid="lanes-lw-state">{lwState}</dd>
+              </>
+            )}
+            {wave === null ? null : (
+              <>
+                <dt>Goes out in</dt>
+                <dd data-testid="lanes-wave">
+                {wave}
+                {lane.wave?.pr == null ? null : (
+                  <>
+                    {" "}
+                    <PrLink api={api} pr={lane.wave.pr} />
+                  </>
+                )}
+                </dd>
+              </>
+            )}
+            {overlap === undefined ? null : (
+              <>
+                <dt>Files</dt>
+                <dd>
+                  <LaneFiles overlap={overlap} />
+                </dd>
+              </>
+            )}
+          </dl>
         )}
-        {outcome === null ? null : <ScopeOutcomeNote outcome={outcome} />}
-        {laneFinished(lane.kernel_state) ? null : <TellLane api={api} workspace={workspace} parentRunId={run.parent_run_id} lane={lane.lane} tell={lane.tell} onSent={onChanged} pollMs={pollMs} />}
-        <h4 className="loomwright-label">Recent progress</h4>
-        <ProgressLines lines={lane.progress} />
+        {laneFinished(lane.kernel_state) ? null : <TellLane api={api} workspace={workspace} parentRunId={run.parent_run_id} lane={lane.lane} tell={lane.tell} stopping={stopping} onSent={onChanged} pollMs={pollMs} />}
+        <section className="lanes-section">
+          <h4 className="lanes-heading">Recent progress</h4>
+          <ProgressLines lines={lane.progress} />
+        </section>
       </div>
     </li>
   );
 }
 
-/** D123: why a lane is stalled, plainly: its process is gone with its work kept, Loomwright's own reason under it. */
-function StalledNote({ lane }: { readonly lane: Pick<LaneDetail, "lane" | "reason"> }) {
+interface LaneStateProps {
+  readonly api: TabProps["api"];
+  readonly workspace: number;
+  readonly run: LanePageView;
+  readonly lane: LaneDetail;
+  readonly onChanged: () => void;
+}
+
+/**
+ * A lane the owner stopped: who stopped it and when, and Continue beside it, never the main button. It says the run's
+ * coordinator may start the lane again because it may: a Stop holds nothing yet.
+ */
+function OwnerStopped({ api, workspace, run, lane, onChanged }: LaneStateProps) {
+  const l = safe(lane.lane);
+  const canContinue = lane.continue != null && !run.settled;
+  const detail = lane.owner_stop?.detail ?? "";
   return (
-    <div className="lanes-stalled" data-testid="lanes-stalled">
-      <p>{`${safe(lane.lane)} stalled: its session ended without finishing, and nothing is running it now. Its work is kept. Continue wakes the run's coordinator, which picks the lane up where it left off.`}</p>
-      {lane.reason === null ? null : (
-        <p className="loomwright-quiet" data-testid="lanes-reason">
-          {`Loomwright: ${safe(lane.reason)}`}
-        </p>
+    <LaneNow data-testid="lanes-owner-stopped">
+      <p>
+        <strong>{`You stopped ${l} at ${timeText(lane.owner_stop?.at ?? "")}.`}</strong>
+        {` Its work is kept. ${canContinue ? "Continue picks it up where it left off. The run's coordinator may also start it again." : "The run's coordinator may start it again."}`}
+      </p>
+      {canContinue && lane.continue != null ? (
+        <div className="lanes-acts">
+          <ContinueLane api={api} workspace={workspace} parentRunId={run.parent_run_id} lane={lane.lane} state={lane.continue} onContinued={onChanged} quiet />
+        </div>
+      ) : null}
+      {detail === "" && !canContinue ? null : (
+        <LaneMore>
+          {detail === "" ? null : <p data-testid="lanes-owner-stopped-detail">{stopKeptWords(detail)}</p>}
+          {canContinue ? <GuardOffRelaunch api={api} workspace={workspace} parentRunId={run.parent_run_id} lane={lane.lane} onRelaunched={onChanged} /> : null}
+        </LaneMore>
       )}
-    </div>
+    </LaneNow>
+  );
+}
+
+/** D123: a lane that ended by itself: its process is gone with its work kept, Continue first, Loomwright's reason folded. */
+function StalledNote({ api, workspace, run, lane, onChanged }: LaneStateProps) {
+  const canContinue = lane.continue != null && !run.settled;
+  return (
+    <LaneNow tone="attention" data-testid="lanes-stalled">
+      <p>
+        <strong>{`${safe(lane.lane)} ended before it finished.`}</strong>
+        {` Its work is kept.${canContinue ? " Continue picks it up where it left off." : ""}`}
+      </p>
+      {run.settled ? null : (
+        <div className="lanes-acts">
+          {lane.continue == null ? null : <ContinueLane api={api} workspace={workspace} parentRunId={run.parent_run_id} lane={lane.lane} state={lane.continue} onContinued={onChanged} />}
+          <GuardOffRelaunch api={api} workspace={workspace} parentRunId={run.parent_run_id} lane={lane.lane} onRelaunched={onChanged} />
+        </div>
+      )}
+      {lane.reason === null ? null : (
+        <LaneMore>
+          <p data-testid="lanes-reason">{`Loomwright says: ${safe(lane.reason)}`}</p>
+        </LaneMore>
+      )}
+    </LaneNow>
   );
 }
 
@@ -938,7 +1150,7 @@ export function GuardOffRelaunch({ api, workspace, parentRunId, lane, onRelaunch
     onRelaunched();
   };
   return (
-    <div className="lanes-guard-off" data-testid="lanes-guard-off">
+    <div className="lanes-guard-off" data-asking={phase === "asking" ? "true" : undefined} data-testid="lanes-guard-off">
       {phase === "asking" ? (
         <>
           <p data-testid="lanes-guard-off-question">
@@ -952,7 +1164,7 @@ export function GuardOffRelaunch({ api, workspace, parentRunId, lane, onRelaunch
           </Button>
         </>
       ) : (
-        <Button size="row" variant="secondary" loading={phase === "busy"} disabled={phase === "busy" || (said !== null && !said.problem)} onClick={() => setPhase("asking")} data-testid="lanes-guard-off-ask">
+        <Button size="row" variant="ghost" loading={phase === "busy"} disabled={phase === "busy" || (said !== null && !said.problem)} onClick={() => setPhase("asking")} data-testid="lanes-guard-off-ask">
           Continue once with the guard off
         </Button>
       )}
@@ -1171,8 +1383,8 @@ export const TELL_LANE_MAX_BYTES = 8 * 1024;
 /** Why "Tell this lane" is off for a lane, in the owner's words (the kernel's `tell`). */
 export const TELL_LANE_WHY: Readonly<Record<Exclude<LaneTellState, "ready">, string>> = Object.freeze({
   needs_loomwright: "Can't be sent: telling a lane something needs Loomwright 18.13.0 or later. Update Loomwright, then send it.",
-  working: "The lane is working; it can be told once it parks.",
-  waiting_question: "The lane is waiting on its own question: answer it, and add your note to the answer.",
+  working: "You can write to it once it pauses.",
+  waiting_question: "Answer its question first.",
   closed: "The run has finished; nothing more can be told to this lane.",
 });
 
@@ -1214,7 +1426,7 @@ const pause = (ms: number): Promise<void> => new Promise((done) => setTimeout(do
  * never disabled, only read-only while a send runs, so a lane read that turns the lane untellable never takes the focus
  * from a note being written (a disabled textarea drops it, and the next keys go to the window's shortcuts).
  */
-function TellLane({ api, workspace, parentRunId, lane, tell, onSent, pollMs }: { readonly api: TabProps["api"]; readonly workspace: number; readonly parentRunId: string; readonly lane: string; readonly tell: LaneTellState; readonly onSent: () => void; readonly pollMs: number }) {
+function TellLane({ api, workspace, parentRunId, lane, tell, stopping = false, onSent, pollMs }: { readonly stopping?: boolean; readonly api: TabProps["api"]; readonly workspace: number; readonly parentRunId: string; readonly lane: string; readonly tell: LaneTellState; readonly onSent: () => void; readonly pollMs: number }) {
   const id = useId();
   // D191: the note is kept while the window is open, with its id, so sending it again after going away never queues it twice.
   const [note, setNote] = useDraft(`lane-note:${workspace}:${parentRunId}:${lane}`, NO_NOTE);
@@ -1230,7 +1442,7 @@ function TellLane({ api, workspace, parentRunId, lane, tell, onSent, pollMs }: {
       mounted.current = false;
     };
   }, []);
-  const ready = tell === "ready";
+  const ready = tell === "ready" && !stopping;
   const bytes = utf8Bytes(text);
   const tooLong = bytes > TELL_LANE_MAX_BYTES;
   const blank = text.trim() === "";
@@ -1287,7 +1499,7 @@ function TellLane({ api, workspace, parentRunId, lane, tell, onSent, pollMs }: {
   };
   // "Working" is the pre-check before Send. Once this box's note resumed the lane, it is what the note did.
   const resumedByNote = said?.tone === "sent" && tell === "working";
-  const why = ready || busy || resumedByNote ? null : TELL_LANE_WHY[tell];
+  const why = ready || busy || resumedByNote ? null : stopping ? "It is stopping." : tell === "ready" ? null : TELL_LANE_WHY[tell];
   // D130: the box starts folded while there is nothing to send to (the lane works, waits on its own question, or is
   // closed) and no draft; the reason stays in view on the fold, quietly, since it is a state, not an error. It opens by
   // itself when the lane can be told, or with a draft, a send or its answer, and the owner can open it to draft early.
@@ -1308,7 +1520,7 @@ function TellLane({ api, workspace, parentRunId, lane, tell, onSent, pollMs }: {
   const open = !folded && (wants || stays);
   return (
     <details
-      className="loomwright-tell"
+      className="loomwright-tell lanes-tell"
       open={open}
       // The browser fires toggle for React's own opening too; only the owner's own open or close differs from `open`.
       onToggle={(e) => {
@@ -1355,8 +1567,8 @@ function TellLane({ api, workspace, parentRunId, lane, tell, onSent, pollMs }: {
               {tooLong
                 ? `${bytes} bytes; Loomwright takes at most ${TELL_LANE_MAX_BYTES} (8 KiB).`
                 : resumedByNote
-                  ? `${safe(lane)} is working on your note; you can tell it more once it parks.`
-                  : "Loomwright resumes the lane with your note. Plain text; no home-folder paths, e-mail addresses or tokens."}
+                  ? `${safe(lane)} is working on your note; you can write to it again once it pauses.`
+                  : "Sending a note starts the lane again. Plain text; no home-folder paths, e-mail addresses or tokens."}
             </span>
           )}
         </div>
@@ -1739,7 +1951,7 @@ function RunningRun({ api, workspace, runId, pollMs }: { readonly api: TabProps[
                     {safe(l.lane)}
                   </a>
                   <LaneStateBadge lane={l} statesRead={run.lane_states_read !== false} staleAt={null} />
-                  {step === null || laneStalled(l) ? null : <span data-testid="lanes-now-step">{`Step: ${safe(step)}`}</span>}
+                  {step === null || laneStalled(l) || stoppedByOwner(l) ? null : <span data-testid="lanes-now-step">{`Step: ${safe(step)}`}</span>}
                   {asks.length === 0 ? null : (
                     <Badge tone="attention">{asks.length === 1 ? "A question waits" : `${asks.length} questions wait`}</Badge>
                   )}
@@ -1761,6 +1973,11 @@ function RunningRun({ api, workspace, runId, pollMs }: { readonly api: TabProps[
                   <span className="loomwright-item-evidence">
                     <span className="loomwright-quiet" data-testid="lanes-now-stalled">{`Stalled${step === null ? "" : ` at ${safe(step)}`}: its session ended without finishing, and nothing is running it.`}</span>
                     {l.continue == null ? null : <ContinueLane api={api} workspace={workspace} parentRunId={runId} lane={l.lane} state={l.continue} onContinued={reload} />}
+                  </span>
+                ) : stoppedByOwner(l) ? (
+                  <span className="loomwright-item-evidence">
+                    <span className="loomwright-quiet" data-testid="lanes-now-owner-stopped">{`You stopped it at ${timeText(l.owner_stop?.at ?? "")}. The run's coordinator may start it again.`}</span>
+                    {l.continue == null ? null : <ContinueLane api={api} workspace={workspace} parentRunId={runId} lane={l.lane} state={l.continue} onContinued={reload} quiet />}
                   </span>
                 ) : latest === undefined || latest === null ? null : (
                   <ClippedValue value={printable(latest.text, false)} what="log line" className="loomwright-quiet" testId="lanes-now-log" />
