@@ -43,7 +43,7 @@ afterEach(() => {
 
 describe("the start reason (D160)", () => {
   it("lists every kind once, with wakes, Manager checks and messages as overhead", () => {
-    expect(START_REASON_KINDS).toEqual(["owner_chat", "playbook_trigger", "run_work", "coordinator_wake", "manager_check", "message", "other"]);
+    expect(START_REASON_KINDS).toEqual(["owner_chat", "playbook_trigger", "run_work", "coordinator_wake", "manager_check", "message", "owner_help", "other"]);
     expect(OVERHEAD_START_REASONS).toEqual(["coordinator_wake", "manager_check", "message"]);
   });
 

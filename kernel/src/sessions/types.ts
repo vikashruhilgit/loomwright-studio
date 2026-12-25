@@ -236,10 +236,16 @@ export interface ToolPolicy {
   readonly runWakeNote?: string;
   /**
    * D96: a project Manager's wake reads only inside these roots and repos (`./read-scope.ts`), and lists the kernel's
-   * GitHub read tools for those repos. Set only by the brain handler for a Manager wake (`managerReadScope`), never by
-   * a charter, a settings file or another session.
+   * GitHub read tools for those repos. Set only by the brain handler for a Manager wake (`managerReadScope`) and by the
+   * check of a question card (D199, `projectReadScope`), never by a charter or a settings file.
    */
   readonly readScope?: ReadScope;
+  /**
+   * D199: the session is offered only the tools `allowedTools` names, built-in and kernel alike, instead of every tool
+   * with the gate refusing the rest. Set only by the check of a question card (`../loomwright/card-check.ts`). The gate
+   * still decides every call; this only narrows what the session is told it has (`docs/evidence/p24-only-listed-tools.md`).
+   */
+  readonly onlyAllowedTools?: true;
   /**
    * The exact absolute paths `bash <path>` may run (`matchLoomwrightScript`,
    * `loomwright-scripts.ts`): `loomwrightScripts` under the install the
@@ -261,6 +267,12 @@ export interface StartSessionParams {
   readonly prompt: string;
   /** Required, no default: the CLI's default model is Opus (Q1). */
   readonly model: string;
+  /**
+   * The agent's saved effort (D197, `effort.ts`), as its settings file holds it: sent to the SDK when it is a level the
+   * session's model takes, else left out and said so in the `session_effort` event. Absent or null ⇒ the model's own
+   * default. A caller passes it only for a session on the agent's own model, never for a playbook's.
+   */
+  readonly effort?: string | null;
   /** Required, no default (Q5). `bypassPermissions` is refused at runtime too. */
   readonly permissionMode: AllowedPermissionMode;
   readonly cwd: string;
@@ -351,6 +363,8 @@ export interface StartSessionParams {
 }
 
 export interface ResumeSessionParams {
+  /** The agent's saved effort now, as at a start (`StartSessionParams.effort`): a resume does not remember the earlier level. */
+  readonly effort?: string | null;
   /** Defaults to `DEFAULT_RESUME_PROMPT`. */
   readonly prompt?: string;
   readonly permissionMode: AllowedPermissionMode;
@@ -847,6 +861,8 @@ export interface SessionManagerOptions {
    * `ToolPolicy` (which lists e.g. `mcp__kernel__kernel_task_create`).
    */
   readonly mcpServers?: (ctx: McpServersContext) => Record<string, McpServerConfig>;
+  /** D197: the effort levels provider `providerId`'s model list says `model` takes; `undefined` when it does not say. Never starts a read. */
+  readonly effortLevelsOf?: (providerId: string, model: string) => readonly string[] | undefined;
   /**
    * The pre-hold check for a call to a tool in `ALWAYS_HELD_TOOLS` (phase 3
    * item 07, `docs/architecture/approvals.md`). Asked by the gate only after
@@ -954,6 +970,8 @@ export interface McpServersContext {
   readonly sessionId: number;
   readonly agent: string | null;
   readonly task: number | null;
+  /** D199: the only tools to offer, by session name, for a session whose policy says `onlyAllowedTools`. Absent: no narrowing. */
+  readonly only?: readonly string[];
   /** The session's connector grants (`ToolPolicy.connectors`): the factory offers a `requiresConnector` tool only for these. */
   readonly connectors: readonly ConnectorKind[];
 }

@@ -57,6 +57,7 @@ import { resolvedPath } from "../protected-paths.js";
 import { ENDED_STATUSES } from "../sessions/types.js";
 import type { Store } from "../store/index.js";
 import { writeFileAtomic } from "../tools/handoff.js";
+import { removePickedList } from "./picked-list.js";
 import { readActiveRunState } from "./retired-runs.js";
 import { doubleDrainReason, pausedRuns, summarizeRuns } from "./run-state.js";
 import { AUTOMATE_RUN_KEY, AUTOMATE_RUN_SESSION_IDS } from "./run-sessions.js";
@@ -338,7 +339,8 @@ export function moveQueuedRun(store: Store, queueId: number, position: number, a
  * running). Nothing else removes a queued run. Owner route only.
  */
 export function dequeueRun(store: Store, queueId: number, at: Date): QueueWriteResult {
-  return store.transaction((): QueueWriteResult => {
+  const removed = queuedRuns(store).find((q) => q.queue_id === queueId);
+  const result = store.transaction((): QueueWriteResult => {
     const queued = queuedRuns(store).find((q) => q.queue_id === queueId);
     if (queued === undefined) return { ok: false, error: "not_queued", message: `no queued run ${queueId}` };
     const step = store.prepare<[string], string>("SELECT status FROM work_steps WHERE key = ?").pluck().get(`event:${queueId}:automate-run`);
@@ -349,6 +351,9 @@ export function dequeueRun(store: Store, queueId: number, at: Date): QueueWriteR
     wakeQueuedRuns(store, at);
     return { ok: true, queue: queuedRuns(store) };
   });
+  // D194: nothing runs a picked list once its queued run is gone; its items are ready to tick again.
+  if (result.ok && removed !== undefined) removePickedList(removed.checkout, removed.backlog);
+  return result;
 }
 
 /** One checkout in the queue read: what runs there, what waits, and the parked runs that block it. */

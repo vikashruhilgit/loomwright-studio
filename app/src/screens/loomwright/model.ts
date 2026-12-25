@@ -69,7 +69,7 @@ export function forcedManualWords(reason: LoomwrightForcedManual): string {
   }
 }
 
-/** The project tab that shows a report's rows, where the page has one (the janitor report is the Cleanup tab, the backlog report the Requirements tab). */
+/** The project tab that shows a report's rows, where the page has one (the janitor report is Cleanup, in Settings, the backlog report the Requirements tab). */
 export function reportTab(report: string): "cleanup" | "requirements" | null {
   return report === "janitor" ? "cleanup" : report === "backlog" ? "requirements" : null;
 }
@@ -81,7 +81,7 @@ export function reportTab(report: string): "cleanup" | "requirements" | null {
 export function handledByWords(entry: Pick<LoomwrightCatalogueEntry, "name" | "handled_by">): string | null {
   if (typeof entry.handled_by !== "string" || entry.handled_by === "") return null;
   const tab = reportTab(entry.name);
-  const where = tab === "cleanup" ? " on the Cleanup tab" : tab === "requirements" ? " on the Requirements tab" : "";
+  const where = tab === "cleanup" ? " under Cleanup in Settings" : tab === "requirements" ? " on the Requirements tab" : "";
   return `Studio runs ${entry.name}'s report itself and clears the rows you pick${where}, through Loomwright's ${entry.handled_by} action. Its own session would need scripts the safety kernel never admits.`;
 }
 
@@ -337,6 +337,26 @@ export function readinessCount(readiness: LoomwrightReadiness): { readonly ready
   if (readiness.result === null) return null;
   const checks = readiness.result.checks;
   return { ready: checks.filter((c) => c.state === "ok").length, total: checks.length };
+}
+
+/** What Setup has left: checks something can be done about, and the ones nobody ran (Studio never runs one that spends tokens). */
+export interface SetupCount {
+  readonly ready: number;
+  readonly toFix: number;
+  readonly notChecked: number;
+}
+
+/**
+ * D202: Setup's count, or null when no check has finished. `ok` is ready; `missing` and `partial` are to fix, and so is
+ * an `unknown` one Studio has a step for. Any other `unknown` is one nobody ran: counted apart, so the number to fix
+ * can reach zero and the check is still never called ready.
+ */
+export function setupCount(readiness: LoomwrightReadiness): SetupCount | null {
+  if (readiness.result === null) return null;
+  const { checks } = readiness.result;
+  const ready = checks.filter((c) => c.state === "ok").length;
+  const notChecked = checks.filter((c) => c.state === "unknown" && c.fix?.kind !== "studio").length;
+  return { ready, notChecked, toFix: checks.length - ready - notChecked };
 }
 
 export function readinessText(readiness: LoomwrightReadiness): string | null {

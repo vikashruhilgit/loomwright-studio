@@ -1,4 +1,4 @@
-// D193: "Keep item states fresh" in Run settings: whether Studio reads this project's Loomwright item list again by
+// D193: "Keep item states fresh" in Merging and lanes: whether Studio reads this project's Loomwright item list again by
 // itself. Off until the owner turns it on (invariant 1). Kept by the kernel (`GET|PUT …/item-refresh`; the kernel refuses
 // a kernel-started session). It runs one report and starts no run.
 import { useState } from "react";

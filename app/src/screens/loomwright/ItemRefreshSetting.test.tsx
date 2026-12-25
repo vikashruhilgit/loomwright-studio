@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// D193: "Keep item states fresh" in Run settings. Off until the owner saves it on; a refusal is shown, never a change.
+// D193: "Keep item states fresh" in Merging and lanes. Off until the owner saves it on; a refusal is shown, never a change.
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { fakeBridge, ok } from "../../store/fake-bridge";

@@ -1,4 +1,4 @@
-// D120: the project's standing answers in Run settings: every "always answer <kind> with <option>" the owner made from
+// D120: the project's standing answers in Manager and questions: every "always answer <kind> with <option>" the owner made from
 // a question card, how often each has answered and when, and Undo. Undone and replaced ones stay listed (greyed) so the
 // owner can see what answered past cards. Nothing is made standing here: that starts from a card (Approvals), where
 // the owner sees the question and its options. Every value is untrusted text, rendered as React text.

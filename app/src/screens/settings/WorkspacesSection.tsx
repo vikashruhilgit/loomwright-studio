@@ -17,7 +17,7 @@
 // The folder picker is the bridge's `chooseFolder()` (`studio:choose-folder`): the main process opens the dialog and
 // answers a path or `null`. The renderer never reads the disk. A bridge without the member (a test fake) has no Add
 // folder. There is no text input here (invariants 6 and 7; Settings' only fields are Away's two numbers). Every kernel string passes through
-// `safe` and renders as a React text child. Each row's Loomwright readiness ("N of M ready", a link to its Setup tab) is
+// `safe` and renders as a React text child. Each row's Loomwright readiness ("N of M ready", a link to its Setup checks section) is
 // the cockpit's own cell (`../loomwright/WorkspaceReadiness.tsx`), placed here; this section reads no cockpit route itself.
 import { type KeyboardEvent, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import type { ApiRequest, RemoveWorkspaceResponse, SaveWorkspaceResponse, SavedWorkspacesResponse, StudioBridge } from "../../api/contract";

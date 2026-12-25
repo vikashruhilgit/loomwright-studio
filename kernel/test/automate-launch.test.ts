@@ -254,6 +254,8 @@ function writeCrewSettings(dataDir: string, id: string, o: { workspaces: readonl
     file,
     JSON.stringify({
       model: o.model ?? CREW_MODEL,
+      // D197: saved for the crew member's own model, so a playbook's run (its own model) never carries it.
+      effort: "low",
       permission_mode: "default",
       tool_policy: { allowedTools: ["Read"], allowedBashPrefixes: [] },
       ...(o.never === undefined ? {} : { never: o.never }),

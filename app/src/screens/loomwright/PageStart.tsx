@@ -1,5 +1,5 @@
-// lq5: starting a page run of `/automate`, shared by every plan row that offers Start (the Runs tab's Ready to start
-// list, D188). A start is the cockpit's `automate` start with exactly
+// lq5: starting a page run of `/automate`, shared by every plan row that offers Start (the Runs tab's Plans, D188)
+// and by the ticked items of the Requirements tab (D194, `PickedStart.tsx`). A start is the cockpit's `automate` start with exactly
 // `{args: ["--backlog", <path>, ...flags]}` (lq2, D56; lq8, D60: the owner's optional `--limit`, `--parallel` and
 // `--max-tokens`, under Options, empty meaning Loomwright's default); the kernel keeps the action's owner-set mode (Manual shows the command,
 // Ask raises an approval card, Auto queues the Manager's run). A listed plan doc can start whether the page read it
@@ -15,7 +15,7 @@
 // owner-set lanes-at-once default prefills Parallel with it, and a Parallel left at that value sends no flag (the same
 // run). "One item at a time" sends `--parallel 0`, Loomwright's sequential run whatever the default says.
 import { useEffect, useId, useRef, useState } from "react";
-import type { LoomwrightActionMode, LoomwrightActionRun, LoomwrightBacklogPlan, LoomwrightWorkspaceResponse, ParallelPrefill, RunQueueResponse, StudioBridge } from "../../api/contract";
+import type { LoomwrightActionMode, LoomwrightActionRun, LoomwrightActionStartBody, LoomwrightBacklogPlan, LoomwrightWorkspaceResponse, ParallelPrefill, RunQueueResponse, StudioBridge } from "../../api/contract";
 import { Button } from "../../components/Button/Button";
 import { TextField } from "../../components/Input/Input";
 import { safe } from "../settings/model";
@@ -108,12 +108,16 @@ export function startFlagArgs(flags: StartFlagsText, parallelDefault: number | n
 export function parallelHint(prefill: ParallelPrefill | null): string {
   const lanes = `Lanes at once, ${PARALLEL_MIN} to ${PARALLEL_MAX}. Lanes push and open their own PRs; nothing merges.`;
   if (prefill?.state === "profile")
-    return `${lanes} Filled from this project's default (${prefill.value}, Run settings); empty also runs ${prefill.value}. Tick One item at a time to run them in this checkout one by one.`;
+    return `${lanes} Filled from this project's default (${prefill.value}, in Settings); empty also runs ${prefill.value}. Tick One item at a time to run them in this checkout one by one.`;
   if (prefill?.state === "unreadable") return `${lanes} Studio couldn't read this project's default from Loomwright now; set a number, or tick One item at a time.`;
   return `${lanes} Empty: one item at a time in this checkout.`;
 }
 
+/** The refusals the kernel already words for the owner (D194): which ticked item is in the way, and why. */
+const SAID_BY_KERNEL: ReadonlySet<string> = new Set(["items_not_ready", "items_finished"]);
+
 export function startRefusalText(error: string, message: string | undefined): string {
+  if (SAID_BY_KERNEL.has(error) && message !== undefined) return safe(message);
   return START_REFUSALS[error] ?? `The kernel refused the start (${safe(error)})${message === undefined ? "" : `: ${safe(message)}`}.`;
 }
 
@@ -144,6 +148,9 @@ export function startShownOf(run: Pick<LoomwrightActionRun, "status" | "outcome"
   }
   // The kernel's words for the owner's own Deny; a card that is gone keeps its own.
   if (run.status === "denied" && (outcome === "" || outcome.startsWith("the owner denied it"))) return { kind: "problem", text: "You declined the approval card, so nothing started." };
+  // D194: the same refusal, found when an approved card came to start.
+  const said = /^([a-z_]+): (.+)$/s.exec(outcome);
+  if (said !== null && SAID_BY_KERNEL.has(said[1] as string)) return { kind: "problem", text: safe(said[2] as string) };
   return { kind: "problem", text: `The start ended ${safe(run.status)}${run.outcome === null ? "" : `: ${safe(run.outcome)}`}.` };
 }
 
@@ -237,7 +244,7 @@ export function useStartContext(api: StudioBridge, workspace: number, data: Loom
   if (entry === undefined) blocked = "This project's Loomwright install lists no /automate command.";
   else if (manager.read.lastOk === undefined)
     blocked = manager.read.latest === undefined || manager.read.latest.kind === "ok" ? "Reading the Manager…" : `The Manager can't be read: ${replyProblem("GET /loomwright/workspaces/:id/manager", manager.read.latest)}.`;
-  else if (manager.read.lastOk.manager === null) blocked = "Start needs a Manager: pick one in Run settings. A page run is the Manager's run.";
+  else if (manager.read.lastOk.manager === null) blocked = "Start needs a Manager: pick one in Settings. A page run is the Manager's run.";
   return { api, workspace, blocked, mode: entry === undefined ? null : effectiveMode(entry) };
 }
 
@@ -255,8 +262,8 @@ export function StartNote({ ctx }: { readonly ctx: StartContext }) {
       <p className="loomwright-note" data-testid="loomwright-start-why">
         {ctx.blocked}{" "}
         {ctx.blocked.startsWith("Start needs a Manager") ? (
-          <a className="loomwright-link" href={workspaceLink(ctx.workspace, "run-settings")}>
-            Open Run settings
+          <a className="loomwright-link" href={workspaceLink(ctx.workspace, "manager")}>
+            Open Settings
           </a>
         ) : null}
       </p>
@@ -300,12 +307,20 @@ export function StartNote({ ctx }: { readonly ctx: StartContext }) {
   );
 }
 
-/** One plan's Start button and, after a start, what the kernel answered. */
-export function StartButton({ ctx, plan, label = "Start" }: { readonly ctx: StartContext; readonly plan: Pick<LoomwrightBacklogPlan, "kind" | "origin" | "path" | "title" | "items">; readonly label?: string }) {
+/** One start control: whether it is busy, what the kernel answered, and the press. */
+export interface StartControl {
+  readonly busy: boolean;
+  readonly shown: StartShown | null;
+  readonly start: (body: LoomwrightActionStartBody) => Promise<void>;
+  /** Take the answer off the screen. */
+  readonly clear: () => void;
+}
+
+/** Start the project's run and follow it to its answer. `startKey` names what is started, so an unanswered start is found again (`UNANSWERED`). */
+export function useStart(ctx: StartContext, startKey: string): StartControl {
   const [busy, setBusy] = useState(false);
   const [shown, setShown] = useState<StartShown | null>(null);
   // D186: the start this row waits on, picked up again after the row was gone (`UNANSWERED`).
-  const startKey = `${ctx.workspace}:${plan.path}`;
   const [following, setFollowing] = useState<number | null>(() => UNANSWERED.get(startKey) ?? null);
   const onStarted = useRef(ctx.onStarted);
   onStarted.current = ctx.onStarted;
@@ -330,48 +345,12 @@ export function StartButton({ ctx, plan, label = "Start" }: { readonly ctx: Star
       live = false;
     };
   }, [following, startKey, ctx.api, pollMs]);
-  // Kept with the step, not as a draft (D191): options left over from another visit must not ride along unseen with a fresh Start.
-  const [options, setOptions] = useKept(`start:${startKey}:${label}:options`, false);
-  const [flags, setFlags] = useKept<StartFlagsText>(`start:${startKey}:${label}:flags`, NO_FLAGS);
-  // D175: what Loomwright says a run without --parallel takes here, read once when Options opens; the typed Parallel
-  // replaces the prefill only once the owner edits it.
-  const [prefill, setPrefill] = useState<ParallelPrefill | null>(null);
-  const [parallelTouched, setParallelTouched] = useKept(`start:${startKey}:${label}:parallel`, false);
-  const own = planStartBlock(plan);
-  // D60 (owner, 2026-12-06): a single item never runs in parallel mode, so Parallel is offered only with 2+ items to do.
-  const canParallel = parallelOffered(plan.items);
-  useEffect(() => {
-    if (!options || prefill !== null || !canParallel) return;
-    let live = true;
-    void readParallelPrefill(ctx.api, ctx.workspace).then((reply) => {
-      if (live) setPrefill(reply.kind === "ok" ? reply.body.prefill : { state: "unreadable", why: replyProblem("GET …/parallel-resolve", reply) });
-    });
-    return () => {
-      live = false;
-    };
-  }, [options, prefill, canParallel, ctx.api, ctx.workspace]);
-  const parallelDefault = prefill?.state === "profile" ? prefill.value : null;
-  const parallelShown = parallelTouched || parallelDefault === null ? flags.parallel : String(parallelDefault);
-  const checked = startFlagArgs(canParallel ? { ...flags, parallel: parallelShown } : { ...flags, parallel: "", sequential: false }, parallelDefault);
-  const problems = "problems" in checked ? checked.problems : {};
-  const why = own ?? ctx.blocked ?? ("problems" in checked ? "Fix the run options first." : null);
-  // Why Start is off is never only a tooltip (keyboard, touch and screen readers never see `title`). The row's own
-  // reason (a folder backlog, the options) shows under the buttons; the project-wide reason is already shown once
-  // above the list (StartNote), so the row repeats it only to assistive tech. Either way the button names it.
-  const whyId = useId();
-  const whyShown = why !== null && why !== ctx.blocked;
-  const name = plan.title === "" ? plan.path.slice(plan.path.lastIndexOf("/") + 1) : plan.title;
-  const set = (key: "limit" | "parallel" | "maxTokens") => (e: { readonly target: { readonly value: string } }) => {
-    if (key === "parallel") setParallelTouched(true);
-    setFlags({ ...flags, [key]: e.target.value });
-  };
-  const start = async (): Promise<void> => {
-    if (!("args" in checked)) return;
+  const start = async (body: LoomwrightActionStartBody): Promise<void> => {
     UNANSWERED.delete(startKey);
     setFollowing(null);
     setBusy(true);
     setShown(null);
-    const reply = await startAction(ctx.api, ctx.workspace, PAGE_RUN_ACTION, { args: ["--backlog", plan.path, ...checked.args] });
+    const reply = await startAction(ctx.api, ctx.workspace, PAGE_RUN_ACTION, body);
     setBusy(false);
     if (reply.kind === "refused") setShown({ kind: "problem", text: startRefusalText(reply.error, reply.message) });
     else if (reply.kind !== "ok") setShown({ kind: "problem", text: `Nothing started: ${replyProblem("POST …/actions/automate/start", reply)}.` });
@@ -386,15 +365,130 @@ export function StartButton({ ctx, plan, label = "Start" }: { readonly ctx: Star
     } else setShown(startShownOf(reply.body.run));
     ctx.onStarted?.();
   };
+  return { busy, shown, start, clear: () => setShown(null) };
+}
+
+/** What a start answered, in words. */
+export function StartOutcome({ shown, queue }: { readonly shown: StartShown | null; readonly queue: RunQueueResponse | undefined }) {
+  if (shown === null) return null;
+  return (
+    <span className={shown.kind === "problem" ? "loomwright-problem" : "loomwright-note"} role="status" data-testid="loomwright-plan-start-outcome" data-kind={shown.kind}>
+      {shown.kind === "manual" ? `Nothing ran: ${shown.text}` : null}
+      {shown.kind === "ask" ? (
+        shown.approval === null ? (
+          "Waiting on your approval card."
+        ) : (
+          <a href={`#/approvals/${shown.approval}`} data-testid="loomwright-plan-start-approval">{`Waiting on your approval (#${shown.approval}); once approved it starts, joins the running run, or waits its turn behind it.`}</a>
+        )
+      ) : null}
+      {shown.kind === "queued" ? (shown.why === undefined ? queuedWords(shown, queue) : `Couldn't join the running run: ${shown.why} ${queuedWords(shown, queue)}`) : null}
+      {shown.kind === "added" || shown.kind === "already" ? shown.text : null}
+      {shown.kind === "problem" ? shown.text : null}
+    </span>
+  );
+}
+
+/** The run options a start carries, as typed; kept with the step, not as a draft (D191): options left over from another visit must not ride along unseen with a fresh Start. */
+export interface StartOptions {
+  readonly open: boolean;
+  readonly setOpen: (open: boolean) => void;
+  readonly canParallel: boolean;
+  readonly flags: StartFlagsText;
+  readonly set: (key: "limit" | "parallel" | "maxTokens", value: string) => void;
+  readonly setSequential: (on: boolean) => void;
+  readonly parallelShown: string;
+  readonly prefill: ParallelPrefill | null;
+  /** The words after what is started, or each field's problem. */
+  readonly checked: ReturnType<typeof startFlagArgs>;
+}
+
+export function useStartOptions(ctx: StartContext, key: string, canParallel: boolean): StartOptions {
+  const [open, setOpen] = useKept(`start:${key}:options`, false);
+  const [flags, setFlags] = useKept<StartFlagsText>(`start:${key}:flags`, NO_FLAGS);
+  // D175: what Loomwright says a run without --parallel takes here, read once when Options opens; the typed Parallel
+  // replaces the prefill only once the owner edits it.
+  const [prefill, setPrefill] = useState<ParallelPrefill | null>(null);
+  const [parallelTouched, setParallelTouched] = useKept(`start:${key}:parallel`, false);
+  useEffect(() => {
+    if (!open || prefill !== null || !canParallel) return;
+    let live = true;
+    void readParallelPrefill(ctx.api, ctx.workspace).then((reply) => {
+      if (live) setPrefill(reply.kind === "ok" ? reply.body.prefill : { state: "unreadable", why: replyProblem("GET …/parallel-resolve", reply) });
+    });
+    return () => {
+      live = false;
+    };
+  }, [open, prefill, canParallel, ctx.api, ctx.workspace]);
+  const parallelDefault = prefill?.state === "profile" ? prefill.value : null;
+  const parallelShown = parallelTouched || parallelDefault === null ? flags.parallel : String(parallelDefault);
+  const checked = startFlagArgs(canParallel ? { ...flags, parallel: parallelShown } : { ...flags, parallel: "", sequential: false }, parallelDefault);
+  const set: StartOptions["set"] = (field, value) => {
+    if (field === "parallel") setParallelTouched(true);
+    setFlags({ ...flags, [field]: value });
+  };
+  return { open, setOpen, canParallel, flags, set, setSequential: (sequential) => setFlags({ ...flags, sequential }), parallelShown, prefill, checked };
+}
+
+/** The options' fields. `limitHint` says what an empty Limit means for this start. */
+export function StartOptionFields({ options, limitHint = "Items this run processes. Empty: Loomwright's default (5)." }: { readonly options: StartOptions; readonly limitHint?: string }) {
+  const { canParallel, flags, parallelShown, prefill } = options;
+  const problems = "problems" in options.checked ? options.checked.problems : {};
+  const parallelDefault = prefill?.state === "profile" ? prefill.value : null;
+  return (
+    <span className="loomwright-start-flags" data-testid="loomwright-plan-start-flags">
+      <TextField label="Limit" hint={limitHint} inputMode="numeric" value={flags.limit} error={problems.limit} onChange={(e) => options.set("limit", e.target.value)} data-testid="loomwright-start-limit" />
+      {canParallel ? (
+        <>
+          <TextField
+            label="Parallel"
+            hint={parallelHint(prefill)}
+            inputMode="numeric"
+            value={flags.sequential === true ? "" : parallelShown}
+            disabled={flags.sequential === true}
+            error={problems.parallel}
+            onChange={(e) => options.set("parallel", e.target.value)}
+            data-testid="loomwright-start-parallel"
+            data-prefill={parallelDefault === null ? undefined : String(parallelDefault)}
+          />
+          {prefill === null || prefill.state === "unsupported" ? null : (
+            <label data-testid="loomwright-start-sequential-label">
+              <input type="checkbox" checked={flags.sequential === true} onChange={(e) => options.setSequential(e.target.checked)} data-testid="loomwright-start-sequential" />{" "}
+              One item at a time
+            </label>
+          )}
+        </>
+      ) : (
+        <span className="loomwright-quiet" data-testid="loomwright-start-parallel-off">Parallel: offered only when the plan has 2 or more items still to do.</span>
+      )}
+      <TextField label="Max tokens" hint="Loomwright's ceiling for the whole run. Empty: none." inputMode="numeric" value={flags.maxTokens} error={problems.maxTokens} onChange={(e) => options.set("maxTokens", e.target.value)} data-testid="loomwright-start-max-tokens" />
+    </span>
+  );
+}
+
+/** One plan's Start button and, after a start, what the kernel answered. */
+export function StartButton({ ctx, plan, label = "Start" }: { readonly ctx: StartContext; readonly plan: Pick<LoomwrightBacklogPlan, "kind" | "origin" | "path" | "title" | "items">; readonly label?: string }) {
+  const startKey = `${ctx.workspace}:${plan.path}`;
+  const { busy, shown, start } = useStart(ctx, startKey);
+  // D60 (owner, 2026-12-06): a single item never runs in parallel mode, so Parallel is offered only with 2+ items to do.
+  const options = useStartOptions(ctx, `${startKey}:${label}`, parallelOffered(plan.items));
+  const own = planStartBlock(plan);
+  const { checked } = options;
+  const why = own ?? ctx.blocked ?? ("problems" in checked ? "Fix the run options first." : null);
+  // Why Start is off is never only a tooltip (keyboard, touch and screen readers never see `title`). The row's own
+  // reason (a folder backlog, the options) shows under the buttons; the project-wide reason is already shown once
+  // above the list (StartNote), so the row repeats it only to assistive tech. Either way the button names it.
+  const whyId = useId();
+  const whyShown = why !== null && why !== ctx.blocked;
+  const name = plan.title === "" ? plan.path.slice(plan.path.lastIndexOf("/") + 1) : plan.title;
   return (
     <span className="loomwright-start" data-testid="loomwright-plan-start" data-plan={plan.path}>
       <span className="loomwright-start-actions">
-        <Button size="row" variant="secondary" loading={busy} disabled={why !== null} title={why ?? undefined} aria-describedby={why === null ? undefined : whyId} aria-label={label === "Start" ? `Start a run of ${safe(name)}` : `${label} of ${safe(name)}`} onClick={() => void start()} data-testid="loomwright-plan-start-button">
+        <Button size="row" variant="secondary" loading={busy} disabled={why !== null} title={why ?? undefined} aria-describedby={why === null ? undefined : whyId} aria-label={label === "Start" ? `Start a run of ${safe(name)}` : `${label} of ${safe(name)}`} onClick={() => ("args" in checked ? void start({ args: ["--backlog", plan.path, ...checked.args] }) : undefined)} data-testid="loomwright-plan-start-button">
           {label}
         </Button>
         {own === null ? (
-          <Button size="row" variant="ghost" aria-expanded={options} onClick={() => setOptions(!options)} data-testid="loomwright-plan-start-options">
-            {options ? "Hide options" : "Options"}
+          <Button size="row" variant="ghost" aria-expanded={options.open} onClick={() => options.setOpen(!options.open)} data-testid="loomwright-plan-start-options">
+            {options.open ? "Hide options" : "Options"}
           </Button>
         ) : null}
       </span>
@@ -403,50 +497,8 @@ export function StartButton({ ctx, plan, label = "Start" }: { readonly ctx: Star
           {why}
         </span>
       )}
-      {own === null && options ? (
-        <span className="loomwright-start-flags" data-testid="loomwright-plan-start-flags">
-          <TextField label="Limit" hint="Items this run processes. Empty: Loomwright's default (5)." inputMode="numeric" value={flags.limit} error={problems.limit} onChange={set("limit")} data-testid="loomwright-start-limit" />
-          {canParallel ? (
-            <>
-              <TextField
-                label="Parallel"
-                hint={parallelHint(prefill)}
-                inputMode="numeric"
-                value={flags.sequential === true ? "" : parallelShown}
-                disabled={flags.sequential === true}
-                error={problems.parallel}
-                onChange={set("parallel")}
-                data-testid="loomwright-start-parallel"
-                data-prefill={parallelDefault === null ? undefined : String(parallelDefault)}
-              />
-              {prefill === null || prefill.state === "unsupported" ? null : (
-                <label data-testid="loomwright-start-sequential-label">
-                  <input type="checkbox" checked={flags.sequential === true} onChange={(e) => setFlags({ ...flags, sequential: e.target.checked })} data-testid="loomwright-start-sequential" />{" "}
-                  One item at a time
-                </label>
-              )}
-            </>
-          ) : (
-            <span className="loomwright-quiet" data-testid="loomwright-start-parallel-off">Parallel: offered only when the plan has 2 or more items still to do.</span>
-          )}
-          <TextField label="Max tokens" hint="Loomwright's ceiling for the whole run. Empty: none." inputMode="numeric" value={flags.maxTokens} error={problems.maxTokens} onChange={set("maxTokens")} data-testid="loomwright-start-max-tokens" />
-        </span>
-      ) : null}
-      {shown === null ? null : (
-        <span className={shown.kind === "problem" ? "loomwright-problem" : "loomwright-note"} role="status" data-testid="loomwright-plan-start-outcome" data-kind={shown.kind}>
-          {shown.kind === "manual" ? `Nothing ran: ${shown.text}` : null}
-          {shown.kind === "ask" ? (
-            shown.approval === null ? (
-              "Waiting on your approval card."
-            ) : (
-              <a href={`#/approvals/${shown.approval}`} data-testid="loomwright-plan-start-approval">{`Waiting on your approval (#${shown.approval}); once approved it starts, joins the running run, or waits its turn behind it.`}</a>
-            )
-          ) : null}
-          {shown.kind === "queued" ? (shown.why === undefined ? queuedWords(shown, ctx.queue) : `Couldn't join the running run: ${shown.why} ${queuedWords(shown, ctx.queue)}`) : null}
-          {shown.kind === "added" || shown.kind === "already" ? shown.text : null}
-          {shown.kind === "problem" ? shown.text : null}
-        </span>
-      )}
+      {own === null && options.open ? <StartOptionFields options={options} /> : null}
+      <StartOutcome shown={shown} queue={ctx.queue} />
     </span>
   );
 }

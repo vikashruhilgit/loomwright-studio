@@ -15,8 +15,8 @@
 // audited upgrade of an unedited proposed tool list
 // (`../agents/past-tool-lists.ts`): only a `"proposed"` list that is exactly a
 // list the kernel once proposed, with a backup beside the file and a
-// `wright_tool_policy_upgraded` audit event. `effort` is recorded for the
-// owner but not applied (the session manager has no effort option).
+// `wright_tool_policy_upgraded` audit event. `effort` is the
+// level Wright's sessions run at (D197, `../sessions/effort.ts`).
 //
 // `readWrightSettings` is the reader shared by `POST /ask`, the message
 // handler and the playbook dry runs and fires, so all refuse the same files
@@ -101,7 +101,7 @@ export function defaultWrightSettingsJson(): string {
 /** Settings a session can start with. */
 export interface WrightSettings {
   readonly model: string;
-  /** Recorded, not applied: the session manager has no effort option. */
+  /** Sent to the SDK on each of Wright's starts and resumes on this model, when the model takes it (D197). */
   readonly effort: string | null;
   readonly permissionMode: AllowedPermissionMode;
   readonly policy: ToolPolicy;

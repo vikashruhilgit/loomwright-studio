@@ -52,7 +52,7 @@
   color: var(--ink);
   background: var(--surface-sunken);
 }
-.loomwright-tab[aria-current="page"] {
+.loomwright-tab[aria-current] {
   color: var(--ink);
   font-weight: 500;
   box-shadow: inset 0 -2px 0 var(--accent);
@@ -61,12 +61,106 @@
   height: 16px;
   padding: 0 var(--space-1);
 }
-/* The Actions area sits apart from the five tabs, at the strip's end. */
+/* The Actions area sits apart from the tabs, at the strip's end. */
 .loomwright-tab-actions {
   margin-left: auto;
 }
 .loomwright-panel {
   min-width: 0;
+}
+/* D202: the Settings tab. Its sections stand in a list beside the open one; on a narrow page the list wraps above it. */
+.loomwright-settings-frame {
+  container: loomwright-settings / inline-size;
+  min-width: 0;
+}
+.loomwright-settings-area {
+  display: grid;
+  grid-template-columns: 13rem minmax(0, 1fr);
+  gap: var(--space-5);
+  align-items: start;
+}
+.loomwright-side {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+}
+.loomwright-side ul {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.loomwright-side-title {
+  margin: 0;
+  padding: 0 var(--space-2) var(--space-1);
+  color: var(--ink-secondary);
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-line);
+}
+.loomwright-side a {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  min-height: var(--control-height);
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-sm);
+  color: var(--ink);
+  text-decoration: none;
+}
+.loomwright-side a:hover {
+  background: var(--surface-sunken);
+}
+.loomwright-side a[aria-current="page"] {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 500;
+}
+.loomwright-side-note {
+  color: var(--ink-secondary);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.loomwright-settings-section {
+  container: loomwright-section / inline-size;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+}
+.loomwright-settings-section > header > * {
+  margin: 0;
+}
+.loomwright-section-title {
+  font-size: 20px;
+  line-height: 26px;
+  font-weight: 600;
+  text-wrap: balance;
+}
+@container loomwright-settings (max-width: 44rem) {
+  .loomwright-settings-area {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-4);
+  }
+  .loomwright-side {
+    flex-flow: row wrap;
+    gap: var(--space-1);
+  }
+  .loomwright-side-group,
+  .loomwright-side ul {
+    display: contents;
+  }
+  .loomwright-side-title {
+    display: none;
+  }
+  .loomwright-side a {
+    border: 1px solid var(--hairline);
+    background: var(--surface);
+  }
 }
 .loomwright-note {
   margin: 0;
@@ -842,7 +936,7 @@ a.loomwright-item-main:focus-visible {
   margin: 0 0 var(--space-2);
 }
 
-/* lq5: the Queue tab (Start picker, queue rows with their reorder controls, parked runs) and the Run settings tab. */
+/* lq5: the Queue tab (Start picker, queue rows with their reorder controls, parked runs) and the Settings tab. */
 .loomwright-queue-start-row {
   display: flex;
   flex-wrap: wrap;
@@ -1763,6 +1857,28 @@ a.loomwright-item-main:focus-visible {
     grid-row: 2;
   }
 }
+/* D202: beside the side list a row has less room than the window says, so in Settings it is the section's own width
+   that decides: a narrower control first, then the control under its text. */
+.loomwright-settings-section .loomwright-setting {
+  --setting-control-width: 16rem;
+}
+@container loomwright-section (max-width: 38rem) {
+  .loomwright-settings-section .loomwright-setting {
+    --setting-control-width: 20rem;
+    grid-template-columns: minmax(0, 1fr) var(--setting-action-width);
+  }
+  .loomwright-settings-section .loomwright-setting > .loomwright-setting-text {
+    grid-column: 1 / -1;
+  }
+  .loomwright-settings-section .loomwright-setting > .loomwright-setting-control {
+    grid-column: 1;
+    grid-row: 2;
+  }
+  .loomwright-settings-section .loomwright-setting > .loomwright-setting-action {
+    grid-column: 2;
+    grid-row: 2;
+  }
+}
 /* D130: "Tell this lane" folds to one line while the lane can't be told and no draft waits. */
 .loomwright-tell > summary {
   list-style: none;
@@ -2058,7 +2174,7 @@ a.loomwright-item-main:focus-visible {
   text-underline-offset: 3px;
 }
 
-/* D147: the AI routing tab. Built from the D139 surfaces (SettingPanel, SettingList): one intro line, the providers
+/* D147: the AI for each step section. Built from the D139 surfaces (SettingPanel, SettingList): one intro line, the providers
    this Mac has, then one panel per stage whose steps share three columns on every stage (what the step does, what it
    runs on, why), so a reader scans one column down the whole page. Tone is carried by the "why" column's ink alone:
    a step that falls back reads in attention, one that stops in danger; a default reads secondary. */
@@ -2066,6 +2182,12 @@ a.loomwright-item-main:focus-visible {
   margin: 0;
   max-width: 72ch;
   color: var(--ink-secondary);
+}
+.loomwright-routing-intro > strong {
+  display: block;
+  margin-top: var(--space-1);
+  color: var(--ink);
+  font-weight: 500;
 }
 .loomwright-routing-repo {
   display: block;

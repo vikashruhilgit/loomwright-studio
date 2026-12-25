@@ -1065,6 +1065,8 @@ export interface RosterEntry {
   readonly created_by: string | null;
   readonly approval_id: number | null;
   readonly model: string | null;
+  /** D197: the saved effort level; null when none is set (or the file does not read ok). Optional: a kernel before D197 sends none, read as not reported. */
+  readonly effort?: string | null;
   readonly settings_error: string | null;
   readonly tokens_today: number;
   readonly tokens_per_day: number | null;
@@ -2092,7 +2094,7 @@ export interface BudgetCapWindowReading {
  * session); the kernel never backfills one. `lane_builds` (D189) is not a start reason: it is the use of a parallel
  * run's lanes, which their coordinator records, so it is work and never counts as the coordinator's.
  */
-export type BudgetStartReason = "owner_chat" | "playbook_trigger" | "run_work" | "lane_builds" | "coordinator_wake" | "manager_check" | "message" | "other" | "unknown";
+export type BudgetStartReason = "owner_chat" | "playbook_trigger" | "run_work" | "lane_builds" | "coordinator_wake" | "manager_check" | "message" | "owner_help" | "other" | "unknown";
 
 /** D160: one start reason's use over a window. `cost_estimate_usd` is an "≈ at API rates" estimate only (D24). */
 export interface BudgetStartReasonRow {
@@ -3457,7 +3459,7 @@ export interface HealthKillResponse {
   readonly deduped: boolean;
 }
 
-/** A storage row of the Optimise list. `janitor`: the Cleanup tab's janitor rows clear it; `report`: nothing in Studio does. */
+/** A storage row of the Optimise list. `janitor`: the Cleanup section's janitor rows clear it; `report`: nothing in Studio does. */
 export interface HealthStorageRow {
   readonly id: string;
   readonly what: string;
@@ -3465,7 +3467,7 @@ export interface HealthStorageRow {
   readonly size_mb: number | null;
   readonly action: "report" | "janitor";
   readonly why: string;
-  /** The saved workspace a checkout row belongs to: its Cleanup tab is `#/loomwright/<id>/cleanup`. */
+  /** The saved workspace a checkout row belongs to: its Cleanup section is `#/loomwright/<id>/cleanup`. */
   readonly workspace_id: number | null;
 }
 
@@ -4468,6 +4470,8 @@ export interface LoomwrightModeSetBody {
 export interface LoomwrightActionStartBody {
   readonly args?: readonly string[];
   readonly input?: Readonly<Record<string, string>>;
+  /** D194: the requirement files the owner ticked, for a run of exactly those (the `automate` action only, in place of `--backlog`). */
+  readonly items?: readonly string[];
 }
 
 /** One action run (`loomwright_action_runs`). */
@@ -5707,8 +5711,21 @@ export interface RequirementsResponse {
   readonly checkout_error: string | null;
   readonly truncated: boolean;
   readonly board_read: boolean;
+  /** D194: what starting an item would do now; null with no usable Loomwright here, absent from an older kernel. */
+  readonly start?: StartOutlook | null;
+  /** D194: the items waiting in this project's queued runs; absent from an older kernel. */
+  readonly waiting?: readonly { readonly path: string; readonly queue_id: number }[];
   readonly threads: readonly RequirementThreadSummary[];
 }
+
+/**
+ * What the owner's start would do now. `new`: a run of its own. `wait`: a run of its own behind the running one, which
+ * can't take items (`why`). `join`: the items go to the running run; `room` is how many more its limit leaves (null: no limit).
+ */
+export type StartOutlook =
+  | { readonly how: "new"; readonly run_id: null; readonly limit: null; readonly room: null; readonly why: null }
+  | { readonly how: "wait"; readonly run_id: string | null; readonly limit: null; readonly room: null; readonly why: string }
+  | { readonly how: "join"; readonly run_id: string; readonly limit: number | null; readonly room: number | null; readonly why: null };
 
 /** `GET …/requirements/file`: one file's text (untrusted), for the preview. */
 export interface RequirementFileResponse {

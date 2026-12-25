@@ -69,7 +69,7 @@ describe("the disk detail page (D133)", () => {
     expect(rows[4]?.textContent).toContain("no prune removes them");
     const wt = within(section("worktrees")).getAllByTestId(IDS.row);
     expect(wt[1]?.textContent).toContain("Not safe to remove: in use: process 4242 runs in it");
-    expect(within(wt[1] as HTMLElement).getByRole("link", { name: "Open studio's Cleanup tab" }).getAttribute("href")).toBe("#/loomwright/1/cleanup");
+    expect(within(wt[1] as HTMLElement).getByRole("link", { name: "Open studio's Cleanup" }).getAttribute("href")).toBe("#/loomwright/1/cleanup");
     expect(within(section("caches")).getAllByTestId(IDS.row)[2]?.textContent).toContain("Report only: Studio doesn't clean it.");
     // Sizes carry no tone: no threshold ships (invariant 1).
     expect(document.querySelectorAll(".disk-size[data-tone]")).toHaveLength(0);

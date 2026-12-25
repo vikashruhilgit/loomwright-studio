@@ -494,7 +494,7 @@ test("D143: with detection, Model, Effort and Workspaces are pickers of what thi
   await expect(model.locator("option")).toHaveText(["Pick a model", "Default (recommended) · default", "Sonnet · sonnet", "Haiku · haiku", "Other…"]);
   await model.selectOption("sonnet");
   const effort = form.getByRole("combobox", { name: "Effort", exact: true });
-  await expect(effort.locator("option")).toHaveText(["Default", "low", "medium", "high", "max", "Other…"]);
+  await expect(effort.locator("option")).toHaveText(["Default", "low", "medium", "high", "max"]);
   await effort.selectOption("high");
   await form.getByRole("checkbox", { name: "studio-sandbox/site · /srv/repos/site" }).check();
   await form.getByRole("textbox", { name: "Id", exact: true }).fill("scout");

@@ -126,7 +126,7 @@ function env(overrides: Partial<CockpitActionDeps> = {}, contract: ResolvedCockp
     now: () => T0,
     targetOf: (id) => (id === WS ? ({ workspace: { id: WS, path: workspace }, installPath: install, contract: current } satisfies CockpitTarget) : { error: "workspace_unknown", message: "no such saved workspace" }),
     sessions: fake.sessions,
-    wrightSettings: () => ({ model: "claude-test-model", permissionMode: "default" }),
+    wrightSettings: () => ({ model: "claude-test-model", effort: "medium", permissionMode: "default" }),
     readRunState: () => runState,
     killSwitchEngaged: () => false,
     onRunEnd: (row) => ended.push(row),
@@ -250,6 +250,8 @@ describe("AC8: manual, ask and auto", () => {
     const r = await start(e, { action: "handoff", startedBy: "owner" });
     if (!r.ok || r.mode !== "auto") throw new Error(JSON.stringify(r));
     await vi.waitFor(() => expect(e.fake.started).toHaveLength(1));
+    // D197: a Loomwright command runs as Wright, on Wright's model and effort.
+    expect(e.fake.started[0]).toMatchObject({ model: "claude-test-model", effort: "medium" });
     expect(store.prepare("SELECT count(*) FROM approvals").pluck().get()).toBe(0);
     e.fake.end(100, "completed");
     expect(await r.done).toMatchObject({ status: "done", started_by: "owner" });
@@ -269,7 +271,7 @@ describe("AC8: manual, ask and auto", () => {
   });
 
   it("manual_only: the owner's own start runs now, whatever the stored mode, with no card (contract v2: only the owner may start it)", async () => {
-    // Pin: restoring "manual_only is always manual" leaves the Cleanup tab's Run answering "run it yourself".
+    // Pin: restoring "manual_only is always manual" leaves the Cleanup section's Run answering "run it yourself".
     for (const stored of ["manual", "ask"] as const) {
       const jan = janitorStub([{ id: "r1", action: "config-restore" }]);
       const e = env({ janitorRunner: jan.runner });

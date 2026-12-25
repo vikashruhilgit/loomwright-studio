@@ -1,4 +1,4 @@
-// D119 in the built app against the fixture kernel. Run settings' "Merging" is the project's one merge setting
+// D119 in the built app against the fixture kernel. Merging and lanes' "Merging" is the project's one merge setting
 // (Loomwright's automation-profile `merge` key): the owner's words, Loomwright's default said as such, and a save is
 // exactly the owner's PUT. The overview's "Lanes at once, all runs" is the machine-wide lane limit beside "Runs at once":
 // unset is no limit, and a lane the kernel holds for a slot shows with its run and Loomwright's recorded reason.
@@ -115,7 +115,7 @@ async function screenshots(page: Page, name: string, testInfo: TestInfo, target:
   }
 }
 
-test("Run settings: Merging is the project's merge setting in the owner's words; Save sends exactly the owner's PUT", async ({}, testInfo) => {
+test("Merging and lanes: Merging is the project's merge setting in the owner's words; Save sends exactly the owner's PUT", async ({}, testInfo) => {
   const s: State = { merge: "ask", mergeSource: "default", lanes: null, puts: [] };
   const page = await open(s, "#/loomwright/1/run-settings");
   const form = page.getByTestId("loomwright-settings-merge");

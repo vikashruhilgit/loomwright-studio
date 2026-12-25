@@ -20,6 +20,8 @@ import type { ContributedRoute, ContributedRouteRequest, ContributedRouteRespons
 import { closeRequirementThread, getThread, listRequirementThreads, replyRequirementThread, requirementThreadView, startRequirementThread } from "../loomwright/requirement-threads.js";
 import type { RequirementThreadDeps } from "../loomwright/requirement-threads.js";
 import { readRequirementFile, requirementsView } from "../loomwright/requirements.js";
+import { startOutlook } from "../loomwright/actions.js";
+import { waitingItems } from "../loomwright/picked-items.js";
 import { cockpitEngineFor } from "./loomwright.js";
 import { emptyConsolePart } from "./types.js";
 import type { ConsolePart } from "./types.js";
@@ -85,7 +87,10 @@ const listRoute = withDeps((deps, req) => {
   const id = idParam(req.params.id);
   const ws = id === undefined ? undefined : getSavedWorkspace(req.store, id);
   if (ws === undefined) return notFound("saved workspace", req.params.id);
-  return { status: 200, body: { ...requirementsView(req.store, ws), threads: listRequirementThreads(deps, ws.id) } };
+  const target = deps.actions.targetOf(ws.id);
+  // D194: what ticking an item would do now, and the items already waiting in a queued run. Null: no usable Loomwright here.
+  const start = "error" in target ? null : startOutlook(deps.actions, target);
+  return { status: 200, body: { ...requirementsView(req.store, ws), start, waiting: waitingItems(req.store, ws), threads: listRequirementThreads(deps, ws.id) } };
 });
 
 const fileRoute = withDeps((_deps, req) => {

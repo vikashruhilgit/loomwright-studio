@@ -579,14 +579,18 @@ export function kernelToolDefinitions(
  * session manager's `mcpServers` factory calls this once per launch attempt.
  * `contributed` (the merged contributions' tools, default none) are
  * registered after the phase 1 six. `catalogue` is `kernelToolDefinitions`'
- * (default: the catalogue of `contributed`).
+ * (default: the catalogue of `contributed`). `only` (session tool names, D199)
+ * offers just those, the phase 1 six included; absent, all of them.
  */
 export function createKernelMcpServer(
   ctx: KernelToolContext,
   contributed: readonly ContributedTool[] = [],
   catalogue: ToolCatalogue | null = kernelToolCatalogue(contributed),
+  only?: readonly string[],
 ): McpSdkServerConfigWithInstance {
-  return createSdkMcpServer({ name: KERNEL_MCP_SERVER_NAME, version: kernelVersion(), tools: kernelToolDefinitions(ctx, contributed, catalogue) });
+  const tools = kernelToolDefinitions(ctx, contributed, catalogue);
+  const offered = only === undefined ? tools : tools.filter((t) => only.includes(`mcp__${KERNEL_MCP_SERVER_NAME}__${t.name}`));
+  return createSdkMcpServer({ name: KERNEL_MCP_SERVER_NAME, version: kernelVersion(), tools: offered });
 }
 
 const LISTING_ONLY = "tool listing only";
