@@ -183,6 +183,23 @@ describe("L35 replayed: stop, died, the Manager answers Restart", () => {
     expect(launches).toEqual([]);
   });
 
+  it.each(["failed", "escalated", "rate_limit", "token_ceiling", "a_park_reason_added_later"])("wakes nobody when the stopped lane's run file reads %s, and Continue starts it", async (state) => {
+    await stopped();
+    states.L35 = state;
+    await wakeCoordinators(store, wakeDeps());
+    expect(events("coordinator_wake")).toEqual([]);
+    expect((await lanePage(store, checkout, RUN, laneDeps()))?.lanes.find((l) => l.lane === "L35")).toMatchObject({ owner_stop: { held: true }, continue: { state: "ready" } });
+    expect(await continueOneLane(store, checkout, { parent_run_id: RUN, lane: "L35" }, laneDeps())).toMatchObject({ ok: true, outcome: "started" });
+    expect(launches).toEqual(["L35"]);
+  });
+
+  it("still wakes the coordinator to close out a stopped lane whose PR was merged", async () => {
+    await stopped();
+    states.L35 = "merged";
+    await wakeCoordinators(store, wakeDeps());
+    expect(events("coordinator_wake")).toHaveLength(1);
+  });
+
   it("holds before it stops, so no pass sees the lane died without the hold", async () => {
     await stopL35();
     expect(calls.map((c) => `${String(c[0])} ${String(c[1])}`)).toEqual(["automate-hold.sh hold", "automate-lanes.sh lane-remove"]);

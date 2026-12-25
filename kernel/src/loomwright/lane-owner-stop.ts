@@ -26,14 +26,16 @@ import type { ScriptRun } from "./lanes.js";
 /** The hold's fixed reason: what Loomwright records and shows, and how the kernel knows the owner's stop. */
 export const OWNER_STOP_REASON = "stopped by the owner (Studio)";
 
-/** The kernel's own word for a lane the owner stopped, where Loomwright reads one of `OWNER_STOPPED_FROM`. */
+/** The kernel's own word for a lane the owner stopped, whatever Loomwright reads but `OWNER_STOP_KEEPS`. */
 export const LANE_OWNER_STOPPED_STATE = "stopped_by_owner";
 
 /**
- * The Loomwright states a held stop turns into `LANE_OWNER_STOPPED_STATE`: every one that would have the coordinator
- * start, deliver to or decide about the lane. A lane working, asking, merged or parked with its PR keeps its own state.
+ * The Loomwright states a held stop leaves as they are: the lane works or asks, its PR is ready or settled, or a
+ * Continue could not bring it on. Every other one reads `LANE_OWNER_STOPPED_STATE`. The list names what stays, not what
+ * turns: Loomwright reports any `pause_reason` of the lane's run file as its state (`failed`, `token_ceiling`, …), so a
+ * list of those would miss one, and its lane would wake the coordinator.
  */
-export const OWNER_STOPPED_FROM: readonly string[] = Object.freeze(["died", "stalled", "held_for_load", "lost_to_reset", "drain_died", "blocked_launch", "answer_pending", "scope_hold"]);
+export const OWNER_STOP_KEEPS: readonly string[] = Object.freeze(["created", "running", "awaiting_input", "awaiting_merge", "awaiting_go", "ready_for_release", "merged", "done", "removed", "abandoned", "gone", "missing", "no_pr_stop"]);
 
 /** One hold call's ceiling (it writes a line and notifies), and a release's that runs Loomwright's way back (D119's). */
 const HOLD_TIMEOUT_MS = 60_000;
@@ -54,7 +56,7 @@ export function isOwnerStopHold(h: unknown): boolean {
 
 /** The state a lane reads with its hold: `LANE_OWNER_STOPPED_STATE` when the owner stopped it, else as given. Pure. */
 export function withOwnerStop(state: string, hold: unknown): string {
-  return isOwnerStopHold(hold) && OWNER_STOPPED_FROM.includes(state) ? LANE_OWNER_STOPPED_STATE : state;
+  return isOwnerStopHold(hold) && !OWNER_STOP_KEEPS.includes(state) ? LANE_OWNER_STOPPED_STATE : state;
 }
 
 /** A lane hold file's one line (`held | by: owner | since: … | reason: …`; a reason holds no `|`), or `undefined`. Pure. */
