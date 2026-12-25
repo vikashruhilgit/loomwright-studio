@@ -3,6 +3,7 @@
 // pictures go to the test's output dir, or to `EDIT_SHOTS=<dir>`. Run `npm run build` first.
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { expect, test } from "@playwright/test";
 import type { ElectronApplication, Page, TestInfo } from "@playwright/test";
 import { launchApp } from "./electron-harness";
@@ -127,4 +128,23 @@ test("Wright: model, effort and limits, with the reason the rest is fixed", asyn
   await expect(page.getByRole("textbox", { name: "Name" })).toHaveCount(0);
   await page.getByRole("textbox", { name: "Delegation depth" }).fill("3");
   await shots(page, "wright", testInfo);
+});
+
+test("the line under the Model menu goes to AI providers, and Back finds the form as it was (D210)", async ({}, testInfo) => {
+  const { page } = await openEdit("Mason");
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  await page.getByRole("button", { name: "New crew member" }).click();
+  await page.getByRole("textbox", { name: "Name", exact: true }).fill("Scout");
+  const line = page.getByRole("link", { name: "See AI providers" });
+  await line.scrollIntoViewIfNeeded();
+  await page.setViewportSize({ width: 1180, height: 900 });
+  await page.evaluate(() => {
+    document.documentElement.dataset.theme = "light";
+  });
+  const file = "crew-model-line-light-1180.png";
+  await page.screenshot({ path: process.env.AI_PROVIDERS_EVIDENCE === "1" ? fileURLToPath(new URL(`../../docs/design/evidence/ai-providers/${file}`, import.meta.url)) : testInfo.outputPath(file), animations: "disabled" });
+  await line.click();
+  await expect(page).toHaveURL(/#\/settings\/ai-providers$/);
+  await page.goBack();
+  await expect(page.getByRole("textbox", { name: "Name", exact: true })).toHaveValue("Scout");
 });

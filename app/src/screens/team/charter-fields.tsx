@@ -46,6 +46,13 @@ export function ModelFields({ form, set, models, hints = {}, errors = {}, noMode
           </SelectField>
         )}
       </div>
+      {/* Why no other AI is in the list, where it is looked for (D201). Both forms keep their draft when it is followed. */}
+      <p className="team-new-hint">
+        Crew run on Claude only. Grok and other AIs can take steps of a Loomwright run instead.{" "}
+        <a className="team-providers-link" href="#/settings/ai-providers">
+          See AI providers
+        </a>
+      </p>
     </fieldset>
   );
 }

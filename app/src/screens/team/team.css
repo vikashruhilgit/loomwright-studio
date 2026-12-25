@@ -267,6 +267,10 @@
   text-decoration: none;
 }
 
+.team-providers-link {
+  color: var(--accent);
+}
+
 /* New crew member: the charter form in the main column. */
 .team-new {
   display: flex;
