@@ -2,7 +2,7 @@
 # Deterministic docs gate for CI (the `ci` job) and for local use: `bash scripts/check-docs.sh`.
 # Fails closed on:
 #   1. a relative markdown link in docs/, CLAUDE.md or README.md whose target does not exist
-#   2. a duplicated decision number in docs/DECISIONS.md
+#   2. a decision outside its own docs/decisions/D<n>.md file, or an amendment that names no decision
 #   3. a path named in CLAUDE.md's "Where things are" table that does not exist
 # No dependencies beyond bash 3.2, grep, sed, awk (macOS-green and CI-green alike).
 set -u
@@ -14,25 +14,41 @@ err()  { printf 'FAIL: %s\n' "$*"; fail=1; }
 
 # 1. Relative links resolve. Targets like `docs/UI.md`, `research/GROK_BOT.md`, `../LICENSE.md`.
 #    Skips http(s), mailto, anchors-only and claude.ai artefact links.
-while IFS= read -r file; do
-  dir=$(dirname "$file")
-  # one link per line: [text](target) — target up to the first ')' or '#'
-  grep -o '\]([^)]*)' "$file" | sed 's/^\](//; s/)$//; s/#.*$//' | while IFS= read -r target; do
-    [ -z "$target" ] && continue
-    case "$target" in
-      http://*|https://*|mailto:*) continue ;;
-    esac
-    if [ ! -e "$dir/$target" ] && [ ! -e "$target" ]; then
-      err "$file links to '$target' which does not exist"
-      echo 1 > "${TMPDIR:-/tmp}/check-docs.failed"
-    fi
-  done
-done < <(find docs CLAUDE.md README.md -name '*.md' 2>/dev/null)
-[ -f "${TMPDIR:-/tmp}/check-docs.failed" ] && { fail=1; rm -f "${TMPDIR:-/tmp}/check-docs.failed"; }
+#    One grep for every file: a few processes per file made this slow as the decisions became files.
+while IFS= read -r hit; do
+  file=${hit%%:*}
+  target=${hit#*:](}; target=${target%)}; target=${target%%#*}
+  case "$target" in
+    ""|http://*|https://*|mailto:*) continue ;;
+  esac
+  if [ ! -e "${file%/*}/$target" ] && [ ! -e "$target" ]; then
+    err "$file links to '$target' which does not exist"
+  fi
+done < <(find docs CLAUDE.md README.md -name '*.md' -print0 2>/dev/null | xargs -0 grep -oH '\]([^)]*)')
 
-# 2. Decision numbers are unique.
-dups=$(grep -o '^| D[0-9]* |' docs/DECISIONS.md | sort | uniq -d)
-[ -n "$dups" ] && err "duplicated decision numbers in docs/DECISIONS.md: $dups"
+# 2. One file per decision (docs/DECISIONS.md says how to add one). Two branches that take the same
+#    number add the same file, so GitHub itself refuses the second merge; these keep that true.
+if grep -qE '^\| D[0-9]+ \|' docs/DECISIONS.md; then
+  err "docs/DECISIONS.md has a decision row; a decision is its own file: bash scripts/decisions.sh new \"Title\""
+fi
+for f in docs/decisions/*; do
+  name=${f##*/}
+  if ! [[ "$name" =~ ^D[1-9][0-9]*\.md$ ]]; then
+    err "$f is not named D<number>.md"
+    continue
+  fi
+  IFS= read -r first < "$f"
+  [ "$first" = "# ${name%.md}" ] || err "$f must start with '# ${name%.md}'"
+done
+#    An amendment is a line in the new decision's file, and names a decision that exists.
+while IFS= read -r hit; do
+  line=${hit#*:}
+  if [[ "$line" =~ ^-\ (Amends|Supersedes)\ (D[0-9]+):\ [^\ ] ]]; then
+    [ -f "docs/decisions/${BASH_REMATCH[2]}.md" ] || err "${hit%%:*} names ${BASH_REMATCH[2]}, which does not exist"
+  else
+    err "${hit%%:*}: write an amendment as '- Amends D12: one sentence.'; found: ${line:0:80}"
+  fi
+done < <(grep -HE '^- (Amends|Supersedes)( |:)' docs/decisions/*.md)
 
 # 3. Every path the CLAUDE.md table names exists.
 grep -o '`[^`]*`' CLAUDE.md | tr -d '`' | grep -E '^(docs/|LICENSE|README)' | sed 's/[,;].*$//' | sort -u | while IFS= read -r p; do
