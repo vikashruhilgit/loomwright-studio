@@ -33,6 +33,20 @@ Status: waiting for the owner's yes (asked 2026-12-25). Nothing is built. Mockup
 2. **App: the list, first run, and the Slack, ClickUp and Jira panes** with ticks, using the same calls as Team. The decision record.
 3. **App: GitHub's pane** (levels, repos and merge rules together) **and Telegram's words.**
 
+### Small item, waiting for the owner's yes: the Slack app's name
+
+Proposed: Slack shows "Loomwright Studio" instead of "Wright", because every crew member uses the connection. Two halves, done together:
+
+- **The owner, once, on Slack's side:** rename the existing app on its settings page (api.slack.com/apps), where the icon is uploaded too. Changing the code does not rename it: the manifest is only used to create the app. The app and its client ID should stay the same, so no rebuild or reconnect is expected; not tested, so read a channel once afterwards.
+- **The code, in PR 2:** the name and description in `slackAppManifest()` and two comments (`kernel/src/integrations/mcp/slack.ts`); the disconnect advice, "Remove the “Wright” app" (`app/src/screens/integrations/model.ts`); "The manifest" in `docs/architecture/mcp-connectors.md`; the owner to-do for D134 in `docs/OPEN_QUESTIONS.md`.
+
+What depends on the old name:
+
+- **Nothing that runs.** The connection goes by client ID, the Keychain item is `loomwright-studio-mcp-slack`, and the grants go by `slack`. No test pins the name; add one that does.
+- **One screen is wrong today:** while connecting, Studio says to approve “Loomwright Studio” (`McpConnect.tsx`), but Slack's page shows the app's own name, "Wright". The rename fixes it. ClickUp and Jira already register as "Loomwright Studio".
+- **D75** does not depend on it. **D76** calls it the owner's "Wright" app: the new decision record amends that name only, and D76's text and dated evidence stay as history.
+- **D77** is a separate Slack app for messages to the owner, not built yet. It needs a name the owner can tell apart from this one; choose it when it is built.
+
 ## Checked
 
 In the desktop app's browser: 1280, 760 and 390 px wide, light and dark. No sideways scrolling in any pane of any situation at 1280 px, or in the ones looked at when narrow. Ticking, the partly-given box, connect, reconnect and disconnect were clicked through by script.
