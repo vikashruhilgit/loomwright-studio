@@ -3952,6 +3952,8 @@ export interface RunQueueWriteResponse {
 /** `GET /automate/paused-runs`. */
 export interface PausedRunsResponse {
   readonly runs: readonly PausedRunView[];
+  /** D196: the runs whose own coordinator is working now, only to be shown: nothing may be sent for one. Absent from an older kernel. */
+  readonly going?: readonly PausedRunView[];
   readonly unreadable: readonly PausedRunUnreadable[];
   /**
    * Runs the owner retired that Loomwright has not closed (its run file is still there and not `done`), each with the
