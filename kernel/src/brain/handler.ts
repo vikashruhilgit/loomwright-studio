@@ -108,6 +108,7 @@ import type { ContextInput, LoomwrightSummary } from "./context.js";
 import { cutChars, ensureMemoryFiles, wrightMemoryDir } from "./memory.js";
 import { FINAL_MESSAGE_STATUSES, ensureBrainMessage, messageFieldsOf, messageSourceOf, updateBrainMessage } from "./messages.js";
 import type { BrainMessageRow, BrainMessageStatus } from "./messages.js";
+import { messagePlaceOf, placeSection } from "./place.js";
 import { readWrightSettings } from "./settings.js";
 import { studioView, wrightSelf } from "./studio-view.js";
 import type { StudioSelf } from "./studio-view.js";
@@ -480,8 +481,11 @@ export function brainMessageHandler(deps: BrainHandlerDeps = {}): EventHandler {
     const guideOf = { ...(ctx.catalogue === undefined ? {} : { catalogue: ctx.catalogue }), allowedTools: session.policy.allowedTools };
     // Studio right now: read once, at one instant, and given to every prompt below (a fresh start, a resume, a replay).
     const studio = await studioView(store, agent, { now: now(), timeZone: timeZone(), self: session.self });
+    // What the owner had open when they wrote (D216), read from the row's own queued payload, so a replay keeps it.
+    const place = messagePlaceOf(store, row);
+    const placeOf = place === null ? {} : { place: placeSection(store, place) };
     const contextOf = (extra: Pick<ContextInput, "history" | "resumed">): string =>
-      buildContext({ dataDir, agent, source: row.source, text: row.text, loomwright: loomwright(sessions, dataDir), now: now(), timeZone: timeZone(), ...guideOf, studio, ...extra });
+      buildContext({ dataDir, agent, source: row.source, text: row.text, loomwright: loomwright(sessions, dataDir), now: now(), timeZone: timeZone(), ...guideOf, studio, ...placeOf, ...extra });
     const refs = plan === undefined || plan.references.length === 0 ? {} : { history: plan.references };
     const continuing = plan !== undefined && plan.replay !== undefined;
     const prompt = continuing ? "" : contextOf(refs);

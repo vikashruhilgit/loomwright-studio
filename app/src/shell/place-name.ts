@@ -21,7 +21,7 @@ const SCREENS: Readonly<Record<string, string>> = {
   keymap: "Keyboard map",
 };
 
-const TABS: Readonly<Record<LoomwrightTab, string>> = {
+export const TAB_NAMES: Readonly<Record<LoomwrightTab, string>> = {
   requirements: "Requirements",
   runs: "Runs",
   queue: "Queue",
@@ -48,7 +48,7 @@ export function placeName(hash: string): string {
     const { lane, thread } = route.args;
     if (route.tab === "lanes" && lane !== undefined && LANE.test(lane)) return `Lane ${lane}`;
     if (route.tab === "requirements" && thread !== undefined) return "Requirement conversation";
-    return TABS[route.tab];
+    return TAB_NAMES[route.tab];
   }
   const item = /^\/([1-9][0-9]{0,15})$/.exec(rest)?.[1];
   if (id === "approvals" && item !== undefined) return `Approval #${item}`;

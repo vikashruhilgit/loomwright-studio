@@ -69,7 +69,7 @@ import { useAllFires } from "./useAllFires";
 import { useFeedRefetch, useScheduleRead } from "./useSchedule";
 import { useHistory } from "./useHistory";
 import "./schedules.css";
-import { useKept } from "../../shell/navigation";
+import { useKept, usePlaceName } from "../../shell/navigation";
 
 function isEditable(target: HTMLElement): boolean {
   return target.isContentEditable || target.matches("input, textarea, select");
@@ -197,6 +197,7 @@ export function SchedulesScreen({ api, registry = commandRegistry }: SchedulesSc
   // No trigger is chosen by default: the right pane is the firing history of every trigger.
   const [selectedId, setSelectedId] = useKept<number | undefined>("schedules:selected", undefined);
   const selected = triggers?.find((t) => t.id === selectedId);
+  usePlaceName(undefined, undefined, selected === undefined ? undefined : { kind: "trigger", id: selected.id });
   const history = useHistory(api, selected?.id);
   const allFires = useAllFires(api, triggers?.map((t) => t.id));
   const [filter, setFilter] = useKept<HistoryFilter>("schedules:filter", "all");

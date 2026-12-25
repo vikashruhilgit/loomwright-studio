@@ -38,6 +38,8 @@ import type { AgentDetailResponse, AskReference, AskResponse, ServedProject, Stu
 import { Button } from "../../components/Button/Button";
 import { SelectField } from "../../components/Input/Input";
 import { REFETCH_THROTTLE_MS } from "../../store/store";
+import { navigation, useDraft } from "../../shell/navigation";
+import { placeText } from "../../shell/place";
 import { useConnectionState, useRosterEventId } from "../../store/react";
 import { askBodyOf, parseReference, refusalWords } from "./continuity";
 import type { ThreadRef } from "./continuity";
@@ -276,6 +278,11 @@ export function ChatComposer({
     chosenFor(api).set(agent, value);
     rerender();
   };
+  // D216: what the owner had open before Chat goes with a message to Wright, in sight here and theirs to remove. The
+  // steps before this one don't change while Chat is on show, so it is read as the composer draws.
+  const [removedPlace, setRemovedPlace] = useDraft("chat:place-removed", "");
+  const from = isWright ? navigation.cameFrom() : undefined;
+  const open = from === undefined || from.key === removedPlace ? undefined : from;
   const [refusal, setRefusal] = useState("");
   // A ref, not state: two Enters in one tick must not both pass the guard.
   const inFlight = useRef(false);
@@ -300,7 +307,7 @@ export function ChatComposer({
     setSending(true);
     let outcome;
     try {
-      outcome = await write<AskResponse>(api, "/ask", undefined, askBodyOf({ text: sent, agent, workspace: chosen, continues, references }), [`thread:${agent}`, "messages"]);
+      outcome = await write<AskResponse>(api, "/ask", undefined, askBodyOf({ text: sent, agent, workspace: chosen, continues, references, ...(open === undefined ? {} : { place: open.place }) }), [`thread:${agent}`, "messages"]);
     } finally {
       inFlight.current = false;
       setSending(false);
@@ -344,6 +351,28 @@ export function ChatComposer({
       )}
       {chip === null ? null : (
         <ReferenceChip chip={chip} {...(chipOtherAgent === undefined ? {} : { otherAgent: chipOtherAgent })} onUse={(use) => onChipUse?.(use)} onRemove={() => onChipRemove?.()} />
+      )}
+      {open === undefined ? null : (
+        <div className="chat-ref-chips">
+          <div className="chat-ref-chip" role="group" aria-label="What Wright is told you had open" data-testid="chat-place">
+            <span className="chat-ref-title">
+              You had open: <b>{placeText(open.place)}</b>
+            </span>
+            <button
+              type="button"
+              className="chat-x"
+              aria-label={`Don't tell Wright about ${placeText(open.place)}`}
+              title="Don't tell Wright"
+              onClick={(event) => {
+                // The control goes with the chip: focus returns to the field.
+                event.currentTarget.closest(".chat-composer")?.querySelector("textarea")?.focus();
+                setRemovedPlace(open.key);
+              }}
+            >
+              <CloseIcon />
+            </button>
+          </div>
+        </div>
       )}
       {isWright ? null : (
         <div className="chat-workspace">

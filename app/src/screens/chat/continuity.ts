@@ -8,7 +8,7 @@
 //
 // Every kernel string (titles, summaries, refusal messages, file paths) is
 // untrusted data (invariant 3): nothing here builds markup or an `href` from one.
-import type { AskBody, AskReference, StudioBridge, ThreadFigures, ThreadItem } from "../../api/contract";
+import type { AskBody, AskPlace, AskReference, StudioBridge, ThreadFigures, ThreadItem } from "../../api/contract";
 import { hintValue } from "../settings/model";
 import { countText } from "../../components/format";
 
@@ -30,12 +30,14 @@ export interface AskInput {
   readonly continues?: number;
   /** The reference chips attached. */
   readonly references?: readonly AskReference[];
+  /** What the owner had open (D216), for a message to Wright. */
+  readonly place?: AskPlace;
 }
 
 /**
  * The `POST /ask` body. A plain send (no Reply, no chip) is exactly the body
- * sent before threads: `{text, agent[, workspace]}`, with no `continues` and no
- * `references` key at all.
+ * sent before threads: `{text, agent[, workspace]}`, with no `continues`, no
+ * `references` and (nothing open before Chat) no `place` key at all.
  */
 export function askBodyOf(input: AskInput): AskBody {
   return {
@@ -44,6 +46,7 @@ export function askBodyOf(input: AskInput): AskBody {
     ...(input.workspace === undefined ? {} : { workspace: input.workspace }),
     ...(input.continues === undefined ? {} : { continues: input.continues }),
     ...(input.references === undefined || input.references.length === 0 ? {} : { references: input.references.map((r) => ({ thread: r.thread, use: r.use })) }),
+    ...(input.place === undefined ? {} : { place: input.place }),
   };
 }
 

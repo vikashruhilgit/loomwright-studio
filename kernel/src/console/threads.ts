@@ -14,7 +14,8 @@
 //       Phase 8 item 17: each message item also carries `thread_id` (its
 //       thread's first row id), `continuation` (`resumed` / `replayed` / null)
 //       and `session_title` (its session's title, `../brain/titles.ts`; null
-//       when it had no session), and `threads` is one `ThreadFigures` per
+//       when it had no session) and `place` (what the owner had open, D216; null
+//       for none), and `threads` is one `ThreadFigures` per
 //       thread a message item of the page is in, by thread id: its title (the
 //       owner's rename wins), message count, the context size of its latest
 //       reply's session (its newest `session_context` reading,
@@ -103,6 +104,8 @@ import type { ApprovalRow, ApprovalView } from "../approvals/store.js";
 import { readThreadSummary, threadSummaryRelativePath, writeThreadSummary } from "../brain/memory.js";
 import { ensureBrainMessage, getBrainMessage } from "../brain/messages.js";
 import type { BrainMessageRow } from "../brain/messages.js";
+import { messagePlaceOf } from "../brain/place.js";
+import type { MessagePlace } from "../brain/place.js";
 import { ASK_AGENT, askTextProblem, continuationWorkspace, continuationWorkspaces } from "../brain/routes.js";
 import { ownerTitle, renameThread, renameTitleOf, sessionTitle, threadTitle } from "../brain/titles.js";
 import {
@@ -191,6 +194,8 @@ export interface ThreadMessageFields {
   readonly continuation: Continuation | null;
   /** The title its session carries (`sessionTitle`), null when the row had no session. */
   readonly session_title: string | null;
+  /** What the owner had open when they sent it (`../brain/place.ts`, D216); null for any other message. */
+  readonly place: MessagePlace | null;
 }
 
 /** A message item: the row, marked, then its thread fields. */
@@ -442,6 +447,7 @@ function messageItemOf(store: Store, row: BrainMessageRow): ThreadMessageItem {
     thread_id: thread?.thread_id ?? row.id,
     continuation: thread?.continuation ?? null,
     session_title: row.session_id === null ? null : sessionTitle(store, row.session_id),
+    place: messagePlaceOf(store, row),
   };
 }
 

@@ -158,7 +158,7 @@ describe("the threads part against the app contract", () => {
     expect(Object.keys(body)).toEqual(["items", "next_before", "pending_approvals", "thread_summarize_hint_tokens", "threads"]);
     const [message, event] = body.items as [Item, Item];
     expect(Object.keys(message)).toEqual(["type", ...contractInterfaceFields("BrainMessage"), ...contractInterfaceFields("ThreadMessageFields")]);
-    expect(contractInterfaceFields("ThreadMessageFields")).toEqual(["thread_id", "continuation", "session_title"]);
+    expect(contractInterfaceFields("ThreadMessageFields")).toEqual(["thread_id", "continuation", "session_title", "place"]);
     const [figures] = (body as unknown as { threads: object[] }).threads;
     expect(Object.keys(figures ?? {})).toEqual(contractInterfaceFields("ThreadFigures"));
     expect(Object.keys(event)).toEqual(["type", "id", "at", "kind", "summary", "ref"]);

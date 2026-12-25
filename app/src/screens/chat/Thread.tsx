@@ -58,6 +58,7 @@ import { useThreadContinuity } from "./ThreadControls";
 import "./chat.css";
 import { Bar, Loading } from "../../components/Loader/Loader";
 import { useDraft, useKept, usePlaceName } from "../../shell/navigation";
+import { placeText } from "../../shell/place";
 
 export const WRIGHT_EMPTY = "Ask Wright anything. It drafts playbooks and crew for you to approve.";
 
@@ -151,6 +152,11 @@ function MessageView({ item, agent, roster, replyLabel, note, actions, lit }: Me
         <>
           {replyLabel === undefined ? null : <p className="chat-thread-replyto">{replyLabel}</p>}
           <ChatBubble speaker="You" from="user" time={clock(item.created_at)} body={item.text} />
+          {item.place == null ? null : (
+            <p className="chat-thread-replyto" data-testid="chat-sent-place">
+              Wright was told you had open: {placeText(item.place)}
+            </p>
+          )}
         </>
       ) : (
         <blockquote className="chat-quote" data-from-agent={item.from_agent}>

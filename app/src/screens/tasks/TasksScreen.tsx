@@ -311,7 +311,7 @@ export function TasksScreen({ api, registry = commandRegistry }: TasksScreenProp
   useLayoutEffect(() => {
     open$.current = open;
   });
-  usePlaceName(open === null ? undefined : `${KIND_LABEL[open.kind]} #${open.id}`);
+  usePlaceName(open === null ? undefined : `${KIND_LABEL[open.kind]} #${open.id}`, undefined, open ?? undefined);
   // D191: Back or Forward to a card the kernel no longer has lands on the board, and says so.
   useGoneAfterReturn(open === null || card.history !== undefined ? "here" : card.gone ? "gone" : "reading", () => {
     if (open !== null) navigation.fallBack("#/tasks", `${KIND_LABEL[open.kind]} #${open.id} is no longer in the kernel's history, so this is the board.`);
