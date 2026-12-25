@@ -393,7 +393,7 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
   },
   email_send_settled: (p) => {
     const g = reader(p);
-    const card = numbered("card", g("approval_id"));
+    const card = `card #${g("approval_id") ?? "?"}`;
     // D220: the card's own account of the email is on Approvals; this row names no recipient, subject or text.
     const became: Readonly<Record<string, string>> = {
       sent: "the email was sent",
@@ -411,7 +411,7 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     const outcome = g("outcome") ?? "";
     return `Email, ${card}: ${Object.hasOwn(became, outcome) ? became[outcome] : "it ended in a way this page doesn't know"}.`;
   },
-  email_send_started: (p) => `On your yes to ${numbered("card", reader(p)("approval_id"))}, the kernel asked Gmail to send the email.`,
+  email_send_started: (p) => `On your yes to card #${reader(p)("approval_id") ?? "?"}, the kernel asked Gmail to send the email.`,
   draft_output_recorded: (p) => {
     const g = reader(p);
     const tool = g("tool");
