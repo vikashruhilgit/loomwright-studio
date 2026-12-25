@@ -20,4 +20,6 @@
 
 **Signed out** was checked by hand with an empty scratch home folder, so the owner's logins were not touched: Grok says "You are not authenticated.", Cursor `isAuthenticated: false`, and both exit 0. Tests hold both answers.
 
-**Not checked.** The installed app itself with this build; a real tool that hangs (a script that ignores a polite stop, and its child, stand in for it in the tests); a sign-in with an API key instead of an account (Grok's sentence for it was read from the tool's own text, not seen on screen); other versions of either tool, whose words may change: an unfamiliar answer reads "not known".
+**Cursor's key variable** was checked on 2026-12-25: `cursor-agent --help` (version 2026.11.22) says of `--api-key`: "API key for authentication (can also use CURSOR_API_KEY env var)".
+
+**Not checked.** The installed app itself with this build; a real tool that hangs (a script that ignores a polite stop, and its child, stand in for it in the tests); a sign-in with an API key instead of an account, for either tool (Grok's sentence for it was read from the tool's own text, not seen on screen; what `cursor-agent status` answers when only a key is set was not seen, which is why "signed out" with a key set reads "not known"); other versions of either tool, whose words may change: an unfamiliar answer reads "not known".

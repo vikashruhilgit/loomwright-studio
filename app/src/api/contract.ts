@@ -91,7 +91,6 @@ export type RouteOrigin =
   | "d133"
   | "d135"
   | "d143"
-  | "d201"
   | "d147"
   | "d148"
   | "d151"
@@ -103,7 +102,9 @@ export type RouteOrigin =
   | "d166"
   | "d172"
   | "d174"
-  | "d175" | "d193";
+  | "d175"
+  | "d193"
+  | "d201";
 
 export interface ContractRoute {
   readonly method: HttpMethod;
