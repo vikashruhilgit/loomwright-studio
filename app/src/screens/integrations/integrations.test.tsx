@@ -154,6 +154,28 @@ describe("the connected detail", () => {
     emit(kernel, "connector_status");
     await waitFor(() => expect(repoNames()).toHaveLength(4));
   });
+
+  it("a connectors answer read before a refresh and landing after it does not take the refreshed list back", async () => {
+    const before = connector("connected", { reachable_repos: ["a/one"], verified_at: new Date(Date.now() - 60_000).toISOString() });
+    const kernel = await startScreen({ connectors: withRows(before), repos: () => ok({ repos: ["a/one", "a/two"], verified_at: new Date().toISOString() }) });
+    await waitFor(() => expect(kernel.fake.listenerCount()).toBeGreaterThan(0));
+    // The kernel reads its row before the refresh; the answer is on its way until `land`.
+    let land = (): void => undefined;
+    const asked = requests(kernel, "GET /connectors").length;
+    kernel.connectors = () => new Promise((resolve) => (land = () => resolve(ok({ connectors: [before] }))));
+    emit(kernel, "connector_status");
+    await waitFor(() => expect(requests(kernel, "GET /connectors")).toHaveLength(asked + 1));
+
+    fireEvent.click(screen.getByTestId(IDS.refresh));
+    await waitFor(() => expect(repoNames()).toEqual(["a/one", "a/two"]));
+    await act(async () => land());
+    expect(repoNames()).toEqual(["a/one", "a/two"]);
+
+    // The kernel's own newer read of GitHub still wins.
+    kernel.connectors = withRows(connector("connected", { reachable_repos: ["a/three"], verified_at: new Date(Date.now() + 1_000).toISOString() }));
+    emit(kernel, "connector_status");
+    await waitFor(() => expect(repoNames()).toEqual(["a/three"]));
+  });
 });
 
 describe("the expiring and expired variants", () => {

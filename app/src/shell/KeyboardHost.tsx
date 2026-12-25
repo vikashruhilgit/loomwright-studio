@@ -101,14 +101,18 @@ const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]):not([t
  * Moves focus into the screen on show (`.content`'s screen root, the `screen-<id>` test id every screen carries):
  * its first focusable control, else the root itself (given `tabindex="-1"` here when it has none, since the shell's
  * `<main>` is not this host's to change). Never the KernelBand's button, which precedes the root. Does nothing when
- * focus is already inside `.content` (a screen that focused its own control, the Keyboard map's Back) or in a text field.
+ * focus is already inside `.content` (a screen that focused its own control, the Keyboard map), in a text field, or no
+ * longer on `from`, what had it when the screen changed: a control that took focus since (the title bar's Back, by Tab)
+ * keeps it, and the key pressed on it.
  */
-function focusOpenedScreen(): void {
+function focusOpenedScreen(from: Element | null): void {
   const content = document.querySelector(".content");
   if (content === null) return;
   const active = document.activeElement;
   if (active instanceof Element && content.contains(active)) return;
   if (isEditableTarget(active)) return;
+  // The body has focus when nothing does, as when `from` went away with the old screen.
+  if (active !== from && active !== null && active !== document.body) return;
   const root = content.querySelector<HTMLElement>('[data-testid^="screen-"]');
   if (root === null) return;
   const control = [...root.querySelectorAll<HTMLElement>(FOCUSABLE)].find((el) => el.closest("[hidden], [inert]") === null);
@@ -165,8 +169,9 @@ export function KeyboardHost({ registry = commandRegistry, onGo, actions = menub
       if (!armed.current) return;
       armed.current = false;
       cancelAnimationFrame(frame);
+      const from = document.activeElement;
       frame = requestAnimationFrame(() => {
-        frame = requestAnimationFrame(focusOpenedScreen);
+        frame = requestAnimationFrame(() => focusOpenedScreen(from));
       });
     };
     window.addEventListener("hashchange", onHashChange);
