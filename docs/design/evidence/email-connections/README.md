@@ -1,6 +1,6 @@
-# Email connections (Gmail and Outlook): design notes
+# Gmail connection: design notes
 
-**Status: waiting for the owner's approval (2026-12-25). Nothing is built, and no decision or migration number is taken.** The design, its four choices, the build order and the vendor sources are in one page: open [`email-connections.html`](../../mockups/email-connections.html) in a browser. This file holds only what a builder needs beyond it.
+**Status: waiting for the owner's approval (2026-12-25). Nothing is built, and no decision or migration number is taken.** The design, its three choices, the build order and the vendor sources are in one page: open [`email-connections.html`](../../mockups/email-connections.html) in a browser. The owner first asked for Gmail and Outlook, then confirmed on 2026-12-25 "It's only Gmail.", so Outlook is left out. This file holds only what a builder needs beyond it.
 
 ## Findings a builder needs
 
@@ -12,7 +12,7 @@
 6. **`mcp_connections` has no column for the mailbox address,** so the groundwork needs a migration.
 7. **Session log.** `session_output` keeps the first 4,000 characters of each tool result. Results of the email tools need a placeholder there.
 8. **Always held.** The send tool belongs in `ALWAYS_HELD_TOOLS`; `mcp_write` alone lets "Always" cover it. The Telegram gateway shows an approval's whole payload today (`kernel/src/gateway/cards.ts`).
-9. **Outlook.** Microsoft Graph `/me/messages`, draft, `/me/messages/{id}/send`. `Mail.ReadWrite` for read and draft, `Mail.Send` for the send, `User.Read` for the address, `offline_access` to renew. Authority `consumers`. Public client, PKCE, `http://localhost` (the port is ignored when matched).
+9. **Room for another service.** Name the kernel's tools and ticks for email, not Gmail, and keep Google's calls behind one adapter.
 
 ## Checked
 
