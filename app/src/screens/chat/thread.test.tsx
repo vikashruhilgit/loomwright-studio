@@ -650,6 +650,91 @@ describe("thread", () => {
     expect(pins).toContain(520);
   });
 
+  // Live 2026-12-25 (card 374): a new card landed about 500px below the view. The composer's workspace line arrived just
+  // after the thread opened, so the thread's box shrank by 18px before the scroll event of the app's own scroll to the
+  // end fired; that event then read "18px from the end" as the owner scrolling away.
+  describe("following the end while the composer below changes height", () => {
+    /** The thread's box with a real geometry: `scrollTop` is clamped, as the browser clamps it. */
+    async function opened() {
+      let resized: () => void = () => undefined;
+      vi.stubGlobal(
+        "ResizeObserver",
+        class {
+          constructor(callback: () => void) {
+            resized = callback;
+          }
+          observe(): void {}
+          disconnect(): void {}
+        },
+      );
+      const k = kit({ threads: { wright: thread([message(1)]) } });
+      const view = await renderChat(k);
+      await screen.findByText("answer 1");
+      const el = view.container.querySelector(".chat-scroll") as HTMLElement;
+      const box = { content: 1580, height: 520, top: 0 };
+      Object.defineProperty(el, "scrollHeight", { configurable: true, get: () => box.content });
+      Object.defineProperty(el, "clientHeight", { configurable: true, get: () => box.height });
+      Object.defineProperty(el, "scrollTop", { configurable: true, get: () => box.top, set: (v: number) => (box.top = Math.max(0, Math.min(v, box.content - box.height))) });
+      const item = async (id: number): Promise<void> => {
+        k.state.threads.wright = thread(Array.from({ length: id }, (_, i) => message(i + 1)));
+        await act(async () => k.fake.emit({ type: "event", id, at: new Date().toISOString(), kind: "event_done", session_id: null, task_id: null, payload: {} }));
+        await screen.findByText(`answer ${id}`);
+      };
+      await item(2);
+      expect(box.top).toBe(1060);
+      const card = async (): Promise<void> => {
+        box.content += 530;
+        k.state.threads.wright = thread([message(1), message(2)], { pending_approvals: [approval(9)] });
+        await act(async () => k.fake.emit({ type: "event", id: 9, at: new Date().toISOString(), kind: "approval_requested", session_id: null, task_id: null, payload: {} }));
+        await screen.findByTestId("chat-pending-approval");
+      };
+      return { box, el, card, resize: () => act(() => resized()) };
+    }
+    const gap = (box: { content: number; height: number; top: number }): number => box.content - box.top - box.height;
+    afterEach(() => vi.unstubAllGlobals());
+
+    for (const px of [18, 22, 60]) {
+      it(`a box ${px}px shorter before the app's own scroll event still shows the next card`, async () => {
+        const { box, el, card } = await opened();
+        box.height -= px;
+        fireEvent.scroll(el);
+        await card();
+        expect(gap(box)).toBe(0);
+      });
+    }
+
+    it("the box's end stays in view when it gets shorter", async () => {
+      const { box, resize } = await opened();
+      box.height -= 22;
+      await resize();
+      expect(gap(box)).toBe(0);
+    });
+
+    it("an owner who scrolled up to read is never pulled down, by a new card or by the box's height", async () => {
+      const { box, el, card, resize } = await opened();
+      box.top = 700;
+      fireEvent.scroll(el);
+      box.height -= 22;
+      await resize();
+      await card();
+      expect(box.top).toBe(700);
+      // Back at the end, it follows again.
+      box.top = box.content - box.height;
+      fireEvent.scroll(el);
+      box.height -= 22;
+      await resize();
+      expect(gap(box)).toBe(0);
+    });
+
+    it("a small scroll up counts as leaving the end, as before", async () => {
+      const { box, el, card } = await opened();
+      box.top -= 10;
+      fireEvent.scroll(el);
+      await card();
+      expect(box.top).toBe(1050);
+    });
+  });
+
   it("no Load earlier when next_before is null", async () => {
     const k = kit({ threads: { wright: thread([message(1)]) } });
     await renderChat(k);
