@@ -1997,6 +1997,7 @@ export function freezePolicy(policy: ToolPolicy): ToolPolicy {
     allowedTools: Object.freeze([...policy.allowedTools]),
     allowedBashPrefixes: Object.freeze([...policy.allowedBashPrefixes]),
     ...(policy.never === undefined ? {} : { never: Object.freeze([...policy.never]) }),
+    ...(policy.ownerGrants === true ? { ownerGrants: true } : {}),
     ...(policy.loomwrightScripts === undefined ? {} : { loomwrightScripts: Object.freeze([...policy.loomwrightScripts]) }),
     ...(policy.heldLoomwrightSteps === undefined
       ? {}
@@ -2009,6 +2010,7 @@ export function freezePolicy(policy: ToolPolicy): ToolPolicy {
     ...(policy.loomwrightLaneCoordinator === true ? { loomwrightLaneCoordinator: true } : {}),
     ...(policy.declaredChecks === undefined ? {} : { declaredChecks: Object.freeze(policy.declaredChecks.map((c) => Object.freeze([...c]))) }),
     ...(policy.declaredChecksBase === undefined ? {} : { declaredChecksBase: policy.declaredChecksBase }),
-    ...(policy.readScope === undefined ? {} : { readScope: Object.freeze({ roots: Object.freeze([...policy.readScope.roots]), repos: Object.freeze([...policy.readScope.repos]) }) }),
+    ...(policy.onlyAllowedTools === true ? { onlyAllowedTools: true } : {}),
+    ...(policy.readScope === undefined ? {} : { readScope: Object.freeze({ roots: Object.freeze([...policy.readScope.roots]), repos: Object.freeze([...policy.readScope.repos]), ...(policy.readScope.folderSafeGlob === true ? { folderSafeGlob: true as const } : {}) }) }),
   });
 }

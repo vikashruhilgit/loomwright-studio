@@ -43,7 +43,7 @@ node dist/cli/index.js service uninstall   # unloads it, removes the plist and t
 | Doc | What it covers |
 |---|---|
 | [`docs/VISION.md`](docs/VISION.md) | What Studio is, who it's for, and how it differs from Grok Bot and others |
-| [`docs/DECISIONS.md`](docs/DECISIONS.md) | Every decision made so far, with the reasoning and the alternatives rejected |
+| [`docs/DECISIONS.md`](docs/DECISIONS.md) | How to read and add decisions; each one is a file in [`docs/decisions/`](docs/decisions/), with the reasoning and the alternatives rejected |
 | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | Kernel / brain / surfaces, data model, kernel tools, safety kernel |
 | [`docs/UI.md`](docs/UI.md) | Design principles, screens, phase 0 deliverables |
 | [`docs/ROADMAP.md`](docs/ROADMAP.md) | Phases and their exit criteria |

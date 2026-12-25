@@ -20,6 +20,10 @@
 //   #/loomwright/<workspace id>/requirements?show=<group>|folder=<name>
 //                                                        D193: the group it opens on (todo, drafts, parked, done,
 //                                                        notes), or To do at one folder
+//   #/loomwright/<workspace id>/run-settings | manager | ai-routing | setup | cleanup
+//                                                        D202: the sections of the one Settings tab, each at the
+//                                                        address its own tab had
+//   #/loomwright/<workspace id>/settings                 D202: Settings at its first section
 //   #/loomwright/<workspace id>/backlog[?…]              D187: the old Backlog tab's link; opens Requirements with the
 //                                                        same query fields
 //
@@ -28,10 +32,15 @@
 // stale or hand-edited link never shows a broken page. Which action to open is only a name the Actions area
 // looks up in the resolved contract; nothing here runs anything.
 
-/** The project tabs and the Actions area, in the order the tab strip shows them. */
-export const LOOMWRIGHT_TABS = ["requirements", "runs", "queue", "lanes", "run-settings", "ai-routing", "cleanup", "setup", "insights", "actions"] as const;
+/** Every place a project page has by address: its tabs, the Settings tab's sections (`SETTINGS_TABS`) and the Actions area. */
+export const LOOMWRIGHT_TABS = ["requirements", "runs", "queue", "lanes", "run-settings", "manager", "ai-routing", "cleanup", "setup", "insights", "actions"] as const;
 
 export type LoomwrightTab = (typeof LOOMWRIGHT_TABS)[number];
+
+/** D202: the Settings tab's sections, in the order its list shows them; the first is where Settings opens. */
+export const SETTINGS_TABS = ["run-settings", "manager", "ai-routing", "setup", "cleanup"] as const satisfies readonly LoomwrightTab[];
+
+export type SettingsTabId = (typeof SETTINGS_TABS)[number];
 
 /** The tab a workspace route with no tab (or a tab this screen doesn't know) opens on. */
 export const DEFAULT_LOOMWRIGHT_TAB: LoomwrightTab = "requirements";
@@ -40,6 +49,7 @@ export const DEFAULT_LOOMWRIGHT_TAB: LoomwrightTab = "requirements";
 const MERGED_TABS: ReadonlyMap<string, LoomwrightTab> = new Map([
   ["backlog", "requirements"],
   ["automate-runs", "runs"],
+  ["settings", "run-settings"],
 ]);
 
 /** What a `#/loomwright…` hash names. */

@@ -1,5 +1,5 @@
 // System health (D70) in the built app against the fixture kernel: the Dock's first icon is a button whose words are
-// the kernel word and the machine's numbers, and it opens the page; the page shows load against cores, memory pressure
+// the kernel word and the machine's numbers, and it opens the page; the page shows how busy the CPU is in words, memory pressure
 // as the OS's, RAM and swap, disk per volume, Loomwright's admission as Loomwright's, what Pause all and a hold each
 // pause, and the heaviest processes with their owners, a leftover marked with the kernel's reason. It writes the
 // page's light and dark screenshots: to the test's output dir, or to `HEALTH_SHOTS=<dir>`. Run `npm run build` first.
@@ -105,7 +105,7 @@ const READING: HealthReading = {
     ...STUDIO_ROWS,
   ],
   processes_note: null,
-  admission: { state: "overloaded", reason: "its defaults: busy at load 24, overloaded at 36" },
+  admission: { state: "overloaded", reason: "its defaults: busy at load 24, overloaded at 36", busy_at: 24, overloaded_at: 36 },
   warnings: [],
 };
 
@@ -125,9 +125,9 @@ const STORAGE: HealthStorageResponse = {
     total_mb: 31_900,
     rows: [
       { id: `worktrees:${CHECKOUT}`, what: "Claude Code worktrees of studio", path: `${CHECKOUT}/.claude/worktrees`, size_mb: 18_432, action: "report", why: "Claude Code's, not Studio's: remove a worktree from its own session or with git worktree remove.", workspace_id: 1 },
-      { id: `lanes:${CHECKOUT}`, what: "Loomwright lanes of studio", path: `${CHECKOUT}-lanes`, size_mb: 9_216, action: "janitor", why: "Loomwright's lanes: a finished lane's folder is a janitor row in the Cleanup tab.", workspace_id: 1 },
+      { id: `lanes:${CHECKOUT}`, what: "Loomwright lanes of studio", path: `${CHECKOUT}-lanes`, size_mb: 9_216, action: "janitor", why: "Loomwright's lanes: a finished lane's folder is a janitor row under Cleanup in the project's Settings.", workspace_id: 1 },
       { id: "plugin-version:18.13.1", what: "Loomwright 18.13.1 in Claude Code's plugin cache", path: "/Users/owner/.claude/plugins/cache/loomwright/loomwright/18.13.1", size_mb: 38, action: "report", why: "The active install: never removable.", workspace_id: null },
-      { id: "plugin-version:17.36.2", what: "Loomwright 17.36.2 in Claude Code's plugin cache", path: "/Users/owner/.claude/plugins/cache/loomwright/loomwright/17.36.2", size_mb: 36, action: "report", why: "An old version. This Loomwright's janitor has no storage group yet, so Studio offers no delete; it appears in the Cleanup tab once janitor has one.", workspace_id: null },
+      { id: "plugin-version:17.36.2", what: "Loomwright 17.36.2 in Claude Code's plugin cache", path: "/Users/owner/.claude/plugins/cache/loomwright/loomwright/17.36.2", size_mb: 36, action: "report", why: "An old version. This Loomwright's janitor has no storage group yet, so Studio offers no delete; it appears under Cleanup in the project's Settings once janitor has one.", workspace_id: null },
       { id: "studio-data", what: "Studio's database and settings", path: "/Users/owner/.loomwright-studio", size_mb: 4_178, action: "report", why: "The rest of Studio's data folder: the live database and settings. Report only: Studio deletes nothing here until a check proves nothing is lost (D71).", workspace_id: null },
     ],
   },
@@ -182,10 +182,10 @@ test("System health: the Dock's first icon says the machine's numbers and opens 
   await expect(health).toHaveAttribute("data-tip", "System health · idle · load 44/12, swap 2.8 GB");
   await health.click();
   await expect(page.getByTestId("health-screen")).toBeVisible();
-  await expect(page.getByTestId("health-load")).toContainText("44 on 12 cores");
-  await expect(page.getByTestId("health-memory")).toContainText("Memory pressure (the OS's own level): warn");
+  await expect(page.getByTestId("health-load")).toContainText("Overloaded: Loomwright is holding new lanes");
+  await expect(page.getByTestId("health-memory")).toContainText("The system says memory is getting tight.");
   // The kernel's own macOS reading has no available figure: used is not reported, never guessed from free memory.
-  await expect(page.getByTestId("health-memory")).toContainText("Used: not reported");
+  await expect(page.getByTestId("health-memory")).toContainText("How much is in use was not reported.");
   await expect(page.getByTestId("health-memory-bar")).toHaveCount(0);
   await expect(page.getByTestId("health-admission")).toContainText("Loomwright is holding new lanes: overloaded");
   await expect(page.getByTestId("health-pause")).toContainText("does not touch Loomwright's lanes");
@@ -224,7 +224,7 @@ test("System health's actions: Kill… asks for an approval card, Optimise measu
   await page.getByTestId("health-measure").click();
   const rows = page.getByTestId("health-storage-row");
   await expect(rows).toHaveCount(5);
-  await expect(rows.nth(1).getByRole("link", { name: "Open the Cleanup tab" })).toHaveAttribute("href", "#/loomwright/1/cleanup");
+  await expect(rows.nth(1).getByRole("link", { name: "Open Cleanup" })).toHaveAttribute("href", "#/loomwright/1/cleanup");
   await expect(page.getByRole("button", { name: /delete|remove/i })).toHaveCount(0);
   await screenshots(page, "actions", testInfo);
 });
@@ -234,7 +234,7 @@ test("System health's Memory card: used of total from Loomwright's available fig
   await page.getByRole("button", { name: "System health" }).click();
   const card = page.getByTestId("health-memory");
   await expect(card).toContainText("16 GB of 24 GB used");
-  await expect(card).toContainText("Memory pressure (the OS's own level): warn · 8 GB available · 4.1 GB compressed");
+  await expect(card).toContainText("The system says memory is getting tight. 8 GB is available.");
   const bar = page.getByRole("meter", { name: "Memory used" });
   await expect(bar).not.toHaveAttribute("data-tone", /.*/);
   await expect(bar).toHaveAttribute("aria-valuenow", "16413");
@@ -247,7 +247,7 @@ test("System health on a busy machine: the last good reading, stamped with its a
   const page = await open(false, LW_MEMORY_READING, { age_s: 14, refreshing: true, note: null });
   await page.getByRole("button", { name: "System health" }).click();
   await expect(page.getByTestId("health-source")).toHaveText(/^Read by Loomwright 18\.16\.1's machine-health\.sh, plus Studio's own sessions\. Read 14 s ago \(\d\d:\d\d:\d\d\), refreshing…$/);
-  await expect(page.getByTestId("health-load")).toContainText("44 on 12 cores");
+  await expect(page.getByTestId("health-load")).toContainText("Overloaded: Loomwright is holding new lanes");
   await screenshots(page, "refreshing", testInfo);
 });
 
@@ -263,7 +263,7 @@ test("System health's Memory card from a live reading", async ({}, testInfo) => 
   const card = page.getByTestId("health-memory");
   const available = live.memory.available_mb;
   if (typeof available === "number") await expect(page.getByRole("meter", { name: "Memory used" })).toHaveAttribute("aria-valuenow", String(live.memory.total_mb - available));
-  else await expect(card).toContainText("Used: not reported");
+  else await expect(card).toContainText("How much is in use was not reported.");
   const dir = process.env.HEALTH_SHOTS;
   for (const theme of THEMES) {
     await page.evaluate((value) => {
@@ -303,6 +303,36 @@ test("System health's Disk free card: one card like the others, the shared volum
   await expect(page.getByTestId("health-disk-warning")).toBeVisible();
   await shotsOf(machine, "disk-card-about", dir, testInfo);
 });
+
+// The CPU card in the owner's words (2026-12-25), in each state, wide and narrow: only the machine's cards are captured.
+const CPU_STATES = [
+  { name: "normal", load: { one: 5.2, five: 5.6, fifteen: 6.1 }, state: "ok", words: ["Room to spare", "About 7 of 12 cores are free. Steady for the last 15 minutes.", "Loomwright holds new lanes at 36. Now: 5.2."] },
+  { name: "in-use", load: { one: 13.2, five: 11.4, fifteen: 12.3 }, state: "ok", words: ["All 12 cores in use", "About 1 task is waiting. Steady for the last 15 minutes.", "Loomwright holds new lanes at 36. Now: 13."] },
+  { name: "busy", load: { one: 27.4, five: 19.8, fifteen: 14.1 }, state: "busy", words: ["Busy: things will feel slower", "About 15 tasks are waiting. Rising in the last few minutes.", "Loomwright holds new lanes at 36. Now: 27."] },
+  { name: "overloaded", load: { one: 44.1, five: 38.6, fifteen: 27.2 }, state: "overloaded", words: ["Overloaded: Loomwright is holding new lanes", "About 32 tasks are waiting. Rising over the last 15 minutes.", "Loomwright holds new lanes at 36. Now: 44."] },
+] as const;
+
+for (const cpu of CPU_STATES) {
+  test(`System health's CPU card in plain words: ${cpu.name}`, async ({}, testInfo) => {
+    const page = await open(false, { ...OWNER_DISKS, load: cpu.load, admission: { state: cpu.state, reason: null, busy_at: 24, overloaded_at: 36 } });
+    await page.getByRole("button", { name: "System health" }).click();
+    const card = page.getByTestId("health-load");
+    for (const words of cpu.words) await expect(card.getByText(words, { exact: true })).toBeVisible();
+    const machine = page.getByTestId("health-machine");
+    const dir = process.env.HEALTH_CPU_SHOTS;
+    await shotsOf(machine, `cpu-${cpu.name}-wide`, dir, testInfo);
+    if (cpu.name === "in-use") {
+      await page.getByTestId("health-load-about").click();
+      await expect(card.getByText("Load over the last 1, 5 and 15 minutes: 13 · 11 · 12, on 12 cores.")).toBeVisible();
+      await page.getByTestId("health-memory-about").click();
+      await shotsOf(machine, "cpu-about-wide", dir, testInfo);
+      await page.getByTestId("health-load-about").click();
+      await page.getByTestId("health-memory-about").click();
+    }
+    await page.setViewportSize({ width: 800, height: 1200 });
+    await shotsOf(machine, `cpu-${cpu.name}-narrow`, dir, testInfo);
+  });
+}
 
 async function shotsOf(machine: Locator, name: string, dir: string | undefined, testInfo: TestInfo): Promise<void> {
   const page = machine.page();

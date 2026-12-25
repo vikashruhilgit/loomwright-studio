@@ -1,4 +1,4 @@
-// lq5: the Loomwright page's Queue and Run settings tabs in the built app against the fixture kernel. It asserts what
+// lq5: the Loomwright page's Queue and Settings tabs in the built app against the fixture kernel. It asserts what
 // the owner's clicks send (a Start is exactly `--backlog <a listed plan doc>`, a reorder is the owner's move route, a
 // question-settings save is the owner's PUT) and what the page says (the blocking parked run first, why a run waits,
 // "answers nothing" while unset, the merge setting, D119). The run limit (D55) is one machine setting: its one control is
@@ -266,21 +266,19 @@ test("Runs: Plans lists the plans with something to start; the control counts an
   expect(s.starts).toEqual([["automate", { args: ["--backlog", ".supervisor/requirements/docs/_BACKLOG-docs.md"] }]]);
 });
 
-test("Run settings: unset answers nothing, human-only codes can't be picked, no answer cap (D100), a save sends the owner's PUT, merging is D119's setting (no placeholder)", async ({}, testInfo) => {
+test("Settings, Manager and questions: unset answers nothing, human-only codes can't be picked, no answer cap (D100), a save sends the owner's PUT", async ({}, testInfo) => {
   const s = state();
-  const page = await open(s, "run-settings");
+  const page = await open(s, "manager");
   await expect(page.getByTestId("loomwright-settings-questions-summary")).toContainText("answers nothing");
-  // D119: Merging is the project's merge setting now (its own spec: merge-and-lane-limit.spec.ts), never the placeholder.
-  await expect(page.getByTestId("loomwright-run-settings")).not.toContainText("not set up in Studio yet");
   // The run limit is the overview's, not a project's (2026-12-13).
-  await expect(page.getByTestId("loomwright-run-settings")).toBeVisible();
+  await expect(page.getByTestId("loomwright-manager-questions")).toBeVisible();
   await expect(page.getByTestId("loomwright-run-limit")).toHaveCount(0);
   await expect(page.getByLabel("Runs at once")).toHaveCount(0);
   await expect(page.getByTestId("loomwright-answer")).toContainText("keep the run summary for the owner");
   const kind = (code: string) => page.locator(`[data-testid="loomwright-settings-kind"][data-kind="${code}"] input`);
   await expect(kind("LP-CLARIFY")).toBeDisabled();
   await expect(kind("LP-SAVE-NOTE")).toBeDisabled();
-  await screenshots(page, "run-settings", testInfo);
+  await screenshots(page, "settings-manager", testInfo);
 
   // D100 (owner, 2026-12-15: "we need to get rid of this cap"): no cap field, and the tab says there is no limit.
   await expect(page.getByTestId("loomwright-settings-cap")).toHaveCount(0);

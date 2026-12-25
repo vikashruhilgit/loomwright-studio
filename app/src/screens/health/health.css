@@ -238,7 +238,7 @@
   padding: 0;
   list-style: none;
 }
-/* Links (an approval card, the Cleanup tab) are the accent, as on the Loomwright screen. */
+/* Links (an approval card, the Cleanup section) are the accent, as on the Loomwright screen. */
 .health a {
   color: var(--accent);
   text-underline-offset: 2px;
@@ -301,8 +301,13 @@
 .health-about-glyph {
   flex: none;
 }
-.health-stat-disk .health-detail + .health-detail {
+.health-stat .health-value + .health-detail,
+.health-stat .health-detail + .health-detail {
   margin-top: var(--space-1);
+}
+/* No line ends on a lone number ("Now:" / "27."). */
+.health-stat .health-detail {
+  text-wrap: pretty;
 }
 .health-stat-about {
   display: flex;

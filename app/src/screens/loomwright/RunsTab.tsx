@@ -36,7 +36,7 @@ import { type SharedItem, byFolder, folderWords, itemCount, itemMatches, itemTit
 import { NO_FILES } from "./requirement-items";
 import { readRequirements } from "./requirements-api";
 import { lanesLink, requirementsFolderLink, workspaceLink } from "./route";
-import { AUTOMATE_RUNS_PAGE, PLAN_BADGE_LEGEND, RUN_FILTERS, SEARCH_DEBOUNCE_MS, cardRunning, cardsFor, metaWords, placePlans, restWords, runCards, runUnfinished } from "./runs-model";
+import { AUTOMATE_RUNS_PAGE, PLAN_BADGE_LEGEND, RUN_FILTERS, SEARCH_DEBOUNCE_MS, cardRunning, cardsFor, metaWords, placePlans, planQueued, restWords, runCards, runUnfinished } from "./runs-model";
 import type { PlanRowView, RunFilter } from "./runs-model";
 import "../tasks/tasks.css";
 import "./runs.css";
@@ -170,6 +170,7 @@ export function RunsTab({ api, workspace, data, args, pollMs, query = "" }: TabP
   const items = itemsKnown ? shared.all.filter((i) => itemMatches(terms, i)) : [];
   const readyItems = placedItems(items, "ready");
   const blockedItems = placedItems(items, "blocked");
+  const queuedItems = placedItems(items, "queued");
   const itemCtx: ItemContext = { api, workspace, repo: data.repo, lanes };
   const filesProblem = files === undefined && filesRead.read.latest !== undefined && filesRead.read.latest.kind !== "ok" ? replyProblem("GET /loomwright/workspaces/:id/requirements", filesRead.read.latest) : null;
   // A `plan=` link narrows the plans to the one it names until the owner types a search.
@@ -177,7 +178,8 @@ export function RunsTab({ api, workspace, data, args, pollMs, query = "" }: TabP
   const narrowed = planTerms.length > 0;
   // The plans don't depend on the search, so a search whose read failed still lists them.
   const planDocs = head?.plans ?? earlier?.plans ?? [];
-  const planRows: readonly PlanRowView[] = planDocs.map((plan) => ({ plan, view: planView(plan, states, stateRuns), state: planRunState(plan, reads) }));
+  const waitingPaths = new Set((files?.waiting ?? []).map((w) => w.path));
+  const planRows: readonly PlanRowView[] = planDocs.map((plan) => ({ plan, view: planView(plan, states, stateRuns), state: planRunState(plan, reads), queued: planQueued(plan, waitingPaths) }));
   const placed = placePlans(planRows, cardIds);
   const matches = (v: PlanRowView): boolean => matchesSearch(planTerms, v.plan.path, v.plan.title, ...v.plan.items.map((i) => i.path));
   const ready = placed.ready.filter(matches);
@@ -192,7 +194,7 @@ export function RunsTab({ api, workspace, data, args, pollMs, query = "" }: TabP
   const linkedRun = onPage ? undefined : linkRead.read.lastOk?.runs.find((r) => isRow(r, wanted ?? ""));
 
   const counts: Readonly<Record<RunFilter, number>> = {
-    all: cards.length + liveIds.length + readyItems.length + blockedItems.length + ready.length + doneTotal,
+    all: cards.length + liveIds.length + readyItems.length + queuedItems.length + blockedItems.length + ready.length + doneTotal,
     needs: cardsFor("needs", cards).length,
     running: cards.filter(cardRunning).length + liveIds.length,
     ready: readyItems.length,
@@ -346,10 +348,26 @@ export function RunsTab({ api, workspace, data, args, pollMs, query = "" }: TabP
             </p>
           ) : (
             <>
-              <p className="loomwright-quiet">The same items as Requirements. Open a folder there to choose among its items.</p>
+              <p className="loomwright-quiet">The same items as Requirements. Open a folder there to tick what to start.</p>
               <FolderLines workspace={workspace} items={readyItems} link="Choose items" label="Items ready to start" />
             </>
           )}
+        </section>
+      )}
+
+      {filter !== "all" || queuedItems.length === 0 ? null : (
+        <section className="lw-runs-section" aria-label="Waiting to start" data-testid="loomwright-runs-queued">
+          <h3 className="lw-runs-heading">
+            {"Waiting to start "}
+            <span className="lw-runs-count">{queuedItems.length}</span>
+          </h3>
+          <p className="loomwright-quiet">
+            {"In a run that waits its turn. "}
+            <a className="loomwright-link" href={workspaceLink(workspace, "queue")}>
+              Open the queue
+            </a>
+          </p>
+          <FolderLines workspace={workspace} items={queuedItems} link="See items" label="Items waiting to start" />
         </section>
       )}
 

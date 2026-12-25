@@ -1,4 +1,4 @@
-// One saved workspace's cockpit: the tab strip (Requirements, Runs, Queue, Lanes, Run settings, AI routing, Cleanup, Setup, Insights) and the Actions area, each
+// One saved workspace's cockpit: the tab strip (Requirements, Runs, Queue, Lanes, Insights, Settings) and the Actions area, each
 // its own component, and the one on show below it. Each entry is a link to its own route (`workspaceLink`), so the
 // strip is plain navigation: Tab moves between entries, Enter follows one, and the browser's Back returns to the last
 // one. The marked entry carries `aria-current="page"`. Every entry takes the same props (`TabProps`): the workspace
@@ -7,19 +7,17 @@ import type { ComponentType, ReactNode } from "react";
 import { TextField } from "../../components/Input/Input";
 import type { LoomwrightWorkspaceResponse, StudioBridge } from "../../api/contract";
 import { ActionsArea } from "./ActionsArea";
-import { AiRoutingTab } from "./AiRoutingTab";
 import { RequirementsTab } from "./RequirementsTab";
-import { CleanupTab } from "./CleanupTab";
 import { InsightsTab } from "./InsightsTab";
 import { LanesTab } from "./LanesTab";
 import { ManagerStatus } from "./ManagerStatus";
 import { ProjectSettingsTab } from "./ProjectSettings";
 import { ReadyCheck } from "./ReadyCheck";
 import { RunQueueTab } from "./RunQueue";
-import { laneOfRunId, readinessCount, runningView } from "./model";
+import { laneOfRunId, runningView } from "./model";
 import { Note } from "./parts";
 import { RunsTab } from "./RunsTab";
-import { SetupTab } from "./SetupTab";
+import { SettingsArea, settingsMark, settingsSection } from "./SettingsArea";
 import { workspaceLink } from "./route";
 import type { LoomwrightTab } from "./route";
 import { LargeLoader } from "../../components/Loader/Loader";
@@ -44,6 +42,7 @@ export interface TabProps {
 }
 
 interface TabEntry {
+  /** The address the entry opens; Settings opens its first section, and stands for every section. */
   readonly id: LoomwrightTab;
   readonly label: string;
   readonly Component: ComponentType<TabProps>;
@@ -51,17 +50,17 @@ interface TabEntry {
   readonly noSearch?: true;
 }
 
-/** The project tabs (lq5 adds Queue and Run settings), then the Actions area: the strip's entries, in order. */
+/** D202: one entry for the project's settings and upkeep; its sections are `SETTINGS_SECTIONS`. */
+const SETTINGS: TabEntry = { id: "run-settings", label: "Settings", Component: ProjectSettingsTab, noSearch: true };
+
+/** The project tabs, then the Actions area: the strip's entries, in order. */
 export const PROJECT_TABS: readonly TabEntry[] = Object.freeze([
   { id: "requirements", label: "Requirements", Component: RequirementsTab },
   { id: "runs", label: "Runs", Component: RunsTab },
   { id: "queue", label: "Queue", Component: RunQueueTab, noSearch: true },
   { id: "lanes", label: "Lanes", Component: LanesTab, noSearch: true },
-  { id: "run-settings", label: "Run settings", Component: ProjectSettingsTab, noSearch: true },
-  { id: "ai-routing", label: "AI routing", Component: AiRoutingTab, noSearch: true },
-  { id: "cleanup", label: "Cleanup", Component: CleanupTab },
-  { id: "setup", label: "Setup", Component: SetupTab },
   { id: "insights", label: "Insights", Component: InsightsTab },
+  SETTINGS,
   { id: "actions", label: "Actions", Component: ActionsArea },
 ]);
 
@@ -74,7 +73,7 @@ export interface ProjectTabsProps extends Omit<TabProps, "data" | "query"> {
   readonly state: string | null;
 }
 
-/** The mockup's tab marks: live runs, and readiness checks still not ready. */
+/** The strip's marks: live runs, and what Settings says about Setup. */
 function tabMark(id: LoomwrightTab, data: LoomwrightWorkspaceResponse | undefined): ReactNode {
   if (data === undefined) return null;
   if (id === "runs") {
@@ -88,43 +87,19 @@ function tabMark(id: LoomwrightTab, data: LoomwrightWorkspaceResponse | undefine
       </span>
     );
   }
-  if (id === "setup") {
-    const count = readinessCount(data.readiness);
-    if (count === null || count.ready >= count.total) return null;
-    const left = count.total - count.ready;
-    return (
-      <span className="badge" data-tone="attention" aria-label={`${left} not ready`}>
-        {left}
-      </span>
-    );
-  }
+  if (id === SETTINGS.id) return settingsMark(data);
   return null;
 }
 
 export function ProjectTabs({ tab, data, state, ...props }: ProjectTabsProps) {
-  const current = PROJECT_TABS.find((t) => t.id === tab) ?? (PROJECT_TABS[0] as TabEntry);
+  const section = settingsSection(tab);
+  // A Settings section shows its own component under its own name; on the strip it is Settings.
+  const current: Pick<TabEntry, "id" | "label" | "Component" | "noSearch"> = section ?? PROJECT_TABS.find((t) => t.id === tab) ?? (PROJECT_TABS[0] as TabEntry);
+  const marked = section === undefined ? current.id : SETTINGS.id;
   // lc-8: one search box for every tab; it keeps its text across tabs and starts empty on another workspace.
   const [query, setQuery] = useKept(`loomwright:${props.workspace}:search`, "");
-  return (
-    <div className="loomwright-project" data-testid="loomwright-project">
-      <ManagerStatus api={props.api} workspace={props.workspace} pollMs={props.pollMs} />
-      <ReadyCheck api={props.api} workspace={props.workspace} pollMs={props.pollMs} />
-      <nav className="loomwright-tabs" aria-label="Project">
-        {PROJECT_TABS.map((t) => {
-          const mark = tabMark(t.id, data);
-          return (
-            <a
-              key={t.id}
-              href={workspaceLink(props.workspace, t.id)}
-              className={t.id === "actions" ? "loomwright-tab loomwright-tab-actions" : "loomwright-tab"}
-              aria-current={t.id === current.id ? "page" : undefined}
-            >
-              {t.label}
-              {mark === null ? null : <> {mark}</>}
-            </a>
-          );
-        })}
-      </nav>
+  const content = (
+    <>
       <div className="loomwright-search" data-testid="loomwright-search" hidden={current.noSearch === true}>
         <TextField
           variant="search"
@@ -142,6 +117,35 @@ export function ProjectTabs({ tab, data, state, ...props }: ProjectTabsProps) {
       <section className="loomwright-panel" aria-label={current.label} data-testid={`loomwright-panel-${current.id}`}>
         {data === undefined ? state === null ? <LargeLoader text="Reading this workspace…" testId="loomwright-panel-state" onRetry={props.reload} /> : <Note testId="loomwright-panel-state">{state}</Note> : <current.Component {...props} data={data} query={query} />}
       </section>
+    </>
+  );
+  return (
+    <div className="loomwright-project" data-testid="loomwright-project">
+      <ManagerStatus api={props.api} workspace={props.workspace} pollMs={props.pollMs} />
+      <ReadyCheck api={props.api} workspace={props.workspace} pollMs={props.pollMs} />
+      <nav className="loomwright-tabs" aria-label="Project">
+        {PROJECT_TABS.map((t) => {
+          const mark = tabMark(t.id, data);
+          return (
+            <a
+              key={t.id}
+              href={workspaceLink(props.workspace, t.id)}
+              className={t.id === "actions" ? "loomwright-tab loomwright-tab-actions" : "loomwright-tab"}
+              aria-current={t.id !== marked ? undefined : section === undefined ? "page" : "true"}
+            >
+              {t.label}
+              {mark === null ? null : <> {mark}</>}
+            </a>
+          );
+        })}
+      </nav>
+      {section === undefined ? (
+        content
+      ) : (
+        <SettingsArea workspace={props.workspace} section={section} data={data} loading={state === null}>
+          {content}
+        </SettingsArea>
+      )}
     </div>
   );
 }

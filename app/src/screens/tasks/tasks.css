@@ -126,6 +126,10 @@
   font-size: var(--type-caption-size);
   line-height: var(--type-caption-line);
 }
+/* D196: shown late, like the loaders, so a quick read does not flash it. */
+.tasks-unknown {
+  animation: ld-in var(--duration-base) linear 200ms both;
+}
 /* 28c: a Retire Loomwright did not close: the kernel's plain words, atop the Parked column. */
 .tasks-park-note {
   display: flex;

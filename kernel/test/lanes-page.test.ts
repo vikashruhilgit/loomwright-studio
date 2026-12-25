@@ -2,7 +2,7 @@
 // lane read (`readLanesOf`), Loomwright's `lane-status --json`, the lane usage count, the lane stream logs and the PR
 // tracker; the owner's Stop on one lane through the existing `stopLane`; and each lane session's log as display lines.
 // Never a real Loomwright, lane process or model: `ps`, the lane script and the stop seams are fakes.
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { isLaneStopWrite, LANE_STOP_OWNER_EVENT, laneHoldsOf, lanePage, laneStopInputOf, parseLaneStatusDetail, stopOneLane, waveOfBranch } from "../src/loomwright/lane-page.js";
@@ -272,12 +272,76 @@ describe("the owner's Stop on one lane (stopOneLane)", () => {
 
   it("stops through Loomwright's lane-remove --stop and records lane_stop_owner, never a lane_stop", async () => {
     const out = await stopOneLane(env.store, env.checkout, { parent_run_id: RUN, lane: "L1" }, { ...deps, now, stop });
-    expect(out).toEqual({ ok: true, outcome: { lane: "L1", outcome: "removed", detail: `lane-remove: removed ${laneDir("L1")}` } });
+    expect(out).toEqual({ ok: true, outcome: { lane: "L1", outcome: "removed", detail: `lane-remove: removed ${laneDir("L1")}` }, hold: null });
     expect(calls).toEqual([["lane-remove", laneDir("L1"), "--stop"]]);
     const kinds = env.store.prepare<[], string>("SELECT kind FROM events WHERE kind LIKE 'lane_stop%'").pluck().all();
     // A lane_stop on the coordinator would make the watch skip stopping the rest when the owner later stops the run.
     expect(kinds).toEqual([LANE_STOP_OWNER_EVENT]);
     expect(kinds).not.toContain(LANE_STOP_EVENT);
+  });
+
+  // Live 2026-12-25: the owner stopped L35, Loomwright kept it (its metadata was not pushed), and the page said "stalled".
+  const kept = "lane-remove: refused — L1 — metadata not pushed (local_ahead 1)";
+  const endedStatus = { ...STATUS, lanes: [{ ...STATUS.lanes[0], state: "died", reason: "process exited with no result" }, STATUS.lanes[1]] };
+  const endedRun: ScriptRun = async (_s, args) => ({ code: 0, stdout: j(args.includes("--inbox") ? INBOX : endedStatus), stderr: "" });
+  /** A stop Loomwright refuses, so the kernel ends the lane's process itself. */
+  const termStop = (alive: { now: boolean }, atRefusal: () => Promise<void> = async () => undefined): StopLaneDeps => ({
+    run: async () => {
+      await atRefusal();
+      return { code: 1, stdout: `${kept}\n`, stderr: "" };
+    },
+    ps: (p) => (alive.now ? ps(p) : undefined),
+    signal: () => {
+      alive.now = false;
+    },
+    sleep: async () => undefined,
+  });
+  const l1Of = async (alive: { now: boolean }, over: Partial<typeof deps> = {}) => (await lanePage(env.store, env.checkout, RUN, { ...deps, ps: (p: number) => (alive.now ? ps(p) : undefined), run: endedRun, ...over }))?.lanes.find((l) => l.lane === "L1");
+
+  it("a lane the owner stopped says so, with when, not only that its process died", async () => {
+    const alive = { now: true };
+    const out = await stopOneLane(env.store, env.checkout, { parent_run_id: RUN, lane: "L1" }, { ...deps, now, stop: termStop(alive) });
+    expect(out).toMatchObject({ ok: true, outcome: { outcome: "stopped" } });
+    const l1 = await l1Of(alive);
+    expect(l1).toMatchObject({ kernel_state: "stopped", state: "died", owner_stop: { state: "stopped", at: "2026-12-08T17:30:00.000Z" }, next: { who: "owner", words: "You, or the run's coordinator: either may continue it" } });
+    expect(l1?.owner_stop?.detail).toContain("metadata not pushed");
+  });
+
+  it("says it is stopping while the stop runs, refuses a second one, and stops saying so when it ends", async () => {
+    const alive = { now: true };
+    let during: Awaited<ReturnType<typeof l1Of>>;
+    let second: unknown;
+    const stopping = termStop(alive, async () => {
+      during = await l1Of(alive);
+      second = await stopOneLane(env.store, env.checkout, { parent_run_id: RUN, lane: "L1" }, { ...deps, now, stop });
+    });
+    await stopOneLane(env.store, env.checkout, { parent_run_id: RUN, lane: "L1" }, { ...deps, now, stop: stopping });
+    expect(during).toMatchObject({ owner_stop: { state: "stopping", at: "2026-12-08T17:30:00.000Z", detail: "" }, next: { words: "Nobody: it is stopping" } });
+    expect(second).toMatchObject({ ok: false, error: "lane_stopping" });
+    expect(calls).toEqual([]);
+    expect((await l1Of(alive))?.owner_stop?.state).toBe("stopped");
+    // A stop that throws is over too.
+    await expect(stopOneLane(env.store, env.checkout, { parent_run_id: RUN, lane: "L2" }, { ...deps, now, stop: { ...stop, run: async () => ({ code: 1, stdout: "", stderr: "" }), ps: () => { throw new Error("x"); } } })).resolves.toMatchObject({ ok: true });
+    expect((await lanePage(env.store, env.checkout, RUN, deps))?.lanes.find((l) => l.lane === "L2")?.owner_stop).toBeNull();
+  });
+
+  it("a lane launched again since is not the owner's stop: neither while it works nor when it dies by itself", async () => {
+    const alive = { now: true };
+    await stopOneLane(env.store, env.checkout, { parent_run_id: RUN, lane: "L1" }, { ...deps, now, stop: termStop(alive) });
+    const path = join(dir(), `${RUN}.lanes`);
+    writeFileSync(path, readFileSync(path, "utf8").replace(START, "Tue Dec 8 23:10:00 2026"));
+    expect((await l1Of(alive))?.owner_stop).toBeNull();
+  });
+
+  it("a stop that found nothing running, or left the lane running, is not shown as the owner's stop", async () => {
+    await stopOneLane(env.store, env.checkout, { parent_run_id: RUN, lane: "L1" }, { ...deps, now, stop: termStop({ now: false }) });
+    expect((await l1Of({ now: false }))?.owner_stop).toBeNull();
+    const deaf = { now: true };
+    const out = await stopOneLane(env.store, env.checkout, { parent_run_id: RUN, lane: "L1" }, { ...deps, now, stop: { ...termStop(deaf), signal: () => undefined } });
+    expect(out).toMatchObject({ outcome: { outcome: "term_sent" } });
+    expect((await l1Of(deaf, { run }))?.owner_stop).toBeNull();
+    // It ends a little later: that is the owner's stop.
+    expect((await l1Of({ now: false }))?.owner_stop?.state).toBe("stopped");
   });
 
   it("refuses an unlinked run, an unknown or finished lane, and a settled run, without running anything", async () => {

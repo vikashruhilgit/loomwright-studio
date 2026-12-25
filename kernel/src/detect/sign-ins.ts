@@ -39,7 +39,7 @@ export interface SignIn {
   /** Null unless the tool was found: nothing was asked. */
   readonly login: LoginState | null;
   /** What it is signed in with, only when the tool says so in words Studio knows. */
-  readonly via: "account" | "api_key" | null;
+  readonly via: "account" | null;
   /** Null when the list was not read (not signed in, or the read failed). */
   readonly models: readonly SignInModel[] | null;
 }
@@ -100,12 +100,14 @@ export const runBounded: BoundedRunner = (file, args, options) =>
 
 const UNKNOWN: Verdict = { login: "unknown", via: null };
 
-/** Grok's own sentences (1.0.97), each matched as a whole line. */
+/**
+ * Grok's own sentences (1.0.97), each matched as a whole line. Its sentences about an API key or a deployment key are
+ * left out, so they read `unknown`: "You are using XAI_API_KEY." is said of a made-up key too (probed 2026-12-25), so
+ * it says a key is set, never that xAI accepts it.
+ */
 const GROK_SAYS: readonly (readonly [RegExp, Verdict])[] = [
   [/^You are not authenticated\.$/, { login: "not_logged_in", via: null }],
   [/^You are logged in with \S+\.$/, { login: "logged_in", via: "account" }],
-  [/^You are using XAI_API_KEY\.$/, { login: "logged_in", via: "api_key" }],
-  [/^You are authenticated via (?:XAI_API_KEY \(environment variable\)|deployment key)\.$/, { login: "logged_in", via: "api_key" }],
 ];
 
 /** The one verdict `grok models` states; none, or two that differ, is unknown. */

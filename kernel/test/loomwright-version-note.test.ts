@@ -1040,7 +1040,7 @@ describe("the cockpit fields and the update's proposals (lc-4 AC6, AC8, AC9)", (
     expect(note("18.3.1-to-18.3.2.md")).not.toContain("now come from the contract");
   });
 
-  it("the two fixture contracts (one setup module, one action's effect): one notification that resets the Auto action to Ask and links each workspace's Setup tab", async () => {
+  it("the two fixture contracts (one setup module, one action's effect): one notification that resets the Auto action to Ask and links each workspace's Setup checks section", async () => {
     const w1 = saveWorkspace(join(root, "w1"));
     const w2 = saveWorkspace(join(root, "w2"));
     const old = resolvedOf(cockpitFull());

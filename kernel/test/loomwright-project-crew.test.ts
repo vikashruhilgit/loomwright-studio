@@ -93,6 +93,7 @@ function crew(id: string, o: { tools?: readonly string[]; bash?: readonly string
     file,
     JSON.stringify({
       model: o.model ?? MANAGER_MODEL,
+      effort: "high",
       permission_mode: "default",
       tool_policy: { allowedTools: ["Read", ...(o.tools ?? [])], allowedBashPrefixes: [...(o.bash ?? [])] },
       ...(o.never === undefined ? {} : { never: [...o.never] }),
@@ -456,7 +457,7 @@ describe("a page start is the Manager's queued crew run (lq2, D56)", () => {
       // On the API key, the profile's lanes are refused as a typed --parallel is, naming the default and the way out.
       const refused = await pageStart(["--backlog", TWO], { ...deps, runAuthProviderId: () => "api-key" });
       expect(refused).toMatchObject({ ok: false, error: "parallel_needs_cli_login" });
-      expect(refused.ok ? "" : refused.message).toMatch(/lanes-at-once default \(3, Run settings\).*tick one item at a time/);
+      expect(refused.ok ? "" : refused.message).toMatch(/lanes-at-once default \(3, in Settings\).*tick one item at a time/);
     });
 
     it("a one-item plan runs one item at a time (D60), and --parallel 0 is sent as the owner's sequential run with no lane checks", async () => {
@@ -512,7 +513,7 @@ describe("a page start is the Manager's queued crew run (lq2, D56)", () => {
     await k.loop.tick();
     expect(k.starts).toHaveLength(1);
     const params = k.starts[0] as StartSessionParams;
-    expect(params).toMatchObject({ agent: "lwm", model: MANAGER_MODEL, cwd: workspace, prompt: `/loomwright:automate --backlog ${join(workspace, PLAN)} --inline-phases`, claimHolder: studioClaimHolder(REPO, hostname()) });
+    expect(params).toMatchObject({ agent: "lwm", model: MANAGER_MODEL, effort: "high", cwd: workspace, prompt: `/loomwright:automate --backlog ${join(workspace, PLAN)} --inline-phases`, claimHolder: studioClaimHolder(REPO, hostname()) });
     expect(params).not.toHaveProperty("playbook");
     // 28l: a page run has no playbook, so no PR claim scope is set (Loomwright's own applies) and no skip is recorded.
     expect(params).not.toHaveProperty("claimOwners");

@@ -167,7 +167,14 @@ export interface RunsScene {
   runsAnswer?: FixtureAnswer;
   /** Rows on the ready check that want a look. */
   attention: number;
+  /** D194: what a start would do now; by default the live run takes items and its limit leaves room for 3. */
+  start?: RequirementsResponse["start"];
+  /** D194: items waiting in a queued run. */
+  waiting?: RequirementsResponse["waiting"];
 }
+
+/** No run is going: a start makes one. */
+export const NEW_RUN = { how: "new", run_id: null, limit: null, room: null, why: null } as const;
 
 export const idle: LoomwrightWorkspaceResponse["running"] = { loomwright: { state: "idle", run_ids: [] }, sessions: [] };
 const META = { meta: { branch: "loomwright-meta", commit: "b2a0081186b5dee5920fc6a40a096d60e9387779" }, meta_freshness: { source: "mirror" as const, fetched_at: "2026-12-23T04:32:02.665Z", last_failure: null } };
@@ -246,6 +253,7 @@ export function requirementsOf(scene: RunsScene): RequirementsResponse {
     requirements: [...[...facts].map(([path, f]) => requirement(path, f)), ...(none ? [] : EXTRA)],
     plans: scene.plans.filter((p) => p.kind === "plan").map((p) => requirement(p.path, {}, { title: p.title, plan_items: p.items })),
     proposed: none ? [] : DRAFTS, drafts: [], checkout_error: null, truncated: false, board_read: scene.board !== undefined, threads: [],
+    start: scene.start ?? ("state" in scene.running.loomwright && scene.running.loomwright.state === "live" ? { how: "join", run_id: LIVE_RUN, limit: 14, room: 3, why: null } : NEW_RUN), waiting: scene.waiting ?? [],
   };
 }
 

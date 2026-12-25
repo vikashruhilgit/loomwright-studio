@@ -1,6 +1,6 @@
 # Integrations
 
-Part of [Phase 6 features](../ARCHITECTURE.md#phase-6-features). Built and documented by **item 03** (the GitHub connector: token validation and the repos the token reaches) and **item 14** (the owner's declaration that a token is read-only), in the integrations feature's `github/connector.ts` and `github/routes.ts` parts and its `cli.ts` (`kernel/src/integrations/`), over the read-only client in `github/client.ts`; and by **item 11** (the Integrations screen, `app/src/screens/integrations/`). The GitHub App connect, decided in [D36](../DECISIONS.md), is a second way to connect beside the token; its contract is [below](#github-app-connect).
+Part of [Phase 6 features](../ARCHITECTURE.md#phase-6-features). Built and documented by **item 03** (the GitHub connector: token validation and the repos the token reaches) and **item 14** (the owner's declaration that a token is read-only), in the integrations feature's `github/connector.ts` and `github/routes.ts` parts and its `cli.ts` (`kernel/src/integrations/`), over the read-only client in `github/client.ts`; and by **item 11** (the Integrations screen, `app/src/screens/integrations/`). The GitHub App connect, decided in [D36](../decisions/D36.md), is a second way to connect beside the token; its contract is [below](#github-app-connect).
 
 **Routes** (owner-only):
 
@@ -8,12 +8,12 @@ Part of [Phase 6 features](../ARCHITECTURE.md#phase-6-features). Built and docum
 |---|---|
 | `GET /connectors` | `{connectors, mcp_connections}`: `connectors` is every `connectors` row in the `Connector` shape, `[]` when nothing was ever set up; `mcp_connections` is one `McpConnection` per MCP connector row, `[]` when none ([MCP connectors](mcp-connectors.md)) |
 | `POST /connectors/github/token` | body `{token, declared_read_only?}`; `declared_read_only`, when present, must be a boolean (else 400 `invalid_body`), and only `true` declares; validates the token, then stores it; `{connector}`, the row after the change, never the token |
-| `POST /connectors/github/disconnect` | deletes every GitHub credential Keychain item (the token's and the GitHub App's, [below](#the-credential-lifecycle)); `{connector}`, the row after the change |
+| `POST /connectors/github/disconnect` | deletes every GitHub credential Keychain item (the token's and the GitHub App's, [below](#the-credential-lifecycle)) and every agent's GitHub grant (D205, [the per-tool grant](mcp-connectors.md#the-owners-per-tool-grant)); `{connector, grants}`, the row after the change and whose grant went |
 | `GET /connectors/github/repos[?refresh=1]` | `{repos, verified_at}`: the repos the token reaches, as `owner/name` (`[]` and `null` with no row); `refresh=1` re-reads them from GitHub first |
 
 **Contract types it fills** (`app/src/api/contract.ts`): `ConnectorKind`, `ConnectorStatus`, `Connector`, `ConnectorsResponse`, `ConnectorTokenBody`, `ConnectorChangeResponse`, `ConnectorReposQuery` and `ConnectorReposResponse`.
 
-On the token path the credential is Studio's own fine-grained, read-only personal access token, which the owner creates for the personal repos they choose; that path runs no OAuth flow and never reuses the `gh` CLI's login. The App path ([D36](../DECISIONS.md), which supersedes phase 6 item 03's "Studio never runs an OAuth flow") is not a login either and reuses no `gh` credential, but it is a browser round trip that returns a secret, the App's key: [GitHub App connect](#github-app-connect). GitHub is an optional connector (invariant 5): Studio works with none. Item 11 builds the screen (`app/src/screens/integrations/`; see [Phase 6 features](../ARCHITECTURE.md#phase-6-features)).
+On the token path the credential is Studio's own fine-grained, read-only personal access token, which the owner creates for the personal repos they choose; that path runs no OAuth flow and never reuses the `gh` CLI's login. The App path ([D36](../decisions/D36.md), which supersedes phase 6 item 03's "Studio never runs an OAuth flow") is not a login either and reuses no `gh` credential, but it is a browser round trip that returns a secret, the App's key: [GitHub App connect](#github-app-connect). GitHub is an optional connector (invariant 5): Studio works with none. Item 11 builds the screen (`app/src/screens/integrations/`; see [Phase 6 features](../ARCHITECTURE.md#phase-6-features)).
 
 ## The token and the Keychain item
 
@@ -100,7 +100,7 @@ Every status change appends exactly one `connector_status` event, `{connector_id
 
 ## GitHub App connect
 
-The second way to connect GitHub, beside the token path, which stays as it is. [D36](../DECISIONS.md) records the decision and its evidence (probe p13, [open questions](../OPEN_QUESTIONS.md), "GitHub App connect"); the screens are in [DESIGN](../DESIGN.md#github-app-connect). Setup is GitHub's App Manifest flow: Studio opens github.com in the system browser with the App pre-filled (private, no webhook, only the repository permissions Studio uses: `GITHUB_APP_PERMISSIONS`, [below](#the-apps-permissions-and-needs_permissions), [D185](../DECISIONS.md)), and the owner clicks Create, then picks repos and clicks Install. Studio receives and stores the App's key itself.
+The second way to connect GitHub, beside the token path, which stays as it is. [D36](../decisions/D36.md) records the decision and its evidence (probe p13, [open questions](../OPEN_QUESTIONS.md), "GitHub App connect"); the screens are in [DESIGN](../DESIGN.md#github-app-connect). Setup is GitHub's App Manifest flow: Studio opens github.com in the system browser with the App pre-filled (private, no webhook, only the repository permissions Studio uses: `GITHUB_APP_PERMISSIONS`, [below](#the-apps-permissions-and-needs_permissions), [D185](../decisions/D185.md)), and the owner clicks Create, then picks repos and clicks Install. Studio receives and stores the App's key itself.
 
 It is built in two waves. **Wave 1** is this contract: the types (`kernel/src/integrations/types.ts`), a stub port (`github/app-port.ts`), the two owner routes as 501 stubs (`github/app-routes.ts`), the app's contract types (`app/src/api/contract.ts`), the decision and the mockup. **Wave 2** is three items built in parallel against it: the kernel tokens item (the port, the App's key and installation tokens; [the credential lifecycle](#the-credential-lifecycle) and [the port](#the-port) below are its), the kernel setup item (the setup window and the browser routes) and the app's Connect sheet. All three have landed: the port is real, `POST /connectors/github/app/setup` and `/setup/cancel` open and close the real setup window, the three browser routes are served ([GitHub App setup](github-app-setup.md)), and the Connect sheet drives them ([app](app.md)).
 
@@ -151,13 +151,13 @@ A closed list (`GITHUB_APP_SETUP_REFUSALS`, type `GitHubAppSetupRefusal`):
 | `setup_expired` | the window closed before the step finished |
 | `conversion_failed` | GitHub's conversion did not return the App |
 | `install_failed` | the install did not complete, or the installation could not be recorded or its first token minted |
-| `token_write_scoped` | stays in the closed set (the token path raises it). The App path no longer does: an installation token that reports a write permission is accepted ([D39](../DECISIONS.md)) |
+| `token_write_scoped` | stays in the closed set (the token path raises it). The App path no longer does: an installation token that reports a write permission is accepted ([D39](../decisions/D39.md)) |
 
 The mapping of these reasons to HTTP statuses and to what the browser tab shows is the setup item's.
 
 ### The credential lifecycle
 
-The kernel keeps the App's credentials in the Keychain and mints, renews and uses short-lived **installation tokens**, whose permissions and repos GitHub reports. The permissions are GitHub's word (what it reports at mint), not a declaration, and a leaked token dies within the hour. The App may write ([D39](../DECISIONS.md)); only the token path is read-only ([below](#the-apps-permissions-and-needs_permissions)).
+The kernel keeps the App's credentials in the Keychain and mints, renews and uses short-lived **installation tokens**, whose permissions and repos GitHub reports. The permissions are GitHub's word (what it reports at mint), not a declaration, and a leaked token dies within the hour. The App may write ([D39](../decisions/D39.md)); only the token path is read-only ([below](#the-apps-permissions-and-needs_permissions)).
 
 **Keychain items.** Each is a generic password with account `loomwright-studio` (the connector's `GITHUB_KEYCHAIN_ACCOUNT`), written and deleted through `kernel/src/auth/keychain.ts` like the token:
 
@@ -189,16 +189,16 @@ The Keychain writer takes only `WRITE_ARG` characters (letters, digits, `_ . @ -
 | Method | Does |
 |---|---|
 | `storeApp(…, conversion, pem)` | writes the App's id, slug and encoded key (replacing any earlier App's), sets `app_slug` on the connector row and creates the row `disconnected` when there is none; `method` and `status` are unchanged, so a token in use stays in use. It appends exactly one `connector_status` event, for a new row and an existing one alike (the status as it is: no `refused`, no secret): the setup flow's step-2 signal, that the App is stored and its installation comes next |
-| `recordInstallation(…, installationId)` | stores the installation id, mints the first installation token and reads the permissions GitHub reports (none reported at all is `install_failed`). A write permission is accepted ([D39](../DECISIONS.md)). It reads the reach list, deletes the token's Keychain item, and writes the row `method: app`, `permissions_source: reported`, with the permissions, the installed repos, `installation_id`, no `expires_at` and one `connector_status` event, whose status is `connected` when GitHub reports the whole `GITHUB_APP_PERMISSIONS` and `needs_permissions` when it reports less. A mint, reach-list or Keychain failure is `install_failed`, removes the installation item and leaves a token in use unchanged |
+| `recordInstallation(…, installationId)` | stores the installation id, mints the first installation token and reads the permissions GitHub reports (none reported at all is `install_failed`). A write permission is accepted ([D39](../decisions/D39.md)). It reads the reach list, deletes the token's Keychain item, and writes the row `method: app`, `permissions_source: reported`, with the permissions, the installed repos, `installation_id`, no `expires_at` and one `connector_status` event, whose status is `connected` when GitHub reports the whole `GITHUB_APP_PERMISSIONS` and `needs_permissions` when it reports less. A mint, reach-list or Keychain failure is `install_failed`, removes the installation item and leaves a token in use unchanged |
 | `removeApp(…)` | deletes the App's four items, drops the held token, clears `app_slug` and `installation_id`, and returns the row, `disconnected` if it was an App row (one event, on a change only); a token connection is not the App's to end and stays as it is |
 
 Its dependencies (the store, the clock) are parameters, in `GitHubConnector`'s idiom (`setToken(store, token, now, …)`). `GitHubAppPortResult<T>` is `{ ok: true; value }` or `{ ok: false; error: GitHubAppPortError; message: string }`, where `GitHubAppPortError` is a `GitHubAppSetupRefusal` or `"not_implemented"` (a value the real port no longer answers). A failure's `message` is a fixed sentence: never a caught error's text. `GitHubAppConversion` never carries `client_secret` or `webhook_secret`.
 
 ### The App's permissions and `needs_permissions`
 
-[D39](../DECISIONS.md) supersedes D36's "read-only still" **for the App only**: phase 8 needs to open PRs, push and reply as `<app>[bot]`.
+[D39](../decisions/D39.md) supersedes D36's "read-only still" **for the App only**: phase 8 needs to open PRs, push and reply as `<app>[bot]`.
 
-**The constant.** `GITHUB_APP_PERMISSIONS` (`github/app-token.ts`, frozen, exported) is the repository permissions Studio uses ([D185](../DECISIONS.md)): `contents`, `pull_requests`, `issues` and `checks` at `write`; `administration`, `statuses` and `metadata` at `read`. The manifest asks for exactly it (`default_permissions`), the start page no longer says "read-only", and the list and its source are in [GitHub App setup](github-app-setup.md#the-apps-permissions). A test pins the whole list.
+**The constant.** `GITHUB_APP_PERMISSIONS` (`github/app-token.ts`, frozen, exported) is the repository permissions Studio uses ([D185](../decisions/D185.md)): `contents`, `pull_requests`, `issues` and `checks` at `write`; `administration`, `statuses` and `metadata` at `read`. The manifest asks for exactly it (`default_permissions`), the start page no longer says "read-only", and the list and its source are in [GitHub App setup](github-app-setup.md#the-apps-permissions). A test pins the whole list.
 
 **The holder accepts writes.** `createGitHubAppTokens().current()` no longer refuses a token that reports a write permission, and `recordInstallation` no longer refuses (or removes the App for) one. The holder keeps what GitHub reported on its latest successful mint (`lastReportedPermissions`, in memory, cleared by `invalidate()` and by a rejected mint).
 

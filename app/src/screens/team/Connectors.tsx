@@ -136,6 +136,11 @@ export async function changeMcpGrant(
   return { ok: true, text: `${label}: ${tools.length} ${tools.length === 1 ? "tool" : "tools"} granted to ${agent.display_name}.` };
 }
 
+/** `held` plus the capability's tools, or minus them: every other tool held is kept. Integrations' ticks build the same set. */
+export function nextCapabilityTools(held: readonly string[], capability: McpCapability, on: boolean): readonly string[] {
+  return on ? [...held, ...capability.tools.filter((tool) => !held.includes(tool))] : held.filter((tool) => !capability.tools.includes(tool));
+}
+
 /**
  * Tick (`on`) or untick one capability for `agent`: the kind's next whole tool set is
  * what the member `held` plus the capability's tools (or minus them), so every other
@@ -152,8 +157,7 @@ export async function changeCapabilityGrant(
   on: boolean,
 ): Promise<GrantOutcome> {
   if (held === undefined) return { ok: false, text: `${agent.display_name}'s ${MCP_KIND_LABELS[kind]} grant is unknown. Nothing was changed.` };
-  const next = on ? [...held, ...capability.tools.filter((tool) => !held.includes(tool))] : held.filter((tool) => !capability.tools.includes(tool));
-  return changeMcpGrant(api, agent, kind, next, { label: capability.label, on });
+  return changeMcpGrant(api, agent, kind, nextCapabilityTools(held, capability, on), { label: capability.label, on });
 }
 
 /** One connected MCP kind in the row: the tools it lists and the ones the agent holds (undefined: unknown). */

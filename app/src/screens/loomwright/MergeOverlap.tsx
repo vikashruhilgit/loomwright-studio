@@ -143,19 +143,34 @@ export function lanesOverlapOf(view: LanesOverlapView, runId: string): ReadonlyM
   return out;
 }
 
-/** One lane's files and overlapping PRs, inside its block. */
+/** A sentence's paths: only they are in the code font. */
+function PathList({ lead, paths }: { readonly lead: string; readonly paths: readonly string[] }) {
+  return (
+    <>
+      {`${lead}: `}
+      {paths.slice(0, PATHS_SHOWN).map((p, i) => (
+        <span key={`${i}:${p}`}>
+          {i === 0 ? null : ", "}
+          <span className="loomwright-mono">{safe(p)}</span>
+        </span>
+      ))}
+      {paths.length > PATHS_SHOWN ? ` and ${paths.length - PATHS_SHOWN} more` : null}
+    </>
+  );
+}
+
+/** One lane's files and overlapping PRs, for the Files row of its block. */
 export function LaneFiles({ overlap }: { readonly overlap: LaneOverlap | undefined }) {
   if (overlap === undefined) return null;
   const s = overlap.scope;
   return (
     <div className="lanes-files" data-testid="lanes-files">
-      <h4 className="loomwright-label">Files</h4>
       {s === null ? (
         <p className="loomwright-quiet" data-testid="lanes-files-none">Loomwright reports no files for this lane.</p>
       ) : (
         <>
-          <p className="loomwright-quiet loomwright-mono" data-testid="lanes-files-declared">{s.declared.length === 0 ? "Plans no files yet." : `Plans ${count(s.declared.length, "file")}: ${pathList(s.declared)}`}</p>
-          <p className="loomwright-quiet loomwright-mono" data-testid="lanes-files-changed">{s.changed.length === 0 ? "Has changed no files yet." : `Has changed ${count(s.changed.length, "file")}: ${pathList(s.changed)}`}</p>
+          <p data-testid="lanes-files-declared">{s.declared.length === 0 ? "Plans no files yet." : <PathList lead={`Plans ${count(s.declared.length, "file")}`} paths={s.declared} />}</p>
+          <p data-testid="lanes-files-changed">{s.changed.length === 0 ? "Has changed no files yet." : <PathList lead={`Has changed ${count(s.changed.length, "file")}`} paths={s.changed} />}</p>
           {s.read === "ok" ? null : <p className="loomwright-quiet" data-testid="lanes-files-unread">{`Part of its files couldn't be read: ${safe(s.why ?? "no reason given")}`}</p>}
         </>
       )}

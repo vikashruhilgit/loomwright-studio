@@ -19,11 +19,13 @@ import { readAutomateRuns, refreshWorkspace, replyProblem, usePolledRead } from 
 import { type BacklogView, type StaleRun, agoText, boardRuns, matchesSearch, planView, readBacklog, reportAbsence, reportNamed, searchTerms, staleWords, timeText, uncheckedVersion } from "./model";
 import { About, NoMatch, Note } from "./parts";
 import type { TabProps } from "./ProjectTabs";
-import { FoldedBox, ItemBox, type ItemContext, PrLink } from "./RequirementItems";
+import { type StartContext, useStartContext } from "./PageStart";
+import { PickedBar } from "./PickedStart";
+import { FoldedBox, ItemBox, type ItemContext, PrLink, TickBox } from "./RequirementItems";
 import { MAX_REQUIREMENT_TEXT } from "./RequirementPreview";
 import { RequirementThread } from "./RequirementThread";
 import { useOpenedByLink } from "./RunCard";
-import { ITEM_GROUPS, type ItemGroup, NOTE_KINDS, type SharedItem, byFolder, doneOrder, draftGroups, folderWords, itemCount, itemMatches, noteKind, placed, runItemOrder, sharedItems } from "./requirement-groups";
+import { ITEM_GROUPS, type ItemGroup, NOTE_KINDS, type SharedItem, builtQuestion, byFolder, doneOrder, draftGroups, folderWords, itemCount, itemMatches, noteKind, placed, runItemOrder, sharedItems, tickedWithFolder } from "./requirement-groups";
 import { NO_FILES } from "./requirement-items";
 import { readPendingApprovals, readRequirements, startRequirementThread } from "./requirements-api";
 import { automateRunLink, workspaceLink } from "./route";
@@ -71,14 +73,15 @@ export function threadLink(workspace: number, thread: number): string {
 }
 
 /** The New requirement / Discuss form: the owner's words, the brainstorm switch, Start. */
-function NewRequirement({ api, workspace, refines, onCancel, onStarted }: { readonly api: StudioBridge; readonly workspace: number; readonly refines: RequirementFile | null; readonly onCancel: () => void; readonly onStarted: (thread: number) => void }) {
-  const key = `new-requirement:${workspace}:${refines?.path ?? ""}`;
-  const [text, setText] = useDraft(key, "");
-  const [brainstorm, setBrainstorm] = useDraft(`${key}:brainstorm`, true);
+function NewRequirement({ api, workspace, refines, ask, onCancel, onStarted }: { readonly api: StudioBridge; readonly workspace: number; readonly refines: RequirementFile | null; readonly ask?: string; readonly onCancel: () => void; readonly onStarted: (thread: number) => void }) {
+  // A question Studio words for the owner (D194, "Check it") is its own draft, apart from a Discuss the owner began.
+  const key = `new-requirement:${workspace}:${refines?.path ?? ""}${ask === undefined ? "" : ":ask"}`;
+  const [text, setText] = useDraft(key, ask ?? "");
+  const [brainstorm, setBrainstorm] = useDraft(`${key}:brainstorm`, ask === undefined);
   /** Sent or cancelled: nothing is left half-written. */
   const forget = (): void => {
-    setText("");
-    setBrainstorm(true);
+    setText(ask ?? "");
+    setBrainstorm(ask === undefined);
   };
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
@@ -99,7 +102,7 @@ function NewRequirement({ api, workspace, refines, onCancel, onStarted }: { read
   return (
     <form
       className="lw-req-new"
-      aria-label={refines === null ? "New requirement" : `Discuss ${refines.title}`}
+      aria-label={refines === null ? "New requirement" : `${ask === undefined ? "Discuss" : "Check"} ${refines.title}`}
       data-testid="lw-req-new"
       onSubmit={(e) => {
         e.preventDefault();
@@ -109,7 +112,7 @@ function NewRequirement({ api, workspace, refines, onCancel, onStarted }: { read
       <label htmlFor={textId} className="lw-req-new-label">
         {refines === null ? "What do you need?" : (
           <>
-            {"What should change in "}
+            {ask === undefined ? "What should change in " : "What should the product owner check in "}
             <span className="loomwright-mono">{refines.path}</span>
             {"?"}
           </>
@@ -277,8 +280,20 @@ function Section({ title, count, note, testId, children }: { readonly title: str
   );
 }
 
+/** A folder's own tick: all of its items but the ones that look built, which the owner ticks one by one. */
+function FolderTick({ folder, items, ctx }: { readonly folder: string; readonly items: readonly SharedItem[]; readonly ctx: ItemContext }) {
+  const { ticks } = ctx;
+  if (ticks === undefined) return null;
+  const paths = (of: readonly SharedItem[]): string[] => of.flatMap((i) => (i.file === null ? [] : [i.file.path]));
+  const all = paths(items);
+  const whole = paths(items.filter(tickedWithFolder));
+  const on = whole.length > 0 && whole.every((p) => ticks.has(p));
+  return <TickBox label={`Every item in ${folderWords(folder)}`} checked={on} some={all.some((p) => ticks.has(p))} disabled={whole.length === 0} onChange={(yes) => ticks.set(yes ? whole : all, yes)} />;
+}
+
 function TodoGroup({ items, runs, ctx, folder }: { readonly items: readonly SharedItem[]; readonly runs: readonly LoomwrightAutomateRun[]; readonly ctx: ItemContext; readonly folder: string | undefined }) {
   const ready = placed(items, "ready");
+  const queued = placed(items, "queued");
   const blocked = placed(items, "blocked");
   const inRun = placed(items, "in_run");
   const linked = useOpenedByLink<HTMLDivElement>(folder !== undefined);
@@ -286,7 +301,7 @@ function TodoGroup({ items, runs, ctx, folder }: { readonly items: readonly Shar
   return (
     <>
       {ready.length === 0 ? null : (
-        <Section title="Ready to start" count={ready.length} note="Not in any run." testId="lw-req-ready">
+        <Section title="Ready to start" count={ready.length} note={`Not in any run. Tick items, or a whole folder.${ready.every(tickedWithFolder) ? "" : " One that looks already built stays out of its folder's tick until you tick it yourself."}`} testId="lw-req-ready">
           {byFolder(ready).map((g) => (
             <div key={g.folder} ref={g.folder === folder ? linked : undefined} className="lw-req-anchor" data-testid="lw-req-folder" data-folder={g.folder}>
               <ItemBox
@@ -295,6 +310,7 @@ function TodoGroup({ items, runs, ctx, folder }: { readonly items: readonly Shar
                 ctx={ctx}
                 head={
                   <>
+                    <FolderTick folder={g.folder} items={g.items} ctx={ctx} />
                     <span className="lw-req-box-title loomwright-mono">{folderWords(g.folder)}</span>
                     <span className="loomwright-quiet">{itemCount(g.items.length)}</span>
                   </>
@@ -302,6 +318,23 @@ function TodoGroup({ items, runs, ctx, folder }: { readonly items: readonly Shar
               />
             </div>
           ))}
+        </Section>
+      )}
+      {queued.length === 0 ? null : (
+        <Section
+          title="Waiting to start"
+          count={queued.length}
+          note={
+            <>
+              {"In a run that waits its turn. "}
+              <a className="loomwright-link" href={workspaceLink(ctx.workspace, "queue")}>
+                Open the queue
+              </a>
+            </>
+          }
+          testId="lw-req-queued"
+        >
+          <ItemBox label="Waiting to start" items={queued} ctx={ctx} />
         </Section>
       )}
       {blocked.length === 0 ? null : (
@@ -389,11 +422,11 @@ function AboutList({ project, view }: { readonly project: TabProps["data"]; read
     <About label={read === null ? "About this list" : `About this list: item states read ${read}`} testId="lw-req-about">
       {where === null ? null : <p>{`The files are read from ${where}.`}</p>}
       <p>An item's state is Loomwright's own: its saved item list, plus what runs and the items' own files say since. An item in a run is that run's until the run finishes it.</p>
-      <p>"Looks already built" is a warning, not a state: a merged PR says it builds the item, or Loomwright lists a possible match. Loomwright's /backlog --verify settles it.</p>
+      <p>"Looks already built" is a warning, not a state: a merged PR says it builds the item, or Loomwright lists a possible match. Nobody has checked it yet. "Check it" opens a conversation where the product owner compares the code with the requirement and tells you what is missing. It changes nothing unless you approve it.</p>
       <p>
         Studio can read the item list again by itself after a change.{" "}
         <a className="loomwright-link" href={workspaceLink(project.workspace_id, "run-settings")}>
-          Turn that on in Run settings
+          Turn that on in Settings
         </a>
       </p>
     </About>
@@ -405,7 +438,9 @@ function RequirementsList({ api, workspace, data: project, args, pollMs, reload,
   const approvals = usePolledRead(`requirements-cards:${workspace}`, () => readPendingApprovals(api), () => polled.read.lastOk?.threads.some((t) => t.last_turn === "running") === true, pollMs);
   const runReads = useRunReads(api, workspace, project.path, pollMs);
   const runsRead = usePolledRead(`requirements-runs:${workspace}`, () => readAutomateRuns(api, workspace, 0, RUN_NAMES), () => runReads.reads.lanes.some((l) => !l.settled), pollMs);
-  const [form, setForm] = useKept<{ readonly refines: RequirementFile | null } | null>(`requirements:${workspace}:form`, null);
+  const startBase = useStartContext(api, workspace, project, pollMs);
+  const [ticked, setTicked] = useKept<readonly string[]>(`requirements:${workspace}:ticked`, []);
+  const [form, setForm] = useKept<{ readonly refines: RequirementFile | null; readonly ask?: string } | null>(`requirements:${workspace}:form`, null);
   // A link names the group it opens on (`?show=`, or To do for `?folder=`), so each link starts from its own.
   const [group, setGroup] = useKept<ItemGroup>(`requirements:${workspace}:group:${args.show ?? ""}:${args.folder ?? ""}`, isGroup(args.show) ? args.show : "todo");
   const body = project.bodies.backlog;
@@ -446,8 +481,23 @@ function RequirementsList({ api, workspace, data: project, args, pollMs, reload,
   const elsewhere = searching && items.length === 0 ? ITEM_GROUPS.filter((g) => g.id !== group && of(g.id).length > 0) : [];
   const states = new Map(boardOk === null ? [] : boardOk.groups.flatMap((g) => g.items.map((i): [string, string] => [i.key, i.state])));
   const runs = boardRuns(body);
-  const ctx: ItemContext = { api, workspace, repo: project.repo, lanes, onDiscuss: (file) => setForm({ refines: file }), planCount: (f) => planWords(f, states, runs) };
+  const ctx: ItemContext = { api, workspace, repo: project.repo, lanes, onDiscuss: (file) => setForm({ refines: file }), onCheckBuilt: (file, sign) => setForm({ refines: file, ask: builtQuestion(sign) }), planCount: (f) => planWords(f, states, runs) };
   const plain: ItemContext = { ...ctx, onDiscuss: undefined };
+  // A tick stands only while its item can start: one a run took, or that finished, drops out of the count by itself.
+  const startable = new Set(placed(shared.all, "ready").flatMap((i) => (i.file === null ? [] : [i.file.path])));
+  const picked = ticked.filter((p) => startable.has(p));
+  const ticks: ItemContext["ticks"] = {
+    has: (path) => picked.includes(path),
+    set: (paths, on) => setTicked((was) => (on ? [...new Set([...was, ...paths])] : was.filter((p) => !paths.includes(p)))),
+  };
+  const start: StartContext = {
+    ...startBase,
+    ...(runReads.queue === undefined ? {} : { queue: runReads.queue }),
+    onStarted: () => {
+      polled.reload();
+      runReads.reload();
+    },
+  };
   const drafts = shared.all.filter((i) => i.group === "drafts").length;
   return (
     <div className="lw-runs lw-req" data-testid="lw-req">
@@ -476,10 +526,11 @@ function RequirementsList({ api, workspace, data: project, args, pollMs, reload,
       {data?.truncated === true ? <Note>The checkout holds more requirement files than Studio lists; some are left out.</Note> : null}
       {form === null ? null : (
         <NewRequirement
-          key={form.refines?.path ?? "new"}
+          key={`${form.refines?.path ?? "new"}:${form.ask === undefined ? "" : "ask"}`}
           api={api}
           workspace={workspace}
           refines={form.refines}
+          {...(form.ask === undefined ? {} : { ask: form.ask })}
           onCancel={() => setForm(null)}
           onStarted={(thread) => {
             setForm(null);
@@ -518,7 +569,7 @@ function RequirementsList({ api, workspace, data: project, args, pollMs, reload,
       </p>
       {items.length > 0 ? (
         group === "todo" ? (
-          <TodoGroup items={items} runs={runsRead.read.lastOk?.runs ?? []} ctx={ctx} folder={args.folder} />
+          <TodoGroup items={items} runs={runsRead.read.lastOk?.runs ?? []} ctx={{ ...ctx, ticks }} folder={args.folder} />
         ) : group === "drafts" ? (
           <DraftsGroup items={items} ctx={ctx} searching={searching} />
         ) : group === "notes" ? (
@@ -553,6 +604,7 @@ function RequirementsList({ api, workspace, data: project, args, pollMs, reload,
           )}
         </div>
       )}
+      {group === "todo" ? <PickedBar ctx={start} picked={picked} start={data?.start} onClear={() => setTicked([])} onTaken={() => setTicked([])} /> : null}
     </div>
   );
 }

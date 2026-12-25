@@ -1,4 +1,4 @@
-// The Loomwright screen's Setup tab (lc-3, AC2 and AC7): the workspace's readiness checks in the kernel's order, with
+// The Setup checks section of a project's Settings (D202; lc-3, AC2 and AC7): the workspace's readiness checks in the kernel's order, with
 // progress ("N of M ready"). A `missing` or `partial` check whose fix is an action links to that action's card
 // (`actionLink`, the fix's args carried as one `args` field); a `studio` fix is a button to the place in Studio that
 // does it (Integrations for the repo's policy; the cockpit's own report refresh); a `manual` fix shows its step, whose
@@ -9,7 +9,7 @@ import { Button } from "../../components/Button/Button";
 import { safe } from "../settings/model";
 import { checkReadiness, refreshWorkspace, replyProblem } from "./cockpit-api";
 import { CheckMark, NoMatch, Note } from "./parts";
-import { checkStateWords, linkArgs, matchesSearch, readinessChecks, readinessCount, readinessText, searchTerms } from "./model";
+import { checkStateWords, linkArgs, matchesSearch, readinessChecks, readinessText, searchTerms, setupCount } from "./model";
 import type { TabProps } from "./ProjectTabs";
 import { actionLink } from "./route";
 
@@ -82,7 +82,7 @@ function StudioFix({ api, workspace, place, reload }: Pick<TabProps, "api" | "wo
 
 export function SetupTab({ api, workspace, data, reload, query = "" }: TabProps) {
   const progress = readinessText(data.readiness);
-  const count = readinessCount(data.readiness);
+  const count = setupCount(data.readiness);
   const running = data.readiness.running;
   // lc-8: a search keeps the readiness checks that match it.
   const terms = searchTerms(query);
@@ -90,18 +90,20 @@ export function SetupTab({ api, workspace, data, reload, query = "" }: TabProps)
   if (progress === null) {
     return (
       <div className="loomwright-area" data-testid="loomwright-setup">
-        <Note testId="loomwright-setup-none">{running ? "Readiness is being checked; the result is not in yet." : "Readiness has not been checked since the kernel started."}</Note>
+        <Note testId="loomwright-setup-none">{running ? "Checking the setup; the result is not in yet." : "Not checked since Studio started, so what is ready isn't known."}</Note>
         <CheckSetup api={api} workspace={workspace} running={running} again={false} reload={reload} />
       </div>
     );
   }
   return (
     <div className="loomwright-area" data-testid="loomwright-setup">
-      <div className="loomwright-setup-head">
+      <div className="loomwright-setup-head" data-testid="loomwright-setup-head">
         <p className="loomwright-label" data-testid="loomwright-setup-progress">
           {running ? `${progress} · checking again…` : progress}
         </p>
-        {count === null ? null : count.ready === count.total ? <Badge tone="ok">Ready</Badge> : <Badge tone="attention">{`${count.total - count.ready} to fix`}</Badge>}
+        {count === null || count.toFix === 0 ? null : <Badge tone="attention">{`${count.toFix} to fix`}</Badge>}
+        {count === null || count.notChecked === 0 ? null : <Badge tone="neutral">{`${count.notChecked} not checked`}</Badge>}
+        {count !== null && count.toFix === 0 && count.notChecked === 0 ? <Badge tone="ok">Ready</Badge> : null}
         <CheckSetup api={api} workspace={workspace} running={running} again reload={reload} />
       </div>
       {terms.length > 0 && checks.length === 0 ? <NoMatch query={query} /> : null}

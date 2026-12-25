@@ -165,11 +165,11 @@ describe("the setup window", () => {
   });
 
   it("the list row's words follow the mockup's setup rows", () => {
-    expect(appRowMeta({ kind: "create" })).toEqual({ dot: "working", text: "setting up the GitHub App · waiting for you on GitHub" });
-    expect(appRowMeta({ kind: "outcome", outcome: "expired" }).text).toBe("not connected · setup timed out");
-    expect(appRowMeta({ kind: "outcome", outcome: "cancelled" }).text).toBe("not connected · setup cancelled");
-    expect(appRowMeta({ kind: "outcome", outcome: "write-scoped" }).text).toBe("not connected · the App can write");
-    expect(appRowMeta({ kind: "outcome", outcome: "failed" }).text).toBe("not connected · setup did not finish");
+    expect(appRowMeta({ kind: "create" })).toEqual({ dot: "working", text: "Setting up the GitHub App" });
+    expect(appRowMeta({ kind: "outcome", outcome: "expired" }).text).toBe("Not connected · setup timed out");
+    expect(appRowMeta({ kind: "outcome", outcome: "cancelled" }).text).toBe("Not connected · setup cancelled");
+    expect(appRowMeta({ kind: "outcome", outcome: "write-scoped" }).text).toBe("Not connected · the App can write");
+    expect(appRowMeta({ kind: "outcome", outcome: "failed" }).text).toBe("Not connected · setup did not finish");
   });
 });
 
@@ -211,7 +211,7 @@ describe("Install GitHub App", () => {
     expect(screen.getByRole("dialog").textContent).toContain("Set up the GitHub App");
     expect(screen.getByTestId(IDS.appSteps).getAttribute("data-step")).toBe("1");
     // The list row follows the dialog.
-    expect(screen.getByTestId(IDS.listMeta).textContent).toBe("setting up the GitHub App · waiting for you on GitHub");
+    expect(screen.getByTestId(IDS.listMeta).textContent).toBe("Setting up the GitHub App");
   });
 
   it("makes one setup call even when React mounts the dialog twice (StrictMode)", async () => {
@@ -264,7 +264,7 @@ describe("Cancel, Escape and the backdrop", () => {
     await waitFor(() => expect(cancelCalls(kernel)).toHaveLength(1));
     expect(dialog().textContent).toContain("Setup cancelled");
     expect(dialog().textContent).toContain("Nothing was connected, and the setup window is closed.");
-    expect(screen.getByTestId(IDS.listMeta).textContent).toBe("not connected · setup cancelled");
+    expect(screen.getByTestId(IDS.listMeta).textContent).toBe("Not connected · setup cancelled");
 
     fireEvent.click(screen.getByTestId(IDS.appAgain));
     await waitFor(() => expect(phase()).toBe("create"));
@@ -298,7 +298,7 @@ describe("Cancel, Escape and the backdrop", () => {
     fireEvent.click(screen.getByTestId(IDS.appCancel));
     fireEvent.click(screen.getByTestId(IDS.appClose));
     expect(screen.queryByTestId(IDS.appSetup)).toBeNull();
-    expect(screen.getByTestId(IDS.listMeta).textContent).toBe("not connected");
+    expect(screen.getByTestId(IDS.listMeta).textContent).toBe("Not connected");
     expect(cancelCalls(kernel)).toHaveLength(1);
   });
 
@@ -406,7 +406,7 @@ describe("every refusal shows the mockup's copy, never the kernel's message", ()
     fireEvent.click(screen.getByTestId(IDS.choiceApp));
     await waitFor(() => expect(phase()).toBe("failed"));
     expectCopy("failed");
-    expect(screen.getByTestId(IDS.listMeta).textContent).toBe("not connected · setup did not finish");
+    expect(screen.getByTestId(IDS.listMeta).textContent).toBe("Not connected · setup did not finish");
 
     cleanup();
     const kernel = await startSetup();
@@ -437,7 +437,7 @@ describe("every refusal shows the mockup's copy, never the kernel's message", ()
     event(kernel, { refused: "token_write_scoped", write_permissions: [{ permission: "contents", level: "write" }, { permission: 5 }] });
     await waitFor(() => expect(phase()).toBe("write-scoped"));
     expect(within(dialog()).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["Contents: write → set to Read-only"]);
-    expect(screen.getByTestId(IDS.listMeta).textContent).toBe("not connected · the App can write");
+    expect(screen.getByTestId(IDS.listMeta).textContent).toBe("Not connected · the App can write");
     fireEvent.click(screen.getByTestId(IDS.appAgain));
     await waitFor(() => expect(setupCalls(kernel)).toHaveLength(2));
   });
@@ -561,14 +561,14 @@ describe("the list row and the dialog are one state", () => {
     fireEvent.click(screen.getByTestId(IDS.emptyConnect));
     fireEvent.click(screen.getByTestId(IDS.choiceApp));
     await waitFor(() => expect(phase()).toBe("failed"));
-    expect(screen.getByTestId(IDS.listMeta).textContent).toBe("not connected · setup did not finish");
+    expect(screen.getByTestId(IDS.listMeta).textContent).toBe("Not connected · setup did not finish");
     expect(seen.length).toBeGreaterThan(0);
-    expect(new Set(seen)).toEqual(new Set(["not connected · setup did not finish"]));
+    expect(new Set(seen)).toEqual(new Set(["Not connected · setup did not finish"]));
   });
 
   it("nor on Cancel, nor from the first commit of the dialog", async () => {
     const kernel = await startScreen({ connectors: none });
-    const waiting = "setting up the GitHub App · waiting for you on GitHub";
+    const waiting = "Setting up the GitHub App";
     const starting = watchRow("starting");
     fireEvent.click(screen.getByTestId(IDS.emptyConnect));
     fireEvent.click(screen.getByTestId(IDS.choiceApp));
@@ -578,6 +578,6 @@ describe("the list row and the dialog are one state", () => {
     fireEvent.click(screen.getByTestId(IDS.appCancel));
     await waitFor(() => expect(cancelCalls(kernel)).toHaveLength(1));
     expect(cancelled.length).toBeGreaterThan(0);
-    expect(new Set(cancelled)).toEqual(new Set(["not connected · setup cancelled"]));
+    expect(new Set(cancelled)).toEqual(new Set(["Not connected · setup cancelled"]));
   });
 });

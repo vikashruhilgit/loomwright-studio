@@ -898,7 +898,7 @@ describe("routing a message (the handler)", () => {
       model: MODEL,
       permissionMode: "default",
       cwd: join(dataDir, "memory", "wright"),
-      policy: { allowedTools: [...PROPOSED_ALLOWED_TOOLS], allowedBashPrefixes: [] },
+      policy: { allowedTools: [...PROPOSED_ALLOWED_TOOLS], allowedBashPrefixes: [], ownerGrants: true },
     });
     await vi.waitFor(() => expect(rows(store)[0]).toMatchObject({ status: "replied", session_id: 1, reply_text: "ok", source: "message" }));
   });

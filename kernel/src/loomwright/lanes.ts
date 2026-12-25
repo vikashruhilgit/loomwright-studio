@@ -835,6 +835,72 @@ export function liveLanesOf(checkout: string, parentRunId: string, ps: PsRead = 
   return readLanesOf(checkout, parentRunId, ps, nowMs)?.live;
 }
 
+/** One phase session's wrapper (Loomwright's `phase-launch`), as its `pid` file records it. */
+interface PhaseProc {
+  readonly phase: string;
+  readonly pid: number;
+  readonly start: string;
+  readonly log: string;
+}
+
+/** Loomwright's phase sessions of a lane (`automate-lanes.d/phase.sh`), and what each is called to the owner. */
+const LANE_PHASES: Readonly<Record<string, string>> = { "launch-pad": "planning", supervisor: "build", drain: "review" };
+
+/**
+ * The phase wrappers a lane's run recorded: `<lane>/.supervisor/automate/<run id>.phase/<phase>/pid` (`<pid>\t<lstart>`).
+ * A lane's own wrapper starts them detached, and neither its TERM nor `lane-remove --stop` ends them (Loomwright 19.2.0;
+ * live, L35 of run automate-2026-12-17-202218: its planning session ran on for three minutes after the owner's Stop).
+ */
+function phaseProcsOf(row: LaneTableRow): PhaseProc[] {
+  if (row.run_id === null || !/^[A-Za-z0-9_][A-Za-z0-9_.-]*$/.test(row.run_id)) return [];
+  const root = join(row.path, ".supervisor", "automate", `${row.run_id}.phase`);
+  return Object.keys(LANE_PHASES).flatMap((phase) => {
+    try {
+      const m = /^([1-9]\d{0,9})\t(.+)$/.exec(readFileSync(join(root, phase, "pid"), "utf8").split("\n")[0] ?? "");
+      return m === null ? [] : [{ phase, pid: Number(m[1]), start: m[2] as string, log: join(root, phase, "stream.log") }];
+    } catch {
+      return [];
+    }
+  });
+}
+
+/** Loomwright's own proof of a live phase wrapper (`_lanes_phase_alive`): same pid, same start, this lane's phase log. */
+function phaseProcAlive(row: LaneTableRow, p: PhaseProc, ps: PsRead): boolean {
+  const seen = ps(p.pid);
+  return seen !== undefined && fold(seen.lstart) === fold(p.start) && seen.command.includes(`automate-lanes.sh _lane-run ${row.path} ${p.log} `);
+}
+
+/** TERM each phase wrapper of the lane still running (it ends its own session) and wait for them. Never throws. */
+async function endPhases(deps: StopLaneDeps, row: LaneTableRow, before: readonly PhaseProc[]): Promise<{ readonly ended: readonly string[]; readonly left: readonly string[] }> {
+  const words = (ps: readonly PhaseProc[]): string[] => ps.map((p) => LANE_PHASES[p.phase] as string);
+  // A `ps` that fails proves nothing: that process is left alone, and said to be left.
+  const alive = (p: PhaseProc): boolean | "unknown" => {
+    try {
+      return phaseProcAlive(row, p, deps.ps);
+    } catch {
+      return "unknown";
+    }
+  };
+  // Read again after the lane's wrapper ended: it may have started a phase meanwhile. A removed lane's files are gone.
+  const procs = [...new Map([...before, ...phaseProcsOf(row)].map((p) => [`${p.pid} ${p.start}`, p])).values()];
+  const live = procs.filter((p) => alive(p) !== false);
+  for (const p of live) {
+    if (alive(p) !== true) continue;
+    try {
+      deps.signal(p.pid, "SIGTERM");
+    } catch {
+      // Read below: gone, or still running.
+    }
+  }
+  let left = live;
+  for (let waited = 0; left.length > 0; waited += 500) {
+    left = left.filter((p) => alive(p) !== false);
+    if (left.length === 0 || waited >= LANE_TERM_WAIT_MS) break;
+    await deps.sleep(500);
+  }
+  return { ended: words(live.filter((p) => !left.includes(p))), left: words(left) };
+}
+
 /** What a lane stop did. */
 export interface LaneStopOutcome {
   readonly lane: string;
@@ -875,6 +941,25 @@ export async function stopLane(
   mode: "stop" | "kill",
 ): Promise<LaneStopOutcome> {
   if (!isLaneDirOf(row.path, checkout, parentRunId)) return { lane: row.lane, outcome: "failed", detail: "the lane table names a path outside this run's lanes folder" };
+  const before = phaseProcsOf(row);
+  const out = await stopLaneProc(deps, installPath, checkout, parentRunId, row, mode);
+  // A lane whose own wrapper still runs would only start its phase again.
+  if (out.outcome === "failed" || out.outcome === "term_sent") return out;
+  const { ended, left } = await endPhases(deps, row, before);
+  if (left.length > 0) return { lane: row.lane, outcome: "term_sent", detail: `${out.detail}; its ${left.join(" and ")} session still runs` };
+  if (ended.length === 0) return out;
+  return { lane: row.lane, outcome: out.outcome === "not_running" ? "stopped" : out.outcome, detail: `${out.detail}; its ${ended.join(" and ")} session was sent TERM and ended` };
+}
+
+/** `stopLane`'s first half: the lane's own process. */
+async function stopLaneProc(
+  deps: StopLaneDeps,
+  installPath: string,
+  checkout: string,
+  parentRunId: string,
+  row: LaneTableRow,
+  mode: "stop" | "kill",
+): Promise<LaneStopOutcome> {
   let line: string;
   try {
     const env = mode === "kill" ? { ...process.env, LOOMWRIGHT_LANES_STOP_GRACE_S: "0" } : process.env;

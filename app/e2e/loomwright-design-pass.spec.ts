@@ -1,5 +1,5 @@
 // The Loomwright pages' design pass (D130) in the built app against the fixture kernel: the overview with its
-// machine settings, a project page's head and its Run settings, Queue and Lanes tabs. Each page's light and dark
+// machine settings, a project page's head and its Settings, Queue and Lanes tabs. Each page's light and dark
 // screenshot goes to the test's output dir, or to `DESIGN_PASS_SHOTS=<dir>` (the PR's before/after evidence). Run
 // `npm run build` first.
 //
@@ -228,8 +228,8 @@ function routes() {
   };
 }
 
-async function open(hash: string): Promise<Page> {
-  fixture = await startFixtureKernel({ routes: routes() as never });
+async function open(hash: string, over: Record<string, unknown> = {}): Promise<Page> {
+  fixture = await startFixtureKernel({ routes: { ...routes(), ...over } as never });
   app = await launchApp(fixture.env);
   const page = await app.firstWindow();
   page.on("pageerror", (error) => pageErrors.push(error.message));
@@ -281,7 +281,7 @@ test("Overview: the machine settings and each workspace", async ({}, testInfo) =
   await screenshots(page, "overview", testInfo);
 });
 
-test("Project page: the head and the Run settings tab", async ({}, testInfo) => {
+test("Project page: the head and the Settings tab", async ({}, testInfo) => {
   const page = await open("#/loomwright/1/run-settings");
   await expect(page.getByTestId("loomwright-page-head")).toBeVisible();
   await expect(page.getByTestId("loomwright-panel-run-settings")).toBeVisible();
@@ -301,11 +301,77 @@ test("Run page: a parallel run's lanes", async ({}, testInfo) => {
   // A lane that can't be told now folds its box to one line with the reason; the box opens for a draft on a click.
   // Addressed by name: Working first puts L3's question above the running L1.
   const l1 = page.locator('[data-testid="lanes-lane"][data-lane="L1"]');
-  await expect(l1.getByTestId("lanes-tell-status")).toHaveText("The lane is working; it can be told once it parks.");
+  await expect(l1.getByTestId("lanes-tell-status")).toHaveText("You can write to it once it pauses.");
   await expect(l1.getByTestId("lanes-tell-text")).toBeHidden();
   await l1.getByTestId("lanes-tell").locator("summary").click();
   await expect(l1.getByTestId("lanes-tell-text")).toBeVisible();
   await expect(l1.getByTestId("lanes-tell-send")).toBeDisabled();
   await l1.getByTestId("lanes-tell").locator("summary").click();
   await screenshots(page, "run-lanes", testInfo);
+});
+
+/** D202: the project as Settings' side list reads it: three setup checks to fix, one nobody ran, one leftover to clear. */
+const settled: LoomwrightWorkspaceResponse = {
+  ...workspace,
+  catch_up: second.catch_up,
+  readiness: {
+    running: false,
+    result: {
+      ...({ finished_at: AT, checked_at: AT } as object),
+      checks: [
+        { id: "gh_auth", state: "ok", evidence: "gh is signed in", fix: null },
+        { id: "base_branch", state: "missing", evidence: "No base branch is recorded for this repo.", fix: null },
+        { id: "notifications", state: "partial", evidence: "One of two channels is set.", fix: null },
+        { id: "required_checks", state: "unknown", evidence: "The branch rules were not read.", fix: { kind: "studio", place: "repo_policy", step: "Detect the repo's policy on Integrations." } },
+        { id: "setup:providers", state: "unknown", evidence: "This check asks each AI a question, so it is never run for you.", fix: null },
+      ],
+    },
+  } as unknown as LoomwrightWorkspaceResponse["readiness"],
+  bodies: {
+    janitor: {
+      schema_version: 1,
+      summary: { rows: 1, actionable: 1, by_action: { reap: 1 } },
+      groups: [{ group: "processes", title: "Processes", notes: [], rows: [{ id: "reg-1", group: "processes", what: "lane process pid 10", action: "reap", reason: "past its cap", state: "orphaned", evidence: "age 90000s" }] }],
+    },
+  },
+};
+
+const SECTIONS = [
+  ["run-settings", "Merging and lanes"],
+  ["manager", "Manager and questions"],
+  ["ai-routing", "AI for each step"],
+  ["setup", "Setup checks"],
+  ["cleanup", "Cleanup"],
+] as const;
+
+for (const [id, label] of SECTIONS) {
+  test(`Settings (D202): ${label} at its own address, from the list, wide and narrow`, async ({}, testInfo) => {
+    const start = id === "run-settings" ? "manager" : "run-settings";
+    const page = await open(`#/loomwright/1/${start}`, { "GET /loomwright/workspaces/:id": ok(settled) });
+    const entry = page.getByRole("navigation", { name: "Project" }).getByRole("link", { name: "Settings 3 to fix in Setup checks" });
+    await expect(entry).toHaveAttribute("aria-current", "true");
+    const list = page.getByRole("navigation", { name: "Settings" });
+    await expect(list.getByRole("link", { name: "Cleanup 1" })).toBeVisible();
+    await list.getByRole("link", { name: label }).click();
+    await expect(page).toHaveURL(new RegExp(`#/loomwright/1/${id}$`));
+    await expect(page.getByRole("heading", { level: 2, name: label })).toBeVisible();
+    await expect(page.locator('[data-testid^="loomwright-panel-"]')).toHaveCount(1);
+    await expect(entry).toHaveAttribute("aria-current", "true");
+    for (const width of [1280, 760]) {
+      await page.setViewportSize({ width, height: 1400 });
+      expect(await page.getByTestId("loomwright-settings-area").evaluate((el) => el.scrollWidth <= el.clientWidth), `${id} fits at ${width}`).toBe(true);
+      // A setting's words keep a readable measure: never squeezed beside, or under, their control.
+      for (const text of await page.locator(".loomwright-setting-text").all()) expect((await text.boundingBox())?.width ?? 0, `${id} text at ${width}`).toBeGreaterThan(240);
+      await screenshots(page, `settings-${id}-${width}`, testInfo);
+    }
+  });
+}
+
+test("Settings (D202): a count that isn't known says so", async ({}, testInfo) => {
+  const page = await open("#/loomwright/1/setup", { "GET /loomwright/workspaces/:id": ok({ ...workspace, reports: [] }) });
+  await expect(page.getByRole("navigation", { name: "Project" }).getByRole("link", { name: "Settings Setup not checked" })).toBeVisible();
+  const list = page.getByRole("navigation", { name: "Settings" });
+  await expect(list.getByRole("link", { name: "Setup checks Not checked" })).toBeVisible();
+  await expect(list.getByRole("link", { name: "Cleanup Not reported" })).toBeVisible();
+  await screenshots(page, "settings-not-known", testInfo);
 });

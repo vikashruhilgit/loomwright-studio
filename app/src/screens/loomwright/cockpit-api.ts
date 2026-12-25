@@ -431,6 +431,8 @@ export function usePolledRead<R>(key: string, load: () => Promise<Reply<R>>, bus
   const latest = useRef({ load, busy });
   latest.current = { load, busy };
   const lastOk = useRef<R | undefined>(undefined);
+  /** When the body on show was read. */
+  const lastOkRead = useRef<number | undefined>(undefined);
   const [lastOkSeq, setLastOkSeq] = useState<number | undefined>(undefined);
   const started = useRef(0);
   const readsStarted = useCallback(() => started.current, []);
@@ -444,9 +446,10 @@ export function usePolledRead<R>(key: string, load: () => Promise<Reply<R>>, bus
     setLastOkAt(before?.at);
     setLastOkSeq(undefined);
     lastOk.current = before?.body;
-    if (before === undefined || kept === undefined) return undefined;
+    lastOkRead.current = before?.at;
+    if (kept === undefined) return undefined;
     const owner = latest;
-    kept.showing(owner, before.at);
+    if (before !== undefined) kept.showing(owner, before.at);
     return () => kept.showing(owner, undefined);
   }, [key, kept]);
 
@@ -477,12 +480,16 @@ export function usePolledRead<R>(key: string, load: () => Promise<Reply<R>>, bus
       const reply = await latest.current.load();
       if (!live) return;
       setReading(false);
-      if (reply.kind !== "ok") kept?.failed(latest);
-      else {
+      if (reply.kind !== "ok") {
+        // What is on show was read earlier and could not be read again: it says so (D202), whether it was kept or read here.
+        if (lastOkRead.current !== undefined) kept?.showing(latest, lastOkRead.current);
+        kept?.failed(latest);
+      } else {
         kept?.showing(latest, undefined);
         kept?.keep(key, reply.body, Date.now());
         lastOk.current = reply.body;
-        setLastOkAt(Date.now());
+        lastOkRead.current = Date.now();
+        setLastOkAt(lastOkRead.current);
         setLastOkSeq(seq);
       }
       setRead((prev) => nextRead(prev, reply));

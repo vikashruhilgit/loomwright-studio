@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// D151: the project's close-out cleanup setting in Run settings, Loomwright's `cleanup` key. It shows Loomwright's value
+// D151: the project's close-out cleanup setting in Merging and lanes, Loomwright's `cleanup` key. It shows Loomwright's value
 // (its default said as such), names the two choices in the owner's words, saves only on the owner's Save through
 // `PUT …/cleanup-mode`, shows Loomwright's refusal in words, and on an install that doesn't answer the key shows why and
 // no control. Before D151 the key could be set only with Loomwright's `/setup automate`.

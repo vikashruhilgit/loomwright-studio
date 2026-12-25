@@ -6,7 +6,7 @@
 // Slack's authorization server offers no dynamic client registration (probed
 // 2026-12-11: its `/.well-known/oauth-authorization-server` has no
 // `registration_endpoint`), so D38's connect cannot register a client for it.
-// The client is the "Wright" app, made once from `slackAppManifest()`. Its
+// The client is the "LW Studio" app, made once from `slackAppManifest()`. Its
 // client ID is a build value (`STUDIO_SLACK_CLIENT_ID` when `scripts/build.mjs`
 // runs, written into the build's `build-config.json`), never a line in this
 // public repository: it names the workspace the app lives in. A PKCE client ID
@@ -85,11 +85,11 @@ export const SLACK_USER_SCOPES: readonly string[] = Object.freeze([
 /** The scope string a connect asks for. */
 export const SLACK_SCOPE = SLACK_USER_SCOPES.join(",");
 
-/** The "Wright" app's manifest: an internal app, user scopes only, PKCE, the one redirect, and Slack's MCP server turned on. No bot, no events, no secret. */
+/** The "LW Studio" app's manifest (D205: the name the owner allows on Slack's page; the app's Integrations page says the same one): an internal app, user scopes only, PKCE, the one redirect, and Slack's MCP server turned on. No bot, no events, no secret. */
 export function slackAppManifest(): Record<string, unknown> {
   return {
     display_information: {
-      name: "Wright",
+      name: "LW Studio",
       description: "Wright, powered by Claude: searches and reads Slack, and posts only with your approval, for Loomwright Studio.",
     },
     oauth_config: {
@@ -161,7 +161,7 @@ export const SLACK_WRITE_TOOLS: ReadonlySet<string> = new Set([
  * (D38's `mcp_write` rail).
  */
 export const SLACK_CAPABILITIES: readonly McpCapabilityDefinition[] = Object.freeze([
-  capability("read", "Read channels, threads, canvases, lists, files and people", false, [
+  capability("read", "Read channels, threads, files and people", false, [
     "slack_read_channel",
     "slack_read_thread",
     "slack_list_user_channels",
@@ -173,21 +173,21 @@ export const SLACK_CAPABILITIES: readonly McpCapabilityDefinition[] = Object.fre
     "slack_read_list_comments",
     "slack_read_file",
   ]),
-  capability("search", "Search messages, channels, people and emoji", false, [
+  capability("search", "Search messages, channels and people", false, [
     "slack_search_public",
     "slack_search_public_and_private",
     "slack_search_channels",
     "slack_search_users",
     "slack_search_emojis",
   ]),
-  capability("post", "Send, schedule and draft messages, and react (each waits for your approval)", true, [
+  capability("post", "Send messages and react", true, [
     "slack_send_message",
     "slack_schedule_message",
     "slack_send_message_draft",
     "slack_add_reaction",
     "slack_create_conversation",
   ]),
-  capability("write", "Create and change canvases, lists and files (each waits for your approval)", true, [
+  capability("write", "Create and change canvases, lists and files", true, [
     "slack_create_canvas",
     "slack_update_canvas",
     "slack_create_list",

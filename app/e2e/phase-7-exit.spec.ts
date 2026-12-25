@@ -264,7 +264,7 @@ const TOUR: readonly TourStop[] = [
     title: "Integrations",
     populated: async (page) => {
       await expect(byId(page, INTEGRATIONS.detail)).toHaveAttribute("data-state", "connected");
-      await expect(byId(page, INTEGRATIONS.listMeta)).toHaveText(`connected · ${ACCOUNT}`);
+      await expect(byId(page, INTEGRATIONS.listMeta)).toHaveText("Connected");
     },
     keys: async (page) => {
       // Tab through the screen's controls: the connector row, then Replace token, Switch and Disconnect (integrations-switch.spec AC5).
@@ -867,7 +867,7 @@ test("AC2: integrations: the token, the switch's two steps and its failure, the 
   const checks: Record<Exclude<(typeof INTEGRATIONS_STATES)[number], "unreachable">, () => Promise<void>> = {
     token: async () => {
       await expect(detail).toHaveAttribute("data-state", "connected");
-      await expect(byId(page, INTEGRATIONS.listMeta)).toHaveText(`connected · ${ACCOUNT}`);
+      await expect(byId(page, INTEGRATIONS.listMeta)).toHaveText("Connected");
       await expect(byId(page, INTEGRATIONS.detailHeader).getByRole("button")).toHaveText(["Replace token", "Switch to GitHub App", "Disconnect"]);
     },
     "token-to-app": async () => {
@@ -875,25 +875,25 @@ test("AC2: integrations: the token, the switch's two steps and its failure, the 
       await expect(setup.getByRole("heading", { level: 2 })).toHaveText("Switch GitHub to the GitHub App");
       await expect(byId(page, INTEGRATIONS.appStep1)).toContainText("Step 1 of 2 · Create the App on GitHub");
       await expect(byId(page, INTEGRATIONS.appStep1)).toContainText("waiting for you");
-      await expect(byId(page, INTEGRATIONS.listMeta)).toHaveText(`connected · ${ACCOUNT} · token · setting up the App`);
+      await expect(byId(page, INTEGRATIONS.listMeta)).toHaveText("Setting up the App · the token still works");
     },
     "token-to-app-install": async () => {
       await expect(setup).toHaveAttribute("data-phase", "install");
       await expect(byId(page, INTEGRATIONS.appStep1)).toContainText("done");
       await expect(byId(page, INTEGRATIONS.appStep2)).toContainText("Step 2 of 2 · Pick the repos and install it");
-      await expect(byId(page, INTEGRATIONS.listMeta)).toHaveText(`connected · ${ACCOUNT} · token · setting up the App`);
+      await expect(byId(page, INTEGRATIONS.listMeta)).toHaveText("Setting up the App · the token still works");
     },
     "token-to-app-failed": async () => {
       await expect(setup).toHaveAttribute("data-phase", "failed");
       await expect(setup.getByRole("heading", { level: 2 })).toHaveText("Setup didn't finish");
       await expect(byId(page, INTEGRATIONS.appOutcome)).toHaveAttribute("role", "alert");
       await expect(byId(page, INTEGRATIONS.appOutcome)).toContainText("GitHub is still connected through your token.");
-      await expect(byId(page, INTEGRATIONS.listMeta)).toHaveText(`connected · ${ACCOUNT} · token`);
+      await expect(byId(page, INTEGRATIONS.listMeta)).toHaveText("Connected");
     },
     "app-connected": async () => {
       await expect(detail).toHaveAttribute("data-state", "connected");
       await expect(detail).toHaveAttribute("data-method", "app");
-      await expect(byId(page, INTEGRATIONS.listMeta)).toHaveText(`connected · ${ACCOUNT} · GitHub App`);
+      await expect(byId(page, INTEGRATIONS.listMeta)).toHaveText("Connected");
       await expect(byId(page, INTEGRATIONS.appName)).toHaveText(APP_SLUG);
       await expect(byId(page, INTEGRATIONS.switchToApp)).toHaveCount(0);
     },
@@ -938,7 +938,7 @@ test("AC2: integrations: the token, the switch's two steps and its failure, the 
   await inBothThemes(gone.page, async () => {
     // The shell's one band (`kernel-unreachable-band`) now replaces Integrations' own once the feed notices the kernel gone.
     await expect(byId(gone.page, "kernel-unreachable-band")).toContainText("Couldn't reach the kernel");
-    await expect(byId(gone.page, INTEGRATIONS.listMeta)).toHaveText("status unknown · kernel unreachable");
+    await expect(byId(gone.page, INTEGRATIONS.listMeta)).toHaveText("Can't check right now");
     await expect(byId(gone.page, INTEGRATIONS.detail)).toHaveAttribute("data-state", "connected");
     await expect(byId(gone.page, INTEGRATIONS.status)).toContainText("Unknown while the kernel is unreachable");
     for (const id of [INTEGRATIONS.replace, INTEGRATIONS.switchToApp, INTEGRATIONS.disconnect]) await expect(byId(gone.page, id)).toBeDisabled();

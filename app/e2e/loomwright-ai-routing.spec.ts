@@ -1,9 +1,9 @@
-// The AI routing tab (D147) in the built app against the fixture kernel: a project that sends its PR review to Grok
+// The AI for each step section (D147) in the built app against the fixture kernel: a project that sends its PR review to Grok
 // (allowed to read the repo, not to edit code), so the review step runs on Grok and the fix step falls back to Claude
 // with why; Cursor asked for and not allowed; Codex, Gemini and Copilot not on this Mac. On an install without the
 // routing writes it is read only; with them (step 3) the owner changes a step and a stage, sees what Save's provider
 // check sends before pressing it, and an Allow waits on its approval card. Also the tab on an install that doesn't
-// report routing (18.28.0), and Run settings' one-line row. Each element's light and dark
+// report routing (18.28.0), and Merging and lanes' one-line row. Each element's light and dark
 // screenshot goes to the test's output dir, or to `AI_ROUTING_SHOTS=<dir>` (the PR's evidence). Run `npm run build`
 // first.
 //
@@ -193,11 +193,14 @@ test("AI routing on an install that doesn't report it says why, and nothing else
   await shots(page, tab, "ai-routing-absent", testInfo);
 });
 
-test("Run settings: the AI routing row says it in a line and opens the tab", async ({}, testInfo) => {
+test("Settings lists AI for each step; it opens at its own address with the routing in one line", async ({}, testInfo) => {
   const page = await open({ state: "available", status, plugin_version: VERSION, writes: WRITABLE }, "#/loomwright/1/run-settings");
-  const row = page.getByTestId("loomwright-settings-routing-row");
-  await expect(row.getByTestId("loomwright-settings-routing-now")).toHaveText("15 of 17 steps on Claude · 2 on Grok");
-  await shots(page, page.getByTestId("loomwright-settings-project"), "run-settings-routing-row", testInfo);
-  await row.getByTestId("loomwright-settings-routing-open").click();
-  await expect(page.getByTestId("loomwright-ai-routing")).toBeVisible();
+  await page.getByRole("navigation", { name: "Settings" }).getByRole("link", { name: "AI for each step" }).click();
+  await expect(page).toHaveURL(/#\/loomwright\/1\/ai-routing$/);
+  const tab = page.getByTestId("loomwright-ai-routing");
+  await expect(tab.getByTestId("loomwright-routing-summary")).toHaveText("15 of 17 steps on Claude · 2 on Grok.");
+  for (const width of [1280, 760]) {
+    await page.setViewportSize({ width, height: 1400 });
+    await shots(page, page.getByTestId("loomwright-project"), `settings-ai-routing-${width}`, testInfo);
+  }
 });

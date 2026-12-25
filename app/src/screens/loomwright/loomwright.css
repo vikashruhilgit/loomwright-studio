@@ -52,7 +52,7 @@
   color: var(--ink);
   background: var(--surface-sunken);
 }
-.loomwright-tab[aria-current="page"] {
+.loomwright-tab[aria-current] {
   color: var(--ink);
   font-weight: 500;
   box-shadow: inset 0 -2px 0 var(--accent);
@@ -61,12 +61,106 @@
   height: 16px;
   padding: 0 var(--space-1);
 }
-/* The Actions area sits apart from the five tabs, at the strip's end. */
+/* The Actions area sits apart from the tabs, at the strip's end. */
 .loomwright-tab-actions {
   margin-left: auto;
 }
 .loomwright-panel {
   min-width: 0;
+}
+/* D202: the Settings tab. Its sections stand in a list beside the open one; on a narrow page the list wraps above it. */
+.loomwright-settings-frame {
+  container: loomwright-settings / inline-size;
+  min-width: 0;
+}
+.loomwright-settings-area {
+  display: grid;
+  grid-template-columns: 13rem minmax(0, 1fr);
+  gap: var(--space-5);
+  align-items: start;
+}
+.loomwright-side {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+}
+.loomwright-side ul {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.loomwright-side-title {
+  margin: 0;
+  padding: 0 var(--space-2) var(--space-1);
+  color: var(--ink-secondary);
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-line);
+}
+.loomwright-side a {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  min-height: var(--control-height);
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-sm);
+  color: var(--ink);
+  text-decoration: none;
+}
+.loomwright-side a:hover {
+  background: var(--surface-sunken);
+}
+.loomwright-side a[aria-current="page"] {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 500;
+}
+.loomwright-side-note {
+  color: var(--ink-secondary);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.loomwright-settings-section {
+  container: loomwright-section / inline-size;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+}
+.loomwright-settings-section > header > * {
+  margin: 0;
+}
+.loomwright-section-title {
+  font-size: 20px;
+  line-height: 26px;
+  font-weight: 600;
+  text-wrap: balance;
+}
+@container loomwright-settings (max-width: 44rem) {
+  .loomwright-settings-area {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-4);
+  }
+  .loomwright-side {
+    flex-flow: row wrap;
+    gap: var(--space-1);
+  }
+  .loomwright-side-group,
+  .loomwright-side ul {
+    display: contents;
+  }
+  .loomwright-side-title {
+    display: none;
+  }
+  .loomwright-side a {
+    border: 1px solid var(--hairline);
+    background: var(--surface);
+  }
 }
 .loomwright-note {
   margin: 0;
@@ -842,7 +936,7 @@ a.loomwright-item-main:focus-visible {
   margin: 0 0 var(--space-2);
 }
 
-/* lq5: the Queue tab (Start picker, queue rows with their reorder controls, parked runs) and the Run settings tab. */
+/* lq5: the Queue tab (Start picker, queue rows with their reorder controls, parked runs) and the Settings tab. */
 .loomwright-queue-start-row {
   display: flex;
   flex-wrap: wrap;
@@ -1156,9 +1250,16 @@ a.loomwright-item-main:focus-visible {
   margin: 0;
   padding: 0;
   list-style: none;
-  font-size: var(--type-caption-size);
-  line-height: var(--type-caption-line);
   overflow-wrap: anywhere;
+}
+.lanes-progress-line {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr);
+  gap: var(--space-3);
+}
+.lanes-progress-at {
+  color: var(--ink-secondary);
+  font-variant-numeric: tabular-nums;
 }
 .lanes-progress-line[data-kind="error"] {
   color: var(--danger);
@@ -1248,6 +1349,7 @@ a.loomwright-item-main:focus-visible {
   padding-left: var(--space-5);
 }
 .lanes-list-wrap {
+  container: lanes-list / inline-size;
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
@@ -1287,7 +1389,7 @@ a.loomwright-item-main:focus-visible {
   font-weight: 600;
 }
 .lanes-row-title {
-  flex: 1 1 14rem;
+  flex: 1 1 8rem;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1296,11 +1398,11 @@ a.loomwright-item-main:focus-visible {
 }
 .lanes-row-meta {
   display: inline-flex;
-  flex-wrap: wrap;
+  flex: none;
   align-items: center;
-  justify-content: flex-end;
-  gap: var(--space-2) var(--space-3);
+  gap: var(--space-3);
   margin-left: auto;
+  max-width: 100%;
 }
 .lanes-row-elapsed {
   white-space: nowrap;
@@ -1308,13 +1410,6 @@ a.loomwright-item-main:focus-visible {
 }
 .lanes-row-pr {
   white-space: nowrap;
-}
-.lanes-lane-where {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-1) var(--space-3);
-  margin: 0;
 }
 /* A folded lane: its row only. */
 .lanes-lane-collapsed {
@@ -1331,17 +1426,137 @@ a.loomwright-item-main:focus-visible {
   color: inherit;
   font: inherit;
 }
+.lanes-lane {
+  gap: var(--space-4);
+}
 .lanes-lane-body {
   display: flex;
   flex-direction: column;
-  gap: var(--space-2);
+  gap: var(--space-4);
   min-width: 0;
 }
-.lanes-stop {
-  display: inline-flex;
+/* The one block under a lane's head: what is happening and what the owner can do about it. */
+.lanes-state {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-md);
+  background: var(--surface-sunken);
+}
+.lanes-state[data-tone="attention"] {
+  background: var(--attention-soft);
+}
+.lanes-state p {
+  margin: 0;
+  max-width: 76ch;
+  overflow-wrap: anywhere;
+}
+.lanes-state p + p {
+  margin-top: var(--space-1);
+}
+/* A question's row is this block's own content, not a card in it. */
+.lanes-state .loomwright-items {
+  border: 0;
+  background: none;
+}
+.lanes-state .loomwright-items > .loomwright-item {
+  padding-inline: 0;
+}
+/* Its "L5 asks" badge has the block's own colour, so it starts where the words under it do. */
+.lanes-state[data-tone="attention"] .loomwright-item > span > .badge:first-child {
+  padding-inline: 0;
+}
+.lanes-state .loomwright-items > :first-child {
+  padding-top: 0;
+}
+.lanes-state .loomwright-items > :last-child {
+  padding-bottom: 0;
+}
+.lanes-state strong {
+  font-weight: 600;
+}
+.lanes-state:focus {
+  outline: none;
+}
+.lanes-state:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.lanes-state .btn:disabled {
+  background: var(--surface);
+  border-color: var(--hairline);
+}
+.lanes-acts,
+.lanes-continue {
+  display: flex;
   flex-wrap: wrap;
   align-items: center;
+  gap: var(--space-2) var(--space-3);
+}
+.lanes-more > summary {
+  width: fit-content;
+  color: var(--ink-secondary);
+  cursor: pointer;
+}
+.lanes-more-body {
+  display: flex;
+  flex-direction: column;
   gap: var(--space-2);
+  margin-top: var(--space-2);
+  color: var(--ink-secondary);
+}
+/* Four short facts: one row, or two rows of two. */
+.lanes-facts {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--space-3) var(--space-4);
+}
+@container lanes-list (max-width: 44rem) {
+  .lanes-facts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+/* The long ones, a row each: item, branch, wave, files. */
+.lanes-about {
+  display: grid;
+  grid-template-columns: 72px minmax(0, 1fr);
+  gap: var(--space-2) var(--space-4);
+  align-items: baseline;
+  margin: 0;
+}
+.lanes-about dt {
+  font-family: var(--type-caption-family);
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-line);
+  color: var(--ink-secondary);
+}
+.lanes-about dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.lanes-files,
+.lanes-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.lanes-files {
+  gap: var(--space-1);
+}
+.lanes-files > p {
+  margin: 0;
+}
+.lanes-heading,
+.lanes-tell .loomwright-tell-title {
+  margin: 0;
+  font-family: var(--type-body-family);
+  font-size: var(--type-body-size);
+  line-height: var(--type-body-line);
+  font-weight: 600;
+  letter-spacing: normal;
+  color: var(--ink);
 }
 /* D156: the owner's one-shot guard-off relaunch of a stalled lane, and the note a relaunched lane keeps. */
 .lanes-guard-off {
@@ -1349,6 +1564,9 @@ a.loomwright-item-main:focus-visible {
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2);
+}
+.lanes-guard-off[data-asking] {
+  flex-basis: 100%;
 }
 .lanes-guard-off > p {
   flex-basis: 100%;
@@ -1763,6 +1981,28 @@ a.loomwright-item-main:focus-visible {
     grid-row: 2;
   }
 }
+/* D202: beside the side list a row has less room than the window says, so in Settings it is the section's own width
+   that decides: a narrower control first, then the control under its text. */
+.loomwright-settings-section .loomwright-setting {
+  --setting-control-width: 16rem;
+}
+@container loomwright-section (max-width: 38rem) {
+  .loomwright-settings-section .loomwright-setting {
+    --setting-control-width: 20rem;
+    grid-template-columns: minmax(0, 1fr) var(--setting-action-width);
+  }
+  .loomwright-settings-section .loomwright-setting > .loomwright-setting-text {
+    grid-column: 1 / -1;
+  }
+  .loomwright-settings-section .loomwright-setting > .loomwright-setting-control {
+    grid-column: 1;
+    grid-row: 2;
+  }
+  .loomwright-settings-section .loomwright-setting > .loomwright-setting-action {
+    grid-column: 2;
+    grid-row: 2;
+  }
+}
 /* D130: "Tell this lane" folds to one line while the lane can't be told and no draft waits. */
 .loomwright-tell > summary {
   list-style: none;
@@ -2058,7 +2298,7 @@ a.loomwright-item-main:focus-visible {
   text-underline-offset: 3px;
 }
 
-/* D147: the AI routing tab. Built from the D139 surfaces (SettingPanel, SettingList): one intro line, the providers
+/* D147: the AI for each step section. Built from the D139 surfaces (SettingPanel, SettingList): one intro line, the providers
    this Mac has, then one panel per stage whose steps share three columns on every stage (what the step does, what it
    runs on, why), so a reader scans one column down the whole page. Tone is carried by the "why" column's ink alone:
    a step that falls back reads in attention, one that stops in danger; a default reads secondary. */
@@ -2066,6 +2306,12 @@ a.loomwright-item-main:focus-visible {
   margin: 0;
   max-width: 72ch;
   color: var(--ink-secondary);
+}
+.loomwright-routing-intro > strong {
+  display: block;
+  margin-top: var(--space-1);
+  color: var(--ink);
+  font-weight: 500;
 }
 .loomwright-routing-repo {
   display: block;

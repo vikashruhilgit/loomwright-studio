@@ -186,7 +186,7 @@ test("Lanes: Working first puts what waits on you and what runs above the finish
   await expect(byName("L1").getByTestId("lanes-lane-summary")).toContainText("PR #121 MERGED", { useInnerText: true });
   await expect(byName("L1").getByTestId("lanes-progress")).toHaveCount(0);
   // A running lane can't be told now; Loomwright refuses a note to a live session (lane_running), so the box says so.
-  await expect(byName("L5").getByTestId("lanes-tell-status")).toHaveText("The lane is working; it can be told once it parks.");
+  await expect(byName("L5").getByTestId("lanes-tell-status")).toHaveText("You can write to it once it pauses.");
   await expect(byName("L6").getByTestId("lanes-tell")).toHaveAttribute("data-tell", "ready");
   await screenshots(page, "collapsed", testInfo);
 
@@ -283,8 +283,8 @@ test("Continue on a stalled lane: says why it stalled, sends one wake, and is of
     window.location.hash = hash;
   }, `#/loomwright/1/lanes?run=${RUN}`);
   const l21 = page.locator('[data-testid="lanes-lane"][data-lane="L21"]');
-  await expect(l21.getByTestId("lanes-stalled")).toContainText("L21 stalled: its session ended without finishing, and nothing is running it now.");
-  await expect(l21.getByTestId("lanes-reason")).toHaveText("Loomwright: process gone after answer toolu_019a written 03:09:27Z, no resumed process");
+  await expect(l21.getByTestId("lanes-stalled")).toContainText("L21 ended before it finished.");
+  await expect(l21.getByTestId("lanes-reason")).toHaveText("Loomwright says: process gone after answer toolu_019a written 03:09:27Z, no resumed process");
   await expect(l21).not.toContainText("stopped");
   await expect(l21.getByTestId("lanes-continue")).toHaveAttribute("data-state", "ready");
   await screenshots(page, "stalled", testInfo);

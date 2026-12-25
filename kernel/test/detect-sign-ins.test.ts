@@ -52,11 +52,16 @@ const ALL_IN = { "/b/grok models": GROK_IN, "/b/cursor-agent status --format jso
 const byId = (r: SignInsReading, id: string) => r.tools.find((t) => t.id === id);
 
 describe("what each tool says", () => {
-  it("reads Grok's whole sentences only, and says account or key only when Grok does", () => {
+  it("reads Grok's whole sentences only, and says account only when Grok does", () => {
     expect(grokSignIn(GROK_IN)).toEqual({ login: "logged_in", via: "account" });
     expect(grokSignIn(GROK_OUT)).toEqual({ login: "not_logged_in", via: null });
-    expect(grokSignIn("You are using XAI_API_KEY.\n")).toEqual({ login: "logged_in", via: "api_key" });
     for (const other of ["", "You are logged in", "error: You are not authenticated. Retrying", "Default model: grok-4.7", `${GROK_IN}${GROK_OUT}`]) expect(grokSignIn(other), other).toEqual({ login: "unknown", via: null });
+  });
+
+  it("reads Grok's API-key sentences as unknown: Grok says a key is set, not that xAI accepts it", () => {
+    for (const key of ["You are using XAI_API_KEY.", "You are authenticated via XAI_API_KEY (environment variable).", "You are authenticated via deployment key."]) {
+      expect(grokSignIn(`${key}\n\nAvailable models:\n  * grok-4.7 (default)\n`), key).toEqual({ login: "unknown", via: null });
+    }
   });
 
   it("reads Cursor's isAuthenticated only when it is true or false", () => {

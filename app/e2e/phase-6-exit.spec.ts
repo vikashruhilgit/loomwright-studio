@@ -23,7 +23,7 @@ import type { ElectronApplication, Locator, Page } from "@playwright/test";
 import { launchApp } from "./electron-harness";
 import { startFixtureKernel } from "./fixture-kernel";
 import type { FixtureKernel } from "./fixture-kernel";
-import { ACCOUNT, REPOS, TOKEN } from "./fixtures/integrations";
+import { ACCOUNT, REPOS, TOKEN, leaveFirstPage } from "./fixtures/integrations";
 import { EXIT, phase6ExitFixture } from "./fixtures/phase-6-exit";
 
 /**
@@ -80,6 +80,7 @@ test("phase 6 exit, in the app: connect GitHub, see the reviewer's draft card, s
     window.location.hash = "#/integrations";
   });
   await expect(byId(page, IDS.screen)).toBeVisible();
+  await leaveFirstPage(page);
   await byId(page, IDS.emptyConnect).click();
   // Connect GitHub opens the choice first (GitHub App 4); this walk pastes a token.
   await byId(page, IDS.choiceToken).click();
