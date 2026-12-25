@@ -3,6 +3,7 @@
 // pictures go to the test's output dir, or to `EDIT_SHOTS=<dir>`. Run `npm run build` first.
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { expect, test } from "@playwright/test";
 import type { ElectronApplication, Page, TestInfo } from "@playwright/test";
 import { launchApp } from "./electron-harness";
@@ -141,7 +142,7 @@ test("the line under the Model menu goes to AI providers, and Back finds the for
     document.documentElement.dataset.theme = "light";
   });
   const file = "crew-model-line-light-1180.png";
-  await page.screenshot({ path: process.env.AI_PROVIDERS_EVIDENCE === "1" ? join(testInfo.project.testDir, "../../docs/design/evidence/ai-providers", file) : testInfo.outputPath(file), animations: "disabled" });
+  await page.screenshot({ path: process.env.AI_PROVIDERS_EVIDENCE === "1" ? fileURLToPath(new URL(`../../docs/design/evidence/ai-providers/${file}`, import.meta.url)) : testInfo.outputPath(file), animations: "disabled" });
   await line.click();
   await expect(page).toHaveURL(/#\/settings\/ai-providers$/);
   await page.goBack();
