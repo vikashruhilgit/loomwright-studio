@@ -360,7 +360,7 @@ describe("System health's actions", () => {
       ["plugin-version:17.0.0", "report"],
       ["scratch:/tmp/claude-501", "report"],
     ]);
-    expect(within(rows[0] as HTMLElement).getByRole("link", { name: "Open the Cleanup tab" }).getAttribute("href")).toBe("#/loomwright/3/cleanup");
+    expect(within(rows[0] as HTMLElement).getByRole("link", { name: "Open Cleanup" }).getAttribute("href")).toBe("#/loomwright/3/cleanup");
     expect(within(rows[1] as HTMLElement).queryByRole("link")).toBeNull();
     expect(within(rows[1] as HTMLElement).getByText("Report only: Studio doesn't clear it")).toBeTruthy();
     expect(within(rows[2] as HTMLElement).getByText("not measured")).toBeTruthy();

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// D172: the project's two path lists in Run settings, Loomwright's owner-only keys `risk_paths` and `append_files`. Each
+// D172: the project's two path lists in Merging and lanes, Loomwright's owner-only keys `risk_paths` and `append_files`. Each
 // says what the list does and what still always waits for the owner, says "Not set: Loomwright's built-in check" when
 // unset and where a set value came from, names a bad entry before anything is sent, saves only on the owner's Save
 // through its one route, shows Loomwright's refusal in words, shows the suggestion only as text (nothing filled in), and

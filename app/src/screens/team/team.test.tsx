@@ -38,6 +38,7 @@ import {
   sharedNames,
   taskLineFor,
 } from "./model";
+import { EFFORT_LEVELS } from "./pickers";
 import { TeamView } from "./TeamView";
 
 // Sources are read from disk: vitest stubs CSS imports, and the kernel lives outside the app's Vite root.
@@ -1219,6 +1220,10 @@ describe("New crew member", () => {
     const form = await openNewForm();
     const hue = within(form).getByLabelText("Hue") as HTMLSelectElement;
     expect([...hue.options].map((o) => o.value)).toEqual(["", ...kernelHues]);
+  });
+
+  it("the effort levels are the kernel's EFFORT_LEVELS (D197)", () => {
+    expect([...EFFORT_LEVELS]).toEqual(kernelFrozenList(read("../../../../kernel/src/sessions/effort.ts"), "EFFORT_LEVELS"));
   });
 
   it("the permission-mode select offers exactly the keys of the kernel's charter PERMISSION_MODES", async () => {

@@ -739,13 +739,14 @@ function checkPolicy(policy: unknown): ToolPolicy {
   if (p.runWakeNote !== undefined && (typeof p.runWakeNote !== "string" || p.runWakeNote === "" || p.runWakeNote.length > RUN_WAKE_NOTE_MAX)) {
     throw new SessionError("invalid_params", `policy runWakeNote must be a string of 1 to ${RUN_WAKE_NOTE_MAX} characters`);
   }
-  // D96: kernel-only, set by the brain handler for a Manager wake: absolute roots and owner/repo names.
+  // D96, D199: kernel-only, set by the brain handler for a Manager wake and by a card's check: absolute roots and owner/repo names.
   if (
     p.readScope !== undefined &&
     (typeof p.readScope !== "object" || p.readScope === null || !isStringArray(p.readScope.roots) || !isStringArray(p.readScope.repos) || !p.readScope.roots.every((r) => r.startsWith("/")))
   ) {
     throw new SessionError("invalid_params", "policy readScope must be {roots: absolute paths, repos: owner/repo names}");
   }
+  if (p.onlyAllowedTools !== undefined && p.onlyAllowedTools !== true) throw new SessionError("invalid_params", "policy onlyAllowedTools must be true or absent");
   return freezePolicy(p as ToolPolicy);
 }
 
@@ -2102,7 +2103,7 @@ export class SessionManager {
    */
   #launch(live: LiveSession, config: LaunchConfig): Attempt {
     // Fresh servers for every launch attempt (a server instance cannot reconnect).
-    const mcpServers = this.#mcpServers?.({ sessionId: live.id, agent: config.agent, task: config.task, connectors: live.policy.connectors ?? [] });
+    const mcpServers = this.#mcpServers?.({ sessionId: live.id, agent: config.agent, task: config.task, connectors: live.policy.connectors ?? [], ...(live.policy.onlyAllowedTools === true ? { only: live.policy.allowedTools } : {}) });
     let markExited!: () => void;
     const exited = new Promise<void>((resolve) => {
       markExited = resolve;
@@ -2117,7 +2118,7 @@ export class SessionManager {
     });
     const launchEnv: ChildEnv = { ...config.env, ...TOOL_DEFERRAL_OFF };
     // An inherited override would win over the owner's saved level, or over the model's default when that level isn't
-    // sent (probe 24). With nothing saved it stays as it was.
+    // sent (probe 25). With nothing saved it stays as it was.
     if (config.effort !== undefined) delete launchEnv[EFFORT_ENV];
     const attempt: Attempt = {
       number: config.number,
@@ -2173,6 +2174,9 @@ export class SessionManager {
       // D96: the CLI lists Glob and Grep only when the launch names them (probed on 2.1.284, `read-scope.ts`): pass the
       // policy's own, so a session granted them has them. The gate below still decides every call.
       ...(searchToolOptIn(live.policy.allowedTools).length === 0 ? {} : { allowedTools: searchToolOptIn(live.policy.allowedTools) }),
+      // D199: a session that may use only the tools its policy names lists no other built-in tool (p24). Every other session
+      // passes nothing here and lists the CLI's own set.
+      ...(live.policy.onlyAllowedTools === true ? { tools: live.policy.allowedTools.filter((t) => !t.startsWith("mcp__")) } : {}),
       plugins: [{ type: "local", path: config.loomwrightPath }],
       // Start and resume share this line, so they cannot diverge; the kernel's value wins.
       env: launchEnv,

@@ -47,6 +47,7 @@ import { isWaveModeWrite } from "../loomwright/wave-mode.js";
 import { isMergeModeWrite } from "../loomwright/merge-mode.js";
 import { isCleanupModeWrite } from "../loomwright/cleanup-mode.js";
 import { isPathListWrite } from "../loomwright/path-lists.js";
+import { isItemRefreshWrite } from "../loomwright/item-refresh.js";
 import { isLaneDefaultWrite } from "../loomwright/lane-default.js";
 import { isLaneParallelWrite } from "../loomwright/lane-parallel.js";
 import { isAiRoutingWrite } from "../loomwright/ai-routing-write.js";
@@ -916,6 +917,12 @@ export async function startApiServer(options: ApiServerOptions, deps: ApiServerD
       // D175: a project's lanes-at-once default is the owner's; a kernel-started session may only propose a count.
       req.resume();
       send(res, 403, { error: "session_refused", message: "the lanes-at-once default is the owner's to set: a session can only propose a value" });
+      return;
+    }
+    if (isItemRefreshWrite(req.method, path) && seenClientOf(req.headers) === "session") {
+      // D193: keeping a project's item list fresh is the owner's switch; a kernel-started session may only propose it.
+      req.resume();
+      send(res, 403, { error: "session_refused", message: "keeping the item list fresh is the owner's to turn on: a session can only propose it" });
       return;
     }
     if (isLaneParallelWrite(req.method, path) && seenClientOf(req.headers) === "session") {

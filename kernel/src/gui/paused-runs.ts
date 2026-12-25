@@ -4,7 +4,7 @@
 // It lives here, not under `automate/`, which holds no write route (its merge-scan
 // test refuses one):
 //
-//   GET  /automate/paused-runs                  {runs, unreadable}: every paused run
+//   GET  /automate/paused-runs                  {runs, going, unreadable}: every paused run
 //                                               file in a crew member's workspaces
 //   POST /automate/paused-runs/:run_id/resume   {agent, checkout} → {queue_id}: queue
 //                                               the kernel's resume run for it
@@ -92,8 +92,8 @@ import { AUTOMATE_RUN_KEY, pausedPlaybook, type ResumeRunPayload } from "../auto
 import { deadLockOf } from "../loomwright/run-lock.js";
 import { pageRunRefusal } from "../loomwright/project-crew.js";
 import { latestRetiredRecords, readActiveRunState, recordRunRetired } from "../automate/retired-runs.js";
-import { MAX_RUN_FILE_BYTES, isRunId, pausedRuns, readRunState, resumeWouldDoubleDrain, runWithLanes } from "../automate/run-state.js";
-import type { RunLane } from "../automate/run-state.js";
+import { MAX_RUN_FILE_BYTES, goingRun, isRunId, pausedRuns, readRunState, resumeWouldDoubleDrain, runWithLanes } from "../automate/run-state.js";
+import type { PausedRun, RunLane } from "../automate/run-state.js";
 import { shownLaneState } from "../loomwright/lanes.js";
 import type { LaneCounts, LiveLane } from "../loomwright/lanes.js";
 import { MAX_BACKLOG_ITEMS, STUDIO_ITEMS_DIR, isItemName } from "../automate/tickets-to-items.js";
@@ -188,9 +188,13 @@ export type BoardColumn = "working" | "parked";
  * run whose every lane has settled. Pure: mechanism, read from the run file and the store, never a playbook's policy.
  */
 export function boardColumnOf(run: { readonly status: string; readonly lanes: readonly LiveLane[] }, approvalPending: boolean): BoardColumn {
-  if (run.status !== "running" || approvalPending) return "parked";
-  if (run.lanes.length === 0 || run.lanes.some((l) => l.state === "awaiting_input" && l.answer_held !== true)) return "parked";
-  return "working";
+  if (run.status !== "running" || run.lanes.length === 0) return "parked";
+  return waitsOnOwner(run.lanes, approvalPending) ? "parked" : "working";
+}
+
+/** A lane asks the owner, or a held call of the run waits for a decision (D129). */
+function waitsOnOwner(lanes: readonly LiveLane[], approvalPending: boolean): boolean {
+  return approvalPending || lanes.some((l) => l.state === "awaiting_input" && l.answer_held !== true);
 }
 
 /**
@@ -389,9 +393,14 @@ function savedWorkspaceOf(store: Store, checkout: string): number | null {
   return rows.find((w) => resolve(w.path) === want)?.id ?? null;
 }
 
-/** The paused runs and the workspaces whose run state could not be read. `opts` reaches `readRunState` (a test's `ps`). */
-export function listPausedRuns(store: Store, opts: Parameters<typeof readActiveRunState>[2] = {}): { runs: PausedRunView[]; unreadable: { agent: string; checkout: string; reason: string }[]; unclosed: UnclosedRunView[] } {
+/**
+ * The paused runs and the workspaces whose run state could not be read. `opts` reaches `readRunState` (a test's `ps`).
+ * `going` (D196) is the runs whose own coordinator holds the run lock now: only to show that they work. They stay out of
+ * `runs`, which is what may be resumed, replied to, retired or discarded.
+ */
+export function listPausedRuns(store: Store, opts: Parameters<typeof readActiveRunState>[2] = {}): { runs: PausedRunView[]; going: PausedRunView[]; unreadable: { agent: string; checkout: string; reason: string }[]; unclosed: UnclosedRunView[] } {
   const runs: PausedRunView[] = [];
+  const going: PausedRunView[] = [];
   const unclosed: UnclosedRunView[] = [];
   const unreadable: { agent: string; checkout: string; reason: string }[] = [];
   // One checkout can be several crew members' workspace; its run files are listed once, under the crew member whose
@@ -415,12 +424,18 @@ export function listPausedRuns(store: Store, opts: Parameters<typeof readActiveR
     }
     unclosed.push(...unclosedRetiredRuns(store, agent, checkout));
     const listed = pausedRuns(read);
+    const driven = goingRun(read);
     // D46: a dead holder's lock that is not the kernel's own waits out Loomwright's reclaim age (read only here).
     const dead = listed.length === 0 ? ({ kind: "none" } as const) : deadLockOf(store, checkout);
     const settling = dead.kind === "foreign" && (dead.reclaimAt === null || Date.now() / 1000 < dead.reclaimAt);
     // A parallel run's lanes in flight block every run's Resume in the checkout, as the launch refuses it.
     const laned = runWithLanes(read) !== undefined;
-    const workspaceId = listed.length === 0 ? null : savedWorkspaceOf(store, checkout);
+    const workspaceId = listed.length === 0 && driven === undefined ? null : savedWorkspaceOf(store, checkout);
+    // What a listed and a going run share: whose it is and where, with its lanes as they are shown.
+    const viewOf = (run: PausedRun) => ({ agent, checkout, repo: owner.source?.repo ?? null, ...run, lanes: run.lanes.map((l) => ({ lane: l.lane, state: shownLaneState(l) })), workspace_id: workspaceId, last_session: lastSessionOf(store, checkout, run.run_id) });
+    if (driven !== undefined) {
+      going.push({ ...viewOf(driven), blocked: driven.lanes.length > 0 ? "lanes_running" : "run_live", resume_at: null, reply_blocked: "run_live", board_column: waitsOnOwner(driven.lanes, runApprovalPending(store, agent, checkout)) ? "parked" : "working" });
+    }
     const resumeAt = dead.kind === "foreign" && dead.reclaimAt !== null ? new Date(dead.reclaimAt * 1000).toISOString() : null;
     for (const run of listed) {
       // lq1 (D55): only the run's own live session blocks its Resume (a second Resume of a run already resuming);
@@ -431,10 +446,10 @@ export function listPausedRuns(store: Store, opts: Parameters<typeof readActiveR
       // D129: a run whose own lanes work on with nothing waiting on the owner is Working on the board, not Parked.
       const fileStatus = read.runs.find((r) => r.run_id === run.run_id)?.status ?? "unknown";
       const column = run.lanes.length === 0 ? "parked" : boardColumnOf({ status: fileStatus, lanes: run.lanes }, runApprovalPending(store, agent, checkout));
-      runs.push({ agent, checkout, repo: owner.source?.repo ?? null, ...run, lanes: run.lanes.map((l) => ({ lane: l.lane, state: shownLaneState(l) })), workspace_id: workspaceId, blocked, resume_at: blocked === "lock_settling" ? resumeAt : null, last_session: lastSessionOf(store, checkout, run.run_id), reply_blocked: replyBlocked, board_column: column });
+      runs.push({ ...viewOf(run), blocked, resume_at: blocked === "lock_settling" ? resumeAt : null, reply_blocked: replyBlocked, board_column: column });
     }
   }
-  return { runs, unreadable, unclosed };
+  return { runs, going, unreadable, unclosed };
 }
 
 /** Whether run `runId`'s own newest kernel run session (a resume's or a continuation's) in `checkout` has not ended. */

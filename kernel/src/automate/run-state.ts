@@ -132,6 +132,8 @@ export function lanesInFlight(run: Pick<RunFile, "lanes">): readonly LiveLane[] 
 export interface RunLock {
   readonly held: boolean;
   readonly pid: number | null;
+  /** D196: the `/automate` run its owner label names; absent when it names none. */
+  readonly run_id?: string;
 }
 
 /** What `readRunState` answers. */
@@ -282,7 +284,9 @@ function readLock(checkout: string): RunLock {
   const raw = line === undefined ? "" : line.slice("pid\t".length).trim();
   if (!/^[1-9]\d{0,9}$/.test(raw)) return { held: false, pid: null };
   const pid = Number(raw);
-  return { held: alive(pid), pid };
+  // `automate:<run_id>`, `automate-lanes:<run_id>` or `automate-closeout:<run_id>`: the run the holder drives.
+  const named = text.split("\n").find((l) => l.startsWith("owner\t"))?.slice("owner\t".length).trim().match(/^automate(?:-lanes|-closeout)?:(.+)$/)?.[1];
+  return { held: alive(pid), pid, ...(named === undefined || !isRunId(named) ? {} : { run_id: named }) };
 }
 
 /**
@@ -667,18 +671,33 @@ export function pausedRuns(read: Extract<RunStateRead, { ok: true }>): PausedRun
     // A lane's own run file is listed as a row of its parent's card, never as a run to resume or retire itself.
     .filter((r) => r.lane_of === undefined)
     .filter((r) => r.status === "paused" || (r.status === "running" && !read.lock.held))
-    .map((r) => ({
-      run_id: r.run_id,
-      title: r.title,
-      pause_reason: r.pause_reason,
-      item: r.current?.item ?? null,
-      pr: r.current?.pr ?? null,
-      stranded: isStranded(r),
-      lanes: lanesInFlight(r),
-      lane_counts: r.lane_counts ?? null,
-      lane_runs: r.lane_runs ?? [],
-      parked_lanes: parkedLanesOf(r),
-    }));
+    .map((r) => pausedRunOf(r, isStranded(r)));
+}
+
+/**
+ * D196: the `running` run the run lock's live holder drives, or `undefined`. `pausedRuns` leaves it out, because nothing
+ * may resume, retire or discard it, so it is read apart: only for showing that it works. The lock's owner label names
+ * the run; a lock that names none (another command's) says nothing about a run file that reads `running`.
+ */
+export function goingRun(read: Extract<RunStateRead, { ok: true }>): PausedRun | undefined {
+  if (!read.lock.held) return undefined;
+  const run = read.runs.find((r) => r.run_id === read.lock.run_id && r.status === "running" && r.lane_of === undefined);
+  return run === undefined ? undefined : pausedRunOf(run, false);
+}
+
+function pausedRunOf(r: RunFile, stranded: boolean): PausedRun {
+  return {
+    run_id: r.run_id,
+    title: r.title,
+    pause_reason: r.pause_reason,
+    item: r.current?.item ?? null,
+    pr: r.current?.pr ?? null,
+    stranded,
+    lanes: lanesInFlight(r),
+    lane_counts: r.lane_counts ?? null,
+    lane_runs: r.lane_runs ?? [],
+    parked_lanes: parkedLanesOf(r),
+  };
 }
 
 /**

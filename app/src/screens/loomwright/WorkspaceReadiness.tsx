@@ -1,5 +1,5 @@
 // The readiness cell Settings → Workspaces places on each saved row (lc-3, AC9): "N of M ready", from the cockpit
-// overview's readiness result for that workspace, as a link to the workspace's Setup tab
+// overview's readiness result for that workspace, as a link to the workspace's Setup checks section
 // (`workspaceLink(id, "setup")`). Nothing when there is no result yet, no cockpit (the `studio` CLI kernel answers
 // 503) or no kernel: Settings shows no cockpit state of its own.
 //

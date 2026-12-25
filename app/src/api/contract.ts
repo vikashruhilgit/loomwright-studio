@@ -103,7 +103,7 @@ export type RouteOrigin =
   | "d166"
   | "d172"
   | "d174"
-  | "d175";
+  | "d175" | "d193";
 
 export interface ContractRoute {
   readonly method: HttpMethod;
@@ -342,6 +342,8 @@ export const CONTRACT_ROUTES: readonly ContractRoute[] = Object.freeze([
   { method: "PUT", path: "/loomwright/workspaces/:id/append-files", origin: "d172" },
   { method: "GET", path: "/loomwright/workspaces/:id/lane-default", origin: "d175" },
   { method: "PUT", path: "/loomwright/workspaces/:id/lane-default", origin: "d175" },
+  { method: "GET", path: "/loomwright/workspaces/:id/item-refresh", origin: "d193" },
+  { method: "PUT", path: "/loomwright/workspaces/:id/item-refresh", origin: "d193" },
   { method: "GET", path: "/loomwright/workspaces/:id/parallel-resolve", origin: "d175" },
   { method: "GET", path: "/loomwright/workspaces/:id/requirements", origin: "d135" },
   { method: "GET", path: "/loomwright/workspaces/:id/requirements/file", origin: "d135" },
@@ -2138,7 +2140,7 @@ export interface BudgetCapWindowReading {
  * session); the kernel never backfills one. `lane_builds` (D189) is not a start reason: it is the use of a parallel
  * run's lanes, which their coordinator records, so it is work and never counts as the coordinator's.
  */
-export type BudgetStartReason = "owner_chat" | "playbook_trigger" | "run_work" | "lane_builds" | "coordinator_wake" | "manager_check" | "message" | "other" | "unknown";
+export type BudgetStartReason = "owner_chat" | "playbook_trigger" | "run_work" | "lane_builds" | "coordinator_wake" | "manager_check" | "message" | "owner_help" | "other" | "unknown";
 
 /** D160: one start reason's use over a window. `cost_estimate_usd` is an "≈ at API rates" estimate only (D24). */
 export interface BudgetStartReasonRow {
@@ -2677,6 +2679,8 @@ export interface ContractRouteMap {
   "POST /loomwright/workspaces/:id/actions/:action/start": Route<NoQuery, LoomwrightActionStartBody, LoomwrightActionStartResponse>;
   "GET /loomwright/action-runs/:id": Route<NoQuery, undefined, LoomwrightActionRunResponse>;
   "PUT /loomwright/workspaces/:id/schedule": Route<NoQuery, LoomwrightScheduleSetBody, LoomwrightScheduleResponse>;
+  "GET /loomwright/workspaces/:id/item-refresh": Route<NoQuery, never, ItemRefreshResponse>;
+  "PUT /loomwright/workspaces/:id/item-refresh": Route<NoQuery, ItemRefreshSetBody, ItemRefreshResponse>;
   "POST /loomwright/workspaces/:id/readiness": Route<NoQuery, undefined, LoomwrightReadinessRunResponse>;
   "POST /loomwright/workspaces/:id/catch-up": Route<NoQuery, undefined, LoomwrightCatchUpResponse>;
   "POST /loomwright/action-runs/:id/stop": Route<NoQuery, undefined, LoomwrightActionRunResponse>;
@@ -3501,7 +3505,7 @@ export interface HealthKillResponse {
   readonly deduped: boolean;
 }
 
-/** A storage row of the Optimise list. `janitor`: the Cleanup tab's janitor rows clear it; `report`: nothing in Studio does. */
+/** A storage row of the Optimise list. `janitor`: the Cleanup section's janitor rows clear it; `report`: nothing in Studio does. */
 export interface HealthStorageRow {
   readonly id: string;
   readonly what: string;
@@ -3509,7 +3513,7 @@ export interface HealthStorageRow {
   readonly size_mb: number | null;
   readonly action: "report" | "janitor";
   readonly why: string;
-  /** The saved workspace a checkout row belongs to: its Cleanup tab is `#/loomwright/<id>/cleanup`. */
+  /** The saved workspace a checkout row belongs to: its Cleanup section is `#/loomwright/<id>/cleanup`. */
   readonly workspace_id: number | null;
 }
 
@@ -4000,6 +4004,8 @@ export interface RunQueueWriteResponse {
 /** `GET /automate/paused-runs`. */
 export interface PausedRunsResponse {
   readonly runs: readonly PausedRunView[];
+  /** D196: the runs whose own coordinator is working now, only to be shown: nothing may be sent for one. Absent from an older kernel. */
+  readonly going?: readonly PausedRunView[];
   readonly unreadable: readonly PausedRunUnreadable[];
   /**
    * Runs the owner retired that Loomwright has not closed (its run file is still there and not `done`), each with the
@@ -4510,6 +4516,8 @@ export interface LoomwrightModeSetBody {
 export interface LoomwrightActionStartBody {
   readonly args?: readonly string[];
   readonly input?: Readonly<Record<string, string>>;
+  /** D194: the requirement files the owner ticked, for a run of exactly those (the `automate` action only, in place of `--backlog`). */
+  readonly items?: readonly string[];
 }
 
 /** One action run (`loomwright_action_runs`). */
@@ -4692,7 +4700,7 @@ export interface LoomwrightBacklogPlan {
    * `queued_in` (D170, 2026-12-22): the newest unfinished run in this checkout whose Queue still holds the item
    * unchecked, else null; absent from an older kernel (read as none).
    */
-  readonly items: readonly { readonly path: string; readonly checked: boolean; readonly run_check?: LoomwrightRunItemCheck | null; readonly status?: LoomwrightItemStatus | null; readonly queued_in?: string | null }[];
+  readonly items: readonly { readonly path: string; readonly checked: boolean; readonly run_check?: LoomwrightRunItemCheck | null; readonly run_checked_in?: string | null; readonly status?: LoomwrightItemStatus | null; readonly queued_in?: string | null }[];
   /**
    * Its runs, newest first. `parallel` and `waves` (2026-12-11, the Queue row's run state) are absent from an older
    * kernel; `waves` is null for a run with no `- parallel: N`. A lane's run file is never one of them.
@@ -5650,6 +5658,33 @@ export interface RequirementBoardState {
   readonly evidence: string;
   readonly pr: number | null;
   readonly pr_state: string | null;
+  /** D193: the board's own guesses at a merged PR for an item with no merge evidence; absent from an older kernel. */
+  readonly candidates?: readonly number[];
+}
+
+/** D193: what a requirement file is and what is known of it now. Mirrors `FileFacts`. */
+export interface RequirementFacts {
+  readonly run_check: "done" | "skipped" | "abandoned" | "open" | null;
+  readonly run_checked_in: string | null;
+  readonly status: LoomwrightItemStatus | null;
+  readonly queued_in: string | null;
+  /** Loomwright never runs it: an overview, a readme, a note for a step run by hand. */
+  readonly note: boolean;
+  /** Sections a live run's add asks for that the file lacks. */
+  readonly lacks: readonly ("touches" | "depends_on")[];
+  /** The merged PR whose text says it builds this item. */
+  readonly built_by: { readonly number: number; readonly title: string } | null;
+  /** A dismissed review finding's origin; null on any other file. */
+  readonly draft: { readonly item: string | null; readonly item_title: string | null; readonly run: string | null; readonly pr: number | null; readonly decision: string | null; readonly findings: number } | null;
+}
+
+/** `GET` and `PUT …/item-refresh` (D193): whether the project's item list is read again by itself. */
+export interface ItemRefreshResponse {
+  readonly workspace_id: number;
+  readonly on: boolean;
+}
+export interface ItemRefreshSetBody {
+  readonly on: boolean;
 }
 
 export interface RequirementFile {
@@ -5663,6 +5698,8 @@ export interface RequirementFile {
   /** A plan doc's checklist items (the board tracks items, never a plan doc); absent on other files and from an older kernel. */
   /** D186: each with the facts the Runs tab's plans carry (`run_check`, `status`, `queued_in`); absent from an older kernel. */
   readonly plan_items?: LoomwrightBacklogPlan["items"];
+  /** D193: absent on a plan doc and from an older kernel. */
+  readonly facts?: RequirementFacts;
 }
 
 export interface RequirementMetaFreshness {
@@ -5700,8 +5737,21 @@ export interface RequirementsResponse {
   readonly checkout_error: string | null;
   readonly truncated: boolean;
   readonly board_read: boolean;
+  /** D194: what starting an item would do now; null with no usable Loomwright here, absent from an older kernel. */
+  readonly start?: StartOutlook | null;
+  /** D194: the items waiting in this project's queued runs; absent from an older kernel. */
+  readonly waiting?: readonly { readonly path: string; readonly queue_id: number }[];
   readonly threads: readonly RequirementThreadSummary[];
 }
+
+/**
+ * What the owner's start would do now. `new`: a run of its own. `wait`: a run of its own behind the running one, which
+ * can't take items (`why`). `join`: the items go to the running run; `room` is how many more its limit leaves (null: no limit).
+ */
+export type StartOutlook =
+  | { readonly how: "new"; readonly run_id: null; readonly limit: null; readonly room: null; readonly why: null }
+  | { readonly how: "wait"; readonly run_id: string | null; readonly limit: null; readonly room: null; readonly why: string }
+  | { readonly how: "join"; readonly run_id: string; readonly limit: number | null; readonly room: number | null; readonly why: null };
 
 /** `GET …/requirements/file`: one file's text (untrusted), for the preview. */
 export interface RequirementFileResponse {

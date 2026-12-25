@@ -1,4 +1,4 @@
-// Probe 24 (D197): what the SDK's `effort` option does to the request a kernel session sends, per model and level.
+// Probe 25 (D197): what the SDK's `effort` option does to the request a kernel session sends, per model and level.
 //
 // Default mode costs nothing: the bundled CLI is pointed at a stub Messages API on 127.0.0.1 with a fake key, and the
 // probe reads `output_config.effort` in the request bodies the CLI sends. Sessions are isolated like the kernel's
@@ -10,7 +10,7 @@
 // PROBE_MODELS=a,b names other models; PROBE_ALL_LEVELS=1 tries all five levels (about 3 minutes, else about 1).
 // `--real` instead runs a few one-line turns on the Mac's stored login and reads the level the Stop hook reports.
 //
-//   env -i HOME="$HOME" PATH="$PATH" USER="$USER" node p24-effort-option.mjs [--real]
+//   env -i HOME="$HOME" PATH="$PATH" USER="$USER" node p25-effort-option.mjs [--real]
 import { query } from '@anthropic-ai/claude-agent-sdk';
 import { createServer } from 'node:http';
 import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
@@ -18,7 +18,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const real = process.argv.includes('--real');
-const cwd = realpathSync(mkdtempSync(join(tmpdir(), 'p24-')));
+const cwd = realpathSync(mkdtempSync(join(tmpdir(), 'p25-')));
 const base = { HOME: process.env.HOME, PATH: process.env.PATH, USER: process.env.USER };
 // Each case has its own path on the stub, so cases can run side by side.
 const bodies = new Map();
@@ -34,7 +34,7 @@ const server = createServer((req, res) => {
     bodies.get(Number(at[1])).push({ model: body.model, effort: body.output_config?.effort ?? null, thinking: body.thinking?.type ?? null });
     const usage = { input_tokens: 1, output_tokens: 1 };
     const events = [
-      { type: 'message_start', message: { id: 'msg_p24', type: 'message', role: 'assistant', model: body.model, content: [], stop_reason: null, stop_sequence: null, usage } },
+      { type: 'message_start', message: { id: 'msg_p25', type: 'message', role: 'assistant', model: body.model, content: [], stop_reason: null, stop_sequence: null, usage } },
       { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } },
       { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'OK' } },
       { type: 'content_block_stop', index: 0 },

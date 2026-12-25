@@ -59,6 +59,9 @@
 //   GET  /loomwright/workspaces/:id/append-files          D172, read only: the project's append-only file list,
 //                                                         Loomwright's owner-only key `append_files`, as risk-paths
 //   PUT  /loomwright/workspaces/:id/append-files          D172: the owner's Save ({value: string[]}), as risk-paths
+//   GET  /loomwright/workspaces/:id/item-refresh          D193: whether the item list is read again by itself ({on})
+//   PUT  /loomwright/workspaces/:id/item-refresh          D193: the owner turns that on or off ({on}); off by default,
+//                                                         refused to a session
 //   GET  /loomwright/workspaces/:id/lane-default          D175, read only: the project's lanes-at-once default,
 //                                                         Loomwright's owner-only key `parallel`, read as risk-paths,
 //                                                         with the wave switch it applies under (`wave: off` only)
@@ -181,7 +184,11 @@ import type { GitHubFor, LanesOverlapView, PrOverlapView } from "../loomwright/o
 import { hasParallelResolve, isLaneName, laneScriptOf, parseParallelResolve, runScript } from "../loomwright/lanes.js";
 import type { ParallelResolve, ScriptRun } from "../loomwright/lanes.js";
 import { connectorView, createResolvingGitHubClient, githubConnectorRow, isCredentialInUse } from "../integrations/github/connector.js";
-import type { GitHubClient } from "../integrations/types.js";
+import type { GitHubClient, GitHubMergedPullReads } from "../integrations/types.js";
+import { createRepoPolicyClient } from "../integrations/github/repo-policy.js";
+import { readBuilt, readBuiltAfterBoard } from "../loomwright/built-evidence.js";
+import { ITEM_REFRESH_FILE, itemRefreshOn, runDueItemRefreshes, setItemRefresh } from "../loomwright/item-refresh.js";
+import { BOARD_REPORT } from "../loomwright/requirements.js";
 import type { MetaFetchAnswer } from "../loomwright/meta-mirror.js";
 import type { Store } from "../store/store.js";
 import { emptyConsolePart } from "./types.js";
@@ -252,6 +259,8 @@ export const LOOMWRIGHT_COCKPIT_ROUTES: readonly { readonly method: ContributedR
   { method: "PUT", path: "/loomwright/workspaces/:id/append-files" },
   { method: "GET", path: "/loomwright/workspaces/:id/lane-default" },
   { method: "PUT", path: "/loomwright/workspaces/:id/lane-default" },
+  { method: "GET", path: "/loomwright/workspaces/:id/item-refresh" },
+  { method: "PUT", path: "/loomwright/workspaces/:id/item-refresh" },
   { method: "GET", path: "/loomwright/workspaces/:id/parallel-resolve" },
   { method: "GET", path: "/loomwright/workspaces/:id/ai-routing" },
   { method: "PUT", path: "/loomwright/workspaces/:id/ai-routing" },
@@ -313,6 +322,8 @@ export interface LoomwrightCockpitDeps {
   readonly laneParallelRunner?: ScriptRun;
   /** D80: the GitHub client the Lanes page lists open PRs through; a seam for tests. Default the stored connector's. */
   readonly githubClient?: () => GitHubClient;
+  /** D193: what the merged pull requests are read through. Default: the stored GitHub credential. */
+  readonly mergedPulls?: () => GitHubMergedPullReads;
 }
 
 /** The engine deps composed for one store. */
@@ -705,8 +716,8 @@ const startRoute = withEngine(async (engine, req) => {
   const id = idParam(req.params.id);
   if (id === undefined) return notFound("saved workspace", req.params.id);
   const body = req.body ?? {};
-  if (typeof body !== "object" || body === null || Array.isArray(body)) return refusal("invalid_input", "the body must be a JSON object {args?, input?}");
-  const { args, input } = body as { args?: unknown; input?: unknown };
+  if (typeof body !== "object" || body === null || Array.isArray(body)) return refusal("invalid_input", "the body must be a JSON object {args?, input?, items?}");
+  const { args, input, items } = body as { args?: unknown; input?: unknown; items?: unknown };
   const started = await startCockpitAction(engine.actions, {
     workspaceId: id,
     action: req.params.action ?? "",
@@ -716,6 +727,7 @@ const startRoute = withEngine(async (engine, req) => {
     ownerJoin: req.caller !== undefined && req.caller.client !== "session",
     ...(args === undefined ? {} : { args: args as readonly string[] }),
     ...(input === undefined ? {} : { input: input as Readonly<Record<string, string>> }),
+    ...(items === undefined ? {} : { items }),
   });
   if (!started.ok) {
     if (started.error === "workspace_unknown") return notFound("saved workspace", req.params.id);
@@ -758,6 +770,41 @@ const scheduleRoute = withEngine((engine, req) => {
   if (!set.ok) return refusal(set.error, set.message);
   return { status: 200, body: { workspace_id: ws.id, schedule: set.schedule } };
 });
+
+/** D193: whether this project's item list is read again by itself (`item-refresh.ts`). */
+const itemRefreshRoute = withEngine((engine, req) => {
+  const ws = workspaceParam(req);
+  if (isResponse(ws)) return ws;
+  return { status: 200, body: { workspace_id: ws.id, on: itemRefreshOn(engine.store.dataDir, ws) } };
+});
+
+/** D193: the owner's switch, refused to a kernel-started session here and at the API server (`isItemRefreshWrite`). */
+const setItemRefreshRoute = withEngine((engine, req) => {
+  if (req.caller?.client === "session") return { status: 403, body: { error: "session_refused", message: "Keeping the item list fresh is the owner's to turn on; a session can only propose it." } };
+  const ws = workspaceParam(req);
+  if (isResponse(ws)) return ws;
+  const body = req.body as { readonly on?: unknown } | null | undefined;
+  if (typeof body !== "object" || body === null || typeof body.on !== "boolean" || Object.keys(body).length !== 1) return refusal("invalid_input", "the body must be a JSON object {on}: true or false");
+  if (!setItemRefresh(engine.store.dataDir, ws, body.on, engine.deps.now())) return refusal("schedules_unreadable", `${ITEM_REFRESH_FILE} is not a JSON object; fix or remove it first`);
+  return { status: 200, body: { workspace_id: ws.id, on: body.on } };
+});
+
+/**
+ * D193: after a project's board was read, its merged pull requests are read once for the requirements they name
+ * (`built-evidence.ts`), when the owner's GitHub connection reaches the repo. Never awaited. Starts nothing while the
+ * kill switch is engaged; the read is due again once the owner releases it.
+ */
+function builtEvidenceDue(engine: Engine): void {
+  if ((engine.actions.killSwitchEngaged ?? (() => isKillSwitchEngaged(engine.store)))()) return;
+  for (const ws of listSavedWorkspaces(engine.store)) {
+    if (ws.state !== "ready" || ws.repo === null || !isRepoSlug(ws.repo)) continue;
+    const { repo } = ws;
+    const row = readReportResults(engine.store, ws.id).find((r) => r.report === BOARD_REPORT);
+    if (row === undefined || row.finished_at === null || readBuilt(engine.store.dataDir, ws.id, repo)?.board === row.started_at) continue;
+    if ("why" in githubFor(engine, repo)) continue;
+    void readBuiltAfterBoard(engine.store.dataDir, ws.id, repo, row.started_at, engine.deps.mergedPulls ?? createRepoPolicyClient, engine.deps.now);
+  }
+}
 
 /**
  * The owner's catch-up for this workspace's Loomwright (the page's Catch up button). Adopts pin entries whose scripts
@@ -1798,6 +1845,8 @@ const HANDLERS: Readonly<Record<string, ContributedRoute["handler"]>> = Object.f
   "POST /loomwright/workspaces/:id/actions/:action/start": startRoute,
   "GET /loomwright/action-runs/:id": runRoute,
   "PUT /loomwright/workspaces/:id/schedule": scheduleRoute,
+  "GET /loomwright/workspaces/:id/item-refresh": itemRefreshRoute,
+  "PUT /loomwright/workspaces/:id/item-refresh": setItemRefreshRoute,
   "POST /loomwright/workspaces/:id/readiness": readinessRoute,
   "POST /loomwright/workspaces/:id/catch-up": catchUpRoute,
   "POST /loomwright/action-runs/:id/stop": stopRunRoute("stop"),
@@ -1965,6 +2014,19 @@ async function cockpitDueWork(ctx: DueWorkContext): Promise<void> {
     const ws = getSavedWorkspace(engine.store, workspace_id);
     if (ws !== undefined) metaFetchOf(engine, ws)?.catch(() => undefined);
   }
+  // D193: the owner's "keep item states fresh" switch, then what merged pull requests say about the board's items.
+  for (const { workspace_id, done } of runDueItemRefreshes({ ...engine.reports, listWorkspaces: listSavedWorkspaces })) {
+    const ws = getSavedWorkspace(engine.store, workspace_id);
+    done
+      .then((outcome) => {
+        if (outcome !== "read" || ws === undefined || !engine.store.isOpen) return undefined;
+        // The read can take minutes: the owner may have engaged the kill switch or the update hold since it started.
+        if ((engine.actions.killSwitchEngaged ?? (() => isKillSwitchEngaged(engine.store)))() || isUpdateHeld(engine.store.dataDir)) return undefined;
+        return metaFetchOf(engine, ws);
+      })
+      .catch(() => undefined);
+  }
+  builtEvidenceDue(engine);
   // D66: with the owner's unattended switch on, a pending Loomwright update installs at a safe point (off: reads nothing
   // more). Never awaited: the update runs its two commands in the background.
   const update = unattendedUpdateDue({ ...pluginUpdateDeps(engine), paused: () => isPaused(engine.store) });

@@ -9,7 +9,8 @@ import { expect, test } from "@playwright/test";
 import type { ElectronApplication, Page, TestInfo } from "@playwright/test";
 import { launchApp } from "./electron-harness";
 import { startFixtureKernel } from "./fixture-kernel";
-import type { FixtureKernel } from "./fixture-kernel";
+import type { FixtureAnswer, FixtureKernel, FixtureRequest } from "./fixture-kernel";
+import type { LoomwrightActionStartBody } from "../src/api/contract";
 import { LIVE_RUN, PARKED_RUN, PLAN_INSIDE, PLAN_READY, boardOf, finishedRuns, idle, liveScene, longScene, parkedPaused, parkedRun, readyPlan, runsRoutes } from "./fixtures/runs";
 import type { RunsScene } from "./fixtures/runs";
 
@@ -25,8 +26,8 @@ test.afterEach(async () => {
   expect(pageErrors.splice(0), "the window logged no uncaught page errors").toEqual([]);
 });
 
-async function open(scene: RunsScene, hash = "#/loomwright/1/runs"): Promise<Page> {
-  fixture = await startFixtureKernel({ routes: runsRoutes(scene) as never });
+async function open(scene: RunsScene, hash = "#/loomwright/1/runs", routes: object = runsRoutes(scene)): Promise<Page> {
+  fixture = await startFixtureKernel({ routes: routes as never });
   app = await launchApp(fixture.env);
   const page = await app.firstWindow();
   page.on("pageerror", (error) => pageErrors.push(error.message));
@@ -66,6 +67,26 @@ async function shots(page: Page, name: string, testInfo: TestInfo): Promise<void
   await page.setViewportSize({ width: 1280, height: 1000 });
 }
 
+/** The Requirements tab, at both widths and themes; at each, nothing is wider than the tab. */
+async function reqShots(page: Page, name: string, testInfo: TestInfo): Promise<void> {
+  const dir = process.env.RUNS_SHOTS;
+  if (dir !== undefined) mkdirSync(dir, { recursive: true });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  for (const [width, size] of [[1280, "wide"], [820, "narrow"]] as const) {
+    await page.setViewportSize({ width, height: 1000 });
+    for (const theme of ["light", "dark"]) {
+      await page.evaluate((value) => {
+        document.documentElement.dataset.theme = value;
+      }, theme);
+      const wide = await page.getByTestId("lw-req").evaluate((el) => [el.scrollWidth, el.clientWidth]);
+      expect(wide[0], `${name} fits its tab at ${width}px`).toBeLessThanOrEqual(wide[1] as number);
+      const file = `requirements-${name}-${size}-${theme}.png`;
+      await page.getByTestId("lw-req").screenshot({ path: dir === undefined ? testInfo.outputPath(file) : join(dir, file), animations: "disabled" });
+    }
+  }
+  await page.setViewportSize({ width: 1280, height: 1000 });
+}
+
 test("a live parallel run shows once, with its plan, its lanes at work and what waits on the owner", async ({}, testInfo) => {
   const page = await open(liveScene());
   const card = page.getByTestId("loomwright-run-card");
@@ -80,6 +101,10 @@ test("a live parallel run shows once, with its plan, its lanes at work and what 
   await expect(card.getByTestId("loomwright-automate-lanes-rest")).toHaveText("Other lanes: 5 done.");
   await expect(card.getByTestId("loomwright-run-plan")).toContainText("Plan: All open items, one parallel run");
   await expect(card.getByTestId("loomwright-automate-lanes-open")).toHaveAttribute("href", `#/loomwright/1/lanes?run=${LIVE_RUN}`);
+  // D193: the run's other items left, and the items no run holds, are the ones Requirements lists.
+  await expect(card.getByTestId("loomwright-run-items-left")).toHaveText("6 items left: 4 in the lanes above, 2 more here");
+  await expect(page.getByTestId("loomwright-runs-ready").getByTestId("loomwright-runs-folder")).toHaveCount(3);
+  await expect(page.getByTestId("loomwright-runs-blocked")).toContainText("Doesn't say which files it changes");
   // Only the plan with something to start has Start; the one inside the run says which run has its items.
   await expect(page.getByTestId("loomwright-plan")).toHaveCount(1);
   await expect(page.getByTestId("loomwright-plan")).toHaveAttribute("data-plan", PLAN_READY);
@@ -92,6 +117,92 @@ test("a live parallel run shows once, with its plan, its lanes at work and what 
   await expect(actions.getByTestId("loomwright-recent-run").first()).toBeHidden();
   await expect(page.getByTestId("loomwright-live-session")).toContainText("session 91 (lw-manager, running)");
   await shots(page, "live", testInfo);
+});
+
+/** The kernel's page starts: what was sent, and what each answers. A start's items then stand where the kernel put them. */
+function starts(scene: RunsScene, outcome: string, after: (items: readonly string[]) => void) {
+  const sent: LoomwrightActionStartBody[] = [];
+  const route = (req: FixtureRequest): FixtureAnswer => {
+    const body = req.body as LoomwrightActionStartBody;
+    sent.push(body);
+    after(body.items ?? []);
+    return { status: 200, body: { mode: "auto", step: null, deduped: false, run: { id: 9, workspace_id: 1, action: "automate", args: null, status: "done", started_by: "owner", mode: "auto", approval_id: null, session_id: null, outcome, started_at: "2026-12-24T10:00:00.000Z", ended_at: "2026-12-24T10:00:01.000Z" } } };
+  };
+  return { sent, routes: { ...runsRoutes(scene), "POST /loomwright/workspaces/:id/actions/:action/start": route } };
+}
+
+const tick = (page: Page, name: string) => page.getByTestId("lw-req-ready").getByRole("checkbox", { name });
+
+test("D194: ticked items join the run that is going, and the page says what its limit leaves room for", async ({}, testInfo) => {
+  const scene = liveScene();
+  const s = starts(scene, "added: Added 2 items to the running run; they start as lanes free up.", (items) => {
+    scene.runs = scene.runs.map((r) => (r.kind === "run" && r.run_id === LIVE_RUN ? { ...r, items: [...r.items, ...items.map((path) => ({ path, check: "open" as const, pr: null }))] as never } : r));
+  });
+  const page = await open(scene, undefined, s.routes);
+  await page.getByRole("link", { name: "Choose items in docs" }).click();
+  await tick(page, "Every item in docs").check();
+  const dock = page.getByTestId("lw-req-dock");
+  await expect(dock).toBeInViewport();
+  await expect(dock.getByTestId("lw-req-dock-words")).toContainText("The run's limit is 14 items, which leaves room for 3");
+  // What the running run won't take has no tick, only its reason.
+  await expect(page.getByTestId("lw-req-blocked").getByRole("checkbox")).toHaveCount(0);
+  await reqShots(page, "ticked", testInfo);
+  const before = await page.getByTestId("lw-req-ready").getByTestId("lw-req-file").count();
+  await dock.getByRole("button", { name: "Add to the current run" }).click();
+  await expect(page.getByTestId("lw-req-dock-outcome")).toContainText("Added 2 items to the running run");
+  expect(s.sent).toHaveLength(1);
+  expect(s.sent[0]?.args).toEqual([]);
+  const items = s.sent[0]?.items ?? [];
+  await expect(page.getByTestId("lw-req-ready").getByTestId("lw-req-file")).toHaveCount(before - items.length);
+  await reqShots(page, "added", testInfo);
+});
+
+test("D194: with no run going the same ticks start one, which then waits in the queue on both tabs", async ({}, testInfo) => {
+  const scene = liveScene({ runs: finishedRuns(20), paused: [], lanes: [], approvals: [], running: idle });
+  const s = starts(scene, "queued: run queue 7, lw-manager's run", (items) => {
+    scene.waiting = items.map((path) => ({ path, queue_id: 7 }));
+  });
+  const page = await open(scene, undefined, s.routes);
+  await page.getByRole("link", { name: "Choose items in docs" }).click();
+  await tick(page, "Every item in docs").check();
+  const dock = page.getByTestId("lw-req-dock");
+  await dock.getByTestId("lw-req-dock-options").click();
+  await expect(dock.getByTestId("lw-req-dock-words")).toContainText("A new run works");
+  await reqShots(page, "new-run", testInfo);
+  await dock.getByRole("button", { name: "Start a run" }).click();
+  const n = s.sent[0]?.items?.length ?? 0;
+  expect(n).toBeGreaterThan(0);
+  await expect(page.getByTestId("lw-req-queued").getByTestId("lw-req-file")).toHaveCount(n);
+  await expect(page.getByTestId("lw-req-queued").getByRole("checkbox")).toHaveCount(0);
+  await page.evaluate(() => {
+    window.location.hash = "#/loomwright/1/runs";
+  });
+  await expect(page.getByTestId("loomwright-runs-queued").getByRole("heading", { level: 3 })).toHaveText(`Waiting to start ${n}`);
+  // The plan that names the same items no longer offers to run them a second time.
+  await expect(page.locator(`[data-testid="loomwright-plan"][data-plan="${PLAN_READY}"]`)).toHaveCount(0);
+  await shots(page, "waiting", testInfo);
+});
+
+test("Requirements and Runs show the same items: every count matches, and Choose items opens the folder there", async ({}, testInfo) => {
+  const page = await open(liveScene());
+  await expect.poll(() => chips(page)).toContain("Ready to start 5");
+  await expect(page.getByTestId("loomwright-run-items-left")).toContainText("6 items left");
+  await page.getByRole("link", { name: "Choose items in docs" }).click();
+  await expect(page.getByTestId("lw-req-ready").getByRole("heading", { level: 3 })).toHaveText("Ready to start 5");
+  await expect(page.locator('[data-testid="lw-req-folder"][data-folder="docs"]')).toBeInViewport();
+  await expect(page.getByTestId("lw-req-blocked").getByRole("heading", { level: 3 })).toHaveText("Can't start yet 1");
+  await expect(page.getByTestId("lw-req-in-run").getByRole("heading", { level: 3 })).toHaveText("In a run 6");
+  await expect(page.getByTestId("lw-req-in-run").getByTestId("lw-req-file").first()).toContainText("Asks you a question in lane L10");
+  await expect(page.getByTestId("lw-req-filter").getByRole("button")).toHaveText(["To do 12", "Drafts to decide 3", "Parked 0", "Done and abandoned 9", "Plans and notes 8"]);
+  const built = page.locator('[data-testid="lw-req-file"][data-built="named"]');
+  await expect(built).toHaveCount(1);
+  await expect(built).toContainText("PR 398 is merged and says it builds this, so a run may find nothing left to do.");
+  await reqShots(page, "todo", testInfo);
+  await page.getByTestId("lw-req-filter-drafts").click();
+  await reqShots(page, "drafts", testInfo);
+  await page.getByTestId("lw-req-filter-todo").click();
+  await page.getByRole("link", { name: "See the run" }).click();
+  await expect(page.getByTestId("loomwright-run-card")).toBeVisible();
 });
 
 test("a long run lists only the lanes at work; its finished lanes are one count, never rows that say removed", async ({}, testInfo) => {
@@ -111,15 +222,15 @@ test("a long run lists only the lanes at work; its finished lanes are one count,
 
 test("the quick filter's counts are what it lists, alone and with the search, by mouse and keyboard", async ({}, testInfo) => {
   const page = await open(liveScene());
-  await expect.poll(() => chips(page)).toEqual(["All 96", "Needs you 1", "Running 1", "Ready to start 1", "Done 94"]);
-  for (const [f, want] of [["needs", [1, 0, 0]], ["running", [1, 0, 0]], ["ready", [0, 1, 0]], ["done", [0, 0, 49]], ["all", [1, 1, 49]]] as const) {
+  await expect.poll(() => chips(page)).toEqual(["All", "Needs you 1", "Running 1", "Ready to start 5", "Can't start yet 1", "Done 94"]);
+  for (const [f, want] of [["needs", [1, 0, 0]], ["running", [1, 0, 0]], ["ready", [0, 1, 0]], ["blocked", [0, 0, 0]], ["done", [0, 0, 49]], ["all", [1, 1, 49]]] as const) {
     await chip(page, f).click();
     await expect(chip(page, f)).toHaveAttribute("aria-pressed", "true");
     await expect.poll(() => listed(page), f).toEqual(want);
     await shots(page, `filter-${f}`, testInfo);
   }
   // Keyboard: Tab moves between the filters, Space presses one.
-  await chip(page, "ready").focus();
+  await chip(page, "blocked").focus();
   await page.keyboard.press("Tab");
   await expect(chip(page, "done")).toBeFocused();
   await page.keyboard.press("Space");
@@ -132,7 +243,7 @@ test("the quick filter's counts are what it lists, alone and with the search, by
   await expect.poll(() => listed(page)).toEqual([0, 0, 45]);
   // The search narrows every count and keeps the filter.
   await page.getByTestId("loomwright-search-input").fill("audit trail");
-  await expect.poll(() => chips(page)).toEqual(["All 12", "Needs you 0", "Running 0", "Ready to start 0", "Done 12"]);
+  await expect.poll(() => chips(page)).toEqual(["All", "Needs you 0", "Running 0", "Ready to start 0", "Can't start yet 0", "Done 12"]);
   await expect.poll(() => listed(page)).toEqual([0, 0, 12]);
   await chip(page, "needs").click();
   await expect.poll(() => listed(page)).toEqual([0, 0, 0]);
@@ -172,7 +283,7 @@ test("a parked run leads with what it waits for, and its Resume is on the Queue 
   await expect(card).toHaveAttribute("data-run", PARKED_RUN);
   await expect(card).toHaveAttribute("data-state", "parked");
   await expect(card.getByTestId("loomwright-run-need")).toContainText("PR #381 waits for your merge.");
-  await expect.poll(() => chips(page)).toEqual(["All 5", "Needs you 1", "Running 0", "Ready to start 1", "Done 3"]);
+  await expect.poll(() => chips(page)).toEqual(["All", "Needs you 1", "Running 0", "Ready to start 5", "Can't start yet 0", "Done 3"]);
   await shots(page, "parked", testInfo);
 });
 

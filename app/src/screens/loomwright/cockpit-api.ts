@@ -7,6 +7,7 @@
 // Nothing here decides policy: a mode, a start's outcome and single drain are the kernel's answers, shown as given.
 import { useCallback, useEffect, useRef, useState } from "react";
 import type {
+  ItemRefreshResponse,
   AiRoutingResponse,
   DetectResponse,
   ApiRequest,
@@ -113,6 +114,10 @@ export const readWorkspace = (api: StudioBridge, id: number): Promise<Reply<Loom
 
 export const refreshWorkspace = (api: StudioBridge, id: number, reports?: readonly string[]): Promise<Reply<LoomwrightRefreshResponse>> =>
   send(api, { method: "POST", path: "/loomwright/workspaces/:id/refresh", params: { id }, body: reports === undefined ? {} : { reports } });
+
+/** D193: whether this project's item list is read again by itself, and the owner's switch for it. */
+export const readItemRefresh = (api: StudioBridge, id: number): Promise<Reply<ItemRefreshResponse>> => send(api, { method: "GET", path: "/loomwright/workspaces/:id/item-refresh", params: { id } });
+export const setItemRefresh = (api: StudioBridge, id: number, on: boolean): Promise<Reply<ItemRefreshResponse>> => send(api, { method: "PUT", path: "/loomwright/workspaces/:id/item-refresh", params: { id }, body: { on } });
 
 /** The owner's Catch up: adopt this install's unchanged pin scripts, then refresh every project on it. */
 export const catchUpWorkspace = (api: StudioBridge, id: number): Promise<Reply<LoomwrightCatchUpResponse>> =>
@@ -426,6 +431,8 @@ export function usePolledRead<R>(key: string, load: () => Promise<Reply<R>>, bus
   const latest = useRef({ load, busy });
   latest.current = { load, busy };
   const lastOk = useRef<R | undefined>(undefined);
+  /** When the body on show was read. */
+  const lastOkRead = useRef<number | undefined>(undefined);
   const [lastOkSeq, setLastOkSeq] = useState<number | undefined>(undefined);
   const started = useRef(0);
   const readsStarted = useCallback(() => started.current, []);
@@ -439,9 +446,10 @@ export function usePolledRead<R>(key: string, load: () => Promise<Reply<R>>, bus
     setLastOkAt(before?.at);
     setLastOkSeq(undefined);
     lastOk.current = before?.body;
-    if (before === undefined || kept === undefined) return undefined;
+    lastOkRead.current = before?.at;
+    if (kept === undefined) return undefined;
     const owner = latest;
-    kept.showing(owner, before.at);
+    if (before !== undefined) kept.showing(owner, before.at);
     return () => kept.showing(owner, undefined);
   }, [key, kept]);
 
@@ -472,12 +480,16 @@ export function usePolledRead<R>(key: string, load: () => Promise<Reply<R>>, bus
       const reply = await latest.current.load();
       if (!live) return;
       setReading(false);
-      if (reply.kind !== "ok") kept?.failed(latest);
-      else {
+      if (reply.kind !== "ok") {
+        // What is on show was read earlier and could not be read again: it says so (D202), whether it was kept or read here.
+        if (lastOkRead.current !== undefined) kept?.showing(latest, lastOkRead.current);
+        kept?.failed(latest);
+      } else {
         kept?.showing(latest, undefined);
         kept?.keep(key, reply.body, Date.now());
         lastOk.current = reply.body;
-        setLastOkAt(Date.now());
+        lastOkRead.current = Date.now();
+        setLastOkAt(lastOkRead.current);
         setLastOkSeq(seq);
       }
       setRead((prev) => nextRead(prev, reply));

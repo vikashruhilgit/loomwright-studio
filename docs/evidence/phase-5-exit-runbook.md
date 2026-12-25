@@ -4,7 +4,7 @@ Phase 5 is done when this holds in the running system ([`docs/ROADMAP.md`](../RO
 
 The deterministic half is in CI: `app/e2e/phase-5-exit.spec.ts` drives the built app with Playwright against a real kernel started in-process, with stand-in sessions, one injected clock and a stub notifier, and checks every step's effect in the kernel's store. This runbook is the live half: the packaged `Loomwright Studio.app`, the kernel installed as a launchd agent, a real Wright and a real crew member, on this Mac. Phase 4's live run is the precedent ([runbook](phase-4-exit-runbook.md), [evidence](phase-4-exit-live-2026-10-20.json)).
 
-The owner decides when this runs. It uses the owner's subscription, launchd service and screen. The owner runs it, or has an agent run it while watching the screen ([D33](../DECISIONS.md), [D35](../DECISIONS.md)). Either way, every decision in the app (approve, deny, Create, Stop, Kill, Pause all, the kill switch and its confirm, Resume, and Wright's model set in Team) is the owner's: the owner clicks it, or, under D35, names it (with its value) in chat before the run and the agent clicks it, recorded as "the agent, on the owner's word". D35's test also covers any policy value the runbook does not fix; the runbook's other steps are covered by asking the agent to run it. Every `owner` field below holds only what the owner reports seeing, and the evidence file's `run_by` says who ran it and who clicked each decision.
+The owner decides when this runs. It uses the owner's subscription, launchd service and screen. The owner runs it, or has an agent run it while watching the screen ([D33](../decisions/D33.md), [D35](../decisions/D35.md)). Either way, every decision in the app (approve, deny, Create, Stop, Kill, Pause all, the kill switch and its confirm, Resume, and Wright's model set in Team) is the owner's: the owner clicks it, or, under D35, names it (with its value) in chat before the run and the agent clicks it, recorded as "the agent, on the owner's word". D35's test also covers any policy value the runbook does not fix; the runbook's other steps are covered by asking the agent to run it. Every `owner` field below holds only what the owner reports seeing, and the evidence file's `run_by` says who ran it and who clicked each decision.
 
 ## What this run does to the machine
 
@@ -22,7 +22,7 @@ Read this before starting.
 
 Setup is excluded from the criterion: these steps are typed in a terminal, before the run starts. Run from the repo root, with this PR's branch checked out. From the moment the harness prints that the run has started (step 7), nothing more is typed in a terminal until it ends.
 
-1. **The subscription token, in your own terminal ([D27](../DECISIONS.md)).** Skip this when an earlier phase's run already stored it: `security find-generic-password -s loomwright-studio-oauth >/dev/null && echo stored`. Otherwise:
+1. **The subscription token, in your own terminal ([D27](../decisions/D27.md)).** Skip this when an earlier phase's run already stored it: `security find-generic-password -s loomwright-studio-oauth >/dev/null && echo stored`. Otherwise:
 
    ```bash
    claude setup-token
@@ -154,7 +154,7 @@ What only you can see: that each of these was the menu-bar item, that the kill s
 
 ### Flow 6: set Wright's model (Team)
 
-In **Team**, select Wright and, in its inspector, set its model to another model you choose. Under [D35](../DECISIONS.md) you may name the model in chat before the run and have the agent set it. The kernel rewrites `wright.json`.
+In **Team**, select Wright and, in its inspector, set its model to another model you choose. Under [D35](../decisions/D35.md) you may name the model in chat before the run and have the agent set it. The kernel rewrites `wright.json`.
 
 The harness passes it when an `agent_settings_set` for `wright`, field `model`, by the owner, was recorded since the run start, and `wright.json`'s model is the one it names.
 
@@ -183,7 +183,7 @@ Record it as failed (or `not_exercised`), with what you saw, in the evidence fil
 
 ## The evidence file
 
-Commit `docs/evidence/phase-5-exit-live-<YYYY-MM-DD>.json` after a passing run, in the same commit as the `docs/ROADMAP.md` change (below). It has phase 4's shape, `run_by` included ([D33](../DECISIONS.md)). Copy the machine-observed values from the harness summary; type your own observations into the `owner` fields. Never paste env, a token or a path to a credential.
+Commit `docs/evidence/phase-5-exit-live-<YYYY-MM-DD>.json` after a passing run, in the same commit as the `docs/ROADMAP.md` change (below). It has phase 4's shape, `run_by` included ([D33](../decisions/D33.md)). Copy the machine-observed values from the harness summary; type your own observations into the `owner` fields. Never paste env, a token or a path to a credential.
 
 ```json
 {

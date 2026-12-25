@@ -14,12 +14,12 @@
 //   holds a card, wears the attention tone the band above and the Waiting on you column wear.
 // - While anything narrows the board, a polite status says how many cards show, and "Clear filters" puts it back (the
 //   no-match state carries its own, so the bar's goes while nothing shows).
-import type { Ref } from "react";
+import type { ReactNode, Ref } from "react";
 import { TextField } from "../../components/Input/Input";
 import { Button } from "../../components/Button/Button";
 import { printable } from "../approvals/printable";
-import { KIND_CHIPS, NO_FILTER, STATE_CHIPS, isFiltering } from "./filter";
-import type { KindFilter, StateFilter, TaskFilter } from "./filter";
+import { KIND_CHIPS, NO_FILTER, STATE_CHIPS, isFiltering, mayHoldRuns, trustedCount } from "./filter";
+import type { CountTrust, KindFilter, StateFilter, TaskFilter } from "./filter";
 
 export interface TasksFilterBarProps {
   readonly filter: TaskFilter;
@@ -30,6 +30,9 @@ export interface TasksFilterBarProps {
   readonly showOther: boolean;
   readonly shown: number;
   readonly total: number;
+  /** How sure the counts are of the Loomwright runs (D196); `note` says why they are not known. */
+  readonly trust?: CountTrust;
+  readonly note?: ReactNode;
   readonly searchRef?: Ref<HTMLInputElement>;
   /** Esc on an empty search box: focus goes back to the board. */
   readonly onLeave: () => void;
@@ -38,7 +41,10 @@ export interface TasksFilterBarProps {
 interface ChipProps {
   readonly pressed: boolean;
   readonly label: string;
-  readonly count: number;
+  /** Absent when the filter has no one number to give (the Runs tab's All: it lists runs and items). */
+  readonly count?: number;
+  /** D196: how sure the count is. Left out: it is known. */
+  readonly trust?: CountTrust;
   readonly testId: string;
   /** A State chip's dot: the column's (`.tasks-dot[data-column]`), or `failed`. None on All and on every Kind chip. */
   readonly dot?: string;
@@ -49,8 +55,9 @@ interface ChipProps {
   readonly onPress: () => void;
 }
 
-/** A filter as a toggle button with its count: the Tasks board's, and the Loomwright Runs tab's (D188). */
-export function FilterChip({ pressed, label, count, testId, dot, group, alert, onPress }: ChipProps) {
+/** A filter as a toggle button with its count: the Tasks board's, and the Loomwright Runs and Requirements tabs' (D188, D193). */
+export function FilterChip({ pressed, label, count, trust = "known", testId, dot, group, alert, onPress }: ChipProps) {
+  const text = count === undefined ? "" : trustedCount(count, trust);
   const empty = count === 0;
   return (
     <button
@@ -64,13 +71,23 @@ export function FilterChip({ pressed, label, count, testId, dot, group, alert, o
       data-testid={testId}
     >
       {dot === undefined || empty ? null : <span className="tasks-dot" data-column={dot} aria-hidden="true" />}
-      {label} <span className="tasks-chip-count">{count}</span>
+      {label}
+      {count === undefined ? null : (
+        <>
+          {" "}
+          <span className="tasks-chip-count">
+            {text}
+            {text === String(count) ? null : <span className="tasks-vh">{count === 0 ? " not known yet" : " or more"}</span>}
+          </span>
+        </>
+      )}
     </button>
   );
 }
 
-export function TasksFilterBar({ filter, onFilter, stateCounts, kindCounts, showOther, shown, total, searchRef, onLeave }: TasksFilterBarProps) {
+export function TasksFilterBar({ filter, onFilter, stateCounts, kindCounts, showOther, shown, total, trust = "known", note, searchRef, onLeave }: TasksFilterBarProps) {
   const filtering = isFiltering(filter);
+  const sure = mayHoldRuns(filter) ? trust : "known";
   return (
     <div className="tasks-filter" data-testid="tasks-filter">
       <TextField
@@ -103,6 +120,7 @@ export function TasksFilterBar({ filter, onFilter, stateCounts, kindCounts, show
             pressed={filter.state === c.id}
             label={c.label}
             count={stateCounts[c.id]}
+            trust={mayHoldRuns({ ...filter, state: c.id }) ? trust : "known"}
             {...(c.id === "all" ? {} : { dot: c.id })}
             alert={c.id === "wait"}
             testId={`tasks-chip-state-${c.id}`}
@@ -115,18 +133,19 @@ export function TasksFilterBar({ filter, onFilter, stateCounts, kindCounts, show
       </span>
       <div className="tasks-chips" role="group" aria-label="Filter by kind" data-testid="tasks-kind-chips">
         {KIND_CHIPS.map((c) => (
-          <FilterChip key={c.id} group="kind" pressed={filter.kind === c.id} label={c.label} count={kindCounts[c.id]} testId={`tasks-chip-kind-${c.id}`} onPress={() => onFilter({ ...filter, kind: c.id })} />
+          <FilterChip key={c.id} group="kind" pressed={filter.kind === c.id} label={c.label} count={kindCounts[c.id]} trust={mayHoldRuns({ ...filter, kind: c.id }) ? trust : "known"} testId={`tasks-chip-kind-${c.id}`} onPress={() => onFilter({ ...filter, kind: c.id })} />
         ))}
       </div>
       <div className="tasks-filter-status">
         <span role="status" data-testid="tasks-filter-status">
-          {filtering ? `Showing ${shown} of ${total} ${total === 1 ? "card" : "cards"}.` : ""}
+          {filtering ? `Showing ${shown === 0 && sure !== "known" ? "none yet" : trustedCount(shown, sure)} of ${trustedCount(total, trust)} ${total === 1 && trust !== "partial" ? "card" : "cards"}.` : ""}
         </span>
         {filtering && shown > 0 ? (
           <Button size="row" variant="ghost" onClick={() => onFilter(NO_FILTER)} data-testid="tasks-filter-clear">
             Clear filters
           </Button>
         ) : null}
+        {note}
       </div>
     </div>
   );

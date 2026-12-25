@@ -1,6 +1,6 @@
 // D197: an agent's saved effort reaches the Agent SDK's `effort` option on a start and on every resume attempt, only
 // when it is a level the session's model takes, and what is not sent is said in the `session_effort` event. Which level
-// the CLI then puts in the request was probed on the real one: docs/evidence/p24-effort-option.md. Over the fake
+// the CLI then puts in the request was probed on the real one: docs/evidence/p25-effort-option.md. Over the fake
 // spawner/query in session-fakes.ts: never the real SDK, a model or a process.
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";

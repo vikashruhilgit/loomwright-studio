@@ -153,6 +153,24 @@ function runOfKind(kind: KindFilter): boolean {
   return kind === "all" || kind === "loomwright_run";
 }
 
+/** Whether a run card could show under `filter`: while the runs are not known, such a view is never called empty (D196). */
+export function mayHoldRuns(filter: TaskFilter): boolean {
+  return runOfKind(filter.kind) && filter.state !== "done" && filter.state !== "failed" && filter.state !== "other";
+}
+
+/**
+ * How sure a count that includes the runs is (D196). `known`: the runs were read whole. `earlier`: they are from an
+ * earlier reading. `partial`: they were never read, so the count holds only the other cards.
+ */
+export type CountTrust = "known" | "earlier" | "partial";
+
+/** A count as the board writes it: never a zero, and never a bare number that leaves the runs out, while they are unknown. */
+export function trustedCount(count: number, trust: CountTrust): string {
+  if (trust === "known") return String(count);
+  if (count === 0) return "–";
+  return trust === "partial" ? `${count}+` : String(count);
+}
+
 // ---- narrowing the board ---------------------------------------------------------------------------------------
 
 export interface FilterSource {
