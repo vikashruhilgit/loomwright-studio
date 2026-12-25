@@ -305,6 +305,28 @@ describe("a lane's card", () => {
     expect(managerMayAnswer(store, held, project, at(5))).toBe(true);
   });
 
+  it("a stop question that names the lane is refused as held, and is not offered again when the hold ends", () => {
+    const stopped = runSession("completed");
+    store.prepare("UPDATE sessions SET ended_at = ? WHERE id = ?").run(at(4).toISOString(), stopped);
+    store.prepare("INSERT INTO session_output (session_id, seq, kind, payload_json) VALUES (?, 1, 'assistant_text', ?)").run(stopped, JSON.stringify({ text: "L10 has a question open. I'll read it from the inbox." }));
+    const stopRef = `lw-manager-stop:${stopped}`;
+    wakeManagersOnRunEvents(store, at(4), CATALOG);
+    expect(wakes(stopRef)).toEqual([stopRef]);
+    place(laneCard, 5);
+    deliver(stopRef);
+    deliver(ref());
+    expect(ownerHoldOf(store, laneCard)).toBeUndefined();
+    const refused = answerRunQuestion(store, manager(), { session_id: stopped, answer: "Re-plan now", citations: cite }, CATALOG, at(6));
+    expect(refused).toMatchObject({ ok: false, error: "owner_hold", message: expect.stringContaining(`the owner asked for help deciding card ${laneCard}`) });
+    expect(wakes(`lw-manager-reply:${stopped}`)).toEqual([]);
+    expect(calls.some((c) => c[0] === "lane-answer")).toBe(false);
+    expect(endDueHelpHolds(store, at(30))).toEqual([laneCard]);
+    for (const m of [30, 31, 60]) wakeManagersOnRunEvents(store, at(m), CATALOG);
+    // The lane's own question comes back; the stop question does not.
+    expect(wakes(ref())).toHaveLength(2);
+    expect(wakes(stopRef)).toEqual([stopRef]);
+  });
+
   it("covers the coordinator's copy of the question, from either card", () => {
     const q = Q("Re-plan?", ["Re-plan now", "Stop the lane"], "Lane L10: plan again?");
     const copy = requestApproval(store, { agent: MANAGER, sessionId: coord, action: questionAction([q]), payload: questionPayload([q]), source: "rail" }, at(4.5)).id;

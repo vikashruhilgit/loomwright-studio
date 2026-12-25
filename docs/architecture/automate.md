@@ -397,7 +397,7 @@ Run automate-2026-12-09-005520 (2026-12-13): the owner left L10's lane card #164
 ### Help on a question card and its timed hold (D206)
 
 - **Routes.** `POST /approvals/:id/help` starts the check and places the hold in one transaction, `POST /approvals/:id/help/stop` stops the check, and `GET /approvals/:id/help` reads both; the two writes are the owner's only. `GET /approvals` and a thread's pending cards carry a small `help` flag, so a screen reads the help only for a card that has some. `PUT /loomwright/workspaces/:id/manager/help-hold` sets the project's minutes.
-- **The hold.** `card_help_holds` (migration 50, `kernel/src/approvals/help-hold.ts`) keeps one row per card with its end. `cardHold` and `heldLaneQuestions` honour it beside D90's, so the Manager's card, lane and stop answers are refused `owner_help`.
+- **The hold.** `card_help_holds` (migration 50, `kernel/src/approvals/help-hold.ts`) keeps one row per card with its end. `cardHold` and `heldLaneQuestions` honour it beside D90's, so the Manager's card and lane answers are refused `owner_help`, and the question is offered to it again when the hold ends. A run's stop answer that names a helped lane is refused `owner_hold`, and that stop question is not offered again.
 - **Its end.** `helpHoldsDueWork` runs before the Manager's wakes on each tick, so the same tick offers the card to the Manager again (`approval_help_hold_ended`, one notification).
 
 ### A coordinator's relay of a lane question (D132)
