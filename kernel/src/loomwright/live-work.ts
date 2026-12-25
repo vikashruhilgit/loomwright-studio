@@ -27,7 +27,7 @@ import { z } from "zod";
 import { listApprovals } from "../approvals/store.js";
 import type { ApprovalView } from "../approvals/store.js";
 import type { RunHistoryRow } from "../automate/run-history.js";
-import { accessState, hasWrightAccess } from "../brain/access.js";
+import { accessNotGiven, hasWrightAccess } from "../brain/access.js";
 import { wrapUntrusted } from "../brain/context.js";
 import type { SavedWorkspace } from "../console/workspaces.js";
 import { defineTool } from "../features/contribution.js";
@@ -58,6 +58,11 @@ export function registerLiveWorkReader(store: Store, reader: LiveWorkReader): ()
   };
 }
 
+/** `store`'s reader, or undefined outside the daemon. */
+export function liveWorkReaderOf(store: Store): LiveWorkReader | undefined {
+  return READERS.get(store);
+}
+
 /** The wrapper's source: `<untrusted-data source="live-work">`. */
 export const LIVE_WORK_SOURCE = "live-work";
 /** The wrapped data of one answer, at most about this many characters. */
@@ -80,14 +85,7 @@ interface Refusal {
 function refusalFor(ctx: ContributedToolContext): Refusal | undefined {
   if ((ctx.sessions.getSession(ctx.sessionId)?.agent ?? null) !== WRIGHT_ID) return { error: "not_lead", message: "kernel_live_work: only Wright, the lead, reads live work, so nothing was read" };
   if (hasWrightAccess(ctx.store, "live_work")) return undefined;
-  const now = accessState(ctx.store, "live_work");
-  const next =
-    now.waiting_approval !== null
-      ? `approval ${now.waiting_approval} already asks the owner for it`
-      : now.refused
-        ? "the owner said not now or took it back: they can turn it on in Settings, under Kernel. Don't ask again"
-        : "ask the owner once with kernel_access_request";
-  return { error: "access_not_given", message: `the owner has not given you live work, so nothing was read; ${next}` };
+  return { error: "access_not_given", message: `${accessNotGiven(ctx.store, "live_work")}, so nothing was read` };
 }
 
 const text = (v: string | null | undefined): string | null => (v === null || v === undefined ? null : v.length <= MAX_LIVE_TEXT_CHARS ? v : `${v.slice(0, MAX_LIVE_TEXT_CHARS - 1)}…`);

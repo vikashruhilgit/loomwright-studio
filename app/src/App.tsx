@@ -19,6 +19,7 @@ import { ScreensContext } from "./shell/ScreensContext";
 import { Dock } from "./shell/Dock";
 import { Sidebar } from "./shell/Sidebar";
 import { Titlebar } from "./shell/Titlebar";
+import { WrightOpens } from "./shell/WrightOpens";
 import { useKernelConnection } from "./store/connection";
 import { useLiveStore } from "./store/react";
 import { LargeLoader } from "./components/Loader/Loader";
@@ -129,6 +130,7 @@ export function App({ api, registry = commandRegistry }: AppProps) {
             {starting.on ? <LargeLoader text="Connecting to the kernel…" testId="studio-starting" onStop={starting.stop} /> : null}
             {reach.shellBand ? <KernelBand /> : null}
             <NavNotice />
+            <WrightOpens api={bridge} />
             {connection.state === "not_installed" ? <NotInstalledState dataDir={connection.dataDir} /> : <Screen />}
           </div>
         </main>

@@ -3499,7 +3499,7 @@ export interface MachineWatchBody {
   readonly watcher: string | null;
 }
 
-/** D217: one thing the owner can let Wright see beyond its tool list. Today only `live_work`. */
+/** D217: one thing the owner can let Wright see beyond its tool list: `live_work`, and (D219) `open_screens`. */
 export interface WrightAccessState {
   readonly access: string;
   readonly given: boolean;
@@ -3517,7 +3517,7 @@ export interface WrightAccessResponse {
 
 /** The owner's switch. A session is refused. */
 export interface WrightAccessBody {
-  readonly access: "live_work";
+  readonly access: "live_work" | "open_screens";
   readonly given: boolean;
 }
 

@@ -199,7 +199,7 @@ function crew(): { wright: number; mason: number; rhea: number } {
 describe("the six tools ride on the brain contribution", () => {
   it("are kernel_session_list, kernel_session_get, kernel_event_list, kernel_approval_list, kernel_budget_usage and kernel_settings_get, all job look_up_studio, none a phase 1 name", () => {
     expect(studioTools.map((t) => t.name)).toEqual([...STUDIO_TOOL_NAMES]);
-    expect(brainContribution.tools?.map((t) => t.name)).toEqual([...STUDIO_TOOL_NAMES, "kernel_memory_propose", "kernel_skill_propose", "kernel_access_request"]);
+    expect(brainContribution.tools?.map((t) => t.name)).toEqual([...STUDIO_TOOL_NAMES, "kernel_memory_propose", "kernel_skill_propose", "kernel_access_request", "kernel_open_screen"]);
     for (const t of studioTools) {
       expect(t.job, t.name).toBe("look_up_studio");
       expect(t.applyOnApproval, t.name).toBeUndefined();

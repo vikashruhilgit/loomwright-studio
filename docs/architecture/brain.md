@@ -345,9 +345,9 @@ The place is kept in the queued message's own payload, so there is no new table,
 
 In the app each screen names its selection with `usePlaceName`'s third argument, and `navigation.cameFrom()` gives the composer the last place before Chat. The composer shows it ("You had open: Approval #12"), and the owner can remove it before sending. `GET /threads/:agent` returns it on the message (`place`, null for none), and the thread shows it under the owner's words.
 
-### What the owner lets Wright see (D217)
+### What the owner lets Wright do (D217, D219)
 
-`kernel/src/brain/access.ts`. An access opens tools that are never in the proposed list, so an upgrade can't add them. There is one, `live_work`, and it opens `kernel_live_work`.
+`kernel/src/brain/access.ts`. An access opens tools that are never in the proposed list, so an upgrade can't add them. There are two, each with its own card, row and switch: `live_work` opens `kernel_live_work`, and `open_screens` opens `kernel_open_screen`.
 
 - **The ask.** `kernel_access_request(access, idempotency_key)`, Wright only, always held. The card shows `accessDisplay`: kernel words, nothing Wright wrote. It is refused, holding nothing, when the access is given, a card for it waits, or the owner said no or took it back (`ACCESS_REQUEST_REFUSALS`). On Allow the kernel writes the `wright_access` row (migration 54) and `wright_access_given`.
 - **The switch.** `GET /wright/access` lists each access: given, since when, a waiting card, and whether Wright may still ask. `PUT /wright/access` `{access, given}` is the owner's switch in Settings, under Kernel (`WrightAccessSection.tsx`). A session is refused it. Giving it there withdraws a card that still asks; taking it back records `wright_access_taken_back`.
@@ -355,7 +355,11 @@ In the app each screen names its selection with `usePlaceName`'s third argument,
 
 `kernel_live_work(workspace?, run?)` (`kernel/src/loomwright/live-work.ts`) answers with each project's runs and lanes, the pending cards, and the pull requests in `pr_tracks` that are still open; with `run`, one parallel run lane by lane. The console registers its reader over the functions behind the Lanes and Automate runs routes, so the two can't disagree. It writes nothing, runs only Loomwright's `lane-status`, and never asks GitHub. Everything read is inside one `<untrusted-data source="live-work">` wrapper of at most 24 000 characters, cut by whole rows, with what was left out counted in `cut`. A read that fails is named in place (`not_read`) and hides nothing else.
 
-**Tests:** `kernel/test/wright-access.test.ts`, `kernel/test/live-work.test.ts` (the whole store and checkout compared before and after), `app/e2e/wright-access.spec.ts`.
+`kernel_open_screen(screen, item?, project?, tab?, run?, lane?)` (`kernel/src/brain/open-screen.ts`) moves the owner's window and does nothing else. The place is the grammar of `place.ts`, never an address. Each id must be one the kernel has; a run and its lanes are read through the live-work reader. It is refused in a turn whose message is not the owner's (their Allow on this access's own card counts), a second time for one message, and when nothing follows the event feed (`kernel/src/api/live-clients.ts`). It then writes one `screen_open_asked` event, `{place, message_id}`, in the same transaction as those checks.
+
+The window follows that event (`app/src/shell/WrightOpens.tsx`). It acts only on one written after it opened and less than 15 seconds old, so a replay never moves it. `placeHash` rebuilds the place and makes the address. While the owner types or a dialog is open, it offers the place in one line instead. After a move, `app/src/commands/hands-off.ts` drops keys and clicks until the owner's hands pause, because a bare `A` on Approvals allows a card; ⌘ and ⌃ chords still work.
+
+**Tests:** `kernel/test/wright-access.test.ts`, `kernel/test/live-work.test.ts` (the whole store and checkout compared before and after), `kernel/test/open-screen.test.ts` (every row but its one event compared), `app/src/shell/WrightOpens.test.tsx`, `app/e2e/wright-access.spec.ts`, `app/e2e/wright-opens-screens.spec.ts`.
 
 ### Studio right now
 

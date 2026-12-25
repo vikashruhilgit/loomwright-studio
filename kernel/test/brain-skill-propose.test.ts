@@ -143,7 +143,7 @@ function crew(store: Store, id = "mason"): void {
 
 describe("kernel_skill_propose: the tool and its closed sets", () => {
   it("rides on the brain contribution after kernel_memory_propose, always held and kernel-applied, job general", () => {
-    expect(TOOLS.map((t) => t.name).slice(-3)).toEqual(["kernel_memory_propose", SKILL_PROPOSE_TOOL_NAME, "kernel_access_request"]);
+    expect(TOOLS.map((t) => t.name).slice(-4)).toEqual(["kernel_memory_propose", SKILL_PROPOSE_TOOL_NAME, "kernel_access_request", "kernel_open_screen"]);
     expect(ALWAYS_HELD_TOOLS).toContain(FULL);
     expect(KERNEL_APPLIED_ACTIONS).toContain(FULL);
     expect(skillProposeTool.job).toBe("general");

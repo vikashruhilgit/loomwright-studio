@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WebSocket } from "ws";
+import { hasLiveClient } from "../src/api/live-clients.js";
 import { startApiServer } from "../src/api/index.js";
 import type { ApiServer, ApiServerOptions } from "../src/api/index.js";
 import {
@@ -601,13 +602,16 @@ describe("timers and slow clients (AC5)", () => {
     const server = await serve();
     const intervals = trackIntervals();
     expect(intervals.live()).not.toContain(15_000);
+    expect(hasLiveClient(store)).toBe(false);
     const a = await subscribed(server, 0);
+    expect(hasLiveClient(store)).toBe(true);
     expect(intervals.live().filter((ms) => ms === 15_000)).toEqual([15_000]);
     expect(feedTimersActive(store)).toEqual({ poll: true, heartbeat: true });
     a.ws.close();
     await a.closed;
     await until(() => expect(intervals.live()).not.toContain(15_000), 2_000);
     expect(feedTimersActive(store)).toEqual({ poll: false, heartbeat: false });
+    expect(hasLiveClient(store)).toBe(false);
   });
 
   it("no timer runs after api.close() terminates the last client", async () => {

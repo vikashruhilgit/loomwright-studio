@@ -390,6 +390,10 @@ input[type="range"],
   background: var(--accent-soft);
   color: var(--ink);
 }
+/* Two answers sit together at the end of the line. */
+.nav-notice > button + button {
+  margin-left: var(--space-2);
+}
 .band-glyph {
   width: 16px;
   height: 16px;
