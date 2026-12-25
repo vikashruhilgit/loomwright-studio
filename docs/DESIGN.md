@@ -457,6 +457,13 @@ The owner couldn't copy text in most of the app (System health's "Heaviest proce
 - **Below 40rem of box width** a row's facts go under its text.
 - Before and after, light and dark: [evidence](evidence/requirements-runs-shared/README.md) (fixture kernel).
 
+**Ticking requirements to start them (D194, 2026-12-24).** From the same approved mockup; no new token.
+
+- **A tick** is the native checkbox in the accent color, first in the row. A folder's tick stands in its heading, is partly set when only some items are ticked, and leaves out what looks already built. A row that can't start has no tick, only its reason.
+- **The bar** appears at the bottom of the window with the first tick: how many are ticked, one plain sentence about what happens, Clear and one accent button named for what it does. Options shows only for a new run. After a press the bar holds the answer until it is dismissed.
+- **Waiting to start** lists what waits in a queued run, on both tabs.
+- Pictures, light and dark: [evidence](evidence/requirements-start/README.md) (fixture kernel).
+
 ## Not in v1 (deferred to GUI v2 or later)
 
 A group thread with several agents, and any tool connectors beyond GitHub and Loomwright. The playbook and memory work this list used to carry is designed in Phase 7: GUI v2, above.
