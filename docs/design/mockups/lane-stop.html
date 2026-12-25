@@ -312,9 +312,11 @@ h2{font-size:17px;line-height:24px;font-weight:600}
 <div class="fit" id="fit"><div class="w" id="win" data-w="1180"></div></div>
 <section class="today" id="today" hidden><h2>The same moment today</h2><img id="todayimg" alt="The page as it is now, from a test copy of the app"></section>
 <section class="ask">
-<h2>One thing this picture does not fix</h2>
-<p>A lane you stop can be started again without you. On 25 December you stopped L35 at 13:16. The run's coordinator was woken because the lane had ended, asked what to do with it, and the Manager answered "Restart L35". It was working again by 13:19.</p>
-<p>So the page does not say "stays stopped until you continue it", because today that is not true. Making it true changes how runs restart, so it is a separate piece of work.</p>
+<h2>A separate fix: a lane you stop should stay stopped</h2>
+<p>Today it does not. On 25 December you stopped L35 at 13:16. Your stop ended the lane but left no mark, so it looked like a crash. The run's coordinator asked what to do with it, the Manager answered "Restart L35", and it was working again by 13:19.</p>
+<p>The fix would put a hold on the lane when you stop it. Loomwright already checks for holds before it starts any lane, so nothing could restart it. The coordinator and the Manager would both be told that you stopped it. Only you could bring it back, with Continue or by sending it a note.</p>
+<p>Two things to know. A stopped lane keeps its place, so a run with three lanes works with two until you continue it. And the run cannot finish while a lane is stopped, so if only stopped lanes are left, you are asked once what to do.</p>
+<p>The pictures above do not promise that a lane stays stopped. If you approve this fix as well, the page would add "It stays stopped until you continue it", and the line "It may start this lane again" would go.</p>
 </section>
 </main>
 <script>
