@@ -435,7 +435,7 @@ describe("a note to a working lane (lane-note)", () => {
     const sent = recorder({ code: 0, stdout: LEFT });
     await tellLane(env.store, env.checkout, input, at(sent.run));
     const page = async (notes?: unknown) => {
-      const run: ScriptRun = async (_s, args) => (args.includes("--inbox") ? { code: 0, stdout: "[]", stderr: "" } : { code: 0, stdout: doc(notes), stderr: "" });
+      const run: ScriptRun = async (_s, args) => (args.includes("--inbox") ? { code: 0, stdout: "[]", stderr: "" } : notes === "unread" ? { code: null, stdout: "", stderr: "" } : { code: 0, stdout: doc(notes), stderr: "" });
       return (await lanePage(env.store, env.checkout, RUN, { run, ps, installOf: () => capableInstall, activeInstall: () => capableInstall, nowMs: () => Date.parse("2026-12-25T10:16:00Z") }))?.lanes.find((l) => l.lane === "L1");
     };
     expect((await page([listed, { ...listed, id: "note-other", state: "read", holds_merge: false }]))?.notes).toEqual([
@@ -450,6 +450,8 @@ describe("a note to a working lane (lane-note)", () => {
     expect(sent.calls).toHaveLength(1);
     expect((await page(null))?.notes).toBeNull();
     expect(await page()).not.toHaveProperty("notes");
+    // A lane-status that failed is "can't tell" for the lane that was sent a note, never "no notes".
+    expect((await page("unread"))?.notes).toBeNull();
   });
 
   it("a run that reads its lanes through an older install asks the install that took the note, only once a note was sent", async () => {

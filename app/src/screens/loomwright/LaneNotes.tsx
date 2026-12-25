@@ -61,7 +61,7 @@ export function LaneNotes({ lane }: { readonly lane: LaneDetail }) {
       <h4 className="lanes-heading">{notes !== null && notes.length === 1 ? "Your note" : "Your notes"}</h4>
       {notes === null ? (
         <p className="loomwright-quiet" data-testid="lanes-notes-unread">
-          {`Loomwright can't tell which notes ${safe(lane.lane)} has read. Its PR won't merge on its own until it can.`}
+          {`Where your notes to ${safe(lane.lane)} stand can't be read right now. A note it hasn't read still keeps its PR from merging on its own.`}
         </p>
       ) : (
         <ul className="lanes-notes">

@@ -893,7 +893,7 @@ describe("a note to a working lane", () => {
     expect(l4.getByTestId("lanes-notes-earlier").textContent).toContain("Earlier notes (1)");
     expect(l4.getAllByTestId("lanes-note")[0]?.textContent).toContain("it was not sent from Studio");
     now.lane = working({ notes: null });
-    expect((await l4.findByTestId("lanes-notes-unread")).textContent).toBe("Loomwright can't tell which notes L4 has read. Its PR won't merge on its own until it can.");
+    expect((await l4.findByTestId("lanes-notes-unread")).textContent).toBe("Where your notes to L4 stand can't be read right now. A note it hasn't read still keeps its PR from merging on its own.");
   });
 
   it("a note that came too late says so and keeps the words, also once the lane reads finished", async () => {

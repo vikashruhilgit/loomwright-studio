@@ -593,10 +593,9 @@ export async function lanePage(store: Store, checkout: string, parentRunId: stri
   const noteSupport: OwnerNoteSupport = noteInstall === undefined ? { parked: false, working: false } : ownerNoteSupport(noteInstall);
   const sent = r.settled_at === null ? sentNotes(store, r) : new Map<string, never>();
   let notes = new Map((detail?.lanes ?? []).flatMap((l) => (l.notes === undefined ? [] : [[l.lane, l.notes] as const])));
-  // The run may read its lanes through an older install than the one that took the note: that one alone lists it.
-  if (notes.size === 0 && sent.size > 0 && noteSupport.working && noteInstall !== undefined && noteInstall !== install) {
-    const read = await run(laneScriptOf(noteInstall), ["lane-status", parentRunFileOf(r.parent_run_id), "--json"], { cwd: r.checkout, timeoutMs: 30_000 });
-    const listed = parseLaneStatusDetail(read.stdout)?.lanes;
+  if (notes.size === 0 && sent.size > 0 && noteSupport.working && noteInstall !== undefined) {
+    // The run may read its lanes through an older install than the one that took the note: that one alone lists it.
+    const listed = noteInstall === install ? detail?.lanes : parseLaneStatusDetail((await run(laneScriptOf(noteInstall), ["lane-status", parentRunFileOf(r.parent_run_id), "--json"], { cwd: r.checkout, timeoutMs: 30_000 })).stdout)?.lanes;
     // A read that failed is "can't tell" for a lane that was sent a note, never "no notes".
     notes = listed === undefined ? new Map([...sent.values()].map((n) => [n.lane, null] as const)) : new Map(listed.flatMap((l) => (l.notes === undefined ? [] : [[l.lane, l.notes] as const])));
   }
