@@ -373,7 +373,7 @@ describe("the groups", () => {
     mount(kernel(only([file(`${R}/a/41.md`, { facts: facts({ built_by: { number: 1258, title: "Fix it" } }) })])), {}, project([]));
     const row = await screen.findByTestId("lw-req-file");
     expect(row.getAttribute("data-built")).toBe("named");
-    expect(within(row).getByTestId("lw-req-built").textContent).toBe("PR 1258 is merged and says it builds this. Run /backlog --verify in Loomwright to be sure before you start it.");
+    expect(within(row).getByTestId("lw-req-built").textContent).toBe("PR 1258 is merged and says it builds this, so a run may find nothing left to do. Check it");
     expect(within(row).getByText("Looks already built")).toBeTruthy();
     expect(paths("lw-req-ready")).toHaveLength(1);
     expect(counts()[3]).toBe("Done and abandoned 0");

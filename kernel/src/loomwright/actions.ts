@@ -83,10 +83,12 @@ import { runLaunchOf } from "../automate/run-sessions.js";
 import { COORDINATOR_WAKE_UNLAUNCHED_EVENT, HOST_LAUNCHER, wakeBlock } from "./coordinator-wake.js";
 import { openLaneRuns } from "./lane-watch.js";
 import { requestWake } from "./wake-supervisor.js";
-import { JOIN_RETRY_DELAYS_MS, JOIN_TRIES, QUEUE_ADD_ACTION, QUEUE_ADD_TIMEOUT_MS, addVerdictOf, addedWords, joinPlanOf, ownerCommandOf, queueAddArgs, queueAddedResumed, queueItemsOf, retryWords, spentWords } from "./run-join.js";
+import { JOIN_RETRY_DELAYS_MS, JOIN_TRIES, QUEUE_ADD_ACTION, QUEUE_ADD_TIMEOUT_MS, addVerdictOf, addedWords, joinPlanOf, ownerCommandOf, queueAddArgs, queueAddedResumed, queueItemsOf, retryWords, runConfigOf, spentWords } from "./run-join.js";
 import { MAX_NOTIFICATION_BODY, MAX_NOTIFICATION_TITLE, recordNotification } from "../notifications/record.js";
 import type { JoinPlan, LiveRunRead } from "./run-join.js";
-import { readBacklogPlans } from "../automate/run-history.js";
+import { readBacklogPlans, readItemFacts } from "../automate/run-history.js";
+import { removePickedList, requirementsWords, writePickedList } from "../automate/picked-list.js";
+import { pickRefusal, pickedItems } from "./picked-items.js";
 import { metaReadOf } from "./meta-mirror.js";
 import { grantCardLines } from "./ai-routing-write.js";
 import type { RunStateRead } from "../automate/run-state.js";
@@ -104,6 +106,7 @@ import { studioClaimHolder } from "../sessions/kernel-env.js";
 import { cockpitBlockedScripts, neverAdmittedWhy, cockpitStartPolicy, startEffect } from "./action-policy.js";
 import type { CommandDeclaration } from "./action-policy.js";
 import { actJanitor, readJanitor, runJanitorScript } from "./attempt-leftovers.js";
+import { queuedRuns } from "../automate/run-queue.js";
 import { pageRunTarget, queuePageRun } from "./project-crew.js";
 import { approvedStepNote, heldCommandOf } from "./held-step-note.js";
 import { firstLine, hasParallelResolve, initCheck, parallelResolve, runScript } from "./lanes.js";
@@ -423,6 +426,8 @@ interface RunEnvelope {
    * `studio` CLI, never a kernel-started session's). Only such a start may join a live run; set by the kernel alone.
    */
   readonly owner_join?: true;
+  /** D194: the requirement files the owner ticked, in the order they run, for a page start that names items instead of a plan doc. */
+  readonly picked?: readonly string[];
 }
 
 function envelopeOf(json: string | null): RunEnvelope | undefined {
@@ -430,6 +435,7 @@ function envelopeOf(json: string | null): RunEnvelope | undefined {
   try {
     const v = JSON.parse(json) as Partial<RunEnvelope> | null;
     if (v === null || typeof v !== "object" || v.source !== COCKPIT_RUN_SOURCE || !Array.isArray(v.args) || typeof v.input !== "object" || v.input === null) return undefined;
+    if (v.picked !== undefined && (!Array.isArray(v.picked) || v.picked.some((i) => typeof i !== "string"))) return undefined;
     return v as RunEnvelope;
   } catch {
     return undefined;
@@ -543,6 +549,8 @@ export interface CockpitStartRequest {
    * the owner's `studio` CLI (never a kernel-started session's). A page `/automate` start with it may join a live run.
    */
   readonly ownerJoin?: boolean;
+  /** D194: the requirement files the owner ticked, in place of a plan doc, for the page `/automate` start only. Untrusted: `pickedItems` checks it. */
+  readonly items?: unknown;
 }
 
 /** What a start did. `done` settles when the run it started ends (immediately for a card, a refusal or a dedupe). */
@@ -693,6 +701,7 @@ function runRefusal(
   action: CockpitActionDef,
   args: readonly string[],
   selfRun?: number,
+  picked?: readonly string[],
   seenPlan?: (plan: Exclude<ReturnType<typeof pageRunPlan>, { readonly error: string }>) => void,
 ): { error: string; message: string } | undefined {
   if (killSwitchOf(deps)()) return { error: "kill_switch", message: "the kill switch is engaged; nothing starts until the owner releases it" };
@@ -701,7 +710,9 @@ function runRefusal(
   // lq2 (D56): a page `/automate` start is queued as the project's Manager's run (D55), never refused `run_live`; it
   // needs a Manager and a listed plan doc instead.
   if (isPageRunAction(action)) {
-    const plan = pageRunPlan(deps, target, args);
+    const unready = picked === undefined ? undefined : pickRefusal(deps.store, target.workspace, picked);
+    if (unready !== undefined) return unready;
+    const plan = pageRunPlan(deps, target, args, picked);
     if ("error" in plan) return plan;
     seenPlan?.(plan);
     return undefined;
@@ -719,6 +730,9 @@ export function isPageRunAction(action: CockpitActionDef): boolean {
 }
 
 /**
+ * D194: with `picked` (the requirements the owner ticked), `args` holds the flags alone, the items are the picked ones
+ * still to do, and `backlog` is null until a run is really queued (`queueRunOf` writes their list then).
+ *
  * A page start's plan (lq2): exactly `--backlog <path>`, the path one of the workspace's listed plan docs (a
  * `_BACKLOG*.md` under `.supervisor/requirements/`, as the Automate runs tab lists them). In branch mode that doc and
  * its requirements live on the meta branch; the same read the page uses accepts it, and `/automate` pulls them into
@@ -730,18 +744,29 @@ export function pageRunPlan(
   deps: Pick<CockpitActionDeps, "store" | "runAuthProviderId" | "parallelInitCheck" | "parallelResolve" | "hasParallelResolve">,
   target: CockpitTarget,
   args: readonly string[],
-): { readonly manager: string; readonly attribution: PageRunAttribution; readonly backlog: string; readonly title: string; readonly flags: RunFlags; readonly owner_flags: RunFlags; readonly items: readonly string[] } | { readonly error: string; readonly message: string } {
-  if (args.length < 2 || args[0] !== "--backlog") return { error: "invalid_input", message: "a page start of /automate is --backlog <a listed plan doc> [--limit N] [--parallel N] [--max-tokens T]; resume a paused run from its card" };
+  picked?: readonly string[],
+): { readonly manager: string; readonly attribution: PageRunAttribution; readonly backlog: string | null; readonly title: string; readonly flags: RunFlags; readonly owner_flags: RunFlags; readonly items: readonly string[] } | { readonly error: string; readonly message: string } {
+  if (picked === undefined && (args.length < 2 || args[0] !== "--backlog")) return { error: "invalid_input", message: "a page start of /automate is --backlog <a listed plan doc> [--limit N] [--parallel N] [--max-tokens T]; resume a paused run from its card" };
   // lq8 (D60): Loomwright's own flags, each at most once within its bounds; no Studio default (invariant 1).
-  const parsed = parseRunFlagArgs(args.slice(2));
+  const parsed = parseRunFlagArgs(picked === undefined ? args.slice(2) : args);
   if ("error" in parsed) return { error: "invalid_input", message: parsed.error };
   const ownerFlags = parsed.flags;
   let flags = ownerFlags;
   const ws = target.workspace.path;
-  const want = resolve(ws, args[1] as string);
   const meta = metaReadOf(deps.store.dataDir, { id: target.workspace.id, path: ws }).read;
-  const plan = readBacklogPlans(ws, [], meta).find((p) => p.kind === "plan" && resolve(ws, p.path) === want);
-  if (plan === undefined) return { error: "invalid_backlog", message: `${args[1] as string} is not one of this project's listed plan docs` };
+  let want: string | null = null;
+  let plan: { readonly title: string; readonly items: readonly { readonly path: string; readonly checked: boolean; readonly status?: string | null }[] } | undefined;
+  if (picked !== undefined) {
+    // D194: the ticked items in place of a plan doc, less any finished since: a try of the join comes back here later.
+    const facts = readItemFacts(ws, picked, meta);
+    const items = picked.map((path) => ({ path, checked: facts(path).run_check === "done", status: facts(path).status }));
+    if (openItemCount(items) === 0) return { error: "items_finished", message: "Every requirement you picked is finished now, so there is nothing to start." };
+    plan = { title: `${requirementsWords(openItemCount(items))} you picked`, items };
+  } else {
+    want = resolve(ws, args[1] as string);
+    plan = readBacklogPlans(ws, [], meta).find((p) => p.kind === "plan" && resolve(ws, p.path) === want);
+    if (plan === undefined) return { error: "invalid_backlog", message: `${args[1] as string} is not one of this project's listed plan docs` };
+  }
   const page = pageRunTarget(deps.store, target.workspace.id);
   if ("error" in page) return page;
   if (flags.parallel === PARALLEL_SEQUENTIAL && !(deps.hasParallelResolve ?? hasParallelResolve)(target.installPath)) {
@@ -776,6 +801,9 @@ export function pageRunPlan(
     const check = (deps.parallelInitCheck ?? initCheck)(target.installPath, ws, flags.parallel as number);
     if (!check.ok) return { error: "parallel_refused", message: `Loomwright refuses --parallel ${flags.parallel as number}: ${check.reason}` };
   }
+  // D194: "start a run of these" means all of these, so Loomwright's own default of 5 never leaves some behind unsaid. The
+  // page says the number before the start, and the owner's own Limit wins. Not an owner flag: a run that joins ignores it.
+  if (picked !== undefined && flags.limit === undefined) flags = { ...flags, limit: openItemCount(plan.items) };
   return { manager: page.manager, attribution: page.attribution, backlog: want, title: plan.title, flags, owner_flags: ownerFlags, items: startItemPaths(plan.items) };
 }
 
@@ -810,7 +838,7 @@ export function cockpitCardSummary(
   action: CockpitActionDef,
   project: string,
   args: readonly string[],
-  opts: { readonly plan?: { readonly title: string; readonly items: readonly string[] }; readonly ownerJoin?: boolean; readonly sends?: boolean } = {},
+  opts: { readonly plan?: { readonly title: string; readonly items: readonly string[] }; readonly ownerJoin?: boolean; readonly sends?: boolean; readonly picked?: boolean } = {},
 ): string {
   const changes = changesOf(action, project, args, opts.sends === true);
   if (isPageRunAction(action) && opts.plan !== undefined) {
@@ -818,18 +846,20 @@ export function cockpitCardSummary(
     const title = line(opts.plan.title).slice(0, 120) || "this plan";
     const join = opts.ownerJoin === true ? " If a run is already going here, the items join it when it can take them, or wait their turn behind it." : "";
     const outward = effectOfStart(action, args) === "outward" ? " It may push branches and open PRs; it never merges." : ` ${changes}`;
-    return `Start a run of ${title} (${n} ${n === 1 ? "item" : "items"}) in ${project}.${join}${outward}`;
+    const what = opts.picked === true ? title : `${title} (${n} ${n === 1 ? "item" : "items"})`;
+    return `Start a run of ${what} in ${project}.${join}${outward}`;
   }
   return `Run Loomwright's ${action.name} in ${project}. ${changes}`;
 }
 
 /** The card's text: project, action, args, effect class and what it changes. */
-function cardDisplay(action: CockpitActionDef, project: string, args: readonly string[], ids: readonly string[], sends = false): string {
+function cardDisplay(action: CockpitActionDef, project: string, args: readonly string[], ids: readonly string[], sends = false, picked: readonly string[] = []): string {
   return [
     `Project: ${project}`,
     `Action: ${action.kind === "command" ? `Loomwright command ${action.name}` : `Loomwright action ${action.name}`}`,
     `Args: ${args.length === 0 ? "none" : args.join(" ")}`,
     ...(ids.length === 0 ? [] : [`Rows: ${ids.join(", ")}`]),
+    ...(picked.length === 0 ? [] : ["Requirements:", ...picked.map((i) => `- ${i}`)]),
     `Effect: ${effectOfStart(action, args)}${action.effect === null && effectOfStart(action, args) === "outward" ? " (not declared, so the strongest)" : ""}`,
     `What it changes: ${changesOf(action, project, args, sends)}`,
   ].join("\n");
@@ -902,6 +932,14 @@ export async function startCockpitAction(deps: CockpitActionDeps, req: CockpitSt
   const words = wordsOf(action, req, signalArgs);
   if (typeof words === "string") return refusal("invalid_input", words);
 
+  let picked: readonly string[] | undefined;
+  if (req.items !== undefined) {
+    if (!isPageRunAction(action) || req.startedBy !== "owner") return refusal("invalid_input", "only the owner's own start of a run names the requirements to run");
+    const checked = pickedItems(req.items);
+    if (typeof checked === "string") return refusal("invalid_input", checked);
+    picked = checked;
+  }
+
   const project = projectOf(target.workspace.path);
   // Each command start is checked against its own derived policy (lc-5): a start that needs a script the safety kernel
   // never admits answers a Manual step instead of starting a session that would be denied that script.
@@ -933,6 +971,7 @@ export async function startCockpitAction(deps: CockpitActionDeps, req: CockpitSt
     input: { ...words.input },
     ...(req.startedBy === "signal" && req.signal !== undefined ? { signal: { id: req.signal.id, fingerprint: req.signal.fingerprint } } : {}),
     ...(req.ownerJoin === true && req.startedBy === "owner" && isPageRunAction(action) ? { owner_join: true as const } : {}),
+    ...(picked === undefined ? {} : { picked }),
   };
   const at = deps.now().toISOString();
   const store = deps.store;
@@ -955,7 +994,7 @@ export async function startCockpitAction(deps: CockpitActionDeps, req: CockpitSt
   type Opened = { kind: "refused"; row: LoomwrightActionRunRow; error: string; message: string } | { kind: "card"; row: LoomwrightActionRunRow } | { kind: "run"; id: number };
   const opened = store.transaction((): Opened => {
     let plan: { readonly title: string; readonly items: readonly string[] } | undefined;
-    const refused = runRefusal(deps, target, action, words.args, undefined, (p) => (plan = p));
+    const refused = runRefusal(deps, target, action, words.args, undefined, picked, (p) => (plan = p));
     if (refused !== undefined) {
       const id = insertRun(store, { workspaceId: target.workspace.id, action: action.name, envelope, startedBy: req.startedBy, mode, status: "refused", outcome: `${refused.error}: ${refused.message}`, at, finished: true });
       return { kind: "refused", row: getCockpitRun(store, id) as LoomwrightActionRunRow, ...refused };
@@ -967,6 +1006,7 @@ export async function startCockpitAction(deps: CockpitActionDeps, req: CockpitSt
         ...(plan === undefined ? {} : { plan }),
         ownerJoin: envelope.owner_join === true,
         sends: held !== null,
+        picked: picked !== undefined,
       });
       const approval = requestApproval(
         store,
@@ -984,12 +1024,13 @@ export async function startCockpitAction(deps: CockpitActionDeps, req: CockpitSt
             kind: action.kind,
             args: words.args,
             rows: words.ids,
+            ...(picked === undefined ? {} : { items: picked }),
             effect: effectOfStart(action, words.args),
             changes: changesOf(action, project, words.args, held !== null),
             ...(held === null ? {} : { sends: held }),
           },
           source: "tool",
-          display: [...(held ?? []), cardDisplay(action, project, words.args, words.ids, held !== null)].join(held === null ? "" : "\n\n"),
+          display: [...(held ?? []), cardDisplay(action, project, words.args, words.ids, held !== null, picked)].join(held === null ? "" : "\n\n"),
         },
         deps.now(),
       );
@@ -1038,7 +1079,7 @@ export async function settleCockpitApproval(deps: CockpitActionDeps, runId: numb
   const envelope = envelopeOf(row.args);
   if (action === undefined || envelope === undefined || envelope.kind !== action.kind) return close("inert", "action_unknown: the installed Loomwright no longer lists this action; nothing ran");
   const claimed = store.transaction((): { error: string; message: string } | "claimed" | "gone" => {
-    const refused = runRefusal(deps, target, action, envelope.args, runId);
+    const refused = runRefusal(deps, target, action, envelope.args, runId, envelope.picked);
     if (refused !== undefined) return refused;
     const changed = store.prepare("UPDATE loomwright_action_runs SET status = 'running' WHERE id = ? AND status = 'awaiting_approval'").run(runId).changes;
     return changed === 1 ? "claimed" : "gone";
@@ -1342,7 +1383,27 @@ const SESSION_OUTCOME: Partial<Record<SessionStatus, string>> = { stopped: "the 
  * (the Manager or the plan doc may have changed since an Ask card was shown).
  */
 function queuePage(deps: CockpitActionDeps, target: CockpitTarget, id: number, plan: PagePlan, why?: string): LoomwrightActionRunRow {
-  return finish(deps, id, "done", queuedOutcome(queuePageRun(deps.store, target.workspace.id, plan.manager, plan.attribution, plan.backlog, deps.now(), plan.flags), plan.manager, why));
+  const queued = queueRunOf(deps, target, plan);
+  return "error" in queued ? finish(deps, id, "failed", queued.error) : finish(deps, id, "done", queuedOutcome(queued.id, plan.manager, why));
+}
+
+/** Queue `plan`'s run. D194: a run of picked items has no plan doc yet, so their list is written first (`picked-list.ts`). */
+function queueRunOf(deps: CockpitActionDeps, target: CockpitTarget, plan: PagePlan): { readonly id: number } | { readonly error: string } {
+  const at = deps.now();
+  let backlog = plan.backlog;
+  if (backlog === null) {
+    try {
+      backlog = writePickedList(target.workspace.path, plan.items, at);
+    } catch (err) {
+      return { error: `items_not_written: Studio couldn't write the list of picked requirements (${firstLine(errorMessage(err))}), so nothing started` };
+    }
+  }
+  try {
+    return { id: queuePageRun(deps.store, target.workspace.id, plan.manager, plan.attribution, backlog, at, plan.flags) };
+  } catch (err) {
+    if (plan.backlog === null) removePickedList(target.workspace.path, backlog);
+    throw err;
+  }
 }
 
 /** A page start's plan, as `pageRunPlan` answers it when it can start. */
@@ -1365,7 +1426,7 @@ interface JoinRead {
 }
 
 /** D170: decide whether this start joins the checkout's live run, from what the kernel reads now (`joinPlanOf`). */
-function readJoin(deps: CockpitActionDeps, target: CockpitTarget, envelope: RunEnvelope, plan: PagePlan): JoinRead {
+function readJoin(deps: CockpitActionDeps, target: CockpitTarget, envelope: Pick<RunEnvelope, "owner_join">, plan: Pick<PagePlan, "manager" | "owner_flags" | "items">): JoinRead {
   const ws = target.workspace.path;
   const read = (deps.readRunState ?? ((c: string) => readActiveRunState(deps.store, c)))(ws);
   // An unreadable run state is no live run to join: the start is queued and the queue's own launch reads it again (D55).
@@ -1394,7 +1455,7 @@ function readJoin(deps: CockpitActionDeps, target: CockpitTarget, envelope: RunE
  * (`joinRetriesDue`). Synchronous unless the add runs, so a start with nothing live answers `done` at once, as before.
  */
 function startPageRun(deps: CockpitActionDeps, target: CockpitTarget, id: number, envelope: RunEnvelope): Promise<LoomwrightActionRunRow> {
-  const plan = pageRunPlan(deps, target, envelope.args);
+  const plan = pageRunPlan(deps, target, envelope.args, envelope.picked);
   if ("error" in plan) return Promise.resolve(finish(deps, id, "failed", `${plan.error}: ${plan.message}`));
   const { decided, running_run, action } = readJoin(deps, target, envelope, plan);
   const ref = { sessionId: null, taskId: null };
@@ -1408,6 +1469,30 @@ function startPageRun(deps: CockpitActionDeps, target: CockpitTarget, id: number
     return Promise.resolve(queuePage(deps, target, id, plan, decided.reason));
   }
   return joinLiveRun(deps, target, id, envelope, plan, decided, action as CockpitActionDef);
+}
+
+/** D194: what the owner's start would do now, before any item is ticked: join the running run, or queue one of its own. */
+export type StartOutlook =
+  | { readonly how: "new"; readonly run_id: null; readonly limit: null; readonly room: null; readonly why: null }
+  /** The running run can't take items (`why`), so a new run waits behind it. */
+  | { readonly how: "wait"; readonly run_id: string | null; readonly limit: null; readonly room: null; readonly why: string }
+  /** `room`: how many more items the run's own limit leaves; null when it has none. */
+  | { readonly how: "join"; readonly run_id: string; readonly limit: number | null; readonly room: number | null; readonly why: null };
+
+/** A stand-in no run's Queue holds, so the outlook asks "would an item be taken?" by the join's own rule. */
+const ANY_ITEM = "(any item)";
+
+/** `StartOutlook` for `target`, decided by the same rule as the start itself (`joinPlanOf`). Reads only. */
+export function startOutlook(deps: CockpitActionDeps, target: CockpitTarget): StartOutlook {
+  const fresh: StartOutlook = { how: "new", run_id: null, limit: null, room: null, why: null };
+  const page = pageRunTarget(deps.store, target.workspace.id);
+  if ("error" in page) return fresh;
+  const { decided, running_run } = readJoin(deps, target, { owner_join: true }, { manager: page.manager, owner_flags: {}, items: [ANY_ITEM] });
+  if (decided.kind === "fallback") return { how: "wait", run_id: running_run, limit: null, room: null, why: decided.reason };
+  if (decided.kind !== "join") return fresh;
+  const text = boundedRunFile(join(target.workspace.path, ".supervisor", "automate", `${decided.run_id}.md`)) ?? "";
+  const { limit } = runConfigOf(text);
+  return { how: "join", run_id: decided.run_id, limit, room: limit === null ? null : Math.max(0, limit - queueItemsOf(text).size), why: null };
 }
 
 /** The live run the join reads: its run file's text and the coordinator Studio linked it to. `undefined`: unreadable. */
@@ -1458,7 +1543,7 @@ async function tryJoin(deps: CockpitActionDeps, target: CockpitTarget, id: numbe
   const script = scriptPathOf(target.installPath, action.script as string);
   if (script === undefined) return refused("Studio couldn't find this Loomwright's add script, so the new run waits its turn.");
   const runfile = join(ws, ".supervisor", "automate", `${decided.run_id}.md`);
-  const args = queueAddArgs(action.args_template, { runfile, items: decided.items, owner_command: ownerCommandOf(envelope.args) });
+  const args = queueAddArgs(action.args_template, { runfile, items: decided.items, owner_command: ownerCommandOf(envelope.picked === undefined ? envelope.args : ["(requirements picked in Studio)", ...envelope.args]) });
   if (args === undefined) return refused("This Loomwright's add takes an input Studio doesn't fill yet, so the new run waits its turn.");
   let env: NodeJS.ProcessEnv;
   try {
@@ -1506,7 +1591,12 @@ async function joinLiveRun(deps: CockpitActionDeps, target: CockpitTarget, id: n
   }
   const now = deps.now();
   const next = new Date(now.getTime() + (JOIN_RETRY_DELAYS_MS[0] as number));
-  const queueId = queuePageRun(deps.store, target.workspace.id, plan.manager, plan.attribution, plan.backlog, now, plan.flags);
+  const queued = queueRunOf(deps, target, plan);
+  if ("error" in queued) {
+    record({ joined: false, reason: tried.reason, ...tried.record });
+    return finish(deps, id, "failed", queued.error);
+  }
+  const queueId = queued.id;
   const reason = retryWords(tried.reason, decided.run_id, 2, next);
   record({ joined: false, reason, ...tried.record, retry: "pending", attempt: 1, queue_id: queueId, next_at: next.toISOString() });
   return finish(deps, id, "done", queuedOutcome(queueId, plan.manager, reason));
@@ -1629,7 +1719,7 @@ async function retryJoin(deps: CockpitActionDeps, p: PendingJoin): Promise<void>
   };
   const pending = (): boolean => store.prepare<[number], string>("SELECT status FROM event_queue WHERE id = ?").pluck().get(p.queue_id) === "pending";
   const target = deps.targetOf(run.workspace_id);
-  const plan = "error" in target ? target : pageRunPlan(deps, target, envelope.args);
+  const plan = "error" in target ? target : pageRunPlan(deps, target, envelope.args, envelope.picked);
   const manager = "error" in plan ? null : plan.manager;
   // The try's record and outcome commit together (with a dequeue, `settleWith`'s `first`); the notice is told after,
   // outside that commit, so a notice that fails can never undo the try: the try state always advances.
@@ -1662,15 +1752,19 @@ async function retryJoin(deps: CockpitActionDeps, p: PendingJoin): Promise<void>
   }
   const { decided, running_run, action } = readJoin(deps, target, envelope, plan);
   const joined = (words: string, prefix: "added" | "already", runId: string, extra: Record<string, unknown>): void => {
+    const list = queuedRuns(store).find((q) => q.queue_id === p.queue_id)?.backlog ?? null;
     // Taken off the queue only while it still waits: a run that started meanwhile is never marked done. The dequeue,
     // the record and the outcome commit as one; only the notice is told after.
+    let off = 0;
     const dequeue = (): Record<string, unknown> => {
       const at = deps.now().toISOString();
-      const off = store.prepare("UPDATE event_queue SET status = 'done', done_at = ?, last_error = ? WHERE id = ? AND status = 'pending'").run(at, JOINED_LIVE_RUN, p.queue_id).changes;
+      off = store.prepare("UPDATE event_queue SET status = 'done', done_at = ?, last_error = ? WHERE id = ? AND status = 'pending'").run(at, JOINED_LIVE_RUN, p.queue_id).changes;
       if (off === 1) appendEvent(store, "automate_run_dequeued", { sessionId: null, taskId: null }, { queue_id: p.queue_id, reason: JOINED_LIVE_RUN, agent: plan.manager, kind: "backlog", checkout: target.workspace.path }, at);
       return { joined: prefix === "added", dequeued: off === 1 };
     };
     settleWith(dequeue, "joined", `${prefix}: ${words}`, `Your items joined the running run ${runId}`, words, extra);
+    // D194: the items are the running run's now, so nothing runs their own list. Kept if the queued run started meanwhile.
+    if (off === 1) removePickedList(target.workspace.path, list);
   };
   if (decided.kind === "none") {
     const why = "The running run ended before Studio could add these items, so this run starts on its own.";
