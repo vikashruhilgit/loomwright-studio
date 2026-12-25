@@ -1435,6 +1435,7 @@ describe("kernel-applied actions: the owner's once on a held kernel action is ap
       "mcp__kernel__kernel_memory_propose",
       "mcp__kernel__kernel_skill_propose",
       "mcp__kernel__kernel_health_propose",
+      "mcp__kernel__kernel_access_request",
     ]);
     for (const tool of KERNEL_APPLIED_ACTIONS) expect(ALWAYS_HELD_TOOLS).toContain(tool);
   });

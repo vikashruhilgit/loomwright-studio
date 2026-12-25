@@ -20,11 +20,12 @@
 import type { FeatureContribution } from "../features/contribution.js";
 import { capabilitiesTool } from "./capabilities.js";
 import { actionTool, stateTool } from "./cockpit-tools.js";
+import { liveWorkTool } from "./live-work.js";
 import { versionWatchDueWork } from "./version-note.js";
 
 export const loomwrightContribution: FeatureContribution = Object.freeze({
   name: "loomwright",
-  tools: Object.freeze([capabilitiesTool, stateTool, actionTool]),
+  tools: Object.freeze([capabilitiesTool, stateTool, actionTool, liveWorkTool]),
   dueWork: Object.freeze([versionWatchDueWork]),
 });
 

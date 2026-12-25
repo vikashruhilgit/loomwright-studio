@@ -2095,6 +2095,37 @@ describe("a lane question's card (S5, item 11) is answered on the Approvals scre
   });
 });
 
+describe("D217: Wright's access card", () => {
+  const access = (display: string | undefined): Approval =>
+    approval(12, {
+      action: "kernel_access_request",
+      payload: { source: "rail", tool: "mcp__kernel__kernel_access_request", input: { access: "live_work", idempotency_key: "k1" } },
+      ...(display === undefined ? {} : { display }),
+      choices: [{ label: "Allow", decision: "once" }, { label: "Not now", decision: "deny" }],
+    });
+
+  it("says what Wright could and couldn't do, once, with Allow and Not now", async () => {
+    await mount({ approvals: [access("Let Wright see live work\nWright could: look at runs.\nWright still couldn't: merge or spend.\nYou can take this back in Settings, under Kernel.")] });
+    const card = screen.getByTestId("access-card");
+    expect([...card.querySelectorAll("dt")].map((d) => d.textContent)).toEqual(["Wright could", "Wright still couldn't"]);
+    expect([...card.querySelectorAll("dd")].map((d) => d.textContent)).toEqual(["look at runs.", "merge or spend."]);
+    expect(card.textContent).toContain("You can take this back in Settings, under Kernel.");
+    const detail = screen.getByTestId("approval-detail");
+    expect(screen.getByTestId("approval-action").textContent).toBe("Let Wright see live work");
+    // The exact lines and payload fold under Details, as on a cockpit card.
+    expect((within(detail).getByTestId("approval-details") as HTMLDetailsElement).open).toBe(false);
+    expect(within(detail).getByRole("button", { name: /^Allow/ }).textContent).toBe("AllowA");
+    expect(within(detail).getByRole("button", { name: /^Not now/ })).toBeTruthy();
+    expect(within(detail).queryByRole("button", { name: /Always|Deny/ })).toBeNull();
+  });
+
+  it("without the kernel's words it falls back to the plain card, never an empty one", async () => {
+    await mount({ approvals: [access(undefined)] });
+    expect(screen.queryByTestId("access-card")).toBeNull();
+    expect(screen.getByTestId("approval-action").textContent).toBe("kernel_access_request");
+  });
+});
+
 describe("D107: a kernel-held card's own answers", () => {
   // Card 202 (2026-12-16): "sign in to Claude again in Terminal, then Retry" over Allow once / Always (disabled) / Deny.
   const LOGIN_CHOICES = [{ label: "Retry", decision: "once" }, { label: "Leave it", decision: "deny" }] as const;

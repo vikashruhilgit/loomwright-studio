@@ -156,7 +156,7 @@ describe("kernel_memory_propose: the tool and its closed sets", () => {
     expect(held).toHaveLength(32);
     expect(held.at(-1)).toBe(FULL);
     // D52 appended the skill proposal after it, and lc-4 the two cockpit tools: all reach an unedited 31-tool list.
-    expect(proposedToolsMissing(before)).toEqual([FULL, "mcp__kernel__kernel_skill_propose", "mcp__kernel__kernel_loomwright_state", "mcp__kernel__kernel_loomwright_action"]);
+    expect(proposedToolsMissing(before)).toEqual([FULL, "mcp__kernel__kernel_skill_propose", "mcp__kernel__kernel_loomwright_state", "mcp__kernel__kernel_loomwright_action", "mcp__kernel__kernel_access_request"]);
   });
 });
 
