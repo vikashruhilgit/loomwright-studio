@@ -321,6 +321,16 @@ describe("D77 build 3: Telegram", () => {
     result: { ok: true, status: 200, body: { telegram: {}, pairing: { code: CODE, link, expires_at: expires } } },
   });
 
+  it("allows exactly Google's page for the owner's own key and the page that lists an account's connections (D212)", () => {
+    const key = "https://console.cloud.google.com/auth/overview/personal?apis=ws,wsmcp,tasksmcp&clientType=desktop&isAgent=true";
+    for (const url of [key, "https://myaccount.google.com/connections"]) {
+      expect(isAllowedExternal(url, PORT)).toBe(true);
+      for (const off of [`${url}#x`, `${url}&x=1`, url.replace("https:", "http:"), url.replace(".com/", ".com.example.test/")]) expect(isAllowedExternal(off, PORT), off).toBe(false);
+    }
+    expect(isAllowedExternal("https://console.cloud.google.com/auth/overview/personal", PORT)).toBe(false);
+    expect(isAllowedExternal("https://myaccount.google.com/", PORT)).toBe(false);
+  });
+
   it("allows exactly BotFather's page", () => {
     expect(isAllowedExternal("https://t.me/BotFather", PORT)).toBe(true);
     for (const off of ["https://t.me/botfather", "https://t.me/BotFather?start=x", "http://t.me/BotFather", "https://t.me/BotFather/", "https://t.me/someone_else"]) {

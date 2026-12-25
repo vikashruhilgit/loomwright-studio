@@ -50,7 +50,7 @@ export const LockGlyph = () => (
     <path d="M8 11V7a4 4 0 0 1 8 0v4" />
   </Glyph>
 );
-const BoxGlyph = () => (
+export const BoxGlyph = () => (
   <Glyph>
     <rect x="4" y="4" width="16" height="16" rx="3" />
   </Glyph>
@@ -63,9 +63,10 @@ export const ClockGlyph = () => (
 );
 
 /** The panes a service has a mark for. The marks beside GitHub's are Studio's own line drawings, not the services' logos. */
-export type ServiceId = "github" | "slack" | "clickup" | "jira" | "telegram";
+export type ServiceId = "github" | "gmail" | "slack" | "clickup" | "jira" | "telegram";
 
 const MARKS: Readonly<Record<Exclude<ServiceId, "github">, ReactNode>> = {
+  gmail: <path d="M3 19V6l9 7 9-7v13M3 19h4V9.5M21 19h-4V9.5" />,
   slack: <path d="M9 3 7 21M17 3l-2 18M4 9h17M3 15h17" />,
   clickup: <path d="m5 11 7-6 7 6M5 16c4 5 10 5 14 0" />,
   jira: <path d="M12 3l9 9-9 9-9-9zM12 9.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z" />,
@@ -78,6 +79,16 @@ export function ServiceTile({ service, size }: { readonly service: ServiceId; re
     <span className="integrations-tile" data-size={size} aria-hidden="true">
       {service === "github" ? <GitHubMark /> : <Glyph>{MARKS[service]}</Glyph>}
     </span>
+  );
+}
+
+/** One line of what to know before connecting. */
+export function ConnectFact({ glyph, children }: { readonly glyph: ReactNode; readonly children: ReactNode }) {
+  return (
+    <li>
+      {glyph}
+      <span>{children}</span>
+    </li>
   );
 }
 

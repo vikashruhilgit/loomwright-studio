@@ -1,4 +1,4 @@
-// Slack, ClickUp and Jira: one pane for one kind (`docs/design/mockups/integrations-redesign.html`, D205): not connected
+// Gmail, Slack, ClickUp and Jira: one pane for one kind (`docs/design/mockups/integrations-redesign.html`, D205): not connected
 // (what it gives, what to know, Connect), connecting (the wait, with the window's close time, and Cancel), connected (who can
 // use it, what they would see, and the tick boxes of `./ticks.tsx`), signed out (the ticks kept and locked, with Reconnect),
 // refused (each ending with its own copy), and Disconnect behind a confirm. Names, addresses and the Keychain item are under
@@ -11,15 +11,19 @@
 // `GET /connectors` re-read that shows the row `connected`; nothing here marks a connection locally. The kernel's window is
 // single (`connect_in_progress`), so one `useMcpConnect` lives in the screen and survives switching between the panes.
 //
+// Gmail (D212) differs in three places: its first connect is the numbered steps of `./GmailSetup.tsx`, its pane names the
+// mailbox, and a sign-in as another mailbox stops and asks, because the ticks were given for the first one.
+//
 // Every string from the kernel or the vendor (the workspace address, tool names, a refusal's code and `message`) is untrusted
 // data: a React text child, never markup.
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
-import type { EventFrame, McpCapability, McpConnection, McpConnectionKind, RosterEntry, StudioBridge, TruncatedEventFrame } from "../../api/contract";
+import type { EventFrame, McpCapability, McpConnectBody, McpConnection, McpConnectionKind, RosterEntry, StudioBridge, TruncatedEventFrame } from "../../api/contract";
 import { Button } from "../../components/Button/Button";
 import { Dialog } from "../../components/Dialog/Dialog";
 import { capabilityState } from "../team/Connectors";
 import { orderRoster } from "../team/model";
 import { cancelMcp, connectMcp, disconnectMcp, openExternalUrl } from "./actions";
+import { GmailStart, GmailSteps, useGmailSetup } from "./GmailSetup";
 import { MAX_TIMER_MS, closesAtText, msUntil } from "./app-setup";
 import {
   INTEGRATIONS_TEST_IDS as IDS,
@@ -37,7 +41,7 @@ import {
   peopleText,
   replyText,
 } from "./model";
-import { CheckGlyph, ChevronGlyph, ConnectFacts, ExternalGlyph, EyeGlyph, ServiceTile, WarnGlyph } from "./parts";
+import { CheckGlyph, ChevronGlyph, ConnectFacts, ExternalGlyph, ExternalLink, EyeGlyph, ServiceTile, WarnGlyph } from "./parts";
 import { SavedToast } from "./saves";
 import { TickBoxes, type Ticks, useTicks } from "./ticks";
 import "./integrations.css";
@@ -59,8 +63,11 @@ export interface McpAttempt {
 export interface McpController {
   /** The attempt in progress or just ended; `undefined` when there is none. */
   readonly attempt: McpAttempt | undefined;
-  /** Press Connect for `kind`: one connect call, then the vendor's page. Does nothing while an attempt runs or the kind is connected. */
-  readonly connect: (kind: McpConnectionKind) => void;
+  /**
+   * Press Connect for `kind`: one connect call, then the vendor's page. Does nothing while an attempt runs or the kind is
+   * connected. `client` is the owner's own, just typed (D212); it is passed on and never kept here.
+   */
+  readonly connect: (kind: McpConnectionKind, client?: McpConnectBody) => void;
   /** Cancel the attempt: one `…/connect/cancel` call once a window is open. */
   readonly cancel: () => void;
   /** "Open <vendor> again": the same `authorize_url`, with no second connect call. */
@@ -125,7 +132,7 @@ export function useMcpConnect(api: StudioBridge, events: readonly (EventFrame | 
   );
 
   const connect = useCallback(
-    (kind: McpConnectionKind) => {
+    (kind: McpConnectionKind, client?: McpConnectBody) => {
       if (inProgress(attemptRef.current)) return;
       if (mcpStateOf(mcpRowOf(rowsRef.current, kind)) === "connected") return;
       const run: Run = { kind, opened: false, cancelWanted: false, cancelSent: false, abandoned: false, url: undefined };
@@ -133,7 +140,7 @@ export function useMcpConnect(api: StudioBridge, events: readonly (EventFrame | 
       seen.current = newestId(eventsRef.current);
       setAttempt({ kind, phase: { kind: "starting" } });
       void (async () => {
-        const reply = await connectMcp(api, kind);
+        const reply = await connectMcp(api, kind, client);
         if (reply.kind === "ok") run.opened = true;
         // Cancelled (or the screen went away) while the call was out: the window that just opened is closed again, and nothing is opened.
         if (run.cancelWanted || run.abandoned) {
@@ -283,6 +290,7 @@ interface ConnectedProps {
 /** The connected pane under its head: who can use it, what they would see, the boxes, then the folded names. */
 function Connected({ api, kind, row, expired, offline, roster, rosterError }: ConnectedProps) {
   const { name, sees } = MCP_VENDORS[kind];
+  const gmail = kind === "gmail";
   const ticks = useTicks(api, kind);
   const { failure, saved } = ticks;
   const crew = roster === undefined ? undefined : orderRoster(roster);
@@ -324,7 +332,9 @@ function Connected({ api, kind, row, expired, offline, roster, rosterError }: Co
         <div className="integrations-inband" data-tone="neutral" data-testid={IDS.mcpSees}>
           <EyeGlyph />
           <span>
-            {readers.all.length === 0 && readers.some.length === 0 ? (
+            {gmail ? (
+              <MailboxReaders readers={[...readers.all, ...readers.some]} total={crew?.length ?? 0} />
+            ) : readers.all.length === 0 && readers.some.length === 0 ? (
               `${name} treats whoever you tick as you. The boxes that read or search show them everything your account can see, ${sees}.`
             ) : (
               <>
@@ -362,6 +372,7 @@ function Connected({ api, kind, row, expired, offline, roster, rosterError }: Co
       ) : (
         <TickBoxes kind={kind} crew={crew} capabilities={capabilities} ticks={ticks} locked={locked} />
       )}
+      {gmail && !expired && readers !== undefined ? <OpenAccessNote readers={[...readers.all, ...readers.some]} total={crew?.length ?? 0} /> : null}
       {partly.length === 0 ? null : (
         <p className="integrations-cap integrations-flush" data-testid={IDS.mcpPartly}>
           {`${partly.map(({ agent, capability }) => `${agent.display_name} has only part of “${capability.label}”.`).join(" ")} Click the box once to give all of it, twice to take it away. Details lists the parts.`}
@@ -390,12 +401,20 @@ function Connected({ api, kind, row, expired, offline, roster, rosterError }: Co
             Details
           </summary>
           <dl className="integrations-kv">
-            <dt>Signed in as</dt>
-            <dd>{`You, through ${name}'s own sign-in page`}</dd>
+            <dt>{gmail ? "Mailbox" : "Signed in as"}</dt>
+            <dd>{gmail ? (row.account_address ?? "unknown") : `You, through ${name}'s own sign-in page`}</dd>
             <dt>Sign-in</dt>
             <dd>
               {expired ? "Ended. " : "Renews by itself. "}Kept in this Mac&apos;s Keychain as <span className="integrations-mono">{mcpKeychainItem(kind)}</span> and never shown.
             </dd>
+            {gmail ? (
+              <>
+                <dt>Google allows Studio to</dt>
+                <dd>Read email and manage drafts</dd>
+                <dt>Studio never</dt>
+                <dd>Sends, deletes or forwards email, or changes filters and settings</dd>
+              </>
+            ) : null}
             <dt>Address</dt>
             <dd>
               <span className="integrations-mono" data-testid={IDS.mcpWorkspace}>
@@ -432,6 +451,32 @@ function Connected({ api, kind, row, expired, offline, roster, rosterError }: Co
   );
 }
 
+/** Who reads the mailbox (D212): the owner's own words for it, since "what your account can see" undersells a mailbox. */
+function MailboxReaders({ readers, total }: { readonly readers: readonly RosterEntry[]; readonly total: number }) {
+  if (readers.length === 0) return <>The first box shows a member everything in this mailbox, including password resets and private mail.</>;
+  return (
+    <>
+      <b>{`${peopleText(readers, total)} can read everything in this mailbox,`}</b> including password resets and private mail. What an email says is treated as information, never as an instruction.
+    </>
+  );
+}
+
+/** Said beside the ticks for a member who reads email and also has a way out no card guards: a hostile email could use it. */
+function OpenAccessNote({ readers, total }: { readonly readers: readonly RosterEntry[]; readonly total: number }) {
+  const open = readers.filter((agent) => (agent.open_access ?? []).length > 0);
+  if (open.length === 0) return null;
+  const ways = new Set(open.flatMap((agent) => agent.open_access ?? []));
+  const what = [ways.has("web") ? "use the web" : "", ways.has("commands") ? "run commands" : ""].filter((way) => way !== "").join(" or ");
+  return (
+    <div className="integrations-inband" data-tone="attention" data-testid={IDS.gmailOpenAccess}>
+      <WarnGlyph />
+      <span>
+        <b>{`${peopleText(open, total)} can read email and can also ${what} without asking you.`}</b> An email written to trick them could get private text passed on that way. Studio lowers that risk but can&apos;t remove it.
+      </span>
+    </div>
+  );
+}
+
 /** `agent`'s grants with `kind` as the boxes show it; an unknown one stays unknown. */
 function withHeld(agent: RosterEntry, kind: McpConnectionKind, held: readonly string[] | undefined): RosterEntry["connector_grants"] {
   return held === undefined ? agent.connector_grants : { ...agent.connector_grants, [kind]: held };
@@ -463,7 +508,7 @@ function Wait({ kind, phase, controller }: { readonly kind: McpConnectionKind; r
     <section className="integrations-sec" data-testid={IDS.mcpWait} data-phase={phase.kind} data-expires-at={phase.kind === "waiting" ? phase.expiresAt : undefined}>
       <ServiceTile service={kind} size="big" />
       <h2 className="integrations-title">Finish in your browser</h2>
-      <p>{`${vendor}'s own page is open there. Allow “${app}”, then come back. Studio never sees your password.`}</p>
+      <p>{`${vendor}'s own page is open there. ${kind === "gmail" ? "Choose the same mailbox and allow Studio" : `Allow “${app}”`}, then come back. Studio never sees your password.`}</p>
       <ul className="integrations-box" aria-label="Consent steps">
         <li>
           <span className="integrations-dot" data-state={phase.kind === "starting" ? "working" : "ok"} aria-hidden="true" />
@@ -503,8 +548,8 @@ function Wait({ kind, phase, controller }: { readonly kind: McpConnectionKind; r
   );
 }
 
-function Refused({ kind, refusal, message, controller, offline }: { readonly kind: McpConnectionKind; readonly refusal: McpRefusal; readonly message: string | undefined; readonly controller: McpController; readonly offline: boolean }) {
-  const copy = mcpRefusalCopy(kind, refusal);
+function Refused({ kind, refusal, message, missing, controller, offline }: { readonly kind: McpConnectionKind; readonly refusal: McpRefusal; readonly message: string | undefined; readonly missing: readonly string[] | undefined; readonly controller: McpController; readonly offline: boolean }) {
+  const copy = mcpRefusalCopy(kind, refusal, missing);
   const unavailable = refusal.kind === "code" && refusal.code === "client_unavailable";
   return (
     <section className="integrations-sec" data-testid={IDS.mcpRefused} data-refusal={refusal.kind === "code" ? refusal.code : refusal.kind}>
@@ -544,13 +589,24 @@ export function McpConnect({ api, kind, row, hasData, phase, offline, controller
   const busyElsewhere = controller.attempt !== undefined && controller.attempt.kind !== kind && (controller.attempt.phase.kind === "starting" || controller.attempt.phase.kind === "waiting");
   const [confirming, setConfirming] = useState(false);
   const [notice, setNotice] = useState<string | undefined>(undefined);
+  /** The service was not told to end the sign-in: the owner can do it on its page. */
+  const [untold, setUntold] = useState(false);
   const disconnecting = useRef(false);
+  const setup = useGmailSetup(kind === "gmail" ? attempt : undefined);
+  // The mailbox the ticks were given for. A row that lost its sign-in keeps it, so Disconnect stays possible then.
+  const mailbox = row?.account_address ?? undefined;
+  // Connected: the steps are over, so a later setup starts from the first one.
+  const { reset: resetSteps } = setup;
+  const connected = kind === "gmail" && state === "connected";
+  useEffect(() => {
+    if (connected) resetSteps();
+  }, [connected, resetSteps]);
   useEscape(confirming, () => setConfirming(false));
 
   // The row went away while the confirm was open (disconnected elsewhere): there is nothing left to confirm.
   useEffect(() => {
-    if (confirming && state === "none") setConfirming(false);
-  }, [confirming, state]);
+    if (confirming && state === "none" && mailbox === undefined) setConfirming(false);
+  }, [confirming, state, mailbox]);
 
   const confirmDisconnect = async () => {
     if (disconnecting.current) return;
@@ -561,6 +617,9 @@ export function McpConnect({ api, kind, row, hasData, phase, offline, controller
     if (reply.kind === "ok") {
       const kept = (reply.body.grants?.not_cleared ?? []).map((id) => roster?.find((agent) => agent.id === id)?.display_name ?? id);
       setNotice(kept.length === 0 ? undefined : `${name} is disconnected, but Studio couldn't clear the ticks of ${kept.join(", ")}: their settings file can't be read. Check them before you connect again.`);
+      setUntold(reply.body.service_told === false);
+      controller.dismiss();
+      setup.reset();
       onChanged();
     } else {
       setNotice(`Couldn't disconnect ${name}: ${replyText(reply)}`);
@@ -576,6 +635,11 @@ export function McpConnect({ api, kind, row, hasData, phase, offline, controller
         <span>Studio&apos;s Jira connection has not been tried with a real Jira account yet.</span>
       </>
     ) : null;
+
+  const connectBlocked = offline ? "Needs the kernel" : busyElsewhere ? "Another connect is open. Finish or cancel it first." : undefined;
+  const refusedAs = attempt?.phase.kind === "refused" && attempt.phase.refusal.kind === "code" ? attempt.phase.refusal.code : undefined;
+  // Gmail's steps: always for a first connect, and for a reconnect only when the key itself is missing or wrong.
+  const steps = kind === "gmail" && setup.steps.open && (state === "none" || !setup.steps.keyKept) && (state === "none" || setup.steps.pasting || refusedAs === "client_required");
 
   let designed: string;
   let body: ReactNode;
@@ -596,11 +660,44 @@ export function McpConnect({ api, kind, row, hasData, phase, offline, controller
         <p>{`Studio can't tell whether ${name} is connected until the kernel answers.`}</p>
       </div>
     );
+  } else if (kind === "gmail" && refusedAs === "account_changed") {
+    designed = "other";
+    body = (
+      <>
+        <div className="integrations-dhead">
+          <ServiceTile service={kind} size="big" />
+          <h2>{name}</h2>
+        </div>
+        <div className="integrations-inband" data-tone="attention" role="alert" data-testid={IDS.gmailOtherMailbox}>
+          <WarnGlyph />
+          <span>
+            <b>You signed in to a different mailbox.</b> {`This connection is for ${mailbox ?? "another one"}, and its ticks were given for that one. Nothing has changed.`} To use another mailbox, disconnect this one first. It needs a key of its own.
+          </span>
+        </div>
+        <div className="integrations-actions" data-align="start">
+          <Button variant="primary" onClick={() => controller.connect(kind)} data-testid={IDS.mcpRetry} {...connectDis}>
+            {mailbox === undefined ? "Try again" : `Use ${mailbox}`}
+          </Button>
+          <Button variant="secondary" onClick={() => setConfirming(true)} data-testid={IDS.mcpDisconnect} {...dis}>
+            Disconnect this one
+          </Button>
+          <Button variant="ghost" onClick={controller.dismiss} data-testid={IDS.mcpDismiss}>
+            Close
+          </Button>
+        </div>
+      </>
+    );
+  } else if (steps) {
+    designed = attempt === undefined ? "setup" : attempt.phase.kind === "refused" ? "refused" : "connecting";
+    body = <GmailSteps api={api} setup={setup} attempt={attempt} controller={controller} blocked={connectBlocked} />;
+  } else if (kind === "gmail" && state === "none") {
+    designed = "none";
+    body = <GmailStart attempt={attempt} controller={controller} blocked={connectBlocked} />;
   } else if (attempt !== undefined) {
     designed = attempt.phase.kind === "refused" ? "refused" : "connecting";
     body =
       attempt.phase.kind === "refused" ? (
-        <Refused kind={kind} refusal={attempt.phase.refusal} message={attempt.phase.message} controller={controller} offline={offline} />
+        <Refused kind={kind} refusal={attempt.phase.refusal} message={attempt.phase.message} missing={attempt.phase.missing} controller={controller} offline={offline} />
       ) : (
         <Wait kind={kind} phase={attempt.phase} controller={controller} />
       );
@@ -625,7 +722,14 @@ export function McpConnect({ api, kind, row, hasData, phase, offline, controller
       <>
         <div className="integrations-dhead">
           <ServiceTile service={kind} size="big" />
-          <h2>{name}</h2>
+          <h2>
+            {name}
+            {mailbox === undefined ? null : (
+              <span className="integrations-account" data-testid={IDS.mcpAccount}>
+                {mailbox}
+              </span>
+            )}
+          </h2>
           <span className="integrations-spacer" />
           <Button size="row" variant="secondary" onClick={() => setConfirming(true)} data-testid={IDS.mcpDisconnect} {...dis}>
             Disconnect
@@ -635,7 +739,7 @@ export function McpConnect({ api, kind, row, hasData, phase, offline, controller
           <div className="integrations-inband" data-tone="danger" role="alert" data-testid={IDS.mcpExpired}>
             <WarnGlyph />
             <span>
-              <b>{`${vendor} signed Studio out.`}</b> Your browser opens so you can allow it again.
+              <b>{`${vendor} signed Studio out.`}</b> {kind === "gmail" ? "This happens after a password change, after six months without use, or if you removed Studio at Google. " : ""}Your browser opens so you can allow it again.
             </span>
             <Button size="row" variant="primary" onClick={() => controller.connect(kind)} data-testid={IDS.mcpReconnect} {...connectDis}>
               Reconnect
@@ -660,6 +764,17 @@ export function McpConnect({ api, kind, row, hasData, phase, offline, controller
           {notice}
         </p>
       )}
+      {untold && state === "none" && attempt === undefined && kind === "gmail" ? (
+        <div className="integrations-inband" data-tone="attention" role="status" data-testid={IDS.mcpNotice}>
+          <WarnGlyph />
+          <span>
+            <b>Gmail is disconnected here, but Google couldn&apos;t be told.</b> {`${revoke}. `}
+            <ExternalLink api={api} url="https://myaccount.google.com/connections">
+              Open your Google connections
+            </ExternalLink>
+          </span>
+        </div>
+      ) : null}
       {body}
       {confirming ? (
         <Dialog
@@ -672,11 +787,15 @@ export function McpConnect({ api, kind, row, hasData, phase, offline, controller
           onCancel={() => setConfirming(false)}
         >
           <p className="integrations-flush" data-testid={IDS.mcpDisconnectConfirm}>
-            {`This removes Studio's sign-in from this Mac. To remove Studio at ${vendor} too:`}
+            {kind === "gmail"
+              ? "Studio deletes the sign-in and the key from this Mac and tells Google to end it. Drafts already in your mailbox stay there. To connect again you repeat the setup."
+              : `This removes Studio's sign-in from this Mac. To remove Studio at ${vendor} too:`}
           </p>
-          <ul className="integrations-steps">
-            <li>{`${revoke}.`}</li>
-          </ul>
+          {kind === "gmail" ? null : (
+            <ul className="integrations-steps">
+              <li>{`${revoke}.`}</li>
+            </ul>
+          )}
         </Dialog>
       ) : null}
     </div>

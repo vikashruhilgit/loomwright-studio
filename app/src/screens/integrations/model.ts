@@ -105,6 +105,21 @@ export const INTEGRATIONS_TEST_IDS = {
   rowJira: "integrations-row-jira",
   rowClickup: "integrations-row-clickup",
   rowSlack: "integrations-row-slack",
+  // D212: Gmail's row, its setup steps and what its pane adds.
+  rowGmail: "integrations-row-gmail",
+  gmailSetup: "integrations-gmail-setup",
+  gmailStep: "integrations-gmail-step",
+  gmailOpenKeyPage: "integrations-gmail-open-key-page",
+  gmailHaveKey: "integrations-gmail-have-key",
+  gmailBackToPage: "integrations-gmail-back-to-page",
+  gmailClientId: "integrations-gmail-client-id",
+  gmailClientSecret: "integrations-gmail-client-secret",
+  gmailContinue: "integrations-gmail-continue",
+  gmailChangeKey: "integrations-gmail-change-key",
+  gmailLeave: "integrations-gmail-leave",
+  gmailOtherMailbox: "integrations-gmail-other-mailbox",
+  gmailOpenAccess: "integrations-gmail-open-access",
+  mcpAccount: "integrations-mcp-account",
   // D77 build 3: the messaging gateway's Telegram row and pane.
   rowTelegram: "integrations-row-telegram",
   telegram: "integrations-telegram",
@@ -543,7 +558,7 @@ export function grantedAgents(roster: readonly RosterEntry[]): RosterEntry[] {
 // server's or the kernel's text: untrusted, rendered as a React text child.
 
 /** The MCP kinds the screen lists, in the order of the mockup's list. */
-export const MCP_KINDS: readonly McpConnectionKind[] = Object.freeze(["slack", "clickup", "jira"] as const);
+export const MCP_KINDS: readonly McpConnectionKind[] = Object.freeze(["gmail", "slack", "clickup", "jira"] as const);
 
 export interface McpVendor {
   /** The connector's name in the list and the headings. */
@@ -558,6 +573,8 @@ export interface McpVendor {
   readonly sees: string;
   /** What stays the owner's to do at the vendor after a disconnect (`cnDialog`'s disconnect view). */
   readonly revoke: string;
+  /** The line under a capability's name, by its id, where the general one would be wrong. */
+  readonly under?: Readonly<Record<string, string>>;
 }
 
 const GIVES_TICKETS = "Read your tickets, and update them when you say yes.";
@@ -565,6 +582,16 @@ const GIVES_TICKETS = "Read your tickets, and update them when you say yes.";
 export const MCP_VENDORS: Readonly<Record<McpConnectionKind, McpVendor>> = Object.freeze({
   jira: { name: MCP_KIND_LABELS.jira, vendor: "Atlassian", app: "Loomwright Studio", gives: GIVES_TICKETS, sees: "restricted projects included", revoke: "Remove “Loomwright Studio” from the apps connected to your Atlassian account" },
   clickup: { name: MCP_KIND_LABELS.clickup, vendor: "ClickUp", app: "Loomwright Studio", gives: GIVES_TICKETS, sees: "private lists included", revoke: "Remove “Loomwright Studio” from the apps connected to your ClickUp account" },
+  gmail: {
+    name: MCP_KIND_LABELS.gmail,
+    vendor: "Google",
+    app: "LW Studio",
+    gives: "Search and read your email, and write drafts for you.",
+    sees: "password resets and private mail included",
+    revoke: "Remove the name you gave Studio's key from the apps connected to your Google account",
+    // A draft is not held (D212), so "asks you first" would be false.
+    under: { read: "Sees everything in this mailbox", draft: "Saved in your Drafts folder. Nobody receives them" },
+  },
   slack: { name: MCP_KIND_LABELS.slack, vendor: "Slack", app: "LW Studio", gives: "Read and search messages for you, and post when you say yes.", sees: "private channels and direct messages included", revoke: "Remove the “LW Studio” app from your Slack workspace (Settings → Manage apps), or delete it at api.slack.com/apps" },
 });
 
@@ -622,6 +649,8 @@ export interface McpRefusalView {
   readonly refusal: McpRefusal;
   /** The kernel's own words for it, when it sent some; text only. */
   readonly message: string | undefined;
+  /** `permission_missing`: the ids of the permissions left out. */
+  readonly missing?: readonly string[];
 }
 
 const CODE_CLIP = 80;
@@ -651,7 +680,9 @@ export function mcpRefusalOfEvent(payload: unknown, kind: McpConnectionKind): Mc
   const refused = payload["refused"];
   if (typeof refused !== "string" || refused === "") return undefined;
   const message = payload["message"];
-  return mcpRefusalOfCode(refused, typeof message === "string" ? message : undefined);
+  const missing = payload["missing"];
+  const view = mcpRefusalOfCode(refused, typeof message === "string" ? message : undefined);
+  return Array.isArray(missing) ? { ...view, missing: missing.filter((id): id is string => typeof id === "string") } : view;
 }
 
 export interface McpRefusalCopy {
@@ -659,8 +690,33 @@ export interface McpRefusalCopy {
   readonly text: string;
 }
 
+/** A permission Google's page lets the owner untick, in the words of its tick. */
+const PERMISSION_WORDS: Readonly<Record<string, string>> = { read: "Reading email", draft: "Writing drafts" };
+
+/** The refusals only Gmail gives (D212), or `undefined` for one every service can. */
+function gmailRefusalCopy(code: string, missing: readonly string[]): McpRefusalCopy | undefined {
+  switch (code) {
+    case "client_rejected":
+      return { title: "Google didn't accept the client secret", text: "Copy it again from Google's page. If the page is closed, make a new secret there. Nothing was connected." };
+    case "client_required":
+      return { title: "Studio has no key for Gmail", text: "Set it up again below. Nothing was connected." };
+    case "permission_missing": {
+      const words = missing.map((id) => PERMISSION_WORDS[id]).filter((word) => word !== undefined);
+      const one = words[0];
+      const what = one === undefined ? "A permission" : words.length === 1 ? one : `${one} and ${(words[1] as string).toLowerCase()}`;
+      return { title: `${what} ${words.length > 1 ? "weren't" : "wasn't"} allowed`, text: "Something on Google's page was left unticked, so Studio didn't connect. Try again and leave both ticked." };
+    }
+    case "account_unknown":
+      return { title: "Google didn't say which mailbox this is", text: "Studio needs to know, so nothing was connected. Try again." };
+    case "token_exchange_failed":
+      return { title: "Google didn't finish the sign-in", text: "Nothing was connected. Try again." };
+    default:
+      return undefined;
+  }
+}
+
 /** The words for a refusal (the mockup's `int-refused` view, with the copy for each kind of ending). */
-export function mcpRefusalCopy(kind: McpConnectionKind, refusal: McpRefusal): McpRefusalCopy {
+export function mcpRefusalCopy(kind: McpConnectionKind, refusal: McpRefusal, missing: readonly string[] = []): McpRefusalCopy {
   const { name, vendor } = MCP_VENDORS[kind];
   const kept = "Nothing was connected, and no token was kept.";
   switch (refusal.kind) {
@@ -668,9 +724,12 @@ export function mcpRefusalCopy(kind: McpConnectionKind, refusal: McpRefusal): Mc
       return { title: `${vendor} refused access`, text: `${vendor} didn't grant access (authorization_denied). You chose Deny there, or the account doesn't allow Studio. ${kept}` };
     case "window_expired":
       return { title: "The sign-in window closed", text: `The window closed (window_expired) before ${vendor} came back to Studio. ${kept}` };
-    case "code":
+    case "code": {
+      const own = kind === "gmail" ? gmailRefusalCopy(refusal.code, missing) : undefined;
+      if (own !== undefined) return own;
       if (refusal.code === "client_unavailable") return { title: `${name} isn't available in this build`, text: `This build of Studio carries no ${vendor} app, so it can't connect ${name} (client_unavailable). ${kept}` };
       return { title: `${name} didn't connect`, text: `Studio couldn't connect ${name} (${refusal.code}). ${kept}` };
+    }
     case "not_opened":
       return { title: `${name} didn't connect`, text: `Studio couldn't open ${vendor}'s page in your browser, so the sign-in never started. ${kept}` };
     case "unanswered":

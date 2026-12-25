@@ -1137,3 +1137,106 @@
     transition-duration: 0s;
   }
 }
+
+/* Gmail's setup (D212): three numbered steps on one line, the open one in full, a done one folded to its tick. */
+.integrations-gmail-setup {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  max-width: 620px;
+}
+.integrations-gmail-why {
+  max-width: 65ch;
+  margin: 0;
+  color: var(--ink-secondary);
+}
+.integrations-gmail-steps {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.integrations-gmail-steps > li {
+  position: relative;
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr);
+  gap: var(--space-3);
+  padding-bottom: var(--space-5);
+}
+.integrations-gmail-steps > li:last-child {
+  padding-bottom: 0;
+}
+.integrations-gmail-steps > li:not(:last-child)::before {
+  content: "";
+  position: absolute;
+  top: 28px;
+  bottom: 4px;
+  left: 11.5px;
+  width: 1px;
+  background: var(--hairline);
+}
+.integrations-step-mark {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  color: var(--ink-secondary);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+[data-state="now"] > .integrations-step-mark {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: var(--surface);
+}
+[data-state="done"] > .integrations-step-mark {
+  border-color: var(--ok);
+  color: var(--ok);
+}
+.integrations-gmail-steps > li > div,
+.integrations-step-form,
+.integrations-step-wait {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+}
+.integrations-gmail-steps > li:not([data-state="now"]) > div {
+  gap: 0;
+}
+.integrations-gmail-steps h3 {
+  margin: 0;
+  font-size: var(--type-body-strong-size);
+  line-height: 24px;
+  font-weight: var(--type-body-strong-weight);
+}
+.integrations-gmail-steps > li[data-state="next"] h3 {
+  color: var(--ink-secondary);
+  font-weight: inherit;
+}
+.integrations-gmail-steps p {
+  max-width: 62ch;
+  margin: 0;
+}
+.integrations-step-list {
+  margin: 0;
+  padding-left: var(--space-5);
+}
+.integrations-step-list li + li {
+  margin-top: var(--space-1);
+}
+.integrations-step-failed {
+  color: var(--danger);
+  overflow-wrap: anywhere;
+}
+.integrations-account {
+  display: block;
+  color: var(--ink-secondary);
+  font-size: var(--type-body-size);
+  line-height: var(--type-body-line);
+  font-weight: 400;
+  letter-spacing: normal;
+  overflow-wrap: anywhere;
+}

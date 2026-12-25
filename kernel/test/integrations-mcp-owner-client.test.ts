@@ -138,9 +138,9 @@ describe("connecting with the owner's own client (D212)", () => {
     expect(row()).toBeUndefined();
   });
 
-  it("a secret the service does not know ends as token_exchange_failed, with nothing connected", async () => {
+  it("a secret the service does not know ends as client_rejected, with nothing connected", async () => {
     const r = await rig();
-    expect(await connect(r, { ...CLIENT, client_secret: "OWNER-mistyped-1" })).toMatchObject({ ok: false, reason: "token_exchange_failed" });
+    expect(await connect(r, { ...CLIENT, client_secret: "OWNER-mistyped-1" })).toMatchObject({ ok: false, reason: "client_rejected" });
     expect(row()).toBeUndefined();
     // Typed right, it works.
     expect((await connect(r, CLIENT)).ok).toBe(true);

@@ -1140,6 +1140,8 @@ export interface ConnectorGrants {
   readonly jira?: readonly string[];
   readonly clickup?: readonly string[];
   readonly slack?: readonly string[];
+  /** D214: Studio's own email actions, never Google's tools. */
+  readonly gmail?: readonly string[];
 }
 
 export interface RosterEntry {
@@ -1169,6 +1171,11 @@ export interface RosterEntry {
    * absent and `{}` is none; `null` when its settings file does not read ok. Optional: a kernel before D205 sends none, read as unknown.
    */
   readonly connector_grants?: ConnectorGrants | null;
+  /**
+   * D218: the ways its tool policy lets it send text off this Mac with no card: the web tools, or commands that may reach
+   * the network. `null` when its settings file does not read ok. Optional: an older kernel sends none, read as unknown.
+   */
+  readonly open_access?: readonly ("web" | "commands")[] | null;
   /** hk-1: when the owner archived it; null when not (always for Wright). Optional: a kernel before hk-1 sends none. */
   readonly archived_at?: IsoTime | null;
   /** hk-1: its usage state against the owner's window. Optional, as above. */
@@ -1647,8 +1654,8 @@ export interface ThreadResponse {
 
 // ---- Phase 6 item 03: GET /connectors, POST /connectors/github/token, POST /connectors/github/disconnect, GET /connectors/github/repos ----
 
-/** The connector kinds: `CONNECTOR_KINDS` in `kernel/src/integrations/types.ts` (GitHub since phase 6; `jira` and `clickup` are the phase 8 MCP connectors, D38, and `slack` the phase 9 one, D75/D76, each with an owner-only per-tool grant in an agent's settings). */
-export type ConnectorKind = "github" | "jira" | "clickup" | "slack";
+/** The connector kinds: `CONNECTOR_KINDS` in `kernel/src/integrations/types.ts` (GitHub since phase 6; `jira` and `clickup` are the phase 8 MCP connectors, D38, `slack` the phase 9 one, D75/D76, and `gmail` D212's, each with an owner-only per-tool grant in an agent's settings). */
+export type ConnectorKind = "github" | "jira" | "clickup" | "slack" | "gmail";
 
 /** A connector's status, as the kernel sets it (item 03): a token is checked, refused, removed, close to its expiry or past it. */
 export type ConnectorStatus = "connected" | "rejected" | "disconnected" | "expiring" | "expired" | "needs_permissions";
@@ -1738,6 +1745,8 @@ export interface ConnectorChangeResponse {
   readonly connector: Connector;
   /** D205, a disconnect only: the agents whose grant of this kind was removed, and those whose settings file could not be changed. */
   readonly grants?: { readonly cleared: readonly string[]; readonly not_cleared: readonly string[] };
+  /** D218, a disconnect of a service Studio asks to end the sign-in (Gmail): whether it did. Absent for the others. */
+  readonly service_told?: boolean;
 }
 
 export interface ConnectorReposQuery {
@@ -2498,6 +2507,8 @@ export interface McpConnection {
   /** The listed tools no capability names: named, never hidden, never granted by a capability tick. `null` with `capabilities`. */
   readonly other_tools?: readonly string[] | null;
   readonly token_expiry: IsoTime | null;
+  /** D212: the account the sign-in is for, when the service names one (the mailbox, for Gmail); untrusted text. Absent from an older kernel. */
+  readonly account_address?: string | null;
 }
 
 /** One thing a crew member may be let do in a tracker, in words. `tools` are the server's own names (untrusted text), the enforced detail. */
@@ -2508,6 +2519,15 @@ export interface McpCapability {
   readonly changes: boolean;
   /** The connection's listed tools this capability covers; never empty. */
   readonly tools: readonly string[];
+}
+
+/**
+ * What a connect sends for a service the owner makes a client at (D212, Gmail), the first time or to replace it. Sent by the
+ * main process straight to the kernel, which keeps it in the Keychain; no answer repeats it.
+ */
+export interface McpConnectBody {
+  readonly client_id: string;
+  readonly client_secret: string;
 }
 
 /**
@@ -2739,7 +2759,7 @@ export interface ContractRouteMap {
   "GET /detect/sign-ins": Route<NoQuery, undefined, SignInsResponse>;
   "POST /detect/sign-ins/refresh": Route<NoQuery, undefined, SignInsResponse>;
   "GET /connectors/github/app/upgrade": Route<NoQuery, undefined, GitHubAppUpgradeResponse>;
-  "POST /connectors/mcp/:kind/connect": Route<NoQuery, undefined, McpConnectResponse>;
+  "POST /connectors/mcp/:kind/connect": Route<NoQuery, McpConnectBody | undefined, McpConnectResponse>;
   "POST /connectors/mcp/:kind/connect/cancel": Route<NoQuery, undefined, GitHubAppSetupCancelResponse>;
   "POST /connectors/mcp/:kind/disconnect": Route<NoQuery, undefined, ConnectorChangeResponse>;
   "GET /repos/policy": Route<NoQuery, undefined, RepoPoliciesResponse>;
