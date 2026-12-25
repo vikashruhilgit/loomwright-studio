@@ -7,8 +7,9 @@
 // lw-manager` on the question the owner was holding (card #164), and Studio then read the card as answered outside it.
 //
 // So the session gate reads every such call before it runs: on a question held for the owner (`../approvals/hold.ts`) it is
-// refused `owner_hold`; otherwise the kernel records who ran it (`lane_answer_relayed`, with Studio's `answered_by`), so
-// the card it closes says who chose. Everything read from the command is untrusted text: matched, never run here.
+// refused `owner_hold` (`owner_help` when only a D206 help hold covers it); otherwise the kernel records who ran it
+// (`lane_answer_relayed`, with Studio's `answered_by`), so the card it closes says who chose. Everything read from the
+// command is untrusted text: matched, never run here.
 //
 // D140: a call that carries a decided card's answer (`relayedCardOf`: a card this session asked, approved, whose question
 // relays this lane question and was answered with these labels) is that card's decider's choice, not the session's.

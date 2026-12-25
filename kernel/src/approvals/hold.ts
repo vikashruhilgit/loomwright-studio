@@ -54,7 +54,7 @@ const helpHeldCard = (store: Store, approvalId: number): number => {
 };
 
 /** What an automatic answer to card `approvalId`, which something holds, is refused with: the owner's hold wins over a help hold. */
-export const holdCode = (store: Store, approvalId: number): string => (ownerHoldOf(store, approvalId) === undefined && helpHoldOf(store, approvalId) !== undefined ? OWNER_HELP : OWNER_HOLD);
+export const holdCode = (store: Store, approvalId: number): typeof OWNER_HOLD | typeof OWNER_HELP => (ownerHoldOf(store, approvalId) === undefined && helpHoldOf(store, approvalId) !== undefined ? OWNER_HELP : OWNER_HOLD);
 export const holdText = (store: Store, approvalId: number): string => (holdCode(store, approvalId) === OWNER_HELP ? helpHoldText(approvalId) : ownerHoldText(approvalId));
 
 /** The time a pending card was held, or `undefined` when it is not pending or not held. */
