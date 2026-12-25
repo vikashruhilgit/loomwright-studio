@@ -1,4 +1,5 @@
-// lq5: the project's Run settings tab. What the owner sets for this project's `/automate` runs, each through its own
+// lq5, D202: two sections of a project's Settings, Merging and lanes (`ProjectSettingsTab`) and Manager and questions
+// (`ManagerQuestionsTab`). What the owner sets for this project's `/automate` runs, each through its own
 // owner route (the kernel refuses every one of these writes to a kernel-started session, invariant 3):
 //
 //   Manager     the project's slot (lq2, D56): any crew member, or none. `PUT …/manager`; the kernel checks the charter
@@ -41,8 +42,6 @@
 //               `PUT …/merge-overlap/policy`; the kernel refuses a kernel-started session). Nothing is written unasked:
 //               the form shows Loomwright's own values (its defaults 2 files / 3 hunks / 20 lines when nothing is set).
 //               An install without MERGE_OVERLAP_JSON v1 shows that it doesn't check, and no form.
-//   AI routing  D147: one row, which AI runs the project's steps in a line (Loomwright's `routing-status`), linking to
-//               the AI routing tab (`./AiRoutingTab.tsx`), where each step, its provider and why are shown, read only.
 //   Standing    D120: the owner's standing answers (`./StandingAnswers.tsx`), each with Undo; made from a card.
 //   Answers     every answer the Manager gave, with its question, citations, run and time (lq3), read only.
 //
@@ -59,7 +58,6 @@ import { type Reply } from "../schedules/model";
 import { readManager, readManagerAnswers, readOverlapPolicy, readQuestionSettings, replyProblem, saveOverlapPolicy, saveQuestionSettings, send, setManager, usePolledRead, type PolledRead } from "./cockpit-api";
 import { timeText } from "./model";
 import { About, Note, ReadNote, SettingList, SettingPanel, SettingRow } from "./parts";
-import { AiRoutingSummaryRow } from "./AiRoutingTab";
 import { ItemRefreshSetting } from "./ItemRefreshSetting";
 import type { TabProps } from "./ProjectTabs";
 import { MergeSetting } from "./MergeSetting";
@@ -605,14 +603,13 @@ function MergeOverlapSettings({ api, workspace, pollMs }: Pick<TabProps, "api" |
 // ---- The tab ---------------------------------------------------------------------------------------------------------
 
 export function ProjectSettingsTab({ api, workspace, pollMs }: TabProps) {
-  // Switching the project keeps this tab mounted with a new `workspace` (review r4-4). A project's unsaved form state
+  // Switching the project keeps a section mounted with a new `workspace` (review r4-4). A project's unsaved form state
   // (the Manager pick, the question settings draft) belongs to that project, so those two are keyed by it and each
   // project gets a fresh instance: an edit made for one is never shown, or saved, against another.
   return (
     <div className="loomwright-area loomwright-settings" data-testid="loomwright-run-settings">
       {/* D139: the project's own settings, one list of rows like "This machine" on the overview. */}
       <SettingList title="This project" note="Applies to this project's runs" testId="loomwright-settings-project">
-        <ManagerPicker key={`manager:${workspace}`} api={api} workspace={workspace} pollMs={pollMs} />
         <WaveSetting key={`wave:${workspace}`} api={api} workspace={workspace} pollMs={pollMs} />
         <MergeSetting key={`merge:${workspace}`} api={api} workspace={workspace} pollMs={pollMs} />
         <CleanupSetting key={`cleanup:${workspace}`} api={api} workspace={workspace} pollMs={pollMs} />
@@ -621,7 +618,16 @@ export function ProjectSettingsTab({ api, workspace, pollMs }: TabProps) {
         <LaneDefaultSetting key={`lane_default:${workspace}`} api={api} workspace={workspace} pollMs={pollMs} />
         <ItemRefreshSetting key={`item_refresh:${workspace}`} api={api} workspace={workspace} pollMs={pollMs} />
         <MergeOverlapSettings key={`overlap:${workspace}`} api={api} workspace={workspace} pollMs={pollMs} />
-        <AiRoutingSummaryRow key={`routing:${workspace}`} api={api} workspace={workspace} pollMs={pollMs} />
+      </SettingList>
+    </div>
+  );
+}
+
+export function ManagerQuestionsTab({ api, workspace, pollMs }: TabProps) {
+  return (
+    <div className="loomwright-area loomwright-settings" data-testid="loomwright-manager-questions">
+      <SettingList title="This project" note="Applies to this project's runs" testId="loomwright-settings-manager-list">
+        <ManagerPicker key={`manager:${workspace}`} api={api} workspace={workspace} pollMs={pollMs} />
       </SettingList>
       <SettingPanel title="Questions the Manager answers">
         <QuestionSettings key={workspace} api={api} workspace={workspace} pollMs={pollMs} />

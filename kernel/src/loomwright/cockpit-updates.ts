@@ -365,7 +365,7 @@ export function isEmptyCockpitDiff(diff: CockpitSectionsDiff): boolean {
 
 // ---- The proposals ------------------------------------------------------------------------------------------------
 
-/** A saved workspace whose readiness checklist the update changes: the owner reviews it on its Setup tab. */
+/** A saved workspace whose readiness checklist the update changes: the owner reviews it on its Setup checks section. */
 export interface ChecklistProposal {
   readonly workspace_id: number;
   readonly path: string;
@@ -401,7 +401,7 @@ export interface CockpitUpdatePlan {
   readonly reconsent: readonly ReconsentProposal[];
 }
 
-/** The Setup tab of a saved workspace in the app. */
+/** The Setup checks section of a saved workspace in the app. */
 export function setupLink(workspaceId: number): string {
   return `#/loomwright/${workspaceId}/setup`;
 }

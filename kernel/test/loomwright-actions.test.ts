@@ -269,7 +269,7 @@ describe("AC8: manual, ask and auto", () => {
   });
 
   it("manual_only: the owner's own start runs now, whatever the stored mode, with no card (contract v2: only the owner may start it)", async () => {
-    // Pin: restoring "manual_only is always manual" leaves the Cleanup tab's Run answering "run it yourself".
+    // Pin: restoring "manual_only is always manual" leaves the Cleanup section's Run answering "run it yourself".
     for (const stored of ["manual", "ask"] as const) {
       const jan = janitorStub([{ id: "r1", action: "config-restore" }]);
       const e = env({ janitorRunner: jan.runner });

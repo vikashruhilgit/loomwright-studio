@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// D175: the project's lanes-at-once default in Run settings, Loomwright's owner-only key `parallel`. Unset reads "Not
+// D175: the project's lanes-at-once default in Merging and lanes, Loomwright's owner-only key `parallel`. Unset reads "Not
 // set: one item at a time" (Studio proposes no count), 1 is never offered (single-lane mode is a per-run choice), it
 // saves only on the owner's Save through its one route, shows Loomwright's refusal in words, turns off under Wave PR on
 // and says why, and renders nothing on an install that doesn't declare the key.

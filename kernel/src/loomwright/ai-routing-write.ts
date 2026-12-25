@@ -90,7 +90,7 @@ const WRITE_STEP_WORDS: Readonly<Record<string, string>> = Object.freeze({
 });
 
 const CHECK_LINE = "Before it saves, Loomwright checks each installed AI tool with one short fixed prompt (no repo content).";
-const REMOVE_LINE = "Remove, on this project's AI routing tab, takes it back in one click.";
+const REMOVE_LINE = "Remove, under AI for each step in this project's Settings, takes it back in one click.";
 
 /**
  * The card lines that say what an Allow sends where, for a start of `routing.grant` or `routing.grant-write`; null for

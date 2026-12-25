@@ -238,7 +238,7 @@
   padding: 0;
   list-style: none;
 }
-/* Links (an approval card, the Cleanup tab) are the accent, as on the Loomwright screen. */
+/* Links (an approval card, the Cleanup section) are the accent, as on the Loomwright screen. */
 .health a {
   color: var(--accent);
   text-underline-offset: 2px;

@@ -7,7 +7,7 @@
 //                     stops, drops or discards work, one that waives or dismisses) is listed with the kernel's reason
 //                     and can't be picked, never hidden.
 //   The Manager       "Let the Manager answer <kind>": the kind is added to the project's allowed kinds (D57, the same
-//                     owner route as Run settings, `PUT …/manager/questions`). Only a kind Loomwright lets a policy
+//                     owner route as Manager and questions, `PUT …/manager/questions`). Only a kind Loomwright lets a policy
 //                     answer can be added; in auto mode (D65) the Manager answers every kind already, and the panel says so.
 //
 // Nothing is made standing or routed unless the owner presses the button. Every value from the card or the kernel is
@@ -164,7 +164,7 @@ function StandingRow({ api, approvalId, index, kind, row, playbook, preferred, s
               </label>
             </div>
           )}
-          <p className="approvals-well-note">{`From now on Studio answers ${k} with your choice as your own answer, before the Manager is asked. Each card it answers shows "Answered by your standing answer". Undo it here or in the project's Run settings.`}</p>
+          <p className="approvals-well-note">{`From now on Studio answers ${k} with your choice as your own answer, before the Manager is asked. Each card it answers shows "Answered by your standing answer". Undo it here or in the project's Settings.`}</p>
           <span style={{ display: "flex", gap: "var(--space-2, 8px)" }}>
             <Button size="row" variant="primary" loading={busy} disabled={chosen === undefined} onClick={() => void make()} data-testid="standing-make">
               Make standing
@@ -218,7 +218,7 @@ function ManagerRoute({ api, kind, settings, workspaceId, onChanged }: { readonl
     );
   }
   if (!settings.selectable.includes(kind)) {
-    return <p className="approvals-well-note" data-testid="standing-manager-locked">{`Loomwright lets no policy answer ${k}, so only auto mode lets the Manager answer it (Run settings).`}</p>;
+    return <p className="approvals-well-note" data-testid="standing-manager-locked">{`Loomwright lets no policy answer ${k}, so only auto mode lets the Manager answer it (Manager and questions, in Settings).`}</p>;
   }
   return (
     <p className="approvals-well-note">

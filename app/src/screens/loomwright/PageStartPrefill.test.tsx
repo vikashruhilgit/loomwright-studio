@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // D175: a Start's Parallel prefilled from Loomwright's own `parallel-resolve` (the project's lanes-at-once default,
-// Run settings). A Parallel left at that default sends no flag (Loomwright resolves the same count, so the run is the
+// Merging and lanes). A Parallel left at that default sends no flag (Loomwright resolves the same count, so the run is the
 // same); "One item at a time" sends `--parallel 0`; an install without the reader offers no such box, and a prefill
 // Studio can't read is said in words.
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
@@ -39,7 +39,7 @@ describe("a Start's Parallel from the project's default (D175)", () => {
     expect(startFlagArgs({ ...NO_FLAGS, parallel: "4" }, 4)).toEqual({ args: [] });
     expect(startFlagArgs({ ...NO_FLAGS, parallel: "3" }, 4)).toEqual({ args: ["--parallel", "3"] });
     expect(startFlagArgs({ ...NO_FLAGS, parallel: "12", sequential: true })).toEqual({ args: ["--parallel", "0"] });
-    expect(parallelHint({ state: "profile", value: 4 })).toMatch(/Filled from this project's default \(4, Run settings\)/);
+    expect(parallelHint({ state: "profile", value: 4 })).toMatch(/Filled from this project's default \(4, in Settings\)/);
     expect(parallelHint({ state: "unreadable", why: "x" })).toMatch(/couldn't read this project's default/);
     expect(startRefusalText("parallel_zero_unsupported", "x")).toMatch(/older than One item at a time.*Leave Parallel empty/);
   });

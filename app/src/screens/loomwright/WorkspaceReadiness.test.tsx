@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // The readiness cell Settings → Workspaces places on each row (lc-3, AC9): "N of M ready" as a link to that
-// workspace's Setup tab, nothing without a result or a cockpit, one overview read shared by every cell, and no read
+// workspace's Setup checks section, nothing without a result or a cockpit, one overview read shared by every cell, and no read
 // while the kernel is unreachable.
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
@@ -13,7 +13,7 @@ afterEach(() => {
 });
 
 describe("WorkspaceReadiness", () => {
-  it("shows '5 of 8 ready' as a link to the workspace's Setup tab", async () => {
+  it("shows '5 of 8 ready' as a link to the workspace's Setup checks section", async () => {
     const fake = fakeBridge();
     fake.route("GET /loomwright/overview", () => ok({ workspaces: [row(3)] }));
     render(<WorkspaceReadiness api={fake.bridge} workspace={3} offline={false} />);
