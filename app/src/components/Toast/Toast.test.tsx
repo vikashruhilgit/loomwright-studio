@@ -12,7 +12,8 @@ import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
+import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Band, Toast, ToastStack, type ToastItem } from "./Toast";
 import { states } from "./Toast.states";
@@ -577,6 +578,53 @@ describe("Toast source (AC7, AC9)", () => {
     }
     for (const duration of block.matchAll(/(?:animation|transition)-duration:\s*([^;]+);/g)) {
       expect(["0s", "var(--duration-instant)"]).toContain(duration[1]?.trim());
+    }
+  });
+});
+
+describe("ToastStack under a parent that renders often", () => {
+  // The app's live feed: each frame is a synchronous store update in its own turn. A caller that builds its list while it
+  // renders (`toasts={saved ? [toast] : []}`) hands the stack a new array each time. An update the stack leaves behind on
+  // each commit is counted by React as one more nested update, and past 50 in a row it throws at the next frame.
+  it("takes a burst of updates with a new array of the same toasts each time, and leaves no update of its own behind", async () => {
+    const env = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+    const actEnv = env.IS_REACT_ACT_ENVIRONMENT;
+    // Outside `act`, which would run everything the stack leaves behind between two frames.
+    env.IS_REACT_ACT_ENVIRONMENT = false;
+    const listeners = new Set<() => void>();
+    let frame = 0;
+    const subscribe = (listener: () => void) => {
+      listeners.add(listener);
+      return () => void listeners.delete(listener);
+    };
+    const emit = () => {
+      frame += 1;
+      for (const listener of [...listeners]) listener();
+    };
+    let shown: readonly ToastItem[] = [];
+    function Parent() {
+      useSyncExternalStore(subscribe, () => frame);
+      return <ToastStack duration={null} toasts={[...shown]} onDismiss={() => {}} />;
+    }
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    try {
+      root.render(<Parent />);
+      await vi.waitFor(() => expect(host.querySelector(".toast-stack")).not.toBeNull());
+      await vi.waitFor(() => expect(listeners.size).toBe(1));
+      for (const toasts of [[item(1)], []]) {
+        shown = toasts;
+        // Frames in a row: only microtasks run between them.
+        for (let i = 0; i < 60; i += 1) {
+          emit();
+          await Promise.resolve();
+        }
+        await vi.waitFor(() => expect([...host.querySelectorAll(".toast-announcer p")].map((p) => p.textContent)).toEqual(toasts.map((t) => `${t.title} ${t.body}`)));
+      }
+    } finally {
+      root.unmount();
+      host.remove();
+      env.IS_REACT_ACT_ENVIRONMENT = actEnv;
     }
   });
 });
