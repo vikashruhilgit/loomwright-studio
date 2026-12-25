@@ -100,6 +100,8 @@ export function resourceRequest(name: ResourceName): ResourceRequest {
  */
 export const KIND_ROUTES: readonly { readonly prefix: string; readonly resources: readonly FixedResourceName[] }[] = Object.freeze([
   { prefix: "approval_", resources: ["approvals", "grants"] },
+  // LW Manager's advice on a pending card (`GET /approvals`'s `advice`), recorded after the card.
+  { prefix: "card_advice_", resources: ["approvals"] },
   { prefix: "agent_message_", resources: ["messages"] },
   { prefix: "agent_", resources: ["agents", "archivedAgents"] },
   { prefix: "playbook_", resources: ["playbooks", "archivedPlaybooks", "triggers"] },

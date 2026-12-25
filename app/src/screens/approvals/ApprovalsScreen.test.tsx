@@ -19,6 +19,7 @@ import { alwaysRefusalFor } from "./kernel-mirror";
 import { NOT_LOADED_HERE, READ_FAILED } from "../chat/CharterAsk";
 import { CHOOSE_ACCESS, RETRY_TRACKER_READ } from "../chat/CharterCard";
 import { NOT_IN_REQUEST } from "./MergeApprovalCard";
+import { KEEP, SUGGESTED, WAIVE, WAIVE_QUESTION, waiverAdvice, waiverCard } from "./waiver-fixture";
 import { HELD_ALWAYS_REFUSED, MERGE_APPROVAL_ACTION, mergeApprovalOf } from "./subject";
 
 const ESC = "\u001b";
@@ -2166,3 +2167,78 @@ describe("D107: a kernel-held card's own answers", () => {
   });
 });
 
+
+// Live 2026-12-25 (card 374): LW Manager's advice came 2.5 minutes after the card. Chat showed it; Approvals kept the
+// card without it for an hour, because no `card_advice_recorded` event refreshed this list.
+describe("advice that arrives while the card is open", () => {
+  /** The card open on a feed that is already live: the first frame of a feed refreshes everything, which would hide a missing route. */
+  async function opened(): Promise<Mounted> {
+    const m = await mount({ approvals: [waiverCard()] });
+    act(() => m.fake.emit(event("notify")));
+    await act(async () => void (await new Promise((done) => setTimeout(done, 300))));
+    return m;
+  }
+  async function advised(m: Mounted, advice = waiverAdvice()): Promise<void> {
+    m.kernel.approvals = [waiverCard({ advice })];
+    act(() => m.fake.emit(event("card_advice_recorded")));
+    await screen.findByTestId("card-advice-summary");
+  }
+  const note = (): HTMLTextAreaElement => screen.getByTestId("question-note") as HTMLTextAreaElement;
+  const radio = (name: string): HTMLInputElement => screen.getByRole("radio", { name }) as HTMLInputElement;
+
+  it("shows at once, with the form folded under Details when nothing was begun", async () => {
+    const m = await opened();
+    expect(screen.queryByTestId("card-advice-summary")).toBeNull();
+    await advised(m);
+    expect(screen.getByTestId("advice-waiver").textContent).toContain(SUGGESTED);
+    expect(screen.getByTestId("question-card").closest("details")).toBe(screen.getByTestId("card-advice-details"));
+    m.unmount();
+  });
+
+  it("leaves a half-written answer where it is: same fields, pick, note and focus", async () => {
+    const m = await opened();
+    fireEvent.click(radio(KEEP));
+    const field = note();
+    field.focus();
+    fireEvent.change(field, { target: { value: "Half a sen" } });
+    await advised(m);
+    expect(note()).toBe(field);
+    expect(document.activeElement).toBe(field);
+    expect(field.value).toBe("Half a sen");
+    expect(radio(KEEP).checked).toBe(true);
+    expect(radio(WAIVE).checked).toBe(false);
+    expect(field.closest("details")).toBeNull();
+    // The advice is below, so nothing moves under the pointer.
+    expect(field.compareDocumentPosition(screen.getByTestId("card-advice-summary")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // Newer advice changes nothing in the form either.
+    m.kernel.approvals = [waiverCard({ advice: waiverAdvice({ label: KEEP }) })];
+    act(() => m.fake.emit(event("card_advice_recorded")));
+    await waitFor(() => expect(screen.getByRole("button", { name: `${WAIVE}…` })).toBeTruthy());
+    expect(document.activeElement).toBe(field);
+    expect(field.value).toBe("Half a sen");
+    expect(posts(m.fake, "POST /approvals/:id/approve")).toEqual([]);
+    m.unmount();
+  });
+
+  it("keeps the form in place for an owner who has only put the cursor in the note", async () => {
+    const m = await opened();
+    const field = note();
+    field.focus();
+    await advised(m);
+    expect(document.activeElement).toBe(field);
+    m.unmount();
+  });
+
+  it("the suggested note's button still fills the form in place, and keeps a note the owner wrote", async () => {
+    const m = await opened();
+    fireEvent.click(radio(KEEP));
+    await advised(m);
+    fireEvent.click(screen.getByTestId("advice-waiver-edit"));
+    expect(radio(WAIVE).checked).toBe(true);
+    expect(note().value).toBe(SUGGESTED);
+    expect(document.activeElement).toBe(note());
+    expect(ownerQuestion()).toBe(WAIVE_QUESTION);
+    m.unmount();
+  });
+});
+const ownerQuestion = (): string | null => screen.getByTestId("question-text").textContent;

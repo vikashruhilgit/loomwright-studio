@@ -67,6 +67,10 @@ export function pickText(p: CardAdvicePick): string {
   return p.note === undefined || p.note === "" ? label : `${label} (${printable(p.note)})`;
 }
 
+/** Whether the owner has picked or written anything in the card's form. */
+const begun = (draft: QuestionDraft): boolean =>
+  Object.values(draft.picks).some((p) => p.length > 0) || Object.values(draft.notes).some((n) => n !== "") || Object.keys(draft.other ?? {}).length > 0 || Object.values(draft.findings ?? {}).some((f) => f.length > 0);
+
 export interface CardAdvicePanelProps {
   readonly approval: Approval;
   readonly questions: readonly OwnerQuestion[];
@@ -161,10 +165,18 @@ export function CardAdvicePanel({ approval: a, questions, children, onSend, draf
   const [open, setOpen] = useState(false);
   // A press that needs the owner's note opens Details and puts the cursor in the note, which may be below the fold.
   const [toNote, setToNote] = useState(0);
-  const detailsRef = useRef<HTMLDetailsElement>(null);
+  const frameRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (toNote > 0) detailsRef.current?.querySelector<HTMLTextAreaElement>('[data-testid="question-note"]')?.focus();
+    if (toNote > 0) frameRef.current?.querySelector<HTMLTextAreaElement>('[data-testid="question-note"]')?.focus();
   }, [toNote]);
+  // Advice can arrive while the owner is answering. Folding the form under Details then would take the field they are
+  // typing in away (and their next letters would press the screen's A and D). A form already begun stays where it is.
+  const [advised, setAdvised] = useState(advice !== undefined);
+  const [inPlace, setInPlace] = useState(false);
+  if (advised !== (advice !== undefined)) {
+    setAdvised(advice !== undefined);
+    setInPlace(advice !== undefined && (begun(draft) || frameRef.current?.querySelector('[data-testid="question-card"]')?.contains(document.activeElement) === true));
+  }
   const help = state?.help;
   const view = state === undefined ? "before" : helpViewOf(help, state.reading, advice);
   if (advice === undefined && (state === undefined || (a.status !== "pending" && help === undefined))) return <>{children}</>;
@@ -182,7 +194,7 @@ export function CardAdvicePanel({ approval: a, questions, children, onSend, draf
   const noClick = (rec: Pick<CardAdvice, "questions" | "one_click">): ReactNode => {
     if (rec.one_click.ok) return null;
     const waiver = waiverIn(rec.questions.map((q) => q.recommended), questions);
-    if (waiver === undefined) return <p>{`Studio won't take it in one click: ${printable(rec.one_click.why)}. Pick it under Details.`}</p>;
+    if (waiver === undefined) return <p>{`Studio won't take it in one click: ${printable(rec.one_click.why)}. Pick it ${inPlace ? "in the form above" : "under Details"}.`}</p>;
     return (
       <div className="approvals-advice-waiver" data-testid="advice-waiver">
         <p>{waiver.note === undefined ? "It needs a note from you saying why." : `Suggested note: “${printable(waiver.note)}”`}</p>
@@ -225,13 +237,13 @@ export function CardAdvicePanel({ approval: a, questions, children, onSend, draf
     );
   };
   const details = (
-    <details ref={detailsRef} className="approvals-advice-details" open={open} onToggle={(e) => setOpen(e.currentTarget.open)} data-testid="card-advice-details">
+    <details className="approvals-advice-details" open={open} onToggle={(e) => setOpen(e.currentTarget.open)} data-testid="card-advice-details">
       <summary>Details: Loomwright&apos;s own words, every option and a note</summary>
       {children}
     </details>
   );
   const frame = (body: ReactNode): ReactNode => (
-    <div className="approvals-advice" data-testid="card-advice" {...(state === undefined ? {} : { "data-help": view })}>
+    <div ref={frameRef} className="approvals-advice" data-testid="card-advice" {...(state === undefined ? {} : { "data-help": view })}>
       {body}
     </div>
   );
@@ -254,11 +266,26 @@ export function CardAdvicePanel({ approval: a, questions, children, onSend, draf
       );
     }
     const oneClick = advice.one_click.ok && advice.questions.every((q) => q.recommended !== null);
+    const said = (action?: ReactNode): ReactNode => <Advice advice={advice} single={single !== undefined} main={opts.main ?? true} note={state === undefined ? undefined : (opts.note ?? "advice, not checked")} action={action} {...send} />;
+    const rest = others(advice.questions[0]?.options ?? [], advice.questions[0]?.recommended?.label, oneClick);
+    // The begun form keeps its place in the tree (the same three children as with no advice), so its fields are the
+    // same ones; the advice goes below it, so nothing moves under the pointer.
+    if (inPlace) {
+      return frame(
+        <>
+          {opts.action}
+          {extra}
+          {children}
+          {said()}
+          {rest}
+        </>,
+      );
+    }
     return frame(
       <>
-        <Advice advice={advice} single={single !== undefined} main={opts.main ?? true} note={state === undefined ? undefined : (opts.note ?? "advice, not checked")} action={opts.action} {...send} />
+        {said(opts.action)}
         {extra}
-        {others(advice.questions[0]?.options ?? [], advice.questions[0]?.recommended?.label, oneClick)}
+        {rest}
         {details}
       </>,
     );

@@ -252,6 +252,8 @@ describe("refetch by kind, throttled (AC1)", () => {
 
   it("routes the kernel's real kinds by prefix, first match wins", () => {
     expect(resourcesForKind("approval_requested")).toEqual(["approvals", "grants"]);
+    // New advice changes what a pending card shows (live 2026-12-25, card 374: Chat had it, Approvals did not).
+    expect(resourcesForKind("card_advice_recorded")).toEqual(["approvals"]);
     expect(resourcesForKind("agent_message_queued")).toEqual(["messages"]);
     expect(resourcesForKind("agent_created")).toEqual(["agents", "archivedAgents"]);
     expect(resourcesForKind("agent_archived")).toEqual(["agents", "archivedAgents"]);
