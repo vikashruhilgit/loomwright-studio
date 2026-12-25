@@ -6,7 +6,9 @@
 //   result's `uuid`, so the live log and Loomwright's salvage copy of it count once;
 // - a process that ended with no `result` (killed, died): the usage its `assistant` lines carried since the last
 //   result, the largest seen per message (streamed output counts only grow), marked `partial`. Flushed when the same log
-//   starts another process (`system/init`) or the session's `.died` marker exists. A lower bound, never more;
+//   starts another process (`startsProcess`) or the session's `.died` marker exists. A lower bound, never more. A
+//   `system/init` alone is not a new process: the CLI writes one per turn, and a finished background subagent starts a
+//   turn with no `result` before it, whose usage the process's next `result` still covers;
 // - each `system/init`'s `apiKeySource`, for D60's billing check.
 //
 // Counted tokens are D26's: input + output + cache writes (cache reads recorded, never counted). The rows go to the
@@ -97,6 +99,18 @@ function minus(next: ModelShare, prev: ModelShare | undefined): ModelShare {
   };
 }
 
+/**
+ * Whether stream line `m` shows a new CLI process in a log whose current process is `session`'s: its `SessionStart` hook
+ * as it starts or resumes (Loomwright's plugin always has one; `compact` and `clear` run inside a process), or an `init`
+ * of another session. A restart that shows neither is read as the same process, so its lost turn is left out, never
+ * counted twice.
+ */
+function startsProcess(m: Record<string, unknown>, session: string | null, current: string | null): boolean {
+  if (m.type !== "system") return false;
+  if (m.subtype === "hook_started") return m.hook_name === "SessionStart:startup" || m.hook_name === "SessionStart:resume";
+  return m.subtype === "init" && session !== null && current !== null && session !== current;
+}
+
 /** The partial share for `pending`'s assistant messages, or `undefined` when it holds none. */
 function partialOf(pending: PendingState): UsageShare | undefined {
   const ids = Object.keys(pending.messages);
@@ -138,11 +152,14 @@ export function readStream(text: string, pending: PendingState, ended: boolean):
       continue;
     }
     const session = typeof m.session_id === "string" && m.session_id !== "" ? m.session_id.slice(0, 80) : null;
-    if (m.type === "system" && m.subtype === "init") {
-      // A new process in this log: the last one's unflushed turn ended with no result.
+    if (startsProcess(m, session, state.session)) {
+      // The last process's unflushed turn ended with no result.
       const p = partialOf(state);
       if (p !== undefined) shares.push(p);
       state = { session, messages: {}, totals: {} };
+    }
+    if (m.type === "system" && m.subtype === "init") {
+      state = { ...state, session: session ?? state.session };
       if (session !== null) inits.push({ session, apiKeySource: typeof m.apiKeySource === "string" ? m.apiKeySource.slice(0, 60) : null });
       continue;
     }
