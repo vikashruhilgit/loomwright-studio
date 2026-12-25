@@ -269,15 +269,20 @@ test("Runs: Plans lists the plans with something to start; the control counts an
 test("Settings, Manager and questions: unset answers nothing, human-only codes can't be picked, no answer cap (D100), a save sends the owner's PUT", async ({}, testInfo) => {
   const s = state();
   const page = await open(s, "manager");
-  await expect(page.getByTestId("loomwright-settings-questions-summary")).toContainText("answers nothing");
+  await expect(page.getByTestId("loomwright-settings-kinds-count")).toHaveText("Nothing ticked, so every question comes to you");
   // The run limit is the overview's, not a project's (2026-12-13).
   await expect(page.getByTestId("loomwright-manager-questions")).toBeVisible();
   await expect(page.getByTestId("loomwright-run-limit")).toHaveCount(0);
   await expect(page.getByLabel("Runs at once")).toHaveCount(0);
-  await expect(page.getByTestId("loomwright-answer")).toContainText("keep the run summary for the owner");
+  // D203: the answers the Manager gave are in Insights.
+  await expect(page.getByTestId("loomwright-answer")).toHaveCount(0);
   const kind = (code: string) => page.locator(`[data-testid="loomwright-settings-kind"][data-kind="${code}"] input`);
-  await expect(kind("LP-CLARIFY")).toBeDisabled();
-  await expect(kind("LP-SAVE-NOTE")).toBeDisabled();
+  await expect(kind("LP-CLARIFY")).toHaveCount(0);
+  await expect(kind("LP-SAVE-NOTE")).toHaveCount(0);
+  const locked = page.getByTestId("loomwright-settings-kinds-locked");
+  await locked.locator("summary").click();
+  await expect(locked).toContainText("LP-CLARIFY");
+  await expect(locked).toContainText("LP-SAVE-NOTE");
   await screenshots(page, "settings-manager", testInfo);
 
   // D100 (owner, 2026-12-15: "we need to get rid of this cap"): no cap field, and the tab says there is no limit.
@@ -286,8 +291,12 @@ test("Settings, Manager and questions: unset answers nothing, human-only codes c
   await expect(page.getByTestId("loomwright-settings-questions")).not.toContainText("cap");
   await kind("AUT-SUMMARY").check();
   await page.getByTestId("loomwright-settings-questions-save").click();
-  await expect(page.getByTestId("loomwright-settings-questions-summary")).toContainText("may answer 1 kind, each with a citation, with no limit on how many in a run");
+  await expect(page.getByTestId("loomwright-settings-questions")).toHaveAttribute("data-allowed", "1");
   expect(s.saves).toEqual([{ allowed_kinds: ["AUT-SUMMARY"] }]);
+  await page.evaluate(() => {
+    window.location.hash = "#/loomwright/1/insights";
+  });
+  await expect(page.getByTestId("loomwright-answer")).toContainText("keep the run summary for the owner");
 });
 
 test("Runs at once: one control on the overview beside Watch this machine; the Queue tab shows it read-only and links there", async ({}, testInfo) => {

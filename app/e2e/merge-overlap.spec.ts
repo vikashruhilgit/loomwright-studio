@@ -1,5 +1,5 @@
 // D80 in the built app against the fixture kernel: the Lanes page's files and the open PR that overlaps a live lane,
-// the merge approval card's "Overlaps live lanes" row, and Merging and lanes' "When a merge overlaps a live lane". Every D80
+// the merge approval card's "Overlaps live lanes" row, and Merging and lanes' "If a merge clashes with a running lane". Every D80
 // answer here is STUBBED (no installed Loomwright ships MERGE_OVERLAP_JSON yet; loomwright#1168 is unmerged): the
 // fixture serves what the kernel would serve from Loomwright's `merge-overlap --json`, shaped as its schema example.
 // It writes light and dark screenshots to the test's output dir, or to `OVERLAP_SHOTS=<dir>`. Run `npm run build` first.
@@ -234,7 +234,7 @@ test("the merge card: Overlaps live lanes names L6, its files and the complex co
   await screenshots(page, "merge-card", testInfo, "merge-card");
 });
 
-test("Merging and lanes: When a merge overlaps a live lane, Loomwright's default shown and nothing saved unasked", async ({}, testInfo) => {
+test("Merging and lanes: what happens when a merge clashes with a running lane, Loomwright's default shown and nothing saved unasked", async ({}, testInfo) => {
   const page = await open("#/loomwright/1/run-settings");
   const form = page.getByTestId("loomwright-settings-overlap");
   await expect(form).toHaveAttribute("data-mode", "warn");
@@ -243,6 +243,10 @@ test("Merging and lanes: When a merge overlaps a live lane, Loomwright's default
   await page.getByTestId("loomwright-settings-overlap-mode").selectOption("refuse");
   await expect(form.getByTestId("loomwright-settings-overlap-save")).toBeVisible();
   await expect(form.getByTestId("loomwright-settings-overlap-unsaved")).toBeVisible();
+  // The limits of a small clash are folded until asked for.
+  await expect(form.getByTestId("loomwright-settings-overlap-files")).toHaveCount(0);
+  await form.getByRole("button", { name: "What counts as a small clash" }).click();
+  await expect(form.getByTestId("loomwright-settings-overlap-files")).toHaveValue(/^\d+$/);
   expect(fixture?.requests.some((r) => r.method === "PUT")).toBe(false);
   await screenshots(page, "settings", testInfo, "loomwright-settings-overlap");
 });

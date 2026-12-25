@@ -190,7 +190,7 @@ export function settingsView(store: Store, workspaceId: number, catalog: Catalog
     // any is missing the permission check refuses the call, so the Manager is never woken (`managerCanAct`).
     manager_grant_missing: managerOf === undefined ? [] : managerGrantMissing(store, managerOf),
     selectable,
-    catalog: catalog.ok ? { version: catalog.version, codes: catalog.rows.map((r) => ({ code: r.code, policy: r.policy, labels: r.labels.map(catalogLabel) })) } : { error: catalog.reason },
+    catalog: catalog.ok ? { version: catalog.version, codes: catalog.rows.map((r) => ({ code: r.code, policy: r.policy, labels: r.labels.map(catalogLabel), purpose: r.purpose })) } : { error: catalog.reason },
   };
 }
 
@@ -1609,14 +1609,39 @@ export function suggestRunNext(store: Store, callerSession: number, input: { que
   return { ok: true, suggested: input.queue_id };
 }
 
-/** The project's Manager answers, newest first (the owner's list). */
-export function managerAnswers(store: Store, workspaceId: number, limit = 100): Record<string, unknown>[] {
+/** The project's Manager answers, newest first (the owner's list); with `before`, those older than that answer. */
+export function managerAnswers(store: Store, workspaceId: number, limit = MANAGER_ANSWERS_MAX, before: number = Number.MAX_SAFE_INTEGER): Record<string, unknown>[] {
   return store
-    .prepare<[string, number, number], { id: number; at: string; payload_json: string }>(
-      "SELECT id, at, payload_json FROM events WHERE kind = ? AND json_valid(payload_json) AND json_extract(payload_json, '$.workspace_id') = ? ORDER BY id DESC LIMIT ?",
+    .prepare<[string, number, number, number], { id: number; at: string; payload_json: string }>(
+      "SELECT id, at, payload_json FROM events WHERE kind = ? AND id < ? AND json_valid(payload_json) AND json_extract(payload_json, '$.workspace_id') = ? ORDER BY id DESC LIMIT ?",
     )
-    .all(ANSWERED_EVENT, workspaceId, limit)
+    .all(ANSWERED_EVENT, before, workspaceId, limit)
     .map((r) => ({ id: r.id, at: r.at, ...(JSON.parse(r.payload_json) as Record<string, unknown>) }));
+}
+
+/** The most answers one read gives, and what it gives when no size is asked for. */
+export const MANAGER_ANSWERS_MAX = 100;
+
+/**
+ * D203: one page of the project's Manager answers, with what a page alone can't say: how many answers there are in all,
+ * when the first was given, and how many questions the Manager handed back to the owner. The next page starts `before`
+ * the oldest answer shown, so an answer given meanwhile moves nothing. Read only.
+ */
+export function managerAnswersPage(
+  store: Store,
+  workspaceId: number,
+  page: { readonly limit: number; readonly before?: number },
+): { readonly answers: Record<string, unknown>[]; readonly total: number; readonly first_at: string | null; readonly handed: number } {
+  const count = store.prepare<[string, number], { n: number; first_at: string | null }>(
+    "SELECT COUNT(*) AS n, MIN(at) AS first_at FROM events WHERE kind = ? AND json_valid(payload_json) AND json_extract(payload_json, '$.workspace_id') = ?",
+  );
+  const given = count.get(ANSWERED_EVENT, workspaceId);
+  return {
+    answers: managerAnswers(store, workspaceId, page.limit, page.before),
+    total: given?.n ?? 0,
+    first_at: given?.first_at ?? null,
+    handed: count.get(ESCALATED_EVENT, workspaceId)?.n ?? 0,
+  };
 }
 
 /**

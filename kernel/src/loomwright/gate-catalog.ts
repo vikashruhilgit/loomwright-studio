@@ -26,6 +26,8 @@ export interface CatalogRow {
    * column (`|`-joined), which Loomwright adds; a catalog without it marks nothing (`[]`). Only labels the row offers.
    */
   readonly owner_only: readonly string[];
+  /** D203: what the question is about, in Loomwright's own words (the catalog's fourth column); empty when it prints none. Shown, never matched on. */
+  readonly purpose: string;
 }
 
 export type CatalogRead = { readonly ok: true; readonly version: string; readonly rows: readonly CatalogRow[] } | { readonly ok: false; readonly reason: string };
@@ -38,12 +40,12 @@ export type CatalogRead = { readonly ok: true; readonly version: string; readonl
 export function parseCatalog(tsv: string): CatalogRow[] {
   const rows: CatalogRow[] = [];
   for (const line of tsv.split("\n")) {
-    const [code, policy, labels, , ownerOnly] = line.split("\t");
+    const [code, policy, labels, purpose, ownerOnly] = line.split("\t");
     if (code === undefined || policy === undefined || labels === undefined || !/^[A-Z][A-Z0-9-]{1,40}$/.test(code)) continue;
     const all = labels.split("|").filter((l) => l !== "");
     const offered = new Set(all.map(catalogLabel));
     const marked = (ownerOnly ?? "").split("|").map((l) => catalogLabel(l.trim())).filter((l) => offered.has(l));
-    rows.push({ code, policy, labels: all, owner_only: [...new Set(marked)] });
+    rows.push({ code, policy, labels: all, owner_only: [...new Set(marked)], purpose: (purpose ?? "").trim() });
   }
   return rows;
 }

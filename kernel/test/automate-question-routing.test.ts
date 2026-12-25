@@ -9,11 +9,13 @@ import { agentMemoryDir } from "../src/agents/memory.js";
 import { getApproval, requestApproval } from "../src/approvals/store.js";
 import {
   ANSWERED_EVENT,
+  ESCALATED_EVENT,
   RUN_NEXT_EVENT,
   RUN_STOP_QUESTION,
   answerRunQuestion,
   labelsMatch,
   managerAnswers,
+  managerAnswersPage,
   managerSuggestions,
   parseCatalog,
   questionSettings,
@@ -445,5 +447,33 @@ describe("D100: a blocked question is offered again once the block clears", () =
     expect(staleManagerWake(store, refs()[1] as string)).toBeUndefined();
     expect(answerRunQuestion(store, managerSession(), { session_id: ended, answer: "Keep the summary.", citations: cite }, CATALOG, T2)).toMatchObject({ ok: true, answered: "stop_question" });
     expect(staleManagerWake(store, refs()[1] as string)).toMatch(/moved on/);
+  });
+});
+
+describe("D203: the owner's list of the Manager's answers, page by page", () => {
+  const event = (kind: string, workspace_id: number, n: number): number =>
+    Number(store.prepare("INSERT INTO events (at, kind, payload_json) VALUES (?, ?, ?)").run(new Date(T0.getTime() + n * 60_000).toISOString(), kind, JSON.stringify({ workspace_id, answer: `a${n}` })).lastInsertRowid);
+
+  it("says how many there are in all, when the first was given and how many questions came back to the owner, whatever the page holds", () => {
+    const ids = [1, 2, 3, 4, 5].map((n) => event(ANSWERED_EVENT, ws, n));
+    event(ANSWERED_EVENT, ws + 1, 6);
+    event(ESCALATED_EVENT, ws, 7);
+    event(ESCALATED_EVENT, ws + 1, 8);
+    const first = managerAnswersPage(store, ws, { limit: 2 });
+    expect(first).toMatchObject({ total: 5, first_at: new Date(T0.getTime() + 60_000).toISOString(), handed: 1 });
+    expect(first.answers.map((a) => a.id)).toEqual([ids[4], ids[3]]);
+    // The next page starts below the last row shown, so an answer given meanwhile moves nothing.
+    event(ANSWERED_EVENT, ws, 9);
+    expect(managerAnswersPage(store, ws, { limit: 2, before: ids[3] as number }).answers.map((a) => a.id)).toEqual([ids[2], ids[1]]);
+    expect(managerAnswersPage(store, ws, { limit: 2, before: ids[0] as number }).answers).toEqual([]);
+  });
+
+  it("with none: a count of nothing, never a missing one", () => {
+    expect(managerAnswersPage(store, ws, { limit: 100 })).toEqual({ answers: [], total: 0, first_at: null, handed: 0 });
+  });
+
+  it("the settings view carries Loomwright's words for each question", () => {
+    const catalog: CatalogRead = { ok: true, version: "19.1.0", rows: parseCatalog("AUT-SUMMARY\tallowed\tKeep summary|Drop summary\tkeep or drop a summary draft \nNO-PURPOSE\thuman-only\tA|B") };
+    expect(settingsView(store, ws, catalog)).toMatchObject({ catalog: { codes: [{ code: "AUT-SUMMARY", purpose: "keep or drop a summary draft" }, { code: "NO-PURPOSE", purpose: "" }] } });
   });
 });

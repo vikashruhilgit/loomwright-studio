@@ -6,7 +6,7 @@ import type { StudioBridge } from "../../api/contract";
 import { Button } from "../../components/Button/Button";
 import { SelectField } from "../../components/Input/Input";
 import { readItemRefresh, replyProblem, setItemRefresh, usePolledRead } from "./cockpit-api";
-import { ReadNote, SettingRow } from "./parts";
+import { OldRead, SettingRow, Unread } from "./parts";
 import { useOwnerDraft } from "./ProjectSettings";
 
 type Choice = "on" | "off";
@@ -25,10 +25,8 @@ export function ItemRefreshSetting({ api, workspace, pollMs }: { readonly api: S
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const on = read.lastOk?.on;
-  if (on === undefined) {
-    const { latest } = read;
-    return <SettingRow title={TITLE} testId="loomwright-settings-item-refresh-row" status={<ReadNote testId="loomwright-settings-item-refresh-state" latest={latest} reading="Reading the setting…" failed="The setting can't be read" route="GET /loomwright/workspaces/:id/item-refresh" />} about={ABOUT} />;
-  }
+  if (on === undefined)
+    return <SettingRow title={TITLE} testId="loomwright-settings-item-refresh-row" status={<Unread testId="loomwright-settings-item-refresh-state" polled={polled} reading="Reading this setting…" failed="Can't read this setting, so Studio may be reading the item list by itself." route="GET /loomwright/workspaces/:id/item-refresh" />} about={ABOUT} />;
   const stored: Choice = on ? "on" : "off";
   const shown = form.draft ?? stored;
   const dirty = !form.settling && shown !== stored;
@@ -53,7 +51,7 @@ export function ItemRefreshSetting({ api, workspace, pollMs }: { readonly api: S
         </p>
       }
       control={
-        <SelectField label="Item list" value={shown} disabled={busy} onChange={(e) => form.edit(e.target.value === "on" ? "on" : "off")} data-testid="loomwright-settings-item-refresh-pick">
+        <SelectField label="Item list" value={shown} disabled={busy} onChange={(e) => { const next = e.target.value === "on" ? "on" : "off"; form.edit(next, next === stored); }} data-testid="loomwright-settings-item-refresh-pick">
           <option value="off">Read when I ask</option>
           <option value="on">Read after a change</option>
         </SelectField>
@@ -66,6 +64,7 @@ export function ItemRefreshSetting({ api, workspace, pollMs }: { readonly api: S
       }
       about={ABOUT}
     >
+      <OldRead testId="loomwright-settings-item-refresh-old" polled={polled} />
       {problem === null ? null : (
         <p className="loomwright-problem" role="alert">
           {`Not saved: ${problem}.`}

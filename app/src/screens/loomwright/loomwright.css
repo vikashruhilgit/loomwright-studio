@@ -990,9 +990,19 @@ a.loomwright-item-main:focus-visible {
   align-items: baseline;
   gap: var(--space-2);
   min-width: 0;
+  padding: var(--space-1) 0;
 }
-.loomwright-kind[data-selectable="false"] {
+.loomwright-kind-words {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  max-width: 80ch;
+  overflow-wrap: anywhere;
+}
+/* Loomwright's own code for a kind of question: a small detail beside its words. */
+.loomwright-kind-code {
   color: var(--ink-secondary);
+  font-size: var(--type-caption-size);
 }
 .loomwright-kind input:focus-visible {
   outline: 2px solid var(--focus);
@@ -1098,14 +1108,21 @@ a.loomwright-item-main:focus-visible {
 .loomwright-kinds-bar {
   margin-bottom: var(--space-1);
 }
-.loomwright-kinds-locked .loomwright-kind {
-  color: var(--ink-disabled);
+.loomwright-kinds-locked > summary {
+  cursor: pointer;
 }
-.loomwright-kinds + .loomwright-kinds {
-  margin-top: var(--space-3);
+.loomwright-kinds-locked h4 {
+  margin: var(--space-3) 0 var(--space-1);
+  font: inherit;
+  font-weight: 600;
 }
-.loomwright-kinds-locked .loomwright-kind .loomwright-quiet {
-  color: var(--ink-disabled);
+.loomwright-kinds-locked ul {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
 /* lq8: a Start row's optional Loomwright flags, and a parallel run's lanes on the Queue tab. */
 .loomwright-start-flags {
@@ -1706,6 +1723,135 @@ a.loomwright-item-main:focus-visible {
   padding-top: var(--space-3);
   border-top: 1px solid var(--hairline);
 }
+/* D203: a choice that matters too much for a picker, in full view on the settings surface: the options, then what will
+   happen in two lists side by side (one under the other where there is no room), then Save. */
+.loomwright-choice-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+  padding: var(--space-4) 0;
+}
+.loomwright-choice-card > p {
+  margin: 0;
+}
+.loomwright-choice-card > .loomwright-setting-about {
+  max-width: none;
+  margin: 0;
+  padding: var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--surface-sunken);
+  color: var(--ink-secondary);
+}
+.loomwright-choice-card > .loomwright-setting-about[hidden] {
+  display: none;
+}
+.loomwright-choices {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.loomwright-choice {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  min-width: 0;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+.loomwright-choice:has(input:checked) {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.loomwright-choice:has(input:disabled) {
+  cursor: default;
+}
+.loomwright-choice:has(input:focus-visible) {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.loomwright-choice input {
+  flex: none;
+  margin: 0;
+  outline: none;
+  accent-color: var(--accent);
+}
+.loomwright-choice > span {
+  min-width: 0;
+}
+.loomwright-choice-title {
+  display: block;
+  font-weight: 600;
+}
+.loomwright-outcomes {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
+  gap: var(--space-3) var(--space-5);
+  align-items: start;
+}
+.loomwright-outcomes h4 {
+  margin: 0 0 var(--space-1);
+  font: inherit;
+  font-weight: 600;
+}
+.loomwright-outcomes ul {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: 0;
+  padding-left: var(--space-4);
+}
+.loomwright-outcomes strong {
+  font-weight: 600;
+}
+.loomwright-outcomes p {
+  margin: 0 0 var(--space-2);
+}
+.loomwright-save-actions {
+  display: inline-flex;
+  gap: var(--space-2);
+}
+.loomwright-list-box {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+.loomwright-small-clash {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+/* D203: one question the Manager answered, in Insights. */
+.loomwright-answered {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+  padding: var(--space-3) 0;
+  overflow-wrap: anywhere;
+}
+.loomwright-answered > p,
+.loomwright-answered details > p {
+  margin: 0;
+  max-width: 80ch;
+}
+.loomwright-answered summary {
+  width: fit-content;
+  cursor: pointer;
+}
+.loomwright-answered details > p {
+  padding: var(--space-1) 0 0 var(--space-4);
+}
+.loomwright-answers-more {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+  padding: var(--space-2) 0;
+}
 .loomwright-machine-list > .loomwright-note {
   padding: var(--space-3) 0;
 }
@@ -1826,18 +1972,27 @@ a.loomwright-item-main:focus-visible {
   height: auto;
   align-items: flex-start;
 }
-/* A control of two lines (a merge overlap's mode, then its three limits). */
-.loomwright-setting-stack {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-  width: 100%;
-}
-.loomwright-setting-limits .loomwright-setting-unit {
-  --setting-number-width: 3.75rem;
-}
+/* The three limits of a small clash, side by side where they fit. The words after each box name it. */
 .loomwright-setting-limits {
-  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+}
+.loomwright-setting-limits .field-group {
+  width: 4.5rem;
+}
+.loomwright-setting-limits .field-group:has(.field-error) {
+  width: 12rem;
+}
+.loomwright-setting-limits .field-control {
+  width: 4.5rem;
+}
+.loomwright-setting-limits .field-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 /* A small action inside a status line (Stuck lanes' "Use the default"): a link-styled button. */
 .loomwright-inline-action {
@@ -2506,7 +2661,7 @@ a.loomwright-item-main:focus-visible {
   }
 }
 /* D172: a path list is typed one entry per line; paths read best in the code face, and the box grows down, not across. */
-.loomwright-setting-control textarea.loomwright-path-list {
+.loomwright-list-box textarea.loomwright-path-list {
   font-family: var(--type-mono-family);
   font-size: var(--type-mono-size);
   resize: vertical;
