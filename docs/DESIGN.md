@@ -468,6 +468,13 @@ The owner couldn't copy text in most of the app (System health's "Heaviest proce
 - **Waiting to start** lists what waits in a queued run, on both tabs.
 - Pictures, light and dark: [evidence](evidence/requirements-start/README.md) (fixture kernel).
 
+**Turning drafts into requirements (D195, 2026-12-25).** From the same approved mockup; no new token.
+
+- **Ticks and the bar** are the ones above. Ticked drafts are kept apart from ticked items, and the bar's button is "Turn into a requirement" or "Turn into requirements". A draft its run still asks about has no tick, only that reason.
+- **In the conversation,** a list under the files shows each draft with the requirement that covers it and a badge: Still a draft, To close, Closed, or Not published. The close button stands under the list with one sentence that says what happens and how many stay drafts. It shows only when a published requirement covers a draft.
+- **A draft that became a requirement** reads "Now a requirement" under Done and abandoned, with the requirement's name.
+- Pictures, light and dark: [evidence](evidence/requirements-drafts/README.md) (fixture kernel).
+
 ## Not in v1 (deferred to GUI v2 or later)
 
 A group thread with several agents, and any tool connectors beyond GitHub and Loomwright. The playbook and memory work this list used to carry is designed in Phase 7: GUI v2, above.

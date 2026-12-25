@@ -155,7 +155,7 @@ function workspace(): LoomwrightWorkspaceResponse {
 
 const ok = (body: unknown) => ({ status: 200, body });
 
-async function open(hash: string): Promise<{ page: Page; started: unknown[] }> {
+async function open(hash: string, over: Record<string, unknown> = {}): Promise<{ page: Page; started: unknown[] }> {
   const started: unknown[] = [];
   const data = workspace();
   fixture = await startFixtureKernel({
@@ -171,6 +171,7 @@ async function open(hash: string): Promise<{ page: Page; started: unknown[] }> {
       },
       "GET /loomwright/requirement-threads/:id": ok(THREAD),
       "GET /approvals": ok({ approvals: [QUESTION, PUBLISH] }),
+      ...over,
     } as never,
   });
   app = await launchApp(fixture.env);
@@ -239,4 +240,46 @@ test("Requirements: a conversation shows the replies, its question and its publi
   await expect(draft.getByRole("heading", { name: "Acceptance criteria" })).toBeVisible();
   await expect(page.getByTestId("lw-req-send")).toBeVisible();
   await screenshots(page, "thread", testInfo);
+});
+
+test("Requirements: a conversation about drafts closes the ones a published requirement names (D195)", async ({}, testInfo) => {
+  const NEW = `${R}/2026-12-18-tags-guard.md`;
+  const sent: unknown[] = [];
+  const draft = (n: number, title: string, state: string, became: string | null, problem: string | null = null) => ({ path: `${R}/proposed/tags--dismissed-${n}.md`, title: `Dismissed finding: ${title}`, state, became, problem });
+  const at = (step: "covered" | "partly") => ({
+    thread: {
+      ...THREAD.thread,
+      title: "Turn these 4 drafts into requirements. Check first whether each problem still exists.",
+      brainstorm: false,
+      last_turn: "done",
+      turns_list: [
+        { ...THREAD.thread.turns_list[0], text: "Turn these 4 drafts into requirements. Check first whether each problem still exists.", reply: "Three of the four still matter.\n\n- **One requirement** covers the lost tag, the missing limit and the slow filter: they share one cause.\n- **Dismiss** the color contrast draft: it was fixed two weeks ago.\n\nShall I write it?" },
+        { ...THREAD.thread.turns_list[1], text: "Yes, write it and publish it.", reply: "Published. It names the three drafts it covers." },
+      ],
+      files: [{ path: NEW, change: "created", published: true }],
+      drafts:
+        step === "covered"
+          ? [draft(1, "a tag is lost when two people edit", "open", NEW), draft(2, "no limit on tags per note", "open", NEW), draft(3, "the tag filter reads every note", "open", NEW), draft(4, "low contrast on the tag chip", "open", null)]
+          : [draft(1, "a tag is lost when two people edit", "closed", NEW), draft(2, "no limit on tags per note", "closed", NEW), draft(3, "the tag filter reads every note", "unpublished", NEW, "closed here, but not published: the push was rejected"), draft(4, "low contrast on the tag chip", "open", null)],
+      closing_drafts: false,
+    },
+  });
+  const { page } = await open("#/loomwright/1/requirements?thread=3", {
+    "GET /approvals": ok({ approvals: [] }),
+    "GET /loomwright/requirement-threads/:id": () => ok(at(sent.length === 0 ? "covered" : "partly")),
+    "POST /loomwright/requirement-threads/:id/close-drafts": ({ body }: { body: unknown }) => {
+      sent.push(body);
+      return { status: 202, body: { thread: 3, drafts: [] } };
+    },
+  });
+  await page.setViewportSize({ width: 1280, height: 1500 });
+  const section = page.getByTestId("lw-req-thread-drafts");
+  await expect(section.getByTestId("lw-req-thread-draft")).toHaveCount(4);
+  await expect(section).toContainText("The other one stays a draft.");
+  await screenshots(page, "drafts-covered", testInfo);
+  await page.getByTestId("lw-req-close-drafts").click();
+  await expect(section).toContainText("Closed here, but not published: the push was rejected");
+  await expect(page.getByTestId("lw-req-close-drafts")).toHaveText("Publish again");
+  expect(sent).toEqual([{ drafts: [1, 2, 3].map((n) => ({ path: `${R}/proposed/tags--dismissed-${n}.md`, became: NEW })) }]);
+  await screenshots(page, "drafts-partly", testInfo);
 });

@@ -7,7 +7,7 @@
 // wrote with Draft or Published, and a reply box. Untrusted text is text: no link, no HTML, from any of it.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
-import type { Approval, LoomwrightWorkspaceResponse, RequirementFacts, RequirementFile, RequirementThreadResponse, RequirementThreadSummary, RequirementTurn, RequirementsResponse } from "../../api/contract";
+import type { Approval, LoomwrightWorkspaceResponse, RequirementFacts, RequirementFile, RequirementThreadDraft, RequirementThreadResponse, RequirementThreadSummary, RequirementTurn, RequirementsResponse } from "../../api/contract";
 import { type FakeBridge, fakeBridge, ok } from "../../store/fake-bridge";
 import { ITEMS_PAGE } from "./RequirementItems";
 import { EarlierReading, LastReadsProvider } from "./last-reads";
@@ -494,6 +494,106 @@ describe("the groups", () => {
     cleanup();
     mount(kernel(only([file(`${R}/a/one.md`)])), { folder: "a" }, project([]));
     expect((await screen.findByTestId("lw-req-folder")).getAttribute("data-folder")).toBe("a");
+  });
+});
+
+describe("drafts into requirements (D195)", () => {
+  const P = `${R}/proposed`;
+  const from = (decision: string) => facts({ status: "proposed", draft: { item: `${R}/a/one.md`, item_title: "Login by email", run: null, pr: 12, decision, findings: 1 } });
+  const drafts = [
+    file(`${P}/a--dismissed-1.md`, { title: "A lost session", facts: from("follow-up") }),
+    file(`${P}/a--dismissed-2.md`, { title: "A slow query", facts: from("follow-up") }),
+    file(`${P}/a--dismissed-3.md`, { title: "Asked by its run", facts: from("undecided (fix-now unconfirmed)") }),
+    file(`${P}/a--dismissed-4.md`, { title: "Sent before", facts: from("follow-up") }),
+    file(`${P}/idea.md`, { title: "An idea", facts: facts({ status: "proposed" }) }),
+  ];
+  const list = (over: Partial<RequirementsResponse> = {}) => view({ requirements: [], plans: [], proposed: drafts, drafts: [], threads: [summary(7, { title: "Earlier drafts", draft_paths: [`${P}/a--dismissed-4.md`] })], ...over });
+
+  it("ticks drafts by group, leaves out what its run asks about or a conversation holds, and sends exactly the ticked ones", async () => {
+    const fake = kernel(list());
+    let refuse = true;
+    fake.route("POST /loomwright/workspaces/:id/requirements/threads", (req) => {
+      fake.sent.push(req.body);
+      return refuse ? refused(400, "invalid_input", "the draft is no longer there") : ok({ thread: 9, turn: 1 });
+    });
+    mount(fake, { show: "drafts" }, project([]));
+    await screen.findByTestId("lw-req-filter");
+    const row = (n: string): HTMLElement => screen.getAllByTestId("lw-req-file").find((r) => r.getAttribute("data-path") === `${P}/a--dismissed-${n}.md`) as HTMLElement;
+    expect(within(row("3")).queryByTestId("lw-req-tick")).toBeNull();
+    expect(row("3").textContent).toContain("The run that found this will ask you about it first");
+    expect(within(row("4")).getByTestId("lw-req-sent").textContent).toBe("Already with the product owner: Earlier drafts");
+    expect(within(row("4")).getByRole("link").getAttribute("href")).toContain("?thread=7");
+    expect(screen.queryByTestId("lw-req-drafts-dock")).toBeNull();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Every draft from Login by email" }));
+    expect(screen.getByTestId("lw-req-drafts-count").textContent).toBe("2 drafts ticked");
+    expect(screen.getByTestId("lw-req-drafts-send").textContent).toContain("Turn into requirements");
+    // The ticks on To do are its own.
+    show("todo");
+    expect(screen.queryByTestId("lw-req-dock")).toBeNull();
+    show("drafts");
+    fireEvent.click(screen.getByTestId("lw-req-drafts-send"));
+    expect((await screen.findByTestId("lw-req-drafts-problem")).textContent).toContain("the draft is no longer there");
+    refuse = false;
+    fireEvent.click(screen.getByTestId("lw-req-drafts-send"));
+    await waitFor(() => expect(window.location.hash).toContain("?thread=9"));
+    expect(fake.sent.at(-1)).toEqual({ text: "Turn these 2 drafts into requirements. Check first whether each problem still exists.", brainstorm: false, drafts: [`${P}/a--dismissed-1.md`, `${P}/a--dismissed-2.md`] });
+    expect(screen.queryByTestId("lw-req-drafts-dock")).toBeNull();
+  });
+
+  it("one conversation takes a bounded number, said before the press", async () => {
+    mount(kernel(list({ proposed: Array.from({ length: 41 }, (_, i) => file(`${P}/idea-${i}.md`, { facts: facts({ status: "proposed" }) })) })), { show: "drafts" }, project([]));
+    fireEvent.click(await screen.findByRole("checkbox", { name: "Every draft Ideas and proposals written by hand" }));
+    expect(screen.getByTestId("lw-req-drafts-dock").textContent).toContain("One conversation takes at most 40. Untick 1 and send them after.");
+    expect((screen.getByTestId("lw-req-drafts-send") as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  const draft = (n: number, over: Partial<RequirementThreadDraft> = {}): RequirementThreadDraft => ({ path: `${P}/${n}.md`, title: `Draft ${n}`, state: "open", became: null, problem: null, ...over });
+  function convo(list_: readonly RequirementThreadDraft[], over: Partial<RequirementThreadResponse["thread"]> = {}) {
+    const fake = kernel();
+    fake.route("GET /loomwright/requirement-threads/:id", () => ok(threadBody({ drafts: list_, closing_drafts: false, live_session: null, last_turn: "done", turns_list: [turn(1)], ...over })));
+    fake.route("POST /loomwright/requirement-threads/:id/close-drafts", (req) => {
+      fake.sent.push(req.body);
+      return refused(409, "drafts_changed", "look at the list again");
+    });
+    return fake;
+  }
+
+  it("closes the drafts a published requirement names, and only those, saying what stays", async () => {
+    const fake = convo([draft(1, { became: `${R}/new.md` }), draft(2, { state: "unpublished", became: `${R}/new.md`, problem: "closed here, but not published: the push was rejected" }), draft(3), draft(4, { state: "closed", became: `${R}/new.md` })]);
+    mount(fake, { thread: "1" });
+    const section = await screen.findByTestId("lw-req-thread-drafts");
+    const rows = within(section).getAllByTestId("lw-req-thread-draft").map((r) => r.textContent);
+    expect(rows).toEqual(["Draft 1Covered by new.mdTo close", "Draft 2Became new.mdClosed here, but not published: the push was rejectedNot published", "Draft 3Still a draft", "Draft 4Became new.mdClosed"]);
+    expect(section.textContent).toContain("The other one stays a draft.");
+    const press = screen.getByTestId("lw-req-close-drafts");
+    expect(press.textContent).toContain("Close 2 drafts");
+    fireEvent.click(press);
+    expect((await screen.findByTestId("lw-req-close-drafts-problem")).textContent).toContain("look at the list again");
+    expect(fake.sent).toEqual([{ drafts: [{ path: `${P}/1.md`, became: `${R}/new.md` }, { path: `${P}/2.md`, became: `${R}/new.md` }] }]);
+  });
+
+  it("offers no close while the product owner works, while closing, or before a requirement is published", async () => {
+    mount(convo([draft(1, { became: `${R}/new.md` })], { live_session: { id: 42, status: "running" } }), { thread: "1" });
+    expect(((await screen.findByTestId("lw-req-close-drafts")) as HTMLButtonElement).disabled).toBe(true);
+    cleanup();
+    mount(convo([draft(1, { became: `${R}/new.md` })], { closing_drafts: true }), { thread: "1" });
+    expect((await screen.findByTestId("lw-req-thread-drafts")).textContent).toContain("Closing the drafts, one at a time…");
+    cleanup();
+    mount(convo([draft(1)]), { thread: "1" });
+    expect((await screen.findByTestId("lw-req-thread-drafts")).textContent).toContain("once a published requirement names it");
+    expect(screen.queryByTestId("lw-req-close-drafts")).toBeNull();
+    cleanup();
+    mount(convo([draft(1, { title: "Dismissed finding: a lost tag", state: "unpublished", became: `${R}/new.md`, problem: null })]), { thread: "1" });
+    expect((await screen.findByTestId("lw-req-close-drafts")).textContent).toContain("Publish again");
+    expect(screen.getByTestId("lw-req-thread-draft").textContent).toContain("a lost tag");
+    expect(screen.getByTestId("lw-req-thread-draft").textContent).not.toContain("Dismissed finding");
+  });
+
+  it("a draft that became a requirement does not read as abandoned", async () => {
+    mount(kernel(list({ proposed: [] })), { show: "done" }, project([boardRow("proposed/x", "abandoned", { evidence: "## Status: done_with_escalation \u2014 ABANDONED (Became .supervisor/requirements/new.md)" })]));
+    const row = await screen.findByTestId("lw-req-file");
+    expect(row.textContent).toContain("Became new.md");
+    expect(row.textContent).toContain("Now a requirement");
   });
 });
 

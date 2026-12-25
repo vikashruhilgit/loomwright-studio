@@ -38,6 +38,8 @@ import type { Store } from "../store/store.js";
 import { cockpitStartPolicy, startEffect } from "./action-policy.js";
 import { COCKPIT_RUN_AGENT, cockpitActionsOf } from "./actions.js";
 import type { CockpitActionDeps } from "./actions.js";
+import { checkDrafts, closeCoveredDrafts, draftsNote, draftsOfRow, threadDrafts } from "./draft-requirements.js";
+import type { CloseDraftsRefusal, ThreadDraft } from "./draft-requirements.js";
 import { approvedStepNote, declinedStepNote, heldCommandOf } from "./held-step-note.js";
 import { checkoutSnapshot, isRequirementPath, walkCheckoutRequirements } from "./requirements.js";
 import { metaReadOf } from "./meta-mirror.js";
@@ -65,6 +67,8 @@ export interface RequirementThreadRow {
   readonly refines: string | null;
   readonly brainstorm: number;
   readonly snapshot_json: string;
+  /** D195: the drafts it was started with (a JSON list of paths), or null. */
+  readonly drafts_json: string | null;
   readonly status: ThreadStatus;
   readonly created_at: string;
   readonly updated_at: string;
@@ -126,9 +130,9 @@ export function threadArgs(brainstorm: boolean): readonly string[] {
   return brainstorm ? [BRAINSTORM_FLAG] : [];
 }
 
-/** The first turn's prompt: `/loomwright:product-owner feature: "<words>" [--brainstorm]`, naming the file a Discuss refines. */
-export function firstPrompt(text: string, brainstorm: boolean, refines: string | null): string {
-  const feature = refines === null ? text : `Refine the existing requirement ${refines}: ${text}`;
+/** The first turn's prompt: `/loomwright:product-owner feature: "<words>" [--brainstorm]`, naming the file a Discuss refines, or the drafts sent (D195). */
+export function firstPrompt(text: string, brainstorm: boolean, refines: string | null, drafts: readonly string[] = []): string {
+  const feature = drafts.length > 0 ? `${text}\n\n${draftsNote(drafts)}` : refines === null ? text : `Refine the existing requirement ${refines}: ${text}`;
   return [`/loomwright:${PRODUCT_OWNER_COMMAND}`, "feature:", quoted(feature), ...threadArgs(brainstorm)].join(" ");
 }
 
@@ -257,7 +261,7 @@ async function runTurn(deps: RequirementThreadDeps, thread: RequirementThreadRow
 }
 
 /** The owner starts a conversation in workspace `workspaceId`. */
-export async function startRequirementThread(deps: RequirementThreadDeps, input: { readonly workspaceId: number; readonly text: unknown; readonly brainstorm?: unknown; readonly refines?: unknown }): Promise<ThreadAnswer> {
+export async function startRequirementThread(deps: RequirementThreadDeps, input: { readonly workspaceId: number; readonly text: unknown; readonly brainstorm?: unknown; readonly refines?: unknown; readonly drafts?: unknown }): Promise<ThreadAnswer> {
   const text = turnText(input.text);
   if (text === undefined) return refuse("invalid_input", `the message must be 1 to ${MAX_TURN_TEXT} characters`);
   if (input.brainstorm !== undefined && typeof input.brainstorm !== "boolean") return refuse("invalid_input", "brainstorm must be true or false");
@@ -271,18 +275,25 @@ export async function startRequirementThread(deps: RequirementThreadDeps, input:
   const shape = startShape(deps, input.workspaceId, brainstorm);
   if (!shape.ok) return shape;
   const store = deps.actions.store;
+  let drafts: readonly string[] = [];
+  if (input.drafts !== undefined && input.drafts !== null) {
+    if (refines !== null) return refuse("invalid_input", "a conversation refines one requirement or takes drafts, not both");
+    const checked = checkDrafts(store, shape.target.workspace, input.drafts);
+    if (!checked.ok) return refuse("invalid_input", checked.message);
+    drafts = checked.drafts;
+  }
   const now = deps.actions.now().toISOString();
   const snapshot = JSON.stringify(checkoutSnapshot(shape.target.workspace.path));
   const { threadId, turnId } = store.transaction(() => {
     const threadId = Number(
       store
-        .prepare<[number, string, string | null, number, string, string, string]>("INSERT INTO requirement_threads (workspace_id, title, refines, brainstorm, snapshot_json, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'open', ?, ?)")
-        .run(input.workspaceId, titleOf(text), refines, brainstorm ? 1 : 0, snapshot, now, now).lastInsertRowid,
+        .prepare<[number, string, string | null, number, string, string | null, string, string]>("INSERT INTO requirement_threads (workspace_id, title, refines, brainstorm, snapshot_json, drafts_json, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 'open', ?, ?)")
+        .run(input.workspaceId, titleOf(text), refines, brainstorm ? 1 : 0, snapshot, drafts.length === 0 ? null : JSON.stringify(drafts), now, now).lastInsertRowid,
     );
     const turnId = Number(store.prepare<[number, string, string]>("INSERT INTO requirement_turns (thread_id, text, status, started_at) VALUES (?, ?, 'running', ?)").run(threadId, text, now).lastInsertRowid);
     return { threadId, turnId };
   });
-  return runTurn(deps, getThread(store, threadId) as RequirementThreadRow, turnId, firstPrompt(text, brainstorm, refines), null);
+  return runTurn(deps, getThread(store, threadId) as RequirementThreadRow, turnId, firstPrompt(text, brainstorm, refines, drafts), null);
 }
 
 /** The owner replies in thread `threadId`: a new session continuing the last turn's conversation. */
@@ -491,6 +502,8 @@ export interface ThreadSummary {
   readonly last_turn: TurnStatus | null;
   /** Every session this thread started (its pending cards are those whose requesting session is one of them). */
   readonly session_ids: readonly number[];
+  /** D195: the drafts it was started with. */
+  readonly draft_paths: readonly string[];
 }
 
 function summaryOf(store: Store, t: RequirementThreadRow): ThreadSummary {
@@ -506,6 +519,7 @@ function summaryOf(store: Store, t: RequirementThreadRow): ThreadSummary {
     turns: turns.length,
     last_turn: turns.at(-1)?.status ?? null,
     session_ids: turns.flatMap((x) => (x.session_id === null ? [] : [x.session_id])),
+    draft_paths: draftsOfRow(t.drafts_json),
   };
 }
 
@@ -531,6 +545,9 @@ export interface ThreadView extends ThreadSummary {
   readonly workspace_id: number;
   readonly turns_list: readonly RequirementTurnRow[];
   readonly files: readonly ThreadFile[];
+  /** D195: what became of each draft it was started with, and whether the owner's press is still closing some. */
+  readonly drafts: readonly ThreadDraft[];
+  readonly closing_drafts: boolean;
   /** The live turn's session status (a running turn only), for the page's Stop. */
   readonly live_session: { readonly id: number; readonly status: string } | null;
 }
@@ -561,6 +578,7 @@ export function requirementThreadView(deps: RequirementThreadDeps, threadId: num
       files.push({ path: f.path, change: before === undefined ? "created" : "changed", published: metaId !== undefined && metaId === (metaId.length === 64 ? f.id256 : f.id) });
     }
   }
+  const drafts = threadDrafts(store, { id: t.workspace_id, path: workspacePath }, t.id, draftsOfRow(t.drafts_json), files.map((f) => f.path), walk);
   const running = turns.find((x) => x.status === "running" && x.session_id !== null);
   const session = running?.session_id == null ? undefined : deps.actions.sessions.getSession(running.session_id);
   return {
@@ -568,6 +586,39 @@ export function requirementThreadView(deps: RequirementThreadDeps, threadId: num
     workspace_id: t.workspace_id,
     turns_list: turns,
     files,
+    drafts: drafts.drafts,
+    closing_drafts: drafts.closing,
     live_session: running?.session_id == null || session === undefined ? null : { id: running.session_id, status: session.status },
   };
+}
+
+/** What the owner's page listed when they pressed Close: each draft and the requirement it became. */
+function shownDrafts(raw: unknown): readonly { readonly path: string; readonly became: string }[] | undefined {
+  if (!Array.isArray(raw) || raw.length === 0) return undefined;
+  const out: { path: string; became: string }[] = [];
+  for (const r of raw as unknown[]) {
+    const { path, became } = (typeof r === "object" && r !== null ? r : {}) as { readonly path?: unknown; readonly became?: unknown };
+    if (typeof path !== "string" || typeof became !== "string" || out.some((o) => o.path === path)) return undefined;
+    out.push({ path, became });
+  }
+  return out;
+}
+
+/**
+ * D195: the owner closes the drafts thread `threadId`'s published requirements cover (`closeCoveredDrafts`). Refused
+ * while a turn runs: the product-owner may still be changing those files. The meta mirror is fetched again at the end.
+ */
+export function closeThreadDrafts(deps: RequirementThreadDeps, threadId: number, workspacePath: string, raw: unknown): { readonly ok: true; readonly drafts: readonly string[]; readonly done: Promise<void> } | { readonly ok: false; readonly error: ThreadRefusal | CloseDraftsRefusal; readonly message: string } {
+  const store = deps.actions.store;
+  reconcileRequirementTurns(deps);
+  const thread = getThread(store, threadId);
+  if (thread === undefined) return refuse("thread_unknown", `no requirements conversation ${threadId}`);
+  const shown = shownDrafts(raw);
+  if (shown === undefined) return refuse("invalid_input", "drafts must be a list of {path, became}, each once");
+  if (threadTurns(store, threadId).some((t) => t.status === "running")) return refuse("turn_running", "the product-owner is still working; close the drafts when it has answered");
+  const read = () => {
+    const view = requirementThreadView(deps, threadId, workspacePath);
+    return { drafts: view?.drafts ?? [], closing: view?.closing_drafts ?? false };
+  };
+  return closeCoveredDrafts(deps.actions, threadId, thread.workspace_id, shown, read, () => deps.metaFetch?.(thread.workspace_id));
 }

@@ -252,7 +252,7 @@ export function isNote(path: string): boolean {
 }
 
 /** The lines of `text`'s one `## <name>` section outside code fences, or null when it is missing, repeated or fenced. */
-function sectionLines(text: string, name: string): readonly string[] | null {
+export function sectionLines(text: string, name: string): readonly string[] | null {
   let fence = false;
   let inside = false;
   let seen = 0;
@@ -282,6 +282,11 @@ export function lacksOf(text: string): readonly ("touches" | "depends_on")[] {
 
 /** A draft's own text: `DraftFacts` before its item's title, with the repo its PR link names. */
 type DraftText = Omit<DraftFacts, "item_title"> & { readonly pr_repo: string | null };
+
+/** A dismissed finding's own Decision line (`follow-up`, `undecided`, …), or null when it has none or is another file. */
+export function draftDecisionOf(path: string, text: string): string | null {
+  return draftOf(path, text)?.decision ?? null;
+}
 
 /** A dismissed finding's header lines (`proposed/*--dismissed-*.md`), or null for any other file. */
 function draftOf(path: string, text: string): DraftText | null {

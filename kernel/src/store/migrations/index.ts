@@ -48,6 +48,7 @@ import { connectorPreviousApp } from "./047_connector_previous_app.js";
 import { connectorAppPublic } from "./048_connector_app_public.js";
 import { cardChecks } from "./049_card_checks.js";
 import { cardHelpHolds } from "./050_card_help_holds.js";
+import { requirementThreadDrafts } from "./051_requirement_thread_drafts.js";
 import type { Migration } from "./types.js";
 
 export type { Migration } from "./types.js";
@@ -104,4 +105,5 @@ export const migrations: readonly Migration[] = [
   connectorAppPublic,
   cardChecks,
   cardHelpHolds,
+  requirementThreadDrafts,
 ];

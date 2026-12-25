@@ -230,6 +230,22 @@
   min-width: 0;
   margin: 0;
 }
+/* D195: the drafts a conversation was started with. */
+.lw-req-drafts-head,
+.lw-req-drafts-close {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-4);
+}
+.lw-req-drafts-close {
+  justify-content: space-between;
+}
+.lw-req-drafts-close > p {
+  flex: 1 1 20rem;
+  min-width: 0;
+  margin: 0;
+}
 .lw-req-dock-actions {
   display: flex;
   flex-wrap: wrap;

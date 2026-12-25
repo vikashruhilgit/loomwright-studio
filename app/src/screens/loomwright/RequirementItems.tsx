@@ -11,7 +11,7 @@ import { openExternalUrl } from "../integrations/actions";
 import { safe } from "../settings/model";
 import { runIdOf, stateWords } from "./model";
 import { RequirementPreview } from "./RequirementPreview";
-import { type BuiltSign, type SharedItem, builtWords, doneWords, itemTitle, runItemWords } from "./requirement-groups";
+import { type BuiltSign, type SharedItem, askedByRun, builtWords, doneWords, itemTitle, runItemWords, sendable } from "./requirement-groups";
 import { type ItemRow, localWords } from "./requirement-items";
 import { automateRunLink } from "./route";
 import { useKept } from "../../shell/navigation";
@@ -48,8 +48,10 @@ export interface ItemContext {
   readonly onDiscuss?: (file: RequirementFile) => void;
   /** Open the conversation that checks whether an item is already built. */
   readonly onCheckBuilt?: (file: RequirementFile, sign: BuiltSign) => void;
-  /** D194: the ticks on items ready to start (the Requirements tab); absent: no tick is offered. */
+  /** D194, D195: the ticks on items ready to start and on drafts (the Requirements tab); absent: no tick is offered. */
   readonly ticks?: ItemTicks;
+  /** D195: the open conversation a draft was already sent to, by the draft's path. */
+  readonly sentIn?: (path: string) => { readonly title: string; readonly href: string } | null;
   /** A plan doc's count (`planWords`), or null for any other file. */
   readonly planCount?: (file: RequirementFile) => string | null;
 }
@@ -124,8 +126,7 @@ function rowWords(item: SharedItem, ctx: ItemContext): RowWords {
     return { why: w.why, badge: { tone: item.state === "abandoned" ? "neutral" : "ok", words: w.badge }, pr: boardPr };
   }
   if (item.group === "notes") return { why: item.file === null ? null : (ctx.planCount?.(item.file) ?? null), badge: null, pr: null };
-  const draft = item.file?.facts?.draft ?? null;
-  return { why: draft?.decision === "undecided" ? "The run that found this will ask you about it first" : null, badge: null, pr: null };
+  return { why: askedByRun(item) ? "The run that found this will ask you about it first" : null, badge: null, pr: null };
 }
 
 /** An open row's panel: its path, what Loomwright's list says, then the file (either copy, when the checkout's differs). */
@@ -173,7 +174,8 @@ function ItemRowView({ item, ctx, brief }: { readonly item: SharedItem; readonly
   // Worth a line only on an item still to do; on any other it is in the panel.
   const local = file === null || brief || item.group !== "todo" || item.place === "blocked" ? null : localWords(file);
   const { onDiscuss, ticks } = ctx;
-  const tick = ticks === undefined || file === null || item.place !== "ready" ? null : { box: ticks, path: file.path };
+  const sent = file === null ? null : (ctx.sentIn?.(file.path) ?? null);
+  const tick = ticks === undefined || file === null || !(item.place === "ready" || sendable(item)) ? null : { box: ticks, path: file.path };
   return (
     <li className="lw-req-row" data-testid="lw-req-file" data-path={file?.path ?? item.key} data-group={item.group} data-place={item.place ?? undefined} data-built={item.built === null ? undefined : item.built.how}>
       <div className="lw-req-row-head" data-tick={tick === null ? undefined : "true"}>
@@ -188,6 +190,14 @@ function ItemRowView({ item, ctx, brief }: { readonly item: SharedItem; readonly
             </span>
           )}
           <BuiltLine item={item} ctx={ctx} />
+          {sent === null ? null : (
+            <span className="lw-req-why" data-testid="lw-req-sent">
+              {"Already with the product owner: "}
+              <a className="loomwright-link" href={sent.href}>
+                {safe(sent.title)}
+              </a>
+            </span>
+          )}
           {local === null ? null : <span className="lw-req-local">{local}</span>}
         </div>
         <div className="lw-req-row-side">
@@ -242,7 +252,7 @@ export function ItemBox({ label, items, ctx, head, brief = false }: { readonly l
 }
 
 /** A box that starts closed: its head says what is in it, and one control shows the rows. */
-export function FoldedBox({ label, title, note, items, ctx, open: first = false }: { readonly label: string; readonly title: ReactNode; readonly note: ReactNode; readonly items: readonly SharedItem[]; readonly ctx: ItemContext; readonly open?: boolean }) {
+export function FoldedBox({ label, title, tick = null, note, items, ctx, open: first = false }: { readonly label: string; readonly title: ReactNode; readonly tick?: ReactNode; readonly note: ReactNode; readonly items: readonly SharedItem[]; readonly ctx: ItemContext; readonly open?: boolean }) {
   const [open, setOpen] = useKept(`requirements:${ctx.workspace}:${label}:open:${String(first)}`, first);
   return (
     <ItemBox
@@ -251,6 +261,7 @@ export function FoldedBox({ label, title, note, items, ctx, open: first = false 
       ctx={ctx}
       head={
         <>
+          {tick}
           <span className="lw-req-box-title">{title}</span>
           <span className="lw-req-row-side">
             {note}

@@ -105,6 +105,7 @@ export type RouteOrigin =
   | "d174"
   | "d175"
   | "d193"
+  | "d195"
   | "d201";
 
 export interface ContractRoute {
@@ -359,6 +360,7 @@ export const CONTRACT_ROUTES: readonly ContractRoute[] = Object.freeze([
   { method: "GET", path: "/loomwright/requirement-threads/:id", origin: "d135" },
   { method: "POST", path: "/loomwright/requirement-threads/:id/turns", origin: "d135" },
   { method: "POST", path: "/loomwright/requirement-threads/:id/close", origin: "d135" },
+  { method: "POST", path: "/loomwright/requirement-threads/:id/close-drafts", origin: "d195" },
   { method: "GET", path: "/loomwright/workspaces/:id/ai-routing", origin: "d147" },
   { method: "PUT", path: "/loomwright/workspaces/:id/ai-routing", origin: "d148" },
   { method: "POST", path: "/loomwright/workspaces/:id/ai-routing/grants", origin: "d148" },
@@ -2839,6 +2841,7 @@ export interface ContractRouteMap {
   "GET /loomwright/requirement-threads/:id": Route<NoQuery, undefined, RequirementThreadResponse>;
   "POST /loomwright/requirement-threads/:id/turns": Route<NoQuery, RequirementTurnBody, RequirementTurnResponse>;
   "POST /loomwright/requirement-threads/:id/close": Route<NoQuery, undefined, RequirementThreadCloseResponse>;
+  "POST /loomwright/requirement-threads/:id/close-drafts": Route<NoQuery, RequirementCloseDraftsBody, RequirementCloseDraftsResponse>;
   "GET /loomwright/workspaces/:id/ai-routing": Route<{ readonly fresh?: "1" }, undefined, AiRoutingResponse>;
   "PUT /loomwright/workspaces/:id/ai-routing": Route<NoQuery, AiRoutingSaveBody, AiRoutingWriteResponse>;
   "POST /loomwright/workspaces/:id/ai-routing/grants": Route<NoQuery, AiRoutingGrantBody, AiRoutingWriteResponse>;
@@ -5865,6 +5868,8 @@ export interface RequirementThreadSummary {
   readonly last_turn: RequirementTurnStatus | null;
   /** Its sessions: a pending approval whose `requesting_session` is one of them is this conversation's card. */
   readonly session_ids: readonly number[];
+  /** D195: the drafts it was started with. Absent from an older kernel. */
+  readonly draft_paths?: readonly string[];
 }
 
 /** `GET /loomwright/workspaces/:id/requirements`. */
@@ -5908,6 +5913,8 @@ export interface RequirementThreadStartBody {
   readonly text: string;
   readonly brainstorm?: boolean;
   readonly refines?: string;
+  /** D195: drafts (`proposed/` paths) to turn into requirements; never with `refines`. */
+  readonly drafts?: readonly string[];
 }
 
 export interface RequirementTurnBody {
@@ -5938,12 +5945,37 @@ export interface RequirementThreadFile {
   readonly published: boolean;
 }
 
+/** D195: one draft a conversation was started with, and what became of it (`kernel/src/loomwright/draft-requirements.ts`). */
+export interface RequirementThreadDraft {
+  readonly path: string;
+  readonly title: string;
+  /** `unpublished`: closed in this checkout only. `gone`: no copy is left. `unknown`: the meta branch can't be read. */
+  readonly state: "open" | "closed" | "unpublished" | "gone" | "unknown";
+  /** The published requirement of this conversation that names it, or null. */
+  readonly became: string | null;
+  /** Why the last press left it as it is, or null. */
+  readonly problem: string | null;
+}
+
+/** `POST …/close-drafts`: exactly what the page listed, so a list that changed meanwhile closes nothing. */
+export interface RequirementCloseDraftsBody {
+  readonly drafts: readonly { readonly path: string; readonly became: string }[];
+}
+
+export interface RequirementCloseDraftsResponse {
+  readonly thread: number;
+  readonly drafts: readonly string[];
+}
+
 /** `GET /loomwright/requirement-threads/:id`. */
 export interface RequirementThreadResponse {
   readonly thread: RequirementThreadSummary & {
     readonly workspace_id: number;
     readonly turns_list: readonly RequirementTurn[];
     readonly files: readonly RequirementThreadFile[];
+    /** D195: absent from an older kernel. */
+    readonly drafts?: readonly RequirementThreadDraft[];
+    readonly closing_drafts?: boolean;
     readonly live_session: { readonly id: number; readonly status: string } | null;
   };
 }

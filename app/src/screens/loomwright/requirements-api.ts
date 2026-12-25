@@ -3,6 +3,8 @@
 // The session's questions and held steps are answered through the existing approval routes (the chat's cards).
 import type {
   ApprovalsResponse,
+  RequirementCloseDraftsBody,
+  RequirementCloseDraftsResponse,
   RequirementFileResponse,
   RequirementPlace,
   RequirementThreadCloseResponse,
@@ -33,6 +35,10 @@ export const replyRequirementThread = (api: StudioBridge, thread: number, text: 
 
 export const closeRequirementThread = (api: StudioBridge, thread: number): Promise<Reply<RequirementThreadCloseResponse>> =>
   send(api, { method: "POST", path: "/loomwright/requirement-threads/:id/close", params: { id: thread } });
+
+/** D195: close the drafts this conversation's published requirements cover. Answers at once; the page's read shows the rest. */
+export const closeThreadDrafts = (api: StudioBridge, thread: number, body: RequirementCloseDraftsBody): Promise<Reply<RequirementCloseDraftsResponse>> =>
+  send(api, { method: "POST", path: "/loomwright/requirement-threads/:id/close-drafts", params: { id: thread }, body });
 
 /** The session manager's own Stop of the running turn's session. */
 export const stopRequirementTurn = (api: StudioBridge, session: number): Promise<Reply<SessionControlResponse>> =>

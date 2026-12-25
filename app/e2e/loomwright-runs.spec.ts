@@ -200,6 +200,11 @@ test("Requirements and Runs show the same items: every count matches, and Choose
   await reqShots(page, "todo", testInfo);
   await page.getByTestId("lw-req-filter-drafts").click();
   await reqShots(page, "drafts", testInfo);
+  // D195: ticked drafts have their own bar, and only what belongs to it.
+  await page.getByRole("checkbox", { name: /^Every draft from / }).first().check();
+  await expect(page.getByTestId("lw-req-drafts-dock")).toContainText("2 drafts ticked");
+  await expect(page.getByTestId("lw-req-drafts-send")).toHaveText("Turn into requirements");
+  await reqShots(page, "drafts-ticked", testInfo);
   await page.getByTestId("lw-req-filter-todo").click();
   await page.getByRole("link", { name: "See the run" }).click();
   await expect(page.getByTestId("loomwright-run-card")).toBeVisible();

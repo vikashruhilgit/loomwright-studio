@@ -23,9 +23,10 @@ import { type StartContext, useStartContext } from "./PageStart";
 import { PickedBar } from "./PickedStart";
 import { FoldedBox, ItemBox, type ItemContext, PrLink, TickBox } from "./RequirementItems";
 import { MAX_REQUIREMENT_TEXT } from "./RequirementPreview";
+import { PickedDrafts } from "./PickedDrafts";
 import { RequirementThread } from "./RequirementThread";
 import { useOpenedByLink } from "./RunCard";
-import { ITEM_GROUPS, type ItemGroup, NOTE_KINDS, type SharedItem, builtQuestion, byFolder, doneOrder, draftGroups, folderWords, itemCount, itemMatches, noteKind, placed, runItemOrder, sharedItems, tickedWithFolder } from "./requirement-groups";
+import { ITEM_GROUPS, type ItemGroup, NOTE_KINDS, type SharedItem, builtQuestion, byFolder, doneOrder, draftCount, draftGroups, folderWords, itemCount, itemMatches, noteKind, placed, runItemOrder, sendable, sharedItems, tickedWithFolder } from "./requirement-groups";
 import { NO_FILES } from "./requirement-items";
 import { readPendingApprovals, readRequirements, startRequirementThread } from "./requirements-api";
 import { automateRunLink, workspaceLink } from "./route";
@@ -372,19 +373,30 @@ function TodoGroup({ items, runs, ctx, folder }: { readonly items: readonly Shar
   );
 }
 
+/** D195: a group of drafts' own tick: all it can send, but the ones already in an open conversation. */
+function DraftsTick({ title, items, ctx }: { readonly title: string; readonly items: readonly SharedItem[]; readonly ctx: ItemContext }) {
+  const { ticks } = ctx;
+  if (ticks === undefined) return null;
+  const all = items.filter(sendable).flatMap((i) => (i.file === null ? [] : [i.file.path]));
+  const whole = all.filter((p) => ctx.sentIn?.(p) == null);
+  const on = whole.length > 0 && whole.every((p) => ticks.has(p));
+  return <TickBox label={`Every draft ${title.replace(/^From: /, "from ")}`} checked={on} some={all.some((p) => ticks.has(p))} disabled={whole.length === 0} onChange={(yes) => ticks.set(yes ? whole : all, yes)} />;
+}
+
 function DraftsGroup({ items, ctx, searching }: { readonly items: readonly SharedItem[]; readonly ctx: ItemContext; readonly searching: boolean }) {
   return (
     <>
-      <p className="loomwright-quiet">Findings from finished reviews, and ideas nobody has decided on. None of them runs until it is a requirement.</p>
+      <p className="loomwright-quiet">Findings from finished reviews, and ideas nobody has decided on. None of them runs until it is a requirement. Tick the ones that belong together.</p>
       {draftGroups(items).map((g, i) => (
         <FoldedBox
           key={`${g.id}:${String(searching)}`}
           label={g.title}
           title={safe(g.title)}
+          tick={<DraftsTick title={safe(g.title)} items={g.items} ctx={ctx} />}
           note={
             <>
               {g.pr === null ? null : <PrLink api={ctx.api} repo={ctx.repo} pr={g.pr} />}
-              <span className="loomwright-quiet">{`${g.items.length} ${g.items.length === 1 ? "draft" : "drafts"}`}</span>
+              <span className="loomwright-quiet">{draftCount(g.items.length)}</span>
             </>
           }
           items={g.items}
@@ -440,6 +452,7 @@ function RequirementsList({ api, workspace, data: project, args, pollMs, reload,
   const runsRead = usePolledRead(`requirements-runs:${workspace}`, () => readAutomateRuns(api, workspace, 0, RUN_NAMES), () => runReads.reads.lanes.some((l) => !l.settled), pollMs);
   const startBase = useStartContext(api, workspace, project, pollMs);
   const [ticked, setTicked] = useKept<readonly string[]>(`requirements:${workspace}:ticked`, []);
+  const [tickedDrafts, setTickedDrafts] = useKept<readonly string[]>(`requirements:${workspace}:ticked-drafts`, []);
   const [form, setForm] = useKept<{ readonly refines: RequirementFile | null; readonly ask?: string } | null>(`requirements:${workspace}:form`, null);
   // A link names the group it opens on (`?show=`, or To do for `?folder=`), so each link starts from its own.
   const [group, setGroup] = useKept<ItemGroup>(`requirements:${workspace}:group:${args.show ?? ""}:${args.folder ?? ""}`, isGroup(args.show) ? args.show : "todo");
@@ -490,6 +503,14 @@ function RequirementsList({ api, workspace, data: project, args, pollMs, reload,
     has: (path) => picked.includes(path),
     set: (paths, on) => setTicked((was) => (on ? [...new Set([...was, ...paths])] : was.filter((p) => !paths.includes(p)))),
   };
+  // D195: ticked drafts are kept apart from ticked items, since each has its own button.
+  const canSend = new Set(shared.all.filter(sendable).flatMap((i) => (i.file === null ? [] : [i.file.path])));
+  const pickedDrafts = tickedDrafts.filter((p) => canSend.has(p));
+  const draftTicks: ItemContext["ticks"] = {
+    has: (path) => pickedDrafts.includes(path),
+    set: (paths, on) => setTickedDrafts((was) => (on ? [...new Set([...was, ...paths])] : was.filter((p) => !paths.includes(p)))),
+  };
+  const sentTo = new Map((data?.threads ?? []).filter((t) => t.status === "open").flatMap((t) => (t.draft_paths ?? []).map((p) => [p, { title: t.title, href: threadLink(workspace, t.id) }] as const)));
   const start: StartContext = {
     ...startBase,
     ...(runReads.queue === undefined ? {} : { queue: runReads.queue }),
@@ -571,7 +592,7 @@ function RequirementsList({ api, workspace, data: project, args, pollMs, reload,
         group === "todo" ? (
           <TodoGroup items={items} runs={runsRead.read.lastOk?.runs ?? []} ctx={{ ...ctx, ticks }} folder={args.folder} />
         ) : group === "drafts" ? (
-          <DraftsGroup items={items} ctx={ctx} searching={searching} />
+          <DraftsGroup items={items} ctx={{ ...ctx, ticks: draftTicks, sentIn: (p) => sentTo.get(p) ?? null }} searching={searching} />
         ) : group === "notes" ? (
           <NotesGroup items={items} ctx={plain} searching={searching} stale={boardOk?.staleRuns ?? []} />
         ) : (
@@ -605,6 +626,18 @@ function RequirementsList({ api, workspace, data: project, args, pollMs, reload,
         </div>
       )}
       {group === "todo" ? <PickedBar ctx={start} picked={picked} start={data?.start} onClear={() => setTicked([])} onTaken={() => setTicked([])} /> : null}
+      {group === "drafts" ? (
+        <PickedDrafts
+          api={api}
+          workspace={workspace}
+          picked={pickedDrafts}
+          onClear={() => setTickedDrafts([])}
+          onStarted={(thread) => {
+            setTickedDrafts([]);
+            window.location.hash = threadLink(workspace, thread);
+          }}
+        />
+      ) : null}
     </div>
   );
 }

@@ -5,10 +5,12 @@
 //   GET  /loomwright/workspaces/:id/requirements                 the lists (requirements, plans, proposed, drafts) and
 //                                                                the conversations, newest first
 //   GET  /loomwright/workspaces/:id/requirements/file            one file's text for the preview (`?path=&place=meta|checkout`)
-//   POST /loomwright/workspaces/:id/requirements/threads         the owner starts a conversation ({text, brainstorm?, refines?})
+//   POST /loomwright/workspaces/:id/requirements/threads         the owner starts a conversation ({text, brainstorm?, refines?, drafts?})
 //   GET  /loomwright/requirement-threads/:id                     one conversation: its turns, its files, its live session
 //   POST /loomwright/requirement-threads/:id/turns               the owner's reply ({text}): a session continuing the last one
 //   POST /loomwright/requirement-threads/:id/close               the owner closes it (kept)
+//   POST /loomwright/requirement-threads/:id/close-drafts        D195: the owner closes the drafts its published requirements
+//                                                                cover ({drafts: [{path, became}]}); answers at once
 //
 // The writes start sessions in the owner's name, so each is the owner's command only: a kernel-started session is
 // refused 403 `session_refused` (here, and before the body is read by the API server, `isRequirementWrite`). The
@@ -17,7 +19,7 @@
 //
 // Imports no Agent SDK and no session manager (the `studio` CLI loads the console).
 import type { ContributedRoute, ContributedRouteRequest, ContributedRouteResponse } from "../features/contribution.js";
-import { closeRequirementThread, getThread, listRequirementThreads, replyRequirementThread, requirementThreadView, startRequirementThread } from "../loomwright/requirement-threads.js";
+import { closeRequirementThread, closeThreadDrafts, getThread, listRequirementThreads, replyRequirementThread, requirementThreadView, startRequirementThread } from "../loomwright/requirement-threads.js";
 import type { RequirementThreadDeps } from "../loomwright/requirement-threads.js";
 import { readRequirementFile, requirementsView } from "../loomwright/requirements.js";
 import { startOutlook } from "../loomwright/actions.js";
@@ -35,6 +37,7 @@ export const REQUIREMENTS_ROUTES: readonly { readonly method: ContributedRoute["
   { method: "GET", path: "/loomwright/requirement-threads/:id" },
   { method: "POST", path: "/loomwright/requirement-threads/:id/turns" },
   { method: "POST", path: "/loomwright/requirement-threads/:id/close" },
+  { method: "POST", path: "/loomwright/requirement-threads/:id/close-drafts" },
 ]);
 
 const UNAVAILABLE: ContributedRouteResponse = Object.freeze({
@@ -65,7 +68,7 @@ const notFound = (what: string, raw: string | undefined): ContributedRouteRespon
 /** Whether `method path` starts or answers a requirements conversation: refused to a kernel-started session (D135). */
 export function isRequirementWrite(method: string | undefined, path: string): boolean {
   if (method !== "POST") return false;
-  return /^\/loomwright\/workspaces\/[^/]+\/requirements\/threads$/.test(path) || /^\/loomwright\/requirement-threads\/[^/]+\/(turns|close)$/.test(path);
+  return /^\/loomwright\/workspaces\/[^/]+\/requirements\/threads$/.test(path) || /^\/loomwright\/requirement-threads\/[^/]+\/(turns|close|close-drafts)$/.test(path);
 }
 
 type Handler = (deps: RequirementThreadDeps, req: ContributedRouteRequest) => Promise<ContributedRouteResponse> | ContributedRouteResponse;
@@ -108,8 +111,8 @@ const startRoute = withDeps(async (deps, req) => {
   const id = idParam(req.params.id);
   if (id === undefined || getSavedWorkspace(req.store, id) === undefined) return notFound("saved workspace", req.params.id);
   const body = bodyOf(req);
-  if (body === undefined) return refusal("invalid_input", "the body must be a JSON object {text, brainstorm?, refines?}");
-  const started = await startRequirementThread(deps, { workspaceId: id, text: body.text, brainstorm: body.brainstorm, refines: body.refines });
+  if (body === undefined) return refusal("invalid_input", "the body must be a JSON object {text, brainstorm?, refines?, drafts?}");
+  const started = await startRequirementThread(deps, { workspaceId: id, text: body.text, brainstorm: body.brainstorm, refines: body.refines, drafts: body.drafts });
   return started.ok ? { status: 200, body: { thread: started.thread.id, turn: started.turn } } : refusal(started.error, started.message);
 }, true);
 
@@ -138,6 +141,15 @@ const closeRoute = withDeps((deps, req) => {
   return closed.ok ? { status: 200, body: { thread: closed.thread.id, status: closed.thread.status } } : refusal(closed.error, closed.message);
 }, true);
 
+const closeDraftsRoute = withDeps((deps, req) => {
+  const id = idParam(req.params.id);
+  const thread = id === undefined ? undefined : getThread(req.store, id);
+  const ws = thread === undefined ? undefined : getSavedWorkspace(req.store, thread.workspace_id);
+  if (thread === undefined || ws === undefined) return notFound("requirements conversation", req.params.id);
+  const closing = closeThreadDrafts(deps, thread.id, ws.path, bodyOf(req)?.drafts);
+  return closing.ok ? { status: 202, body: { thread: thread.id, drafts: closing.drafts } } : refusal(closing.error, closing.message);
+}, true);
+
 const HANDLERS: Readonly<Record<string, ContributedRoute["handler"]>> = {
   "GET /loomwright/workspaces/:id/requirements": listRoute,
   "GET /loomwright/workspaces/:id/requirements/file": fileRoute,
@@ -145,6 +157,7 @@ const HANDLERS: Readonly<Record<string, ContributedRoute["handler"]>> = {
   "GET /loomwright/requirement-threads/:id": threadRoute,
   "POST /loomwright/requirement-threads/:id/turns": replyRoute,
   "POST /loomwright/requirement-threads/:id/close": closeRoute,
+  "POST /loomwright/requirement-threads/:id/close-drafts": closeDraftsRoute,
 };
 
 const routes: readonly ContributedRoute[] = Object.freeze(
