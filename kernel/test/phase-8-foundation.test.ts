@@ -733,12 +733,12 @@ describe("the app contract declares phase 8's routes and shapes (p8-item-NN)", (
     for (const origin of ["p8-item-03", "p8-item-06", "p8-item-08"]) expect(contract).toContain(`| "${origin}"`);
   });
 
-  it("declares the shapes the routes use, and ConnectorKind gains jira and clickup (and slack, D75)", () => {
+  it("declares the shapes the routes use, and ConnectorKind gains jira and clickup (and slack, D75; gmail, D212)", () => {
     for (const name of ["GitHubAppUpgradeResponse", "McpConnectionKind", "McpConnection", "McpConnectResponse", "RepoPolicyKind", "RepoPolicy", "RepoPoliciesResponse", "RepoPolicySetBody", "PrTrack", "PrOwnerKind"]) {
       expect(contract, name).toMatch(new RegExp(`export (type|interface) ${name}\\b`));
     }
     expect(contract).toContain('export type RepoPolicyKind = "solo" | "studio_approval" | "reviews";');
     expect(contract).toContain('export type PrOwnerKind = "automate_live" | "automate_parked" | "owner" | "other";');
-    expect(contract).toContain('export type ConnectorKind = "github" | "jira" | "clickup" | "slack";');
+    expect(contract).toContain('export type ConnectorKind = "github" | "jira" | "clickup" | "slack" | "gmail";');
   });
 });
