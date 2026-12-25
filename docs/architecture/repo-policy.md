@@ -1,6 +1,6 @@
 # Repo policy
 
-Part of [Phase 8 features](../ARCHITECTURE.md#phase-8-features). Phase 8 item 08 built it: each repo carries a merge policy (Solo, Approve in Studio, or N GitHub reviews) that the kernel detects from GitHub's real state and proposes, the owner sets through owner-only routes, and `policyMet` checks for one pull request at one head SHA. The decision is [D40](../DECISIONS.md). Nothing here merges anything (invariant 4): items 09 and 10 call `policyMet` to decide whether to ask Loomwright's own `--auto-merge` gate.
+Part of [Phase 8 features](../ARCHITECTURE.md#phase-8-features). Phase 8 item 08 built it: each repo carries a merge policy (Solo, Approve in Studio, or N GitHub reviews) that the kernel detects from GitHub's real state and proposes, the owner sets through owner-only routes, and `policyMet` checks for one pull request at one head SHA. The decision is [D40](../decisions/D40.md). Nothing here merges anything (invariant 4): items 09 and 10 call `policyMet` to decide whether to ask Loomwright's own `--auto-merge` gate.
 
 ## What is built
 

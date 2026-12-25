@@ -4,7 +4,7 @@ Phase 4 is done when this holds in the running system ([`docs/ROADMAP.md`](../RO
 
 It is already proven deterministically in CI by `kernel/test/phase-4-exit.test.ts` (a stand-in Wright and a stand-in reviewer, one injected clock, a stub notifier, no model, a temporary git repo with a local bare remote). That test also covers what this live run does not: Wright delegating to the reviewer and the reply coming back, the delegation depth limit, the sessions-at-once and daily token limits, a crew playbook, and `studio agents off`. This runbook is the live half: a real Wright, a real reviewer, the kernel installed as a launchd agent, on this Mac. Phase 3's live run is the precedent ([runbook](phase-3-exit-runbook.md), [evidence](phase-3-exit-live-2026-10-18.json)).
 
-The owner decides when this runs. It uses the owner's subscription, launchd service and screen. The owner runs it, or has an agent run it while watching the screen ([D33](../DECISIONS.md)). Either way, every `owner` field below holds only what the owner reports seeing, and the evidence file's `run_by` says who ran it. Both approval decisions (approving the create in step 3, denying the comment in step 5) are always the owner's: an agent running the check may type `studio approve` or `studio deny` only after the owner has read the approval and said so, and the evidence file records who typed it.
+The owner decides when this runs. It uses the owner's subscription, launchd service and screen. The owner runs it, or has an agent run it while watching the screen ([D33](../decisions/D33.md)). Either way, every `owner` field below holds only what the owner reports seeing, and the evidence file's `run_by` says who ran it. Both approval decisions (approving the create in step 3, denying the comment in step 5) are always the owner's: an agent running the check may type `studio approve` or `studio deny` only after the owner has read the approval and said so, and the evidence file records who typed it.
 
 ## What this run does to the machine
 
@@ -179,7 +179,7 @@ Record it as failed (or `not_exercised`), with what you saw, in the evidence fil
 
 ## The evidence file
 
-Commit `docs/evidence/phase-4-exit-live-<YYYY-MM-DD>.json`, in the same commit as the `docs/ROADMAP.md` change (below). It has phase 3's shape, `run_by` included ([D33](../DECISIONS.md)). Copy the machine-observed values from the harness summary; type your own observations into the `owner` fields. Never paste env, a token or a path to a credential.
+Commit `docs/evidence/phase-4-exit-live-<YYYY-MM-DD>.json`, in the same commit as the `docs/ROADMAP.md` change (below). It has phase 3's shape, `run_by` included ([D33](../decisions/D33.md)). Copy the machine-observed values from the harness summary; type your own observations into the `owner` fields. Never paste env, a token or a path to a credential.
 
 ```json
 {

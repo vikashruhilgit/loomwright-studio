@@ -1,6 +1,6 @@
 # Loomwright contract v2: the cockpit fields
 
-The optional fields of Loomwright's `capabilities.json` that the Loomwright cockpit reads (lc-1, [D53](../DECISIONS.md)). They say what each command changes, which read-only reports and guarded actions an install has, how its setup is checked, and which signals say what to run when. The base contract (required fields, host switch, refusals) is in [loomwright.md](loomwright.md#the-contract).
+The optional fields of Loomwright's `capabilities.json` that the Loomwright cockpit reads (lc-1, [D53](../decisions/D53.md)). They say what each command changes, which read-only reports and guarded actions an install has, how its setup is checked, and which signals say what to run when. The base contract (required fields, host switch, refusals) is in [loomwright.md](loomwright.md#the-contract).
 
 - **Every field here is optional.** A contract without any of them parses exactly as before.
 - **`contract_schema_version` stays 1.** These fields are additions a reader may ignore, not a new schema.

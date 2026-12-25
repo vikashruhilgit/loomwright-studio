@@ -1,6 +1,6 @@
 # MCP connectors
 
-Part of [Phase 8 features](../ARCHITECTURE.md#phase-8-features). Phase 8 item 06 built the generic MCP connector mechanism: an OAuth 2.1 connect to a hosted MCP server, its tokens only in the Keychain, the server's tool list on the `mcp_connections` row, a renewal of the sign-in, and the proxy tools a session is offered. The decision is [D38](../DECISIONS.md). Code: `kernel/src/integrations/mcp/`. Tests: `kernel/test/integrations-mcp-oauth.test.ts` (the connect) and `kernel/test/integrations-mcp-connector.test.ts` (the connector, the tools, the routes), over the fake MCP and authorization server in `kernel/test/fixtures/mcp-fake.ts`. Nothing here was run against a real vendor server (see [what is not verified](#not-verified-and-not-exercised)).
+Part of [Phase 8 features](../ARCHITECTURE.md#phase-8-features). Phase 8 item 06 built the generic MCP connector mechanism: an OAuth 2.1 connect to a hosted MCP server, its tokens only in the Keychain, the server's tool list on the `mcp_connections` row, a renewal of the sign-in, and the proxy tools a session is offered. The decision is [D38](../decisions/D38.md). Code: `kernel/src/integrations/mcp/`. Tests: `kernel/test/integrations-mcp-oauth.test.ts` (the connect) and `kernel/test/integrations-mcp-connector.test.ts` (the connector, the tools, the routes), over the fake MCP and authorization server in `kernel/test/fixtures/mcp-fake.ts`. Nothing here was run against a real vendor server (see [what is not verified](#not-verified-and-not-exercised)).
 
 The kernel provides the mechanism and the owner sets the policy (invariant 1). **Two vendor addresses are built in, as data:** item 07 (the Jira and ClickUp ticket sources) put them in `MCP_TRACKERS` (`trackers.ts`), and `MCP_SERVERS` in `connector.ts` is filled from it (see [Ticket sources](#ticket-sources)). A kind with no address (in `MCP_SERVERS`, or already on its row's `server_url`) is refused `server_not_configured` on connect; a test can inject its own `serverFor`.
 
@@ -162,7 +162,7 @@ Probe, recorded answers and the two refused alternatives: [evidence](../evidence
 
 ## Slack: one click through the build's app (D75, D76)
 
-Slack is the first connector that is not a ticket source. It is an MCP kind (`slack`) with its own definition in `slack.ts`, and it reuses everything above except dynamic registration. The decisions are [D75](../DECISIONS.md) and [D76](../DECISIONS.md), which made it one click.
+Slack is the first connector that is not a ticket source. It is an MCP kind (`slack`) with its own definition in `slack.ts`, and it reuses everything above except dynamic registration. The decisions are [D75](../decisions/D75.md) and [D76](../decisions/D76.md), which made it one click.
 
 **Why the build carries a client.** Slack's MCP server (`https://mcp.slack.com/mcp`) offers no `registration_endpoint`. Probed 2026-12-11: its metadata lists `client_secret_post` only, `https://slack.com/oauth/v2_user/authorize`, `https://slack.com/api/oauth.v2.user.access` and `S256`. Slack lets an MCP client in only through a registered app, published on the Marketplace or internal to the workspace. Claude's own Slack connector is one click because Anthropic ships its app's client ID. Studio does the same: the "Wright" app is made once from `slackAppManifest()`, and its client ID is a build value.
 
