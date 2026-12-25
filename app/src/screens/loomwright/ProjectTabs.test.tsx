@@ -2,7 +2,7 @@
 // A workspace's project tabs (lc-3, AC2 and AC7) on the workspace read (`GET /loomwright/workspaces/:id`); the
 // Requirements tab, which holds the backlog report's rows (D187), has its own file (`RequirementsTab.test.tsx`).
 // Runs before its run files are read (`RunsTab.test.tsx` has the rest); Cleanup's janitor rows, each with its own Run or its
-// reason (a `none` row, a `force-unlock` fixed exception); Setup's checks in order with progress and fixes; Insights'
+// reason (a `none` row, a `force-unlock` fixed exception); Setup's checks with progress and fixes (`Upkeep.test.tsx` has the rest of both); Insights'
 // other reports or one line. A report the install does not declare says so in one line, never an empty table.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
@@ -25,7 +25,7 @@ function show(tab: LoomwrightTab, data: LoomwrightWorkspaceResponse, fake: FakeB
 describe("a Loomwright version Studio has not checked", () => {
   it("says so plainly on Cleanup and Insights (Requirements: RequirementsTab.test.tsx)", () => {
     const unpinned = { loomwright: { plugin_version: "18.16.0" }, catch_up: { plugin_version: "18.16.0", from_version: null, pending: [], withheld: [], effects: "unread" }, reports: [], bodies: {} } as never;
-    expect(within(show("cleanup", workspace(1, unpinned))).getByText("Studio hasn't checked Loomwright 18.16.0 yet, so it doesn't read its janitor report.")).toBeTruthy();
+    expect(within(show("cleanup", workspace(1, unpinned))).getByText("Studio hasn't checked Loomwright 18.16.0 yet, so it doesn't read its cleanup report.")).toBeTruthy();
     cleanup();
     expect(within(show("insights", workspace(1, unpinned))).getByTestId("loomwright-insights-none").textContent).toBe("Studio hasn't checked Loomwright 18.16.0 yet, so it doesn't read this project's other reports.");
   });
@@ -64,9 +64,8 @@ describe("Runs", () => {
 });
 
 describe("Cleanup", () => {
-  it("shows janitor rows by group with each row's action and reason; a row with an action has its own Run, 'none' and force-unlock rows their reason", () => {
+  it("a row with an action has its own button; 'none' and force-unlock rows have their reason and none", () => {
     const panel = within(show("cleanup", workspace(1)));
-    expect(panel.getAllByTestId("loomwright-janitor-group").map((g) => g.getAttribute("data-group"))).toEqual(["processes", "locks", "empty"]);
     const rows = panel.getAllByTestId("loomwright-janitor-row");
     expect(rows.map((r) => [r.getAttribute("data-id"), r.getAttribute("data-action"), within(r).queryByTestId("loomwright-row-run") !== null])).toEqual([
       ["reg-1", "reap", true],
@@ -103,7 +102,7 @@ describe("Cleanup", () => {
     });
     const panel = within(show("cleanup", workspace(1), fake));
     await act(async () => {
-      fireEvent.click(panel.getByRole("button", { name: "Run janitor-act on reg-1" }));
+      fireEvent.click(panel.getByRole("button", { name: "Stop it: A process left running (lane process pid 10)" }));
     });
     await waitFor(() => expect(fake.requestsTo("POST /loomwright/workspaces/:id/actions/:action/start")).toHaveLength(1));
     const sent = fake.requestsTo("POST /loomwright/workspaces/:id/actions/:action/start")[0]?.req;
@@ -121,7 +120,7 @@ describe("Cleanup", () => {
     expect(panel.queryAllByTestId("loomwright-row-run")).toHaveLength(0);
   });
 
-  it("Refresh runs the janitor report again", async () => {
+  it("Read again runs the janitor report again", async () => {
     const fake = fakeBridge();
     fake.route("POST /loomwright/workspaces/:id/refresh", (req) => ok({ workspace_id: Number(req.params?.id), started: ["janitor"], joined: [], skipped: [] }));
     const panel = within(show("cleanup", workspace(1), fake));
@@ -131,9 +130,9 @@ describe("Cleanup", () => {
     await waitFor(() => expect(fake.requestsTo("POST /loomwright/workspaces/:id/refresh").map((r) => r.req.body)).toEqual([{ reports: ["janitor"] }]));
   });
 
-  it("Refresh stays available when janitor has no result yet, and is absent when this Loomwright does not declare it", () => {
+  it("reading it stays available when janitor has no result yet, and is absent when this Loomwright does not declare it", () => {
     const empty = within(show("cleanup", workspace(1, { reports: [report("janitor", { has_result: false, status: null, finished_at: null })], bodies: {} })));
-    expect(empty.getByTestId("loomwright-refresh-cleanup").textContent).toBe("Refresh");
+    expect(empty.getByTestId("loomwright-refresh-cleanup").textContent).toBe("Look now");
     cleanup();
     const undeclared = within(show("cleanup", workspace(1, { reports: [report("janitor", { declared: false })], bodies: {} })));
     expect(undeclared.queryByTestId("loomwright-refresh-cleanup")).toBeNull();
@@ -141,7 +140,7 @@ describe("Cleanup", () => {
 });
 
 describe("Setup", () => {
-  it("shows the checks in order with progress; an action fix links to its card, a manual fix shows its step", () => {
+  it("shows what to fix, then what is ready, with progress; an action fix links to its card, a manual fix shows its step", () => {
     const base = workspace(1);
     const data = workspace(1, {
       readiness: {
@@ -157,8 +156,8 @@ describe("Setup", () => {
       },
     });
     const panel = within(show("setup", data));
-    expect(panel.getByTestId("loomwright-setup-progress").textContent).toBe("1 of 3 ready");
-    expect(panel.getAllByTestId("loomwright-check").map((c) => c.getAttribute("data-check"))).toEqual(["install", "base_branch", "github_remote"]);
+    expect(panel.getByTestId("loomwright-setup-progress").textContent).toBe("2 to fix, 1 ready.");
+    expect(panel.getAllByTestId("loomwright-check").map((c) => c.getAttribute("data-check"))).toEqual(["base_branch", "github_remote", "install"]);
     expect(panel.getByTestId("loomwright-fix-link").getAttribute("href")).toBe("#/loomwright/1/actions?action=setup&args=base-branch");
     expect(panel.getByTestId("loomwright-fix-step").textContent).toBe("Add a GitHub remote.");
   });
@@ -194,12 +193,12 @@ describe("Setup", () => {
     expect(fake.requests.filter((r) => r.req.method !== "GET").map((r) => `${r.req.method} ${r.req.path}`)).toEqual(["POST /loomwright/workspaces/:id/refresh"]);
   });
 
-  it("says so in one line when readiness has no result, and Check setup starts the check", async () => {
+  it("says so in one line when readiness has no result, and Check now starts the check", async () => {
     const fake = fakeBridge();
     fake.route("POST /loomwright/workspaces/:id/readiness", (req) => ok({ workspace_id: Number(req.params?.id), joined: false, readiness: { running: true, result: null } }));
     const panel = within(show("setup", workspace(1, { readiness: { running: false, result: null } }), fake));
     expect(panel.getByTestId("loomwright-setup-none").textContent).toBe("Not checked since Studio started, so what is ready isn't known.");
-    expect(panel.getByTestId("loomwright-check-setup").textContent).toBe("Check setup");
+    expect(panel.getByTestId("loomwright-check-setup").textContent).toBe("Check now");
     await act(async () => {
       fireEvent.click(panel.getByTestId("loomwright-check-setup"));
     });
