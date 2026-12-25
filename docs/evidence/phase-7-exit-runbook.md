@@ -4,7 +4,7 @@ Phase 7 is done when this holds in the running system ([`docs/ROADMAP.md`](../RO
 
 The deterministic half is in CI: `app/e2e/phase-7-exit.spec.ts` launches the built app once against one fixture kernel that serves all seven screens (`app/e2e/fixtures/phase-7-exit.ts`), reaches each screen from the sidebar by keyboard only, runs the keys each screen's own spec pins, walks every designed state of every screen in both themes, and checks that every view in the mockup README is covered by a test or named as a known gap. It proves the screens on fixture data, together. It does not prove them on real data or in the packaged app. This runbook is the live half: a visual comparison on this Mac, screen by screen. There is no `STUDIO_LIVE` harness for this phase, because the gate is a comparison with a design, not a store effect a script can read. Phase 5's and phase 6's live runs are the precedent ([phase 5](phase-5-exit-runbook.md), [phase 6](phase-6-exit-runbook.md)).
 
-The owner decides when this runs. It uses the owner's launchd service, store and screen. The owner runs it, or has an agent run it while watching the screen ([D33](../DECISIONS.md), [D35](../DECISIONS.md)); see [Who clicks](#who-clicks).
+The owner decides when this runs. It uses the owner's launchd service, store and screen. The owner runs it, or has an agent run it while watching the screen ([D33](../decisions/D33.md), [D35](../decisions/D35.md)); see [Who clicks](#who-clicks).
 
 ## What this run does to the machine
 
@@ -99,7 +99,7 @@ Anything else you see that differs is a new finding.
 
 ## Who clicks
 
-The owner runs it, or has an agent run it while watching the screen ([D33](../DECISIONS.md), [D35](../DECISIONS.md)). Under D35 an agent may click only what the owner named in chat before the run, with its value: Wright's task request in [Populating thin screens](#populating-thin-screens), the Appearance or theme change, stopping and restarting the service, and any write control the owner chooses to compare (the Switch to GitHub App click, for one). The agent clicks nothing else. The evidence file's `run_by` says who ran it, and each such click is recorded as "the agent, on the owner's word". Every `owner` field holds only what the owner reports seeing.
+The owner runs it, or has an agent run it while watching the screen ([D33](../decisions/D33.md), [D35](../decisions/D35.md)). Under D35 an agent may click only what the owner named in chat before the run, with its value: Wright's task request in [Populating thin screens](#populating-thin-screens), the Appearance or theme change, stopping and restarting the service, and any write control the owner chooses to compare (the Switch to GitHub App click, for one). The agent clicks nothing else. The evidence file's `run_by` says who ran it, and each such click is recorded as "the agent, on the owner's word". Every `owner` field holds only what the owner reports seeing.
 
 ## Screenshots (the owner's 2026-10-31 decision)
 

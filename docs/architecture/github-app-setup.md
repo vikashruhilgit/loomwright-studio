@@ -1,6 +1,6 @@
 # GitHub App setup
 
-Part of [Phase 6 features](../ARCHITECTURE.md#phase-6-features) and the GitHub App connect ([D36](../DECISIONS.md)); the contract is in [integrations](integrations.md#github-app-connect). Built and documented by the **kernel setup item**: the setup window, the manifest page, the manifest conversion and the five routes, in the integrations feature's `github/app-setup.ts` and `github/app-routes.ts` parts (`kernel/src/integrations/github/`), over the unauthenticated-route mechanism in `kernel/src/features/contribution.ts` and `kernel/src/api/server.ts`. Tests: `kernel/test/integrations-github-app-setup.test.ts` (the flow), `kernel/test/api-unauthenticated-routes.test.ts` (the mechanism and the shipped route table) and `kernel/test/integrations-github-app-contract.test.ts` (the routes as the API serves them).
+Part of [Phase 6 features](../ARCHITECTURE.md#phase-6-features) and the GitHub App connect ([D36](../decisions/D36.md)); the contract is in [integrations](integrations.md#github-app-connect). Built and documented by the **kernel setup item**: the setup window, the manifest page, the manifest conversion and the five routes, in the integrations feature's `github/app-setup.ts` and `github/app-routes.ts` parts (`kernel/src/integrations/github/`), over the unauthenticated-route mechanism in `kernel/src/features/contribution.ts` and `kernel/src/api/server.ts`. Tests: `kernel/test/integrations-github-app-setup.test.ts` (the flow), `kernel/test/api-unauthenticated-routes.test.ts` (the mechanism and the shipped route table) and `kernel/test/integrations-github-app-contract.test.ts` (the routes as the API serves them).
 
 The setup leaves the owner two clicks on GitHub, Create and Install, and Studio receives and stores the App's key itself. The kernel stores nothing here: it drives a `GitHubAppPort` (`storeApp`, `recordInstallation`, `removeApp`), which the tokens item makes real. Tests use a fake port and a fake GitHub (an injected `fetch`), never the network.
 
@@ -30,7 +30,7 @@ The manifest is private, has **no `hook_attributes`** (GitHub refuses a loopback
 
 ## The App's permissions
 
-The manifest's `default_permissions` is the frozen constant `GITHUB_APP_PERMISSIONS` (`kernel/src/integrations/github/app-token.ts`): only the repository permissions Studio uses ([D185](../DECISIONS.md), which supersedes D39's "every repository permission"; D39 had already superseded D36's read-only App). The App's key can use everything the App holds on every repo it is installed on, and whoever installs it sees the whole list.
+The manifest's `default_permissions` is the frozen constant `GITHUB_APP_PERMISSIONS` (`kernel/src/integrations/github/app-token.ts`): only the repository permissions Studio uses ([D185](../decisions/D185.md), which supersedes D39's "every repository permission"; D39 had already superseded D36's read-only App). The App's key can use everything the App holds on every repo it is installed on, and whoever installs it sees the whole list.
 
 | Permission | Level | What needs it |
 |---|---|---|
@@ -92,7 +92,7 @@ Each refusal is one fixed page and one `connector_status` event `{connector_id, 
 | `setup_expired` | 400 | the window is past its 10 minutes |
 | `conversion_failed` | 502 | the `code` is not a short `[A-Za-z0-9_-]` string, or GitHub's conversion did not answer a usable App |
 | `install_failed` | 502 | the installation id is not a positive integer, or the port could not record the App or the installation; a port answering `not_implemented` is shown as `install_failed` |
-| `token_write_scoped` | 422 | stays in the closed set, and the page and status stay, but the real port no longer answers it: the App may write ([D39](../DECISIONS.md)), so an installation token reporting a write permission is accepted. A port that did answer it would end the setup and have `removeApp` called once |
+| `token_write_scoped` | 422 | stays in the closed set, and the page and status stay, but the real port no longer answers it: the App may write ([D39](../decisions/D39.md)), so an installation token reporting a write permission is accepted. A port that did answer it would end the setup and have `removeApp` called once |
 
 Success is a `200` for the start page and for "Done", and a `302` for the return's hand-off to GitHub's install page. A port failure whose reason is one of the six is shown with that reason; its `message` is never shown or logged.
 
@@ -102,7 +102,7 @@ Success is a `200` for the start page and for "Done", and a `302` for the return
 
 The answer must be a `201` whose body, bounded to 256 KB, has the fields below; it is parsed field by field into `GitHubAppConversion` (`app_id`, `slug`, `name`, `owner_login`, `html_url`, `client_id`) and the `pem`. `client_secret` and `webhook_secret` are **dropped at parse time**: never stored, logged, returned or passed on. The `pem` is passed to `port.storeApp` and goes to the Keychain there; this file never keeps it.
 
-**Recorded deviation, for the owner to confirm.** [D36](../DECISIONS.md) and [integrations](integrations.md#the-two-non-get-calls) put this call inside the GitHub client's allowlist. `client.ts` belongs to the tokens item, so this item sends the conversion from a second call site, `app-setup.ts`. It is that one call site, with the fixed host, method and path shape above. The follow-up is to route the call through the tokens item's client once both lanes have merged.
+**Recorded deviation, for the owner to confirm.** [D36](../decisions/D36.md) and [integrations](integrations.md#the-two-non-get-calls) put this call inside the GitHub client's allowlist. `client.ts` belongs to the tokens item, so this item sends the conversion from a second call site, `app-setup.ts`. It is that one call site, with the fixed host, method and path shape above. The follow-up is to route the call through the tokens item's client once both lanes have merged.
 
 ## The secrets
 

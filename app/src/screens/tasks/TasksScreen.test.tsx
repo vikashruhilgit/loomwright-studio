@@ -45,7 +45,8 @@ import { screen as tasksScreen } from "./index";
 import { resetLastBoards } from "./lastKnown";
 import { EMPTY_TITLE } from "./TasksViews";
 import { dismissErrorText } from "./DismissSession";
-import { PAUSED_RUNS_POLL_MS, TASKS_COMMANDS, TASKS_OWNER, TasksScreen } from "./TasksScreen";
+import { PAUSED_RUNS_POLL_MS, QUIET_RUNS_POLL_MS } from "./runs-read";
+import { TASKS_COMMANDS, TASKS_OWNER, TasksScreen } from "./TasksScreen";
 
 const ESC = "\u001b";
 const RLO = "‮";
@@ -167,6 +168,7 @@ async function mount(initial: Partial<Kernel> = {}, registry: CommandRegistry = 
   fake.route("GET /agents", () => ok({ agents: kernel.agents }));
   fake.route("GET /status", () => ok({}));
   fake.route("GET /sessions", () => ok({ sessions: [...kernel.sessions] }));
+  fake.route("GET /automate/paused-runs", () => ok({ runs: [], unreadable: [] }));
   fake.route(OUTPUT, (req) => {
     const id = Number(req.params?.id);
     const after = Number(req.query?.after ?? "0");
@@ -499,6 +501,7 @@ describe("the title bar's count line", () => {
     const fake = fakeBridge();
     let release: ((r: ApiResult<unknown>) => void) | undefined;
     fake.route(TASKS, () => new Promise((done) => (release = done)));
+    fake.route("GET /automate/paused-runs", () => ok({ runs: [], unreadable: [] }));
     const Subtitle = tasksScreen.Subtitle as ComponentType;
     render(
       <>
@@ -512,6 +515,7 @@ describe("the title bar's count line", () => {
     await waitFor(() => expect(screen.getByTestId("screen-tasks").dataset.state).toBe("error"));
     expect(screen.getByTestId("tasks-subtitle").textContent).toBe("tasks");
     fake.route(TASKS, () => ok({ groups: groupsOf(board()), next_before: null }));
+    fake.route("GET /automate/paused-runs", () => ok({ runs: [], unreadable: [] }));
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     });
@@ -545,6 +549,7 @@ describe("the empty and loading states", () => {
     const fake = fakeBridge();
     let release: ((r: ApiResult<unknown>) => void) | undefined;
     fake.route(TASKS, () => new Promise((done) => (release = done)));
+    fake.route("GET /automate/paused-runs", () => ok({ runs: [], unreadable: [] }));
     render(<TasksScreen api={fake.bridge} registry={createCommandRegistry()} />);
     expect(screen.getByTestId("screen-tasks").dataset.state).toBe("loading");
     expect(screen.getByRole("status").textContent).toBe("Loading tasks");
@@ -556,6 +561,7 @@ describe("the empty and loading states", () => {
     const fake = fakeBridge();
     let answer: ApiResult<unknown> = { ok: false, status: 500, body: { error: "store_unreadable", message: `boom${ESC}` } };
     fake.route(TASKS, () => answer);
+    fake.route("GET /automate/paused-runs", () => ok({ runs: [], unreadable: [] }));
     render(<TasksScreen api={fake.bridge} registry={createCommandRegistry()} />);
     await waitFor(() => expect(screen.getByTestId("screen-tasks").dataset.state).toBe("error"));
     expect(screen.getByRole("alert").textContent).toContain("Couldn't load tasks");
@@ -1134,6 +1140,7 @@ function boardBridge(): FakeBridge {
   const kernel: Kernel = { items: board(), next_before: null, agents: [roster("mason"), roster("ada"), roster("wright")], sessions: [summary(41), summary(42), summary(44, { agent: "wright" })], output: new Map(), events: new Map() };
   const fake = fakeBridge();
   fake.route(TASKS, () => ok({ groups: groupsOf(kernel.items), next_before: null }));
+  fake.route("GET /automate/paused-runs", () => ok({ runs: [], unreadable: [] }));
   fake.route(HISTORY, (req) => history(kernel, req));
   fake.route("GET /agents", () => ok({ agents: kernel.agents }));
   fake.route("GET /status", () => ok({}));
@@ -1362,12 +1369,12 @@ describe("a paused run", () => {
       });
       await waitFor(() => expect(screen.queryByTestId("parked-run-run-1")).toBeNull());
       expect(fake.requestsTo(PAUSED).length).toBeGreaterThan(before);
-      // With no card shown the timer is gone.
+      // With no card shown the runs are still read, but only every 30 s (D196).
       const pausedReads = fake.requestsTo(PAUSED).length;
       await act(async () => {
-        await vi.advanceTimersByTimeAsync(PAUSED_RUNS_POLL_MS * 3);
+        await vi.advanceTimersByTimeAsync(QUIET_RUNS_POLL_MS * 3);
       });
-      expect(fake.requestsTo(PAUSED).length).toBe(pausedReads);
+      expect(fake.requestsTo(PAUSED).length).toBe(pausedReads + 3);
     } finally {
       vi.useRealTimers();
     }

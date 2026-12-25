@@ -102,6 +102,39 @@ describe("the live case: a running parallel run whose 4 lanes work on (D129)", (
   });
 });
 
+describe("while the run's own coordinator holds the run lock (D196)", () => {
+  /** The lock as `run-lock.sh` writes it; this test's own process stands in for the coordinator. */
+  const lock = (owner: string, pid = process.pid): void => {
+    mkdirSync(join(env.checkout, ".supervisor", "run.lock"), { recursive: true });
+    writeFileSync(join(env.checkout, ".supervisor", "run.lock", "meta"), `pid\t${pid}\nowner\t${owner}\nsession_id\ts-1\nts\t1798092993\n`);
+  };
+
+  it("the run is served as going, in Working, and is still never one to resume", () => {
+    lock(`automate-lanes:${RUN}`);
+    const list = listPausedRuns(env.store, { ps: psAllRunning });
+    expect(list.runs).toEqual([]);
+    expect(list.going).toEqual([expect.objectContaining({ run_id: RUN, board_column: "working", stranded: false, lane_counts: expect.objectContaining({ running: 4 }) })]);
+    expect(list.going[0]?.blocked).not.toBeNull();
+    expect(list.going[0]?.reply_blocked).not.toBeNull();
+  });
+
+  it("is Working with no lane in flight, and Parked while a lane waits on the owner", () => {
+    lock(`automate:${RUN}`);
+    expect(listPausedRuns(env.store, { ps: () => undefined }).going[0]).toMatchObject({ run_id: RUN, board_column: "working", stranded: false, blocked: "run_live" });
+    question("L2");
+    expect(listPausedRuns(env.store, { ps: (pid) => (pid === 76894 ? undefined : psAllRunning(pid)) }).going[0]).toMatchObject({ board_column: "parked" });
+  });
+
+  it("a lock that names another run, or whose holder is gone, makes nothing going", () => {
+    lock("supervisor:other");
+    expect(listPausedRuns(env.store, { ps: psAllRunning }).going).toEqual([]);
+    lock(`automate-lanes:${RUN}`, 2 ** 30);
+    const list = listPausedRuns(env.store, { ps: psAllRunning });
+    expect(list.going).toEqual([]);
+    expect(list.runs).toHaveLength(1);
+  });
+});
+
 describe("boardColumnOf (D129)", () => {
   const running = [{ lane: "L1", state: "running" }, { lane: "L2", state: "resuming" }] as const;
   it("is working only for a running file whose own lanes are in flight with nothing waiting on the owner", () => {

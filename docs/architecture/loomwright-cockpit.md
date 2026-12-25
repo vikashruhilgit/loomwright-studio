@@ -1,6 +1,6 @@
 # The Loomwright cockpit engine (lc-2)
 
-The kernel side of the Loomwright cockpit ([D53](../DECISIONS.md)). It runs an install's read-only reports, starts its commands and guarded actions in the mode the owner chose, and checks whether a saved workspace is ready. lc-1 declared the routes and the contract fields ([Loomwright contract v2](loomwright-contract-v2.md)). The screens are lc-3 and Wright's tools are lc-4; neither is part of this engine.
+The kernel side of the Loomwright cockpit ([D53](../decisions/D53.md)). It runs an install's read-only reports, starts its commands and guarded actions in the mode the owner chose, and checks whether a saved workspace is ready. lc-1 declared the routes and the contract fields ([Loomwright contract v2](loomwright-contract-v2.md)). The screens are lc-3 and Wright's tools are lc-4; neither is part of this engine.
 
 Mechanism only (invariant 1): the kernel ships no refresh interval, no mode other than `manual`, and no playbook. Every value a report or script prints is untrusted data (invariant 3).
 
