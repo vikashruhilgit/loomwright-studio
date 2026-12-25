@@ -2248,13 +2248,14 @@ describe("advice that arrives while the card is open", () => {
   const outdated = check({ out_of_date: "pull_request_moved" });
   const noPick = check({ result: { ...agrees.check.result!, questions: agrees.check.result!.questions.map((q) => ({ ...q, recommended: null })) } });
   const failed = check({ status: "failed", outcome: "took_too_long", result: null });
-  /** The kernel's card and help are now these, and the feed says so. */
+  /** The kernel's card and help are now these, and the feed says so. `shows`: what the new view draws, or the view's name. */
   async function helped(m: Mounted, help: CardHelp, advice: CardAdvice | undefined, shows: string): Promise<void> {
     m.fake.route("GET /approvals/:id/help", () => ok({ help }));
     const mark = help.check.status === "running" ? "checking" : help.check.status === "failed" ? "failed" : help.check.out_of_date !== null ? "out_of_date" : "ready";
     m.kernel.approvals = [waiverCard({ help: mark, ...(advice === undefined ? {} : { advice }) })];
     act(() => m.fake.emit(event("card_advice_recorded")));
-    await screen.findByTestId(shows, undefined, { timeout: 3000 });
+    if (shows.startsWith("help-")) await screen.findByTestId(shows, undefined, { timeout: 3000 });
+    else await waitFor(() => expect(screen.getByTestId("card-advice").dataset.help).toBe(shows), { timeout: 3000 });
   }
   function begin(): () => void {
     fireEvent.click(radio(KEEP));
@@ -2310,6 +2311,36 @@ describe("advice that arrives while the card is open", () => {
     await helped(m, running, undefined, "help-checking");
     kept();
     await helped(m, agrees, undefined, "help-facts");
+    kept();
+    m.unmount();
+  });
+
+  // A coordinator's relay card can still wait with advice while the lane card its help belongs to is settled ("gone").
+  const gone: CardHelp = { ...agrees, pending: false };
+  it.each([
+    ["a new check", running, "checking"],
+    ["help that is out of date", outdated, "outdated"],
+    ["a check that failed", failed, "failed"],
+  ] as const)("a form begun under help for a settled question stays through %s", async (_name, next, shows) => {
+    const m = await opened();
+    await helped(m, gone, waiverAdvice(), "help-gone");
+    const kept = begin();
+    await helped(m, next, waiverAdvice(), shows);
+    kept();
+    await helped(m, agrees, waiverAdvice(), "agree");
+    kept();
+    m.unmount();
+  });
+
+  it.each([
+    ["with a result", gone],
+    ["with none", { ...failed, pending: false }],
+  ] as const)("a begun form stays when the help's question is settled, %s", async (_name, settled) => {
+    const m = await opened();
+    const kept = begin();
+    await helped(m, running, undefined, "help-checking");
+    kept();
+    await helped(m, settled, undefined, "gone");
     kept();
     m.unmount();
   });

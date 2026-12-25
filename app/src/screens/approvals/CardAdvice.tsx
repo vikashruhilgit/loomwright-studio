@@ -174,13 +174,14 @@ export function CardAdvicePanel({ approval: a, questions, children, onSend, draf
   // Advice can arrive, or a check finish, while the owner is answering. Folding the form under Details then would take
   // the field they are typing in away (and their next letters would press the screen's A and D). A form already begun
   // when the card changes stays where it is from then on, and what is new goes below it.
-  const folds = advice !== undefined || view === "agree" || view === "check_only" || view === "disagree";
+  // Whether it was folded until now is read off the page, which still shows the last view, not worked out per view.
   const now = `${view}:${advice !== undefined}`;
-  const [shown, setShown] = useState({ now, folds });
+  const [shown, setShown] = useState(now);
   const [inPlace, setInPlace] = useState(false);
-  if (shown.now !== now) {
-    setShown({ now, folds });
-    if (!inPlace && !shown.folds && (begun(draft) || frameRef.current?.querySelector('[data-testid="question-card"]')?.contains(document.activeElement) === true)) setInPlace(true);
+  if (shown !== now) {
+    setShown(now);
+    const form = frameRef.current?.querySelector('[data-testid="question-card"]') ?? null;
+    if (form !== null && form.closest('[data-testid="card-advice-details"]') === null && (begun(draft) || form.contains(document.activeElement))) setInPlace(true);
   }
   if (advice === undefined && (state === undefined || (a.status !== "pending" && help === undefined))) return <>{children}</>;
   const single = questions.length === 1 && questions[0]?.multiSelect !== true ? questions[0] : undefined;
@@ -339,7 +340,8 @@ export function CardAdvicePanel({ approval: a, questions, children, onSend, draf
       </>,
     );
   }
-  if (result === undefined) return <>{children}</>;
+  // Under a settled question, a check that never finished left nothing to show.
+  if (result === undefined) return plain(null);
   const picks = result.questions.map((q) => q.recommended);
   const facts = <HelpFacts help={help} result={result} />;
   const told = (
@@ -352,9 +354,9 @@ export function CardAdvicePanel({ approval: a, questions, children, onSend, draf
     </>
   );
   if (view === "gone") {
-    return frame(
+    return plain(
+      null,
       <>
-        {children}
         <HelpBand tone="neutral" title="This question is no longer waiting" testId="help-gone">
           The help below was for this question and is kept with it.
         </HelpBand>
