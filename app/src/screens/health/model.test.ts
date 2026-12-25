@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { HealthReading } from "../../api/contract";
-import { diskGroupLine, diskGroups, dockHealthTip, dockMachineText, folderWords, formatAge, formatLoad, formatMb, memoryView, ownerBadge, ownerText, processName, volumeName } from "./model";
+import { admissionText, cpuView, diskGroupLine, diskGroups, dockHealthTip, dockMachineText, folderWords, formatAge, formatLoad, formatLoadBeside, formatMb, loadTrend, memoryView, ownerBadge, ownerText, processName, swapView, volumeName } from "./model";
 
 describe("the System health words", () => {
   it("says sizes, loads and ages as people do", () => {
@@ -31,22 +31,135 @@ describe("the System health words", () => {
       ({ memory: { total_mb: 24576, free_mb: 336, available_mb: 8163, compressed_mb: 4201, pressure: "warn", swap_used_mb: 2656, swap_total_mb: 4096, ...memory } }) as HealthReading;
     expect(memoryView(reading({}))).toEqual({
       value: "16 GB of 24 GB used",
-      detail: "Memory pressure (the OS's own level): warn · 8 GB available · 4.1 GB compressed",
+      detail: "The system says memory is getting tight. 8 GB is available.",
+      about: ["Memory pressure is the system's own measure of how tight memory is. Now: warn.", "4.1 GB is compressed: packed smaller so that more fits."],
       used_mb: 16413,
     });
     // No available figure (an older Loomwright, or the kernel's own macOS reading): used is not reported, and free_mb is not used.
     for (const missing of [{ available_mb: null }, { available_mb: undefined }]) {
       expect(memoryView(reading({ ...missing, compressed_mb: null }))).toEqual({
-        value: "24 GB RAM",
-        detail: "Used: not reported · Memory pressure (the OS's own level): warn",
+        value: "24 GB of memory",
+        detail: "The system says memory is getting tight. How much is in use was not reported.",
+        about: ["Memory pressure is the system's own measure of how tight memory is. Now: warn."],
         used_mb: null,
       });
     }
-    expect(memoryView(reading({ available_mb: null })).detail).toBe("Used: not reported · Memory pressure (the OS's own level): warn · 4.1 GB compressed");
+    expect(memoryView(reading({ available_mb: null })).about).toContain("4.1 GB is compressed: packed smaller so that more fits.");
+    expect(memoryView(reading({ pressure: "normal" })).detail).toBe("The system says memory is fine. 8 GB is available.");
+    expect(memoryView(reading({ pressure: "critical" })).detail).toBe("The system says memory is nearly full. 8 GB is available.");
     // Available is reported but compressed is not: the compressed figure is left out, not shown as zero.
-    expect(memoryView(reading({ compressed_mb: null, pressure: null })).detail).toBe("Memory pressure: not reported on this OS · 8 GB available");
+    expect(memoryView(reading({ compressed_mb: null, pressure: null }))).toMatchObject({ detail: "8 GB is available.", about: ["The system did not report its memory pressure level, its own measure of how tight memory is."] });
     // A reading that says more is available than installed never draws a negative bar.
     expect(memoryView(reading({ available_mb: 30000 })).used_mb).toBe(0);
+  });
+});
+
+// The CPU card (D70, in the words the owner approved on 2026-12-25).
+describe("the CPU card", () => {
+  type Admission = HealthReading["admission"];
+  const LW: Admission = { state: "ok", reason: null, busy_at: 24, overloaded_at: 36 };
+  /** A steady machine at this load. */
+  const at = (one: number, admission: Admission = LW, cpus = 12) => cpuView({ load: { one, five: one, fifteen: one }, cpus, admission } as HealthReading);
+  const over = (state: string): Admission => ({ ...LW, state }) as Admission;
+
+  it("says each headline up to and exactly on its limit", () => {
+    const headlines = ([0, 11.99, 12, 23.99, 24, 35.99] as const).map((n) => [n, at(n).value]);
+    expect(headlines).toEqual([
+      [0, "Room to spare"],
+      [11.99, "Room to spare"],
+      [12, "All 12 cores in use"],
+      [23.99, "All 12 cores in use"],
+      [24, "Busy: things will feel slower"],
+      [35.99, "Busy: things will feel slower"],
+    ]);
+    expect(at(36, over("overloaded")).value).toBe("Overloaded: Loomwright is holding new lanes");
+  });
+
+  it("takes the limits from Loomwright's reading, whatever they are", () => {
+    const own: Admission = { state: "ok", reason: null, busy_at: 6, overloaded_at: 19.5 };
+    // A busy limit under the core count: Loomwright calls it busy, so the card does too.
+    expect(at(7, own)).toMatchObject({ value: "Busy: things will feel slower", detail: "About 5 of 12 cores are free. Steady for the last 15 minutes.", lanes: "Loomwright holds new lanes at 19.5. Now: 7." });
+    expect(at(19.7, { ...own, state: "overloaded" })).toMatchObject({ value: "Overloaded: Loomwright is holding new lanes", lanes: "Loomwright holds new lanes at 19.5. Now: 20." });
+  });
+
+  it("says lanes are held only when Loomwright's reading says so", () => {
+    // Its state is read a moment apart from the load, and can be unreadable: then the card says what it does at the level.
+    for (const state of ["busy", "ok", "unknown"]) expect(at(40, over(state)).value).toBe("Overloaded: Loomwright holds new lanes at this level");
+    // Memory pressure alone makes Loomwright hold lanes at a low load: the card must not read as if none were held.
+    expect(at(5, over("overloaded"))).toMatchObject({ value: "Room to spare", lanes: "Loomwright is holding new lanes. For CPU load alone it does so at 36. Now: 5." });
+    // Busy is not holding: only a lane that comes right after another one waits.
+    expect(at(30, over("busy")).lanes).toBe("Loomwright holds new lanes at 36. Now: 30.");
+  });
+
+  it("without both of Loomwright's limits, has two headlines and never mentions lanes or Loomwright", () => {
+    const none: Admission[] = [null, { state: "overloaded", reason: null }, { state: "overloaded", reason: null, busy_at: null, overloaded_at: null }, { state: "overloaded", reason: null, busy_at: 24, overloaded_at: null }];
+    for (const admission of none) {
+      expect(at(3, admission).value).toBe("Room to spare");
+      for (const n of [12, 24, 90]) expect(at(n, admission).value).toBe("All 12 cores in use");
+      expect(at(90, admission).lanes).toBeNull();
+      expect(Object.values(at(90, admission)).flat().join(" ")).not.toMatch(/lane|Loomwright/);
+    }
+  });
+
+  it("counts what waits or is free, one or many", () => {
+    const amount = (n: number, cpus?: number) => at(n, LW, cpus).detail?.replace(" Steady for the last 15 minutes.", "");
+    expect([12, 12.4, 13, 14.2].map((n) => amount(n))).toEqual(["Almost nothing is waiting.", "Almost nothing is waiting.", "About 1 task is waiting.", "About 2 tasks are waiting."]);
+    expect([0.2, 5, 11.2, 11.8].map((n) => amount(n))).toEqual(["Most of the CPU is free.", "About 7 of 12 cores are free.", "About 1 of 12 cores is free.", "Less than one core is free."]);
+  });
+
+  it("reads right on one core", () => {
+    const one: Admission = { state: "ok", reason: null, busy_at: 2, overloaded_at: 3 };
+    expect(at(0.3, one, 1)).toMatchObject({ value: "Room to spare", detail: "Most of the CPU is free. Steady for the last 15 minutes." });
+    expect(at(0.8, one, 1).detail).toBe("Less than one core is free. Steady for the last 15 minutes.");
+    expect(at(1, one, 1)).toMatchObject({ value: "The only core is in use", detail: "Almost nothing is waiting. Steady for the last 15 minutes." });
+    expect(at(1, one, 1).about[1]).toBe("Load over the last 1, 5 and 15 minutes: 1 · 1 · 1, on 1 core.");
+  });
+
+  it("says so when the load, or the core count, was not reported", () => {
+    const reading = (over: object) => cpuView({ load: null, cpus: 12, admission: LW, ...over } as HealthReading);
+    expect(reading({})).toMatchObject({ value: "Not reported", detail: "12 cores.", lanes: null });
+    expect(reading({ cpus: 1 }).detail).toBe("1 core.");
+    expect(reading({ cpus: 0, load: { one: 3, five: 3, fifteen: 3 } })).toMatchObject({ value: "Not reported", detail: null, lanes: null });
+  });
+
+  it("never rounds a load across a limit it has not reached", () => {
+    expect([13.2, 5.94, 35.7, 35.97, 36, 40.4].map((n) => formatLoadBeside(n, [12, 24, 36]))).toEqual(["13", "5.9", "35.7", "35.9", "36", "40"]);
+    expect(formatLoadBeside(19.52, [19.55])).toBe("19.5");
+    expect(formatLoadBeside(19.57, [19.55])).toBe("20");
+    expect(at(35.7).lanes).toBe("Loomwright holds new lanes at 36. Now: 35.7.");
+  });
+
+  it("the trend: the last minute against the last 5, then the last 15; a move is over a quarter, and over 1", () => {
+    const trend = (one: number, five: number, fifteen: number) => loadTrend({ one, five, fifteen });
+    expect(trend(13, 11, 12)).toBe("Steady for the last 15 minutes.");
+    // Exactly a quarter is not a move; just over is.
+    expect(trend(25, 20, 20)).toBe("Steady for the last 15 minutes.");
+    expect(trend(25.1, 20, 20)).toBe("Rising in the last few minutes.");
+    expect(trend(14.9, 20, 20)).toBe("Falling in the last few minutes.");
+    // Level with 5 minutes ago, but moved since 15.
+    expect(trend(25, 22, 12)).toBe("Rising over the last 15 minutes.");
+    expect(trend(12, 13, 25)).toBe("Falling over the last 15 minutes.");
+    // The newest move wins: up on 15 minutes ago, but already falling.
+    expect(trend(30, 50, 20)).toBe("Falling in the last few minutes.");
+    // Under one task is noise on a quiet machine.
+    expect(trend(1, 0.1, 0)).toBe("Steady for the last 15 minutes.");
+    expect(trend(1.2, 0.1, 0)).toBe("Rising in the last few minutes.");
+  });
+});
+
+describe("the swap card and the New lanes line", () => {
+  it("says how much memory is on disk and what that means", () => {
+    const swap = (used: number | null, total: number | null) => swapView({ memory: { swap_used_mb: used, swap_total_mb: total } } as HealthReading);
+    expect(swap(2867, 4096)).toEqual({ value: "2.8 GB", detail: "The system moves memory to disk (swap) when it runs short. Disk is slower. 4 GB is set aside for it." });
+    expect(swap(2867, null).detail).toBe("The system moves memory to disk (swap) when it runs short. Disk is slower.");
+    expect(swap(0, 0)).toEqual({ value: "None", detail: "The system moves memory to disk (swap) when it runs short." });
+    expect(swap(null, null)).toEqual({ value: "Not reported", detail: null });
+  });
+
+  it("says Loomwright holds new lanes at overloaded, and only spaces them out at busy", () => {
+    const line = (state: string) => admissionText({ admission: { state, reason: null } } as HealthReading);
+    expect(line("overloaded")).toBe("Loomwright is holding new lanes: overloaded.");
+    expect(line("busy")).toBe("Loomwright starts new lanes one at a time, with a wait between them: busy.");
   });
 });
 

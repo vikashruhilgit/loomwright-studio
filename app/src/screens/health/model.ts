@@ -1,6 +1,6 @@
 // System health (D70): the words and numbers the page and the Dock show. Pure. No threshold ships (invariant 1), so
-// nothing here judges a number "high" or colours it: the page shows raw numbers, the OS's own memory-pressure word as
-// the OS's, and Loomwright's admission state as Loomwright's behaviour.
+// nothing here colours a number or judges it by a level of Studio's: the CPU card's words come from the core count and
+// Loomwright's own levels, memory's from the OS's own pressure word, and Loomwright's admission state is its behaviour.
 import type { HealthFreshness, HealthProcessOwner, HealthReading, HealthSummary, HealthKillRecord } from "../../api/contract";
 
 export const HEALTH_TEST_IDS = {
@@ -8,7 +8,10 @@ export const HEALTH_TEST_IDS = {
   source: "health-source",
   machine: "health-machine",
   load: "health-load",
+  loadAbout: "health-load-about",
+  loadLanes: "health-load-lanes",
   memory: "health-memory",
+  memoryAbout: "health-memory-about",
   memoryBar: "health-memory-bar",
   swap: "health-swap",
   warnings: "health-warnings",
@@ -227,16 +230,117 @@ export function diskGroupLine(g: DiskGroup, home: string | undefined, withFree: 
   return `${head} · ${names.join(" and ")}${words.length === 0 ? "" : ` · ${words.join(" and ")}`}`;
 }
 
-/** The OS's memory-pressure word, said as the OS's. */
-export function pressureText(reading: HealthReading): string {
-  const p = reading.memory.pressure;
-  return p === null ? "Memory pressure: not reported on this OS" : `Memory pressure (the OS's own level): ${p}`;
+const count = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
+
+/**
+ * A load as the CPU card says it, rounded, unless rounding would put it on the other side of a level the card compares
+ * it with (35.7 must not read "36" beside "at 36"): then it is cut to one decimal, or left as read.
+ */
+export function formatLoadBeside(load: number, levels: readonly number[]): string {
+  const rounded = Number(formatLoad(load));
+  const honest = (shown: number): boolean => levels.every((level) => shown >= level === load >= level);
+  const shown = [rounded, Math.floor(load * 10) / 10].find(honest) ?? load;
+  return String(shown);
 }
 
-/** The Memory card: used of total, the pressure level and the figures behind it, and the bar's fill. */
+/** A load average counts as moved when it differs from an older one by more than a quarter of it, and by more than 1. */
+function moved(now: number, before: number): "up" | "down" | null {
+  if (Math.abs(now - before) <= Math.max(1, before / 4)) return null;
+  return now > before ? "up" : "down";
+}
+
+/**
+ * Which way the load is going, from the 1, 5 and 15 minute averages. The rule: compare the 1 minute average with the
+ * 5 minute one; if it moved, it is rising or falling in the last few minutes. If not, compare it with the 15 minute
+ * one in the same way. If neither moved, it is steady.
+ */
+export function loadTrend(load: NonNullable<HealthReading["load"]>): string {
+  const recent = moved(load.one, load.five);
+  if (recent !== null) return `${recent === "up" ? "Rising" : "Falling"} in the last few minutes.`;
+  const longer = moved(load.one, load.fifteen);
+  if (longer !== null) return `${longer === "up" ? "Rising" : "Falling"} over the last 15 minutes.`;
+  return "Steady for the last 15 minutes.";
+}
+
+/** The CPU card: the answer first, what it means, Loomwright's level when it gave one, and the raw numbers for About. */
+export interface CpuView {
+  readonly value: string;
+  readonly detail: string | null;
+  readonly lanes: string | null;
+  readonly about: readonly string[];
+}
+
+const LOAD_MEANS = "Load is how many tasks are running or waiting for a core, on average.";
+
+/**
+ * The CPU card's words. The first two headlines need only the core count. The last two need Loomwright's own levels,
+ * read with the sample, never numbers of Studio's (invariant 1); without both, the card says nothing about lanes.
+ *
+ * "Loomwright is holding new lanes" is said only when Loomwright's state is `overloaded`, the one state in which it
+ * holds every new lane. That state is the worse of load and memory pressure and comes from its own read a moment apart
+ * from this load, so the two can disagree: over the level without that state, the card says what Loomwright does at
+ * the level; under it with that state, the small line says lanes are held though this load alone would not hold them.
+ */
+export function cpuView(reading: HealthReading): CpuView {
+  const { load, cpus, admission } = reading;
+  if (load === null || cpus < 1) return { value: "Not reported", detail: cpus < 1 ? null : `${count(cpus, "core", "cores")}.`, lanes: null, about: [LOAD_MEANS] };
+  const now = load.one;
+  const busyAt = admission?.busy_at ?? null;
+  const overloadedAt = admission?.overloaded_at ?? null;
+  const levels = busyAt === null || overloadedAt === null ? null : { busyAt, overloadedAt };
+  const holding = admission?.state === "overloaded";
+
+  const value =
+    levels !== null && now >= levels.overloadedAt
+      ? holding
+        ? "Overloaded: Loomwright is holding new lanes"
+        : "Overloaded: Loomwright holds new lanes at this level"
+      : levels !== null && now >= levels.busyAt
+        ? "Busy: things will feel slower"
+        : now < cpus
+          ? "Room to spare"
+          : cpus === 1
+            ? "The only core is in use"
+            : `All ${cpus} cores in use`;
+
+  const free = cpus - Math.round(now);
+  const waiting = Math.round(now - cpus);
+  const amount =
+    now >= cpus
+      ? waiting === 0
+        ? "Almost nothing is waiting."
+        : `About ${count(waiting, "task is", "tasks are")} waiting.`
+      : free === 0
+        ? "Less than one core is free."
+        : free === cpus
+          ? "Most of the CPU is free."
+          : `About ${free} of ${cpus} cores ${free === 1 ? "is" : "are"} free.`;
+
+  const shown = formatLoadBeside(now, levels === null ? [cpus] : [cpus, levels.busyAt, levels.overloadedAt]);
+  const lanes =
+    levels === null
+      ? null
+      : holding && now < levels.overloadedAt
+        ? `Loomwright is holding new lanes. For CPU load alone it does so at ${levels.overloadedAt}. Now: ${shown}.`
+        : `Loomwright holds new lanes at ${levels.overloadedAt}. Now: ${shown}.`;
+
+  const about = [LOAD_MEANS, `Load over the last 1, 5 and 15 minutes: ${formatLoad(load.one)} · ${formatLoad(load.five)} · ${formatLoad(load.fifteen)}, on ${count(cpus, "core", "cores")}.`];
+  if (levels !== null) about.push(`Loomwright counts ${levels.busyAt} as busy and ${levels.overloadedAt} as overloaded on this machine.`);
+  return { value, detail: `${amount} ${loadTrend(load)}`, lanes, about };
+}
+
+/** The system's memory-pressure level in plain words, said as the system's, never as Studio's judgement. */
+const PRESSURE_WORDS = {
+  normal: "The system says memory is fine.",
+  warn: "The system says memory is getting tight.",
+  critical: "The system says memory is nearly full.",
+} as const;
+
+/** The Memory card: used of total, the system's own word on it, the figures behind it, and the bar's fill. */
 export interface MemoryView {
   readonly value: string;
   readonly detail: string;
+  readonly about: readonly string[];
   /** Used MB for the bar, or null when Loomwright (or the OS) gives no available figure: then no bar is drawn. */
   readonly used_mb: number | null;
 }
@@ -247,15 +351,20 @@ export function memoryView(reading: HealthReading): MemoryView {
   const m = reading.memory;
   const available = typeof m.available_mb === "number" && Number.isFinite(m.available_mb) ? m.available_mb : null;
   const compressed = typeof m.compressed_mb === "number" && Number.isFinite(m.compressed_mb) ? m.compressed_mb : null;
-  if (available === null) {
-    const parts = ["Used: not reported", pressureText(reading)];
-    if (compressed !== null) parts.push(`${formatMb(compressed)} compressed`);
-    return { value: `${formatMb(m.total_mb)} RAM`, detail: parts.join(" · "), used_mb: null };
-  }
+  const pressure = m.pressure === null ? "" : `${PRESSURE_WORDS[m.pressure]} `;
+  const about = [m.pressure === null ? "The system did not report its memory pressure level, its own measure of how tight memory is." : `Memory pressure is the system's own measure of how tight memory is. Now: ${m.pressure}.`];
+  if (compressed !== null) about.push(`${formatMb(compressed)} is compressed: packed smaller so that more fits.`);
+  if (available === null) return { value: `${formatMb(m.total_mb)} of memory`, detail: `${pressure}How much is in use was not reported.`, about, used_mb: null };
   const used = Math.min(m.total_mb, Math.max(0, m.total_mb - available));
-  const parts = [pressureText(reading), `${formatMb(available)} available`];
-  if (compressed !== null) parts.push(`${formatMb(compressed)} compressed`);
-  return { value: `${formatMb(used)} of ${formatMb(m.total_mb)} used`, detail: parts.join(" · "), used_mb: used };
+  return { value: `${formatMb(used)} of ${formatMb(m.total_mb)} used`, detail: `${pressure}${formatMb(available)} is available.`, about, used_mb: used };
+}
+
+/** The swap card: how much memory the system moved to disk, and what that means. */
+export function swapView(reading: HealthReading): { readonly value: string; readonly detail: string | null } {
+  const { swap_used_mb: used, swap_total_mb: total } = reading.memory;
+  if (used === null) return { value: "Not reported", detail: null };
+  if (Math.round(used) === 0) return { value: "None", detail: "The system moves memory to disk (swap) when it runs short." };
+  return { value: formatMb(used), detail: `The system moves memory to disk (swap) when it runs short. Disk is slower.${total === null ? "" : ` ${formatMb(total)} is set aside for it.`}` };
 }
 
 /** Loomwright's lane-admission state, as Loomwright's behaviour, never Studio's verdict. */
@@ -265,6 +374,8 @@ export function admissionText(reading: HealthReading): string | null {
   const why = a.reason === null ? "" : ` (${a.reason})`;
   if (a.state === "ok") return `Loomwright admits new lanes: ok${why}.`;
   if (a.state === "unknown") return `Loomwright can't read the machine's load, so it treats it as ok${why}.`;
+  // Busy holds a new lane only for a short while after another one started; overloaded holds every new lane.
+  if (a.state === "busy") return `Loomwright starts new lanes one at a time, with a wait between them: busy${why}.`;
   return `Loomwright is holding new lanes: ${a.state}${why}.`;
 }
 

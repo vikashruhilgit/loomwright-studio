@@ -1,13 +1,13 @@
-// System health (D70), opened from the Dock's health glyph: the machine (load against cores, memory pressure, RAM and
+// System health (D70), opened from the Dock's health glyph: the machine (the CPU in plain words, memory pressure, RAM and
 // swap, disk free per volume), Loomwright's own lane-admission state, what Pause all and a Loomwright hold each
 // pause, and the heaviest processes, each with its owner.
 //
 // The page reads; its actions live in `./HealthActions.tsx`, each asking the kernel, never acting itself. `GET /health` is read on mount and every `PAGE_POLL_MS`, one read at a time; the last good reading stays on
-// screen through a failed read, marked with what failed, and is stamped with its age while the kernel takes a newer one. No threshold ships (invariant 1): numbers show with no warning colour. A
+// screen through a failed read, marked with what failed, and is stamped with its age while the kernel takes a newer one. No threshold ships (invariant 1): the cards use words, never a warning colour. A
 // process the kernel marks a leftover (a saved checkout's, worktree's or lane's, with no live session on its parent
 // chain) is labelled so with the kernel's reason; everything else is report-only. Every string from the kernel is a
 // React text child, never markup.
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from "react";
 import type { ApiResult, HealthFreshness, HealthHoldRun, HealthKillRecord, HealthProcess, HealthReading, HealthResponse, StudioBridge } from "../../api/contract";
 import { DISK_HASH, DISK_TEST_IDS } from "./disk-model";
 import { HoldControls, KillControl, Optimise, RecentKills } from "./HealthActions";
@@ -24,13 +24,13 @@ import {
   PAGE_POLL_MS,
   PAUSE_ALL_TEXT,
   admissionText,
+  cpuView,
   DISK_DETAILS_TEXT,
   diskGroupLine,
   diskGroups,
   diskWarningText,
   formatAge,
   freshnessText,
-  formatLoad,
   formatMb,
   holdText,
   memoryView,
@@ -38,6 +38,7 @@ import {
   ownerText,
   processName,
   sourceText,
+  swapView,
 } from "./model";
 import { LargeLoader } from "../../components/Loader/Loader";
 import { useKept } from "../../shell/navigation";
@@ -133,25 +134,66 @@ function ProblemLine({ problem, held }: { readonly problem: Problem; readonly he
   );
 }
 
-function Stat({ label, value, detail, testId }: { readonly label: string; readonly value: string; readonly detail?: string; readonly testId: string }) {
+/** The About button beside a card's label (D139: the same toggle as a Loomwright setting's). */
+function AboutToggle({ open, controls, onToggle, title, testId }: { readonly open: boolean; readonly controls: string; readonly onToggle: () => void; readonly title?: string; readonly testId: string }) {
+  return (
+    <button type="button" className="health-about-toggle" aria-expanded={open} aria-controls={controls} title={title} onClick={onToggle} data-testid={testId}>
+      <svg className="health-about-glyph" viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
+        <circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" strokeWidth="1.5" />
+        <path d="M12 11v5M12 8h.01" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+      </svg>
+      About
+    </button>
+  );
+}
+
+/** One card: its label with About beside it (when it has one), the answer, then whatever explains it. */
+function Stat({ label, value, about, testId, children }: { readonly label: string; readonly value: string; readonly about?: { readonly key: string; readonly testId: string; readonly lines: readonly string[] }; readonly testId: string; readonly children?: ReactNode }) {
+  const [open, setOpen] = useKept(about?.key ?? `health:${testId}`, false);
+  const aboutId = useId();
   return (
     <div className="health-stat" data-testid={testId}>
-      <p className="health-label">{label}</p>
+      <div className="health-stat-head">
+        <p className="health-label">{label}</p>
+        {about === undefined ? null : <AboutToggle open={open} controls={aboutId} onToggle={() => setOpen((o) => !o)} testId={about.testId} />}
+      </div>
       <p className="health-value">{value}</p>
-      {detail === undefined ? null : <p className="health-detail">{detail}</p>}
+      {children}
+      {about === undefined ? null : (
+        <div id={aboutId} className="health-stat-about" hidden={!open}>
+          {about.lines.map((line) => (
+            <p key={line} className="health-text">
+              {line}
+            </p>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
 
-/** Used of total, a plain-ink bar (D70: no colour judgement until the owner's rule exists), and the pressure, available
- *  and compressed figures. */
+/** How busy the CPU is, in words (D70: words, never a colour), with the raw load numbers behind About. */
+function CpuStat({ reading }: { readonly reading: HealthReading }) {
+  const view = cpuView(reading);
+  return (
+    <Stat testId={IDS.load} label="CPU" value={view.value} about={{ key: "health:cpu-about", testId: IDS.loadAbout, lines: view.about }}>
+      {view.detail === null ? null : <p className="health-detail">{view.detail}</p>}
+      {view.lanes === null ? null : (
+        <p className="health-detail" data-testid={IDS.loadLanes}>
+          {view.lanes}
+        </p>
+      )}
+    </Stat>
+  );
+}
+
+/** Used of total, a plain-ink bar (D70: no colour judgement until the owner's rule exists), and the system's own word on
+ *  it; the pressure level and the compressed figure are behind About. */
 function MemoryStat({ reading }: { readonly reading: HealthReading }) {
   const view = memoryView(reading);
   const total = reading.memory.total_mb;
   return (
-    <div className="health-stat" data-testid={IDS.memory}>
-      <p className="health-label">Memory</p>
-      <p className="health-value">{view.value}</p>
+    <Stat testId={IDS.memory} label="Memory" value={view.value} about={{ key: "health:memory-about", testId: IDS.memoryAbout, lines: view.about }}>
       {view.used_mb === null || total <= 0 ? null : (
         <div
           className="health-bar"
@@ -167,7 +209,7 @@ function MemoryStat({ reading }: { readonly reading: HealthReading }) {
         </div>
       )}
       <p className="health-detail">{view.detail}</p>
-    </div>
+    </Stat>
   );
 }
 
@@ -186,13 +228,7 @@ function DiskStat({ reading, home }: { readonly reading: HealthReading; readonly
     <div className="health-stat health-stat-disk" data-testid={IDS.disks}>
       <div className="health-stat-head">
         <p className="health-label">Disk free</p>
-        <button type="button" className="health-about-toggle" aria-expanded={open} aria-controls={aboutId} title={DISK_DETAILS_TEXT} onClick={() => setOpen((o) => !o)} data-testid={IDS.diskAbout}>
-          <svg className="health-about-glyph" viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
-            <circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" strokeWidth="1.5" />
-            <path d="M12 11v5M12 8h.01" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-          </svg>
-          About
-        </button>
+        <AboutToggle open={open} controls={aboutId} onToggle={() => setOpen((o) => !o)} title={DISK_DETAILS_TEXT} testId={IDS.diskAbout} />
         <a className="health-details-link" href={DISK_HASH} title={DISK_DETAILS_TEXT} data-testid={DISK_TEST_IDS.link}>
           Details
           <Icon name="back" className="health-glyph health-disk-link-glyph" />
@@ -245,9 +281,8 @@ function DiskStat({ reading, home }: { readonly reading: HealthReading; readonly
 }
 
 function Machine({ reading, home }: { readonly reading: HealthReading; readonly home: string | undefined }) {
-  const { load, cpus, memory } = reading;
   const warnings = reading.warnings;
-  const swap = memory.swap_used_mb === null ? "not reported" : memory.swap_total_mb === null ? formatMb(memory.swap_used_mb) : `${formatMb(memory.swap_used_mb)} of ${formatMb(memory.swap_total_mb)}`;
+  const swap = swapView(reading);
   return (
     <section className="health-section" aria-label="Machine" data-testid={IDS.machine}>
       {warnings.length === 0 ? null : (
@@ -260,14 +295,11 @@ function Machine({ reading, home }: { readonly reading: HealthReading; readonly 
         </ul>
       )}
       <div className="health-stats">
-        <Stat
-          testId={IDS.load}
-          label="CPU load"
-          value={load === null ? "not reported" : `${formatLoad(load.one)} on ${cpus} cores`}
-          detail={load === null ? `${cpus} cores` : `1, 5, 15 min: ${formatLoad(load.one)} · ${formatLoad(load.five)} · ${formatLoad(load.fifteen)}`}
-        />
+        <CpuStat reading={reading} />
         <MemoryStat reading={reading} />
-        <Stat testId={IDS.swap} label="Swap used" value={swap} />
+        <Stat testId={IDS.swap} label="Memory moved to disk" value={swap.value}>
+          {swap.detail === null ? null : <p className="health-detail">{swap.detail}</p>}
+        </Stat>
         <DiskStat reading={reading} home={home} />
       </div>
     </section>
