@@ -20,7 +20,7 @@ body:
     id: decisions
     attributes:
       label: Decisions affected
-      description: Which entries in docs/DECISIONS.md this touches, if any. A change to a settled decision needs a new numbered decision.
+      description: Which decisions (docs/decisions/) this touches, if any. A change to a settled decision needs a new numbered decision.
     validations:
       required: false
   - type: textarea

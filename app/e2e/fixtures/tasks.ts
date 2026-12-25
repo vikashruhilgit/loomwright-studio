@@ -239,6 +239,7 @@ export function tasksRoutes(kernel: TasksKernel): Partial<Record<RouteKey, Fixtu
     ...sessionsRoutes(kernel.sessions),
     "GET /tasks": (req) => listHandler(kernel, req),
     "GET /tasks/:kind/:id": (req) => historyHandler(kernel, req),
+    "GET /automate/paused-runs": () => ({ status: 200, body: { runs: [], unreadable: [] } }),
   };
 }
 
