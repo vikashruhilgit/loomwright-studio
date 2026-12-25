@@ -64,7 +64,7 @@ import { GITHUB_CLI_DENY_REASON, draftDecision, draftDenyReason, draftPayloadOf,
 import { latestOrphanReason } from "./orphans.js";
 import { SESSION_COMPACTED_EVENT, SESSION_CONTEXT_EVENT, contextTokensOf, contextWindowOf } from "./context-size.js";
 import { readScopeVerdict, scopedGithubToolNames, searchToolOptIn } from "./read-scope.js";
-import { ALWAYS_HELD_TOOLS, boundaryDecision, boundaryDenyReason, classifyToolCall, decideToolUse, freezePolicy, mayCreateRunFile, NEVER_CATEGORIES, runFileWrite, runGateView, runSystemPrompt, safeRunFileCreation, shellCommandOf, writeToolPath } from "./policy.js";
+import { ALWAYS_HELD_TOOLS, GITHUB_WRITE_TOOLS, boundaryDecision, boundaryDenyReason, classifyToolCall, decideToolUse, freezePolicy, mayCreateRunFile, NEVER_CATEGORIES, runFileWrite, runGateView, runSystemPrompt, safeRunFileCreation, shellCommandOf, writeToolPath } from "./policy.js";
 import type { NeverCategory, ToolCallClass, ToolDecisionReason } from "./policy.js";
 import { heldAnswerRelayDenial, laneAnswerRelayOf, optoutRelayDenial, recordLaneAnswerRelay, relayedCardOf } from "./lane-answer-relay.js";
 import { QUESTION_NOTICE_DEFER_MS, managerAnswersInAutoMode } from "../automate/question-routing.js";
@@ -4162,7 +4162,11 @@ export class SessionManager {
    * place the flag is ever set. `allowedTools` gains the proxy tools the
    * session lists (`#grantedProxyTools` over these same `connectors`, phase 8
    * item 22f), deduplicated and frozen; with none it is the caller's, as
-   * before. The names live only on this object: never the settings file, the
+   * before. D205: in the agent's own session (`ownerGrants`) a `github` grant
+   * adds the GitHub read tools the same way, and Wright's `githubWrite` session
+   * the GitHub write tools, each always held (a crew member's come from its
+   * charter's jobs); a session in Wright's name that is not its own holds no
+   * connector. The names live only on this object: never the settings file, the
    * charter or a stored row. `admittedScriptPaths` (phase 8 item 22g) is
    * `scriptPaths` copied as given: the caller built it from the policy's
    * `loomwrightScripts` under the session's own install, before admission and
@@ -4173,11 +4177,14 @@ export class SessionManager {
     // D96: a Manager wake's read scope names its projects' repos: it reads them through the kernel's GitHub read tools,
     // whatever its charter's connectors (a page run's charter may hold none, D56), and only those repos (the gate).
     const scopedRepos = (policy.readScope?.repos.length ?? 0) > 0;
-    const connectors = Object.freeze([...new Set([...this.#grantedConnectors(agent), ...(scopedRepos ? (["github"] as const) : [])])]);
+    // D205: Wright's name is also on sessions that are not its own (a Loomwright command, a usage read): its grants stay out of those.
+    const own = policy.ownerGrants === true;
+    const granted = agent !== "wright" || own ? this.#grantedConnectors(agent) : [];
+    const connectors = Object.freeze([...new Set([...granted, ...(scopedRepos ? (["github"] as const) : [])])]);
     let mode: PlaybookMode | undefined = forceDraft ? "draft" : undefined;
     if (!forceDraft && playbook !== null) mode = this.#storedMode(playbook);
     const githubWrite = githubToken && connectors.includes("github");
-    const proxies = [...this.#grantedProxyTools(agent, connectors), ...(scopedRepos ? scopedGithubToolNames() : [])];
+    const proxies = [...this.#grantedProxyTools(agent, connectors), ...(scopedRepos || (own && connectors.includes("github")) ? scopedGithubToolNames() : []), ...(githubWrite && agent === "wright" ? Object.keys(GITHUB_WRITE_TOOLS) : [])];
     return Object.freeze({
       ...policy,
       ...(proxies.length === 0 ? {} : { allowedTools: Object.freeze([...new Set([...policy.allowedTools, ...proxies])]) }),

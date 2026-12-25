@@ -333,6 +333,15 @@ describe("AC3: a never category denies agent_boundary, with no approval written 
     expect(out.permissionDecisionReason).not.toMatch(/^approval_required/);
     expect(t.approvals()).toEqual([]);
   });
+
+  it("D205: in Wright's own live playbook the owner's Write tick is the permission, and each write is still held; never sent, never past a never category", async () => {
+    const t = gateSetup();
+    const s = await t.session(t.playbook("live"), { allowedTools: [], allowedBashPrefixes: [], ownerGrants: true });
+    for (const { name, input } of CASES) expect((await s.gate(name, input)).permissionDecisionReason, name).toMatch(/^approval_required: held as approval \d+;/);
+    const never = await t.session(t.playbook("live"), { allowedTools: [], allowedBashPrefixes: [], ownerGrants: true, never: CASES.map((c) => c.category) });
+    for (const { name, input } of CASES) expect((await never.gate(name, input)).permissionDecisionReason, name).toMatch(/^agent_boundary/);
+    expect(t.fake.calls).toEqual([]);
+  });
 });
 
 describe("the gate's sets", () => {
@@ -436,7 +445,7 @@ describe("AC6 through the kernel: the agent's own settings file decides what its
     const base = JSON.parse(defaultWrightSettingsJson()) as Record<string, unknown>;
     writeFileSync(agentSettingsPath(dataDir, "wright"), `${JSON.stringify({ ...base, model: "claude-haiku-4-5", ...(connectors === undefined ? {} : { connectors }) }, null, 2)}\n`);
     const before = kfakes.calls.length;
-    await k.sessions.startSession({ agent: "wright", prompt: "Hi.", model: "claude-haiku-4-5", permissionMode: "default", cwd: tmp, policy: { allowedTools: ["Read"], allowedBashPrefixes: [] }, closeInputOnResult: false });
+    await k.sessions.startSession({ agent: "wright", prompt: "Hi.", model: "claude-haiku-4-5", permissionMode: "default", cwd: tmp, policy: { allowedTools: ["Read"], allowedBashPrefixes: [], ownerGrants: true }, closeInputOnResult: false });
     const call = kfakes.calls[before] as FakeCall;
     const server = (call.options.mcpServers as Record<string, { instance: unknown }> | undefined)?.kernel;
     return Object.keys((server?.instance as { _registeredTools: Record<string, unknown> })._registeredTools).filter((n) => n.startsWith("kernel_github_"));

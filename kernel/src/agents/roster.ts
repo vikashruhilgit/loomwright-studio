@@ -53,10 +53,9 @@
 // Today's tokens come from `../budget/internal.ts` (`agentCountedTokens`,
 // `localDay`), never `../budget/index.ts` or `BudgetMeter`, which load the SDK
 // (`kernel/test/feature-seams.test.ts` pins the graph).
-import { randomBytes } from "node:crypto";
-import { readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { join } from "node:path";
 import { payloadText, shown } from "../approvals/cli.js";
 import { MAX_SETTINGS_BYTES } from "../brain/settings.js";
 import { agentCountedTokens, localDay } from "../budget/internal.js";
@@ -87,7 +86,8 @@ import { getAgent, listAgents } from "./registry.js";
 import type { AgentRow } from "./registry.js";
 import { charterReach } from "./charter-reach.js";
 import { agentSettingsPath, mergeConnectorsGrant, parseMcpGrantValue, readAgentSettings } from "./settings.js";
-import type { ConnectorsGrantChange, ConnectorsObjectGrant } from "./settings.js";
+import type { AgentSettings, ConnectorsGrantChange, ConnectorsObjectGrant } from "./settings.js";
+import { replaceSettingsFile } from "./settings-write.js";
 import { isValidAgentId } from "./types.js";
 import type { AgentPart, AgentVerb, AgentStatus } from "./types.js";
 
@@ -154,6 +154,11 @@ export interface RosterEntry {
   readonly sessions_at_once: number | null;
   /** The connectors the owner granted: the file's (`[]` when none), or null when the settings file does not read ok (Wright: or is absent). */
   readonly connectors: readonly ConnectorKind[] | null;
+  /**
+   * D205: what each grant holds: GitHub's level and, per MCP kind, the server's tool names; a kind with no grant is
+   * absent, `{}` is none. Null when the settings file does not read ok (unknown, never none). Wright with no file yet: `{}`.
+   */
+  readonly connector_grants: ConnectorsObjectGrant | null;
   /** When the owner archived it (hk-1); null when it is not (always for Wright). */
   readonly archived_at: string | null;
   /** Its usage state and last use, against the owner's window (hk-1). */
@@ -178,6 +183,12 @@ function exists(path: string): boolean {
 
 function sessionsRunning(store: Store, agent: string): number {
   return store.prepare<[string], number>("SELECT COUNT(*) FROM sessions WHERE agent = ? AND status IN ('starting', 'running')").pluck().get(agent) ?? 0;
+}
+
+/** The grants `settings` holds, in the object form whatever form the file uses. */
+function grantsOf(settings: AgentSettings): ConnectorsObjectGrant {
+  const github = settings.connectors?.includes("github") === true ? { github: settings.githubWrite === true ? ("write" as const) : ("read" as const) } : {};
+  return { ...github, ...settings.mcpGrants };
 }
 
 /**
@@ -205,6 +216,7 @@ function wrightEntry(store: Store, now: Date, window: UsageWindow = readUsageWin
     sessions_running: sessionsRunning(store, WRIGHT_ID),
     sessions_at_once: wrightLimits?.sessions_at_once ?? null,
     connectors: read?.ok === true ? (read.settings.connectors ?? []) : null,
+    connector_grants: read === undefined ? {} : read.ok ? grantsOf(read.settings) : null,
     archived_at: null,
     usage: usageOf({ on: true, archived: false, lastUsedAt: agentLastUsedAt(store, WRIGHT_ID) }, window, now),
     workspace_mismatches: 0,
@@ -228,6 +240,7 @@ function memberEntry(store: Store, row: AgentRow, now: Date, homeDir: string, wi
     sessions_running: sessionsRunning(store, row.id),
     sessions_at_once: read.ok ? (read.settings.limits?.sessions_at_once ?? null) : null,
     connectors: read.ok ? (read.settings.connectors ?? []) : null,
+    connector_grants: read.ok ? grantsOf(read.settings) : null,
     archived_at: row.archived_at,
     usage: usageOf({ on: row.status === "active", archived: row.archived_at !== null, lastUsedAt: agentLastUsedAt(store, row.id) }, window, now),
     workspace_mismatches: charterReach(store, row.id, row.display_name, read.ok ? (read.settings.workspaces ?? []) : null, homeDir).mismatches?.length ?? null,
@@ -547,9 +560,6 @@ function withValue(json: Body, field: SettableField, value: SetValue): Body {
   return next;
 }
 
-/** The settings file changed between the read and the rename: nothing is written. */
-class ConcurrentEditError extends Error {}
-
 /** Wright's `set` refusal for a field it does not take: the reserved form, ending in the file's path. */
 function wrightFieldReserved(dataDir: string): ContributedRouteResponse {
   const takes = [...WRIGHT_SET_FIELDS, CONNECTORS_FIELD];
@@ -655,39 +665,6 @@ async function set(req: ContributedRouteRequest): Promise<ContributedRouteRespon
   const refused = replaceSettingsFile(req, file, base, withValue(json, field, next), { id, field, old, new: next, ...eventBy });
   if (refused !== undefined) return refused;
   return { status: 200, body: { agent: agentOf(), field, old, new: next, changed: true, ...released() } };
-}
-
-/**
- * Write `next` over settings file `file`, whose bytes were `base` when read, and record `agent_settings_set` with
- * `payload`; the refusal, or undefined once written. The one write path of `set` and the D115 workspace add.
- */
-function replaceSettingsFile(req: ContributedRouteRequest, file: string, base: Buffer, next: Body, payload: Body): ContributedRouteResponse | undefined {
-  const text = `${JSON.stringify(next, null, 2)}\n`;
-  if (Buffer.byteLength(text) > MAX_SETTINGS_BYTES) return refusal(409, "settings_invalid", `${file}: the change would make it over ${MAX_SETTINGS_BYTES} bytes`, { file, field: "the file" });
-
-  // A temporary sibling, then a rename over the file (atomic on one file system): a reader
-  // sees the old file or the new one, never half of it. The rename runs inside the
-  // transaction, just before its COMMIT, but a rename is not part of it: a kill -9 between
-  // the two keeps the new file with no event (docs/architecture/agents.md, Honest limits).
-  const temp = join(dirname(file), `.${basename(file)}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`);
-  writeFileSync(temp, text, { flag: "wx", mode: 0o600 });
-  try {
-    req.store.transaction(() => {
-      // Re-read just before the rename: an owner's hand edit since the first read wins.
-      if (!readFileSync(file).equals(base)) throw new ConcurrentEditError();
-      appendEvent(req.store, "agent_settings_set" satisfies AgentAuditKind, NO_REF, payload, req.now().toISOString());
-      renameSync(temp, file);
-    });
-  } catch (err) {
-    try {
-      unlinkSync(temp);
-    } catch {
-      // Already renamed or gone.
-    }
-    if (err instanceof ConcurrentEditError) return refusal(409, "settings_changed", `${file} changed while it was being set; nothing was written; try again`, { file });
-    throw err;
-  }
-  return undefined;
 }
 
 /**

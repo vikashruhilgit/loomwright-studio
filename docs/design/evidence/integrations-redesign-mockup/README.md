@@ -1,8 +1,8 @@
 # Integrations redesign mockup: review, structure and build plan
 
-Status: waiting for the owner's yes (asked 2026-12-25). Nothing is built. Mockup: `docs/design/mockups/integrations-redesign.html` (one file; its token block is `app/src/styles/tokens.css`, its buttons and avatars are the app's own), private artifact https://claude.ai/artifact/DKmHZJSBEGtAV7LDyBZeiK. Situations open by hash: `#none`, `#some`, `#partly`, `#many`, `#off`, `#broken`, `#soon`, `#first`, `#failed`, `#kernel`.
+Status: approved by the owner on 2026-12-25 with its three choices (D205). Build step 1 (kernel) is done; steps 2 and 3 (app) are not. Mockup: `docs/design/mockups/integrations-redesign.html` (one file; its token block is `app/src/styles/tokens.css`, its buttons and avatars are the app's own), private artifact https://claude.ai/artifact/DKmHZJSBEGtAV7LDyBZeiK. Situations open by hash: `#none`, `#some`, `#partly`, `#many`, `#off`, `#broken`, `#soon`, `#first`, `#failed`, `#kernel`.
 
-## What the kernel does today (main at 175bb5b6)
+## What the kernel did before the build (main at 175bb5b6)
 
 1. **Saving a tick for Wright works; using it does not.** A probe test on 2026-12-25 sent `POST /agents/wright/set {connectors, "slack:slack_read_channel,slack_send_message"}`: 200, and `wright.json` held both tools. But `mcpProxyToolsFor` (`kernel/src/kernel.ts`) returns `[]` for Wright, so its session lists the tool and the policy refuses the call `tool_not_allowed`. The existing test "22f AC10" pins this; run again that day, it passes.
 2. **The app cannot read which tools Wright holds.** `GET /agents/wright` is `409 reserved`, and the roster's `connectors` names only the kinds (`["slack"]`).
@@ -29,7 +29,7 @@ Status: waiting for the owner's yes (asked 2026-12-25). Nothing is built. Mockup
 
 ## Build plan (after PRs 599, 606, 600, 601, 602 and the System health CPU card)
 
-1. **Kernel: ticks that work for Wright.** The roster answers each agent's granted tools and GitHub level, Wright's included (this also ends one detail read per member); `mcpProxyToolsFor` treats Wright as any agent, and the GitHub read tools follow the same rule; Disconnect clears that kind's grants, one event per agent; shorter Slack labels. Wright would then read outside text in the session that also drafts crew and playbooks: the text stays in the `<untrusted-data>` wrapper and every such draft is still held, and the PR needs an injection test for it. 22f AC10 changes on purpose.
+1. **Kernel: ticks that work for Wright.** The roster answers each agent's granted tools and GitHub level, Wright's included (this also ends one detail read per member); `mcpProxyToolsFor` treats Wright as any agent, and the GitHub read tools follow the same rule; Disconnect clears that kind's grants, one event per agent; shorter Slack labels. Wright would then read outside text in the session that also drafts crew and playbooks: the text stays in the `<untrusted-data>` wrapper and every such draft is still held, and the PR needs an injection test for it. 22f AC10 changes on purpose. Found while building: Studio runs Loomwright commands and read-only checks in Wright's name, so the ticks apply in Wright's own chats, wakes and playbooks only.
 2. **App: the list, first run, and the Slack, ClickUp and Jira panes** with ticks, using the same calls as Team. The decision record.
 3. **App: GitHub's pane** (levels, repos and merge rules together) **and Telegram's words.**
 

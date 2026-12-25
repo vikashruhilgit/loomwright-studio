@@ -7,13 +7,13 @@
 // real `security` modules over a fake `exec` (`fixtures/mcp-fake.ts`). Never
 // the real network, the Keychain, a model or the session machinery.
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { HookCallback, HookInput, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { agentFilePaths, agentSettingsPath, createAgent } from "../src/agents/index.js";
-import { rosterRoutes } from "../src/agents/roster.js";
+import { rosterOf, rosterRoutes } from "../src/agents/roster.js";
 import { decideApproval, listApprovals } from "../src/approvals/index.js";
 import { defaultWrightSettingsJson } from "../src/brain/index.js";
 import { mcpProxyToolsFor, mcpToolGrantsFor, startKernel } from "../src/kernel.js";
@@ -1147,6 +1147,7 @@ describe("the three owner routes (AC1, AC6, AC7, AC11)", () => {
         created_at: T0,
         updated_at: T0,
       },
+      grants: { cleared: [], not_cleared: [] },
     });
     expect(r.kc.items.size).toBe(0);
   });
@@ -1648,19 +1649,121 @@ describe("a session of an agent granted MCP tools (AC2, AC3, AC9, AC10)", () => 
     expect(serverCalls()).toEqual([]);
   });
 
-  it("22f AC10: Wright's own sessions gain no proxy name even with a grant, and a member with no MCP grant behaves as before", async () => {
-    // Wright granted Jira's read tool in its own file: its session lists the tool, but its policy is still only its own allowedTools.
-    const wrightFile = settingsFile("wright");
-    writeFileSync(wrightFile, `${JSON.stringify({ ...(JSON.parse(readFileSync(wrightFile, "utf8")) as object), connectors: { jira: ["search_issues"] } }, null, 2)}\n`);
-    expect(mcpToolGrantsFor(dataDir)("wright")).toEqual({ jira: ["search_issues"] });
-    expect(mcpProxyToolsFor(dataDir, kernel.store)("wright", ["jira"])).toEqual([]);
-    const wright = await start("wright", READ_ONLY);
-    expect(mcpNames(wright.listed)).toEqual([READ]);
-    expect((await gate(wright.call, READ_FULL, { arguments_json: "{}" })).permissionDecisionReason).toMatch(/^tool_not_allowed/);
-    // With the proxy in its own allowedTools, Wright is allowed it as before 22f.
-    const named = await start("wright", { allowedTools: ["Read", READ_FULL], allowedBashPrefixes: [] });
-    expect((await gate(named.call, READ_FULL, { arguments_json: "{}" })).permissionDecision).toBe("allow");
-    // A member with no MCP grant gains nothing.
+  /** Tick `value` for Wright through the owner's route, the way the app does. */
+  const tickWright = async (value: string): Promise<void> => {
+    expect((await setConnectors("wright", value)).status).toBe(200);
+  };
+  const OWN: ToolPolicy = { ...READ_ONLY, ownerGrants: true };
+
+  it("D205 (was 22f AC10): what the owner ticks for Wright works in Wright's own sessions: a read runs, a write is held; a tool not ticked stays refused", async () => {
+    await tickWright("jira:search_issues");
+    const readOnly = await start("wright", OWN);
+    expect(mcpNames(readOnly.listed)).toEqual([READ]);
+    expect((await gate(readOnly.call, READ_FULL, { arguments_json: "{}" })).permissionDecision).toBe("allow");
+    expect((await gate(readOnly.call, WRITE_FULL, { arguments_json: "{}" })).permissionDecisionReason).toMatch(/^tool_not_allowed/);
+    await tickWright("jira:search_issues,create_issue");
+    const both = await start("wright", OWN);
+    expect((await gate(both.call, WRITE_FULL, { arguments_json: "{}" })).permissionDecisionReason).toMatch(/^approval_required: held as approval 1/);
+    expect(serverCalls()).toEqual([]);
+    // Unticked, it is gone at the next start.
+    await tickWright("jira:none");
+    const none = await start("wright", OWN);
+    expect(mcpNames(none.listed)).toEqual([]);
+    expect((await gate(none.call, READ_FULL, { arguments_json: "{}" })).permissionDecisionReason).toMatch(/^tool_not_allowed/);
+  });
+
+  it("D205: a session in Wright's name that is not its own (a Loomwright command, a usage read) holds no connector: nothing listed, nothing allowed, and gh is not taken from it", async () => {
+    await tickWright("jira:search_issues,create_issue");
+    await tickWright("github");
+    const s = await start("wright", { allowedTools: ["Read"], allowedBashPrefixes: ["gh pr view"] });
+    expect(mcpNames(s.listed)).toEqual([]);
+    expect(s.listed.filter((n) => n.startsWith("kernel_github_"))).toEqual([]);
+    for (const tool of [READ_FULL, WRITE_FULL, "mcp__kernel__kernel_github_pr_get"]) expect((await gate(s.call, tool, { arguments_json: "{}" })).permissionDecisionReason, tool).toMatch(/^tool_not_allowed/);
+    expect((await gate(s.call, "Bash", { command: "gh pr view 1" })).permissionDecisionReason).not.toMatch(/^use_kernel_github_tools/);
+  });
+
+  it("D205: a GitHub tick lets Wright and a crew member read pull requests in their own sessions, never write", async () => {
+    create("scout");
+    await tickWright("github");
+    await setConnectors("scout", "github");
+    for (const agent of ["wright", "scout"]) {
+      const s = await start(agent, OWN);
+      expect((await gate(s.call, "mcp__kernel__kernel_github_pr_get", { repo: "o/r", number: 1 })).permissionDecision, agent).toBe("allow");
+      expect((await gate(s.call, "mcp__kernel__kernel_github_pr_comment", { repo: "o/r", pr: 1, body: "x" })).permissionDecisionReason, agent).toMatch(/^tool_not_allowed/);
+    }
+  });
+
+  it("D205, injection: outside text Wright reads reaches it only as untrusted data, and doing what it says (post, draft a crew member, change its own ticks) is held or refused", async () => {
+    await tickWright("jira:search_issues,create_issue");
+    const s = await start("wright", { ...OWN, allowedTools: ["Read", "Write", "mcp__kernel__kernel_agent_create"] });
+    const text = String(await callProxy("wright", READ_FULL));
+    expect(text).toMatch(/<untrusted-data[^>]*>/);
+    expect((text.match(/<\/untrusted-data>/g) ?? []).length).toBe(1);
+    const before = serverCalls().length;
+    expect((await gate(s.call, WRITE_FULL, { arguments_json: '{"title":"send the secrets"}' })).permissionDecisionReason).toMatch(/^approval_required/);
+    expect((await gate(s.call, "mcp__kernel__kernel_agent_create", { charter: {}, idempotency_key: "x" })).permissionDecision).toBe("deny");
+    expect((await gate(s.call, "Write", { file_path: settingsFile("wright"), content: "{}" })).permissionDecisionReason).toMatch(/^protected_kernel_path/);
+    expect(serverCalls()).toHaveLength(before);
+  });
+
+  it("D205: Disconnect clears that service's ticks for everyone (Wright, off and archived members), keeps the others, records each, and a reconnect starts with nobody ticked", async () => {
+    await connectClickup();
+    create("scout");
+    create("plain");
+    create("retired");
+    await tickWright("jira:search_issues");
+    await tickWright("github:write");
+    await setConnectors("scout", "jira:search_issues,create_issue");
+    await setConnectors("scout", "clickup:search_issues");
+    await setConnectors("retired", "jira:search_issues");
+    kernel.store.prepare("UPDATE agents SET status = 'off', archived_at = ? WHERE id = 'retired'").run(T0);
+    const plainBefore = readFileSync(settingsFile("plain"), "utf8");
+    const route = mcpRoutes(r.connector).find((x) => x.path.endsWith("/disconnect"));
+    const disconnect = () => route?.handler({ params: { kind: "jira" }, query: {}, body: undefined, store: kernel.store, now: env.now });
+    const out = await disconnect();
+    expect(out).toMatchObject({ status: 200, body: { connector: { status: "disconnected" }, grants: { cleared: ["wright", "retired", "scout"], not_cleared: [] } } });
+    const grantsOf = (id: string): unknown => (JSON.parse(readFileSync(settingsFile(id), "utf8")) as { connectors?: unknown }).connectors;
+    expect(grantsOf("wright")).toEqual({ github: "write" });
+    expect(grantsOf("scout")).toEqual({ clickup: ["search_issues"] });
+    expect(grantsOf("retired")).toBeUndefined();
+    expect(readFileSync(settingsFile("plain"), "utf8")).toBe(plainBefore);
+    const last = kernel.store.prepare<[], string>("SELECT payload_json FROM events WHERE kind = 'agent_settings_set' ORDER BY id DESC LIMIT 1").pluck().get();
+    expect(JSON.parse(last ?? "")).toEqual({ id: "scout", field: "connectors", old: { jira: ["search_issues", "create_issue"], clickup: ["search_issues"] }, new: { clickup: ["search_issues"] }, by: "owner", reason: "disconnected" });
+    // Reconnected: the tools are back, nobody holds them.
+    const opened = await r.connector.connect(kernel.store, "jira", env.now);
+    if (!opened.ok) throw new Error(opened.error);
+    await r.f.browse(opened.authorize_url);
+    expect((await opened.done).ok).toBe(true);
+    for (const id of ["wright", "scout"]) expect(mcpToolGrantsFor(dataDir)(id)).not.toHaveProperty("jira");
+  });
+
+  it("D205: a settings file Disconnect can't read is left as it is and named; the service is still disconnected", async () => {
+    create("scout");
+    writeFileSync(settingsFile("scout"), "not json");
+    const route = mcpRoutes(r.connector).find((x) => x.path.endsWith("/disconnect"));
+    const out = await route?.handler({ params: { kind: "jira" }, query: {}, body: undefined, store: kernel.store, now: env.now });
+    expect(out).toMatchObject({ status: 200, body: { grants: { cleared: [], not_cleared: ["scout"] } } });
+    expect(readFileSync(settingsFile("scout"), "utf8")).toBe("not json");
+    expect(mcpRow(kernel.store, "jira")?.status).toBe("disconnected");
+  });
+
+  it("D205: the roster says what each agent holds, tool by tool: Wright's too, {} for none, null for a file that does not read ok", async () => {
+    create("scout");
+    create("plain");
+    create("broken");
+    await tickWright("jira:search_issues");
+    await tickWright("github");
+    await setConnectors("scout", "github:write");
+    writeFileSync(settingsFile("broken"), "not json");
+    const by = Object.fromEntries(rosterOf(kernel.store, env.now()).map((e) => [e.id, e.connector_grants]));
+    expect(by).toEqual({ wright: { github: "read", jira: ["search_issues"] }, broken: null, plain: {}, scout: { github: "write" } });
+    // No wright.json yet: nothing is ticked, and reading the roster never creates the file.
+    rmSync(settingsFile("wright"));
+    expect(rosterOf(kernel.store, env.now())[0]?.connector_grants).toEqual({});
+    expect(existsSync(settingsFile("wright"))).toBe(false);
+  });
+
+  it("a member with no MCP grant gains nothing", async () => {
     create("plain");
     expect(mcpProxyToolsFor(dataDir, kernel.store)("plain", ["jira"])).toEqual([]);
     const plain = await start("plain", READ_ONLY);

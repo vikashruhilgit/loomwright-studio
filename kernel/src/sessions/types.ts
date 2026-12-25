@@ -133,6 +133,13 @@ export interface ToolPolicy {
    */
   readonly never?: readonly NeverCategory[];
   /**
+   * D205: this session is the agent's own work (its chat, its wake, its playbook), so what the owner ticked for the
+   * agent applies in it. Studio also starts sessions in Wright's name that are not (a Loomwright command, a usage
+   * read, a read-only check): without this a session of Wright holds no connector at all. Set by the code that starts
+   * the agent's own session, never read from a charter or settings file.
+   */
+  readonly ownerGrants?: true;
+  /**
    * The playbook's `playbooks.mode` (phase 6), for a playbook's session only;
    * absent otherwise. Filled by the session manager alone, at start and at
    * each resume (a caller's value is dropped). The gate reads it (phase 6

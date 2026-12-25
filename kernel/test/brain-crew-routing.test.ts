@@ -315,7 +315,7 @@ describe("a message for an active crew member runs its own session (AC1)", () =>
       model: MASON_MODEL,
       permissionMode: "acceptEdits",
       cwd: join(dataDir, "memory", "mason"),
-      policy: { allowedTools: ["Read", "Glob"], allowedBashPrefixes: [], never: ["git_push"] },
+      policy: { allowedTools: ["Read", "Glob"], allowedBashPrefixes: [], never: ["git_push"], ownerGrants: true },
     });
     const prompt = start.prompt;
     expect(prompt.startsWith("## memory/mason/role.md\n\n# Mason\n")).toBe(true);
