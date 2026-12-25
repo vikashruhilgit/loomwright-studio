@@ -160,8 +160,11 @@ export function byFolder(items: readonly SharedItem[]): readonly { readonly fold
 export const folderWords = (folder: string): string => (folder === "" ? "No folder" : safe(folder));
 export const itemCount = (n: number): string => `${n} ${n === 1 ? "item" : "items"}`;
 
-/** An item's title as its file gives it, without markdown's code ticks, else its name. */
-export const itemTitle = (i: Pick<ItemRow, "file" | "key">): string => (i.file === null ? i.key : i.file.title.replace(/^Dismissed findings?(?: below the tracking threshold)?:\s*/i, "").replace(/`([^`]+)`/g, "$1"));
+/** A file's title for a row: without a dismissed finding's opening words or markdown's code ticks. */
+export const plainTitle = (title: string): string => title.replace(/^Dismissed findings?(?: below the tracking threshold)?:\s*/i, "").replace(/`([^`]+)`/g, "$1");
+
+/** An item's title as its file gives it (`plainTitle`), else its name. */
+export const itemTitle = (i: Pick<ItemRow, "file" | "key">): string => (i.file === null ? i.key : plainTitle(i.file.title));
 
 /** The warning on an item that looks built, after its PRs, which the row links: the evidence and what it means. Never "done". */
 export function builtWords(how: BuiltSign["how"]): string {
@@ -237,7 +240,16 @@ export function draftGroups(items: readonly SharedItem[]): readonly DraftGroup[]
 }
 
 /** A draft its run asks the owner about first (`dismissed-decide`), so it is not decided here. */
-export const askedByRun = (i: SharedItem): boolean => i.file?.facts?.draft?.decision === "undecided";
+export const askedByRun = (i: SharedItem): boolean => i.file?.facts?.draft?.decision?.startsWith("undecided") === true;
+
+/** D195: whether a draft can be sent to the product owner here: it has a file, and no run asks about it first. */
+export const sendable = (i: SharedItem): boolean => i.group === "drafts" && i.file !== null && i.file.path.startsWith(".supervisor/requirements/proposed/") && !askedByRun(i);
+
+/** The most drafts one conversation takes (`MAX_THREAD_DRAFTS` in the kernel, which decides). */
+export const MAX_SENT_DRAFTS = 40;
+
+/** "1 draft" / "3 drafts". */
+export const draftCount = (n: number): string => `${n} ${n === 1 ? "draft" : "drafts"}`;
 
 /** Done items, the ones that finished since the board was read first, then the newest PR, then the newest name. */
 export function doneOrder(items: readonly SharedItem[]): readonly SharedItem[] {
@@ -247,6 +259,9 @@ export function doneOrder(items: readonly SharedItem[]): readonly SharedItem[] {
 
 /** How a settled item reads. */
 export function doneWords(i: SharedItem): { readonly badge: string; readonly why: string | null } {
+  // D195: a draft closed because a requirement covers it (the reason `backlog-stamp` was given) was not given up.
+  const became = i.state === "abandoned" ? /ABANDONED \(Became \.supervisor\/requirements\/([^\s)]+\.md)\)/.exec(i.board?.evidence ?? "")?.[1] : undefined;
+  if (became !== undefined) return { badge: "Now a requirement", why: `Became ${became}` };
   const badge = i.state === "abandoned" ? "Abandoned" : i.state === "merged_unstamped" ? "Merged" : "Done";
   if (i.state === "merged_unstamped") return { badge, why: "Merged, but its file isn't marked done yet" };
   if (i.settledBy === "run") return { badge, why: `${badge} in a run since the item list was read` };

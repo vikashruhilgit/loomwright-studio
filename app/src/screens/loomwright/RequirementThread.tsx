@@ -21,6 +21,8 @@ import { Note, ReadNote } from "./parts";
 import { MAX_REQUIREMENT_TEXT, RequirementPreview } from "./RequirementPreview";
 import { closeRequirementThread, readPendingApprovals, readRequirementThread, replyRequirementThread, stopRequirementTurn } from "./requirements-api";
 import { workspaceLink } from "./route";
+import { ThreadDrafts } from "./ThreadDrafts";
+import { draftCount } from "./requirement-groups";
 import { navigation, useDraft, useGoneAfterReturn, useKept } from "../../shell/navigation";
 
 /** The agent the conversation's sessions run as (the cockpit's run agent). */
@@ -188,7 +190,7 @@ function ReplyBox({ api, thread, running, liveSession, onSent }: { readonly api:
 }
 
 export function RequirementThread({ api, workspace, thread, pollMs }: { readonly api: StudioBridge; readonly workspace: number; readonly thread: number; readonly pollMs: number }) {
-  const polled = usePolledRead(`requirement-thread:${thread}`, () => readRequirementThread(api, thread), (b) => b.thread.live_session !== null, pollMs);
+  const polled = usePolledRead(`requirement-thread:${thread}`, () => readRequirementThread(api, thread), (b) => b.thread.live_session !== null || b.thread.closing_drafts === true, pollMs);
   // The cards are read at the busy rate while a turn runs, so its question or publish card shows as soon as it is asked.
   const cards = usePolledRead(`requirement-thread-cards:${thread}`, () => readPendingApprovals(api), () => polled.read.lastOk?.thread.live_session != null, pollMs);
   const [closing, setClosing] = useState(false);
@@ -249,7 +251,7 @@ export function RequirementThread({ api, workspace, thread, pollMs }: { readonly
             {t.title}
           </h3>
           <p className="loomwright-quiet">
-            {t.refines === null ? "A new requirement" : (
+            {(t.drafts ?? []).length > 0 ? `From ${draftCount((t.drafts ?? []).length)}` : t.refines === null ? "A new requirement" : (
               <>
                 {"Refining "}
                 <span className="loomwright-mono">{t.refines}</span>
@@ -281,6 +283,7 @@ export function RequirementThread({ api, workspace, thread, pollMs }: { readonly
           {t.files.some((f) => !f.published) ? <p className="lw-req-fine">A draft is published when the product owner asks to publish it and you approve that card. Ask it to publish when the draft reads right.</p> : null}
         </section>
       )}
+      <ThreadDrafts api={api} workspace={workspace} thread={t.id} drafts={t.drafts ?? []} closing={t.closing_drafts === true} running={running} onSent={reload} />
       <ol className="lw-req-turns" aria-label="Conversation">
         {t.turns_list.map((turn) => (
           <Turn key={turn.id} turn={turn} />

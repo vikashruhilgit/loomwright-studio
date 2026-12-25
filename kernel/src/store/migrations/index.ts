@@ -46,6 +46,7 @@ import { sessionStartReason } from "./045_session_start_reason.js";
 import { usageAlerts } from "./046_usage_alerts.js";
 import { connectorPreviousApp } from "./047_connector_previous_app.js";
 import { connectorAppPublic } from "./048_connector_app_public.js";
+import { requirementThreadDrafts } from "./049_requirement_thread_drafts.js";
 import type { Migration } from "./types.js";
 
 export type { Migration } from "./types.js";
@@ -100,4 +101,5 @@ export const migrations: readonly Migration[] = [
   usageAlerts,
   connectorPreviousApp,
   connectorAppPublic,
+  requirementThreadDrafts,
 ];
