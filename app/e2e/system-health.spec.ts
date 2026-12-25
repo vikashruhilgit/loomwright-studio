@@ -125,9 +125,9 @@ const STORAGE: HealthStorageResponse = {
     total_mb: 31_900,
     rows: [
       { id: `worktrees:${CHECKOUT}`, what: "Claude Code worktrees of studio", path: `${CHECKOUT}/.claude/worktrees`, size_mb: 18_432, action: "report", why: "Claude Code's, not Studio's: remove a worktree from its own session or with git worktree remove.", workspace_id: 1 },
-      { id: `lanes:${CHECKOUT}`, what: "Loomwright lanes of studio", path: `${CHECKOUT}-lanes`, size_mb: 9_216, action: "janitor", why: "Loomwright's lanes: a finished lane's folder is a janitor row in the Cleanup tab.", workspace_id: 1 },
+      { id: `lanes:${CHECKOUT}`, what: "Loomwright lanes of studio", path: `${CHECKOUT}-lanes`, size_mb: 9_216, action: "janitor", why: "Loomwright's lanes: a finished lane's folder is a janitor row under Cleanup in the project's Settings.", workspace_id: 1 },
       { id: "plugin-version:18.13.1", what: "Loomwright 18.13.1 in Claude Code's plugin cache", path: "/Users/owner/.claude/plugins/cache/loomwright/loomwright/18.13.1", size_mb: 38, action: "report", why: "The active install: never removable.", workspace_id: null },
-      { id: "plugin-version:17.36.2", what: "Loomwright 17.36.2 in Claude Code's plugin cache", path: "/Users/owner/.claude/plugins/cache/loomwright/loomwright/17.36.2", size_mb: 36, action: "report", why: "An old version. This Loomwright's janitor has no storage group yet, so Studio offers no delete; it appears in the Cleanup tab once janitor has one.", workspace_id: null },
+      { id: "plugin-version:17.36.2", what: "Loomwright 17.36.2 in Claude Code's plugin cache", path: "/Users/owner/.claude/plugins/cache/loomwright/loomwright/17.36.2", size_mb: 36, action: "report", why: "An old version. This Loomwright's janitor has no storage group yet, so Studio offers no delete; it appears under Cleanup in the project's Settings once janitor has one.", workspace_id: null },
       { id: "studio-data", what: "Studio's database and settings", path: "/Users/owner/.loomwright-studio", size_mb: 4_178, action: "report", why: "The rest of Studio's data folder: the live database and settings. Report only: Studio deletes nothing here until a check proves nothing is lost (D71).", workspace_id: null },
     ],
   },
@@ -224,7 +224,7 @@ test("System health's actions: Kill… asks for an approval card, Optimise measu
   await page.getByTestId("health-measure").click();
   const rows = page.getByTestId("health-storage-row");
   await expect(rows).toHaveCount(5);
-  await expect(rows.nth(1).getByRole("link", { name: "Open the Cleanup tab" })).toHaveAttribute("href", "#/loomwright/1/cleanup");
+  await expect(rows.nth(1).getByRole("link", { name: "Open Cleanup" })).toHaveAttribute("href", "#/loomwright/1/cleanup");
   await expect(page.getByRole("button", { name: /delete|remove/i })).toHaveCount(0);
   await screenshots(page, "actions", testInfo);
 });

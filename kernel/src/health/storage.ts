@@ -6,7 +6,7 @@
 //   Loomwright's janitor guarded helper (ruling 3), once the installed janitor reports a storage group; until then
 //   each row says so and offers nothing.
 // - Each saved checkout's Claude Code worktrees (`.claude/worktrees`) and Loomwright lanes folder (`<checkout>-lanes`):
-//   the first is the host's (report only), the second Loomwright's (cleared through the Cleanup tab's janitor rows).
+//   the first is the host's (report only), the second Loomwright's (cleared through the Cleanup section's janitor rows).
 // - Studio's own data dir, split into its named parts and the rest (the database and settings): report only until a
 //   check proves a delete loses nothing (D71).
 // - Claude Code's scratch roots (`/private/tmp/claude-<uid>`, or `$TMPDIR/claude-<uid>`): the host's, report only.
@@ -23,10 +23,10 @@ export interface StorageRow {
   readonly what: string;
   readonly path: string;
   readonly size_mb: number | null;
-  /** `janitor`: the Cleanup tab's guarded janitor rows clear it. `report`: no one in Studio clears it. */
+  /** `janitor`: the Cleanup section's guarded janitor rows clear it. `report`: no one in Studio clears it. */
   readonly action: StorageAction;
   readonly why: string;
-  /** The saved workspace a checkout row belongs to (the Cleanup tab's link), or null. */
+  /** The saved workspace a checkout row belongs to (the Cleanup section's link), or null. */
   readonly workspace_id: number | null;
 }
 
@@ -123,8 +123,8 @@ export async function readStorage(input: StorageInput, deps: StorageDeps): Promi
           : live
             ? "A live run or lane recorded this version: never removable while it runs."
             : input.janitorStorage
-              ? "An old version: tick it in the Cleanup tab and janitor deletes it after a re-check."
-              : "An old version. This Loomwright's janitor has no storage group yet, so Studio offers no delete; it appears in the Cleanup tab once janitor has one.",
+              ? "An old version: tick it under Cleanup in the project's Settings and janitor deletes it after a re-check."
+              : "An old version. This Loomwright's janitor has no storage group yet, so Studio offers no delete; it appears under Cleanup in the project's Settings once janitor has one.",
       });
     }
   }
@@ -133,7 +133,7 @@ export async function readStorage(input: StorageInput, deps: StorageDeps): Promi
     const worktrees = join(checkout, ".claude", "worktrees");
     if (deps.isDir(worktrees)) pending.push({ id: `worktrees:${checkout}`, what: `Claude Code worktrees of ${basename(checkout)}`, path: worktrees, workspace_id, action: "report", why: "Claude Code's, not Studio's: remove a worktree from its own session or with git worktree remove." });
     const lanes = `${checkout}-lanes`;
-    if (deps.isDir(lanes)) pending.push({ id: `lanes:${checkout}`, what: `Loomwright lanes of ${basename(checkout)}`, path: lanes, workspace_id, action: "janitor", why: "Loomwright's lanes: a finished lane's folder is a janitor row in the Cleanup tab." });
+    if (deps.isDir(lanes)) pending.push({ id: `lanes:${checkout}`, what: `Loomwright lanes of ${basename(checkout)}`, path: lanes, workspace_id, action: "janitor", why: "Loomwright's lanes: a finished lane's folder is a janitor row under Cleanup in the project's Settings." });
   }
   const dataParts = deps.isDir(input.dataDir) ? STUDIO_DATA_PARTS.filter((part) => deps.isDir(join(input.dataDir, part.folder))) : [];
   for (const part of dataParts) pending.push({ id: `studio-data:${part.folder}`, what: part.what, path: join(input.dataDir, part.folder), workspace_id: null, action: "report", why: part.why });

@@ -68,6 +68,22 @@ describe("the last reading of a Loomwright tab", () => {
     expect(note()).toBeUndefined();
   });
 
+  // D202: a page that was read and then could not be read again used to look current.
+  it("says so when a read fails on a page already on show, until one comes back", async () => {
+    const { rerender } = render(page("runs"));
+    await answer(ok("first"));
+    expect(note()).toBeUndefined();
+    await act(async () => vi.advanceTimersByTime(60_000));
+    await answer({ kind: "unreachable", message: "gone" } as Reply<string>);
+    expect(text()).toBe("first");
+    expect(note()).toMatch(/^Showing what was read at .*04.*\. The new read failed\.$/);
+    rerender(page(null));
+    expect(note()).toBeUndefined();
+    rerender(page("runs"));
+    await answer(ok("second"));
+    expect(note()).toBeUndefined();
+  });
+
   it("is dropped once it is too old", async () => {
     const { rerender } = render(page("runs"));
     await answer(ok("first"));

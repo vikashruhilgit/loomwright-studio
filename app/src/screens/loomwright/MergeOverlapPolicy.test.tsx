@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// D80: the project's "When a merge overlaps a live lane" setting on the Run settings tab: Loomwright's policy for the
+// D80: the project's "When a merge overlaps a live lane" setting on the Merging and lanes section: Loomwright's policy for the
 // project's repo shown as read, Warn / Refuse / Off and the three simple-conflict limits, saved only on the owner's
 // Save through `PUT …/merge-overlap/policy` (Loomwright's one writer), and no form on an install without the check.
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";

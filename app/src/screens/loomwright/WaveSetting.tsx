@@ -1,4 +1,4 @@
-// D99: the project's wave PR switch in Run settings, Loomwright's per-repo automation-profile key `wave`. On (Loomwright's
+// D99: the project's wave PR switch in Merging and lanes, Loomwright's per-repo automation-profile key `wave`. On (Loomwright's
 // default): a parallel run builds one wave PR per wave. Off: each lane gets its own PR and no wave PR is built. The
 // value is Loomwright's, read through its cockpit report and saved through its cockpit action on the owner's Save
 // (`GET|PUT /loomwright/workspaces/:id/wave-mode`; the kernel refuses a kernel-started session). Studio shows no

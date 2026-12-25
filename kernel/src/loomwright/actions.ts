@@ -770,7 +770,7 @@ export function pageRunPlan(
     // the rest (question c: no Studio-only branch-mode rule).
     const provider = deps.runAuthProviderId?.();
     if (provider !== PARALLEL_AUTH_PROVIDER) {
-      const why = ownerFlags.parallel === undefined ? `this project's lanes-at-once default (${String(flags.parallel)}, Run settings) runs lanes, which bill to the run's credential` : "--parallel runs lanes that bill to the run's credential";
+      const why = ownerFlags.parallel === undefined ? `this project's lanes-at-once default (${String(flags.parallel)}, in Settings) runs lanes, which bill to the run's credential` : "--parallel runs lanes that bill to the run's credential";
       return { error: "parallel_needs_cli_login", message: `${why}; Loomwright runs run on ${provider ?? "an unknown provider"}, so choose the CLI login for Loomwright runs in Settings first${ownerFlags.parallel === undefined ? ", or tick one item at a time" : ""}` };
     }
     const check = (deps.parallelInitCheck ?? initCheck)(target.installPath, ws, flags.parallel as number);

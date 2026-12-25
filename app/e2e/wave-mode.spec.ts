@@ -1,4 +1,4 @@
-// D99 in the built app against the fixture kernel: Run settings' "Parallel runs" wave PR switch. The fixture serves
+// D99 in the built app against the fixture kernel: Merging and lanes' "Parallel runs" wave PR switch. The fixture serves
 // what the kernel serves from Loomwright's `automation-profile.sh get --json` (the `wave` key, loomwright#1200, merged
 // but not yet released, so it is STUBBED here), and an 18.22.0 install that has the get/set but no `wave` key.
 // It writes light and dark screenshots to the test's output dir, or to `WAVE_SHOTS=<dir>`. Run `npm run build` first.
@@ -92,7 +92,7 @@ async function screenshots(page: Page, name: string, testInfo: TestInfo, target:
   }
 }
 
-test("Run settings: the wave PR switch shows Loomwright's default and the cost of off, and saves nothing unasked", async ({}, testInfo) => {
+test("Merging and lanes: the wave PR switch shows Loomwright's default and the cost of off, and saves nothing unasked", async ({}, testInfo) => {
   const page = await open(AVAILABLE);
   const form = page.getByTestId("loomwright-settings-wave");
   await expect(form).toHaveAttribute("data-value", "on");
@@ -108,7 +108,7 @@ test("Run settings: the wave PR switch shows Loomwright's default and the cost o
   await screenshots(page, "available", testInfo, "loomwright-settings-wave");
 });
 
-test("Run settings on 18.22.0: no wave PR switch, and why", async ({}, testInfo) => {
+test("Merging and lanes on 18.22.0: no wave PR switch, and why", async ({}, testInfo) => {
   const page = await open(ABSENT);
   await expect(page.getByTestId("loomwright-settings-wave-why")).toContainText("This Loomwright (18.22.0) has no wave PR setting");
   await expect(page.getByTestId("loomwright-settings-wave-value")).toHaveCount(0);

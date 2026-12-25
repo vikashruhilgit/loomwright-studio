@@ -1,4 +1,4 @@
-// The Loomwright screen's Cleanup tab (lc-3, AC2 and AC7): the janitor report's rows by group, each with its action
+// The Cleanup section of a project's Settings (D202; lc-3, AC2 and AC7): the janitor report's rows by group, each with its action
 // and reason. A row that declares an action has its own Run, which starts the guarded action that acts on janitor rows
 // (the catalogue entry whose `report` is `janitor`) with that row's id, in that action's mode; its answer (a Manual
 // step, an Ask card link, an Auto run) shows under the row. A row whose action is `none`, and a fixed exception (a

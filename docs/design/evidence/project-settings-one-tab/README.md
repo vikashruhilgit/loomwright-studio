@@ -1,0 +1,19 @@
+# One Settings tab (D202): the first of three changes
+
+The built app on the test kernel's data, light and dark. `1280` and `760` are window widths; the page itself is narrower
+by the sidebar. Taken by `app/e2e/loomwright-design-pass.spec.ts` (`DESIGN_PASS_SHOTS=<dir>`) and, for AI for each step,
+`app/e2e/loomwright-ai-routing.spec.ts` (`AI_ROUTING_SHOTS=<dir>`), cut to the first 1320 px. The specs write each file
+with a `settings-` prefix, which is dropped here: `settings-manager-1280-dark.png` is saved as `manager-1280-dark.png`,
+so a retaken picture replaces the one in this folder.
+
+| Section | Pictures |
+|---|---|
+| Merging and lanes | `run-settings-*` |
+| Manager and questions | `manager-*` |
+| AI for each step | `ai-routing-*` |
+| Setup checks | `setup-*` |
+| Cleanup | `cleanup-*` |
+| Setup never checked, no janitor report | `not-known-*` |
+
+The settings keep the rows they had. The design they move to next is in
+[project-settings-mockup](../project-settings-mockup/README.md).

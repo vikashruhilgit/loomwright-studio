@@ -37,7 +37,7 @@ export interface WorktreeScanDeps {
   readonly exec: ExecFn;
   readonly git: string;
   readonly checkouts: readonly string[];
-  /** Saved workspace ids by checkout path: the Cleanup tab's link. */
+  /** Saved workspace ids by checkout path: the Cleanup section's link. */
   readonly workspaceIds: Readonly<Record<string, number>>;
   readonly now: () => Date;
 }
@@ -115,7 +115,7 @@ export async function scanWorktrees(deps: WorktreeScanDeps): Promise<DiskSection
       why,
       facts: [`A worktree of ${basename(checkout)}.`, ...lines],
       action: null,
-      link: workspace === undefined ? null : { href: `#/loomwright/${workspace}/cleanup`, label: `Open ${basename(checkout)}'s Cleanup tab` },
+      link: workspace === undefined ? null : { href: `#/loomwright/${workspace}/cleanup`, label: `Open ${basename(checkout)}'s Cleanup` },
     };
   });
   const end = deps.now();
