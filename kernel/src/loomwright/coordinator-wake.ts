@@ -81,6 +81,7 @@ import { settleWatchdogCards, watchLanes, watchdogReleased } from "./lane-watchd
 import { stepLoopHold } from "../sessions/step-loop.js";
 import { settleStallCards, watchRunStall } from "./run-stall.js";
 import { watchRunRefill } from "./run-refill.js";
+import { watchUpdateWake } from "./update-wake.js";
 import { recoveryKeyOf, recoveryOf } from "./coordinator-recovery.js";
 import { openRunStepsOf } from "../sessions/run-steps.js";
 import { RUN_LOGIN_BLOCK, runLoginHold } from "../sessions/run-login.js";
@@ -162,6 +163,8 @@ export interface WakeDoc {
   readonly wave_mode?: string | null;
   /** `lanes`: the wave's own lanes (`status-read.sh` `waves[].lanes`); empty when Loomwright did not list them. */
   readonly waves: readonly { readonly pr: string; readonly state: string | null; readonly lanes: readonly string[] }[];
+  /** D209: the lanes Loomwright holds (`hold`), so it refuses to start them; absent when none. */
+  readonly held_lanes?: readonly string[];
 }
 
 const oneLine = (v: unknown, max: number): string | null => {
@@ -182,10 +185,12 @@ export function parseWakeDoc(out: string): WakeDoc | undefined {
   const d = doc as { run_status?: unknown; lanes?: unknown; waves?: unknown; wave_mode?: unknown };
   if (!Array.isArray(d.lanes)) return undefined;
   const lanes: WakeDocLane[] = [];
+  const held: string[] = [];
   for (const raw of d.lanes) {
     if (typeof raw !== "object" || raw === null) continue;
     const r = raw as Record<string, unknown>;
     if (!isLaneName(r.lane)) continue;
+    if (typeof r.hold === "object" && r.hold !== null) held.push(r.lane);
     // Loomwright's fail-safe read is `unknown`; an unreadable state is one too, and wakes (toward a wake, as lane-wait).
     const state = oneLine(r.state, 60) ?? "unknown";
     // D119: the kernel's own slot hold (its reason is the slot marker) is the kernel's to release, not the coordinator's.
@@ -199,7 +204,7 @@ export function parseWakeDoc(out: string): WakeDoc | undefined {
     const own = Array.isArray(r.lanes) ? r.lanes.filter((l): l is string => typeof l === "string" && isLaneName(l)) : [];
     if (pr !== null) waves.push({ pr, state: oneLine(r.state, 20), lanes: own });
   }
-  return { run_status: oneLine(d.run_status, 20), lanes, waves, wave_mode: oneLine(d.wave_mode, 10) };
+  return { run_status: oneLine(d.run_status, 20), lanes, waves, wave_mode: oneLine(d.wave_mode, 10), ...(held.length === 0 ? {} : { held_lanes: held }) };
 }
 
 /** D149: `{[key]: value}`, or nothing when `value` is null, so a document that names neither reads as before. Pure. */
@@ -1104,6 +1109,12 @@ export async function wakeCoordinators(store: Store, deps: CoordinatorWakeDeps):
           recordHeldBlock(store, r, doc, merge.heldWhy, deps.now());
         } catch {
           // Recorded on a later pass.
+        }
+        try {
+          // D209: a lane stuck since before a Loomwright update gets one wake for it. Before the watchdog, which yields to it.
+          watchUpdateWake(store, r, doc, deps);
+        } catch {
+          // Tried again on a later pass.
         }
         // D87: the same read, for the watchdog: a wait nothing acts on gets a wake or a card within the owner's period.
         watchLanes(store, r, doc, deps);
