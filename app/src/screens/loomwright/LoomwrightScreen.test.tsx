@@ -53,31 +53,28 @@ describe("the Loomwright screen definition", () => {
 
 describe("ProjectTabs", () => {
   it("shows the project tabs and the Actions area, in order, each a link to its route", () => {
-    expect(PROJECT_TABS.map((t) => t.label)).toEqual(["Requirements", "Runs", "Queue", "Lanes", "Run settings", "AI routing", "Cleanup", "Setup", "Insights", "Actions"]);
+    expect(PROJECT_TABS.map((t) => t.label)).toEqual(["Requirements", "Runs", "Queue", "Lanes", "Insights", "Settings", "Actions"]);
     render(<ProjectTabs api={fakeBridge().bridge} workspace={5} tab="requirements" data={undefined} state="" reload={() => undefined} action={null} args={{}} pollMs={10} />);
     const strip = screen.getByRole("navigation", { name: "Project" });
     const links = within(strip).getAllByRole("link");
-    expect(links.map((a) => a.textContent)).toEqual(["Requirements", "Runs", "Queue", "Lanes", "Run settings", "AI routing", "Cleanup", "Setup", "Insights", "Actions"]);
+    expect(links.map((a) => a.childNodes[0]?.textContent)).toEqual(["Requirements", "Runs", "Queue", "Lanes", "Insights", "Settings", "Actions"]);
     expect(links.map((a) => a.getAttribute("href"))).toEqual([
       "#/loomwright/5/requirements",
       "#/loomwright/5/runs",
       "#/loomwright/5/queue",
       "#/loomwright/5/lanes",
-      "#/loomwright/5/run-settings",
-      "#/loomwright/5/ai-routing",
-      "#/loomwright/5/cleanup",
-      "#/loomwright/5/setup",
       "#/loomwright/5/insights",
+      "#/loomwright/5/run-settings",
       "#/loomwright/5/actions",
     ]);
   });
 
-  it("marks Runs with the live count and Setup with the checks still not ready", () => {
+  it("marks Runs with the live count and Settings with the setup checks to fix", () => {
     const data = workspace(5, { running: { loomwright: { state: "live", run_ids: ["automate-1", "automate-1-L2"] }, sessions: [{ id: 3, agent: "wright", status: "running" }] } });
     render(<ProjectTabs api={fakeBridge().bridge} workspace={5} tab="runs" data={data} state="" reload={() => undefined} action={null} args={{}} pollMs={10} />);
     const strip = screen.getByRole("navigation", { name: "Project" });
     const runs = within(strip).getByRole("link", { name: "Runs 1 run live" });
-    const setup = within(strip).getByRole("link", { name: "Setup 3 not ready" });
+    const setup = within(strip).getByRole("link", { name: "Settings 3 to fix in Setup checks" });
     expect(runs.querySelector(".badge")?.getAttribute("data-tone")).toBe("accent");
     expect(setup.querySelector(".badge")?.getAttribute("data-tone")).toBe("attention");
     expect(within(strip).getByRole("link", { name: "Requirements" }).querySelector(".badge")).toBeNull();
@@ -90,9 +87,6 @@ describe("ProjectTabs", () => {
       queue: "loomwright-queue",
       lanes: "lanes-state",
       "run-settings": "loomwright-run-settings",
-      "ai-routing": "loomwright-ai-routing",
-      cleanup: "loomwright-cleanup",
-      setup: "loomwright-setup",
       insights: "loomwright-insights-none",
       actions: "loomwright-actions",
     };
@@ -100,7 +94,8 @@ describe("ProjectTabs", () => {
       const { unmount } = render(<ProjectTabs api={fakeBridge().bridge} workspace={5} tab={tab.id} data={workspace(5)} state="" reload={() => undefined} action={null} args={{}} pollMs={10} />);
       const panel = screen.getByTestId(`loomwright-panel-${tab.id}`);
       expect(within(panel).getByTestId(expected[tab.id] as string), tab.id).toBeTruthy();
-      expect(screen.getByRole("link", { current: "page" }).childNodes[0]?.textContent, tab.id).toBe(tab.label);
+      const strip = screen.getByRole("navigation", { name: "Project" });
+      expect(within(strip).getAllByRole("link").filter((a) => a.hasAttribute("aria-current")).map((a) => a.childNodes[0]?.textContent), tab.id).toEqual([tab.label]);
       unmount();
     }
   });
@@ -165,7 +160,7 @@ describe("LoomwrightScreen", () => {
       window.dispatchEvent(new HashChangeEvent("hashchange"));
     });
     expect(screen.getByTestId("loomwright-panel-cleanup")).toBeTruthy();
-    expect(screen.getByRole("link", { current: "page" }).textContent).toBe("Cleanup");
+    expect(screen.getByRole("link", { current: "page" }).childNodes[0]?.textContent).toBe("Cleanup");
   });
 
   it("a second deep link to the same card with other args replaces its args, and Run sends the new ones", async () => {

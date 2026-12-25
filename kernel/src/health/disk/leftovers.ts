@@ -1,7 +1,7 @@
 // The disk page's Loomwright leftovers section (D133): each saved project's latest stored `/janitor` report (the one
 // the cockpit already ran and keeps, `loomwright_report_results`), read again here, never re-derived. Its lanes,
 // worktrees, stale run state, storage and beside-the-checkout clones, each with janitor's size, action and reason,
-// and a link to the project's Cleanup tab, where janitor's guarded `act` re-checks the row before it clears it
+// and a link to the project's Cleanup section, where janitor's guarded `act` re-checks the row before it clears it
 // (invariant 4, D71). Studio never acts on a Loomwright row from here. Reads only the kernel's own stored files.
 import { join } from "node:path";
 import type { Store } from "../../store/store.js";
@@ -73,9 +73,9 @@ export function scanLeftovers(deps: LeftoverDeps): DiskSection {
   const firstByKey = new Map<string, { facts: string[] }>();
   for (const rep of reports) {
     const name = rep.path.split("/").pop() ?? rep.path;
-    const link = { href: `#/loomwright/${rep.workspace_id}/cleanup`, label: `Open ${name}'s Cleanup tab` };
+    const link = { href: `#/loomwright/${rep.workspace_id}/cleanup`, label: `Open ${name}'s Cleanup` };
     if (rep.status !== "ok" || rep.result_path === null) {
-      notes.push(rep.status === null ? `${name}: no janitor report yet; run one from its Cleanup tab.` : `${name}: its last janitor report did not finish (${rep.status}).`);
+      notes.push(rep.status === null ? `${name}: no janitor report yet; run one from Cleanup in its Settings.` : `${name}: its last janitor report did not finish (${rep.status}).`);
       continue;
     }
     const bodyText = deps.readText(rep.result_path.startsWith("/") ? rep.result_path : join(deps.dataDir, rep.result_path));

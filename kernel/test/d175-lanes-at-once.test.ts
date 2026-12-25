@@ -1,5 +1,5 @@
 // D175: a project's lane count is the owner's in three places, each through Loomwright's own contract (18.34.0,
-// loomwright#1274 and #1276): the "Lanes at once in a new run" default in Run settings (profile key `parallel`), the
+// loomwright#1274 and #1276): the "Lanes at once in a new run" default in Merging and lanes (profile key `parallel`), the
 // Start page's prefill from Loomwright's `parallel-resolve` (with `--parallel 0` for one item at a time), and the Lanes
 // tab's Change on a live per-PR run (`automate-lane-parallel`). The shapes are Loomwright's own, read live on
 // 2026-12-22 from the installed 18.34.0 in the owner's loomwright checkout: `parallel-resolve` printed
@@ -123,7 +123,7 @@ describe("parallel-resolve's line, as 18.34.0 prints it", () => {
   });
 });
 
-// ---- Run settings: the profile key ---------------------------------------------------------------------------------
+// ---- Merging and lanes: the profile key ---------------------------------------------------------------------------------
 
 const HOST = { env: "LOOMWRIGHT_HOST_MODE", state_dir_env: "LOOMWRIGHT_HOST_STATE_DIR", effect: "host mode" };
 const GET_REPORT = { name: "automation-profile.get", script: "scripts/automation-profile.sh", args: ["get", "--json"], schema_version: 1, host_mode_safe: true, scope: "checkout" };

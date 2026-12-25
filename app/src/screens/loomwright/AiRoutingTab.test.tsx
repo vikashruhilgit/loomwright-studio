@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// D147: the AI routing tab. It shows each step grouped by stage, what it runs on and why in words, the providers this
+// D147: the AI for each step section. It shows each step grouped by stage, what it runs on and why in words, the providers this
 // Mac has with what this repo allows, and the can't-run setting; it shows why on an install that doesn't report
 // routing. On an install that declares Loomwright's routing actions (step 3) the owner changes it: one Save for the
 // steps and the setting, Allow… held on an approval card, Remove in one click. Without them it writes nothing.
@@ -7,7 +7,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, describe, expect, it } from "vitest";
 import type { AiRoutingView, AiRoutingWriteResponse, ApiResult, DetectResponse, LoomwrightActionRun, RoutingSeat, RoutingStatus, RoutingWrites } from "../../api/contract";
 import { type FakeBridge, fakeBridge, ok } from "../../store/fake-bridge";
-import { AiRoutingSummaryRow, AiRoutingTab } from "./AiRoutingTab";
+import { AiRoutingTab } from "./AiRoutingTab";
 import { STAGES, choicesFor, draftOf, needsOf, routingSummary, saveBodyOf, saveCheckNote, stageSummary, whyOf } from "./ai-routing-model";
 import { workspace as workspaceRead } from "./test-fixtures";
 
@@ -53,7 +53,7 @@ function kernel(first: AiRoutingView, mac: DetectResponse = detect([{ id: "claud
 
 const mount = (fake: FakeBridge) => render(<AiRoutingTab api={fake.bridge} workspace={5} data={workspaceRead(5)} reload={() => undefined} action={null} args={{}} pollMs={10_000} />);
 
-describe("the AI routing tab", () => {
+describe("the AI for each step section", () => {
   it("shows every step in its stage, in run order, with what it does, what it runs on and why", async () => {
     mount(kernel(available(status())));
     const plan = await screen.findByTestId("loomwright-routing-stage-plan");
@@ -306,17 +306,11 @@ describe("changing the routing", () => {
   });
 });
 
-describe("Run settings' AI routing row", () => {
-  it("the summary row stops reading when its first read is refused", async () => {
-    render(<AiRoutingSummaryRow api={fakeBridge().bridge} workspace={5} pollMs={10_000} />);
-    await waitFor(() => expect(screen.getByTestId("loomwright-settings-routing-now").textContent).toBe("Can't be read right now"));
-    expect(document.querySelector("[data-loading]")).toBeNull();
-  });
-
-  it("says the routing in one line and links to the tab", async () => {
-    render(<AiRoutingSummaryRow api={kernel(available(status({ refute: { provider: "grok" } }))).bridge} workspace={5} pollMs={10_000} />);
-    await waitFor(() => expect(screen.getByTestId("loomwright-settings-routing-now").textContent).toBe("16 of 17 steps on Claude · 1 on Grok"));
-    expect(screen.getByTestId("loomwright-settings-routing-open").getAttribute("href")).toBe("#/loomwright/5/ai-routing");
+describe("the routing in one line", () => {
+  it("opens the section, and is absent until Loomwright answered", async () => {
+    mount(kernel(available(status({ refute: { provider: "grok" } }))));
+    expect(screen.queryByTestId("loomwright-routing-summary")).toBeNull();
+    expect((await screen.findByTestId("loomwright-routing-summary")).textContent).toBe("16 of 17 steps on Claude · 1 on Grok.");
   });
 });
 
