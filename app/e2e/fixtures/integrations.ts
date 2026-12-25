@@ -63,7 +63,6 @@
 import type { Page } from "@playwright/test";
 import type {
   AgentDetailResponse,
-  AgentSetBody,
   Connector,
   ConnectorChangeResponse,
   ConnectorReposResponse,
@@ -467,7 +466,7 @@ export function integrationsFixture(options: IntegrationsFixtureOptions = {}): I
       refuseGrant = false;
       return { status: 500, body: { error: "settings_write_failed", message: "the settings file could not be written" } };
     }
-    const value = String((req.body as AgentSetBody).value);
+    const value = String((req.body as { readonly value?: unknown }).value);
     const at = value.indexOf(":");
     const kind = value.slice(0, at);
     const tools = value.slice(at + 1) === "none" ? [] : value.slice(at + 1).split(",");
