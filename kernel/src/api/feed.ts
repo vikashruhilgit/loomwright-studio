@@ -19,6 +19,7 @@ import type { RawData, WebSocket } from "ws";
 import { EVENT_PAGE_SIZE, eventFrameOf, latestEventId, readEventsAfter } from "../console/events.js";
 import type { EventRow } from "../console/events.js";
 import type { Store } from "../store/store.js";
+import { setLiveClients } from "./live-clients.js";
 
 /** The feed's path: the only path the API server upgrades. */
 export const EVENT_FEED_PATH = "/events/stream";
@@ -129,6 +130,7 @@ function stopTimers(hub: FeedHub): void {
 /** `client` is gone (its socket closed, or the feed closed it): the last one out stops the timers and drops the hub. */
 function removeClient(hub: FeedHub, client: FeedClient): void {
   hub.clients.delete(client);
+  setLiveClients(hub.store, hub.clients.size);
   if (hub.clients.size > 0) return;
   stopTimers(hub);
   if (hubs.get(hub.store) === hub) hubs.delete(hub.store);
@@ -305,6 +307,7 @@ export function handleEventFeed(socket: WebSocket, req: IncomingMessage, ctx: Ev
   const served = hub;
   const client: FeedClient = { socket, subscribed: false, live: false, last: 0, done: false };
   served.clients.add(client);
+  setLiveClients(ctx.store, served.clients.size);
   if (served.clients.size === 1) startTimers(served);
   socket.on("close", () => removeClient(served, client));
   socket.on("message", (data: RawData, isBinary: boolean) => {

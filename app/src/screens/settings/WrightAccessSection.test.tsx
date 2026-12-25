@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// Settings → Kernel, "What Wright may see" (D217): the owner's switch over `/wright/access`, against a scripted bridge.
+// Settings → Kernel, "What Wright may do" (D217): the owner's switch over `/wright/access`, against a scripted bridge.
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import type { ApiResult, WrightAccessState } from "../../api/contract";
@@ -36,6 +36,22 @@ describe("WrightAccessSection", () => {
     await waitFor(() => expect(toggle.getAttribute("aria-label")).toBe("Live work is off"));
     expect(screen.getByTestId(IDS.note).textContent).toContain("won't ask for this again");
     expect(sent).toEqual([{ access: "live_work", given: true }, { access: "live_work", given: false }]);
+  });
+
+  it("has its own switch for opening screens (D219), and one never moves the other", async () => {
+    const screens = state({ access: "open_screens" });
+    const fake = mount(ok({ access: [state({ given: true }), screens] }));
+    const toggle = await screen.findByTestId(IDS.toggleScreens);
+    expect(toggle.getAttribute("aria-label")).toBe("Open screens is off");
+    const sent: unknown[] = [];
+    fake.route("PUT /wright/access", (req) => {
+      sent.push(req.body);
+      return ok({ access: [state({ given: true }), { ...screens, given: true }] });
+    });
+    fireEvent.click(toggle);
+    await waitFor(() => expect(toggle.getAttribute("aria-label")).toBe("Open screens is on"));
+    expect(screen.getByTestId(IDS.toggle).getAttribute("aria-label")).toBe("Live work is on");
+    expect(sent).toEqual([{ access: "open_screens", given: true }]);
   });
 
   it("says a card waits", async () => {

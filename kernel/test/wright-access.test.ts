@@ -10,7 +10,7 @@ import { readAgentSettings } from "../src/agents/index.js";
 import { PAST_PROPOSED_TOOL_LISTS } from "../src/agents/past-tool-lists.js";
 import { startApiServer } from "../src/api/index.js";
 import { decideApproval, getApproval, listApprovals } from "../src/approvals/store.js";
-import { ACCESS_REQUEST_FULL_NAME, LIVE_WORK_FULL_NAME, accessDisplay, hasWrightAccess } from "../src/brain/access.js";
+import { ACCESS_REQUEST_FULL_NAME, LIVE_WORK_FULL_NAME, OPEN_SCREEN_FULL_NAME, accessDisplay, hasWrightAccess, wrightAccessTools } from "../src/brain/access.js";
 import { brainMessageHandler } from "../src/brain/handler.js";
 import { PROPOSED_ALLOWED_TOOLS, brainContribution, defaultWrightSettingsJson, wrightSettingsPath } from "../src/brain/index.js";
 import { brainRoutes } from "../src/brain/routes.js";
@@ -99,6 +99,22 @@ describe("the ask", () => {
     expect(pending()).toEqual([]);
   });
 
+  it("asks for each access by itself: a Not now to one never answers the other (D219)", async () => {
+    const s = await session();
+    await s.ask();
+    decide(1, "deny");
+    await s.call(ACCESS_REQUEST_FULL_NAME, { access: "open_screens", idempotency_key: "o1" });
+    expect(pending()[0]?.display?.split("\n")).toEqual([
+      "Let Wright open screens",
+      "Wright could: open any screen in this window when you ask.",
+      "Wright still couldn't: press a button, approve, send, delete or spend.",
+      "You can take this back in Settings, under Kernel. It works the same for typing and talking.",
+    ]);
+    decide(2, "once");
+    expect([hasWrightAccess(store, "live_work"), hasWrightAccess(store, "open_screens")]).toEqual([false, true]);
+    expect(wrightAccessTools(store)).toEqual([OPEN_SCREEN_FULL_NAME]);
+  });
+
   it("takes no Always: the owner is asked for this one yes, never a standing one", async () => {
     await (await session()).ask();
     expect(() => decide(1, "always")).toThrow(/always/);
@@ -126,12 +142,12 @@ describe("the ask", () => {
 describe("the owner's switch in Settings", () => {
   it("gives it, withdrawing a card that still asks, and takes it back for good", async () => {
     await (await session()).ask();
-    expect(await route("PUT", { access: "live_work", given: true })).toMatchObject({ status: 200, body: { access: [{ given: true, waiting_approval: null, refused: false }] } });
+    expect(await route("PUT", { access: "live_work", given: true })).toMatchObject({ status: 200, body: { access: [{ given: true, waiting_approval: null, refused: false }, { access: "open_screens", given: false, refused: false }] } });
     expect(pending()).toEqual([]);
     expect(events(store, "approval_decided").at(-1)?.payload).toMatchObject({ settled_elsewhere: true });
     await route("PUT", { access: "live_work", given: true });
     expect(events(store, "wright_access_given")).toHaveLength(1);
-    expect(await route("PUT", { access: "live_work", given: false })).toMatchObject({ body: { access: [{ given: false, refused: true }] } });
+    expect(await route("PUT", { access: "live_work", given: false })).toMatchObject({ body: { access: [{ given: false, refused: true }, {}] } });
     expect(events(store, "wright_access_taken_back").map((e) => e.payload)).toEqual([{ access: "live_work", by: "owner", approval_id: null }]);
     expect((await (await session()).ask("k9")).permissionDecisionReason).toContain("owner_said_no");
   });
@@ -202,5 +218,6 @@ describe("what the yes changes", () => {
     expect(last).toHaveLength(35);
     expect(PROPOSED_ALLOWED_TOOLS.filter((t) => !last.includes(t))).toEqual([ACCESS_REQUEST_FULL_NAME]);
     expect([...PAST_PROPOSED_TOOL_LISTS, PROPOSED_ALLOWED_TOOLS].flat()).not.toContain(LIVE_WORK_FULL_NAME);
+    expect([...PAST_PROPOSED_TOOL_LISTS, PROPOSED_ALLOWED_TOOLS].flat()).not.toContain(OPEN_SCREEN_FULL_NAME);
   });
 });

@@ -391,7 +391,7 @@ export const LOOMWRIGHT_GUIDE_RULES = `Modes are the owner's: Manual (the defaul
 
 Asked about a project's Loomwright state, answer from kernel_loomwright_state with each report's age, and offer a refresh when a report is stale. Start an action only with kernel_loomwright_action.
 
-Asked what is running now (runs, lanes, cards, pull requests), read kernel_live_work, never answer from memory. If you don't have it, ask once with kernel_access_request; if that is refused, name Settings, under Kernel.
+What is running now: read kernel_live_work, never memory. To show a screen: kernel_open_screen. Without the tool, ask once with kernel_access_request.
 
 On "Ask Wright to update this playbook", propose a new version with kernel_playbook_update and offer kernel_playbook_dry_run; the owner approves or discards it.`;
 

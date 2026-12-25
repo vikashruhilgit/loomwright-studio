@@ -1433,6 +1433,8 @@ a.loomwright-item-main:focus-visible {
   font: inherit;
 }
 .lanes-lane {
+  /* Clear of the pinned tab bar, as every other row a link scrolls to. */
+  scroll-margin-top: calc(var(--control-height) + var(--space-5));
   gap: var(--space-4);
 }
 .lanes-lane-body {

@@ -10,6 +10,7 @@
 // The sentences state what the event records and nothing the kernel does not know. Policy is the
 // owner's per playbook (invariant 1), so no sentence says what a playbook "usually" does, and no
 // sentence carries a dollar figure (D24).
+import { placeHash, placeText } from "../../shell/place";
 import { safe } from "../schedules/model";
 
 /** What a sentence may need beyond its payload: the event's own refs and the screen's name lookups. */
@@ -116,9 +117,10 @@ const UPGRADE_STEPS: Readonly<Record<string, string>> = {
   record: "recording the change failed",
 };
 
-/** D217: an access in the owner's words. */
+/** D217, D219: an access in the owner's words, after "You let Wright". */
 function accessWords(access: string | undefined): string {
-  return access === "live_work" || access === undefined ? "live work" : access;
+  if (access === "open_screens") return "open screens";
+  return `see ${access === "live_work" || access === undefined ? "live work" : access}`;
 }
 
 /** A failed upgrade step in words: its `UPGRADE_STEPS` text, "the <step> step failed" for one it does not know, else "a step failed". */
@@ -1551,9 +1553,17 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
   // D217: the owner let Wright see something more, on its card or in Settings: `{access, by, approval_id}`.
   wright_access_given: (p) => {
     const g = reader(p);
-    return `You let Wright see ${accessWords(g("access"))}, ${g("approval_id") === undefined ? "in Settings" : `on approval ${g("approval_id")}`}.`;
+    return `You let Wright ${accessWords(g("access"))}, ${g("approval_id") === undefined ? "in Settings" : `on approval ${g("approval_id")}`}.`;
   },
-  wright_access_taken_back: (p) => `You took back Wright's view of ${accessWords(reader(p)("access"))}.`,
+  wright_access_taken_back: (p) => {
+    const access = reader(p)("access");
+    return access === "open_screens" ? "You stopped Wright opening screens." : `You took back Wright's view of ${accessWords(access).replace(/^see /, "")}.`;
+  },
+  // D219: `{place, message_id}`. The kernel asked; the window may have offered it as a button instead.
+  screen_open_asked: (p) => {
+    const open = placeHash(fields(p).place);
+    return `Wright asked your window to open ${open === undefined ? "a screen" : placeText(open.place)}.`;
+  },
   // wa-c: the kernel brought an unedited proposed tool list up to its current proposal (`upgradeProposedTools`): `{file, backup, added}`.
   wright_tool_policy_upgraded: (p) => {
     const f = fields(p);
