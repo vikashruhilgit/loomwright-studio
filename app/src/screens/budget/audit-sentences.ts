@@ -264,6 +264,28 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     }
     return `You held ${g("id") === undefined ? "a question card" : `question card ${g("id")}`} to answer it yourself: no automatic answer${withText(g("client"), " · in ")}.`;
   },
+  // D206: "Help me decide": a read-only check the owner asked for, and until when the Manager waits (`kernel/src/approvals/help-hold.ts`).
+  approval_help_started: (p) => {
+    const g = reader(p);
+    return `You asked for help with ${g("id") === undefined ? "a question card" : `question card ${g("id")}`}: a read-only check started${fields(p).manager_waits === true ? ", and the Manager waits while you read it" : ""}.`;
+  },
+  approval_help_ended: (p) => {
+    const g = reader(p);
+    const card = g("id") === undefined ? "a question card" : `question card ${g("id")}`;
+    return g("status") === "done" ? `The check of ${card} is done.` : g("status") === "stopped" ? `The check of ${card} was stopped.` : `The check of ${card} ended without an answer.`;
+  },
+  approval_help_hold_ended: (p) => {
+    const g = reader(p);
+    const card = g("id") === undefined ? "a question card" : `question card ${g("id")}`;
+    if (g("why") === "kept_for_owner") return `You kept ${card} for yourself after asking for help with it.`;
+    const next = fields(p).manager_waits === true ? "the Manager may answer it again" : "it is still yours to answer";
+    return g("why") === "let_manager_answer" ? `You ended the wait on ${card}: ${next}.` : `The time to read the help on ${card} ran out: ${next}.`;
+  },
+  // D206: how long the Manager waits after the help arrives, set by the owner for one project.
+  help_hold_minutes_set: (p) => {
+    const g = reader(p);
+    return `You set the Manager to wait ${g("minutes") ?? "some"} minutes after "Help me decide" for one project.`;
+  },
   // D190: an answer Loomwright keeps until it can start its lane again (`kernel/src/approvals/lane-delivery.ts`).
   approval_answer_held: (p) => {
     const g = reader(p);

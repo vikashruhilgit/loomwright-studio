@@ -73,7 +73,7 @@ export function projectManager(store: Store, workspaceId: number): ProjectManage
  * refused to a marked session by the API server, so the Manager can never widen what it may answer.
  */
 export function isManagerSlotWrite(method: string | undefined, path: string): boolean {
-  return method !== undefined && method !== "GET" && method !== "HEAD" && /^\/loomwright\/workspaces\/[^/]+\/manager(\/offer|\/questions)?$/.test(path);
+  return method !== undefined && method !== "GET" && method !== "HEAD" && /^\/loomwright\/workspaces\/[^/]+\/manager(\/offer|\/questions|\/help-hold)?$/.test(path);
 }
 
 /**

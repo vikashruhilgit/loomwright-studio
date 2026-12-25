@@ -55,7 +55,7 @@ import { Button } from "../../components/Button/Button";
 import { SelectField, TextField } from "../../components/Input/Input";
 import { safe } from "../settings/model";
 import { type Reply } from "../schedules/model";
-import { readManager, readManagerAnswers, readOverlapPolicy, readQuestionSettings, replyProblem, saveOverlapPolicy, saveQuestionSettings, send, setManager, usePolledRead, type PolledRead } from "./cockpit-api";
+import { readManager, readManagerAnswers, readOverlapPolicy, readQuestionSettings, replyProblem, saveOverlapPolicy, saveHelpHoldMinutes, saveQuestionSettings, send, setManager, usePolledRead, type PolledRead } from "./cockpit-api";
 import { timeText } from "./model";
 import { About, Note, ReadNote, SettingList, SettingPanel, SettingRow } from "./parts";
 import { ItemRefreshSetting } from "./ItemRefreshSetting";
@@ -264,6 +264,41 @@ function KindLabel({ row, checked, onToggle }: { readonly row: KindRow; readonly
   );
 }
 
+const HELP_HOLD_CHOICES = [5, 10, 15, 30, 60, 120, 240] as const;
+
+/** D206: how long the Manager waits after "Help me decide" brings its help. Saved as it is picked. */
+function HelpHoldSetting({ api, workspace, minutes, reload }: Pick<TabProps, "api" | "workspace"> & { readonly minutes: number; readonly reload: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const choices = [...new Set([...HELP_HOLD_CHOICES, minutes])].sort((a, b) => a - b);
+  const pick = async (next: number): Promise<void> => {
+    setBusy(true);
+    setProblem(null);
+    const reply = await saveHelpHoldMinutes(api, workspace, next);
+    setBusy(false);
+    if (reply.kind !== "ok") setProblem(refusalText(reply, "PUT /loomwright/workspaces/:id/manager/help-hold"));
+    reload();
+  };
+  return (
+    <div data-testid="loomwright-settings-help-hold">
+      <label className="loomwright-kind">
+        <span>After &quot;Help me decide&quot;, the Manager waits</span>
+        <select className="field-control" value={minutes} disabled={busy} onChange={(e) => void pick(Number(e.target.value))} data-testid="loomwright-settings-help-hold-minutes">
+          {choices.map((m) => (
+            <option key={m} value={m}>{`${m} minutes`}</option>
+          ))}
+        </select>
+      </label>
+      <p className="loomwright-quiet">Counted from when the help arrives. Then it may answer that question again, and Studio tells you. Saved as soon as you pick it.</p>
+      {problem === null ? null : (
+        <p className="loomwright-problem" role="alert">
+          {problem}
+        </p>
+      )}
+    </div>
+  );
+}
+
 /** The question settings form: ticked kinds and auto mode (D100: no cap). */
 interface QuestionForm {
   readonly kinds: ReadonlySet<string>;
@@ -381,6 +416,7 @@ function QuestionSettings({ api, workspace, pollMs }: Pick<TabProps, "api" | "wo
           ))}
         </fieldset>
       )}
+      {settings.help_hold_minutes === undefined ? null : <HelpHoldSetting api={api} workspace={workspace} minutes={settings.help_hold_minutes} reload={reload} />}
       <div className="loomwright-save-bar">
         <span className="loomwright-quiet">{`For this project only${autoKnown ? ": auto mode and the ticked questions" : ""}. Nothing changes until you save.`}</span>
         <span className="loomwright-setting-action" data-shown={dirty || busy ? "true" : "false"}>

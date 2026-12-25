@@ -625,6 +625,7 @@
    other options one click away, and the card's own form folded under Details. */
 .approvals-advice {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-3);
 }
 .approvals-advice-summary {
@@ -643,6 +644,7 @@
 }
 .approvals-advice-use {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   justify-items: start;
   gap: var(--space-1);
 }
@@ -670,4 +672,204 @@
 }
 .approvals-advice-details[open] > summary {
   margin-bottom: var(--space-2);
+}
+
+/* D206: "Help me decide" (`HelpMeDecide.tsx`). One quiet part per thing the check brings, in the advice's own grid. */
+.approvals-advice > p,
+.approvals-advice-use p,
+.help-part p,
+.help-part h3,
+.help-two p,
+.help-two h3,
+.help-band p,
+.help-hold > p,
+.approvals-advice-details > p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.approvals-advice-press,
+.help-line,
+.help-hold-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+.help-glyph {
+  flex: none;
+  width: 14px;
+  height: 14px;
+}
+.help-quiet {
+  margin: 0;
+  color: var(--ink-secondary);
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-line);
+}
+.help-num {
+  font-variant-numeric: tabular-nums;
+}
+.help-who {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  font-weight: 600;
+}
+.help-who > span {
+  color: var(--ink-secondary);
+  font-weight: 400;
+  font-size: var(--type-caption-size);
+}
+.help-pick {
+  font-weight: 600;
+}
+.help-part {
+  display: grid;
+  gap: var(--space-2);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--hairline);
+}
+.help-part > h3,
+.help-two h3 {
+  font-size: var(--type-body-size);
+  line-height: var(--type-body-line);
+  font-weight: 600;
+}
+.help-line > .ld {
+  color: var(--accent);
+}
+.help-steps,
+.help-facts,
+.help-sources {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.help-steps > li {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  color: var(--ink-secondary);
+  overflow-wrap: anywhere;
+}
+.help-steps .help-glyph,
+.help-facts > li[data-result="true"] > .help-glyph {
+  color: var(--ok);
+}
+.help-facts > li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--space-2);
+  align-items: flex-start;
+}
+.help-facts > li > .help-glyph {
+  margin-top: 3px;
+}
+/* What was found sits beside its verdict, or under it where the card is narrow. */
+.help-facts > li > div {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+.help-facts > li[data-result="false"] > .help-glyph {
+  color: var(--danger);
+}
+.help-facts > li[data-result="partly"] > .help-glyph,
+.help-facts > li[data-result="unknown"] > .help-glyph {
+  color: var(--attention);
+}
+.help-facts > li > b {
+  flex: 0 0 96px;
+  line-height: var(--type-body-line);
+  font-size: var(--type-caption-size);
+  font-weight: 600;
+}
+.help-facts > li > div > b {
+  font-weight: 500;
+}
+.help-facts > li p {
+  color: var(--ink-secondary);
+}
+.help-sources > li {
+  color: var(--ink-secondary);
+  font-family: var(--font-mono);
+  font-size: var(--type-caption-size);
+  overflow-wrap: anywhere;
+}
+.help-band {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-3);
+  padding: var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--surface-sunken);
+}
+.help-band > div {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+.help-band[data-tone="attention"] {
+  background: var(--attention-soft);
+}
+.help-band[data-tone="danger"] {
+  background: var(--danger-soft);
+}
+/* Two answers of equal weight: side by side where the card is wide enough, one above the other where it is not. */
+.help-two {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr));
+  gap: var(--space-3);
+}
+.help-two > div {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+  min-width: 0;
+  padding: var(--space-3);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-sm);
+}
+.help-two .btn {
+  margin-top: auto;
+}
+/* An option's label is Loomwright's own and can be long: it wraps instead of pushing the card wider. */
+.approvals-advice-press .btn,
+.approvals-advice-use > .btn,
+.approvals-advice-option .btn,
+.help-two .btn {
+  max-width: 100%;
+  height: auto;
+  min-height: var(--control-height);
+  padding-block: var(--space-1);
+  white-space: normal;
+  text-align: left;
+}
+.approvals-advice-option .btn {
+  min-height: var(--row-height);
+}
+.help-part {
+  grid-template-columns: minmax(0, 1fr);
+}
+.help-hold {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-3);
+}
+.help-hold > p {
+  flex: 1 1 260px;
+}
+/* In crew chat it is the card's last row, so it takes the inset the rows above have. */
+.eventcard-approval > .help-hold {
+  padding: 0 var(--space-3) var(--space-3);
+}
+.approvals-advice > .btn {
+  justify-self: start;
 }

@@ -52,7 +52,8 @@ import { isAbsolute, join, resolve, sep } from "node:path";
 import { z } from "zod";
 import { agentMemoryDir } from "../agents/memory.js";
 import { readAgentSettings } from "../agents/settings.js";
-import { OWNER_HOLD, baseQuestionId, cardHold, heldLanesOf, kernelHoldApproval, laneQuestionHold, ownerHoldText } from "../approvals/hold.js";
+import { helpHoldMinutes } from "../approvals/help-hold.js";
+import { OWNER_HOLD, baseQuestionId, cardHold, heldLanesOf, kernelHoldApproval, holdCode, holdText, laneQuestionHold } from "../approvals/hold.js";
 import { managerAnsweredBy } from "../approvals/provenance.js";
 import { ApprovalError, decideApproval, getApproval } from "../approvals/store.js";
 import { KERNEL_TOOL_PREFIX } from "../features/catalogue.js";
@@ -187,6 +188,8 @@ export function settingsView(store: Store, workspaceId: number, catalog: Catalog
     answers_nothing: s === undefined || (!s.auto_mode && s.allowed_kinds.length === 0),
     // The answer tools the project's Manager's own charter does not grant (`[]` with none missing or no Manager): while
     // any is missing the permission check refuses the call, so the Manager is never woken (`managerCanAct`).
+    // D206: how long the Manager waits after "Help me decide" brings its help.
+    help_hold_minutes: helpHoldMinutes(store, workspaceId),
     manager_grant_missing: managerOf === undefined ? [] : managerGrantMissing(store, managerOf),
     selectable,
     catalog: catalog.ok ? { version: catalog.version, codes: catalog.rows.map((r) => ({ code: r.code, policy: r.policy, labels: r.labels.map(catalogLabel) })) } : { error: catalog.reason },
@@ -905,7 +908,7 @@ function answerCard(store: Store, callerSession: number, agent: string, approval
   const at = now.toISOString();
   // D90: a card held for the owner (or one asking the same lane question as a held card) is the owner's alone.
   const holder = cardHold(store, approvalId);
-  if (holder !== undefined) return no(OWNER_HOLD, ownerHoldText(holder));
+  if (holder !== undefined) return no(holdCode(store, holder), holdText(store, holder));
   const card = questionCard(store, approvalId);
   if ("ok" in card) return card;
   const { questions, ctx, session } = card;
@@ -1019,7 +1022,7 @@ function answerStopQuestion(store: Store, callerSession: number, agent: string, 
   // D90: a stop question about a lane whose question is held for the owner is the owner's (live 2026-12-13: card #164's
   // question was answered through the stopped coordinator's "L10 has a question open" and the coordinator's relay).
   const heldNamed = heldLanesOfRun(store, ctx.checkout, g.runId).find((h) => lanesNamed(question).includes(h.lane));
-  if (heldNamed !== undefined) return no(OWNER_HOLD, `session ${sessionId}'s question is about lane ${heldNamed.lane}, and ${ownerHoldText(heldNamed.approval_id)}`);
+  if (heldNamed !== undefined) return no(OWNER_HOLD, `session ${sessionId}'s question is about lane ${heldNamed.lane}, and ${holdText(store, heldNamed.approval_id)}`);
   const prior = priorGate(
     store,
     { agent, sessionId, workspaceId: ctx.workspaceId, runId: g.runId, scope: { kind: RUN_STOP_QUESTION, lanes: lanesNamed(question) }, answer, acks: input.prior_answers, ref: { session: sessionId }, where: `session ${sessionId} waits for your Reply: ${question.slice(0, 400)}` },
@@ -1193,7 +1196,7 @@ async function answerClaimedLaneQuestion(
   if (lr.settled_at !== null) return no("question_not_pending", `run ${lr.parent_run_id} is settled`);
   // D90: a lane question held for the owner (its card, or the coordinator's copy of it) is the owner's alone.
   const holder = laneQuestionHold(store, lr.id, input.lane, input.tool_use_id);
-  if (holder !== undefined) return no(OWNER_HOLD, ownerHoldText(holder));
+  if (holder !== undefined) return no(holdCode(store, holder), holdText(store, holder));
   const settings = questionSettings(store, workspaceId);
   const auto = settings?.auto_mode === true;
   const install = deps.installOf(lr.coordinator_session);
@@ -1287,7 +1290,7 @@ async function answerClaimedLaneQuestion(
   const note = fix.note ?? noteFor(input);
   // D90: read again after the inbox read's await: the owner may have held the card meanwhile.
   const heldNow = laneQuestionHold(store, lr.id, q.lane, q.tool_use_id);
-  if (heldNow !== undefined) return no(OWNER_HOLD, ownerHoldText(heldNow));
+  if (heldNow !== undefined) return no(holdCode(store, heldNow), holdText(store, heldNow));
   // The owner's own path: the same inbox re-read, label check, Loomwright command and `lane_answered` event.
   const answered = await answerLane(
     store,

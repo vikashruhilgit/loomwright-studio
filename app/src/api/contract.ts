@@ -178,6 +178,9 @@ export const CONTRACT_ROUTES: readonly ContractRoute[] = Object.freeze([
   { method: "POST", path: "/approvals/:id/deny", origin: "approvals" },
   { method: "POST", path: "/approvals/:id/hold", origin: "approvals" },
   { method: "POST", path: "/approvals/:id/release", origin: "approvals" },
+  { method: "POST", path: "/approvals/:id/help", origin: "approvals" },
+  { method: "POST", path: "/approvals/:id/help/stop", origin: "approvals" },
+  { method: "GET", path: "/approvals/:id/help", origin: "approvals" },
   { method: "GET", path: "/approvals/grants", origin: "approvals" },
   { method: "POST", path: "/approvals/grants/:id/revoke", origin: "approvals" },
   { method: "GET", path: "/triggers", origin: "triggers" },
@@ -298,6 +301,7 @@ export const CONTRACT_ROUTES: readonly ContractRoute[] = Object.freeze([
   { method: "POST", path: "/loomwright/workspaces/:id/manager/offer", origin: "lq2" },
   { method: "GET", path: "/loomwright/workspaces/:id/manager/questions", origin: "lq3" },
   { method: "PUT", path: "/loomwright/workspaces/:id/manager/questions", origin: "lq3" },
+  { method: "PUT", path: "/loomwright/workspaces/:id/manager/help-hold", origin: "lq3" },
   { method: "GET", path: "/loomwright/workspaces/:id/manager/answers", origin: "lq3" },
   { method: "GET", path: "/loomwright/machine-watch", origin: "d70" },
   { method: "PUT", path: "/loomwright/machine-watch", origin: "d70" },
@@ -774,10 +778,58 @@ export interface Approval {
    */
   readonly advice?: CardAdvice;
   /**
+   * D206: where the help the owner asked for on this question card stands ("Help me decide"). Absent on a card nobody
+   * asked about; the help itself is `GET /approvals/:id/help`.
+   */
+  readonly help?: "checking" | "ready" | "failed" | "out_of_date" | "over";
+  /**
    * D171: on a Loomwright cockpit action's Ask card (payload `source: "cockpit"`), who started the run it holds, as the
    * kernel read it from that run row (the kernel's `ApprovalView.started_by`), never the card's agent. Absent otherwise.
    */
   readonly started_by?: "owner" | "wright" | "signal";
+}
+
+/** D199: what a check of a question card found (the kernel's `CardCheckResult`). Model text throughout: render as text. */
+export interface CardCheckResult {
+  readonly asks: string;
+  readonly questions: readonly { readonly question: string; readonly options: readonly CardAdviceOption[]; readonly recommended: CardAdvicePick | null }[];
+  readonly checked: readonly { readonly claim: string; readonly result: "true" | "false" | "partly"; readonly found: string; readonly source: string; readonly decides: boolean }[];
+  readonly not_confirmed: readonly { readonly what: string; readonly why: string }[];
+  readonly why: string;
+  readonly would_change: string;
+  readonly rulings: readonly string[];
+  readonly one_click: CardAdvice["one_click"];
+}
+
+/** D206: the help on a question card (the kernel's `CardHelpView`). */
+export interface CardHelp {
+  readonly card: number;
+  readonly pending: boolean;
+  readonly asked_at: IsoTime;
+  readonly lane: string | null;
+  readonly check: {
+    readonly id: number;
+    readonly status: "running" | "done" | "failed" | "stopped" | "lost" | "replaced";
+    readonly outcome: string | null;
+    readonly session: number | null;
+    readonly started_at: IsoTime;
+    readonly ended_at: IsoTime | null;
+    readonly result: CardCheckResult | null;
+    readonly compare: { readonly agree: boolean; readonly differs: string | null } | null;
+    /** Null when nobody measured them: say so, never 0. */
+    readonly tokens: number | null;
+    readonly out_of_date: "card_gone" | "question_changed" | "pull_request_moved" | null;
+  };
+  /** What the check has read so far, from the calls Studio recorded. */
+  readonly steps: readonly string[];
+  /** Until when LW Manager waits, while it does. */
+  readonly hold: { readonly until: IsoTime; readonly minutes: number; readonly manager_waits: boolean } | null;
+  readonly kept: boolean;
+  readonly manager_may_answer: boolean;
+}
+
+export interface CardHelpResponse {
+  readonly help: CardHelp | null;
 }
 
 /** D190: where a lane question's kept answer stands (`Approval.lane_delivery`). */
@@ -2523,6 +2575,9 @@ export interface ContractRouteMap {
   "POST /approvals/:id/deny": Route<NoQuery, undefined, ApprovalDecisionResponse>;
   "POST /approvals/:id/hold": Route<NoQuery, undefined, ApprovalDecisionResponse>;
   "POST /approvals/:id/release": Route<NoQuery, undefined, ApprovalDecisionResponse>;
+  "POST /approvals/:id/help": Route<NoQuery, undefined, CardHelpResponse>;
+  "POST /approvals/:id/help/stop": Route<NoQuery, undefined, CardHelpResponse>;
+  "GET /approvals/:id/help": Route<NoQuery, undefined, CardHelpResponse>;
   "GET /approvals/grants": Route<NoQuery, undefined, GrantsResponse>;
   "POST /approvals/grants/:id/revoke": Route<NoQuery, undefined, RevokeGrantResponse>;
   "GET /triggers": Route<TriggersQuery, undefined, TriggersResponse>;
@@ -2639,6 +2694,7 @@ export interface ContractRouteMap {
   "POST /loomwright/workspaces/:id/manager/offer": Route<NoQuery, Record<string, never>, ProjectManagerResponse>;
   "GET /loomwright/workspaces/:id/manager/questions": Route<NoQuery, undefined, ProjectQuestionSettingsResponse>;
   "PUT /loomwright/workspaces/:id/manager/questions": Route<NoQuery, ProjectQuestionSettingsBody, ProjectQuestionSettingsResponse>;
+  "PUT /loomwright/workspaces/:id/manager/help-hold": Route<NoQuery, { readonly minutes: number }, ProjectQuestionSettingsResponse>;
   "GET /loomwright/workspaces/:id/manager/answers": Route<NoQuery, undefined, ManagerAnswersResponse>;
   "GET /loomwright/machine-watch": Route<NoQuery, undefined, MachineWatchResponse>;
   "PUT /loomwright/machine-watch": Route<NoQuery, MachineWatchBody, MachineWatchResponse>;
@@ -3252,6 +3308,8 @@ export interface ProjectQuestionSettingsResponse {
    * draft the charter change for the owner's approval. Absent from an older kernel.
    */
   readonly manager_grant_missing?: readonly string[];
+  /** D206: how many minutes LW Manager waits after "Help me decide" brings its help. Absent from an older kernel. */
+  readonly help_hold_minutes?: number;
   /** What the owner may choose now: `run_stop_question` and every policy-answerable catalog code. */
   readonly selectable: readonly string[];
   readonly catalog:

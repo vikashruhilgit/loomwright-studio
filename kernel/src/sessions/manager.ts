@@ -69,7 +69,7 @@ import type { NeverCategory, ToolCallClass, ToolDecisionReason } from "./policy.
 import { heldAnswerRelayDenial, laneAnswerRelayOf, optoutRelayDenial, recordLaneAnswerRelay, relayedCardOf } from "./lane-answer-relay.js";
 import { QUESTION_NOTICE_DEFER_MS, managerAnswersInAutoMode } from "../automate/question-routing.js";
 import type { LaneAnswerRelay } from "./lane-answer-relay.js";
-import { ownerHoldText } from "../approvals/hold.js";
+import { holdText } from "../approvals/hold.js";
 import { storedStartReason } from "./start-reason.js";
 import { recordNotification } from "../notifications/record.js";
 import {
@@ -3691,7 +3691,7 @@ export class SessionManager {
           if (relay?.held !== undefined) {
             decision = "deny";
             reason = "owner_hold";
-            refusal = `owner_hold: ${ownerHoldText(relay.held)}. Leave lane ${relay.target.lane}'s question for the owner, and end your turn if it is all that is left.`;
+            refusal = `owner_hold: ${holdText(this.#store, relay.held)}. Leave lane ${relay.target.lane}'s question for the owner, and end your turn if it is all that is left.`;
             throw new OwnerHoldDeny();
           }
           // D158: on AUT-OPTOUT only the owner's decided card is sent (by the kernel, below, as the owner); any other call is refused.

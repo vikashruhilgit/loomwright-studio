@@ -21,6 +21,10 @@
 // Manager picks an option Loomwright's gate catalog marks owner-only (`kernelHoldApproval`): the answer is not applied and the card
 // waits for the owner, its `approval_held` event `by: "kernel"` with the rule, the option and who proposed it. Which
 // options are owner-only is Loomwright's catalog data; the kernel only applies the mark. The owner lifts it as any hold.
+//
+// Beside it stands the timed hold of "Help me decide" (`./help-hold.ts`): `cardHold`, `heldLaneQuestions` and all that
+// read them honour both, and `holdCode` / `holdText` say which one it is. "Leave for me" replaces a help hold; lifting
+// ends either.
 
 import { appendEvent } from "../loop/internal.js";
 import { laneCardTargetOf } from "../loomwright/lane-view.js";
@@ -28,6 +32,7 @@ import { laneTwinOf } from "../automate/lane-twin.js";
 import { SCOPE_HOLD_ID } from "../loomwright/lanes.js";
 import { ownerQuestionsOf } from "../sessions/owner-question.js";
 import type { Store } from "../store/store.js";
+import { OWNER_HELP, endHelpHold, helpHoldOf, helpHoldText } from "./help-hold.js";
 import { ApprovalError, getApproval } from "./store.js";
 import type { ApprovalRow } from "./store.js";
 
@@ -41,6 +46,16 @@ export const OWNER_HOLD = "owner_hold";
 export function ownerHoldText(approvalId: number): string {
   return `card ${approvalId} is held for the owner to answer ("Leave for me", or an option only the owner picks, D92): no automatic answer, not even through the run or the lane`;
 }
+
+/** The card whose help hold covers card `approvalId` (itself, or the same lane question's other card), or itself. */
+const helpHeldCard = (store: Store, approvalId: number): number => {
+  const holder = cardHold(store, approvalId);
+  return holder !== undefined && helpHoldOf(store, holder) !== undefined ? holder : approvalId;
+};
+
+/** What an automatic answer to card `approvalId`, which something holds, is refused with: the owner's hold wins over a help hold. */
+export const holdCode = (store: Store, approvalId: number): string => (ownerHoldOf(store, approvalId) === undefined && helpHoldOf(store, approvalId) !== undefined ? OWNER_HELP : OWNER_HOLD);
+export const holdText = (store: Store, approvalId: number): string => (holdCode(store, approvalId) === OWNER_HELP ? helpHoldText(approvalId) : ownerHoldText(approvalId));
 
 /** The time a pending card was held, or `undefined` when it is not pending or not held. */
 export function ownerHoldOf(store: Store, approvalId: number): string | undefined {
@@ -61,10 +76,10 @@ export function baseQuestionId(id: string): string {
   return id.startsWith(`${SCOPE_HOLD_ID}@`) ? SCOPE_HOLD_ID : id;
 }
 
-/** Every pending held card's lane question: a lane question card's own, or a coordinator card's lane twin. */
+/** Every pending held card's lane question (the owner's hold, or a help hold): a lane question card's own, or a coordinator card's lane twin. */
 export function heldLaneQuestions(store: Store): HeldLaneQuestion[] {
   const rows = store
-    .prepare<[], { id: number; payload_json: string }>("SELECT id, payload_json FROM approvals WHERE status = 'pending' AND owner_hold_at IS NOT NULL ORDER BY id")
+    .prepare<[], { id: number; payload_json: string }>("SELECT id, payload_json FROM approvals WHERE status = 'pending' AND (owner_hold_at IS NOT NULL OR id IN (SELECT approval_id FROM card_help_holds)) ORDER BY id")
     .all();
   const out: HeldLaneQuestion[] = [];
   for (const row of rows) {
@@ -92,11 +107,11 @@ export function laneQuestionHold(store: Store, laneRun: number, lane: string, to
 }
 
 /**
- * The held card that holds card `approvalId`: the card itself when the owner held it, or, for a lane question's card
- * or a coordinator's copy of one, a held card on the same lane question. `undefined` when nothing holds it.
+ * The held card that holds card `approvalId`: the card itself when the owner held it or is being helped with it, or, for
+ * a lane question's card or a coordinator's copy of one, a held card on the same lane question. `undefined` when nothing holds it.
  */
 export function cardHold(store: Store, approvalId: number): number | undefined {
-  if (ownerHoldOf(store, approvalId) !== undefined) return approvalId;
+  if (ownerHoldOf(store, approvalId) !== undefined || helpHoldOf(store, approvalId) !== undefined) return approvalId;
   const row = getApproval(store, approvalId);
   if (row === undefined || row.status !== "pending") return undefined;
   let payload: unknown;
@@ -150,6 +165,7 @@ export function holdApproval(store: Store, input: HoldInput, now: Date): Approva
   return store.transaction(() => {
     const row = pendingQuestion(store, input.id);
     if (ownerHoldOf(store, input.id) !== undefined) return row;
+    endHelpHold(store, helpHeldCard(store, input.id), "kept_for_owner", now);
     store.prepare("UPDATE approvals SET owner_hold_at = ? WHERE id = ? AND status = 'pending'").run(at, input.id);
     appendEvent(store, APPROVAL_HELD_EVENT, { sessionId: row.requesting_session, taskId: null }, { id: input.id, by: "owner", ...(input.client === undefined ? {} : { client: input.client }), action: row.action }, at);
     return getApproval(store, input.id) as ApprovalRow;
@@ -183,6 +199,7 @@ export function kernelHoldApproval(store: Store, input: KernelHoldInput, now: Da
   return store.transaction(() => {
     const row = pendingQuestion(store, input.id);
     if (ownerHoldOf(store, input.id) !== undefined) return row;
+    endHelpHold(store, helpHeldCard(store, input.id), "kept_for_owner", now);
     store.prepare("UPDATE approvals SET owner_hold_at = ? WHERE id = ? AND status = 'pending'").run(at, input.id);
     appendEvent(
       store,
@@ -195,11 +212,15 @@ export function kernelHoldApproval(store: Store, input: KernelHoldInput, now: Da
   });
 }
 
-/** The owner lifts the hold on pending card `id`. Lifting a card that is not held writes nothing. Throws as `holdApproval`. */
+/**
+ * The owner lifts the hold on pending card `id`: "Leave for me", or a help hold ("Let LW Manager answer now"). Lifting a
+ * card that is not held writes nothing. Throws as `holdApproval`.
+ */
 export function liftApprovalHold(store: Store, input: HoldInput, now: Date): ApprovalRow {
   const at = now.toISOString();
   return store.transaction(() => {
     const row = pendingQuestion(store, input.id);
+    endHelpHold(store, helpHeldCard(store, input.id), "let_manager_answer", now);
     const held = ownerHoldOf(store, input.id);
     if (held === undefined) return row;
     store.prepare("UPDATE approvals SET owner_hold_at = NULL WHERE id = ? AND status = 'pending'").run(input.id);

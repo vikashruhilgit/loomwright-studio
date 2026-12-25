@@ -14,6 +14,10 @@
 //   POST /approvals/:id/hold          {approval}: D90, the owner keeps a pending question card ("Leave for me"); no automatic
 //                                     answer path answers it while held. 409 not_a_question for an approval card
 //   POST /approvals/:id/release       {approval}: D90, the owner lifts that hold
+//   POST /approvals/:id/help          {help}: D206, "Help me decide": start the read-only check of a pending question card
+//                                     and hold the card from the Manager for a time. 409 with the reason when it can't start
+//   POST /approvals/:id/help/stop     {help}: stop that check
+//   GET  /approvals/:id/help          {help}: the check, what it has read, and the hold; {help: null} when none was asked for
 //   GET  /approvals/grants            {grants: [...]}: every standing grant not revoked (oldest first)
 //   POST /approvals/grants/:id/revoke {grant}: the grant, now revoked
 //
@@ -43,6 +47,7 @@ import { parseConnectorsGrant } from "../agents/settings.js";
 import { isMcpKind } from "../integrations/mcp/rows.js";
 import { ApprovalError, OWNER, approvalView, decideApproval, getApproval, isOwnerMode, listApprovals, listGrants, revokeGrant } from "./store.js";
 import type { ApprovalDecision, OwnerGrant, OwnerMode } from "./store.js";
+import { cardHelpOf, startCardCheck, stopCardCheck, withHelp } from "../loomwright/card-check.js";
 import { holdApproval, liftApprovalHold } from "./hold.js";
 import { foldedLaneTwins } from "../automate/lane-twin.js";
 
@@ -102,9 +107,9 @@ function answersOf(body: unknown): { readonly answers?: unknown; readonly notes?
   };
 }
 
-/** D65: an approve or deny of one approval, and (D90) a hold or its release, which the API server refuses to a kernel-started session. */
+/** D65: an approve or deny of one approval, (D90) a hold or its release, and (D206) help with it or its stop, which the API server refuses to a kernel-started session. */
 export function isApprovalDecideWrite(method: string | undefined, path: string): boolean {
-  return method === "POST" && /^\/approvals\/[^/]+\/(?:approve|deny|hold|release)$/.test(path);
+  return method === "POST" && /^\/approvals\/[^/]+\/(?:approve|deny|hold|release|help|help\/stop)$/.test(path);
 }
 
 /** D90: the owner's hold on a pending question card, or its release. Takes no body. */
@@ -123,6 +128,21 @@ function holdRoute(hold: boolean): (req: ContributedRouteRequest) => Promise<Con
       if (err.code === "approval_not_pending") return { status: 409, body: { error: "approval_not_pending", status: getApproval(req.store, id)?.status ?? null } };
       return { status: 409, body: { error: err.code, message: err.message } };
     }
+  };
+}
+
+/** D206: "Help me decide" on a pending question card, or its stop. Takes no body. */
+function helpRoute(start: boolean): (req: ContributedRouteRequest) => Promise<ContributedRouteResponse> {
+  return async (req) => {
+    const id = idOf(req);
+    if (id === undefined) return { status: 400, body: { error: "invalid_id" } };
+    if (!objectOrAbsent(req.body)) return { status: 400, body: { error: "invalid_body", message: "help takes no body" } };
+    if (getApproval(req.store, id) === undefined) return { status: 404, body: { error: "no_such_approval" } };
+    if (req.sessions === undefined) return { status: 503, body: { error: "sessions_unavailable", message: "this kernel runs no sessions" } };
+    const deps = { store: req.store, sessions: req.sessions, now: req.now };
+    const r = start ? await startCardCheck(deps, id) : await stopCardCheck(deps, id);
+    if (!r.ok) return { status: 409, body: { error: r.error, message: r.message } };
+    return { status: 200, body: { help: cardHelpOf(req.store, id, req.now()) ?? null } };
   };
 }
 
@@ -190,13 +210,24 @@ export const approvalRoutes: readonly ContributedRoute[] = Object.freeze([
     // D100: a coordinator's copy of a lane question is folded into the lane's pending card (one card for one decision).
     handler: async (req) => {
       const folded = foldedLaneTwins(req.store);
-      return { status: 200, body: { approvals: listApprovals(req.store, { all: req.query.all === "1" || req.query.all === "true" }).filter((a) => a.status !== "pending" || !folded.has(a.id)) } };
+      const shown = listApprovals(req.store, { all: req.query.all === "1" || req.query.all === "true" }).filter((a) => a.status !== "pending" || !folded.has(a.id));
+      return { status: 200, body: { approvals: withHelp(req.store, shown) } };
     },
   },
   { method: "POST", path: "/approvals/:id/approve", handler: decide(true) },
   { method: "POST", path: "/approvals/:id/deny", handler: decide(false) },
   { method: "POST", path: "/approvals/:id/hold", handler: holdRoute(true) },
   { method: "POST", path: "/approvals/:id/release", handler: holdRoute(false) },
+  { method: "POST", path: "/approvals/:id/help", handler: helpRoute(true) },
+  { method: "POST", path: "/approvals/:id/help/stop", handler: helpRoute(false) },
+  {
+    method: "GET",
+    path: "/approvals/:id/help",
+    handler: async (req) => {
+      const id = idOf(req);
+      return id === undefined ? { status: 400, body: { error: "invalid_id" } } : { status: 200, body: { help: cardHelpOf(req.store, id, req.now()) ?? null } };
+    },
+  },
   { method: "GET", path: "/approvals/grants", handler: async (req) => ({ status: 200, body: { grants: listGrants(req.store) } }) },
   { method: "POST", path: "/approvals/grants/:id/revoke", handler: revoke },
 ]);

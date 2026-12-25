@@ -108,6 +108,7 @@
 // Mechanism only (invariant 1). Value imports are CLI-safe: `./types.js`, `./workspaces.js` and the Loomwright engine
 // modules; the session manager is a type only (`EventSessions`), never the Agent SDK, the session manager or `kernel.ts`
 // (`kernel/test/feature-seams.test.ts` pins the module graph).
+import { setHelpHoldMinutes } from "../approvals/help-hold.js";
 import type { BaseEnv } from "../auth/types.js";
 import type { ContributedRoute, ContributedRouteRequest, ContributedRouteResponse, DueWorkFn } from "../features/contribution.js";
 import { registerRequirementRelay } from "../loomwright/requirement-threads.js";
@@ -218,6 +219,7 @@ export const LOOMWRIGHT_COCKPIT_ROUTES: readonly { readonly method: ContributedR
   { method: "POST", path: "/loomwright/workspaces/:id/manager/offer" },
   { method: "GET", path: "/loomwright/workspaces/:id/manager/questions" },
   { method: "PUT", path: "/loomwright/workspaces/:id/manager/questions" },
+  { method: "PUT", path: "/loomwright/workspaces/:id/manager/help-hold" },
   { method: "GET", path: "/loomwright/workspaces/:id/manager/answers" },
   { method: "GET", path: "/loomwright/machine-watch" },
   { method: "PUT", path: "/loomwright/machine-watch" },
@@ -1012,6 +1014,15 @@ const setQuestionSettingsRoute = withEngine((_engine, req) => {
   const set = setQuestionSettings(req.store, ws.id, req.body, catalog, req.now());
   if (!set.ok) return refusal(set.error, set.message);
   return { status: 200, body: settingsView(req.store, ws.id, catalog) };
+});
+
+/** D206: the owner's minutes the Manager waits after "Help me decide" brings its help, `{minutes}`. Refused to a kernel-started session (`isManagerSlotWrite`). */
+const setHelpHoldRoute = withEngine((_engine, req) => {
+  const ws = workspaceParam(req);
+  if (isResponse(ws)) return ws;
+  const set = setHelpHoldMinutes(req.store, ws.id, req.body, req.now());
+  if (!set.ok) return refusal("invalid_input", set.message);
+  return { status: 200, body: settingsView(req.store, ws.id, readGateCatalog()) };
 });
 
 /** lq3 (D57): every answer the project's Manager gave, newest first (question, answer, citations, run, time); lq5: and its "run next" suggestions, newest per queued run. */
@@ -1859,6 +1870,7 @@ const HANDLERS: Readonly<Record<string, ContributedRoute["handler"]>> = Object.f
   "POST /loomwright/workspaces/:id/manager/offer": offerManagerRoute,
   "GET /loomwright/workspaces/:id/manager/questions": questionSettingsRoute,
   "PUT /loomwright/workspaces/:id/manager/questions": setQuestionSettingsRoute,
+  "PUT /loomwright/workspaces/:id/manager/help-hold": setHelpHoldRoute,
   "GET /loomwright/workspaces/:id/manager/answers": managerAnswersRoute,
   "GET /loomwright/machine-watch": machineWatchRoute,
   "PUT /loomwright/machine-watch": setMachineWatchRoute,

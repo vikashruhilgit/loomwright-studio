@@ -40,7 +40,8 @@
 import { z } from "zod";
 import { CARD_ADVICE_EVENT, cardAdviceOf, recordCardAdvice, shownAdviceOf } from "../approvals/advice.js";
 import type { AdviceOption, AdvicePick, AdviceQuestion, CardAdvice, OneClick } from "../approvals/advice.js";
-import { cardHold } from "../approvals/hold.js";
+import { helpHoldOf, managerStillAsked } from "../approvals/help-hold.js";
+import { cardHold, ownerHoldOf } from "../approvals/hold.js";
 import { STOPS_WORK } from "../approvals/standing-answers.js";
 import { defineTool } from "../features/contribution.js";
 import type { ContributedTool, DueWorkFn } from "../features/contribution.js";
@@ -58,7 +59,7 @@ import type { OwnerQuestion } from "../sessions/owner-question.js";
 import type { Store } from "../store/index.js";
 import { laneTwinOf } from "./lane-twin.js";
 import { OWNER_WORDING_RULE, plainWordsProblem, sentencesOf } from "./owner-words.js";
-import { ESCALATED_EVENT, QUESTION_NOTICE_DEFER_MS, answerNeeds, cardIntroduced, runContextOf } from "./question-routing.js";
+import { ESCALATED_EVENT, QUESTION_NOTICE_DEFER_MS, answerNeeds, cardIntroduced, questionSettings, runContextOf } from "./question-routing.js";
 
 export { CARD_ADVICE_EVENT };
 
@@ -184,10 +185,21 @@ function escalated(store: Store, id: number): boolean {
  * (`held`), escalated (`escalated`), or past the Manager's notice deferral with no answer wake in flight (`unanswered`).
  */
 export function ownersNow(store: Store, c: HeldCard, project: CardProject, now: Date): "held" | "escalated" | "unanswered" | undefined {
-  if (cardHold(store, c.id) !== undefined) return "held";
+  const holder = cardHold(store, c.id);
+  if (holder !== undefined && ownerHoldOf(store, holder) !== undefined) return "held";
   if (escalated(store, c.id)) return "escalated";
+  // A help hold the Manager waits behind: the card is offered to it again when that ends, so it is not the owner's alone.
+  if (holder !== undefined && helpHoldOf(store, holder)?.manager_waits === true) return undefined;
   if (now.getTime() - Date.parse(c.requested_at) < QUESTION_NOTICE_DEFER_MS) return undefined;
   return answerWakeInFlight(store, answerWakeBase(c, project)) ? undefined : "unanswered";
+}
+
+/** Whether the project's Manager may still answer card `c`: what a help hold keeps waiting (`../approvals/help-hold.ts`). */
+export function managerMayAnswer(store: Store, c: HeldCard, project: CardProject, now: Date): boolean {
+  const settings = questionSettings(store, project.workspaceId);
+  if (settings === undefined || (!settings.auto_mode && settings.allowed_kinds.length === 0) || escalated(store, c.id)) return false;
+  // Asked so recently that the sweep has not offered it yet.
+  return managerStillAsked(store, c.id) ?? now.getTime() - Date.parse(c.requested_at) < QUESTION_NOTICE_DEFER_MS;
 }
 
 // ---- Loomwright's own suggestion -----------------------------------------------------------------------------------

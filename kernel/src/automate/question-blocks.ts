@@ -21,6 +21,8 @@
 //   recorded too, so its clearing offers the question once more). While a block stands, however many sweeps or
 //   refused answers meet it, nothing more is recorded and nothing woken. So every re-offer follows a block the kernel
 //   saw apply and then clear: at most one per change of the question's standing, never one per sweep.
+// - The timed hold while the owner is being helped with a card (`owner_help`, `../approvals/help-hold.ts`) is a block:
+//   it ends by itself, and the sweep reads no held question before then.
 // - Not a block: the owner's own hold on a card (D90, the owner's choice), a shape the kernel never answers
 //   (multi-select), a refused citation, or a contradiction with an earlier answer (the Manager's to fix).
 // SQL only (no process, no Loomwright), so the brain handler and the sweep may both import it.
@@ -41,6 +43,7 @@ export const BLOCK_CODES: readonly string[] = Object.freeze([
   "catalog_unreadable",
   "not_a_gate_code",
   "run_unknown",
+  "owner_help",
 ]);
 
 export const isBlockCode = (code: string): boolean => BLOCK_CODES.includes(code);
@@ -61,25 +64,28 @@ export interface Block {
   readonly code: string;
 }
 
-/**
- * Record that `target` is blocked by `code`, unless its latest block has the same code and is not re-offered yet (that
- * block still stands); a code that is not a block records nothing. Returns whether it recorded one.
- */
 /** Whether block `id` has been re-offered: a wake with its `#reoffer:<id>` suffix is queued (pending or delivered). */
 function reoffered(store: Store, id: number): boolean {
   return store.prepare<[string], number>("SELECT 1 FROM event_queue WHERE source_ref LIKE ? LIMIT 1").pluck().get(`%#reoffer:${id}`) !== undefined;
 }
 
-export function recordBlock(store: Store, target: BlockTarget, code: string, message: string, at: Date): boolean {
-  if (!isBlockCode(code)) return false;
-  const key = targetKey(target);
+/** The code of `target`'s latest block, unless it was re-offered since: that block still stands. */
+export function standingBlock(store: Store, target: BlockTarget): string | undefined {
   const latest = store
     .prepare<[string, string], { id: number; code: string | null }>(
       "SELECT id, json_extract(payload_json, '$.code') AS code FROM events WHERE kind = ? AND json_valid(payload_json) AND json_extract(payload_json, '$.target') = ? ORDER BY id DESC LIMIT 1",
     )
-    .get(BLOCKED_EVENT, key);
-  if (latest !== undefined && latest.code === code && !reoffered(store, latest.id)) return false;
-  appendEvent(store, BLOCKED_EVENT, { sessionId: "stop" in target ? target.stop : null, taskId: null }, { target: key, code, message: message.slice(0, 500) }, at.toISOString());
+    .get(BLOCKED_EVENT, targetKey(target));
+  return latest === undefined || latest.code === null || reoffered(store, latest.id) ? undefined : latest.code;
+}
+
+/**
+ * Record that `target` is blocked by `code`, unless its latest block has the same code and is not re-offered yet (that
+ * block still stands); a code that is not a block records nothing. Returns whether it recorded one.
+ */
+export function recordBlock(store: Store, target: BlockTarget, code: string, message: string, at: Date): boolean {
+  if (!isBlockCode(code) || standingBlock(store, target) === code) return false;
+  appendEvent(store, BLOCKED_EVENT, { sessionId: "stop" in target ? target.stop : null, taskId: null }, { target: targetKey(target), code, message: message.slice(0, 500) }, at.toISOString());
   return true;
 }
 
@@ -119,6 +125,7 @@ export function reofferLine(block: Block): string {
     catalog_unreadable: "Loomwright's gate catalog could not be read",
     not_a_gate_code: "its header is not a catalog code, under the owner's settings",
     run_unknown: "which run it belongs to could not be read",
+    owner_help: "the owner had asked for help deciding it and was reading that",
   };
   return `Offered again: at ${block.at} the kernel could not let you answer this (${block.code}: ${why[block.code] ?? block.code}). That no longer applies, so it is yours to answer now.`;
 }

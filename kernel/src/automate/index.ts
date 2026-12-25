@@ -24,6 +24,7 @@ import type { FeatureContribution } from "../features/contribution.js";
 import { healthProposeTool } from "./health-propose.js";
 import { machineWatchDue } from "./machine-watch.js";
 import { QUESTION_TOOLS } from "./question-routing.js";
+import { helpHoldsDueWork } from "../approvals/help-hold.js";
 import { CARD_ADVICE_TOOLS, adviseHeldCardsDueWork } from "./card-advice.js";
 import { routingPart } from "./routing.js";
 import { wakeManagersDueWork } from "./run-events.js";
@@ -76,7 +77,8 @@ export const questionsPart: AutomatePart = Object.freeze({
   tools: Object.freeze([...QUESTION_TOOLS, ...CARD_ADVICE_TOOLS]),
   routes: Object.freeze([]),
   handlers: Object.freeze({}),
-  dueWork: Object.freeze([wakeManagersDueWork, adviseHeldCardsDueWork]),
+  // A help hold past its end goes first, so the same tick offers its card again (`../approvals/help-hold.ts`).
+  dueWork: Object.freeze([helpHoldsDueWork, wakeManagersDueWork, adviseHeldCardsDueWork]),
 });
 
 /**

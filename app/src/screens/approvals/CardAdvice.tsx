@@ -11,11 +11,17 @@
 //   selected's drafts) opens the details with it picked instead of sending;
 // - the original card (Loomwright's own text, the options, the note) folded under "Details".
 // With no advice, a decided card, or advice written for other questions than the card asks now, the card is as before.
+//
+// D206: with `help` it also carries "Help me decide" (`./HelpMeDecide.tsx`): the button, then what the read-only check
+// found. LW Manager and the check agree: one main button. They differ: two equal choices and no main button. The check
+// had no solid ground, failed, or is out of date: it adds no button of its own. Every answer is still the owner's press.
 // Every value here is untrusted (a model or a run wrote it) and renders as React text through `printable`.
 import { useState } from "react";
 import type { ReactNode } from "react";
-import type { Approval, CardAdvice, CardAdvicePick } from "../../api/contract";
+import type { Approval, CardAdvice, CardAdviceOption, CardAdvicePick } from "../../api/contract";
 import { Button } from "../../components/Button/Button";
+import { HelpBand, HelpButton, HelpChecking, HelpFacts, Who, clock, failedText, helpViewOf, outdatedText } from "./HelpMeDecide";
+import type { CardHelpState } from "./HelpMeDecide";
 import { isFixSelected } from "./dismiss";
 import { printable } from "./printable";
 import type { OwnerQuestion, QuestionDraft } from "./QuestionCard";
@@ -33,7 +39,7 @@ export function shownAdvice(a: Approval, questions: readonly OwnerQuestion[]): C
 }
 
 /** The draft that answers every question with its recommendation (a question with none is left unpicked). */
-export function recommendedDraft(advice: CardAdvice): QuestionDraft {
+export function recommendedDraft(advice: Pick<CardAdvice, "questions">): QuestionDraft {
   const picks: Record<string, readonly string[]> = {};
   const notes: Record<string, string> = {};
   const findings: Record<string, readonly number[]> = {};
@@ -70,40 +76,53 @@ export interface CardAdvicePanelProps {
   readonly onDraft: (draft: QuestionDraft) => void;
   readonly busy: boolean;
   readonly disabled: boolean;
+  /** D206: the help on this card (`useCardHelp`). Absent: no button and none shown. */
+  readonly help?: CardHelpState | undefined;
+  /** Whether `H` presses the button here (the Approvals screen). */
+  readonly shortcut?: boolean;
 }
 
-export function CardAdvicePanel({ approval: a, questions, children, onSend, onDraft, busy, disabled }: CardAdvicePanelProps) {
-  const advice = shownAdvice(a, questions);
-  const [open, setOpen] = useState(false);
-  if (advice === undefined) return <>{children}</>;
-  const single = questions.length === 1 && questions[0]?.multiSelect !== true ? questions[0] : undefined;
+/** A recommendation as words: every question's pick. */
+const picksText = (picks: readonly (CardAdvicePick | null)[]): string => picks.map((p) => (p === null ? "no recommendation" : pickText(p))).join(" · ");
+
+function Rulings({ lines }: { readonly lines: readonly string[] }) {
+  return lines.length === 0 ? null : (
+    <ul className="approvals-advice-rulings" data-testid="card-advice-rulings">
+      {lines.map((r) => (
+        <li key={r}>{printable(r)}</li>
+      ))}
+    </ul>
+  );
+}
+
+/** The card's advice as it came: its summary, its one-click button (or why there is none) and its reason. */
+function Advice({ advice, single, main, note, action, busy, disabled, onSend }: { readonly advice: CardAdvice; readonly single: boolean; readonly main: boolean; readonly note: string | undefined; readonly action?: ReactNode } & Pick<CardAdvicePanelProps, "busy" | "disabled" | "onSend">) {
   const picks = advice.questions.map((q) => q.recommended);
   const allPicked = picks.every((p) => p !== null);
-  const oneClick = advice.one_click.ok && allPicked;
-  const recommendedLabel = single === undefined ? undefined : advice.questions[0]?.recommended?.label;
-  const others = single === undefined ? [] : (advice.questions[0]?.options ?? []).filter((o) => o.label !== recommendedLabel);
+  const recommended = advice.questions[0]?.recommended?.label;
+  const says = single ? (advice.questions[0]?.options.find((o) => o.label === recommended)?.says ?? "") : "";
   return (
-    <div className="approvals-advice" data-testid="card-advice">
+    <>
+      {note === undefined || advice.by !== "manager" ? null : <Who who="manager" note={note} />}
       {advice.summary === "" ? null : (
         <p className="approvals-advice-summary" data-testid="card-advice-summary">
           {printable(advice.summary)}
         </p>
       )}
-      {advice.rulings.length === 0 ? null : (
-        <ul className="approvals-advice-rulings" data-testid="card-advice-rulings">
-          {advice.rulings.map((r) => (
-            <li key={r}>{printable(r)}</li>
-          ))}
-        </ul>
-      )}
-      {!allPicked ? null : oneClick ? (
+      <Rulings lines={advice.rulings} />
+      {!allPicked ? (
+        action
+      ) : advice.one_click.ok ? (
         <div className="approvals-advice-use">
-          <Button variant="primary" loading={busy} disabled={disabled} onClick={() => onSend(recommendedDraft(advice), true)} data-testid="card-advice-use">
-            {`Use recommended: ${picks.map((p) => pickText(p as CardAdvicePick)).join(" · ")}`}
-          </Button>
-          {single === undefined ? null : (advice.questions[0]?.options.find((o) => o.label === recommendedLabel)?.says ?? "") === "" ? null : (
+          <div className="approvals-advice-press">
+            <Button variant={main ? "primary" : "secondary"} loading={busy} disabled={disabled} onClick={() => onSend(recommendedDraft(advice), true)} data-testid="card-advice-use">
+              {`Use recommended: ${picksText(picks)}`}
+            </Button>
+            {action}
+          </div>
+          {says === "" ? null : (
             <p className="approvals-advice-reason" data-testid="card-advice-says">
-              {printable(advice.questions[0]?.options.find((o) => o.label === recommendedLabel)?.says ?? "")}
+              {printable(says)}
             </p>
           )}
           {advice.reason === "" ? null : (
@@ -113,42 +132,261 @@ export function CardAdvicePanel({ approval: a, questions, children, onSend, onDr
           )}
         </div>
       ) : (
-        <p className="approvals-advice-reason" data-testid="card-advice-no-click">
-          {`Recommended: ${picks.map((p) => pickText(p as CardAdvicePick)).join(" · ")}. `}
-          {advice.reason === "" ? "" : `Why: ${printable(advice.reason)} `}
-          {advice.one_click.ok ? "" : `Studio won't take it in one click: ${printable(advice.one_click.why)}. Pick it under Details.`}
-        </p>
+        <>
+          <p className="approvals-advice-reason" data-testid="card-advice-no-click">
+            {`Recommended: ${picksText(picks)}. `}
+            {advice.reason === "" ? "" : `Why: ${printable(advice.reason)} `}
+            {`Studio won't take it in one click: ${printable(advice.one_click.why)}. Pick it under Details.`}
+          </p>
+          {action}
+        </>
       )}
-      {others.length === 0 || single === undefined ? null : (
-        <div className="approvals-advice-others" role="group" aria-label={oneClick ? "Or pick another option" : "Options"} data-testid="card-advice-others">
-          <span className="approvals-label">{oneClick ? "Or pick another" : "Options"}</span>
-          {others.map((o) => {
-            const needsMore = single.header.trim() === "AUT-DISMISS" && isFixSelected(o.label);
-            return (
-              <div key={o.label} className="approvals-advice-option" data-testid="card-advice-option">
-                <Button
-                  variant="secondary"
-                  size="row"
-                  disabled={disabled}
-                  onClick={() => {
-                    if (needsMore) {
-                      onDraft(optionDraft(single, o.label));
-                      setOpen(true);
-                    } else onSend(optionDraft(single, o.label), false);
-                  }}
-                >
-                  {needsMore ? `${printable(o.label)}…` : printable(o.label)}
-                </Button>
-                {o.says === "" ? null : <span className="approvals-well-note">{printable(o.says)}</span>}
-              </div>
-            );
-          })}
-        </div>
-      )}
-      <details className="approvals-advice-details" open={open} onToggle={(e) => setOpen(e.currentTarget.open)} data-testid="card-advice-details">
-        <summary>Details: Loomwright&apos;s own words, every option and a note</summary>
-        {children}
-      </details>
+    </>
+  );
+}
+
+export function CardAdvicePanel({ approval: a, questions, children, onSend, onDraft, busy, disabled, help: state, shortcut = false }: CardAdvicePanelProps) {
+  const advice = shownAdvice(a, questions);
+  const [open, setOpen] = useState(false);
+  const help = state?.help;
+  const view = state === undefined ? "before" : helpViewOf(help, state.reading, advice);
+  if (advice === undefined && (state === undefined || (a.status !== "pending" && help === undefined))) return <>{children}</>;
+  const single = questions.length === 1 && questions[0]?.multiSelect !== true ? questions[0] : undefined;
+  const result = help?.check.result ?? undefined;
+
+  const send = { busy, disabled, onSend };
+  /** Every option of a single question but `except`, each with what it does. */
+  const others = (options: readonly CardAdviceOption[], except: string | undefined, oneClick: boolean, title = oneClick ? "Or pick another" : "Options"): ReactNode => {
+    const left = single === undefined ? [] : options.filter((o) => o.label !== except);
+    if (single === undefined || left.length === 0) return null;
+    return (
+      <div className="approvals-advice-others" role="group" aria-label={title === "Or pick another" ? "Or pick another option" : title} data-testid="card-advice-others">
+        <span className="approvals-label">{title}</span>
+        {left.map((o) => {
+          const needsMore = single.header.trim() === "AUT-DISMISS" && isFixSelected(o.label);
+          return (
+            <div key={o.label} className="approvals-advice-option" data-testid="card-advice-option">
+              <Button
+                variant="secondary"
+                size="row"
+                disabled={disabled}
+                onClick={() => {
+                  if (needsMore) {
+                    onDraft(optionDraft(single, o.label));
+                    setOpen(true);
+                  } else onSend(optionDraft(single, o.label), false);
+                }}
+              >
+                {needsMore ? `${printable(o.label)}…` : printable(o.label)}
+              </Button>
+              {o.says === "" ? null : <span className="approvals-well-note">{printable(o.says)}</span>}
+            </div>
+          );
+        })}
+      </div>
+    );
+  };
+  const details = (
+    <details className="approvals-advice-details" open={open} onToggle={(e) => setOpen(e.currentTarget.open)} data-testid="card-advice-details">
+      <summary>Details: Loomwright&apos;s own words, every option and a note</summary>
+      {children}
+    </details>
+  );
+  const frame = (body: ReactNode): ReactNode => (
+    <div className="approvals-advice" data-testid="card-advice" {...(state === undefined ? {} : { "data-help": view })}>
+      {body}
     </div>
+  );
+  const refused =
+    state?.refused === undefined ? null : (
+      <HelpBand tone="attention" title={help === undefined || view !== "checking" ? "A check can't start right now" : "That didn't work"} testId="help-refused">
+        {state.refused}
+      </HelpBand>
+    );
+  const button = state === undefined ? undefined : <HelpButton state={state} disabled={disabled} shortcut={shortcut} />;
+  /** The card's own advice, or its form in place when it has none: what stands while the check adds no answer. */
+  const asBefore = (extra: ReactNode, opts: { readonly action?: ReactNode; readonly note?: string; readonly main?: boolean } = {}): ReactNode => {
+    if (advice === undefined) {
+      return frame(
+        <>
+          {opts.action}
+          {extra}
+          {children}
+        </>,
+      );
+    }
+    const oneClick = advice.one_click.ok && advice.questions.every((q) => q.recommended !== null);
+    return frame(
+      <>
+        <Advice advice={advice} single={single !== undefined} main={opts.main ?? true} note={state === undefined ? undefined : (opts.note ?? "advice, not checked")} action={opts.action} {...send} />
+        {extra}
+        {others(advice.questions[0]?.options ?? [], advice.questions[0]?.recommended?.label, oneClick)}
+        {details}
+      </>,
+    );
+  };
+
+  if (state === undefined || view === "before") {
+    return asBefore(
+      state === undefined ? null : (
+        <>
+          {refused}
+          <p className="help-quiet">Help me decide checks the facts in a separate, read-only session and gives its own answer. Usually under a minute and 30k to 55k tokens.</p>
+        </>
+      ),
+      { action: button },
+    );
+  }
+  if (help === undefined) return asBefore(null);
+  if (view === "checking") {
+    return asBefore(
+      <>
+        <HelpChecking help={help} state={state} />
+        {refused}
+      </>,
+    );
+  }
+  if (view === "failed") {
+    return asBefore(
+      <>
+        <HelpBand tone="danger" title={help.check.status === "stopped" ? "The check was stopped" : "The check didn't finish"} testId="help-failed" action={<HelpButton state={state} disabled={disabled} shortcut={shortcut} again />}>
+          {`${failedText(help)}${advice?.by === "manager" ? " LW Manager's advice above is still not checked." : ""}`}
+        </HelpBand>
+        {refused}
+      </>,
+    );
+  }
+  if (result === undefined) return <>{children}</>;
+  const picks = result.questions.map((q) => q.recommended);
+  const facts = <HelpFacts help={help} result={result} />;
+  const told = (
+    <>
+      <p className="approvals-advice-summary">{printable(result.asks)}</p>
+      <p>
+        <b>The check picked:</b> {picks.every((p) => p === null) ? "nothing, because it couldn't confirm enough." : `${picksText(picks)}. ${printable(result.why)}`}
+      </p>
+      {facts}
+    </>
+  );
+  if (view === "gone") {
+    return frame(
+      <>
+        {children}
+        <HelpBand tone="neutral" title="This question is no longer waiting" testId="help-gone">
+          The help below was for this question and is kept with it.
+        </HelpBand>
+        {told}
+      </>,
+    );
+  }
+  if (view === "outdated") {
+    return frame(
+      <>
+        <HelpBand tone="attention" title="This help is out of date" testId="help-outdated" action={<HelpButton state={state} disabled={disabled} shortcut={shortcut} again />}>
+          {outdatedText(help)}
+        </HelpBand>
+        {refused}
+        {advice === undefined ? null : <Advice advice={advice} single={single !== undefined} main={false} note="advice, not checked since the change" {...send} />}
+        {others(advice?.questions[0]?.options ?? [], advice?.questions[0]?.recommended?.label, advice?.one_click.ok === true)}
+        <details className="approvals-advice-details" data-testid="help-old">
+          <summary>{`The help from ${clock(help.check.ended_at ?? help.check.started_at)}`}</summary>
+          {told}
+        </details>
+        {advice === undefined ? children : details}
+      </>,
+    );
+  }
+  if (view === "no_pick") {
+    return asBefore(
+      <>
+        <HelpBand tone="attention" title="The check couldn't settle it" testId="help-no-pick">
+          It found too little it could confirm, so it recommends nothing. What it did find is below.
+        </HelpBand>
+        {facts}
+      </>,
+      { note: "advice, not confirmed", main: false },
+    );
+  }
+
+  const unconfirmed = result.not_confirmed.length;
+  const says = result.questions[0]?.options ?? [];
+  const checkClick = result.one_click.ok;
+  /** The check's own pick as a press. It is the owner's plain answer: only the card's advice is "the recommendation". */
+  const usePick = (variant: "primary" | "secondary", label: string, recommended: boolean): ReactNode =>
+    checkClick ? (
+      <Button variant={variant} loading={busy} disabled={disabled} onClick={() => (recommended && advice !== undefined ? onSend(recommendedDraft(advice), true) : onSend(recommendedDraft(result), false))} data-testid="help-use">
+        {label}
+      </Button>
+    ) : (
+      <p className="approvals-advice-reason" data-testid="help-no-click">
+        {result.one_click.ok ? "" : `Studio won't take it in one click: ${printable(result.one_click.why)}. Pick it under Details.`}
+      </p>
+    );
+  const lead = <p className="approvals-advice-summary">{printable(result.asks)}</p>;
+  const doubts =
+    unconfirmed === 0 ? null : (
+      <HelpBand tone="attention" title={unconfirmed === 1 ? "One thing couldn't be confirmed" : `${unconfirmed} things couldn't be confirmed`} testId="help-unconfirmed">
+        They are marked in the list below. The recommendation doesn&apos;t rest on them alone.
+      </HelpBand>
+    );
+
+  if (view === "disagree" && advice !== undefined) {
+    return frame(
+      <>
+        {lead}
+        <div className="help-two" data-testid="help-two">
+          <div>
+            <Who who="manager" />
+            <h3>{picksText(advice.questions.map((q) => q.recommended))}</h3>
+            {advice.reason === "" ? null : <p>{printable(advice.reason)}</p>}
+            <Rulings lines={advice.rulings} />
+            {advice.one_click.ok ? (
+              <Button variant="secondary" loading={busy} disabled={disabled} onClick={() => onSend(recommendedDraft(advice), true)} data-testid="card-advice-use">
+                {`Use ${picksText(advice.questions.map((q) => q.recommended))}`}
+              </Button>
+            ) : (
+              <p className="approvals-advice-reason">{`Studio won't take it in one click: ${printable(advice.one_click.why)}. Pick it under Details.`}</p>
+            )}
+          </div>
+          <div>
+            <Who who="check" />
+            <h3>{picksText(picks)}</h3>
+            <p>{printable(result.why)}</p>
+            <Rulings lines={result.rulings} />
+            {usePick("secondary", `Use ${picksText(picks)}`, false)}
+          </div>
+        </div>
+        {help.check.compare?.differs == null ? null : (
+          <p data-testid="help-differs">
+            <b>Where they differ:</b> {printable(help.check.compare.differs)}
+          </p>
+        )}
+        {facts}
+        {others(says, undefined, false, "What each answer does")}
+        {details}
+      </>,
+    );
+  }
+  const agree = view === "agree";
+  const clickable = checkClick && (!agree || advice?.one_click.ok === true);
+  return frame(
+    <>
+      {lead}
+      <Rulings lines={result.rulings} />
+      <div className="approvals-advice-use">
+        <Who who={agree ? "both" : "check"} />
+        {!clickable ? <p className="help-pick">{picksText(picks)}</p> : null}
+        {agree && checkClick && advice?.one_click.ok === false ? (
+          <p className="approvals-advice-reason">{`Studio won't take it in one click: ${printable(advice.one_click.why)}. Pick it under Details.`}</p>
+        ) : (
+          usePick("primary", `Use recommended: ${picksText(picks)}`, agree)
+        )}
+        <p>{printable(result.why)}</p>
+      </div>
+      {doubts}
+      {others(says, picks[0]?.label, clickable)}
+      {facts}
+      {details}
+    </>,
   );
 }

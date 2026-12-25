@@ -162,10 +162,12 @@ describe("a held card with advice (card 276)", () => {
     await waitFor(() => expect(screen.getByTestId("lane-question-answer-problem").textContent).toBe("Nothing was sent: the answer sent is not the recommendation."));
   });
 
-  it("with no advice the card is as before: the form, no fold", () => {
+  it("with no advice the card is the form, no fold, with D206's Help me decide above it", () => {
     const { fake } = posting();
     render(<LaneQuestionAnswer api={fake.bridge} approval={card276({ advice: undefined })} />);
-    expect(screen.queryByTestId("card-advice")).toBeNull();
+    expect(screen.queryByTestId("card-advice-details")).toBeNull();
+    expect(screen.queryByTestId("card-advice-use")).toBeNull();
+    expect(screen.getByTestId("help-start")).toBeDefined();
     expect(screen.getAllByRole("radio")).toHaveLength(3);
   });
 

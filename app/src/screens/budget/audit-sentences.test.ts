@@ -634,6 +634,14 @@ describe("D90: who chose an answer", () => {
     expect(AUDIT_SENTENCES.approval_held!({ id: 191, by: "kernel", rule: "dismiss_flagged_finding", kind: "AUT-DISMISS", option: "Fix none (follow-up all)", proposed_by: "lw-manager" }, r)).toBe(
       'Studio held question card 191 for you: lw-manager picked "Fix none (follow-up all)" on AUT-DISMISS, which would leave a finding marked for your ruling, or introduced by the PR, unfixed, so it was not applied.',
     );
+    // D206: help on a question card, and until when the Manager waits.
+    expect(AUDIT_SENTENCES.approval_help_started!({ id: 276, check: 1, by: "owner", until: "x", manager_waits: true }, r)).toBe("You asked for help with question card 276: a read-only check started, and the Manager waits while you read it.");
+    expect(AUDIT_SENTENCES.approval_help_ended!({ id: 276, check: 1, status: "done" }, r)).toBe("The check of question card 276 is done.");
+    expect(AUDIT_SENTENCES.approval_help_ended!({ id: 276, check: 1, status: "failed" }, r)).toBe("The check of question card 276 ended without an answer.");
+    expect(AUDIT_SENTENCES.approval_help_hold_ended!({ id: 276, why: "time_up", manager_waits: true }, r)).toBe("The time to read the help on question card 276 ran out: the Manager may answer it again.");
+    expect(AUDIT_SENTENCES.approval_help_hold_ended!({ id: 276, why: "time_up", manager_waits: false }, r)).toBe("The time to read the help on question card 276 ran out: it is still yours to answer.");
+    expect(AUDIT_SENTENCES.approval_help_hold_ended!({ id: 276, why: "kept_for_owner", manager_waits: true }, r)).toBe("You kept question card 276 for yourself after asking for help with it.");
+    expect(AUDIT_SENTENCES.help_hold_minutes_set!({ workspace_id: 3, minutes: 30 }, r)).toBe('You set the Manager to wait 30 minutes after "Help me decide" for one project.');
     // D190: a kept answer, what became of it, and the card that asks again.
     expect(AUDIT_SENTENCES.approval_answer_held!({ id: 356, lane: "L31", label: "Push and open PR" }, r)).toBe('The answer "Push and open PR" to question card 356 is waiting to reach lane L31: Loomwright hands it over when it can start the lane again.');
     expect(AUDIT_SENTENCES.approval_answer_settled!({ id: 356, lane: "L31", label: "Push and open PR", outcome: "delivered" }, r)).toBe('The answer "Push and open PR" to question card 356 reached lane L31.');
