@@ -106,7 +106,6 @@ describe("who pays", () => {
     await ready();
     expect(paidBy("grok")).toBe("Paid by Your Grok account, the one signed in on grok.com. Studio can't see which plan.");
     expect(paidBy("cursor-agent")).toBe("Paid by Its own Cursor sign-in, never your Claude account. Studio can't see which plan.");
-    expect(grokPaidBy("signed_in", "api_key")).toMatch(/^Your xAI API key/);
     expect(grokPaidBy("signed_in", null)).toMatch(/can't see which account/);
     expect(grokPaidBy("unknown", null)).toMatch(/isn't known this time/);
   });
@@ -154,6 +153,7 @@ describe("the answers about a tool stay apart", () => {
     open({ signIns: () => ok(signs(over as Partial<SignInRow>)) });
     await ready();
     await waitFor(() => expect(stateOf("grok")).toBe(words));
+    expect(rowOf("grok").textContent).not.toMatch(/API key/);
   });
 
   it("a Mac that could not be read is never 'not installed'", async () => {
@@ -238,11 +238,12 @@ describe("Use Grok", () => {
     expect(screen.getByTestId(IDS.aiProject).textContent).toContain("1 of 3 steps on Claude · 2 on Grok.");
   });
 
-  it("Details says what an API key would change, and lists the models with the default first", async () => {
+  it("Details says which account, and lists the models with the default first", async () => {
     open();
     await ready();
     fireEvent.click(screen.getByRole("button", { name: "Details: Grok" }));
-    expect(rowOf("grok").textContent).toContain("Not used while Grok is signed in. The sign-in comes first.");
+    expect(rowOf("grok").textContent).toContain("The grok.com account it is signed in with.");
+    expect(rowOf("grok").textContent).not.toMatch(/API key/);
     expect(rowOf("grok").textContent).toContain("Grok 4.7 (its default), Grok 4.6");
     expect(modelsLine(CURSOR.models)).toBe("398 choices");
   });

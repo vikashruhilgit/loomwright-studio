@@ -57,7 +57,6 @@ export const nothingRead = (answer: SignInsResponse): boolean => answer.tools.ev
 export function grokPaidBy(state: ToolState, via: SignInRow["via"]): string {
   if (state === "signed_in") {
     if (via === "account") return "Your Grok account, the one signed in on grok.com. Studio can't see which plan.";
-    if (via === "api_key") return "Your xAI API key. xAI bills its account for what is used.";
     return "Its own Grok sign-in. Studio can't see which account.";
   }
   if (state === "unknown") return "Its own account, never your Claude one. Which one isn't known this time.";

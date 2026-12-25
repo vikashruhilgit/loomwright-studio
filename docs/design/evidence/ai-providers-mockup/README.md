@@ -44,8 +44,8 @@ Examples in the mockup, not read: the subscription token's state, the crew menu'
 ## Build plan
 
 1. **Kernel:** sign-in checks for Grok and Cursor and their model lists, asked for only by this page (`kernel/src/detect/catalog.ts`, `machine.ts`, `detector.ts`, `kernel/src/gui/detect.ts`).
-2. **App:** the AI providers pane replaces Account (`app/src/screens/settings/`); `#/settings/account` still opens it. Project links go to the `ai-routing` address, which the approved project Settings design keeps. The decision record.
-3. **App:** Open Terminal in the “Use Grok” path (the path itself, with Copy, came with step 2); the line under the crew's Model menu, at the end of the shared `ModelFields` fieldset (`team/charter-fields.tsx`), after the Edit PR (D198) lands.
+2. **App:** the AI providers pane replaces Account (`app/src/screens/settings/`); `#/settings/account` still opens it. Project links go to the `ai-routing` address, which the approved project Settings design keeps. The decision record (D210).
+3. **App:** Open Terminal in the “Use Grok” path (the path itself, with Copy, came with step 2). The line under the crew's Model menu, at the end of the shared `ModelFields` fieldset (`team/charter-fields.tsx`), came with step 2 too.
 4. **Loomwright, its own PR:** declare the free check as a JSON report, with whether a sign-in reaches a run; use `grok models` as Grok's sign-in check.
 5. **App:** show that answer. Until then Cursor reads "Signed in. Not known yet if runs can use it."
 

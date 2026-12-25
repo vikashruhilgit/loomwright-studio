@@ -276,7 +276,7 @@ const STATE_WORDS: Readonly<Record<ToolState, { readonly text: string; readonly 
   unread: { text: "Not known", tone: "neutral" },
 };
 
-const NO_ANSWER = "It gave no answer Studio could use. You may be offline. Your projects' choices haven't changed.";
+const NO_ANSWER = "Its answer didn't settle whether you're signed in, or none came. You may be offline. Your projects' choices haven't changed.";
 
 function GrokRow({ row, version, ai, offline }: { readonly row: SignInRow | undefined; readonly version: string | null; readonly ai: AiProviders; readonly offline: boolean }) {
   const [path, setPath] = useState(false);
@@ -318,9 +318,7 @@ function GrokRow({ row, version, ai, offline }: { readonly row: SignInRow | unde
           id={panel}
           rows={[
             ...(version === null ? [] : [["Version", version] as const]),
-            ["Account", state === "signed_in" ? (row?.via === "account" ? "The grok.com account it is signed in with. Which plan isn't known." : row?.via === "api_key" ? "An xAI API key" : "Signed in. Which account isn't known.") : state === "signed_out" ? "Signed out" : "Not known this time"],
-            // Grok's own order: an active sign-in first, the key only without one (its guide, "Auth Precedence").
-            ...(state === "signed_out" ? [["If you set an xAI API key", "Grok would use the key, because it isn't signed in"] as const] : state === "signed_in" && row?.via === "account" ? [["If you also set an xAI API key", "Not used while Grok is signed in. The sign-in comes first."] as const] : []),
+            ["Account", state === "signed_in" ? (row?.via === "account" ? "The grok.com account it is signed in with. Which plan isn't known." : "Signed in. Which account isn't known.") : state === "signed_out" ? "Signed out" : "Not known this time"],
             ["Models", state === "signed_out" ? "Shown once you sign in" : modelsLine(row?.models ?? null)],
           ]}
         />
