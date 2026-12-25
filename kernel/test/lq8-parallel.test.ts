@@ -2,12 +2,12 @@
 // parallel run's lanes under its controls: the flags and prompt, the coordinator's run policy, the lane script reads
 // and the verified stop, the usage count from the lanes' stream logs into the budget ledger, and the billing check.
 // Never a real Loomwright, a real lane process or a model: scripts and `ps` are fakes, stream logs are written here.
-import { appendFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { AUTOMATE_PARALLEL_RUN_POLICY, AUTOMATE_RUN_KEY, AUTOMATE_RUN_POLICY, automateRunPrompt, parallelResumePrompt } from "../src/automate/launch.js";
-import { EMPTY_PENDING, laneUsageOf, readStream, recordShares } from "../src/automate/lane-usage.js";
+import { EMPTY_PENDING, laneUsageOf, pendingOf, readStream, recordShares } from "../src/automate/lane-usage.js";
 import { LANE_AUTH_EVENT, LANE_STOP_EVENT, linkLaneRuns, nonCliLoginSessions, openLaneRuns, parallelOwnerCommand, scanLaneRun, stopRunLanes, watchLanes } from "../src/loomwright/lane-watch.js";
 import { isLaneAnswerWrite, laneAnswerInputOf } from "../src/loomwright/lane-view.js";
 import { PARALLEL_MAX, isParallel, parseRunFlagArgs, runFileParallel, runFlagWords, runFlagsOf } from "../src/automate/run-flags.js";
@@ -240,13 +240,51 @@ describe("lane usage from stream logs (D60, D24)", () => {
     expect(read.shares[1]?.models.m?.cacheWrite).toBe(0);
   });
 
-  it("counts a turn with no result as partial, once, when the next process starts or the session died", () => {
-    const assistant = (id: string, out: number) => JSON.stringify({ type: "assistant", session_id: "s1", message: { id, model: "m", usage: { input_tokens: 3, output_tokens: out, cache_creation_input_tokens: 40, cache_read_input_tokens: 0 } } });
+  const assistant = (id: string, out: number, session = "s1") => JSON.stringify({ type: "assistant", session_id: session, message: { id, model: "m", usage: { input_tokens: 3, output_tokens: out, cache_creation_input_tokens: 40, cache_read_input_tokens: 0 } } });
+  const init = (session = "s1") => JSON.stringify({ type: "system", subtype: "init", session_id: session, apiKeySource: "ANTHROPIC_API_KEY" });
+  const startHook = (how: string) => JSON.stringify({ type: "system", subtype: "hook_started", hook_name: `SessionStart:${how}`, session_id: "s1" });
+  const partialA = { key: "partial:s1:msg_a", session: "s1", partial: true, models: { m: { input: 3, output: 9, cacheWrite: 40, cacheRead: 0, thinking: 0, costUsd: null } } };
+
+  it.each(["startup", "resume"])("counts a turn with no result as partial, once, when the next process starts (%s)", (how) => {
     const first = readStream([assistant("msg_a", 2), assistant("msg_a", 9), ""].join("\n"), EMPTY_PENDING, false);
     expect(first.shares).toEqual([]);
-    const next = readStream([JSON.stringify({ type: "system", subtype: "init", session_id: "s1", apiKeySource: "ANTHROPIC_API_KEY" }), ""].join("\n"), first.pending, false);
-    expect(next.shares).toEqual([{ key: "partial:s1:msg_a", session: "s1", partial: true, models: { m: { input: 3, output: 9, cacheWrite: 40, cacheRead: 0, thinking: 0, costUsd: null } } }]);
+    // Several SessionStart hooks run per start; the partial is counted once.
+    const next = readStream([startHook(how), startHook(how), init(), assistant("msg_b", 4), result("u1", { m: usage(3, 4, 40, 0) }, {}), ""].join("\n"), first.pending, false);
+    expect(next.shares[0]).toEqual(partialA);
+    expect(next.shares.map((s) => s.key)).toEqual(["partial:s1:msg_a", "u1"]);
+  });
+
+  it("counts a turn with no result as partial when another session's init follows, or the session died", () => {
+    const first = readStream([assistant("msg_a", 9), ""].join("\n"), EMPTY_PENDING, false);
+    expect(readStream([init("s2"), ""].join("\n"), first.pending, false).shares).toEqual([partialA]);
     expect(readStream([assistant("msg_b", 4), ""].join("\n"), EMPTY_PENDING, true).shares).toHaveLength(1);
+  });
+
+  it("never reads a later turn's init, or a compaction's SessionStart, as a new process", () => {
+    const read = readStream([startHook("startup"), init(), assistant("msg_a", 9), init(), startHook("compact"), assistant("msg_b", 4), result("u1", { m: usage(6, 13, 80, 0) }, {}), ""].join("\n"), EMPTY_PENDING, false);
+    expect(read.shares.map((s) => s.key)).toEqual(["u1"]);
+    // The process died after its second turn began: one partial, both turns.
+    const died = readStream([init(), assistant("msg_a", 9), init(), assistant("msg_b", 4), ""].join("\n"), EMPTY_PENDING, true);
+    expect(died.shares.map((s) => [s.partial, s.models.m?.output])).toEqual([[true, 13]]);
+  });
+
+  it("keeps the process's totals over a later turn's init (a CLI without model_usage_since_last_result)", () => {
+    const text = [startHook("startup"), init(), result("u1", undefined, { m: usage(2, 10, 100, 0) }), init(), result("u2", undefined, { m: usage(5, 30, 100, 0) }), startHook("resume"), init(), result("u3", undefined, { m: usage(1, 7, 0, 0) }), ""].join("\n");
+    expect(readStream(text, EMPTY_PENDING, false).shares.map((s) => s.models.m?.output)).toEqual([10, 20, 7]);
+  });
+
+  it("counts lane L34's build once: a finished background subagent's second init is the same process", () => {
+    const text = readFileSync(new URL("./fixtures/lane-usage/L34-supervisor.stream.jsonl", import.meta.url), "utf8");
+    const counted = (shares: ReturnType<typeof readStream>["shares"]) => shares.flatMap((s) => Object.values(s.models)).reduce((n, m) => n + m.input + m.output + m.cacheWrite, 0);
+    const whole = readStream(text, EMPTY_PENDING, false);
+    expect(whole.shares.map((s) => [s.key, s.partial])).toEqual([["19163721-2448-4606-9d6d-2131c7775767", false]]);
+    expect(counted(whole.shares)).toBe(5_253_185);
+    // As the lane watch reads it: in pieces, its state stored between reads; one piece ends just before the second init.
+    const lines = text.split("\n");
+    const second = lines.findIndex((l, i) => l.includes('"subtype":"init"') && lines.slice(0, i).some((p) => p.includes('"subtype":"init"')));
+    const a = readStream(`${lines.slice(0, second).join("\n")}\n`, EMPTY_PENDING, false);
+    const b = readStream(lines.slice(second).join("\n"), pendingOf(JSON.stringify(a.pending)), false);
+    expect(counted([...a.shares, ...b.shares])).toBe(5_253_185);
   });
 
   describe("into the ledger", () => {
