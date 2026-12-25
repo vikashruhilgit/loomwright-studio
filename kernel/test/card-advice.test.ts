@@ -443,8 +443,11 @@ describe("the advise wake's session", () => {
     expect(resumes).toEqual([]);
     expect(starts).toHaveLength(1);
     expect(starts[0]).toMatchObject({ agent: MANAGER, model: ADVISE_MODEL, besideRuns: true, startReason: { kind: "manager_check", detail: { judge: "advise", ref: "lw-manager-advise" } } });
+    // D197: the small model is the kernel's choice, so the Manager's own effort does not go with it.
+    expect(starts[0]).not.toHaveProperty("effort");
     expect(starts[0]!.policy.allowedTools).toEqual(["Read", "Glob", "Grep", "mcp__kernel__kernel_card_advise"]);
     expect(starts[0]!.policy.allowedBashPrefixes).toEqual([]);
+    expect(starts[0]!.policy.ownerGrants).toBeUndefined(); // D205: an advise wake never gains what the owner ticked
     expect(starts[0]!.policy.readScope?.roots).toEqual(expect.arrayContaining([expect.stringMatching(/\/loomwright$/)]));
     expect(adviseWakeText).toBeTypeOf("function");
   });

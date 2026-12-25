@@ -37,6 +37,7 @@
 //   and recorded `by: owner`, `via: recommended`, so an owner-only gate stays owner-decided.
 //
 // Advice is untrusted model text (invariant 3): checked, stored and shown, never run. It decides nothing.
+import { ownerStopSince } from "../loomwright/lane-owner-stop.js";
 import { z } from "zod";
 import { CARD_ADVICE_EVENT, cardAdviceOf, recordCardAdvice, shownAdviceOf } from "../approvals/advice.js";
 import type { AdviceOption, AdvicePick, AdviceQuestion, CardAdvice, OneClick } from "../approvals/advice.js";
@@ -198,6 +199,8 @@ export function ownersNow(store: Store, c: HeldCard, project: CardProject, now: 
 export function managerMayAnswer(store: Store, c: HeldCard, project: CardProject, now: Date): boolean {
   const settings = questionSettings(store, project.workspaceId);
   if (settings === undefined || (!settings.auto_mode && settings.allowed_kinds.length === 0) || escalated(store, c.id)) return false;
+  // D208: a lane the owner stopped is theirs alone, so nobody waits behind their help.
+  if (project.lane !== undefined && ownerStopSince(project.checkout, project.lane.parent_run_id, project.lane.lane) !== undefined) return false;
   // Asked so recently that the sweep has not offered it yet.
   return managerStillAsked(store, c.id) ?? now.getTime() - Date.parse(c.requested_at) < QUESTION_NOTICE_DEFER_MS;
 }

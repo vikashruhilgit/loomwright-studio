@@ -79,6 +79,7 @@ import { ANSWER_HELD, LANE_QUESTION_NOTIFIED_EVENT, MAX_LANE_PARTS, answerLane, 
 import { SCOPE_HOLD_ID, isLaneName, isToolUseId, laneInbox, lanesRootOf, readHeldAnswer, runScript } from "../loomwright/lanes.js";
 import type { LaneQuestionPart, ScriptRun } from "../loomwright/lanes.js";
 import type { LaneRunRow } from "../loomwright/lane-watch.js";
+import { ownerStopSince, ownerStoppedAsked, ownerStoppedIn, ownerStoppedRefusal } from "../loomwright/lane-owner-stop.js";
 import { projectManager } from "../loomwright/project-crew.js";
 import { resolvedPath } from "../protected-paths.js";
 import { appendEvent } from "../loop/internal.js";
@@ -963,6 +964,8 @@ function answerCard(store: Store, callerSession: number, agent: string, approval
   if (problem !== undefined) return no("citation_refused", problem);
   const kind = kinds.join(" + ");
   const question = questions.map((q) => q.question).join("\n\n");
+  const ownerStopped = ownerStoppedAsked(ownerStoppedIn(store, ctx.checkout, g.runId), question, label, lanesNamed);
+  if (ownerStopped !== undefined) return no(OWNER_HOLD, ownerStoppedRefusal(ownerStopped));
   const prior = priorGate(
     store,
     {
@@ -1023,6 +1026,9 @@ function answerStopQuestion(store: Store, callerSession: number, agent: string, 
   // question was answered through the stopped coordinator's "L10 has a question open" and the coordinator's relay).
   const heldNamed = heldLanesOfRun(store, ctx.checkout, g.runId).find((h) => lanesNamed(question).includes(h.lane));
   if (heldNamed !== undefined) return no(OWNER_HOLD, `session ${sessionId}'s question is about lane ${heldNamed.lane}, and ${holdText(store, heldNamed.approval_id)}`);
+  // A lane the owner stopped is theirs alone (live, L35 of run automate-2026-12-17-202218: "Restart L35" was applied).
+  const ownerStopped = ownerStoppedAsked(ownerStoppedIn(store, ctx.checkout, g.runId), question, answer, lanesNamed);
+  if (ownerStopped !== undefined) return no(OWNER_HOLD, ownerStoppedRefusal(ownerStopped));
   const prior = priorGate(
     store,
     { agent, sessionId, workspaceId: ctx.workspaceId, runId: g.runId, scope: { kind: RUN_STOP_QUESTION, lanes: lanesNamed(question) }, answer, acks: input.prior_answers, ref: { session: sessionId }, where: `session ${sessionId} waits for your Reply: ${question.slice(0, 400)}` },
@@ -1197,6 +1203,8 @@ async function answerClaimedLaneQuestion(
   // D90: a lane question held for the owner (its card, or the coordinator's copy of it) is the owner's alone.
   const holder = laneQuestionHold(store, lr.id, input.lane, input.tool_use_id);
   if (holder !== undefined) return no(holdCode(store, holder), holdText(store, holder));
+  const stoppedSince = ownerStopSince(lr.checkout, lr.parent_run_id, input.lane);
+  if (stoppedSince !== undefined) return no(OWNER_HOLD, ownerStoppedRefusal({ lane: input.lane, since: stoppedSince }));
   const settings = questionSettings(store, workspaceId);
   const auto = settings?.auto_mode === true;
   const install = deps.installOf(lr.coordinator_session);

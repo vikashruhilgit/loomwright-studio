@@ -9,7 +9,7 @@
 // `login` names the CLI's own read-only login check, read by exit code or one JSON field, never printed or kept:
 //   - `claude-auth-status`: `claude auth status`, JSON `loggedIn`;
 //   - `gh-auth-status`: `gh auth status`, exit 0 = logged in (its output is never read);
-//   - `null`: no check Studio runs itself. A routed provider's login is Loomwright's check to report (decision 3).
+//   - `null`: no check in this reading. Grok's and Cursor's sign-ins are asked for apart, on request (`sign-ins.ts`, D201).
 
 export type DetectKind = "anthropic" | "routed" | "listed" | "tool";
 export type LoginCheck = "claude-auth-status" | "gh-auth-status";
@@ -56,6 +56,7 @@ export const DETECT_ENV_NAMES: readonly string[] = Object.freeze([
   "AWS_PROFILE",
   "GOOGLE_APPLICATION_CREDENTIALS",
   "XAI_API_KEY",
+  "CURSOR_API_KEY",
   "OPENAI_API_KEY",
   "GEMINI_API_KEY",
   "GOOGLE_API_KEY",

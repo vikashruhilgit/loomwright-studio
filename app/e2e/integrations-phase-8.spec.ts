@@ -23,7 +23,7 @@ import type { ElectronApplication, Locator, Page, TestInfo } from "@playwright/t
 import { launchApp } from "./electron-harness";
 import { startFixtureKernel } from "./fixture-kernel";
 import type { FixtureKernel } from "./fixture-kernel";
-import { MASON_MCP_TOOLS, MCP_KINDS, MCP_REFUSAL_MESSAGE, MCP_SERVER, MCP_TOOLS, POLICY_REPOS, UPGRADE_URL, integrationsFixture, policyRepos } from "./fixtures/integrations";
+import { MASON_MCP_TOOLS, MCP_KINDS, MCP_REFUSAL_MESSAGE, MCP_GROUPS, MCP_SERVER, POLICY_REPOS, UPGRADE_URL, integrationsFixture, policyRepos, leaveFirstPage } from "./fixtures/integrations";
 import type { IntegrationsFixture, IntegrationsFixtureOptions, McpKind } from "./fixtures/integrations";
 
 const EVIDENCE = process.env.PHASE8_POLISH_EVIDENCE === "1";
@@ -81,9 +81,7 @@ const IDS = {
   mcpDisconnect: "integrations-mcp-disconnect",
   mcpDisconnectConfirm: "integrations-mcp-disconnect-confirm",
   mcpWorkspace: "integrations-mcp-workspace",
-  mcpTool: "integrations-mcp-tool",
-  mcpToolCell: "integrations-mcp-tool-cell",
-  mcpTeam: "integrations-mcp-team",
+  mcpTick: "integrations-mcp-tick",
   upgrade: "integrations-upgrade",
   upgradeAccept: "integrations-upgrade-accept",
   upgradeAddress: "integrations-upgrade-address",
@@ -160,6 +158,7 @@ async function open(fx: IntegrationsFixture): Promise<Page> {
     window.location.hash = "#/integrations";
   });
   await expect(page.getByTestId(IDS.screen)).toBeVisible();
+  if (fx.startsEmpty) await leaveFirstPage(page);
   // The feed is up, so an event the kernel appends from here on reaches the screen.
   const running = fixture;
   await expect.poll(() => running.requests.some((request) => request.path === "/events/stream")).toBe(true);
@@ -264,11 +263,11 @@ for (const kind of MCP_KINDS) {
     await byId(page, row).click();
     await expect(pane).toHaveAttribute("data-kind", kind);
     await expect(pane).toHaveAttribute("data-state", "none");
-    await expect(pane.getByRole("heading", { level: 2 })).toHaveText(`Connect ${name} so a playbook can read your tickets.`);
+    await expect(pane.getByRole("heading", { level: 2 })).toHaveText(`Connect ${name}`);
     await expect(byId(page, IDS.mcpConnect)).toHaveCount(1);
     await expect(byId(page, IDS.mcpConnect)).toHaveText(`Connect ${name}`);
-    await expect(byId(page, row)).toContainText("not connected");
-    if (kind === "jira") await expect(byId(page, IDS.mcpStub)).toContainText("Work account · stub only");
+    await expect(byId(page, row)).toContainText("Not connected");
+    if (kind === "jira") await expect(byId(page, IDS.mcpStub)).toContainText("has not been tried with a real Jira account yet");
     else await expect(byId(page, IDS.mcpStub)).toHaveCount(0);
     expect(fx.mcpConnects, "nothing is connected by looking").toEqual([]);
     await shoot(page, `${kind}-empty`, testInfo);
@@ -282,9 +281,9 @@ for (const kind of MCP_KINDS) {
     await expect.poll(openedUrls, { message: "the main process was asked to open exactly the returned authorize_url" }).toEqual([url]);
     await expect(wait).toHaveAttribute("data-expires-at", first(fx.mcpExpiries, "expires_at"));
     await expect(byId(page, IDS.mcpWaitCloses)).toContainText("This window closes at");
-    await expect(wait).toContainText(`Waiting for you at ${vendor}`);
+    await expect(wait).toContainText(`${vendor}'s own page is open there. Allow “Loomwright Studio”`);
     await expect(pane).toHaveAttribute("data-state", "connecting");
-    await expect(byId(page, row)).toContainText("connecting");
+    await expect(byId(page, row)).toContainText("Waiting for you in the browser");
     expect(page.url(), "the Studio window did not navigate").toBe(home);
     expect(app?.windows().length, "no second window opened").toBe(1);
     await shoot(page, `${kind}-connecting`, testInfo);
@@ -315,15 +314,12 @@ for (const kind of MCP_KINDS) {
     await expect(pane).toHaveAttribute("data-state", "connected");
     expect(connectorReads(), "the event made the screen read GET /connectors again").toBeGreaterThan(readsBefore);
     await expect(byId(page, IDS.mcpWorkspace)).toHaveText(MCP_SERVER[kind]);
-    await expect(byId(page, row)).toContainText(`connected · ${MCP_SERVER[kind]}`);
-    const tools = await byId(page, IDS.mcpTool).evaluateAll((rows) => rows.map((r) => r.getAttribute("data-tool")));
-    expect(tools, "the granted tools are the row's, in its order").toEqual([...MCP_TOOLS[kind]]);
-    // Mason holds the reads, not the tool that changes things (his GET /agents/mason carries connectors[<kind>]).
-    for (const tool of MCP_TOOLS[kind]) {
-      const cell = page.locator(`[data-testid="${IDS.mcpTool}"][data-tool="${tool}"] [data-testid="${IDS.mcpToolCell}"][data-agent-id="mason"]`);
-      await expect(cell, `Mason and ${tool}`).toHaveAttribute("data-state", MASON_MCP_TOOLS[kind].includes(tool) ? "granted" : "not_granted");
+    await expect(byId(page, row)).toContainText("Mason can use it");
+    // Mason holds the reads, not the group that changes things (the roster's `connector_grants`).
+    for (const group of MCP_GROUPS[kind]) {
+      const box = page.locator(`[data-testid="${IDS.mcpTick}"][data-capability="${group.id}"][data-agent-id="mason"]`);
+      await expect(box, `Mason and ${group.label}`).toHaveAttribute("data-state", group.changes ? "none" : "granted");
     }
-    await expect(byId(page, IDS.mcpTeam)).toHaveAttribute("href", "#/team");
     expect(fx.mcpConnects, "the connect was one call per press, none for the success").toEqual([kind, kind]);
     expect(fx.mcpCancels, "a connected window is not cancelled").toEqual([kind]);
     await shoot(page, `${kind}-connected`, testInfo);
@@ -332,7 +328,7 @@ for (const kind of MCP_KINDS) {
     await byId(page, IDS.mcpDisconnect).click();
     const confirm = page.getByRole("alertdialog", { name: `Disconnect ${name}?` });
     await expect(confirm).toBeVisible();
-    await expect(byId(page, IDS.mcpDisconnectConfirm)).toContainText(`Studio can't remove its access at ${vendor}`);
+    await expect(byId(page, IDS.mcpDisconnectConfirm)).toContainText(`To remove Studio at ${vendor} too:`);
     expect(fx.mcpDisconnects, "nothing is sent while the confirm is open").toEqual([]);
     await shoot(page, `${kind}-disconnect`, testInfo);
     await confirm.getByRole("button", { name: "Cancel" }).click();
@@ -346,7 +342,7 @@ for (const kind of MCP_KINDS) {
     expect(fx.mcpDisconnects).toEqual([kind]);
     await expect(confirm).toHaveCount(0);
     await expect(pane).toHaveAttribute("data-state", "none");
-    await expect(byId(page, row)).toContainText("not connected");
+    await expect(byId(page, row)).toContainText("Not connected");
     expect(page.url()).toBe(home);
   });
 
@@ -360,10 +356,10 @@ for (const kind of MCP_KINDS) {
     // The kernel marks the connection expired (the vendor refused a refresh): the screen follows the event.
     fx.changeMcp(kind, "expired");
     await expect(pane).toHaveAttribute("data-state", "expired");
-    await expect(byId(page, IDS.mcpExpired)).toContainText(`${vendor} no longer accepts Studio's token`);
+    await expect(byId(page, IDS.mcpExpired)).toContainText(`${vendor} signed Studio out.`);
     await expect(byId(page, IDS.mcpExpired)).toHaveAttribute("role", "alert");
     await expect(byId(page, IDS.mcpReconnect)).toBeVisible();
-    await expect(byId(page, row)).toContainText("expired");
+    await expect(byId(page, row)).toContainText("Needs reconnecting");
     await expect(byId(page, IDS.mcpWorkspace), "the last-read workspace is kept").toHaveText(MCP_SERVER[kind]);
     await shoot(page, `${kind}-expired`, testInfo);
 
@@ -638,7 +634,7 @@ test("R5: with no connector at all the GitHub empty state and its Connect choice
   const { fx, page: opening } = launchWith();
   const page = await opening;
   const home = page.url();
-  await expect(byId(page, IDS.count)).toHaveText("1 connector · all optional");
+  await expect(byId(page, IDS.count)).toHaveText("Nothing connected yet");
 
   // GitHub: the same empty state, and Connect opens the same choice.
   await expect(byId(page, IDS.empty)).toBeVisible();
@@ -653,7 +649,7 @@ test("R5: with no connector at all the GitHub empty state and its Connect choice
   // Jira and ClickUp: not connected, one Connect each.
   for (const kind of MCP_KINDS) {
     const { name, row } = NAMES[kind];
-    await expect(byId(page, row)).toContainText("not connected");
+    await expect(byId(page, row)).toContainText("Not connected");
     await byId(page, row).click();
     await expect(byId(page, IDS.mcp)).toHaveAttribute("data-kind", kind);
     await expect(byId(page, IDS.mcp)).toHaveAttribute("data-state", "none");

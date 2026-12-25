@@ -197,6 +197,7 @@ describe("validateCharter (AC3)", () => {
       [{ model: "" }, "model"],
       [{ model: undefined }, "model"],
       [{ effort: "" }, "effort"],
+      [{ effort: "turbo" }, "effort"],
       [{ permission_mode: "bypassPermissions" }, "permission_mode"],
       [tp({ never: ["push_everything"] }), "tool_policy.never.0"],
       [tp({ never: ["git_push", "git_push"] }), "tool_policy.never"],
@@ -512,6 +513,21 @@ describe("ensureAgentFiles (AC4)", () => {
     expect(readFileSync(role, "utf8")).toBe("# Mason\n\nThe owner's own charter text.\n");
   });
 
+  it("a stored charter whose effort is a word accepted before D197 still opens its member; a re-created file has no effort", () => {
+    expect(create().ok).toBe(true);
+    const stored = { ...charter(), effort: "turbo" };
+    env.store.prepare("UPDATE agents SET charter_json = ? WHERE id = 'mason'").run(JSON.stringify(stored));
+    expect(ensureAgentFiles(env.store, env.dataDir, "mason", { homeDir })).toEqual({ ok: true, created: [] });
+    const settings = agentFilePaths(env.dataDir, "mason").settings;
+    rmSync(settings);
+    expect(ensureAgentFiles(env.store, env.dataDir, "mason", { homeDir })).toEqual({ ok: true, created: [settings] });
+    expect(JSON.parse(readFileSync(settings, "utf8"))).not.toHaveProperty("effort");
+    // Nothing else is let through: another bad field still refuses, and the stored charter is not rewritten.
+    expect(JSON.parse(getAgent(env.store, "mason")?.charter_json ?? "{}")).toMatchObject({ effort: "turbo" });
+    env.store.prepare("UPDATE agents SET charter_json = ? WHERE id = 'mason'").run(JSON.stringify({ ...stored, model: "" }));
+    expect(ensureAgentFiles(env.store, env.dataDir, "mason", { homeDir })).toMatchObject({ ok: false, error: "charter_invalid", field: "model" });
+  });
+
   it("the crash shape: the row committed and no file written; every file is re-created from charter_json", () => {
     expect(create().ok).toBe(true);
     const paths = agentFilePaths(env.dataDir, "mason");
@@ -591,6 +607,11 @@ describe("studio agents set (AC5)", () => {
     const file = agentSettingsPath(env.dataDir, "mason");
     expect((await studio("agents", "set", "mason", "limits.sessions_at_once", "none")).stdout).toBe("studio: agent mason limits.sessions_at_once set to no limit (was 1)\n");
     expect((JSON.parse(readFileSync(file, "utf8")) as { limits: unknown }).limits).toEqual({ tokens_per_day: 200000 });
+    // D197: only the SDK's levels, and the refusal names them.
+    const turbo = await studio("agents", "set", "mason", "effort", "turbo");
+    expect(turbo.code).not.toBe(0);
+    expect(turbo.stderr).toContain("effort must be one of low, medium, high, xhigh, max, or none (the model's own default)");
+    expect(readAgentSettings(env.dataDir, "mason")).toMatchObject({ ok: true, settings: { effort: "high" } });
     expect((await studio("agents", "set", "mason", "effort", "none")).code).toBe(0);
     expect((await studio("agents", "set", "mason", "model", "claude-haiku-4-5")).code).toBe(0);
     expect((await studio("agents", "set", "mason", "permission_mode", "plan")).code).toBe(0);
@@ -845,12 +866,14 @@ describe("studio agents list | show (AC8)", () => {
       created_by: "owner",
       approval_id: null,
       model: "claude-sonnet-5",
+      effort: null,
       settings_error: null,
       tokens_today: 1600,
       tokens_per_day: 200000,
       sessions_running: 2,
       sessions_at_once: 3,
       connectors: [],
+      connector_grants: {},
       archived_at: null,
       usage: { state: "in_use", last_used_at: at },
       workspace_mismatches: 0,

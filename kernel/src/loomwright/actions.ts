@@ -38,7 +38,7 @@
 // What runs (AC9). A command is a kernel-launched session `/loomwright:<command> <args>`, agent `wright`, cwd the
 // workspace, under the policy derived for that start from the install's declaration (`cockpitStartPolicy`,
 // `./action-policy.ts`: the start's effect class, its declared scripts, the fixed never-admitted and held scripts), with
-// Wright's own model and permission mode (the owner's settings, read at each start through `deps.wrightSettings`).
+// Wright's own model, effort and permission mode (the owner's settings, read at each start through `deps.wrightSettings`).
 // The session manager's admission (budget, cap), Stop / Kill, the rail and the approval gate all apply to it, and its
 // tokens count against Wright. A guarded action runs its script by exact install path from the kernel:
 // `janitor-act` through `actJanitor` as-is (`./attempt-leftovers.ts`, which confirms each acted row by a fresh
@@ -481,7 +481,7 @@ export interface CockpitActionDeps {
   /** The session manager's start and read (type only: never imported here). */
   readonly sessions: Pick<EventSessions, "startSession" | "getSession">;
   /** Wright's model and permission mode, read at each command start (the owner's settings); `undefined` starts nothing. */
-  readonly wrightSettings: () => { readonly model: string; readonly permissionMode: AllowedPermissionMode } | undefined;
+  readonly wrightSettings: () => { readonly model: string; readonly effort?: string | null; readonly permissionMode: AllowedPermissionMode } | undefined;
   /** Loomwright's run state in a checkout. Default: `readActiveRunState` (retired runs left out). */
   readonly readRunState?: (checkout: string) => RunStateRead;
   /** Whether the kill switch is engaged. Default: `isKillSwitchEngaged(store)`. */
@@ -1847,6 +1847,7 @@ async function runCommand(deps: CockpitActionDeps, target: CockpitTarget, action
       prompt: cont?.prompt ?? cockpitCommandPrompt(action.name, envelope.args),
       ...(cont === undefined ? {} : { continueFrom: cont.continueFrom }),
       model: settings.model,
+      effort: settings.effort ?? null,
       permissionMode: settings.permissionMode,
       cwd: target.workspace.path,
       policy: commandPolicy(action, envelope.args),

@@ -34,7 +34,7 @@ import type { ElectronApplication, Locator, Page, TestInfo } from "@playwright/t
 import { launchApp } from "./electron-harness";
 import { startFixtureKernel } from "./fixture-kernel";
 import type { FixtureKernel } from "./fixture-kernel";
-import { ACCOUNT, APP_INSTALLATION, APP_REPOS, APP_SLUG, NEW_TOKEN, RAW_REFUSAL_MESSAGE, REFRESHED_REPO, REPOS, TOKEN, integrationsFixture } from "./fixtures/integrations";
+import { ACCOUNT, APP_INSTALLATION, APP_REPOS, APP_SLUG, NEW_TOKEN, RAW_REFUSAL_MESSAGE, REFRESHED_REPO, REPOS, TOKEN, integrationsFixture, leaveFirstPage } from "./fixtures/integrations";
 import type { IntegrationsFixture, IntegrationsFixtureOptions } from "./fixtures/integrations";
 
 const EVIDENCE_DIR = fileURLToPath(new URL("../../docs/evidence/phase-6-polish/integrations/", import.meta.url));
@@ -137,6 +137,7 @@ async function open(fx: IntegrationsFixture): Promise<Page> {
     window.location.hash = "#/integrations";
   });
   await expect(page.getByTestId(IDS.screen)).toBeVisible();
+  if (fx.startsEmpty) await leaveFirstPage(page);
   return page;
 }
 
@@ -276,7 +277,7 @@ test("AC9: the pasted token reaches the kernel through the main process, the fie
   const page = await opening;
   await expect(byId(page, IDS.empty)).toBeVisible();
   await expect(byId(page, IDS.empty).getByRole("heading", { level: 2 })).toHaveText("Connect GitHub so a playbook can read your PRs.");
-  await expect(byId(page, IDS.listMeta)).toHaveText("not connected");
+  await expect(byId(page, IDS.listMeta)).toHaveText("Not connected");
   await screenshots(page, "not-connected", testInfo);
 
   await byId(page, IDS.emptyConnect).click();
@@ -316,7 +317,7 @@ test("AC9: the pasted token reaches the kernel through the main process, the fie
   await expect(declare, "the box is locked while the kernel checks").toBeDisabled();
   await expect(byId(page, IDS.sheetStatus)).toHaveText("Checking with GitHub…");
   await expect(connect).toHaveAttribute("aria-busy", "true");
-  await expect(byId(page, IDS.listMeta)).toHaveText("connecting · checking the token with GitHub");
+  await expect(byId(page, IDS.listMeta)).toHaveText("Checking the token with GitHub");
   await expectNoToken(page, "while the kernel checks");
   await screenshots(page, "connecting", testInfo);
 
@@ -354,7 +355,7 @@ test("AC9: a write-scoped token is refused inline, naming the permission, and th
   // The box stays ticked through a refusal, so a retry needs only a new paste.
   await expect(byId(page, IDS.sheetDeclare)).toBeChecked();
   // The kernel wrote a rejected row: the list reads it, and the empty state stays under the sheet.
-  await expect(byId(page, IDS.listMeta)).toHaveText("not connected · the last token was refused");
+  await expect(byId(page, IDS.listMeta)).toHaveText("Not connected · the last token was refused");
   await expect(byId(page, IDS.empty)).toBeVisible();
   await expectNoToken(page, "after the write-scoped refusal");
   await screenshots(page, "rejected-write", testInfo);
@@ -389,14 +390,14 @@ test("AC10: empty, then connected with its account, permissions, expiry, repos a
   const page = await opening;
   await expect(byId(page, IDS.empty)).toBeVisible();
   await expect(byId(page, IDS.detail)).toHaveAttribute("data-state", "none");
-  await expect(byId(page, IDS.count)).toHaveText("1 connector · all optional");
+  await expect(byId(page, IDS.count)).toHaveText("Nothing connected yet");
 
   // The kernel connects GitHub (not this window): the feed's connector_status is how the screen learns.
   fx.change("connected");
   const detail = byId(page, IDS.detail);
   await expect(detail).toHaveAttribute("data-state", "connected");
   await expect(byId(page, IDS.empty)).toHaveCount(0);
-  await expect(byId(page, IDS.listMeta)).toHaveText(`connected · ${ACCOUNT}`);
+  await expect(byId(page, IDS.listMeta)).toHaveText("Mason can use it");
   await expect(byId(page, IDS.status)).toContainText("connected");
   await expect(byId(page, IDS.account)).toHaveText(ACCOUNT);
   await expect(byId(page, IDS.expires)).toContainText("88 days left");
@@ -429,7 +430,7 @@ test("AC10: empty, then connected with its account, permissions, expiry, repos a
   await expect(confirm).toHaveCount(0);
   await expect(byId(page, IDS.empty)).toBeVisible();
   await expect(byId(page, IDS.detail)).toHaveAttribute("data-state", "none");
-  await expect(byId(page, IDS.listMeta)).toHaveText("not connected");
+  await expect(byId(page, IDS.listMeta)).toHaveText("Not connected");
   await expect(byId(page, IDS.replace)).toHaveCount(0);
   expect(fx.disconnects).toHaveLength(1);
 });
@@ -439,7 +440,7 @@ test("AC10: a connector_status event with a changed GET /connectors answer updat
   const page = await opening;
   const detail = byId(page, IDS.detail);
   await expect(detail).toHaveAttribute("data-state", "connected");
-  await expect(byId(page, IDS.listMeta)).toHaveText(`connected · ${ACCOUNT}`);
+  await expect(byId(page, IDS.listMeta)).toHaveText("Mason can use it");
   await settle(page);
 
   // A marker on the window (a reload would drop it) and a watcher for the loading skeleton (a flash would set it).
@@ -461,7 +462,7 @@ test("AC10: a connector_status event with a changed GET /connectors answer updat
 
   fx.change("expiring");
   await expect(detail).toHaveAttribute("data-state", "expiring");
-  await expect(byId(page, IDS.listMeta)).toHaveText(`expiring in 8 days · ${ACCOUNT}`);
+  await expect(byId(page, IDS.listMeta)).toHaveText("Sign-in ends in 8 days");
   await expect(byId(page, IDS.inBand)).toBeVisible();
   await expect(byId(page, IDS.expires)).toContainText("renew soon");
   await settle(page);
@@ -481,7 +482,7 @@ test("expiring: the attention band, the renew soon badge and Replace token as th
   await expect(band).toContainText("The token expires in 8 days");
   await expect(band).toHaveAttribute("data-tone", "attention");
   await expect(byId(page, IDS.expires)).toContainText("renew soon");
-  await expect(byId(page, IDS.listMeta)).toHaveText(`expiring in 8 days · ${ACCOUNT}`);
+  await expect(byId(page, IDS.listMeta)).toHaveText("Sign-in ends in 8 days");
   await expect(byId(page, IDS.replace)).toHaveAttribute("data-variant", "primary");
   await expect(byId(page, IDS.disconnect)).toHaveAttribute("data-variant", "danger");
   await screenshots(page, "expiring", testInfo);
@@ -496,7 +497,7 @@ test("expired: the danger band, the expired badge, the last read repos, and Repl
   await expect(band).toHaveAttribute("role", "alert");
   await expect(band).toHaveAttribute("data-tone", "danger");
   await expect(byId(page, IDS.expires)).toContainText("expired 3 days ago");
-  await expect(byId(page, IDS.listMeta)).toHaveText(`expired · ${ACCOUNT}`);
+  await expect(byId(page, IDS.listMeta)).toHaveText("Needs reconnecting");
   await expect(byId(page, IDS.repos).getByRole("listitem")).toHaveText([...REPOS]);
   await expect(byId(page, IDS.replace)).toHaveAttribute("data-variant", "primary");
   await screenshots(page, "expired", testInfo);
@@ -518,7 +519,7 @@ test("unreachable: when the kernel goes away mid-read the last answer stays, the
   const band = page.locator('[data-testid="kernel-unreachable-band"], [data-testid="integrations-band"]');
   await expect(band).toBeVisible();
   await expect(band).toContainText("Couldn't reach the kernel");
-  await expect(byId(page, IDS.listMeta)).toHaveText("status unknown · kernel unreachable");
+  await expect(byId(page, IDS.listMeta)).toHaveText("Can't check right now");
   // The last good answer stays, read-only; it is never the empty state.
   await expect(byId(page, IDS.empty)).toHaveCount(0);
   await expect(byId(page, IDS.detail)).toHaveAttribute("data-state", "connected");
@@ -664,7 +665,7 @@ test("AC11: by keyboard alone, connect, cancel, refuse, replace the token, refre
   await expect.poll(() => fx.disconnects.length).toBe(1);
   await expect(confirm).toHaveCount(0);
   await expect(byId(page, IDS.empty)).toBeVisible();
-  await expect(byId(page, IDS.listMeta)).toHaveText("not connected");
+  await expect(byId(page, IDS.listMeta)).toHaveText("Not connected");
   expect(await pointer(), "no pointer input").toBe(0);
   expect(await openedUrls(), "the token walk opened nothing").toEqual([]);
 });
@@ -713,7 +714,7 @@ test("AC1, AC2, AC6: Install GitHub App makes one setup call and opens the setup
   await expect(byId(page, IDS.appStep1)).toContainText("waiting for you");
   await expect(byId(page, IDS.appStep2)).toContainText("next");
   await expect(setup).toContainText("This setup window closes at");
-  await expect(byId(page, IDS.listMeta)).toHaveText("setting up the GitHub App · waiting for you on GitHub");
+  await expect(byId(page, IDS.listMeta)).toHaveText("Setting up the GitHub App");
   await screenshots(page, "app-setup-create", testInfo);
 
   // AC5 (e2e slice): Open GitHub again opens the same URL, with no second setup call.
@@ -738,7 +739,7 @@ test("AC1, AC2, AC6: Install GitHub App makes one setup call and opens the setup
   await expect(detail).toHaveAttribute("data-state", "connected");
   await expect(detail).toHaveAttribute("data-method", "app");
   await expect(byId(page, IDS.detailHeader)).toContainText("GitHub App");
-  await expect(byId(page, IDS.listMeta)).toHaveText(`connected · ${ACCOUNT} · GitHub App`);
+  await expect(byId(page, IDS.listMeta)).toHaveText("Mason can use it");
   await expect(byId(page, IDS.status)).toContainText("connected");
   await expect(byId(page, IDS.account)).toHaveText(ACCOUNT);
   await expect(byId(page, IDS.appName), "the slug stands in the App row, because Connector carries no App name").toHaveText(APP_SLUG);
@@ -789,14 +790,14 @@ test("AC1, AC2, AC6: Install GitHub App makes one setup call and opens the setup
   await confirm.getByRole("button", { name: "Disconnect" }).click();
   await expect.poll(() => fx.disconnects.length, { message: "the kernel received the disconnect" }).toBe(1);
   await expect(byId(page, IDS.empty)).toBeVisible();
-  await expect(byId(page, IDS.listMeta)).toHaveText("not connected");
+  await expect(byId(page, IDS.listMeta)).toHaveText("Not connected");
 });
 
 /** The refusals the mockup has a view for: each as the `refused` field of a `connector_status` event. */
 const REFUSALS = [
-  { state: "app-expired", reason: "setup_expired", outcome: "expired", title: "Setup timed out", copy: "The setup window closed", meta: "not connected · setup timed out", slug: false },
-  { state: "app-write-scoped", reason: "token_write_scoped", outcome: "write-scoped", title: "The App can write", copy: "GitHub reports that the App you installed can write", meta: "not connected · the App can write", slug: true },
-  { state: "app-failed", reason: "conversion_failed", outcome: "failed", title: "Setup didn't finish", copy: "GitHub didn't finish setting the App up", meta: "not connected · setup did not finish", slug: false },
+  { state: "app-expired", reason: "setup_expired", outcome: "expired", title: "Setup timed out", copy: "The setup window closed", meta: "Not connected · setup timed out", slug: false },
+  { state: "app-write-scoped", reason: "token_write_scoped", outcome: "write-scoped", title: "The App can write", copy: "GitHub reports that the App you installed can write", meta: "Not connected · the App can write", slug: true },
+  { state: "app-failed", reason: "conversion_failed", outcome: "failed", title: "Setup didn't finish", copy: "GitHub didn't finish setting the App up", meta: "Not connected · setup did not finish", slug: false },
 ] as const;
 
 for (const refusal of REFUSALS) {
@@ -849,7 +850,7 @@ test("AC4, AC5, AC9: Cancel and Escape call the cancel route once each and show 
   await expect.poll(() => fx.cancels.length, { message: "the kernel received the cancel" }).toBe(1);
   await expect(setup.getByRole("heading", { level: 2 })).toHaveText("Setup cancelled");
   await expect(setup).toContainText("Nothing was connected, and the setup window is closed.");
-  await expect(byId(page, IDS.listMeta)).toHaveText("not connected · setup cancelled");
+  await expect(byId(page, IDS.listMeta)).toHaveText("Not connected · setup cancelled");
   await screenshots(page, "app-cancelled", testInfo);
 
   // Set up again is a fresh start: a new setup call, a new state in the opened address.
@@ -896,7 +897,7 @@ test("revoked: GitHub no longer accepts the App: the danger band, the last-read 
   await expect(band).toContainText("GitHub no longer accepts this App");
   await expect(band).toHaveAttribute("role", "alert");
   await expect(band).toHaveAttribute("data-tone", "danger");
-  await expect(byId(page, IDS.listMeta)).toHaveText("rejected · GitHub no longer accepts the App");
+  await expect(byId(page, IDS.listMeta)).toHaveText("Needs reconnecting");
   await expect(byId(page, IDS.status)).toContainText("rejected");
   await expect(byId(page, IDS.appAccess)).toContainText("None: GitHub refused the App's key");
   await expect(byId(page, IDS.repos).getByRole("listitem"), "the last-read repos are kept").toHaveText([...APP_REPOS]);
@@ -922,7 +923,7 @@ test("unreachable (App): when the kernel goes away mid-read the last App data st
   // Exactly one red band is on screen: the shell's once the store reads reconnecting, else the screen's own.
   const band = page.locator('[data-testid="kernel-unreachable-band"], [data-testid="integrations-band"]');
   await expect(band).toContainText("Couldn't reach the kernel");
-  await expect(byId(page, IDS.listMeta)).toHaveText("status unknown · kernel unreachable");
+  await expect(byId(page, IDS.listMeta)).toHaveText("Can't check right now");
   await expect(byId(page, IDS.empty)).toHaveCount(0);
   await expect(byId(page, IDS.detail)).toHaveAttribute("data-state", "connected");
   await expect(byId(page, IDS.appName)).toHaveText(APP_SLUG);

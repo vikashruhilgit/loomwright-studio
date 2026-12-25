@@ -12,6 +12,7 @@ import type { CatalogRead } from "../src/automate/question-routing.js";
 import { resetRunFileSweep, wakeManagersOnRunEvents } from "../src/automate/run-events.js";
 import { AUTOMATE_RUN_KEY } from "../src/automate/run-sessions.js";
 import { staleManagerWake } from "../src/automate/stale-run-wake.js";
+import { OWNER_STOP_REASON } from "../src/loomwright/lane-owner-stop.js";
 import { notifyLaneQuestions } from "../src/loomwright/lane-view.js";
 import { lanesRootOf } from "../src/loomwright/lanes.js";
 import type { ScriptRun } from "../src/loomwright/lanes.js";
@@ -291,6 +292,17 @@ describe("a lane's card", () => {
     wakeManagersOnRunEvents(store, at(31), CATALOG);
     expect(wakes(ref())).toHaveLength(2);
     expect(await answerLaneQuestion(store, manager(), lane, CATALOG, deps())).toMatchObject({ ok: true, answered: "lane" });
+  });
+
+  it("D208: on a lane the owner stopped the Manager never answers, so nobody waits and the card says it is theirs", () => {
+    const held = pendingQuestionCards(store).find((c) => c.id === laneCard)!;
+    const project = cardProject(store, held)!;
+    expect(managerMayAnswer(store, held, project, at(5))).toBe(true);
+    const file = join(checkout, ".supervisor", "automate", `${RUN}.L10.hold`);
+    writeFileSync(file, `held | by: owner | since: ${T0.toISOString()} | reason: ${OWNER_STOP_REASON}\n`);
+    expect(managerMayAnswer(store, held, project, at(5))).toBe(false);
+    rmSync(file);
+    expect(managerMayAnswer(store, held, project, at(5))).toBe(true);
   });
 
   it("covers the coordinator's copy of the question, from either card", () => {

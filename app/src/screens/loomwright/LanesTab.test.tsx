@@ -124,18 +124,18 @@ describe("the Lanes page", () => {
       ["● Plan (active)", "active"],
       ["○ Build (pending)", "pending"],
     ]);
-    expect(l1.getByTestId("lanes-tokens").textContent).toBe("1,500 tokens");
+    expect(l1.getByTestId("lanes-tokens").textContent).toBe("1,500");
     expect(l1.getByTestId("lanes-wave").textContent).toBe("Wave 1 (open) PR #40Copy PR link"); // the link, then its Copy control's tooltip
     expect(l1.getByTestId("lanes-branch").textContent).toBe("lw/item-aCopy branch"); // the branch, then its Copy control's tooltip
     expect(within(l1.getByTestId("lanes-pr")).getByRole("link").getAttribute("href")).toBe("https://github.com/o/r/pull/41");
     expect(l1.getByTestId("lanes-ci").textContent).toBe("running");
-    expect(l1.getByTestId("lanes-progress").textContent).toMatch(/Reading the requirement\..*Bash Check the tree/);
+    expect(l1.getByTestId("lanes-progress").textContent).toMatch(/Reading the requirement\..*Ran a command: Check the tree/);
     const l2 = within(blocks[1] as HTMLElement);
     expect(l2.getByTestId("lanes-wave").textContent).toBe("Wave 2, whose PR is not built yet");
-    expect(l2.getByTestId("lanes-ci").textContent).toBe("— (waiting for a CI slot, position 2)");
+    expect(l2.getByTestId("lanes-ci").textContent).toBe("No PR yet (waiting for a CI slot, position 2)");
     expect(l2.getByTestId("lanes-steps-none")).toBeTruthy();
     // A done lane has no Stop.
-    expect(within(blocks[2] as HTMLElement).queryByTestId("lanes-stop")).toBeNull();
+    expect(within(blocks[2] as HTMLElement).queryByTestId("lanes-stop-ask")).toBeNull();
   });
 
   it("an open run with no lane working says so; with one working, one waiting, a finished run or unread states it does not", async () => {
@@ -207,7 +207,7 @@ describe("the Lanes page", () => {
     fireEvent.click(l1.getByTestId("lanes-stop-ask"));
     expect(fake.requestsTo("POST /loomwright/workspaces/:id/lanes/stop")).toHaveLength(0);
     fireEvent.click(l1.getByTestId("lanes-stop-confirm"));
-    await waitFor(() => expect(l1.getByTestId("lanes-stop-said").textContent).toMatch(/L1: it stopped; Loomwright kept its work/));
+    await waitFor(() => expect(l1.getByTestId("lanes-stop-said").textContent).toBe("You stopped L1. Its work is kept."));
     expect(fake.requestsTo("POST /loomwright/workspaces/:id/lanes/stop")).toHaveLength(1);
   });
 
@@ -368,7 +368,7 @@ describe("reading the Lanes page again (2026-12-10)", () => {
     const block = await screen.findByTestId("lanes-lane");
     expect(within(block).getByText("can't be read now")).toBeTruthy();
     expect(within(block).queryByText(/stopped|not on the lane table/)).toBeNull();
-    expect(within(block).queryByTestId("lanes-stop")).toBeNull();
+    expect(within(block).queryByTestId("lanes-stop-ask")).toBeNull();
   });
 
   it("words a stale read: too slow, unreachable, or the kernel's refusal", () => {
@@ -517,7 +517,7 @@ describe("completed lanes collapse to one line (wave 2, 2026-12-10)", () => {
     // The short title carries the item's full path as its tooltip; the open block shows the path itself.
     expect(l1.getByTestId("lanes-title").getAttribute("title")).toBe(".supervisor/requirements/one.md");
     expect(l1.getByRole("button", { name: "Show L1 in full" }).getAttribute("aria-expanded")).toBe("false");
-    for (const hidden of ["lanes-steps", "lanes-steps-none", "lanes-progress", "lanes-tokens", "lanes-tell", "lanes-stop"]) expect(l1.queryByTestId(hidden)).toBeNull();
+    for (const hidden of ["lanes-steps", "lanes-steps-none", "lanes-progress", "lanes-tokens", "lanes-tell", "lanes-stop-ask"]) expect(l1.queryByTestId(hidden)).toBeNull();
     expect(within(blocks[1] as HTMLElement).getByTestId("lanes-pr").textContent).toBe("no PR");
     expect(within(blocks[2] as HTMLElement).getByTestId("lanes-pr").textContent).toBe("PR #13Copy PR link merged");
     // Live, parked and questioned lanes: the full block.
@@ -542,7 +542,7 @@ describe("completed lanes collapse to one line (wave 2, 2026-12-10)", () => {
     const toggle = first().getByRole("button", { name: "Hide L1 in full" });
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
     expect(document.getElementById(toggle.getAttribute("aria-controls") ?? "")).not.toBeNull();
-    expect(first().getByTestId("lanes-tokens").textContent).toBe("1,500 tokens");
+    expect(first().getByTestId("lanes-tokens").textContent).toBe("1,500");
     expect(first().getByTestId("lanes-progress")).toBeTruthy();
     // Other completed lanes stay folded.
     expect(byLaneNumber(screen.getAllByTestId("lanes-lane"))[1]?.getAttribute("data-collapsed")).toBe("true");
@@ -574,7 +574,7 @@ describe("Tell this lane", () => {
     fake.route("GET /loomwright/workspaces/:id/lanes/:run_id", () => ok({ workspace_id: 5, run: page() }));
     render(<LanesTab {...props(fake.bridge, { run: RUN })} />);
     const blocks = byLaneNumber(await screen.findAllByTestId("lanes-lane"));
-    const expected = ["The lane is working; it can be told once it parks.", "The lane is waiting on its own question: answer it, and add your note to the answer."];
+    const expected = ["You can write to it once it pauses.", "Answer its question first."];
     blocks.slice(0, 2).forEach((b, i) => {
       const l = within(b);
       // D116: the box itself stays on (a draft can wait for the lane to park); only Send follows the kernel's tell.
@@ -764,7 +764,7 @@ describe("Tell this lane: a send whose answer never arrived (D116)", () => {
     await waitFor(() => expect(l.getByTestId("lanes-tell").getAttribute("data-tell")).toBe("working"));
     expect(l.queryByTestId("lanes-tell-status")).toBeNull();
     expect(l.queryByRole("alert")).toBeNull();
-    expect(l.getByTestId("lanes-tell-size").textContent).toBe("L19 is working on your note; you can tell it more once it parks.");
+    expect(l.getByTestId("lanes-tell-size").textContent).toBe("L19 is working on your note; you can write to it again once it pauses.");
     expect(box.value).toBe("");
   });
 
@@ -974,13 +974,23 @@ describe("a stalled lane (D123)", () => {
     const block = within(byLaneNumber(await screen.findAllByTestId("lanes-lane"))[0] as HTMLElement);
     expect(block.queryByText("stopped")).toBeNull();
     expect(block.getByText("stalled")).toBeTruthy();
-    expect(block.getByTestId("lanes-stalled").textContent).toContain("nothing is running it now");
-    expect(block.getByTestId("lanes-reason").textContent).toBe(`Loomwright: ${REASON}`);
+    expect(block.getByTestId("lanes-stalled").textContent).toContain("L21 ended before it finished. Its work is kept. Continue picks it up where it left off.");
+    expect(block.getByTestId("lanes-reason").textContent).toBe(`Loomwright says: ${REASON}`);
     fireEvent.click(block.getByTestId("lanes-continue-button"));
     await waitFor(() => expect(block.getByTestId("lanes-continue-said").textContent).toBe("Continuing L21: the run's coordinator was woken and picks it up."));
     expect(fake.requestsTo("POST /loomwright/workspaces/:id/lanes/continue")).toHaveLength(1);
     // Off once it worked: a second click sends nothing.
     expect((block.getByTestId("lanes-continue-button") as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it.each([["started", "L21 is running again."], ["waiting", "L21 starts by itself once this Mac has room for it."]])("D208: says what became of a lane the owner had stopped (%s)", async (outcome, words) => {
+    const fake = fakeBridge();
+    fake.route("GET /loomwright/workspaces/:id/lanes/:run_id", () => ok({ workspace_id: 5, run: page({ lanes: [stalled()] }) }));
+    fake.route("POST /loomwright/workspaces/:id/lanes/continue", () => ok({ ok: true, outcome, lane: "L21" }));
+    render(<LanesTab {...props(fake.bridge, { run: RUN })} />);
+    const block = within(byLaneNumber(await screen.findAllByTestId("lanes-lane"))[0] as HTMLElement);
+    fireEvent.click(block.getByTestId("lanes-continue-button"));
+    await waitFor(() => expect(block.getByTestId("lanes-continue-said").textContent).toBe(words));
   });
 
   it("D156: Continue once with the guard off asks first, sends nothing on Cancel, and relaunches once on the owner's yes", async () => {
@@ -1244,7 +1254,7 @@ describe("a lane whose work finished and that waits only for its close-out (D168
     // The badge already says Loomwright's done: no second "Loomwright: done".
     expect(block.queryByTestId("lanes-lw-state")).toBeNull();
     fireEvent.click(block.getByTestId("lanes-lane-toggle"));
-    expect(block.queryByTestId("lanes-stop")).toBeNull();
+    expect(block.queryByTestId("lanes-stop-ask")).toBeNull();
     expect(block.queryByTestId("lanes-tell")).toBeNull();
   });
 
@@ -1377,7 +1387,7 @@ describe("the lane list's sort and folds (2026-12-23)", () => {
     // An open running lane's row carries its step and Stop.
     const l3 = within(screen.getAllByTestId("lanes-lane")[2] as HTMLElement);
     expect(within(l3.getByTestId("lanes-lane-summary")).getByTestId("lanes-row-step").textContent).toBe("● Plan");
-    expect(within(l3.getByTestId("lanes-lane-summary")).getByTestId("lanes-stop")).toBeTruthy();
+    expect(within(l3.getByTestId("lanes-lane-summary")).getByTestId("lanes-stop-ask")).toBeTruthy();
     expect(l3.getByTestId("lanes-title").textContent).toBe("Drain refuses to heal");
     // The owner folds a running lane.
     fireEvent.click(l3.getByRole("button", { name: "Hide L3 in full" }));
@@ -1414,5 +1424,123 @@ describe("the lane list's sort and folds (2026-12-23)", () => {
     expect(compactCount(101_660_119)).toBe("101.7M");
     expect(compactCount(9_000)).toBe("9,000");
     expect(compactCount(45_000)).toBe("45K");
+  });
+});
+
+// Live 2026-12-25: the owner stopped L35. The question split the lane's head over three lines, the page said "the kernel
+// took too long to answer" in red while the stop worked, then "stalled" with a blue Continue, in the "waiting on you" strip.
+describe("a lane the owner stops", () => {
+  const STOPPED = { state: "stopped", at: "2026-12-25T07:46:12Z", detail: "lane-remove: refused — L35 — metadata not pushed (local_ahead 1); its _lane-run wrapper was sent TERM and ended" } as const;
+  const died = (over: Partial<LaneDetail> = {}): LaneDetail =>
+    lane({ lane: "L35", kernel_state: "stopped", state: "died", reason: "process exited with no result", pr: null, pr_state: null, wave: null, ci: null, tell: "ready", continue: { state: "ready", why: null }, owner_stop: STOPPED, ...over });
+  /** The page with `now()`'s lane, read again on Refresh. */
+  const show = async (now: () => LaneDetail, fake = fakeBridge()) => {
+    fake.route("GET /loomwright/workspaces/:id/lanes/:run_id", () => ok({ workspace_id: 5, run: page({ lanes: [now()] }) }));
+    render(<LanesTab {...props(fake.bridge, { run: RUN })} />);
+    return within(await screen.findByTestId("lanes-lane"));
+  };
+
+  it("asks in a block of its own: the head holds the same things, with Stop off, and Cancel closes it", async () => {
+    const l = await show(() => lane({ lane: "L35" }));
+    const head = l.getByTestId("lanes-lane-summary");
+    const before = head.textContent;
+    fireEvent.click(l.getByTestId("lanes-stop-ask"));
+    const question = l.getByTestId("lanes-stop-question");
+    expect(head.contains(question)).toBe(false);
+    expect(head.textContent).toBe(before);
+    expect((l.getByTestId("lanes-stop-ask") as HTMLButtonElement).disabled).toBe(true);
+    expect(document.activeElement).toBe(question);
+    fireEvent.click(l.getByTestId("lanes-stop-cancel"));
+    expect(l.queryByTestId("lanes-stop-question")).toBeNull();
+    expect((l.getByTestId("lanes-stop-ask") as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("says it is stopping until the answer comes, with nothing red and no Continue, though its process is already gone", async () => {
+    const fake = fakeBridge();
+    let answer: (r: ApiResult<unknown>) => void = () => undefined;
+    fake.route("POST /loomwright/workspaces/:id/lanes/stop", () => new Promise<ApiResult<unknown>>((r) => { answer = r; }));
+    let now = lane({ lane: "L35" });
+    const l = await show(() => now, fake);
+    fireEvent.click(l.getByTestId("lanes-stop-ask"));
+    fireEvent.click(l.getByTestId("lanes-stop-confirm"));
+    expect(l.getByTestId("lanes-stopping").textContent).toBe("Stopping L35. This can take up to 3 minutes. You can leave this page.");
+    expect(l.getByText("stopping")).toBeTruthy();
+    now = died({ owner_stop: null });
+    fireEvent.click(screen.getByTestId("lanes-read-refresh"));
+    await waitFor(() => expect(l.queryByText("You can write to it once it pauses.")).toBeNull());
+    expect(l.queryByTestId("lanes-stalled")).toBeNull();
+    expect(l.queryByTestId("lanes-continue")).toBeNull();
+    expect(l.queryByRole("alert")).toBeNull();
+    expect(l.getByTestId("lanes-tell-status").textContent).toBe("It is stopping.");
+    now = died();
+    await act(async () => answer(ok({ ok: true, outcome: { lane: "L35", outcome: "stopped", detail: STOPPED.detail } })));
+    await waitFor(() => expect(l.getByTestId("lanes-owner-stopped")).toBeTruthy());
+    // One block says it, not two.
+    expect(l.queryByTestId("lanes-stop-said")).toBeNull();
+  });
+
+  it("still says it is stopping when the page is opened again, from the kernel's word alone", async () => {
+    const l = await show(() => died({ owner_stop: { state: "stopping", at: "2026-12-25T07:46:00Z", detail: "" } }));
+    expect(l.getByTestId("lanes-stopping")).toBeTruthy();
+    expect(l.getByText("stopping")).toBeTruthy();
+    expect(l.queryByTestId("lanes-stalled")).toBeNull();
+    expect(screen.queryByTestId("lanes-needs-you")).toBeNull();
+  });
+
+  it("says the owner stopped it, and when; Continue is not the main button, and it is not in the strip that waits on them", async () => {
+    const l = await show(() => died());
+    expect(l.getByText("stopped by you")).toBeTruthy();
+    expect(l.queryByText("stalled")).toBeNull();
+    const said = l.getByTestId("lanes-owner-stopped").textContent ?? "";
+    expect(said).toMatch(/^You stopped L35 at .+\. Its work is kept\. Continue picks it up where it left off\. The run's coordinator may also start it again\./);
+    // Nothing holds this one (`held` absent), so the page never promises that it stays stopped.
+    expect(said).not.toMatch(/stays stopped/i);
+    expect(l.getByTestId("lanes-owner-stopped-detail").textContent).toBe("Its latest notes are not saved to GitHub yet, so Loomwright kept the lane.");
+    expect(l.getByTestId("lanes-continue-button").getAttribute("data-variant")).toBe("secondary");
+    expect(l.queryByTestId("lanes-stop-ask")).toBeNull();
+    expect(screen.queryByTestId("lanes-needs-you")).toBeNull();
+  });
+
+  it("D208: promises that it stays stopped only when it is held, and says so whatever Loomwright reads", async () => {
+    for (const state of ["died", "held_for_load"]) {
+      const l = await show(() => died({ state, owner_stop: { ...STOPPED, held: true } }));
+      expect(l.getByText("stopped by you")).toBeTruthy();
+      const said = l.getByTestId("lanes-owner-stopped").textContent ?? "";
+      expect(said).toMatch(/^You stopped L35 at .+\. It stays stopped until you continue it\. Its work is kept, and Continue picks it up where it left off\./);
+      expect(said).not.toMatch(/start it again/);
+      cleanup();
+    }
+  });
+
+  it("stays where the owner stopped it, above an older lane that works", () => {
+    expect(sortLanes([lane({ lane: "L34" }), died()], "working").map((l) => l.lane)).toEqual(["L35", "L34"]);
+  });
+
+  it("a lane that ended by itself is still stalled, in the strip, with Continue as its main button", async () => {
+    const l = await show(() => died({ owner_stop: null }));
+    expect(l.getByText("stalled")).toBeTruthy();
+    expect(l.getByTestId("lanes-continue-button").getAttribute("data-variant")).toBe("primary");
+    expect(screen.getByTestId("lanes-needs-you-lane").textContent).toContain("stalled: Continue picks it up");
+  });
+
+  it("a stop that did not work says so and offers it again; no answer never reads as a failure", async () => {
+    const fake = fakeBridge();
+    const replies: ApiResult<unknown>[] = [ok({ ok: true, outcome: { lane: "L35", outcome: "term_sent", detail: "its _lane-run wrapper was sent TERM and still runs" } })];
+    fake.route("POST /loomwright/workspaces/:id/lanes/stop", () => replies.shift() ?? timedOut());
+    const l = await show(() => lane({ lane: "L35" }), fake);
+    fireEvent.click(l.getByTestId("lanes-stop-ask"));
+    fireEvent.click(l.getByTestId("lanes-stop-confirm"));
+    await waitFor(() => expect(l.getByRole("alert").textContent).toBe("L35 is still running. It was asked to stop and has not stopped yet."));
+    fireEvent.click(l.getByTestId("lanes-stop-again"));
+    await waitFor(() => expect(l.getByTestId("lanes-stop-said").textContent).toContain("Studio did not hear whether L35 stopped."));
+    expect(l.queryByRole("alert")).toBeNull();
+  });
+
+  it("puts a question before the lane's facts, and its long values in rows of their own", async () => {
+    const l = await show(() => page().lanes[1] as LaneDetail);
+    const at = (id: string): Element => l.getByTestId(id);
+    expect(at("loomwright-lane-question").compareDocumentPosition(at("lanes-started")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(at("lanes-started").closest("dl")?.querySelectorAll("dt").length).toBeLessThanOrEqual(4);
+    expect(at("lanes-item").closest("dl")).not.toBe(at("lanes-started").closest("dl"));
   });
 });
