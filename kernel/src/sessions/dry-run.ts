@@ -4,7 +4,7 @@
 // only for a dry-run session, after the policy and the rail have answered: a
 // dry run only narrows them (invariant 3), it never widens or skips either.
 import type { UsageTotals } from "../budget/types.js";
-import { bashCommandOf, shellWords } from "./policy.js";
+import { EMAIL_READ_TOOLS, bashCommandOf, shellWords } from "./policy.js";
 import type { ToolCallClass, ToolDecision } from "./policy.js";
 import type { WouldDoEntry } from "./types.js";
 
@@ -112,6 +112,7 @@ export function isDryRunReadOnly(toolName: string, toolInput: unknown): boolean 
   return (
     DRY_RUN_READ_ONLY_TOOLS.includes(toolName) ||
     DRY_RUN_GITHUB_READ_TOOLS.includes(toolName) ||
+    EMAIL_READ_TOOLS.includes(toolName) ||
     isDryRunReadOnlyKernelTool(toolName) ||
     isDryRunReadOnlyMcpProxy(toolName)
   );
@@ -157,7 +158,8 @@ export type DryRunVerdict =
  * 1. the policy denies ⇒ `as_real_run`;
  * 2. the rail denies (protected path, merge block, an unreadable or too-large
  *    Bash command) ⇒ `as_real_run`;
- * 3. the rail answers `outward` ⇒ `would_do` with `would: "held"` and the
+ * 3. the rail answers `outward` ⇒ `would_do` with `would: "held"` (`"run"` for
+ *    an `unheld` call, an email draft) and the
  *    rail's `action`, whatever the tool (a read-only program the rail holds,
  *    `cat ~/.claude/settings.json`, is held too). The caller never reaches the
  *    approval path, so no approval is written and no grant consumed;
@@ -169,7 +171,7 @@ export type DryRunVerdict =
  */
 export function classifyDryRunCall(toolName: string, toolInput: unknown, decision: ToolDecision, rail: ToolCallClass): DryRunVerdict {
   if (decision.decision !== "allow" || rail.kind === "deny") return { kind: "as_real_run" };
-  if (rail.kind === "outward") return { kind: "would_do", entry: wouldDoEntry(toolName, toolInput, "held", rail.action) };
+  if (rail.kind === "outward") return { kind: "would_do", entry: wouldDoEntry(toolName, toolInput, rail.unheld === true ? "run" : "held", rail.action) };
   if (isDryRunReadOnly(toolName, toolInput)) return { kind: "allow" };
   return { kind: "would_do", entry: wouldDoEntry(toolName, toolInput, "run", undefined) };
 }

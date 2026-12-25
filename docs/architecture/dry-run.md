@@ -16,6 +16,8 @@ A dry run only **narrows** the session's policy and the fixed rail ([approvals](
 
 **An MCP connector's read-only proxy tools** (`isDryRunReadOnlyMcpProxy`, phase 8 item 22f): any `mcp__kernel__kernel_mcp_r_<kind>_<tool>`, where `<kind>` and `<tool>` are lower-case alphanumeric words joined by single underscores, so a ticket poll's review session can read the ticket it reviews. The kernel fixed the `r_` at connect from the server's `readOnlyHint` ([MCP connectors](mcp-connectors.md#the-mcp_write-rail)), and it is the prefix the rail answers ordinary. A separate whole-name rule, never added to `DRY_RUN_READ_ONLY_TOOLS`: another server's `kernel_mcp_r_` name, a bare `kernel_mcp_r_x` and every `kernel_mcp_w_` name are not read-only. The session lists one only for an agent the owner granted that server tool, and the grant is what puts it in the session's policy ([the grant is the permission](mcp-connectors.md#the-owners-per-tool-grant)).
 
+**The email read tools** (D214): `mcp__kernel__kernel_email_search` and `mcp__kernel__kernel_email_read`. A saved draft is "would do" with `would: "run"`, because a real run doesn't hold it.
+
 Everything else is "would do", for example `Write`, `Edit`, `NotebookEdit`, `WebFetch`, `WebSearch`, `Task`, `kernel_notify`, `kernel_approval_request`, `kernel_schedule_wakeup`, `kernel_request_stop`, and every `*_create`, `*_update`, `*_register`, `*_remove`, `*_disable`, `*_enable` and `*_dry_run` kernel tool. So a dry run never writes through a `kernel_*` tool that changes state.
 
 **Bash commands** (`DRY_RUN_READ_ONLY_BASH`): a command the policy allows whose **first shell word** is exactly one of:

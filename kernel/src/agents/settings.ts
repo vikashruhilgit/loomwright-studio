@@ -134,6 +134,8 @@ export interface ConnectorsObjectGrant {
   readonly jira?: readonly string[];
   readonly clickup?: readonly string[];
   readonly slack?: readonly string[];
+  /** The kernel's email actions (D214), not Google's tool names. */
+  readonly gmail?: readonly string[];
 }
 
 /** What a `connectors` value grants, read. `connectors` lists the kinds (github first, then jira, clickup); `githubWrite` is true only for `github: "write"`. */
@@ -151,7 +153,7 @@ const MAX_GRANTED_TOOL_NAME = 200;
 // eslint-disable-next-line no-control-regex
 const NO_CONTROL_OR_BIDI = /^[^\u0000-\u001f\u007f-\u009f\u2028\u2029\u200e\u200f\u202a-\u202e\u2066-\u2069]+$/;
 
-const GRANT_FORMS = 'an array of connector kinds, or an object with "github" ("read" or "write") and "jira" / "clickup" (each a non-empty array of tool names)';
+const GRANT_FORMS = 'an array of connector kinds, or an object with "github" ("read" or "write") and "jira" / "clickup" / "slack" / "gmail" (each a non-empty array of tool names)';
 
 /** Why `tools` is not a usable list of server tool names, or undefined when it is. */
 function toolListProblem(kind: McpGrantKind, tools: unknown): string | undefined {
@@ -248,7 +250,7 @@ export function mergeConnectorsGrant(current: unknown, change: ConnectorsGrantCh
 function canonicalGrant(level: "read" | "write" | undefined, mcp: McpToolGrantSet): ConnectorsObjectGrant | readonly ["github"] | null {
   const kinds = MCP_GRANT_KINDS.filter((kind) => (mcp[kind]?.length ?? 0) > 0);
   if (kinds.length === 0) return level === undefined ? null : level === "read" ? ["github"] : { github: "write" };
-  const object: { github?: "read" | "write"; jira?: readonly string[]; clickup?: readonly string[]; slack?: readonly string[] } = {};
+  const object: { github?: "read" | "write"; jira?: readonly string[]; clickup?: readonly string[]; slack?: readonly string[]; gmail?: readonly string[] } = {};
   if (level !== undefined) object.github = level;
   for (const kind of kinds) object[kind] = mcp[kind];
   return object;

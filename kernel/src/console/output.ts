@@ -10,6 +10,8 @@
 // terminal. Mechanism only (invariant 1): the caps are fixed bounds, and there
 // is no retention policy beyond them. See docs/architecture/session-output.md.
 //
+// An email's text is never stored (D214, `EMAIL_TEXT_NOT_KEPT`).
+//
 // Type-only imports of the SDK and the store: the `studio` CLI loads this
 // module through the feature registry.
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
@@ -23,6 +25,7 @@ import type {
   ContributedRouteResponse,
   ContributedSubcommand,
 } from "../features/contribution.js";
+import { EMAIL_DRAFT_TOOL } from "../sessions/policy.js";
 import type { Store } from "../store/store.js";
 import type { ConsolePart } from "./types.js";
 
@@ -190,6 +193,14 @@ function isRecordedType(message: SDKMessage): boolean {
   return m.type === "assistant" || m.type === "user" || m.type === "result" || (m.type === "system" && m.subtype === "init");
 }
 
+/** What a row keeps in place of an email's text (D214): emails stay in the mailbox. */
+export const EMAIL_TEXT_NOT_KEPT = "email text not kept";
+/**
+ * A tool result holding email: the wrapper the email tools put around everything they read
+ * (`integrations/email/tools.ts`). Read from the text and not from the call, so a lost call row or a restart keeps nothing.
+ */
+const EMAIL_RESULT = /<untrusted-data source="email:/;
+
 /** The content rows one SDK message maps to, in order. The message is untrusted data: every field is checked. */
 function mapMessage(message: SDKMessage): MappedRow[] {
   const m = message as unknown as Record<string, unknown>;
@@ -207,14 +218,16 @@ function mapMessage(message: SDKMessage): MappedRow[] {
         rows.push({ kind: "assistant_text", payload: { ...cutText(block.text, ASSISTANT_TEXT_CUT) } });
       } else if (m.type === "assistant" && block.type === "tool_use") {
         const name = typeof block.name === "string" ? block.name : "";
-        const { text, cut } = cutText(JSON.stringify(block.input ?? null) ?? "null", TOOL_JSON_CUT);
+        const input = name === EMAIL_DRAFT_TOOL ? { note: EMAIL_TEXT_NOT_KEPT } : (block.input ?? null);
+        const { text, cut } = cutText(JSON.stringify(input) ?? "null", TOOL_JSON_CUT);
         rows.push({
           kind: "tool_call",
           payload: { tool_use_id: typeof block.id === "string" ? block.id : null, name, input_json: text, ...(cut === undefined ? {} : { cut }) },
           call: { tool: name, id: typeof block.id === "string" ? block.id : null },
         });
       } else if (m.type === "user" && block.type === "tool_result") {
-        const { text, cut } = cutText(toolResultText(block.content), TOOL_JSON_CUT);
+        const result = toolResultText(block.content);
+        const { text, cut } = cutText(EMAIL_RESULT.test(result) ? EMAIL_TEXT_NOT_KEPT : result, TOOL_JSON_CUT);
         rows.push({
           kind: "tool_result",
           payload: {

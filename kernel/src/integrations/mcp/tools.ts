@@ -49,8 +49,9 @@ import type { Store } from "../../store/store.js";
 import { MCP_RESULT_MAX_CHARS, McpClientError, callMcpTool } from "./client.js";
 import type { McpHttpOptions } from "./client.js";
 import { readMcpCredential } from "./credential.js";
+import { planEmailActions } from "./gmail.js";
 import { MCP_KINDS, isUsableMcpStatus, mcpRow, storedToolsOf } from "./rows.js";
-import type { McpKind, McpStoredTool } from "./rows.js";
+import type { McpKind, McpRow, McpStoredTool } from "./rows.js";
 import { SLACK_WRITE_TOOLS } from "./slack.js";
 
 /**
@@ -143,9 +144,11 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
  * Plan the proxy tools of `kind` from a server's raw `tools/list` entries
  * (`unknown`: untrusted). Pure: no store, no network. See the file header for
  * the naming rule; the checks run in this order per tool (unnamed, bad schema,
- * too long) and then collisions are found among the survivors.
+ * too long) and then collisions are found among the survivors. Gmail's tools
+ * are never proxied: the kernel's own email actions are planned instead (D214).
  */
 export function planProxyTools(kind: McpKind, raw: readonly unknown[]): McpPlan {
+  if (kind === "gmail") return planEmailActions(raw);
   const counts = { unnamed: 0, too_long: 0, collision: 0, bad_schema: 0 };
   const droppedNames: string[] = [];
   const drop = (reason: keyof McpDropCounts, name: unknown): void => {
@@ -228,6 +231,34 @@ function carriesProto(value: unknown, depth: number): boolean {
   return Object.values(value).some((v) => carriesProto(v, depth + 1));
 }
 
+/**
+ * The connection of `kind` as it is now, for one call: its row, its server and an access token. A refusal otherwise.
+ * Read afresh each time: the connector may have expired, been disconnected or reconnected since the session began.
+ */
+export function signInOf(store: Store, kind: McpKind, keychain: () => KeychainReader, now: Date): { readonly row: McpRow; readonly url: string; readonly accessToken: string } {
+  const row = usableRow(store, kind);
+  let credential;
+  try {
+    credential = readMcpCredential(keychain(), kind);
+  } catch {
+    throw refusal("keychain_failed", `the ${kind} connector's Keychain item could not be read`);
+  }
+  if (credential === undefined) throw refusal("connector_missing", `the ${kind} connector has no stored sign-in; connect it again`);
+  if (credential.expires_at !== undefined && Date.parse(credential.expires_at) <= now.getTime()) {
+    throw refusal("connector_expired", `the ${kind} connector's sign-in has expired; it refreshes on the kernel's next tick, or connect it again`);
+  }
+  return { row, url: row.server_url, accessToken: credential.access_token };
+}
+
+/** The row of `kind` when it is in use, or a refusal. */
+function usableRow(store: Store, kind: McpKind): McpRow & { readonly server_url: string } {
+  const row = mcpRow(store, kind);
+  if (row === undefined || !isUsableMcpStatus(row.status) || row.server_url === null) {
+    throw refusal("connector_missing", `no connected ${kind} connector (status ${row?.status ?? "none"}); connect it first`);
+  }
+  return { ...row, server_url: row.server_url };
+}
+
 /** `arguments_json` as the plain object it must be; a refusal otherwise. */
 function parseArguments(text: string | undefined): Record<string, unknown> {
   if (text === undefined || text.trim() === "") return {};
@@ -280,6 +311,8 @@ export function mcpProxyTools(store: Store, grants: McpToolGrants, deps: McpTool
   const keychain = (): KeychainReader => (reader ??= securityCliKeychain());
 
   for (const kind of MCP_KINDS) {
+    // Email has the kernel's own tools (`../email/tools.ts`), never a server's (D214).
+    if (kind === "gmail") continue;
     const granted = grants[kind];
     if (granted === undefined || granted.length === 0) continue;
     const row = mcpRow(store, kind);
@@ -301,27 +334,13 @@ export function mcpProxyTools(store: Store, grants: McpToolGrants, deps: McpTool
         requiresConnector: kind,
         async handler(args, ctx) {
           const callArgs = parseArguments(args.arguments_json);
-          // The row is read afresh: the connector may have expired, been disconnected or reconnected since the session began.
-          const current = mcpRow(ctx.store, kind);
-          if (current === undefined || !isUsableMcpStatus(current.status) || current.server_url === null) {
-            throw refusal("connector_missing", `no connected ${kind} connector (status ${current?.status ?? "none"}); connect it first`);
-          }
           // The kernel's own stored list decides: the flag and the proxy name are the row's, never the session's.
-          const entry = storedToolsOf(current.granted_tools).find((t) => t.proxy === proxy && t.name === serverName);
+          const entry = storedToolsOf(usableRow(ctx.store, kind).granted_tools).find((t) => t.proxy === proxy && t.name === serverName);
           if (entry === undefined) throw refusal("tool_unavailable", `this ${kind} connector no longer lists that tool; reconnect it`);
-          let credential;
-          try {
-            credential = readMcpCredential(keychain(), kind);
-          } catch {
-            throw refusal("keychain_failed", `the ${kind} connector's Keychain item could not be read`);
-          }
-          if (credential === undefined) throw refusal("connector_missing", `the ${kind} connector has no stored sign-in; connect it again`);
-          if (credential.expires_at !== undefined && Date.parse(credential.expires_at) <= ctx.now().getTime()) {
-            throw refusal("connector_expired", `the ${kind} connector's sign-in has expired; it refreshes on the kernel's next tick, or connect it again`);
-          }
+          const { url, accessToken } = signInOf(ctx.store, kind, keychain, ctx.now());
           let answer;
           try {
-            answer = await callMcpTool(current.server_url, credential.access_token, serverName, callArgs, deps.http);
+            answer = await callMcpTool(url, accessToken, serverName, callArgs, deps.http);
           } catch (err) {
             const code = err instanceof McpClientError ? err.code : "protocol";
             throw refusal(`mcp_${code}`, `the ${kind} MCP server call failed`);
