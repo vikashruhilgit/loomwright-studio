@@ -49,6 +49,7 @@ import type {
   MergeOverlapPolicyResponse,
   MergeOverlapPolicySaveResponse,
   PrOverlapResponse,
+  ManagerAnswersQuery,
   ManagerAnswersResponse,
   WorkspaceLanesResponse,
   PauseResponse,
@@ -173,15 +174,19 @@ export const readQuestionSettings = (api: StudioBridge, id: number): Promise<Rep
 export const saveQuestionSettings = (api: StudioBridge, id: number, body: ProjectQuestionSettingsBody): Promise<Reply<ProjectQuestionSettingsResponse>> =>
   send(api, { method: "PUT", path: "/loomwright/workspaces/:id/manager/questions", params: { id }, body });
 
+/** D206: how long the project's Manager waits after "Help me decide" brings its help (owner route). */
+export const saveHelpHoldMinutes = (api: StudioBridge, id: number, minutes: number): Promise<Reply<ProjectQuestionSettingsResponse>> =>
+  send(api, { method: "PUT", path: "/loomwright/workspaces/:id/manager/help-hold", params: { id }, body: { minutes } });
+
 /** D70: the one Studio-wide "Watch this machine" switch and where it stands. */
 export const readMachineWatch = (api: StudioBridge): Promise<Reply<MachineWatchResponse>> => send(api, { method: "GET", path: "/loomwright/machine-watch" });
 
 /** D70: the owner's switch (owner route): name a watcher, or null for off; naming asks Wright to draft the charter change the owner approves. */
 export const setMachineWatch = (api: StudioBridge, watcher: string | null): Promise<Reply<MachineWatchResponse>> => send(api, { method: "PUT", path: "/loomwright/machine-watch", body: { watcher } });
 
-/** lq3/lq5: every answer the project's Manager gave, newest first. */
-export const readManagerAnswers = (api: StudioBridge, id: number): Promise<Reply<ManagerAnswersResponse>> =>
-  send(api, { method: "GET", path: "/loomwright/workspaces/:id/manager/answers", params: { id } });
+/** lq3/lq5: the answers the project's Manager gave, newest first; `page` (D203) asks for some of them (100 without it). */
+export const readManagerAnswers = (api: StudioBridge, id: number, page?: ManagerAnswersQuery): Promise<Reply<ManagerAnswersResponse>> =>
+  send(api, { method: "GET", path: "/loomwright/workspaces/:id/manager/answers", params: { id }, ...(page === undefined ? {} : { query: { ...page } }) });
 
 /** lq8 (D60): every kernel-started parallel run in this checkout, with its lanes, questions and usage. */
 export const readLanes = (api: StudioBridge, id: number): Promise<Reply<WorkspaceLanesResponse>> =>

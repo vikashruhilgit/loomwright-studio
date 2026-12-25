@@ -182,7 +182,7 @@ export function mcpServerNames(text: string, projects: boolean): string[] {
 }
 
 /** Every credential and billing-routing variable is dropped before a CLI runs, so no probe can send one anywhere. */
-function probeEnv(base: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+export function probeEnv(base: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
   for (const key of ["HOME", "USER", "LOGNAME", "PATH", "TMPDIR", "LANG"]) if (base[key] !== undefined) env[key] = base[key];
   return env;

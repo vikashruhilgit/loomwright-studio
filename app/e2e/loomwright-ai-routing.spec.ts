@@ -131,6 +131,11 @@ async function open(routing: AiRoutingView, hash: string): Promise<Page> {
   return page;
 }
 
+/** Every stage is one closed line at first: open them all, or the named ones. */
+async function openStages(tab: Locator, ids: readonly string[] = ["plan", "build", "self-heal", "pr", "one-off"]): Promise<void> {
+  for (const id of ids) await tab.getByTestId(`loomwright-routing-stage-${id}`).locator("summary").click();
+}
+
 async function shots(page: Page, target: Locator, name: string, testInfo: TestInfo): Promise<void> {
   const dir = process.env.AI_ROUTING_SHOTS;
   if (dir !== undefined) mkdirSync(dir, { recursive: true });
@@ -150,6 +155,11 @@ async function shots(page: Page, target: Locator, name: string, testInfo: TestIn
 test("AI routing: every step by stage, what it runs on and why; read only on an install without the writes", async ({}, testInfo) => {
   const page = await open({ state: "available", status, plugin_version: VERSION, writes: READ_ONLY }, "#/loomwright/1/ai-routing");
   const tab = page.getByTestId("loomwright-ai-routing");
+  // A closed stage still says a step isn't where the project asked.
+  await expect(tab.getByTestId("loomwright-routing-step-drain_fix")).toBeHidden();
+  await expect(tab.getByTestId("loomwright-routing-stage-pr").locator("summary")).toContainText("1 not on the AI you chose");
+  await openStages(tab);
+  await expect(tab.getByTestId("loomwright-routing-step-drain_fix")).toBeVisible();
   await expect(tab.getByTestId("loomwright-routing-step-drain_fix")).toContainText("Uses Claude: Grok isn't allowed to edit code here");
   await expect(tab.getByTestId("loomwright-routing-step-drain_reviewer")).toContainText("Grok · grok-4");
   await expect(tab.getByTestId("loomwright-routing-provider-grok")).toContainText("Installed · 0.9.12");
@@ -163,11 +173,16 @@ test("AI routing: every step by stage, what it runs on and why; read only on an 
 test("AI routing: change a step and a stage; Save says what Loomwright's check sends before it is pressed", async ({}, testInfo) => {
   const page = await open({ state: "available", status, plugin_version: VERSION, writes: WRITABLE }, "#/loomwright/1/ai-routing");
   const tab = page.getByTestId("loomwright-ai-routing");
+  await openStages(tab, ["self-heal"]);
   await tab.getByTestId("loomwright-routing-stage-pick-self-heal").selectOption("grok");
   await tab.getByTestId("loomwright-routing-pick-heal_fix").selectOption("");
   await expect(tab.getByTestId("loomwright-routing-stage-pick-self-heal")).toHaveValue("mixed");
   await expect(tab.getByTestId("loomwright-routing-step-unsaved-refute")).toHaveText("Not saved yet. Now: Claude");
   await expect(tab.getByTestId("loomwright-routing-foot-state")).toHaveText("3 changes not saved yet.");
+  // Closed again, the stage still says it holds changes that aren't saved.
+  await openStages(tab, ["self-heal"]);
+  await expect(tab.getByTestId("loomwright-routing-stage-self-heal").locator("summary")).toContainText("3 not saved");
+  await openStages(tab, ["self-heal"]);
   await expect(tab.getByTestId("loomwright-routing-check-note")).toContainText("about 14,523 tokens");
   await expect(tab.getByTestId("loomwright-routing-allow-cursor")).toBeVisible();
   await expect(tab.getByTestId("loomwright-routing-save")).toBeEnabled();

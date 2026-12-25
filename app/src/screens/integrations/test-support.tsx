@@ -58,7 +58,14 @@ export function appConnector(status: ConnectorStatus = "connected", overrides: P
   return connector(status, { method: "app", app_slug: APP_SLUG, installation_id: APP_INSTALLATION, permissions_source: "reported", expires_at: null, ...overrides });
 }
 
-export function agent(id: string, name: string, connectors: RosterEntry["connectors"]): RosterEntry {
+function grantsOf(connectors: RosterEntry["connectors"], grants: RosterEntry["connector_grants"]): Pick<RosterEntry, "connector_grants"> {
+  if (grants !== undefined) return { connector_grants: grants };
+  if (connectors === undefined || connectors?.some((kind) => kind !== "github") === true) return {};
+  if (connectors === null) return { connector_grants: null };
+  return { connector_grants: connectors.length === 0 ? {} : { github: "read" } };
+}
+
+export function agent(id: string, name: string, connectors: RosterEntry["connectors"], grants?: RosterEntry["connector_grants"]): RosterEntry {
   return {
     id,
     display_name: name,
@@ -73,6 +80,9 @@ export function agent(id: string, name: string, connectors: RosterEntry["connect
     sessions_running: 0,
     sessions_at_once: null,
     ...(connectors === undefined ? {} : { connectors }),
+    // What the kernel sends beside `connectors`: the level, `null` when the settings file does not read. A member with an MCP
+    // kind has its tools there, which only a test can say, so without `grants` the field is missing, as from an older kernel.
+    ...grantsOf(connectors, grants),
   };
 }
 
@@ -165,7 +175,8 @@ export function createKernel(setup: Setup = {}): Kernel {
 /** Render the screen over `kernel` and wait until the first connectors answer is on it. */
 export async function mountScreen(kernel: Kernel): Promise<void> {
   render(<IntegrationsView api={kernel.fake.bridge} registry={kernel.registry} />);
-  await waitFor(() => expect(screen.getByTestId(IDS.listMeta).textContent).not.toBe("checking…"));
+  // With everything known to be not connected, the first-time page stands in for the list.
+  await waitFor(() => expect((screen.queryByTestId(IDS.first) ?? screen.getByTestId(IDS.listMeta)).textContent).not.toBe("Checking…"));
 }
 
 export async function startScreen(setup: Setup = {}): Promise<Kernel> {

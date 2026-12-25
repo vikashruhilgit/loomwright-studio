@@ -7,7 +7,7 @@ import { baseWakeRef } from "./question-blocks.js";
 import type { Store } from "../store/store.js";
 import { readActiveRunState } from "./retired-runs.js";
 import { laneTwinOf } from "./lane-twin.js";
-import { cardHold, laneQuestionHold, ownerHoldText } from "../approvals/hold.js";
+import { cardHold, holdText, laneQuestionHold } from "../approvals/hold.js";
 import { laterRunSessionOf, queuedRunLaunchOf, runLaunchOf } from "./run-sessions.js";
 
 /** The `source_ref` prefix of a run's park or finish wake (`lw-manager-run:<workspace>:<run_id>:paused:<reason>` / `…:done`). */
@@ -143,7 +143,7 @@ export function staleManagerWake(store: Store, ref: string | null): string | und
     if (status !== "pending") return `stale_wake: approval ${card[2] as string} is ${status}`;
     // D90: held by the owner after the wake was queued.
     const holder = card[1] === "question" ? cardHold(store, Number(card[2])) : undefined;
-    if (holder !== undefined) return `stale_wake: ${ownerHoldText(holder)}`;
+    if (holder !== undefined) return `stale_wake: ${holdText(store, holder)}`;
     // A coordinator's copy of a lane's question (`./lane-twin.ts`): the lane's own wake covers it.
     const twin = card[1] === "question" ? laneTwinOf(store, Number(card[2])) : undefined;
     return twin === undefined ? undefined : `stale_wake: approval ${card[2] as string} re-asks lane ${twin.lane}'s question ${twin.toolUseId}, which its own wake covers`;
@@ -153,7 +153,7 @@ export function staleManagerWake(store: Store, ref: string | null): string | und
     const why = laneQuestionSettled(store, Number(lane[1]), lane[2] as string, lane[3] as string);
     if (why !== undefined) return `stale_wake: lane ${lane[2] as string}'s question is no longer pending: ${why}`;
     const holder = laneQuestionHold(store, Number(lane[1]), lane[2] as string, lane[3] as string);
-    return holder === undefined ? undefined : `stale_wake: ${ownerHoldText(holder)}`;
+    return holder === undefined ? undefined : `stale_wake: ${holdText(store, holder)}`;
   }
   // D169: an advise wake whose card was decided, or already advised, starts none.
   if (sourceRef.startsWith("lw-manager-advise:")) {

@@ -10,7 +10,6 @@
 // child. The pasted token is not in this file at all: it never leaves
 // `ConnectSheet.tsx`'s submit handler and the one call in `actions.ts`.
 import type {
-  AgentDetailResponse,
   ApiError,
   ApiResult,
   Connector,
@@ -25,7 +24,7 @@ import type {
   RosterEntry,
   UnreachedRepo,
 } from "../../api/contract";
-import { acceptedSettings, githubGranted, isRecord, isWright, MCP_KIND_LABELS, mcpToolsHeld, orderRoster, outcomeOf } from "../team/model";
+import { githubGranted, isRecord, MCP_KIND_LABELS, orderRoster, outcomeOf } from "../team/model";
 
 /** The ids the unit tests and the e2e spec target; the screen sets no other test id. */
 export const INTEGRATIONS_TEST_IDS = {
@@ -56,11 +55,17 @@ export const INTEGRATIONS_TEST_IDS = {
   refresh: "integrations-refresh",
   appManage: "integrations-app-manage",
   appInstallOther: "integrations-app-install-other",
-  policyRefresh: "integrations-policy-refresh",
-  policyReadAt: "integrations-policy-read-at",
-  agents: "integrations-agents",
-  agentCard: "integrations-agent",
-  agentsNote: "integrations-agents-note",
+  // D205: GitHub's pane: who can use it, and who approves a merge.
+  say: "integrations-say",
+  levels: "integrations-levels",
+  levelRow: "integrations-level-row",
+  levelChoice: "integrations-level",
+  levelKey: "integrations-level-key",
+  levelFailed: "integrations-level-failed",
+  levelRetry: "integrations-level-retry",
+  details: "integrations-details",
+  policyEditor: "integrations-policy-editor",
+  policyHeld: "integrations-policy-held",
   sheet: "integrations-sheet",
   sheetToken: "integrations-token",
   sheetDeclare: "integrations-sheet-declare",
@@ -91,20 +96,20 @@ export const INTEGRATIONS_TEST_IDS = {
   appInstallation: "integrations-app-installation",
   appKey: "integrations-app-key",
   appAccess: "integrations-app-access",
-  appChecked: "integrations-app-checked",
   appSessionScope: "integrations-app-session-scope",
   appSetUpAgain: "integrations-app-set-up-again",
   appConfirm: "integrations-app-confirm",
   appConfirmInstalled: "integrations-app-confirm-installed",
   appConfirmApps: "integrations-app-confirm-apps",
   // Phase 8: the list rows beside GitHub's, the Jira / ClickUp pane, the App upgrade and the repo policy card.
-  rowPolicy: "integrations-row-policy",
   rowJira: "integrations-row-jira",
   rowClickup: "integrations-row-clickup",
   rowSlack: "integrations-row-slack",
   // D77 build 3: the messaging gateway's Telegram row and pane.
   rowTelegram: "integrations-row-telegram",
   telegram: "integrations-telegram",
+  telegramStart: "integrations-telegram-start",
+  telegramDetails: "integrations-telegram-details",
   telegramError: "integrations-telegram-error",
   telegramNotice: "integrations-telegram-notice",
   telegramBotfather: "integrations-telegram-botfather",
@@ -138,21 +143,28 @@ export const INTEGRATIONS_TEST_IDS = {
   mcpDisconnectConfirm: "integrations-mcp-disconnect-confirm",
   mcpNotice: "integrations-mcp-notice",
   mcpWorkspace: "integrations-mcp-workspace",
-  mcpTools: "integrations-mcp-tools",
-  mcpTool: "integrations-mcp-tool",
-  mcpToolCell: "integrations-mcp-tool-cell",
-  mcpTeam: "integrations-mcp-team",
+  // D205: the first-time page and the tick boxes.
+  first: "integrations-first",
+  firstConnect: "integrations-first-connect",
+  mcpSay: "integrations-mcp-say",
+  mcpSees: "integrations-mcp-sees",
+  mcpTicks: "integrations-mcp-ticks",
+  mcpTick: "integrations-mcp-tick",
+  mcpPerson: "integrations-mcp-person",
+  mcpTickFailed: "integrations-mcp-tick-failed",
+  mcpTickRetry: "integrations-mcp-tick-retry",
+  mcpPartly: "integrations-mcp-partly",
+  mcpPlainUnavailable: "integrations-mcp-plain-unavailable",
+  mcpOther: "integrations-mcp-other",
+  mcpDetails: "integrations-mcp-details",
   upgrade: "integrations-upgrade",
   upgradeAccept: "integrations-upgrade-accept",
   upgradeAddress: "integrations-upgrade-address",
   upgradeCheck: "integrations-upgrade-check",
   upgradeError: "integrations-upgrade-error",
-  upgradeScope: "integrations-upgrade-scope",
   upgradeNeeds: "integrations-upgrade-needs",
   appExtra: "integrations-app-extra",
   appExtraLink: "integrations-app-extra-link",
-  policy: "integrations-policy",
-  policyEmpty: "integrations-policy-empty",
   emptyLeftApp: "integrations-empty-left-app",
   appRename: "integrations-app-rename",
   reach: "integrations-reach",
@@ -171,7 +183,6 @@ export const INTEGRATIONS_TEST_IDS = {
   reconnectError: "integrations-reconnect-error",
   reconnectInstall: "integrations-reconnect-install",
   policyError: "integrations-policy-error",
-  policyChip: "integrations-policy-chip",
   policyCard: "integrations-policy-card",
   policyDetected: "integrations-policy-detected",
   policyRedetect: "integrations-policy-redetect",
@@ -194,7 +205,6 @@ export const INTEGRATIONS_TEST_IDS = {
   policyCurrent: "integrations-policy-current",
   policyChange: "integrations-policy-change",
   policyNotice: "integrations-policy-notice",
-  policyStatus: "integrations-policy-status",
 } as const;
 
 // ---- One call's answer ------------------------------------------------------------------------
@@ -360,19 +370,17 @@ export interface ExpiryView {
   readonly date: string;
   /** "88 days left", "expired 2 days ago"; `undefined` with no expiry. */
   readonly left: string | undefined;
-  readonly badge: "renew soon" | "expired" | undefined;
 }
 
-/** The Expires line for a token state. */
-export function expiryOf(expiresAt: string | null, state: DesignedState, now: Date): ExpiryView {
+/** When a token ends. */
+export function expiryOf(expiresAt: string | null, now: Date): ExpiryView {
   const at = dateOf(expiresAt);
-  const badge = state === "expiring" ? "renew soon" : state === "expired" ? "expired" : undefined;
-  if (at === undefined) return { date: "No expiry", left: undefined, badge };
+  if (at === undefined) return { date: "No expiry", left: undefined };
   const date = `${at.getUTCDate()} ${MONTHS[at.getUTCMonth()] ?? ""} ${at.getUTCFullYear()}`;
   const ms = at.getTime() - now.getTime();
-  if (ms > 0) return { date, left: `${plural(Math.ceil(ms / DAY_MS), "day", "days")} left`, badge };
+  if (ms > 0) return { date, left: `${plural(Math.ceil(ms / DAY_MS), "day", "days")} left` };
   const ago = Math.floor(-ms / DAY_MS);
-  return { date, left: ago === 0 ? "expired today" : `expired ${plural(ago, "day", "days")} ago`, badge };
+  return { date, left: ago === 0 ? "expired today" : `expired ${plural(ago, "day", "days")} ago` };
 }
 
 /** "today 14:02" for a time on `now`'s day, else "24 Oct 09:12" (local time); "never" with no time. */
@@ -388,23 +396,61 @@ export function whenText(iso: string | null, now: Date): string {
 
 export type RowDot = "ok" | "waiting" | "danger" | "idle" | "working" | "none";
 
-/** The list row's dot and words for each designed state (the mockup's `rowMeta`). */
-export function rowMeta(view: IntegrationsView, connecting: boolean, now: Date): { readonly dot: RowDot; readonly text: string } {
-  if (connecting) return { dot: "working", text: "connecting · checking the token with GitHub" };
-  if (view.phase === "loading") return { dot: "idle", text: "checking…" };
-  if (view.phase === "unreachable") return { dot: "none", text: "status unknown · kernel unreachable" };
+export interface RowMeta {
+  readonly dot: RowDot;
+  readonly text: string;
+}
+
+/** The kernel (or the read) can't say how things stand. */
+export const CANT_CHECK = "Can't check right now";
+
+/** How many agents can use a connected service: `users` of `total`, or `undefined` while the team can't be read. */
+export interface UseCount {
+  readonly users: readonly RosterEntry[];
+  readonly total: number;
+  /** Some agent's ticks could not be read, so "nobody" can't be said. */
+  readonly unsure: boolean;
+}
+
+/** A connected service's row: who can use it. */
+function whoMeta(use: UseCount | undefined): RowMeta {
+  if (use === undefined || (use.users.length === 0 && use.unsure)) return { dot: "ok", text: "Connected" };
+  const [only] = use.users;
+  if (only === undefined) return { dot: "waiting", text: "Nobody can use it yet" };
+  return { dot: "ok", text: use.users.length === 1 ? `${only.display_name} can use it` : `${use.users.length} of ${use.total} can use it` };
+}
+
+/** "Wright", "Wright and Mason", "Wright, Mason and Pim"; past three people, "5 of your 9 agents". */
+export function peopleText(users: readonly RosterEntry[], total: number): string {
+  if (users.length > 3) return `${users.length} of your ${total} agents`;
+  const names = users.map((agent) => agent.display_name);
+  return names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1] ?? ""}`;
+}
+
+/** GitHub's list row: who can use it, or the one thing wrong. */
+export function rowMeta(view: IntegrationsView, connecting: boolean, now: Date, use: UseCount | undefined): RowMeta {
+  if (connecting) return { dot: "working", text: "Checking the token with GitHub" };
+  if (view.phase === "loading") return { dot: "idle", text: CHECKING };
+  if (view.phase === "unreachable") return { dot: "none", text: CANT_CHECK };
   const { row } = view;
   if (view.state === "none") {
-    if (view.phase === "error") return { dot: "none", text: "status unknown" };
-    return { dot: "idle", text: view.refused ? "not connected · the last token was refused" : "not connected" };
+    if (view.phase === "error") return { dot: "none", text: CANT_CHECK };
+    return { dot: "idle", text: view.refused ? "Not connected · the last token was refused" : "Not connected" };
   }
-  const who = row?.account_login ? ` · ${row.account_login}` : "";
-  if (view.state === "revoked") return { dot: "danger", text: "rejected · GitHub no longer accepts the App" };
-  if (row?.status === "needs_permissions") return { dot: "waiting", text: `needs new permissions${who}${isAppRow(row) ? " · GitHub App" : ""}` };
-  if (view.state === "connected") return { dot: "ok", text: `connected${who}${isAppRow(row) ? " · GitHub App" : ""}` };
-  if (view.state === "expired") return { dot: "danger", text: `expired${who}` };
+  if (view.state === "revoked" || view.state === "expired") return { dot: "danger", text: "Needs reconnecting" };
+  if (row?.status === "needs_permissions") return { dot: "waiting", text: "Needs new permissions" };
+  if (view.state === "connected") return whoMeta(use);
   const days = daysLeft(row?.expires_at ?? null, now);
-  return { dot: "waiting", text: `${days === undefined ? "expiring" : `expiring in ${plural(Math.max(days, 0), "day", "days")}`}${who}` };
+  return { dot: "waiting", text: days === undefined ? "Sign-in ends soon" : `Sign-in ends in ${plural(Math.max(days, 0), "day", "days")}` };
+}
+
+/** The words of a row whose first answer has not landed. */
+export const CHECKING = "Checking…";
+
+/** The agents the roster says can use GitHub. */
+export function githubUse(roster: readonly RosterEntry[] | undefined): UseCount | undefined {
+  if (roster === undefined) return undefined;
+  return { users: grantedAgents(roster), total: roster.length, unsure: roster.some((agent) => holdsGithub(agent) === undefined) };
 }
 
 // ---- Permissions ---------------------------------------------------------------------------------
@@ -479,22 +525,16 @@ export function refusalOf(reply: Exclude<Reply<unknown>, { readonly kind: "ok" }
 
 // ---- Agents ------------------------------------------------------------------------------------------
 
-/** The agents the roster says hold GitHub (`githubGranted(agent) === true`), Wright first; an unreported grant is not a grant. */
+/** Whether the agent holds GitHub, by the level its pane shows; a kernel that sends no level still names the kind in `connectors`. `undefined` is unknown, never none. */
+function holdsGithub(agent: RosterEntry): boolean | undefined {
+  const grants = agent.connector_grants;
+  if (grants === undefined) return githubGranted(agent);
+  return grants === null ? undefined : (grants.github ?? "none") !== "none";
+}
+
+/** The agents the roster says hold GitHub, Wright first; an unreported grant is not a grant. */
 export function grantedAgents(roster: readonly RosterEntry[]): RosterEntry[] {
-  return orderRoster(roster).filter((agent) => githubGranted(agent) === true);
-}
-
-/** The agents the roster says hold no GitHub; one whose grant the roster did not report is in neither list. */
-export function ungrantedAgents(roster: readonly RosterEntry[]): RosterEntry[] {
-  return orderRoster(roster).filter((agent) => githubGranted(agent) === false);
-}
-
-/** "Mason and Pim don't have it." / "Mason doesn't have it." / `undefined` when every reported agent holds it. */
-export function ungrantedNote(roster: readonly RosterEntry[]): string | undefined {
-  const names = ungrantedAgents(roster).map((a) => a.display_name);
-  if (names.length === 0) return undefined;
-  const list = names.length === 1 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1] ?? ""}`;
-  return `${list} ${names.length === 1 ? "doesn't" : "don't"} have it.`;
+  return orderRoster(roster).filter((agent) => holdsGithub(agent) === true);
 }
 
 // ---- Phase 8: Jira and ClickUp (MCP) ----------------------------------------------------------------
@@ -503,21 +543,29 @@ export function ungrantedNote(roster: readonly RosterEntry[]): string | undefine
 // server's or the kernel's text: untrusted, rendered as a React text child.
 
 /** The MCP kinds the screen lists, in the order of the mockup's list. */
-export const MCP_KINDS: readonly McpConnectionKind[] = Object.freeze(["jira", "clickup", "slack"] as const);
+export const MCP_KINDS: readonly McpConnectionKind[] = Object.freeze(["slack", "clickup", "jira"] as const);
 
 export interface McpVendor {
   /** The connector's name in the list and the headings. */
   readonly name: string;
   /** Who runs the hosted server the owner approves Studio at. */
   readonly vendor: string;
+  /** The name of the app the owner allows on the vendor's page: Slack's app is the owner's own (D205), the trackers register as Studio. */
+  readonly app: string;
+  /** What Studio does with it, for the first-time page and the pane before connecting. */
+  readonly gives: string;
+  /** How far "everything your account can see" goes there. */
+  readonly sees: string;
   /** What stays the owner's to do at the vendor after a disconnect (`cnDialog`'s disconnect view). */
   readonly revoke: string;
 }
 
+const GIVES_TICKETS = "Read your tickets, and update them when you say yes.";
+
 export const MCP_VENDORS: Readonly<Record<McpConnectionKind, McpVendor>> = Object.freeze({
-  jira: { name: MCP_KIND_LABELS.jira, vendor: "Atlassian", revoke: "Remove “Loomwright Studio” from the apps connected to your Atlassian account" },
-  clickup: { name: MCP_KIND_LABELS.clickup, vendor: "ClickUp", revoke: "Remove “Loomwright Studio” from the apps connected to your ClickUp account" },
-  slack: { name: MCP_KIND_LABELS.slack, vendor: "Slack", revoke: "Remove the “Wright” app from your Slack workspace (Settings → Manage apps), or delete it at api.slack.com/apps" },
+  jira: { name: MCP_KIND_LABELS.jira, vendor: "Atlassian", app: "Loomwright Studio", gives: GIVES_TICKETS, sees: "restricted projects included", revoke: "Remove “Loomwright Studio” from the apps connected to your Atlassian account" },
+  clickup: { name: MCP_KIND_LABELS.clickup, vendor: "ClickUp", app: "Loomwright Studio", gives: GIVES_TICKETS, sees: "private lists included", revoke: "Remove “Loomwright Studio” from the apps connected to your ClickUp account" },
+  slack: { name: MCP_KIND_LABELS.slack, vendor: "Slack", app: "LW Studio", gives: "Read and search messages for you, and post when you say yes.", sees: "private channels and direct messages included", revoke: "Remove the “LW Studio” app from your Slack workspace (Settings → Manage apps), or delete it at api.slack.com/apps" },
 });
 
 /** The Keychain item an MCP kind's tokens live in (`docs/architecture/mcp-connectors.md`); named here, never read. */
@@ -544,15 +592,15 @@ export function mcpStateOf(row: McpConnection | undefined): McpState {
   return "none";
 }
 
-/** The list row's dot and words for an MCP kind (the mockup's `lstat`). */
-export function mcpRowMeta(row: McpConnection | undefined, view: Pick<IntegrationsView, "phase">, connecting: boolean, hasData: boolean): { readonly dot: RowDot; readonly text: string } {
-  if (connecting) return { dot: "working", text: "connecting · waiting for you" };
-  if (view.phase === "unreachable") return { dot: "none", text: "status unknown · kernel unreachable" };
-  if (!hasData) return view.phase === "loading" ? { dot: "idle", text: "checking…" } : { dot: "none", text: "status unknown" };
+/** The list row's dot and words for an MCP kind: who can use it, or the one thing wrong. */
+export function mcpRowMeta(row: McpConnection | undefined, view: Pick<IntegrationsView, "phase">, connecting: boolean, hasData: boolean, roster: readonly RosterEntry[] | undefined, kind: McpConnectionKind): RowMeta {
+  if (connecting) return { dot: "working", text: "Waiting for you in the browser" };
+  if (view.phase === "unreachable") return { dot: "none", text: CANT_CHECK };
+  if (!hasData) return view.phase === "loading" ? { dot: "idle", text: CHECKING } : { dot: "none", text: CANT_CHECK };
   const state = mcpStateOf(row);
-  if (state === "connected") return { dot: "ok", text: row?.server_url ? `connected · ${row.server_url}` : "connected" };
-  if (state === "expired") return { dot: "danger", text: "expired" };
-  return { dot: "idle", text: "not connected" };
+  if (state === "connected") return whoMeta(mcpUse(roster, kind, row));
+  if (state === "expired") return { dot: "danger", text: "Needs reconnecting" };
+  return { dot: "idle", text: "Not connected" };
 }
 
 // ---- A connect's refusal ----
@@ -630,35 +678,31 @@ export function mcpRefusalCopy(kind: McpConnectionKind, refusal: McpRefusal): Mc
   }
 }
 
-// ---- The tools and who holds each ----
-
-export type ToolCell = "granted" | "not_granted" | "unknown";
-
-/** The crew members whose roster entry says they hold `kind` at all, or who are unreported: the ones whose detail is read. */
-export function needsToolRead(agent: RosterEntry, kind: McpConnectionKind): boolean {
-  if (isWright(agent)) return false;
-  const held = agent.connectors;
-  return held === undefined || held === null || held.includes(kind);
-}
+// ---- Who holds what (D205) ----
 
 /**
- * One cell of the tools table. A roster that says the agent does not hold the kind is "not granted" for every tool; Wright
- * has no detail route, so with the kind held its per-tool grant is unknown, never "not granted".
+ * The tools of `kind` the roster says `agent` holds: `[]` for none, `undefined` (unknown, never none) when its settings
+ * file does not read, or the kernel sent no `connector_grants`.
  */
-export function toolCell(agent: RosterEntry, kind: McpConnectionKind, tool: string, details: ReadonlyMap<string, AgentDetailResponse>): ToolCell {
-  const held = agent.connectors;
-  if (held !== undefined && held !== null && !held.includes(kind)) return "not_granted";
-  if (isWright(agent)) return "unknown";
-  const detail = details.get(agent.id);
-  const tools = detail === undefined ? undefined : mcpToolsHeld(acceptedSettings(detail), kind);
-  if (tools === undefined) return "unknown";
-  return tools.includes(tool) ? "granted" : "not_granted";
+export function mcpHeldBy(agent: RosterEntry, kind: McpConnectionKind): readonly string[] | undefined {
+  const grants = agent.connector_grants;
+  if (grants === undefined || grants === null) return undefined;
+  return grants[kind] ?? [];
+}
+
+/** The agents that hold at least one tool the connection lists, Wright first. A tool the server dropped gives nobody anything. */
+export function mcpUse(roster: readonly RosterEntry[] | undefined, kind: McpConnectionKind, row: McpConnection | undefined): UseCount | undefined {
+  if (roster === undefined) return undefined;
+  const listed = row?.granted_tools ?? [];
+  const crew = orderRoster(roster);
+  return {
+    users: crew.filter((agent) => mcpHeldBy(agent, kind)?.some((tool) => listed.includes(tool)) === true),
+    total: crew.length,
+    unsure: crew.some((agent) => mcpHeldBy(agent, kind) === undefined),
+  };
 }
 
 // ---- Phase 8: the GitHub App upgrade ----------------------------------------------------------------
-
-/** The permissions a session's token is cut down to (`SESSION_TOKEN_PERMISSIONS`, D39): the mockup's `SESSION_PERMS`. */
-export const SESSION_TOKEN_PERMISSIONS: readonly string[] = Object.freeze(["Pull requests", "Contents", "Issues", "Checks"]);
 
 /** What Studio needs the App to hold (`GITHUB_APP_PERMISSIONS`, D185): a copy of the kernel's list, pinned to it by `model.test.ts`. */
 export const APP_PERMISSIONS_NEEDED: Readonly<Record<string, "read" | "write">> = Object.freeze({
@@ -700,21 +744,21 @@ export interface PolicyPreset {
   readonly blurb: string;
 }
 
-/** The mockup's `POLN` and `POLD`: the three presets, which are the three kinds the kernel closes in code. */
+/** Who approves a merge: the three rules, which are the three kinds the kernel closes in code. */
 export const POLICY_PRESETS: readonly PolicyPreset[] = Object.freeze([
-  { kind: "solo", label: "Solo", blurb: "Nobody is asked. When CI is green and Loomwright's review passes, Loomwright's gate merges the PR. Studio and the kernel merge nothing." },
-  { kind: "studio_approval", label: "Approve in Studio", blurb: "Each PR parks until you allow it in Approvals. Then Loomwright's gate merges it when its own checks pass." },
-  { kind: "reviews", label: "N GitHub reviews", blurb: "The PR waits for N approving reviews on GitHub, with CI green and Loomwright's review passed. Then Loomwright's gate merges it." },
+  { kind: "solo", label: "Merges by itself once the checks pass", blurb: "Nobody is asked. The checks and Loomwright's review must both pass." },
+  { kind: "studio_approval", label: "Waits for you in Approvals", blurb: "You allow each merge in Studio. The checks and Loomwright's review must still pass." },
+  { kind: "reviews", label: "Waits for reviews on GitHub", blurb: "Merges after the number of people you choose approve it on GitHub and the checks pass." },
 ]);
 
 export function policyLabel(kind: RepoPolicyKind): string {
   return POLICY_PRESETS.find((preset) => preset.kind === kind)?.label ?? kind;
 }
 
-/** "Solo", "Approve in Studio", "2 GitHub reviews". */
+/** The rule in one line: "Waits for you in Approvals", "Waits for 2 reviews on GitHub". */
 export function policyWords(kind: RepoPolicyKind, required: number | null): string {
   if (kind !== "reviews") return policyLabel(kind);
-  return required === null ? "GitHub reviews" : `${required} GitHub ${required === 1 ? "review" : "reviews"}`;
+  return required === null ? policyLabel(kind) : `Waits for ${plural(required, "review", "reviews")} on GitHub`;
 }
 
 /** A whole number from 1 to 999: the mockup's `nOk`. */
@@ -825,22 +869,11 @@ export const BILLING_PLANS_URL = "https://github.com/settings/billing/plans";
 
 /** What the read of `GET /repos/policy` holds: the last good list, and why the latest read failed. */
 export interface PolicyRead {
-  /** `idle`: not read yet (the pane has not been opened); `loading`: the first read is out. */
+  /** `idle`: not read yet (GitHub's pane has not been shown with a connection); `loading`: the first read is out. */
   readonly phase: "idle" | "loading" | "ready" | "error";
   readonly repos: readonly RepoPolicy[];
   /** D176: each saved workspace's repo the GitHub App does not reach (the kernel's `unreached`); absent until read. */
   readonly unreached?: readonly UnreachedRepo[];
   /** The latest read failed: the list stays, with this beside it. */
   readonly error: string | undefined;
-}
-
-/** The "Repo policy" list row's dot and words (the mockup's `lstat`). */
-export function policyRowMeta(read: PolicyRead, offline: boolean): { readonly dot: RowDot; readonly text: string } {
-  if (read.phase === "idle") return { dot: "idle", text: "open to read the repos" };
-  if (read.phase === "loading") return { dot: "idle", text: "checking…" };
-  if (read.phase === "error" && read.repos.length === 0) return { dot: "none", text: "status unknown" };
-  if (offline) return { dot: "none", text: "status unknown · kernel unreachable" };
-  if (read.repos.length === 0) return { dot: "idle", text: "no repos reached yet" };
-  const set = read.repos.filter((repo) => repo.kind !== null).length;
-  return set === read.repos.length ? { dot: "ok", text: "all repos set" } : { dot: "waiting", text: `${set} of ${read.repos.length} repos set` };
 }

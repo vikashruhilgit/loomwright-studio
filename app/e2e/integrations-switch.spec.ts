@@ -26,7 +26,7 @@ import type { ElectronApplication, Locator, Page, TestInfo } from "@playwright/t
 import { launchApp } from "./electron-harness";
 import { startFixtureKernel } from "./fixture-kernel";
 import type { FixtureKernel } from "./fixture-kernel";
-import { ACCOUNT, APP_INSTALLATION, APP_REPOS, APP_SLUG, RAW_REFUSAL_MESSAGE, REPOS, TOKEN, integrationsFixture } from "./fixtures/integrations";
+import { ACCOUNT, APP_INSTALLATION, APP_REPOS, APP_SLUG, RAW_REFUSAL_MESSAGE, REPOS, TOKEN, integrationsFixture, leaveFirstPage } from "./fixtures/integrations";
 import type { IntegrationsFixture, IntegrationsFixtureOptions } from "./fixtures/integrations";
 
 const EVIDENCE_DIR = fileURLToPath(new URL("../../docs/evidence/phase-7-polish/integrations/", import.meta.url));
@@ -44,7 +44,6 @@ const IDS = {
   appAccess: "integrations-app-access",
   appAgain: "integrations-app-again",
   appCancel: "integrations-app-cancel",
-  appChecked: "integrations-app-checked",
   appClose: "integrations-app-close",
   appInstallation: "integrations-app-installation",
   appLink: "integrations-app-link",
@@ -58,6 +57,8 @@ const IDS = {
   appStep2: "integrations-app-step-2",
   band: "integrations-band",
   detail: "integrations-detail",
+  details: "integrations-details",
+  policyCard: "integrations-policy-card",
   detailHeader: "integrations-detail-header",
   disconnect: "integrations-disconnect",
   empty: "integrations-empty",
@@ -108,6 +109,7 @@ async function open(fx: IntegrationsFixture): Promise<Page> {
     window.location.hash = "#/integrations";
   });
   await expect(page.getByTestId(IDS.screen)).toBeVisible();
+  if (fx.startsEmpty) await leaveFirstPage(page);
   return page;
 }
 
@@ -214,10 +216,20 @@ async function countPointer(page: Page): Promise<() => Promise<number>> {
 }
 
 const byId = (page: Page, id: string): Locator => page.getByTestId(id);
+
+/** Opens the pane's Details (the account, the sign-in, the permissions and the token's own buttons are folded away). */
+async function openDetails(page: Page): Promise<void> {
+  const details = byId(page, IDS.details);
+  if ((await details.getAttribute("open")) === null) await details.locator(":scope > summary").click();
+  await expect(details).toHaveAttribute("open", "");
+}
+/** The repos of the list, in order (each line also says who approves a merge there). */
+const repoLines = (page: Page): Locator => byId(page, IDS.policyCard).locator("b.integrations-repo-name");
 const reads = (): number => fixture?.requests.filter((r) => r.method === "GET" && r.path === "/connectors").length ?? 0;
 
 /** The token detail on a fixture with a token in `state`, and the Switch button pressed; resolves once the dialog is on step 1 and its URL was opened. */
 async function startSwitch(page: Page): Promise<Locator> {
+  await openDetails(page);
   const button = byId(page, IDS.switchToApp);
   await button.focus();
   await button.click();
@@ -236,7 +248,8 @@ async function expectTokenKept(page: Page, fx: IntegrationsFixture, what: string
   await expect(detail).not.toHaveAttribute("data-method", "app");
   await expect(byId(page, IDS.account)).toHaveText(ACCOUNT);
   await expect(detail).toContainText("loomwright-studio-github");
-  await expect(byId(page, IDS.repos).getByRole("listitem")).toHaveText([...REPOS]);
+  await expect(repoLines(page)).toHaveText([...REPOS]);
+  await openDetails(page);
   await expect(byId(page, IDS.replace)).toBeVisible();
   await expect(byId(page, IDS.disconnect)).toBeVisible();
 }
@@ -247,12 +260,13 @@ test("AC1, AC3, AC6: Switch to GitHub App opens the dialog over the token with o
   const home = page.url();
   const detail = byId(page, IDS.detail);
   await expect(detail).toHaveAttribute("data-state", "connected");
-  await expect(byId(page, IDS.listMeta)).toHaveText(`connected · ${ACCOUNT}`);
+  await expect(byId(page, IDS.listMeta)).toHaveText("Mason can use it");
+  await openDetails(page);
   const button = byId(page, IDS.switchToApp);
   await expect(button).toBeVisible();
   await expect(button).toBeEnabled();
   await expect(button).toHaveText("Switch to GitHub App");
-  await expect(byId(page, IDS.detailHeader).getByRole("button")).toHaveText(["Replace token", "Switch to GitHub App", "Disconnect"]);
+  await expect(byId(page, IDS.details).getByRole("button")).toHaveText(["Replace token", "Switch to GitHub App"]);
   await screenshots(page, "integrations-token", testInfo);
 
   // AC1: one setup call, the returned setup_url through the channel, the window stays put, and nothing is disconnected.
@@ -272,7 +286,7 @@ test("AC1, AC3, AC6: Switch to GitHub App opens the dialog over the token with o
   await expect(byId(page, IDS.appStep2)).toContainText("next");
   await expect(byId(page, IDS.appStatus)).toHaveText("Setting up the GitHub App. Waiting for you on GitHub: step 1 of 2, Create. GitHub stays connected through the token.");
   // While the dialog runs the row reads the token's words, and the detail keeps the token's data.
-  await expect(byId(page, IDS.listMeta)).toHaveText(`connected · ${ACCOUNT} · token · setting up the App`);
+  await expect(byId(page, IDS.listMeta)).toHaveText("Setting up the App · the token still works");
   await expect(detail).toHaveAttribute("data-state", "connected");
   await expect(byId(page, IDS.account)).toHaveText(ACCOUNT);
   await expect(detail).toContainText("loomwright-studio-github");
@@ -304,7 +318,7 @@ test("AC1, AC3, AC6: Switch to GitHub App opens the dialog over the token with o
   await expect(byId(page, IDS.appStep2)).toContainText("Step 2 of 2 · Pick the repos and install it");
   await expect(byId(page, IDS.appStep2)).toContainText("waiting for you");
   await expect(byId(page, IDS.appStatus)).toHaveText("Step 2 of 2, Install. GitHub stays connected through the token.");
-  await expect(byId(page, IDS.listMeta)).toHaveText(`connected · ${ACCOUNT} · token · setting up the App`);
+  await expect(byId(page, IDS.listMeta)).toHaveText("Setting up the App · the token still works");
   await expect.poll(reads, { message: "the event made the screen read GET /connectors again" }).toBeGreaterThan(readsBefore);
   await settle(page);
   await expect(detail, "the row is still a token").not.toHaveAttribute("data-method", "app");
@@ -319,14 +333,13 @@ test("AC1, AC3, AC6: Switch to GitHub App opens the dialog over the token with o
   await expect(setup).toHaveCount(0);
   await expect(detail).toHaveAttribute("data-state", "connected");
   await expect(detail).toHaveAttribute("data-method", "app");
-  await expect(byId(page, IDS.detailHeader)).toContainText("GitHub App");
-  await expect(byId(page, IDS.listMeta)).toHaveText(`connected · ${ACCOUNT} · GitHub App`);
+  await openDetails(page);
+  await expect(byId(page, IDS.listMeta)).toHaveText("Mason can use it");
   await expect(byId(page, IDS.appName)).toHaveText(APP_SLUG);
   await expect(byId(page, IDS.appInstallation)).toHaveText(String(APP_INSTALLATION));
-  await expect(byId(page, IDS.appAccess)).toContainText("renews automatically");
-  await expect(byId(page, IDS.appChecked)).toHaveText("As GitHub reports them for this App.");
-  await expect(byId(page, IDS.reposHeading)).toHaveText(`Repos chosen at install · ${APP_REPOS.length}`);
-  await expect(byId(page, IDS.repos).getByRole("listitem")).toHaveText([...APP_REPOS]);
+  await expect(byId(page, IDS.appAccess)).toContainText("Renews by itself.");
+  await expect(repoLines(page)).toHaveCount(APP_REPOS.length);
+  await expect(repoLines(page)).toHaveText([...APP_REPOS]);
   await expect(byId(page, IDS.switchToApp), "an App has no Switch").toHaveCount(0);
   await expect(byId(page, IDS.replace), "an App has no Replace token").toHaveCount(0);
   await expect(detail, "the token item is gone: no Keychain row for it").not.toContainText("loomwright-studio-github");
@@ -365,13 +378,13 @@ test("AC2: Cancel, Escape and the backdrop each make one cancel call and say Git
     await expect(setup).not.toContainText("Nothing was connected");
     await expect(byId(page, IDS.appStatus)).toHaveText("Setup cancelled. GitHub is still connected through your token.");
     await expect(byId(page, IDS.appPasteToken)).toHaveCount(0);
-    await expect(byId(page, IDS.listMeta)).toHaveText(`connected · ${ACCOUNT} · token`);
-    await expect(byId(page, IDS.listMeta)).not.toContainText("not connected");
+    await expect(byId(page, IDS.listMeta)).toHaveText("Mason can use it");
+    await expect(byId(page, IDS.listMeta)).not.toContainText("Not connected");
     await expectTokenKept(page, fx, name);
     await byId(page, IDS.appClose).click();
     await expect(setup).toHaveCount(0);
     await expect(byId(page, IDS.switchToApp), `${name}: focus is back on the button that opened the dialog`).toBeFocused();
-    await expect(byId(page, IDS.listMeta)).toHaveText(`connected · ${ACCOUNT}`);
+    await expect(byId(page, IDS.listMeta)).toHaveText("Mason can use it");
   }
   expect(fx.setups, "one setup call for each switch").toHaveLength(3);
   expect(fx.cancels, "one cancel call for each").toHaveLength(3);
@@ -403,7 +416,7 @@ test("AC2: every failure (install_failed, token_write_scoped, setup_expired and 
     await expect(byId(page, IDS.appPasteToken), "no Paste a token instead over a token").toHaveCount(0);
     await expect(byId(page, IDS.appClose)).toBeVisible();
     await expect(byId(page, IDS.appAgain)).toBeVisible();
-    await expect(byId(page, IDS.listMeta)).toHaveText(`connected · ${ACCOUNT} · token`);
+    await expect(byId(page, IDS.listMeta)).toHaveText("Mason can use it");
     expect(await whereIn(page, [RAW_REFUSAL_MESSAGE]), "the kernel's own message is nowhere in the page").toEqual([]);
     if (refusal.reason === "token_write_scoped") await expect(outcome).toContainText("Contents: write → set to Read-only");
     await expect.poll(reads, { message: "the screen read the connectors after the refusal" }).toBeGreaterThan(readsBefore);
@@ -416,7 +429,7 @@ test("AC2: every failure (install_failed, token_write_scoped, setup_expired and 
       await expect(setup).toHaveAttribute("data-phase", "create");
       await expect(setup.getByRole("heading", { level: 2 })).toHaveText("Switch GitHub to the GitHub App");
       await expect.poll(() => fx.setups.length).toBe(index * 2 + 2);
-      await expect(byId(page, IDS.listMeta)).toHaveText(`connected · ${ACCOUNT} · token · setting up the App`);
+      await expect(byId(page, IDS.listMeta)).toHaveText("Setting up the App · the token still works");
       await byId(page, IDS.appCancel).click();
       await expect(setup).toHaveAttribute("data-phase", "cancelled");
       await byId(page, IDS.appClose).click();
@@ -434,6 +447,7 @@ test("AC2: a setup the kernel refuses (the route's own refusal) is the same view
   const page = await opening;
   fx.refuseSetup("install_failed");
   const before = (await openedUrls()).length;
+  await openDetails(page);
   await byId(page, IDS.switchToApp).click();
   const setup = byId(page, IDS.appSetup);
   await expect(setup).toHaveAttribute("data-phase", "failed");
@@ -442,7 +456,7 @@ test("AC2: a setup the kernel refuses (the route's own refusal) is the same view
   await expect(byId(page, IDS.appPasteToken)).toHaveCount(0);
   expect((await openedUrls()).length, "a refused setup opens nothing").toBe(before);
   expect(await whereIn(page, [RAW_REFUSAL_MESSAGE])).toEqual([]);
-  await expect(byId(page, IDS.listMeta)).toHaveText(`expiring in 8 days · ${ACCOUNT} · token`);
+  await expect(byId(page, IDS.listMeta)).toHaveText("Sign-in ends in 8 days");
   expect(fx.disconnects).toEqual([]);
   expect(fx.cancels, "nothing was open, so nothing is cancelled").toEqual([]);
   await byId(page, IDS.appClose).click();
@@ -451,8 +465,8 @@ test("AC2: a setup the kernel refuses (the route's own refusal) is the same view
 
 test("AC1: an expiring and an expired token can switch too, with the token's own state in the row words", async () => {
   for (const [state, words] of [
-    ["expiring", `expiring in 8 days · ${ACCOUNT} · token · setting up the App`],
-    ["expired", `expired · ${ACCOUNT} · token · setting up the App`],
+    ["expiring", "Setting up the App · the token still works"],
+    ["expired", "Setting up the App · the token still works"],
   ] as const) {
     const { fx, page: opening } = launchWith({ connector: state });
     const page = await opening;
@@ -480,7 +494,7 @@ test("AC4: with the kernel unreachable the band shows, the token's last data sta
   const band = page.locator('[data-testid="kernel-unreachable-band"], [data-testid="integrations-band"]');
   await expect(band).toBeVisible();
   await expect(band).toContainText("Couldn't reach the kernel");
-  await expect(byId(page, IDS.listMeta)).toHaveText("status unknown · kernel unreachable");
+  await expect(byId(page, IDS.listMeta)).toHaveText("Can't check right now");
   await expect(byId(page, IDS.empty)).toHaveCount(0);
   await expect(byId(page, IDS.detail)).toHaveAttribute("data-state", "connected");
   await expect(byId(page, IDS.account)).toHaveText(ACCOUNT);
@@ -489,26 +503,25 @@ test("AC4: with the kernel unreachable the band shows, the token's last data sta
     await expect(byId(page, id)).toBeDisabled();
     await expect(byId(page, id)).toHaveAttribute("title", "Needs the kernel");
   }
+  await openDetails(page);
   await byId(page, IDS.switchToApp).click({ force: true });
   await expect(byId(page, IDS.appSetup)).toHaveCount(0);
   expect(fx.setups, "a disabled Switch makes no setup call").toEqual([]);
   await screenshots(page, "integrations-unreachable", testInfo);
 });
 
-test("AC5: by keyboard alone Switch is reached by Tab between Replace token and Disconnect, opens the dialog, which traps focus and returns it to Switch on Close", async () => {
+test("AC5: by keyboard alone Switch is reached by Tab after Replace token under Details, opens the dialog, which traps focus and returns it to Switch on Close", async () => {
   const { fx, page: opening } = launchWith({ connector: "connected" });
   const page = await opening;
   const kb = page.keyboard;
   const pointer = await countPointer(page);
   const setup = byId(page, IDS.appSetup);
 
-  // Tab order in the detail header: Replace token, Switch to GitHub App, Disconnect.
+  // Details opens with Enter; in it, Replace token, then Switch to GitHub App.
+  await tabTo(page, byId(page, IDS.details).locator(":scope > summary"), "Details");
+  await kb.press("Enter");
   await tabTo(page, byId(page, IDS.replace), "Replace token");
   await kb.press("Tab");
-  await expect(byId(page, IDS.switchToApp)).toBeFocused();
-  await kb.press("Tab");
-  await expect(byId(page, IDS.disconnect)).toBeFocused();
-  await kb.press("Shift+Tab");
   await expect(byId(page, IDS.switchToApp)).toBeFocused();
 
   // Enter opens the dialog with "Open GitHub again" focused, and Tab stays inside it.
@@ -555,6 +568,7 @@ test("AC5: by keyboard alone Switch is reached by Tab between Replace token and 
 test("AC7: the Switch button, the dialog, each step and each outcome carry names, the live region states each step, and nothing in the token is on the page", async () => {
   const { fx, page: opening } = launchWith({ connector: "connected" });
   const page = await opening;
+  await openDetails(page);
   await expect(page.getByRole("button", { name: "Switch to GitHub App" })).toBeVisible();
   await byId(page, IDS.switchToApp).click();
   const setup = byId(page, IDS.appSetup);

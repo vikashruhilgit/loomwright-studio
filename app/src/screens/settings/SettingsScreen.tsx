@@ -1,6 +1,6 @@
 // Settings (phase 7 item 08), built to the approved mockup (`docs/design/mockups/gui-v2.html`,
-// `settingsScreen`): the auth provider read-only with its health and the terminal commands
-// that change it (`./AuthSection.tsx`), the kernel's data location, notifier and Loomwright
+// `settingsScreen`): the AI providers page (`./AiProviders.tsx`, D201: who pays for each AI, with Claude's account inside
+// Claude's row), the kernel's data location, notifier and Loomwright
 // install, and the app's own preferences (launch at login, notifications, theme). Phase 8 item 17c adds Threads
 // (`./ThreadsSection.tsx`, `docs/design/mockups/chat-threads.html`): each agent's size hint, read-only. Phase 8 item 18c
 // adds Workspaces below it (`./WorkspacesSection.tsx`, `docs/design/mockups/charter-card.html`): the kernel's saved repo
@@ -26,7 +26,7 @@
 // "needs approval" or refused state is said as it is. The theme is applied by the main process
 // (`nativeTheme.themeSource`), so the tokens re-theme at once with no reload.
 //
-// There is no sign-in control and no secret field on this screen (invariants 6 and 7). The only inputs are Away's two
+// There is no sign-in control on this screen (invariants 6 and 7). The inputs are the API key field (D42) and Away's two
 // whole-number fields, shown once the owner turns it on.
 // Keys. Everything is reachable by Tab, Enter and Space; the ⌘K commands call the same handlers.
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
@@ -38,10 +38,9 @@ import { useHomeDir } from "../../shell/useHomeDir";
 import { useLiveStore } from "../../store/react";
 import { failureDetail } from "../schedules/model";
 import { useFeedRefetch } from "../schedules/useSchedule";
-import { AuthSection, CommandsSection, KernelSection } from "./AuthSection";
+import { AiProvidersPane } from "./AiProviders";
+import { KernelSection } from "./AuthSection";
 import { AwaySection } from "./AwaySection";
-import { ProviderChoice } from "./ProviderChoice";
-import { RunsProviderChoice } from "./RunsProviderChoice";
 import { SETTINGS_OWNER, settingsCommands } from "./commands";
 import {
   LOGIN_DESCRIPTION,
@@ -60,7 +59,7 @@ import { WorkspacesSection } from "./WorkspacesSection";
 import "./settings.css";
 
 const SETTINGS_PANES = [
-  ["account", "Account"],
+  ["ai-providers", "AI providers"],
   ["mac", "This Mac"],
   ["kernel", "Kernel"],
   ["threads", "Threads"],
@@ -70,10 +69,10 @@ const SETTINGS_PANES = [
 
 type SettingsPane = (typeof SETTINGS_PANES)[number][0];
 
-/** `#/settings/account` selects that pane. A bare `#/settings` opens Account. */
+/** `#/settings/<pane>` selects that pane. A bare `#/settings`, and the old `#/settings/account`, open AI providers (D201). */
 export function settingsPaneFromHash(hash: string): SettingsPane {
-  const id = /^#\/settings\/(account|mac|kernel|threads|workspaces|away)(?:$|[/?#])/.exec(hash)?.[1];
-  return SETTINGS_PANES.some((pane) => pane[0] === id) ? (id as SettingsPane) : "account";
+  const id = /^#\/settings\/(ai-providers|mac|kernel|threads|workspaces|away)(?:$|[/?#])/.exec(hash)?.[1];
+  return SETTINGS_PANES.some((pane) => pane[0] === id) ? (id as SettingsPane) : "ai-providers";
 }
 
 function useSettingsPane(): { readonly pane: SettingsPane; readonly choose: (id: SettingsPane) => void } {
@@ -169,7 +168,7 @@ export function SettingsScreen({ api, registry = commandRegistry }: SettingsScre
       <div className="settings-fail" role="alert" data-testid={IDS.error}>
         <div className="settings-fail-head">
           <WarnGlyph />
-          <h3 className="settings-title">Couldn't load the auth provider</h3>
+          <h3 className="settings-title">Couldn't load how Claude is paid for</h3>
         </div>
         <p>{failed.kind === "refused" ? `The kernel answered, but the settings request failed (${failed.status}). Nothing on this screen was changed.` : "The kernel did not answer the settings request. Nothing on this screen was changed."}</p>
         <div className="settings-fail-detail settings-mono" data-testid={IDS.errorDetail}>
@@ -186,10 +185,10 @@ export function SettingsScreen({ api, registry = commandRegistry }: SettingsScre
     placeholder = (
       <div className="settings-unknown" data-testid={IDS.unknown}>
         <h3 className="settings-title">Status unknown</h3>
-        <p>Studio can't tell how the auth provider is until the kernel answers.</p>
+        <p>Studio can't tell how Claude is paid for until the kernel answers.</p>
       </div>
     );
-  } else placeholder = <Skeleton testId={IDS.loading} what="the auth provider" rows={2} />;
+  } else placeholder = <Skeleton testId={IDS.loading} what="how Claude is paid for" rows={2} />;
 
   const showKernelSection = view !== undefined;
   const showKernelSkeleton = view === undefined && failed === undefined && !(latest?.kind === "unreachable" || (latest === undefined && connectionDown));
@@ -220,14 +219,8 @@ export function SettingsScreen({ api, registry = commandRegistry }: SettingsScre
         ))}
       </nav>
       <div className="settings-pad">
-        <div hidden={!show("account")}>
-            <AuthSection view={view} placeholder={placeholder} now={now} offline={offline} choice={view === undefined ? null : (
-                <>
-                  <ProviderChoice api={api} view={view} offline={offline} onChanged={refetch} />
-                  <RunsProviderChoice api={api} view={view} offline={offline} onChanged={refetch} />
-                </>
-              )} />
-            {failed !== undefined && view === undefined ? null : <CommandsSection view={view} />}
+        <div hidden={!show("ai-providers")}>
+          <AiProvidersPane api={api} view={view} placeholder={placeholder} now={now} offline={offline} active={show("ai-providers")} onChanged={refetch} />
         </div>
         <div hidden={!show("kernel")}>
         {showKernelSection ? (

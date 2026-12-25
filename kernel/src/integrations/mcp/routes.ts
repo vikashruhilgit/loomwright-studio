@@ -3,7 +3,7 @@
 //
 //   POST /connectors/mcp/:kind/connect          open the one connect window: {authorize_url, expires_at}; the app opens `authorize_url` in the system browser
 //   POST /connectors/mcp/:kind/connect/cancel   close it: {cancelled}
-//   POST /connectors/mcp/:kind/disconnect       delete the Keychain item, the row reads `disconnected`: {connector}
+//   POST /connectors/mcp/:kind/disconnect       delete the Keychain item, the row reads `disconnected`, every agent's grant of the kind is removed (D205): {connector, grants}
 //
 // `:kind` is `jira`, `clickup` or `slack`; anything else (GitHub has its own routes) is
 // 404 `unknown_kind`. None takes a body. The browser's return does not come
@@ -25,8 +25,9 @@
 // the connector's types: never the Agent SDK, the session manager or
 // `kernel.ts` (`kernel/test/feature-seams.test.ts` pins the registry's module graph).
 import type { ContributedRoute, ContributedRouteRequest, ContributedRouteResponse } from "../../features/contribution.js";
+import { clearConnectorGrants } from "../../agents/settings-write.js";
 import type { McpErrorCode, McpFailure, McpConnector } from "./connector.js";
-import { isMcpKind } from "./rows.js";
+import { isMcpKind, mcpRow } from "./rows.js";
 import type { McpKind, McpRow } from "./rows.js";
 
 /** The HTTP status each failure answers. */
@@ -134,9 +135,11 @@ export function mcpRoutes(connector: McpConnector): readonly ContributedRoute[] 
           const kind = kindOf(req);
           if (typeof kind !== "string") return kind;
           if (!objectOrAbsent(req.body)) return { status: 400, body: { error: "invalid_body", message: "disconnect takes no body" } };
+          // D205: the ticks go first, so a crash between the two leaves a connection nobody can use, never old ticks waiting for the next connect.
+          const grants = mcpRow(req.store, kind) === undefined ? undefined : clearConnectorGrants(req, kind);
           const outcome = await connector.disconnect(req.store, kind, req.now);
           if (!outcome.ok) return failed(outcome);
-          return { status: 200, body: { connector: connectorShape(outcome.row, req.now().toISOString()) } };
+          return { status: 200, body: { connector: connectorShape(outcome.row, req.now().toISOString()), ...(grants === undefined ? {} : { grants }) } };
         }),
     },
   ] satisfies ContributedRoute[]);

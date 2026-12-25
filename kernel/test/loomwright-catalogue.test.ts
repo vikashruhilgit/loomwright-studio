@@ -415,6 +415,20 @@ function route(method: string, path: string): (r: ContributedRouteRequest) => Pr
 }
 
 describe("GET /loomwright/workspaces/:id and GET /loomwright/overview carry the projection", () => {
+  it("D203: the Manager's answers take a page size and a start, and refuse anything else in words", async () => {
+    register();
+    const id = saveRow(checkout(join(tmp, "answers")));
+    const read = (query: Record<string, string>) => route("GET", "/loomwright/workspaces/:id/manager/answers")({ ...req({ id: String(id) }), query });
+    for (const n of [1, 2, 3]) store.prepare("INSERT INTO events (at, kind, payload_json) VALUES (?, 'run_question_answered', ?)").run(T0.toISOString(), JSON.stringify({ workspace_id: id, answer: `a${n}` }));
+    const all = await read({});
+    expect(all).toMatchObject({ status: 200, body: { workspace_id: id, total: 3, handed: 0, suggestions: [] } });
+    const rows = (all.body as { answers: { id: number }[] }).answers;
+    expect(rows).toHaveLength(3);
+    expect((await read({ limit: "1", before: String(rows[0]?.id) })).body).toMatchObject({ total: 3, answers: [{ id: rows[1]?.id }] });
+    const wrong: Record<string, string>[] = [{ limit: "0" }, { limit: "101" }, { limit: "x" }, { before: "0" }, { before: "-3" }, { before: "1e9" }];
+    for (const query of wrong) expect(await read(query), JSON.stringify(query)).toMatchObject({ status: 400, body: { error: "invalid_input" } });
+  });
+
   it("the workspace read adds actions (the catalogue) and running; each overview row adds running and no actions", async () => {
     register({ readRunState: () => LIVE });
     const ws = checkout(join(tmp, "widgets"));
@@ -487,8 +501,8 @@ describe("GET /loomwright/workspaces/:id and GET /loomwright/overview carry the 
     await route("GET", "/loomwright/workspaces/:id")(req({ id: String(id) }));
     await route("GET", "/loomwright/overview")(req({}));
     expect(writeCounts()).toEqual(before);
-    expect(LOOMWRIGHT_COCKPIT_ROUTES).toHaveLength(67);
-    expect(LOOMWRIGHT_COCKPIT_ROUTES.slice(-55)).toEqual([
+    expect(LOOMWRIGHT_COCKPIT_ROUTES).toHaveLength(68);
+    expect(LOOMWRIGHT_COCKPIT_ROUTES.slice(-56)).toEqual([
       { method: "GET", path: "/loomwright/workspaces/:id/automate-runs" },
       { method: "GET", path: "/loomwright/workspaces/:id/automate-runs/:run_id" },
       { method: "GET", path: "/loomwright/workspaces/:id/automate-runs/:run_id/metrics" },
@@ -497,6 +511,7 @@ describe("GET /loomwright/workspaces/:id and GET /loomwright/overview carry the 
       { method: "POST", path: "/loomwright/workspaces/:id/manager/offer" },
       { method: "GET", path: "/loomwright/workspaces/:id/manager/questions" },
       { method: "PUT", path: "/loomwright/workspaces/:id/manager/questions" },
+      { method: "PUT", path: "/loomwright/workspaces/:id/manager/help-hold" },
       { method: "GET", path: "/loomwright/workspaces/:id/manager/answers" },
       { method: "GET", path: "/loomwright/machine-watch" },
       { method: "PUT", path: "/loomwright/machine-watch" },

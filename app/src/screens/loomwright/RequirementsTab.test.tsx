@@ -559,11 +559,11 @@ describe("drafts into requirements (D195)", () => {
   }
 
   it("closes the drafts a published requirement names, and only those, saying what stays", async () => {
-    const fake = convo([draft(1, { became: `${R}/new.md` }), draft(2, { state: "unpublished", became: `${R}/new.md`, problem: "closed here, but not published: push rejected" }), draft(3), draft(4, { state: "closed", became: `${R}/new.md` })]);
+    const fake = convo([draft(1, { became: `${R}/new.md` }), draft(2, { state: "unpublished", became: `${R}/new.md`, problem: "closed here, but not published: the push was rejected" }), draft(3), draft(4, { state: "closed", became: `${R}/new.md` })]);
     mount(fake, { thread: "1" });
     const section = await screen.findByTestId("lw-req-thread-drafts");
     const rows = within(section).getAllByTestId("lw-req-thread-draft").map((r) => r.textContent);
-    expect(rows).toEqual(["Draft 1Covered by new.mdTo close", "Draft 2Became new.mdClosed here, but not published: push rejectedNot published", "Draft 3Still a draft", "Draft 4Became new.mdClosed"]);
+    expect(rows).toEqual(["Draft 1Covered by new.mdTo close", "Draft 2Became new.mdClosed here, but not published: the push was rejectedNot published", "Draft 3Still a draft", "Draft 4Became new.mdClosed"]);
     expect(section.textContent).toContain("The other one stays a draft.");
     const press = screen.getByTestId("lw-req-close-drafts");
     expect(press.textContent).toContain("Close 2 drafts");

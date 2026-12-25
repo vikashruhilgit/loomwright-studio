@@ -98,7 +98,7 @@ function env(verdict: (path: string) => Verdict = () => "pushed", over: Partial<
   const contract = resolveCockpitContract({ plugin_version: "18.3.0", commands: Object.keys(PINNED_COCKPIT_CONTRACTS["18.3.0"]!.commands).map((name) => ({ name })) });
   const line = (path: string, v: Verdict): string => {
     if (v === "off") return "meta-publish: skipped — branch mode off: requirement files stay in this checkout\n";
-    if (v === "FAILED") return "meta-publish: FAILED — rejected (attempt 1/5) — re-fetching; push rejected; retry: bash /x/meta-sync.sh push\n";
+    if (v === "FAILED") return "meta-publish: FAILED — rejected (attempt 1/5) — re-fetching and recomputing; push_failed — rejected 5 times; nothing forced, meta-base untouched; retry: bash /x/meta-sync.sh push\n";
     publish({ [path]: readFileSync(join(checkout, path), "utf8") });
     return `meta-publish: pushed ${META} abc1234 (1 path(s))\n`;
   };
@@ -230,7 +230,7 @@ describe("closing the drafts a published requirement covers", () => {
     };
     await press();
     expect(states(e, id)).toEqual([
-      [A, "unpublished", NEW, "closed here, but not published: push rejected"],
+      [A, "unpublished", NEW, "closed here, but not published: the push was rejected"],
       [B, "open", NEW, "refused — the loomwright-meta pull failed (no network); nothing written"],
     ]);
     network = true;

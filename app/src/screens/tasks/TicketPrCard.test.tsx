@@ -442,7 +442,7 @@ describe("the card as drawn", () => {
     expect(screen.getByTestId("ticket-approvals").querySelector(".badge")?.getAttribute("data-tone")).toBe("parked");
     const note = screen.getByTestId("ticket-policy-note");
     expect(note.textContent).toContain("Set this repo's merge policy to move it on.");
-    fireEvent.click(within(note).getByRole("button", { name: "Open repo policy" }));
+    fireEvent.click(within(note).getByRole("button", { name: "Choose in Integrations" }));
     expect(window.location.hash).toBe("#/integrations");
   });
 

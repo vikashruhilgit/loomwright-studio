@@ -81,12 +81,14 @@ import { settleWatchdogCards, watchLanes, watchdogReleased } from "./lane-watchd
 import { stepLoopHold } from "../sessions/step-loop.js";
 import { settleStallCards, watchRunStall } from "./run-stall.js";
 import { watchRunRefill } from "./run-refill.js";
+import { watchUpdateWake } from "./update-wake.js";
 import { recoveryKeyOf, recoveryOf } from "./coordinator-recovery.js";
 import { openRunStepsOf } from "../sessions/run-steps.js";
 import { RUN_LOGIN_BLOCK, runLoginHold } from "../sessions/run-login.js";
 import { requestWake } from "./wake-supervisor.js";
 import { recheckRunCards } from "../sessions/step-loop.js";
 import { LANE_STOP_EVENT, LANE_WATCH_MS, openLaneRuns } from "./lane-watch.js";
+import { LANE_OWNER_STOPPED_STATE, withOwnerStop } from "./lane-owner-stop.js";
 import type { LaneRunRow } from "./lane-watch.js";
 import { NOT_MISTAKE_DENY_REASONS } from "../brain/studio-view.js";
 import { isSlotHold } from "../automate/lane-slots.js";
@@ -131,8 +133,8 @@ export const LANE_WORKING_STATES: readonly string[] = Object.freeze(["created", 
  * and is never a stuck wait (D87).
  */
 export const LANE_SLOT_HELD_STATE = "held_for_slot";
-/** Lane states the coordinator itself drives: no wake (`lane-wait`'s quiet set, 18.11.4), and D119's slot hold. */
-export const LANE_QUIET_STATES: readonly string[] = Object.freeze(["awaiting_merge", "awaiting_go", "done", "removed", "abandoned", LANE_SLOT_HELD_STATE]);
+/** Lane states the coordinator itself drives: no wake (`lane-wait`'s quiet set, 18.11.4), D119's slot hold, and a lane the owner stopped. */
+export const LANE_QUIET_STATES: readonly string[] = Object.freeze(["awaiting_merge", "awaiting_go", "done", "removed", "abandoned", LANE_SLOT_HELD_STATE, LANE_OWNER_STOPPED_STATE]);
 /** The owner's lane question: relayed by Studio's lane answer, never a wake. */
 export const LANE_QUESTION_STATE = "awaiting_input";
 
@@ -162,6 +164,8 @@ export interface WakeDoc {
   readonly wave_mode?: string | null;
   /** `lanes`: the wave's own lanes (`status-read.sh` `waves[].lanes`); empty when Loomwright did not list them. */
   readonly waves: readonly { readonly pr: string; readonly state: string | null; readonly lanes: readonly string[] }[];
+  /** D209: the lanes Loomwright holds (`hold`), so it refuses to start them; absent when none. */
+  readonly held_lanes?: readonly string[];
 }
 
 const oneLine = (v: unknown, max: number): string | null => {
@@ -182,14 +186,17 @@ export function parseWakeDoc(out: string): WakeDoc | undefined {
   const d = doc as { run_status?: unknown; lanes?: unknown; waves?: unknown; wave_mode?: unknown };
   if (!Array.isArray(d.lanes)) return undefined;
   const lanes: WakeDocLane[] = [];
+  const held: string[] = [];
   for (const raw of d.lanes) {
     if (typeof raw !== "object" || raw === null) continue;
     const r = raw as Record<string, unknown>;
     if (!isLaneName(r.lane)) continue;
+    if (typeof r.hold === "object" && r.hold !== null) held.push(r.lane);
     // Loomwright's fail-safe read is `unknown`; an unreadable state is one too, and wakes (toward a wake, as lane-wait).
     const state = oneLine(r.state, 60) ?? "unknown";
+    // A lane the owner stopped is theirs to bring back, never the coordinator's (`./lane-owner-stop.ts`).
     // D119: the kernel's own slot hold (its reason is the slot marker) is the kernel's to release, not the coordinator's.
-    lanes.push({ lane: r.lane, state: state === "held_for_load" && isSlotHold(r.hold) ? LANE_SLOT_HELD_STATE : state, pr: pullUrlOf(r.pr), ...optional("scope_wait", scopeWaitOf(r.scope_wait)), ...optional("path", lanePathOf(r.path)), ...optional("item", oneLine(r.item, 500)), ...optional("questions", Array.isArray(r.questions) && r.questions.length > 0 ? r.questions.length : null) });
+    lanes.push({ lane: r.lane, state: state === "held_for_load" && isSlotHold(r.hold) ? LANE_SLOT_HELD_STATE : withOwnerStop(state, r.hold), pr: pullUrlOf(r.pr), ...optional("scope_wait", scopeWaitOf(r.scope_wait)), ...optional("path", lanePathOf(r.path)), ...optional("item", oneLine(r.item, 500)), ...optional("questions", Array.isArray(r.questions) && r.questions.length > 0 ? r.questions.length : null) });
   }
   const waves: { pr: string; state: string | null; lanes: string[] }[] = [];
   for (const raw of Array.isArray(d.waves) ? d.waves : []) {
@@ -199,7 +206,7 @@ export function parseWakeDoc(out: string): WakeDoc | undefined {
     const own = Array.isArray(r.lanes) ? r.lanes.filter((l): l is string => typeof l === "string" && isLaneName(l)) : [];
     if (pr !== null) waves.push({ pr, state: oneLine(r.state, 20), lanes: own });
   }
-  return { run_status: oneLine(d.run_status, 20), lanes, waves, wave_mode: oneLine(d.wave_mode, 10) };
+  return { run_status: oneLine(d.run_status, 20), lanes, waves, wave_mode: oneLine(d.wave_mode, 10), ...(held.length === 0 ? {} : { held_lanes: held }) };
 }
 
 /** D149: `{[key]: value}`, or nothing when `value` is null, so a document that names neither reads as before. Pure. */
@@ -1104,6 +1111,12 @@ export async function wakeCoordinators(store: Store, deps: CoordinatorWakeDeps):
           recordHeldBlock(store, r, doc, merge.heldWhy, deps.now());
         } catch {
           // Recorded on a later pass.
+        }
+        try {
+          // D209: a lane stuck since before a Loomwright update gets one wake for it. Before the watchdog, which yields to it.
+          watchUpdateWake(store, r, doc, deps);
+        } catch {
+          // Tried again on a later pass.
         }
         // D87: the same read, for the watchdog: a wait nothing acts on gets a wake or a card within the owner's period.
         watchLanes(store, r, doc, deps);

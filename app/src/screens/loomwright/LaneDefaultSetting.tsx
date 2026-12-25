@@ -3,7 +3,7 @@
 // the repo's `wave` key is `off`; Studio passes no value of its own. The value is Loomwright's, read through its cockpit
 // report and saved through its cockpit action on the owner's Save (`GET|PUT /loomwright/workspaces/:id/lane-default`;
 // the kernel refuses a kernel-started session, and Loomwright refuses the key inside a run or lane), as D172's lists are.
-// Studio proposes no count (invariant 1): unset reads "Not set: one item at a time". Under `wave: on` the picker is off
+// Studio proposes no count (invariant 1): unset is Loomwright's own one at a time. Under `wave: on` the picker is off
 // and says why. A row shows only when the active install declares the key (`undeclared` renders nothing). Every kernel
 // string renders as React text only.
 import { useState } from "react";
@@ -12,7 +12,7 @@ import { Button } from "../../components/Button/Button";
 import { SelectField } from "../../components/Input/Input";
 import { safe } from "../settings/model";
 import { readLaneDefault, replyProblem, setLaneDefault, usePolledRead } from "./cockpit-api";
-import { Note, ReadNote, SettingRow } from "./parts";
+import { Note, OldRead, ROW_READING, ROW_UNREAD, SettingRow, Unread } from "./parts";
 import { repoLine } from "./WaveSetting";
 import { useOwnerDraft } from "./ProjectSettings";
 
@@ -25,17 +25,14 @@ export const LANE_DEFAULT_CHOICES: readonly number[] = Object.freeze([0, ...Arra
 const TITLE = "Lanes at once in a new run";
 const PATH = "/loomwright/workspaces/:id/lane-default";
 
-/** One value in the owner's words. */
-export function laneDefaultWords(n: number): string {
-  return n === 0 ? "Not set: one item at a time" : `${n} lanes at once`;
-}
+/** When a change counts. */
+const WHEN = "It counts from the next run.";
 
-/** What the stored value does now, given the wave switch it applies under. */
+/** What the stored value does now, given how lanes open their PRs. */
 export function laneDefaultHelp(n: number, wave: WaveModeView | undefined): string {
-  if (wave?.state === "available" && wave.value === "on")
-    return "Wave PR is on for this project, and Loomwright reads this default only while Wave PR is off, so a new run without Parallel runs one item at a time.";
-  if (n === 0) return "A new run started without Parallel runs one item at a time. Set Parallel on a run's Start to run lanes.";
-  return `A new run started without Parallel runs up to ${n} items side by side, each lane opening its own PR. Your lanes-at-once limit for all runs still applies.`;
+  if (wave?.state === "available" && wave.value === "on") return "Off, because lanes share one PR. Choose one PR for each lane to use this.";
+  if (n === 0) return "A run works on one item at a time, unless you choose more when you start it.";
+  return `A new run works on up to ${n} items side by side. Your limit on lanes for this Mac still applies.`;
 }
 
 /** Where the stored value came from. */
@@ -46,29 +43,28 @@ function sourceText(view: Extract<LaneDefaultView, { state: "available" }>): str
 
 const about = (repo: string | null) => (
   <>
-    <p>How many items a new /automate run of this project works on side by side when its Start leaves Parallel empty. Each lane is its own checkout and opens its own PR; nothing merges by itself.</p>
-    <p>Loomwright reads it only while Wave PR is off. A run already going keeps its own count; change that one on its Lanes tab.</p>
-    <p>A Start can still choose per run: type a number in Parallel, or tick one item at a time.</p>
-    <p>{"Only you set it, here or with Loomwright's /setup automate. Loomwright refuses it from inside a run or lane, and Wright or a Manager can only suggest one."}</p>
+    <p>How many items a new run works on side by side when you start it without a number. Each lane is its own checkout and opens its own PR. Whether a lane's PR merges by itself is set by who merges a PR, above.</p>
+    <p>Loomwright uses this only while each lane opens its own PR; it keeps the number either way. A run already going is changed on its Lanes tab.</p>
+    <p>You can still choose for one run when you start it: type a number, or tick one item at a time.</p>
+    <p>Only you set it. Loomwright refuses it from inside a run or lane, and Wright or a Manager can only suggest one.</p>
     {repoLine(repo)}
   </>
 );
 
-export function LaneDefaultSetting({ api, workspace, pollMs }: { readonly api: StudioBridge; readonly workspace: number; readonly pollMs: number }) {
+/** `wave`: the section's own reading of how lanes open their PRs, newer than this read's after the owner changes it. */
+export function LaneDefaultSetting({ api, workspace, pollMs, wave: shared }: { readonly api: StudioBridge; readonly workspace: number; readonly pollMs: number; readonly wave?: WaveModeView | undefined }) {
   const polled = usePolledRead(`settings-lane-default:${workspace}`, () => readLaneDefault(api, workspace), (r) => r.parallel.state === "reading" || r.wave.state === "reading", pollMs);
   const { read, reload } = polled;
   const view: LaneDefaultView | undefined = read.lastOk?.parallel;
-  const wave: WaveModeView | undefined = read.lastOk?.wave;
+  const wave: WaveModeView | undefined = shared?.state === "available" ? shared : read.lastOk?.wave;
   const form = useOwnerDraft<number>(polled);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [said, setSaid] = useState<string | null>(null);
   // An install that doesn't declare the key has nothing for the owner to set: no row at all.
   if (view?.state === "undeclared") return null;
-  if (view === undefined || view.state === "reading") {
-    const latest = read.latest;
-    return <SettingRow title={TITLE} testId="loomwright-settings-lane-default-row" status={<ReadNote testId="loomwright-settings-lane-default-state" latest={view === undefined ? latest : undefined} reading={view === undefined ? "Reading this setting…" : "Reading Loomwright's lanes-at-once default…"} failed="This setting can't be read" route={`GET ${PATH}`} />} about={about(null)} />;
-  }
+  if (view === undefined || view.state === "reading")
+    return <SettingRow title={TITLE} testId="loomwright-settings-lane-default-row" status={<Unread testId="loomwright-settings-lane-default-state" polled={polled} reading={ROW_READING} failed={ROW_UNREAD} route={`GET ${PATH}`} />} about={about(null)} />;
   if (view.state === "absent")
     return (
       <SettingRow
@@ -99,7 +95,7 @@ export function LaneDefaultSetting({ api, workspace, pollMs }: { readonly api: S
     else if (reply.body.ok !== true) {
       setSaid(reply.body.awaiting_approval ? "Not saved yet: it waits for your approval in Approvals." : "Not saved: Loomwright didn't confirm it.");
     } else {
-      setSaid("Saved by Loomwright. The next run started without Parallel reads it; runs already going keep their own count.");
+      setSaid(`Saved. ${WHEN}`);
       form.saved();
     }
     reload();
@@ -114,7 +110,7 @@ export function LaneDefaultSetting({ api, workspace, pollMs }: { readonly api: S
           <span data-testid="loomwright-settings-lane-default-help">{laneDefaultHelp(shown, wave)}</span>{" "}
           {dirty ? (
             <span role="status" data-testid="loomwright-settings-lane-default-unsaved">
-              Not saved yet.
+              {`Not saved yet. ${WHEN}`}
             </span>
           ) : (
             <span data-testid="loomwright-settings-lane-default-source">{sourceText(view)}</span>
@@ -128,14 +124,14 @@ export function LaneDefaultSetting({ api, workspace, pollMs }: { readonly api: S
           disabled={busy || waveOn}
           onChange={(e) => {
             const n = Number(e.target.value);
-            if (LANE_DEFAULT_CHOICES.includes(n)) form.edit(n);
+            if (LANE_DEFAULT_CHOICES.includes(n)) form.edit(n, n === view.value);
             setSaid(null);
           }}
           data-testid="loomwright-settings-lane-default-value"
         >
           {LANE_DEFAULT_CHOICES.map((n) => (
             <option key={n} value={String(n)}>
-              {n === 0 ? "Not set" : String(n)}
+              {n === 0 ? "One at a time (default)" : `${n} lanes`}
             </option>
           ))}
         </SelectField>
@@ -148,9 +144,7 @@ export function LaneDefaultSetting({ api, workspace, pollMs }: { readonly api: S
       }
       about={about(view.repo)}
     >
-      {waveOn ? (
-        <Note testId="loomwright-settings-lane-default-wave">{"Turn Wave PR off above to use this default. While Wave PR is on, Loomwright keeps the value but doesn't read it."}</Note>
-      ) : null}
+      <OldRead testId="loomwright-settings-lane-default-old" polled={polled} />
       {view.advisory === null ? null : <Note testId="loomwright-settings-lane-default-advisory">{`Loomwright: ${safe(view.advisory)}`}</Note>}
       {said === null ? null : (
         <p className="loomwright-note" role="status" data-testid="loomwright-settings-lane-default-saved">

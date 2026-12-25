@@ -21,7 +21,6 @@ import type {
   McpConnectionKind,
   RosterEntry,
   SessionSummary,
-  WrightSetField,
 } from "../../api/contract";
 import { isLive } from "../sessions/model";
 
@@ -57,42 +56,6 @@ export const NEVER_CATEGORIES: readonly string[] = Object.freeze([
   "settings_write",
   "hooks_write",
 ]);
-
-/** The scalar fields `POST /agents/:id/set` takes for a crew member (the contract's `AgentSetField`). */
-export const CREW_SET_FIELDS: readonly AgentSetField[] = Object.freeze([
-  "model",
-  "effort",
-  "permission_mode",
-  "limits.tokens_per_day",
-  "limits.sessions_at_once",
-  "limits.delegation_depth",
-]);
-
-/**
- * The fields `POST /agents/wright/set` takes (item 07, the contract's
- * `WrightSetField`). `permission_mode`, `tool_policy` and every other Wright
- * field stay the owner's hand edit of `wright.json`: never offered here.
- */
-export const WRIGHT_SET_FIELDS: readonly WrightSetField[] = Object.freeze([
-  "model",
-  "effort",
-  "limits.tokens_per_day",
-  "limits.sessions_at_once",
-  "limits.delegation_depth",
-]);
-
-/** The value `set` reads as "clear" (effort, or a limit: no limit). */
-export const CLEAR_VALUE = "none";
-
-/** A set field in words. */
-export const FIELD_LABELS: Readonly<Record<AgentSetField, string>> = {
-  model: "Model",
-  effort: "Effort",
-  permission_mode: "Permission mode",
-  "limits.tokens_per_day": "Tokens per day",
-  "limits.sessions_at_once": "Sessions at once",
-  "limits.delegation_depth": "Delegation depth",
-};
 
 export function isWright(agent: { readonly id: string }): boolean {
   return agent.id === WRIGHT_ID;

@@ -36,9 +36,9 @@ describe("Loomwright runs bill to (lq8, D60)", () => {
     expect(container.textContent).toBe("");
     render(<RunsProviderChoice api={bridge(200, {}).api} view={view({ inUse: "cli-login", chosen: "cli-login" })} offline={false} onChanged={() => undefined} />);
     const section = screen.getByTestId("settings-runs-choice");
-    expect(section.textContent).toMatch(/CLI login on this Mac/);
+    expect(section.textContent).toMatch(/Claude login on this Mac/);
     expect(section.textContent).not.toMatch(/Claude Code/);
-    expect(providerName("cli-login")).toBe("CLI login on this Mac");
+    expect(providerName("cli-login")).toBe("Claude login on this Mac");
     for (const status of [0, 200, 409]) expect(runsChoiceNote(status, { error: "provider_not_ready" }, "cli-login").text).not.toMatch(/Claude Code/);
   });
 
@@ -48,7 +48,7 @@ describe("Loomwright runs bill to (lq8, D60)", () => {
     render(<RunsProviderChoice api={api} view={view({ inUse: null, chosen: null })} offline={false} onChanged={changed} />);
     const rows = screen.getAllByTestId("settings-runs-row");
     fireEvent.click(rows[1]?.querySelector("button") as HTMLButtonElement);
-    await waitFor(() => expect(screen.getByTestId("settings-runs-note").textContent).toMatch(/now use the CLI login on this Mac/));
+    await waitFor(() => expect(screen.getByTestId("settings-runs-note").textContent).toMatch(/now use the Claude login on this Mac/));
     expect(calls[0]).toMatchObject({ method: "PUT", path: "/settings/runs-auth-provider", body: { provider: "cli-login" } });
     expect(changed).toHaveBeenCalled();
   });

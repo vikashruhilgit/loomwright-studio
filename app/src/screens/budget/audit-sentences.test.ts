@@ -200,6 +200,8 @@ describe("the sentences", () => {
       ["machine_watch_set", { watcher: "mason", previous: null, enabled: true }, "You named Mason the watcher of this machine.", {}],
       ["machine_watch_set", { watcher: null, previous: "mason", enabled: false }, "You turned off the machine watch; the former watcher was Mason.", {}],
       ["machine_watch_action", { approval_id: 31, workspace_id: null, action: "kill_pid", by: "mason", outcome: "done" }, "The kernel carried out the machine action you allowed: kill pid (proposed by Mason); outcome: done.", {}],
+      ["agent_updated", { id: "mason", fields: ["effort"], approval_id: 7 }, "Mason was updated: effort (approval 7).", {}],
+      ["agent_updated", { id: "mason", fields: ["effort", "workspaces"], by: "owner", confirmed: ["Can work in /code/api"] }, "Mason was updated by the owner: effort, workspaces. The owner confirmed what it gains: Can work in /code/api.", {}],
       ["agent_settings_set", { id: "mason", field: "model", old: "sonnet", new: "haiku", by: "owner" }, "Mason's model was changed from sonnet to haiku by owner.", {}],
       ["approval_requested", { id: 7, action: "kernel_agent_create", agent: "wright" }, "wright asked for approval to kernel_agent_create (approval 7).", {}],
       ["tool_decision", { tool: "Bash", decision: "deny", reason: "draft_mode" }, "Bash was denied (draft mode).", {}],
@@ -634,6 +636,14 @@ describe("D90: who chose an answer", () => {
     expect(AUDIT_SENTENCES.approval_held!({ id: 191, by: "kernel", rule: "dismiss_flagged_finding", kind: "AUT-DISMISS", option: "Fix none (follow-up all)", proposed_by: "lw-manager" }, r)).toBe(
       'Studio held question card 191 for you: lw-manager picked "Fix none (follow-up all)" on AUT-DISMISS, which would leave a finding marked for your ruling, or introduced by the PR, unfixed, so it was not applied.',
     );
+    // D206: help on a question card, and until when the Manager waits.
+    expect(AUDIT_SENTENCES.approval_help_started!({ id: 276, check: 1, by: "owner", until: "x", manager_waits: true }, r)).toBe("You asked for help with question card 276: a read-only check started, and the Manager waits while you read it.");
+    expect(AUDIT_SENTENCES.approval_help_ended!({ id: 276, check: 1, status: "done" }, r)).toBe("The check of question card 276 is done.");
+    expect(AUDIT_SENTENCES.approval_help_ended!({ id: 276, check: 1, status: "failed" }, r)).toBe("The check of question card 276 ended without an answer.");
+    expect(AUDIT_SENTENCES.approval_help_hold_ended!({ id: 276, why: "time_up", manager_waits: true }, r)).toBe("The time to read the help on question card 276 ran out: the Manager may answer it again.");
+    expect(AUDIT_SENTENCES.approval_help_hold_ended!({ id: 276, why: "time_up", manager_waits: false }, r)).toBe("The time to read the help on question card 276 ran out: it is still yours to answer.");
+    expect(AUDIT_SENTENCES.approval_help_hold_ended!({ id: 276, why: "kept_for_owner", manager_waits: true }, r)).toBe("You kept question card 276 for yourself after asking for help with it.");
+    expect(AUDIT_SENTENCES.help_hold_minutes_set!({ workspace_id: 3, minutes: 30 }, r)).toBe('You set the Manager to wait 30 minutes after "Help me decide" for one project.');
     // D190: a kept answer, what became of it, and the card that asks again.
     expect(AUDIT_SENTENCES.approval_answer_held!({ id: 356, lane: "L31", label: "Push and open PR" }, r)).toBe('The answer "Push and open PR" to question card 356 is waiting to reach lane L31: Loomwright hands it over when it can start the lane again.');
     expect(AUDIT_SENTENCES.approval_answer_settled!({ id: 356, lane: "L31", label: "Push and open PR", outcome: "delivered" }, r)).toBe('The answer "Push and open PR" to question card 356 reached lane L31.');
@@ -681,5 +691,27 @@ describe("D161's usage-check sentences", () => {
     expect(auditSentence("usage_alert_cleared", { alert: 4, by: "owner_dismissed" }, refs())).toBe("An unusual-use alert cleared: you dismissed it.");
     expect(auditSentence("usage_alert_cleared", { alert: 4, by: "owner_muted" }, refs())).toBe("An unusual-use alert cleared: you muted its rule.");
     expect(auditSentence("usage_alert_cleared", { alert: 4, by: "cause_stopped" }, refs())).toBe("An unusual-use alert cleared: its cause stopped.");
+  });
+});
+
+describe("D197's effort sentence", () => {
+  const at = (payload: unknown): string => auditSentence("session_effort", payload, refs({ sessionId: 7 }));
+
+  it("says the level a session started with", () => {
+    expect(at({ saved: "low", sent: "low", model: "claude-sonnet-5-5", reason: null, checked: true })).toBe("Session 7 was started at low effort on claude-sonnet-5-5.");
+  });
+
+  it("doesn't claim a level it could not check", () => {
+    for (const payload of [{ saved: "high", sent: "high", model: "claude-haiku-4-5", reason: null, checked: false }, { sent: "high", model: "claude-haiku-4-5" }])
+      expect(at(payload)).toBe("Session 7 asked for high effort on claude-haiku-4-5; Studio could not check that it takes one.");
+  });
+
+  it("says why a saved level was not used, each reason in words", () => {
+    const unused = (reason: string | null): string => at({ saved: "xhigh", sent: null, model: "claude-haiku-4-5", reason, checked: true });
+    const lead = "Session 7 ran at its model's default effort: the saved effort, xhigh, was not used because ";
+    expect(unused("model_takes_none")).toBe(`${lead}claude-haiku-4-5 takes no effort level.`);
+    expect(unused("level_not_offered")).toBe(`${lead}claude-haiku-4-5 doesn't offer it.`);
+    expect(unused("not_a_level")).toBe(`${lead}it is not an effort level.`);
+    expect(unused(null)).toBe(`${lead}the reason was not recorded.`);
   });
 });

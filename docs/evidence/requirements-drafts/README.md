@@ -8,4 +8,4 @@ Pictures of the built app against the fixture kernel (made-up projects, `app/e2e
 | The requirement is published: the conversation offers to close the three drafts it covers | [light](covered-light.png) | [dark](covered-dark.png) |
 | Two closed, one closed here but not published: "Publish again" | [light](partly-light.png) | [dark](partly-dark.png) |
 
-`kernel/test/d195-drafts-into-requirements.test.ts` covers what the kernel accepts, refuses and closes. The run against Loomwright 19.1.0 is in `docs/OPEN_QUESTIONS.md` (D195).
+`kernel/test/d195-drafts-into-requirements.test.ts` covers what the kernel accepts, refuses and closes. The run against Loomwright 19.1.0 and 19.2.0 is in `docs/OPEN_QUESTIONS.md` (D195).

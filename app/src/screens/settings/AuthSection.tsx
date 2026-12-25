@@ -1,12 +1,10 @@
 // The Settings screen's two kernel-fed sections and the terminal commands between them
 // (phase 7 item 08), as the mockup's `settingsScreen` draws them.
 //
-// - "Auth provider": the provider in use, its account, health, and when a token
+// - `AuthFacts`, in Claude's Details on the AI providers page: the provider in use, its account, health, and when a token
 //   exists its creation day and life. The Token row says where the value is kept and that
 //   it is never shown. There is no sign-in and no field for the subscription token in this
-//   file (invariants 6 and 7, D27): that token is made in the owner's own terminal. Below
-//   the rows, `ProviderChoice` (D42) lets the owner pick the provider every session runs on
-//   and store an API key.
+//   file (invariants 6 and 7, D27): that token is made in the owner's own terminal.
 // - "Change it in your terminal": the three commands of the first-run screen
 //   (`SETUP_STEPS`, reused, never copied), each with a Copy button.
 // - "Kernel" (read-only): the data location with Reveal in Finder, the notifier and the
@@ -45,79 +43,58 @@ function SectionHead({ id, title, badge }: { readonly id: string; readonly title
 
 // ---- Auth provider ----------------------------------------------------------------------------------
 
-export interface AuthSectionProps {
-  /** The held view; `undefined` while there is none (loading, a failure, or no answer yet). */
-  readonly view: SettingsView | undefined;
-  /** What to draw in the section while there is no view: the loading skeleton, the failure card or the "status unknown" note. */
-  readonly placeholder: ReactNode;
-  readonly now: Date;
-  /** The kernel is unreachable (the screen's own flag, the one that disables Reveal): a held Health is drawn neutral and marked last known. */
-  readonly offline: boolean;
-  /** D42: the provider choice drawn under the rows (`ProviderChoice`); `null` while there is no view. */
-  readonly choice?: ReactNode;
-}
-
-export function AuthSection({ view, placeholder, now, offline, choice = null }: AuthSectionProps) {
-  let body: ReactNode = placeholder;
-  if (view !== undefined) {
-    const { provider } = view;
-    const health = healthViewOf(provider.health, offline);
-    const life = provider.tokenCreatedAt === null ? undefined : tokenLife(provider.tokenCreatedAt, now);
-    const token = hasToken(provider.health);
-    body = (
-      <dl className="settings-kv" data-testid={IDS.auth}>
-        <Row term="Provider" testId={IDS.provider}>
-          <code className="settings-mono">{provider.id}</code>
-        </Row>
-        <Row term="Account" testId={IDS.account}>
-          {accountLabel(provider)}
-        </Row>
-        <Row term="Health" testId={IDS.health}>
-          <Dot tone={health.tone} />
-          <span data-tone={health.tone}>{health.label}</span>
-          {health.note === undefined ? null : (
-            <span className="settings-cap" data-testid={IDS.healthNote}>
-              {health.note}
-            </span>
-          )}
-          {offline ? (
-            <span className="settings-cap" data-testid={IDS.healthLastKnown}>
-              {LAST_KNOWN}
-            </span>
-          ) : null}
-        </Row>
-        {token ? (
-          <Row term="Token created" testId={IDS.tokenCreated}>
-            {life === undefined ? (
-              <>
-                <span>not recorded</span>
-                <span className="settings-cap">the kernel has no creation date, so it can't count the token's life</span>
-              </>
-            ) : (
-              <span className="settings-tn">{life.created}</span>
-            )}
-          </Row>
-        ) : null}
-        {token && life !== undefined ? (
-          <Row term="Token life" testId={IDS.tokenLife}>
-            <span className="settings-tn">{life.text}</span>
-            {provider.health.status === "expiring" ? <span data-testid={IDS.renewSoon}><Badge tone="attention">renew soon</Badge></span> : null}
-          </Row>
-        ) : null}
-        <Row term="Token" testId={IDS.token}>
-          <span>
-            {provider.health.status === "missing" ? "Expected in" : "Kept in"} the Keychain as <code className="settings-mono">{provider.id === API_KEY_PROVIDER ? API_KEY_KEYCHAIN_ITEM : KEYCHAIN_ITEM}</code>. The value is never shown{provider.id === API_KEY_PROVIDER ? "." : ", and this app has no field for it."}
-          </span>
-        </Row>
-      </dl>
-    );
-  }
+/** The facts about the account Studio's sessions run on: its health, and when a token exists its creation day and life. */
+export function AuthFacts({ view, now, offline }: { readonly view: SettingsView; readonly now: Date; /** A held Health is drawn neutral and marked last known. */ readonly offline: boolean }) {
+  const { provider } = view;
+  const health = healthViewOf(provider.health, offline);
+  const life = provider.tokenCreatedAt === null ? undefined : tokenLife(provider.tokenCreatedAt, now);
+  const token = hasToken(provider.health);
   return (
-    <section className="settings-blk" aria-labelledby="settings-h-auth">
-      <SectionHead id="settings-h-auth" title="Auth provider" />
-      {body}
-      {view === undefined ? null : choice}
-    </section>
+    <dl className="settings-kv" data-testid={IDS.auth}>
+      <Row term="Provider" testId={IDS.provider}>
+        <code className="settings-mono">{provider.id}</code>
+      </Row>
+      <Row term="Account" testId={IDS.account}>
+        {accountLabel(provider)}
+      </Row>
+      <Row term="Health" testId={IDS.health}>
+        <Dot tone={health.tone} />
+        <span data-tone={health.tone}>{health.label}</span>
+        {health.note === undefined ? null : (
+          <span className="settings-cap" data-testid={IDS.healthNote}>
+            {health.note}
+          </span>
+        )}
+        {offline ? (
+          <span className="settings-cap" data-testid={IDS.healthLastKnown}>
+            {LAST_KNOWN}
+          </span>
+        ) : null}
+      </Row>
+      {token ? (
+        <Row term="Token created" testId={IDS.tokenCreated}>
+          {life === undefined ? (
+            <>
+              <span>not recorded</span>
+              <span className="settings-cap">the kernel has no creation date, so it can't count the token's life</span>
+            </>
+          ) : (
+            <span className="settings-tn">{life.created}</span>
+          )}
+        </Row>
+      ) : null}
+      {token && life !== undefined ? (
+        <Row term="Token life" testId={IDS.tokenLife}>
+          <span className="settings-tn">{life.text}</span>
+          {provider.health.status === "expiring" ? <span data-testid={IDS.renewSoon}><Badge tone="attention">renew soon</Badge></span> : null}
+        </Row>
+      ) : null}
+      <Row term="Token" testId={IDS.token}>
+        <span>
+          {provider.health.status === "missing" ? "Expected in" : "Kept in"} the Keychain as <code className="settings-mono">{provider.id === API_KEY_PROVIDER ? API_KEY_KEYCHAIN_ITEM : KEYCHAIN_ITEM}</code>. The value is never shown{provider.id === API_KEY_PROVIDER ? "." : ", and this app has no field for it."}
+        </span>
+      </Row>
+    </dl>
   );
 }
 
@@ -149,12 +126,13 @@ function copySelection(node: HTMLElement): boolean {
 // A command too long for its line scrolls sideways (`settings.css`). The browser would make such a block a tab stop of
 // its own, which would put a stop that comes and goes with the window's width into the Tab order the e2e specs pin
 // (Copy, Copy, Copy, Reveal, ...); `tabIndex={-1}` keeps it out. The text stays selectable and Copy copies all of it.
-export function CommandsSection({ view }: { readonly view: SettingsView | undefined }) {
-  const [copied, setCopied] = useState<{ readonly command: string; readonly ok: boolean } | undefined>(undefined);
+/** One command to paste in Terminal, with Copy and what Copy did. */
+export function CommandLine({ command, testId = IDS.command }: { readonly command: string; readonly testId?: string }) {
+  const [copied, setCopied] = useState<boolean | undefined>(undefined);
   const timer = useRef<number | undefined>(undefined);
   useEffect(() => () => window.clearTimeout(timer.current), []);
 
-  const copy = async (command: string, shown: HTMLElement | null): Promise<void> => {
+  const copy = async (shown: HTMLElement | null): Promise<void> => {
     // The command's own text, selected and copied by the browser: it needs no permission. The async clipboard needs one
     // that the shell's permission handler denies for every request (`main.ts`), so it is the second try, for a window
     // that has no copy command.
@@ -167,14 +145,33 @@ export function CommandsSection({ view }: { readonly view: SettingsView | undefi
         // Said below; the command stays selectable.
       }
     }
-    setCopied({ command, ok });
+    setCopied(ok);
     window.clearTimeout(timer.current);
     timer.current = window.setTimeout(() => setCopied(undefined), 2500);
   };
 
   return (
+    <div className="settings-cmdline">
+      <code className="settings-mono" data-testid={testId} tabIndex={-1}>
+        {command}
+      </code>
+      <Button size="row" variant="ghost" aria-label={`Copy command: ${command}`} data-testid={IDS.copy} onClick={(event) => void copy(event.currentTarget.parentElement?.querySelector("code") ?? null)}>
+        Copy
+      </Button>
+      <span className="settings-cap settings-copied" role="status" data-testid={IDS.copied}>
+        {copied === undefined ? "" : copied ? "Copied" : "Couldn't copy: select the command and copy it"}
+      </span>
+    </div>
+  );
+}
+
+/** The three commands that make a subscription token, in Claude's Details. */
+export function CommandsSection({ view }: { readonly view: SettingsView | undefined }) {
+  return (
     <section className="settings-blk" aria-labelledby="settings-h-cmd" data-testid={IDS.commands}>
-      <SectionHead id="settings-h-cmd" title={view === undefined ? "Change it in your terminal" : commandsHeading(view.provider.health)} />
+      <h3 className="settings-title" id="settings-h-cmd">
+        {view === undefined ? "Change it in your terminal" : commandsHeading(view.provider.health)}
+      </h3>
       <p className="settings-text">Studio never asks for the token. These three commands, run in your own terminal, set it up; the first-run screen shows the same ones.</p>
       <ol className="settings-steps">
         {SETUP_STEPS.map((step, i) => (
@@ -182,17 +179,7 @@ export function CommandsSection({ view }: { readonly view: SettingsView | undefi
             <Badge>{String(i + 1)}</Badge>
             <div>
               <span>{step.what}</span>
-              <div className="settings-cmdline">
-                <code className="settings-mono" data-testid={IDS.command} tabIndex={-1}>
-                  {step.command}
-                </code>
-                <Button size="row" variant="ghost" aria-label={`Copy command: ${step.command}`} data-testid={IDS.copy} onClick={(event) => void copy(step.command, event.currentTarget.parentElement?.querySelector("code") ?? null)}>
-                  Copy
-                </Button>
-                <span className="settings-cap settings-copied" role="status" data-testid={IDS.copied}>
-                  {copied?.command !== step.command ? "" : copied.ok ? "Copied" : "Couldn't copy: select the command and copy it"}
-                </span>
-              </div>
+              <CommandLine command={step.command} />
             </div>
           </li>
         ))}

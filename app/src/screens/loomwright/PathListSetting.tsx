@@ -5,16 +5,18 @@
 // through its cockpit action on the owner's Save (`GET|PUT /loomwright/workspaces/:id/risk-paths` and `/append-files`;
 // the kernel refuses a kernel-started session, and Loomwright refuses the key inside a run or lane), as D151's cleanup
 // setting is. Studio proposes no list (invariant 1): an unset list says "Not set: Loomwright's built-in check", and the
-// example under the box is text the owner may copy, never filled in. A row shows only when the active install declares
+// example under the box is text the owner may copy, never filled in. D203: the box opens on Edit, and by itself while it
+// holds text that isn't saved. A row shows only when the active install declares
 // its key (`undeclared` renders nothing). Every kernel string renders as React text only.
 import { useId, useState } from "react";
 import type { PathListKey, PathListView, StudioBridge } from "../../api/contract";
 import { Button } from "../../components/Button/Button";
 import { safe } from "../settings/model";
-import { readAppendFiles, readRiskPaths, replyProblem, setAppendFiles, setRiskPaths, usePolledRead } from "./cockpit-api";
+import { type PolledRead, readAppendFiles, readRiskPaths, replyProblem, setAppendFiles, setRiskPaths, usePolledRead } from "./cockpit-api";
 import type { Reply } from "../schedules/model";
-import { Note, ReadNote, SettingRow } from "./parts";
+import { Note, OldRead, ROW_READING, ROW_UNREAD, SettingRow, Unread } from "./parts";
 import { repoLine } from "./WaveSetting";
+import { useKept } from "../../shell/navigation";
 import { useOwnerDraft } from "./ProjectSettings";
 
 /** Loomwright's own bounds (`automation-profile.sh` `ap_valid`). */
@@ -58,53 +60,61 @@ export function listProblem(key: PathListKey, list: readonly string[]): string |
 
 const sameList = (a: readonly string[], b: readonly string[]): boolean => a.length === b.length && a.every((e, i) => e === b[i]);
 
-/** Each list's words. What still always parks and what an unset list means are Loomwright's, said as such. */
+/** Each list's words. What still always waits and what an unset list means are Loomwright's, said as such. */
 interface ListWords {
   readonly title: string;
   readonly label: string;
   readonly testId: string;
   /** What the list does when it has entries. */
   readonly does: string;
-  /** What Loomwright does with nothing set. */
-  readonly builtIn: string;
-  /** What no list changes. */
-  readonly always: string;
+  /** What happens with nothing set. */
+  readonly none: string;
+  readonly about: readonly string[];
   readonly format: string;
-  readonly timing: string;
+  /** When a change counts. */
+  readonly when: string;
   /** The Loomwright session's suggestion for Loomwright's own repo, shown as text to copy (D172). */
   readonly example: readonly string[];
-  readonly saved: string;
 }
+
+const ONLY_YOU = "Only you can set this list. Wright and the Manager can only suggest one.";
 
 export const LIST_WORDS: Readonly<Record<PathListKey, ListWords>> = Object.freeze({
   risk_paths: {
-    title: "Paths that make a PR high-risk",
-    label: "High-risk paths, one per line",
+    title: "Paths you always merge yourself",
+    label: "One path per line",
     testId: "loomwright-settings-risk",
-    does: "A PR that changes one of these paths waits for you instead of merging on its own; under Merge when green, a PR outside the list can merge on its own.",
-    builtIn:
-      "Loomwright's built-in check flags a PR that touches any skills/, agents/, commands/ or hooks/ path, has a word such as token anywhere in its diff, or changes more than 400 lines. On a repo of agent prompts that is nearly every PR.",
-    always:
-      "Whatever the list says, a PR that changes a protected file still waits for you: test and lint configs, guard scripts, hooks.json, CI workflows, .supervisor/config.json, the merge gate's own scripts, and instruction files such as CLAUDE.md. There is no per-PR override.",
-    format: "One path pattern per line, such as hooks/ or scripts/guard-*. At most 100.",
-    timing: "The merge gate reads it each time it checks a PR, so PRs already waiting are checked against a change.",
+    does: "A PR that changes one of these waits for you.",
+    none: "With no list, Loomwright's own check decides which PRs wait for you.",
+    about: [
+      "With no list, Loomwright uses its own check instead. That flags changes to skills, agents, commands or hooks, words such as token, and changes over 400 lines.",
+      "Protected files always wait for you, whatever the list says: test and lint setups, guard scripts, hooks.json, GitHub workflows, .supervisor/config.json, the merge check's own scripts, and instruction files such as CLAUDE.md. No single PR can be let through.",
+      ONLY_YOU,
+    ],
+    format: "For example hooks/ or scripts/guard-*. At most 100.",
+    when: "It counts from the next time Loomwright checks a PR, including PRs already waiting.",
     example: [".github/workflows/", "hooks/", "agents/", "commands/", "command-parts/", "scripts/guard-*"],
-    saved: "Saved by Loomwright. The merge gate uses it the next time it checks a PR.",
   },
   append_files: {
-    title: "Files many items append to",
-    label: "Append-only files, one per line",
+    title: "Files many items may add to at once",
+    label: "One exact file per line",
     testId: "loomwright-settings-append",
-    does: "In a parallel run with Wave PR off, two items that share only these files can run side by side.",
-    builtIn: "Without a list, an item waits while any running lane lists a file it lists.",
-    always:
-      "Every other shared file still makes an item wait, and wave runs don't read this list. If two PRs really clash in a listed file, the second one waits for you when it catches up with the base; nothing resolves it for you.",
-    format: "One exact file path per line, such as docs/ARCHITECTURE_CONTRACTS.md. No * or ?, no folders. At most 100.",
-    timing: "A per-PR run reads it each time it picks which items to start.",
+    does: "Two items that share only these files can still run side by side.",
+    none: "With no list, an item waits while a running lane lists the same file.",
+    about: [
+      "Any other shared file still makes an item wait. If two PRs truly clash in a listed file, the second waits for you when it catches up; nothing settles it for you.",
+      "It counts only while each lane opens its own PR.",
+      ONLY_YOU,
+    ],
+    format: "No folders and no * or ?. At most 100.",
+    when: "It counts the next time a run picks an item.",
     example: ["loomwright/docs/ARCHITECTURE_CONTRACTS.md", "loomwright/capabilities.json"],
-    saved: "Saved by Loomwright. A per-PR run uses it the next time it picks items to start.",
   },
 });
+
+/** The first entries, for a closed list. */
+const SHOWN = 3;
+export const entriesLine = (list: readonly string[]): string => `${list.slice(0, SHOWN).join(", ")}${list.length > SHOWN ? `, and ${list.length - SHOWN} more` : ""}`;
 
 /** Where the stored value came from, in the owner's words. An empty list is "not set", whoever stored it. */
 export function listSourceWords(value: readonly string[], source: "profile" | "default"): string {
@@ -114,15 +124,15 @@ export function listSourceWords(value: readonly string[], source: "profile" | "d
 
 const about = (w: ListWords, repo: string | null) => (
   <>
-    <p>{`${w.does} ${w.timing}`}</p>
-    <p>{`Not set: ${w.builtIn}`}</p>
-    <p>{w.always}</p>
-    <p>{"Only you set this list, here or with Loomwright's /setup automate. Loomwright refuses it from inside a run or lane, and Wright or a Manager can only suggest one."}</p>
+    {w.about.map((line) => (
+      <p key={line}>{line}</p>
+    ))}
     {repoLine(repo)}
   </>
 );
 
-type ListRead = Reply<Partial<Record<PathListKey, PathListView>>>;
+type ListBody = Partial<Record<PathListKey, PathListView>>;
+type ListRead = Reply<ListBody>;
 type ListReply = Reply<{ readonly ok: boolean; readonly awaiting_approval?: boolean }>;
 
 /** Each list's two calls; both bodies carry the view under the key's own name. */
@@ -132,23 +142,25 @@ const API: Readonly<Record<PathListKey, { readonly read: (api: StudioBridge, id:
     append_files: { read: readAppendFiles, save: (api, id, value) => setAppendFiles(api, id, { value }), path: "/loomwright/workspaces/:id/append-files" },
   });
 
-export function PathListSetting({ api, workspace, pollMs, listKey }: { readonly api: StudioBridge; readonly workspace: number; readonly pollMs: number; readonly listKey: PathListKey }) {
+export const usePathListRead = (api: StudioBridge, workspace: number, pollMs: number, listKey: PathListKey): PolledRead<ListBody> =>
+  usePolledRead(`settings-${listKey}:${workspace}`, () => API[listKey].read(api, workspace), (r) => r[listKey]?.state === "reading", pollMs);
+
+/** `merges`: whether Loomwright merges this project's PRs by itself; false makes the risk list matter only then. */
+export function PathListSetting({ api, workspace, polled, listKey, merges = true }: { readonly api: StudioBridge; readonly workspace: number; readonly polled: PolledRead<ListBody>; readonly listKey: PathListKey; readonly merges?: boolean | undefined }) {
   const w = LIST_WORDS[listKey];
   const calls = API[listKey];
-  const polled = usePolledRead(`settings-${listKey}:${workspace}`, () => calls.read(api, workspace), (r) => r[listKey]?.state === "reading", pollMs);
   const { read, reload } = polled;
   const view: PathListView | undefined = read.lastOk?.[listKey];
   const form = useOwnerDraft<string>(polled);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [said, setSaid] = useState<string | null>(null);
+  const [open, setOpen] = useKept(`settings-${listKey}:${workspace}:open`, false);
   const boxId = useId();
   // D172: an install that doesn't declare the key has nothing for the owner to set: no row at all.
   if (view?.state === "undeclared") return null;
-  if (view === undefined || view.state === "reading") {
-    const latest = read.latest;
-    return <SettingRow title={w.title} testId={`${w.testId}-row`} status={<ReadNote testId={`${w.testId}-state`} latest={view === undefined ? latest : undefined} reading={view === undefined ? "Reading this setting…" : `Reading Loomwright's ${w.title.toLowerCase()}…`} failed="This setting can't be read" route={`GET ${calls.path}`} />} about={about(w, null)} />;
-  }
+  if (view === undefined || view.state === "reading")
+    return <SettingRow title={w.title} testId={`${w.testId}-row`} status={<Unread testId={`${w.testId}-state`} polled={polled} reading={ROW_READING} failed={ROW_UNREAD} route={`GET ${calls.path}`} />} about={about(w, null)} />;
   if (view.state === "absent")
     return (
       <SettingRow
@@ -170,6 +182,9 @@ export function PathListSetting({ api, workspace, pollMs, listKey }: { readonly 
   const list = linesOf(text);
   const invalid = listProblem(listKey, list);
   const dirty = !form.settling && !sameList(list, stored);
+  // Text that isn't saved is never folded away.
+  const typed = form.draft !== null && !form.settling;
+  const editing = open || typed || busy;
   const save = async (): Promise<void> => {
     setBusy(true);
     setProblem(null);
@@ -181,7 +196,7 @@ export function PathListSetting({ api, workspace, pollMs, listKey }: { readonly 
     else if (reply.body.ok !== true) {
       setSaid(reply.body.awaiting_approval ? "Not saved yet: it waits for your approval in Approvals." : "Not saved: Loomwright didn't confirm it.");
     } else {
-      setSaid(w.saved);
+      setSaid(`Saved. ${w.when}`);
       form.saved();
     }
     reload();
@@ -193,10 +208,10 @@ export function PathListSetting({ api, workspace, pollMs, listKey }: { readonly 
       data={{ "data-count": String(stored.length), "data-source": view.source }}
       status={
         <p className="loomwright-setting-now" data-testid={`${w.testId}-now`}>
-          <span data-testid={`${w.testId}-help`}>{stored.length === 0 ? w.builtIn : w.does}</span>{" "}
+          <span data-testid={`${w.testId}-help`}>{stored.length === 0 ? w.none : listKey === "risk_paths" && !merges ? "Only matters when Loomwright merges." : w.does}</span>{" "}
           {dirty ? (
             <span role="status" data-testid={`${w.testId}-unsaved`}>
-              Not saved yet.
+              {`Not saved yet. ${w.when}`}
             </span>
           ) : (
             <span data-testid={`${w.testId}-source`}>{listSourceWords(stored, view.source)}</span>
@@ -204,8 +219,27 @@ export function PathListSetting({ api, workspace, pollMs, listKey }: { readonly 
         </p>
       }
       control={
-        <div className="field-group">
-          <label className="field-label" htmlFor={boxId}>
+        typed || busy ? (
+          <Button variant="ghost" disabled={busy} onClick={() => { form.undo(); setProblem(null); setOpen(false); }} aria-label={`Undo changes to ${w.title.toLowerCase()}`} data-testid={`${w.testId}-undo`}>
+            Undo
+          </Button>
+        ) : (
+          <Button variant="secondary" aria-expanded={open} onClick={() => setOpen((o) => !o)} aria-label={open ? `Close ${w.title.toLowerCase()}` : undefined} data-testid={`${w.testId}-edit`}>
+            {open ? "Close" : stored.length === 0 ? "Add entries" : `Edit ${stored.length} ${stored.length === 1 ? "entry" : "entries"}`}
+          </Button>
+        )
+      }
+      actionShown={(dirty && invalid === null) || busy}
+      action={
+        <Button variant="primary" loading={busy} disabled={!dirty || invalid !== null} onClick={() => void save()} aria-label={`Save ${w.title.toLowerCase()}`} data-testid={`${w.testId}-save`}>
+          Save
+        </Button>
+      }
+      about={about(w, view.repo)}
+    >
+      {editing ? (
+        <div className="loomwright-list-box">
+          <label className="loomwright-quiet" htmlFor={boxId}>
             {w.label}
           </label>
           <textarea
@@ -219,28 +253,26 @@ export function PathListSetting({ api, workspace, pollMs, listKey }: { readonly 
             aria-invalid={invalid !== null ? "true" : undefined}
             aria-describedby={`${boxId}-format`}
             onChange={(e) => {
-              form.edit(e.target.value);
+              form.edit(e.target.value, e.target.value === stored.join("\n"));
               setSaid(null);
+              setOpen(true);
             }}
             data-testid={`${w.testId}-value`}
           />
+          <p className="loomwright-note" id={`${boxId}-format`} data-testid={`${w.testId}-format`}>
+            {w.format}
+          </p>
+          <p className="loomwright-note" data-testid={`${w.testId}-example`}>
+            {"Example, the list suggested for Loomwright's own repo (copy what fits; Studio fills in nothing): "}
+            <code>{w.example.join("  ")}</code>
+          </p>
         </div>
-      }
-      actionShown={(dirty && invalid === null) || busy}
-      action={
-        <Button variant="primary" loading={busy} disabled={!dirty || invalid !== null} onClick={() => void save()} aria-label={`Save ${w.title.toLowerCase()}`} data-testid={`${w.testId}-save`}>
-          Save
-        </Button>
-      }
-      about={about(w, view.repo)}
-    >
-      <p className="loomwright-note" id={`${boxId}-format`} data-testid={`${w.testId}-always`}>
-        {`${w.always} ${w.format}`}
-      </p>
-      <p className="loomwright-note" data-testid={`${w.testId}-example`}>
-        {"Example, the list suggested for Loomwright's own repo (copy what fits; Studio fills in nothing): "}
-        <code>{w.example.join("  ")}</code>
-      </p>
+      ) : stored.length === 0 ? null : (
+        <p className="loomwright-mono loomwright-quiet" data-testid={`${w.testId}-entries`}>
+          {entriesLine(stored.map((e) => safe(e)))}
+        </p>
+      )}
+      <OldRead testId={`${w.testId}-old`} polled={polled} />
       {invalid === null ? null : (
         <p className="loomwright-problem" role="alert" data-testid={`${w.testId}-invalid`}>
           {invalid}

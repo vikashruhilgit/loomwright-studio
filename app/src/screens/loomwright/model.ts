@@ -188,6 +188,12 @@ export function timeText(iso: string): string {
   return `${hh}:${mm}, ${at.getDate()} ${dateText(at, { month: "short" }, "en-GB")}`;
 }
 
+/** A day in words, "11 December", for "since …"; an unreadable time as it came. */
+export function dayText(iso: string): string {
+  const at = new Date(iso);
+  return Number.isNaN(at.getTime()) ? safe(iso) : dateText(at, { day: "numeric", month: "long" }, "en-GB");
+}
+
 /** The workspace's last refresh: the newest finished report run, and its age; null when none has finished. */
 export function lastRefresh(reports: readonly LoomwrightReportState[]): { readonly at: string; readonly ageSeconds: number | null } | null {
   let best: LoomwrightReportState | null = null;
@@ -870,6 +876,8 @@ export interface JanitorRow {
   readonly reason: string;
   readonly state: string;
   readonly evidence: string;
+  /** Its disk use in whole MB, on a row that names a folder; null otherwise. */
+  readonly sizeMb: number | null;
 }
 
 export interface JanitorGroup {
@@ -879,7 +887,7 @@ export interface JanitorGroup {
   readonly rows: readonly JanitorRow[];
 }
 
-export type JanitorView = { readonly kind: "ok"; readonly groups: readonly JanitorGroup[]; readonly actionable: number | null } | { readonly kind: "not_understood" };
+export type JanitorView = { readonly kind: "ok"; readonly groups: readonly JanitorGroup[]; readonly actionable: number | null; /** When Loomwright made this list; null when it doesn't say. */ readonly generatedAt: string | null } | { readonly kind: "not_understood" };
 
 /** The janitor report's body (`janitor-report.sh --json`): its groups and each row's action and reason. */
 export function readJanitor(body: unknown): JanitorView {
@@ -890,13 +898,13 @@ export function readJanitor(body: unknown): JanitorView {
     const rows: JanitorRow[] = [];
     for (const r of Array.isArray(raw.rows) ? (raw.rows as unknown[]) : []) {
       if (!isRecord(r) || typeof r.id !== "string" || r.id === "") continue;
-      rows.push({ id: safe(r.id), what: text(r.what), action: text(r.action) || "none", reason: text(r.reason), state: text(r.state), evidence: text(r.evidence) });
+      rows.push({ id: safe(r.id), what: text(r.what), action: text(r.action) || "none", reason: text(r.reason), state: text(r.state), evidence: text(r.evidence), sizeMb: count(r.size_mb) });
     }
     const notes = Array.isArray(raw.notes) ? (raw.notes as unknown[]).filter((n): n is string => typeof n === "string").map(safe) : [];
     groups.push({ group: text(raw.group), title: text(raw.title) || text(raw.group) || "Other", notes, rows });
   }
   const actionable = isRecord(body.summary) ? count(body.summary.actionable) : null;
-  return { kind: "ok", groups, actionable };
+  return { kind: "ok", groups, actionable, generatedAt: textOrNull(body.generated_at) };
 }
 
 /** The row actions a cockpit start never takes (the kernel's fixed exception refuses them: `force_unlock_refused`). */
@@ -928,7 +936,7 @@ export function checkStateWords(state: LoomwrightReadinessCheck["state"]): strin
   }
 }
 
-/** The reports the backlog and Cleanup tabs already show; Insights shows the rest. */
+/** The reports the backlog and Cleanup sections already show; Insights shows the rest. */
 export const TAB_REPORTS: ReadonlySet<string> = new Set(["backlog", "janitor"]);
 
 /**

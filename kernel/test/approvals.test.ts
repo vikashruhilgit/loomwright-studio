@@ -2069,7 +2069,7 @@ describe("the /approvals routes and studio approvals / approve / deny", () => {
 // ---- the contribution ---------------------------------------------------------
 
 describe("the approvals contribution", () => {
-  it("registers kernel_approval_request, the seven /approvals routes (D90 adds hold and release) and the approvals / approve / deny subcommands, and nothing else", () => {
+  it("registers kernel_approval_request, the ten /approvals routes (D90 adds hold and release, D206 help) and the approvals / approve / deny subcommands, and nothing else", () => {
     expect(SHIPPED_CONTRIBUTIONS).toContain(approvalsContribution);
     const merged = mergeContributions([approvalsContribution], PHASE1_RESERVED);
     expect(merged.tools.map((t) => t.name)).toEqual(["kernel_approval_request"]);
@@ -2079,10 +2079,13 @@ describe("the approvals contribution", () => {
       "POST /approvals/:id/deny approvals",
       "POST /approvals/:id/hold approvals",
       "POST /approvals/:id/release approvals",
+      "POST /approvals/:id/help approvals",
+      "POST /approvals/:id/help/stop approvals",
+      "GET /approvals/:id/help approvals",
       "GET /approvals/grants approvals",
       "POST /approvals/grants/:id/revoke approvals",
     ]);
-    expect(approvalRoutes).toHaveLength(7);
+    expect(approvalRoutes).toHaveLength(10);
     const approvalsHelp = "studio approvals [--all] [--json] | grants [--json] | revoke <grant id>";
     expect(approvalsHelp.length).toBeLessThan(200);
     expect(merged.subcommands.map((s) => [s.name, s.help])).toEqual([

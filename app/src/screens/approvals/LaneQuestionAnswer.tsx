@@ -19,6 +19,7 @@ import { send } from "../loomwright/cockpit-api";
 import { EMPTY_DRAFT, QUESTION_INCOMPLETE, QuestionCard, laneQuestionOf, ownerQuestionsOf, questionBody, questionComplete } from "./QuestionCard";
 import type { QuestionDraft } from "./QuestionCard";
 import { CardAdvicePanel } from "./CardAdvice";
+import { HelpHoldLine, useCardHelp } from "./HelpMeDecide";
 import { printable } from "./printable";
 import { useQuestionDraft } from "./question-drafts";
 
@@ -44,6 +45,7 @@ export function LaneQuestionAnswer({ api, approval, onAnswered }: { readonly api
   const [problem, setProblem] = useState<string | null>(null);
   // A second press while the first is on its way sends nothing (the Approvals screen's own guard).
   const inFlight = useRef(false);
+  const help = useCardHelp(api, approval);
   if (questions === undefined) return null;
   const complete = questionComplete(questions, draft);
   // D169: `answer` is a draft sent in place of the form's (a click on the card's advice), `recommended` when it is the
@@ -81,7 +83,7 @@ export function LaneQuestionAnswer({ api, approval, onAnswered }: { readonly api
   };
   return (
     <div className="lane-question-answer" data-testid="lane-question-answer" data-approval={approval.id}>
-      <CardAdvicePanel approval={approval} questions={questions} onSend={(d, recommended) => void decide("answer", { draft: d, recommended })} onDraft={setDraft} busy={busy === "answer"} disabled={busy !== null}>
+      <CardAdvicePanel approval={approval} questions={questions} onSend={(d, recommended) => void decide("answer", { draft: d, recommended })} onDraft={setDraft} busy={busy === "answer"} disabled={busy !== null} help={help}>
         <QuestionCard approval={approval} questions={questions} draft={draft} onChange={setDraft} disabled={busy !== null} />
       </CardAdvicePanel>
       <div className="lane-question-answer-actions">
@@ -98,6 +100,7 @@ export function LaneQuestionAnswer({ api, approval, onAnswered }: { readonly api
           </span>
         )}
       </div>
+      <HelpHoldLine state={help} disabled={busy !== null} />
     </div>
   );
 }

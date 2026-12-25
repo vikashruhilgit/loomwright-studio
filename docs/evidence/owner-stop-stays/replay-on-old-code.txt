@@ -1,0 +1,28 @@
+     × wakes nobody for the stopped lane, and refuses the Manager's Restart 44ms
+     × holds before it stops, so no pass sees the lane died without the hold 33ms
+     × still wakes the coordinator for another lane, whose note says to leave the stopped one alone 28ms
+     × tells the Manager the same, when it wakes for the coordinator's question 34ms
+     × survives a kernel restart: a new store on the same files still wakes nobody 27ms
+     × Continue starts the lane itself while the coordinator is busy with other lanes 27ms
+     × Continue on a lane a refused launch left held starts it once, through Loomwright's own way back 23ms
+     × keeps the stop when Continue can't act 25ms
+     × a note through Tell this lane releases the stop and starts the lane; one that does not start it puts the stop back 24ms
+     × takes the place of the kernel's slot hold without starting the lane 22ms
+     × still stops the lane when Loomwright refuses the hold, and says it may be started again 22ms
+     × the page says the lane waits for the owner's Continue, even after a refused launch 26ms
+     × when only a stopped lane is left, the stall card asks the owner and says a yes does not restart it 30ms
+⎯⎯⎯⎯⎯⎯ Failed Tests 13 ⎯⎯⎯⎯⎯⎯⎯
+AssertionError: expected [ { lane_run: 1, …(7) } ] to deeply equal []
+AssertionError: expected [ 'automate-lanes.sh lane-remove' ] to deeply equal [ 'automate-hold.sh hold', …(1) ]
+AssertionError: expected [ { lane_run: 1, …(7) } ] to deeply equal [ ObjectContaining{…} ]
+AssertionError: expected '{"text":"A run in project /private/va…' to contain 'The owner stopped L35'
+AssertionError: expected [ { lane_run: 1, …(7) } ] to deeply equal []
+AssertionError: expected { ok: false, …(2) } to match object { ok: true, outcome: 'started', …(1) }
+AssertionError: expected { ok: false, …(2) } to match object { ok: true, outcome: 'started' }
+AssertionError: expected false to be true // Object.is equality
+AssertionError: expected false to be true // Object.is equality
+AssertionError: expected { ok: true, …(1) } to match object { ok: true, hold: { held: true } }
+AssertionError: expected { ok: true, …(1) } to match object { ok: true, …(2) }
+AssertionError: expected { lane: 'L35', …(29) } to match object { next: { who: 'owner', …(1) }, …(1) }
+AssertionError: expected [] to have a length of 1 but got +0
+      Tests  13 failed | 3 passed (16)

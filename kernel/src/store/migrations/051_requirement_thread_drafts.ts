@@ -10,7 +10,7 @@ import type { Migration } from "./types.js";
  * (the pattern of migrations 19, 47 and 48).
  */
 export const requirementThreadDrafts: Migration = {
-  version: 49,
+  version: 51,
   name: "requirement_thread_drafts",
   up: (db: Database.Database) => {
     const existing = db.prepare<[string], string>("SELECT name FROM pragma_table_info(?)").pluck().all("requirement_threads");

@@ -1,19 +1,20 @@
-// The Setup checks section of a project's Settings (D202; lc-3, AC2 and AC7): the workspace's readiness checks in the kernel's order, with
-// progress ("N of M ready"). A `missing` or `partial` check whose fix is an action links to that action's card
-// (`actionLink`, the fix's args carried as one `args` field); a `studio` fix is a button to the place in Studio that
-// does it (Integrations for the repo's policy; the cockpit's own report refresh); a `manual` fix shows its step, whose
-// words say why Studio can't take it. Evidence lines carry script text: untrusted, shown as text.
+// The Setup checks section of a project's Settings (D202; lc-3, AC2 and AC7): the workspace's readiness checks in plain
+// words (`setupWords`), what can be fixed first, then what is ready in one fold, then what nobody ran. A `missing` or
+// `partial` check whose fix is an action links to that action's card (`actionLink`, the fix's args carried as one
+// `args` field); a `studio` fix is a button to the place in Studio that does it (Integrations for the repo's policy;
+// the cockpit's own report refresh); a `manual` fix shows its step, whose words say why Studio can't take it. A check's
+// own id and evidence stay under it as a small detail. They carry script text: untrusted, shown as text.
 import { useState } from "react";
-import { Badge, type BadgeTone } from "../../components/Badge/Badge";
 import { Button } from "../../components/Button/Button";
 import { safe } from "../settings/model";
 import { checkReadiness, refreshWorkspace, replyProblem } from "./cockpit-api";
-import { CheckMark, NoMatch, Note } from "./parts";
-import { checkStateWords, linkArgs, matchesSearch, readinessChecks, readinessText, searchTerms, setupCount } from "./model";
+import { Loading, SkeletonLines } from "../../components/Loader/Loader";
+import type { LoomwrightReadinessCheck } from "../../api/contract";
+import { CheckMark, Fold, NoMatch, Note } from "./parts";
+import { checkStateWords, linkArgs, matchesSearch, readinessChecks, searchTerms, setupCount, timeText } from "./model";
+import { canFix, setupFailure, setupLine, setupWords } from "./upkeep-model";
 import type { TabProps } from "./ProjectTabs";
 import { actionLink } from "./route";
-
-const TONE: Readonly<Record<string, BadgeTone>> = { ok: "ok", missing: "attention", partial: "attention", unknown: "neutral" };
 
 function CheckSetup({ api, workspace, running, again, reload }: Pick<TabProps, "api" | "workspace" | "reload"> & { readonly running: boolean; readonly again: boolean }) {
   const [busy, setBusy] = useState(false);
@@ -32,8 +33,8 @@ function CheckSetup({ api, workspace, running, again, reload }: Pick<TabProps, "
   };
   return (
     <div className="loomwright-setup-check">
-      <Button size="row" variant="primary" loading={busy || running} disabled={busy || running} onClick={() => void check()} data-testid="loomwright-check-setup">
-        {again ? "Check again" : "Check setup"}
+      <Button size="row" variant="secondary" loading={busy || running} disabled={busy || running} onClick={() => void check()} data-testid="loomwright-check-setup">
+        {again ? "Check again" : "Check now"}
       </Button>
       {problem === undefined ? null : (
         <p className="loomwright-problem" role="alert" data-testid="loomwright-check-setup-problem">
@@ -80,64 +81,103 @@ function StudioFix({ api, workspace, place, reload }: Pick<TabProps, "api" | "wo
   );
 }
 
+function Fix({ api, workspace, check, title, button, reload }: Pick<TabProps, "api" | "workspace" | "reload"> & { readonly check: LoomwrightReadinessCheck; readonly title: string; readonly button: string }) {
+  const { fix } = check;
+  if (fix === null || !canFix(check)) return null;
+  if (fix.kind === "studio") return <StudioFix api={api} workspace={workspace} place={fix.place} reload={reload} />;
+  if (fix.kind === "manual") return null;
+  return (
+    <a className="loomwright-link" href={actionLink(workspace, fix.action, linkArgs(fix.args))} aria-label={`${button}: ${title}`} data-testid="loomwright-fix-link">
+      {button}
+    </a>
+  );
+}
+
+function CheckRow({ api, workspace, check, reload }: Pick<TabProps, "api" | "workspace" | "reload"> & { readonly check: LoomwrightReadinessCheck }) {
+  const { title, means, fix } = setupWords(check);
+  // An `unknown` check offers its fix only when Studio can do it (detecting the repo's policy reads it).
+  const step = canFix(check) && check.fix !== null ? check.fix : null;
+  return (
+    <li className="loomwright-upkeep-row" data-testid="loomwright-check" data-check={check.id} data-state={check.state}>
+      <CheckMark state={check.state} />
+      <div className="loomwright-upkeep-copy">
+        <span className="loomwright-upkeep-title">{title}</span>
+        {means === null ? null : <span>{means}</span>}
+        {step === null ? null : <span data-testid={step.kind === "manual" ? "loomwright-fix-step" : undefined}>{safe(step.step)}</span>}
+        <span className="loomwright-upkeep-detail">{`${safe(check.id)}: ${safe(check.evidence)}`}</span>
+      </div>
+      <span className="loomwright-upkeep-act">
+        <Fix api={api} workspace={workspace} check={check} title={title} button={fix} reload={reload} />
+      </span>
+    </li>
+  );
+}
+
 export function SetupTab({ api, workspace, data, reload, query = "" }: TabProps) {
-  const progress = readinessText(data.readiness);
+  const { running } = data.readiness;
   const count = setupCount(data.readiness);
-  const running = data.readiness.running;
-  // lc-8: a search keeps the readiness checks that match it.
-  const terms = searchTerms(query);
-  const checks = readinessChecks(data.readiness).filter((c) => matchesSearch(terms, c.id, c.state, checkStateWords(c.state), c.evidence, c.fix?.step));
-  if (progress === null) {
+  const failure = setupFailure(data.readiness);
+  if (count === null || failure !== null) {
     return (
       <div className="loomwright-area" data-testid="loomwright-setup">
-        <Note testId="loomwright-setup-none">{running ? "Checking the setup; the result is not in yet." : "Not checked since Studio started, so what is ready isn't known."}</Note>
-        <CheckSetup api={api} workspace={workspace} running={running} again={false} reload={reload} />
+        {failure !== null ? (
+          <Note testId="loomwright-setup-failed">{`The check failed, so nothing here is known to be ready. (${safe(failure)})`}</Note>
+        ) : running ? (
+          <Loading text="Checking the setup…" testId="loomwright-setup-none">
+            <SkeletonLines count={4} />
+          </Loading>
+        ) : (
+          <Note testId="loomwright-setup-none">Not checked since Studio started, so what is ready isn't known.</Note>
+        )}
+        <CheckSetup api={api} workspace={workspace} running={running} again={failure !== null} reload={reload} />
       </div>
     );
   }
+  // lc-8: a search keeps the readiness checks that match it, by the words on the row or the check's own.
+  const terms = searchTerms(query);
+  const checks = readinessChecks(data.readiness).filter((c) => {
+    const { title, means } = setupWords(c);
+    return matchesSearch(terms, c.id, c.state, checkStateWords(c.state), title, means, c.evidence, c.fix?.step);
+  });
+  const toFix = checks.filter(canFix);
+  const ready = checks.filter((c) => c.state === "ok");
+  const unchecked = checks.filter((c) => c.state === "unknown" && !canFix(c));
+  const row = (c: LoomwrightReadinessCheck) => <CheckRow key={c.id} api={api} workspace={workspace} check={c} reload={reload} />;
   return (
     <div className="loomwright-area" data-testid="loomwright-setup">
       <div className="loomwright-setup-head" data-testid="loomwright-setup-head">
-        <p className="loomwright-label" data-testid="loomwright-setup-progress">
-          {running ? `${progress} · checking again…` : progress}
-        </p>
-        {count === null || count.toFix === 0 ? null : <Badge tone="attention">{`${count.toFix} to fix`}</Badge>}
-        {count === null || count.notChecked === 0 ? null : <Badge tone="neutral">{`${count.notChecked} not checked`}</Badge>}
-        {count !== null && count.toFix === 0 && count.notChecked === 0 ? <Badge tone="ok">Ready</Badge> : null}
+        <div>
+          <p className="loomwright-upkeep-line" data-testid="loomwright-setup-progress">
+            {setupLine(count)}
+          </p>
+          <p className="loomwright-upkeep-detail">{running ? "Checking again…" : data.readiness.result?.finished_at === undefined ? null : `Checked at ${timeText(data.readiness.result.finished_at)}.`}</p>
+        </div>
         <CheckSetup api={api} workspace={workspace} running={running} again reload={reload} />
       </div>
       {terms.length > 0 && checks.length === 0 ? <NoMatch query={query} /> : null}
-      <ol className="loomwright-checks" aria-label="Readiness checks">
-        {checks.map((check) => {
-          // An `unknown` check offers its fix only when Studio can do it (detecting the repo's policy reads it).
-          const fixable = (check.state === "missing" || check.state === "partial" || (check.state === "unknown" && check.fix?.kind === "studio")) && check.fix !== null;
-          return (
-            <li key={check.id} data-testid="loomwright-check" data-check={check.id} data-state={check.state}>
-              <CheckMark state={check.state} />
-              <span className="loomwright-check-copy">
-                <span className="loomwright-mono">{safe(check.id)}</span>
-                <Badge tone={TONE[check.state] ?? "neutral"}>{checkStateWords(check.state)}</Badge>
-                <span className="loomwright-item-evidence">{safe(check.evidence)}</span>
-                {fixable && check.fix?.kind === "manual" ? (
-                  <span className="loomwright-item-evidence" data-testid="loomwright-fix-step">
-                    {safe(check.fix.step)}
-                  </span>
-                ) : null}
-                {fixable && (check.fix?.kind === "action" || check.fix?.kind === "studio") ? <span className="loomwright-item-evidence">{safe(check.fix.step)}</span> : null}
-              </span>
-              {fixable && check.fix?.kind === "action" ? (
-                <a className="loomwright-link" href={actionLink(workspace, check.fix.action, linkArgs(check.fix.args))} data-testid="loomwright-fix-link">
-                  {`Open ${safe(check.fix.action)}`}
-                </a>
-              ) : fixable && check.fix?.kind === "studio" ? (
-                <StudioFix api={api} workspace={workspace} place={check.fix.place} reload={reload} />
-              ) : (
-                <span />
-              )}
-            </li>
-          );
-        })}
-      </ol>
+      {toFix.length === 0 ? null : (
+        <section className="loomwright-group">
+          <h3 className="loomwright-label">To fix</h3>
+          <ul className="loomwright-upkeep" aria-label="To fix">
+            {toFix.map(row)}
+          </ul>
+        </section>
+      )}
+      {ready.length === 0 ? null : (
+        <div className="loomwright-upkeep">
+          <Fold title="Ready" side={String(ready.length)} open={count.toFix === 0 || terms.length > 0} testId="loomwright-setup-ready">
+            <ul className="loomwright-upkeep-rows">{ready.map(row)}</ul>
+          </Fold>
+        </div>
+      )}
+      {unchecked.length === 0 ? null : (
+        <section className="loomwright-group" data-testid="loomwright-setup-unchecked">
+          <h3 className="loomwright-label">Not checked</h3>
+          <ul className="loomwright-upkeep" aria-label="Not checked">
+            {unchecked.map(row)}
+          </ul>
+        </section>
+      )}
     </div>
   );
 }

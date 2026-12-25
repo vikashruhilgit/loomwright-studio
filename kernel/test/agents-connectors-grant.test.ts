@@ -161,7 +161,7 @@ async function studio(...argv: string[]): Promise<{ code: number; stdout: string
 const setEvents = () => events(kernel.store, "agent_settings_set").map((e) => e.payload);
 
 /** Start a session for `agent` and return the tool names its kernel MCP server lists. */
-async function listedToolsOf(agent: string, policy: ToolPolicy = { allowedTools: ["Read"], allowedBashPrefixes: [] }): Promise<{ listed: string[]; call: FakeCall }> {
+async function listedToolsOf(agent: string, policy: ToolPolicy = { allowedTools: ["Read"], allowedBashPrefixes: [], ownerGrants: true }): Promise<{ listed: string[]; call: FakeCall }> {
   const before = fakes.calls.length;
   await kernel.sessions.startSession({ agent, prompt: "Hi.", model: MODEL, permissionMode: "default", cwd: tmp, policy, closeInputOnResult: false });
   const call = fakes.calls[before] as FakeCall;

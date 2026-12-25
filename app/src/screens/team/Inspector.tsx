@@ -8,17 +8,13 @@
 //   "Other tools" by name for a granted tool no job lists, and, collapsed under
 //   "Kernel tool names, as enforced", the kernel-enforced lists read from its
 //   settings file (allowed tools, Bash prefixes) and its `never` list unchanged; then model, limits,
-//   workspaces and the memory files as plain paths. Rename, Set a field, Off
-//   and On call `POST /agents/:id/rename|set|off|on`. hk-1: Archive calls
+//   workspaces and the memory files as plain paths. Edit opens the
+//   Edit form (`./EditCrewMember.tsx`, D198); Off and On call `POST /agents/:id/off|on`. hk-1: Archive calls
 //   `POST /agents/:id/archive` (its refusal shown here with its reason); an
 //   archived member shows Restore (`/restore`) instead of Turn on.
-// - Wright: only the `WrightSetField` fields are offered (`POST
-//   /agents/wright/set`, item 07). Its permission mode and tool policy are
-//   shown read-only with "edit wright.json". `GET /agents/wright` is never
-//   called (the kernel refuses it `409 reserved`). Its model is the roster's
-//   live read. Its effort and delegation depth read "not reported" unless set
-//   this session, when the value is marked "set this session" (no route reads
-//   it back), and "unknown" while the roster says wright.json does not read ok.
+// - Wright: Edit offers its model, effort and limits. Its permission mode and tool policy are shown read-only with
+//   "edit wright.json". `GET /agents/wright` is never called (the kernel refuses it `409 reserved`): its model is the
+//   roster's live read, its delegation depth `GET /agents/wright/edit`'s ("unknown" while wright.json does not read ok).
 // - Both: a Connectors row (phase 6 item 08) with the GitHub grant and the
 //   connector's state (`GET /connectors`, read by the screen), changed through
 //   `POST /agents/:id/set`: a crew member's None, Read or Write (phase 8 item 20,
@@ -36,25 +32,19 @@
 // A refusal's `error: message` is shown as text. A change reaches the card
 // through the feed (`agent_*` events refetch `agents`), never a local edit.
 // Every kernel string is a React text child (invariant 3).
-import { type FormEvent, type KeyboardEvent, type ReactNode, type RefObject, useEffect, useId, useRef, useState } from "react";
-import type { AgentDetailResponse, AgentSetField, DetectedModel, McpCapability, McpConnectionKind, RosterEntry, StudioBridge, WorkspaceMismatch, WrightSetField } from "../../api/contract";
+import { type KeyboardEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
+import type { AgentDetailResponse, AgentSetField, McpCapability, McpConnectionKind, RosterEntry, StudioBridge, WorkspaceMismatch } from "../../api/contract";
 import { Avatar } from "../../components/Avatar/Avatar";
 import type { AvatarState } from "../../components/Avatar/Avatar";
 import { Badge } from "../../components/Badge/Badge";
 import { Button } from "../../components/Button/Button";
 import { formatTokens } from "../../components/Card/Card";
-import { SelectField, TextField } from "../../components/Input/Input";
 import { UsageBadge } from "../../components/UsageBadge";
-import { addAgentWorkspace, archiveAgent, setAgentField, turnAgent } from "./actions";
-import { PickField, effortOptions, modelOptions, useDetectedModels } from "./pickers";
+import { addAgentWorkspace, archiveAgent, fetchAgentEdit, turnAgent } from "./actions";
+import { effortNote, useDetectedModels } from "./pickers";
 import { Connectors, type GithubLevel, changeCapabilityGrant, changeGithubGrant, changeMcpGrant, githubLevel, mcpGrantRows } from "./Connectors";
 import {
-  CLEAR_VALUE,
-  CREW_SET_FIELDS,
-  FIELD_LABELS,
   NO_LIMIT,
-  PERMISSION_MODES,
-  WRIGHT_SET_FIELDS,
   type ConnectorsState,
   acceptedSettings,
   agentSessionsText,
@@ -72,7 +62,6 @@ import {
   UNKNOWN,
 } from "./model";
 import { Loading, SkeletonLines } from "../../components/Loader/Loader";
-import { useDraft } from "../../shell/navigation";
 
 /** A crew member's `GET /agents/:id`, as the screen holds it. */
 export type DetailState =
@@ -80,17 +69,11 @@ export type DetailState =
   | { readonly status: "ok"; readonly detail: AgentDetailResponse }
   | { readonly status: "error"; readonly message: string };
 
-/** Wright's values the owner set this session (`AgentSetResponse.new`): no route reports its effort or delegation depth. */
-export type WrightSetValues = Partial<Record<WrightSetField, string>>;
-
 /** The avatar's state and label action, as the agent's card shows them (TeamView's `avatarFor`). */
 export interface AvatarLook {
   readonly state: AvatarState;
   readonly action?: string;
 }
-
-/** The words that mark a value known only from this session's `set` answer: no route reads it back. */
-export const SET_THIS_SESSION = "set this session";
 
 export interface InspectorProps {
   readonly api: StudioBridge;
@@ -99,15 +82,13 @@ export interface InspectorProps {
   readonly avatar: AvatarLook;
   /** A crew member's detail; always undefined for Wright (never fetched). */
   readonly detail: DetailState | undefined;
-  readonly wrightSet: WrightSetValues;
   /** `GET /connectors`, as the screen holds it: the GitHub connector's state. */
   readonly connectors: ConnectorsState;
-  readonly onWrightSet: (field: WrightSetField, value: string) => void;
-  /** Open the rename dialog (crew only). */
-  readonly onRename: () => void;
+  /** Open the Edit form (D198). */
+  readonly onEdit: () => void;
   readonly onClose: () => void;
-  /** Move focus to the Set a field control on open (the ⌘K "Set a field" command). */
-  readonly focusSet?: boolean;
+  /** What to say on open: the Edit form just saved. */
+  readonly saved?: string;
   /**
    * hk-1: an archive or restore succeeded. The member may leave the roster the screen shows (and this inspector
    * with it), so the screen shows the words, not this inspector. A refusal stays here, in place.
@@ -340,125 +321,36 @@ function Enforced({ detail }: { readonly detail: AgentDetailResponse }) {
   );
 }
 
-/** The Set a field form: a field, a value, and Set. Wright's offer is `WRIGHT_SET_FIELDS` only. */
-function SetField({
-  agent,
-  fields,
-  busy,
-  onSet,
-  selectRef,
-  models,
-}: {
-  /** Whose field: what is typed is kept for this member only. */
-  readonly agent: string;
-  readonly fields: readonly AgentSetField[];
-  /** D143: the models this Mac's provider offers, for the Model and Effort values; none: typed fields. */
-  readonly models: readonly DetectedModel[];
-  readonly busy: boolean;
-  readonly onSet: (field: AgentSetField, value: string) => Promise<boolean>;
-  readonly selectRef: RefObject<HTMLSelectElement | null>;
-}) {
-  // One draft for both: a value is never shown, or sent, under another field than the one it was typed for.
-  const [draft, setDraft] = useDraft<{ readonly field: AgentSetField; readonly value: string } | null>(`team-set:${agent}`, null);
-  const { field, value } = draft ?? { field: fields[0] ?? "model", value: "" };
-  const setValue = (next: string): void => setDraft({ field, value: next });
-  const submit = async (event: FormEvent) => {
-    event.preventDefault();
-    if (busy) return;
-    // The field stays picked. Words typed since (the owner left and came back) are not the ones this Set sent.
-    if (await onSet(field, value)) setDraft((now) => (now?.field === field && now.value === value ? { field, value: "" } : now));
-  };
-  const clears = field !== "model" && field !== "permission_mode";
-  return (
-    <form className="team-insp-set" onSubmit={(e) => void submit(e)} aria-label="Set a field">
-      <SelectField
-        ref={selectRef}
-        label="Field"
-        value={field}
-        onChange={(e) => setDraft({ field: e.target.value as AgentSetField, value: "" })}
-        data-testid="team-set-field"
-      >
-        {fields.map((f) => (
-          <option key={f} value={f}>
-            {FIELD_LABELS[f]}
-          </option>
-        ))}
-      </SelectField>
-      {field === "permission_mode" ? (
-        <SelectField label="Value" value={value} onChange={(e) => setValue(e.target.value)} data-testid="team-set-value">
-          <option value="">Pick a mode</option>
-          {PERMISSION_MODES.map((m) => (
-            <option key={m} value={m}>
-              {m}
-            </option>
-          ))}
-        </SelectField>
-      ) : field === "model" || field === "effort" ? (
-        <PickField
-          key={field}
-          label="Value"
-          value={value}
-          onChange={setValue}
-          options={field === "model" ? modelOptions(models) : effortOptions(models, "")}
-          blank={field === "model" ? "Pick a model" : "Pick a level"}
-          extra={clears ? [{ value: CLEAR_VALUE, label: "Clear: no value" }] : []}
-          hint={clears ? `${CLEAR_VALUE} clears it` : undefined}
-          testId="team-set-value"
-        />
-      ) : (
-        <TextField
-          label="Value"
-          value={value}
-          onChange={(e) => setValue(e.target.value)}
-          hint={clears ? `${CLEAR_VALUE} clears it` : undefined}
-          data-testid="team-set-value"
-        />
-      )}
-      <Button type="submit" size="row" variant="secondary" loading={busy}>
-        Set
-      </Button>
-    </form>
-  );
-}
-
-export function Inspector({ api, agent, avatar, detail, wrightSet, connectors, onWrightSet, onRename, onClose, focusSet = false, onArchived }: InspectorProps) {
+export function Inspector({ api, agent, avatar, detail, connectors, onEdit, onClose, saved, onArchived }: InspectorProps) {
   const lead = isWright(agent);
   const archived = typeof agent.archived_at === "string";
   const headingId = useId();
   const headingRef = useRef<HTMLHeadingElement>(null);
-  const selectRef = useRef<HTMLSelectElement>(null);
   const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState<Notice>(undefined);
+  const [notice, setNotice] = useState<Notice>(saved === undefined ? undefined : { kind: "ok", text: saved });
   const models = useDetectedModels(api);
 
-  // On open, focus moves into the inspector: its Set a field control when a command asked for it, else its heading.
+  // On open, focus moves into the inspector.
+  useEffect(() => headingRef.current?.focus(), []);
+
+  // Wright has no detail route: its delegation depth is read as the Edit form reads it, again on each roster refetch.
+  const [wrightDepth, setWrightDepth] = useState("not reported");
   useEffect(() => {
-    if (focusSet) selectRef.current?.focus();
-    else headingRef.current?.focus();
-  }, [focusSet]);
+    if (!lead) return undefined;
+    let live = true;
+    void fetchAgentEdit(api, agent.id).then((outcome) => {
+      const depth = outcome.ok ? outcome.body.values.limits.delegation_depth : undefined;
+      if (live) setWrightDepth(depth === undefined ? "not reported" : depth === null ? NO_LIMIT : String(depth));
+    });
+    return () => {
+      live = false;
+    };
+  }, [api, lead, agent]);
 
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     if (event.key !== "Escape" || event.defaultPrevented) return;
     event.preventDefault();
     onClose();
-  };
-
-  const onSet = async (field: AgentSetField, value: string): Promise<boolean> => {
-    setBusy(true);
-    setNotice(undefined);
-    try {
-      const outcome = await setAgentField(api, agent.id, field, value);
-      if (!outcome.ok) {
-        setNotice({ kind: "error", text: outcome.message });
-        return false;
-      }
-      const shown = outcome.body.new === null ? "cleared" : `set to ${String(outcome.body.new)}`;
-      setNotice({ kind: "ok", text: outcome.body.changed ? `${FIELD_LABELS[field]} ${shown}.` : `${FIELD_LABELS[field]} was already ${outcome.body.new === null ? "unset" : String(outcome.body.new)}.` });
-      if (lead) onWrightSet(field as WrightSetField, outcome.body.new === null ? CLEAR_VALUE : String(outcome.body.new));
-      return true;
-    } finally {
-      setBusy(false);
-    }
   };
 
   const onTurn = async (to: "on" | "off") => {
@@ -549,13 +441,11 @@ export function Inspector({ api, agent, avatar, detail, wrightSet, connectors, o
   const mcpSettings = lead ? undefined : content;
   const value = (field: AgentSetField, absent: string): string => settingText(content, field, absent);
   const model = isRecord(content) ? value("model", "not set") : rosterModel(agent);
-  // Wright's effort and delegation depth: no route reports them, so a value is shown only as this
-  // session's set answer, marked so, and only while the roster says wright.json reads ok.
-  const wrightValue = (field: WrightSetField): string => {
-    if (!settingsRead(agent)) return UNKNOWN;
-    const set = wrightSet[field];
-    return set === undefined ? "not reported" : `${set} · ${SET_THIS_SESSION}`;
-  };
+  // D197: a member's effort from its settings, Wright's from the roster (undefined: an older kernel sent none). The
+  // note says when the saved level is not used, and why; there is none while the level itself is not known.
+  const effortText = !lead ? value("effort", "not set") : !settingsRead(agent) ? UNKNOWN : agent.effort === undefined ? "not reported" : (agent.effort ?? "not set");
+  const effortSaved = effortText === UNKNOWN || effortText === "not reported" ? undefined : effortText === "not set" ? null : effortText;
+  const effortSays = effortSaved === undefined ? undefined : effortNote(models ?? [], agent.model, effortSaved);
 
   return (
     <aside className="team-insp" aria-labelledby={headingId} data-testid="team-inspector" onKeyDown={onKeyDown}>
@@ -568,11 +458,9 @@ export function Inspector({ api, agent, avatar, detail, wrightSet, connectors, o
           <div className="team-insp-kind">{lead ? "Lead agent" : `Crew member · ${agent.status}${archived ? " · archived" : ""}`}</div>
           <UsageBadge usage={agent.usage} testId="team-insp-usage" />
         </div>
-        {lead ? null : (
-          <Button size="row" variant="ghost" onClick={onRename}>
-            Rename
-          </Button>
-        )}
+        <Button size="row" variant="secondary" onClick={onEdit}>
+          Edit
+        </Button>
         <Button size="row" variant="ghost" onClick={onClose} aria-label="Close inspector">
           ×
         </Button>
@@ -619,13 +507,20 @@ export function Inspector({ api, agent, avatar, detail, wrightSet, connectors, o
           <dt>Model</dt>
           <dd>{lead ? rosterModel(agent) : model}</dd>
           <dt>Effort</dt>
-          <dd>{lead ? wrightValue("effort") : value("effort", "not set")}</dd>
+          <dd>
+            {effortText}
+            {effortSaved === undefined || effortSays === undefined ? null : (
+              <span className="team-insp-note" data-testid="team-effort-note">
+                {` · ${effortSays}`}
+              </span>
+            )}
+          </dd>
           <dt>Today</dt>
           <dd className="team-tabular">{tokensLine(agent)}</dd>
           <dt>Sessions</dt>
           <dd className="team-tabular">{agentSessionsText(agent)}</dd>
           <dt>Delegation</dt>
-          <dd>{lead ? wrightValue("limits.delegation_depth") : value("limits.delegation_depth", NO_LIMIT)}</dd>
+          <dd>{lead ? (settingsRead(agent) ? wrightDepth : UNKNOWN) : value("limits.delegation_depth", NO_LIMIT)}</dd>
           <dt>Permission</dt>
           <dd>{lead ? <span data-testid="team-wright-readonly">read-only · edit <code className="team-code">wright.json</code></span> : value("permission_mode", "not set")}</dd>
           {lead ? (
@@ -638,7 +533,6 @@ export function Inspector({ api, agent, avatar, detail, wrightSet, connectors, o
           ) : null}
         </dl>
         {agent.settings_error === null ? null : <p className="team-insp-error">Settings: {agent.settings_error}</p>}
-        <SetField agent={agent.id} fields={lead ? WRIGHT_SET_FIELDS : CREW_SET_FIELDS} busy={busy} onSet={onSet} selectRef={selectRef} models={models ?? []} />
       </Section>
 
       <Section title="Connectors" note="granted per agent" testId="team-insp-connectors">

@@ -632,7 +632,7 @@ const dryRunTool = defineTool({
             model: row.model,
             permissionMode: as.permissionMode,
             cwd: as.cwd,
-            policy: as.policy,
+            policy: { ...as.policy, ownerGrants: true },
             dryRun: true,
             // A poll's review drafts an outward call whatever the playbook's mode: the owner sees the post, nothing is sent.
             ...(plan === undefined ? {} : { forceDraft: true }),

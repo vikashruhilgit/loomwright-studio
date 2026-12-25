@@ -47,6 +47,7 @@ import type {
   AgentsResponse,
   AuthHealth,
   AwayResponse,
+  DetectResponse,
   EventFrame,
   LoomwrightAdapterStatus,
   NotifierKind,
@@ -54,6 +55,7 @@ import type {
   RouteKey,
   SavedWorkspace,
   SettingsResponse,
+  SignInsResponse,
   ThreadResponse,
 } from "../../src/api/contract";
 import type { FixtureAnswer, FixtureKernel, FixtureKernelOptions, FixtureRoute } from "../fixture-kernel";
@@ -90,6 +92,8 @@ export interface SettingsFixtureOptions {
   readonly workspaces?: readonly SavedWorkspace[];
   /** The folders `POST /workspaces` refuses as not a git checkout. */
   readonly notCheckout?: readonly string[];
+  /** What the AI providers page is told about Grok and Cursor (D201). Default: Grok signed in, Cursor not installed. */
+  readonly signIns?: SignInsResponse["tools"];
   /** The instant (ms) every fixture time is relative to, and the time of every live change. Default: the real clock. */
   readonly now?: number;
 }
@@ -229,6 +233,41 @@ function workspacesRoutes(held: { list: SavedWorkspace[]; nextId: number }, notC
   };
 }
 
+const SIGN_INS: SignInsResponse["tools"] = [
+  { id: "grok", name: "Grok", found: true, login: "logged_in", via: "account", models: [{ id: "grok-4.7", label: "Grok 4.7", default: true }, { id: "grok-4.6", label: "Grok 4.6", default: false }] },
+  { id: "cursor-agent", name: "Cursor", found: false, login: null, via: null, models: null },
+];
+
+/** D201: the look at this Mac and at the two sign-ins, on opening Settings › AI providers and on Check again. */
+function aiRoutes(tools: SignInsResponse["tools"], clock: () => number): Partial<Record<RouteKey, FixtureRoute>> {
+  const at = (): string => new Date(clock()).toISOString();
+  const signIns: FixtureRoute = () => ({ status: 200, body: { checked_at: at(), tools } satisfies SignInsResponse });
+  const found = (id: string): boolean => tools.find((t) => t.id === id)?.found === true;
+  const detect: FixtureRoute = () => ({
+    status: 200,
+    body: {
+      checked_at: at(),
+      shell_ok: true,
+      ai: [
+        { id: "claude", name: "Claude", kind: "anthropic", found: true, dir: "/usr/local/bin", version: "2.1.355", login: null },
+        { id: "grok", name: "Grok", kind: "routed", found: found("grok"), dir: null, version: found("grok") ? "1.0.97" : null, login: null },
+        { id: "codex", name: "Codex", kind: "routed", found: false, dir: null, version: null, login: null },
+        { id: "gemini", name: "Gemini", kind: "routed", found: false, dir: null, version: null, login: null },
+        { id: "ollama", name: "Ollama", kind: "listed", found: false, dir: null, version: null, login: null },
+        { id: "cursor-agent", name: "Cursor", kind: "routed", found: found("cursor-agent"), dir: null, version: null, login: null },
+      ],
+      tools: [],
+      env: [],
+      files: [],
+      mcp_servers: [],
+      apps: [],
+      models: {},
+      in_use: "subscription-token",
+    } satisfies DetectResponse,
+  });
+  return { "GET /detect": detect, "POST /detect/refresh": detect, "GET /detect/sign-ins": signIns, "POST /detect/sign-ins/refresh": signIns };
+}
+
 export function settingsFixture(options: SettingsFixtureOptions = {}): SettingsFixture {
   const dataDir = "/Users/owner/.loomwright-studio";
   const pinned = options.now;
@@ -270,6 +309,7 @@ export function settingsFixture(options: SettingsFixtureOptions = {}): SettingsF
     "GET /agents/:id": detailRoute(options.agents, dataDir),
     // Settings → Away (D51) reads the setting; off, as on a fresh data dir.
     "GET /away": () => ({ status: 200, body: { away: null } satisfies AwayResponse }),
+    ...aiRoutes(options.signIns ?? SIGN_INS, clock),
     ...(options.agents === undefined ? {} : threadsRoutes(options.agents)),
     ...(options.workspaces === undefined ? {} : workspacesRoutes(saved, options.notCheckout ?? [], clock)),
   };

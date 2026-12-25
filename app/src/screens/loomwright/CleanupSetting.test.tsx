@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { CleanupModeValue, CleanupModeView } from "../../api/contract";
 import { type FakeBridge, fakeBridge, ok } from "../../store/fake-bridge";
 import { refused } from "./test-fixtures";
-import { CLEANUP_SHORT, CLEANUP_WORDS, CleanupSetting } from "./CleanupSetting";
+import { CleanupSetting } from "./CleanupSetting";
 
 afterEach(cleanup);
 
@@ -26,17 +26,14 @@ const mount = (fake: FakeBridge) => render(<CleanupSetting api={fake.bridge} wor
 describe("the cleanup setting", () => {
   it("shows Loomwright's default as its default, and offers the owner's words first", async () => {
     mount(kernel(available("ask", "default")));
-    expect((await screen.findByTestId("loomwright-settings-cleanup-now")).textContent).toBe(
-      "Loomwright asks you about each leftover after a merge. A run with nobody to ask pauses until you answer, and a lane waits. Studio itself cleans nothing. Loomwright's default.",
-    );
-    const pick = screen.getByTestId("loomwright-settings-cleanup-value") as HTMLSelectElement;
-    expect(Array.from(pick.options).map((o) => [o.value, o.textContent, o.title])).toEqual([
-      ["auto", CLEANUP_SHORT.auto, "Clean up safe leftovers after a merge without asking"],
-      ["ask", CLEANUP_SHORT.ask, "Ask me before cleaning up (Loomwright's default)"],
+    expect((await screen.findByTestId("loomwright-settings-cleanup-now")).textContent).toBe("You are asked about each leftover. A run with nobody to ask pauses. Loomwright's default.");
+    const pick = screen.getByRole("combobox", { name: "Leftovers after a merge" }) as HTMLSelectElement;
+    expect(Array.from(pick.options).map((o) => [o.value, o.textContent])).toEqual([
+      ["auto", "Clear the safe ones"],
+      ["ask", "Ask me first (default)"],
     ]);
     const about = document.getElementById(screen.getByTestId("loomwright-settings-cleanup-about").getAttribute("aria-controls") ?? "");
-    for (const words of Object.values(CLEANUP_WORDS)) expect(about?.textContent).toContain(words);
-    expect(about?.textContent).toContain("Loomwright reads it at each close-out");
+    expect(about?.textContent).toContain("Older leftovers are listed in the Cleanup section.");
     expect(about?.textContent).toContain("Loomwright keeps this for acme/widgets");
     expect((screen.getByTestId("loomwright-settings-cleanup-save") as HTMLButtonElement).disabled).toBe(true);
   });
@@ -51,12 +48,12 @@ describe("the cleanup setting", () => {
     mount(fake);
     fireEvent.change(await screen.findByTestId("loomwright-settings-cleanup-value"), { target: { value: "auto" } });
     expect(fake.state.sent).toEqual([]);
-    expect(screen.getByTestId("loomwright-settings-cleanup-help").textContent).toMatch(/removes the leftovers it judges safe/);
-    expect(screen.getByTestId("loomwright-settings-cleanup-unsaved").textContent).toBe("Not saved yet.");
+    expect(screen.getByTestId("loomwright-settings-cleanup-help").textContent).toBe("Merged branches and finished work folders go without asking. Anything it can't prove safe still comes to you.");
+    expect(screen.getByTestId("loomwright-settings-cleanup-unsaved").textContent).toBe("Not saved yet. It counts from the next merge, in runs already going too.");
     fireEvent.click(screen.getByTestId("loomwright-settings-cleanup-save"));
     await waitFor(() => expect(screen.getByTestId("loomwright-settings-cleanup").getAttribute("data-value")).toBe("auto"));
     expect(fake.state.sent).toEqual([{ value: "auto" }]);
-    expect(screen.getByTestId("loomwright-settings-cleanup-saved").textContent).toBe("Saved by Loomwright. The next close-out reads it, in runs and lanes already going too.");
+    expect(screen.getByTestId("loomwright-settings-cleanup-saved").textContent).toBe("Saved. It counts from the next merge, in runs already going too.");
   });
 
   it("shows Loomwright's refusal in words, and the value stays", async () => {

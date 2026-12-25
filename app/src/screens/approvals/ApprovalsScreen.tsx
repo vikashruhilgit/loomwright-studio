@@ -83,6 +83,7 @@ import { EnableAlreadyLive, EnableModeChoice, EnableModeUnknown, heldEnableMode 
 import type { EnableMode, HeldEnableMode, PlaybooksRead } from "./EnableModeChoice";
 import { nextOwnerGrant, trackerLine } from "./charterBlocks";
 import { MergeApprovalCard } from "./MergeApprovalCard";
+import { HelpHoldLine, useCardHelp } from "./HelpMeDecide";
 import { OwnerHold } from "./OwnerHold";
 import { MEMORY_ALWAYS_REFUSED, MemoryProposalCard, isMemoryProposal, memoryProposalOf } from "./MemoryProposalCard";
 import { deliverySentence } from "./delivery";
@@ -123,6 +124,9 @@ export function approvalIdFromHash(hash: string): number | undefined {
 }
 
 type Decision = "once" | "always" | "deny";
+
+/** D206: what a list row says about the help asked for on it. */
+const HELP_META: Readonly<Record<NonNullable<Approval["help"]>, string>> = { checking: " · checking", ready: " · help ready", failed: " · check didn't finish", out_of_date: " · help out of date", over: "" };
 
 /** A line beside the decision buttons: the kernel's refusal, or why nothing was sent. */
 interface Notice {
@@ -667,6 +671,14 @@ function ApprovalsInbox({ api, registry }: { readonly api: StudioBridge; readonl
         if (next !== undefined) setSelectedId(next.id);
         return;
       }
+      // D206: H presses the selected card's own "Help me decide" (or "Check again"), when it has one to press.
+      if (key === "h" && !event.shiftKey) {
+        const help = document.querySelector<HTMLButtonElement>('[data-testid="approval-detail"] [data-testid="help-start"]');
+        if (help === null) return;
+        event.preventDefault();
+        if (!event.repeat) help.click();
+        return;
+      }
       const decision: Decision | undefined =
         key === "a" && !event.shiftKey ? "once" : key === "A" && event.shiftKey ? "always" : (key === "d" || key === "D") && !event.shiftKey ? "deny" : undefined;
       if (decision === undefined || current === undefined) return;
@@ -693,7 +705,7 @@ function ApprovalsInbox({ api, registry }: { readonly api: StudioBridge; readonl
         status: a.status === "pending" ? "waiting" : "idle",
         statusLabel: decisionWord(a),
         subject: printable(a.action),
-        meta: `${rowWho(a)}${a.status === "pending" ? (a.owner_hold === undefined ? "" : " · held for you") : ` · ${decisionWord(a)}`}`,
+        meta: `${rowWho(a)}${a.status === "pending" ? `${a.help === undefined ? "" : HELP_META[a.help]}${a.owner_hold === undefined ? "" : " · held for you"}` : ` · ${decisionWord(a)}`}`,
         aside: clock(a.requested_at),
       })),
     [rows],
@@ -982,6 +994,7 @@ function ApprovalDetail({
   const skill = skillProposalOf(a);
   // 28o: a run's question to the owner, answered once with a pick per question.
   const questions = ownerQuestionsOf(a);
+  const help = useCardHelp(api, questions === undefined ? undefined : a);
   // A merge or a memory proposal is asked every time: no Always button (wa-f adds the memory proposal, D52 the skill, 28o a question).
   // D107: a kernel-held card (the run-login card, the watchdog's, ...) has the kernel's own two answers and no Always.
   const held = heldChoiceLabels(a);
@@ -1111,7 +1124,7 @@ function ApprovalDetail({
       {skill === undefined ? null : <SkillProposalCard key={a.id} api={api} proposal={skill} live={pending} />}
       {questions === undefined ? null : (
         // D169: the card's advice first (summary, Use recommended, the other options), the form under Details.
-        <CardAdvicePanel approval={a} questions={questions} onSend={onAnswer} onDraft={onQuestionDraft} busy={busyDecision === "once"} disabled={disabled}>
+        <CardAdvicePanel approval={a} questions={questions} onSend={onAnswer} onDraft={onQuestionDraft} busy={busyDecision === "once"} disabled={disabled} help={help} shortcut>
           <QuestionCard approval={a} questions={questions} draft={questionDraft} onChange={onQuestionDraft} disabled={disabled} />
         </CardAdvicePanel>
       )}
@@ -1199,8 +1212,9 @@ function ApprovalDetail({
               {questions !== undefined ? "Decline" : held !== undefined ? held.deny : "Deny"}
             </Button>
           </div>
-          {/* D90: a question can be kept for the owner, out of auto mode's and the Manager's reach. */}
-          {questions === undefined ? null : <OwnerHold api={api} approval={a} disabled={disabled} onChanged={() => liveStoreFor(api).refetch("approvals")} />}
+          {/* D90: a question can be kept for the owner, out of auto mode's and the Manager's reach. D206: once help was
+              asked for, one line says who may answer and when, and carries that choice. */}
+          {questions === undefined ? null : help.help !== undefined ? <HelpHoldLine state={help} disabled={disabled} /> : <OwnerHold api={api} approval={a} disabled={disabled} onChanged={() => liveStoreFor(api).refetch("approvals")} />}
           {alwaysRefused === undefined ? null : (
             <p className="approvals-reason" id={reasonId} data-testid="always-reason">
               {alwaysRefused}

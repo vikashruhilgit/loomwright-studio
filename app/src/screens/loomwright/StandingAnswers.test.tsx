@@ -26,14 +26,18 @@ describe("StandingAnswers (Manager and questions)", () => {
       rows = rows.map((r) => (r.id === 3 ? row({ revoked_at: "2026-12-17T13:00:00.000Z", revoked_by: "owner" }) : r));
       return ok({ standing_answer: rows[0] });
     });
-    render(<StandingAnswers api={fake.bridge} workspace={5} pollMs={0} />);
+    render(<StandingAnswers api={fake.bridge} workspace={5} pollMs={0} words={{ "LP-SAVE-NOTE": "The plan passed its review with notes" }} />);
     const live = await screen.findByTestId("loomwright-settings-standing-live");
     expect(within(live).getAllByTestId("loomwright-settings-standing-row")).toHaveLength(1);
-    expect(live.textContent).toContain("LP-SAVE-NOTE");
+    // Loomwright's words lead, with the code beside them.
+    expect(live.textContent).toContain("The plan passed its review with notes LP-SAVE-NOTE");
     expect(live.textContent).toContain("Save and exit");
     fireEvent.click(within(live).getByTestId("loomwright-settings-standing-undo"));
     await screen.findByTestId("loomwright-settings-standing-none");
     expect(posts).toEqual([{ id: 3 }]);
+    // The undone one keeps the same words, and a kind with none its code.
+    const past = screen.getAllByRole("listitem", { hidden: true }).map((li) => li.textContent);
+    expect(past).toEqual([expect.stringMatching(/^The plan passed its review with notes LP-SAVE-NOTE → “Save and exit” · answered 2 · undone /), expect.stringMatching(/^LP-SCOPE → “Extend Touches” · answered 2 · replaced /)]);
   });
 
   it("shows the kernel's refusal in words and changes nothing", async () => {
@@ -43,5 +47,13 @@ describe("StandingAnswers (Manager and questions)", () => {
     render(<StandingAnswers api={fake.bridge} workspace={5} pollMs={0} />);
     fireEvent.click(await screen.findByTestId("loomwright-settings-standing-undo"));
     await waitFor(() => expect(screen.getByTestId("loomwright-settings-standing-problem").textContent).toContain("standing answer 3 is already undone"));
+  });
+
+  it("not read: says some may still be in use, never that there are none", async () => {
+    const fake = fakeBridge();
+    fake.route("GET /standing-answers", () => refused(500, "boom", "no"));
+    render(<StandingAnswers api={fake.bridge} workspace={5} pollMs={0} />);
+    await waitFor(() => expect(screen.getByTestId("loomwright-settings-standing-state").textContent).toContain("Can't read the standing answers. Some may still be in use."));
+    expect(screen.queryByTestId("loomwright-settings-standing-none")).toBeNull();
   });
 });

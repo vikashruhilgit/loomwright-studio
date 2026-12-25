@@ -1,9 +1,8 @@
 // @vitest-environment jsdom
-// The GitHub connector's reach is one thing on the screen: the GitHub card's repo list and the Repo policy pane read
-// it, and one re-read (`GET /connectors/github/repos?refresh=1`) serves both. The kernel's `GET /repos/policy` answers
-// from the reach it stored, which only that re-read changes and which writes no event, so the case pinned here is the
-// owner's: they install the App on one more repo on GitHub, come back to Studio, and Repo policy shows it without a trip
-// to the GitHub card. Also pinned: the card's Refresh is a visible control, and the installation actions sit with the list.
+// GitHub's repos follow GitHub: one re-read (`GET /connectors/github/repos?refresh=1`) serves the pane's repo list and its
+// merge rules. The kernel's `GET /repos/policy` answers from the reach it stored, which only that re-read changes and which
+// writes no event, so the case pinned here is the owner's: they install the App on one more repo on GitHub, come back to
+// Studio, and it is there. Also pinned: Refresh is a visible control, and the installation actions sit with the list.
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import type { Connector, UnreachedRepo } from "../../api/contract";
@@ -50,14 +49,14 @@ async function reachKernel(row: Connector): Promise<{ readonly kernel: Kernel; r
 }
 
 const refreshes = (kernel: Kernel): number => requests(kernel, REPOS).filter((req) => req.query?.refresh === "1").length;
-const chips = (): string[] => screen.queryAllByTestId(IDS.policyChip).map((chip) => chip.getAttribute("data-repo") ?? "");
+const rules = (): string[] => screen.queryAllByTestId(IDS.policyCard).filter((line) => line.getAttribute("data-state") !== "unknown").map((line) => line.getAttribute("data-repo") ?? "");
 const focusWindow = (): void => {
   act(() => {
     window.dispatchEvent(new Event("focus"));
   });
 };
 
-describe("the GitHub card's repo list", () => {
+describe("the repo list's actions", () => {
   it("has a Refresh drawn like Studio's other Refresh buttons", async () => {
     await reachKernel(appConnector("connected"));
     const refresh = screen.getByTestId(IDS.refresh);
@@ -81,22 +80,22 @@ describe("the GitHub card's repo list", () => {
   });
 });
 
-describe("Repo policy reads the same reach", () => {
-  it("opening it re-reads the reach from GitHub, then the policies", async () => {
-    const { kernel, install } = await reachKernel(appConnector("connected"));
-    install();
-    expect(refreshes(kernel)).toBe(0);
-    fireEvent.click(screen.getByTestId(IDS.rowPolicy));
-    await waitFor(() => expect(chips()).toEqual([...START, NEW_REPO].sort()));
+describe("the repos follow GitHub", () => {
+  it("opening the pane re-reads the reach from GitHub, then the rules", async () => {
+    const { kernel } = await reachKernel(appConnector("connected"));
+    await waitFor(() => expect(refreshes(kernel)).toBe(1));
+    await waitFor(() => expect(rules()).toEqual(START));
+    // Leaving the pane and coming back moments later asks GitHub nothing.
+    fireEvent.click(screen.getByTestId(IDS.rowJira));
+    fireEvent.click(screen.getByTestId(IDS.listRow));
+    await waitFor(() => expect(rules()).toEqual(START));
     expect(refreshes(kernel)).toBe(1);
-    expect(screen.queryByTestId(IDS.reach)).toBeNull();
   });
 
-  it("after an install link, coming back to the window shows the new repo, in both panes", async () => {
+  it("after an install link, coming back to the window shows the new repo with its rule not set", async () => {
     const { kernel, install } = await reachKernel(appConnector("connected"));
-    fireEvent.click(screen.getByTestId(IDS.rowPolicy));
-    await waitFor(() => expect(chips()).toEqual([...START].sort()));
     const reach = await screen.findByTestId(IDS.reach);
+    await waitFor(() => expect(refreshes(kernel)).toBe(1));
     // A focus straight after the open's re-read, with no link opened, asks GitHub nothing.
     focusWindow();
     expect(refreshes(kernel)).toBe(1);
@@ -104,25 +103,20 @@ describe("Repo policy reads the same reach", () => {
     fireEvent.click(within(reach).getByTestId(IDS.reachConfigure));
     install();
     focusWindow();
-    await waitFor(() => expect(chips()).toEqual([...START, NEW_REPO].sort()));
+    await waitFor(() => expect(rules()).toEqual([...START, NEW_REPO]));
     expect(refreshes(kernel)).toBe(2);
     expect(screen.queryByTestId(IDS.reach)).toBeNull();
-
-    // The GitHub card shows the same list, with no Refresh pressed there.
-    fireEvent.click(screen.getByTestId(IDS.listRow));
-    await waitFor(() => expect(within(screen.getByTestId(IDS.repos)).getByText(NEW_REPO)).toBeTruthy());
-    expect(refreshes(kernel)).toBe(2);
+    const added = screen.getAllByTestId(IDS.policyCard).find((line) => line.getAttribute("data-repo") === NEW_REPO) as HTMLElement;
+    expect(within(added).getByTestId(IDS.policyNone).textContent).toBe("Not set");
   });
 
-  it("has its own Refresh, the same re-read as the GitHub card's", async () => {
+  it("Refresh is the same re-read, and shows the new repo", async () => {
     const { kernel, install } = await reachKernel(appConnector("connected"));
-    fireEvent.click(screen.getByTestId(IDS.rowPolicy));
     await waitFor(() => expect(refreshes(kernel)).toBe(1));
+    await waitFor(() => expect(screen.getByTestId(IDS.refresh).getAttribute("aria-busy")).not.toBe("true"));
     install();
-    const refresh = await screen.findByTestId(IDS.policyRefresh);
-    expect(refresh.getAttribute("data-variant")).toBe("secondary");
-    fireEvent.click(refresh);
-    await waitFor(() => expect(chips()).toContain(NEW_REPO));
+    fireEvent.click(screen.getByTestId(IDS.refresh));
+    await waitFor(() => expect(rules()).toContain(NEW_REPO));
     expect(refreshes(kernel)).toBe(2);
   });
 
@@ -131,16 +125,13 @@ describe("Repo policy reads the same reach", () => {
     kernel.fake.route(POLICIES, () => ok({ repos: [], unreached: [] }));
     await mountScreen(kernel);
     focusWindow();
-    fireEvent.click(screen.getByTestId(IDS.rowPolicy));
-    await screen.findByTestId(IDS.policyEmpty);
+    await screen.findByTestId(IDS.repos);
     expect(refreshes(kernel)).toBe(0);
   });
 
   it("re-reads nothing on its own while the connection is not in use (a revoked App, an expired token)", async () => {
     for (const row of [appConnector("rejected"), connector("expired")]) {
       const { kernel } = await reachKernel(row);
-      fireEvent.click(screen.getByTestId(IDS.rowPolicy));
-      await screen.findByTestId(IDS.policy);
       focusWindow();
       await new Promise((resolve) => setTimeout(resolve, 20));
       expect(refreshes(kernel)).toBe(0);

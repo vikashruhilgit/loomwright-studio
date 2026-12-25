@@ -55,6 +55,7 @@ const INTEGRATIONS = {
   appStep2: "integrations-app-step-2",
   band: "integrations-band",
   detail: "integrations-detail",
+  details: "integrations-details",
   detailHeader: "integrations-detail-header",
   disconnect: "integrations-disconnect",
   listMeta: "integrations-row-meta",
@@ -133,6 +134,12 @@ async function start(init: Phase7ExitInit = {}, prepare?: (exit: Phase7ExitFixtu
   await expect(page.getByTestId("sidebar")).toBeVisible();
   session = { exit, fixture, app, page, prefsDir };
   return session;
+}
+
+/** The account's facts and the commands are in Claude's Details (D201), which a second look finds open. */
+async function showClaudeDetails(page: Page): Promise<void> {
+  const details = page.getByRole("button", { name: /^(Details|Hide details): Claude$/ });
+  if ((await details.getAttribute("aria-expanded")) === "false") await details.click();
 }
 
 /** Closes the session and holds it to the two rules every launch obeys: nothing outside the table was asked, and the window threw nothing. */
@@ -258,18 +265,17 @@ const TOUR: readonly TourStop[] = [
     title: "Integrations",
     populated: async (page) => {
       await expect(byId(page, INTEGRATIONS.detail)).toHaveAttribute("data-state", "connected");
-      await expect(byId(page, INTEGRATIONS.listMeta)).toHaveText(`connected · ${ACCOUNT}`);
+      await expect(byId(page, INTEGRATIONS.listMeta)).toHaveText("Connected");
     },
     keys: async (page) => {
-      // Tab through the screen's controls: the connector row, then Replace token, Switch and Disconnect (integrations-switch.spec AC5).
+      // Tab through the screen's controls: the connector row, then the pane's Disconnect; the token's own buttons are under Details (integrations-switch.spec AC5).
       await tabToId(page, INTEGRATIONS.listRow);
       await page.keyboard.press("Tab");
-      await expect(byId(page, INTEGRATIONS.replace)).toBeFocused();
-      await page.keyboard.press("Tab");
-      await expect(byId(page, INTEGRATIONS.switchToApp)).toBeFocused();
-      await page.keyboard.press("Tab");
       await expect(byId(page, INTEGRATIONS.disconnect)).toBeFocused();
-      await page.keyboard.press("Shift+Tab");
+      await byId(page, INTEGRATIONS.details).locator(":scope > summary").focus();
+      await page.keyboard.press("Enter");
+      await tabToId(page, INTEGRATIONS.replace);
+      await page.keyboard.press("Tab");
       await expect(byId(page, INTEGRATIONS.switchToApp)).toBeFocused();
     },
   },
@@ -423,13 +429,14 @@ const TOUR: readonly TourStop[] = [
     nav: "Settings",
     title: "Settings",
     populated: async (page) => {
+      await showClaudeDetails(page);
       await expect(byId(page, SETTINGS.auth)).toBeVisible();
       await expect(byId(page, SETTINGS.provider)).toHaveText("subscription-token");
       await expect(byId(page, SETTINGS.band)).toHaveCount(0);
       await expect(byId(page, SETTINGS.login)).toBeEnabled();
     },
     keys: async (page) => {
-      // Account shows the three Copy buttons. Reveal, the switches and the theme buttons are on their own panes (settings.spec AC8).
+      // Claude's Details holds the three Copy buttons. Reveal, the switches and the theme buttons are on their own panes (settings.spec AC8).
       await tabToId(page, SETTINGS.copy);
       const seen: string[] = [];
       for (let i = 0; i < 2; i += 1) {
@@ -437,8 +444,10 @@ const TOUR: readonly TourStop[] = [
         seen.push(await focusedId(page));
       }
       expect(seen).toEqual([SETTINGS.copy, SETTINGS.copy]);
-      await page.keyboard.press("Tab");
-      expect(await page.evaluate(() => document.activeElement?.closest('[data-testid="dock"]') !== null), "after the copies, focus continues into the dock").toBe(true);
+      // After the copies come the other AIs' controls, then the dock: no trap on the way.
+      const inDock = (): Promise<boolean> => page.evaluate(() => document.activeElement?.closest('[data-testid="dock"]') !== null);
+      for (let i = 0; i < 12 && !(await inDock()); i += 1) await page.keyboard.press("Tab");
+      expect(await inDock(), "after the copies, focus reaches the dock").toBe(true);
     },
   },
 ];
@@ -788,6 +797,7 @@ const CASES = {
       state: "populated",
       init: {},
       check: async (page) => {
+        await showClaudeDetails(page);
         await expect(byId(page, SETTINGS.auth)).toBeVisible();
         await expect(byId(page, SETTINGS.health)).toHaveText("ok");
         await expect(byId(page, SETTINGS.band)).toHaveCount(0);
@@ -857,33 +867,33 @@ test("AC2: integrations: the token, the switch's two steps and its failure, the 
   const checks: Record<Exclude<(typeof INTEGRATIONS_STATES)[number], "unreachable">, () => Promise<void>> = {
     token: async () => {
       await expect(detail).toHaveAttribute("data-state", "connected");
-      await expect(byId(page, INTEGRATIONS.listMeta)).toHaveText(`connected · ${ACCOUNT}`);
-      await expect(byId(page, INTEGRATIONS.detailHeader).getByRole("button")).toHaveText(["Replace token", "Switch to GitHub App", "Disconnect"]);
+      await expect(byId(page, INTEGRATIONS.listMeta)).toHaveText("Connected");
+      await expect(byId(page, INTEGRATIONS.detailHeader).getByRole("button")).toHaveText(["Disconnect"]);
     },
     "token-to-app": async () => {
       await expect(setup).toHaveAttribute("data-phase", "create");
       await expect(setup.getByRole("heading", { level: 2 })).toHaveText("Switch GitHub to the GitHub App");
       await expect(byId(page, INTEGRATIONS.appStep1)).toContainText("Step 1 of 2 · Create the App on GitHub");
       await expect(byId(page, INTEGRATIONS.appStep1)).toContainText("waiting for you");
-      await expect(byId(page, INTEGRATIONS.listMeta)).toHaveText(`connected · ${ACCOUNT} · token · setting up the App`);
+      await expect(byId(page, INTEGRATIONS.listMeta)).toHaveText("Setting up the App · the token still works");
     },
     "token-to-app-install": async () => {
       await expect(setup).toHaveAttribute("data-phase", "install");
       await expect(byId(page, INTEGRATIONS.appStep1)).toContainText("done");
       await expect(byId(page, INTEGRATIONS.appStep2)).toContainText("Step 2 of 2 · Pick the repos and install it");
-      await expect(byId(page, INTEGRATIONS.listMeta)).toHaveText(`connected · ${ACCOUNT} · token · setting up the App`);
+      await expect(byId(page, INTEGRATIONS.listMeta)).toHaveText("Setting up the App · the token still works");
     },
     "token-to-app-failed": async () => {
       await expect(setup).toHaveAttribute("data-phase", "failed");
       await expect(setup.getByRole("heading", { level: 2 })).toHaveText("Setup didn't finish");
       await expect(byId(page, INTEGRATIONS.appOutcome)).toHaveAttribute("role", "alert");
       await expect(byId(page, INTEGRATIONS.appOutcome)).toContainText("GitHub is still connected through your token.");
-      await expect(byId(page, INTEGRATIONS.listMeta)).toHaveText(`connected · ${ACCOUNT} · token`);
+      await expect(byId(page, INTEGRATIONS.listMeta)).toHaveText("Connected");
     },
     "app-connected": async () => {
       await expect(detail).toHaveAttribute("data-state", "connected");
       await expect(detail).toHaveAttribute("data-method", "app");
-      await expect(byId(page, INTEGRATIONS.listMeta)).toHaveText(`connected · ${ACCOUNT} · GitHub App`);
+      await expect(byId(page, INTEGRATIONS.listMeta)).toHaveText("Connected");
       await expect(byId(page, INTEGRATIONS.appName)).toHaveText(APP_SLUG);
       await expect(byId(page, INTEGRATIONS.switchToApp)).toHaveCount(0);
     },
@@ -893,6 +903,7 @@ test("AC2: integrations: the token, the switch's two steps and its failure, the 
   await inBothThemes(page, checks.token);
 
   // Step 1: Switch to GitHub App, pressed with the keyboard. One setup call, the window stays put, nothing is disconnected.
+  await byId(page, INTEGRATIONS.details).locator(":scope > summary").click();
   await byId(page, INTEGRATIONS.switchToApp).focus();
   await page.keyboard.press("Enter");
   await expect(setup).toBeVisible();
@@ -928,7 +939,7 @@ test("AC2: integrations: the token, the switch's two steps and its failure, the 
   await inBothThemes(gone.page, async () => {
     // The shell's one band (`kernel-unreachable-band`) now replaces Integrations' own once the feed notices the kernel gone.
     await expect(byId(gone.page, "kernel-unreachable-band")).toContainText("Couldn't reach the kernel");
-    await expect(byId(gone.page, INTEGRATIONS.listMeta)).toHaveText("status unknown · kernel unreachable");
+    await expect(byId(gone.page, INTEGRATIONS.listMeta)).toHaveText("Can't check right now");
     await expect(byId(gone.page, INTEGRATIONS.detail)).toHaveAttribute("data-state", "connected");
     await expect(byId(gone.page, INTEGRATIONS.status)).toContainText("Unknown while the kernel is unreachable");
     for (const id of [INTEGRATIONS.replace, INTEGRATIONS.switchToApp, INTEGRATIONS.disconnect]) await expect(byId(gone.page, id)).toBeDisabled();

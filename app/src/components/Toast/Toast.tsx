@@ -331,18 +331,20 @@ export function ToastStack({ toasts, onDismiss, duration = TOAST_DURATION_MS, la
     const present = new Set(toasts.map((toast) => toast.id));
     const announced = announcedRef.current;
     // Forget ids that left, so a later toast reusing an id is announced as new.
-    for (const id of announced) if (!present.has(id)) announced.delete(id);
+    let left = false;
+    for (const id of announced) if (!present.has(id)) left = announced.delete(id);
     const fresh: Announcement[] = [];
     for (const toast of toasts) {
       if (announced.has(toast.id)) continue;
       announced.add(toast.id);
       fresh.push({ id: toast.id, text: toast.body ? `${toast.title} ${toast.body}` : toast.title });
     }
-    setAnnouncements((prev) => {
-      // Lines for toasts that left are dropped (a removal is not announced).
-      const kept = prev.filter((entry) => present.has(entry.id));
-      return fresh.length === 0 && kept.length === prev.length ? prev : [...kept, ...fresh];
-    });
+    // The same toasts in a new array: set nothing. Callers build the array while they render, so this effect runs on each of
+    // their renders, and an update from every commit (even one that changes nothing) makes React count a burst of the feed's
+    // frames as nested updates and throw "Maximum update depth exceeded" at the next frame.
+    if (!left && fresh.length === 0) return;
+    // Lines for toasts that left are dropped (a removal is not announced).
+    setAnnouncements((prev) => [...prev.filter((entry) => present.has(entry.id)), ...fresh]);
   }, [toasts]);
 
   // Focus: the toast that holds it while focus is inside the stack, where it

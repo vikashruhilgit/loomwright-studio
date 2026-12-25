@@ -241,7 +241,7 @@ describe("connecting", () => {
     expect(screen.getByTestId(IDS.sheetStatus).textContent).toBe("Checking with GitHub…");
     expect(connectButton().getAttribute("aria-busy")).toBe("true");
     expect(connectButton().textContent).toBe("Connecting");
-    expect(rowWords()).toBe("connecting · checking the token with GitHub");
+    expect(rowWords()).toBe("Checking the token with GitHub");
 
     await act(async () => answer.resolve(ok({ connector: connector("connected") })));
     await waitFor(() => expect(screen.queryByTestId(IDS.sheet)).toBeNull());
@@ -280,7 +280,7 @@ describe("connecting", () => {
     tick();
     fireEvent.click(connectButton());
     await waitFor(() => expect(screen.queryByTestId(IDS.sheet)).toBeNull());
-    await waitFor(() => expect(rowWords()).toBe("connected · octo-owner"));
+    await waitFor(() => expect(rowWords()).toBe("Mason can use it"));
     expect(requests(kernel, "GET /connectors").length).toBeGreaterThanOrEqual(2);
     await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId(IDS.listRow)));
   });
@@ -295,12 +295,12 @@ describe("connecting", () => {
     expect(document.activeElement).toBe(screen.getByTestId(IDS.sheetCancel));
     fireEvent.click(screen.getByTestId(IDS.sheetCancel));
     expect(screen.queryByTestId(IDS.sheet)).toBeNull();
-    expect(rowWords()).toBe("connected · octo-owner");
+    expect(rowWords()).toBe("Mason can use it");
     const before = requests(kernel, "GET /connectors").length;
     kernel.connectors = () => ok({ connectors: [connector("connected", { account_login: "later-owner" })] });
     await act(async () => answer.resolve(ok({ connector: connector("connected") })));
     await waitFor(() => expect(requests(kernel, "GET /connectors").length).toBeGreaterThan(before));
-    await waitFor(() => expect(rowWords()).toBe("connected · later-owner"));
+    await waitFor(() => expect(screen.getByTestId(IDS.account).textContent).toBe("later-owner"));
   });
 
   it("one token check at a time: after Cancel, neither the buttons nor ⌘K open a second sheet until the first is answered", async () => {
@@ -365,7 +365,7 @@ describe("refusals", () => {
     await waitFor(() => expect(document.activeElement).toBe(field()));
     expect(requests(kernel, "POST /connectors/github/token")).toHaveLength(1);
     // Still not connected: the row did not move.
-    expect(rowWords()).toBe("not connected");
+    expect(rowWords()).toBe("Not connected");
   });
 
   it("token_invalid: the mockup's invalid copy, with the field empty", async () => {
@@ -393,7 +393,7 @@ describe("refusals", () => {
     expect(within(alert).queryByRole("listitem")).toBeNull();
     expect(field().value).toBe("");
     expect(field().getAttribute("aria-invalid")).toBe("true");
-    expect(rowWords()).toBe("not connected");
+    expect(rowWords()).toBe("Not connected");
   });
 
   it("any other refusal shows the kernel's message as text", async () => {
@@ -432,7 +432,7 @@ describe("refusals", () => {
     tick();
     fireEvent.click(connectButton());
     await screen.findByTestId(IDS.sheetError);
-    expect(rowWords()).toBe("not connected");
+    expect(rowWords()).toBe("Not connected");
   });
 });
 
@@ -470,7 +470,7 @@ describe("secrecy", () => {
       await act(async () => answer.resolve(outcome === "ok" ? ok({ connector: connector("connected") }) : outcome));
       if (outcome === "ok") {
         await waitFor(() => expect(screen.queryByTestId(IDS.sheet)).toBeNull());
-        await waitFor(() => expect(rowWords()).toContain("connected"));
+        await waitFor(() => expect(rowWords()).toContain("Mason can use it"));
         expectNoToken(kernel, spies, screen.getByTestId(IDS.screen));
       } else {
         await screen.findByTestId(IDS.sheetError);

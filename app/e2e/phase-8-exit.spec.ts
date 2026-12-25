@@ -147,8 +147,8 @@ const MERGE_ASK = { repo: REPO, pr: PR_B, head_sha: HEAD_B, ci: "green", ready_a
 
 /** The Integrations screen's test ids (`INTEGRATIONS_TEST_IDS` in `src/screens/integrations/model.ts`); the walk checks each against that file's source. */
 const IDS = {
-  rowPolicy: "integrations-row-policy",
   policyCard: "integrations-policy-card",
+  policyDetected: "integrations-policy-detected",
   policyRedetect: "integrations-policy-redetect",
   policyProposal: "integrations-policy-proposal",
   policyAccept: "integrations-policy-accept",
@@ -544,8 +544,9 @@ test("phase 8 exit: tickets become PRs, comments are triaged, the owner is re-re
 
   // The owner reads the repo's detected state and accepts the proposed policy: Solo. A proposal is never applied by itself.
   await openScreen(page, "Integrations");
-  await page.getByTestId(IDS.rowPolicy).click();
   await expect(page.getByTestId(IDS.policyCard)).toHaveAttribute("data-repo", REPO);
+  await page.getByTestId(IDS.policyChange).click();
+  await page.getByTestId(IDS.policyDetected).locator("summary").click();
   await page.getByTestId(IDS.policyRedetect).click();
   await expect(page.getByTestId(IDS.policyProposal)).toHaveAttribute("data-kind", "solo", WAIT);
   expect(policyRow(store)).toMatchObject({ policy_kind: "unset", set_by: null });
@@ -867,16 +868,15 @@ test("phase 8 exit: tickets become PRs, comments are triaged, the owner is re-re
 
   // ---- 4. PR B under Approve in Studio: the owner changes the repo's policy in Integrations ----
   // GitHub's read of the reach is as fresh as the walk's clock: the steps since the seed have moved both clocks past
-  // `REACH_STALE_MS`, and opening Repo policy on an older reach re-reads GitHub through the shipped connector route, which
+  // `REACH_STALE_MS`, and opening GitHub's pane on an older reach re-reads GitHub through the shipped connector route, which
   // reads the real Keychain (this walk never touches it). The re-read itself is covered by the Integrations specs.
   store.prepare("UPDATE connectors SET verified_at = ? WHERE kind = 'github'").run(clock.now().toISOString());
   await openScreen(page, "Integrations");
-  await page.getByTestId(IDS.rowPolicy).click();
-  await expect(page.getByTestId(IDS.policyCurrent)).toContainText("Solo");
+  await expect(page.getByTestId(IDS.policyCurrent)).toHaveText("Merges by itself once the checks pass");
   await page.getByTestId(IDS.policyChange).click();
   await page.locator(`[data-testid="${IDS.policyPreset}"][data-kind="studio_approval"]`).check();
   await page.getByTestId(IDS.policySet).click();
-  await expect(page.getByTestId(IDS.policyCurrent)).toContainText("Approve in Studio", WAIT);
+  await expect(page.getByTestId(IDS.policyCurrent)).toHaveText("Waits for you in Approvals", WAIT);
   expect(policyRow(store)).toMatchObject({ policy_kind: "studio_approval", set_by: "owner" });
 
   // ---- 5. (d) PR B: the check waits for the owner; the session asks for the merge approval (held) ----

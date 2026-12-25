@@ -35,7 +35,7 @@ const TABS: Readonly<Record<LoomwrightTab, string>> = {
   actions: "Actions",
 };
 
-const PANES: Readonly<Record<string, string>> = { account: "Account", mac: "This Mac", kernel: "Kernel", threads: "Threads", workspaces: "Workspaces", away: "Away" };
+const PANES: Readonly<Record<string, string>> = { "ai-providers": "AI providers", account: "AI providers", mac: "This Mac", kernel: "Kernel", threads: "Threads", workspaces: "Workspaces", away: "Away" };
 
 /** A lane's id as Loomwright writes one; anything else in a hand-made link is not repeated on the control. */
 const LANE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,23}$/;
@@ -54,7 +54,7 @@ export function placeName(hash: string): string {
   if (id === "approvals" && item !== undefined) return `Approval #${item}`;
   if (id === "sessions" && item !== undefined) return `Session #${item}`;
   if (id === "health" && /^\/disk(?:$|[/?])/.test(rest)) return "Disk";
-  const pane = id === "settings" ? /^\/([a-z]+)/.exec(rest)?.[1] : undefined;
+  const pane = id === "settings" ? /^\/([a-z-]+)/.exec(rest)?.[1] : undefined;
   if (pane !== undefined && Object.hasOwn(PANES, pane)) return `${PANES[pane]} settings`;
   return Object.hasOwn(SCREENS, id) ? (SCREENS[id] as string) : "Chat";
 }

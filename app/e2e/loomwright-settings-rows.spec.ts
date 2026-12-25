@@ -197,7 +197,7 @@ function routes() {
       set_at: AT,
       answers_nothing: false,
       selectable: ["run_stop_question", "AUT-SUMMARY"],
-      catalog: { version: VERSION, codes: [{ code: "AUT-SUMMARY", policy: "auto", labels: ["Keep summary", "Drop summary"] }, { code: "LP-CLARIFY", policy: "human-only", labels: ["Answer", "Skip"] }] },
+      catalog: { version: VERSION, codes: [{ code: "AUT-SUMMARY", policy: "auto", labels: ["Keep summary", "Drop summary"], purpose: "Keep or drop the summary draft of a finished run" }, { code: "LP-CLARIFY", policy: "human-only", labels: ["Answer", "Skip"], purpose: "A plan needs one more fact from you" }] },
     }),
     "GET /loomwright/workspaces/:id/manager/answers": ok({ workspace_id: 1, answers: [] }),
     "GET /standing-answers": ok({ workspace_id: 1, standing_answers: [] }),
@@ -207,6 +207,7 @@ function routes() {
     "GET /loomwright/workspaces/:id/risk-paths": ok({ workspace_id: 1, risk_paths: { state: "available", value: [".github/workflows/", "hooks/", "scripts/guard-*"], source: "profile", repo: REPO, advisory: null, plugin_version: VERSION } }),
     "GET /loomwright/workspaces/:id/append-files": ok({ workspace_id: 1, append_files: { state: "available", value: [], source: "default", repo: REPO, advisory: null, plugin_version: VERSION } }),
     "GET /loomwright/workspaces/:id/lane-default": ok({ workspace_id: 1, parallel: { state: "available", value: 4, source: "profile", repo: REPO, advisory: null, plugin_version: VERSION }, wave: { state: "available", value: "on", source: "default", repo: REPO, advisory: null, plugin_version: VERSION } }),
+    "GET /loomwright/workspaces/:id/item-refresh": ok({ workspace_id: 1, on: false }),
     "GET /loomwright/workspaces/:id/merge-overlap/policy": ok({ workspace_id: 1, repo: REPO, supported: true, why: null, policy: { mode: "warn", source: "default", note: null, simple: { max_files: 2, max_hunks: 3, max_hunk_lines: 20 } } }),
     "GET /loomwright/workspaces/:id/ready-check": ok({
       workspace_id: 1,
@@ -268,7 +269,7 @@ test("This machine: four settings, one row pattern", async ({}, testInfo) => {
 test("Settings: the project's settings", async ({}, testInfo) => {
   const page = await open("#/loomwright/1/run-settings");
   const panel = page.getByTestId("loomwright-panel-run-settings");
-  await expect(panel.getByTestId("loomwright-settings-merge-now")).toBeVisible();
+  await expect(panel.getByRole("radiogroup", { name: "Who merges a PR" })).toBeVisible();
   // D172: the two path lists, one set by the owner and one not set.
   await expect(panel.getByTestId("loomwright-settings-risk-source")).toHaveText("Set for this repo: 3 entries.");
   await expect(panel.getByTestId("loomwright-settings-append-source")).toHaveText("Not set: Loomwright's built-in check.");

@@ -52,7 +52,8 @@ import { isAbsolute, join, resolve, sep } from "node:path";
 import { z } from "zod";
 import { agentMemoryDir } from "../agents/memory.js";
 import { readAgentSettings } from "../agents/settings.js";
-import { OWNER_HOLD, baseQuestionId, cardHold, heldLanesOf, kernelHoldApproval, laneQuestionHold, ownerHoldText } from "../approvals/hold.js";
+import { helpHoldMinutes } from "../approvals/help-hold.js";
+import { OWNER_HOLD, baseQuestionId, cardHold, heldLanesOf, kernelHoldApproval, holdCode, holdText, laneQuestionHold } from "../approvals/hold.js";
 import { managerAnsweredBy } from "../approvals/provenance.js";
 import { ApprovalError, decideApproval, getApproval } from "../approvals/store.js";
 import { KERNEL_TOOL_PREFIX } from "../features/catalogue.js";
@@ -78,6 +79,7 @@ import { ANSWER_HELD, LANE_QUESTION_NOTIFIED_EVENT, MAX_LANE_PARTS, answerLane, 
 import { SCOPE_HOLD_ID, isLaneName, isToolUseId, laneInbox, lanesRootOf, readHeldAnswer, runScript } from "../loomwright/lanes.js";
 import type { LaneQuestionPart, ScriptRun } from "../loomwright/lanes.js";
 import type { LaneRunRow } from "../loomwright/lane-watch.js";
+import { ownerStopSince, ownerStoppedAsked, ownerStoppedIn, ownerStoppedRefusal } from "../loomwright/lane-owner-stop.js";
 import { projectManager } from "../loomwright/project-crew.js";
 import { resolvedPath } from "../protected-paths.js";
 import { appendEvent } from "../loop/internal.js";
@@ -187,9 +189,11 @@ export function settingsView(store: Store, workspaceId: number, catalog: Catalog
     answers_nothing: s === undefined || (!s.auto_mode && s.allowed_kinds.length === 0),
     // The answer tools the project's Manager's own charter does not grant (`[]` with none missing or no Manager): while
     // any is missing the permission check refuses the call, so the Manager is never woken (`managerCanAct`).
+    // D206: how long the Manager waits after "Help me decide" brings its help.
+    help_hold_minutes: helpHoldMinutes(store, workspaceId),
     manager_grant_missing: managerOf === undefined ? [] : managerGrantMissing(store, managerOf),
     selectable,
-    catalog: catalog.ok ? { version: catalog.version, codes: catalog.rows.map((r) => ({ code: r.code, policy: r.policy, labels: r.labels.map(catalogLabel) })) } : { error: catalog.reason },
+    catalog: catalog.ok ? { version: catalog.version, codes: catalog.rows.map((r) => ({ code: r.code, policy: r.policy, labels: r.labels.map(catalogLabel), purpose: r.purpose })) } : { error: catalog.reason },
   };
 }
 
@@ -435,13 +439,14 @@ export { continuationQueued };
 /**
  * Whether the project's settings let its Manager answer `kind` now: settings saved with a
  * non-empty allowed list naming `kind`, and `kind` still policy-answerable in the active catalog. `undefined` = yes.
+ * A catalog given as a function is read only when the settings leave it to decide.
  */
-export function kindRefusal(settings: QuestionSettings | undefined, kind: string, catalog: CatalogRead): ManagerResult | undefined {
+export function kindRefusal(settings: QuestionSettings | undefined, kind: string, catalog: CatalogRead | (() => CatalogRead)): ManagerResult | undefined {
   // D65: auto mode answers every kind, human-only and policy-exempt codes and ad-hoc headers included.
   if (settings?.auto_mode === true) return undefined;
   if (settings === undefined || settings.allowed_kinds.length === 0) return no("answers_nothing", "the owner has not allowed any kind for this project");
   if (!settings.allowed_kinds.includes(kind)) return no("kind_not_allowed", `the owner has not allowed ${kind} for this project`);
-  const state = kindState(kind, catalog);
+  const state = kindState(kind, typeof catalog === "function" ? catalog() : catalog);
   if (state !== "selectable") return no(state === "human_only" ? "human_only_code" : state, `${kind} reads ${state} in the active Loomwright catalog`);
   return undefined;
 }
@@ -905,7 +910,7 @@ function answerCard(store: Store, callerSession: number, agent: string, approval
   const at = now.toISOString();
   // D90: a card held for the owner (or one asking the same lane question as a held card) is the owner's alone.
   const holder = cardHold(store, approvalId);
-  if (holder !== undefined) return no(OWNER_HOLD, ownerHoldText(holder));
+  if (holder !== undefined) return no(holdCode(store, holder), holdText(store, holder));
   const card = questionCard(store, approvalId);
   if ("ok" in card) return card;
   const { questions, ctx, session } = card;
@@ -960,6 +965,8 @@ function answerCard(store: Store, callerSession: number, agent: string, approval
   if (problem !== undefined) return no("citation_refused", problem);
   const kind = kinds.join(" + ");
   const question = questions.map((q) => q.question).join("\n\n");
+  const ownerStopped = ownerStoppedAsked(ownerStoppedIn(store, ctx.checkout, g.runId), question, label, lanesNamed);
+  if (ownerStopped !== undefined) return no(OWNER_HOLD, ownerStoppedRefusal(ownerStopped));
   const prior = priorGate(
     store,
     {
@@ -1019,7 +1026,10 @@ function answerStopQuestion(store: Store, callerSession: number, agent: string, 
   // D90: a stop question about a lane whose question is held for the owner is the owner's (live 2026-12-13: card #164's
   // question was answered through the stopped coordinator's "L10 has a question open" and the coordinator's relay).
   const heldNamed = heldLanesOfRun(store, ctx.checkout, g.runId).find((h) => lanesNamed(question).includes(h.lane));
-  if (heldNamed !== undefined) return no(OWNER_HOLD, `session ${sessionId}'s question is about lane ${heldNamed.lane}, and ${ownerHoldText(heldNamed.approval_id)}`);
+  if (heldNamed !== undefined) return no(OWNER_HOLD, `session ${sessionId}'s question is about lane ${heldNamed.lane}, and ${holdText(store, heldNamed.approval_id)}`);
+  // A lane the owner stopped is theirs alone (live, L35 of run automate-2026-12-17-202218: "Restart L35" was applied).
+  const ownerStopped = ownerStoppedAsked(ownerStoppedIn(store, ctx.checkout, g.runId), question, answer, lanesNamed);
+  if (ownerStopped !== undefined) return no(OWNER_HOLD, ownerStoppedRefusal(ownerStopped));
   const prior = priorGate(
     store,
     { agent, sessionId, workspaceId: ctx.workspaceId, runId: g.runId, scope: { kind: RUN_STOP_QUESTION, lanes: lanesNamed(question) }, answer, acks: input.prior_answers, ref: { session: sessionId }, where: `session ${sessionId} waits for your Reply: ${question.slice(0, 400)}` },
@@ -1193,7 +1203,9 @@ async function answerClaimedLaneQuestion(
   if (lr.settled_at !== null) return no("question_not_pending", `run ${lr.parent_run_id} is settled`);
   // D90: a lane question held for the owner (its card, or the coordinator's copy of it) is the owner's alone.
   const holder = laneQuestionHold(store, lr.id, input.lane, input.tool_use_id);
-  if (holder !== undefined) return no(OWNER_HOLD, ownerHoldText(holder));
+  if (holder !== undefined) return no(holdCode(store, holder), holdText(store, holder));
+  const stoppedSince = ownerStopSince(lr.checkout, lr.parent_run_id, input.lane);
+  if (stoppedSince !== undefined) return no(OWNER_HOLD, ownerStoppedRefusal({ lane: input.lane, since: stoppedSince }));
   const settings = questionSettings(store, workspaceId);
   const auto = settings?.auto_mode === true;
   const install = deps.installOf(lr.coordinator_session);
@@ -1287,7 +1299,7 @@ async function answerClaimedLaneQuestion(
   const note = fix.note ?? noteFor(input);
   // D90: read again after the inbox read's await: the owner may have held the card meanwhile.
   const heldNow = laneQuestionHold(store, lr.id, q.lane, q.tool_use_id);
-  if (heldNow !== undefined) return no(OWNER_HOLD, ownerHoldText(heldNow));
+  if (heldNow !== undefined) return no(holdCode(store, heldNow), holdText(store, heldNow));
   // The owner's own path: the same inbox re-read, label check, Loomwright command and `lane_answered` event.
   const answered = await answerLane(
     store,
@@ -1601,14 +1613,39 @@ export function suggestRunNext(store: Store, callerSession: number, input: { que
   return { ok: true, suggested: input.queue_id };
 }
 
-/** The project's Manager answers, newest first (the owner's list). */
-export function managerAnswers(store: Store, workspaceId: number, limit = 100): Record<string, unknown>[] {
+/** The project's Manager answers, newest first (the owner's list); with `before`, those older than that answer. */
+export function managerAnswers(store: Store, workspaceId: number, limit = MANAGER_ANSWERS_MAX, before: number = Number.MAX_SAFE_INTEGER): Record<string, unknown>[] {
   return store
-    .prepare<[string, number, number], { id: number; at: string; payload_json: string }>(
-      "SELECT id, at, payload_json FROM events WHERE kind = ? AND json_valid(payload_json) AND json_extract(payload_json, '$.workspace_id') = ? ORDER BY id DESC LIMIT ?",
+    .prepare<[string, number, number, number], { id: number; at: string; payload_json: string }>(
+      "SELECT id, at, payload_json FROM events WHERE kind = ? AND id < ? AND json_valid(payload_json) AND json_extract(payload_json, '$.workspace_id') = ? ORDER BY id DESC LIMIT ?",
     )
-    .all(ANSWERED_EVENT, workspaceId, limit)
+    .all(ANSWERED_EVENT, before, workspaceId, limit)
     .map((r) => ({ id: r.id, at: r.at, ...(JSON.parse(r.payload_json) as Record<string, unknown>) }));
+}
+
+/** The most answers one read gives, and what it gives when no size is asked for. */
+export const MANAGER_ANSWERS_MAX = 100;
+
+/**
+ * D203: one page of the project's Manager answers, with what a page alone can't say: how many answers there are in all,
+ * when the first was given, and how many questions the Manager handed back to the owner. The next page starts `before`
+ * the oldest answer shown, so an answer given meanwhile moves nothing. Read only.
+ */
+export function managerAnswersPage(
+  store: Store,
+  workspaceId: number,
+  page: { readonly limit: number; readonly before?: number },
+): { readonly answers: Record<string, unknown>[]; readonly total: number; readonly first_at: string | null; readonly handed: number } {
+  const count = store.prepare<[string, number], { n: number; first_at: string | null }>(
+    "SELECT COUNT(*) AS n, MIN(at) AS first_at FROM events WHERE kind = ? AND json_valid(payload_json) AND json_extract(payload_json, '$.workspace_id') = ?",
+  );
+  const given = count.get(ANSWERED_EVENT, workspaceId);
+  return {
+    answers: managerAnswers(store, workspaceId, page.limit, page.before),
+    total: given?.n ?? 0,
+    first_at: given?.first_at ?? null,
+    handed: count.get(ESCALATED_EVENT, workspaceId)?.n ?? 0,
+  };
 }
 
 /**

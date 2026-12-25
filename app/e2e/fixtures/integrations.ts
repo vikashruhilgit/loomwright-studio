@@ -60,6 +60,7 @@
 // refusal's `message` is `MCP_REFUSAL_MESSAGE`: the screen shows it as plain text beside the code, never as markup.
 //
 // Every value here is fixture data: no real account, repo or token.
+import type { Page } from "@playwright/test";
 import type {
   AgentDetailResponse,
   Connector,
@@ -71,12 +72,15 @@ import type {
   GitHubAppSetupRefusal,
   GitHubAppSetupResponse,
   GitHubAppUpgradeResponse,
+  McpCapability,
   McpConnection,
   McpConnectResponse,
   RepoPoliciesResponse,
   RepoPolicy,
   RepoPolicySetBody,
   RosterEntry,
+  TelegramPairResponse,
+  TelegramResponse,
 } from "../../src/api/contract";
 import type { FixtureAnswer, FixtureKernel, FixtureKernelOptions, FixtureRequest } from "../fixture-kernel";
 import { cannedGateway, cannedTelegram } from "../fixture-kernel";
@@ -130,6 +134,22 @@ export const MCP_TOOLS: Readonly<Record<AnyMcpKind, readonly string[]>> = {
   jira: ["getJiraIssue", "searchJiraIssues", "transitionJiraIssue"],
   clickup: ["get_task", "search_tasks", "update_task"],
   slack: ["slack_read_channel", "slack_read_thread", "slack_search_public", "slack_send_message"],
+};
+/** Each kind's tools in plain groups, as the kernel answers them: no group is made up in the app. */
+export const MCP_GROUPS: Readonly<Record<AnyMcpKind, readonly McpCapability[]>> = {
+  jira: [
+    { id: "read", label: "Read tickets", changes: false, tools: ["getJiraIssue", "searchJiraIssues"] },
+    { id: "status", label: "Change a ticket's status", changes: true, tools: ["transitionJiraIssue"] },
+  ],
+  clickup: [
+    { id: "read", label: "Read tickets", changes: false, tools: ["get_task", "search_tasks"] },
+    { id: "update", label: "Update tickets", changes: true, tools: ["update_task"] },
+  ],
+  slack: [
+    { id: "read", label: "Read channels, threads and files", changes: false, tools: ["slack_read_channel", "slack_read_thread"] },
+    { id: "search", label: "Search messages and files", changes: false, tools: ["slack_search_public"] },
+    { id: "post", label: "Post messages", changes: true, tools: ["slack_send_message"] },
+  ],
 };
 /** The tools Mason holds, when the fixture gives him any (`masonTools`): the reads, not the tool that changes things. */
 export const MASON_MCP_TOOLS: Readonly<Record<McpKind, readonly string[]>> = {
@@ -192,9 +212,23 @@ export interface IntegrationsFixtureOptions {
   readonly upgradeUrl?: string | null;
   /** The MCP tools Mason holds per kind: the roster then says he holds the kind, and his `GET /agents/mason` lists them. */
   readonly masonTools?: Readonly<Partial<Record<McpKind, readonly string[]>>>;
+  /** The whole roster, in place of Team's three (`masonTools` is then unused by it). */
+  readonly roster?: readonly RosterEntry[];
+  /** Tools every connected MCP kind also offers that no group names. */
+  readonly otherTools?: readonly string[];
+  /** How Telegram stands from the start (default: no bot). */
+  readonly telegram?: Partial<TelegramResponse["telegram"]>;
+  /** Whether questions go to the phone (default: they do not). */
+  readonly remote?: boolean;
 }
 
 export interface IntegrationsFixture {
+  /** Nothing is connected from the start, so the screen opens on the first-time page. */
+  readonly startsEmpty: boolean;
+  /** Every `POST /agents/:id/set`, in order: the agent and the body. A tick changes the roster and sends its event. */
+  readonly grantSets: readonly { readonly id: string; readonly body: unknown }[];
+  /** The next `POST /agents/:id/set` is refused with a write failure. */
+  refuseNextGrant(): void;
   /** Pass to `startFixtureKernel`. */
   readonly options: FixtureKernelOptions;
   /** Every `POST /connectors/github/token` body, in order (what the main process posted). */
@@ -333,13 +367,15 @@ function rowOf(state: Exclude<ConnectorState, "none">): Connector {
 }
 
 /** The `mcp_connections` row of `kind` in `state`; `none` has no row. Dates are relative to now. */
-function mcpConnectionRow(kind: AnyMcpKind, state: Exclude<McpRowState, "none">): McpConnection {
+function mcpConnectionRow(kind: AnyMcpKind, state: Exclude<McpRowState, "none">, other: readonly string[]): McpConnection {
   const live = state === "connected" || state === "expired";
   return {
     kind,
     server_url: live ? MCP_SERVER[kind] : null,
     status: state,
-    granted_tools: live ? [...MCP_TOOLS[kind]] : [],
+    granted_tools: live ? [...MCP_TOOLS[kind], ...other] : [],
+    capabilities: live ? MCP_GROUPS[kind] : [],
+    other_tools: live ? other : [],
     token_expiry: state === "connected" ? new Date(Date.now() + 55 * 60_000).toISOString() : null,
   };
 }
@@ -352,7 +388,11 @@ function disconnectedRow(kind: AnyMcpKind): Connector {
 /** The roster as `GET /agents` answers it: Team's, with Mason holding each MCP kind he is given tools of. */
 function rosterOf(masonTools: IntegrationsFixtureOptions["masonTools"]): RosterEntry[] {
   const kinds = MCP_KINDS.filter((kind) => masonTools?.[kind] !== undefined);
-  return [WRIGHT, { ...MASON, connectors: [...(MASON.connectors ?? []), ...kinds] }, ADA];
+  return [
+    { ...WRIGHT, connector_grants: {} },
+    { ...MASON, connectors: [...(MASON.connectors ?? []), ...kinds], connector_grants: { github: "read", ...masonTools } },
+    { ...ADA, connector_grants: {} },
+  ];
 }
 
 /** Mason's `GET /agents/:id`: the parsed settings carry `connectors[<kind>]` for each MCP kind he holds. */
@@ -382,8 +422,8 @@ export function integrationsFixture(options: IntegrationsFixtureOptions = {}): I
   let nextId = 1;
   /** `storeApp` has recorded the App's slug on the token row (a row the kernel keeps, even after a Disconnect). */
   let slugStored = false;
-  /** The repos a `?refresh=1` read has added. */
-  let refreshed = false;
+  /** When a `?refresh=1` read last added its repo to the ones the kernel stores (`undefined`: not since the last connect). */
+  let refreshedAt: string | undefined;
   // Phase 8.
   const mcpConnects: AnyMcpKind[] = [];
   const mcpConnectBodies: unknown[] = [];
@@ -405,9 +445,13 @@ export function integrationsFixture(options: IntegrationsFixtureOptions = {}): I
     state = next;
     if (next !== "none") kernel?.appendEvent(event("connector_status", { connector_id: 1, kind: "github", status: statusOf(next) }));
   };
-  /** The row `GET /connectors` answers: for a token's row, with the App's slug once `storeApp` recorded it (nothing else changes). */
+  /**
+   * The row `GET /connectors` answers: the repos of the last refresh and when it read them, which the kernel stores on the row
+   * (`refreshRepos` in `connector.ts`); and for a token's row, the App's slug once `storeApp` recorded it.
+   */
   const answerRow = (current: Exclude<ConnectorState, "none">): Connector => {
-    const row = rowOf(current);
+    const fresh = rowOf(current);
+    const row = refreshedAt === undefined || fresh.reachable_repos === null ? fresh : { ...fresh, reachable_repos: [...fresh.reachable_repos, REFRESHED_REPO], verified_at: refreshedAt };
     return slugStored && row.method !== "app" ? { ...row, app_slug: APP_SLUG } : row;
   };
   /** A token is in use: connected, expiring or expired. */
@@ -421,6 +465,26 @@ export function integrationsFixture(options: IntegrationsFixtureOptions = {}): I
     if (next !== "none") kernel?.appendEvent(event("connector_status", { connector_id: connectorIdOf(kind), kind, status: next }));
   };
   /** The MCP kind a route's `:kind` names, else `undefined` (the kernel would refuse it). */
+  let roster: readonly RosterEntry[] = options.roster ?? rosterOf(options.masonTools);
+  const grantSets: { id: string; body: unknown }[] = [];
+  let refuseGrant = false;
+  /** One kind's grant as the page writes it: `slack:<tool>[,<tool>...]` or `slack:none`, and GitHub's level as `github`, `github:write` or `github:none`. */
+  const setGrant = (req: FixtureRequest): FixtureAnswer => {
+    const id = req.params.id ?? "";
+    grantSets.push({ id, body: req.body });
+    if (refuseGrant) {
+      refuseGrant = false;
+      return { status: 500, body: { error: "settings_write_failed", message: "the settings file could not be written" } };
+    }
+    const value = String((req.body as { readonly value?: unknown }).value);
+    const [kind = "", rest = "read"] = value.split(":");
+    const { [kind]: _before, ...others } = (roster.find((agent) => agent.id === id)?.connector_grants ?? {}) as Record<string, unknown>;
+    const grant = rest === "none" ? {} : { [kind]: kind === "github" ? rest : rest.split(",") };
+    roster = roster.map((agent) => (agent.id === id ? { ...agent, connector_grants: { ...others, ...grant } as RosterEntry["connector_grants"] } : agent));
+    kernel?.appendEvent(event("agent_settings_set", { agent_id: id, field: "connectors" }));
+    return { status: 200, body: { agent: roster.find((agent) => agent.id === id) } };
+  };
+  const telegram: TelegramResponse["telegram"] = { ...cannedTelegram().telegram, ...options.telegram };
   const mcpKindOf = (req: FixtureRequest): AnyMcpKind | undefined => ALL_MCP_KINDS.find((kind) => kind === req.params.kind);
   const unknownKind: FixtureAnswer = { status: 404, body: { error: "unknown_connector" } };
   /** `owner/name` of a policy route's params. */
@@ -467,12 +531,17 @@ export function integrationsFixture(options: IntegrationsFixtureOptions = {}): I
         },
       };
     }
-    refreshed = false;
+    refreshedAt = undefined;
     change("connected");
     return { status: 200, body: { connector: connectorRow("connected") } satisfies ConnectorChangeResponse };
   };
 
   return {
+    startsEmpty: (options.connector ?? "none") === "none" && Object.values(options.mcp ?? {}).every((row) => row === "none" || row === "disconnected"),
+    grantSets,
+    refuseNextGrant() {
+      refuseGrant = true;
+    },
     tokens,
     disconnects,
     repoReads,
@@ -541,9 +610,14 @@ export function integrationsFixture(options: IntegrationsFixtureOptions = {}): I
     event,
     options: {
       routes: {
-        "GET /agents": () => ({ status: 200, body: { agents: rosterOf(options.masonTools) } }),
-        "GET /gateway": () => ({ status: 200, body: cannedGateway() }),
-        "GET /gateway/telegram": () => ({ status: 200, body: cannedTelegram() }),
+        "GET /agents": () => ({ status: 200, body: { agents: roster } }),
+        "POST /agents/:id/set": setGrant,
+        "GET /gateway": () => ({ status: 200, body: { ...cannedGateway(), settings: { ...cannedGateway().settings, remote: options.remote === true } } }),
+        "GET /gateway/telegram": () => ({ status: 200, body: { telegram } }),
+        "POST /gateway/telegram/pair": () => ({
+          status: 200,
+          body: { telegram, pairing: { code: "E2E-PAIR-CODE", link: "https://t.me/studio_fixture_bot?start=E2E-PAIR-CODE", expires_at: new Date(Date.now() + 10 * 60_000).toISOString() } } satisfies TelegramPairResponse,
+        }),
         // Mason's detail only, and only for the kinds he is given tools of; every other crew member is a 404 (unknown, as before phase 8).
         "GET /agents/:id": ({ params }) => (params.id === "mason" ? { status: 200, body: masonDetail(options.masonTools) } : { status: 404, body: { error: "unknown_agent" } }),
         "GET /connectors": async () => {
@@ -553,7 +627,7 @@ export function integrationsFixture(options: IntegrationsFixtureOptions = {}): I
             void kernel?.close();
             return new Promise<FixtureAnswer>(() => undefined);
           }
-          const mcpConnections = ALL_MCP_KINDS.flatMap((kind) => (mcp[kind] === "none" ? [] : [mcpConnectionRow(kind, mcp[kind] as Exclude<McpRowState, "none">)]));
+          const mcpConnections = ALL_MCP_KINDS.flatMap((kind) => (mcp[kind] === "none" ? [] : [mcpConnectionRow(kind, mcp[kind] as Exclude<McpRowState, "none">, options.otherTools ?? [])]));
           return { status: 200, body: { connectors: state === "none" ? [] : [answerRow(state)], mcp_connections: mcpConnections } satisfies ConnectorsResponse };
         },
         "POST /connectors/mcp/:kind/connect": mcpConnect,
@@ -617,12 +691,17 @@ export function integrationsFixture(options: IntegrationsFixtureOptions = {}): I
         },
         "GET /connectors/github/repos": (req) => {
           repoReads.push({ ...req.query });
-          if (req.query.refresh === "1") refreshed = true;
+          if (req.query.refresh === "1") refreshedAt = new Date().toISOString();
           const own = state === "app-connected" || state === "app-revoked" || state === "app-needs-permissions" ? APP_REPOS : REPOS;
-          const repos = refreshed ? [...own, REFRESHED_REPO] : [...own];
-          return { status: 200, body: { repos, verified_at: new Date().toISOString() } satisfies ConnectorReposResponse };
+          const repos = refreshedAt === undefined ? [...own] : [...own, REFRESHED_REPO];
+          return { status: 200, body: { repos, verified_at: refreshedAt ?? new Date().toISOString() } satisfies ConnectorReposResponse };
         },
       },
     },
   };
+}
+
+/** From the first-time page to `kind`'s own pane, beside the list. */
+export async function leaveFirstPage(page: Page, kind = "github"): Promise<void> {
+  await page.locator(`[data-testid="integrations-first-connect"][data-kind="${kind}"]`).click();
 }

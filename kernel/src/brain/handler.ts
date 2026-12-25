@@ -253,6 +253,8 @@ function attachReply(store: Store, row: BrainMessageRow, handle: SessionHandle, 
 /** What a session of the agent starts with, once its files and settings are read. */
 interface AgentSession {
   readonly model: string;
+  /** The agent's saved effort (D197). */
+  readonly effort: string | null;
   readonly permissionMode: AllowedPermissionMode;
   readonly policy: ToolPolicy;
   /** The agent's memory folder: the cwd when the message names no workspace. */
@@ -351,6 +353,7 @@ function crewSession(store: Store, agent: string, fail: (detail: string) => void
   const s = settings.settings;
   return {
     model: s.model,
+    effort: s.effort,
     permissionMode: s.permissionMode,
     policy: { ...s.policy, ...(s.never ? { never: s.never } : {}) },
     memoryCwd: agentMemoryDir(dataDir, agent),
@@ -437,8 +440,8 @@ export function brainMessageHandler(deps: BrainHandlerDeps = {}): EventHandler {
         fail(settings.error === "model_unset" ? `model_unset: set "model" in ${settings.file}` : `settings_invalid: ${settings.message}`);
         return;
       }
-      const { model, permissionMode, policy } = settings.settings;
-      session = { model, permissionMode, policy, memoryCwd: wrightMemoryDir(dataDir), workspaces: [], self: wrightSelf(dataDir, model) };
+      const { model, effort, permissionMode, policy } = settings.settings;
+      session = { model, effort, permissionMode, policy, memoryCwd: wrightMemoryDir(dataDir), workspaces: [], self: wrightSelf(dataDir, model) };
     } else {
       // A crew member: routed only when registered and `active`; its own files and settings (steps a and b).
       const crew = crewSession(store, agent, fail);
@@ -484,7 +487,7 @@ export function brainMessageHandler(deps: BrainHandlerDeps = {}): EventHandler {
     const prompt = continuing ? "" : contextOf(refs);
 
     // d. Start (or resume) the session: the step's first effect, so an admission refusal leaves nothing to repeat.
-    const { model, permissionMode } = session;
+    const { model, effort, permissionMode } = session;
     // D78: a Manager wake is admitted beside the Manager's own run sessions (its coordinator), not queued behind them.
     const managerWake = isManagerWakeRef(event.sourceRef);
     const beside = managerWake ? { besideRuns: true as const } : {};
@@ -497,7 +500,8 @@ export function brainMessageHandler(deps: BrainHandlerDeps = {}): EventHandler {
     // D169: an advise wake reads and advises only: the charter's file reads plus the advise tool, no shell, on the
     // smallest model, and always a fresh session (never a resume of the agent's interrupted one, whose tools differ).
     const advise = managerWake && adviseCardOf(event.sourceRef) !== undefined;
-    const scoped = readScope === undefined ? session.policy : { ...session.policy, readScope };
+    // D205: what the owner ticked for this agent applies in its own chat and wakes, never in an advise wake.
+    const scoped = { ...session.policy, ...(readScope === undefined ? {} : { readScope }), ...(advise ? {} : { ownerGrants: true as const }) };
     const policy = advise ? { ...scoped, allowedTools: advisePolicyTools(session.policy.allowedTools), allowedBashPrefixes: [] } : scoped;
     const wakeModel = advise ? ADVISE_MODEL : model;
     let handle: SessionHandle | undefined;
@@ -506,7 +510,7 @@ export function brainMessageHandler(deps: BrainHandlerDeps = {}): EventHandler {
       started = await ctx.runStepAsync("start-session", async () => {
         if (continuing && plan?.replay !== undefined) {
           // A continuation: the resume, else (a precondition refused) the one replay. An admission refusal parks either.
-          const base = { agent, ...(event.taskId === null ? {} : { task: event.taskId }), model, permissionMode, cwd, policy, ...beside, startReason };
+          const base = { agent, ...(event.taskId === null ? {} : { task: event.taskId }), model, effort, permissionMode, cwd, policy, ...beside, startReason };
           if (plan.resumeFrom !== undefined) {
             try {
               handle = await sessions.startSession({ ...base, prompt: contextOf({ resumed: true, ...refs }), continueFrom: plan.resumeFrom });
@@ -527,8 +531,8 @@ export function brainMessageHandler(deps: BrainHandlerDeps = {}): EventHandler {
         const resumeId = advise ? undefined : interruptedAgentSession(store, agent, event.taskId);
         handle =
           resumeId === undefined
-            ? await sessions.startSession({ agent, ...(event.taskId === null ? {} : { task: event.taskId }), prompt, model: wakeModel, permissionMode, cwd, policy, ...beside, startReason })
-            : await sessions.resumeSession(resumeId, { prompt, permissionMode, cwd, policy, ...beside });
+            ? await sessions.startSession({ agent, ...(event.taskId === null ? {} : { task: event.taskId }), prompt, model: wakeModel, ...(advise ? {} : { effort }), permissionMode, cwd, policy, ...beside, startReason })
+            : await sessions.resumeSession(resumeId, { prompt, effort, permissionMode, cwd, policy, ...beside });
         return { session_id: handle.id };
       });
     } catch (err) {

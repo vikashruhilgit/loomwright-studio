@@ -50,13 +50,14 @@ describe("the empty state", () => {
     ["no row", []],
     ["only a disconnected row", [connector("disconnected")]],
     ["only a rejected row", [connector("rejected")]],
-  ] as const)("%s: Connect GitHub, the no-connectors note, and a 'Not connected' list row", async (_name, rows) => {
+  ] as const)("%s: what it gives, what to know, Connect GitHub, and a 'Not connected' list row", async (_name, rows) => {
     await startScreen({ connectors: withRows(...rows) });
     const empty = screen.getByTestId(IDS.empty);
-    expect(within(empty).getByRole("heading", { level: 2 }).textContent).toBe("Connect GitHub so a playbook can read your PRs.");
-    expect(empty.textContent).toContain("Studio works with no connectors.");
+    expect(within(empty).getByRole("heading", { level: 2 }).textContent).toBe("Connect GitHub");
+    expect(empty.textContent).toContain("Nobody can use it until you say who. Everyone starts with nothing.");
+    expect(empty.textContent).toContain("Studio works fine without it.");
     expect(within(empty).getByRole("button", { name: "Connect GitHub" })).toBeTruthy();
-    expect(rowWords()?.startsWith("not connected")).toBe(true);
+    expect(rowWords()?.startsWith("Not connected")).toBe(true);
     // Not the detail: no Replace, no Disconnect, no permissions.
     expect(screen.queryByTestId(IDS.replace)).toBeNull();
     expect(screen.queryByTestId(IDS.disconnect)).toBeNull();
@@ -65,10 +66,10 @@ describe("the empty state", () => {
 
   it("a rejected row carries the last-token-was-refused note in the list row; a disconnected one does not", async () => {
     await startScreen({ connectors: withRows(connector("rejected")) });
-    expect(rowWords()).toBe("not connected · the last token was refused");
+    expect(rowWords()).toBe("Not connected · the last token was refused");
     cleanup();
     await startScreen({ connectors: withRows(connector("disconnected")) });
-    expect(rowWords()).toBe("not connected");
+    expect(rowWords()).toBe("Not connected");
   });
 
   it("the Connect GitHub button opens the choice, and Paste a token opens the sheet in connect mode", async () => {
@@ -87,45 +88,31 @@ describe("the empty state", () => {
     render(<IntegrationsView api={kernel.fake.bridge} registry={kernel.registry} />);
     expect(screen.getByTestId(IDS.loading)).toBeTruthy();
     expect(screen.queryByTestId(IDS.empty)).toBeNull();
-    expect(rowWords()).toBe("checking…");
+    expect(rowWords()).toBe("Checking…");
     await act(async () => held.resolve(ok({ connectors: [] })));
     await waitFor(() => expect(screen.getByTestId(IDS.empty)).toBeTruthy());
   });
 });
 
+const repoNames = (): (string | undefined)[] => screen.queryAllByTestId(IDS.policyCard).map((line) => line.querySelector("b")?.textContent ?? undefined);
+const level = (name: string, option: string) => within(screen.getByRole("radiogroup", { name: `GitHub level for ${name}` })).getByRole("radio", { name: option }) as HTMLInputElement;
+
 // ---- AC5: the connected detail ---------------------------------------------------------------------------
 
 describe("the connected detail", () => {
-  it("shows status, account, each permission with its level, expiry, the reachable repos and the agents with the grant", async () => {
+  it("says who can use it, lists the repos, and keeps the account, the permissions and the sign-in under Details", async () => {
     await startScreen();
-    expect(rowWords()).toBe("connected · octo-owner");
-    expect(screen.getByTestId(IDS.status).textContent).toContain("connected");
+    expect(rowWords()).toBe("Mason can use it");
+    await waitFor(() => expect(screen.getByTestId(IDS.say).textContent).toContain("Connected. Mason can use it"));
+    expect(repoNames()).toEqual(["octo-owner/site", "octo-owner/docs"]);
+    const details = screen.getByTestId(IDS.details) as HTMLDetailsElement;
+    expect(details.open).toBe(false);
+    for (const id of [IDS.status, IDS.account, IDS.expires, IDS.permissions, IDS.replace, IDS.switchToApp]) expect(within(details).getByTestId(id)).toBeTruthy();
+    expect(screen.getByTestId(IDS.status).textContent).toMatch(/^Working · checked /);
     expect(screen.getByTestId(IDS.account).textContent).toBe("octo-owner");
     expect(screen.getByTestId(IDS.expires).textContent).toContain("88 days left");
     const permissions = within(screen.getByTestId(IDS.permissions)).getAllByRole("listitem");
-    expect(permissions.map((li) => li.textContent)).toEqual(["MetadataRead-only", "ContentsRead-only", "Pull requestsRead-only"]);
-    expect(screen.getByTestId(IDS.reposHeading).textContent).toBe("Reachable repos · 2");
-    expect(within(screen.getByTestId(IDS.repos)).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["octo-owner/site", "octo-owner/docs"]);
-    expect(screen.getByRole("heading", { name: "Permissions" })).toBeTruthy();
-  });
-
-  it("lists exactly the agents whose roster entry says GitHub (githubGranted === true), and names the rest", async () => {
-    await startScreen({ roster: [WRIGHT, MASON, PIM, agent("ada", "Ada", null)] });
-    await waitFor(() => expect(screen.getAllByTestId(IDS.agentCard)).toHaveLength(1));
-    const cards = screen.getAllByTestId(IDS.agentCard);
-    expect(cards.map((c) => c.getAttribute("data-agent-id"))).toEqual(["mason"]);
-    expect(cards[0]?.textContent).toContain("Mason");
-    expect(cards[0]?.getAttribute("href")).toBe("#/team/mason");
-    expect(screen.getByRole("heading", { name: "Agents with the GitHub grant · 1" })).toBeTruthy();
-    // Ada's grant was not reported: she is in neither list.
-    expect(screen.getByTestId(IDS.agentsNote).textContent).toBe("Wright and Pim don't have it. The grant is set per agent in Team.");
-  });
-
-  it("with no grant at all it says so, and a roster that failed to read is not 'no agent'", async () => {
-    await startScreen({ roster: [WRIGHT, PIM] });
-    await waitFor(() => expect(screen.getByRole("heading", { name: "Agents with the GitHub grant · 0" })).toBeTruthy());
-    expect(screen.queryByTestId(IDS.agentCard)).toBeNull();
-    expect(screen.getByTestId(IDS.agentsNote).textContent).toContain("No agent has it.");
+    expect(permissions.map((li) => li.textContent)).toEqual(["Metadata: Read-only", "Contents: Read-only", "Pull requests: Read-only"]);
   });
 
   it("renders every GitHub-sourced string as text, never as markup", async () => {
@@ -138,16 +125,16 @@ describe("the connected detail", () => {
     expect(screen.getByTestId(IDS.account).textContent).toBe("<img src=x onerror=alert(1)>");
     expect(document.querySelector("img")).toBeNull();
     expect(document.querySelector("script")).toBeNull();
-    expect(screen.getByTestId(IDS.repos).textContent).toBe("<script>alert(1)</script>/repo");
+    expect(repoNames()[0]).toBe("<script>alert(1)</script>/repo");
   });
 
   it("Refresh reads GET /connectors/github/repos?refresh=1 once and renders the repos it answers", async () => {
     const kernel = await startScreen({ repos: () => ok({ repos: ["octo-owner/site", "octo-owner/docs", "octo-owner/new"], verified_at: new Date().toISOString() }) });
     expect(requests(kernel, "GET /connectors/github/repos")).toHaveLength(0);
     fireEvent.click(screen.getByTestId(IDS.refresh));
-    await waitFor(() => expect(screen.getByTestId(IDS.reposHeading).textContent).toBe("Reachable repos · 3"));
+    await waitFor(() => expect(repoNames()).toHaveLength(3));
     expect(requests(kernel, "GET /connectors/github/repos")).toEqual([{ method: "GET", path: "/connectors/github/repos", query: { refresh: "1" } }]);
-    expect(within(screen.getByTestId(IDS.repos)).getAllByRole("listitem").map((li) => li.textContent)).toContain("octo-owner/new");
+    expect(repoNames()).toContain("octo-owner/new");
   });
 
   it("a refused Refresh leaves the list as it was and says why", async () => {
@@ -156,41 +143,63 @@ describe("the connected detail", () => {
     const notice = await screen.findByTestId(IDS.notice);
     expect(notice.textContent).toBe("Couldn't refresh the repos: GitHub did not answer");
     expect(notice.getAttribute("role")).toBe("alert");
-    expect(screen.getByTestId(IDS.reposHeading).textContent).toBe("Reachable repos · 2");
+    expect(repoNames()).toHaveLength(2);
   });
 
   it("a connectors answer that lands after a refresh replaces the refreshed list with the kernel's copy", async () => {
     const kernel = await startScreen({ repos: () => ok({ repos: ["a/one"], verified_at: null }) });
     fireEvent.click(screen.getByTestId(IDS.refresh));
-    await waitFor(() => expect(screen.getByTestId(IDS.reposHeading).textContent).toBe("Reachable repos · 1"));
+    await waitFor(() => expect(repoNames()).toHaveLength(1));
     kernel.connectors = withRows(connector("connected", { reachable_repos: ["b/one", "b/two", "b/three", "b/four"] }));
     emit(kernel, "connector_status");
-    await waitFor(() => expect(screen.getByTestId(IDS.reposHeading).textContent).toBe("Reachable repos · 4"));
+    await waitFor(() => expect(repoNames()).toHaveLength(4));
+  });
+
+  it("a connectors answer read before a refresh and landing after it does not take the refreshed list back", async () => {
+    const before = connector("connected", { reachable_repos: ["a/one"], verified_at: new Date(Date.now() - 60_000).toISOString() });
+    const kernel = await startScreen({ connectors: withRows(before), repos: () => ok({ repos: ["a/one", "a/two"], verified_at: new Date().toISOString() }) });
+    await waitFor(() => expect(kernel.fake.listenerCount()).toBeGreaterThan(0));
+    // The kernel reads its row before the refresh; the answer is on its way until `land`.
+    let land = (): void => undefined;
+    const asked = requests(kernel, "GET /connectors").length;
+    kernel.connectors = () => new Promise((resolve) => (land = () => resolve(ok({ connectors: [before] }))));
+    emit(kernel, "connector_status");
+    await waitFor(() => expect(requests(kernel, "GET /connectors")).toHaveLength(asked + 1));
+
+    fireEvent.click(screen.getByTestId(IDS.refresh));
+    await waitFor(() => expect(repoNames()).toEqual(["a/one", "a/two"]));
+    await act(async () => land());
+    expect(repoNames()).toEqual(["a/one", "a/two"]);
+
+    // The kernel's own newer read of GitHub still wins.
+    kernel.connectors = withRows(connector("connected", { reachable_repos: ["a/three"], verified_at: new Date(Date.now() + 1_000).toISOString() }));
+    emit(kernel, "connector_status");
+    await waitFor(() => expect(repoNames()).toEqual(["a/three"]));
   });
 });
 
 describe("the expiring and expired variants", () => {
-  it("expiring: the renew-soon badge, the in-band warning, and Replace token as the primary button", async () => {
+  it("expiring: the band says when it ends and what stops, with Renew as the primary button", async () => {
     await startScreen({ connectors: withRows(connector("expiring", { expires_at: daysFromNow(8) })) });
-    expect(rowWords()).toBe("expiring in 8 days · octo-owner");
-    expect(screen.getByTestId(IDS.status).textContent).toContain("expiring");
-    expect(screen.getByTestId(IDS.expires).textContent).toContain("renew soon");
+    expect(rowWords()).toBe("Sign-in ends in 8 days");
     const band = screen.getByTestId(IDS.inBand);
     expect(band.getAttribute("role")).toBe("status");
-    expect(band.textContent).toContain("The token expires in 8 days");
+    expect(band.textContent).toMatch(/^This sign-in ends in 8 days, on .+\. After that nobody can use GitHub, and playbooks that need it wait\.Renew$/);
+    expect(screen.getByTestId(IDS.say).getAttribute("data-tone")).toBe("ok");
     expect(screen.getByTestId(IDS.replace).getAttribute("data-variant")).toBe("primary");
-    expect(screen.getByTestId(IDS.disconnect).getAttribute("data-variant")).toBe("danger");
   });
 
-  it("expired: the expired badge, an alert, 'checked' not 'verified', and Replace token as the primary button", async () => {
+  it("expired: an alert, the levels kept and locked, and Renew as the primary button", async () => {
     await startScreen({ connectors: withRows(connector("expired", { expires_at: daysFromNow(-2) })) });
-    expect(rowWords()).toBe("expired · octo-owner");
+    expect(rowWords()).toBe("Needs reconnecting");
     expect(screen.getByTestId(IDS.expires).textContent).toContain("expired 2 days ago");
-    expect(screen.getByTestId(IDS.expires).textContent).toContain("expired");
-    expect(screen.getByTestId(IDS.status).textContent).toContain("checked");
+    expect(screen.getByTestId(IDS.status).textContent).toMatch(/^Ended · checked /);
+    await waitFor(() => expect(screen.getByTestId(IDS.say).textContent).toContain("Not working until you reconnectMason can't use GitHub until then."));
+    expect(level("Mason", "Read").checked).toBe(true);
+    expect(level("Mason", "Read").disabled).toBe(true);
     const band = screen.getByTestId(IDS.inBand);
     expect(band.getAttribute("role")).toBe("alert");
-    expect(band.textContent).toContain("The token expired on");
+    expect(band.textContent).toContain("This sign-in ended on");
     expect(screen.getByTestId(IDS.replace).getAttribute("data-variant")).toBe("primary");
   });
 
@@ -204,26 +213,26 @@ describe("the expiring and expired variants", () => {
 describe("sparse rows", () => {
   it("no account, no permissions, no repos and no expiry read as such, never as null or blank", async () => {
     await startScreen({ connectors: withRows(connector("connected", { account_login: null, permissions: {}, reachable_repos: [], expires_at: null })) });
-    expect(rowWords()).toBe("connected");
+    expect(rowWords()).toBe("Mason can use it");
     expect(screen.getByTestId(IDS.account).textContent).toBe("unknown");
     expect(screen.getByTestId(IDS.expires).textContent).toBe("No expiry");
     expect(screen.queryByTestId(IDS.permissions)).toBeNull();
-    expect(screen.getByText("No permissions reported.")).toBeTruthy();
-    expect(screen.getByTestId(IDS.reposHeading).textContent).toBe("Reachable repos · 0");
-    expect(screen.getByText("No repos reachable with this token.")).toBeTruthy();
+    expect(screen.getByText("GitHub reported no permissions.")).toBeTruthy();
+    expect(screen.queryByTestId(IDS.repos)).toBeNull();
+    expect(screen.getByText("GitHub lets Studio reach no repos yet.")).toBeTruthy();
   });
 
   it("an expired row with no expiry date still says it expired", async () => {
     await startScreen({ connectors: withRows(connector("expired", { expires_at: null })) });
-    expect(screen.getByTestId(IDS.inBand).textContent).toContain("The token has expired.");
+    expect(screen.getByTestId(IDS.inBand).textContent).toContain("This sign-in has ended.");
   });
 
-  it("a roster that failed to read is said so, not shown as 'no agent has it'", async () => {
+  it("a roster that failed to read is said so, never as 'nobody can use it'", async () => {
     const kernel = createKernel();
     kernel.fake.route("GET /agents", () => refused(500, { error: "internal" }));
     await mountScreen(kernel);
-    await waitFor(() => expect(screen.getByTestId(IDS.agentsNote).textContent).toBe("Couldn't read the team."));
-    expect(screen.queryByTestId(IDS.agentCard)).toBeNull();
+    await waitFor(() => expect(screen.getByTestId(IDS.say).textContent).toBe("ConnectedCouldn't read the team, so the levels can't be shown."));
+    expect(screen.queryByTestId(IDS.levels)).toBeNull();
   });
 });
 
@@ -259,22 +268,18 @@ describe("Disconnect", () => {
     fireEvent.click(confirm);
     await waitFor(() => expect(screen.getByTestId(IDS.empty)).toBeTruthy());
     expect(requests(kernel, "POST /connectors/github/disconnect")).toEqual([{ method: "POST", path: "/connectors/github/disconnect" }]);
-    expect(rowWords()).toBe("not connected");
+    expect(rowWords()).toBe("Not connected");
     expect(screen.queryByRole("alertdialog")).toBeNull();
     await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId(IDS.listRow)));
   });
 
-  it("says the playbooks are already parked for an expired token, and keeps the grants", async () => {
-    await startScreen({ connectors: withRows(connector("expired")) });
+  it("says who loses it, that the levels are cleared, and what waits", async () => {
+    await startScreen();
+    await waitFor(() => expect(screen.getByTestId(IDS.say).textContent).toContain("Mason"));
     fireEvent.click(screen.getByTestId(IDS.disconnect));
     const text = screen.getByRole("alertdialog").textContent;
-    expect(text).toContain("Deletes the token from the Keychain.");
-    expect(text).toContain("already parked");
-    expect(text).toContain("Agents keep their grant.");
-    cleanup();
-    await startScreen();
-    fireEvent.click(screen.getByTestId(IDS.disconnect));
-    expect(screen.getByRole("alertdialog").textContent).toContain("Playbooks that need GitHub park until you connect again.");
+    expect(text).toContain("Mason can't use it any more, and every level is cleared. Playbooks that need GitHub wait until you connect it again.");
+    expect(text).toContain("This removes the token from this Mac.");
   });
 
   it("closes by itself if the token goes away while it is open", async () => {
@@ -309,10 +314,10 @@ describe("live updates", () => {
     emit(kernel, "agent_updated");
     await sleep(400);
     expect(requests(kernel, "GET /connectors")).toHaveLength(1);
-    expect(rowWords()).toBe("connected · octo-owner");
+    expect(rowWords()).toBe("Mason can use it");
 
     emit(kernel, "connector_status");
-    await waitFor(() => expect(rowWords()).toBe("expired · octo-owner"));
+    await waitFor(() => expect(rowWords()).toBe("Needs reconnecting"));
     expect(requests(kernel, "GET /connectors")).toHaveLength(2);
   });
 
@@ -324,10 +329,10 @@ describe("live updates", () => {
     await waitFor(() => expect(requests(kernel, "GET /connectors")).toHaveLength(2));
     // The request is out and unanswered: the detail is still the connected one.
     expect(screen.queryByTestId(IDS.loading)).toBeNull();
-    expect(rowWords()).toBe("connected · octo-owner");
+    expect(rowWords()).toBe("Mason can use it");
     expect(screen.getByTestId(IDS.permissions)).toBeTruthy();
     await act(async () => slow.resolve(ok({ connectors: [connector("expiring", { expires_at: daysFromNow(5) })] })));
-    await waitFor(() => expect(rowWords()).toBe("expiring in 5 days · octo-owner"));
+    await waitFor(() => expect(rowWords()).toBe("Sign-in ends in 5 days"));
   });
 
   it("drops an answer older than the latest request", async () => {
@@ -339,12 +344,12 @@ describe("live updates", () => {
 
     kernel.connectors = withRows(connector("expiring", { expires_at: daysFromNow(3) }));
     emit(kernel, "connector_status");
-    await waitFor(() => expect(rowWords()).toBe("expiring in 3 days · octo-owner"));
+    await waitFor(() => expect(rowWords()).toBe("Sign-in ends in 3 days"));
 
     // The slow first answer finally lands: it is older than the latest request and changes nothing.
     await act(async () => oldAnswer.resolve(ok({ connectors: [] })));
     await sleep(20);
-    expect(rowWords()).toBe("expiring in 3 days · octo-owner");
+    expect(rowWords()).toBe("Sign-in ends in 3 days");
     expect(screen.queryByTestId(IDS.empty)).toBeNull();
   });
 
@@ -352,8 +357,8 @@ describe("live updates", () => {
     await startScreen({ connectors: () => UNREACHABLE });
     expect(screen.getByTestId(IDS.band).textContent).toContain("Couldn't reach the kernel.");
     expect(screen.getByTestId(IDS.band).getAttribute("role")).toBe("alert");
-    expect(rowWords()).toBe("status unknown · kernel unreachable");
-    expect(document.body.textContent).not.toContain("not connected");
+    expect(rowWords()).toBe("Can't check right now");
+    expect(document.body.textContent).not.toMatch(/Connect GitHub|Nothing connected/);
     expect(screen.queryByTestId(IDS.empty)).toBeNull();
     expect(screen.queryByRole("button", { name: "Connect GitHub" })).toBeNull();
     expect(screen.getByRole("heading", { name: "Status unknown" })).toBeTruthy();
@@ -366,7 +371,7 @@ describe("live updates", () => {
       },
     });
     expect(screen.getByTestId(IDS.readError).textContent).toBe("Couldn't read the connectors: The request did not reach the kernel.");
-    expect(rowWords()).toBe("status unknown");
+    expect(rowWords()).toBe("Can't check right now");
     expect(screen.queryByTestId(IDS.empty)).toBeNull();
     expect(screen.getByRole("heading", { name: "Status unknown" })).toBeTruthy();
   });
@@ -386,7 +391,7 @@ describe("live updates", () => {
     kernel.connectors = () => UNREACHABLE;
     emit(kernel, "connector_status");
     await waitFor(() => expect(screen.getByTestId(IDS.band)).toBeTruthy());
-    expect(rowWords()).toBe("status unknown · kernel unreachable");
+    expect(rowWords()).toBe("Can't check right now");
     expect(screen.getByTestId(IDS.status).textContent).toContain("Unknown while the kernel is unreachable");
     for (const id of [IDS.replace, IDS.disconnect, IDS.refresh]) expect((screen.getByTestId(id) as HTMLButtonElement).disabled).toBe(true);
     expect(screen.getByTestId(IDS.account).textContent).toBe("octo-owner");
@@ -394,11 +399,11 @@ describe("live updates", () => {
 
   it("while the shell shows its band (the store was live and lost its feed), the last row stays as unreachable with writes off and no band of its own; it lifts when live again", async () => {
     const kernel = await startScreen();
-    expect(rowWords()).toBe("connected · octo-owner");
+    expect(rowWords()).toBe("Mason can use it");
     act(() => kernel.fake.emit({ type: "heartbeat", latest_id: 0 }));
     act(() => kernel.fake.emit({ type: "closed", code: 1006, reason: "" }));
     // The read never failed (no refetch): the screen folds the shared contract's `offline` into its view once.
-    await waitFor(() => expect(rowWords()).toBe("status unknown · kernel unreachable"));
+    await waitFor(() => expect(rowWords()).toBe("Can't check right now"));
     expect(screen.queryByTestId(IDS.band)).toBeNull();
     expect(screen.getByTestId(IDS.status).textContent).toContain("Unknown while the kernel is unreachable");
     expect(screen.getByTestId(IDS.account).textContent).toBe("octo-owner");
@@ -410,7 +415,7 @@ describe("live updates", () => {
     // The store reconnects (the fake bridge answers the retry): the fold lifts and the last `ok` read shows again.
     await waitFor(() => expect(kernel.fake.subscribeCalls.length).toBeGreaterThan(1), { timeout: 3_000 });
     act(() => kernel.fake.emit({ type: "heartbeat", latest_id: 0 }));
-    await waitFor(() => expect(rowWords()).toBe("connected · octo-owner"));
+    await waitFor(() => expect(rowWords()).toBe("Mason can use it"));
     for (const id of [IDS.replace, IDS.disconnect, IDS.refresh]) expect((screen.getByTestId(id) as HTMLButtonElement).disabled).toBe(false);
   });
 
@@ -420,7 +425,7 @@ describe("live updates", () => {
     emit(kernel, "connector_status");
     const alert = await screen.findByTestId(IDS.readError);
     expect(alert.textContent).toBe("Couldn't read the connectors: the connector could not answer");
-    expect(rowWords()).toBe("connected · octo-owner");
+    expect(rowWords()).toBe("Mason can use it");
   });
 });
 
@@ -442,6 +447,7 @@ describe("Replace token", () => {
 
   it("posts the new token to the same route, and a refusal leaves the current row rendered unchanged", async () => {
     const kernel = await startScreen({ token: () => refused(422, { error: "token_write_scoped", message: "write", connector: {}, write_permissions: [{ permission: "pull_requests", level: "write" }] }) });
+    await waitFor(() => expect(screen.getByTestId(IDS.detail).textContent).not.toContain("Checking…"));
     const before = screen.getByTestId(IDS.detail).textContent;
     fireEvent.click(screen.getByTestId(IDS.replace));
     fireEvent.change(screen.getByTestId(IDS.sheetToken), { target: { value: TOKEN } });
@@ -450,7 +456,7 @@ describe("Replace token", () => {
     await screen.findByTestId(IDS.sheetError);
     expect(requests(kernel, "POST /connectors/github/token")).toEqual([{ method: "POST", path: "/connectors/github/token", body: { token: TOKEN, declared_read_only: true } }]);
     expect(screen.getByTestId(IDS.detail).textContent).toBe(before);
-    expect(rowWords()).toBe("connected · octo-owner");
+    expect(rowWords()).toBe("Mason can use it");
     // The sheet is still the replace one.
     expect(screen.getByTestId(IDS.sheet).getAttribute("data-mode")).toBe("replace");
   });
@@ -483,7 +489,7 @@ describe("the ⌘K commands", () => {
     return found;
   };
 
-  it("registers Connect GitHub, Disconnect GitHub, Refresh reachable repos, Switch GitHub to the GitHub App, Connect Jira, Connect ClickUp, Connect Slack and Open repo policy under owner integrations, and unregisters them on unmount", async () => {
+  it("registers Connect GitHub, Disconnect GitHub, Refresh reachable repos, Switch GitHub to the GitHub App, Connect Jira, Connect ClickUp, Connect Slack and Choose who approves a merge under owner integrations, and unregisters them on unmount", async () => {
     const kernel = await startScreen();
     expect(owned(kernel)).toEqual([
       "integrations.connect-github",
@@ -493,7 +499,7 @@ describe("the ⌘K commands", () => {
       "integrations.connect-jira",
       "integrations.connect-clickup",
       "integrations.connect-slack",
-      "integrations.repo-policy",
+      "integrations.merge-rules",
     ]);
     expect(kernel.registry.list().map((c) => c.title)).toEqual([
       "Connect GitHub",
@@ -503,7 +509,7 @@ describe("the ⌘K commands", () => {
       "Connect Jira",
       "Connect ClickUp",
       "Connect Slack",
-      "Open repo policy",
+      "Choose who approves a merge",
     ]);
     cleanup();
     expect(owned(kernel)).toEqual([]);
@@ -563,26 +569,20 @@ describe("the ⌘K commands", () => {
       await command(kernel, "integrations.refresh-repos").run();
     });
     expect(requests(kernel, "GET /connectors/github/repos")).toEqual([{ method: "GET", path: "/connectors/github/repos", query: { refresh: "1" } }]);
-    expect(screen.getByTestId(IDS.reposHeading).textContent).toBe("Reachable repos · 1");
+    expect(repoNames()).toHaveLength(1);
   });
 });
 
 // ---- AC8: keyboard alone --------------------------------------------------------------------------------------------------------------------
 
 describe("keyboard", () => {
-  it("every control is a real button or link, in the tab order: Replace token, Switch to GitHub App, Disconnect, Refresh, the agent link", async () => {
+  it("every control is a real button or radio in the tab order: Disconnect, the levels, Refresh, then what is under Details", async () => {
     await startScreen();
-    await waitFor(() => expect(screen.getAllByTestId(IDS.agentCard)).toHaveLength(1));
-    for (const id of [IDS.listRow, IDS.replace, IDS.switchToApp, IDS.disconnect, IDS.refresh]) {
-      const el = screen.getByTestId(id);
-      expect(el.tagName).toBe("BUTTON");
-      expect(el.getAttribute("tabindex")).not.toBe("-1");
-    }
-    // The mockup's order in the header: Replace token, then Switch, then Disconnect (document order is the tab order).
-    const header = screen.getByTestId(IDS.detailHeader);
-    const order = [...header.querySelectorAll("button")].map((b) => b.getAttribute("data-testid"));
-    expect(order).toEqual([IDS.replace, IDS.switchToApp, IDS.disconnect]);
-    expect(screen.getByTestId(IDS.agentCard).tagName).toBe("A");
+    await waitFor(() => expect(screen.getByTestId(IDS.levels)).toBeTruthy());
+    const pane = screen.getByTestId(IDS.detail);
+    const order = [...pane.querySelectorAll("button, input, summary")].map((el) => el.getAttribute("data-testid") ?? el.tagName);
+    expect(order.filter((id, at) => order.indexOf(id) === at)).toEqual([IDS.disconnect, IDS.levelChoice, IDS.refresh, "SUMMARY", IDS.replace, IDS.switchToApp]);
+    for (const el of pane.querySelectorAll("button, input")) expect(el.getAttribute("tabindex")).not.toBe("-1");
   });
 
   it("the Disconnect confirm is reached, cancelled and re-opened without a pointer, with focus returning to the opener", async () => {
@@ -614,40 +614,35 @@ describe("a connected GitHub App's detail pane", () => {
   // An App can write (D39); this one holds less than Studio asks for, so no "holds more" line (D185).
   const appRows = withRows(appConnector("connected", { reachable_repos: ["octo-owner/site", "octo-owner/docs"], permissions: { metadata: "read", contents: "write", pull_requests: "write" } }));
 
-  it("shows the permissions at the levels GitHub reported, checked by GitHub, the down-scoped session token, the slug, the installation and the renewing access token", async () => {
+  it("shows the permissions as GitHub reported them, the session's one-hour pass, the App, its installation and a sign-in that renews by itself", async () => {
     await startScreen({ connectors: appRows });
-    expect(rowWords()).toBe("connected · octo-owner · GitHub App");
-    const header = screen.getByTestId(IDS.detailHeader).textContent ?? "";
-    expect(header).not.toContain("read-only");
-    expect(header).toContain("GitHub App");
-    const region = screen.getByRole("region", { name: "Permissions" });
-    expect(region.textContent).toContain("checked by GitHub");
-    expect(screen.getByTestId(IDS.appChecked).textContent).toBe("As GitHub reports them for this App.");
+    expect(rowWords()).toBe("Mason can use it");
+    const region = screen.getByRole("region", { name: "GitHub allows it to" });
+    expect(region.textContent).toContain("As GitHub reports it, read ");
     expect(region.textContent).not.toMatch(/declared by you/i);
-    expect(within(screen.getByTestId(IDS.permissions)).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["MetadataRead-only", "ContentsRead and write", "Pull requestsRead and write"]);
-    expect(screen.getByTestId(IDS.appSessionScope).textContent).toContain("one-hour token is cut down to Pull requests, Contents, Issues and Checks");
+    expect(within(screen.getByTestId(IDS.permissions)).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["Metadata: Read-only", "Contents: Read and write", "Pull requests: Read and write"]);
+    expect(screen.getByTestId(IDS.appSessionScope).textContent).toContain("a one-hour pass for Pull requests, Contents, Issues and Checks only");
     expect(screen.getByTestId(IDS.appName).textContent).toBe(APP_SLUG);
     expect(screen.getByTestId(IDS.appInstallation).textContent).toBe(String(APP_INSTALLATION));
-    expect(screen.getByTestId(IDS.appKey).textContent).toBe("Kept in the Keychain. The value is never shown.");
-    expect(screen.getByTestId(IDS.appAccess).textContent).toBe("lasts about an hourrenews automatically");
-    expect(screen.getByTestId(IDS.status).textContent).toContain("connected");
+    expect(screen.getByTestId(IDS.appKey).textContent).toBe("Kept in this Mac's Keychain and never shown. Renews by itself.");
+    expect(screen.getByTestId(IDS.status).textContent).toMatch(/^Working · checked /);
     expect(screen.getByTestId(IDS.account).textContent).toBe("octo-owner");
   });
 
   it("never shows a date for an App's token, whatever the row carries, while a really expired personal token shows its own", async () => {
     const past = daysFromNow(-45);
     await startScreen({ connectors: withRows(appConnector("connected", { expires_at: past })) });
-    expect(screen.getByTestId(IDS.appAccess).textContent).toBe("lasts about an hourrenews automatically");
+    expect(screen.getByTestId(IDS.appAccess).textContent).toBe(" Renews by itself.");
     expect(screen.getByTestId(IDS.detail).textContent).not.toMatch(/expire/i);
     cleanup();
     await startScreen({ connectors: withRows(connector("expired", { expires_at: past })) });
-    expect(screen.getByTestId(IDS.inBand).textContent).toMatch(/^The token expired on \d/);
+    expect(screen.getByTestId(IDS.inBand).textContent).toMatch(/^This sign-in ended on \d/);
   });
 
-  it("lists exactly the row's reachable_repos under 'Repos chosen at install'", async () => {
+  it("lists exactly the row's reachable_repos one line each", async () => {
     await startScreen({ connectors: appRows });
-    expect(screen.getByTestId(IDS.reposHeading).textContent).toBe("Repos chosen at install · 2");
-    expect(within(screen.getByTestId(IDS.repos)).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["octo-owner/site", "octo-owner/docs"]);
+    expect(repoNames()).toHaveLength(2);
+    expect(repoNames()).toEqual(["octo-owner/site", "octo-owner/docs"]);
   });
 
   it("has no Replace token and no expiry band, only Disconnect", async () => {
@@ -661,11 +656,10 @@ describe("a connected GitHub App's detail pane", () => {
 
   it("shows a write-level App permission as Read and write, with no alert and no read-only claim (D39)", async () => {
     await startScreen({ connectors: withRows(appConnector("connected", { permissions: { metadata: "read", contents: "write", workflows: "write" } })) });
-    const region = screen.getByRole("region", { name: "Permissions" });
+    const region = screen.getByRole("region", { name: "GitHub allows it to" });
     expect(within(region).queryByRole("alert")).toBeNull();
     expect(region.textContent).not.toMatch(/read-only access|above Read|refuses/i);
-    expect(screen.getByTestId(IDS.detailHeader).textContent).not.toContain("read-only");
-    expect(within(screen.getByTestId(IDS.permissions)).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["MetadataRead-only", "ContentsRead and write", "WorkflowsRead and write"]);
+    expect(within(screen.getByTestId(IDS.permissions)).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["Metadata: Read-only", "Contents: Read and write", "Workflows: Read and write"]);
   });
 
   it("says so in one line, with a link to the App on GitHub, only when the App holds more than Studio needs (D185)", async () => {
@@ -674,7 +668,7 @@ describe("a connected GitHub App's detail pane", () => {
     expect(line).toContain("holds more than Studio needs");
     expect(line).toContain(APP_PERMISSIONS_TEXT);
     expect(line).toContain("Studio never changes the App");
-    expect(rowWords()).toBe("connected · octo-owner · GitHub App");
+    expect(rowWords()).toBe("Mason can use it");
     fireEvent.click(screen.getByTestId(IDS.appExtraLink));
     await waitFor(() => expect(kernel.opened).toEqual([`https://github.com/settings/apps/${APP_SLUG}`]));
     expect(kernel.fake.requests.filter((r) => r.req.method !== "GET")).toEqual([]);
@@ -692,16 +686,16 @@ describe("a connected GitHub App's detail pane", () => {
     await waitFor(() => expect(screen.getByTestId(IDS.band)).toBeTruthy());
     expect((screen.getByTestId(IDS.disconnect) as HTMLButtonElement).disabled).toBe(true);
     expect((screen.getByTestId(IDS.refresh) as HTMLButtonElement).disabled).toBe(true);
-    expect(screen.getByTestId(IDS.status).textContent).toContain("Unknown while the kernel is unreachable · last verified");
+    expect(screen.getByTestId(IDS.status).textContent).toContain("Unknown while the kernel is unreachable · last checked");
     expect(screen.getByTestId(IDS.appName).textContent).toBe(APP_SLUG);
-    expect(screen.getByTestId(IDS.appAccess).textContent).toBe("lasts about an hourrenews automatically");
-    expect(within(screen.getByTestId(IDS.repos)).getAllByRole("listitem")).toHaveLength(2);
+    expect(screen.getByTestId(IDS.appAccess).textContent).toBe(" Renews by itself.");
+    expect(repoNames()).toHaveLength(2);
   });
 
   it("Refresh reads the repos again, as for a token", async () => {
     const kernel = await startScreen({ connectors: appRows, repos: () => ok({ repos: ["octo-owner/new"], verified_at: null }) });
     fireEvent.click(screen.getByTestId(IDS.refresh));
-    await waitFor(() => expect(screen.getByTestId(IDS.reposHeading).textContent).toBe("Repos chosen at install · 1"));
+    await waitFor(() => expect(repoNames()).toHaveLength(1));
     expect(requests(kernel, "GET /connectors/github/repos")[0]?.query).toEqual({ refresh: "1" });
   });
 });
@@ -711,13 +705,13 @@ describe("a GitHub App GitHub no longer accepts (revoked)", () => {
 
   it("is rejected with a danger band and the last-read data kept; Set up again is the primary and Disconnect still confirms", async () => {
     const kernel = await startScreen({ connectors: revoked });
-    expect(rowWords()).toBe("rejected · GitHub no longer accepts the App");
+    expect(rowWords()).toBe("Needs reconnecting");
     expect(screen.getByTestId(IDS.inBand).textContent).toContain("GitHub no longer accepts this App");
-    expect(screen.getByTestId(IDS.status).textContent).toContain("rejected");
-    expect(screen.getByTestId(IDS.appAccess).textContent).toBe("None: GitHub refused the App's key");
+    expect(screen.getByTestId(IDS.status).textContent).toContain("GitHub refused the App's key");
+    expect(screen.queryByTestId(IDS.appAccess)).toBeNull();
     expect(screen.getByTestId(IDS.repos)).toBeTruthy();
     expect(screen.queryByTestId(IDS.replace)).toBeNull();
-    expect(screen.getByRole("region", { name: "Permissions" }).textContent).toContain("As GitHub last reported them for this App.");
+    expect(screen.getByRole("region", { name: "GitHub allows it to" }).textContent).toContain("As GitHub last reported it, read ");
 
     fireEvent.click(screen.getByTestId(IDS.disconnect));
     expect(screen.getByRole("alertdialog")).toBeTruthy();
@@ -740,8 +734,8 @@ describe("Disconnect on a GitHub App connection", () => {
     const kernel = await startScreen({ connectors: appRows });
     fireEvent.click(screen.getByTestId(IDS.disconnect));
     const confirm = screen.getByRole("alertdialog");
-    expect(confirm.textContent).toContain("Deletes the App's key from the Keychain.");
-    expect(confirm.textContent).toContain("Studio can't remove the App from GitHub. That part stays yours:");
+    expect(confirm.textContent).toContain("This removes the App's key from this Mac.");
+    expect(confirm.textContent).toContain("To remove it from GitHub too:");
     expect(requests(kernel, "POST /connectors/github/disconnect")).toHaveLength(0);
 
     const installed = screen.getByTestId(IDS.appConfirmInstalled);
@@ -784,7 +778,7 @@ describe("Disconnect on a GitHub App connection", () => {
     await startScreen();
     fireEvent.click(screen.getByTestId(IDS.disconnect));
     const confirm = screen.getByRole("alertdialog");
-    expect(confirm.textContent).toContain("Deletes the token from the Keychain.");
+    expect(confirm.textContent).toContain("This removes the token from this Mac.");
     expect(within(confirm).queryAllByRole("link")).toHaveLength(0);
   });
 });
@@ -826,9 +820,3 @@ describe("⌘K with a GitHub App", () => {
   });
 });
 
-describe("the empty state names both ways", () => {
-  it("says a GitHub App you install (the permissions you accept) or a read-only token you create", async () => {
-    await startScreen({ connectors: withRows() });
-    expect(screen.getByTestId(IDS.empty).textContent).toContain("a GitHub App you install, which holds the permissions you accept on GitHub, or a read-only token you create");
-  });
-});

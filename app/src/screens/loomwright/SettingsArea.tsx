@@ -10,7 +10,9 @@ import { AiRoutingTab } from "./AiRoutingTab";
 import { CleanupTab } from "./CleanupTab";
 import { ManagerQuestionsTab, ProjectSettingsTab } from "./ProjectSettings";
 import type { TabProps } from "./ProjectTabs";
+import { useAnyDraft } from "../../shell/navigation";
 import { SetupTab } from "./SetupTab";
+import { setupFailure } from "./upkeep-model";
 import { readJanitor, reportFailed, reportNamed, setupCount } from "./model";
 import { SETTINGS_TABS, workspaceLink } from "./route";
 import type { LoomwrightTab, SettingsTabId } from "./route";
@@ -37,12 +39,14 @@ export const SETTINGS_SECTIONS: readonly SettingsSection[] = Object.freeze(SETTI
 
 export const settingsSection = (tab: LoomwrightTab): SettingsSection | undefined => SETTINGS_SECTIONS.find((s) => s.id === tab);
 
-/** The Settings entry's mark on the strip: checks to fix, or that Setup was never checked. */
+/** The Settings entry's mark on the strip: checks to fix, or that Setup was never checked or its check failed. */
 export function settingsMark(data: LoomwrightWorkspaceResponse): ReactNode {
   const count = setupCount(data.readiness);
-  if (count === null)
+  const failed = setupFailure(data.readiness) !== null;
+  const unknown = failed ? "Setup check failed" : "Setup not checked";
+  if (count === null || failed)
     return (
-      <span className="badge" data-tone="neutral" role="img" aria-label="Setup not checked" title="Setup not checked">
+      <span className="badge" data-tone="neutral" role="img" aria-label={unknown} title={unknown}>
         ?
       </span>
     );
@@ -58,6 +62,7 @@ const quiet = (words: string): ReactNode => <span className="loomwright-side-not
 
 function setupMark(data: LoomwrightWorkspaceResponse): ReactNode {
   const count = setupCount(data.readiness);
+  if (setupFailure(data.readiness) !== null) return quiet("Check failed");
   if (count === null) return quiet(data.readiness.running ? "Checking" : "Not checked");
   if (count.toFix === 0) return null;
   return (
@@ -84,6 +89,24 @@ function sectionMark(id: SettingsTabId, data: LoomwrightWorkspaceResponse | unde
   return id === "setup" ? setupMark(data) : cleanupMark(data);
 }
 
+/** D203: what the owner can leave unsaved in a section, by the draft each setting keeps (`useOwnerDraft`, `useDraft`). */
+const DRAFTS: Readonly<Partial<Record<SettingsTabId, (workspace: number) => readonly string[]>>> = {
+  "run-settings": (id) => ["settings-merge", "settings-risk_paths", "settings-cleanup", "settings-merge-overlap", "settings-wave", "settings-lane-default", "settings-append_files", "settings-item-refresh"].map((key) => `unsaved:${key}:${id}`),
+  manager: (id) => [`settings-manager:${id}:picked`, `unsaved:settings-questions:${id}`],
+  "ai-routing": (id) => [`ai-routing:${id}:edits`],
+};
+
+function SectionLink({ workspace, section, current, mark }: { readonly workspace: number; readonly section: SettingsSection; readonly current: boolean; readonly mark: ReactNode }) {
+  const unsaved = useAnyDraft(DRAFTS[section.id]?.(workspace) ?? []);
+  const shown = unsaved ? quiet("Unsaved") : mark;
+  return (
+    <a href={workspaceLink(workspace, section.id)} aria-current={current ? "page" : undefined}>
+      <span>{section.label}</span>
+      {shown === null ? null : <> {shown}</>}
+    </a>
+  );
+}
+
 export interface SettingsAreaProps {
   readonly workspace: number;
   readonly section: SettingsSection;
@@ -107,13 +130,9 @@ export function SettingsArea({ workspace, section, data, loading, children }: Se
               </p>
               <ul aria-labelledby={`${base}${group}`}>
                 {SETTINGS_SECTIONS.filter((s) => s.group === group).map((s) => {
-                  const mark = sectionMark(s.id, data, loading);
                   return (
                     <li key={s.id}>
-                      <a href={workspaceLink(workspace, s.id)} aria-current={s.id === section.id ? "page" : undefined}>
-                        <span>{s.label}</span>
-                        {mark === null ? null : <> {mark}</>}
-                      </a>
+                      <SectionLink workspace={workspace} section={s} current={s.id === section.id} mark={sectionMark(s.id, data, loading)} />
                     </li>
                   );
                 })}

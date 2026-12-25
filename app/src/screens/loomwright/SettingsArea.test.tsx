@@ -5,7 +5,8 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import type { LoomwrightWorkspaceResponse } from "../../api/contract";
-import { fakeBridge } from "../../store/fake-bridge";
+import { fakeBridge, ok } from "../../store/fake-bridge";
+import { navigation } from "../../shell/navigation";
 import { placeName } from "../../shell/place-name";
 import { setupCount } from "./model";
 import { PROJECT_TABS, ProjectTabs } from "./ProjectTabs";
@@ -111,10 +112,8 @@ describe("the setup count", () => {
     show("setup", workspace(5, readiness(check("a", "ok"), check("setup:providers", "unknown", { fix: null }))));
     expect(strip().getByRole("link", { name: "Settings" })).toBeTruthy();
     const panel = within(screen.getByTestId("loomwright-panel-setup"));
-    expect(panel.getByText("1 not checked")).toBeTruthy();
-    expect(panel.queryByText(/to fix/)).toBeNull();
-    // "Ready" is only for a finished check with nothing left open.
-    expect(within(screen.getByTestId("loomwright-setup-head")).queryByText("Ready")).toBeNull();
+    // "All … ready" is only for a finished check with nothing left open.
+    expect(panel.getByTestId("loomwright-setup-progress").textContent).toBe("Nothing to fix. 1 ready, 1 not checked.");
   });
 
   it("shows on the strip and in the list", () => {
@@ -137,6 +136,14 @@ describe("the setup count", () => {
   });
 });
 
+describe("a setup check that failed as a whole", () => {
+  it("is said in the list and on the strip, never shown as nothing to fix", () => {
+    show("run-settings", workspace(5, readiness(check("readiness", "unknown", { evidence: "the readiness run failed: boom" }))));
+    expect(strip().getByRole("link", { name: "Settings Setup check failed" }).querySelector(".badge")?.textContent).toBe("?");
+    expect(list().getByRole("link", { name: "Setup checks Check failed" })).toBeTruthy();
+  });
+});
+
 describe("the Cleanup count", () => {
   const link = (over: Partial<LoomwrightWorkspaceResponse>): string | null => {
     show("run-settings", workspace(5, over));
@@ -156,5 +163,28 @@ describe("the Cleanup count", () => {
     expect(link({ reports: [report("janitor", { status: "failed", stale: true })] })).toBe("Cleanup Not current");
     expect(link({ bodies: { janitor: { nonsense: true } } })).toBe("Cleanup Not known");
     expect(link({ reports: [report("janitor", { declared: false })], bodies: {} })).toBe("Cleanup Not reported");
+  });
+});
+
+describe("a section with changes that aren't saved", () => {
+  it("is marked in the list until they are saved or undone, also from another section", async () => {
+    const stop = navigation.install();
+    try {
+      const { fake, move } = show("run-settings");
+      fake.route("GET /loomwright/workspaces/:id/merge-mode", () => ok({ workspace_id: 5, merge: { state: "available", value: "ask", source: "default", repo: null, advisory: null, plugin_version: "19.1.0" } }));
+      move("cleanup");
+      move("run-settings");
+      fireEvent.click(await screen.findByTestId("loomwright-settings-merge-value-never"));
+      expect(list().getByRole("link", { name: "Merging and lanes Unsaved" })).toBeTruthy();
+      expect(list().getByRole("link", { name: "Manager and questions" })).toBeTruthy();
+      move("cleanup");
+      expect(list().getByRole("link", { name: "Merging and lanes Unsaved" })).toBeTruthy();
+      move("run-settings");
+      fireEvent.click(await screen.findByTestId("loomwright-settings-merge-undo"));
+      expect(list().getByRole("link", { name: "Merging and lanes" })).toBeTruthy();
+    } finally {
+      cleanup();
+      stop();
+    }
   });
 });

@@ -260,7 +260,7 @@ test("Requirements: a conversation about drafts closes the ones a published requ
       drafts:
         step === "covered"
           ? [draft(1, "a tag is lost when two people edit", "open", NEW), draft(2, "no limit on tags per note", "open", NEW), draft(3, "the tag filter reads every note", "open", NEW), draft(4, "low contrast on the tag chip", "open", null)]
-          : [draft(1, "a tag is lost when two people edit", "closed", NEW), draft(2, "no limit on tags per note", "closed", NEW), draft(3, "the tag filter reads every note", "unpublished", NEW, "closed here, but not published: push rejected"), draft(4, "low contrast on the tag chip", "open", null)],
+          : [draft(1, "a tag is lost when two people edit", "closed", NEW), draft(2, "no limit on tags per note", "closed", NEW), draft(3, "the tag filter reads every note", "unpublished", NEW, "closed here, but not published: the push was rejected"), draft(4, "low contrast on the tag chip", "open", null)],
       closing_drafts: false,
     },
   });
@@ -278,7 +278,7 @@ test("Requirements: a conversation about drafts closes the ones a published requ
   await expect(section).toContainText("The other one stays a draft.");
   await screenshots(page, "drafts-covered", testInfo);
   await page.getByTestId("lw-req-close-drafts").click();
-  await expect(section).toContainText("Closed here, but not published: push rejected");
+  await expect(section).toContainText("Closed here, but not published: the push was rejected");
   await expect(page.getByTestId("lw-req-close-drafts")).toHaveText("Publish again");
   expect(sent).toEqual([{ drafts: [1, 2, 3].map((n) => ({ path: `${R}/proposed/tags--dismissed-${n}.md`, became: NEW })) }]);
   await screenshots(page, "drafts-partly", testInfo);

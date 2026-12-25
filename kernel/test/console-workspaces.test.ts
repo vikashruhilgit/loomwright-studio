@@ -106,19 +106,20 @@ describe("migration 24: saved_workspaces", () => {
   const cols = (s: Store): unknown[] => s.prepare("SELECT name, type, \"notnull\", pk FROM pragma_table_info('saved_workspaces')").all();
 
   it("is version 24, named saved_workspaces, directly below 25 (playbook_target_repo), 26 (auth_provider_rejection) and 27 (loomwright_cockpit) and 28 (loomwright_mode_reset, the last migration); creates the table with exactly its columns, path UNIQUE, and no SQL trigger", () => {
-    expect(migrations.at(-26)).toBe(savedWorkspaces);
-    expect(migrations.at(-25)).toBe(playbookTargetRepo);
-    expect(migrations.at(-24)).toBe(authProviderRejection);
-    expect(migrations.at(-23)).toBe(loomwrightCockpit);
-    expect(migrations.at(-22)).toBe(loomwrightModeReset);
+    expect(migrations.at(-28)).toBe(savedWorkspaces);
+    expect(migrations.at(-27)).toBe(playbookTargetRepo);
+    expect(migrations.at(-26)).toBe(authProviderRejection);
+    expect(migrations.at(-25)).toBe(loomwrightCockpit);
+    expect(migrations.at(-24)).toBe(loomwrightModeReset);
     expect([savedWorkspaces.version, savedWorkspaces.name]).toEqual([24, "saved_workspaces"]);
-    expect(store.appliedMigrations().map((m) => [m.version, m.name]).at(-1)).toEqual([49, "requirement_thread_drafts"]);
+    expect(store.appliedMigrations().map((m) => [m.version, m.name]).at(-1)).toEqual([51, "requirement_thread_drafts"]);
     expect(cols(store)).toEqual([
       { name: "id", type: "INTEGER", notnull: 0, pk: 1 },
       { name: "path", type: "TEXT", notnull: 1, pk: 0 },
       { name: "repo", type: "TEXT", notnull: 0, pk: 0 },
       { name: "added_at", type: "TEXT", notnull: 1, pk: 0 },
       { name: "last_used_at", type: "TEXT", notnull: 1, pk: 0 },
+      { name: "help_hold_minutes", type: "INTEGER", notnull: 0, pk: 0 },
     ]);
     const insert = store.prepare("INSERT INTO saved_workspaces (path, repo, added_at, last_used_at) VALUES (?, NULL, 'a', 'a')");
     insert.run("/x");
@@ -135,7 +136,7 @@ describe("migration 24: saved_workspaces", () => {
     db.exec("DELETE FROM schema_migrations WHERE version >= 24");
     db.close();
     store = new Store({ dataDir });
-    expect(store.appliedMigrations().map((m) => [m.version, m.name]).at(-1)).toEqual([49, "requirement_thread_drafts"]);
+    expect(store.appliedMigrations().map((m) => [m.version, m.name]).at(-1)).toEqual([51, "requirement_thread_drafts"]);
     expect(tableRows()).toEqual(before);
   });
 });

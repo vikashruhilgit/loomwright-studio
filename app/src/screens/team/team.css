@@ -257,15 +257,6 @@
 .team-insp-conn-action {
   align-self: flex-start;
 }
-.team-insp-set {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-  align-items: stretch;
-}
-.team-insp-set > .btn {
-  align-self: flex-start;
-}
 .team-insp-actions {
   display: flex;
   flex-wrap: wrap;
@@ -274,6 +265,10 @@
 }
 .team-link {
   text-decoration: none;
+}
+
+.team-providers-link {
+  color: var(--accent);
 }
 
 /* New crew member: the charter form in the main column. */
@@ -489,4 +484,214 @@
 .team-pick-check input {
   flex: none;
   margin: 0;
+}
+
+/* Edit (D198, docs/design/mockups/crew-edit.html): the form, and what changes beside it (under it when narrow). */
+.crew-edit-screen {
+  height: 100%;
+  min-height: 0;
+}
+.crew-edit {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--inspector-width);
+  height: 100%;
+  min-height: 0;
+}
+.crew-edit-main {
+  overflow: auto;
+  min-width: 0;
+  min-height: 0;
+  padding: var(--space-5) var(--space-5) var(--space-6);
+}
+.crew-edit-main .team-new {
+  gap: var(--space-4);
+}
+.crew-edit-title {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+.crew-was {
+  color: var(--accent);
+}
+.crew-fact {
+  display: grid;
+  grid-template-columns: 116px minmax(0, 1fr);
+  gap: var(--space-2) var(--space-3);
+  margin: 0;
+}
+.crew-fact dt {
+  color: var(--ink-tertiary);
+}
+.crew-fact dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.crew-side {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  border-left: 1px solid var(--hairline);
+  background: var(--surface);
+}
+.crew-side-head {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-5) var(--space-5) var(--space-3);
+}
+.crew-side-title {
+  margin: 0;
+  font-size: var(--type-title-2-size);
+  line-height: var(--type-title-2-line);
+  font-weight: var(--type-title-2-weight);
+}
+.crew-side-note {
+  margin: 0;
+  color: var(--ink-secondary);
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-line);
+}
+.crew-changes {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  margin: 0;
+  padding: 0 var(--space-5);
+  list-style: none;
+}
+.crew-changes li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px var(--space-2);
+  align-items: baseline;
+  padding: var(--space-3) 0;
+  border-top: 1px solid var(--hairline);
+}
+.crew-change-name,
+.crew-change-value b {
+  font-weight: 500;
+}
+.crew-change-value,
+.crew-elsewhere,
+.crew-more {
+  grid-column: 1 / -1;
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-line);
+  overflow-wrap: anywhere;
+}
+.crew-change-value {
+  color: var(--ink-secondary);
+}
+.crew-change-value s {
+  color: var(--ink-tertiary);
+}
+.crew-change-value b {
+  color: var(--ink);
+}
+.crew-elsewhere q {
+  display: block;
+  color: var(--ink);
+  white-space: pre-wrap;
+}
+.crew-more {
+  color: var(--attention);
+}
+.crew-undo {
+  appearance: none;
+  border: 0;
+  padding: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  font-size: var(--type-caption-size);
+  cursor: pointer;
+}
+.crew-side-foot {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-4) var(--space-5) var(--space-5);
+  border-top: 1px solid var(--hairline);
+}
+.crew-side-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+.crew-warn,
+.crew-err {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  overflow-wrap: anywhere;
+}
+.crew-warn {
+  background: var(--attention-soft);
+  color: var(--ink);
+}
+.crew-warn-file {
+  margin: var(--space-1) 0 var(--space-2);
+}
+.crew-err {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+.crew-err .btn {
+  margin-top: var(--space-2);
+}
+.crew-gain {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.crew-gain li {
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--surface-sunken);
+  overflow-wrap: anywhere;
+}
+.crew-gain span {
+  display: block;
+  color: var(--ink-secondary);
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-line);
+}
+.crew-gain-rest {
+  margin-top: var(--space-3);
+}
+.team-held {
+  display: block;
+}
+.team-check[data-off] {
+  color: var(--ink-tertiary);
+}
+@media (max-width: 1040px) {
+  .crew-edit {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) auto;
+  }
+  .crew-side {
+    max-height: 300px;
+    border-left: 0;
+    border-top: 1px solid var(--hairline);
+    box-shadow: var(--shadow-2);
+  }
+  .crew-side-head {
+    padding-top: var(--space-3);
+    padding-bottom: var(--space-2);
+  }
+  .crew-side-foot {
+    flex-direction: row;
+    align-items: center;
+    padding: var(--space-3) var(--space-5);
+  }
+  .crew-side-actions {
+    flex: none;
+    margin-left: auto;
+  }
 }

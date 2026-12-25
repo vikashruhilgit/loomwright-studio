@@ -1,4 +1,4 @@
-// D151: the project's close-out cleanup setting in Merging and lanes, Loomwright's per-repo automation-profile key `cleanup`.
+// D151, D203: "Leftovers after a merge" in Merging and lanes, Loomwright's per-repo automation-profile key `cleanup`.
 // Loomwright reads it itself at each close-out step (a page run, a parallel run's lanes, a playbook run): with `auto` it
 // cleans each leftover it judges safe after a merge with no question; with `ask` (its default) it asks, or parks an
 // unattended run. Studio cleans nothing and passes no flag. The value is Loomwright's, read through its cockpit report
@@ -12,46 +12,31 @@ import { Button } from "../../components/Button/Button";
 import { SelectField } from "../../components/Input/Input";
 import { safe } from "../settings/model";
 import { readCleanupMode, replyProblem, setCleanupMode, usePolledRead } from "./cockpit-api";
-import { Note, ReadNote, SettingRow } from "./parts";
+import { Note, OldRead, ROW_READING, ROW_UNREAD, SettingRow, Unread } from "./parts";
 import { repoLine, sourceWords } from "./WaveSetting";
 import { useOwnerDraft } from "./ProjectSettings";
 
-/** Each value in the owner's words. */
-export const CLEANUP_WORDS: Readonly<Record<CleanupModeValue, string>> = Object.freeze({
-  auto: "Clean up safe leftovers after a merge without asking",
-  ask: "Ask me before cleaning up (Loomwright's default)",
+const TITLE = "Leftovers after a merge";
+/** When a change counts: Loomwright reads `cleanup` at each close-out, lanes included. */
+const WHEN = "It counts from the next merge, in runs already going too.";
+
+/** What each value does. */
+const EFFECT: Readonly<Record<CleanupModeValue, string>> = Object.freeze({
+  auto: "Merged branches and finished work folders go without asking. Anything it can't prove safe still comes to you.",
+  ask: "You are asked about each leftover. A run with nobody to ask pauses.",
 });
 
-/** What each value means, one line under the picker. */
-const CLEANUP_HELP: Readonly<Record<CleanupModeValue, string>> = Object.freeze({
-  auto: "After a merge, Loomwright removes the leftovers it judges safe (a merged branch, a finished worktree) without a question. Anything it can't prove safe still comes to you.",
-  ask: "Loomwright asks you about each leftover after a merge. A run with nobody to ask pauses until you answer, and a lane waits.",
-});
-
-const ORDER: readonly CleanupModeValue[] = ["auto", "ask"];
+const OPTIONS: readonly { readonly value: CleanupModeValue; readonly label: string }[] = [
+  { value: "auto", label: "Clear the safe ones" },
+  { value: "ask", label: "Ask me first (default)" },
+];
 
 const isCleanupValue = (v: string): v is CleanupModeValue => v === "auto" || v === "ask";
 
-/** D139: each value as the picker names it; `CLEANUP_WORDS` says it in full, in the option's tooltip and About. */
-export const CLEANUP_SHORT: Readonly<Record<CleanupModeValue, string>> = Object.freeze({
-  auto: "Clean up safe leftovers",
-  ask: "Ask me first",
-});
-
-/** When the setting reaches what is already running: Loomwright reads `cleanup` at each close-out, lanes included. */
-export const CLEANUP_TIMING = "Loomwright reads it at each close-out, so runs and lanes already going follow a change.";
-
 const cleanupAbout = (repo: string | null) => (
   <>
-    <p>{`One setting for this project. ${CLEANUP_TIMING}`}</p>
-    <ul className="loomwright-about-list">
-      {ORDER.map((v) => (
-        <li key={v}>
-          <strong>{CLEANUP_SHORT[v]}</strong>
-          {`: ${CLEANUP_WORDS[v]}. ${CLEANUP_HELP[v]}`}
-        </li>
-      ))}
-    </ul>
+    <p>Loomwright does the clearing, never Studio. A lane whose question isn't answered waits.</p>
+    <p>Older leftovers are listed in the Cleanup section.</p>
     {repoLine(repo)}
   </>
 );
@@ -64,14 +49,12 @@ export function CleanupSetting({ api, workspace, pollMs }: { readonly api: Studi
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [said, setSaid] = useState<string | null>(null);
-  if (cleanup === undefined || cleanup.state === "reading") {
-    const latest = read.latest;
-    return <SettingRow title="Cleanup after a merge" testId="loomwright-settings-cleanup-row" status={<ReadNote testId="loomwright-settings-cleanup-state" latest={cleanup === undefined ? latest : undefined} reading={cleanup === undefined ? "Reading the cleanup setting…" : "Reading Loomwright's cleanup setting…"} failed="The cleanup setting can't be read" route={"GET /loomwright/workspaces/:id/cleanup-mode"} />} about={cleanupAbout(null)} />;
-  }
+  if (cleanup === undefined || cleanup.state === "reading")
+    return <SettingRow title={TITLE} testId="loomwright-settings-cleanup-row" status={<Unread testId="loomwright-settings-cleanup-state" polled={polled} reading={ROW_READING} failed={ROW_UNREAD} route={"GET /loomwright/workspaces/:id/cleanup-mode"} />} about={cleanupAbout(null)} />;
   if (cleanup.state === "absent")
     return (
       <SettingRow
-        title="Cleanup after a merge"
+        title={TITLE}
         testId="loomwright-settings-cleanup-absent"
         status={
           <p className="loomwright-setting-now" data-testid="loomwright-settings-cleanup-why">
@@ -97,22 +80,22 @@ export function CleanupSetting({ api, workspace, pollMs }: { readonly api: Studi
     else if (reply.body.ok !== true) {
       setSaid(reply.body.awaiting_approval ? "Not saved yet: it waits for your approval in Approvals." : "Not saved: Loomwright didn't confirm it.");
     } else {
-      setSaid("Saved by Loomwright. The next close-out reads it, in runs and lanes already going too.");
+      setSaid(`Saved. ${WHEN}`);
       form.saved();
     }
     reload();
   };
   return (
     <SettingRow
-      title="Cleanup after a merge"
+      title={TITLE}
       testId="loomwright-settings-cleanup"
       data={{ "data-value": cleanup.value, "data-source": cleanup.source }}
       status={
         <p className="loomwright-setting-now" data-testid="loomwright-settings-cleanup-now">
-          <span data-testid="loomwright-settings-cleanup-help">{`${CLEANUP_HELP[shown]} Studio itself cleans nothing.`}</span>{" "}
+          <span data-testid="loomwright-settings-cleanup-help">{EFFECT[shown]}</span>{" "}
           {dirty ? (
             <span role="status" data-testid="loomwright-settings-cleanup-unsaved">
-              Not saved yet.
+              {`Not saved yet. ${WHEN}`}
             </span>
           ) : (
             sourceWords(cleanup.source)
@@ -121,30 +104,31 @@ export function CleanupSetting({ api, workspace, pollMs }: { readonly api: Studi
       }
       control={
         <SelectField
-          label="Cleanup after a merge"
+          label={TITLE}
           value={shown}
           disabled={busy}
           onChange={(e) => {
-            if (isCleanupValue(e.target.value)) form.edit(e.target.value);
+            if (isCleanupValue(e.target.value)) form.edit(e.target.value, e.target.value === cleanup.value);
             setSaid(null);
           }}
           data-testid="loomwright-settings-cleanup-value"
         >
-          {ORDER.map((v) => (
-            <option key={v} value={v} title={CLEANUP_WORDS[v]}>
-              {CLEANUP_SHORT[v]}
+          {OPTIONS.map((o) => (
+            <option key={o.value} value={o.value}>
+              {o.label}
             </option>
           ))}
         </SelectField>
       }
       actionShown={dirty || busy}
       action={
-        <Button variant="primary" loading={busy} disabled={!dirty} onClick={() => void save()} aria-label="Save cleanup setting" data-testid="loomwright-settings-cleanup-save">
+        <Button variant="primary" loading={busy} disabled={!dirty} onClick={() => void save()} aria-label={`Save ${TITLE.toLowerCase()}`} data-testid="loomwright-settings-cleanup-save">
           Save
         </Button>
       }
       about={cleanupAbout(cleanup.repo)}
     >
+      <OldRead testId="loomwright-settings-cleanup-old" polled={polled} />
       {cleanup.advisory === null ? null : <Note testId="loomwright-settings-cleanup-advisory">{`Loomwright: ${safe(cleanup.advisory)}`}</Note>}
       {said === null ? null : (
         <p className="loomwright-note" role="status" data-testid="loomwright-settings-cleanup-saved">

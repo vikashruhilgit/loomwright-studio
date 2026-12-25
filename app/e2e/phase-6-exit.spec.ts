@@ -23,7 +23,7 @@ import type { ElectronApplication, Locator, Page } from "@playwright/test";
 import { launchApp } from "./electron-harness";
 import { startFixtureKernel } from "./fixture-kernel";
 import type { FixtureKernel } from "./fixture-kernel";
-import { ACCOUNT, REPOS, TOKEN } from "./fixtures/integrations";
+import { ACCOUNT, REPOS, TOKEN, leaveFirstPage } from "./fixtures/integrations";
 import { EXIT, phase6ExitFixture } from "./fixtures/phase-6-exit";
 
 /**
@@ -35,7 +35,7 @@ const IDS = {
   choiceToken: "integrations-choice-token",
   detail: "integrations-detail",
   emptyConnect: "integrations-connect",
-  repos: "integrations-repos",
+  policyCard: "integrations-policy-card",
   screen: "screen-integrations",
   sheet: "integrations-sheet",
   sheetConnect: "integrations-sheet-connect",
@@ -80,6 +80,7 @@ test("phase 6 exit, in the app: connect GitHub, see the reviewer's draft card, s
     window.location.hash = "#/integrations";
   });
   await expect(byId(page, IDS.screen)).toBeVisible();
+  await leaveFirstPage(page);
   await byId(page, IDS.emptyConnect).click();
   // Connect GitHub opens the choice first (GitHub App 4); this walk pastes a token.
   await byId(page, IDS.choiceToken).click();
@@ -103,7 +104,7 @@ test("phase 6 exit, in the app: connect GitHub, see the reviewer's draft card, s
   await expect(sheet).toHaveCount(0);
   await expect(byId(page, IDS.detail)).toHaveAttribute("data-state", "connected");
   await expect(byId(page, IDS.account)).toHaveText(ACCOUNT);
-  await expect(byId(page, IDS.repos).getByRole("listitem")).toHaveText([...REPOS]);
+  await expect(byId(page, IDS.policyCard).locator("b.integrations-repo-name")).toHaveText([...REPOS]);
   expect(fx.tokens, "one token was posted").toEqual([{ token: TOKEN, declared_read_only: true }]);
   // The token is nowhere in the page once the kernel accepted it.
   const everywhere = await page.evaluate(() => `${document.documentElement.outerHTML}\n${document.body.innerText}\n${window.location.href}\n${JSON.stringify({ ...window.localStorage })}`);

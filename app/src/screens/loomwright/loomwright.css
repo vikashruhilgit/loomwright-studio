@@ -448,15 +448,11 @@ a.loomwright-item-main:focus-visible {
   gap: var(--space-2);
   margin-left: auto;
 }
-.loomwright-item-evidence,
-.loomwright-row-run {
+.loomwright-item-evidence {
   order: 1;
   flex: 1 0 100%;
   min-width: 0;
   overflow-wrap: anywhere;
-}
-.loomwright-row-run {
-  order: 2;
 }
 .loomwright-check-copy > .loomwright-item-evidence {
   flex-basis: 100%;
@@ -509,13 +505,6 @@ a.loomwright-item-main:focus-visible {
 .loomwright-check-mark[data-state="missing"],
 .loomwright-check-mark[data-state="partial"] {
   color: var(--attention);
-}
-.loomwright-row-run {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: var(--space-1);
-  flex-basis: 100%;
 }
 /* Actions catalogue: one row in a surface list. The name leads; effect, mode and Run
    share that line. Description, what it changes, and the last run are one quiet band under it. */
@@ -990,9 +979,19 @@ a.loomwright-item-main:focus-visible {
   align-items: baseline;
   gap: var(--space-2);
   min-width: 0;
+  padding: var(--space-1) 0;
 }
-.loomwright-kind[data-selectable="false"] {
+.loomwright-kind-words {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  max-width: 80ch;
+  overflow-wrap: anywhere;
+}
+/* Loomwright's own code for a kind of question: a small detail beside its words. */
+.loomwright-kind-code {
   color: var(--ink-secondary);
+  font-size: var(--type-caption-size);
 }
 .loomwright-kind input:focus-visible {
   outline: 2px solid var(--focus);
@@ -1098,14 +1097,21 @@ a.loomwright-item-main:focus-visible {
 .loomwright-kinds-bar {
   margin-bottom: var(--space-1);
 }
-.loomwright-kinds-locked .loomwright-kind {
-  color: var(--ink-disabled);
+.loomwright-kinds-locked > summary {
+  cursor: pointer;
 }
-.loomwright-kinds + .loomwright-kinds {
-  margin-top: var(--space-3);
+.loomwright-kinds-locked h4 {
+  margin: var(--space-3) 0 var(--space-1);
+  font: inherit;
+  font-weight: 600;
 }
-.loomwright-kinds-locked .loomwright-kind .loomwright-quiet {
-  color: var(--ink-disabled);
+.loomwright-kinds-locked ul {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
 /* lq8: a Start row's optional Loomwright flags, and a parallel run's lanes on the Queue tab. */
 .loomwright-start-flags {
@@ -1250,9 +1256,16 @@ a.loomwright-item-main:focus-visible {
   margin: 0;
   padding: 0;
   list-style: none;
-  font-size: var(--type-caption-size);
-  line-height: var(--type-caption-line);
   overflow-wrap: anywhere;
+}
+.lanes-progress-line {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr);
+  gap: var(--space-3);
+}
+.lanes-progress-at {
+  color: var(--ink-secondary);
+  font-variant-numeric: tabular-nums;
 }
 .lanes-progress-line[data-kind="error"] {
   color: var(--danger);
@@ -1342,6 +1355,7 @@ a.loomwright-item-main:focus-visible {
   padding-left: var(--space-5);
 }
 .lanes-list-wrap {
+  container: lanes-list / inline-size;
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
@@ -1381,7 +1395,7 @@ a.loomwright-item-main:focus-visible {
   font-weight: 600;
 }
 .lanes-row-title {
-  flex: 1 1 14rem;
+  flex: 1 1 8rem;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1390,11 +1404,11 @@ a.loomwright-item-main:focus-visible {
 }
 .lanes-row-meta {
   display: inline-flex;
-  flex-wrap: wrap;
+  flex: none;
   align-items: center;
-  justify-content: flex-end;
-  gap: var(--space-2) var(--space-3);
+  gap: var(--space-3);
   margin-left: auto;
+  max-width: 100%;
 }
 .lanes-row-elapsed {
   white-space: nowrap;
@@ -1402,13 +1416,6 @@ a.loomwright-item-main:focus-visible {
 }
 .lanes-row-pr {
   white-space: nowrap;
-}
-.lanes-lane-where {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-1) var(--space-3);
-  margin: 0;
 }
 /* A folded lane: its row only. */
 .lanes-lane-collapsed {
@@ -1425,17 +1432,137 @@ a.loomwright-item-main:focus-visible {
   color: inherit;
   font: inherit;
 }
+.lanes-lane {
+  gap: var(--space-4);
+}
 .lanes-lane-body {
   display: flex;
   flex-direction: column;
-  gap: var(--space-2);
+  gap: var(--space-4);
   min-width: 0;
 }
-.lanes-stop {
-  display: inline-flex;
+/* The one block under a lane's head: what is happening and what the owner can do about it. */
+.lanes-state {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-md);
+  background: var(--surface-sunken);
+}
+.lanes-state[data-tone="attention"] {
+  background: var(--attention-soft);
+}
+.lanes-state p {
+  margin: 0;
+  max-width: 76ch;
+  overflow-wrap: anywhere;
+}
+.lanes-state p + p {
+  margin-top: var(--space-1);
+}
+/* A question's row is this block's own content, not a card in it. */
+.lanes-state .loomwright-items {
+  border: 0;
+  background: none;
+}
+.lanes-state .loomwright-items > .loomwright-item {
+  padding-inline: 0;
+}
+/* Its "L5 asks" badge has the block's own colour, so it starts where the words under it do. */
+.lanes-state[data-tone="attention"] .loomwright-item > span > .badge:first-child {
+  padding-inline: 0;
+}
+.lanes-state .loomwright-items > :first-child {
+  padding-top: 0;
+}
+.lanes-state .loomwright-items > :last-child {
+  padding-bottom: 0;
+}
+.lanes-state strong {
+  font-weight: 600;
+}
+.lanes-state:focus {
+  outline: none;
+}
+.lanes-state:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.lanes-state .btn:disabled {
+  background: var(--surface);
+  border-color: var(--hairline);
+}
+.lanes-acts,
+.lanes-continue {
+  display: flex;
   flex-wrap: wrap;
   align-items: center;
+  gap: var(--space-2) var(--space-3);
+}
+.lanes-more > summary {
+  width: fit-content;
+  color: var(--ink-secondary);
+  cursor: pointer;
+}
+.lanes-more-body {
+  display: flex;
+  flex-direction: column;
   gap: var(--space-2);
+  margin-top: var(--space-2);
+  color: var(--ink-secondary);
+}
+/* Four short facts: one row, or two rows of two. */
+.lanes-facts {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--space-3) var(--space-4);
+}
+@container lanes-list (max-width: 44rem) {
+  .lanes-facts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+/* The long ones, a row each: item, branch, wave, files. */
+.lanes-about {
+  display: grid;
+  grid-template-columns: 72px minmax(0, 1fr);
+  gap: var(--space-2) var(--space-4);
+  align-items: baseline;
+  margin: 0;
+}
+.lanes-about dt {
+  font-family: var(--type-caption-family);
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-line);
+  color: var(--ink-secondary);
+}
+.lanes-about dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.lanes-files,
+.lanes-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.lanes-files {
+  gap: var(--space-1);
+}
+.lanes-files > p {
+  margin: 0;
+}
+.lanes-heading,
+.lanes-tell .loomwright-tell-title {
+  margin: 0;
+  font-family: var(--type-body-family);
+  font-size: var(--type-body-size);
+  line-height: var(--type-body-line);
+  font-weight: 600;
+  letter-spacing: normal;
+  color: var(--ink);
 }
 /* D156: the owner's one-shot guard-off relaunch of a stalled lane, and the note a relaunched lane keeps. */
 .lanes-guard-off {
@@ -1443,6 +1570,9 @@ a.loomwright-item-main:focus-visible {
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2);
+}
+.lanes-guard-off[data-asking] {
+  flex-basis: 100%;
 }
 .lanes-guard-off > p {
   flex-basis: 100%;
@@ -1582,6 +1712,135 @@ a.loomwright-item-main:focus-visible {
   padding-top: var(--space-3);
   border-top: 1px solid var(--hairline);
 }
+/* D203: a choice that matters too much for a picker, in full view on the settings surface: the options, then what will
+   happen in two lists side by side (one under the other where there is no room), then Save. */
+.loomwright-choice-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+  padding: var(--space-4) 0;
+}
+.loomwright-choice-card > p {
+  margin: 0;
+}
+.loomwright-choice-card > .loomwright-setting-about {
+  max-width: none;
+  margin: 0;
+  padding: var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--surface-sunken);
+  color: var(--ink-secondary);
+}
+.loomwright-choice-card > .loomwright-setting-about[hidden] {
+  display: none;
+}
+.loomwright-choices {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.loomwright-choice {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  min-width: 0;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+.loomwright-choice:has(input:checked) {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.loomwright-choice:has(input:disabled) {
+  cursor: default;
+}
+.loomwright-choice:has(input:focus-visible) {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.loomwright-choice input {
+  flex: none;
+  margin: 0;
+  outline: none;
+  accent-color: var(--accent);
+}
+.loomwright-choice > span {
+  min-width: 0;
+}
+.loomwright-choice-title {
+  display: block;
+  font-weight: 600;
+}
+.loomwright-outcomes {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
+  gap: var(--space-3) var(--space-5);
+  align-items: start;
+}
+.loomwright-outcomes h4 {
+  margin: 0 0 var(--space-1);
+  font: inherit;
+  font-weight: 600;
+}
+.loomwright-outcomes ul {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: 0;
+  padding-left: var(--space-4);
+}
+.loomwright-outcomes strong {
+  font-weight: 600;
+}
+.loomwright-outcomes p {
+  margin: 0 0 var(--space-2);
+}
+.loomwright-save-actions {
+  display: inline-flex;
+  gap: var(--space-2);
+}
+.loomwright-list-box {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+.loomwright-small-clash {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+/* D203: one question the Manager answered, in Insights. */
+.loomwright-answered {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+  padding: var(--space-3) 0;
+  overflow-wrap: anywhere;
+}
+.loomwright-answered > p,
+.loomwright-answered details > p {
+  margin: 0;
+  max-width: 80ch;
+}
+.loomwright-answered summary {
+  width: fit-content;
+  cursor: pointer;
+}
+.loomwright-answered details > p {
+  padding: var(--space-1) 0 0 var(--space-4);
+}
+.loomwright-answers-more {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+  padding: var(--space-2) 0;
+}
 .loomwright-machine-list > .loomwright-note {
   padding: var(--space-3) 0;
 }
@@ -1702,18 +1961,27 @@ a.loomwright-item-main:focus-visible {
   height: auto;
   align-items: flex-start;
 }
-/* A control of two lines (a merge overlap's mode, then its three limits). */
-.loomwright-setting-stack {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-  width: 100%;
-}
-.loomwright-setting-limits .loomwright-setting-unit {
-  --setting-number-width: 3.75rem;
-}
+/* The three limits of a small clash, side by side where they fit. The words after each box name it. */
 .loomwright-setting-limits {
-  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+}
+.loomwright-setting-limits .field-group {
+  width: 4.5rem;
+}
+.loomwright-setting-limits .field-group:has(.field-error) {
+  width: 12rem;
+}
+.loomwright-setting-limits .field-control {
+  width: 4.5rem;
+}
+.loomwright-setting-limits .field-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 /* A small action inside a status line (Stuck lanes' "Use the default"): a link-styled button. */
 .loomwright-inline-action {
@@ -2175,7 +2443,7 @@ a.loomwright-item-main:focus-visible {
 }
 
 /* D147: the AI for each step section. Built from the D139 surfaces (SettingPanel, SettingList): one intro line, the providers
-   this Mac has, then one panel per stage whose steps share three columns on every stage (what the step does, what it
+   this Mac has, then one fold per stage whose steps share three columns on every stage (what the step does, what it
    runs on, why), so a reader scans one column down the whole page. Tone is carried by the "why" column's ink alone:
    a step that falls back reads in attention, one that stops in danger; a default reads secondary. */
 .loomwright-routing-intro {
@@ -2297,9 +2565,8 @@ a.loomwright-item-main:focus-visible {
   gap: var(--space-1) var(--space-2);
   color: var(--attention);
 }
-/* "Every step in this stage": the stage's one choice, set apart above its steps, its menu in the steps' menu column.
-   Scoped under the panel body so it beats that body's `> div` column rule. */
-.loomwright-panel-body > .loomwright-routing-stage-pick {
+/* "Every step in this stage": the stage's one choice, set apart above its steps, its menu in the steps' menu column. */
+.loomwright-routing-stage-pick {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 13rem minmax(0, 1.1fr);
   column-gap: var(--space-4);
@@ -2307,30 +2574,6 @@ a.loomwright-item-main:focus-visible {
   padding-bottom: var(--space-2);
   margin-bottom: var(--space-2);
   border-bottom: 1px solid var(--hairline);
-}
-.loomwright-routing-radios {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-1) var(--space-4);
-  margin: 0;
-  padding: 0;
-  border: 0;
-  min-width: 0;
-}
-.loomwright-routing-radio {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
-  color: var(--ink);
-  cursor: pointer;
-}
-.loomwright-routing-radios:disabled .loomwright-routing-radio {
-  cursor: default;
-  color: var(--ink-secondary);
-}
-.loomwright-routing-radio input {
-  accent-color: var(--accent);
-  margin: 0;
 }
 /* The Save bar: what changes and what Loomwright's check sends, beside the one Save. */
 .loomwright-routing-foot {
@@ -2376,13 +2619,13 @@ a.loomwright-item-main:focus-visible {
 @media (max-width: 760px) {
   .loomwright-routing-provider,
   .loomwright-routing-step,
-  .loomwright-panel-body > .loomwright-routing-stage-pick {
+  .loomwright-routing-stage-pick {
     grid-template-columns: minmax(0, 1fr);
     row-gap: 2px;
   }
 }
 /* D172: a path list is typed one entry per line; paths read best in the code face, and the box grows down, not across. */
-.loomwright-setting-control textarea.loomwright-path-list {
+.loomwright-list-box textarea.loomwright-path-list {
   font-family: var(--type-mono-family);
   font-size: var(--type-mono-size);
   resize: vertical;
@@ -2448,4 +2691,126 @@ a.loomwright-item-main:focus-visible {
 }
 .lanes-tries-list[open] > summary .loomwright-chevron {
   transform: rotate(90deg);
+}
+
+/* D202, the Upkeep sections and the AI steps: rows on one surface, each a name, what it means and one action, and folds that open to
+   more of them. What the check or Loomwright itself said stays under a row, small. */
+.loomwright-upkeep {
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  padding: 0 var(--space-4);
+  container-type: inline-size;
+}
+.loomwright-upkeep,
+.loomwright-upkeep-rows {
+  list-style: none;
+  margin: 0;
+}
+.loomwright-upkeep-rows {
+  padding: 0;
+}
+.loomwright-upkeep-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0 var(--space-3);
+  align-items: start;
+  padding: var(--space-3) 0;
+}
+.loomwright-upkeep-row:has(> .loomwright-check-mark) {
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+}
+.loomwright-upkeep-row + .loomwright-upkeep-row,
+.loomwright-upkeep > .loomwright-fold + .loomwright-fold,
+.loomwright-upkeep > .loomwright-upkeep-rows:not(:empty) + .loomwright-fold {
+  border-top: 1px solid var(--hairline);
+}
+.loomwright-upkeep-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  max-width: 72ch;
+  color: var(--ink-secondary);
+  overflow-wrap: anywhere;
+}
+.loomwright-upkeep-title {
+  margin: 0;
+  color: var(--ink);
+  font-family: var(--type-body-strong-family);
+  font-size: var(--type-body-strong-size);
+  line-height: var(--type-body-strong-line);
+  font-weight: var(--type-body-strong-weight);
+}
+.loomwright-upkeep-line {
+  margin: 0;
+}
+.loomwright-upkeep-detail {
+  margin: 0;
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-line);
+  color: var(--ink-secondary);
+  overflow-wrap: anywhere;
+}
+.loomwright-upkeep-detail > p,
+.loomwright-upkeep-empty > p {
+  margin: 0;
+}
+ul.loomwright-upkeep-detail {
+  padding-left: var(--space-4);
+}
+.loomwright-upkeep-copy > .loomwright-more > summary {
+  width: fit-content;
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-line);
+}
+.loomwright-upkeep-copy > .loomwright-more[open] > summary {
+  margin-bottom: var(--space-1);
+}
+.loomwright-upkeep-outcome {
+  grid-column: 1 / -1;
+}
+.loomwright-upkeep-empty {
+  padding-block: var(--space-4);
+  color: var(--ink-secondary);
+}
+.loomwright-fold > summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  padding: var(--space-3) 0;
+  cursor: pointer;
+  list-style: none;
+  color: var(--ink);
+}
+.loomwright-fold > summary::-webkit-details-marker {
+  display: none;
+}
+.loomwright-fold > summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.loomwright-fold[open] > summary > .loomwright-chevron {
+  transform: rotate(90deg);
+}
+.loomwright-fold-title {
+  flex: 1 1 14rem;
+  min-width: 0;
+}
+.loomwright-fold-title > strong {
+  font-weight: var(--type-body-strong-weight);
+}
+.loomwright-fold-side {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  color: var(--ink-secondary);
+}
+.loomwright-fold-body {
+  padding: 0 0 var(--space-3) var(--space-5);
+}
+.loomwright-fold-body > section + section {
+  margin-top: var(--space-4);
 }

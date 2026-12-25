@@ -31,12 +31,13 @@ import { isLaneGuardOffWrite } from "../loomwright/lane-guard-off.js";
 import { isLaneNetworkRetryWrite } from "../loomwright/lane-network-retry.js";
 import { isLaneRecheckWrite } from "../loomwright/lane-recheck.js";
 import { isReadyRecheck } from "../loomwright/ready-check.js";
-import { isDetectRefresh } from "../gui/detect.js";
+import { isDetectRefresh, isSignInsRead } from "../gui/detect.js";
 import { isReadyPull } from "../loomwright/ready-pull.js";
 import { isPluginUpdateStart } from "../loomwright/plugin-update.js";
 import { isManagerSlotWrite } from "../loomwright/project-crew.js";
 import { isPageRunStart } from "../loomwright/run-join.js";
 import { isAgentWorkspaceAdd } from "../agents/charter-reach.js";
+import { isAgentSettingsWrite } from "../agents/edit.js";
 import { isMachineWatchWrite } from "../automate/machine-watch.js";
 import { isDiskActionWrite } from "../console/disk.js";
 import { isRequirementWrite } from "../console/requirements.js";
@@ -846,6 +847,12 @@ export async function startApiServer(options: ApiServerOptions, deps: ApiServerD
       send(res, 403, { error: "session_refused", message: "a crew member's workspaces are the owner's to add: a session can't widen a charter" });
       return;
     }
+    if (isAgentSettingsWrite(req.method, path) && seenClientOf(req.headers) === "session") {
+      // D198: an agent's settings are the owner's; an LLM never changes its own permissions, or another member's (invariant 3).
+      req.resume();
+      send(res, 403, { error: "session_refused", message: "an agent's settings are the owner's: a session can't change them (Wright may propose an update)" });
+      return;
+    }
     if (isPageRunStart(req.method, path) && seenClientOf(req.headers) === "session") {
       // D170: a page /automate start may join the checkout's live run, which is the owner's own action alone.
       req.resume();
@@ -998,6 +1005,12 @@ export async function startApiServer(options: ApiServerOptions, deps: ApiServerD
       // click only; a session reads the cached reading (GET /detect).
       req.resume();
       send(res, 403, { error: "session_refused", message: "Check again is the owner's: a session can read what this Mac has but not read it again" });
+      return;
+    }
+    if (isSignInsRead(req.method, path) && seenClientOf(req.headers) === "session") {
+      // D201: this asks xAI and Cursor whether the owner is signed in: the owner's page only.
+      req.resume();
+      send(res, 403, { error: "session_refused", message: "the sign-in check is the owner's: a session can't ask other AI tools who is signed in" });
       return;
     }
     if (isReadyPull(req.method, path) && seenClientOf(req.headers) === "session") {

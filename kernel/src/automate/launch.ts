@@ -137,6 +137,7 @@ import { discardRunningIn } from "./discard-guard.js";
 import { RUN_QUEUE_RECHECK_MS, RUN_QUEUED, checkoutBusy, queueGate } from "./run-queue.js";
 import { committedReads } from "../loomwright/run-state-checkout.js";
 import { wakeReasonNote, wakeStartReason } from "../loomwright/coordinator-wake.js";
+import { ownerStoppedIn, ownerStoppedNote } from "../loomwright/lane-owner-stop.js";
 import type { StartReason } from "../sessions/start-reason.js";
 import { pageRunRefusal } from "../loomwright/project-crew.js";
 import { declaredCheckWords, readDeclaredChecks, unrunnableDeclaredChecks } from "./declared-checks.js";
@@ -661,7 +662,7 @@ function staleCoordinatorWake(store: Store, read: Extract<ReturnType<typeof read
 }
 
 /**
- * D124: a step end's note (D114) and the reasons of the other wakes that joined its launch, one note within the policy's
+ * The owner's stopped lanes, then the launch's own note. D124: a step end's note (D114) and the reasons of the other wakes that joined its launch, one note within the policy's
  * ceiling (the step's own note first, so it is never cut for the others).
  */
 function joinNotes(step: string | undefined, others: string | undefined): string | undefined {
@@ -1160,7 +1161,7 @@ async function startRun(ctx: EventContext, run: Run, queuedContinuation?: Contin
   // D114: a coordinator woken by a kernel step that failed or reported STOPPED is told why, read now from the ledger.
   // D118: any other coordinator wake is told which lane events it was woken for (the kernel's words, never Loomwright's).
   // D123: a coordinator woken after its predecessor's CLI died mid-turn, or by the owner's Continue on a lane, is told so.
-  const wakeNote =
+  const eventNote =
     run.kind !== "resume" || continuation !== undefined || run.coordinator_wake === undefined
       ? undefined
       : run.wake_step !== undefined
@@ -1170,6 +1171,8 @@ async function startRun(ctx: EventContext, run: Run, queuedContinuation?: Contin
           : run.wake_continue !== undefined
             ? continueWakeNote(store, run.wake_continue, run.run_id)
             : wakeReasonNote(store, ctx.event.id);
+  // Every session that drives a run hears which of its lanes the owner stopped, whatever it was started for.
+  const wakeNote = joinNotes(ownerStoppedNote(ownerStoppedIn(store, run.checkout ?? checkout)), eventNote);
   const policy = {
     ...runPolicy,
     ...(settings.never !== undefined ? { never: settings.never } : {}),
@@ -1190,6 +1193,8 @@ async function startRun(ctx: EventContext, run: Run, queuedContinuation?: Contin
     played === undefined ? { version: undefined, model: resumed?.model ?? settings.model } : runVersionOf(store, played.playbook, played.pb, played.caller, resumed);
   // A page run that starts a session needs the Manager's model (a resume in place keeps its own session's).
   if (played === undefined && !resumeInterrupted && (model === null || model === undefined || model === "")) return skip("model_unset: the crew member's settings name no model");
+  // D197: the effort goes with the model it was saved for: a page run is on the agent's own, a playbook's run on the playbook's.
+  const effortOf = played === undefined ? { effort: settings.effort } : {};
   const playbookVersion = version === null || version === undefined ? {} : { playbookVersion: version };
   const playbookOf = played === undefined ? {} : { playbook: played.playbook };
   const taskId = played?.caller.task_id ?? null;
@@ -1213,11 +1218,12 @@ async function startRun(ctx: EventContext, run: Run, queuedContinuation?: Contin
       : { kind: "run_work", detail: { run_kind: run.kind, ...("run_id" in run && typeof run.run_id === "string" ? { run_id: run.run_id } : {}), ...(continuation === undefined ? {} : { via: "continue", continues: continuation.session }) } };
   try {
     handle = resumeInterrupted && continuation !== undefined
-      ? await sessions.resumeSession(continuation.session, { prompt, permissionMode: settings.permissionMode, cwd: checkout, policy, ...playbookOf, ...playbookVersion, claimHolder, ...claimOwners })
+      ? await sessions.resumeSession(continuation.session, { prompt, ...effortOf, permissionMode: settings.permissionMode, cwd: checkout, policy, ...playbookOf, ...playbookVersion, claimHolder, ...claimOwners })
       : await sessions.startSession({
       agent: run.agent,
       prompt,
       model,
+      ...effortOf,
       permissionMode: settings.permissionMode,
       cwd: checkout,
       policy,

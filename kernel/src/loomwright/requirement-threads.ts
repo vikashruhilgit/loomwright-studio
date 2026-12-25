@@ -175,6 +175,7 @@ function startShape(deps: RequirementThreadDeps, workspaceId: number, brainstorm
     params: {
       agent: COCKPIT_RUN_AGENT,
       model: settings.model,
+      effort: settings.effort ?? null,
       permissionMode: settings.permissionMode,
       cwd: target.workspace.path,
       policy: publishHeld(cockpitStartPolicy(action.declaration, args).policy),

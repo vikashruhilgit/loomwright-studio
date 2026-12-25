@@ -790,6 +790,9 @@ export function cardAsks(c: Pick<LaneCardTarget, "lane" | "tool_use_id" | "hold_
   return q.lane === c.lane && q.tool_use_id === c.tool_use_id && (q.tool_use_id !== SCOPE_HOLD_ID || c.hold_key === scopeHoldKeyOf(q));
 }
 
+/** What a lane's card shows as the header of a question that has none. */
+export const NO_HEADER_LABEL = "Lane question";
+
 /**
  * The card the kernel holds for lane question `q` of run `r`: `undefined` when no card can ask it (a shape an
  * owner-question card can't hold: fewer than 2 or more than 4 options, a repeated label). A held lane (`scope_hold`)
@@ -801,7 +804,7 @@ export function laneCardPayload(r: Pick<LaneRunRow, "id" | "parent_run_id">, q: 
   if (scope && (!scopeAnswers || scopeWaitOf(q) !== null || scopeGateOf(q) === null)) return undefined;
   // S10: every part is its own question on the card, in order; the card's answers go back as one `lane-answer`.
   const clip = (t: string): string => (t.length > MAX_QUESTION_TEXT ? `${t.slice(0, MAX_QUESTION_TEXT - 1)}…` : t);
-  const questions = q.parts.map((p) => ({ question: clip(p.question ?? `Lane ${q.lane} asks a question with no text. Read it on the Lanes tab.`), header: p.header ?? "Lane question", multiSelect: p.multiSelect === true, options: p.options.map((label) => ({ label, description: "" })) }));
+  const questions = q.parts.map((p) => ({ question: clip(p.question ?? `Lane ${q.lane} asks a question with no text. Read it on the Lanes tab.`), header: p.header ?? NO_HEADER_LABEL, multiSelect: p.multiSelect === true, options: p.options.map((label) => ({ label, description: "" })) }));
   const checked = parseOwnerQuestions({ questions });
   if ("error" in checked) return undefined;
   const target: LaneCardTarget = { lane_run: r.id, parent_run_id: r.parent_run_id, lane: q.lane, tool_use_id: q.tool_use_id, ...(scope ? { hold_key: scopeHoldKeyOf(q) } : {}) };

@@ -193,7 +193,10 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
   },
   agent_updated: (p, r) => {
     const g = reader(p);
-    return `${agentOf(r, g("id"), "An agent")} was updated${withText(listed(fields(p).fields), ": ")}${paren(withText(g("approval_id"), "approval "))}.`;
+    const approval = g("approval_id");
+    const confirmed = listed(fields(p).confirmed);
+    const change = `${agentOf(r, g("id"), "An agent")} was updated${g("by") === "owner" ? " by the owner" : ""}${withText(listed(fields(p).fields), ": ")}${approval === undefined ? "" : ` (approval ${approval})`}.`;
+    return confirmed === undefined ? change : `${change} The owner confirmed what it gains: ${confirmed}.`;
   },
   api_key_ceiling_reached: (p, r) => `Playbook ${playbookOf(p, r) ?? "unknown"} reached its API-key fallback ceiling.`,
   api_key_fallback_admitted: (p, r) => {
@@ -263,6 +266,28 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
       return `Studio held ${card} for you: ${g("proposed_by") ?? "the Manager"} picked ${g("option") === undefined ? "an option" : `"${g("option")}"`}${withText(g("kind"), " on ")}, which Loomwright marks owner-only, so it was not applied.`;
     }
     return `You held ${g("id") === undefined ? "a question card" : `question card ${g("id")}`} to answer it yourself: no automatic answer${withText(g("client"), " · in ")}.`;
+  },
+  // D206: "Help me decide": a read-only check the owner asked for, and until when the Manager waits (`kernel/src/approvals/help-hold.ts`).
+  approval_help_started: (p) => {
+    const g = reader(p);
+    return `You asked for help with ${g("id") === undefined ? "a question card" : `question card ${g("id")}`}: a read-only check started${fields(p).manager_waits === true ? ", and the Manager waits while you read it" : ""}.`;
+  },
+  approval_help_ended: (p) => {
+    const g = reader(p);
+    const card = g("id") === undefined ? "a question card" : `question card ${g("id")}`;
+    return g("status") === "done" ? `The check of ${card} is done.` : g("status") === "stopped" ? `The check of ${card} was stopped.` : `The check of ${card} ended without an answer.`;
+  },
+  approval_help_hold_ended: (p) => {
+    const g = reader(p);
+    const card = g("id") === undefined ? "a question card" : `question card ${g("id")}`;
+    if (g("why") === "kept_for_owner") return `You kept ${card} for yourself after asking for help with it.`;
+    const next = fields(p).manager_waits === true ? "the Manager may answer it again" : "it is still yours to answer";
+    return g("why") === "let_manager_answer" ? `You ended the wait on ${card}: ${next}.` : `The time to read the help on ${card} ran out: ${next}.`;
+  },
+  // D206: how long the Manager waits after the help arrives, set by the owner for one project.
+  help_hold_minutes_set: (p) => {
+    const g = reader(p);
+    return `You set the Manager to wait ${g("minutes") ?? "some"} minutes after "Help me decide" for one project.`;
   },
   // D190: an answer Loomwright keeps until it can start its lane again (`kernel/src/approvals/lane-delivery.ts`).
   approval_answer_held: (p) => {
@@ -739,6 +764,22 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     const pre = amount(f.pre_tokens);
     const post = amount(f.post_tokens);
     return `${sessionNo(r)}'s conversation was compacted by Claude${pre === undefined ? "" : ` from ${pre} tokens`}${post === undefined ? "" : ` to ${post}`}; some detail may be gone.`;
+  },
+  // {saved, sent, model, reason, checked}: the agent's saved effort at a start or resume; `sent` null when not used (D197).
+  session_effort: (p, r) => {
+    const f = reader(p);
+    const sent = f("sent");
+    const reason = f("reason");
+    const saved = f("saved") ?? "an unknown level";
+    const model = f("model") ?? "its model";
+    if (sent !== undefined && fields(p).checked !== true) return `${sessionNo(r)} asked for ${sent} effort on ${model}; Studio could not check that it takes one.`;
+    if (sent !== undefined) return `${sessionNo(r)} was started at ${sent} effort on ${model}.`;
+    const why =
+      reason === "model_takes_none" ? `${model} takes no effort level`
+      : reason === "level_not_offered" ? `${model} doesn't offer it`
+      : reason === "not_a_level" ? "it is not an effort level"
+      : "the reason was not recorded";
+    return `${sessionNo(r)} ran at its model's default effort: the saved effort, ${saved}, was not used because ${why}.`;
   },
   // {thread, agent, message_id, tokens, limit}: the thread passed the owner's rollover size, so its summary was asked for.
   thread_rollover_summary_queued: (p, r) => {

@@ -196,8 +196,11 @@ function publishProblem(out: string): string | null {
   if (line === undefined) return null;
   const verdict = line.slice("meta-publish: ".length);
   if (/^(pushed|no_changes|skipped — branch mode off)\b/.test(verdict)) return null;
-  // Loomwright's own retry command is for a terminal; the page's second press does the same. Of its attempts, the last.
-  const why = verdict.replace(/; retry: .*$/, "").replace(/^FAILED — /, "").split("; ").at(-1) as string;
+  // Loomwright's own retry command is for a terminal; the page's second press does the same. It joins every line it
+  // said with "; ": its earlier attempts and what it left alone say nothing about why.
+  const said = verdict.replace(/; retry: .*$/, "").replace(/^FAILED — /, "").split("; ");
+  const last = said.filter((s) => !/^(rejected \(attempt|nothing |meta-base)/.test(s)).at(-1) ?? (said.at(-1) as string);
+  const why = last.startsWith("push_failed") ? "the push was rejected" : last.replace(/^[a-z]+_[a-z]+ — /, "");
   return `closed here, but not published: ${oneReason(why)}`;
 }
 

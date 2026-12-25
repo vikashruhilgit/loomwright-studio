@@ -62,7 +62,7 @@ const event = (kernel: Kernel, payload: Record<string, unknown> = {}): void => e
 function expectTokenKept(kernel: Kernel): void {
   expect(disconnectCalls(kernel)).toHaveLength(0);
   expect(tokenCalls(kernel)).toHaveLength(0);
-  expect(rowWords()).toBe("connected · octo-owner · token");
+  expect(rowWords()).toBe("Mason can use it");
   expect(screen.getByTestId(IDS.listDot).getAttribute("data-state")).toBe("ok");
 }
 
@@ -89,14 +89,14 @@ describe("switchToApp", () => {
 });
 
 describe("switchRowMeta", () => {
-  const token = { dot: "ok", text: "connected · octo-owner" } as const;
+  const token = { dot: "ok", text: "Mason can use it" } as const;
 
-  it("adds `token · setting up the App` while the setup runs, and `token` once it ended, never `not connected`", () => {
-    expect(switchRowMeta({ kind: "starting" }, token)).toEqual({ dot: "ok", text: "connected · octo-owner · token · setting up the App" });
-    expect(switchRowMeta({ kind: "create" }, token).text).toBe("connected · octo-owner · token · setting up the App");
-    expect(switchRowMeta({ kind: "install" }, token).text).toBe("connected · octo-owner · token · setting up the App");
+  it("says the App is being set up while the setup runs, and the token's own words once it ended, never `not connected`", () => {
+    expect(switchRowMeta({ kind: "starting" }, token)).toEqual({ dot: "ok", text: "Setting up the App · the token still works" });
+    expect(switchRowMeta({ kind: "create" }, token).text).toBe("Setting up the App · the token still works");
+    expect(switchRowMeta({ kind: "install" }, token).text).toBe("Setting up the App · the token still works");
     for (const outcome of ["expired", "cancelled", "write-scoped", "failed"] as const) {
-      expect(switchRowMeta({ kind: "outcome", outcome }, token)).toEqual({ dot: "ok", text: "connected · octo-owner · token" });
+      expect(switchRowMeta({ kind: "outcome", outcome }, token)).toEqual({ dot: "ok", text: "Mason can use it" });
     }
   });
 });
@@ -119,10 +119,10 @@ describe("Switch to GitHub App on the token detail", () => {
     expect(tokenCalls(kernel)).toHaveLength(0);
   });
 
-  it("sits between Replace token and Disconnect in the header", async () => {
+  it("sits beside Replace token under Details, so the head keeps only Disconnect", async () => {
     await startScreen();
-    const names = [...screen.getByTestId(IDS.detailHeader).querySelectorAll("button")].map((b) => b.textContent);
-    expect(names).toEqual(["Replace token", "Switch to GitHub App", "Disconnect"]);
+    expect([...screen.getByTestId(IDS.detailHeader).querySelectorAll("button")].map((b) => b.textContent)).toEqual(["Disconnect"]);
+    expect([...screen.getByTestId(IDS.details).querySelectorAll("button")].map((b) => b.textContent)).toEqual(["Replace token", "Switch to GitHub App"]);
   });
 
   it("is not on an empty detail, a rejected or disconnected row, or a GitHub App (connected or revoked)", async () => {
@@ -133,15 +133,15 @@ describe("Switch to GitHub App on the token detail", () => {
     }
   });
 
-  it("while the dialog runs the list row reads `connected · <account> · token · setting up the App` and the detail keeps the token's data", async () => {
+  it("while the dialog runs the list row says the App is being set up and the token still works, and the detail keeps the token's data", async () => {
     await startSwitch();
-    expect(rowWords()).toBe("connected · octo-owner · token · setting up the App");
+    expect(rowWords()).toBe("Setting up the App · the token still works");
     // The connection is the token's: its detail pane is the one on screen, with the token's rows.
     const detail = screen.getByTestId(IDS.detail);
     expect(detail.getAttribute("data-state")).toBe("connected");
-    expect(detail.getAttribute("data-method")).toBeNull();
+    expect(detail.getAttribute("data-method")).toBe("token");
     expect(screen.getByTestId(IDS.account).textContent).toBe("octo-owner");
-    expect(screen.getByTestId(IDS.status).textContent).toContain("connected");
+    expect(screen.getByTestId(IDS.status).textContent).toMatch(/^Working · /);
     expect(detail.textContent).toContain("loomwright-studio-github");
     expect(within(screen.getByTestId(IDS.repos)).getAllByRole("listitem")).toHaveLength(2);
     expect(screen.getByTestId(IDS.listDot).getAttribute("data-state")).toBe("ok");
@@ -149,12 +149,12 @@ describe("Switch to GitHub App on the token detail", () => {
 
   it("an expiring token's row keeps its own words in front of the setup's", async () => {
     await startSwitch({ connectors: withRows(connector("expiring", { expires_at: new Date(Date.now() + 8 * 86_400_000).toISOString() })) });
-    expect(rowWords()).toBe("expiring in 8 days · octo-owner · token · setting up the App");
+    expect(rowWords()).toBe("Setting up the App · the token still works");
   });
 
   it("renders the account as text, never as markup, in the switching row", async () => {
     await startSwitch({ connectors: withRows(connector("connected", { account_login: "<img src=x onerror=alert(1)>" })) });
-    expect(rowWords()).toBe("connected · <img src=x onerror=alert(1)> · token · setting up the App");
+    expect(rowWords()).toBe("Setting up the App · the token still works");
     expect(document.querySelector("img")).toBeNull();
   });
 });
@@ -186,7 +186,7 @@ describe("the setup dialog over a token", () => {
     await waitFor(() => expect(phase()).toBe("create"));
     expect(screen.getByRole("heading", { name: "Set up the GitHub App" })).toBeTruthy();
     expect(dialog().textContent).not.toContain("token");
-    expect(screen.getByTestId(IDS.listMeta).textContent).toBe("setting up the GitHub App · waiting for you on GitHub");
+    expect(screen.getByTestId(IDS.listMeta).textContent).toBe("Setting up the GitHub App");
   });
 
   it("a connector_status event that is not a refusal moves it to step 2, which says so, with no reload and the token still shown", async () => {
@@ -197,7 +197,7 @@ describe("the setup dialog over a token", () => {
     expect(screen.getByTestId(IDS.appStep1).textContent).toContain("done");
     expect(screen.getByTestId(IDS.appStep2).textContent).toContain("waiting for you");
     expect(screen.getByTestId(IDS.appStatus).textContent).toBe("Step 2 of 2, Install. GitHub stays connected through the token.");
-    expect(rowWords()).toBe("connected · octo-owner · token · setting up the App");
+    expect(rowWords()).toBe("Setting up the App · the token still works");
     expect(screen.queryByTestId(IDS.loading)).toBeNull();
     expect(cancelCalls(kernel)).toHaveLength(0);
   });
@@ -221,7 +221,7 @@ describe("the setup dialog over a token", () => {
     expect(screen.queryByTestId(IDS.switchToApp)).toBeNull();
     expect(screen.queryByTestId(IDS.replace)).toBeNull();
     expect(screen.getByTestId(IDS.appName).textContent).toBe(APP_SLUG);
-    expect(rowWords()).toBe("connected · octo-owner · GitHub App");
+    expect(rowWords()).toBe("Mason can use it");
     // A finished setup is never cancelled afterwards, and nothing disconnected.
     expect(cancelCalls(kernel)).toHaveLength(0);
     expect(disconnectCalls(kernel)).toHaveLength(0);
@@ -281,7 +281,7 @@ describe("cancelling the switch", () => {
     fireEvent.click(screen.getByTestId(IDS.appClose));
     expect(screen.queryByTestId(IDS.appSetup)).toBeNull();
     // With the dialog gone the row is the token's ordinary words again.
-    expect(rowWords()).toBe("connected · octo-owner");
+    expect(rowWords()).toBe("Mason can use it");
     expect(screen.getByTestId(IDS.detail).getAttribute("data-state")).toBe("connected");
     await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId(IDS.switchToApp)));
     expect(cancelCalls(kernel)).toHaveLength(1);
@@ -295,7 +295,7 @@ describe("cancelling the switch", () => {
     await waitFor(() => expect(phase()).toBe("create"));
     expect(setupCalls(kernel)).toHaveLength(2);
     expect(screen.getByRole("heading", { name: "Switch GitHub to the GitHub App" })).toBeTruthy();
-    expect(rowWords()).toBe("connected · octo-owner · token · setting up the App");
+    expect(rowWords()).toBe("Setting up the App · the token still works");
     expect(disconnectCalls(kernel)).toHaveLength(0);
   });
 
@@ -304,7 +304,7 @@ describe("cancelling the switch", () => {
     const kernel = await startScreen({ appSetup: () => answer.promise });
     fireEvent.click(screen.getByTestId(IDS.switchToApp));
     expect(phase()).toBe("starting");
-    expect(rowWords()).toBe("connected · octo-owner · token · setting up the App");
+    expect(rowWords()).toBe("Setting up the App · the token still works");
     fireEvent.click(screen.getByTestId(IDS.appCancel));
     expectCancelledView();
     await act(async () => answer.resolve(ok({ setup_url: SETUP_URL, expires_at: new Date(Date.now() + 600_000).toISOString() })));
@@ -344,7 +344,7 @@ describe("a setup that fails over a token", () => {
     event(kernel, { status: "connected", refused: reason, message: RAW });
     await waitFor(() => expect(phase()).not.toBe("create"));
     expectFailedView(reason);
-    expect(rowWords()).toBe("connected · octo-owner · token");
+    expect(rowWords()).toBe("Mason can use it");
     await waitFor(() => expect(requests(kernel, "GET /connectors").length).toBeGreaterThan(1));
     expectTokenKept(kernel);
   });
@@ -407,7 +407,7 @@ describe("a setup that fails over a token", () => {
     kernel.connectors = withRows(connector("disconnected"));
     event(kernel, { status: "disconnected" });
     await waitFor(() => expect(screen.getByTestId(IDS.empty)).toBeTruthy());
-    expect(rowWords()).toBe("setting up the GitHub App · waiting for you on GitHub");
+    expect(rowWords()).toBe("Setting up the GitHub App");
     expect(screen.getByRole("heading", { name: "Set up the GitHub App" })).toBeTruthy();
   });
 });
@@ -470,7 +470,7 @@ describe("Switch GitHub to the GitHub App in the palette", () => {
     const kernel = await startScreen();
     act(() => void command(kernel, SWITCH).run());
     await waitFor(() => expect(phase()).toBe("create"));
-    expect(rowWords()).toBe("connected · octo-owner · token · setting up the App");
+    expect(rowWords()).toBe("Setting up the App · the token still works");
     act(() => void command(kernel, SWITCH).run());
     expect(setupCalls(kernel)).toHaveLength(1);
     expect(disconnectCalls(kernel)).toHaveLength(0);

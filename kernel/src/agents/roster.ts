@@ -53,10 +53,9 @@
 // Today's tokens come from `../budget/internal.ts` (`agentCountedTokens`,
 // `localDay`), never `../budget/index.ts` or `BudgetMeter`, which load the SDK
 // (`kernel/test/feature-seams.test.ts` pins the graph).
-import { randomBytes } from "node:crypto";
-import { readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { join } from "node:path";
 import { payloadText, shown } from "../approvals/cli.js";
 import { MAX_SETTINGS_BYTES } from "../brain/settings.js";
 import { agentCountedTokens, localDay } from "../budget/internal.js";
@@ -76,7 +75,6 @@ import {
   agentFilePaths,
   createAgent,
   displayNameSchema,
-  effortSchema,
   modelSchema,
 } from "./charter-files.js";
 import { TICKET_SOURCES } from "./charter-files.js";
@@ -86,9 +84,12 @@ import { trackerEnvOf } from "./charter-tools.js";
 import { getAgent, listAgents } from "./registry.js";
 import type { AgentRow } from "./registry.js";
 import { charterReach } from "./charter-reach.js";
+import { editForm, saveEdit } from "./edit.js";
 import { agentSettingsPath, mergeConnectorsGrant, parseMcpGrantValue, readAgentSettings } from "./settings.js";
-import type { ConnectorsGrantChange, ConnectorsObjectGrant } from "./settings.js";
+import type { AgentSettings, ConnectorsGrantChange, ConnectorsObjectGrant } from "./settings.js";
+import { replaceSettingsFile } from "./settings-write.js";
 import { isValidAgentId } from "./types.js";
+import { EFFORT_LEVELS, isEffortLevel } from "../sessions/effort.js";
 import type { AgentPart, AgentVerb, AgentStatus } from "./types.js";
 
 /** The lead agent: listed first, never a crew member (`reserved` for show, rename, off, on and every field `set` does not take for it). */
@@ -142,6 +143,8 @@ export interface RosterEntry {
   readonly created_by: string | null;
   readonly approval_id: number | null;
   readonly model: string | null;
+  /** The saved effort; null when none is set, or (with `settings_error`) the file does not read ok. */
+  readonly effort: string | null;
   /** The settings reader's refusal code when the file does not read ok; null otherwise. */
   readonly settings_error: string | null;
   /** Today's counted tokens (the budget's per-agent day total, the host's local day). */
@@ -154,6 +157,11 @@ export interface RosterEntry {
   readonly sessions_at_once: number | null;
   /** The connectors the owner granted: the file's (`[]` when none), or null when the settings file does not read ok (Wright: or is absent). */
   readonly connectors: readonly ConnectorKind[] | null;
+  /**
+   * D205: what each grant holds: GitHub's level and, per MCP kind, the server's tool names; a kind with no grant is
+   * absent, `{}` is none. Null when the settings file does not read ok (unknown, never none). Wright with no file yet: `{}`.
+   */
+  readonly connector_grants: ConnectorsObjectGrant | null;
   /** When the owner archived it (hk-1); null when it is not (always for Wright). */
   readonly archived_at: string | null;
   /** Its usage state and last use, against the owner's window (hk-1). */
@@ -180,6 +188,12 @@ function sessionsRunning(store: Store, agent: string): number {
   return store.prepare<[string], number>("SELECT COUNT(*) FROM sessions WHERE agent = ? AND status IN ('starting', 'running')").pluck().get(agent) ?? 0;
 }
 
+/** The grants `settings` holds, in the object form whatever form the file uses. */
+function grantsOf(settings: AgentSettings): ConnectorsObjectGrant {
+  const github = settings.connectors?.includes("github") === true ? { github: settings.githubWrite === true ? ("write" as const) : ("read" as const) } : {};
+  return { ...github, ...settings.mcpGrants };
+}
+
 /**
  * Wright's entry. Its settings are read only when `wright.json` exists, so a
  * listing never creates it (the brain's first message, `POST /ask` or the
@@ -199,12 +213,14 @@ function wrightEntry(store: Store, now: Date, window: UsageWindow = readUsageWin
     created_by: null,
     approval_id: null,
     model: read?.ok === true ? read.settings.model : null,
+    effort: read?.ok === true ? read.settings.effort : null,
     settings_error: read === undefined || read.ok ? null : read.error,
     tokens_today: agentCountedTokens(store, WRIGHT_ID, localDay(now)),
     tokens_per_day: wrightLimits?.tokens_per_day ?? null,
     sessions_running: sessionsRunning(store, WRIGHT_ID),
     sessions_at_once: wrightLimits?.sessions_at_once ?? null,
     connectors: read?.ok === true ? (read.settings.connectors ?? []) : null,
+    connector_grants: read === undefined ? {} : read.ok ? grantsOf(read.settings) : null,
     archived_at: null,
     usage: usageOf({ on: true, archived: false, lastUsedAt: agentLastUsedAt(store, WRIGHT_ID) }, window, now),
     workspace_mismatches: 0,
@@ -222,12 +238,14 @@ function memberEntry(store: Store, row: AgentRow, now: Date, homeDir: string, wi
     created_by: row.created_by,
     approval_id: row.approval_id,
     model: read.ok ? read.settings.model : null,
+    effort: read.ok ? read.settings.effort : null,
     settings_error: read.ok ? null : read.error,
     tokens_today: agentCountedTokens(store, row.id, localDay(now)),
     tokens_per_day: read.ok ? (read.settings.limits?.tokens_per_day ?? null) : null,
     sessions_running: sessionsRunning(store, row.id),
     sessions_at_once: read.ok ? (read.settings.limits?.sessions_at_once ?? null) : null,
     connectors: read.ok ? (read.settings.connectors ?? []) : null,
+    connector_grants: read.ok ? grantsOf(read.settings) : null,
     archived_at: row.archived_at,
     usage: usageOf({ on: row.status === "active", archived: row.archived_at !== null, lastUsedAt: agentLastUsedAt(store, row.id) }, window, now),
     workspace_mismatches: charterReach(store, row.id, row.display_name, read.ok ? (read.settings.workspaces ?? []) : null, homeDir).mismatches?.length ?? null,
@@ -508,7 +526,7 @@ function parseSetValue(field: SettableField, raw: string): { readonly value: Set
   }
   if (field === "effort") {
     if (raw === CLEAR_VALUE) return { value: null };
-    return effortSchema.safeParse(raw).success ? { value: raw } : { message: "effort must be 1-64 characters with no whitespace, control or bidi character, or none" };
+    return isEffortLevel(raw) ? { value: raw } : { message: `effort must be one of ${EFFORT_LEVELS.join(", ")}, or none (the model's own default)` };
   }
   if (field === "permission_mode") {
     return (CHARTER_PERMISSION_MODES as readonly string[]).includes(raw) ? { value: raw } : { message: `permission_mode must be one of ${CHARTER_PERMISSION_MODES.join(", ")}` };
@@ -546,9 +564,6 @@ function withValue(json: Body, field: SettableField, value: SetValue): Body {
   next.limits = limits;
   return next;
 }
-
-/** The settings file changed between the read and the rename: nothing is written. */
-class ConcurrentEditError extends Error {}
 
 /** Wright's `set` refusal for a field it does not take: the reserved form, ending in the file's path. */
 function wrightFieldReserved(dataDir: string): ContributedRouteResponse {
@@ -658,39 +673,6 @@ async function set(req: ContributedRouteRequest): Promise<ContributedRouteRespon
 }
 
 /**
- * Write `next` over settings file `file`, whose bytes were `base` when read, and record `agent_settings_set` with
- * `payload`; the refusal, or undefined once written. The one write path of `set` and the D115 workspace add.
- */
-function replaceSettingsFile(req: ContributedRouteRequest, file: string, base: Buffer, next: Body, payload: Body): ContributedRouteResponse | undefined {
-  const text = `${JSON.stringify(next, null, 2)}\n`;
-  if (Buffer.byteLength(text) > MAX_SETTINGS_BYTES) return refusal(409, "settings_invalid", `${file}: the change would make it over ${MAX_SETTINGS_BYTES} bytes`, { file, field: "the file" });
-
-  // A temporary sibling, then a rename over the file (atomic on one file system): a reader
-  // sees the old file or the new one, never half of it. The rename runs inside the
-  // transaction, just before its COMMIT, but a rename is not part of it: a kill -9 between
-  // the two keeps the new file with no event (docs/architecture/agents.md, Honest limits).
-  const temp = join(dirname(file), `.${basename(file)}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`);
-  writeFileSync(temp, text, { flag: "wx", mode: 0o600 });
-  try {
-    req.store.transaction(() => {
-      // Re-read just before the rename: an owner's hand edit since the first read wins.
-      if (!readFileSync(file).equals(base)) throw new ConcurrentEditError();
-      appendEvent(req.store, "agent_settings_set" satisfies AgentAuditKind, NO_REF, payload, req.now().toISOString());
-      renameSync(temp, file);
-    });
-  } catch (err) {
-    try {
-      unlinkSync(temp);
-    } catch {
-      // Already renamed or gone.
-    }
-    if (err instanceof ConcurrentEditError) return refusal(409, "settings_changed", `${file} changed while it was being set; nothing was written; try again`, { file });
-    throw err;
-  }
-  return undefined;
-}
-
-/**
  * D115: `POST /agents/:id/workspaces/add {path}`, the owner's confirm of the "add this workspace to the charter"
  * draft the Team inspector shows. Only a path `charterReach` flags now is taken (`not_offered` otherwise), so the
  * route widens a charter only to a folder the member already serves; a flagged path the settings reader would
@@ -746,6 +728,8 @@ export const rosterRoutes: readonly ContributedRoute[] = Object.freeze([
   { method: "POST", path: "/agents", handler: create },
   { method: "POST", path: "/agents/:id/rename", handler: rename },
   { method: "POST", path: "/agents/:id/set", handler: set },
+  { method: "GET", path: "/agents/:id/edit", handler: editForm },
+  { method: "POST", path: "/agents/:id/edit", handler: (req) => saveEdit(req, (store, id, at) => void (id === WRIGHT_ID ? 0 : releaseDailyLimitParks(store, id, at))) },
   { method: "POST", path: "/agents/:id/workspaces/add", handler: addWorkspace },
   { method: "POST", path: "/agents/:id/off", handler: statusRoute("off") },
   { method: "POST", path: "/agents/:id/on", handler: statusRoute("active") },

@@ -1,5 +1,5 @@
 // The Integrations screen's phase 8 views in the built app against the fixture kernel (`./fixtures/integrations.ts`):
-// Jira and ClickUp connect (R1, S1), the GitHub App's "needs new permissions" upgrade (R2, S2), the repo policy card
+// Jira and ClickUp connect (R1, S1), the GitHub App's "needs new permissions" upgrade (R2, S2), each repo's merge rule
 // (R3, R4, S3) and the screen with nothing connected (R5, invariant 5). Run `npm run build` first.
 //
 // `shell.openExternal` is replaced in the main process before any click (`open` does it for every test), so no run can
@@ -23,7 +23,7 @@ import type { ElectronApplication, Locator, Page, TestInfo } from "@playwright/t
 import { launchApp } from "./electron-harness";
 import { startFixtureKernel } from "./fixture-kernel";
 import type { FixtureKernel } from "./fixture-kernel";
-import { MASON_MCP_TOOLS, MCP_KINDS, MCP_REFUSAL_MESSAGE, MCP_SERVER, MCP_TOOLS, POLICY_REPOS, UPGRADE_URL, integrationsFixture, policyRepos } from "./fixtures/integrations";
+import { MASON_MCP_TOOLS, MCP_KINDS, MCP_REFUSAL_MESSAGE, MCP_GROUPS, MCP_SERVER, POLICY_REPOS, UPGRADE_URL, integrationsFixture, policyRepos, leaveFirstPage } from "./fixtures/integrations";
 import type { IntegrationsFixture, IntegrationsFixtureOptions, McpKind } from "./fixtures/integrations";
 
 const EVIDENCE = process.env.PHASE8_POLISH_EVIDENCE === "1";
@@ -61,8 +61,8 @@ const IDS = {
   emptyConnect: "integrations-connect",
   choice: "integrations-choice",
   detail: "integrations-detail",
+  details: "integrations-details",
   appSessionScope: "integrations-app-session-scope",
-  rowPolicy: "integrations-row-policy",
   rowJira: "integrations-row-jira",
   rowClickup: "integrations-row-clickup",
   mcp: "integrations-mcp",
@@ -81,18 +81,12 @@ const IDS = {
   mcpDisconnect: "integrations-mcp-disconnect",
   mcpDisconnectConfirm: "integrations-mcp-disconnect-confirm",
   mcpWorkspace: "integrations-mcp-workspace",
-  mcpTool: "integrations-mcp-tool",
-  mcpToolCell: "integrations-mcp-tool-cell",
-  mcpTeam: "integrations-mcp-team",
+  mcpTick: "integrations-mcp-tick",
   upgrade: "integrations-upgrade",
   upgradeAccept: "integrations-upgrade-accept",
   upgradeAddress: "integrations-upgrade-address",
   upgradeCheck: "integrations-upgrade-check",
   upgradeError: "integrations-upgrade-error",
-  upgradeScope: "integrations-upgrade-scope",
-  policy: "integrations-policy",
-  policyEmpty: "integrations-policy-empty",
-  policyChip: "integrations-policy-chip",
   policyCard: "integrations-policy-card",
   policyDetected: "integrations-policy-detected",
   policyRedetect: "integrations-policy-redetect",
@@ -113,7 +107,6 @@ const IDS = {
   policySet: "integrations-policy-set",
   policyCurrent: "integrations-policy-current",
   policyChange: "integrations-policy-change",
-  policyStatus: "integrations-policy-status",
 } as const;
 const MODEL_SOURCE = fileURLToPath(new URL("../src/screens/integrations/model.ts", import.meta.url));
 
@@ -160,6 +153,7 @@ async function open(fx: IntegrationsFixture): Promise<Page> {
     window.location.hash = "#/integrations";
   });
   await expect(page.getByTestId(IDS.screen)).toBeVisible();
+  if (fx.startsEmpty) await leaveFirstPage(page);
   // The feed is up, so an event the kernel appends from here on reaches the screen.
   const running = fixture;
   await expect.poll(() => running.requests.some((request) => request.path === "/events/stream")).toBe(true);
@@ -264,11 +258,11 @@ for (const kind of MCP_KINDS) {
     await byId(page, row).click();
     await expect(pane).toHaveAttribute("data-kind", kind);
     await expect(pane).toHaveAttribute("data-state", "none");
-    await expect(pane.getByRole("heading", { level: 2 })).toHaveText(`Connect ${name} so a playbook can read your tickets.`);
+    await expect(pane.getByRole("heading", { level: 2 })).toHaveText(`Connect ${name}`);
     await expect(byId(page, IDS.mcpConnect)).toHaveCount(1);
     await expect(byId(page, IDS.mcpConnect)).toHaveText(`Connect ${name}`);
-    await expect(byId(page, row)).toContainText("not connected");
-    if (kind === "jira") await expect(byId(page, IDS.mcpStub)).toContainText("Work account · stub only");
+    await expect(byId(page, row)).toContainText("Not connected");
+    if (kind === "jira") await expect(byId(page, IDS.mcpStub)).toContainText("has not been tried with a real Jira account yet");
     else await expect(byId(page, IDS.mcpStub)).toHaveCount(0);
     expect(fx.mcpConnects, "nothing is connected by looking").toEqual([]);
     await shoot(page, `${kind}-empty`, testInfo);
@@ -282,9 +276,9 @@ for (const kind of MCP_KINDS) {
     await expect.poll(openedUrls, { message: "the main process was asked to open exactly the returned authorize_url" }).toEqual([url]);
     await expect(wait).toHaveAttribute("data-expires-at", first(fx.mcpExpiries, "expires_at"));
     await expect(byId(page, IDS.mcpWaitCloses)).toContainText("This window closes at");
-    await expect(wait).toContainText(`Waiting for you at ${vendor}`);
+    await expect(wait).toContainText(`${vendor}'s own page is open there. Allow “Loomwright Studio”`);
     await expect(pane).toHaveAttribute("data-state", "connecting");
-    await expect(byId(page, row)).toContainText("connecting");
+    await expect(byId(page, row)).toContainText("Waiting for you in the browser");
     expect(page.url(), "the Studio window did not navigate").toBe(home);
     expect(app?.windows().length, "no second window opened").toBe(1);
     await shoot(page, `${kind}-connecting`, testInfo);
@@ -315,15 +309,12 @@ for (const kind of MCP_KINDS) {
     await expect(pane).toHaveAttribute("data-state", "connected");
     expect(connectorReads(), "the event made the screen read GET /connectors again").toBeGreaterThan(readsBefore);
     await expect(byId(page, IDS.mcpWorkspace)).toHaveText(MCP_SERVER[kind]);
-    await expect(byId(page, row)).toContainText(`connected · ${MCP_SERVER[kind]}`);
-    const tools = await byId(page, IDS.mcpTool).evaluateAll((rows) => rows.map((r) => r.getAttribute("data-tool")));
-    expect(tools, "the granted tools are the row's, in its order").toEqual([...MCP_TOOLS[kind]]);
-    // Mason holds the reads, not the tool that changes things (his GET /agents/mason carries connectors[<kind>]).
-    for (const tool of MCP_TOOLS[kind]) {
-      const cell = page.locator(`[data-testid="${IDS.mcpTool}"][data-tool="${tool}"] [data-testid="${IDS.mcpToolCell}"][data-agent-id="mason"]`);
-      await expect(cell, `Mason and ${tool}`).toHaveAttribute("data-state", MASON_MCP_TOOLS[kind].includes(tool) ? "granted" : "not_granted");
+    await expect(byId(page, row)).toContainText("Mason can use it");
+    // Mason holds the reads, not the group that changes things (the roster's `connector_grants`).
+    for (const group of MCP_GROUPS[kind]) {
+      const box = page.locator(`[data-testid="${IDS.mcpTick}"][data-capability="${group.id}"][data-agent-id="mason"]`);
+      await expect(box, `Mason and ${group.label}`).toHaveAttribute("data-state", group.changes ? "none" : "granted");
     }
-    await expect(byId(page, IDS.mcpTeam)).toHaveAttribute("href", "#/team");
     expect(fx.mcpConnects, "the connect was one call per press, none for the success").toEqual([kind, kind]);
     expect(fx.mcpCancels, "a connected window is not cancelled").toEqual([kind]);
     await shoot(page, `${kind}-connected`, testInfo);
@@ -332,7 +323,7 @@ for (const kind of MCP_KINDS) {
     await byId(page, IDS.mcpDisconnect).click();
     const confirm = page.getByRole("alertdialog", { name: `Disconnect ${name}?` });
     await expect(confirm).toBeVisible();
-    await expect(byId(page, IDS.mcpDisconnectConfirm)).toContainText(`Studio can't remove its access at ${vendor}`);
+    await expect(byId(page, IDS.mcpDisconnectConfirm)).toContainText(`To remove Studio at ${vendor} too:`);
     expect(fx.mcpDisconnects, "nothing is sent while the confirm is open").toEqual([]);
     await shoot(page, `${kind}-disconnect`, testInfo);
     await confirm.getByRole("button", { name: "Cancel" }).click();
@@ -346,7 +337,7 @@ for (const kind of MCP_KINDS) {
     expect(fx.mcpDisconnects).toEqual([kind]);
     await expect(confirm).toHaveCount(0);
     await expect(pane).toHaveAttribute("data-state", "none");
-    await expect(byId(page, row)).toContainText("not connected");
+    await expect(byId(page, row)).toContainText("Not connected");
     expect(page.url()).toBe(home);
   });
 
@@ -360,10 +351,10 @@ for (const kind of MCP_KINDS) {
     // The kernel marks the connection expired (the vendor refused a refresh): the screen follows the event.
     fx.changeMcp(kind, "expired");
     await expect(pane).toHaveAttribute("data-state", "expired");
-    await expect(byId(page, IDS.mcpExpired)).toContainText(`${vendor} no longer accepts Studio's token`);
+    await expect(byId(page, IDS.mcpExpired)).toContainText(`${vendor} signed Studio out.`);
     await expect(byId(page, IDS.mcpExpired)).toHaveAttribute("role", "alert");
     await expect(byId(page, IDS.mcpReconnect)).toBeVisible();
-    await expect(byId(page, row)).toContainText("expired");
+    await expect(byId(page, row)).toContainText("Needs reconnecting");
     await expect(byId(page, IDS.mcpWorkspace), "the last-read workspace is kept").toHaveText(MCP_SERVER[kind]);
     await shoot(page, `${kind}-expired`, testInfo);
 
@@ -423,11 +414,10 @@ test("R2, S2: needs_permissions shows the upgrade, Accept on GitHub opens exactl
   await expect(detail).toHaveAttribute("data-method", "app");
   const upgrade = byId(page, IDS.upgrade);
   await expect(upgrade).toBeVisible();
-  await expect(upgrade.getByRole("heading", { level: 3, name: "Needs new permissions" })).toBeVisible();
+  await expect(upgrade).toContainText("Your GitHub App needs new permissions.");
   await expect(byId(page, IDS.upgradeAddress), "the address shown is the one the kernel gave").toHaveText(UPGRADE_URL);
   expect(fx.upgradeReads.length, "the address is read from the kernel").toBeGreaterThanOrEqual(1);
-  await expect(byId(page, IDS.upgradeScope)).toContainText("Pull requests, Contents, Issues and Checks");
-  await expect(byId(page, IDS.appSessionScope), "the connected App's own pane is still there under it").toBeVisible();
+  await expect(byId(page, IDS.details), "the connected App's own pane is still there under it").toBeVisible();
   await shoot(page, "app-needs-permissions", testInfo);
 
   // Nothing opens an address the kernel did not answer, whoever asks (the renderer's bridge included).
@@ -456,147 +446,149 @@ test("R2, S2: needs_permissions shows the upgrade, Accept on GitHub opens exactl
   await expect(upgrade).toHaveCount(0);
   await expect(detail).toHaveAttribute("data-state", "connected");
   await expect(detail).toHaveAttribute("data-method", "app");
-  await expect(byId(page, IDS.appSessionScope)).toBeVisible();
+  await byId(page, IDS.details).locator(":scope > summary").click();
+  await expect(byId(page, IDS.appSessionScope)).toContainText("Pull requests, Contents, Issues and Checks");
   expect(await page.evaluate(() => (window as unknown as { __marker?: string }).__marker), "the window was not reloaded").toBe("same-window");
 });
 
-// ---- R3, R4, S3: the repo policy card ----------------------------------------------------------------------------
+// ---- R3, R4, S3: who approves a merge, on each repo's own line -----------------------------------------------------
 
-const chip = (page: Page, repo: string): Locator => page.locator(`[data-testid="${IDS.policyChip}"][data-repo="${repo}"]`);
-const preset = (page: Page, kind: string): Locator => page.locator(`[data-testid="${IDS.policyPreset}"][data-kind="${kind}"]`);
+/** `repo`'s line in GitHub's pane; its rule, and the editor under it, are read inside it. */
+const line = (page: Page, repo: string): Locator => page.locator(`[data-testid="${IDS.policyCard}"][data-repo="${repo}"]`);
+const inLine = (page: Page, repo: string) => (id: string): Locator => line(page, repo).getByTestId(id);
+const presetIn = (page: Page, repo: string, kind: string): Locator => line(page, repo).locator(`[data-testid="${IDS.policyPreset}"][data-kind="${kind}"]`);
 
-/** Open the Repo policy pane and wait for the first card. */
-async function openPolicy(page: Page): Promise<void> {
-  await byId(page, IDS.rowPolicy).click();
-  await expect(byId(page, IDS.policyCard)).toBeVisible();
-}
-
-test("R4, S3: a proposal shows its detection and Accept sends exactly one POST with the proposal's kind and N; Re-detect sends one detect; the presets each send one POST", async ({}, testInfo) => {
+test("R4, S3: a suggestion shows what GitHub asks for and Use this sends exactly one POST with its kind and N; Read again sends one detect; each saved rule sends one POST", async ({}, testInfo) => {
   const { fx, page: opening } = launchWith({ connector: "app-connected", policies: policyRepos() });
   const page = await opening;
-  expect(fx.policyReads, "the repos are read when the pane is first opened, not on mount").toEqual([]);
-  await openPolicy(page);
+  const repo = POLICY_REPOS.proposed;
+  const own = inLine(page, repo);
+  await expect(own(IDS.policyNone)).toHaveText("Not set");
   expect(fx.policyReads.length).toBeGreaterThanOrEqual(1);
-  const card = byId(page, IDS.policyCard);
-  await expect(card).toHaveAttribute("data-repo", POLICY_REPOS.proposed);
-  await expect(card).toHaveAttribute("data-state", "none");
-  expect(await byId(page, IDS.policyChip).evaluateAll((chips) => chips.map((c) => c.getAttribute("data-repo")))).toEqual(Object.values(POLICY_REPOS));
+  await expect(line(page, repo)).toHaveAttribute("data-state", "none");
+  // Every repo with its rule, those GitHub reaches first; no editor is open until the owner opens one.
+  expect((await byId(page, IDS.policyCard).evaluateAll((rows) => rows.map((row) => row.getAttribute("data-repo")))).sort()).toEqual(Object.values(POLICY_REPOS).sort());
+  await expect(byId(page, IDS.policyPreset)).toHaveCount(0);
+
+  // The suggestion is waiting: nothing has been sent, and nothing is picked.
+  await own(IDS.policyChange).click();
+  const proposal = own(IDS.policyProposal);
+  await expect(proposal).toHaveAttribute("data-kind", "reviews");
+  await expect(proposal).toContainText("Studio suggests: Waits for 2 reviews on GitHub.");
+  for (const kind of ["solo", "studio_approval", "reviews"]) await expect(presetIn(page, repo, kind)).not.toBeChecked();
+  expect(fx.policySets, "a suggestion is never applied by itself").toEqual([]);
 
   // What GitHub enforces, from the detection: protection, required reviews and checks, who can push, and when it was read.
-  const detected = byId(page, IDS.policyDetected);
+  const detected = own(IDS.policyDetected);
+  await detected.locator("summary").click();
   await expect(detected).toContainText("On, on main");
   await expect(detected).toContainText("2 approving reviews");
   await expect(detected).toContainText("ci");
   await expect(detected).toContainText("studio-fixture, studio-dev");
   await expect(detected).toContainText(/read (today|\d+ \w+) \d\d:\d\d/);
-
-  // The proposal is waiting: nothing has been sent.
-  const proposal = byId(page, IDS.policyProposal);
-  await expect(proposal).toHaveAttribute("data-kind", "reviews");
-  await expect(proposal).toContainText("2 GitHub reviews");
-  await expect(byId(page, IDS.policyNone)).toHaveText("No policy: PRs park");
-  expect(fx.policySets, "a proposal is never applied by itself").toEqual([]);
   await shoot(page, "policy-proposed", testInfo);
 
-  // Re-detect: one POST …/detect for this repo and no policy write.
-  await byId(page, IDS.policyRedetect).click();
+  // Read again: one POST …/detect for this repo and no policy write.
+  await own(IDS.policyRedetect).click();
   await expect.poll(() => fx.policyDetects.length).toBe(1);
-  expect(fx.policyDetects).toEqual([POLICY_REPOS.proposed]);
+  expect(fx.policyDetects).toEqual([repo]);
   expect(fx.policySets).toEqual([]);
 
-  // R4: Accept sends one POST with {kind: proposal.kind} plus required (the kind is reviews).
-  await byId(page, IDS.policyAccept).click();
+  // R4: Use this sends one POST with {kind: proposal.kind} plus required (the kind is reviews), and the editor closes on the answer.
+  await own(IDS.policyAccept).click();
   await expect.poll(() => fx.policySets.length).toBe(1);
-  expect(fx.policySets, "exactly one POST, the proposal's kind and N").toEqual([{ repo: POLICY_REPOS.proposed, body: { kind: "reviews", required: 2 } }]);
-  await expect(card).toHaveAttribute("data-state", "set");
-  const current = byId(page, IDS.policyCurrent);
-  await expect(current).toContainText("2 GitHub reviews");
-  await expect(current).toContainText("set by owner");
-  await expect(byId(page, IDS.policyProposal)).toHaveCount(0);
-  await expect(byId(page, IDS.policyStatus)).toContainText("Policy set.");
+  expect(fx.policySets, "exactly one POST, the suggestion's kind and N").toEqual([{ repo, body: { kind: "reviews", required: 2 } }]);
+  await expect(line(page, repo)).toHaveAttribute("data-state", "set");
+  const current = own(IDS.policyCurrent);
+  await expect(current).toHaveText("Waits for 2 reviews on GitHub");
+  await expect(proposal).toHaveCount(0);
+  await expect(page.getByText(`The rule for ${repo} is saved.`).first()).toBeAttached();
+  await expect(own(IDS.policyChange)).toBeFocused();
   await shoot(page, "policy-accepted", testInfo);
 
-  // S3: the presets. N GitHub reviews needs a valid N; each Set policy is one POST.
-  await byId(page, IDS.policyChange).click();
-  await expect(byId(page, IDS.policyPreset)).toHaveCount(3);
-  await preset(page, "reviews").check();
-  await expect(byId(page, IDS.policySet), "no N yet").toBeDisabled();
-  await byId(page, IDS.policyReviews).fill("0");
-  await expect(byId(page, IDS.policySet), "0 is not a number of reviews").toBeDisabled();
-  await byId(page, IDS.policyReviews).fill("3");
-  await byId(page, IDS.policySet).click();
+  // S3: the choices. Reviews needs a valid N; each Save is one POST.
+  await own(IDS.policyChange).click();
+  await expect(line(page, repo)).toContainText("Set by you");
+  await expect(own(IDS.policyPreset)).toHaveCount(3);
+  await expect(presetIn(page, repo, "reviews")).toBeChecked();
+  await expect(own(IDS.policySet), "nothing has changed").toBeDisabled();
+  await own(IDS.policyReviews).fill("0");
+  await expect(own(IDS.policySet), "0 is not a number of reviews").toBeDisabled();
+  await own(IDS.policyReviews).fill("3");
+  await own(IDS.policySet).click();
   await expect.poll(() => fx.policySets.length).toBe(2);
-  expect(fx.policySets[1]).toEqual({ repo: POLICY_REPOS.proposed, body: { kind: "reviews", required: 3 } });
-  await expect(current).toContainText("3 GitHub reviews");
+  expect(fx.policySets[1]).toEqual({ repo, body: { kind: "reviews", required: 3 } });
+  await expect(current).toHaveText("Waits for 3 reviews on GitHub");
 
-  await byId(page, IDS.policyChange).click();
-  await preset(page, "studio_approval").check();
-  await byId(page, IDS.policySet).click();
+  await own(IDS.policyChange).click();
+  await presetIn(page, repo, "studio_approval").check();
+  await own(IDS.policySet).click();
   await expect.poll(() => fx.policySets.length).toBe(3);
-  expect(fx.policySets[2], "a preset without N sends its kind alone").toEqual({ repo: POLICY_REPOS.proposed, body: { kind: "studio_approval" } });
-  await expect(current).toContainText("Approve in Studio");
+  expect(fx.policySets[2], "a rule without N sends its kind alone").toEqual({ repo, body: { kind: "studio_approval" } });
+  await expect(current).toHaveText("Waits for you in Approvals");
 
-  await byId(page, IDS.policyChange).click();
-  await preset(page, "solo").check();
-  await byId(page, IDS.policySet).click();
+  await own(IDS.policyChange).click();
+  await presetIn(page, repo, "solo").check();
+  await own(IDS.policySet).click();
   await expect.poll(() => fx.policySets.length).toBe(4);
-  expect(fx.policySets[3]).toEqual({ repo: POLICY_REPOS.proposed, body: { kind: "solo" } });
-  await expect(current).toContainText("Solo");
+  expect(fx.policySets[3]).toEqual({ repo, body: { kind: "solo" } });
+  await expect(current).toHaveText("Merges by itself once the checks pass");
   expect(fx.policyDetects, "no further detect").toHaveLength(1);
 });
 
-test("R3, S3: where GitHub cannot enforce protection the card offers exactly Make public / Upgrade, Trust unprotected and Safe mode; the links open the two GitHub pages and send no POST; Trust unprotected sends nothing until a confirm; Safe mode sends nothing", async ({}, testInfo) => {
+test("R3, S3: where GitHub cannot protect a repo its line offers exactly Make public / Upgrade, Trust it and Safe mode; the links open the two GitHub pages and send no POST; Trust it sends nothing until a confirm and a saved rule; Safe mode sends nothing", async ({}, testInfo) => {
   const { fx, page: opening } = launchWith({ connector: "app-connected", policies: policyRepos() });
   const page = await opening;
   const home = page.url();
-  await openPolicy(page);
-  const card = byId(page, IDS.policyCard);
 
-  // A repo with a detection and no proposal: "No policy: PRs park", the presets, no Accept.
-  await chip(page, POLICY_REPOS.none).click();
-  await expect(card).toHaveAttribute("data-repo", POLICY_REPOS.none);
-  await expect(byId(page, IDS.policyNone)).toHaveText("No policy: PRs park");
-  await expect(byId(page, IDS.policyDetected)).toContainText("None on main");
-  await expect(byId(page, IDS.policyProposal)).toHaveCount(0);
-  await expect(byId(page, IDS.policyAccept)).toHaveCount(0);
-  await expect(byId(page, IDS.policyPreset)).toHaveCount(3);
-  await expect(byId(page, IDS.policySet), "nothing is picked for the owner").toBeDisabled();
+  // A repo with a detection and no suggestion: not set, the three choices, nothing to accept.
+  const none = inLine(page, POLICY_REPOS.none);
+  await none(IDS.policyChange).click();
+  await expect(none(IDS.policyNone)).toHaveText("Not set");
+  await none(IDS.policyDetected).locator("summary").click();
+  await expect(none(IDS.policyDetected)).toContainText("None on main");
+  await expect(none(IDS.policyProposal)).toHaveCount(0);
+  await expect(none(IDS.policyAccept)).toHaveCount(0);
+  await expect(none(IDS.policyPreset)).toHaveCount(3);
+  await expect(none(IDS.policySet), "nothing is picked for the owner").toBeDisabled();
   await shoot(page, "policy-none", testInfo);
+  await none(IDS.policyChange).click();
 
-  // R3: protection_unavailable: exactly three ways on, in the kernel's order, and no preset, no proposal.
-  await chip(page, POLICY_REPOS.trust).click();
-  await expect(card).toHaveAttribute("data-repo", POLICY_REPOS.trust);
-  const choices = byId(page, IDS.policyChoices);
+  // R3: protection_unavailable: exactly three ways on, in the kernel's order, and no rule to pick, no suggestion.
+  const own = inLine(page, POLICY_REPOS.trust);
+  await own(IDS.policyChange).click();
+  const choices = own(IDS.policyChoices);
   await expect(choices).toBeVisible();
   expect(await choices.locator("li[data-choice]").evaluateAll((items) => items.map((item) => item.getAttribute("data-choice")))).toEqual(["make_public_or_upgrade", "trust_unprotected", "safe_mode"]);
-  await expect(byId(page, IDS.policyPreset), "no other preset is offered").toHaveCount(0);
-  await expect(byId(page, IDS.policyProposal)).toHaveCount(0);
-  await expect(byId(page, IDS.policyAccept)).toHaveCount(0);
-  await expect(byId(page, IDS.policyNone)).toBeVisible();
-  await expect(byId(page, IDS.policyDetected)).toContainText("GitHub can't enforce it");
-  await expect(byId(page, IDS.policyDetected)).toContainText("Can't be required");
+  await expect(own(IDS.policyPreset), "no rule is offered").toHaveCount(0);
+  await expect(own(IDS.policyProposal)).toHaveCount(0);
+  await expect(own(IDS.policyAccept)).toHaveCount(0);
+  await expect(own(IDS.policyNone)).toBeVisible();
+  await own(IDS.policyDetected).locator("summary").click();
+  await expect(own(IDS.policyDetected)).toContainText("GitHub can't enforce it");
+  await expect(own(IDS.policyDetected)).toContainText("Can't be required");
   await shoot(page, "policy-unenforceable", testInfo);
 
   // Make public / Upgrade are two links, each opened through the channel, neither a POST.
   const settings = `https://github.com/${POLICY_REPOS.trust}/settings`;
   const plans = "https://github.com/settings/billing/plans";
-  await byId(page, IDS.policyMakePublic).click();
+  await own(IDS.policyMakePublic).click();
   await expect.poll(openedUrls).toEqual([settings]);
-  await byId(page, IDS.policyUpgrade).click();
+  await own(IDS.policyUpgrade).click();
   await expect.poll(openedUrls).toEqual([settings, plans]);
-  await expect(byId(page, IDS.policyLinkError), "both opened").toHaveCount(0);
+  await expect(own(IDS.policyLinkError), "both opened").toHaveCount(0);
   expect(fx.policySets, "the links send no POST").toEqual([]);
   expect(fx.policyDetects).toEqual([]);
   expect(page.url(), "the links opened in the system browser, not in the window").toBe(home);
   expect(app?.windows().length).toBe(1);
 
-  // Trust unprotected asks first, naming what it waives; Cancel sends nothing.
-  await byId(page, IDS.policyTrust).click();
-  const confirm = page.getByRole("alertdialog", { name: `Trust ${POLICY_REPOS.trust} unprotected?` });
+  // Trust it asks first, naming what it skips; Cancel sends nothing.
+  await own(IDS.policyTrust).click();
+  const confirm = page.getByRole("alertdialog", { name: `Trust ${POLICY_REPOS.trust} without protection?` });
   await expect(confirm).toBeVisible();
-  const waives = byId(page, IDS.policyTrustConfirm);
-  await expect(waives).toContainText("Waives condition 4 only");
-  await expect(waives).toContainText("Does not waive the high-risk park");
+  const skips = byId(page, IDS.policyTrustConfirm);
+  await expect(skips).toContainText("Skips one check only");
+  await expect(skips).toContainText("High-risk pull requests still wait for you.");
   expect(fx.policySets, "nothing is sent while the confirm is open").toEqual([]);
   await shoot(page, "policy-trust-confirm", testInfo);
   await confirm.getByRole("button", { name: "Cancel" }).click();
@@ -604,45 +596,46 @@ test("R3, S3: where GitHub cannot enforce protection the card offers exactly Mak
   expect(fx.policySets, "Cancel sends nothing").toEqual([]);
   await expect(choices).toBeVisible();
 
-  // Confirmed: still nothing sent. The owner then picks a preset (not reviews: GitHub cannot enforce them here) and Set policy sends it with the trust.
-  await byId(page, IDS.policyTrust).click();
-  await confirm.getByRole("button", { name: "Trust unprotected" }).click();
+  // Confirmed: still nothing sent. The owner then picks a rule (not reviews: GitHub cannot enforce them here) and Save sends it with the trust.
+  await own(IDS.policyTrust).click();
+  await confirm.getByRole("button", { name: "Trust it" }).click();
   await expect(confirm).toHaveCount(0);
-  await expect(byId(page, IDS.policyTrusting)).toBeVisible();
+  await expect(own(IDS.policyTrusting)).toBeVisible();
   expect(fx.policySets, "the confirm alone records nothing").toEqual([]);
-  await expect(byId(page, IDS.policyPreset)).toHaveCount(3);
-  await expect(preset(page, "reviews")).toBeDisabled();
-  await preset(page, "solo").check();
-  await byId(page, IDS.policySet).click();
+  await expect(own(IDS.policyPreset)).toHaveCount(3);
+  await expect(presetIn(page, POLICY_REPOS.trust, "reviews")).toBeDisabled();
+  await presetIn(page, POLICY_REPOS.trust, "solo").check();
+  await own(IDS.policySet).click();
   await expect.poll(() => fx.policySets.length).toBe(1);
   expect(fx.policySets).toEqual([{ repo: POLICY_REPOS.trust, body: { kind: "solo", trust_unprotected: true } }]);
-  await expect(card).toHaveAttribute("data-state", "set");
-  await expect(byId(page, IDS.policyCurrent)).toContainText("Unprotected, for this repo only");
+  await expect(line(page, POLICY_REPOS.trust)).toHaveAttribute("data-state", "set");
+  await own(IDS.policyChange).click();
+  await expect(line(page, POLICY_REPOS.trust)).toContainText("You trusted this repo without GitHub's protection.");
 
-  // Safe mode records nothing: the repo stays with no policy, and says so.
-  await chip(page, POLICY_REPOS.safe).click();
-  await expect(card).toHaveAttribute("data-repo", POLICY_REPOS.safe);
-  await byId(page, IDS.policySafe).click();
-  const safe = byId(page, IDS.policySafeView);
+  // Safe mode records nothing: the repo stays with no rule, and says so.
+  const vault = inLine(page, POLICY_REPOS.safe);
+  await vault(IDS.policyChange).click();
+  await vault(IDS.policySafe).click();
+  const safe = vault(IDS.policySafeView);
   await expect(safe).toBeVisible();
-  await expect(safe).toContainText("the repo stays with no policy, so its PRs park");
-  await expect(card).toHaveAttribute("data-state", "none");
-  await expect(byId(page, IDS.policyNone)).toBeVisible();
+  await expect(safe).toContainText("pull requests here wait and nothing merges");
+  await expect(line(page, POLICY_REPOS.safe)).toHaveAttribute("data-state", "none");
+  await expect(vault(IDS.policyNone)).toBeVisible();
   expect(fx.policySets, "Safe mode sends no POST").toHaveLength(1);
   expect(fx.policyDetects).toEqual([]);
 });
 
 // ---- R5: nothing connected ---------------------------------------------------------------------------------------
 
-test("R5: with no connector at all the GitHub empty state and its Connect choice are as before, Jira and ClickUp list as not connected with one Connect each, and the repo policy area reads No repos reached yet", async () => {
+test("R5: with no connector at all the GitHub empty state and its Connect choice are as before, Jira and ClickUp list as not connected with one Connect each, and no repo or merge rule is shown", async () => {
   const { fx, page: opening } = launchWith();
   const page = await opening;
   const home = page.url();
-  await expect(byId(page, IDS.count)).toHaveText("1 connector · all optional");
+  await expect(byId(page, IDS.count)).toHaveText("Nothing connected yet");
 
   // GitHub: the same empty state, and Connect opens the same choice.
   await expect(byId(page, IDS.empty)).toBeVisible();
-  await expect(byId(page, IDS.empty).getByRole("heading", { level: 2 })).toHaveText("Connect GitHub so a playbook can read your PRs.");
+  await expect(byId(page, IDS.empty).getByRole("heading", { level: 2 })).toHaveText("Connect GitHub");
   await expect(byId(page, IDS.detail)).toHaveAttribute("data-state", "none");
   await expect(byId(page, IDS.upgrade), "no upgrade without an App").toHaveCount(0);
   await byId(page, IDS.emptyConnect).click();
@@ -653,7 +646,7 @@ test("R5: with no connector at all the GitHub empty state and its Connect choice
   // Jira and ClickUp: not connected, one Connect each.
   for (const kind of MCP_KINDS) {
     const { name, row } = NAMES[kind];
-    await expect(byId(page, row)).toContainText("not connected");
+    await expect(byId(page, row)).toContainText("Not connected");
     await byId(page, row).click();
     await expect(byId(page, IDS.mcp)).toHaveAttribute("data-kind", kind);
     await expect(byId(page, IDS.mcp)).toHaveAttribute("data-state", "none");
@@ -661,12 +654,9 @@ test("R5: with no connector at all the GitHub empty state and its Connect choice
     await expect(byId(page, IDS.mcpConnect)).toHaveText(`Connect ${name}`);
   }
 
-  // The repo policy area: its own empty state.
-  await byId(page, IDS.rowPolicy).click();
-  await expect(byId(page, IDS.policyEmpty)).toBeVisible();
-  await expect(byId(page, IDS.policyEmpty).getByRole("heading", { level: 2 })).toHaveText("No repos reached yet.");
+  // Merge rules live in GitHub's pane, so there are none to show before GitHub is connected, and none are read.
   await expect(byId(page, IDS.policyCard)).toHaveCount(0);
-  await expect(byId(page, IDS.policyChip)).toHaveCount(0);
+  expect(fx.policyReads).toEqual([]);
 
   // Looking changed nothing and opened nothing: no connect, no cancel, no write, no browser, and the kernel's upgrade address is not openable
   // by anyone, because the kernel was never asked for it.

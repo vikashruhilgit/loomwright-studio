@@ -87,6 +87,24 @@ export const SETTINGS_TEST_IDS = {
   apiKeyInput: "settings-api-key-input",
   apiKeySave: "settings-api-key-save",
   apiKeyNote: "settings-api-key-note",
+  ai: "settings-ai",
+  aiChecked: "settings-ai-checked",
+  aiCheck: "settings-ai-check",
+  aiFailed: "settings-ai-failed",
+  aiLooking: "settings-ai-looking",
+  aiRow: "settings-ai-row",
+  aiState: "settings-ai-state",
+  aiPaidBy: "settings-ai-paid-by",
+  aiAbsent: "settings-ai-absent",
+  aiDetails: "settings-ai-details",
+  aiPay: "settings-ai-pay",
+  aiPayRow: "settings-ai-pay-row",
+  aiPayChange: "settings-ai-pay-change",
+  aiUseGrok: "settings-ai-use-grok",
+  aiGrokPath: "settings-ai-grok-path",
+  aiProjects: "settings-ai-projects",
+  aiProject: "settings-ai-project",
+  aiCommand: "settings-ai-command",
   ...WRIGHT_TOOLS_TEST_IDS,
 } as const;
 
@@ -191,7 +209,7 @@ export function providerName(id: string): string {
   if (id === API_KEY_PROVIDER) return "Anthropic API key";
   if (id === SUBSCRIPTION_PROVIDER) return "Claude subscription token";
   // Invariant 7: never "Claude Code" in Studio's own UI.
-  if (id === CLI_LOGIN_PROVIDER) return "CLI login on this Mac";
+  if (id === CLI_LOGIN_PROVIDER) return "Claude login on this Mac";
   return id;
 }
 
