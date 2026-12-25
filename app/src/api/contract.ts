@@ -86,6 +86,7 @@ export type RouteOrigin =
   | "d119"
   | "d120"
   | "d176"
+  | "d198"
   | "d121"
   | "d123"
   | "d133"
@@ -197,6 +198,8 @@ export const CONTRACT_ROUTES: readonly ContractRoute[] = Object.freeze([
   { method: "POST", path: "/agents", origin: "agents" },
   { method: "POST", path: "/agents/:id/rename", origin: "agents" },
   { method: "POST", path: "/agents/:id/set", origin: "agents" },
+  { method: "GET", path: "/agents/:id/edit", origin: "d198" },
+  { method: "POST", path: "/agents/:id/edit", origin: "d198" },
   { method: "POST", path: "/agents/:id/workspaces/add", origin: "d115" },
   { method: "POST", path: "/agents/:id/off", origin: "agents" },
   { method: "POST", path: "/agents/:id/on", origin: "agents" },
@@ -1241,6 +1244,53 @@ export interface AgentChangeResponse {
 
 /** The fields `POST /agents/:id/set` takes for a crew member. */
 export type AgentSetField = "model" | "effort" | "permission_mode" | "limits.tokens_per_day" | "limits.sessions_at_once" | "limits.delegation_depth";
+
+/** D198: the values `GET /agents/:id/edit` opens the form with. Wright's holds only the model, effort and limits. */
+export interface AgentEditValues {
+  readonly model: string | null;
+  readonly effort: string | null;
+  readonly limits: { readonly tokens_per_day: number | null; readonly sessions_at_once: number | null; readonly delegation_depth: number | null };
+  readonly display_name?: string;
+  readonly avatar?: { readonly shape: string; readonly hue: string };
+  readonly persona?: string;
+  readonly duties?: readonly string[];
+  readonly boundaries?: readonly string[];
+  readonly permission_mode?: string | null;
+  readonly tool_policy?: { readonly allowedTools: readonly string[]; readonly allowedBashPrefixes: readonly string[] };
+  readonly never?: readonly string[];
+  readonly workspaces?: readonly string[];
+}
+
+/** D198: `GET /agents/:id/edit`. */
+export interface AgentEditResponse {
+  readonly id: string;
+  /** What a save must send back: it stands for the settings file, the row and `role.md` as they were read. */
+  readonly version: string;
+  readonly values: AgentEditValues;
+  /** `edited`: the owner's own text, so the wording changes there; `missing`: written again before the next message. Null for Wright. */
+  readonly role: { readonly state: "written" | "edited" | "missing"; readonly file: string } | null;
+  /** The projects it is the Manager of. */
+  readonly manages: readonly { readonly path: string; readonly repo: string | null }[];
+}
+
+/** D198: `POST /agents/:id/edit`. Only what changed; a null effort or limit clears it. `confirm` is the value of the refusal being answered. */
+export interface AgentEditBody {
+  readonly version: string;
+  readonly changes: Readonly<Record<string, unknown>>;
+  readonly confirm?: string;
+}
+
+export interface AgentEditSaved {
+  readonly id: string;
+  readonly fields: readonly string[];
+  readonly changed: boolean;
+}
+
+/** D198: what a save would let the member do that it can't today, in the kernel's words (`409 confirm_required`). */
+export interface AgentAccessGain {
+  readonly field: "permission_mode" | "tools" | "bash" | "never" | "workspaces";
+  readonly text: string;
+}
 
 /**
  * Item 07: the fields `POST /agents/wright/set` takes. `permission_mode` (and
@@ -2559,6 +2609,8 @@ export interface ContractRouteMap {
   "POST /agents": Route<NoQuery, AgentCreateBody, AgentCreateResponse>;
   "POST /agents/:id/rename": Route<NoQuery, AgentRenameBody, AgentChangeResponse>;
   "POST /agents/:id/set": Route<NoQuery, AgentSetBody, AgentSetResponse>;
+  "GET /agents/:id/edit": Route<NoQuery, undefined, AgentEditResponse>;
+  "POST /agents/:id/edit": Route<NoQuery, AgentEditBody, AgentEditSaved>;
   "POST /agents/:id/off": Route<NoQuery, undefined, AgentChangeResponse>;
   "POST /agents/:id/on": Route<NoQuery, undefined, AgentChangeResponse>;
   "GET /events": Route<EventsQuery, undefined, EventsResponse>;

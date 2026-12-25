@@ -507,7 +507,7 @@ test("D143: with detection, Model, Effort and Workspaces are pickers of what thi
   expect(team.creates[0]).toMatchObject({ model: "sonnet", effort: "high", workspaces: ["/srv/repos/site"] });
 });
 
-test("AC9: rename by keyboard alone calls POST /agents/:id/rename, and the card takes the name from the feed", async () => {
+test("AC9: edit a name by keyboard alone saves once through POST /agents/:id/edit, and the card takes the name from the feed", async () => {
   const team = teamFixture();
   const page = await openTeam(team);
   await expect(grid(page).getByTestId("team-card")).toHaveCount(3);
@@ -518,24 +518,25 @@ test("AC9: rename by keyboard alone calls POST /agents/:id/rename, and the card 
   await kb.press("Enter");
   const inspector = page.getByTestId("team-inspector");
   await expect(inspector.getByRole("heading", { name: "Mason", level: 2 })).toBeFocused();
-  await tabTo(page, inspector.getByRole("button", { name: "Rename" }), "Rename");
+  await tabTo(page, inspector.getByRole("button", { name: "Edit" }), "Edit");
   await kb.press("Enter");
-  const dialog = page.getByRole("dialog", { name: "Rename Mason" });
-  const name = dialog.getByRole("textbox", { name: "Name" });
+  const form = page.getByRole("form", { name: "Edit Mason" });
+  const name = form.getByRole("textbox", { name: "Name" });
+  await expect(name).toBeVisible();
   await tabTo(page, name, "the name field");
   await kb.press("ControlOrMeta+A");
   await kb.type("Marlow");
   await expect(name).toHaveValue("Marlow");
   await kb.press("Enter");
 
-  await expect(dialog).toHaveCount(0);
-  expect(team.renames).toEqual([{ id: "mason", body: { display_name: "Marlow" } }]);
+  await expect(form).toHaveCount(0);
+  expect(team.edits).toEqual([{ id: "mason", body: { version: "v1", changes: { display_name: "Marlow" } } }]);
   await expect(card(page, "Marlow")).toBeVisible();
   await expect(card(page, "Mason")).toHaveCount(0);
   expect(await grid(page).getByTestId("team-card").evaluateAll((els) => els.map((el) => el.getAttribute("data-agent-id")))).toEqual(["wright", "mason", "ada"]);
 
-  // Focus is back on the inspector's Rename; Escape closes the inspector and gives focus back to the card.
-  await expect(inspector.getByRole("button", { name: "Rename" })).toBeFocused();
+  // The inspector is back with focus; Escape closes it and gives focus back to the card.
+  await expect(inspector.getByRole("heading", { name: "Marlow", level: 2 })).toBeFocused();
   await kb.press("Escape");
   await expect(inspector).toHaveCount(0);
   await expect(card(page, "Marlow")).toBeFocused();

@@ -20,7 +20,7 @@
 //   5. Menu bar: Pause all from the tray; a trigger due while paused is
 //      `missed_paused`, never fired; Resume clears the pause; the tray's kill
 //      switch, confirmed, is recorded engaged.
-//   6. Team: Wright's model set in its inspector lands in `wright.json`.
+//   6. Team: Wright's model set in its Edit form lands in `wright.json`.
 //
 // The kernel is `startKernel` (kernel/src/kernel.ts) IN THIS PLAYWRIGHT
 // WORKER, over `stubNotifierContributions()` with the brain's `message`
@@ -770,16 +770,16 @@ test("phase 5 exit: every phase 2-4 owner verb done in the app against a real ke
   expect(isKillSwitchEngaged(store)).toBe(true);
   await expect.poll(async () => (await trayModel(launched))?.state).toBe("killed");
 
-  // ---- 6. Team: Wright's model set in its inspector; wright.json carries it ----
+  // ---- 6. Team: Wright's model set in its Edit form; wright.json carries it ----
   await openScreen(page, "Team");
   await page.getByRole("group", { name: "Agents" }).getByRole("button", { name: "Wright", exact: true }).click();
   const inspector = page.getByTestId("team-inspector");
   await expect(inspector.getByRole("heading", { name: "Wright", level: 2 })).toBeVisible();
-  await inspector.getByTestId("team-set-field").selectOption("model");
-  await inspector.getByTestId("team-set-value").fill(NEW_WRIGHT_MODEL);
-  await inspector.getByRole("button", { name: "Set", exact: true }).click();
+  await inspector.getByRole("button", { name: "Edit", exact: true }).click();
+  await page.getByTestId("team-edit").getByRole("textbox", { name: "Model" }).fill(NEW_WRIGHT_MODEL);
+  await page.getByRole("button", { name: "Save", exact: true }).click();
   await expect.poll(() => (JSON.parse(readFileSync(wrightSettingsPath(dataDir), "utf8")) as { model?: unknown }).model).toBe(NEW_WRIGHT_MODEL);
-  await expect(inspector.getByText(`Model set to ${NEW_WRIGHT_MODEL}.`)).toBeVisible();
+  await expect(inspector.getByText("Saved 1 change.")).toBeVisible();
 
   // Every stand-in session had its driver, and every driver ran.
   noFailures();

@@ -1,5 +1,6 @@
-// The one write path of an agent's settings file after it exists (`replaceSettingsFile`: `set`, the D115 workspace add),
-// and what a Disconnect does with it (D205): `clearConnectorGrants` removes one service's ticks from every agent.
+// The one write path of an agent's settings file after it exists (`replaceTogether`: `set`, the D115
+// workspace add and the owner's Edit), and what a Disconnect does with it (D205): `clearConnectorGrants` removes one
+// service's ticks from every agent.
 //
 // Loaded by the `studio` CLI through the integrations routes: only `node:*`, the registry, the settings reader, the
 // event helper and types; never the Agent SDK, the session manager or `kernel.ts`.
@@ -10,6 +11,7 @@ import { MAX_SETTINGS_BYTES } from "../brain/settings.js";
 import type { ContributedRouteRequest, ContributedRouteResponse } from "../features/contribution.js";
 import type { ConnectorKind } from "../integrations/types.js";
 import { NO_REF, appendEvent } from "../loop/internal.js";
+import type { Store } from "../store/store.js";
 import type { AgentAuditKind } from "./charter-files.js";
 import { listAgents } from "./registry.js";
 import { WRIGHT_ID, agentSettingsPath, mergeConnectorsGrant, parseConnectorsGrant } from "./settings.js";
@@ -21,36 +23,78 @@ function refusal(status: number, error: string, message: string, extra: Body = {
   return { status, body: { error, ...extra, message } };
 }
 
-/** The settings file changed between the read and the rename: nothing is written. */
-class ConcurrentEditError extends Error {}
+/** A file changed between the read and the rename: nothing is written. */
+export class ConcurrentEditError extends Error {}
+
+export interface FileWrite {
+  readonly file: string;
+  /** Its bytes when read. */
+  readonly was: Buffer | null;
+  readonly text: string;
+}
+
+function bytesNow(file: string): Buffer | null {
+  try {
+    return readFileSync(file);
+  } catch (err) {
+    if ((err as { code?: unknown }).code === "ENOENT") return null;
+    throw err;
+  }
+}
 
 /**
- * Write `next` over settings file `file`, whose bytes were `base` when read, and record `agent_settings_set` with
- * `payload`; the refusal, or undefined once written. The one write path of `set`, the D115 workspace add and a disconnect's clear.
+ * Replace `writes` in order, together with `record`'s rows: all of it or none. Every file in `unchanged` must still hold
+ * the bytes it was read with, or `ConcurrentEditError` is thrown and nothing is written. The one write path of an
+ * agent's settings file after it exists: `replaceSettingsFile` below, and the owner's Edit (`edit.ts`), which writes
+ * `role.md` and the member's row with it.
  */
-export function replaceSettingsFile(req: Pick<ContributedRouteRequest, "store" | "now">, file: string, base: Buffer, next: Body, payload: Body): ContributedRouteResponse | undefined {
-  const text = `${JSON.stringify(next, null, 2)}\n`;
-  if (Buffer.byteLength(text) > MAX_SETTINGS_BYTES) return refusal(409, "settings_invalid", `${file}: the change would make it over ${MAX_SETTINGS_BYTES} bytes`, { file, field: "the file" });
-
+export function replaceTogether(store: Store, unchanged: readonly Omit<FileWrite, "text">[], writes: readonly FileWrite[], record: () => void): void {
   // A temporary sibling, then a rename over the file (atomic on one file system): a reader
   // sees the old file or the new one, never half of it. The rename runs inside the
   // transaction, just before its COMMIT, but a rename is not part of it: a kill -9 between
   // the two keeps the new file with no event (docs/architecture/agents.md, Honest limits).
-  const temp = join(dirname(file), `.${basename(file)}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`);
-  writeFileSync(temp, text, { flag: "wx", mode: 0o600 });
+  const temps = writes.map((w) => join(dirname(w.file), `.${basename(w.file)}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`));
+  const renamed: FileWrite[] = [];
   try {
-    req.store.transaction(() => {
+    writes.forEach((w, i) => writeFileSync(temps[i] as string, w.text, { flag: "wx", mode: 0o600 }));
+    store.transaction(() => {
       // Re-read just before the rename: an owner's hand edit since the first read wins.
-      if (!readFileSync(file).equals(base)) throw new ConcurrentEditError();
-      appendEvent(req.store, "agent_settings_set" satisfies AgentAuditKind, NO_REF, payload, req.now().toISOString());
-      renameSync(temp, file);
+      for (const u of unchanged) {
+        const now = bytesNow(u.file);
+        if (now === null || u.was === null ? now !== u.was : !now.equals(u.was)) throw new ConcurrentEditError();
+      }
+      record();
+      writes.forEach((w, i) => {
+        renameSync(temps[i] as string, w.file);
+        renamed.push(w);
+      });
     });
   } catch (err) {
-    try {
-      unlinkSync(temp);
-    } catch {
-      // Already renamed or gone.
+    // A later rename or the commit failed: the files already replaced go back to what they were, as the rows do.
+    for (const w of renamed) if (w.was !== null) writeFileSync(w.file, w.was, { mode: 0o600 });
+    for (const t of temps) {
+      try {
+        unlinkSync(t);
+      } catch {
+        // Already renamed or gone.
+      }
     }
+    throw err;
+  }
+}
+
+/**
+ * Write `next` over settings file `file`, whose bytes were `base` when read, and record `agent_settings_set` with
+ * `payload`; the refusal, or undefined once written. For `set`, the D115 workspace add and a disconnect's clear.
+ */
+export function replaceSettingsFile(req: Pick<ContributedRouteRequest, "store" | "now">, file: string, base: Buffer, next: Body, payload: Body): ContributedRouteResponse | undefined {
+  const text = `${JSON.stringify(next, null, 2)}\n`;
+  if (Buffer.byteLength(text) > MAX_SETTINGS_BYTES) return refusal(409, "settings_invalid", `${file}: the change would make it over ${MAX_SETTINGS_BYTES} bytes`, { file, field: "the file" });
+  try {
+    replaceTogether(req.store, [{ file, was: base }], [{ file, was: base, text }], () => {
+      appendEvent(req.store, "agent_settings_set" satisfies AgentAuditKind, NO_REF, payload, req.now().toISOString());
+    });
+  } catch (err) {
     if (err instanceof ConcurrentEditError) return refusal(409, "settings_changed", `${file} changed while it was being set; nothing was written; try again`, { file });
     throw err;
   }

@@ -200,6 +200,8 @@ describe("the sentences", () => {
       ["machine_watch_set", { watcher: "mason", previous: null, enabled: true }, "You named Mason the watcher of this machine.", {}],
       ["machine_watch_set", { watcher: null, previous: "mason", enabled: false }, "You turned off the machine watch; the former watcher was Mason.", {}],
       ["machine_watch_action", { approval_id: 31, workspace_id: null, action: "kill_pid", by: "mason", outcome: "done" }, "The kernel carried out the machine action you allowed: kill pid (proposed by Mason); outcome: done.", {}],
+      ["agent_updated", { id: "mason", fields: ["effort"], approval_id: 7 }, "Mason was updated: effort (approval 7).", {}],
+      ["agent_updated", { id: "mason", fields: ["effort", "workspaces"], by: "owner", confirmed: ["Can work in /code/api"] }, "Mason was updated by the owner: effort, workspaces. The owner confirmed what it gains: Can work in /code/api.", {}],
       ["agent_settings_set", { id: "mason", field: "model", old: "sonnet", new: "haiku", by: "owner" }, "Mason's model was changed from sonnet to haiku by owner.", {}],
       ["approval_requested", { id: 7, action: "kernel_agent_create", agent: "wright" }, "wright asked for approval to kernel_agent_create (approval 7).", {}],
       ["tool_decision", { tool: "Bash", decision: "deny", reason: "draft_mode" }, "Bash was denied (draft mode).", {}],

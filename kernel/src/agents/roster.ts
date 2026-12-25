@@ -84,6 +84,7 @@ import { trackerEnvOf } from "./charter-tools.js";
 import { getAgent, listAgents } from "./registry.js";
 import type { AgentRow } from "./registry.js";
 import { charterReach } from "./charter-reach.js";
+import { editForm, saveEdit } from "./edit.js";
 import { agentSettingsPath, mergeConnectorsGrant, parseMcpGrantValue, readAgentSettings } from "./settings.js";
 import type { AgentSettings, ConnectorsGrantChange, ConnectorsObjectGrant } from "./settings.js";
 import { replaceSettingsFile } from "./settings-write.js";
@@ -727,6 +728,8 @@ export const rosterRoutes: readonly ContributedRoute[] = Object.freeze([
   { method: "POST", path: "/agents", handler: create },
   { method: "POST", path: "/agents/:id/rename", handler: rename },
   { method: "POST", path: "/agents/:id/set", handler: set },
+  { method: "GET", path: "/agents/:id/edit", handler: editForm },
+  { method: "POST", path: "/agents/:id/edit", handler: (req) => saveEdit(req, (store, id, at) => void (id === WRIGHT_ID ? 0 : releaseDailyLimitParks(store, id, at))) },
   { method: "POST", path: "/agents/:id/workspaces/add", handler: addWorkspace },
   { method: "POST", path: "/agents/:id/off", handler: statusRoute("off") },
   { method: "POST", path: "/agents/:id/on", handler: statusRoute("active") },
