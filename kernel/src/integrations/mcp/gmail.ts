@@ -32,6 +32,15 @@ export const GMAIL_SCOPES: readonly string[] = Object.freeze([
   "https://www.googleapis.com/auth/gmail.drafts",
 ]);
 
+/** The permissions the actions need, by the tick each is for. Google lets the owner untick one on its page, and Studio does not connect halfway. */
+export const GMAIL_PERMISSIONS: readonly { readonly id: string; readonly scope: string }[] = Object.freeze([
+  Object.freeze({ id: "read", scope: "https://www.googleapis.com/auth/gmail.messages.readonly" }),
+  Object.freeze({ id: "draft", scope: "https://www.googleapis.com/auth/gmail.drafts" }),
+]);
+
+/** Where Google is told to end a sign-in: a POST with the token (its OAuth guide for installed apps, "Revoking a token"). */
+export const GOOGLE_REVOKE_URL = "https://oauth2.googleapis.com/revoke";
+
 /** A Google client's ID. */
 export const GOOGLE_CLIENT_ID = /^[0-9]{6,20}-[a-z0-9]{16,64}\.apps\.googleusercontent\.com$/;
 

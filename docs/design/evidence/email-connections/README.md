@@ -1,6 +1,6 @@
 # Gmail connection: design notes
 
-**Status: approved by the owner on 2026-12-25, with its three choices ([D212](../../../decisions/D212.md)). The sign-in is built first ([MCP connectors](../../../architecture/mcp-connectors.md#the-owners-own-client-and-which-account-signed-in-d212)); search, read and drafts second ([Email](../../../architecture/mcp-connectors.md#email-d214), [D214](../../../decisions/D214.md)); nothing shows in the app yet.** The design, its three choices, the build order and the vendor sources are in one page: open [`email-connections.html`](../../mockups/email-connections.html) in a browser. The owner first asked for Gmail and Outlook, then confirmed on 2026-12-25 "It's only Gmail.", so Outlook is left out. This file holds only what a builder needs beyond it.
+**Status: approved by the owner on 2026-12-25, with its three choices ([D212](../../../decisions/D212.md)). The sign-in is built first ([MCP connectors](../../../architecture/mcp-connectors.md#the-owners-own-client-and-which-account-signed-in-d212)); search, read and drafts second ([Email](../../../architecture/mcp-connectors.md#email-d214), [D214](../../../decisions/D214.md)); the row on the Integrations page third ([pictures](../../../evidence/integrations-gmail/README.md), [D218](../../../decisions/D218.md)). Sending is not built yet. The owner's first test: [steps](first-test.md).** The design, its three choices, the build order and the vendor sources are in one page: open [`email-connections.html`](../../mockups/email-connections.html) in a browser. The owner first asked for Gmail and Outlook, then confirmed on 2026-12-25 "It's only Gmail.", so Outlook is left out. This file holds only what a builder needs beyond it.
 
 ## Findings a builder needs
 
@@ -14,8 +14,8 @@
 8. **Always held.** The send tool belongs in `ALWAYS_HELD_TOOLS`; `mcp_write` alone lets "Always" cover it. The Telegram gateway shows an approval's whole payload today (`kernel/src/gateway/cards.ts`).
 9. **Room for another service.** Name the kernel's tools and ticks for email, not Gmail, and keep Google's calls behind one adapter.
 
-10. **The setup must read as steps, not choices.** The owner, on the approved drawing: it was not clear whether making a key at Google, typing the client ID and secret, and "Allow Studio" were three ways or three steps. Build the row's setup as numbered steps done once, in order, with one clear action at a time, and one line on why Studio needs its own key when other apps don't.
-11. **Reconnecting from a row that reads disconnected but keeps its mailbox** (the Keychain lost the sign-in) can answer `account_changed`. The row then needs its own way to switch: Disconnect works on such a row, and clears the ticks.
+10. **The setup must read as steps, not choices.** The owner, on the approved drawing: it was not clear whether making a key at Google, typing the client ID and secret, and "Allow Studio" were three ways or three steps. Build the row's setup as numbered steps done once, in order, with one clear action at a time, and one line on why Studio needs its own key when other apps don't. Built so (D218).
+11. **Reconnecting from a row that reads disconnected but keeps its mailbox** (the Keychain lost the sign-in) can answer `account_changed`. The row then needs its own way to switch: Disconnect works on such a row, and clears the ticks. Built (D218).
 
 ## Checked
 

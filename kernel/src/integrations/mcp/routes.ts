@@ -3,7 +3,8 @@
 //
 //   POST /connectors/mcp/:kind/connect          open the one connect window: {authorize_url, expires_at}; the app opens `authorize_url` in the system browser
 //   POST /connectors/mcp/:kind/connect/cancel   close it: {cancelled}
-//   POST /connectors/mcp/:kind/disconnect       delete the Keychain item, the row reads `disconnected`, every agent's grant of the kind is removed (D205): {connector, grants}
+//   POST /connectors/mcp/:kind/disconnect       delete the Keychain item, the row reads `disconnected`, every agent's grant of the kind is removed (D205): {connector, grants, service_told}
+//                                               (`service_told`, only for a service Studio can ask to end the sign-in: whether it did, D218)
 //
 // `:kind` is `jira`, `clickup`, `slack` or `gmail`; anything else (GitHub has its own routes) is
 // 404 `unknown_kind`. Only connect takes a body, and only for a service the owner
@@ -44,9 +45,11 @@ export const MCP_ERROR_STATUS: Readonly<Record<McpErrorCode, number>> = Object.f
   cancelled: 409,
   window_expired: 409,
   authorization_denied: 409,
+  client_rejected: 409,
   token_exchange_failed: 502,
   account_unknown: 502,
   account_changed: 409,
+  permission_missing: 409,
   tools_list_failed: 502,
   credential_failed: 500,
   connect_failed: 500,
@@ -156,7 +159,7 @@ export function mcpRoutes(connector: McpConnector): readonly ContributedRoute[] 
           const grants = mcpRow(req.store, kind) === undefined ? undefined : clearConnectorGrants(req, kind);
           const outcome = await connector.disconnect(req.store, kind, req.now);
           if (!outcome.ok) return failed(outcome);
-          return { status: 200, body: { connector: connectorShape(outcome.row, req.now().toISOString()), ...(grants === undefined ? {} : { grants }) } };
+          return { status: 200, body: { connector: connectorShape(outcome.row, req.now().toISOString()), ...(grants === undefined ? {} : { grants }), ...(outcome.service_told === undefined ? {} : { service_told: outcome.service_told }) } };
         }),
     },
   ] satisfies ContributedRoute[]);

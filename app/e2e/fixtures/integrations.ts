@@ -119,8 +119,10 @@ export const UPGRADE_URL = `https://github.com/settings/apps/${APP_SLUG}/permiss
 export type McpKind = "jira" | "clickup";
 export const MCP_KINDS: readonly McpKind[] = ["jira", "clickup"];
 /** Every MCP kind Studio lists (`McpConnectionKind`): the trackers and Slack (D75). */
-export type AnyMcpKind = McpKind | "slack";
-export const ALL_MCP_KINDS: readonly AnyMcpKind[] = [...MCP_KINDS, "slack"];
+export type AnyMcpKind = McpKind | "slack" | "gmail";
+export const ALL_MCP_KINDS: readonly AnyMcpKind[] = [...MCP_KINDS, "slack", "gmail"];
+/** The mailbox Gmail's row names (invented). */
+export const MAILBOX = "studio-fixture@example.test";
 /** An MCP row: no row yet, connected, past its refresh, or disconnected (the row the kernel keeps). */
 export type McpRowState = "none" | "connected" | "expired" | "disconnected";
 
@@ -129,11 +131,13 @@ export const MCP_SERVER: Readonly<Record<AnyMcpKind, string>> = {
   jira: "https://mcp.jira.example.test/studio-fixture",
   clickup: "https://mcp.clickup.example.test/studio-fixture",
   slack: "https://mcp.slack.com/mcp",
+  gmail: "https://gmailmcp.googleapis.com/mcp/v1",
 };
 export const MCP_TOOLS: Readonly<Record<AnyMcpKind, readonly string[]>> = {
   jira: ["getJiraIssue", "searchJiraIssues", "transitionJiraIssue"],
   clickup: ["get_task", "search_tasks", "update_task"],
   slack: ["slack_read_channel", "slack_read_thread", "slack_search_public", "slack_send_message"],
+  gmail: ["email_search", "email_read", "email_draft"],
 };
 /** Each kind's tools in plain groups, as the kernel answers them: no group is made up in the app. */
 export const MCP_GROUPS: Readonly<Record<AnyMcpKind, readonly McpCapability[]>> = {
@@ -149,6 +153,10 @@ export const MCP_GROUPS: Readonly<Record<AnyMcpKind, readonly McpCapability[]>> 
     { id: "read", label: "Read channels, threads and files", changes: false, tools: ["slack_read_channel", "slack_read_thread"] },
     { id: "search", label: "Search messages and files", changes: false, tools: ["slack_search_public"] },
     { id: "post", label: "Post messages", changes: true, tools: ["slack_send_message"] },
+  ],
+  gmail: [
+    { id: "read", label: "Search and read email", changes: false, tools: ["email_search", "email_read"] },
+    { id: "draft", label: "Write drafts", changes: true, tools: ["email_draft"] },
   ],
 };
 /** The tools Mason holds, when the fixture gives him any (`masonTools`): the reads, not the tool that changes things. */
@@ -297,7 +305,7 @@ export interface IntegrationsFixture {
   /** The next connect is refused with this answer (`undefined`: accepted again). */
   refuseMcpConnect(refusal: McpConnectRefusal | undefined): void;
   /** The kernel refusing a waiting connect: a `connector_status` event of `kind` whose payload carries `refused: code` and `MCP_REFUSAL_MESSAGE`. The row does not change. */
-  refuseMcpEvent(kind: AnyMcpKind, code: string): void;
+  refuseMcpEvent(kind: AnyMcpKind, code: string, extra?: Readonly<Record<string, unknown>>): void;
   /** What `GET /connectors/github/app/upgrade` answers next. */
   setUpgradeUrl(url: string | null): void;
   /** An event with the next id. */
@@ -377,12 +385,13 @@ function mcpConnectionRow(kind: AnyMcpKind, state: Exclude<McpRowState, "none">,
     capabilities: live ? MCP_GROUPS[kind] : [],
     other_tools: live ? other : [],
     token_expiry: state === "connected" ? new Date(Date.now() + 55 * 60_000).toISOString() : null,
+    account_address: kind === "gmail" && live ? MAILBOX : null,
   };
 }
 
 /** The connector row a disconnect answers (the contract's `ConnectorChangeResponse` carries a `Connector`). */
 function disconnectedRow(kind: AnyMcpKind): Connector {
-  return { ...connectorRow("disconnected"), id: kind === "jira" ? 2 : kind === "clickup" ? 3 : 4, kind };
+  return { ...connectorRow("disconnected"), id: kind === "jira" ? 2 : kind === "clickup" ? 3 : kind === "slack" ? 4 : 5, kind };
 }
 
 /** The roster as `GET /agents` answers it: Team's, with Mason holding each MCP kind he is given tools of. */
@@ -435,7 +444,9 @@ export function integrationsFixture(options: IntegrationsFixtureOptions = {}): I
   const policyReads: Record<string, string>[] = [];
   const policySets: { repo: string; body: unknown }[] = [];
   const policyDetects: string[] = [];
-  const mcp: Record<AnyMcpKind, McpRowState> = { jira: options.mcp?.jira ?? "none", clickup: options.mcp?.clickup ?? "none", slack: options.mcp?.slack ?? "none" };
+  const mcp: Record<AnyMcpKind, McpRowState> = { jira: options.mcp?.jira ?? "none", clickup: options.mcp?.clickup ?? "none", slack: options.mcp?.slack ?? "none", gmail: options.mcp?.gmail ?? "none" };
+  /** Gmail: the kernel has the owner's key (D212), which it keeps once a window opened with it. */
+  let gmailKey = options.mcp?.gmail !== undefined && options.mcp.gmail !== "none" && options.mcp.gmail !== "disconnected";
   let mcpRefusal: McpConnectRefusal | undefined;
   let upgradeUrl: string | null = options.upgradeUrl === undefined ? UPGRADE_URL : options.upgradeUrl;
   let policies: RepoPolicy[] = (options.policies ?? []).map((policy) => ({ ...policy }));
@@ -456,7 +467,7 @@ export function integrationsFixture(options: IntegrationsFixtureOptions = {}): I
   };
   /** A token is in use: connected, expiring or expired. */
   const hasToken = (): boolean => state === "connected" || state === "expiring" || state === "expired";
-  const connectorIdOf = (kind: AnyMcpKind): number => (kind === "jira" ? 2 : kind === "clickup" ? 3 : 4);
+  const connectorIdOf = (kind: AnyMcpKind): number => (kind === "jira" ? 2 : kind === "clickup" ? 3 : kind === "slack" ? 4 : 5);
   const setMcp = (kind: AnyMcpKind, next: McpRowState): void => {
     mcp[kind] = next;
   };
@@ -504,6 +515,10 @@ export function integrationsFixture(options: IntegrationsFixtureOptions = {}): I
     mcpConnects.push(kind);
     mcpConnectBodies.push(req.body);
     if (mcpRefusal !== undefined) return { status: mcpRefusal.status, body: { error: mcpRefusal.error, ...(mcpRefusal.message === undefined ? {} : { message: mcpRefusal.message }), connector: kind } };
+    if (kind === "gmail") {
+      if (req.body !== undefined) gmailKey = true;
+      if (!gmailKey) return { status: 409, body: { error: "client_required", message: "this service needs a client of the owner's own", connector: kind } };
+    }
     // The vendor's consent page, a distinct address per call (the single-use state); any host, https only.
     const url = `https://auth.example.test/${kind}/authorize?state=fixture-mcp-${mcpUrls.length + 1}`;
     const expires = new Date(Date.now() + SETUP_WINDOW_MS).toISOString();
@@ -601,8 +616,8 @@ export function integrationsFixture(options: IntegrationsFixtureOptions = {}): I
     refuseMcpConnect(next) {
       mcpRefusal = next;
     },
-    refuseMcpEvent(kind, code) {
-      kernel?.appendEvent(event("connector_status", { connector_id: connectorIdOf(kind), kind, status: mcp[kind], refused: code, message: MCP_REFUSAL_MESSAGE }));
+    refuseMcpEvent(kind, code, extra = {}) {
+      kernel?.appendEvent(event("connector_status", { connector_id: connectorIdOf(kind), kind, status: mcp[kind], refused: code, message: MCP_REFUSAL_MESSAGE, ...extra }));
     },
     setUpgradeUrl(next) {
       upgradeUrl = next;
@@ -641,8 +656,9 @@ export function integrationsFixture(options: IntegrationsFixtureOptions = {}): I
           const kind = mcpKindOf(req);
           if (kind === undefined) return unknownKind;
           mcpDisconnects.push(kind);
+          if (kind === "gmail") gmailKey = false;
           changeMcp(kind, "disconnected");
-          return { status: 200, body: { connector: disconnectedRow(kind) } satisfies ConnectorChangeResponse };
+          return { status: 200, body: { connector: disconnectedRow(kind), ...(kind === "gmail" ? { service_told: true } : {}) } satisfies ConnectorChangeResponse };
         },
         "GET /connectors/github/app/upgrade": (req) => {
           upgradeReads.push({ ...req.query });

@@ -71,9 +71,11 @@ export const MCP_CONNECT_REFUSALS = Object.freeze([
   "cancelled",
   "window_expired",
   "authorization_denied",
+  "client_rejected",
   "token_exchange_failed",
   "account_unknown",
   "account_changed",
+  "permission_missing",
   "tools_list_failed",
   "credential_failed",
   "connect_failed",
@@ -90,8 +92,10 @@ const PAGES: Readonly<Partial<Record<McpConnectRefusal | "done" | "state_mismatc
   window_expired: { heading: "Connect timed out", text: "The window closed before the sign-in came back. Return to Studio and connect again." },
   authorization_denied: { heading: "Sign-in was not completed", text: "The service did not grant access. Return to Studio and connect again." },
   token_exchange_failed: { heading: "Sign-in did not finish", text: "Studio could not complete the sign-in with the service. Return to Studio and connect again." },
+  client_rejected: { heading: "The key was not accepted", text: "The service did not accept the client ID and secret typed into Studio. Return to Studio to correct them." },
   account_unknown: { heading: "Connection did not finish", text: "The service did not say which account this is. Return to Studio and connect again." },
   account_changed: { heading: "This is a different account", text: "Studio is set up with another account, so nothing changed. To use this one, disconnect in Studio first, then connect again." },
+  permission_missing: { heading: "A permission was left out", text: "Studio needs every permission it asked for, so nothing was connected. Return to Studio to see which one, then connect again." },
   tools_list_failed: { heading: "Connection did not finish", text: "Studio signed in but could not read the service's tools. Return to Studio and connect again." },
   credential_failed: { heading: "Connection did not finish", text: "Studio could not store the sign-in safely. Return to Studio and connect again." },
   connect_failed: { heading: "Connection did not finish", text: "Studio could not finish the connection. Return to Studio and connect again." },
@@ -110,10 +114,12 @@ export interface McpGrant {
   readonly expiresAt?: string;
   /** The OpenID token, when the server answered one: read for the account's address (`account.ts`), never stored. */
   readonly idToken?: string;
+  /** The permissions the server says it granted, space separated; absent when it did not say, which means all that were asked for (RFC 6749, 5.1). */
+  readonly scope?: string;
 }
 
-/** How a window ended: what `onReturn` made of the grant, or why there was none. */
-export type McpWindowOutcome<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly reason: McpConnectRefusal };
+/** How a window ended: what `onReturn` made of the grant, or why there was none (`missing`: the permissions left out, by the definition's ids, for `permission_missing`). */
+export type McpWindowOutcome<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly reason: McpConnectRefusal; readonly missing?: readonly string[] };
 
 /** What `open` is told. */
 export interface McpOpenParams<T> {
@@ -476,9 +482,12 @@ export function createMcpOAuth(deps: McpOAuthDeps = {}): McpOAuth {
           ...(typeof tokens.refresh_token === "string" && tokens.refresh_token !== "" ? { refreshToken: tokens.refresh_token } : {}),
           ...(lifetime === undefined ? {} : { expiresAt: new Date(params.now().getTime() + lifetime * 1000).toISOString() }),
           ...(typeof tokens.id_token === "string" && tokens.id_token !== "" ? { idToken: tokens.id_token } : {}),
+          ...(typeof tokens.scope === "string" ? { scope: tokens.scope } : {}),
         };
-      } catch {
-        return finish(502, "token_exchange_failed", { ok: false, reason: "token_exchange_failed" });
+      } catch (err) {
+        // Only a client the owner typed can be typed again, so only its refusal has a code of its own.
+        const reason = params.client?.client_secret !== undefined && err instanceof OAuthError && err.errorCode === "invalid_client" ? "client_rejected" : "token_exchange_failed";
+        return finish(502, reason, { ok: false, reason });
       }
       // The window may have been cancelled or have expired during the exchange: store nothing then.
       if (win.settled) return respond(res, 410, "gone");

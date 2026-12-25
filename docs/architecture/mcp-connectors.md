@@ -214,7 +214,10 @@ Google's server registers no client, and Studio can't ship one, so the owner mak
 - **Kept apart from the sign-in**, in the Keychain item `loomwright-studio-mcp-<kind>-client`, written once the window is open and before the owner is sent to the browser. So a sign-in they don't finish, or one that ended, doesn't lose a secret the service shows once. A connect without a body uses the kept one. Disconnect deletes both items.
 - **The secret goes to the token endpoint only**, for the exchange and each renewal. It is never in the address the browser opens.
 - **`account: "id_token"`** records who signed in: the `email` claim of the OpenID token answered beside the access token (the definition's `scope` asks for `openid email`), checked to be for this client and from this server. The signature is not checked again, because the token came straight from the token endpoint (OpenID Connect Core 3.1.3.7). The token itself is dropped. The address is on the row only, never in an event or a log.
-- **Another account changes nothing.** A connect that comes back as a different address than the row's is `account_changed`: the sign-in, the row and the kept client stay as they were. Disconnect first, which also clears the ticks (D205). The address is kept until then, even when a sign-in is lost.
+- **Another account changes nothing.** A connect that comes back as a different address than the row's is `account_changed`: the sign-in, the row and the kept client stay as they were. Disconnect first, which also clears the ticks (D205). The address is kept until then, even when a sign-in is lost. `GET /connectors` answers it as `account_address`.
+- **Every permission or none (D218).** `permissions` on a definition maps an id to the permission it stands for. When the token answer's `scope` lacks one, the connect is `permission_missing` and nothing is stored; the `connector_status` event carries the ids in `missing`. An answer with no `scope` means all were granted (RFC 6749 5.1).
+- **A refused secret** (`invalid_client` from the token endpoint) is `client_rejected`, not `token_exchange_failed`.
+- **Disconnect tells the service (D218).** With a `revokeUrl`, Studio deletes its own copy first and then posts the token there, waiting at most 10 seconds. The answer's `service_told` is `true` for a 200 or `invalid_token` (already ended), else `false`.
 
 Tests: `kernel/test/integrations-mcp-owner-client.test.ts`, over the fake server with a definition of their own.
 
@@ -235,6 +238,8 @@ Gmail's server is Google's, but no agent is offered Google's tools. Code: `kerne
 - **Drafts.** Plain text and plain addresses only. `email_drafts` (migration 53) holds the ids Studio made, per mailbox; a change to any other is `email_draft_not_studios`. Google's `update_draft` drops attachments and `get_draft` doesn't list them, but it answers the `RAW` form only for a draft without any, so a draft is changed only once that read works (`email_not_plain` otherwise).
 - **Failures** are fixed codes (`email_refused`, `email_unreadable`, `email_unauthorized`, …) with none of the server's words. A save whose answer was lost says the draft may exist, and tells the agent not to try again by itself.
 - **The session log** keeps none of it: [session output](session-output.md#rows).
+- **The page.** `app/src/screens/integrations/GmailSetup.tsx` is the three steps; the rest is the pane every MCP service has (`McpConnect.tsx`). [Pictures](../evidence/integrations-gmail/README.md). Google's two fixed pages are allowed whole in `app/electron/open-external.ts`.
+- **The warning beside the ticks** comes from `open_access` on `GET /agents` ([the roster](agents.md)).
 
 ## The proxy tools
 

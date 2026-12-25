@@ -118,7 +118,7 @@ const crew = (wright: readonly string[], mason: readonly string[]): RosterEntry[
   { ...ADA, connector_grants: {} },
 ];
 
-test("first time: the page offers all five, and Connect Slack leads through its pane to the wait, connecting nothing by itself", async ({}, testInfo) => {
+test("first time: the page offers all six, and Connect Slack leads through its pane to the wait, connecting nothing by itself", async ({}, testInfo) => {
   const { fx, page } = await launch();
   await expect(id(page, "integrations-first")).toBeVisible();
   await shoot(page, "first", testInfo);

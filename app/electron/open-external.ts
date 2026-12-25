@@ -41,7 +41,7 @@ const REPO = /^[A-Za-z0-9._-]{1,100}$/;
 /** `github.com/settings/...` is GitHub's own account area, never an owner. */
 const RESERVED_OWNER = "settings";
 /** The MCP kinds whose connect window the kernel opens (`McpConnectionKind`); the app does not import the kernel. */
-const MCP_KINDS: ReadonlySet<string> = new Set(["jira", "clickup", "slack"]);
+const MCP_KINDS: ReadonlySet<string> = new Set(["jira", "clickup", "slack", "gmail"]);
 const MCP_CONNECT_PATH = "/connectors/mcp/:kind/connect";
 const MCP_CANCEL_PATH = "/connectors/mcp/:kind/connect/cancel";
 const MCP_DISCONNECT_PATH = "/connectors/mcp/:kind/disconnect";
@@ -52,6 +52,15 @@ const TELEGRAM_FORGET_PATHS: ReadonlySet<string> = new Set(["/gateway/telegram/u
 /** A pairing link: `https://t.me/<bot username>?start=<22-character code>`, nothing else. */
 const TELEGRAM_PAIR_LINK = /^https:\/\/t\.me\/[A-Za-z][A-Za-z0-9_]{3,31}\?start=[A-Za-z0-9_-]{22}$/;
 export const BOTFATHER_URL = "https://t.me/BotFather";
+
+/**
+ * D212: Google's page that makes the owner's own key (`GOOGLE_KEY_URL` in `src/screens/integrations/GmailSetup.tsx`), and the
+ * page where the owner removes an app from their Google account. Fixed addresses, matched whole.
+ */
+const GOOGLE_PAGES: ReadonlySet<string> = new Set([
+  "https://console.cloud.google.com/auth/overview/personal?apis=ws,wsmcp,tasksmcp&clientType=desktop&isAgent=true",
+  "https://myaccount.google.com/connections",
+]);
 
 /** The addresses the kernel itself answered: one live MCP authorize URL per kind, and the App upgrade URL. */
 export interface KernelUrls {
@@ -164,7 +173,7 @@ export function isAllowedExternal(url: unknown, kernelPort: number, kernel: Kern
   if (parsed.href !== url) return false;
 
   if (parsed.protocol === "http:") return isKernelStart(parsed, kernelPort);
-  if (parsed.protocol === "https:") return url === BOTFATHER_URL || isGitHubPage(parsed) || isKernelAnswered(url, kernel, now);
+  if (parsed.protocol === "https:") return url === BOTFATHER_URL || GOOGLE_PAGES.has(url) || isGitHubPage(parsed) || isKernelAnswered(url, kernel, now);
   return false;
 }
 

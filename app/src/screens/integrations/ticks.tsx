@@ -1,4 +1,4 @@
-// The tick boxes of a Slack, ClickUp or Jira pane (D205, `docs/design/mockups/integrations-redesign.html`): one row per
+// The tick boxes of a Gmail, Slack, ClickUp or Jira pane (D205, `docs/design/mockups/integrations-redesign.html`): one row per
 // thing the service can be used for (the kernel's capabilities, never a grouping made here), one column per agent, Wright
 // first. When the columns do not fit the pane the same boxes are listed by person, so nothing scrolls sideways.
 //
@@ -96,7 +96,7 @@ export function columnsFit(width: number, people: number): boolean {
 const isOff = (agent: RosterEntry): boolean => agent.status !== "active";
 
 export function TickBoxes({ kind, crew, capabilities, ticks, locked }: TickBoxesProps) {
-  const { name } = MCP_VENDORS[kind];
+  const { name, under: words } = MCP_VENDORS[kind];
   const wrap = useRef<HTMLDivElement>(null);
   const [fits, setFits] = useState(true);
   const people = crew.length;
@@ -114,7 +114,7 @@ export function TickBoxes({ kind, crew, capabilities, ticks, locked }: TickBoxes
     const held = ticks.heldBy(agent);
     return held === undefined ? undefined : capabilityState(capability, held);
   };
-  const under = (capability: McpCapability) => (capability.changes ? "Asks you before anything is sent or changed" : `Sees what your ${name} account can see`);
+  const under = (capability: McpCapability) => words?.[capability.id] ?? (capability.changes ? "Asks you before anything is sent or changed" : `Sees what your ${name} account can see`);
   const box = (agent: RosterEntry, capability: McpCapability) => <Box agent={agent} capability={capability} state={stateOf(agent, capability)} locked={locked} onToggle={(on) => ticks.toggle(agent, capability, on)} />;
   const note = (agent: RosterEntry, capability: McpCapability) => {
     const text = boxNote(stateOf(agent, capability));

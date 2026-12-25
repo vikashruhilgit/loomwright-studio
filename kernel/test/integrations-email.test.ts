@@ -87,7 +87,7 @@ async function rig(options: FakeMcpOptions = {}): Promise<Rig> {
   f.idClaims = { email: ADDRESS, email_verified: true };
   const kc = fakeKeychain();
   // The shipped definition, at the fake server's address.
-  const connector = createMcpConnector({ keychain: kc.reader, writer: kc.writer, deleter: kc.deleter, serverFor: () => ({ ...MCP_SERVERS.gmail, url: f.mcpUrl }), allowLoopbackHttp: true });
+  const connector = createMcpConnector({ keychain: kc.reader, writer: kc.writer, deleter: kc.deleter, serverFor: () => ({ ...MCP_SERVERS.gmail, url: f.mcpUrl, revokeUrl: `${f.origin}/revoke` }), allowLoopbackHttp: true });
   cleanups.push(async () => {
     connector.cancel("gmail");
     await f.close();
@@ -148,6 +148,65 @@ describe("a Gmail connection", () => {
         other_tools: [],
       },
     ]);
+  });
+
+  it("shows which mailbox is connected, and forgets it on Disconnect", async () => {
+    const r = await rig();
+    await connect(r);
+    expect(listMcpConnections(env.store)[0]?.account_address).toBe(ADDRESS);
+    await r.connector.disconnect(env.store, "gmail", env.now);
+    expect(listMcpConnections(env.store)[0]?.account_address).toBeNull();
+  });
+
+  it("connects nothing when a box on Google's page was left unticked, and says which one; the key is kept", async () => {
+    const r = await rig();
+    const [read, draft] = ["https://www.googleapis.com/auth/gmail.messages.readonly", "https://www.googleapis.com/auth/gmail.drafts"];
+    const attempt = async (typed?: typeof CLIENT) => {
+      const opened = await r.connector.connect(env.store, "gmail", env.now, typed);
+      if (!opened.ok) throw new Error(opened.error);
+      const page = await r.f.browse(opened.authorize_url);
+      return { page, outcome: await opened.done };
+    };
+    for (const [scope, missing] of [[`openid ${draft}`, ["read"]], [`${read} openid`, ["draft"]], ["openid", ["read", "draft"]]] as const) {
+      r.f.scope = scope;
+      const { page, outcome } = await attempt(CLIENT);
+      expect(outcome).toEqual({ ok: false, reason: "permission_missing", missing });
+      expect(page.text).toContain("A permission was left out");
+      const event = env.store.prepare<[], { payload_json: string }>("SELECT payload_json FROM events WHERE kind = 'connector_status' ORDER BY id DESC LIMIT 1").get();
+      expect(JSON.parse(event?.payload_json ?? "{}")).toMatchObject({ kind: "gmail", refused: "permission_missing", missing });
+    }
+    expect(mcpRow(env.store, "gmail")).toBeUndefined();
+    expect(r.f.mcpCalls).toEqual([]);
+    // Allowed in full (Google names the address permission its own way), with nothing typed again.
+    r.f.scope = `${draft} https://www.googleapis.com/auth/userinfo.email openid ${read}`;
+    expect((await attempt()).outcome.ok).toBe(true);
+  });
+
+  it("Disconnect tells Google to end the sign-in, and says when it couldn't; the sign-in is gone from this Mac either way", async () => {
+    const r = await rig();
+    await connect(r);
+    const refresh = r.f.refresh();
+    expect(await r.connector.disconnect(env.store, "gmail", env.now)).toMatchObject({ ok: true, service_told: true });
+    expect(r.f.revocations).toEqual([{ token: refresh }]);
+    for (const [answer, told] of [[{ status: 400, body: { error: "invalid_token" } }, true], [{ status: 503, body: "down" }, false], [{ status: 400, body: { error: "other" } }, false]] as const) {
+      await connect(r);
+      r.f.revokeAnswer = answer;
+      expect(await r.connector.disconnect(env.store, "gmail", env.now)).toMatchObject({ ok: true, service_told: told });
+      expect(r.kc.items.size).toBe(0);
+    }
+    // Nothing is stored any more, so there is nothing to tell Google with.
+    expect(await r.connector.disconnect(env.store, "gmail", env.now)).toMatchObject({ ok: true, service_told: false });
+    expect(r.f.revocations).toHaveLength(4);
+  });
+
+  it("a sign-in Google ended is one notification that names Gmail", async () => {
+    const r = await rig();
+    await connect(r);
+    r.f.refreshMode = "invalid_grant";
+    env.advance(3600 * 1000);
+    await r.connector.refreshDue(env.store, env.now());
+    await r.connector.refreshDue(env.store, env.now());
+    expect(env.store.prepare("SELECT title FROM notifications").all()).toEqual([{ title: "The Gmail connection needs you" }]);
   });
 
   it("offers an action only when the server lists every tool it needs, and counts the one it can't do", () => {

@@ -35,7 +35,8 @@
 //                 yet after sleep, an outage) or a Keychain that could not be
 //                 read says nothing about the sign-in: it is retried every
 //                 `MCP_TRANSIENT_RETRY_MS`, however long that lasts (D212).
-//   disconnect    delete the Keychain items; the row reads `disconnected`.
+//   disconnect    delete the Keychain items; the row reads `disconnected`. Then a
+//                 service with a `revokeUrl` is told to end the sign-in too.
 //
 // A service that registers no client (D212) is connected with the owner's own:
 // its ID and secret come in with the connect call, are kept in a Keychain item
@@ -58,14 +59,14 @@ import { recordNotification } from "../../notifications/record.js";
 import type { Store } from "../../store/store.js";
 import type { ConnectorStatus, IntegrationsPart } from "../types.js";
 import type { McpHttpOptions } from "./client.js";
-import { listMcpTools } from "./client.js";
+import { guardedFetch, listMcpTools } from "./client.js";
 import { accountAddressOf, sameAccount } from "./account.js";
 import { MCP_KEYCHAIN_ACCOUNT, encodeCredential, encodeOwnerClient, mcpClientKeychainService, mcpKeychainService, readMcpCredential, readOwnerClient } from "./credential.js";
 import type { McpCredential, McpOwnerClient } from "./credential.js";
 import { createMcpOAuth, refreshMcpTokens, McpRefreshError } from "./oauth.js";
 import type { McpConnectRefusal, McpGrant, McpOAuth, McpWindowOutcome } from "./oauth.js";
 import { mcpRoutes } from "./routes.js";
-import { GMAIL_MCP_URL, GMAIL_SCOPES, GOOGLE_CLIENT_ID } from "./gmail.js";
+import { GMAIL_MCP_URL, GMAIL_PERMISSIONS, GMAIL_SCOPES, GOOGLE_CLIENT_ID, GOOGLE_REVOKE_URL } from "./gmail.js";
 import { isUsableMcpStatus, mcpRow, mcpRows, storedToolsOf } from "./rows.js";
 import type { McpKind, McpRow } from "./rows.js";
 import { planProxyTools } from "./tools.js";
@@ -79,6 +80,9 @@ export const MCP_REFRESH_AHEAD_MS = 5 * 60 * 1000;
 
 /** How long a renewal that failed for a transient reason waits before the next try. */
 export const MCP_TRANSIENT_RETRY_MS = 60 * 1000;
+
+/** How long Disconnect waits for a service that is told to end the sign-in: the owner is watching, and it is already gone here. */
+export const MCP_REVOKE_TIMEOUT_MS = 10 * 1000;
 
 /** A notification's source when a connector's sign-in can no longer be renewed: `kernel:<reason>`, once, on the transition into `expired`. */
 export function mcpExpiredSource(kind: McpKind): string {
@@ -101,6 +105,12 @@ export interface McpServerDefinition {
   readonly ownerClient?: { readonly idPattern: RegExp };
   /** Where the account's address comes from, recorded on the row (D212): the OpenID token, so `scope` must ask for `openid email`. */
   readonly account?: "id_token";
+  /** Permissions the owner can leave out on the service's page, each by an id: a sign-in without one is `permission_missing` and connects nothing. */
+  readonly permissions?: readonly { readonly id: string; readonly scope: string }[];
+  /** Where the service is told to end a sign-in when the owner disconnects (RFC 7009). */
+  readonly revokeUrl?: string;
+  /** The service's name in a notification. Default: the kind. */
+  readonly label?: string;
   /** A fixed listener port (the client's registered redirect names it). */
   readonly port?: number;
   /** The redirect's host name, as the client registered it. */
@@ -133,6 +143,9 @@ export const MCP_SERVERS: Readonly<Partial<Record<McpKind, McpServerDefinition>>
     scope: GMAIL_SCOPES.join(" "),
     ownerClient: Object.freeze({ idPattern: GOOGLE_CLIENT_ID }),
     account: "id_token" as const,
+    permissions: GMAIL_PERMISSIONS,
+    revokeUrl: GOOGLE_REVOKE_URL,
+    label: "Gmail",
   }),
 });
 
@@ -171,8 +184,11 @@ export interface McpConnector {
   connect(store: Store, kind: McpKind, now: () => Date, client?: McpOwnerClient): Promise<McpConnectOpened | McpFailure>;
   /** Close the open window if it is for `kind`. */
   cancel(kind: McpKind): { readonly cancelled: boolean };
-  /** Delete the Keychain items (the sign-in, and the owner's client if there is one) and mark the row `disconnected`. */
-  disconnect(store: Store, kind: McpKind, now: () => Date): Promise<{ readonly ok: true; readonly row: McpRow } | McpFailure>;
+  /**
+   * Delete the Keychain items (the sign-in, and the owner's client if there is one) and mark the row `disconnected`. A service
+   * with a `revokeUrl` is then told to end the sign-in: `service_told` is whether it did (absent for any other service).
+   */
+  disconnect(store: Store, kind: McpKind, now: () => Date): Promise<{ readonly ok: true; readonly row: McpRow; readonly service_told?: boolean } | McpFailure>;
   /** Renew every `connected` row's access token that is near expiry. */
   refreshDue(store: Store, now: Date): Promise<void>;
   /** The window, for a test to read its listener. */
@@ -210,6 +226,8 @@ export interface McpConnectionView {
   /** The listed tools no capability names (named, never granted by a capability tick); `null` with `capabilities`. */
   readonly other_tools: readonly string[] | null;
   readonly token_expiry: string | null;
+  /** The account the sign-in is for, when the service names one (Gmail: the mailbox); `null` for the others and once disconnected. */
+  readonly account_address: string | null;
 }
 
 /** The names of the tools a row's stored list holds, or `null` when the list is absent or not a JSON array (`storedToolsOf` reads that as no tool, which would pass for "nothing listed"). */
@@ -235,6 +253,7 @@ export function mcpConnectionView(row: McpRow): McpConnectionView {
     capabilities: words === null ? null : words.capabilities,
     other_tools: words === null ? null : words.other_tools,
     token_expiry: row.token_expiry,
+    account_address: row.account_address,
   };
 }
 
@@ -271,9 +290,11 @@ const MESSAGES: Readonly<Record<McpErrorCode, string>> = Object.freeze({
   cancelled: "the connect was cancelled",
   window_expired: "the connect window closed before the sign-in came back",
   authorization_denied: "the service did not grant access",
+  client_rejected: "the service did not accept the client ID and secret",
   token_exchange_failed: "Studio could not complete the sign-in with the service",
   account_unknown: "the service did not say which account signed in, so nothing was kept",
   account_changed: "that is a different account from the one Studio is set up with; nothing changed. Disconnect first to use another account",
+  permission_missing: "a permission Studio asked for was left out, so nothing was connected",
   tools_list_failed: "Studio signed in but could not read the service's tool list",
   credential_failed: "the sign-in could not be stored in the Keychain",
   connect_failed: "the connect could not finish",
@@ -412,6 +433,13 @@ export function createMcpConnector(deps: McpConnectorDeps = {}): McpConnector {
       }
     }
 
+    // Every permission asked for, or nothing: a half connection would fail later, in the middle of an agent's work.
+    if (def.permissions !== undefined && grant.scope !== undefined) {
+      const granted = new Set(grant.scope.split(/\s+/));
+      const missing = def.permissions.filter((p) => !granted.has(p.scope)).map((p) => p.id);
+      if (missing.length > 0) return { ok: false, reason: "permission_missing", missing };
+    }
+
     // 1. The token must work, and the tool list is read, before anything is written.
     let raw: unknown[];
     try {
@@ -527,7 +555,7 @@ export function createMcpConnector(deps: McpConnectorDeps = {}): McpConnector {
       const done = opened.done.then((outcome) => {
         if (!outcome.ok && outcome.reason !== "cancelled") {
           try {
-            statusEvent(store, mcpRow(store, kind), kind, now().toISOString(), { refused: outcome.reason });
+            statusEvent(store, mcpRow(store, kind), kind, now().toISOString(), { refused: outcome.reason, ...(outcome.missing === undefined ? {} : { missing: outcome.missing }) });
           } catch {
             // A failed event write never changes the outcome.
           }
@@ -540,14 +568,42 @@ export function createMcpConnector(deps: McpConnectorDeps = {}): McpConnector {
     }
   }
 
-  async function disconnect(store: Store, kind: McpKind, now: () => Date): Promise<{ readonly ok: true; readonly row: McpRow } | McpFailure> {
-    return exclusive(async () => {
+  /** Ask the service to end the sign-in `token` belongs to. Whether it is ended: Google answers `invalid_token` for one that already is. Never throws. */
+  async function endAtService(url: string, token: string): Promise<boolean> {
+    try {
+      const res = await guardedFetch({ ...http, timeoutMs: deps.timeoutMs ?? MCP_REVOKE_TIMEOUT_MS })(url, {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ token }).toString(),
+      });
+      if (res.ok) return true;
+      const body: unknown = await res.json();
+      return typeof body === "object" && body !== null && (body as { error?: unknown }).error === "invalid_token";
+    } catch {
+      return false;
+    }
+  }
+
+  async function disconnect(store: Store, kind: McpKind, now: () => Date): Promise<{ readonly ok: true; readonly row: McpRow; readonly service_told?: boolean } | McpFailure> {
+    let token: string | undefined;
+    let revokeUrl: string | undefined;
+    const outcome = await exclusive(async () => {
       try {
         // An open window for this kind ends with the sign-in it would have made.
         oauth.cancel(kind);
+        const def = serverFor(kind, store);
+        revokeUrl = def?.revokeUrl;
+        if (revokeUrl !== undefined) {
+          try {
+            const kept = readMcpCredential(keychain(), kind);
+            token = kept?.refresh_token ?? kept?.access_token;
+          } catch {
+            // Unreadable: it is still deleted, and the owner is told the service was not.
+          }
+        }
         try {
           deleter ??= securityCliKeychainDeleter();
-          if (serverFor(kind, store)?.ownerClient !== undefined) deleter.delete(mcpClientKeychainService(kind));
+          if (def?.ownerClient !== undefined) deleter.delete(mcpClientKeychainService(kind));
           deleter.delete(mcpKeychainService(kind));
         } catch {
           return failure("keychain_failed");
@@ -560,11 +616,15 @@ export function createMcpConnector(deps: McpConnectorDeps = {}): McpConnector {
         return failure("connector_failed");
       }
     });
+    // Off the queue, once the sign-in is gone from this Mac: a service that does not answer holds nothing up.
+    if (!outcome.ok || revokeUrl === undefined) return outcome;
+    return { ...outcome, service_told: token !== undefined && (await endAtService(revokeUrl, token)) };
   }
 
   /** The row's sign-in can no longer be renewed: `expired`, one event, one notification (only on this transition). */
   function expire(store: Store, row: McpRow, now: Date): void {
     const at = now.toISOString();
+    const label = serverFor(row.kind, store)?.label ?? row.kind;
     store.transaction(() => {
       const current = mcpRow(store, row.kind);
       if (current === undefined || !isUsableMcpStatus(current.status)) return;
@@ -574,8 +634,8 @@ export function createMcpConnector(deps: McpConnectorDeps = {}): McpConnector {
         store,
         {
           source: mcpExpiredSource(row.kind),
-          title: `The ${row.kind} connection needs you`,
-          body: `Studio could not renew its sign-in to the ${row.kind} connector, so ${row.kind} items cannot be read until you reconnect it in Integrations.`,
+          title: `The ${label} connection needs you`,
+          body: `Studio could not renew its sign-in to the ${label} connector, so ${label} items cannot be read until you reconnect it in Integrations.`,
         },
         now,
       );
