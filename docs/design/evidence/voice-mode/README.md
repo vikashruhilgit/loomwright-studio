@@ -1,6 +1,6 @@
 # Talk to Wright: design notes
 
-**Status: proposed on 2026-12-25, waiting for the owner.** No product code exists. Open [`voice-mode.html`](../../mockups/voice-mode.html), or the owner's private copy: https://claude.ai/artifact/7RypiyLBi98Qu5twX7wyNg. A hash opens one view: `#<view>-<wide|narrow>-<light|dark>`, with the views `walk0` to `walk9`, `listen`, `work`, `speak`, `stopped`, `unsure`, `free`, `muted`, `error`, `busy`, `first`, `mac`, `denied`, `none`, `access`, `prefs` and `chat`.
+**Status: proposed on 2026-12-25, waiting for the owner.** No product code exists. Open [`voice-mode.html`](../../mockups/voice-mode.html), or the owner's private copy: https://claude.ai/artifact/7RypiyLBi98Qu5twX7wyNg. A hash opens one view: `#<view>-<wide|narrow>-<light|dark>`, add `-spool` for the other character. Views: `walk0` to `walk9` (a talk), `vote0` to `vote3` (approving by voice), `but`, `halt`, `named`, `open`, `call`, `float`, `floatask`, `listen`, `work`, `speak`, `stopped`, `unsure`, `free`, `muted`, `error`, `busy`, `first`, `mac`, `denied`, `none`, `access`, `prefs` and `chat`.
 
 The page holds the recommendation, limits, safety, what is kept, costs, three choices, the build plan and the unproven list in plain words. This file holds the evidence and what a builder needs. Code was read at `0fd5b267`. The microphone was never used and no speech tool was run.
 
@@ -23,12 +23,12 @@ The page holds the recommendation, limits, safety, what is kept, costs, three ch
 1. **The kernel owns the talk (invariant 2).** One session, input held open with the existing `closeInputOnResult: false`, closed by the owner, by the quiet limit or by the longest time. The quiet limit stays under the five-minute prompt cache life. Each turn's words are stored before it is answered. `kill -9` loses at most the current turn; a restart does not reopen the microphone.
 2. **Its own small session, not a resume of the chat thread.** It starts with the screen, "Studio right now" and the last few chat messages. So it can run beside a busy Wright. Its turns are stored in Wright's chat, and the next typed turn is given them as text.
 3. **It can only look and open screens.** `policy.onlyAllowedTools` lists the lookups and the open-screen tool. `kernel_loomwright_action` is not in it: in Auto mode that tool starts work at once. No tool decides an approval, in a talk or in chat.
-4. **Only a press on the card decides it.** Spoken words never reach the approval route. The merge card is today's `MergeApprovalCard` (D40), unchanged.
+4. **Wright never decides a card, and its session never carries an answer.** The only spoken path is the kernel's own ("Approving by voice" below), off by default. The merge card is today's `MergeApprovalCard` (D40), unchanged and press only.
 5. **Opening a screen is navigation only.** A closed list of places plus an id the kernel knows. An unknown place is refused. Back returns. It never moves the screen while the owner is typing in a field.
 6. **No silent access.** An unedited proposed tool list is upgraded by itself (`PAST_PROPOSED_TOOL_LISTS`). The open-screen tool must be left out of that upgrade and asked for once.
 7. **Screen content is data.** The screen's name and ids are sent, not page text; Wright reads the item through its tools, marked as untrusted.
 8. **No sound on disk or in logs.** Not in temporary files, crash reports or evidence. Tests use made-up audio.
-9. **The microphone is on only in a visible state.** Off when the talk ends, the Mac locks or sleeps, the kill switch or a pause is set. No wake word.
+9. **The microphone is on only in a visible state.** Off when the talk ends, the Mac locks or sleeps, the kill switch or a pause is set. Waiting for a name is opt-in and shows in the strip the whole time.
 10. **Limits.** The talk counts under Wright's tokens and sessions (D24), with a start reason of its own (D160). Screens show dollars only as "at API rates".
 11. **Speech is a replaceable part** behind one small interface: words in, sentences out.
 
@@ -68,6 +68,65 @@ Not chosen: the Kokoro voice (its fallback uses GPL code, a problem for a produc
 - Studio is signed ad hoc (`mac.identity: "-"`), so it has no stable identity and macOS may ask again after an update ([Apple forum](https://developer.apple.com/forums/thread/795739)). NEEDS VERIFICATION on Studio's own build. A paid Apple developer identity would settle it, and selling needs one anyway.
 - Echo: browser echo cancellation is known to work on sound the page plays; whether it removes a native macOS voice is NEEDS VERIFICATION. This is why talking over Wright is the last part.
 
+## The character
+
+Wright's whale drawn larger, or a spool. The state is in the thread's shape first, so it reads without colour or motion. One gesture of at most 1.2 s on a state change, then nothing; none under reduced motion. In the mockup, `document.getAnimations()` reports 0 running after 3 s. That says nothing about a real window.
+
+**Inside Studio (first):** the free foot of the sidebar, hidden when the sidebar is too short, and the strip during a talk. No new window or permission.
+
+**Floating (last, opt-in):** a second, small window that hugs the drawing. What Electron offers, from its [docs](https://www.electronjs.org/docs/latest/api/browser-window) and from [Orca's public source](https://github.com/stablyai/orca/blob/main/src/main/window/pet/pet-window.ts), read as prior art, not to be copied: always on top at the `floating` level, `type: 'panel'` and `focusable: false` so it never takes the keyboard, `setVisibleOnAllWorkspaces` with `visibleOnFullScreen` left off by default. No macOS permission was found to be needed: NEEDS VERIFICATION on Studio's build. Also unverified: following Do Not Disturb, and keeping it out of screen sharing. Save the spot per display and clamp it into view when displays change; Orca [had to fix this](https://github.com/stablyai/orca/pull/79489). It hides while Studio is in front, and never shows Allow or Deny.
+
+**Idle check:** 5 minutes still, Studio in the background, character on and then off. Compare CPU and memory of Studio's processes, and count painted frames with a performance trace (expected: 0). Proposed limits: under 0.1% of one core, under 60 MB more. The memory limit is a guess and may prove too tight for an Electron window.
+
+| Others, read 2026-12-25 | Source |
+|---|---|
+| Orca: a pet inside the window, and one floating outside it (pull request closed 2026-12-23). Issues ask which session it means. No sign that you talk to it | [Pull request 78952](https://github.com/stablyai/orca/pull/78952), [issue 63681](https://github.com/stablyai/orca/issues/63681) |
+| ChatGPT desktop: floating pets on Mac and Windows; running, needs input, ready, blocked; a voice button beside the pet; hide and resize | [OpenAI](https://learn.chatgpt.com/docs/pets) |
+| Copilot's Mico: launched October 2025, removed from voice in August 2026 | [TechCrunch](https://techcrunch.com/2025/10/23/microsofts-mico-is-a-clippy-for-the-ai-era), [Engadget](https://www.engadget.com/2236741/mico-microsofts-weird-lil-ai-guy-has-been-demoted) |
+
+## Approving by voice
+
+Pattern: the messaging gateway (D77), a kernel feature with no LLM. Steps:
+
+1. The kernel builds one sentence for the card from its typed fields (kind, project, lane, account), never from agent text. A field it can't say in full makes the card press only.
+2. The app reads it with the microphone closed, waits a moment for the echo to end, then listens for 8 s. The window carries the approval id, a hash of what was read and a single-use token.
+3. The kernel matches the final text only, with a fixed list. The **whole** answer must be a clear yes ("yes", "yes please", "go ahead", "do it", or the card's own verb, "wake it"). Extra words, a condition, a question, low confidence, two answers, or speech that began before the window: no answer. One more try, then the card stays open. "No" closes the window and leaves the card pending: denying can end an ask for good (the lane watchdog asks nothing more), so it stays a press.
+4. It says what it will do, then waits 4 s. "Stop", Esc, or any press cancels. The wait is not stored, so a crash means nothing was done.
+5. It checks again: still pending, same hash, voice approval still on, Mac unlocked, no pause or kill switch. Then `decideApproval` once, `decision: once`, `by: owner`, `client: voice`, with the words heard on `approval_decided`. The `status = 'pending'` guard settles a race with a press.
+
+A phrase naming the action ("merge 612") proves which card was meant. It does not prove who spoke, and numbers are easily misheard. With one card per question, it adds little for everyday cards. It would be required for any future merge by voice.
+
+| Card kind (`kernel/src/gateway/cards.ts`) | Voice |
+|---|---|
+| `lane_watchdog`, `run_stall`, `run_step_loop` | Yes, for the option that wakes or continues |
+| `owner_question`, `lane_question`, `manager_escalation` | Only a single question whose recommended option passes the checks `standingRefusal` applies (owner-only by the catalog, stops or drops work, needs a reason: press). No readable catalog or no gate code: press |
+| `cockpit_action` | Only actions marked as reading or checking in a new, pinned list. All others press |
+| `rail_call` (push, pull request, comment, connector write, settings, hooks), including the merge request | Press |
+| `playbook_enable`, `crew_grant`, `scope_hold`, `health_kill`, `disk_clean`, `run_login` | Press |
+| `agent_request` (words written by an agent, including memory, skill and health proposals) | Press |
+| `unknown`, and any new kind | Press. A pinned test must fail until a new kind is placed |
+
+What it can't do: tell who is speaking. Open-air "yes" from a second person or a TV inside the 8 s counts. Speaker checks are no gate: a [2026 study](https://arxiv.org/pdf/2601.02914) found strong systems accepting cloned speech. Detecting other apps' sound or microphone use: NEEDS VERIFICATION; if it can't be done, voice approval should require headphones or stay unbuilt.
+
+**Moving merge to voice** would need a per-project setting, the naming phrase, proof from the trial, and an amendment to D40. Not recommended.
+
+## Starting with a name
+
+"Wright" is a homophone of "right", so no spotter can separate them. "Hey Wright" still collides with ordinary speech. Proposed: "Hey Studio", with the owner's own phrase in Settings after a check for length and common words. Test "Hey Studio", "Hey Wright" and one phrase of the owner's.
+
+Only a short rolling buffer in memory exists before the name; it is overwritten and never transcribed. The spotter stops when the Mac locks or another app takes the microphone. The orange dot is shown the whole time: Apple says the same for its [own feature](https://support.apple.com/guide/mac-help/mchlf4548bb6/mac).
+
+| Option, read 2026-12-25 | Facts |
+|---|---|
+| [sherpa-onnx](https://k2-fsa.github.io/sherpa/onnx/kws/index.html) | Phrases are typed, no retraining. Code Apache 2.0 (GitHub). English model 3.3M parameters, about 5 MB in its small form. **Model licence, accuracy, CPU: not found** |
+| [macOS Vocal Shortcuts](https://support.apple.com/guide/mac-help/mchlf4548bb6/mac) | Apple silicon, on the device, trained by repeating the phrase. Would open Studio through a shortcut and a deep link: NEEDS VERIFICATION. The owner sets it up, so Studio would hold no microphone while waiting |
+| [openWakeWord](https://github.com/dscripka/openWakeWord) | Code Apache 2.0, ready-made models CC BY-NC-SA. English. Targets under 0.5 false starts an hour, under 5% missed. A new phrase needs training |
+| [Picovoice Porcupine](https://picovoice.ai/docs/faq/general/) | For companies: "no dedicated free or paid plans for personal or non-commercial use". Accuracy figures are [its own](https://picovoice.ai/docs/benchmark/wake-word/). Price not confirmed |
+
+No battery figure or accent test was found for any of them on a Mac.
+
+**Trial, needs the owner's yes:** each name said 30 times, near and across the room, with and without background talk, then two hours of ordinary talk nearby. Counts only, no sound kept. Proposed bar: at most 1 miss in 20 and 1 false start in a working day, under 2% of one core. Also 20 answers to a made-up card, including "yes, but", "yeah no", a video saying "yes" and a second person.
+
 ## The speech trial (needs the owner's yes)
 
 A small throwaway app outside Studio. The owner says about 20 sentences, half with product names, once on speakers and once on headphones. It records counts and times, never sound: words wrong, names wrong with and without the hint list, time from the last word to final text, time to first sound of the voice, memory, and whether macOS asks again after a rebuild. **Go on with Apple if** at least 18 of 20 sentences keep their meaning, names are right 9 times in 10 after hints and corrections, and hearing plus voice start take under 0.7 s. Otherwise repeat with Whisper. These bars are proposals. Separately, with no microphone: measure a real talk session's first call and first words, at a few cents of API spend.
@@ -83,8 +142,11 @@ A small throwaway app outside Studio. The owner says about 20 sentences, half wi
 | Brand book: four state words only | Kept for Wright's state: the strip says "Working", not "Thinking". "Listening", "Speaking", "Stopped" and "Muted" describe the microphone and the voice. The brand book needs one line saying so |
 | Shortcuts | ⌘J is new and works while Studio is in front. It is not in the app's registered list. Press on, press off, because macOS apps don't reliably get the key-up of a letter held with ⌘ |
 
+| D65, D77, approval gate | Voice approval adds one more owner-side client beside the messaging gateway. **Needs its own decision record** |
+| D23, D192, avatars and motion | The character is the same whale. Its idle must rest: today's avatar idles are endless CSS animations, which the large one must not copy |
+
 No decision was added; that waits for the owner's answer.
 
 ## Checked
 
-Every view was looked at in light and dark at 1180 wide; six at 900 wide in light, and the page at 400 and 700. The walk-through was clicked from start to end, with ⌘J and Esc. No script errors, no sideways page scroll. It was not opened in the Studio app. Pictures: [explaining a card](walk3-wide-light.png), [the tap](walk7-wide-dark.png), [first use](first-wide-light.png), [in chat](chat-wide-dark.png).
+Second version: the new and changed views were looked at in light and dark at 1180 wide, six at 900 in light, and the page at 1280 light and 400 dark. A script opened every view in both themes and widths. Both walk-throughs were clicked, with stopping and answering again. No script errors, no sideways page scroll. Not opened in the Studio app, and no microphone, voice or name spotter was run. Pictures: [explaining a card](walk3-wide-light.png), [a merge needs a press](walk7-wide-dark.png), [answering by voice](vote2-wide-light.png), [an unclear answer](but-wide-dark.png), [floating](floatask-wide-light.png), [first use](first-wide-light.png), [in chat](chat-wide-dark.png).

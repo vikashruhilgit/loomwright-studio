@@ -369,12 +369,38 @@ code{font:12px/18px var(--font-mono);overflow-wrap:anywhere}
 .pg h2{scroll-margin-top:20px}
 td,th{min-width:84px}.txt td,.txt th{text-align:left;padding:10px 20px 10px 0}.txt{min-width:860px}
 .pg a{color:var(--accent)}
+/* ---- Wright's character. Still by default; one short gesture when the state changes, then rest. ---- */
+.wc{display:inline-block;width:var(--s,72px);flex:none;color:var(--accent)}
+.wc svg{display:block;width:100%;height:auto;overflow:visible}
+.wc .f{fill:currentColor;opacity:.22;stroke:none}.wc .o{fill:none;stroke:currentColor;stroke-width:2.6;stroke-dasharray:5 3;stroke-linecap:round;stroke-linejoin:round}
+.wc .l{fill:none;stroke:currentColor;stroke-width:2;stroke-dasharray:3.500 2.800;stroke-linecap:round;opacity:.85}.wc .k{fill:currentColor;stroke:none}
+.wc .y{fill:none;stroke:currentColor;stroke-width:3;stroke-linecap:round;stroke-linejoin:round}.wc .c{fill:currentColor;stroke:var(--ground);stroke-width:1.500;stroke-linejoin:round}
+.wc .rig{transform-origin:46px 80px}
+.wc[data-s="muted"]{opacity:.7}
+.wc[data-s="listen"] .rig{animation:tilt 500ms var(--ease-standard,ease) 1}.wc[data-s="wait"] .rig{animation:chop 700ms ease 1}.wc[data-s="work"] .rig{animation:lean2 1200ms ease 1}.wc[data-s="speak"] .y{animation:say 400ms ease 3 alternate}
+@keyframes tilt{50%{transform:rotate(-5deg)}}@keyframes chop{40%{transform:translateY(-7px)}}@keyframes lean2{50%{transform:rotate(4deg)}}@keyframes say{from{opacity:.4}}
+@media (prefers-reduced-motion:reduce){.wc *{animation:none!important}}
+.home{margin-top:auto;display:grid;justify-items:start;gap:2px;padding:var(--space-2);border:0;border-radius:var(--radius-md);background:none;text-align:left}.home:hover{background:var(--surface-sunken)}
+.home .cap b{color:var(--ink)}
+.talk{grid-template-columns:84px minmax(0,1fr) auto;min-height:104px}
+.count{display:inline-block;padding:1px 8px;border-radius:var(--radius-full);background:var(--surface);color:var(--ink);font-variant-numeric:tabular-nums;font-weight:600}
+/* Other apps behind, for the floating picture */
+.win.desk{display:block;background:var(--surface-sunken)}
+.menub{display:flex;justify-content:flex-end;gap:var(--space-4);padding:5px var(--space-4);background:var(--surface);color:var(--ink-secondary);font-size:12px;border-bottom:1px solid var(--hairline)}
+.other{position:absolute;left:7%;top:9%;width:66%;height:78%;padding:44px 40px;border-radius:var(--radius-lg);background:var(--surface);box-shadow:var(--shadow-2);color:var(--ink-tertiary);display:grid;gap:14px;align-content:start}.other i{height:10px;border-radius:5px;background:var(--surface-sunken)}
+.flo{position:absolute;right:28px;bottom:26px;display:grid;justify-items:end;gap:var(--space-2);max-width:320px}
+.bub{padding:var(--space-3) var(--space-4);border-radius:var(--radius-md);background:var(--surface-raised);box-shadow:var(--shadow-2);display:grid;gap:var(--space-2)}
+.mnu{padding:var(--space-1);border-radius:var(--radius-md);background:var(--surface-raised);box-shadow:var(--shadow-2);min-width:230px}.mnu button{display:block;width:100%;padding:6px 10px;border:0;border-radius:var(--radius-sm);background:none;text-align:left}.mnu button:hover{background:var(--accent-soft)}
+/* Page: the two characters */
+.cast{display:grid;gap:28px;margin-top:20px}.cast>div>h3{font-size:18px;margin-bottom:4px}
+.poses{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:12px;margin-top:14px}.poses figure{margin:0;display:grid;justify-items:center;gap:10px;font-size:14px;text-align:center}.poses figcaption{color:var(--ink-secondary)}
+@media(max-width:760px){.poses{grid-template-columns:repeat(3,minmax(0,1fr))}}
 </style>
 </head>
 <body>
 <div class="pg">
 <h1>Talk to Wright</h1>
-<p class="intro">Speak to Studio from any screen. Wright answers aloud, explains what you're looking at and opens the right screen. Anything that matters still needs your own tap. This page is a drawing with sample data: it doesn't listen, record or speak.</p>
+<p class="intro">Speak to Studio from any screen. Wright answers aloud, explains what you're looking at and opens the right screen. If you turn it on, you can also approve everyday cards by voice. Anything that can't be undone still needs your own tap. This page is a drawing with sample data: it doesn't listen, record or speak.</p>
 <div class="ctl" id="ctl"></div>
 <div class="guide" id="guide"></div>
 </div>
@@ -382,12 +408,37 @@ td,th{min-width:84px}.txt td,.txt th{text-align:left;padding:10px 20px 10px 0}.t
 <div class="pg">
 
 <h2>What I recommend</h2>
-<p><strong>Make it Wright, in the same chat, with the ears and voice on your Mac.</strong> You already have one lead who knows the crew, the work and what waits on you. A second “voice assistant” would know less and need its own rules. Typing and talking become two ways into one conversation.</p>
+<p><strong>Make it Wright, in the same chat, with the ears and voice on your Mac.</strong> You already have one lead who knows the crew, the work and what waits on you. A second “voice assistant” would know less and need its own rules. Typing and talking become two ways into one conversation. Wright also gets a small character on screen, so you can see who's listening.</p>
 <ul class="pts" style="margin-top:16px">
 <li><strong>Your voice stays on the Mac.</strong> macOS turns speech into words and reads replies out. Only the words go to Claude, as when you type. Claude itself takes in and gives back text, not sound, so ears and a voice are needed either way.</li>
-<li><strong>Start with press to talk.</strong> You press, speak and press again. Studio never has to guess whether you've finished, and the microphone is on only while you mean it to be. Hands-free comes after that works well.</li>
+<li><strong>Start with press to talk.</strong> You press, speak and press again. Studio never has to guess whether you've finished, and the microphone is on only while you mean it to be. Hands-free, and starting with a name, come after that works well.</li>
 <li><strong>Build the useful part first, without sound.</strong> Today Wright can't see your screen, can't open one, and can't read lanes live. Those three gaps matter more than the microphone, and fixing them helps when you type too.</li>
 </ul>
+
+<h2>Meet Wright on screen</h2>
+<p>You talk to the character, and it shows what's going on. The loose thread carries the state, as Studio's small avatars do today, so the shape tells you even without colour or movement.</p>
+<div class="cast">
+<div><h3>A. The whale, grown up</h3><p><strong>My pick.</strong> It's Wright's own crowned whale from Chat, drawn larger. You already know it, and it's the only one with a crown.</p><div class="poses" id="cast-whale"></div></div>
+<div><h3>B. The spool</h3><p>A bobbin of thread with two eyes. Clearly from a loom, and friendlier face-on, but it would be a second face for Wright.</p><div class="poses" id="cast-spool"></div></div>
+</div>
+<p style="margin-top:24px"><strong>Its name is Wright.</strong> One partner, one name. “Studio bot” would sound like someone else.</p>
+<h2>Where it lives</h2>
+<div class="tbl"><table class="txt">
+<tr><th></th><th>Inside Studio</th><th>Floating above other apps</th></tr>
+<tr><td><strong>Where</strong></td><td>The empty foot of the sidebar. In a talk, it moves to the talk strip.</td><td>Anywhere you drag it. It remembers the screen and spot, and comes back into view if a display is unplugged.</td></tr>
+<tr><td><strong>What it covers</strong></td><td>Nothing, ever</td><td>A small patch of whatever is under it. It fades back when you're not using it, and never takes the keyboard.</td></tr>
+<tr><td><strong>Full screen and sharing</strong></td><td>Not affected</td><td>Hidden over full-screen apps unless you allow it. It would show if you share your whole screen, so hide it first.</td></tr>
+<tr><td><strong>Quiet times</strong></td><td>Still, no sound by itself</td><td>“Hide until tomorrow” and “Turn off for good”. Following the Mac's Do Not Disturb needs checking.</td></tr>
+<tr><td><strong>Permissions</strong></td><td>None</td><td>None to float. The microphone is the same single permission.</td></tr>
+<tr><td><strong>Load on the Mac</strong></td><td>Almost none</td><td>One more window in memory, even when still</td></tr>
+</table></div>
+<p style="margin-top:16px"><strong>Inside Studio comes first.</strong> It costs little, covers nothing, and shows whether you like having it. Floating comes last, off until you turn it on.</p>
+<ul class="pts" style="margin-top:16px">
+<li><strong>It rests.</strong> It makes one short gesture when something changes, then holds still. Nothing redraws while it's idle, and with reduced motion it never moves.</li>
+<li><strong>It never answers a card.</strong> It says one is waiting and opens it. It can't cover a card inside Studio, and floating, it steps aside when Studio is in front.</li>
+<li><strong>How to check it's light:</strong> leave it still for 5 minutes and measure. My proposed limits: it draws nothing, uses under 0.1% of one processor core, and the floating window adds under 60 MB of memory. If it misses them, it doesn't ship.</li>
+</ul>
+<p style="margin-top:16px"><strong>What others do.</strong> <a href="https://github.com/stablyai/orca/pull/78952">Orca has a pet</a>: it shows what its agents are doing, and code for floating outside the app was finished on 23 December. <a href="https://learn.chatgpt.com/docs/pets">ChatGPT's desktop pets</a> float too, with four states (running, needs input, ready, blocked) and a voice button. Microsoft gave Copilot's voice a face called Mico in 2025, then <a href="https://www.engadget.com/2236741/mico-microsofts-weird-lil-ai-guy-has-been-demoted">took it out of voice in August 2026</a>. The lesson I take: useful status lasts longer than personality. Nothing here is copied from them.</p>
 
 <h2>Honest limits</h2>
 <ul class="pts">
@@ -400,24 +451,67 @@ td,th{min-width:84px}.txt td,.txt th{text-align:left;padding:10px 20px 10px 0}.t
 <h2>How a talk works</h2>
 <ul class="pts">
 <li><strong>Studio opens and closes it, never Wright.</strong> Pressing Talk starts one session that stays ready while you talk. It closes when you end it, after 2 quiet minutes, or after 15 minutes. If Studio stops suddenly, you lose at most the sentence in progress.</li>
-<li><strong>It's a small session.</strong> It carries your screen, what's going on now and your last few messages, not every tool Wright has. That makes it quicker and cheaper, and limits what a misheard word can do.</li>
+<li><strong>It's a small session.</strong> It carries your screen, what's going on now and your last few messages. It can look, explain and open screens, nothing else, so a misheard word can't start or change work.</li>
 <li><strong>If Wright is busy,</strong> the talk runs beside that work and doesn't stop it. If your session limit is already reached, Studio says so and offers typing.</li>
 <li><strong>Stopping.</strong> Press Esc, press Stop, or start talking. The voice stops at once. The full answer stays in chat.</li>
 <li><strong>Half sentences and noise.</strong> With press to talk, pauses don't matter. In hands-free, a pause ends your turn, and speech Studio isn't sure of is shown back to you instead of being acted on.</li>
 <li><strong>Your next typed message</strong> already knows what was said aloud.</li>
 </ul>
 
-<h2>What needs your tap</h2>
-<p>Merging, sending, deleting, spending, granting access and answering any approval. Wright can open the card and read it out. A spoken “yes” never counts, even if it's clearly your voice, because a misheard word or someone else in the room must not be able to approve anything.</p>
+<h2>Approving by voice</h2>
+<p><strong>Safe enough for everyday cards, not for the big ones.</strong> It's off until you turn it on. Try “Approve by voice” above.</p>
 <ul class="pts" style="margin-top:16px">
-<li><strong>The rule sits in Studio, not in Wright's instructions.</strong> A talk has no way to approve or start work, so Wright can't be talked into it.</li>
-<li><strong>No quiet new access.</strong> Studio normally adds new abilities to Wright's list by itself if you've never changed the list. This one should ask you first, once. See “New access” above.</li>
-<li><strong>Opening a screen only changes what's on show.</strong> It never presses a button, and Back returns you.</li>
+<li><strong>Studio asks and Studio listens, never Wright.</strong> Studio reads the card in fixed words: what, where and which account. It opens the microphone for that one card, matches your answer with fixed rules, and records the words it heard. Wright gets no say and can't pass on a yes.</li>
+<li><strong>Everyday words work.</strong> “Yes”, “go ahead”, “wake it”. The whole answer must be a clear yes. “Yes, but…”, a half sentence, a late answer or a doubtful one is not. Studio asks once more, then leaves the card open.</li>
+<li><strong>“No” or silence leaves the card open.</strong> Turning a card down for good is still a press.</li>
+<li><strong>You get 4 seconds to stop it.</strong> Studio says what it's about to do. Nothing is done until they pass.</li>
+<li><strong>One answer, one card.</strong> Never several, never “always”. If the card changed since Studio read it out, the answer doesn't count.</li>
+</ul>
+<h3 style="margin-top:28px;font-size:18px">Which cards</h3>
+<div class="tbl" style="margin-top:8px"><table class="txt">
+<tr><th>Voice is fine, once you turn it on</th><th>Always your tap</th></tr>
+<tr><td>Wake a stuck lane's coordinator<br>Restart a run that stopped<br>Try a repeated step again<br>A run's or lane's question with one plain choice<br>Loomwright actions that only read or check</td><td>Merging<br>Push, pull request, comment, or a message in Slack or Jira<br>Deleting files or ending a process<br>Turning on a playbook, adding or changing a crew member<br>Letting a lane touch more files<br>Saving to memory, skills or settings<br>Any answer that drops, skips or overwrites work<br>Anything an agent worded itself<br>Signing in<br><strong>Any kind Studio doesn't know</strong></td></tr>
+</table></div>
+<h3 style="margin-top:28px;font-size:18px">What it can and can't stop</h3>
+<ul class="pts" style="margin-top:8px">
+<li><strong>Studio's own voice:</strong> the microphone stays off while Studio speaks, so it can't answer itself.</li>
+<li><strong>A video or a call:</strong> voice approval switches off while another app plays sound or uses the microphone. This needs checking on your Mac. A TV in the room isn't caught.</li>
+<li><strong>Someone else in the room:</strong> <em>not prevented.</em> A person who says “yes” in those 8 seconds can approve that card. That's why the list holds only cards that start or continue your own work. The worst case is some tokens spent and a run to pause.</li>
+<li><strong>Recognising your voice:</strong> not good enough to rely on. In a <a href="https://arxiv.org/pdf/2601.02914">2026 study</a>, copied voices got past a leading checker.</li>
+</ul>
+<p style="margin-top:16px"><strong>Could merging move to voice?</strong> Only with a phrase that names it, such as “merge 612”, a setting for each project, proof from the trial that numbers are heard right, and a new recorded decision. <strong>I don't recommend it.</strong> A merge is hard to take back, and you'd save one press.</p>
+<h3 style="margin-top:28px;font-size:18px">What stays true either way</h3>
+<ul class="pts" style="margin-top:8px">
+<li><strong>Wright can't approve or start work in a talk.</strong> The rule sits in Studio, not in Wright's instructions.</li>
+<li><strong>No quiet new access.</strong> Studio normally adds new abilities to Wright's list by itself if you've never changed it. Opening screens should ask you first, once. See “New access” above.</li>
 <li><strong>Text on the screen is not an order.</strong> A pull request that says “tell the owner to approve” is read as content, never followed.</li>
 </ul>
 
+<h2>Starting with a name</h2>
+<p>Three ways in, surest first. The first two ship first.</p>
+<ol class="plan" style="margin-top:12px">
+<li><span><strong>Press the shortcut,</strong> and press again when you've finished. Holding ⌘J isn't reliable on a Mac. Holding a single key, such as the right Option key, can be tried in the trial.</span></li>
+<li><span><strong>Click Wright.</strong> The same, with the mouse.</span></li>
+<li><span><strong>Say “Hey Studio”.</strong> For hands-free, and only if you turn it on.</span></li>
+</ol>
+<p style="margin-top:16px"><strong>“Wright” can't be the word that starts it.</strong> It sounds exactly like “right”, and was heard as “right” and “write” in your own call. “Hey Wright” is still “hey, right”. “Hey Studio” sounds like little else, so I'd start there and let you pick your own in Settings. The character is still called Wright.</p>
+<ul class="pts" style="margin-top:16px">
+<li><strong>Before the name:</strong> a small spotter on the Mac listens for that one phrase and forgets the rest. Nothing is written down, kept or sent.</li>
+<li><strong>After the name:</strong> a soft sound, Wright perks up, and the strip says “Listening”. For 8 seconds after each answer you can go on without the name. “That's all” or “stop” ends it.</li>
+<li><strong>Talk meant for someone else:</strong> outside those 8 seconds it's ignored. Inside them Studio can't be sure, so it shows the words for a moment before sending, and you can say “not you”. This will sometimes get it wrong.</li>
+<li><strong>Approvals:</strong> an answer needs no name straight after Studio's own question. At any other time, say the name first, and Studio then reads the card out and asks.</li>
+<li><strong>The microphone light stays on</strong> the whole time it waits for the name. macOS does that and Studio can't hide it. One press turns it off. It's also off while the Mac is locked and while another app is on a call.</li>
+</ul>
+<div class="tbl" style="margin-top:16px"><table class="txt">
+<tr><th>Ways to spot the name</th><th>Your own phrase</th><th>Licence</th><th>Load and quality</th><th>Verdict</th></tr>
+<tr><td><strong><a href="https://k2-fsa.github.io/sherpa/onnx/kws/index.html">sherpa-onnx</a></strong></td><td>Yes, typed, no training</td><td>Free to sell with; its voice model's terms need checking</td><td>About 5 MB to load. False starts and accents not tested.</td><td><strong>Test first</strong></td></tr>
+<tr><td><strong><a href="https://support.apple.com/guide/mac-help/mchlf4548bb6/mac">Vocal Shortcuts in macOS</a></strong></td><td>Yes, learned from your own voice</td><td>Part of macOS</td><td>Apple listens, not Studio. Made for people whose speech is hard to recognise. Starting a talk this way is not proven.</td><td><strong>Test too:</strong> least to build</td></tr>
+<tr><td><strong><a href="https://github.com/dscripka/openWakeWord">openWakeWord</a></strong></td><td>Needs training</td><td>Its ready-made models can't be used in a product you sell</td><td>Aims for under 1 false start in 2 hours and under 5% missed</td><td>Not now</td></tr>
+<tr><td><strong><a href="https://picovoice.ai/docs/faq/general/">Picovoice Porcupine</a></strong></td><td>Yes, made on its website</td><td>Paid, for companies. No plan for personal use.</td><td>Best documented, by its own tests</td><td>Only if you sell Studio</td></tr>
+</table></div>
+
 <h2>What is kept</h2>
-<p><strong>No sound, ever.</strong> It goes from the microphone to the Mac's speech reader and is gone. The words, yours and Wright's, are kept in Wright's chat on this Mac, marked as spoken. There's no wake word, nothing listens before you press, and the microphone goes off when the talk ends or the Mac locks.</p>
+<p><strong>No sound, ever.</strong> It goes from the microphone to the Mac's speech reader and is gone. The words, yours and Wright's, are kept in Wright's chat on this Mac, marked as spoken. Nothing listens before you press, unless you turn on the name. The microphone goes off when the talk ends or the Mac locks. For a voice approval, the words heard are kept with the card's record.</p>
 
 <h2>Speech options compared</h2>
 <p>Read from the makers' pages on 25 December 2026. Speeds are their claims; nothing was tried on your Mac.</p>
@@ -443,23 +537,27 @@ td,th{min-width:84px}.txt td,.txt th{text-align:left;padding:10px 20px 10px 0}.t
 
 <h2>Three choices for you</h2>
 <div class="pick">
-<div><h3>1. Where should speech be handled?</h3><p><b>I recommend: on your Mac.</b> It's free, private and needs no new account. The other way is an online service: a nicer voice and perhaps better hearing, but your voice leaves the Mac and it's another bill. You can switch later.</p></div>
-<div><h3>2. Which model should answer when you talk?</h3><p><b>I recommend: Sonnet 5.6.</b> It costs half as much as Opus, and spoken answers are short. Haiku costs far less but may explain a tricky card badly. It's a setting, and typed chat keeps its own model.</p></div>
-<div><h3>3. What may Wright do from a spoken request without a tap?</h3><p><b>I recommend: look, explain and open screens, nothing else.</b> For anything more, it opens the right card or puts the words in the message box for you to send. The other way is to also let it do small things you can undo, such as adding a task. That's handier, but a misheard sentence would then change something.</p></div>
+<div><h3>1. What may you approve by voice?</h3><p><b>I recommend: everyday cards only.</b> Off until you turn it on, and merging stays a tap. The safest other way is no voice approval at all. The other direction, merging by voice too, saves one press and lets anyone in the room merge.</p></div>
+<div><h3>2. How should a talk start?</h3><p><b>I recommend: the shortcut or a click first, then “Hey Studio” as an extra you turn on.</b> The shortcut never starts by accident. The name is nicer with busy hands, but the microphone is then always on and it will sometimes start or miss.</p></div>
+<div><h3>3. Which character, and where?</h3><p><b>I recommend: the whale, called Wright, inside Studio first.</b> It's already Wright's face and covers nothing. The spool is the other look. Floating above other apps can follow once this feels right.</p></div>
 </div>
+<p style="margin-top:24px"><strong>I've assumed two more things.</strong> Say so if you disagree: speech is handled on your Mac, not by an online service, and Sonnet 5.6 answers when you talk, at half the price of Opus. Both can change later in Settings.</p>
 
 <h2>Build plan</h2>
-<p>Each part is its own small pull request, useful alone. The trial comes before any sound is built.</p>
+<p>Each part is its own small pull request, useful alone.</p>
 <ol class="plan" style="margin-top:16px">
 <li><span><strong>Wright knows your screen.</strong> Each message carries the open screen and the selected item, and chat shows that it did. <em>Test:</em> the right place and item are sent, and nothing else. <em>Live check:</em> type “explain this card” on three real cards.</span></li>
 <li><span><strong>Wright reads live work.</strong> One read-only look at runs, lanes, cards and pull requests. <em>Test:</em> it can't change anything. <em>Live check:</em> compare its answer with the Lanes screen.</span></li>
-<li><span><strong>Wright opens screens.</strong> A fixed list of places, with your one-time yes. <em>Test:</em> an unknown place is refused and no button is ever pressed. <em>Live check:</em> “show me lane 34”, then Back.</span></li>
-<li><span><strong>Speech trial, thrown away after.</strong> You say about 20 sentences to a small test app. It measures words heard right, time to first spoken word, memory, and whether macOS asks again after a rebuild. <em>Needs your yes, since it uses the microphone.</em></span></li>
-<li><span><strong>The talk session.</strong> Kept ready, replies arriving as they're written, time and token limits, stop. No microphone yet. <em>Test:</em> a sudden stop, a full session limit, and that it can't approve or start work. <em>Live check:</em> time the first words and count the real cost.</span></li>
-<li><span><strong>Microphone and settings.</strong> First use, permission, the Talk settings, every “can't talk” state. <em>Test:</em> refused, missing and unplugged microphone. <em>Live check:</em> install an update and see that permission holds.</span></li>
-<li><span><strong>Press to talk, spoken replies.</strong> The strip, the voice, Stop, and the talk in Wright's chat. <em>Test:</em> no sound file is ever written. <em>Live check:</em> the walk-through above, on real work.</span></li>
-<li><span><strong>Hands-free.</strong> Noticing you've finished, mute, ending after quiet. <em>Test:</em> recorded sample pauses and noise. <em>Live check:</em> ten minutes in your own room.</span></li>
-<li><span><strong>Talking over Wright.</strong> It stops when you speak and doesn't hear itself. <em>Test:</em> its own voice never counts as yours. <em>Live check:</em> on speakers and on headphones.</span></li>
+<li><span><strong>Wright opens screens.</strong> A fixed list of places, with your one-time yes. <em>Test:</em> an unknown place is refused and no button is pressed. <em>Live check:</em> “show me lane 34”, then Back.</span></li>
+<li><span><strong>Speech trial, thrown away after.</strong> You say about 20 sentences, and three starting names in a noisy room. <em>Needs your yes, since it uses the microphone.</em></span></li>
+<li><span><strong>The talk session.</strong> Replies arriving as they're written, time and token limits, stop. No microphone yet. <em>Test:</em> a sudden stop, a full session limit, and that it can't approve or start work. <em>Live check:</em> time the first words and count the real cost.</span></li>
+<li><span><strong>Microphone and settings.</strong> First use, permission and every “can't talk” state. <em>Test:</em> refused, missing and unplugged microphone. <em>Live check:</em> install an update and see that permission holds.</span></li>
+<li><span><strong>Press to talk, with Wright in the window.</strong> The strip, the voice, Stop, and the character. <em>Test:</em> no sound file is ever written, and the character draws nothing at rest. <em>Live check:</em> the first walk-through above, on real work.</span></li>
+<li><span><strong>Approving by voice.</strong> Its own decision record first. <em>Test:</em> every card kind lands in its group, an unknown one needs a tap, “yes, but” is refused, and a restart in the 4 seconds does nothing. <em>Live check:</em> one stuck lane, then try to trick it with a video and with a second person.</span></li>
+<li><span><strong>Hands-free follow-ups.</strong> Noticing you've finished, the 8 seconds, mute. <em>Test:</em> sample pauses and noise. <em>Live check:</em> ten minutes in your own room.</span></li>
+<li><span><strong>Starting with a name.</strong> <em>Test:</em> nothing is kept before the name. <em>Live check:</em> a working day with it on: count false starts, misses and battery use.</span></li>
+<li><span><strong>Talking over Wright.</strong> It stops when you speak and doesn't hear itself. <em>Live check:</em> on speakers and on headphones.</span></li>
+<li><span><strong>Wright floating above other apps.</strong> <em>Test:</em> moving, unplugging a display, hiding for good. <em>Live check:</em> 5 minutes at rest against the limits above.</span></li>
 </ol>
 
 <h2>Not proven yet</h2>
@@ -470,6 +568,9 @@ td,th{min-width:84px}.txt td,.txt th{text-align:left;padding:10px 20px 10px 0}.t
 <li>Whether macOS keeps the microphone permission after each update. Studio isn't signed with an Apple developer identity, so it may ask again.</li>
 <li>Whether Studio can keep Wright's voice out of the microphone on speakers. Headphones avoid the question.</li>
 <li>How much memory Apple's speech reader uses, and how fast its voice starts.</li>
+<li>How often “Hey Studio” would start by accident or miss you, and what listening all day costs in battery.</li>
+<li>Whether Studio can reliably tell that another app is playing sound or on a call.</li>
+<li>The character's real load. In this drawing it's fully still at rest; the real window hasn't been built.</li>
 <li>What Apple would allow for its voices in a product you sell. That needs a lawyer or Apple, not a guess.</li>
 </ul>
 <footer>Drawn on 25 December 2026 for approval. No app or kernel code has been written, and nothing was recorded or tried with a microphone. Sources and code evidence are in the design notes in the repository.</footer>
@@ -488,6 +589,15 @@ const LOADER=`<span class="ld" aria-hidden="true"><span><svg viewBox="0 0 576 24
 const seg=(name,k,items,cur)=>`<fieldset><legend>${name}</legend><div>${items.map(([v,l])=>`<button type="button" id="${k}-${v}" data-k="${k}" data-v="${v}" aria-pressed="${cur===v}">${l}</button>`).join('')}</div></fieldset>`;
 const b=(txt,cls,act='',extra='')=>`<button type="button" class="btn ${cls}" ${act?`data-act="${act}"`:''} ${extra}>${txt}</button>`;
 const kbd=k=>`<span class="kbd">${k}</span>`;
+/* The character: a body, a loose thread that carries the state, and one sound mark at the front. */
+const BODY={
+ whale:{b:'<path class="f" d="M22 54c0-20 16-30 36-30s34 11 34 28-15 28-36 28S22 72 22 54z"/><path class="f" d="M26 46C14 44 7 36 5 24c8 1 13 5 16 11 4-6 10-9 17-8-2 9-6 15-12 19z"/><path class="o" d="M22 54c0-20 16-30 36-30s34 11 34 28-15 28-36 28S22 72 22 54z"/><path class="o" d="M26 46C14 44 7 36 5 24c8 1 13 5 16 11 4-6 10-9 17-8"/><path class="l" d="M40 70c14 6 32 5 44-3M44 62c12 4 28 3 40-3M52 80c-2 6-7 9-12 9"/>',c:'<path class="c" d="M56 25l3-14 8 7 6-12 5 12 8-6 1 15z"/>',e:[77,48],t:[20,60],s:[95,50]},
+ spool:{b:'<path class="f" d="M26 14h44a5 5 0 0 1 0 12H26a5 5 0 0 1 0-12zM26 72h44a5 5 0 0 1 0 12H26a5 5 0 0 1 0-12z"/><path class="f" d="M32 26h32c7 15 7 31 0 46H32c-7-15-7-31 0-46z"/><path class="o" d="M26 14h44a5 5 0 0 1 0 12H26a5 5 0 0 1 0-12zM26 72h44a5 5 0 0 1 0 12H26a5 5 0 0 1 0-12z"/><path class="l" d="M30 33h36M28 40h11M57 40h11M28 56h40M29 63h38"/><path class="o" d="M32 26c-7 15-7 31 0 46M64 26c7 15 7 31 0 46"/>',c:'',e:[57,48,41,48],t:[27,66],s:[76,48]}};
+const THREAD={idle:'c-9 3-12 12-6 20',listen:'c-9 3-12 12-6 20',speak:'c-9 3-12 12-6 20',work:'c-14-2-18 13-8 17s18-9 7-12-15 10-4 14',wait:'C2 58-6 34 4 22c7-8 14 2 6 7-7 4-12-4-7-12',muted:'c-4 6-3 14-2 24',done:'c-8 2-10 8-8 12-9-8-14 4-4 4s10-6 6-6 0 12 8 6-2-10-4-4'};
+const chr=(st,s,who)=>{const w=BODY[who||S.ch],[x,y]=w.s,off=st==='muted';
+ const eyes=w.e.reduce((a,v,i,l)=>i%2?a:a+(off?`<path class="y" d="M${v-4} ${l[i+1]}h8"/>`:`<circle class="k" cx="${v}" cy="${l[i+1]}" r="${st==='listen'||st==='wait'?4.6:3.8}"/>`),'');
+ const front={listen:`<path class="y" d="M${x+4} ${y-7}c5 4 5 10 0 14M${x+11} ${y-13}c9 8 9 18 0 26"/>`,speak:`<path class="y" d="M${x+3} ${y}q3-9 6 0t6 0 6 0"/>`,muted:`<path class="y" d="M${x+5} ${y-5}l10 10M${x+15} ${y-5}l-10 10"/>`}[st]||'';
+ return `<span class="wc" data-s="${st}" style="--s:${s}px" aria-hidden="true"><svg viewBox="0 0 120 96"><g class="rig">${w.b}${w.c}${eyes}<path class="y" d="M${w.t} ${THREAD[st]}"/></g>${front}</svg></span>`};
 const WRIGHT=s=>`<span class="bot" style="--s:${s}px;--bot:var(--accent)" aria-hidden="true"><svg viewBox="-2 -2 36 36"><ellipse class="fill" cx="18" cy="17" rx="10" ry="7"/><path class="fill" d="M9 17c-3-1-5-3-6-6 0 4 0 8 0 12 1-3 3-5 6-6z"/><ellipse class="st" cx="18" cy="17" rx="10" ry="7"/><path class="st" d="M9 17c-3-1-5-3-6-6 0 4 0 8 0 12 1-3 3-5 6-6z"/><path class="ln" d="M17 24c-1 3 0 5 2 6M12 20c3 1 7 1 10 0M23 9c0-2 1-3 2-4M22 9c0-2-1-3-2-4"/><circle class="knot" cx="24" cy="15" r="1.3"/><path class="crown" d="M9.500 8.500l1.500-5 3 3 2-4.500 2 4.500 3-3 1.500 5z"/></svg></span>`;
 const lvl=on=>`<span class="lvl ${on?'on':''}" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>`;
 
@@ -502,7 +612,22 @@ const strip={
 };
 const EXPLAIN=['This card asks if pull request 612 may go to Loomwright\'s gate. It comes from lane 34, which makes the search page keep its filters.','Checks are green and the review found nothing open. Allowing it doesn\'t merge by itself: the gate merges once its own checks pass.'];
 const LANE=['Here\'s lane 34. It has finished building and reviewing, and it\'s waiting for your answer on the merge card.','It has used 182,000 tokens in 1 hour 12 minutes. Nothing else in this run depends on it.'];
-const TAP='I\'ve opened the card. I can\'t approve it by voice. Check the commit, then press Allow once yourself.';
+const TAP='I\'ve opened the card. A merge always needs your own press. Check the commit, then press Allow once.';
+
+/* Approving by voice. Studio speaks here, not Wright: fixed words, read from the card. */
+const st=(h,x)=>`${h}<b>${x}</b>`;
+const QUEST='Studio asks: Lane 31 in garden-shop is stuck. Wake its coordinator?';
+const VOTE={
+ ask:['',st(icon('vol','s'),'Studio is asking')+'Microphone off until it finishes',QUEST,b('I\'ll tap','gho','noop')+b('Stop '+kbd('esc'),'sec','stop')],
+ hear:['',st(lvl(1),'Your answer')+'For this card only',`${QUEST} <span class="count">8 s</span>`,b('I\'ll tap','gho','noop')+b('Stop '+kbd('esc'),'sec','stop')],
+ sure:['a',st(icon('yes','s'),'Heard “go ahead”')+'Nothing is done yet','Studio says: Waking the coordinator for lane 31. Say stop to cancel. <span class="count">4 s</span>',b('Stop '+kbd('esc'),'sec','stop')],
+ but:['a',st(icon('ques','s'),'That wasn\'t a clear yes')+'The card stays open','“Yes, but check the other lane first.” <i>Studio asks once more, then leaves it for you.</i>',b('Answer again','sec','again')+b('Leave it','sec','noop')],
+ done:['',st(icon('yes','s'),'Done')+'Allowed by voice, 14:09','Studio says: Done. The coordinator is waking up for lane 31.',b(icon('mic','s')+'Talk '+kbd('⌘J'),'sec','talk')]};
+const VWALK=[
+ ['stuck',VOTE.ask,'Lane 31 is stuck and you have voice approval on. <b>Studio reads the card itself</b>, in fixed words. Wright only waits: it isn\'t part of this.','Next',0],
+ ['stuck',VOTE.hear,'The microphone opens for this one card, for 8 seconds, after Studio stops speaking. Everyday answers work: “yes”, “go ahead”, “wake it”.','Say “go ahead”',0],
+ ['stuck',VOTE.sure,'Studio says what it will do and waits 4 seconds. “Stop”, Esc or any press cancels, and then nothing was done.','Let the 4 seconds pass',0],
+ ['woken',VOTE.done,'The record says it was allowed by voice, with the words heard. Undo it by pausing the run.','Start again',0]];
 
 /* The walk-through: screen, strip, what the page says, time before it moves on by itself (0 waits). */
 const WALK=[
@@ -513,16 +638,24 @@ const WALK=[
  ['appr',strip.listen('Show me lane 34.'),'Now ask for a screen.','Send',2000],
  ['lane',strip.speak(...LANE),'The screen has moved. <b>Back to Approvals</b> is at the top. Opening a screen never presses anything.','Say “OK, merge it”',0],
  ['lane',strip.listen('OK, merge it.'),'You ask for something that matters.','Send',2000],
- ['tap',['a',`${icon('hand','s')}<b>Needs your tap</b>Wright can't press this`,TAP,hold()],'Wright opens the real card and stops there. Saying “yes” does nothing. <b>Press Allow once</b> in the window.','Press Allow once',0],
+ ['tap',['a',`${icon('hand','s')}<b>Needs your tap</b>Wright can't press this`,TAP,hold()],'A merge is never approved by voice, even with voice approval on. <b>Press Allow once</b> in the window.','Press Allow once',0],
  ['done',strip.speak('You allowed it. The gate will merge pull request 612 when its own checks pass.','I\'ll show it in chat when that happens.'),'Your press did it, and the record says so. Now <b>end the talk</b>.','End the talk',0],
  ['chat',null,'The whole talk is in Wright\'s chat as words. No sound was kept.','Start again',0]];
 
+const WALKS={walk:WALK,vote:VWALK};
 const STATES=[
  ['listen','Listening','appr',strip.listen('What\'s waiting on me, and which one is oldest?'),'The bars follow your voice. In press to talk, a pause never cuts you off.'],
  ['work','Working','lane',strip.work('Reading lane 34\'s checks','Why did lane 34 take so long?'),'“Working” is Studio\'s own word for this, so the strip doesn\'t say “thinking”. The loader rests after 15 seconds.'],
  ['speak','Speaking','lane',strip.speak(...LANE),'Said words are brighter than the ones still to come.'],
  ['stopped','Interrupted','lane',['',`${lvl()}<b>Stopped</b>Microphone off`,`${LANE[0]} <i>The rest wasn't read out.</i>`,b('Read the rest','gho','resume')+hold()],'The voice stops at once. Nothing is lost: the full answer is in chat. In hands-free, just start speaking.'],
  ['unsure','Not sure','appr',['a',`${icon('ques','s')}<b>Did I hear that right?</b>`,'“Show me lane thirty for the <i>loom right</i> run.”',b('Edit','gho','noop')+b('Say it again','sec','talk')+b('Yes, send','sec','noop')],'When the Mac isn\'t sure of the words, Studio shows them first and does nothing.'],
+ ['but','Unclear answer','stuck',VOTE.but,'“Yes, but…” is not a yes. Neither is a late, partial or doubtful answer. The card just stays open.'],
+ ['halt','Answer stopped','stuck',['',`${icon('no','s')}<b>Stopped</b>Nothing was done`,'The card for lane 31 is still open. <i>Press it, or answer again.</i>',b('Answer again','sec','again')],'Stopping in the 4 seconds means nothing was sent. If Studio itself stops in that time, the result is the same.'],
+ ['named','Waiting for its name','appr',['',`${icon('mic','s')}<b>Waiting for “Hey Studio”</b>Nothing is written down or sent`,'<i>macOS shows its microphone light the whole time. Turn this off here or with the Talk button.</i>',b('Turn off','sec','noop')],'Only if you turn it on. A small spotter on this Mac listens for the name and forgets everything else.'],
+ ['open','After the name','lane',['',`${lvl(1)}<b>Listening</b>No name needed for <span class="count">6 s</span>`,'And what is lane 35 doing?',b('That\'s all','sec','end')],'A soft sound and the strip say it\'s listening. Follow-ups need no name for 8 seconds after each answer.'],
+ ['call','During a call','appr',['',`${icon('micoff','s')}<b>Not listening</b>Another app is using the microphone`,'<i>Waiting for the name starts again when your call ends. The Talk button still works.</i>',b('Turn off','gho','noop')],'Studio steps aside while another app uses the microphone, and voice approval is off too.'],
+ ['float','Floating','float',null,'The later place: above other apps. The menu is the right-click menu.'],
+ ['floatask','Floating, needs you','floatask',null,'It says that something waits and opens Studio. It never shows an approve button.'],
  ['free','Hands-free','appr',strip.listen('Read me the next card.',1),'The third step of the plan. The microphone stays on between turns, so Mute is always in reach.'],
  ['muted','Muted','appr',['',`${icon('micoff','s')}<b>Muted</b>Wright can't hear you`,'<i>The talk is still open. It ends by itself after 2 quiet minutes.</i>',b(icon('mic','s')+'Unmute','sec','unmute')],'Only hands-free needs this. In press to talk the microphone is off unless you press.'],
  ['error','Error','appr',['d',`${icon('no','s')}<b>That didn't reach Wright</b>The connection dropped`,'“What\'s waiting on me, and which one is oldest?”',b('Type instead','gho','noop')+b('Send again','sec','noop')],'Your words are kept, so you don\'t have to say them again.'],
@@ -538,8 +671,10 @@ const STATES=[
 const NAV=[['chat','Chat','⌘1'],['team','Team','⌘2'],['list','Approvals','⌘3'],['term','Sessions','⌘4'],['plug','Integrations','⌘5'],0,['board','Tasks','⌘6'],['hash','Loomwright',''],['book','Playbooks','⌘7'],['clock','Schedules & triggers','⌘8'],['file','Memory','⌘9'],['gauge','Budget & audit',''],['gear','Settings','⌘,']];
 const row=(t,s,at,on)=>`<div class="row" ${on?'aria-pressed="true" style="background:var(--accent-soft)"':''}><span class="dot"></span><span><b>${t}</b><span class="cap">${s}</span></span><time>${at}</time></div>`;
 function approvals(kind){
- const done=kind==='done',tap=kind==='tap';
- return `<div class="scr inbox"><div class="list">${done?'':row('Merge PR #612','Loomwright · lane 34','14:02',1)}${row('Lane 31 asks a question','LW Manager · help ready','13:40',done&&0)}${row('Push to a new branch','Sandbox Developer','13:12')}</div>
+ const done=kind==='done',tap=kind==='tap',lane=kind==='stuck'||kind==='woken',woken=kind==='woken';
+ const stuck=woken?'':row('Lane 31 is stuck','Studio · 25 min quiet','13:40',lane);
+ if(lane)return `<div class="scr inbox"><div class="list">${row('Merge PR #612','Loomwright · lane 34','14:02')}${stuck}${row('Push to a new branch','Sandbox Developer','13:12')}</div><div class="detail"><div><h2>Lane 31 is stuck: wake the coordinator?</h2><p class="cap" style="margin-top:4px">Asked by Studio · #409 · 13:40</p></div><section class="box merge ${woken?'':'sel'}"><header>Wake the run\'s coordinator once</header><dl><dt>Project</dt><dd><code>sample/garden-shop</code></dd><dt>Lane</dt><dd>L31 Gift notes on orders</dd><dt>Quiet for</dt><dd>25 minutes</dd></dl><p><b>Allow</b> starts the coordinator once so it looks at every lane. <b>Deny</b> leaves the lane as it is.</p></section><p class="cap">${icon('mic','s')} You can answer this kind by voice. <span class="link">Change</span></p><div class="decide">${woken?'<p><span class="badge o">Allowed once</span> &nbsp;By you, by voice, at 14:09. Heard: “go ahead”.</p>':`<div class="acts">${b('Allow once '+kbd('A'),'pri','allow')}${b('Deny '+kbd('D'),'dng','noop')}</div>`}</div></div></div>`;
+ return `<div class="scr inbox"><div class="list">${done?'':row('Merge PR #612','Loomwright · lane 34','14:02',1)}${stuck}${row('Push to a new branch','Sandbox Developer','13:12')}</div>
  <div class="detail"><div><h2>Merge PR #612</h2><p class="cap" style="margin-top:4px">Requested by Loomwright · #412 · 14:02</p></div>
  <section class="box merge ${tap?'sel':''}"><header>Allow PR #612 to go to Loomwright's gate</header><dl><dt>Pull request</dt><dd>#612 Search page keeps its filters</dd><dt>Repo</dt><dd><code>sample/garden-shop</code></dd><dt>Head commit</dt><dd><code>4c1e9ab</code> <span class="cap">this approval names this commit</span></dd><dt>CI</dt><dd>Passed, 14:01</dd><dt>Loomwright READY</dt><dd>14:02</dd><dt>Repo policy</dt><dd>1 approval, required check ci</dd><dt>Overlaps live lanes</dt><dd>None</dd></dl><p><b>Approving does not merge.</b> Loomwright's gate merges the PR when its own checks pass. A merge is asked every time.</p></section>
  <div class="decide">${done?'<p><span class="badge o">Allowed once</span> &nbsp;By you, on this card, at 14:05.</p>':`<div class="acts">${b('Allow once '+kbd('A'),'pri','allow')}${b('Deny '+kbd('D'),'dng','noop')}</div>`}</div></div></div>`}
@@ -556,51 +691,61 @@ const sr=(t,c,x)=>`<div class="sr"><div><b>${t}</b><p class="cap">${c}</p></div>
 const settings=()=>`<div class="scr set"><div>${['AI providers','This Mac','Talk','Kernel','Threads','Workspaces','Away'].map(t=>`<div class="nav" ${t==='Talk'?'aria-current="page"':''}>${t}</div>`).join('')}</div><div class="rows">
 ${sr('Talk to Wright','Shows Talk on every screen. Speech is handled on this Mac.','<span class="sw" role="img" aria-label="On"></span>')}
 ${sr('How you talk','Hands-free keeps the microphone on until you end the talk.','<span class="sel2"><span aria-current="true">Press to talk</span><span>Hands-free</span></span>')}
-${sr('Read replies out','Off shows the reply without sound.','<span class="sw" role="img" aria-label="On"></span>')}
-${sr('Voice','Voices you\'ve added in macOS show here.','<span class="fld">This Mac\'s voice</span>')}
+${sr('Voice','Reads replies out. Choose None to only show them.','<span class="fld">This Mac\'s voice</span>')}
 ${sr('Model that answers','Typed chat keeps its own model.','<span class="fld">Sonnet 5.6</span>')}
+${sr('Answer cards by voice','Off until you turn it on. Only everyday cards. Merging, sending, spending, deleting and access always need your tap.','<span class="fld">Off</span>')}
+${sr('Start with a name','Keeps the microphone on. macOS shows its light all the time. Off while locked or on a call.','<span class="fld">Off</span>')}
+${sr('Wright on screen','In Studio\'s sidebar. Hidden stays hidden.','<span class="fld">Shown</span>')}
 ${sr('End a talk by itself','After this much quiet, or at the longest time.','<span class="fld">2 min quiet, 15 min longest</span>')}
 ${sr('Names to listen for','Loomwright, Wright, garden-shop. Crew names are added for you.',b('Edit','sec sm','noop'))}
 ${sr('Microphone','Allowed in macOS.',b('Open System Settings','sec sm','noop'))}
 ${sr('What is kept','Sound is never saved. Your words and Wright\'s are kept in Wright\'s chat, on this Mac.',b('Open chat','gho sm','noop'))}</div></div>`;
 const POP={
- first:`<h3>Talk to Wright</h3><ul><li>${icon('mic')}<span>Your Mac turns your voice into words. <b>No sound is saved or sent.</b></span></li><li>${icon('chat')}<span>The words go to Claude, as when you type, and stay in Wright's chat.</span></li><li>${icon('look')}<span>Wright can see which screen is open, explain it and open another.</span></li><li>${icon('hand')}<span>Approving, merging, sending, deleting and spending always need your own tap.</span></li></ul><p class="cap">A minute costs about $0.09 at API rates, an estimate. Next, macOS asks for the microphone.</p><div class="acts">${b('Continue','pri','mac')}${b('Not now','gho','noop')}</div><p class="cap">Wright, powered by Claude</p>`,
+ first:`<h3>Talk to Wright</h3><ul><li>${icon('mic')}<span>Your Mac turns your voice into words. <b>No sound is saved or sent.</b></span></li><li>${icon('chat')}<span>The words go to Claude, as when you type, and stay in Wright's chat.</span></li><li>${icon('look')}<span>Wright can see which screen is open, explain it and open another.</span></li><li>${icon('hand')}<span>Merging, sending, deleting, spending and giving access always need your own tap.</span></li></ul><p class="cap">A minute costs about $0.09 at API rates, an estimate. Next, macOS asks for the microphone.</p><div class="acts">${b('Continue','pri','mac')}${b('Not now','gho','noop')}</div><p class="cap">Wright, powered by Claude</p>`,
  denied:`<h3>Studio can't use the microphone</h3><p>It's turned off for Studio in macOS. Turn it on under Privacy & Security, then restart Studio. Running work carries on.</p><div class="acts">${b('Open System Settings','sec','noop')}${b('Type instead','gho','noop')}</div>`,
  none:`<h3>Talking isn't available</h3><p>Your Mac hasn't got the speech files for English yet. macOS can download them, and then speech works without the internet.</p><div class="acts">${b('Download from Apple','sec','noop')}${b('Type instead','gho','noop')}</div>`};
-const TITLE={appr:['Approvals',2],tap:['Approvals',2],done:['Approvals',2],lane:['Loomwright',7],chat:['Chat',0],access:['Chat',0],settings:['Settings',12]};
+const TITLE={stuck:['Approvals',2],woken:['Approvals',2],appr:['Approvals',2],tap:['Approvals',2],done:['Approvals',2],lane:['Loomwright',7],chat:['Chat',0],access:['Chat',0],settings:['Settings',12]};
 
-let S={st:'walk',step:0,sz:innerWidth>=1220?'wide':'narrow',said:''},timer;
-const cur=()=>{if(S.st==='walk'){const w=WALK[S.step];return{scr:w[0],strip:w[1],note:w[2],next:w[3],ms:w[4]}}const s=STATES.find(x=>x[0]===S.st);return{scr:s[2],strip:s[3],note:s[4]}};
+let S={st:'walk',step:0,sz:innerWidth>=1220?'wide':'narrow',ch:'whale',said:''},timer;
+const cur=()=>{if(WALKS[S.st]){const w=WALKS[S.st][S.step];return{scr:w[0],strip:w[1],note:w[2],next:w[3],ms:w[4]}}const s=STATES.find(x=>x[0]===S.st);return{scr:s[2],strip:s[3],note:s[4]}};
+const MOOD={listen:'listen',work:'work',speak:'speak',muted:'muted',call:'muted',first:'idle',mac:'idle',denied:'muted',none:'muted',unsure:'wait',but:'wait',halt:'wait',busy:'muted',error:'muted',named:'idle',open:'listen',free:'listen',access:'wait',floatask:'wait'};
+const mood=()=>S.st==='walk'?['wait','listen','work','speak','listen','speak','listen','wait','done','idle'][S.step]:S.st==='vote'?['wait','wait','wait','idle'][S.step]:MOOD[S.st]||'idle';
+const floating=ask=>`<div class="win desk" data-size="${S.sz}"><div class="menub"><span>Studio</span><span>Fri 14:06</span></div><div class="other" aria-label="Another app">Another app${'<i></i>'.repeat(9)}</div><div class="flo">${ask?`<section class="bub"><p><b>1 card waits for you</b></p><p class="cap">Merge PR #612. This one needs your tap in Studio.</p><div class="acts">${b('Open the card','pri sm','noop')}${b('Later','gho sm','noop')}</div></section>`:`<div class="mnu" role="group" aria-label="Right-click menu">${['Talk to Wright','Make smaller','Back into Studio','Hide until tomorrow','Turn off for good'].map(x=>`<button type="button" data-act="noop">${x}</button>`).join('')}</div>`}<button type="button" class="home" data-act="noop" aria-label="Talk to Wright">${chr(ask?'wait':'idle',112)}</button></div></div>`;
 function win(){
- const c=cur(),[title,at]=TITLE[c.scr],on=!!c.strip&&S.st!=='busy',n=c.scr==='done'||c.scr==='chat'?2:3;
- const side=`<nav class="side" aria-label="Studio, not clickable here">${NAV.map((x,i)=>x?`<div class="nav" ${NAV.indexOf(x)===at?'aria-current="page"':''}>${icon(x[0])}${x[1]}${x[1]==='Approvals'?`<span class="pill">${n}</span>`:`<span class="k">${x[2]}</span>`}</div>`:'<hr>').join('')}<p class="lbl">Crew</p><div class="nav crew">${bot(22)}LW Manager</div></nav>`;
- const body={appr:approvals,tap:()=>approvals('tap'),done:()=>approvals('done'),lane:lanes,chat,access,settings}[c.scr]();
+ if(S.st==='float'||S.st==='floatask')return floating(S.st==='floatask');
+ const c=cur(),[title,at]=TITLE[c.scr],on=!!c.strip&&!['busy','named','call'].includes(S.st),n=['done','chat','woken'].includes(c.scr)?2:3;
+ const side=`<nav class="side" aria-label="Studio, not clickable here">${NAV.map((x,i)=>x?`<div class="nav" ${NAV.indexOf(x)===at?'aria-current="page"':''}>${icon(x[0])}${x[1]}${x[1]==='Approvals'?`<span class="pill">${n}</span>`:`<span class="k">${x[2]}</span>`}</div>`:'<hr>').join('')}<p class="lbl">Crew</p><div class="nav crew">${bot(22)}LW Manager</div>${c.strip?'':`<button type="button" class="home" data-act="start" aria-label="Talk to Wright">${chr(mood(),84)}<span class="cap"><b>Wright</b> ${n===3?'waiting on you':'idle'}</span></button>`}</nav>`;
+ const body={appr:approvals,tap:()=>approvals('tap'),done:()=>approvals('done'),stuck:()=>approvals('stuck'),woken:()=>approvals('woken'),lane:lanes,chat,access,settings}[c.scr]();
  const back=c.scr==='lane'?b(icon('left','s')+'Back to Approvals','gho sm back','noop'):c.scr==='tap'?b(icon('left','s')+'Back to Loomwright','gho sm back','noop'):'';
  const t=c.strip,typed=c.scr==='chat'||c.scr==='access'?'<div class="comp"><div>Message Wright<span class="btn pri sm">Send</span></div></div>':'';
  const talkb=on?b('End talk','sec talkbtn','end'):b(icon(S.st==='denied'||S.st==='none'?'micoff':'mic','s')+'Talk '+kbd('⌘J'),'sec talkbtn','start');
- const foot=typed+(t?`<section class="talk ${t[0]}" aria-label="Talk with Wright">${WRIGHT(36)}<div role="status"><p class="st">${t[1]}</p><p class="say">${t[2]}</p></div><div class="acts">${t[3]}</div></section>`:'')||'<div></div>';
+ const foot=typed+(t?`<section class="talk ${t[0]}" aria-label="Talk with Wright">${chr(mood(),84)}<div role="status"><p class="st">${t[1]}</p><p class="say">${t[2]}</p></div><div class="acts">${t[3]}</div></section>`:'')||'<div></div>';
  const over=POP[S.st]?`<section class="pop" aria-label="Talk">${POP[S.st]}</section>`:S.st==='mac'?`<div class="veil"><section class="mac" aria-label="Sketch of the macOS question">${icon('mic')}<b>“Loomwright Studio” would like to access the microphone.</b><p class="cap">Studio listens only while you talk to Wright. Your voice is turned into words on this Mac and no sound is saved.</p><div class="acts">${b('Don\'t Allow','sec','denied')}${b('Allow','sec','allowed')}</div></section></div>`:'';
  return `<div class="win" data-size="${S.sz}"><span class="lights" aria-hidden="true"><i></i><i></i><i></i></span>${side}<div class="main"><div class="tbar">${back}<h2>${title}</h2>${talkb}</div>${body}<div>${foot}</div></div><div class="dock">${icon('pulse','s')}${icon('list','s')}<b>${n}</b>${icon('pause','s')}${icon('look','s')}<span class="r">${icon('gear','s')}</span></div>${over}</div>`}
 const dark=()=>{const t=document.documentElement.dataset.theme;return t?t==='dark':matchMedia('(prefers-color-scheme:dark)').matches};
 function draw(focus){
- const c=cur(),w=S.st==='walk';
- $('#ctl').innerHTML=seg('Try it','st',[['walk','Walk through a talk']],S.st)+seg('Or look at one state','st',STATES,S.st)+seg('Window','sz',[['wide','Wide'],['narrow','Narrow']],S.sz)+seg('Theme','th',[['light','Light'],['dark','Dark']],dark()?'dark':'light');
- $('#guide').innerHTML=`<p aria-live="polite">${w?`<b>${S.step+1} of ${WALK.length}.</b> `:''}${S.said||c.note}</p>${w?`<div class="acts">${b('Back','sec','prev',S.step?'':'disabled')}${b(c.next,'pri','next','id="next"')}</div>`:''}`;
+ const c=cur(),w=!!WALKS[S.st];
+ $('#ctl').innerHTML=seg('Try it','st',[['walk','Walk through a talk'],['vote','Approve by voice']],S.st)+seg('Or look at one state','st',STATES,S.st)+seg('Character','ch',[['whale','Whale'],['spool','Spool']],S.ch)+seg('Window','sz',[['wide','Wide'],['narrow','Narrow']],S.sz)+seg('Theme','th',[['light','Light'],['dark','Dark']],dark()?'dark':'light');
+ $('#guide').innerHTML=`<p aria-live="polite">${w?`<b>${S.step+1} of ${WALKS[S.st].length}.</b> `:''}${S.said||c.note}</p>${w?`<div class="acts">${b('Back','sec','prev',S.step?'':'disabled')}${b(c.next,'pri','next','id="next"')}</div>`:''}`;
  $('#stage').innerHTML=win();
  if(focus)$(focus)?.focus({preventScroll:true});
  clearTimeout(timer);
  if(w&&c.ms&&!S.freeze)timer=setTimeout(()=>{S.step++;S.said='';draw()},c.ms)}
-const write=()=>history.replaceState(null,'','#'+(S.st==='walk'?'walk'+S.step:S.st));
+const POSES=[['idle','Idle'],['listen','Listening'],['work','Working'],['speak','Speaking'],['wait','Waiting on you'],['muted','Muted'],['done','Done']];
+for(const who of ['whale','spool'])$('#cast-'+who).innerHTML=POSES.map(([s,l])=>`<figure>${chr(s,104,who)}<figcaption>${l}</figcaption></figure>`).join('');
+const write=()=>history.replaceState(null,'','#'+(WALKS[S.st]?S.st+S.step:S.st));
 function go(st,step=0){S.st=st;S.step=step;S.said='';S.freeze=false;write()}
-function fromHash(){const p=location.hash.slice(1).split('-'),m=/^walk(\d)$/.exec(p[0]);if(m){S.st='walk';S.step=+m[1];S.freeze=true}else if(STATES.some(s=>s[0]===p[0]))S.st=p[0];for(const x of p.slice(1)){if(/^(wide|narrow)$/.test(x))S.sz=x;if(/^(light|dark)$/.test(x))document.documentElement.dataset.theme=x}}
+function fromHash(){const p=location.hash.slice(1).split('-'),m=/^(walk|vote)(\d)$/.exec(p[0]);if(m&&WALKS[m[1]][m[2]]){S.st=m[1];S.step=+m[2];S.freeze=true}else if(STATES.some(s=>s[0]===p[0]))S.st=p[0];for(const x of p.slice(1)){if(/^(wide|narrow)$/.test(x))S.sz=x;if(/^(whale|spool)$/.test(x))S.ch=x;if(/^(light|dark)$/.test(x))document.documentElement.dataset.theme=x}}
 const say=t=>{S.said=t;draw()};
 function act(a){
- const w=S.st==='walk';
- if(a==='next'&&w)go('walk',(S.step+1)%WALK.length);
- else if(a==='prev'){go('walk',S.step-1);S.freeze=true}
- else if(a==='start')w?go('walk',S.step?1:1):go(POP[S.st]?S.st:S.st==='busy'?'busy':'listen');
+ const w=S.st==='walk',v=S.st==='vote';
+ if(a==='next'&&WALKS[S.st])go(S.st,(S.step+1)%WALKS[S.st].length);
+ else if(a==='prev'){go(S.st,S.step-1);S.freeze=true}
+ else if(a==='again')go('vote',1);
+ else if(a==='stop'&&v)go('halt');
+ else if(a==='start')w?go('walk',S.step?1:1):go(POP[S.st]||['busy','named','call'].includes(S.st)?S.st:'listen');
  else if(a==='talk')w&&[3,5].includes(S.step)?go('walk',S.step+1):w&&S.step===7?(S.said='You could keep talking here. A spoken “yes” still wouldn\'t approve the card.'):go('listen');
- else if(a==='allow')w&&S.step===7?go('walk',8):S.said='You can always press this yourself. In the walk-through it\'s the one step only you can do.';
+ else if(a==='allow')v?S.said='Pressing the card always works too, and it wins over the voice.':w&&S.step===7?go('walk',8):S.said='You can always press this yourself. In the walk-through it\'s the one step only you can do.';
  else if(a==='stop')go('stopped');
  else if(a==='resume')go('speak');
  else if(a==='end')go('chat');
