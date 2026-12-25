@@ -272,7 +272,7 @@ describe("the owner's Stop on one lane (stopOneLane)", () => {
 
   it("stops through Loomwright's lane-remove --stop and records lane_stop_owner, never a lane_stop", async () => {
     const out = await stopOneLane(env.store, env.checkout, { parent_run_id: RUN, lane: "L1" }, { ...deps, now, stop });
-    expect(out).toEqual({ ok: true, outcome: { lane: "L1", outcome: "removed", detail: `lane-remove: removed ${laneDir("L1")}` } });
+    expect(out).toEqual({ ok: true, outcome: { lane: "L1", outcome: "removed", detail: `lane-remove: removed ${laneDir("L1")}` }, hold: null });
     expect(calls).toEqual([["lane-remove", laneDir("L1"), "--stop"]]);
     const kinds = env.store.prepare<[], string>("SELECT kind FROM events WHERE kind LIKE 'lane_stop%'").pluck().all();
     // A lane_stop on the coordinator would make the watch skip stopping the rest when the owner later stops the run.

@@ -154,6 +154,8 @@ export function continueWakeNote(store: Store, eventId: number, runId: string): 
 /** What the owner's Continue answers. */
 export type ContinueOutcome =
   | { readonly ok: true; readonly outcome: "queued" | "already_queued"; readonly queue_id: number; readonly lane: string }
+  /** A lane the owner had stopped, started by the kernel (`continueStopped`, D208), or waiting for the machine to have room. */
+  | { readonly ok: true; readonly outcome: "started" | "waiting"; readonly lane: string }
   | { readonly ok: false; readonly error: string; readonly message: string };
 
 /** What `continueLane` needs beside the store: the wake's queue writer and Loomwright's read of the lane. */

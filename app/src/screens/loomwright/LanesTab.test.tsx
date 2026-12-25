@@ -983,6 +983,16 @@ describe("a stalled lane (D123)", () => {
     expect((block.getByTestId("lanes-continue-button") as HTMLButtonElement).disabled).toBe(true);
   });
 
+  it.each([["started", "L21 is running again."], ["waiting", "L21 starts by itself once this Mac has room for it."]])("D208: says what became of a lane the owner had stopped (%s)", async (outcome, words) => {
+    const fake = fakeBridge();
+    fake.route("GET /loomwright/workspaces/:id/lanes/:run_id", () => ok({ workspace_id: 5, run: page({ lanes: [stalled()] }) }));
+    fake.route("POST /loomwright/workspaces/:id/lanes/continue", () => ok({ ok: true, outcome, lane: "L21" }));
+    render(<LanesTab {...props(fake.bridge, { run: RUN })} />);
+    const block = within(byLaneNumber(await screen.findAllByTestId("lanes-lane"))[0] as HTMLElement);
+    fireEvent.click(block.getByTestId("lanes-continue-button"));
+    await waitFor(() => expect(block.getByTestId("lanes-continue-said").textContent).toBe(words));
+  });
+
   it("D156: Continue once with the guard off asks first, sends nothing on Cancel, and relaunches once on the owner's yes", async () => {
     const fake = fakeBridge();
     fake.route("GET /loomwright/workspaces/:id/lanes/:run_id", () => ok({ workspace_id: 5, run: page({ lanes: [stalled()] }) }));
@@ -1483,12 +1493,23 @@ describe("a lane the owner stops", () => {
     expect(l.queryByText("stalled")).toBeNull();
     const said = l.getByTestId("lanes-owner-stopped").textContent ?? "";
     expect(said).toMatch(/^You stopped L35 at .+\. Its work is kept\. Continue picks it up where it left off\. The run's coordinator may also start it again\./);
-    // True today: nothing holds the lane, so the page never promises that it stays stopped.
+    // Nothing holds this one (`held` absent), so the page never promises that it stays stopped.
     expect(said).not.toMatch(/stays stopped/i);
     expect(l.getByTestId("lanes-owner-stopped-detail").textContent).toBe("Its latest notes are not saved to GitHub yet, so Loomwright kept the lane.");
     expect(l.getByTestId("lanes-continue-button").getAttribute("data-variant")).toBe("secondary");
     expect(l.queryByTestId("lanes-stop-ask")).toBeNull();
     expect(screen.queryByTestId("lanes-needs-you")).toBeNull();
+  });
+
+  it("D208: promises that it stays stopped only when it is held, and says so whatever Loomwright reads", async () => {
+    for (const state of ["died", "held_for_load"]) {
+      const l = await show(() => died({ state, owner_stop: { ...STOPPED, held: true } }));
+      expect(l.getByText("stopped by you")).toBeTruthy();
+      const said = l.getByTestId("lanes-owner-stopped").textContent ?? "";
+      expect(said).toMatch(/^You stopped L35 at .+\. It stays stopped until you continue it\. Its work is kept, and Continue picks it up where it left off\./);
+      expect(said).not.toMatch(/start it again/);
+      cleanup();
+    }
   });
 
   it("stays where the owner stopped it, above an older lane that works", () => {

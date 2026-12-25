@@ -46,11 +46,12 @@ const READY = { state: "ready", why: null } as const;
 const idle = steps(["done", "done", "active"]);
 const died = (over: Partial<LaneDetail>): LaneDetail => lane({ kernel_state: "stopped", state: "died", reason: "process exited with no result", steps: idle, tell: "ready", continue: READY, ...over });
 const stopped = (over: Partial<LaneDetail> = {}): LaneDetail =>
-  died({ owner_stop: { state: "stopped", at: STOPPED_AT, detail: DETAIL }, next: { who: "owner", words: "You, or the run's coordinator: either may continue it" }, ...over });
+  died({ owner_stop: { state: "stopped", at: STOPPED_AT, detail: DETAIL, held: true }, next: { who: "owner", words: "You: it stays stopped until you continue it" }, ...over });
 const STATES: Readonly<Record<string, LaneDetail>> = {
   normal: lane({}),
   stopped: stopped(),
-  checking: stopped({ continue: { state: "coming", why: "The run's coordinator (session 1230) is working now and picks this lane up." }, next: { who: "coordinator", words: "The run's coordinator: it is busy with the run" } }),
+  // Loomwright did not hold this one, so the coordinator may pick it up.
+  checking: stopped({ owner_stop: { state: "stopped", at: STOPPED_AT, detail: DETAIL, held: false }, continue: { state: "coming", why: "The run's coordinator (session 1230) is working now and picks this lane up." }, next: { who: "coordinator", words: "The run's coordinator: it is busy with the run" } }),
   stalled: died({ next: { who: "owner", words: "You, or the run's coordinator: either may continue it" } }),
   question: lane({
     kernel_state: "awaiting_input", state: "awaiting_input", steps: steps(["done", "done", "waiting"]), tell: "waiting_question", next: { who: "owner", words: "You: answer its question" },

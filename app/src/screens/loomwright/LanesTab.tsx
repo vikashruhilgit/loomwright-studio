@@ -124,6 +124,8 @@ function LaneMore({ children }: { readonly children: ReactNode }) {
 /** D123: what Continue said, by the kernel's answer. */
 function continueSaid(lane: string, reply: Reply<LaneContinueResponse>): { readonly text: string; readonly problem: boolean } {
   if (reply.kind === "ok") {
+    if (reply.body.outcome === "started") return { text: `${safe(lane)} is running again.`, problem: false };
+    if (reply.body.outcome === "waiting") return { text: `${safe(lane)} starts by itself once this Mac has room for it.`, problem: false };
     return reply.body.outcome === "queued"
       ? { text: `Continuing ${safe(lane)}: the run's coordinator was woken and picks it up.`, problem: false }
       : { text: `A resume of this run was already on its way; it picks ${safe(lane)} up.`, problem: false };
@@ -1075,8 +1077,8 @@ interface LaneStateProps {
 }
 
 /**
- * A lane the owner stopped: who stopped it and when, and Continue beside it, never the main button. It says the run's
- * coordinator may start the lane again because it may: a Stop holds nothing yet.
+ * A lane the owner stopped: who stopped it and when, and Continue beside it, never the main button. It promises that the
+ * lane stays stopped only when the kernel says Loomwright holds it (D208); else the coordinator may start it again.
  */
 function OwnerStopped({ api, workspace, run, lane, onChanged }: LaneStateProps) {
   const l = safe(lane.lane);
@@ -1086,7 +1088,9 @@ function OwnerStopped({ api, workspace, run, lane, onChanged }: LaneStateProps) 
     <LaneNow data-testid="lanes-owner-stopped">
       <p>
         <strong>{`You stopped ${l} at ${timeText(lane.owner_stop?.at ?? "")}.`}</strong>
-        {` Its work is kept. ${canContinue ? "Continue picks it up where it left off. The run's coordinator may also start it again." : "The run's coordinator may start it again."}`}
+        {lane.owner_stop?.held === true
+          ? ` It stays stopped until you continue it.${canContinue ? " Its work is kept, and Continue picks it up where it left off." : " Its work is kept."}`
+          : ` Its work is kept. ${canContinue ? "Continue picks it up where it left off. The run's coordinator may also start it again." : "The run's coordinator may start it again."}`}
       </p>
       {canContinue && lane.continue != null ? (
         <div className="lanes-acts">
@@ -1976,7 +1980,7 @@ function RunningRun({ api, workspace, runId, pollMs }: { readonly api: TabProps[
                   </span>
                 ) : stoppedByOwner(l) ? (
                   <span className="loomwright-item-evidence">
-                    <span className="loomwright-quiet" data-testid="lanes-now-owner-stopped">{`You stopped it at ${timeText(l.owner_stop?.at ?? "")}. The run's coordinator may start it again.`}</span>
+                    <span className="loomwright-quiet" data-testid="lanes-now-owner-stopped">{`You stopped it at ${timeText(l.owner_stop?.at ?? "")}. ${l.owner_stop?.held === true ? "It stays stopped until you continue it." : "The run's coordinator may start it again."}`}</span>
                     {l.continue == null ? null : <ContinueLane api={api} workspace={workspace} parentRunId={runId} lane={l.lane} state={l.continue} onContinued={reload} quiet />}
                   </span>
                 ) : latest === undefined || latest === null ? null : (
