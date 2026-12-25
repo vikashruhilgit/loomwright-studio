@@ -1,4 +1,4 @@
-// D119: the project's one merge setting in Run settings, Loomwright's per-repo automation-profile key `merge`. Every
+// D119: the project's one merge setting in Merging and lanes, Loomwright's per-repo automation-profile key `merge`. Every
 // Loomwright run of the project reads it itself (a page run, a parallel run, a playbook run): Studio passes no flag and
 // never merges. The value is Loomwright's, read through its cockpit report and saved through its cockpit action on the
 // owner's Save (`GET|PUT /loomwright/workspaces/:id/merge-mode`; the kernel refuses a kernel-started session), as D99's

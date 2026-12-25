@@ -38,8 +38,8 @@ const worktrees: DiskSection = {
   total_mb: 4_200,
   actions: [],
   rows: [
-    { id: "/Users/owner/code/studio/.claude/worktrees/run-stall-net", what: "run-stall-net (fix/run-stall-safety-net)", path: "/Users/owner/code/studio/.claude/worktrees/run-stall-net", size_mb: 2_900, kind: "worktree", why: "Clean and pushed, with nothing running in it. Janitor's sweep removes it once its PR is merged (it checks that, D71); else remove it from its own session.", facts: ["A worktree of studio."], action: null, link: { href: "#/loomwright/1/cleanup", label: "Open studio's Cleanup tab" } },
-    { id: "/Users/owner/code/studio/.claude/worktrees/disk-detail", what: "disk-detail (feat/disk-detail-page)", path: "/Users/owner/code/studio/.claude/worktrees/disk-detail", size_mb: 1_300, kind: "worktree", why: "Not safe to remove: in use: process 4242 runs in it; 7 uncommitted or untracked files; no upstream: its commits may exist only here.", facts: ["A worktree of studio."], action: null, link: { href: "#/loomwright/1/cleanup", label: "Open studio's Cleanup tab" } },
+    { id: "/Users/owner/code/studio/.claude/worktrees/run-stall-net", what: "run-stall-net (fix/run-stall-safety-net)", path: "/Users/owner/code/studio/.claude/worktrees/run-stall-net", size_mb: 2_900, kind: "worktree", why: "Clean and pushed, with nothing running in it. Janitor's sweep removes it once its PR is merged (it checks that, D71); else remove it from its own session.", facts: ["A worktree of studio."], action: null, link: { href: "#/loomwright/1/cleanup", label: "Open studio's Cleanup" } },
+    { id: "/Users/owner/code/studio/.claude/worktrees/disk-detail", what: "disk-detail (feat/disk-detail-page)", path: "/Users/owner/code/studio/.claude/worktrees/disk-detail", size_mb: 1_300, kind: "worktree", why: "Not safe to remove: in use: process 4242 runs in it; 7 uncommitted or untracked files; no upstream: its commits may exist only here.", facts: ["A worktree of studio."], action: null, link: { href: "#/loomwright/1/cleanup", label: "Open studio's Cleanup" } },
   ],
 };
 
@@ -52,7 +52,7 @@ const leftovers: DiskSection = {
   note: null,
   total_mb: 812,
   actions: [],
-  rows: [{ id: "1:lane-ab12cd34", what: "L3 of automate-2026-12-17-202218", path: null, size_mb: 812, kind: "leftover", why: "Janitor can lane-remove it: done and pushed; lane-remove re-checks it", facts: ["studio · Lanes · janitor read it 2 h ago", "state: done"], action: null, link: { href: "#/loomwright/1/cleanup", label: "Open studio's Cleanup tab" } }],
+  rows: [{ id: "1:lane-ab12cd34", what: "L3 of automate-2026-12-17-202218", path: null, size_mb: 812, kind: "leftover", why: "Janitor can lane-remove it: done and pushed; lane-remove re-checks it", facts: ["studio · Lanes · janitor read it 2 h ago", "state: done"], action: null, link: { href: "#/loomwright/1/cleanup", label: "Open studio's Cleanup" } }],
 };
 
 const caches: DiskSection = {

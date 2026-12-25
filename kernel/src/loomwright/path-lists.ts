@@ -1,5 +1,5 @@
 // D172: the project's two path lists, Loomwright's owner-only automation-profile keys `risk_paths` (loomwright#1269) and
-// `append_files` (loomwright#1270), shown and set in the project's Run settings. Studio adds no mechanism, value or
+// `append_files` (loomwright#1270), shown and set in the project's Merging and lanes. Studio adds no mechanism, value or
 // default of its own (invariant 1): it reads each key only through the cockpit report `automation-profile.get` and writes
 // it only through the cockpit action `automation-profile.set` (`set --key <key> --value <JSON array> --by studio`), both
 // as the active install declares them, exactly as D99 does for `wave` (`./wave-mode.ts`, whose reader this reuses).

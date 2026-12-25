@@ -161,7 +161,7 @@ function Cockpit({ api, registry = commandRegistry, pollMs = POLL_MS }: Loomwrig
         <Overview read={overview.read} refreshing={refreshing} catching={catching} offline={offline} onRefresh={(id) => void refresh([id])} onCatchUp={(id) => void catchUp(id)} onRefreshAll={refreshAll} notice={notice} noticeTone={noticeTone} api={api} pollMs={pollMs} />
         {/* D130, D139: the machine-wide settings, one list of rows under the workspaces: each its title, its state and
             its control in one column, its explanation behind About. They apply to every project, so none sits in a
-            project's Run settings. */}
+            project's Settings. */}
         <SettingList title="This machine" note="Applies to every project" testId="loomwright-machine">
           <RunLimit api={api} pollMs={pollMs} />
           <LaneLimit api={api} pollMs={pollMs} />

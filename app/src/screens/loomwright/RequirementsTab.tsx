@@ -393,7 +393,7 @@ function AboutList({ project, view }: { readonly project: TabProps["data"]; read
       <p>
         Studio can read the item list again by itself after a change.{" "}
         <a className="loomwright-link" href={workspaceLink(project.workspace_id, "run-settings")}>
-          Turn that on in Run settings
+          Turn that on in Settings
         </a>
       </p>
     </About>

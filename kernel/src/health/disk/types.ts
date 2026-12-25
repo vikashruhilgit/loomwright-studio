@@ -30,7 +30,7 @@ export interface DiskRow {
   readonly facts: readonly string[];
   /** The id of the action that cleans it, when one is offered; else null (report only). */
   readonly action: string | null;
-  /** Where else it is acted on (Loomwright's Cleanup tab), or null. */
+  /** Where else it is acted on (Loomwright's Cleanup section), or null. */
   readonly link: { readonly href: string; readonly label: string } | null;
 }
 

@@ -1,4 +1,4 @@
-// D175: the project's "Lanes at once" default in Run settings, Loomwright's owner-only automation-profile key `parallel`
+// D175: the project's "Lanes at once" default in Merging and lanes, Loomwright's owner-only automation-profile key `parallel`
 // (18.34.0, loomwright#1274), and the Start page's prefill from Loomwright's own reader of it. Studio adds no value or
 // default of its own (invariant 1): the key is read only through the cockpit report `automation-profile.get` and written
 // only through the cockpit action `automation-profile.set` (`set --key parallel --value <N> --by studio`), both as the
