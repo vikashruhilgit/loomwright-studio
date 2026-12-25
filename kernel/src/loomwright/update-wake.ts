@@ -21,7 +21,6 @@
 // already reconciled every lane with it. The scan goes first: the wake waits `UPDATE_SCAN_FIRST_MS` after the install, so
 // a lane the scan relaunches reads working by then, and the two never act on one lane at once.
 
-import { currentUpdateRun, isNewerRelease } from "./plugin-update.js";
 import { stepKind, stepLoopHold } from "../sessions/step-loop.js";
 import { openRunStepsOf } from "../sessions/run-steps.js";
 import { latestRunSessionOf } from "../automate/run-sessions.js";
@@ -31,6 +30,7 @@ import type { CoordinatorWakeDeps, WakeDoc } from "./coordinator-wake.js";
 import type { LaneRunRow } from "./lane-watch.js";
 import { laneWaitPurpose, openWaits, settledLeft, undecidedCardOf, waitKeysOf } from "./lane-watchdog.js";
 import { psRead } from "./lanes.js";
+import { currentUpdateRun, isNewerRelease } from "./update-state.js";
 import { LANE_EVENT_STEP_KINDS, requestWake } from "./wake-supervisor.js";
 import type { WakeAnswer } from "./wake-supervisor.js";
 
