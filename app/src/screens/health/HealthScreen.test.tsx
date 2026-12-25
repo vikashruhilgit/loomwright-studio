@@ -42,7 +42,7 @@ const READING: HealthReading = {
     proc({ pid: 77, owner: { kind: "lane", checkout: "/Users/o/work/studio", run_id: "automate-2026-12-09-005520", lane: "L6" }, kill: { offered: false, why: "Lane L6's live session owns it." } }),
   ],
   processes_note: null,
-  admission: { state: "overloaded", reason: "its defaults: busy at load 24, overloaded at 36" },
+  admission: { state: "overloaded", reason: "its defaults: busy at load 24, overloaded at 36", busy_at: 24, overloaded_at: 36 },
   warnings: [],
 };
 
@@ -60,7 +60,45 @@ async function settle(ms = 0): Promise<void> {
   });
 }
 
+/** What an About button opens. */
+const aboutOf = (testId: string): HTMLElement => document.getElementById(screen.getByTestId(testId).getAttribute("aria-controls") ?? "") as HTMLElement;
+
+/** A card's words in view, line by line: its label, its headline and its quiet lines. */
+const cardWords = (testId: string): (string | null)[] => [...screen.getByTestId(testId).querySelectorAll(".health-label, .health-value, .health-detail")].map((p) => p.textContent);
+
 describe("System health", () => {
+  it("the CPU card says the answer first, in the owner's words, with the raw load numbers behind About and no colour", async () => {
+    const fake = fakeBridge();
+    // The owner's screenshot of 2026-12-25.
+    fake.route("GET /health", () => ok({ health: { ...READING, load: { one: 13.2, five: 11.4, fifteen: 12.3 }, admission: { state: "ok", reason: null, busy_at: 24, overloaded_at: 36 } } }));
+    render(<HealthScreen api={fake.bridge} />);
+    await settle();
+    expect(cardWords(IDS.load)).toEqual(["CPU", "All 12 cores in use", "About 1 task is waiting. Steady for the last 15 minutes.", "Loomwright holds new lanes at 36. Now: 13."]);
+    const button = screen.getByTestId(IDS.loadAbout);
+    const body = aboutOf(IDS.loadAbout);
+    expect(button.getAttribute("aria-expanded")).toBe("false");
+    expect(body.hidden).toBe(true);
+    fireEvent.click(button);
+    expect(button.getAttribute("aria-expanded")).toBe("true");
+    expect(body.hidden).toBe(false);
+    expect([...body.children].map((p) => p.textContent)).toEqual([
+      "Load is how many tasks are running or waiting for a core, on average.",
+      "Load over the last 1, 5 and 15 minutes: 13 · 11 · 12, on 12 cores.",
+      "Loomwright counts 24 as busy and 36 as overloaded on this machine.",
+    ]);
+    expect(screen.getByTestId(IDS.load).querySelector("[data-tone]")).toBeNull();
+  });
+
+  it("without Loomwright the CPU card says nothing about lanes, however high the load", async () => {
+    const fake = fakeBridge();
+    fake.route("GET /health", () => ok({ health: { ...READING, admission: null, loomwright: { ...READING.loomwright, status: "absent", version: null } } }));
+    render(<HealthScreen api={fake.bridge} />);
+    await settle();
+    expect(cardWords(IDS.load)).toEqual(["CPU", "All 12 cores in use", "About 32 tasks are waiting. Rising in the last few minutes."]);
+    expect(screen.queryByTestId(IDS.loadLanes)).toBeNull();
+    expect(screen.getByTestId(IDS.load).textContent).not.toMatch(/lane|Loomwright/);
+  });
+
   it("the Memory card shows used of total, what is available and compressed, and a plain-ink bar", async () => {
     const fake = fakeBridge();
     // Loomwright 18.16.1's memory block on the owner's machine, 2026-12-11.
@@ -70,7 +108,8 @@ describe("System health", () => {
     await settle();
     const card = screen.getByTestId(IDS.memory);
     expect(card.querySelector(".health-value")?.textContent).toBe("16 GB of 24 GB used");
-    expect(card.querySelector(".health-detail")?.textContent).toBe("Memory pressure (the OS's own level): normal · 8 GB available · 4.1 GB compressed");
+    expect(card.querySelector(".health-detail")?.textContent).toBe("The system says memory is fine. 8 GB is available.");
+    expect(aboutOf(IDS.memoryAbout).textContent).toBe("Memory pressure is the system's own measure of how tight memory is. Now: normal.4.1 GB is compressed: packed smaller so that more fits.");
     const bar = screen.getByTestId(IDS.memoryBar);
     expect(bar.getAttribute("role")).toBe("meter");
     expect(bar.getAttribute("aria-valuenow")).toBe("16413");
@@ -86,14 +125,13 @@ describe("System health", () => {
     render(<HealthScreen api={fake.bridge} />);
     await settle();
     expect(screen.getByTestId(IDS.source).textContent).toContain("The kernel's own reading: Loomwright 18.13.1 has no machine-health.sh.");
-    expect(screen.getByTestId(IDS.load).textContent).toContain("44 on 12 cores");
-    expect(screen.getByTestId(IDS.load).textContent).toContain("1, 5, 15 min: 44 · 30 · 10");
-    expect(screen.getByTestId(IDS.memory).textContent).toContain("24 GB RAM");
+    expect(cardWords(IDS.load)).toEqual(["CPU", "Overloaded: Loomwright is holding new lanes", "About 32 tasks are waiting. Rising in the last few minutes.", "Loomwright holds new lanes at 36. Now: 44."]);
+    expect(screen.getByTestId(IDS.memory).textContent).toContain("24 GB of memory");
     // This reading has no available figure: used is not reported, and no bar is drawn (free memory is not available memory).
-    expect(screen.getByTestId(IDS.memory).textContent).toContain("Used: not reported");
+    expect(screen.getByTestId(IDS.memory).textContent).toContain("How much is in use was not reported.");
     expect(screen.queryByTestId(IDS.memoryBar)).toBeNull();
-    expect(screen.getByTestId(IDS.swap).textContent).toContain("2.8 GB of 4 GB");
-    expect(screen.getByTestId(IDS.memory).textContent).toContain("Memory pressure (the OS's own level): warn");
+    expect(screen.getByTestId(IDS.swap).textContent).toBe("Memory moved to disk2.8 GBThe system moves memory to disk (swap) when it runs short. Disk is slower. 4 GB is set aside for it.");
+    expect(screen.getByTestId(IDS.memory).textContent).toContain("The system says memory is getting tight.");
     // D139: the Disk card is a card like the others: the figure, one line, About and a compact Details link.
     expect(screen.getByTestId(IDS.disks).querySelector(".health-value")?.textContent).toBe("41 GB free");
     expect(screen.getAllByTestId(IDS.diskGroup).map((p) => p.textContent)).toEqual(["of 460 GB · Data volume · your home and temp files"]);
@@ -201,7 +239,7 @@ describe("System health", () => {
     await settle();
     expect(fake.requestsTo("GET /health")).toHaveLength(3);
     expect(screen.getByTestId(IDS.problem).textContent).toBe("The kernel answered 500: ps broke The numbers below are the last ones read.");
-    expect(screen.getByTestId(IDS.load).textContent).toContain("44 on 12 cores");
+    expect(screen.getByTestId(IDS.load).textContent).toContain("Now: 44.");
   });
 
   it("a read slower than the poll is waited for, never overlapped or dropped, and its answer shows (the 2026-12-11 hang)", async () => {
@@ -222,7 +260,7 @@ describe("System health", () => {
     expect(fake.requestsTo("GET /health")).toHaveLength(1);
     await settle(1_000);
     // The first answer is shown, not thrown away because two polls came while it was out.
-    expect(screen.getByTestId(IDS.load).textContent).toContain("44 on 12 cores");
+    expect(screen.getByTestId(IDS.load).textContent).toContain("Now: 44.");
     await settle(60_000);
     expect(most).toBe(1);
     // One read at a time: about one per 12 s answer plus the poll that follows it, never one per 5 s poll.

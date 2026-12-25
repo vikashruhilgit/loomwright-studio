@@ -103,7 +103,9 @@ export type RouteOrigin =
   | "d166"
   | "d172"
   | "d174"
-  | "d175" | "d193";
+  | "d175"
+  | "d193"
+  | "d201";
 
 export interface ContractRoute {
   readonly method: HttpMethod;
@@ -248,6 +250,8 @@ export const CONTRACT_ROUTES: readonly ContractRoute[] = Object.freeze([
   { method: "PUT", path: "/settings/api-key", origin: "d42" },
   { method: "GET", path: "/detect", origin: "d143" },
   { method: "POST", path: "/detect/refresh", origin: "d143" },
+  { method: "GET", path: "/detect/sign-ins", origin: "d201" },
+  { method: "POST", path: "/detect/sign-ins/refresh", origin: "d201" },
   { method: "GET", path: "/connectors/github/app/upgrade", origin: "p8-item-03" },
   { method: "POST", path: "/connectors/mcp/:kind/connect", origin: "p8-item-06" },
   { method: "POST", path: "/connectors/mcp/:kind/connect/cancel", origin: "p8-item-06" },
@@ -2638,6 +2642,8 @@ export interface ContractRouteMap {
   "PUT /settings/api-key": Route<NoQuery, ApiKeyBody, ApiKeyResponse>;
   "GET /detect": Route<NoQuery, undefined, DetectResponse>;
   "POST /detect/refresh": Route<NoQuery, undefined, DetectResponse>;
+  "GET /detect/sign-ins": Route<NoQuery, undefined, SignInsResponse>;
+  "POST /detect/sign-ins/refresh": Route<NoQuery, undefined, SignInsResponse>;
   "GET /connectors/github/app/upgrade": Route<NoQuery, undefined, GitHubAppUpgradeResponse>;
   "POST /connectors/mcp/:kind/connect": Route<NoQuery, undefined, McpConnectResponse>;
   "POST /connectors/mcp/:kind/connect/cancel": Route<NoQuery, undefined, GitHubAppSetupCancelResponse>;
@@ -3447,7 +3453,13 @@ export interface HealthReading {
   readonly disks: readonly { readonly mount: string; readonly holds: readonly string[]; readonly free_mb: number; readonly total_mb: number }[];
   readonly processes: readonly HealthProcess[];
   readonly processes_note: string | null;
-  readonly admission: { readonly state: string; readonly reason: string | null } | null;
+  readonly admission: {
+    readonly state: string;
+    readonly reason: string | null;
+    /** The one-minute load Loomwright counts as busy, and as overloaded; null when it gave none. Absent from a kernel older than these fields. */
+    readonly busy_at?: number | null;
+    readonly overloaded_at?: number | null;
+  } | null;
   /** Loomwright's own warnings, in its words (D70 ruling 2: low free disk warns at Loomwright's level). Studio ships none. */
   readonly warnings: readonly string[];
 }
@@ -4988,6 +5000,26 @@ export interface DetectResponse {
   readonly models: Readonly<Record<string, DetectedModels>>;
   /** The auth provider this kernel's sessions run on, whose models a picker offers; null when the kernel doesn't say. */
   readonly in_use?: string | null;
+}
+
+/** D201: one AI tool's sign-in, by its own free check. `signed in` never says a Loomwright run can use it. */
+export interface SignInRow {
+  readonly id: string;
+  readonly name: string;
+  /** Null when this Mac could not be read: not the same as not installed. */
+  readonly found: boolean | null;
+  /** Null unless found. `unknown`: it didn't answer in time, or not in words Studio knows. */
+  readonly login: "logged_in" | "not_logged_in" | "unknown" | null;
+  /** Only when the tool says which. */
+  readonly via: "account" | null;
+  /** Null when the list was not read. */
+  readonly models: readonly { readonly id: string; readonly label: string; readonly default: boolean }[] | null;
+}
+
+/** D201: `GET /detect/sign-ins` and `POST /detect/sign-ins/refresh`. Never an account name, an email or a credential. */
+export interface SignInsResponse {
+  readonly checked_at: string;
+  readonly tools: readonly SignInRow[];
 }
 
 /** lq8 (D60): `PUT /settings/runs-auth-provider`: the provider Loomwright's runs use, or `null` for Studio's session provider. */
