@@ -3182,13 +3182,12 @@ export interface LaneTellResponse {
 /**
  * D123: the owner's Continue on one stalled lane: one wake of the run's coordinator, which continues the lane as
  * Loomwright's protocol says. `already_queued`: a resume of the run was already waiting, so nothing new was queued.
+ * On a lane the owner stopped it releases that stop first, and may start the lane itself: `started`, or `waiting` for
+ * the machine to have room, when Loomwright starts it.
  */
-export interface LaneContinueResponse {
-  readonly ok: true;
-  readonly outcome: "queued" | "already_queued";
-  readonly queue_id: number;
-  readonly lane: string;
-}
+export type LaneContinueResponse =
+  | { readonly ok: true; readonly outcome: "queued" | "already_queued"; readonly queue_id: number; readonly lane: string }
+  | { readonly ok: true; readonly outcome: "started" | "waiting"; readonly lane: string };
 
 /** D123: for a lane Loomwright reads `stalled` or `died`: whether Continue acts now (`ready`), or what will move it instead. */
 export interface LaneContinueState {
@@ -3199,6 +3198,8 @@ export interface LaneContinueState {
 export interface LaneStopResponse {
   readonly ok: true;
   readonly outcome: { readonly lane: string; readonly outcome: "removed" | "stopped" | "term_sent" | "not_running" | "failed"; readonly detail: string };
+  /** Whether the lane stays stopped until the owner continues it, or why it may be started again; null once it is removed. Absent from an older kernel. */
+  readonly hold?: { readonly held: true } | { readonly held: false; readonly why: string } | null;
 }
 
 /** One lane session (`lane_sessions`), nested under its coordinator on the Sessions page. */

@@ -41,7 +41,7 @@ import type { LaneLogLine } from "./lane-log.js";
 import type { LaneRunRow } from "./lane-watch.js";
 import { answersScopeQuestion, questionViews } from "./lane-view.js";
 import { laneTellState, supportsOwnerNote } from "./lane-note.js";
-import { guardOffOf } from "./lane-guard-off.js";
+import { guardOffOf, resumeNamedBy } from "./lane-guard-off.js";
 import { laneNetworkOf, networkRetryOf } from "./lane-network-retry.js";
 import type { LaneNetworkView, NetworkRetryView } from "./lane-network-retry.js";
 import { cachedPrHead, readParkedHead, recheckLastOf, recheckViewOf } from "./lane-recheck.js";
@@ -51,14 +51,16 @@ import type { LaneRecheckLast, LaneRecheckView, PrHeadRead } from "./lane-rechec
 import type { GuardOffView } from "./lane-guard-off.js";
 import type { LaneTellState } from "./lane-note.js";
 import type { LaneQuestionView, LaneViewDeps } from "./lane-view.js";
-import { CONTINUABLE_LANE_STATES, continueLane } from "./coordinator-recovery.js";
-import type { ContinueOutcome } from "./coordinator-recovery.js";
+import { CONTINUABLE_LANE_STATES, LANE_CONTINUE_EVENT, continueLane } from "./coordinator-recovery.js";
+import type { ContinueDeps, ContinueOutcome } from "./coordinator-recovery.js";
 import { parseWakeDoc, queuedLaunchOf } from "./coordinator-wake.js";
 import { laneFillOf } from "./lane-fill.js";
 import type { LaneFill } from "./lane-fill.js";
 export { laneFillOf } from "./lane-fill.js";
 export type { LaneFill, LaneFillSlot } from "./lane-fill.js";
 import type { WakeDoc } from "./coordinator-wake.js";
+import { LANE_OWNER_STOPPED_STATE, ownerStopSince, placeOwnerStop, releaseOwnerStop, withOwnerStop, withOwnerStopReleased } from "./lane-owner-stop.js";
+import type { HoldResult, OwnerStopTarget } from "./lane-owner-stop.js";
 import { laneWaitPurpose } from "./lane-watchdog.js";
 import { requestWake } from "./wake-supervisor.js";
 import { liveRunSessions } from "../automate/run-queue.js";
@@ -67,6 +69,8 @@ import { openRunStepsOf } from "../sessions/run-steps.js";
 import { lanePoolOf } from "./lane-pool.js";
 import type { LanePoolView } from "./lane-pool.js";
 import { readRunFile } from "./run-close.js";
+import { withoutGateOptout } from "./gate-optout-env.js";
+import { isKillSwitchEngaged } from "../api/kill-switch.js";
 import { laneEndOf } from "./lane-end.js";
 import type { LaneEnd } from "./lane-end.js";
 import { countsWithTries, readLaneTries } from "./lane-tries.js";
@@ -249,6 +253,8 @@ interface LoomwrightLane {
   readonly steps: readonly LaneStep[];
   /** D119: the lane's own `hold` on its row is the kernel's slot hold (`isSlotHold`), not Loomwright's load hold. */
   readonly slot_held: boolean;
+  /** Whether the owner stopped the lane and it waits for their Continue (`withOwnerStop`). */
+  readonly owner_stopped: boolean;
   /** D163: `laneNetworkOf` of the lane object. */
   readonly network: LaneNetworkView | null;
   /** D179: `laneEndOf` of the lane object's `end`. */
@@ -289,6 +295,7 @@ export function parseLaneStatusDetail(out: string): { readonly generated_at: str
       ended_at: text(r.ended_at, 40),
       steps: steps.filter((s) => s.name !== ""),
       slot_held: isSlotHold(r.hold),
+      owner_stopped: withOwnerStop(row.state, r.hold) === LANE_OWNER_STOPPED_STATE,
       network: laneNetworkOf(r),
       end: laneEndOf(r.end),
     };
@@ -334,6 +341,8 @@ export function parseLaneStatusDetail(out: string): { readonly generated_at: str
  */
 export function laneNextOf(state: string | null, mode: "wave" | "per_pr" | null, slotHeld = false): LaneNext | null {
   switch (state) {
+    case LANE_OWNER_STOPPED_STATE:
+      return { who: "owner", words: "You: it stays stopped until you continue it" };
     case "created":
     case "running":
       return { who: "loomwright", words: "The lane: it is working" };
@@ -586,7 +595,7 @@ export async function lanePage(store: Store, checkout: string, parentRunId: stri
       ended_at: lw?.ended_at ?? null,
       steps: lw?.steps ?? [],
       wave,
-      next: putOffNextOf(tries.get(name)) ?? laneNextOf(lw?.state ?? null, detail?.mode ?? null, lw?.slot_held ?? false),
+      next: putOffNextOf(tries.get(name)) ?? laneNextOf(lw?.owner_stopped === true ? LANE_OWNER_STOPPED_STATE : (lw?.state ?? null), detail?.mode ?? null, lw?.slot_held ?? false),
       holds: readHolds(r.checkout, r.parent_run_id, row),
       counted_tokens: u?.counted_tokens ?? 0,
       partial: u?.partial ?? false,
@@ -594,7 +603,8 @@ export async function lanePage(store: Store, checkout: string, parentRunId: stri
       questions: questions.filter((q) => q.lane === name),
       tell: laneTellState(kernelStates.get(name) ?? null, r.settled_at !== null, noteSupported),
       // D123: a lane Loomwright reads stalled (its process gone, its work kept) gets the owner's Continue.
-      continue: lw !== undefined && r.settled_at === null && lw.state !== null && CONTINUABLE_LANE_STATES.includes(lw.state) ? (resumeNow ??= continueStateOf(store, r)) : null,
+      // One the owner stopped waits for exactly that, whatever the coordinator is doing.
+      continue: lw?.owner_stopped === true && r.settled_at === null ? { state: "ready", why: null } : lw !== undefined && r.settled_at === null && lw.state !== null && CONTINUABLE_LANE_STATES.includes(lw.state) ? (resumeNow ??= continueStateOf(store, r)) : null,
       // D149: the watchdog's own rule, on the same read: the owner sees why a waiting lane is left alone.
       waiting_for: wakeDoc === undefined || r.settled_at !== null ? null : (laneWaitPurpose(wakeDoc, name, deps.ps ?? psRead) ?? null),
       guard_off: guardOff.get(name) ?? null,
@@ -618,7 +628,7 @@ export async function lanePage(store: Store, checkout: string, parentRunId: stri
     lanes,
     mode: detail?.mode ?? null,
     fill: detail?.fill ?? null,
-    pool: detail === undefined || r.settled_at !== null ? null : lanePoolOf(detail.fill, detail.lanes.map((l) => ({ lane: l.lane, item: l.item, state: l.state })), readRunFile(join(r.checkout, parentRunFileOf(r.parent_run_id)))),
+    pool: detail === undefined || r.settled_at !== null ? null : lanePoolOf(detail.fill, detail.lanes.map((l) => ({ lane: l.lane, item: l.item, state: l.owner_stopped ? LANE_OWNER_STOPPED_STATE : l.state })), readRunFile(join(r.checkout, parentRunFileOf(r.parent_run_id)))),
     read_error: readError,
     lane_states_read: kernel !== undefined,
     lanes_at_once: laneParallelViewOf({ read: countRead, settled: r.settled_at !== null, declared: parallelDeclared, ownerCommand: r.owner_command !== "" }),
@@ -646,11 +656,11 @@ function continueStateOf(store: Store, r: LaneRunRow): LaneContinueView {
  * D123: the owner's Continue on one stalled lane of linked run `input.parent_run_id` in `checkout`: Loomwright's
  * `lane-status --json` read for the lane's state and reason, then `continueLane`'s gates and one coordinator wake.
  */
-export async function continueOneLane(store: Store, checkout: string, input: LaneStopInput, deps: LaneViewDeps & { readonly now: () => Date }): Promise<ContinueOutcome> {
+export async function continueOneLane(store: Store, checkout: string, input: LaneStopInput, deps: ContinueOneDeps): Promise<ContinueOutcome> {
   const r = laneRunOf(store, checkout, input.parent_run_id);
   if (r === undefined) return { ok: false, error: "lane_run_unknown", message: `no kernel-started parallel run ${input.parent_run_id} in this workspace` };
   const run = deps.run ?? runScript;
-  return continueLane(store, r, input.lane, {
+  const recovery: ContinueDeps = {
     now: deps.now,
     readLane: async (lr, lane) => {
       const install = deps.installOf(lr.coordinator_session);
@@ -662,7 +672,94 @@ export async function continueOneLane(store: Store, checkout: string, input: Lan
     },
     requestWake: (lr, req) => requestWake(store, lr, req),
     queuedLaunch: (runId, co) => queuedLaunchOf(store, runId, co),
-  });
+  };
+  if (r.settled_at === null && ownerStopSince(r.checkout, r.parent_run_id, input.lane) !== undefined) return continueStopped(store, r, input.lane, recovery, run, deps);
+  return continueLane(store, r, input.lane, recovery);
+}
+
+/** What `continueOneLane` needs. */
+export type ContinueOneDeps = LaneViewDeps & {
+  readonly now: () => Date;
+  /** `SessionManager.laneCommandEnv` for the coordinator session: what a lane the owner stopped is started with. */
+  readonly envOf?: (sessionId: number) => NodeJS.ProcessEnv;
+};
+
+/** `lane-launch`'s ceiling, as the owner's other launches (`./lane-note.ts`). */
+const LAUNCH_TIMEOUT_MS = 180_000;
+
+/**
+ * The owner's Continue on a lane they stopped: it releases their stop, then the lane goes on one of three ways.
+ * - A launch was refused while it was stopped, or an answer waits for it: Loomwright's own way back starts it.
+ * - The run's coordinator is idle: today's Continue, one wake of it (`continueLane`).
+ * - The coordinator is working, or the lane reads neither stalled nor died: the kernel starts the lane itself, with the
+ *   resume Loomwright's reason names, or its own run's. That coordinator was told to leave the lane alone, so it would never pick it up.
+ * Whatever does not take leaves the lane stopped as it was.
+ */
+async function continueStopped(store: Store, r: LaneRunRow, lane: string, recovery: ContinueDeps, run: ScriptRun, deps: ContinueOneDeps): Promise<ContinueOutcome> {
+  const no = (error: string, message: string): ContinueOutcome => ({ ok: false, error, message });
+  if (isKillSwitchEngaged(store)) return no("kill_switch", "the kill switch is on");
+  const status = parseRunFileStatus(r);
+  if (status !== "running") return no("run_not_running", `run ${r.parent_run_id} reads ${status}: resume it from its card first`);
+  const install = deps.installOf(r.coordinator_session);
+  const row = readLaneTable(r.checkout, r.parent_run_id)?.find((t) => t.lane === lane);
+  if (install === undefined || row === undefined || !isLaneDirOf(row.path, r.checkout, r.parent_run_id)) return no("lane_unreadable", `${lane} can't be read now`);
+  const read = await recovery.readLane(r, lane);
+  if ("error" in read) return no("lane_unreadable", `${lane} can't be read now: ${read.error}`);
+  const target: OwnerStopTarget = { run, install, checkout: r.checkout, parentRunId: r.parent_run_id, lane };
+  const kept = (why: string): ContinueOutcome => no("stop_not_released", `${lane} stays stopped: Loomwright did not release it (${why}). Try again.`);
+  const wayBack = read.state === "held_for_load" || read.state === "answer_pending";
+  if (!wayBack && CONTINUABLE_LANE_STATES.includes(read.state) && continueStateOf(store, r).state === "ready") {
+    const woke = await withOwnerStopReleased(target, () => continueLane(store, r, lane, recovery), (out) => out.ok);
+    return woke.released ? woke.result : kept(woke.why);
+  }
+  let env: NodeJS.ProcessEnv;
+  try {
+    if (deps.envOf === undefined) throw new Error("this kernel can't start lanes");
+    env = withoutGateOptout(deps.envOf(r.coordinator_session));
+  } catch (err) {
+    return no("lane_env_unavailable", err instanceof Error ? firstLine(err.message) : "no lane environment");
+  }
+  let started: ContinueOutcome;
+  if (wayBack) {
+    const freed = await releaseOwnerStop(target, env);
+    if (!freed.ok) return kept(freed.why);
+    const after = await recovery.readLane(r, lane);
+    started = { ok: true, outcome: !("error" in after) && after.state === read.state ? "waiting" : "started", lane };
+  } else {
+    // A died lane's reason names no resume; Loomwright's protocol has one for it, its own run (`lanes.md`, "died").
+    const resume = resumeNamedBy(read.reason) ?? (isRunId(row.run_id) ? ({ form: "resume_run", runId: row.run_id } as const) : undefined);
+    if (resume === undefined || (resume.form === "resume_run" && resume.runId !== row.run_id)) return no("resume_unnamed", `Loomwright names no way to go on with ${lane}: ${read.reason ?? `it reads ${read.state}`}`);
+    const args = ["lane-launch", row.path, "--owner-command", r.owner_command, ...(resume.form === "continue" ? ["--continue"] : ["--resume-run", resume.runId])];
+    const launched = await withOwnerStopReleased(
+      target,
+      async (): Promise<ContinueOutcome> => {
+        try {
+          const out = await run(laneScriptOf(install), args, { cwd: r.checkout, env, timeoutMs: LAUNCH_TIMEOUT_MS });
+          // Exit 4: the machine has no room now. Loomwright starts the lane when it has.
+          if (out.code === 0 || out.code === 4) return { ok: true, outcome: out.code === 0 ? "started" : "waiting", lane };
+          return no("lane_launch_refused", `${lane} was not started: ${firstLine(out.stdout) || firstLine(out.stderr) || `lane-launch exited ${String(out.code)}`}`);
+        } catch (err) {
+          return no("lane_launch_failed", `${lane} was not started: ${err instanceof Error ? firstLine(err.message) : "Loomwright could not run"}`);
+        }
+      },
+      (out) => out.ok,
+    );
+    if (!launched.released) return kept(launched.why);
+    started = launched.result;
+  }
+  if (started.ok) {
+    try {
+      appendEvent(store, LANE_CONTINUE_EVENT, { sessionId: null, taskId: null }, { lane_run: r.id, parent_run_id: r.parent_run_id, checkout: r.checkout, lane, state: read.state, reason: read.reason, by: "owner", outcome: started.outcome }, deps.now().toISOString());
+    } catch {
+      // The lane was started either way.
+    }
+  }
+  return started;
+}
+
+/** The parent run file's `## Status` word, or `unreadable`. */
+function parseRunFileStatus(r: LaneRunRow): string {
+  return /^## Status:[ \t]*(\w+)/m.exec(readRunFile(join(r.checkout, parentRunFileOf(r.parent_run_id))) ?? "")?.[1] ?? "unreadable";
 }
 
 /** The owner's Stop on one lane. */
@@ -679,17 +776,24 @@ export function laneStopInputOf(body: unknown): LaneStopInput | { readonly error
   return { parent_run_id: b.parent_run_id, lane: b.lane };
 }
 
+/** Whether the stopped lane stays stopped until the owner continues it, or why it may be started again. */
+export type OwnerHoldView = { readonly held: true } | { readonly held: false; readonly why: string };
+
 /**
  * Stop one lane of linked run `input.parent_run_id` in `checkout` through the existing `stopLane` (mode `stop`, never a
  * kill), and append one `lane_stop_owner` event naming its outcome. Refused for an unlinked run, a
  * settled one, a lane the table does not name or one already removed or abandoned.
+ *
+ * The owner's stop is placed first (`placeOwnerStop`), so no pass ever reads the lane died without it: Loomwright then
+ * refuses to start the lane until the owner continues it. When Loomwright refuses the hold the lane is stopped all the
+ * same, and `hold` says it may be started again. A removed lane needs none (`hold` null).
  */
 export async function stopOneLane(
   store: Store,
   checkout: string,
   input: LaneStopInput,
   deps: LaneViewDeps & { readonly now: () => Date; readonly stop?: StopLaneDeps },
-): Promise<{ readonly ok: true; readonly outcome: LaneStopOutcome } | { readonly ok: false; readonly error: string; readonly message: string }> {
+): Promise<{ readonly ok: true; readonly outcome: LaneStopOutcome; readonly hold: OwnerHoldView | null } | { readonly ok: false; readonly error: string; readonly message: string }> {
   const r = laneRunOf(store, checkout, input.parent_run_id);
   if (r === undefined) return { ok: false, error: "lane_run_unknown", message: `no kernel-started parallel run ${input.parent_run_id} in this workspace` };
   if (r.settled_at !== null) return { ok: false, error: "lane_run_settled", message: `${input.parent_run_id} has finished; its lanes are closed out` };
@@ -700,17 +804,21 @@ export async function stopOneLane(
   const row = table.find((t) => t.lane === input.lane);
   if (row === undefined) return { ok: false, error: "lane_unknown", message: `${input.parent_run_id} has no lane ${input.lane}` };
   if (row.state === "removed" || row.state === "abandoned") return { ok: false, error: "lane_not_live", message: `${input.lane} is already ${row.state}` };
+  const target: OwnerStopTarget = { run: deps.run ?? deps.stop?.run ?? runScript, install, checkout: r.checkout, parentRunId: r.parent_run_id, lane: input.lane };
+  const placed: HoldResult = await placeOwnerStop(target);
   const outcome = await stopLane(deps.stop ?? realStopDeps, install, r.checkout, r.parent_run_id, row, "stop");
+  if (placed.ok && outcome.outcome === "removed") await releaseOwnerStop(target);
+  const hold: OwnerHoldView | null = outcome.outcome === "removed" ? null : placed.ok ? { held: true } : { held: false, why: placed.why };
   try {
     appendEvent(
       store,
       LANE_STOP_OWNER_EVENT,
       { sessionId: r.coordinator_session, taskId: null },
-      { lane_run: r.id, parent_run_id: r.parent_run_id, checkout: r.checkout, mode: "stop", by: "owner", lane: outcome.lane, outcome: outcome.outcome, detail: outcome.detail },
+      { lane_run: r.id, parent_run_id: r.parent_run_id, checkout: r.checkout, mode: "stop", by: "owner", lane: outcome.lane, outcome: outcome.outcome, detail: outcome.detail, ...(hold === null ? {} : { held: hold.held, ...(hold.held ? {} : { hold_why: hold.why }) }) },
       deps.now().toISOString(),
     );
   } catch {
     // The stop ran either way.
   }
-  return { ok: true, outcome };
+  return { ok: true, outcome, hold };
 }

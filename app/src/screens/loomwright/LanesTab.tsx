@@ -111,6 +111,8 @@ export const laneStalled = (lane: Pick<LaneDetail, "state">): boolean => lane.st
 /** D123: what Continue said, by the kernel's answer. */
 function continueSaid(lane: string, reply: Reply<LaneContinueResponse>): { readonly text: string; readonly problem: boolean } {
   if (reply.kind === "ok") {
+    if (reply.body.outcome === "started") return { text: `${safe(lane)} is running again.`, problem: false };
+    if (reply.body.outcome === "waiting") return { text: `${safe(lane)} starts by itself once this Mac has room for it.`, problem: false };
     return reply.body.outcome === "queued"
       ? { text: `Continuing ${safe(lane)}: the run's coordinator was woken and picks it up.`, problem: false }
       : { text: `A resume of this run was already on its way; it picks ${safe(lane)} up.`, problem: false };

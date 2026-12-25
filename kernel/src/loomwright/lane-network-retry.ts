@@ -29,6 +29,7 @@ import { withoutGateOptout } from "./gate-optout-env.js";
 import { resolvedPath } from "../protected-paths.js";
 import type { Store } from "../store/store.js";
 import { isRunId } from "../automate/run-state.js";
+import { withOwnerStopReleased } from "./lane-owner-stop.js";
 import { isLaneDirOf, isLaneName, laneScriptOf, parentRunFileOf, psRead, readLaneTable, readLanesOf, runScript } from "./lanes.js";
 import type { PsRead, ScriptRun } from "./lanes.js";
 import type { LaneRunRow } from "./lane-watch.js";
@@ -206,8 +207,17 @@ async function retryOnce(store: Store, r: LaneRunRow, input: NetworkRetryInput, 
   }
   let result: NetworkRetryResult;
   try {
-    const out = await run(laneScriptOf(install), ["lane-launch", row.path, "--owner-command", r.owner_command, "--resume-run", row.run_id], { cwd: r.checkout, env, timeoutMs: 180_000 });
-    result = networkRetryOutcome(input.lane, out.code, out.stdout, out.stderr);
+    // The owner's own Retry brings back a lane they had stopped (`./lane-owner-stop.ts`).
+    const args = ["lane-launch", row.path, "--owner-command", r.owner_command, "--resume-run", row.run_id];
+    const sent = await withOwnerStopReleased(
+      { run, install, checkout: r.checkout, parentRunId: r.parent_run_id, lane: input.lane },
+      async () => {
+        const out = await run(laneScriptOf(install), args, { cwd: r.checkout, env, timeoutMs: 180_000 });
+        return networkRetryOutcome(input.lane, out.code, out.stdout, out.stderr);
+      },
+      (out) => out.ok,
+    );
+    result = sent.released ? sent.result : { ok: false, error: "stop_not_released", message: `${input.lane} stays stopped: Loomwright did not release it (${sent.why}). Try again.` };
   } catch (err) {
     result = { ok: false, error: "lane_launch_failed", message: `the Retry could not be handed to Loomwright: ${firstOf(err)}` };
   }

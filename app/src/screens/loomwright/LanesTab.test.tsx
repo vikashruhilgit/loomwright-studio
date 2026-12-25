@@ -983,6 +983,16 @@ describe("a stalled lane (D123)", () => {
     expect((block.getByTestId("lanes-continue-button") as HTMLButtonElement).disabled).toBe(true);
   });
 
+  it.each([["started", "L21 is running again."], ["waiting", "L21 starts by itself once this Mac has room for it."]])("D208: says what became of a lane the owner had stopped (%s)", async (outcome, words) => {
+    const fake = fakeBridge();
+    fake.route("GET /loomwright/workspaces/:id/lanes/:run_id", () => ok({ workspace_id: 5, run: page({ lanes: [stalled()] }) }));
+    fake.route("POST /loomwright/workspaces/:id/lanes/continue", () => ok({ ok: true, outcome, lane: "L21" }));
+    render(<LanesTab {...props(fake.bridge, { run: RUN })} />);
+    const block = within(byLaneNumber(await screen.findAllByTestId("lanes-lane"))[0] as HTMLElement);
+    fireEvent.click(block.getByTestId("lanes-continue-button"));
+    await waitFor(() => expect(block.getByTestId("lanes-continue-said").textContent).toBe(words));
+  });
+
   it("D156: Continue once with the guard off asks first, sends nothing on Cancel, and relaunches once on the owner's yes", async () => {
     const fake = fakeBridge();
     fake.route("GET /loomwright/workspaces/:id/lanes/:run_id", () => ok({ workspace_id: 5, run: page({ lanes: [stalled()] }) }));
