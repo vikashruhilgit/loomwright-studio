@@ -4,7 +4,7 @@
 // shown (invariant 3). Which AI takes which step is Loomwright's answer, read per project (`routing-status`), never a rule
 // of Studio's (invariant 1).
 import type { AiRoutingView, DetectResponse, RoutingStatus, SavedWorkspace, SignInRow, SignInsResponse } from "../../api/contract";
-import { countText } from "../../components/format";
+import { countText, dateText } from "../../components/format";
 import { routingSummary } from "../loomwright/ai-routing-model";
 import { API_KEY_PROVIDER, CLI_LOGIN_PROVIDER, type SettingsView, providerName, safe } from "./model";
 
@@ -160,5 +160,5 @@ export function lookedText(checkedAt: string | undefined, now: Date): string {
   const at = checkedAt === undefined ? undefined : new Date(checkedAt);
   if (at === undefined || !Number.isFinite(at.getTime())) return "";
   const time = `${String(at.getHours()).padStart(2, "0")}:${String(at.getMinutes()).padStart(2, "0")}`;
-  return at.toDateString() === now.toDateString() ? `Looked today at ${time}` : `Looked on ${at.toLocaleDateString("en-GB", { day: "numeric", month: "short" })} at ${time}`;
+  return at.toDateString() === now.toDateString() ? `Looked today at ${time}` : `Looked on ${dateText(at, { day: "numeric", month: "short" }, "en-GB")} at ${time}`;
 }
