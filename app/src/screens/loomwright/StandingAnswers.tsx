@@ -63,7 +63,7 @@ export function StandingAnswers({ api, workspace, pollMs, words = {} }: Pick<Tab
           <summary className="loomwright-quiet">{`Undone or replaced (${past.length})`}</summary>
           <ul className="loomwright-list loomwright-quiet">
             {past.map((s) => (
-              <li key={s.id}>{`${safe(s.kind)} → “${safe(s.answer)}” · answered ${s.applied} · ${s.revoked_by === "replaced" ? "replaced" : "undone"} ${timeText(s.revoked_at ?? "")}`}</li>
+              <li key={s.id}>{kindOf(s.kind)}{` → “${safe(s.answer)}” · answered ${s.applied} · ${s.revoked_by === "replaced" ? "replaced" : "undone"} ${timeText(s.revoked_at ?? "")}`}</li>
             ))}
           </ul>
         </details>

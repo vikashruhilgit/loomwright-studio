@@ -35,6 +35,9 @@ describe("StandingAnswers (Manager and questions)", () => {
     fireEvent.click(within(live).getByTestId("loomwright-settings-standing-undo"));
     await screen.findByTestId("loomwright-settings-standing-none");
     expect(posts).toEqual([{ id: 3 }]);
+    // The undone one keeps the same words, and a kind with none its code.
+    const past = screen.getAllByRole("listitem", { hidden: true }).map((li) => li.textContent);
+    expect(past).toEqual([expect.stringMatching(/^The plan passed its review with notes LP-SAVE-NOTE → “Save and exit” · answered 2 · undone /), expect.stringMatching(/^LP-SCOPE → “Extend Touches” · answered 2 · replaced /)]);
   });
 
   it("shows the kernel's refusal in words and changes nothing", async () => {
