@@ -71,7 +71,7 @@ import type { NeverCategory, ToolCallClass, ToolDecisionReason } from "./policy.
 import { heldAnswerRelayDenial, laneAnswerRelayOf, optoutRelayDenial, recordLaneAnswerRelay, relayedCardOf } from "./lane-answer-relay.js";
 import { QUESTION_NOTICE_DEFER_MS, managerAnswersInAutoMode } from "../automate/question-routing.js";
 import type { LaneAnswerRelay } from "./lane-answer-relay.js";
-import { ownerHoldText } from "../approvals/hold.js";
+import { holdCode, holdText } from "../approvals/hold.js";
 import { storedStartReason } from "./start-reason.js";
 import { recordNotification } from "../notifications/record.js";
 import {
@@ -159,11 +159,11 @@ function toolDecisionPayload(
   };
 }
 
-/** D90: thrown inside the gate to leave the decision chain with an `owner_hold` deny already set (not a gate error). */
+/** D90: thrown inside the gate to leave the decision chain with an `owner_hold` or `owner_help` deny already set (not a gate error). */
 class OwnerHoldDeny extends Error {}
 
 /** The gate-local `tool_decision` reasons, beside the public `ToolDecisionReason` (`policy.ts`). */
-type GateReason = ToolDecisionReason | "kernel_gate_error" | "dry_run" | "held_refused" | "owner_hold" | "kernel_step" | "kernel_relay";
+type GateReason = ToolDecisionReason | "kernel_gate_error" | "dry_run" | "held_refused" | "owner_hold" | "owner_help" | "kernel_step" | "kernel_relay";
 // D94 adds `not_gated`, recorded outside the gate (`#trackToolCalls`) for a call the CLI never asked the gate about.
 
 /**
@@ -3715,11 +3715,12 @@ export class SessionManager {
             d = { decision: "deny", reason: "loomwright_repo_code" };
           }
           // D90: a session's own `lane-answer` on a lane question held for the owner is the owner's, never the session's.
+          // D206: a question only a help hold covers is refused `owner_help`: that hold ends.
           relay = d.decision === "allow" && command !== undefined ? laneAnswerRelayOf(this.#store, command) : undefined;
           if (relay?.held !== undefined) {
             decision = "deny";
-            reason = "owner_hold";
-            refusal = `owner_hold: ${ownerHoldText(relay.held)}. Leave lane ${relay.target.lane}'s question for the owner, and end your turn if it is all that is left.`;
+            reason = holdCode(this.#store, relay.held);
+            refusal = `${reason}: ${holdText(this.#store, relay.held)}. Leave lane ${relay.target.lane}'s question for the owner, and end your turn if it is all that is left.`;
             throw new OwnerHoldDeny();
           }
           // D158: on AUT-OPTOUT only the owner's decided card is sent (by the kernel, below, as the owner); any other call is refused.
@@ -3920,7 +3921,7 @@ export class SessionManager {
           permissionDecisionReason:
             reason === "dry_run"
               ? DRY_RUN_DENY_MESSAGE
-              : reason === "held_refused" || reason === "owner_hold" || reason === "kernel_step" || reason === "kernel_relay" || reason === "read_scope"
+              : reason === "held_refused" || reason === "owner_hold" || reason === "owner_help" || reason === "kernel_step" || reason === "kernel_relay" || reason === "read_scope"
                 ? (refusal ?? reason)
                 : reason === "agent_boundary" && category !== undefined
                   ? boundaryDenyReason(category)

@@ -174,6 +174,10 @@ export const readQuestionSettings = (api: StudioBridge, id: number): Promise<Rep
 export const saveQuestionSettings = (api: StudioBridge, id: number, body: ProjectQuestionSettingsBody): Promise<Reply<ProjectQuestionSettingsResponse>> =>
   send(api, { method: "PUT", path: "/loomwright/workspaces/:id/manager/questions", params: { id }, body });
 
+/** D206: how long the project's Manager waits after "Help me decide" brings its help (owner route). */
+export const saveHelpHoldMinutes = (api: StudioBridge, id: number, minutes: number): Promise<Reply<ProjectQuestionSettingsResponse>> =>
+  send(api, { method: "PUT", path: "/loomwright/workspaces/:id/manager/help-hold", params: { id }, body: { minutes } });
+
 /** D70: the one Studio-wide "Watch this machine" switch and where it stands. */
 export const readMachineWatch = (api: StudioBridge): Promise<Reply<MachineWatchResponse>> => send(api, { method: "GET", path: "/loomwright/machine-watch" });
 

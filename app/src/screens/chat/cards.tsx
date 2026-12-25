@@ -16,6 +16,7 @@ import { SKILL_ALWAYS_REFUSED, isSkillProposal } from "../approvals/SkillProposa
 import { EMPTY_DRAFT, QUESTION_INCOMPLETE, QuestionCard, laneQuestionOf, ownerQuestionsOf, questionBody, questionComplete } from "../approvals/QuestionCard";
 import type { OwnerQuestion, QuestionDraft } from "../approvals/QuestionCard";
 import { CardAdvicePanel } from "../approvals/CardAdvice";
+import { HelpHoldLine, useCardHelp } from "../approvals/HelpMeDecide";
 import { HELD_ALWAYS_REFUSED, MERGE_ALWAYS_REFUSED, approvalLink, approvalSourceText, heldChoiceLabels, isMergeApproval } from "../approvals/subject";
 import { Refusal, approvalChanges, useCardAction } from "./cardActions";
 import { focusLost, navigate, rehashIfCurrent, triggerSchedule, triggerState, when, write } from "./model";
@@ -60,6 +61,7 @@ function QuestionApprovalCard({ api, approval, agent, questions }: ApprovalCardP
   const [refusal, setRefusal] = useState("");
   const [draft, setDraft] = useQuestionDraft(approval.id);
   const { busy, act } = useCardAction();
+  const help = useCardHelp(api, approval);
   const changes = approvalChanges(agent);
   const params = { id: approval.id };
   // D169: `answer` is a draft sent in place of the form's (a click on the card's advice), `recommended` when it is the
@@ -89,7 +91,7 @@ function QuestionApprovalCard({ api, approval, agent, questions }: ApprovalCardP
           <span>{`Waiting on you · ${approval.action}`}</span>
         </div>
         <div className="eventcard-approval-body">
-          <CardAdvicePanel approval={approval} questions={questions} onSend={(d, recommended) => submit({ draft: d, recommended })} onDraft={setDraft} busy={busy === "once"} disabled={busy !== null}>
+          <CardAdvicePanel approval={approval} questions={questions} onSend={(d, recommended) => submit({ draft: d, recommended })} onDraft={setDraft} busy={busy === "once"} disabled={busy !== null} help={help}>
             <QuestionCard approval={approval} questions={questions} draft={draft} onChange={setDraft} disabled={busy !== null} verb="Submit" />
           </CardAdvicePanel>
           {/* A lane question has no requester in chat: the card's own line names the lane and its run. */}
@@ -106,6 +108,7 @@ function QuestionApprovalCard({ api, approval, agent, questions }: ApprovalCardP
             Full payload
           </button>
         </div>
+        <HelpHoldLine state={help} disabled={busy !== null} />
       </div>
       <Refusal text={refusal} />
     </div>

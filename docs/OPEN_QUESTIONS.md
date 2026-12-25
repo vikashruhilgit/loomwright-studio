@@ -486,3 +486,8 @@ Each of these needs a probe of the real SDK or CLI, with the finding recorded.
 - **Verified 2026-12-24** ([p24](evidence/p24-only-listed-tools.md)): real checks on the CLI login with a made-up project and card, a planted instruction in the question and the run file, and a stop in the middle.
 - **Not verified:** a check on the API key itself (the evidence is that Studio's API-key sessions already run on `claude-sonnet-5-5`); a check that reads a real pull request through the GitHub connector; cost and time on the owner's real cards. **To check in part 5:** run it on real cards in the installed app and add the numbers beside the design's table.
 - **Seen, not changed:** the meter records nothing for any session stopped before its turn ends, so daily limits miss that use. LW Manager's own searches can still take a folder for a missing file, since the Glob rule covers checks only.
+
+### D206: the button and the timed hold (NEEDS VERIFICATION on a real question card)
+
+- **Checked locally 2026-12-25:** kernel tests with stand-ins for the check and the Manager, and the built app against a fixture kernel ([pictures](evidence/help-me-decide/README.md)).
+- **Not verified, and to record here with the card number and times:** a press on a real card that brings real help; the Manager being refused while the hold stands, and answering after it ends; the notification at the end; a lane's wait shown against its real one; the app restarting in the middle of a hold.

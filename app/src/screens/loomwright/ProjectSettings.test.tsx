@@ -181,6 +181,27 @@ describe("Settings", () => {
     await waitFor(() => expect(screen.getByTestId("loomwright-settings-questions").getAttribute("data-allowed")).toBe("1"));
   });
 
+  it("D206: how long the Manager waits after help is saved as it is picked, and shows a refusal", async () => {
+    const fake = kernel();
+    fake.state.settings = settings({ help_hold_minutes: 15 });
+    const sent: unknown[] = [];
+    fake.route("PUT /loomwright/workspaces/:id/manager/help-hold", (req) => {
+      sent.push(req.body);
+      if (sent.length > 1) return refused(409, "busy", "Try again");
+      fake.state.settings = settings({ help_hold_minutes: 30 });
+      return ok(fake.state.settings);
+    });
+    mount(fake);
+    const pick = (await screen.findByTestId("loomwright-settings-help-hold-minutes")) as HTMLSelectElement;
+    expect(pick.value).toBe("15");
+    fireEvent.change(pick, { target: { value: "30" } });
+    await waitFor(() => expect((screen.getByTestId("loomwright-settings-help-hold-minutes") as HTMLSelectElement).value).toBe("30"));
+    await waitFor(() => expect(pick.disabled).toBe(false));
+    fireEvent.change(pick, { target: { value: "60" } });
+    await waitFor(() => expect(screen.getByTestId("loomwright-settings-help-hold").textContent).toContain("Try again"));
+    expect(sent).toEqual([{ minutes: 30 }, { minutes: 60 }]);
+  });
+
   // #436's CI flake: the form was copied from each read in an effect, so a read landing after the owner's tick (the first
   // read's effect, or any re-read) wiped it and the save sent nothing ticked. A refused save re-reads; the edit stays.
   it("never lets a read overwrite the owner's unsaved edit in the question settings", async () => {

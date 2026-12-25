@@ -9,17 +9,23 @@ import { agentSettingsPath } from "../src/agents/settings.js";
 import { defaultWrightSettingsJson } from "../src/brain/index.js";
 import { engageKillSwitch } from "../src/api/kill-switch.js";
 import { recordCardAdvice } from "../src/approvals/advice.js";
+import { endDueHelpHolds, helpHoldOf } from "../src/approvals/help-hold.js";
+import { cardHold, holdApproval, liftApprovalHold } from "../src/approvals/hold.js";
+import { approvalRoutes, isApprovalDecideWrite } from "../src/approvals/routes.js";
 import {
   CARD_CHECK_DIFFERS_TOOL,
   CARD_CHECK_LIMIT_MS,
   CARD_CHECK_MODEL,
   CARD_CHECK_RECORD_TOOL,
   CARD_CHECK_TOOLS,
+  HELP_ENDED_EVENT,
+  HELP_STARTED_EVENT,
   cardCheckOf,
   cardCheckPolicy,
   cardCheckPrompt,
   namedPullRequests,
   startCardCheck,
+  stepOf,
   stopCardCheck,
 } from "../src/loomwright/card-check.js";
 import type { CardCheckDeps, CardCheckInput } from "../src/loomwright/card-check.js";
@@ -239,11 +245,21 @@ describe("the check's session (D199)", () => {
     expect((await listKernelTools(CARD_CHECK_TOOLS)).map((t) => t.name)).toEqual(expect.arrayContaining([CARD_CHECK_RECORD_TOOL, CARD_CHECK_DIFFERS_TOOL]));
   });
 
-  it("nothing but its own module starts one: no route, tool, due work or command, until the hold exists", () => {
+  it("only the owner's own route starts one: no tool, due work or command", () => {
     const callers = (readdirSync(join(import.meta.dirname, "../src"), { recursive: true }) as string[])
       .filter((f) => f.endsWith(".ts") && readFileSync(join(import.meta.dirname, "../src", f), "utf8").includes("startCardCheck"));
-    expect(callers).toEqual(["loomwright/card-check.ts"]);
-    expect(kernel.contributions.routes.filter((r) => r.path.includes("check") && r.path.includes("approval"))).toEqual([]);
+    expect(callers.sort()).toEqual(["approvals/routes.ts", "loomwright/card-check.ts"]);
+    for (const path of ["/approvals/1/help", "/approvals/1/help/stop"]) expect(isApprovalDecideWrite("POST", path), path).toBe(true);
+  });
+
+  it("the prompt shows finding numbers only on a question that takes them, never a bare number as a note", () => {
+    const prompt = (id: number): string => {
+      const c = pendingQuestionCards(kernel.store).find((q) => q.id === id)!;
+      return cardCheckPrompt(kernel.store, c, cardProject(kernel.store, c)!, new Date());
+    };
+    expect(prompt(card)).not.toMatch(/such as "\d/);
+    expect(prompt(card)).toContain("in words");
+    expect(prompt(askCard("Findings: 1. a (medium) 2. b (low)", ["Fix selected on this PR", "Defer all"], "AUT-DISMISS"))).toContain('such as "1, 3"');
   });
 
   it("nothing runs for a card nobody asked about", async () => {
@@ -592,5 +608,97 @@ describe("a kernel that stops in the middle of a check (invariant 2)", () => {
     expect(kernel.sessions.getSession(check.session as number)?.status).toBe("abandoned");
     expect(fakes.calls).toEqual([]);
     expect(await start()).toMatchObject({ joined: recorded });
+  });
+});
+
+describe("LW Manager waits while the owner is helped (D206)", () => {
+  const route = (method: string, path: string) => approvalRoutes.find((r) => r.method === method && r.path === path)!;
+  const call = (method: string, path: string, id = card) => route(method, path).handler({ params: { id: String(id) }, query: {}, body: undefined, store: kernel.store, now: () => new Date(), sessions: kernel.sessions });
+  const hold = () => helpHoldOf(kernel.store, card);
+  const minutesLeft = (): number => Math.round((Date.parse(hold()?.until_at ?? "") - Date.now()) / 60_000);
+
+  it("the hold is written with the check, its end moves to 15 minutes after the check ends, and the card says so", async () => {
+    expect((await call("GET", "/approvals/:id/help")).body).toEqual({ help: null });
+    expect(((await route("GET", "/approvals").handler({ params: {}, query: {}, body: undefined, store: kernel.store, now: () => new Date() })).body as { approvals: { help?: string }[] }).approvals[0]?.help).toBeUndefined();
+    const r = await call("POST", "/approvals/:id/help");
+    expect(r).toMatchObject({ status: 200, body: { help: { card, pending: true, lane: "L7", kept: false, check: { status: "running" }, steps: [], hold: { minutes: 15 } } } });
+    expect(minutesLeft()).toBe(18);
+    expect(cardHold(kernel.store, card)).toBe(card);
+    await use(CARD_CHECK_RECORD_TOOL, result());
+    expect(minutesLeft()).toBe(15);
+    expect((await call("GET", "/approvals/:id/help")).body).toMatchObject({ help: { check: { status: "done", result: { one_click: { ok: true } } } } });
+    expect(((await route("GET", "/approvals").handler({ params: {}, query: {}, body: undefined, store: kernel.store, now: () => new Date() })).body as { approvals: { help?: string }[] }).approvals[0]?.help).toBe("ready");
+    const kinds = kernel.store.prepare("SELECT kind FROM events WHERE kind LIKE 'approval_help%' ORDER BY id").pluck().all();
+    expect(kinds).toEqual([HELP_STARTED_EVENT, HELP_ENDED_EVENT]);
+  });
+
+  it("a check that differs, fails or is stopped moves the end too", async () => {
+    advise("revise-scope");
+    await start();
+    await use(CARD_CHECK_RECORD_TOOL, result());
+    expect(minutesLeft()).toBe(18);
+    await use(CARD_CHECK_DIFFERS_TOOL, { line: "It weighs the risk another way." });
+    expect(minutesLeft()).toBe(15);
+    const other = askCard("PR #9: go on?");
+    kernel.store.prepare("UPDATE approvals SET payload_json = json_set(payload_json, '$.tool_use_id', 'toolu_2') WHERE id = ?").run(other);
+    await call("POST", "/approvals/:id/help", other);
+    expect((await call("POST", "/approvals/:id/help/stop", other)).body).toMatchObject({ help: { check: { status: "stopped" } } });
+    expect(Math.round((Date.parse(helpHoldOf(kernel.store, other)?.until_at ?? "") - Date.now()) / 60_000)).toBe(15);
+    expect(await call("POST", "/approvals/:id/help/stop", other)).toMatchObject({ status: 409, body: { error: "not_running" } });
+  });
+
+  it("a refused check holds nothing, and says why", async () => {
+    engageKillSwitch(kernel.store, new Date().toISOString());
+    expect(await call("POST", "/approvals/:id/help")).toMatchObject({ status: 409, body: { error: "kill_switch" } });
+    expect(hold()).toBeUndefined();
+  });
+
+  it("refused at admission, after the hold was written: the hold goes with the row", async () => {
+    engagePause(kernel.store, new Date().toISOString(), "app" as never);
+    expect(await call("POST", "/approvals/:id/help")).toMatchObject({ status: 409, body: { error: "paused" } });
+    expect(hold()).toBeUndefined();
+    expect(rows()).toEqual([]);
+  });
+
+  it("a card the owner already keeps stays theirs: no timed hold beside it", async () => {
+    holdApproval(kernel.store, { id: card }, new Date());
+    expect((await call("POST", "/approvals/:id/help")).body).toMatchObject({ help: { kept: true, hold: null, manager_may_answer: false } });
+    expect(hold()).toBeUndefined();
+  });
+
+  it("pressing again on finished help starts nothing and holds nothing more", async () => {
+    await start();
+    await use(CARD_CHECK_RECORD_TOOL, result());
+    liftApprovalHold(kernel.store, { id: card }, new Date());
+    await call("POST", "/approvals/:id/help");
+    expect(hold()).toBeUndefined();
+    expect(sessionCount()).toBe(1);
+  });
+
+  it("a restart in the middle: the check is lost, the hold runs its minutes from there and still ends", async () => {
+    await start();
+    await kernel.stop();
+    await boot();
+    expect(cardCheckOf(kernel.store, card)?.status).toBe("lost");
+    expect(minutesLeft()).toBe(15);
+    expect(endDueHelpHolds(kernel.store, new Date(Date.now() + 16 * 60_000))).toEqual([card]);
+    expect(cardHold(kernel.store, card)).toBeUndefined();
+  });
+
+  it("says only what the check really read, in plain words", () => {
+    expect(stepOf("mcp__kernel__kernel_github_pr_diff", '{"repo":"o/r","number":1300}')).toBe("Read pull request #1300");
+    expect(stepOf("Read", '{"file_path":"/p/.supervisor/requirements/a.md"}')).toBe("Read the requirement or plan");
+    expect(stepOf("Read", '{"file_path":"/p/.supervisor/automate/r.md"}')).toBe("Read the run's notes");
+    expect(stepOf("Read", '{"file_path":"/p/src/a.ts"}')).toBe("Read the project's files");
+    expect(stepOf("Glob", "{}")).toBeUndefined();
+  });
+
+  it("the API refuses a kernel-started session both writes", async () => {
+    const token = [...keychain.values()][0] as string;
+    for (const path of ["help", "help/stop"]) {
+      const res = await fetch(`http://127.0.0.1:${kernel.api.port}/approvals/${card}/${path}`, { method: "POST", headers: { authorization: `Bearer ${token}`, "x-studio-session": "1" } });
+      expect([path, res.status, ((await res.json()) as { error: string }).error]).toEqual([path, 403, "session_refused"]);
+    }
+    expect(rows()).toEqual([]);
   });
 });

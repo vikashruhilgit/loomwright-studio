@@ -1,4 +1,4 @@
-// D199: "Help me decide", part one: the read-only check of a question card the owner asked for.
+// D199, D206: "Help me decide": the read-only check of a question card the owner asked for.
 //
 // The owner's cards 324, 331, 356, 276 and 288 (2026-12-22 to 24) each needed facts neither the card nor the Manager's
 // advice gave: what picking an option makes the run do next, and whether a claim in the question is true. The design and
@@ -21,15 +21,21 @@
 // - **Nothing polls.** The only timer is a running check's own limit. Out of date is worked out when a check is read,
 //   from the card and the pull request heads Studio already keeps (`pr_tracks`).
 //
-// NOT REACHABLE YET, on purpose: no route, tool, due work or command starts a check. The timed hold that keeps the
-// Manager from answering a card while the owner is being helped is the next part, and an owner-facing start must place
-// it (`test/card-check.test.ts` pins that nothing else calls `startCardCheck`).
+// - **The Manager waits while it runs, and a while after** (D206). The check's row and a timed hold on its card
+//   (`../approvals/help-hold.ts`) are written together, and go together when the check is refused.
+//
+// One caller: the owner's `POST /approvals/:id/help` (`../approvals/routes.ts`), which the API server refuses to a
+// kernel-started session. No tool, due work or command starts a check (`test/card-check.test.ts` pins it).
 //
 // The question, the run's files and pull request text are untrusted data (invariant 3): fenced with a marker they can't
 // contain, checked on the way out, stored and shown, never run.
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { cardAdviceOf } from "../approvals/advice.js";
+import { helpArrived, helpHoldOf, placeHelpHold, undoHelpHold } from "../approvals/help-hold.js";
+import type { HelpHold } from "../approvals/help-hold.js";
+import { cardHold, ownerHoldOf } from "../approvals/hold.js";
+import { picksFindings } from "./answer-picks.js";
 import type { AdviceOption, AdvicePick, OneClick } from "../approvals/advice.js";
 import { isKillSwitchEngaged } from "../api/kill-switch.js";
 import { KERNEL_TOOL_PREFIX } from "../features/catalogue.js";
@@ -44,7 +50,7 @@ import { AdmissionRefusedError } from "../sessions/types.js";
 import type { StopSessionOptions } from "../sessions/manager.js";
 import type { SessionHandle, SessionStatus, StartSessionParams, ToolPolicy } from "../sessions/types.js";
 import type { Store } from "../store/index.js";
-import { MAX_ADVICE_NOTE, MAX_ADVICE_OPTIONS, MAX_ADVICE_QUESTIONS, MAX_OPTION_LINE, cardProject, checkedPick, evidenceLines, flaggedOf, lineProblem, oneClickOf, pendingQuestionCards } from "../automate/card-advice.js";
+import { MAX_ADVICE_NOTE, MAX_ADVICE_OPTIONS, MAX_ADVICE_QUESTIONS, MAX_OPTION_LINE, cardProject, checkedPick, evidenceLines, flaggedOf, lineProblem, managerMayAnswer, oneClickOf, pendingQuestionCards } from "../automate/card-advice.js";
 import type { CardProject, HeldCard } from "../automate/card-advice.js";
 import { laneCardOfTwin } from "../automate/lane-twin.js";
 import { projectReadScope } from "../automate/manager-reads.js";
@@ -58,6 +64,11 @@ export const CARD_CHECK_LIMIT_MS = 3 * 60_000;
 export const CARD_CHECK_RECORD_TOOL = "kernel_card_check_record";
 /** Records the one line on where the check and the Manager differ, once, after the result. */
 export const CARD_CHECK_DIFFERS_TOOL = "kernel_card_check_differs";
+
+/** A check began: its card, session, and until when the Manager waits (null when the owner already kept the card). */
+export const HELP_STARTED_EVENT = "approval_help_started";
+/** A check ended, with help or without. */
+export const HELP_ENDED_EVENT = "approval_help_ended";
 
 const MAX_CHECKED = 5;
 const MAX_UNCONFIRMED = 4;
@@ -216,14 +227,24 @@ export function cardCheckOf(store: Store, approvalId: number): CardCheckView | u
  * it found stands, and only the line on where it differs may be missing. Answers whether this call closed it.
  */
 function closeCheck(store: Store, id: number, status: Exclude<CardCheckStatus, "running" | "done" | "replaced">, outcome: string, now: Date): boolean {
-  return (
-    store
-      .prepare(
-        `UPDATE card_checks SET status = CASE WHEN result_json IS NULL THEN ? ELSE 'done' END,
-           outcome = CASE WHEN result_json IS NULL THEN ? ELSE NULL END, ended_at = ? WHERE id = ? AND status = 'running'`,
-      )
-      .run(status, outcome, now.toISOString(), id).changes === 1
-  );
+  return store.transaction(() => {
+    const closed =
+      store
+        .prepare(
+          `UPDATE card_checks SET status = CASE WHEN result_json IS NULL THEN ? ELSE 'done' END,
+             outcome = CASE WHEN result_json IS NULL THEN ? ELSE NULL END, ended_at = ? WHERE id = ? AND status = 'running'`,
+        )
+        .run(status, outcome, now.toISOString(), id).changes === 1;
+    if (closed) checkEnded(store, id, now);
+    return closed;
+  });
+}
+
+/** Check `id` just ended: the Manager's wait runs from now, and every surface showing the card reads it again. */
+function checkEnded(store: Store, id: number, now: Date): void {
+  const row = rowOf(store, id) as CardCheckRow;
+  helpArrived(store, row.approval_id, now);
+  appendEvent(store, HELP_ENDED_EVENT, { ...NO_REF, sessionId: row.session_id }, { id: row.approval_id, check: id, status: row.status }, now.toISOString());
 }
 
 // ---- The session ---------------------------------------------------------------------------------------------------
@@ -269,7 +290,7 @@ export function cardCheckPrompt(store: Store, c: HeldCard, project: CardProject,
     "Check the two to five claims that would change the answer, and what each option really makes the run do next. A reason given in the question is itself a claim: look for the thing it says is missing or broken. Stop as soon as the answer is clear.",
     `Then call ${CARD_CHECK_RECORD_TOOL} once. It is final: you can't change it afterwards.`,
     "- asks: what is being decided, at most two short sentences.",
-    "- questions: one entry per question, in order: every option with its label exactly and one plain line (does) on what happens next if it is picked; and recommended, the label you would pick (with a note only when the option takes one; for \"Fix selected\" the finding numbers alone, such as \"2\"), or null.",
+    `- questions: one entry per question, in order: every option with its label exactly and one plain line (does) on what happens next if it is picked; and recommended, the label you would pick${c.questions.some((q) => q.options.some((o) => picksFindings(q.header, o.label))) ? " (for the option that fixes some findings, their numbers alone as its note, such as \"1, 3\")" : ", with a note only when it has something to tell the run, in words"}, or null.`,
     "- checked: what you looked at. claim, result (true, false or partly), found (one plain sentence), source (a file and line, or a pull request), and decides: true when the answer turns on it.",
     "- not_confirmed: what you could not confirm, and why. Something you could not open belongs here, never in checked.",
     "- why: at most two short sentences on the pick. would_change: what would change it. Both empty when you recommend nothing.",
@@ -327,9 +348,8 @@ function startsOf(store: Store): Map<number, Promise<CardCheckAnswer>> {
 /**
  * Check card `approvalId` for the owner. A check already running or done for the same question is returned as it is;
  * one that is out of date, failed, stopped or lost makes way for a new one. Every refusal comes back at once with its
- * reason, and leaves nothing queued and no row.
- *
- * No caller yet: an owner-facing one must also hold the card from the Manager (see the header).
+ * reason, and leaves nothing queued, no row and no hold. The Manager waits from the moment the row is written, unless
+ * the owner already keeps the card.
  */
 export async function startCardCheck(deps: CardCheckDeps, approvalId: number): Promise<CardCheckAnswer> {
   const { store } = deps;
@@ -353,7 +373,11 @@ export async function startCardCheck(deps: CardCheckDeps, approvalId: number): P
   if (isUpdateHeld(store.dataDir)) return refuse("update_hold", REFUSED_BY_ADMISSION.update_hold as string);
 
   const at = deps.now();
+  let holdBefore: HelpHold | undefined;
+  const kept = ownerKeeps(store, card.id);
+  const managerWaits = managerMayAnswer(store, card, project, at);
   const id = store.transaction(() => {
+    if (!kept) holdBefore = placeHelpHold(store, { approvalId: card.id, workspaceId: project.workspaceId, manager: project.manager, managerWaits, checkMs: CARD_CHECK_LIMIT_MS }, at);
     // Out of date: its question changed or its pull request moved. A running one gives way; its session is stopped below.
     if (current !== undefined) store.prepare("UPDATE card_checks SET status = 'replaced', ended_at = COALESCE(ended_at, ?) WHERE id = ?").run(at.toISOString(), current.id);
     return Number(
@@ -362,13 +386,19 @@ export async function startCardCheck(deps: CardCheckDeps, approvalId: number): P
         .run(card.id, key, CARD_CHECK_MODEL, JSON.stringify(headsOf(store, project.workspaceId, card.questions)), at.toISOString(), new Date(at.getTime() + CARD_CHECK_LIMIT_MS).toISOString()).lastInsertRowid,
     );
   });
-  const answer = launch(deps, id, current, cardCheckPrompt(store, card, project, at), cardCheckPolicy(store, project.workspaceId), card.id);
+  const answer = launch(deps, id, current, cardCheckPrompt(store, card, project, at), cardCheckPolicy(store, project.workspaceId), card.id, () => (kept ? undefined : undoHelpHold(store, card.id, holdBefore, deps.now())));
   const starts = startsOf(store);
   starts.set(id, answer);
   return answer.finally(() => starts.delete(id));
 }
 
-async function launch(deps: CardCheckDeps, id: number, before: CardCheckRow | undefined, prompt: string, policy: ToolPolicy, cardId: number): Promise<CardCheckAnswer> {
+/** Whether the owner already holds card `id` ("Leave for me"), on it or on its lane question's other card. */
+function ownerKeeps(store: Store, id: number): boolean {
+  const holder = cardHold(store, id);
+  return holder !== undefined && ownerHoldOf(store, holder) !== undefined;
+}
+
+async function launch(deps: CardCheckDeps, id: number, before: CardCheckRow | undefined, prompt: string, policy: ToolPolicy, cardId: number, undoHold: () => void): Promise<CardCheckAnswer> {
   const { store } = deps;
   let handle: SessionHandle;
   try {
@@ -388,13 +418,18 @@ async function launch(deps: CardCheckDeps, id: number, before: CardCheckRow | un
       store.transaction(() => {
         store.prepare("DELETE FROM card_checks WHERE id = ? AND session_id IS NULL").run(id);
         if (before !== undefined) store.prepare("UPDATE card_checks SET status = ?, ended_at = ? WHERE id = ? AND status = 'replaced'").run(before.status, before.ended_at, before.id);
+        undoHold();
       });
       return refuse(err.reason, REFUSED_BY_ADMISSION[err.reason] ?? `Studio can't start a check now (${err.reason}).`);
     }
     closeCheck(store, id, "failed", `not_started: ${errorMessage(err)}`, deps.now());
     return refuse("not_started", `The check didn't start: ${errorMessage(err)}`);
   }
-  store.prepare("UPDATE card_checks SET session_id = ? WHERE id = ?").run(handle.id, id);
+  store.transaction(() => {
+    store.prepare("UPDATE card_checks SET session_id = ? WHERE id = ?").run(handle.id, id);
+    const hold = helpHoldOf(store, cardId);
+    appendEvent(store, HELP_STARTED_EVENT, { ...NO_REF, sessionId: handle.id }, { id: cardId, check: id, by: "owner", until: hold?.until_at ?? null, manager_waits: hold?.manager_waits ?? false }, deps.now().toISOString());
+  });
   if (before?.status === "running" && before.session_id !== null) void deps.sessions.stopSession(before.session_id, { mode: "stop" }).catch(() => undefined);
   const cancel = (deps.schedule ?? unrefTimer)(() => {
     if (!store.isOpen) return;
@@ -448,6 +483,97 @@ export function recoverCardChecks(store: Store, now: Date): number[] {
     });
   }
   return closed;
+}
+
+// ---- What the card shows ---------------------------------------------------------------------------------------------
+
+/** The help on a card, as every surface shows it. */
+export interface CardHelpView {
+  /** The card the help belongs to: the lane's card, for a coordinator's copy of it. */
+  readonly card: number;
+  readonly pending: boolean;
+  readonly asked_at: string;
+  readonly lane: string | null;
+  readonly check: CardCheckView;
+  /** What the check has read so far, in order, from the calls Studio recorded: never a guess at what comes next. */
+  readonly steps: readonly string[];
+  /** The timed hold, while it stands. */
+  readonly hold: { readonly until: string; readonly minutes: number; readonly manager_waits: boolean } | null;
+  /** The owner keeps the card ("Leave for me"). */
+  readonly kept: boolean;
+  /** Whether the Manager may answer the card now, or again once the hold ends. */
+  readonly manager_may_answer: boolean;
+}
+
+/** The help on card `approvalId`, or `undefined` when none was asked for. Reads only. */
+export function cardHelpOf(store: Store, approvalId: number, now: Date): CardHelpView | undefined {
+  const check = cardCheckOf(store, approvalId);
+  if (check === undefined) return undefined;
+  const id = check.approval_id;
+  const row = store.prepare<[number], { status: string; requested_at: string }>("SELECT status, requested_at FROM approvals WHERE id = ?").get(id);
+  const card = cardOf(store, id);
+  const project = card === undefined ? undefined : cardProject(store, card);
+  const hold = helpHoldOf(store, id);
+  const kept = ownerKeeps(store, id);
+  return {
+    card: id,
+    pending: row?.status === "pending",
+    asked_at: row?.requested_at ?? check.started_at,
+    lane: project?.lane?.lane ?? null,
+    check,
+    steps: check.session === null ? [] : stepsOf(store, check.session),
+    hold: hold === undefined ? null : { until: hold.until_at, minutes: hold.minutes, manager_waits: hold.manager_waits },
+    kept,
+    manager_may_answer: !kept && (hold?.manager_waits ?? (card !== undefined && project !== undefined && managerMayAnswer(store, card, project, now))),
+  };
+}
+
+/** What a list says of a card's help. */
+export type CardHelpState = "checking" | "ready" | "failed" | "out_of_date" | "over";
+
+/** The help state of every card one was asked for. Empty, after one look, while the owner never asked. */
+export function cardHelpStates(store: Store): Map<number, CardHelpState> {
+  const out = new Map<number, CardHelpState>();
+  for (const row of store.prepare<[], CardCheckRow>("SELECT * FROM card_checks WHERE id IN (SELECT MAX(id) FROM card_checks GROUP BY approval_id)").all()) {
+    const old = outOfDate(store, row);
+    out.set(row.approval_id, old === "card_gone" ? "over" : row.status === "running" ? "checking" : row.status !== "done" ? "failed" : old !== null ? "out_of_date" : "ready");
+  }
+  return out;
+}
+
+/** `approvals`, each card the owner asked for help with carrying `help`; the same list while there is none. */
+export function withHelp<A extends { readonly id: number }>(store: Store, approvals: readonly A[]): readonly (A & { readonly help?: CardHelpState })[] {
+  const states = cardHelpStates(store);
+  if (states.size === 0) return approvals;
+  return approvals.map((a) => {
+    const help = states.get(a.id);
+    return help === undefined ? a : { ...a, help };
+  });
+}
+
+/** The calls session `id` made, said plainly, each kind once per thing it is about. */
+function stepsOf(store: Store, id: number): string[] {
+  const rows = store.prepare<[number], string>("SELECT payload_json FROM session_output WHERE session_id = ? AND kind = 'tool_call' ORDER BY seq").pluck().all(id);
+  const out: string[] = [];
+  for (const raw of rows) {
+    const call = JSON.parse(raw) as { name?: unknown; input_json?: unknown };
+    const said = stepOf(typeof call.name === "string" ? call.name : "", typeof call.input_json === "string" ? call.input_json : "");
+    if (said !== undefined && !out.includes(said)) out.push(said);
+  }
+  return out;
+}
+
+/** One call in plain words, or `undefined` for one that is no step of its own (a search). Pure. */
+export function stepOf(tool: string, input: string): string | undefined {
+  if (tool.startsWith(`${KERNEL_TOOL_PREFIX}kernel_github_pr_`)) {
+    const n = /"(?:number|pr|pull_number)"\s*:\s*"?(\d{1,7})/.exec(input)?.[1];
+    return n === undefined ? "Read the pull request" : `Read pull request #${n}`;
+  }
+  if (tool.endsWith(CARD_CHECK_RECORD_TOOL)) return "Wrote its answer";
+  if (tool.endsWith(CARD_CHECK_DIFFERS_TOOL)) return "Compared it with LW Manager's advice";
+  if (tool !== "Read") return undefined;
+  if (/\.supervisor\/(?:requirements|jobs)\//.test(input)) return "Read the requirement or plan";
+  return input.includes("/.supervisor/") ? "Read the run's notes" : "Read the project's files";
 }
 
 // ---- The two recording tools ---------------------------------------------------------------------------------------
@@ -544,6 +670,7 @@ export function recordCardCheck(store: Store, callerSession: number, input: Card
   store
     .prepare("UPDATE card_checks SET result_json = ?, compare_json = ?, recorded_at = ?, status = ?, ended_at = ? WHERE id = ? AND status = 'running' AND result_json IS NULL")
     .run(JSON.stringify(result), compare === null ? null : JSON.stringify(compare), at, waits ? "running" : "done", waits ? null : at, row.id);
+  if (!waits) checkEnded(store, row.id, now);
   const left = dropped.length === 0 ? {} : { dropped_notes: dropped };
   if (!waits) return { ok: true, recorded: true, ...left, next: "You are done. End your turn." };
   return {
@@ -563,6 +690,7 @@ export function recordCardCheckDiffers(store: Store, callerSession: number, text
   const problem = lineProblem("line", text, MAX_LINE, 1, LINE_WORDS);
   if (problem !== undefined) return refuse("not_plain", problem);
   store.prepare("UPDATE card_checks SET compare_json = ?, status = 'done', ended_at = ? WHERE id = ? AND status = 'running'").run(JSON.stringify({ ...compare, differs: text.trim() }), now.toISOString(), row.id);
+  checkEnded(store, row.id, now);
   return { ok: true, recorded: true, next: "You are done. End your turn." };
 }
 

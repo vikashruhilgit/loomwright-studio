@@ -37,10 +37,12 @@
 //   and recorded `by: owner`, `via: recommended`, so an owner-only gate stays owner-decided.
 //
 // Advice is untrusted model text (invariant 3): checked, stored and shown, never run. It decides nothing.
+import { ownerStopSince } from "../loomwright/lane-owner-stop.js";
 import { z } from "zod";
 import { CARD_ADVICE_EVENT, cardAdviceOf, recordCardAdvice, shownAdviceOf } from "../approvals/advice.js";
 import type { AdviceOption, AdvicePick, AdviceQuestion, CardAdvice, OneClick } from "../approvals/advice.js";
-import { cardHold } from "../approvals/hold.js";
+import { helpHoldOf, managerStillAsked } from "../approvals/help-hold.js";
+import { cardHold, ownerHoldOf } from "../approvals/hold.js";
 import { STOPS_WORK } from "../approvals/standing-answers.js";
 import { defineTool } from "../features/contribution.js";
 import type { ContributedTool, DueWorkFn } from "../features/contribution.js";
@@ -49,6 +51,9 @@ import { isFixSelected, numbersOnlyNote, picksFindings } from "../loomwright/ans
 import { DISMISS_HEADER, flaggedFindings, leftUnfixed } from "../loomwright/dismiss-guard.js";
 import type { FlaggedFinding } from "../loomwright/dismiss-guard.js";
 import { dismissedFindings } from "../loomwright/dismiss-introduced.js";
+import { readGateCatalog } from "../loomwright/gate-catalog.js";
+import type { CatalogRead } from "../loomwright/gate-catalog.js";
+import { NO_HEADER_LABEL } from "../loomwright/lane-view.js";
 import { lanesRootOf } from "../loomwright/lanes.js";
 import { projectManager } from "../loomwright/project-crew.js";
 import { enqueueEvent } from "../loop/queue.js";
@@ -58,7 +63,7 @@ import type { OwnerQuestion } from "../sessions/owner-question.js";
 import type { Store } from "../store/index.js";
 import { laneTwinOf } from "./lane-twin.js";
 import { OWNER_WORDING_RULE, plainWordsProblem, sentencesOf } from "./owner-words.js";
-import { ESCALATED_EVENT, QUESTION_NOTICE_DEFER_MS, answerNeeds, cardIntroduced, runContextOf } from "./question-routing.js";
+import { ESCALATED_EVENT, QUESTION_NOTICE_DEFER_MS, answerNeeds, cardIntroduced, kindRefusal, laneParts, laneQuestionKind, questionSettings, runContextOf } from "./question-routing.js";
 
 export { CARD_ADVICE_EVENT };
 
@@ -184,10 +189,44 @@ function escalated(store: Store, id: number): boolean {
  * (`held`), escalated (`escalated`), or past the Manager's notice deferral with no answer wake in flight (`unanswered`).
  */
 export function ownersNow(store: Store, c: HeldCard, project: CardProject, now: Date): "held" | "escalated" | "unanswered" | undefined {
-  if (cardHold(store, c.id) !== undefined) return "held";
+  const holder = cardHold(store, c.id);
+  if (holder !== undefined && ownerHoldOf(store, holder) !== undefined) return "held";
   if (escalated(store, c.id)) return "escalated";
+  // A help hold the Manager waits behind: the card is offered to it again when that ends, so it is not the owner's alone.
+  if (holder !== undefined && helpHoldOf(store, holder)?.manager_waits === true) return undefined;
   if (now.getTime() - Date.parse(c.requested_at) < QUESTION_NOTICE_DEFER_MS) return undefined;
   return answerWakeInFlight(store, answerWakeBase(c, project)) ? undefined : "unanswered";
+}
+
+/**
+ * The kind of each of card `c`'s questions as the Manager's answer path reads it, or `undefined` when that path refuses
+ * the card whatever the owner allows: a run's card with a multi-select question, or a lane's question that names no gate. Pure.
+ */
+function answerKinds(c: HeldCard, project: CardProject, auto: boolean): readonly string[] | undefined {
+  if (project.lane === undefined) return c.questions.some((q) => q.multiSelect) ? undefined : c.questions.map((q) => q.header);
+  const asked = c.questions.map((q) => ({ header: q.header === NO_HEADER_LABEL ? null : q.header, question: q.question, options: q.options.map((o) => o.label), multiSelect: q.multiSelect }));
+  const first = asked[0];
+  if (first === undefined) return undefined;
+  const q = { ...first, lane: project.lane.lane, tool_use_id: project.lane.tool_use_id, parts: asked };
+  const kind = laneQuestionKind(q, auto);
+  if (typeof kind !== "string") return undefined;
+  const parts = laneParts(q, kind, auto);
+  return "ok" in parts ? undefined : parts.map((p) => p.kind);
+}
+
+/**
+ * Whether the project's Manager may still answer card `c`: what a help hold keeps waiting (`../approvals/help-hold.ts`).
+ * Never a card its answer would be refused on (`answerKinds`, `kindRefusal`), whether or not the sweep has seen it.
+ * `readCatalog` is called only with auto mode off, for a kind on the allowed list.
+ */
+export function managerMayAnswer(store: Store, c: HeldCard, project: CardProject, now: Date, readCatalog: () => CatalogRead = readGateCatalog): boolean {
+  const settings = questionSettings(store, project.workspaceId);
+  if (settings === undefined || escalated(store, c.id)) return false;
+  // D208: a lane the owner stopped is theirs alone, so nobody waits behind their help.
+  if (project.lane !== undefined && ownerStopSince(project.checkout, project.lane.parent_run_id, project.lane.lane) !== undefined) return false;
+  // No wake yet: asked so recently that the sweep has not offered it.
+  if (!(managerStillAsked(store, c.id) ?? now.getTime() - Date.parse(c.requested_at) < QUESTION_NOTICE_DEFER_MS)) return false;
+  return answerKinds(c, project, settings.auto_mode)?.every((kind) => kindRefusal(settings, kind, readCatalog) === undefined) ?? false;
 }
 
 // ---- Loomwright's own suggestion -----------------------------------------------------------------------------------

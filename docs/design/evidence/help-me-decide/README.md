@@ -1,6 +1,6 @@
 # Help me decide: design notes
 
-**Status: approved by the owner on 2026-12-24, with all three recommended choices:** no main button when the check and LW Manager differ; the hold ends 15 minutes after the help or the last follow-up, and the owner can change that per project; Sonnet does the check. **Built:** part 1, the check itself (D199, `kernel/src/loomwright/card-check.ts`). Nothing can start it yet: the button waits for the hold. Open [`help-me-decide.html`](../../mockups/help-me-decide.html) in a browser, or the owner's private copy: https://claude.ai/artifact/BbMykJatwK4fL7XoaLFzZr. A hash opens one view: `#<state>-<approvals|chat>-<wide|narrow>-<light|dark>`, with the states `before`, `checking`, `agree`, `unconfirmed`, `disagree`, `followup`, `failed`, `blocked`, `outdated` and `gone`.
+**Status: approved by the owner on 2026-12-24, with all three recommended choices:** no main button when the check and LW Manager differ; the hold ends 15 minutes after the help or the last follow-up, and the owner can change that per project; Sonnet does the check. **Built:** part 1, the check itself (D199, `kernel/src/loomwright/card-check.ts`). Parts 2 and 3, the hold and the button (D206, [pictures](../../../evidence/help-me-decide/README.md)). The follow-up box and the live check are not done. Open [`help-me-decide.html`](../../mockups/help-me-decide.html) in a browser, or the owner's private copy: https://claude.ai/artifact/BbMykJatwK4fL7XoaLFzZr. A hash opens one view: `#<state>-<approvals|chat>-<wide|narrow>-<light|dark>`, with the states `before`, `checking`, `agree`, `unconfirmed`, `disagree`, `followup`, `failed`, `blocked`, `outdated` and `gone`.
 
 The page itself holds the five-question review, the one-button reasoning, the three decided choices, the costs and the build plan in plain words. This file holds what a builder needs.
 
@@ -41,7 +41,7 @@ The end time is stored when the hold is placed (3 minutes for the check plus 15)
 
 ## Decisions this would change
 
-None is replaced. D199 records part 1; the hold (D90, D100) gets its own decision with part 2.
+None is replaced. D199 records part 1, and D206 the hold and the button.
 
 | Decision | Change |
 |---|---|
@@ -91,9 +91,9 @@ Limits of these numbers:
 | Pull request | Holds | Done when |
 |---|---|---|
 | 1. The check (built) | Table, start and stop in the kernel, session, tool policy, refusals, once per question. The HTTP routes moved to part 2, so nothing can start a check without the hold | Tests show no writing tool, no Manager advice before the pick, one session for two presses, and each refusal |
-| 2. The hold | The start and stop routes, the timed hold, its end, the re-offer, the notification | Tests cover a restart in the middle and a Manager answer racing the press |
-| 3. The card | The button and states in `CardAdvicePanel`, with D192 loaders | The four places show the same help, light and dark, 1280px and 900px |
-| 4. Follow-ups and out of date | The box, the resumed session, the notice | A moved head or changed question removes the check's button |
+| 2. The hold (built) | The start and stop routes, the timed hold, its end, the re-offer, the notification | Tests cover a restart in the middle and a Manager answer racing the press |
+| 3. The card (built with part 2) | The button and states in `CardAdvicePanel`, with D192 loaders | The four places show the same help, light and dark, 1280px and 900px |
+| 4. Follow-ups | The box and the resumed session. The out-of-date notice moved to part 3 | A moved head or changed question removes the check's button |
 | 5. Live check | Real cards in the installed app | Cost and time recorded beside the table above |
 
 The titles in the mockup are the plain ones a drafted Loomwright change would give. Until it lands, titles show codes as they do today.

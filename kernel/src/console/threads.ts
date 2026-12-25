@@ -92,6 +92,7 @@
 // registry already loads (approvals, agents, brain, sessions' types): never
 // the Agent SDK, the session manager or `kernel.ts`
 // (`kernel/test/feature-seams.test.ts` pins the module graph).
+import { withHelp } from "../loomwright/card-check.js";
 import { getAgent } from "../agents/registry.js";
 import { threadSummarizeHintTokens } from "../agents/settings.js";
 import { isKillSwitchEngaged } from "../api/kill-switch.js";
@@ -540,7 +541,7 @@ export function readThreadPage(store: Store, agent: string, cursor: ThreadKey | 
   return {
     items: page,
     next_before: newestFirst.length > limit && oldest !== undefined ? encodeThreadCursor(keyOf(oldest)) : null,
-    pending_approvals: pendingApprovals(store, agent),
+    pending_approvals: withHelp(store, pendingApprovals(store, agent)),
     thread_summarize_hint_tokens: threadSummarizeHintTokens(store.dataDir, agent),
     threads: [...new Set(page.flatMap((item) => (item.type === "message" ? [item.thread_id] : [])))].sort((a, b) => a - b).map((thread) => threadFiguresOf(store, thread)),
   };

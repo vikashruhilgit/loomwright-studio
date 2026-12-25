@@ -13,6 +13,7 @@ import { expect, test } from "@playwright/test";
 import type { ElectronApplication, Locator, Page, TestInfo } from "@playwright/test";
 import type { Approval, LaneDetail, LanePageView, LoomwrightAutomateRunsResponse, LoomwrightWorkspaceResponse } from "../src/api/contract";
 import { CARD_INSET, expectInset } from "./card-inset";
+import { cardHelp, helpResult } from "../src/screens/approvals/help-fixture";
 import { launchApp } from "./electron-harness";
 import { cannedStatus, startFixtureKernel } from "./fixture-kernel";
 import type { FixtureKernel, FixtureRequest } from "./fixture-kernel";
@@ -117,6 +118,8 @@ interface State {
 }
 
 const ok = (body: unknown) => ({ status: 200, body });
+/** D206: what `GET /approvals/:id/help` answers. */
+let help: () => unknown = () => ({ help: null });
 
 function routes(s: State) {
   const lanePage: LanePageView = {
@@ -162,6 +165,8 @@ function routes(s: State) {
     }),
     "GET /automate/paused-runs": ok({ runs: [], unreadable: [] }),
     "GET /approvals": () => ok({ approvals: s.approvals }),
+    "GET /approvals/:id/help": () => ok(help()),
+    "GET /loomwright/workspaces/:id/manager/questions": ok({ workspace_id: 1, allowed_kinds: [], set_at: AT, auto_mode: true, answers_nothing: false, help_hold_minutes: 15, selectable: [], catalog: { version: "19.1.0", codes: [] } }),
     "POST /approvals/:id/approve": (req: FixtureRequest) => {
       s.posted.push({ id: req.params.id as string, body: req.body });
       const answered = s.approvals.find((a) => String(a.id) === String(req.params.id));
@@ -278,4 +283,28 @@ test("Lanes tab: a question whose answer Loomwright keeps asks nothing and says 
   await expect(l8.getByText("A question waits")).toHaveCount(0);
   await expect(page.getByTestId("lanes-now-lane").nth(2).getByText("A question waits")).toHaveCount(1);
   await screenshots(page, "lanes-tab-held", testInfo);
+});
+
+test("D206: the Lanes and Queue tabs show the help on the waiting lane's card", async ({}, testInfo) => {
+  const s: State = { approvals: [{ ...card(130, "L8", Q8), help: "ready" }], posted: [] };
+  const options = [{ label: "Save and exit", says: "The plan is kept and the lane starts building." }, { label: "Discard", says: "The plan is thrown away and the lane stops." }];
+  const result = helpResult({ asks: "Lane L8 has a plan and asks whether to keep it.", questions: [{ question: Q8, options, recommended: { label: "Save and exit" } }], rulings: [], why: "The plan covers what the item asks and its review found nothing open." });
+  help = () => ({ help: cardHelp(Date.now(), { result, compare: null }, { card: 130, lane: "L8" }) });
+  const page = await open(s, "#/loomwright/1/lanes");
+  for (const tab of ["lanes", "queue"]) {
+    await page.evaluate((h) => {
+      window.location.hash = h;
+    }, `#/loomwright/1/${tab}`);
+    const answer = page.getByTestId("lane-question-answer").first();
+    await expect(answer.getByTestId("help-use")).toHaveText("Use recommended: Save and exit");
+    await expect(answer.getByTestId("help-hold")).toContainText("Lane L8 has waited 4 min.");
+    await screenshots(page, `help-${tab}`, testInfo);
+  }
+  await page.evaluate(() => {
+    window.location.hash = "#/loomwright/1/manager";
+  });
+  const wait = page.getByTestId("loomwright-settings-help-hold");
+  await expect(wait.getByRole("combobox")).toHaveValue("15");
+  await wait.scrollIntoViewIfNeeded();
+  await screenshots(page, "help-setting", testInfo);
 });

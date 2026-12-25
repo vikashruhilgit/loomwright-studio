@@ -47,6 +47,7 @@ import { usageAlerts } from "./046_usage_alerts.js";
 import { connectorPreviousApp } from "./047_connector_previous_app.js";
 import { connectorAppPublic } from "./048_connector_app_public.js";
 import { cardChecks } from "./049_card_checks.js";
+import { cardHelpHolds } from "./050_card_help_holds.js";
 import type { Migration } from "./types.js";
 
 export type { Migration } from "./types.js";
@@ -102,4 +103,5 @@ export const migrations: readonly Migration[] = [
   connectorPreviousApp,
   connectorAppPublic,
   cardChecks,
+  cardHelpHolds,
 ];
