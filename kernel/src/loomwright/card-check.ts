@@ -494,6 +494,7 @@ export function recordCardCheck(store: Store, callerSession: number, input: Card
 
   const problems: (string | undefined)[] = [line("asks", input.asks, 2)];
   const picks: (AdvicePick | null)[] = [];
+  const dropped: string[] = [];
   const questions: { question: string; options: AdviceOption[]; recommended: AdvicePick | null }[] = [];
   for (const [i, q] of qs.entries()) {
     const given = input.questions[i] as CardCheckInput["questions"][number];
@@ -505,6 +506,7 @@ export function recordCardCheck(store: Store, callerSession: number, input: Card
     const pick = checkedPick(q, i, given.recommended);
     if (!pick.ok) return pick;
     picks.push(pick.pick);
+    if (pick.dropped !== undefined) dropped.push(pick.dropped);
     questions.push({ question: q.question, options: given.options.map((o) => ({ label: o.label, says: o.does.trim() })), recommended: pick.pick });
   }
   input.checked.forEach((c, i) => {
@@ -542,10 +544,12 @@ export function recordCardCheck(store: Store, callerSession: number, input: Card
   store
     .prepare("UPDATE card_checks SET result_json = ?, compare_json = ?, recorded_at = ?, status = ?, ended_at = ? WHERE id = ? AND status = 'running' AND result_json IS NULL")
     .run(JSON.stringify(result), compare === null ? null : JSON.stringify(compare), at, waits ? "running" : "done", waits ? null : at, row.id);
-  if (!waits) return { ok: true, recorded: true, next: "You are done. End your turn." };
+  const left = dropped.length === 0 ? {} : { dropped_notes: dropped };
+  if (!waits) return { ok: true, recorded: true, ...left, next: "You are done. End your turn." };
   return {
     ok: true,
     recorded: true,
+    ...left,
     next: `LW Manager recommended something else. Your result stands and can't change. Call ${CARD_CHECK_DIFFERS_TOOL} once with one plain sentence on the fact or judgement that separates the two, then end your turn. Read nothing more.`,
     manager: fenced("MANAGER", JSON.stringify({ recommended: theirs, summary: advice?.summary ?? "", reason: advice?.reason ?? "" }), randomUUID()),
   };

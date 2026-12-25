@@ -456,7 +456,7 @@ describe("a page start is the Manager's queued crew run (lq2, D56)", () => {
       // On the API key, the profile's lanes are refused as a typed --parallel is, naming the default and the way out.
       const refused = await pageStart(["--backlog", TWO], { ...deps, runAuthProviderId: () => "api-key" });
       expect(refused).toMatchObject({ ok: false, error: "parallel_needs_cli_login" });
-      expect(refused.ok ? "" : refused.message).toMatch(/lanes-at-once default \(3, Run settings\).*tick one item at a time/);
+      expect(refused.ok ? "" : refused.message).toMatch(/lanes-at-once default \(3, in Settings\).*tick one item at a time/);
     });
 
     it("a one-item plan runs one item at a time (D60), and --parallel 0 is sent as the owner's sequential run with no lane checks", async () => {

@@ -1,6 +1,6 @@
 // D87's lane watchdog ("Stuck lanes"; since D91 its period also covers a stalled run), on the Loomwright overview beside "Runs at once". Like the run limit it is one
 // machine setting (`<dataDir>/config/lane-watchdog.json`), not a project's, so it lives with the machine-wide controls
-// and not in any project's Run settings tab (owner, 2026-12-13, for the run limit). The period and action are the
+// and not in any project's Settings tab (owner, 2026-12-13, for the run limit). The period and action are the
 // owner's (invariant 1): unset shows the default that runs, and "Use the default" removes the file. The write is the
 // owner route `PUT /automate/lane-watchdog` (refused to a kernel-started session). Every kernel string renders as
 // React text only.

@@ -1,4 +1,4 @@
-// lq2: the project's Manager status, one line above the project tabs. lq5 adds a link to the Run settings tab's picker
+// lq2: the project's Manager status, one line above the project tabs. lq5 adds a link to the picker in Settings (D202)
 // (any crew member, or none) beside the none and assigned states. It reads the kernel's
 // `GET /loomwright/workspaces/:id/manager` and says where the Manager stands:
 //   none           switching automation on asks Wright to draft one (and, after a denied draft, "Ask Wright again");
@@ -90,8 +90,8 @@ export function ManagerStatus({ api, workspace, pollMs }: ManagerStatusProps) {
         </a>
       ) : null}
       {body.status === undefined || body.status.state === "assigned" || body.status.state === "none" ? (
-        <a href={workspaceLink(workspace, "run-settings")} data-testid="loomwright-manager-settings">
-          {body.manager === null ? "Pick one in Run settings" : "Change it in Run settings"}
+        <a href={workspaceLink(workspace, "manager")} data-testid="loomwright-manager-settings">
+          {body.manager === null ? "Pick one in Settings" : "Change it in Settings"}
         </a>
       ) : null}
       {line.action !== undefined ? (

@@ -71,7 +71,7 @@ function AboutGlyph() {
 }
 
 /**
- * D139: one setting as one row, the same on every Loomwright settings list (This machine, a project's Run settings).
+ * D139: one setting as one row, the same on every Loomwright settings list (This machine, a project's Settings).
  * Left: the title, with About beside it, and one short status line in plain words: what is in effect, where it comes
  * from (set or a default) and live facts, never the control's own value again. Right, in a column of one width on
  * every row: the control, then one action slot. The slot keeps its width when empty, so the controls line up, and its
@@ -152,7 +152,7 @@ export function SettingPanel({ title, note, testId, children }: { readonly title
   );
 }
 
-/** D139: a titled list of setting rows on one surface: "This machine" on the overview, "This project" in Run settings. */
+/** D139: a titled list of setting rows on one surface: "This machine" on the overview, "This project" in Settings. */
 export function SettingList({ title, note, testId, children }: { readonly title: string; readonly note?: string; readonly testId: string; readonly children: ReactNode }) {
   const headId = useId();
   return (

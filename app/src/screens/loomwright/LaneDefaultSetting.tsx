@@ -1,4 +1,4 @@
-// D175: the project's lanes-at-once default in Run settings, Loomwright's owner-only automation-profile key `parallel`
+// D175: the project's lanes-at-once default in Merging and lanes, Loomwright's owner-only automation-profile key `parallel`
 // (18.34.0, loomwright#1274). Loomwright reads it itself for each NEW run started without `--parallel`, and only while
 // the repo's `wave` key is `off`; Studio passes no value of its own. The value is Loomwright's, read through its cockpit
 // report and saved through its cockpit action on the owner's Save (`GET|PUT /loomwright/workspaces/:id/lane-default`;

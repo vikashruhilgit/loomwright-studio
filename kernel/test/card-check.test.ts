@@ -294,6 +294,20 @@ describe("what it may record", () => {
     expect(cardCheckOf(kernel.store, card)?.result?.questions[0]?.recommended).toEqual({ label: "Fix selected on this PR", note: "2", findings: [2] });
   });
 
+  it("a note of numbers alone goes only with Fix selected: left out elsewhere and the check told, refused on AUT-DISMISS (D200)", async () => {
+    await start();
+    const publish = result();
+    const told = await use(CARD_CHECK_RECORD_TOOL, { ...publish, questions: [{ ...publish.questions[0], recommended: { label: "proceed-anyway", note: "1, 2" } }] });
+    expect(told).toMatchObject({ error: false, text: expect.stringContaining("dropped_notes") as string });
+    expect(cardCheckOf(kernel.store, card)?.result?.questions[0]?.recommended).toEqual({ label: "proceed-anyway" });
+
+    card = askCard('Fix them now? 1. "A slow read". 2. "A wrong label".', ["Fix none (follow-up all)", "Fix selected on this PR"], "AUT-DISMISS");
+    await start();
+    const none = result({ questions: [{ options: [{ label: "Fix none (follow-up all)", does: "Nothing is fixed." }, { label: "Fix selected on this PR", does: "One fix pass runs." }], recommended: { label: "Fix none (follow-up all)", note: "1, 2" } }] });
+    expect(await use(CARD_CHECK_RECORD_TOOL, none)).toMatchObject({ error: true, text: expect.stringContaining("findings_not_asked") as string });
+    expect(cardCheckOf(kernel.store, card)).toMatchObject({ status: "running", result: null });
+  });
+
   it("no pick without a deciding claim it confirmed or disproved; saying it can't tell is accepted", async () => {
     await start();
     const claim = result().checked[0]!;

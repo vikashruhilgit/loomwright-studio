@@ -1115,7 +1115,7 @@ function ApprovalDetail({
           <QuestionCard approval={a} questions={questions} draft={questionDraft} onChange={onQuestionDraft} disabled={disabled} />
         </CardAdvicePanel>
       )}
-      {/* D120: make this kind's answer standing, or let the Manager answer it; each undoable here or in Run settings. */}
+      {/* D120: make this kind's answer standing, or let the Manager answer it; each undoable here or in Settings. */}
       {questions === undefined ? null : <StandingAnswerPanel key={`standing-${a.id}`} api={api} approval={a} questions={questions} draft={questionDraft} />}
 
       {a.display === undefined || (summary !== undefined && charter === undefined) ? null : charter !== undefined ? (
