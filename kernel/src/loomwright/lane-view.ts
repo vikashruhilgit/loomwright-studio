@@ -20,7 +20,7 @@ import { resolvedPath } from "../protected-paths.js";
 import { MAX_NOTE, MAX_QUESTIONS, MAX_QUESTION_TEXT, OWNER_QUESTION_KIND, ownerQuestionsOf, parseOwnerQuestions, questionPayload } from "../sessions/owner-question.js";
 import type { OwnerQuestion } from "../sessions/owner-question.js";
 import { mirroredPartsOf, partsOf, relayedOf } from "./lane-mirror.js";
-import { checkFindings, joinPicks, pickOptions, picksFindings } from "./answer-picks.js";
+import { checkFindings, joinPicks, pickOptions, picksFindings, waiverNeedsNote, waiverNoteMessage } from "./answer-picks.js";
 import { closeAnsweredLaneCard, withdrawLaneCards, withdrawRelayCard, withdrawRelaysCard } from "../approvals/replace.js";
 import { LANE_QUESTION_CARD_SOURCE, canonicalJson, getApproval, requestApproval } from "../approvals/store.js";
 import { HELD_ANSWER_LOST, kernelHoldApproval } from "../approvals/hold.js";
@@ -490,6 +490,8 @@ export async function answerLane(store: Store, checkout: string, input: LaneAnsw
       const checked = checkFindings(part?.question ?? "", undefined, input.note);
       if ("error" in checked) return { ok: false, error: checked.error, message: `${checked.message}. On the Lanes tab, write the numbers alone as the note (for example 1, 3).` };
     }
+    // D215: Loomwright records a waiver only with a note, and asks again without one (live: card #373, then #374).
+    if (waiverNeedsNote(part?.header ?? null, l, input.note)) return { ok: false, error: "waiver_note_required", message: waiverNoteMessage(l) };
   }
   // D158: AUT-OPTOUT is the owner's alone. Anyone else (the Manager, a card it decided, a standing answer) is refused
   // here, before Loomwright runs; the owner's answer names itself (`--answered-by owner`), which Loomwright requires.

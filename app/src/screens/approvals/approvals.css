@@ -655,6 +655,16 @@
   line-height: var(--type-caption-line);
   overflow-wrap: anywhere;
 }
+.approvals-advice-reason p {
+  margin: 0;
+}
+/* D215: a recommended waiver: its suggested note, and the way to edit it. */
+.approvals-advice-waiver {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-2);
+  margin-top: var(--space-1);
+}
 .approvals-advice-others {
   display: grid;
   gap: var(--space-2);

@@ -16,7 +16,7 @@ import type { Approval, StudioBridge } from "../../api/contract";
 import { Button } from "../../components/Button/Button";
 import { liveStoreFor, useResource } from "../../store/react";
 import { send } from "../loomwright/cockpit-api";
-import { EMPTY_DRAFT, QUESTION_INCOMPLETE, QuestionCard, laneQuestionOf, ownerQuestionsOf, questionBody, questionComplete } from "./QuestionCard";
+import { EMPTY_DRAFT, incompleteText, QuestionCard, laneQuestionOf, ownerQuestionsOf, questionBody, questionComplete } from "./QuestionCard";
 import type { QuestionDraft } from "./QuestionCard";
 import { CardAdvicePanel } from "./CardAdvice";
 import { HelpHoldLine, useCardHelp } from "./HelpMeDecide";
@@ -54,7 +54,7 @@ export function LaneQuestionAnswer({ api, approval, onAnswered }: { readonly api
     if (inFlight.current) return;
     const sent = answer?.draft ?? draft;
     if (decision === "answer" && !questionComplete(questions, sent)) {
-      setProblem(QUESTION_INCOMPLETE);
+      setProblem(incompleteText(questions, sent));
       return;
     }
     inFlight.current = true;
@@ -83,7 +83,7 @@ export function LaneQuestionAnswer({ api, approval, onAnswered }: { readonly api
   };
   return (
     <div className="lane-question-answer" data-testid="lane-question-answer" data-approval={approval.id}>
-      <CardAdvicePanel approval={approval} questions={questions} onSend={(d, recommended) => void decide("answer", { draft: d, recommended })} onDraft={setDraft} busy={busy === "answer"} disabled={busy !== null} help={help}>
+      <CardAdvicePanel approval={approval} questions={questions} onSend={(d, recommended) => void decide("answer", { draft: d, recommended })} draft={draft} onDraft={setDraft} busy={busy === "answer"} disabled={busy !== null} help={help}>
         <QuestionCard approval={approval} questions={questions} draft={draft} onChange={setDraft} disabled={busy !== null} />
       </CardAdvicePanel>
       <div className="lane-question-answer-actions">

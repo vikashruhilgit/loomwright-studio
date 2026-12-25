@@ -26,6 +26,7 @@ import { DISMISS_HEADER, dismissDrafts, isFixSelected } from "./dismiss";
 import type { DismissDraft } from "./dismiss";
 import { introducedLines, introducedOf } from "./introduced";
 import { printable } from "./printable";
+import { WAIVER_NOTE_LABEL, WAIVER_NOTE_MISSING, WAIVER_NOTE_WHY, hasWords, isWaiver } from "./waiver";
 import "./approvals.css";
 
 /** Why `always` is never sent for a question. */
@@ -199,11 +200,26 @@ export function toggleFinding(draft: QuestionDraft, q: OwnerQuestion, n: number,
   return { ...draft, findings: { ...(draft.findings ?? {}), [q.question]: next } };
 }
 
-/** Whether every question has at least one pick, or a typed answer that is not only spaces; a Fix selected, a ticked draft (D152). */
+/** D215: whether `q`'s pick is a waiver, whose note is required. */
+export function waiving(draft: QuestionDraft, q: OwnerQuestion): boolean {
+  return !typingOther(draft, q) && (draft.picks[q.question] ?? []).some((label) => isWaiver(q.header, label));
+}
+
+/** D215: whether a waiver in `draft` still has no note. */
+export function waiverNoteMissing(questions: readonly OwnerQuestion[], draft: QuestionDraft): boolean {
+  return questions.some((q) => waiving(draft, q) && !hasWords(draft.notes[q.question]));
+}
+
+/** Why `draft` can't be sent yet. */
+export function incompleteText(questions: readonly OwnerQuestion[], draft: QuestionDraft): string {
+  return waiverNoteMissing(questions, draft) ? WAIVER_NOTE_MISSING : QUESTION_INCOMPLETE;
+}
+
+/** Whether every question has at least one pick, or a typed answer that is not only spaces; a Fix selected, a ticked draft (D152); a waiver, its note (D215). */
 export function questionComplete(questions: readonly OwnerQuestion[], draft: QuestionDraft): boolean {
   return questions.every((q) => {
     if (typingOther(draft, q)) return (draft.other?.[q.question] ?? "").trim() !== "";
-    if ((draft.picks[q.question] ?? []).length === 0) return false;
+    if ((draft.picks[q.question] ?? []).length === 0 || waiverNoteMissing([q], draft)) return false;
     return fixSelectedDrafts(draft, q) === undefined || (draft.findings?.[q.question] ?? []).length > 0;
   });
 }
@@ -291,6 +307,7 @@ export function QuestionCard({ approval: a, questions, draft, onChange, disabled
         const note = pending ? (draft.notes[q.question] ?? "") : (a.notes?.[q.question] ?? "");
         const drafts = pending ? fixSelectedDrafts(draft, q) : undefined;
         const ticked = draft.findings?.[q.question] ?? [];
+        const waives = pending && waiving(draft, q);
         return (
           <fieldset key={q.question} className="approvals-question" data-testid="question" disabled={!pending || disabled}>
             <legend className="approvals-label" data-testid="question-header">
@@ -373,11 +390,17 @@ export function QuestionCard({ approval: a, questions, draft, onChange, disabled
               </p>
             ) : pending ? (
               <label className="approvals-merge-text" style={{ display: "grid", gap: "var(--space-1, 4px)", marginTop: "var(--space-2, 8px)" }}>
-                <span className="approvals-label">Note (optional, goes to the run with your answer)</span>
+                <span className="approvals-label">{waives ? WAIVER_NOTE_LABEL : "Note (optional, goes to the run with your answer)"}</span>
+                {waives ? (
+                  <span className="approvals-well-note" id={`${name}-why`} data-testid="question-note-why">
+                    {WAIVER_NOTE_WHY}
+                  </span>
+                ) : null}
                 <span className="field">
                   <textarea
                     className="field-control"
                     data-testid="question-note"
+                    {...(waives ? { required: true, "aria-describedby": `${name}-why` } : {})}
                     rows={2}
                     maxLength={2000}
                     value={note}

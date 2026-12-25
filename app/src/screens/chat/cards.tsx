@@ -13,7 +13,7 @@ import type { PolicyField } from "../../components/PlaybookPolicy/PlaybookPolicy
 import type { ResourceName } from "../../store/resources";
 import { MEMORY_ALWAYS_REFUSED, isMemoryProposal } from "../approvals/MemoryProposalCard";
 import { SKILL_ALWAYS_REFUSED, isSkillProposal } from "../approvals/SkillProposalCard";
-import { EMPTY_DRAFT, QUESTION_INCOMPLETE, QuestionCard, laneQuestionOf, ownerQuestionsOf, questionBody, questionComplete } from "../approvals/QuestionCard";
+import { EMPTY_DRAFT, incompleteText, waiverNoteMissing, QuestionCard, laneQuestionOf, ownerQuestionsOf, questionBody, questionComplete } from "../approvals/QuestionCard";
 import type { OwnerQuestion, QuestionDraft } from "../approvals/QuestionCard";
 import { CardAdvicePanel } from "../approvals/CardAdvice";
 import { HelpHoldLine, useCardHelp } from "../approvals/HelpMeDecide";
@@ -69,7 +69,7 @@ function QuestionApprovalCard({ api, approval, agent, questions }: ApprovalCardP
   const submit = (answer?: { readonly draft: QuestionDraft; readonly recommended: boolean }): void => {
     const sent = answer?.draft ?? draft;
     if (!questionComplete(questions, sent)) {
-      setRefusal(QUESTION_INCOMPLETE);
+      setRefusal(incompleteText(questions, sent));
       return;
     }
     act("once", async () => {
@@ -91,14 +91,14 @@ function QuestionApprovalCard({ api, approval, agent, questions }: ApprovalCardP
           <span>{`Waiting on you · ${approval.action}`}</span>
         </div>
         <div className="eventcard-approval-body">
-          <CardAdvicePanel approval={approval} questions={questions} onSend={(d, recommended) => submit({ draft: d, recommended })} onDraft={setDraft} busy={busy === "once"} disabled={busy !== null} help={help}>
+          <CardAdvicePanel approval={approval} questions={questions} onSend={(d, recommended) => submit({ draft: d, recommended })} draft={draft} onDraft={setDraft} busy={busy === "once"} disabled={busy !== null} help={help}>
             <QuestionCard approval={approval} questions={questions} draft={draft} onChange={setDraft} disabled={busy !== null} verb="Submit" />
           </CardAdvicePanel>
           {/* A lane question has no requester in chat: the card's own line names the lane and its run. */}
           {laneQuestionOf(approval) === undefined ? <p className="eventcard-approval-reason">{approvalSourceText(approval)}</p> : null}
         </div>
         <div className="eventcard-approval-actions">
-          <button type="button" className="eventcard-btn eventcard-btn-primary" disabled={busy !== null} onClick={() => submit()}>
+          <button type="button" className="eventcard-btn eventcard-btn-primary" disabled={busy !== null || waiverNoteMissing(questions, draft)} onClick={() => submit()}>
             Submit
           </button>
           <button type="button" className="eventcard-btn eventcard-btn-danger" disabled={busy !== null} onClick={decline}>

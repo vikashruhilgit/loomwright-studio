@@ -88,7 +88,7 @@ import { OwnerHold } from "./OwnerHold";
 import { MEMORY_ALWAYS_REFUSED, MemoryProposalCard, isMemoryProposal, memoryProposalOf } from "./MemoryProposalCard";
 import { deliverySentence } from "./delivery";
 import { StandingAnswerPanel } from "./StandingAnswer";
-import { EMPTY_DRAFT, QUESTION_ALWAYS_REFUSED, QUESTION_INCOMPLETE, QuestionCard, answeredBySentence, answeredElsewhereSentence, isOwnerQuestion, laneQuestionOf, ownerQuestionsOf, questionBody, questionComplete } from "./QuestionCard";
+import { EMPTY_DRAFT, QUESTION_ALWAYS_REFUSED, incompleteText, QuestionCard, answeredBySentence, answeredElsewhereSentence, isOwnerQuestion, laneQuestionOf, ownerQuestionsOf, questionBody, questionComplete } from "./QuestionCard";
 import type { QuestionDraft } from "./QuestionCard";
 import { CardAdvicePanel } from "./CardAdvice";
 import { SKILL_ALWAYS_REFUSED, SkillProposalCard, isSkillProposal, skillProposalOf } from "./SkillProposalCard";
@@ -483,7 +483,7 @@ function ApprovalsInbox({ api, registry }: { readonly api: StudioBridge; readonl
       }
       const draft = answer?.draft ?? questionDraftsRef.current.get(approval.id) ?? EMPTY_DRAFT;
       if (decision === "once" && questions !== undefined && !questionComplete(questions, draft)) {
-        setNotice(approval.id, { tone: "attention", text: QUESTION_INCOMPLETE });
+        setNotice(approval.id, { tone: "attention", text: incompleteText(questions, draft) });
         return;
       }
       // A skill is asked every time too (D52: an always-held tool).
@@ -1124,7 +1124,7 @@ function ApprovalDetail({
       {skill === undefined ? null : <SkillProposalCard key={a.id} api={api} proposal={skill} live={pending} />}
       {questions === undefined ? null : (
         // D169: the card's advice first (summary, Use recommended, the other options), the form under Details.
-        <CardAdvicePanel approval={a} questions={questions} onSend={onAnswer} onDraft={onQuestionDraft} busy={busyDecision === "once"} disabled={disabled} help={help} shortcut>
+        <CardAdvicePanel approval={a} questions={questions} onSend={onAnswer} draft={questionDraft} onDraft={onQuestionDraft} busy={busyDecision === "once"} disabled={disabled} help={help} shortcut>
           <QuestionCard approval={a} questions={questions} draft={questionDraft} onChange={onQuestionDraft} disabled={disabled} />
         </CardAdvicePanel>
       )}

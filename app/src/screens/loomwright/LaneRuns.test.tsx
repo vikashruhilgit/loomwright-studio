@@ -146,6 +146,50 @@ describe("the Queue tab's lanes", () => {
     expect(fake.requestsTo("POST /loomwright/workspaces/:id/lanes/answer")).toHaveLength(1);
   });
 
+  it("D215: a waiver asks for its note first, and its button stays off until the note has words", async () => {
+    const fake = fakeBridge();
+    const waive = { lane: "L2", tool_use_id: "toolu_9", question: "Waive this running-system step?", asked_at: null, header: "AUT-WAIVE", options: ["Waive this step", "Keep parked"] };
+    const posted: unknown[] = [];
+    fake.route("GET /loomwright/workspaces/:id/lanes", () => ok({ workspace_id: 5, runs: [laneRun({ questions: [waive] })] }));
+    fake.route("POST /loomwright/workspaces/:id/lanes/answer", (req) => {
+      posted.push(req.body);
+      return ok({ ok: true, line: "answered" });
+    });
+    render(<LaneRuns api={fake.bridge} workspace={5} pollMs={10_000} />);
+    const q = await screen.findByTestId("loomwright-lane-question");
+    fireEvent.click(within(q).getByText("Waive this step"));
+    const note = within(q).getByLabelText("Why you are waiving it (required)") as HTMLInputElement;
+    expect(document.activeElement).toBe(note);
+    expect(q.textContent).toContain("asks again without one");
+    const send = within(q).getByRole("button", { name: "Send: Waive this step" }) as HTMLButtonElement;
+    expect(send.disabled).toBe(true);
+    expect((within(q).getByRole("button", { name: "Keep parked" }) as HTMLButtonElement).disabled).toBe(false);
+    expect(posted).toEqual([]);
+    fireEvent.change(note, { target: { value: "I will run it after the merge." } });
+    fireEvent.click(send);
+    await waitFor(() => expect(posted).toEqual([{ parent_run_id: "automate-2026-12-07-100000", lane: "L2", tool_use_id: "toolu_9", label: "Waive this step", note: "I will run it after the merge." }]));
+  });
+
+  it("D215: in a question with several parts, Submit waits for the waiver's note", async () => {
+    const fake = fakeBridge();
+    const parts = [
+      { header: "AUT-WAIVE", question: "Waive this step?", options: ["Waive this step", "Keep parked"] },
+      { header: "AUT-PENDING", question: "Go on?", options: ["Go on", "Wait"] },
+    ];
+    fake.route("GET /loomwright/workspaces/:id/lanes", () => ok({ workspace_id: 5, runs: [laneRun({ questions: [{ lane: "L2", tool_use_id: "toolu_9", question: "Waive this step?", asked_at: null, header: "AUT-WAIVE", options: parts[0]!.options, parts }] })] }));
+    render(<LaneRuns api={fake.bridge} workspace={5} pollMs={10_000} />);
+    const q = await screen.findByTestId("loomwright-lane-question");
+    fireEvent.click(within(q).getByLabelText("Go on"));
+    fireEvent.click(within(q).getByLabelText("Waive this step"));
+    const submit = within(q).getByTestId("loomwright-lane-submit") as HTMLButtonElement;
+    expect(submit.disabled).toBe(true);
+    fireEvent.change(within(q).getByLabelText("Why you are waiving it (required)"), { target: { value: "Needs the deployed app." } });
+    expect(submit.disabled).toBe(false);
+    fireEvent.change(within(q).getByTestId("loomwright-lane-note"), { target: { value: "" } });
+    fireEvent.click(within(q).getByLabelText("Keep parked"));
+    expect(submit.disabled).toBe(false);
+  });
+
   it("S2: a note typed before an option goes with the answer, word for word; a blank one is not sent", async () => {
     const fake = fakeBridge();
     fake.route("GET /loomwright/workspaces/:id/lanes", () => ok({ workspace_id: 5, runs: [laneRun()] }));

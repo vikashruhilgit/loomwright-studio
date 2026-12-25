@@ -1,4 +1,4 @@
-// D152: the two answer shapes one label can't carry, read off Loomwright 18.28.0.
+// D152: the two answer shapes one label can't carry, read off Loomwright 18.28.0, and (3) an answer that needs a note.
 //
 // 1. A multi-select question. A lane's question file (`<lane>/.supervisor/inbox/questions/<id>.json`, Loomwright's
 //    inbox contract: `{id, asked_at, questions}`, each question as the lane's ask tool asked it) marks one with
@@ -15,6 +15,11 @@
 //    `note`. Live (same run, card #243): the owner picked "Fix selected" on a card with no way to name the drafts, so
 //    L3 asked again ("no draft numbers came with it"), card #244. So an answer that picks "Fix selected" carries its
 //    draft numbers, and the note Loomwright gets is exactly those numbers.
+//
+// 3. AUT-WAIVE "Waive this step". Loomwright records a waiver only in the answer's note (19.2.0
+//    `scripts/automate-next-step.sh`, step `validation`): with an empty note it asks once more, and a second empty one
+//    parks the PR. Live (2026-12-25, run automate-2026-12-17-202218, lane L34): the owner's noteless waive on card #373
+//    came back as card #374. So a waiver without a note is refused here, before Loomwright runs, whoever answers.
 //
 // Everything here is pure; the question text and labels are untrusted data, only matched.
 
@@ -36,6 +41,34 @@ export function isFixSelected(label: string): boolean {
 /** Whether a question (its header) with answer `label` is an AUT-DISMISS Fix selected. Pure. */
 export function picksFindings(header: string | null, label: string): boolean {
   return header?.trim() === DISMISS_HEADER && isFixSelected(label);
+}
+
+/** D65: the words that make an answer need a reason (abandon, delete, dismiss, waive, in any form). */
+const NEEDS_REASON = /\b(abandon|delet|dismiss|waiv)/i;
+/** D65: a waive, which also needs its post-merge validation. */
+const IS_WAIVE = /\bwaiv/i;
+
+/** D65: what an answer's text (the chosen option, or a stop answer) needs beyond its citation. Pure. */
+export function answerNeeds(text: string): { readonly reason: boolean; readonly validation: boolean } {
+  return { reason: NEEDS_REASON.test(text), validation: IS_WAIVE.test(text) };
+}
+
+/** The gate code of Loomwright's validation waiver. */
+export const WAIVE_HEADER = "AUT-WAIVE";
+
+/** Whether a question (its header) with answer `label` is an AUT-WAIVE waiver, whose note is the owner's reason. Pure. */
+export function isWaiver(header: string | null, label: string): boolean {
+  return header?.trim() === WAIVE_HEADER && answerNeeds(label).validation;
+}
+
+/** Whether that answer is a waiver and `note` has no word in it (nothing, or only spaces, numbers or marks). Pure. */
+export function waiverNeedsNote(header: string | null, label: string, note: string | undefined): boolean {
+  return isWaiver(header, label) && !/\p{L}/u.test(note ?? "");
+}
+
+/** Why a waiver without a note is refused, for the owner and the Manager alike. Pure. */
+export function waiverNoteMessage(label: string): string {
+  return `"${offeredLabel(label)}" needs a note, in words, saying why. Loomwright records it as the reason for the waiver, and asks again without one. Nothing was sent.`;
 }
 
 /** The draft numbers a note made of numbers alone names (`"1, 3"`, `"2 4"`), Loomwright's own form; else `undefined`. Pure. */

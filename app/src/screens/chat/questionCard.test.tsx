@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { Approval } from "../../api/contract";
 import { approval, kit, renderChat, resetChat, thread } from "./testkit";
 import { QUESTION_INCOMPLETE } from "../approvals/QuestionCard";
+import { WAIVE, waiverCard } from "../approvals/waiver-fixture";
 
 afterEach(resetChat);
 
@@ -57,6 +58,15 @@ describe("a question in Chat is answered with its own options (item 12)", () => 
     expect(within(card).queryByRole("button", { name: /^Allow once/ })).toBeNull();
     expect(within(card).queryByRole("button", { name: /^Always/ })).toBeNull();
     expect(within(card).getByRole("button", { name: /^Decline/ })).toBeTruthy();
+  });
+
+  it("D215: a waiver keeps Submit off until its note has words", async () => {
+    const { card } = await renderCard(waiverCard({ requesting_agent: "wright" }));
+    const submit = within(card).getByRole("button", { name: "Submit" }) as HTMLButtonElement;
+    await act(async () => void fireEvent.click(within(card).getByRole("radio", { name: WAIVE })));
+    expect(submit.disabled).toBe(true);
+    await act(async () => void fireEvent.change(within(card).getByTestId("question-note"), { target: { value: "I will check it after the merge." } }));
+    expect(submit.disabled).toBe(false);
   });
 
   it("Submit sends the picked option and the note as the Approvals card does (once, answers, notes)", async () => {

@@ -9,6 +9,7 @@
 //   `MESSAGE_LIMIT`, a text-only card (a form, an unknown kind) and brief mode (C8) get text and "Open in Studio" only.
 // - Two taps for every answer (C3): the first tap picks, and only Send decides. A typed note or Other answer only fills
 //   the draft; it never decides anything by itself.
+import { waiverNeedsNote } from "../loomwright/answer-picks.js";
 import type { Card, ChoiceCard, QuestionCard } from "./cards.js";
 import type { RenderedButton, RenderedMessage } from "./types.js";
 
@@ -84,10 +85,18 @@ export function answerText(card: QuestionCard, draft: Draft, q: number): string 
   return picks === undefined || picks.length === 0 ? undefined : picks.join(", ");
 }
 
-/** Whether every question has an answer (a pick, or a typed one). */
-export function draftComplete(card: QuestionCard, draft: Draft): boolean {
-  return card.questions.every((_q, i) => answerText(card, draft, i) !== undefined);
+/** D215: whether question `q`'s pick is a waiver with no note yet (the kernel refuses it, and Loomwright asks again). */
+export function waiverNoteMissing(card: QuestionCard, draft: Draft, q: number): boolean {
+  if (draft.other[String(q)] !== undefined) return false;
+  return (draft.picks[String(q)] ?? []).some((label) => waiverNeedsNote(card.questions[q]?.header ?? null, label, draft.notes[String(q)]));
 }
+
+/** Whether every question has an answer (a pick, or a typed one), and a waiver its note. */
+export function draftComplete(card: QuestionCard, draft: Draft): boolean {
+  return card.questions.every((_q, i) => answerText(card, draft, i) !== undefined && !waiverNoteMissing(card, draft, i));
+}
+
+const WAIVER_NOTE_LINE = "This needs a note saying why, in words. Loomwright records it as the reason for the waiver, and asks again without one.";
 
 function questionBlock(card: QuestionCard, q: number, draft: Draft): string[] {
   const question = card.questions[q];
@@ -129,13 +138,16 @@ function questionMessage(card: QuestionCard, q: number, view: string, draft: Dra
   const noteLine = note === undefined ? [] : [`Your note: ${note}`];
   if (single && view === "confirm" && (answer !== undefined || draft.declined === true)) {
     const what = draft.declined === true ? "You decline to answer: the run stops at this step." : `Your answer: ${answer as string}`;
+    if (draft.declined !== true && waiverNoteMissing(card, draft, q)) {
+      return { text: [...text, "", what, ...noteLine, WAIVER_NOTE_LINE], labels: ["Add a note", "Back"], actions: [{ t: "note", q }, { t: "back" }] };
+    }
     const bare = draft.declined === true || !noteOffered;
     const labels = bare ? ["Send", "Back"] : ["Send", "Add a note", "Back"];
     const actions: GatewayAction[] = bare ? [{ t: "send", v: draft.v }, { t: "back" }] : [{ t: "send", v: draft.v }, { t: "note", q }, { t: "back" }];
     return { text: [...text, "", what, ...noteLine, "Send it?"], labels, actions };
   }
   if (!single && view === "picked" && answer !== undefined) {
-    return { text: [...text, "", `Your answer: ${answer}`, ...noteLine, "Send everything from the summary message."], labels: noteOffered ? ["Add a note", "Change"] : ["Change"], actions: noteOffered ? [{ t: "note", q }, { t: "change", q }] : [{ t: "change", q }] };
+    return { text: [...text, "", `Your answer: ${answer}`, ...noteLine, waiverNoteMissing(card, draft, q) ? WAIVER_NOTE_LINE : "Send everything from the summary message."], labels: noteOffered ? ["Add a note", "Change"] : ["Change"], actions: noteOffered ? [{ t: "note", q }, { t: "change", q }] : [{ t: "change", q }] };
   }
   const labels: string[] = [];
   const actions: GatewayAction[] = [];
@@ -169,7 +181,7 @@ function summaryMessage(card: QuestionCard, view: string, draft: Draft): { text:
     return { text: [...text, "", "You decline every question on this card: the run stops at this step. Send it?"], labels: ["Send", "Back"], actions: [{ t: "send", v: draft.v }, { t: "back" }] };
   }
   const complete = draftComplete(card, draft);
-  text.push("", complete ? "Every question has an answer. Send them?" : "Answer every question above, then Send here.");
+  text.push("", complete ? "Every question has an answer. Send them?" : card.questions.some((_q, i) => waiverNoteMissing(card, draft, i)) ? "Answer every question above and add the waiver's note, then Send here." : "Answer every question above, then Send here.");
   return complete
     ? { text, labels: ["Send", "Decline"], actions: [{ t: "send", v: draft.v }, { t: "decline" }] }
     : { text, labels: ["Decline"], actions: [{ t: "decline" }] };
