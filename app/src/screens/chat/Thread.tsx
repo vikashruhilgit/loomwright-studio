@@ -277,7 +277,16 @@ function AgentThread({ api, agent, roster, approvals }: AgentThreadProps) {
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLOListElement>(null);
+  /** The view follows the thread's end. Only the owner scrolling up stops it (`onScroll`). */
   const atEnd = useRef(true);
+  /** `scrollTop` as last seen: a scroll event that finds it no higher up was not the owner leaving the end. */
+  const lastTop = useRef(0);
+  const toEnd = useCallback((): void => {
+    const el = scrollRef.current;
+    if (el === null || !atEnd.current) return;
+    el.scrollTop = el.scrollHeight;
+    lastTop.current = el.scrollTop;
+  }, []);
   /** The last control focused inside the thread, and which part of it held the control. */
   const lastFocus = useRef<{ readonly el: HTMLElement; readonly zone: "approval" | "earlier" | "other" } | null>(null);
   /** The live first page as last read, to catch items that slide off it. */
@@ -414,10 +423,17 @@ function AgentThread({ api, agent, roster, approvals }: AgentThreadProps) {
   // reply bubble keeps the count), only if the owner was already there.
   const shape = items.map((item) => (item.type === "message" ? `${item.id}:${item.status}` : `e${item.id}`)).join(",");
   const pendingShape = pending.map((a) => a.id).join(",");
-  useLayoutEffect(() => {
+  useLayoutEffect(toEnd, [shape, pendingShape, toEnd]);
+
+  // The composer below grows when its workspace answer lands (a "serves" line, a hint), which makes this box shorter
+  // and would hide the thread's last lines: keep the end in view then too.
+  useEffect(() => {
     const el = scrollRef.current;
-    if (el !== null && atEnd.current) el.scrollTop = el.scrollHeight;
-  }, [shape, pendingShape]);
+    if (el === null || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(toEnd);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [toEnd]);
 
   // Scroll to the wanted playbook's card once it is rendered: after the keep-the-end-in-view effect, which
   // then stands aside (`atEnd` false) until the owner scrolls back to the end. Runs after every render.
@@ -761,7 +777,11 @@ function AgentThread({ api, agent, roster, approvals }: AgentThreadProps) {
         ref={scrollRef}
         onScroll={(event) => {
           const el = event.currentTarget;
-          atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < 8;
+          // The event of `toEnd`'s own scroll fires a frame later. If the composer grew in between, the end is already
+          // some way below, though the owner never scrolled: only a move up leaves the end.
+          const movedUp = el.scrollTop < lastTop.current;
+          lastTop.current = el.scrollTop;
+          atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < 8 || (atEnd.current && !movedUp);
         }}
       >
         {cursor !== null && data !== undefined ? (
