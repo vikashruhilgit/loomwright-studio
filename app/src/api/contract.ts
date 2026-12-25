@@ -4462,6 +4462,8 @@ export interface LoomwrightModeSetBody {
 export interface LoomwrightActionStartBody {
   readonly args?: readonly string[];
   readonly input?: Readonly<Record<string, string>>;
+  /** D194: the requirement files the owner ticked, for a run of exactly those (the `automate` action only, in place of `--backlog`). */
+  readonly items?: readonly string[];
 }
 
 /** One action run (`loomwright_action_runs`). */
@@ -5681,8 +5683,21 @@ export interface RequirementsResponse {
   readonly checkout_error: string | null;
   readonly truncated: boolean;
   readonly board_read: boolean;
+  /** D194: what starting an item would do now; null with no usable Loomwright here, absent from an older kernel. */
+  readonly start?: StartOutlook | null;
+  /** D194: the items waiting in this project's queued runs; absent from an older kernel. */
+  readonly waiting?: readonly { readonly path: string; readonly queue_id: number }[];
   readonly threads: readonly RequirementThreadSummary[];
 }
+
+/**
+ * What the owner's start would do now. `new`: a run of its own. `wait`: a run of its own behind the running one, which
+ * can't take items (`why`). `join`: the items go to the running run; `room` is how many more its limit leaves (null: no limit).
+ */
+export type StartOutlook =
+  | { readonly how: "new"; readonly run_id: null; readonly limit: null; readonly room: null; readonly why: null }
+  | { readonly how: "wait"; readonly run_id: string | null; readonly limit: null; readonly room: null; readonly why: string }
+  | { readonly how: "join"; readonly run_id: string; readonly limit: number | null; readonly room: number | null; readonly why: null };
 
 /** `GET …/requirements/file`: one file's text (untrusted), for the preview. */
 export interface RequirementFileResponse {

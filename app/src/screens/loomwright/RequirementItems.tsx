@@ -3,7 +3,7 @@
 // path and what Loomwright's own list says are one click away, in the row's panel. Every file name, title and board
 // value is untrusted text, rendered as text. A PR opens only through the app's link allowlist, from its number and the
 // saved repo, never from board text.
-import { type ReactNode, useId, useState } from "react";
+import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import type { LaneRunView, RequirementFile, StudioBridge } from "../../api/contract";
 import { Badge, type BadgeTone } from "../../components/Badge/Badge";
 import { Button } from "../../components/Button/Button";
@@ -11,7 +11,7 @@ import { openExternalUrl } from "../integrations/actions";
 import { safe } from "../settings/model";
 import { runIdOf, stateWords } from "./model";
 import { RequirementPreview } from "./RequirementPreview";
-import { type SharedItem, builtWords, doneWords, itemTitle, runItemWords } from "./requirement-groups";
+import { type BuiltSign, type SharedItem, builtWords, doneWords, itemTitle, runItemWords } from "./requirement-groups";
 import { type ItemRow, localWords } from "./requirement-items";
 import { automateRunLink } from "./route";
 import { useKept } from "../../shell/navigation";
@@ -46,8 +46,56 @@ export interface ItemContext {
   readonly repo: string | null;
   readonly lanes: readonly LaneRunView[];
   readonly onDiscuss?: (file: RequirementFile) => void;
+  /** Open the conversation that checks whether an item is already built. */
+  readonly onCheckBuilt?: (file: RequirementFile, sign: BuiltSign) => void;
+  /** D194: the ticks on items ready to start (the Requirements tab); absent: no tick is offered. */
+  readonly ticks?: ItemTicks;
   /** A plan doc's count (`planWords`), or null for any other file. */
   readonly planCount?: (file: RequirementFile) => string | null;
+}
+
+export interface ItemTicks {
+  readonly has: (path: string) => boolean;
+  readonly set: (paths: readonly string[], on: boolean) => void;
+}
+
+/** A plain checkbox in the row's first column, with a target as tall as the row's controls. `some`: part of a folder. */
+export function TickBox({ label, checked, some = false, disabled = false, onChange }: { readonly label: string; readonly checked: boolean; readonly some?: boolean; readonly disabled?: boolean; readonly onChange: (on: boolean) => void }) {
+  const box = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (box.current !== null) box.current.indeterminate = some && !checked;
+  }, [some, checked]);
+  return (
+    <label className="lw-req-tick">
+      <input ref={box} type="checkbox" checked={checked} disabled={disabled} aria-label={label} onChange={(e) => onChange(e.target.checked)} data-testid="lw-req-tick" />
+    </label>
+  );
+}
+
+/** Why the item looks built, its PRs one click away, and the conversation that checks it. */
+function BuiltLine({ item, ctx }: { readonly item: SharedItem; readonly ctx: ItemContext }) {
+  const { built, file } = item;
+  const check = ctx.onCheckBuilt;
+  if (built === null) return null;
+  return (
+    <span className="lw-req-built" data-testid="lw-req-built">
+      {built.prs.map((n, i) => (
+        <span key={n}>
+          {i === 0 ? null : ", "}
+          <PrLink api={ctx.api} repo={ctx.repo} pr={n} />
+        </span>
+      ))}
+      {builtWords(built.how)}
+      {check === undefined || file === null ? null : (
+        <>
+          {" "}
+          <button type="button" className="loomwright-link" aria-label={`Check whether ${safe(itemTitle(item))} is already built`} onClick={() => check(file, built)} data-testid="lw-req-check-built">
+            Check it
+          </button>
+        </>
+      )}
+    </span>
+  );
 }
 
 /** How one row reads: the line under its title, its badge and its PR. */
@@ -65,7 +113,11 @@ function rowWords(item: SharedItem, ctx: ItemContext): RowWords {
     const w = runItemWords(item.file.path, item.run, ctx.lanes);
     return { why: w.why, badge: { tone: RUN_TONE[w.badge] ?? "neutral", words: w.badge }, pr: prNumberOf(w.pr) };
   }
-  if (item.group === "todo") return { why: item.why, badge: null, pr: boardPr };
+  // Ready items only: a blocked one already says what its file lacks. The built line names its own PRs.
+  if (item.group === "todo") {
+    const alone = item.place === "ready" && item.file?.facts?.lacks.includes("touches") === true;
+    return { why: alone ? "Doesn't say which files it changes, so it runs alone while the others wait" : item.why, badge: null, pr: item.built === null ? boardPr : null };
+  }
   if (item.group === "parked") return { why: item.why === null ? null : safe(item.why), badge: { tone: "parked", words: "Parked" }, pr: null };
   if (item.group === "done") {
     const w = doneWords(item);
@@ -120,10 +172,12 @@ function ItemRowView({ item, ctx, brief }: { readonly item: SharedItem; readonly
   const { why, badge, pr } = rowWords(item, ctx);
   // Worth a line only on an item still to do; on any other it is in the panel.
   const local = file === null || brief || item.group !== "todo" || item.place === "blocked" ? null : localWords(file);
-  const { onDiscuss } = ctx;
+  const { onDiscuss, ticks } = ctx;
+  const tick = ticks === undefined || file === null || item.place !== "ready" ? null : { box: ticks, path: file.path };
   return (
     <li className="lw-req-row" data-testid="lw-req-file" data-path={file?.path ?? item.key} data-group={item.group} data-place={item.place ?? undefined} data-built={item.built === null ? undefined : item.built.how}>
-      <div className="lw-req-row-head">
+      <div className="lw-req-row-head" data-tick={tick === null ? undefined : "true"}>
+        {tick === null ? null : <TickBox label={safe(itemTitle(item))} checked={tick.box.has(tick.path)} onChange={(on) => tick.box.set([tick.path], on)} />}
         <div className="lw-req-row-text">
           <span className="lw-req-file-title" title={safe(file?.path ?? item.key)}>
             {safe(itemTitle(item))}
@@ -133,11 +187,7 @@ function ItemRowView({ item, ctx, brief }: { readonly item: SharedItem; readonly
               {why}
             </span>
           )}
-          {item.built === null ? null : (
-            <span className="lw-req-built" data-testid="lw-req-built">
-              {builtWords(item.built)}
-            </span>
-          )}
+          <BuiltLine item={item} ctx={ctx} />
           {local === null ? null : <span className="lw-req-local">{local}</span>}
         </div>
         <div className="lw-req-row-side">
@@ -149,7 +199,7 @@ function ItemRowView({ item, ctx, brief }: { readonly item: SharedItem; readonly
               <Button size="row" variant="ghost" aria-expanded={open} aria-controls={panelId} onClick={() => setOpen(!open)}>
                 {open ? "Hide" : "Preview"}
               </Button>
-              {onDiscuss === undefined || file === null || item.group === "done" || item.place === "in_run" ? null : (
+              {onDiscuss === undefined || file === null || item.group === "done" || item.place === "in_run" || item.place === "queued" ? null : (
                 <Button size="row" variant={item.place === "blocked" ? "secondary" : "ghost"} onClick={() => onDiscuss(file)}>
                   Discuss
                 </Button>

@@ -302,6 +302,14 @@ export interface PlanRowView {
   readonly view: PlanView;
   /** What the plan's own unfinished run is doing; `start` when it has none. */
   readonly state: PlanRunState;
+  /** D194: every item it has left waits in a queued run already, so a Start would run them twice. */
+  readonly queued?: boolean;
+}
+
+/** Whether every item `plan` has left to do is in `waiting` (`GET …/requirements`). */
+export function planQueued(plan: Pick<LoomwrightBacklogPlan, "items">, waiting: ReadonlySet<string>): boolean {
+  const left = plan.items.filter((i) => !i.checked && i.status !== "done" && i.status !== "abandoned" && i.queued_in == null);
+  return left.length > 0 && left.every((i) => waiting.has(i.path));
 }
 
 /**
@@ -315,7 +323,7 @@ export function placePlans(views: readonly PlanRowView[], cardIds: ReadonlySet<s
   const rest: PlanRowView[] = [];
   for (const v of views) {
     if (v.state.kind !== "start") (cardIds.has(v.state.runId) ? onCard : rest).push(v);
-    else if (v.plan.kind === "plan" && v.view.pending > 0) ready.push(v);
+    else if (v.plan.kind === "plan" && v.view.pending > 0 && v.queued !== true) ready.push(v);
     else rest.push(v);
   }
   const rank = (v: PlanRowView): number => REST_ORDER.indexOf(restKind(v));
@@ -326,11 +334,11 @@ export type RestKind = "in_run" | "waiting" | "settled" | "folder";
 const REST_ORDER: readonly RestKind[] = ["in_run", "waiting", "settled", "folder"];
 
 /** Why a plan has nothing to start. */
-export function restKind(v: Pick<PlanRowView, "plan" | "view" | "state">): RestKind {
+export function restKind(v: Pick<PlanRowView, "plan" | "view" | "state" | "queued">): RestKind {
   if (v.state.kind !== "start") return "in_run";
   if (v.plan.kind === "folder") return "folder";
   if (v.view.inRun > 0) return "in_run";
-  return v.view.waiting > 0 ? "waiting" : "settled";
+  return v.queued === true || v.view.waiting > 0 ? "waiting" : "settled";
 }
 
 /** "2 in a run, 1 waiting, 23 settled, 40 folders": what the control that hides them counts. */
@@ -345,7 +353,7 @@ export function restWords(rest: readonly PlanRowView[]): string {
 
 /** What the badges in the list of plans with nothing to start mean. */
 export const PLAN_BADGE_LEGEND =
-  "In a run: every item left is in a run that isn't finished. Waiting: nothing to start now, but items are parked, proposed or follow-ups. Settled: every item is done or closed. Folder: Start takes a plan doc, so a folder of items can't be started here.";
+  "In a run: every item left is in a run that isn't finished. Waiting: nothing to start now, but its items wait in a queued run, or are parked, proposed or follow-ups. Settled: every item is done or closed. Folder: Start takes a plan doc, so a folder of items can't be started here.";
 
 const REST_BADGE: Readonly<Record<RestKind, { readonly tone: BadgeTone; readonly words: string }>> = {
   in_run: { tone: "accent", words: "In a run" },
