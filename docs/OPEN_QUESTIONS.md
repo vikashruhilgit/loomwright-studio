@@ -500,6 +500,11 @@ The sign-in and the email tools (D214) are tested only against the fake server. 
 - [ ] Changing a draft works, and is refused after a file is attached to it in Gmail. That rests on `get_draft` refusing the `RAW` form of such a draft.
 - [ ] The largest read (48,000 bytes) reaches the agent whole, not as a file.
 
+### D213: a note to a working lane (NEEDS VERIFICATION on a real run)
+
+- **Checked 2026-12-25:** Studio's own send and read against Loomwright's real script at 8db68a65, on an invented lane with a live stand-in process: queued, listed as waiting and holding the merge, refused for a home-folder path, refused for a lane an older Loomwright started, and null when the notes can't be read. The page was checked in the built app against a fixture kernel ([pictures](design/evidence/lane-note-while-working/README.md)).
+- **Not verified:** a real lane reading a note and its merge waiting for it. **To check once a Loomwright with `lane-note` is installed:** send a note to a working lane, see "waiting" turn to "read", and see its PR merge only after the lane reported back.
+
 ### D206: the button and the timed hold (NEEDS VERIFICATION on a real question card)
 
 - **Checked locally 2026-12-25:** kernel tests with stand-ins for the check and the Manager, and the built app against a fixture kernel ([pictures](evidence/help-me-decide/README.md)).

@@ -4,11 +4,12 @@
 // owner's one-lane stop route, and with no run picked the runs to pick from.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { LaneDetail, LanePageView, LoomwrightWorkspaceResponse } from "../../api/contract";
+import type { LaneDetail, LaneOwnerNote, LanePageView, LoomwrightWorkspaceResponse } from "../../api/contract";
 import { fakeBridge, ok } from "../../store/fake-bridge";
 import type { ApiResult } from "../../api/contract";
 import { LanesTab, clockText, compactCount, laneItemTitle, lanesAtOnceLastText, lanesAtOnceSaid, laneCompleted, laneElapsed, sortLanes, staleLanesText, waveText } from "./LanesTab";
 import type { LaneSort } from "./LanesTab";
+import { noteStandsText } from "./LaneNotes";
 import { laneQuestionCard, refused } from "./test-fixtures";
 import { IDLE_POLL_MS } from "./cockpit-api";
 
@@ -574,7 +575,7 @@ describe("Tell this lane", () => {
     fake.route("GET /loomwright/workspaces/:id/lanes/:run_id", () => ok({ workspace_id: 5, run: page() }));
     render(<LanesTab {...props(fake.bridge, { run: RUN })} />);
     const blocks = byLaneNumber(await screen.findAllByTestId("lanes-lane"));
-    const expected = ["You can write to it once it pauses.", "Answer its question first."];
+    const expected = ["You can write to it once it pauses. This Loomwright can't pass a note to a working lane, so its PR may merge first.", "Answer its question first."];
     blocks.slice(0, 2).forEach((b, i) => {
       const l = within(b);
       // D116: the box itself stays on (a draft can wait for the lane to park); only Send follows the kernel's tell.
@@ -834,6 +835,81 @@ describe("Tell this lane: a send whose answer never arrived (D116)", () => {
     expect(document.activeElement).toBe(box);
     expect(box.value).toBe("Merge origin/main");
     expect((l.getByTestId("lanes-tell-send") as HTMLButtonElement).disabled).toBe(true);
+  });
+});
+
+describe("a note to a working lane", () => {
+  const NOTE = "Say in the changelog that two checks never ran.";
+  const LEFT = { ok: true as const, note_id: "note-9", line: "lane-note: NOTE_QUEUED — L4 — note-9 — the lane is handed it with its next step" };
+  const note = (over: Partial<LaneOwnerNote> = {}): LaneOwnerNote => ({ id: "note-9", text: `${NOTE}\n`, queued_at: "2026-12-25T10:15:00Z", state: "waiting", read_at: null, closed_at: null, holds_merge: true, ...over });
+  const working = (over: Partial<LaneDetail> = {}): LaneDetail => lane({ lane: "L4", tell: "ready_working", wave: null, notes: [], ...over });
+
+  /** The page on L4, whose state `now` holds; every read answers from it. */
+  async function openL4(now: { lane: LaneDetail }, tell?: (body: unknown) => ApiResult<never>) {
+    const fake = fakeBridge();
+    fake.route("GET /loomwright/workspaces/:id/lanes/:run_id", () => ok({ workspace_id: 5, run: page({ lanes: [now.lane] }) }));
+    if (tell !== undefined) fake.route("POST /loomwright/workspaces/:id/lanes/tell", (req) => tell(req.body));
+    render(<LanesTab {...props(fake.bridge, { run: RUN })} pollMs={10} />);
+    return { fake, l4: within(await screen.findByTestId("lanes-lane")) };
+  }
+  const box = (l4: ReturnType<typeof within>) => l4.getByLabelText("Tell this lane") as HTMLTextAreaElement;
+
+  it("sends while the lane works, says when it is read, then shows Loomwright's state for it", async () => {
+    const now = { lane: working() };
+    const { fake, l4 } = await openL4(now, () => {
+      now.lane = working({ notes: [note()] });
+      return ok(LEFT) as never;
+    });
+    expect(l4.queryByTestId("lanes-tell-status")).toBeNull();
+    expect(l4.queryByTestId("lanes-notes")).toBeNull();
+    expect(l4.getByTestId("lanes-tell-size").textContent).toBe("L4 is working. It reads this when its current step ends, and its PR won't merge on its own before then. Plain text; no home-folder paths, e-mail addresses or tokens.");
+    fireEvent.change(box(l4), { target: { value: NOTE } });
+    fireEvent.click(l4.getByTestId("lanes-tell-send"));
+    await waitFor(() => expect(l4.getByTestId("lanes-tell-said").textContent).toBe("Sent to L4."));
+    expect(fake.requestsTo("POST /loomwright/workspaces/:id/lanes/tell")[0]?.req.body).toEqual({ parent_run_id: RUN, lane: "L4", note: NOTE, client_note_id: expect.any(String) });
+    expect(box(l4).value).toBe("");
+    await waitFor(() => expect(l4.getByTestId("lanes-note").getAttribute("data-state")).toBe("waiting"));
+    expect(l4.getByTestId("lanes-note").textContent).toContain(NOTE);
+    now.lane = working({ notes: [note({ state: "read", read_at: "2026-12-25T10:20:00Z", holds_merge: false })] });
+    await waitFor(() => expect(l4.getByTestId("lanes-note").getAttribute("data-state")).toBe("read"));
+  });
+
+  it("says where a note stands, and that the merge waits only when Loomwright says it does", () => {
+    const says = (l: Partial<LaneDetail>, n: Partial<LaneOwnerNote>) => noteStandsText(working(l), note(n));
+    expect(says({}, {})).toBe("L4 reads it when its current step ends. Its PR won't merge on its own before then.");
+    expect(says({ kernel_state: "stopped" }, {})).toBe("L4 stopped before reading it, and reads it when it starts again. Its PR won't merge on its own before then.");
+    expect(says({ kernel_state: "awaiting_input" }, { holds_merge: false })).toBe("L4 reads it when it goes on after your answer.");
+    expect(says({ wave: lane().wave }, {})).toContain("the wave's PR doesn't wait for it.");
+    expect(says({}, { state: "read", read_at: "2026-12-25T10:20:00Z" })).toMatch(/^L4 was handed it at .* and has not reported back yet\. Its PR won't merge on its own until it does\.$/);
+    expect(says({}, { state: "read", read_at: "2026-12-25T10:20:00Z", holds_merge: false })).toMatch(/^L4 was handed it at .*\. That does not mean it did what you asked\.$/);
+    expect(says({ kernel_state: "done" }, { state: "closed_unread", closed_at: "2026-12-25T10:20:00Z", holds_merge: false })).toMatch(/^L4 ended before reading it, at .*\.$/);
+  });
+
+  it("keeps the newest note and every one that holds the merge in view, folds the rest, and never reads 'unreadable' as none", async () => {
+    const now = { lane: working({ notes: [note({ id: "a", state: "read", holds_merge: false, queued_at: "2026-12-25T09:00:00Z" }), note({ id: "b", queued_at: "2026-12-25T09:30:00Z" }), note({ id: "c", text: null, state: "read", holds_merge: false })] }) };
+    const { l4 } = await openL4(now);
+    expect(l4.getAllByTestId("lanes-note").map((n) => n.getAttribute("data-state"))).toEqual(["read", "waiting", "read"]);
+    expect(within(l4.getByTestId("lanes-notes-earlier")).getAllByTestId("lanes-note")).toHaveLength(1);
+    expect(l4.getByTestId("lanes-notes-earlier").textContent).toContain("Earlier notes (1)");
+    expect(l4.getAllByTestId("lanes-note")[0]?.textContent).toContain("it was not sent from Studio");
+    now.lane = working({ notes: null });
+    expect((await l4.findByTestId("lanes-notes-unread")).textContent).toBe("Where your notes to L4 stand can't be read right now. A note it hasn't read still keeps its PR from merging on its own.");
+  });
+
+  it("a note that came too late says so and keeps the words, also once the lane reads finished", async () => {
+    const now = { lane: working() };
+    const { l4 } = await openL4(now, () => {
+      now.lane = working({ kernel_state: "done", state: "merged", tell: "closed", notes: [] });
+      return refused(409, "note_already_merged", "Not sent: PR #1313 had already merged, so L4 can no longer act on it.") as never;
+    });
+    fireEvent.change(box(l4), { target: { value: NOTE } });
+    fireEvent.click(l4.getByTestId("lanes-tell-send"));
+    await waitFor(() => expect(l4.getByTestId("lanes-tell-status").textContent).toBe("This lane has finished, so it can't read a note."));
+    expect(l4.getByTestId("lanes-tell-said").textContent).toBe("Not sent: PR #1313 had already merged, so L4 can no longer act on it.");
+    expect(box(l4).value).toBe(NOTE);
+    expect((l4.getByTestId("lanes-tell-send") as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(box(l4), { target: { value: "" } });
+    expect(l4.queryByTestId("lanes-tell")).toBeNull();
   });
 });
 

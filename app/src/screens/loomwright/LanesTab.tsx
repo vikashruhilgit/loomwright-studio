@@ -72,6 +72,7 @@ import { ClippedValue } from "../../components/CopyValue/CopyValue";
 import { countText } from "../../components/format";
 import { LaneFiles, OverlapSummary, lanesOverlapOf, useLanesOverlap } from "./MergeOverlap";
 import type { LaneOverlap } from "./MergeOverlap";
+import { LaneNotes } from "./LaneNotes";
 import { Loading, LoadingLine, SkeletonLines } from "../../components/Loader/Loader";
 import { navigation, useDraft, useGoneAfterReturn, useKept } from "../../shell/navigation";
 
@@ -819,6 +820,7 @@ function LaneBlock({
   focused = false,
   open,
   onToggle,
+  onWriting,
   overlap,
   pollMs,
   tries = [],
@@ -838,6 +840,8 @@ function LaneBlock({
   /** 2026-12-23: whether the block shows in full; the page holds it (Expand all, Collapse all). */
   readonly open: boolean;
   readonly onToggle: () => void;
+  /** The owner writes to this lane: its block stays in full when the lane finishes, with the words in view. */
+  readonly onWriting: () => void;
   /** D80: its files and the open PRs that share them, when Loomwright's check was read. */
   readonly overlap?: LaneOverlap | undefined;
   /** The page's read interval; a note whose send's answer never arrived is asked about at most this often (D116). */
@@ -1058,7 +1062,8 @@ function LaneBlock({
             )}
           </dl>
         )}
-        {laneFinished(lane.kernel_state) ? null : <TellLane api={api} workspace={workspace} parentRunId={run.parent_run_id} lane={lane.lane} tell={lane.tell} stopping={stopping} onSent={onChanged} pollMs={pollMs} />}
+        <LaneNotes lane={lane} />
+        <TellLane api={api} workspace={workspace} parentRunId={run.parent_run_id} lane={lane.lane} tell={lane.tell} finished={laneFinished(lane.kernel_state)} wave={lane.wave !== null} stopping={stopping} onSent={onChanged} onWriting={onWriting} pollMs={pollMs} />
         <section className="lanes-section">
           <h4 className="lanes-heading">Recent progress</h4>
           <ProgressLines lines={lane.progress} />
@@ -1385,9 +1390,10 @@ export function RecheckLastNote({ lane, last }: { readonly lane: string; readonl
 export const TELL_LANE_MAX_BYTES = 8 * 1024;
 
 /** Why "Tell this lane" is off for a lane, in the owner's words (the kernel's `tell`). */
-export const TELL_LANE_WHY: Readonly<Record<Exclude<LaneTellState, "ready">, string>> = Object.freeze({
+export const TELL_LANE_WHY: Readonly<Record<Exclude<LaneTellState, "ready" | "ready_working">, string>> = Object.freeze({
   needs_loomwright: "Can't be sent: telling a lane something needs Loomwright 18.13.0 or later. Update Loomwright, then send it.",
-  working: "You can write to it once it pauses.",
+  working: "You can write to it once it pauses. This Loomwright can't pass a note to a working lane, so its PR may merge first.",
+  starting: "It is starting again; you can send this once it is working.",
   waiting_question: "Answer its question first.",
   closed: "The run has finished; nothing more can be told to this lane.",
 });
@@ -1407,7 +1413,11 @@ const TELL_CONFIRM_MAX_ASKS = 120;
 /** What the box says after a send. `sent`: Loomwright queued it. `checking`: the answer never arrived, so it asks. */
 type TellSaid = { readonly tone: "sent" | "problem" | "checking"; readonly text: string };
 
-const sentText = (lane: string, noteId: string): string => `Sent to ${safe(lane)}. Loomwright queued your note${noteId === "" ? "" : ` (${safe(noteId)})`} and resumed the lane; it reads it once, as your input.`;
+/** A sent note, by which of Loomwright's two commands took it: `lane-note` leaves it for a working lane, the other resumed a parked one. */
+const sentText = (lane: string, noteId: string, line: string): string =>
+  line.startsWith("lane-note:")
+    ? `Sent to ${safe(lane)}.`
+    : `Sent to ${safe(lane)}. Loomwright queued your note${noteId === "" ? "" : ` (${safe(noteId)})`} and resumed the lane; it reads it once, as your input.`;
 
 /** Nothing written yet. */
 const NO_NOTE: { readonly text: string; readonly id: string } = Object.freeze({ text: "", id: "" });
@@ -1418,10 +1428,13 @@ const newNoteId = (): string => crypto.randomUUID();
 const pause = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms));
 
 /**
- * "Tell this lane": the owner's note to one parked lane. The kernel writes it to a file Loomwright reads
+ * "Tell this lane": the owner's note to one lane. For a parked one the kernel writes it to a file Loomwright reads
  * (`lane-launch --resume-run <lane run> --owner-note-file`, Loomwright 18.13.0 on), which queues it and resumes the
  * lane's own run; the lane's driver records it and hands it to the lane once, as untrusted owner input. Send is on only
- * when the kernel says `ready` (a parked lane, a capable install); otherwise the reason shows as a status, before Send.
+ * when the kernel says `ready` (a parked lane, a capable install) or `ready_working`; otherwise the reason shows as a
+ * status, before Send. A working lane (`ready_working`) is never interrupted: Loomwright keeps the note, hands it over at
+ * the lane's next step and holds the lane's own merge until then (`lane-note`), and `LaneNotes` shows where it stands.
+ * A lane that finishes with a note unsent keeps the box, so the words are never lost; any other finished lane has none.
  *
  * D116 (live 2026-12-16): the send's answer can fail to arrive (a slow kernel, a dropped connection) while the note is
  * queued. Each note carries the app's own id (`client_note_id`, new when the text changes), so the box then asks the
@@ -1430,7 +1443,7 @@ const pause = (ms: number): Promise<void> => new Promise((done) => setTimeout(do
  * never disabled, only read-only while a send runs, so a lane read that turns the lane untellable never takes the focus
  * from a note being written (a disabled textarea drops it, and the next keys go to the window's shortcuts).
  */
-function TellLane({ api, workspace, parentRunId, lane, tell, stopping = false, onSent, pollMs }: { readonly stopping?: boolean; readonly api: TabProps["api"]; readonly workspace: number; readonly parentRunId: string; readonly lane: string; readonly tell: LaneTellState; readonly onSent: () => void; readonly pollMs: number }) {
+function TellLane({ api, workspace, parentRunId, lane, tell, finished, wave, stopping = false, onSent, onWriting, pollMs }: { readonly finished: boolean; readonly wave: boolean; readonly onWriting: () => void; readonly stopping?: boolean; readonly api: TabProps["api"]; readonly workspace: number; readonly parentRunId: string; readonly lane: string; readonly tell: LaneTellState; readonly onSent: () => void; readonly pollMs: number }) {
   const id = useId();
   // D191: the note is kept while the window is open, with its id, so sending it again after going away never queues it twice.
   const [note, setNote] = useDraft(`lane-note:${workspace}:${parentRunId}:${lane}`, NO_NOTE);
@@ -1446,7 +1459,7 @@ function TellLane({ api, workspace, parentRunId, lane, tell, stopping = false, o
       mounted.current = false;
     };
   }, []);
-  const ready = tell === "ready" && !stopping;
+  const ready = (tell === "ready" || tell === "ready_working") && !stopping && !finished;
   const bytes = utf8Bytes(text);
   const tooLong = bytes > TELL_LANE_MAX_BYTES;
   const blank = text.trim() === "";
@@ -1455,6 +1468,7 @@ function TellLane({ api, workspace, parentRunId, lane, tell, stopping = false, o
     if (next !== text) noteId.current = newNoteId();
     setNote(next === "" ? NO_NOTE : { text: next, id: noteId.current });
     if (said?.tone !== "checking") setSaid(null);
+    if (next !== "") onWriting();
   };
   /** Asks where the note stands until the kernel says, or until it has not answered `TELL_CONFIRM_TRIES` times. */
   const confirm = async (cid: string, why: string): Promise<TellSaid> => {
@@ -1466,10 +1480,10 @@ function TellLane({ api, workspace, parentRunId, lane, tell, stopping = false, o
       const read = await readTellStatus(api, workspace, cid, { parent_run_id: parentRunId, lane });
       if (read.kind === "ok") {
         const st = read.body;
-        if (st.state === "sent") return { tone: "sent", text: sentText(lane, st.note_id) };
+        if (st.state === "sent") return { tone: "sent", text: sentText(lane, st.note_id, st.line) };
         if (st.state === "not_sent") return { tone: "problem", text: safe(st.message === "" ? `Not sent to ${lane}: ${st.error.replace(/_/g, " ")}.` : st.message) };
         if (st.state === "none") return { tone: "problem", text: `Not sent to ${safe(lane)}: the kernel never got the note (${why}). Send it again; the same note is never queued twice.` };
-        if (mounted.current) setSaid({ tone: "checking", text: `Sending to ${safe(lane)}: Loomwright is still starting the lane with your note.` });
+        if (mounted.current) setSaid({ tone: "checking", text: `Sending to ${safe(lane)}: ${tell === "ready_working" ? "Loomwright has not answered yet." : "Loomwright is still starting the lane with your note."}` });
         continue;
       }
       unanswered += 1;
@@ -1483,7 +1497,7 @@ function TellLane({ api, workspace, parentRunId, lane, tell, stopping = false, o
     const cid = noteId.current;
     const reply = await tellOneLane(api, workspace, { parent_run_id: parentRunId, lane, note: text, client_note_id: cid });
     let outcome: TellSaid;
-    if (reply.kind === "ok") outcome = { tone: "sent", text: sentText(lane, reply.body.note_id) };
+    if (reply.kind === "ok") outcome = { tone: "sent", text: sentText(lane, reply.body.note_id, reply.body.line) };
     else if (reply.kind === "refused") outcome = { tone: "problem", text: safe(reply.message ?? reply.error) };
     else {
       // The answer never arrived: the note may be queued. Ask before saying anything about it.
@@ -1502,8 +1516,8 @@ function TellLane({ api, workspace, parentRunId, lane, tell, stopping = false, o
     onSent();
   };
   // "Working" is the pre-check before Send. Once this box's note resumed the lane, it is what the note did.
-  const resumedByNote = said?.tone === "sent" && tell === "working";
-  const why = ready || busy || resumedByNote ? null : stopping ? "It is stopping." : tell === "ready" ? null : TELL_LANE_WHY[tell];
+  const resumedByNote = said?.tone === "sent" && (tell === "working" || tell === "starting");
+  const why = ready || busy || resumedByNote ? null : stopping ? "It is stopping." : finished ? "This lane has finished, so it can't read a note." : tell === "ready" || tell === "ready_working" ? null : TELL_LANE_WHY[tell];
   // D130: the box starts folded while there is nothing to send to (the lane works, waits on its own question, or is
   // closed) and no draft; the reason stays in view on the fold, quietly, since it is a state, not an error. It opens by
   // itself when the lane can be told, or with a draft, a send or its answer, and the owner can open it to draft early.
@@ -1522,6 +1536,7 @@ function TellLane({ api, workspace, parentRunId, lane, tell, stopping = false, o
   }
   if (wants && !stays) setStays(true);
   const open = !folded && (wants || stays);
+  if (finished && text === "" && !busy) return null;
   return (
     <details
       className="loomwright-tell lanes-tell"
@@ -1571,7 +1586,11 @@ function TellLane({ api, workspace, parentRunId, lane, tell, stopping = false, o
               {tooLong
                 ? `${bytes} bytes; Loomwright takes at most ${TELL_LANE_MAX_BYTES} (8 KiB).`
                 : resumedByNote
-                  ? `${safe(lane)} is working on your note; you can write to it again once it pauses.`
+                  ? tell === "starting"
+                    ? `${safe(lane)} is starting again with your note.`
+                    : `${safe(lane)} is working on your note; you can write to it again once it pauses.`
+                  : tell === "ready_working"
+                  ? `${safe(lane)} is working. It reads this when its current step ends, and its PR won't merge on its own before then${wave ? ", but the wave's PR doesn't wait for it" : ""}. Plain text; no home-folder paths, e-mail addresses or tokens.`
                   : "Sending a note starts the lane again. Plain text; no home-folder paths, e-mail addresses or tokens."}
             </span>
           )}
@@ -1789,6 +1808,7 @@ function RunLanesPage({ api, workspace, runId, focusLane, focusWorking, pollMs }
       focused={l.lane === shown}
       open={isOpen(l)}
       onToggle={() => toggle(l.lane, isOpen(l))}
+      onWriting={() => setFolds((prev) => (prev.get(l.lane) === true ? prev : new Map([...prev, [l.lane, true]])))}
       overlap={overlapByLane?.get(l.lane)}
       pollMs={pollMs}
       tries={tries}

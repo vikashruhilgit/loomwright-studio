@@ -170,8 +170,9 @@ test("D194: with no run going the same ticks start one, which then waits in the 
   await expect(dock.getByTestId("lw-req-dock-words")).toContainText("A new run works");
   await reqShots(page, "new-run", testInfo);
   await dock.getByRole("button", { name: "Start a run" }).click();
+  // The click returns before the fixture kernel has the request.
+  await expect.poll(() => s.sent[0]?.items?.length ?? 0).toBeGreaterThan(0);
   const n = s.sent[0]?.items?.length ?? 0;
-  expect(n).toBeGreaterThan(0);
   await expect(page.getByTestId("lw-req-queued").getByTestId("lw-req-file")).toHaveCount(n);
   await expect(page.getByTestId("lw-req-queued").getByRole("checkbox")).toHaveCount(0);
   await page.evaluate(() => {

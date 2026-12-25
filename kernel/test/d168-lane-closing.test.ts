@@ -197,6 +197,6 @@ describe("D168: a lane whose work finished reads closing, not stopped", () => {
   it("names the coordinator, never nobody, for Loomwright's done (a lane still on the table); removed stays finished", () => {
     expect(laneNextOf("done", "wave")).toEqual({ who: "coordinator", words: "Loomwright's coordinator: it closes the lane out" });
     expect(laneNextOf("removed", "wave")?.who).toBe("none");
-    expect(laneTellState("closing", false, true)).toBe("closed");
+    expect(laneTellState("closing", false, { parked: true, working: true })).toBe("closed");
   });
 });

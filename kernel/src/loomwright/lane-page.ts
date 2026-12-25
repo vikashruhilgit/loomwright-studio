@@ -40,7 +40,7 @@ import { laneProgress } from "./lane-log.js";
 import type { LaneLogLine } from "./lane-log.js";
 import type { LaneRunRow } from "./lane-watch.js";
 import { answersScopeQuestion, questionViews } from "./lane-view.js";
-import { laneTellState, supportsOwnerNote } from "./lane-note.js";
+import { laneNotesOf, laneTellState, ownerNoteSupport, sentNotes } from "./lane-note.js";
 import { guardOffOf, resumeNamedBy } from "./lane-guard-off.js";
 import { laneNetworkOf, networkRetryOf } from "./lane-network-retry.js";
 import type { LaneNetworkView, NetworkRetryView } from "./lane-network-retry.js";
@@ -49,7 +49,7 @@ import { laneParallelLastOf, laneParallelViewOf, runCountOf } from "./lane-paral
 import type { LaneParallelLast, LanesAtOnceView } from "./lane-parallel.js";
 import type { LaneRecheckLast, LaneRecheckView, PrHeadRead } from "./lane-recheck.js";
 import type { GuardOffView } from "./lane-guard-off.js";
-import type { LaneTellState } from "./lane-note.js";
+import type { LaneOwnerNote, LaneTellState, OwnerNoteSupport } from "./lane-note.js";
 import type { LaneQuestionView, LaneViewDeps } from "./lane-view.js";
 import { CONTINUABLE_LANE_STATES, LANE_CONTINUE_EVENT, continueLane } from "./coordinator-recovery.js";
 import type { ContinueDeps, ContinueOutcome } from "./coordinator-recovery.js";
@@ -154,6 +154,8 @@ export interface LaneDetail {
   readonly questions: readonly LaneQuestionView[];
   /** Whether the owner can tell this lane something now ("Tell this lane", `./lane-note.ts`), or why not. */
   readonly tell: LaneTellState;
+  /** The owner's notes to this lane as Loomwright lists them, oldest first; null when it can't read them; absent when it reports none. */
+  readonly notes?: readonly LaneOwnerNote[] | null;
   /** D123: set only for a lane Loomwright reads `stalled` or `died`: whether the owner's Continue acts now. */
   readonly continue: LaneContinueView | null;
   /**
@@ -311,6 +313,8 @@ interface LoomwrightLane {
   readonly network: LaneNetworkView | null;
   /** D179: `laneEndOf` of the lane object's `end`. */
   readonly end: LaneEnd | null;
+  /** `laneNotesOf` of the lane object. */
+  readonly notes: readonly LaneOwnerNote[] | null | undefined;
 }
 
 /** The parts of a `lane-status --json` document the page shows. Pure; `undefined` when it does not parse. */
@@ -350,6 +354,7 @@ export function parseLaneStatusDetail(out: string): { readonly generated_at: str
       owner_stopped: withOwnerStop(row.state, r.hold) === LANE_OWNER_STOPPED_STATE,
       network: laneNetworkOf(r),
       end: laneEndOf(r.end),
+      notes: laneNotesOf(r),
     };
   });
   const lanesOf = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => isLaneName(x)) : []);
@@ -585,7 +590,15 @@ export async function lanePage(store: Store, checkout: string, parentRunId: stri
   } catch {
     noteInstall = undefined;
   }
-  const noteSupported = noteInstall !== undefined && supportsOwnerNote(noteInstall);
+  const noteSupport: OwnerNoteSupport = noteInstall === undefined ? { parked: false, working: false } : ownerNoteSupport(noteInstall);
+  const sent = r.settled_at === null ? sentNotes(store, r) : new Map<string, never>();
+  let notes = new Map((detail?.lanes ?? []).flatMap((l) => (l.notes === undefined ? [] : [[l.lane, l.notes] as const])));
+  if (notes.size === 0 && sent.size > 0 && noteSupport.working && noteInstall !== undefined) {
+    // The run may read its lanes through an older install than the one that took the note: that one alone lists it.
+    const listed = noteInstall === install ? detail?.lanes : parseLaneStatusDetail((await run(laneScriptOf(noteInstall), ["lane-status", parentRunFileOf(r.parent_run_id), "--json"], { cwd: r.checkout, timeoutMs: 30_000 })).stdout)?.lanes;
+    // A read that failed is "can't tell" for a lane that was sent a note, never "no notes".
+    notes = listed === undefined ? new Map([...sent.values()].map((n) => [n.lane, null] as const)) : new Map(listed.flatMap((l) => (l.notes === undefined ? [] : [[l.lane, l.notes] as const])));
+  }
   const table = readLaneTable(r.checkout, r.parent_run_id) ?? [];
   let resumeNow: LaneContinueView | undefined;
   const guardOff = guardOffOf(store, r.id);
@@ -667,7 +680,8 @@ export async function lanePage(store: Store, checkout: string, parentRunId: stri
       partial: u?.partial ?? false,
       progress,
       questions: questions.filter((q) => q.lane === name),
-      tell: laneTellState(kernelStates.get(name) ?? null, r.settled_at !== null, noteSupported),
+      tell: laneTellState(kernelStates.get(name) ?? null, r.settled_at !== null, noteSupport),
+      ...(notes.has(name) ? { notes: notes.get(name)?.map((n) => ({ ...n, text: sent.get(n.id)?.text ?? null })) ?? null } : {}),
       // D123: a lane Loomwright reads stalled (its process gone, its work kept) gets the owner's Continue.
       continue: continueView,
       // D149: the watchdog's own rule, on the same read: the owner sees why a waiting lane is left alone.

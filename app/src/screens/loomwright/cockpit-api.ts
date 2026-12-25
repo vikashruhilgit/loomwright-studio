@@ -302,7 +302,7 @@ export const recheckLanePr = (api: StudioBridge, id: number, body: LaneStopBody)
 export const changeLanesAtOnce = (api: StudioBridge, id: number, body: LaneParallelBody): Promise<Reply<LaneParallelResponse>> =>
   send(api, { method: "POST", path: "/loomwright/workspaces/:id/lanes/parallel", params: { id }, body });
 
-/** The owner's note to one parked lane (Loomwright's `lane-launch --resume-run --owner-note-file`, through the kernel). */
+/** The owner's note to one lane, through the kernel: Loomwright's `lane-launch --resume-run --owner-note-file` for a parked one, `lane-note` for a working one. */
 export const tellOneLane = (api: StudioBridge, id: number, body: LaneTellBody): Promise<Reply<LaneTellResponse>> =>
   send(api, { method: "POST", path: "/loomwright/workspaces/:id/lanes/tell", params: { id }, body });
 
