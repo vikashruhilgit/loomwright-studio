@@ -186,7 +186,7 @@ test("Lanes: Working first puts what waits on you and what runs above the finish
   await expect(byName("L1").getByTestId("lanes-lane-summary")).toContainText("PR #121 MERGED", { useInnerText: true });
   await expect(byName("L1").getByTestId("lanes-progress")).toHaveCount(0);
   // A running lane can't be told now; Loomwright refuses a note to a live session (lane_running), so the box says so.
-  await expect(byName("L5").getByTestId("lanes-tell-status")).toHaveText("You can write to it once it pauses.");
+  await expect(byName("L5").getByTestId("lanes-tell-status")).toHaveText("You can write to it once it pauses. This Loomwright can't pass a note to a working lane, so its PR may merge first.");
   await expect(byName("L6").getByTestId("lanes-tell")).toHaveAttribute("data-tell", "ready");
   await screenshots(page, "collapsed", testInfo);
 

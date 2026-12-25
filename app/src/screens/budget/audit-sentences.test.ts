@@ -416,6 +416,9 @@ describe("the sentences", () => {
     expect(auditSentence("lane_note_sent", { lane: "L1", parent_run_id: "automate-2026-12-09-005520", note: "secret-ish text", ok: true, note_id: "note-1" }, refs())).toBe(
       "You told L1 of run automate-2026-12-09-005520 something; Loomwright queued your note note-1 and resumed the lane.",
     );
+    expect(auditSentence("lane_note_sent", { lane: "L1", parent_run_id: "r", note: "x", ok: true, note_id: "note-2", line: "lane-note: NOTE_QUEUED — L1 — note-2 — the lane is handed it with its next step" }, refs())).toBe(
+      "You told L1 of run r something; Loomwright queued your note note-2 for the lane's next step.",
+    );
     expect(auditSentence("lane_note_sent", { lane: "L1", parent_run_id: "r", note: "x", ok: false, error: "note_lane_running", line: "lane-launch: NOTE_UNDELIVERED — L1 — lane_running" }, refs())).toBe(
       "You tried to tell L1 of run r something, and it was not sent (note_lane_running); Loomwright said: lane-launch: NOTE_UNDELIVERED — L1 — lane_running.",
     );

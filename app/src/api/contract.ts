@@ -3016,9 +3016,15 @@ export interface LaneDetail {
   readonly questions: readonly LaneQuestion[];
   /**
    * Whether the owner can tell this lane something now (`kernel/src/loomwright/lane-note.ts`): `ready` (a parked lane
-   * on an active Loomwright with `--owner-note-file`, 18.13.0 on), or why not.
+   * on an active Loomwright with `--owner-note-file`, 18.13.0 on), `ready_working` (a working lane on one with
+   * `lane-note`), or why not.
    */
   readonly tell: LaneTellState;
+  /**
+   * The owner's notes to this lane as Loomwright reports them; null when it can't read them (never "none"). Absent on a
+   * Loomwright without `lane-note`, and from an older kernel.
+   */
+  readonly notes?: readonly LaneOwnerNote[] | null;
   /** D123: set only for a lane Loomwright reads `stalled` or `died`; null otherwise. */
   readonly continue?: LaneContinueState | null;
   /**
@@ -3165,8 +3171,26 @@ export interface LanePool {
   readonly queue: { readonly left: number; readonly groups: readonly LanePoolGroup[] } | null;
 }
 
-/** Why "Tell this lane" is on or off for one lane. */
-export type LaneTellState = "ready" | "needs_loomwright" | "working" | "waiting_question" | "closed";
+/**
+ * Why "Tell this lane" is on or off for one lane. `ready`: parked, and the note starts it again. `ready_working`: working,
+ * and the note waits for its next step. `starting`: started again, not working yet. `working`: working, on a Loomwright
+ * that takes no note for a working lane.
+ */
+export type LaneTellState = "ready" | "ready_working" | "needs_loomwright" | "working" | "starting" | "waiting_question" | "closed";
+
+/** One note of the owner's to a lane, as Loomwright reports it. */
+export interface LaneOwnerNote {
+  readonly id: string;
+  /** The words, for a note sent from Studio; null for any other (Loomwright reports no text). */
+  readonly text: string | null;
+  readonly queued_at: string | null;
+  /** `read`: handed to the lane, never that it did what was asked. `closed_unread`: the lane ended before reading it. */
+  readonly state: "waiting" | "read" | "closed_unread";
+  readonly read_at: string | null;
+  readonly closed_at: string | null;
+  /** Whether Loomwright's merge gate waits for it: the lane's own PR won't merge while true. */
+  readonly holds_merge: boolean;
+}
 
 export interface LanePageView {
   readonly lane_run: number;
@@ -3316,7 +3340,7 @@ export interface LaneTellResponse {
   readonly ok: true;
   /** Loomwright's id for the queued note. */
   readonly note_id: string;
-  /** Loomwright's `lane-launch: NOTE_QUEUED — …` line. */
+  /** Loomwright's own line: `lane-launch: NOTE_QUEUED — …` (it resumed the lane) or `lane-note: NOTE_QUEUED — …` (the lane was working). */
   readonly line: string;
 }
 

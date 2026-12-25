@@ -1566,7 +1566,7 @@ const prOverlapRoute = withEngine((engine, req) => {
   return { status: 200, body: { repo, pr, overlap: served.value ?? null, reading: served.reading } };
 });
 
-/** The owner's note to one parked lane (`../loomwright/lane-note.ts`: Loomwright's `lane-launch --resume-run --owner-note-file`). The API server refuses it to a session. */
+/** The owner's note to one parked or working lane (`../loomwright/lane-note.ts`: Loomwright's `lane-launch --resume-run --owner-note-file`, or `lane-note`). The API server refuses it to a session. */
 const laneTellRoute = withEngine(async (engine, req) => {
   const ws = workspaceParam(req);
   if (isResponse(ws)) return ws;

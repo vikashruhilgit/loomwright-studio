@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFil
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { LANE_NOTE_EVENT, LANE_NOTE_MAX_BYTES, isLaneTellWrite, laneNoteInputOf, laneNoteStatus, laneTellState, noteOutcome, supportsOwnerNote, tellLane } from "../src/loomwright/lane-note.js";
+import { LANE_NOTE_EVENT, LANE_NOTE_MAX_BYTES, isLaneTellWrite, laneNoteInputOf, laneNoteStatus, laneNotesOf, laneTellState, noteOutcome, ownerNoteSupport, tellLane, workingNoteOutcome } from "../src/loomwright/lane-note.js";
 import type { TellLaneDeps } from "../src/loomwright/lane-note.js";
 import { lanePage } from "../src/loomwright/lane-page.js";
 import { lanesRootOf } from "../src/loomwright/lanes.js";
@@ -61,7 +61,7 @@ interface Call {
 function recorder(answer: { code: number | null; stdout: string; stderr?: string }): { run: ScriptRun; calls: Call[] } {
   const calls: Call[] = [];
   const run: ScriptRun = async (script, args, opts) => {
-    const i = args.indexOf("--owner-note-file");
+    const i = args.includes("--note-file") ? args.indexOf("--note-file") : args.indexOf("--owner-note-file");
     const path = i >= 0 ? args[i + 1] : undefined;
     calls.push({ script, args, note: path !== undefined && existsSync(path) ? readFileSync(path, "utf8") : null, env: opts.env });
     return { code: answer.code, stdout: answer.stdout, stderr: answer.stderr ?? "" };
@@ -102,31 +102,52 @@ beforeEach(() => {
 });
 afterEach(() => env.close());
 
-describe("the capability check (supportsOwnerNote)", () => {
-  it("reads the install's lane script for --owner-note-file, and is false for an older or missing script", () => {
-    expect(supportsOwnerNote(newInstall)).toBe(true);
-    expect(supportsOwnerNote(oldInstall)).toBe(false);
-    expect(supportsOwnerNote(join(tmpdir(), "no-such-install"))).toBe(false);
+const PARKED_ONLY = { parked: true, working: false };
+const BOTH = { parked: true, working: true };
+const NEITHER = { parked: false, working: false };
+
+/** An install that also takes a note for a working lane (vikashruhilgit/loomwright#1326), with that script's own usage lines. */
+function noteInstall(): string {
+  const root = install(true);
+  writeFileSync(join(root, "scripts", "automate-lanes.sh"), "#   lane-launch <lane_dir> --owner-command '<cmd>' [--resume-run <run_id> [--owner-note-file <path>] | --continue]\n#   lane-note <lane_dir> --note-file <path> [--id <caller id>]   the owner's note for a lane that is WORKING: queued without\n");
+  return root;
+}
+
+describe("the capability check (ownerNoteSupport)", () => {
+  it("reads what the install's lane script names, and nothing for an older or missing script", () => {
+    expect(ownerNoteSupport(newInstall)).toEqual(PARKED_ONLY);
+    expect(ownerNoteSupport(noteInstall())).toEqual(BOTH);
+    expect(ownerNoteSupport(oldInstall)).toEqual(NEITHER);
+    expect(ownerNoteSupport(join(tmpdir(), "no-such-install"))).toEqual(NEITHER);
   });
 
   it("the installed Loomwright 18.13.0 script, when present on this machine, names the flag", () => {
     const real = join(process.env.HOME ?? "", ".claude", "plugins", "cache", "atelier", "loomwright", "18.13.0");
     if (!existsSync(join(real, "scripts", "automate-lanes.sh"))) return;
-    expect(supportsOwnerNote(real)).toBe(true);
+    expect(ownerNoteSupport(real)).toEqual(PARKED_ONLY);
   });
 });
 
 describe("the tell state per lane (laneTellState)", () => {
-  it("is ready only for a parked lane on a capable install; otherwise says why", () => {
-    expect(laneTellState("stopped", false, true)).toBe("ready");
-    expect(laneTellState("stopped", false, false)).toBe("needs_loomwright");
-    expect(laneTellState("running", false, true)).toBe("working");
-    expect(laneTellState("resuming", false, true)).toBe("working");
-    expect(laneTellState("awaiting_input", false, true)).toBe("waiting_question");
-    expect(laneTellState("done", false, true)).toBe("closed");
-    expect(laneTellState("abandoned", false, true)).toBe("closed");
-    expect(laneTellState(null, false, true)).toBe("closed");
-    expect(laneTellState("stopped", true, true)).toBe("closed");
+  it("is ready for a parked lane on a capable install; otherwise says why", () => {
+    expect(laneTellState("stopped", false, PARKED_ONLY)).toBe("ready");
+    expect(laneTellState("stopped", false, NEITHER)).toBe("needs_loomwright");
+    expect(laneTellState("running", false, PARKED_ONLY)).toBe("working");
+    expect(laneTellState("resuming", false, PARKED_ONLY)).toBe("working");
+    for (const support of [PARKED_ONLY, BOTH]) {
+      expect(laneTellState("awaiting_input", false, support)).toBe("waiting_question");
+      expect(laneTellState("done", false, support)).toBe("closed");
+      expect(laneTellState("abandoned", false, support)).toBe("closed");
+      expect(laneTellState(null, false, support)).toBe("closed");
+      expect(laneTellState("stopped", true, support)).toBe("closed");
+      expect(laneTellState("running", true, support)).toBe("closed");
+    }
+  });
+
+  it("a working lane can be told on an install with lane-note; one just being started again cannot yet", () => {
+    expect(laneTellState("running", false, BOTH)).toBe("ready_working");
+    expect(laneTellState("resuming", false, BOTH)).toBe("starting");
+    expect(laneTellState("stopped", false, BOTH)).toBe("ready");
   });
 
   it("the Lanes page carries it per lane, from the active install", async () => {
@@ -196,7 +217,7 @@ describe("sending a note (tellLane)", () => {
   it("a running lane, one waiting on its question, and a removed one: refused, never touched", async () => {
     const { run, calls } = recorder({ code: 0, stdout: QUEUED });
     const tell = (lane: string) => tellLane(env.store, env.checkout, { parent_run_id: RUN, lane, note: "hi" }, deps(run));
-    expect(await tell("L1")).toMatchObject({ ok: false, error: "lane_working", message: "L1 is working; it can be told once it parks." });
+    expect(await tell("L1")).toMatchObject({ ok: false, error: "lane_working", message: "L1 is working; it can be told once it parks. Telling a working lane needs a newer Loomwright." });
     expect(await tell("L2")).toMatchObject({ ok: false, error: "lane_waiting_question" });
     expect(await tell("L3")).toMatchObject({ ok: false, error: "lane_not_live" });
     expect(await tell("L9")).toMatchObject({ ok: false, error: "lane_unknown" });
@@ -315,5 +336,139 @@ describe("lane-launch's output in words (noteOutcome)", () => {
     expect(noteOutcome("L4", null, "", "")).toMatchObject({ ok: false, error: "lane_launch_failed" });
     expect(noteOutcome("L4", 0, "lane-launch: launched L4\n", "")).toMatchObject({ ok: false, error: "note_unconfirmed" });
     expect(noteOutcome("L4", 0, `noise\n${QUEUED}`, "")).toMatchObject({ ok: true, note_id: "note-20261210T030559Z-0bd58d72" });
+  });
+});
+
+describe("a note to a working lane (lane-note)", () => {
+  const CID = "5f0c6d2e-7a51-4c1b-9f43-2b8e7c1d0a99";
+  const NOTE_ID = "note-20261225T101500Z-0bd58d72";
+  const LEFT = `lane-note: NOTE_QUEUED — L1 — ${NOTE_ID} — the lane is handed it with its next step\n`;
+  const input = { parent_run_id: RUN, lane: "L1", note: "Say in the changelog that two checks never ran.\n", client_note_id: CID };
+  let capableInstall: string;
+  beforeEach(() => {
+    capableInstall = noteInstall();
+  });
+  const at = (run: ScriptRun, over: Partial<TellLaneDeps> = {}): TellLaneDeps => deps(run, { activeInstall: () => capableInstall, ...over });
+
+  it("runs lane-note alone, with the text in a file and the app's id: no owner command, no launch, no resume", async () => {
+    const { run, calls } = recorder({ code: 0, stdout: LEFT });
+    env.store.prepare("UPDATE lane_runs SET owner_command = ''").run();
+    expect(await tellLane(env.store, env.checkout, input, at(run))).toEqual({ ok: true, note_id: NOTE_ID, line: LEFT.trim() });
+    expect(calls).toHaveLength(1);
+    const file = calls[0]?.args[3] as string;
+    expect(calls[0]?.args).toEqual(["lane-note", laneDir("L1"), "--note-file", file, "--id", CID]);
+    expect(calls[0]?.note).toBe(input.note);
+    expect(existsSync(file)).toBe(false);
+    expect(events()).toEqual([expect.objectContaining({ lane: "L1", ok: true, note: input.note, note_id: NOTE_ID, client_note_id: CID })]);
+    // The same note again is answered from the record.
+    expect(await tellLane(env.store, env.checkout, input, at(run))).toMatchObject({ ok: true, note_id: NOTE_ID });
+    expect(calls).toHaveLength(1);
+  });
+
+  it("the kill switch refuses it before anything runs", async () => {
+    const { run, calls } = recorder({ code: 0, stdout: LEFT });
+    expect(await tellLane(env.store, env.checkout, input, at(run, { killSwitchEngaged: () => true }))).toMatchObject({ error: "kill_switch" });
+    expect(calls).toEqual([]);
+  });
+
+  it("a merge that came first: says so, and records nothing as sent", async () => {
+    const { run } = recorder({ code: 6, stdout: "lane-note: ALREADY_MERGED — L1 — https://github.com/o/r/pull/1313 — nothing queued; the note file is untouched\n" });
+    expect(await tellLane(env.store, env.checkout, input, at(run))).toMatchObject({ ok: false, error: "note_already_merged", message: "Not sent: PR #1313 had already merged, so L1 can no longer act on it." });
+    expect(laneNoteStatus(env.store, env.checkout, RUN, "L1", CID)).toMatchObject({ state: "not_sent", error: "note_already_merged" });
+  });
+
+  it("an unfinished lane-note is asked about again with its id, even once the lane has parked: never a second note", async () => {
+    const lost = recorder({ code: null, stdout: "" });
+    expect(await tellLane(env.store, env.checkout, input, at(lost.run))).toMatchObject({ ok: false, error: "lane_note_unfinished" });
+    const again = recorder({ code: 0, stdout: LEFT });
+    expect(await tellLane(env.store, env.checkout, input, at(again.run, { ps: () => undefined }))).toMatchObject({ ok: true, note_id: NOTE_ID });
+    expect(again.calls.map((c) => c.args[0])).toEqual(["lane-note"]);
+  });
+
+  it("the same, when Loomwright never got the note: it then goes with the parked lane's resume", async () => {
+    const lost = recorder({ code: null, stdout: "" });
+    await tellLane(env.store, env.checkout, input, at(lost.run));
+    const calls: string[] = [];
+    const run: ScriptRun = async (_script, args) => {
+      calls.push(args[0] as string);
+      return args[0] === "lane-note" ? { code: 5, stdout: "lane-note: NOTE_UNDELIVERED — L1 — not_running — no live session — nothing queued\n", stderr: "" } : { code: 0, stdout: QUEUED.replace("L4", "L1"), stderr: "" };
+    };
+    expect(await tellLane(env.store, env.checkout, input, at(run, { ps: () => undefined }))).toMatchObject({ ok: true });
+    expect(calls.filter((c) => c === "lane-note" || c === "lane-launch")).toEqual(["lane-note", "lane-launch"]);
+  });
+
+  it("a parked lane that was started again meanwhile gets the note as a working one, not a refusal", async () => {
+    const calls: string[] = [];
+    const run: ScriptRun = async (_script, args) => {
+      calls.push(args[0] as string);
+      return args[0] === "lane-note" ? { code: 0, stdout: LEFT.replace("L1", "L4"), stderr: "" } : { code: 5, stdout: "lane-launch: NOTE_UNDELIVERED — L4 — lane_running — a session is live\n", stderr: "" };
+    };
+    expect(await tellLane(env.store, env.checkout, { ...input, lane: "L4" }, at(run))).toMatchObject({ ok: true, note_id: NOTE_ID });
+    expect(calls.filter((c) => c === "lane-note" || c === "lane-launch")).toEqual(["lane-launch", "lane-note"]);
+  });
+
+  it("says each refusal in plain words", () => {
+    const no = (why: string) => workingNoteOutcome("L1", 5, `lane-note: NOTE_UNDELIVERED — L1 — ${why} — detail — nothing queued; the note file is untouched\n`, "");
+    expect(no("driver_too_old")).toMatchObject({ error: "note_driver_too_old", message: "Not sent to L1: it was started by an older Loomwright that does not look for notes while it works. You can write to it once it pauses." });
+    expect(no("not_running")).toMatchObject({ error: "note_not_running", message: expect.stringContaining("Send it again") });
+    expect(no("question_pending")).toMatchObject({ message: expect.stringContaining("add your note to the answer") });
+    expect(no("note_invalid")).toMatchObject({ error: "note_invalid" });
+    expect(no("something_new")).toMatchObject({ error: "note_something_new", message: "Not sent to L1: something new." });
+    expect(workingNoteOutcome("L1", 0, "noise\n", "")).toMatchObject({ ok: false, error: "lane_note_unfinished" });
+    expect(workingNoteOutcome("L1", 2, "", "boom\n")).toMatchObject({ ok: false, error: "lane_note_refused", message: "Not sent to L1: boom." });
+  });
+
+  const listed = { id: NOTE_ID, caller_id: CID, queued_at: "2026-12-25T10:15:00Z", state: "waiting", read_at: null, closed_at: null, holds_merge: true };
+
+  it("reads Loomwright's notes, and never takes an unreadable or unknown shape for no notes", () => {
+    expect(laneNotesOf({})).toBeUndefined();
+    expect(laneNotesOf({ notes: null })).toBeNull();
+    expect(laneNotesOf({ notes: [] })).toEqual([]);
+    expect(laneNotesOf({ notes: [listed] })).toEqual([{ id: NOTE_ID, text: null, queued_at: "2026-12-25T10:15:00Z", state: "waiting", read_at: null, closed_at: null, holds_merge: true }]);
+    expect(laneNotesOf({ notes: [{ ...listed, state: "new_word" }] })).toBeNull();
+    expect(laneNotesOf({ notes: [{ ...listed, holds_merge: "yes" }] })).toBeNull();
+  });
+
+  const doc = (notes?: unknown) => JSON.stringify({ schema_version: 1, lanes: [{ lane: "L1", path: laneDir("L1"), state: "running", reason: null, item: null, pr: null, ...(notes === undefined ? {} : { notes }) }] });
+
+  it("the Lanes page shows each note with the words sent from here, and says when they can't be read", async () => {
+    const sent = recorder({ code: 0, stdout: LEFT });
+    await tellLane(env.store, env.checkout, input, at(sent.run));
+    const page = async (notes?: unknown) => {
+      const run: ScriptRun = async (_s, args) => (args.includes("--inbox") ? { code: 0, stdout: "[]", stderr: "" } : { code: 0, stdout: doc(notes), stderr: "" });
+      return (await lanePage(env.store, env.checkout, RUN, { run, ps, installOf: () => capableInstall, activeInstall: () => capableInstall, nowMs: () => Date.parse("2026-12-25T10:16:00Z") }))?.lanes.find((l) => l.lane === "L1");
+    };
+    expect((await page([listed, { ...listed, id: "note-other", state: "read", holds_merge: false }]))?.notes).toEqual([
+      expect.objectContaining({ id: NOTE_ID, text: input.note, state: "waiting", holds_merge: true }),
+      expect.objectContaining({ id: "note-other", text: null, state: "read" }),
+    ]);
+    // The run's coordinator is a newer session now: the words, and the same note sent again, are still found.
+    env.store.prepare("INSERT INTO sessions (id, agent, status, cwd) SELECT 9001, agent, 'completed', cwd FROM sessions WHERE id = (SELECT coordinator_session FROM lane_runs)").run();
+    env.store.prepare("UPDATE lane_runs SET coordinator_session = 9001").run();
+    expect((await page([listed]))?.notes).toEqual([expect.objectContaining({ id: NOTE_ID, text: input.note })]);
+    expect(await tellLane(env.store, env.checkout, input, at(sent.run))).toMatchObject({ ok: true, note_id: NOTE_ID });
+    expect(sent.calls).toHaveLength(1);
+    expect((await page(null))?.notes).toBeNull();
+    expect(await page()).not.toHaveProperty("notes");
+  });
+
+  it("a run that reads its lanes through an older install asks the install that took the note, only once a note was sent", async () => {
+    const asked: string[] = [];
+    let broken = false;
+    const run: ScriptRun = async (script, args) => {
+      if (args.includes("--inbox")) return { code: 0, stdout: "[]", stderr: "" };
+      asked.push(script.startsWith(capableInstall) ? "active" : "coordinator");
+      if (broken && script.startsWith(capableInstall)) return { code: null, stdout: "", stderr: "" };
+      return { code: 0, stdout: doc(script.startsWith(capableInstall) ? [listed] : undefined), stderr: "" };
+    };
+    const page = async () => (await lanePage(env.store, env.checkout, RUN, { run, ps, installOf: () => newInstall, activeInstall: () => capableInstall, nowMs: () => Date.parse("2026-12-25T10:16:00Z") }))?.lanes.find((l) => l.lane === "L1");
+    expect(await page()).not.toHaveProperty("notes");
+    expect(asked).toEqual(["coordinator"]);
+    await tellLane(env.store, env.checkout, input, at(recorder({ code: 0, stdout: LEFT }).run));
+    expect((await page())?.notes).toEqual([expect.objectContaining({ id: NOTE_ID, text: input.note })]);
+    expect(asked).toEqual(["coordinator", "coordinator", "active"]);
+    // That read failing is "can't tell", never "no notes".
+    broken = true;
+    expect((await page())?.notes).toBeNull();
   });
 });

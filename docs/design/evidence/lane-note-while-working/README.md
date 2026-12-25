@@ -1,15 +1,14 @@
-# A note to a working lane: proposed design
+# A note to a working lane
 
-A mockup, not built. The owner agreed on 2026-12-24 to file the Loomwright requirement first; Studio's side is built once Loomwright ships it.
+Decision: [D213](../../../decisions/D213.md). The pictures are the built app against a fixture kernel, with invented data (`app/e2e/loomwright-lane-note.spec.ts`; `LANE_NOTE_SHOTS=<dir>` writes them).
 
-Requirement, in the Loomwright checkout's `.supervisor/requirements/`: `2026-12-24-210735-a-note-to-a-working-lane-is-read-before-the-lane-can-merge.md`
+| State | Light | Dark |
+|---|---|---|
+| Sent, waiting | ![Light](waiting-light.png) | ![Dark](waiting-dark.png) |
+| Read, not reported back (narrow window) | ![Light](read-narrow-light.png) | ![Dark](read-narrow-dark.png) |
+| Too late: the PR had merged | ![Light](too-late-light.png) | ![Dark](too-late-dark.png) |
+| An older Loomwright | ![Light](older-loomwright-light.png) | ![Dark](older-loomwright-dark.png) |
 
-![Light](proposed-light.png)
-![Dark](proposed-dark.png)
+The design the owner approved on 2026-12-24: [light](proposed-light.png), [dark](proposed-dark.png). One change since: the notes show above "Tell this lane", so they stay in view when it is folded.
 
-- **Why Loomwright first (19.1.0):** it refuses a note to a working lane, a lane looks for notes only when resumed, and the merge gate never checks for one. Studio can't hold a lane's merge (invariant 4).
-- **Loomwright** keeps the note, hands it to the lane at its next step, holds the lane's own merge until the lane has had a step to act on it, and reports each note's state.
-- **Studio** sends the note with its own id (D116) and shows the state Loomwright reports (the pattern of D190). It keeps no second queue.
-- **States:** waiting; read, with the time; not sent because the PR had already merged, with the text kept.
-- **Older Loomwright:** Send stays off, and the card says the PR may merge first on a project that merges by itself.
-- **Limits:** the lane is never interrupted, so a long step delays the reading. "Read" means the lane was handed the note, not that it did what was asked. A merge made by hand on GitHub is not held.
+Loomwright's side: vikashruhilgit/loomwright#1326, from the requirement `2026-12-24-210735-a-note-to-a-working-lane-is-read-before-the-lane-can-merge.md`.
