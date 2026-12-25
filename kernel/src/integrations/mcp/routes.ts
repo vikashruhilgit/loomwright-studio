@@ -6,7 +6,8 @@
 //   POST /connectors/mcp/:kind/disconnect       delete the Keychain item, the row reads `disconnected`, every agent's grant of the kind is removed (D205): {connector, grants}
 //
 // `:kind` is `jira`, `clickup` or `slack`; anything else (GitHub has its own routes) is
-// 404 `unknown_kind`. None takes a body. The browser's return does not come
+// 404 `unknown_kind`. Only connect takes a body, and only for a service the owner
+// brings their own client to (D212): `{client_id, client_secret}`, both or neither. No answer repeats them. The browser's return does not come
 // through these routes: it lands on the connect's own loopback listener
 // (`oauth.ts`), so the kernel serves no unauthenticated route for it.
 //
@@ -27,6 +28,7 @@
 import type { ContributedRoute, ContributedRouteRequest, ContributedRouteResponse } from "../../features/contribution.js";
 import { clearConnectorGrants } from "../../agents/settings-write.js";
 import type { McpErrorCode, McpFailure, McpConnector } from "./connector.js";
+import type { McpOwnerClient } from "./credential.js";
 import { isMcpKind, mcpRow } from "./rows.js";
 import type { McpKind, McpRow } from "./rows.js";
 
@@ -43,6 +45,8 @@ export const MCP_ERROR_STATUS: Readonly<Record<McpErrorCode, number>> = Object.f
   window_expired: 409,
   authorization_denied: 409,
   token_exchange_failed: 502,
+  account_unknown: 502,
+  account_changed: 409,
   tools_list_failed: 502,
   credential_failed: 500,
   connect_failed: 500,
@@ -50,6 +54,10 @@ export const MCP_ERROR_STATUS: Readonly<Record<McpErrorCode, number>> = Object.f
   keychain_failed: 500,
   connector_failed: 500,
   client_unavailable: 409,
+  client_required: 409,
+  client_id_invalid: 422,
+  client_secret_invalid: 422,
+  client_not_accepted: 422,
 });
 
 const CONNECT_PATH = "/connectors/mcp/:kind/connect";
@@ -71,6 +79,14 @@ function kindOf(req: ContributedRouteRequest): McpKind | ContributedRouteRespons
 /** Whether a body is absent or a plain object. */
 function objectOrAbsent(body: unknown): boolean {
   return body === undefined || (typeof body === "object" && body !== null && !Array.isArray(body));
+}
+
+/** The owner's client in a connect's body: `undefined` for none, `null` for a body that is not one (never echoed). */
+function clientOf(body: unknown): McpOwnerClient | undefined | null {
+  if (!objectOrAbsent(body)) return null;
+  const { client_id: id, client_secret: secret } = (body ?? {}) as Record<string, unknown>;
+  if (id === undefined && secret === undefined) return undefined;
+  return typeof id === "string" && typeof secret === "string" ? { client_id: id, client_secret: secret } : null;
 }
 
 /** Runs `fn`; any throw is a fixed `connector_failed` answer whose message is never kept. */
@@ -110,8 +126,9 @@ export function mcpRoutes(connector: McpConnector): readonly ContributedRoute[] 
         total(async () => {
           const kind = kindOf(req);
           if (typeof kind !== "string") return kind;
-          if (!objectOrAbsent(req.body)) return { status: 400, body: { error: "invalid_body", message: "connect takes no body" } };
-          const opened = await connector.connect(req.store, kind, req.now);
+          const client = clientOf(req.body);
+          if (client === null) return { status: 400, body: { error: "invalid_body", message: "connect takes no body, or client_id and client_secret together" } };
+          const opened = await connector.connect(req.store, kind, req.now, client);
           if (!opened.ok) return failed(opened);
           return { status: 200, body: { authorize_url: opened.authorize_url, expires_at: opened.expires_at } };
         }),

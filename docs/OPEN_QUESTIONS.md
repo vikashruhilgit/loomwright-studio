@@ -488,6 +488,15 @@ Each of these needs a probe of the real SDK or CLI, with the finding recorded.
 - **Not verified:** a check on the API key itself (the evidence is that Studio's API-key sessions already run on `claude-sonnet-5-5`); a check that reads a real pull request through the GitHub connector; cost and time on the owner's real cards. **To check in part 5:** run it on real cards in the installed app and add the numbers beside the design's table.
 - **Seen, not changed:** the meter records nothing for any session stopped before its turn ends, so daily limits miss that use. LW Manager's own searches can still take a folder for a missing file, since the Glob rule covers checks only.
 
+### D212: Google's side of the Gmail sign-in (NEEDS VERIFICATION on the owner's own Gmail)
+
+The sign-in is tested only against the fake server. Nothing in the app reaches Google yet. The owner's first check, once the Gmail row is in, settles these:
+
+- [ ] Google's token answer to a personal desktop client carries a refresh token, and an `id_token` with the address when the sign-in asks for `openid email`.
+- [ ] It accepts the `resource` parameter and a loopback redirect on a random port.
+- [ ] The two narrow permissions (`gmail.messages.readonly`, `gmail.drafts`) can be asked for. Google's tool pages name them; its general list of Gmail permissions does not.
+- [ ] After the Mac sleeps for over an hour and wakes, the connection renews by itself, with no "needs you".
+
 ### D206: the button and the timed hold (NEEDS VERIFICATION on a real question card)
 
 - **Checked locally 2026-12-25:** kernel tests with stand-ins for the check and the Manager, and the built app against a fixture kernel ([pictures](evidence/help-me-decide/README.md)).

@@ -51,7 +51,7 @@ describe("D142: migration 42 indexes events by kind", () => {
     expect([eventsByKindIndex.version, eventsByKindIndex.name]).toEqual([42, "events_by_kind_index"]);
     const cols = env.store.prepare<[], { name: string }>("SELECT name FROM pragma_index_info('events_by_kind_id') ORDER BY seqno").all();
     expect(cols.map((c) => c.name)).toEqual(["kind", "id"]);
-    expect(migrations.at(-10)).toBe(eventsByKindIndex);
+    expect(migrations.at(-11)).toBe(eventsByKindIndex);
     seedNoise(env.store, 1);
     expect(() => env.store.prepare("DELETE FROM events").run()).toThrow(/append-only/);
   });
@@ -67,12 +67,12 @@ describe("D142: migration 42 indexes events by kind", () => {
     expect(v41.prepare("SELECT count(*) FROM sqlite_master WHERE name = 'events_by_kind_id'").pluck().get()).toBe(0);
     v41.close();
     const store = env.restart();
-    expect(store.appliedMigrations().map((m) => [m.version, m.name]).at(-1)).toEqual([51, "requirement_thread_drafts"]);
+    expect(store.appliedMigrations().map((m) => [m.version, m.name]).at(-1)).toEqual([52, "mcp_account_address"]);
     expect(store.prepare(ROWS).all()).toEqual(before);
     expect(store.prepare("SELECT count(*) FROM sqlite_master WHERE name = 'events_by_kind_id'").pluck().get()).toBe(1);
     store.prepare("DELETE FROM schema_migrations WHERE version >= 42").run();
     const rerun = env.restart();
-    expect(rerun.appliedMigrations().map((m) => m.version).at(-1)).toBe(51);
+    expect(rerun.appliedMigrations().map((m) => m.version).at(-1)).toBe(52);
     expect(rerun.prepare(ROWS).all()).toEqual(before);
   });
 });

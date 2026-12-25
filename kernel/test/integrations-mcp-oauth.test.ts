@@ -663,16 +663,27 @@ describe("the token refresh (AC4, AC7)", () => {
     expect(call["resource"]).toBe(f.mcpUrl);
   });
 
-  it("classifies an invalid_grant answer as definitive, and a server error, a lost server or an unreadable answer as transient", async () => {
+  it("classifies an invalid_grant answer as definitive, a server error or a lost server as unanswered, and any other answer as unusable", async () => {
     const f = await server();
     const credential = await credentialFrom(f);
     f.refreshMode = "invalid_grant";
     await expect(refreshMcpTokens(f.mcpUrl, credential, env.now(), { allowLoopbackHttp: true })).rejects.toMatchObject({ name: "McpRefreshError", kind: "definitive" });
     f.refreshMode = "unavailable";
-    await expect(refreshMcpTokens(f.mcpUrl, credential, env.now(), { allowLoopbackHttp: true })).rejects.toMatchObject({ kind: "transient" });
+    await expect(refreshMcpTokens(f.mcpUrl, credential, env.now(), { allowLoopbackHttp: true })).rejects.toMatchObject({ kind: "unanswered" });
+    f.refreshMode = "no_network";
+    await expect(refreshMcpTokens(f.mcpUrl, credential, env.now(), { allowLoopbackHttp: true })).rejects.toMatchObject({ kind: "unanswered" });
+    f.refreshMode = "other_refusal";
+    await expect(refreshMcpTokens(f.mcpUrl, credential, env.now(), { allowLoopbackHttp: true })).rejects.toMatchObject({ kind: "unusable" });
+    // Every answer a request can get, by what it says about the sign-in: 408, 425, 429 and 5xx mean "not now".
+    const answering = (status: number, body: string): typeof globalThis.fetch => async (url, init) =>
+      String(url).endsWith("/token") ? new Response(body, { status, headers: { "content-type": "application/json" } }) : await fetch(url, init);
+    const kindOf = (status: number, body = "{}") => refreshMcpTokens(f.mcpUrl, credential, env.now(), { allowLoopbackHttp: true, fetch: answering(status, body) }).then(() => "renewed", (e: McpRefreshError) => e.kind);
+    for (const status of [408, 425, 429, 500, 502, 503]) expect(await kindOf(status), String(status)).toBe("unanswered");
+    for (const status of [400, 403, 404, 200]) expect(await kindOf(status), String(status)).toBe("unusable");
+    expect(await kindOf(200, "not json")).toBe("unusable");
     await f.close();
     await expect(refreshMcpTokens(f.mcpUrl, credential, env.now(), { allowLoopbackHttp: true, timeoutMs: 2000 })).rejects.toBeInstanceOf(McpRefreshError);
-    await expect(refreshMcpTokens(f.mcpUrl, credential, env.now(), { allowLoopbackHttp: true, timeoutMs: 2000 })).rejects.toMatchObject({ kind: "transient" });
+    await expect(refreshMcpTokens(f.mcpUrl, credential, env.now(), { allowLoopbackHttp: true, timeoutMs: 2000 })).rejects.toMatchObject({ kind: "unanswered" });
   });
 
   it("a credential with no refresh token is a definitive failure, without calling anything", async () => {

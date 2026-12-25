@@ -45,7 +45,7 @@ import {
 } from "@modelcontextprotocol/sdk/client/auth.js";
 import type { OAuthClientInformationMixed } from "@modelcontextprotocol/sdk/shared/auth.js";
 import { OAuthError } from "@modelcontextprotocol/sdk/server/auth/errors.js";
-import { guardedFetch, mcpUrlAllowed } from "./client.js";
+import { McpClientError, guardedFetch, mcpUrlAllowed } from "./client.js";
 import type { McpHttpOptions } from "./client.js";
 import type { McpCredential } from "./credential.js";
 import type { McpKind } from "./rows.js";
@@ -72,6 +72,8 @@ export const MCP_CONNECT_REFUSALS = Object.freeze([
   "window_expired",
   "authorization_denied",
   "token_exchange_failed",
+  "account_unknown",
+  "account_changed",
   "tools_list_failed",
   "credential_failed",
   "connect_failed",
@@ -88,6 +90,8 @@ const PAGES: Readonly<Partial<Record<McpConnectRefusal | "done" | "state_mismatc
   window_expired: { heading: "Connect timed out", text: "The window closed before the sign-in came back. Return to Studio and connect again." },
   authorization_denied: { heading: "Sign-in was not completed", text: "The service did not grant access. Return to Studio and connect again." },
   token_exchange_failed: { heading: "Sign-in did not finish", text: "Studio could not complete the sign-in with the service. Return to Studio and connect again." },
+  account_unknown: { heading: "Connection did not finish", text: "The service did not say which account this is. Return to Studio and connect again." },
+  account_changed: { heading: "This is a different account", text: "Studio is set up with another account, so nothing changed. To use this one, disconnect in Studio first, then connect again." },
   tools_list_failed: { heading: "Connection did not finish", text: "Studio signed in but could not read the service's tools. Return to Studio and connect again." },
   credential_failed: { heading: "Connection did not finish", text: "Studio could not store the sign-in safely. Return to Studio and connect again." },
   connect_failed: { heading: "Connection did not finish", text: "Studio could not finish the connection. Return to Studio and connect again." },
@@ -104,6 +108,8 @@ export interface McpGrant {
   readonly refreshToken?: string;
   /** ISO time the access token stops working, when the server said (`expires_in`). */
   readonly expiresAt?: string;
+  /** The OpenID token, when the server answered one: read for the account's address (`account.ts`), never stored. */
+  readonly idToken?: string;
 }
 
 /** How a window ended: what `onReturn` made of the grant, or why there was none. */
@@ -117,9 +123,10 @@ export interface McpOpenParams<T> {
   readonly scope?: string;
   /**
    * A client registered with the service ahead of time (D75/D76, Slack: the build's app): used instead
-   * of dynamic registration, which is then never tried. A public PKCE client: no secret is sent.
+   * of dynamic registration, which is then never tried. A public PKCE client has no secret, and none is
+   * sent; the owner's own client (D212) has one, sent to the token endpoint only.
    */
-  readonly client?: { readonly client_id: string };
+  readonly client?: { readonly client_id: string; readonly client_secret?: string };
   /** A fixed listener port, for a client whose registered redirect names one. Default: an OS-picked port. */
   readonly port?: number;
   /** The redirect's host name: `127.0.0.1` (default) or `localhost` (what the client registered). The listener binds `127.0.0.1` either way. */
@@ -372,7 +379,7 @@ export function createMcpOAuth(deps: McpOAuthDeps = {}): McpOAuth {
     // 2. Dynamic client registration, when the server offers it, unless the connector carries a registered client.
     let client: OAuthClientInformationMixed;
     if (params.client !== undefined) {
-      client = { client_id: params.client.client_id };
+      client = params.client;
     } else {
       if (meta.registration_endpoint === undefined) return abort("registration_unsupported");
       if (!mcpUrlAllowed(meta.registration_endpoint, allow)) return abort("discovery_failed");
@@ -468,6 +475,7 @@ export function createMcpOAuth(deps: McpOAuthDeps = {}): McpOAuth {
           accessToken: tokens.access_token,
           ...(typeof tokens.refresh_token === "string" && tokens.refresh_token !== "" ? { refreshToken: tokens.refresh_token } : {}),
           ...(lifetime === undefined ? {} : { expiresAt: new Date(params.now().getTime() + lifetime * 1000).toISOString() }),
+          ...(typeof tokens.id_token === "string" && tokens.id_token !== "" ? { idToken: tokens.id_token } : {}),
         };
       } catch {
         return finish(502, "token_exchange_failed", { ok: false, reason: "token_exchange_failed" });
@@ -510,16 +518,22 @@ export function createMcpOAuth(deps: McpOAuthDeps = {}): McpOAuth {
 
 // ---- Refresh -----------------------------------------------------------------
 
+/** The three ways a refresh fails: see `McpRefreshError`. */
+export type McpRefreshFailure = "definitive" | "unusable" | "unanswered";
+
 /**
  * Why a refresh failed. `definitive`: the server answered that the grant or
  * the client is no good (`invalid_grant`, `invalid_client`, `unauthorized_client`),
- * or there is nothing to refresh with: only a new sign-in helps. `transient`:
- * anything else (no answer, a deadline, a server error, an unreadable answer):
- * worth trying again. The server's own words are never kept.
+ * or there is nothing to refresh with: only a new sign-in helps. `unusable`:
+ * the server answered something else Studio cannot use (another refusal, an
+ * unreadable answer): worth trying again while the access token lasts.
+ * `unanswered`: the server did not answer, or said it cannot right now (no
+ * network, a deadline, a 5xx, 408, 425 or 429): it says nothing about the
+ * sign-in, so it is always worth trying again. The server's own words are never kept.
  */
 export class McpRefreshError extends Error {
-  readonly kind: "definitive" | "transient";
-  constructor(kind: "definitive" | "transient") {
+  readonly kind: McpRefreshFailure;
+  constructor(kind: McpRefreshFailure) {
     super(`the MCP token refresh failed (${kind})`);
     this.name = "McpRefreshError";
     this.kind = kind;
@@ -543,10 +557,25 @@ export interface McpRefreshed {
  */
 export async function refreshMcpTokens(serverUrl: string, credential: McpCredential, now: Date, options: McpHttpOptions = {}): Promise<McpRefreshed> {
   if (credential.refresh_token === undefined) throw new McpRefreshError("definitive");
-  const fetchFn = guardedFetch(options);
+  const guarded = guardedFetch(options);
+  // Whether the last request got a real answer: the SDK's errors do not say.
+  let answered = false;
+  const fetchFn: typeof guarded = async (url, init) => {
+    answered = false;
+    try {
+      const res = await guarded(url, init);
+      answered = res.status < 500 && ![408, 425, 429].includes(res.status);
+      return res;
+    } catch (err) {
+      // The guard's own refusal is about an answer (a redirect, a size, an address), not a lost network.
+      answered = err instanceof McpClientError;
+      throw err;
+    }
+  };
+  const failed = (): McpRefreshError => new McpRefreshError(answered ? "unusable" : "unanswered");
   try {
     const metadata = await discoverAuthorizationServerMetadata(credential.authorization_server_url, { fetchFn });
-    if (metadata === undefined) throw new McpRefreshError("transient");
+    if (metadata === undefined) throw failed();
     const tokens = await refreshAuthorization(credential.authorization_server_url, {
       metadata,
       clientInformation: { client_id: credential.client_id, ...(credential.client_secret === undefined ? {} : { client_secret: credential.client_secret }) },
@@ -554,7 +583,7 @@ export async function refreshMcpTokens(serverUrl: string, credential: McpCredent
       resource: new URL(resourceOf(serverUrl)),
       fetchFn,
     });
-    if (typeof tokens.access_token !== "string" || tokens.access_token === "") throw new McpRefreshError("transient");
+    if (typeof tokens.access_token !== "string" || tokens.access_token === "") throw failed();
     const lifetime = typeof tokens.expires_in === "number" && Number.isFinite(tokens.expires_in) && tokens.expires_in > 0 ? tokens.expires_in : undefined;
     return {
       access_token: tokens.access_token,
@@ -563,6 +592,6 @@ export async function refreshMcpTokens(serverUrl: string, credential: McpCredent
     };
   } catch (err) {
     if (err instanceof McpRefreshError) throw err;
-    throw new McpRefreshError(err instanceof OAuthError && DEFINITIVE_CODES.includes(err.errorCode) ? "definitive" : "transient");
+    throw err instanceof OAuthError && DEFINITIVE_CODES.includes(err.errorCode) ? new McpRefreshError("definitive") : failed();
   }
 }
