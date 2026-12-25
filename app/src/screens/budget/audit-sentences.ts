@@ -193,7 +193,10 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
   },
   agent_updated: (p, r) => {
     const g = reader(p);
-    return `${agentOf(r, g("id"), "An agent")} was updated${withText(listed(fields(p).fields), ": ")}${paren(withText(g("approval_id"), "approval "))}.`;
+    const approval = g("approval_id");
+    const confirmed = listed(fields(p).confirmed);
+    const change = `${agentOf(r, g("id"), "An agent")} was updated${g("by") === "owner" ? " by the owner" : ""}${withText(listed(fields(p).fields), ": ")}${approval === undefined ? "" : ` (approval ${approval})`}.`;
+    return confirmed === undefined ? change : `${change} The owner confirmed what it gains: ${confirmed}.`;
   },
   api_key_ceiling_reached: (p, r) => `Playbook ${playbookOf(p, r) ?? "unknown"} reached its API-key fallback ceiling.`,
   api_key_fallback_admitted: (p, r) => {

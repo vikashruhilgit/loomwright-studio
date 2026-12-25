@@ -107,10 +107,14 @@
   fill: currentColor;
 }
 
-/* The split: the 360px list pane, then the detail pane. Both keep their size through a refetch. */
+/* The split: the services, then the chosen one's pane. Both keep their size through a refetch. A container, so the page
+   answers to the room the sidebar leaves it, not to the window. */
+.integrations {
+  container: integrations / inline-size;
+}
 .integrations-split {
   display: grid;
-  grid-template-columns: var(--list-pane-width) minmax(0, 1fr);
+  grid-template-columns: 272px minmax(0, 1fr);
   gap: var(--space-4);
   flex: 1 1 auto;
   min-height: 0;
@@ -118,40 +122,93 @@
 .integrations-list {
   display: flex;
   flex-direction: column;
-  gap: var(--space-2);
+  gap: var(--space-5);
   min-width: 0;
+  overflow: auto;
+  /* Room for a row's focus ring, which the scroll box would cut. */
+  padding: var(--space-1);
+}
+.integrations-group {
+  padding: 0 var(--space-2) var(--space-2);
+  color: var(--ink-secondary);
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: var(--type-body-strong-weight);
 }
 .integrations-row {
   display: flex;
   align-items: center;
   gap: var(--space-3);
   width: 100%;
+  min-height: 52px;
   box-sizing: border-box;
-  padding: var(--space-3);
-  border: 1px solid var(--accent);
+  padding: var(--space-2);
+  border: 1px solid transparent;
   border-radius: var(--radius-md);
-  background: var(--surface);
+  background: none;
   color: var(--ink);
   font: inherit;
   text-align: left;
   cursor: pointer;
 }
+.integrations-row:hover {
+  background: var(--surface-sunken);
+}
+.integrations-row[aria-selected="true"] {
+  background: var(--surface);
+  border-color: var(--hairline);
+  box-shadow: var(--shadow-1);
+}
+.integrations-row:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 0;
+}
+.integrations-tile {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-md);
+  background: var(--surface-sunken);
+  color: var(--ink);
+}
+.integrations-tile[data-size="big"] {
+  width: 36px;
+  height: 36px;
+}
+.integrations-tile svg {
+  width: 18px;
+  height: 18px;
+}
+.integrations-row[aria-selected="true"] .integrations-tile {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
 .integrations-row-text {
   display: flex;
   flex-direction: column;
-  gap: var(--space-0-5);
   min-width: 0;
 }
 .integrations-row-title {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
   font-weight: var(--type-body-strong-weight);
 }
-.integrations-more {
-  margin: 0;
+.integrations-row-line {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  color: var(--ink-secondary);
+  font-size: 12px;
+  line-height: 16px;
 }
-
+.integrations-row-line[data-tone="waiting"] {
+  color: var(--attention);
+  font-weight: 500;
+}
+.integrations-row-line[data-tone="danger"] {
+  color: var(--danger);
+  font-weight: 500;
+}
 .integrations-dot {
   display: inline-block;
   flex: none;
@@ -179,6 +236,8 @@
   box-shadow: inset 0 0 0 1.5px var(--ink-tertiary);
 }
 .integrations-row .integrations-dot {
+  width: 7px;
+  height: 7px;
   margin-right: 0;
 }
 
@@ -573,19 +632,6 @@
 
 /* phase 8: the Jira and ClickUp pane, the App upgrade and the repo policy card (docs/design/mockups/phase-8.html).
    Tokens only: no raw colour. */
-.integrations-row[aria-selected="false"] {
-  border-color: var(--hairline);
-}
-.integrations-row[aria-selected="false"]:hover {
-  border-color: var(--border);
-}
-.integrations-row:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: 2px;
-}
-.integrations-row-title .integrations-badge {
-  margin-left: var(--space-1);
-}
 .integrations-badge[data-tone="parked"] {
   background: var(--parked-soft);
   color: var(--parked);
@@ -603,33 +649,6 @@
   margin: 0;
 }
 
-/* The tools table: one row per tool, one column per crew member. */
-.integrations-table {
-  width: 100%;
-  border-collapse: collapse;
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius-sm);
-}
-.integrations-table th,
-.integrations-table td {
-  padding: var(--space-2) var(--space-3);
-  border-bottom: 1px solid var(--hairline);
-  text-align: left;
-  font-weight: inherit;
-  vertical-align: middle;
-}
-.integrations-table thead th {
-  color: var(--ink-tertiary);
-  font-size: var(--type-label-size);
-  line-height: var(--type-label-line);
-  font-weight: var(--type-label-weight);
-  letter-spacing: var(--type-label-tracking);
-  text-transform: uppercase;
-}
-.integrations-table tbody tr:last-child th,
-.integrations-table tbody tr:last-child td {
-  border-bottom: 0;
-}
 .integrations-badge .integrations-glyph {
   width: 12px;
   height: 12px;
@@ -777,4 +796,329 @@
 }
 .integrations-reach-item p {
   margin: 0;
+}
+
+/* The redesign (docs/design/mockups/integrations-redesign.html): the first-time page and the Slack, ClickUp and Jira panes. */
+.integrations-first {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+}
+.integrations-first > div {
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
+  max-width: 720px;
+  margin: 0 auto;
+  padding: clamp(var(--space-4), 5cqw, 56px) var(--space-1);
+}
+.integrations-first h2 {
+  margin: 0;
+  font-size: var(--type-display-size);
+  line-height: var(--type-display-line);
+  font-weight: var(--type-display-weight);
+  letter-spacing: var(--type-display-tracking);
+  text-wrap: balance;
+}
+.integrations-first h2 + p {
+  max-width: 62ch;
+  margin: var(--space-2) 0 0;
+  color: var(--ink-secondary);
+  font-size: var(--type-chat-size);
+  line-height: var(--type-chat-line);
+}
+.integrations-first h3 {
+  margin: 0 0 var(--space-3);
+  font-size: var(--type-title-2-size);
+  line-height: var(--type-title-2-line);
+  font-weight: var(--type-title-2-weight);
+}
+.integrations-first ul {
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  list-style: none;
+}
+.integrations-first li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) 14px;
+  padding: 14px var(--space-4);
+}
+.integrations-first li + li {
+  border-top: 1px solid var(--hairline);
+}
+.integrations-first li > div {
+  flex: 1 1 220px;
+}
+.integrations-first li b {
+  display: block;
+  font-weight: var(--type-body-strong-weight);
+}
+.integrations-first .integrations-cap,
+.integrations-ticks .integrations-cap {
+  color: var(--ink-secondary);
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.integrations-title {
+  margin: 0;
+  font-size: var(--type-title-1-size);
+  line-height: var(--type-title-1-line);
+  font-weight: var(--type-title-1-weight);
+  letter-spacing: var(--type-title-1-tracking);
+}
+.integrations-facts {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.integrations-facts li {
+  display: flex;
+  gap: 10px;
+  max-width: 62ch;
+  padding: 6px 0;
+}
+.integrations-facts .integrations-glyph {
+  margin-top: 2px;
+  color: var(--ink-secondary);
+}
+
+.integrations-say h3 {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  margin: 0;
+  font-size: var(--type-title-2-size);
+  line-height: var(--type-title-2-line);
+  font-weight: var(--type-title-2-weight);
+  text-wrap: balance;
+}
+.integrations-say h3 .integrations-glyph {
+  width: 16px;
+  height: 16px;
+  margin-top: 2px;
+  color: var(--ink-tertiary);
+}
+.integrations-say[data-tone="ok"] h3 .integrations-glyph {
+  color: var(--ok);
+}
+.integrations-say[data-tone="waiting"] h3 .integrations-glyph {
+  color: var(--attention);
+}
+.integrations-say[data-tone="danger"] h3 .integrations-glyph {
+  color: var(--danger);
+}
+.integrations-say p {
+  max-width: 65ch;
+  margin: var(--space-1) 0 0;
+  color: var(--ink-secondary);
+}
+.integrations-inband[data-tone="neutral"] {
+  background: var(--surface-sunken);
+}
+.integrations-inband[data-tone="neutral"] .integrations-glyph {
+  color: var(--ink-secondary);
+}
+.integrations-inband > span {
+  flex: 1 1 auto;
+  max-width: 68ch;
+}
+.integrations-inband > .btn {
+  flex: none;
+}
+
+/* The tick boxes: one row per thing the service does, one column per person. */
+.integrations-tick-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.integrations-tick-table th,
+.integrations-tick-table td {
+  border-bottom: 1px solid var(--hairline);
+  font-weight: inherit;
+  text-align: center;
+}
+.integrations-tick-table tbody tr:last-child > * {
+  border-bottom: 0;
+}
+.integrations-tick-table thead th {
+  padding: 0 var(--space-1) 10px;
+  color: var(--ink-secondary);
+  vertical-align: bottom;
+}
+.integrations-tick-table th:first-child {
+  padding-left: 0;
+  text-align: left;
+}
+.integrations-tick-table tbody th {
+  padding: var(--space-3) var(--space-4) var(--space-3) 0;
+}
+.integrations-tick-table td {
+  padding: 0;
+}
+.integrations-tick-who {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  color: var(--ink);
+  font-size: 12px;
+  line-height: 15px;
+  font-weight: var(--type-body-strong-weight);
+  overflow-wrap: anywhere;
+}
+.integrations-tick-name {
+  display: block;
+  font-weight: 500;
+}
+.integrations-tick-note {
+  color: var(--ink-secondary);
+  font-size: var(--type-caption-size);
+  line-height: 13px;
+  font-weight: 400;
+}
+.integrations-tick {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-height: 58px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+.integrations-tick:hover,
+.integrations-person-tick:hover {
+  background: var(--surface-sunken);
+}
+.integrations-ticks input {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: var(--accent);
+  cursor: inherit;
+}
+.integrations-ticks label:has(input:disabled) {
+  background: none;
+  cursor: default;
+}
+
+/* The same boxes by person, where the columns do not fit. */
+.integrations-people {
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-md);
+}
+.integrations-people details + details {
+  border-top: 1px solid var(--hairline);
+}
+.integrations-people summary,
+.integrations-more-fold summary {
+  cursor: pointer;
+  list-style: none;
+}
+.integrations-people summary::-webkit-details-marker,
+.integrations-more-fold summary::-webkit-details-marker {
+  display: none;
+}
+.integrations-people summary {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: 52px;
+  padding: var(--space-2) var(--space-3);
+}
+.integrations-people summary .integrations-glyph {
+  margin-left: auto;
+}
+.integrations-people summary .integrations-cap,
+.integrations-person-tick .integrations-cap {
+  display: block;
+}
+.integrations-people details > div {
+  padding-bottom: var(--space-2);
+}
+.integrations-person-tick {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  padding: 9px var(--space-3) 9px 21px;
+  cursor: pointer;
+}
+.integrations-people summary > .integrations-glyph,
+.integrations-more-fold summary > .integrations-glyph {
+  color: var(--ink-tertiary);
+  transition: transform var(--duration-fast) var(--ease-standard);
+}
+.integrations-people details[open] > summary > .integrations-glyph,
+.integrations-more-fold[open] > summary > .integrations-glyph {
+  transform: rotate(90deg);
+}
+
+.integrations-more-fold {
+  padding-top: var(--space-1);
+  border-top: 1px solid var(--hairline);
+}
+.integrations-more-fold summary {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 36px;
+  color: var(--ink-secondary);
+  font-weight: 500;
+}
+.integrations-more-fold summary:hover {
+  color: var(--ink);
+}
+.integrations-more-fold .integrations-kv {
+  grid-template-columns: 132px minmax(0, 1fr);
+  padding: var(--space-2) 0 var(--space-3) var(--space-6);
+}
+.integrations-names {
+  display: grid;
+  gap: var(--space-3);
+  padding: 0 0 var(--space-3) var(--space-6);
+}
+.integrations-names p,
+.integrations-names ul {
+  margin: 0;
+  padding: 0;
+  color: var(--ink-secondary);
+  list-style: none;
+}
+.integrations-names p {
+  max-width: 65ch;
+}
+.integrations-names b {
+  font-weight: 500;
+}
+
+@container integrations (max-width: 860px) {
+  .integrations-split {
+    grid-template-columns: 232px minmax(0, 1fr);
+  }
+}
+/* Too narrow for two panes (the window's own minimum is 900px, so this is a zoomed page): the list, then the pane, in one scroll. */
+@container integrations (max-width: 600px) {
+  .integrations-split {
+    display: flex;
+    flex-direction: column;
+    overflow: auto;
+  }
+  .integrations-list,
+  .integrations-split > .integrations-detail {
+    flex: none;
+    overflow: visible;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .integrations-people summary > .integrations-glyph,
+  .integrations-more-fold summary > .integrations-glyph {
+    transition-duration: 0s;
+  }
 }

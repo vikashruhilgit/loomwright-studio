@@ -8,7 +8,7 @@
 // report it. A crew member also has Grant GitHub write (phase 8 item 20), and
 // all three are `enabled` by its known level (`githubLevel`, from its detail):
 // grant (read) at None or Write, revoke at Read or Write, write at None or Read,
-// none while the level is unknown. A command that cannot run now is absent (Wright has no rename, off
+// none while the level is unknown. A command that cannot run now is absent (Wright has no off
 // or on: the kernel refuses them `reserved`) or `enabled: () => false` (on for
 // an active member, off for one already off). Team never registers "Message
 // <agent>": that is Chat's (item 13); its thread command opens `#/chat`.
@@ -29,8 +29,7 @@ export const TEAM_GROUP = "Team";
 /** What each command does: the same handlers the screen's buttons call. */
 export interface TeamCommandHandlers {
   readonly newCrewMember: () => void;
-  readonly rename: (agent: RosterEntry) => void;
-  readonly setField: (agent: RosterEntry) => void;
+  readonly edit: (agent: RosterEntry) => void;
   readonly turn: (agent: RosterEntry, to: "on" | "off") => void | Promise<void>;
   readonly openThread: (agent: RosterEntry) => void;
   /** Set the agent's GitHub level: the one handler Grant GitHub (read), Revoke GitHub (none) and Grant GitHub write call. */
@@ -40,7 +39,7 @@ export interface TeamCommandHandlers {
 /** Each crew member's known GitHub level by id; an id with no entry, or undefined, is unknown. Wright is never in it. */
 export type GithubLevels = ReadonlyMap<string, GithubLevel | undefined>;
 
-/** Team's commands for `agents`: New crew member, then each agent's Rename, Set a field, Turn on, Turn off, the GitHub commands and Open thread. */
+/** Team's commands for `agents`: New crew member, then each agent's Edit, Turn on, Turn off, the GitHub commands and Open thread. */
 export function teamCommands(agents: readonly RosterEntry[], handlers: TeamCommandHandlers, levels: GithubLevels = new Map()): Command[] {
   const commands: Command[] = [
     { id: "team.new-crew-member", title: "New crew member", group: TEAM_GROUP, keywords: ["create", "agent", "charter"], run: () => handlers.newCrewMember() },
@@ -48,10 +47,7 @@ export function teamCommands(agents: readonly RosterEntry[], handlers: TeamComma
   for (const agent of orderRoster(agents)) {
     const name = agent.display_name;
     const lead = isWright(agent);
-    if (!lead) {
-      commands.push({ id: `team.rename.${agent.id}`, title: `Rename ${name}`, group: TEAM_GROUP, keywords: [agent.id], run: () => handlers.rename(agent) });
-    }
-    commands.push({ id: `team.set.${agent.id}`, title: `Set a field of ${name}`, group: TEAM_GROUP, keywords: [agent.id, "model", "effort", "limit"], run: () => handlers.setField(agent) });
+    commands.push({ id: `team.edit.${agent.id}`, title: `Edit ${name}`, group: TEAM_GROUP, keywords: [agent.id, "model", "effort", "limit", ...(lead ? [] : ["rename", "tools", "workspace"])], run: () => handlers.edit(agent) });
     if (!lead) {
       commands.push({
         id: `team.on.${agent.id}`,
@@ -121,8 +117,7 @@ export function useTeamCommands(registry: CommandRegistry, agents: readonly Rost
   useEffect(() => {
     const forward: TeamCommandHandlers = {
       newCrewMember: () => latest.current.handlers.newCrewMember(),
-      rename: (agent) => latest.current.handlers.rename(agent),
-      setField: (agent) => latest.current.handlers.setField(agent),
+      edit: (agent) => latest.current.handlers.edit(agent),
       turn: (agent, to) => latest.current.handlers.turn(agent, to),
       openThread: (agent) => latest.current.handlers.openThread(agent),
       setGithub: (agent, level) => latest.current.handlers.setGithub(agent, level),

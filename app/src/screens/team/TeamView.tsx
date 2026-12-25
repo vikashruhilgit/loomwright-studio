@@ -1,6 +1,6 @@
 // Team's view (phase 5 item 14): the roster as agent cards (Wright first, the whale),
-// a 320px inspector (`--inspector-width`) that shows and edits one agent
-// through the owner's routes, the New crew member charter form, and ⌘K
+// a 320px inspector (`--inspector-width`) that shows one agent and acts on it
+// through the owner's routes, its Edit form (D198), the New crew member charter form, and ⌘K
 // commands for every Team action. hk-1 adds the usage state on each card,
 // Archive and Restore in the inspector, and a "Show archived" toggle that
 // reads `GET /agents?archived=1` (the `archivedAgents` resource) instead.
@@ -17,19 +17,16 @@
 // Contract gaps (no kernel or contract change here; Subtask 2 records them in
 // the evidence README): `RosterEntry` has no role or current task, so a crew
 // member's role is its charter persona from `GET /agents/:id` and the task is
-// its running brain message on a live session (`GET /sessions`); no route reports Wright's delegation
-// depth; and `AgentCard` needs a numeric limit and has no sessions or status
+// its running brain message on a live session (`GET /sessions`); and `AgentCard` needs a numeric limit and has no sessions or status
 // slot, so the card is composed here from `CardGrid` and the `card-*` classes.
 import { type KeyboardEvent, type Ref, useCallback, useEffect, useId, useRef, useState } from "react";
-import type { RosterEntry, StudioBridge, UsageWindow, WrightSetField } from "../../api/contract";
+import type { RosterEntry, StudioBridge, UsageWindow } from "../../api/contract";
 import { commandRegistry } from "../../commands/registry";
 import type { CommandRegistry } from "../../commands/registry";
 import { Avatar } from "../../components/Avatar/Avatar";
 import type { AvatarState } from "../../components/Avatar/Avatar";
 import { Button } from "../../components/Button/Button";
 import { BUDGET_ATTENTION_PERCENT, CardGrid, budgetPercent, formatTokens } from "../../components/Card/Card";
-import { Dialog } from "../../components/Dialog/Dialog";
-import { TextField } from "../../components/Input/Input";
 import { StatusDot } from "../../components/StatusDot/StatusDot";
 import { Badge } from "../../components/Badge/Badge";
 import { UsageBadge, isUsage, windowText } from "../../components/UsageBadge";
@@ -38,10 +35,10 @@ import { useLiveStore, useResource, useRosterEventId } from "../../store/react";
 import type { ResourceError } from "../../store/store";
 import { REFETCH_THROTTLE_MS } from "../../store/store";
 import { focusLost } from "../chat/model";
-import { fetchAgentDetail, fetchConnectors, renameAgent, turnAgent } from "./actions";
+import { fetchAgentDetail, fetchConnectors, turnAgent } from "./actions";
 import { type GithubLevels, useTeamCommands } from "./commands";
 import { type GithubLevel, changeGithubGrant, githubLevel } from "./Connectors";
-import { type AvatarLook, type DetailState, Inspector, type WrightSetValues } from "./Inspector";
+import { type AvatarLook, type DetailState, Inspector } from "./Inspector";
 import {
   type ConnectorsState,
   TASK_LOADING,
@@ -61,6 +58,7 @@ import {
   threadHash,
   tokensLimitWords,
 } from "./model";
+import { EditCrewMember } from "./EditCrewMember";
 import { NewCrewMember } from "./NewCrewMember";
 import "./team.css";
 import { Bar, Loading } from "../../components/Loader/Loader";
@@ -316,49 +314,6 @@ function TeamCard({ agent, role, task, idShown, selected, onOpen, cardRef, usage
   );
 }
 
-// ---- Rename --------------------------------------------------------------------------------
-
-function RenameDialog({ api, agent, onClose }: { readonly api: StudioBridge; readonly agent: RosterEntry; readonly onClose: () => void }) {
-  const [name, setName] = useState(agent.display_name);
-  const [error, setError] = useState<string | undefined>(undefined);
-  const busy = useRef(false);
-  const submit = async () => {
-    if (busy.current) return;
-    busy.current = true;
-    setError(undefined);
-    try {
-      const outcome = await renameAgent(api, agent.id, name);
-      if (outcome.ok) onClose();
-      else setError(outcome.message);
-    } finally {
-      busy.current = false;
-    }
-  };
-  return (
-    <Dialog
-      kind="decision"
-      title={`Rename ${agent.display_name}`}
-      description="The new name is used in chat, the menu bar and the handoff notes. Memory files keep their folder."
-      action={{ label: "Rename", onAction: () => void submit(), kbd: "⏎", keyshortcuts: "Enter" }}
-      onCancel={onClose}
-    >
-      <TextField
-        label="Name"
-        value={name}
-        error={error}
-        autoComplete="off"
-        onChange={(e) => setName(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === "Enter" && !e.nativeEvent.isComposing) {
-            e.preventDefault();
-            void submit();
-          }
-        }}
-      />
-    </Dialog>
-  );
-}
-
 // ---- The screen ------------------------------------------------------------------------------
 
 function errorText(error: ResourceError): string {
@@ -390,11 +345,10 @@ export function TeamView({ api, registry = commandRegistry }: TeamViewProps) {
   const connectors = useConnectors(api, useConnectorEventId(api));
 
   const [selectedId, setSelectedId] = useKept<string | undefined>("team:selected", undefined);
-  const [focusSet, setFocusSet] = useState(0);
   const [creating, setCreating] = useKept("team:creating", false);
-  // An id, not a roster snapshot: the dialog reads the live roster entry, and closes if it leaves.
-  const [renamingId, setRenamingId] = useState<string | undefined>(undefined);
-  const [wrightSet, setWrightSet] = useState<WrightSetValues>({});
+  const [editing, setEditing] = useKept("team:editing", false);
+  /** What the Edit form just saved, for the inspector it closes to. */
+  const [saved, setSaved] = useState<{ readonly id: string; readonly text: string } | undefined>(undefined);
   const [notice, setNotice] = useState<Notice>(undefined);
 
   const newButton = useRef<HTMLButtonElement>(null);
@@ -409,24 +363,10 @@ export function TeamView({ api, registry = commandRegistry }: TeamViewProps) {
   });
 
   const selected = selectedId === undefined ? undefined : roster.find((a) => a.id === selectedId);
-  const renaming = renamingId === undefined ? undefined : roster.find((a) => a.id === renamingId);
-  const renameGone = renamingId !== undefined && renaming === undefined;
-  useEffect(() => {
-    // The agent left the roster: the dialog is gone, and does not come back if the id does.
-    if (renameGone) setRenamingId(undefined);
-  }, [renameGone]);
-
-  // Wright's delegation depth is known only from this session's set answers. Once the
-  // roster says wright.json does not read ok, those answers are dropped: a later file may say otherwise.
-  const wright = roster.find(isWright);
-  const wrightUnread = wright !== undefined && !settingsRead(wright);
-  useEffect(() => {
-    if (wrightUnread) setWrightSet((w) => (Object.keys(w).length === 0 ? w : {}));
-  }, [wrightUnread]);
-
   const open = (agent: RosterEntry) => {
     setCreating(false);
-    setFocusSet(0);
+    setEditing(false);
+    setSaved(undefined);
     setSelectedId(agent.id);
   };
   /** The id the last `#/team/<id>` route selected, until the roster answers (see the focus effect below). */
@@ -442,25 +382,31 @@ export function TeamView({ api, registry = commandRegistry }: TeamViewProps) {
       if (id === undefined) return;
       routedId.current = id;
       setCreating(false);
-      setFocusSet(0);
+      setEditing(false);
       setSelectedId(id);
     };
     selectFromHash();
     window.addEventListener("hashchange", selectFromHash);
     return () => window.removeEventListener("hashchange", selectFromHash);
-  }, [setCreating, setSelectedId]);
+  }, [setCreating, setEditing, setSelectedId]);
   // D191: Back to a member who has left the roster lands on the crew, and says so.
   useGoneAfterReturn(agents?.data === undefined ? "reading" : selectedId !== undefined && selected === undefined ? "gone" : "here", () => {
     setSelectedId(undefined);
     navigation.fallBack("#/team", "That crew member is no longer on the team, so this is the whole crew.");
   });
-  usePlaceName(creating ? "New crew member" : selected === undefined ? undefined : selected.display_name);
+  usePlaceName(creating ? "New crew member" : selected === undefined ? undefined : editing ? `Edit ${selected.display_name}` : selected.display_name);
   const closeInspector = () => {
     const id = selectedId;
     setSelectedId(undefined);
     if (id !== undefined) pendingFocus.current = () => cards.current.get(id);
   };
+  const edit = (agent: RosterEntry) => {
+    open(agent);
+    setNotice(undefined);
+    setEditing(true);
+  };
   const newCrewMember = () => {
+    setEditing(false);
     setSelectedId(undefined);
     setNotice(undefined);
     setCreating(true);
@@ -487,15 +433,7 @@ export function TeamView({ api, registry = commandRegistry }: TeamViewProps) {
 
   useTeamCommands(registry, roster, {
     newCrewMember,
-    rename: (agent) => {
-      open(agent);
-      setRenamingId(agent.id);
-    },
-    setField: (agent) => {
-      setCreating(false);
-      setSelectedId(agent.id);
-      setFocusSet((n) => n + 1);
-    },
+    edit,
     turn,
     openThread: (agent) => {
       window.location.hash = threadHash(agent.id);
@@ -594,6 +532,22 @@ export function TeamView({ api, registry = commandRegistry }: TeamViewProps) {
     );
   }
 
+  if (editing && selected !== undefined && !creating) {
+    return (
+      <div className="crew-edit-screen" data-testid="screen-team">
+        <EditCrewMember
+          key={selected.id}
+          api={api}
+          agent={selected}
+          onCancel={() => setEditing(false)}
+          onSaved={(text) => {
+            setSaved({ id: selected.id, text });
+            setEditing(false);
+          }}
+        />
+      </div>
+    );
+  }
   return (
     <div className={inspectorOpen ? "team with-inspector" : "team"} data-testid="screen-team">
       <div className="team-main">
@@ -615,21 +569,18 @@ export function TeamView({ api, registry = commandRegistry }: TeamViewProps) {
       </div>
       {inspectorOpen ? (
         <Inspector
-          key={`${selected.id}:${focusSet}`}
+          key={selected.id}
           api={api}
           agent={selected}
           avatar={avatarFor(selected, taskOf(selected))}
           detail={isWright(selected) ? undefined : details.get(selected.id)}
-          wrightSet={wrightSet}
           connectors={connectors}
-          onWrightSet={(field: WrightSetField, value: string) => setWrightSet((w) => ({ ...w, [field]: value }))}
-          onRename={() => setRenamingId(selected.id)}
+          onEdit={() => edit(selected)}
           onClose={closeInspector}
-          focusSet={focusSet > 0}
+          saved={saved?.id === selected.id ? saved.text : undefined}
           onArchived={(text) => setNotice({ kind: "ok", text })}
         />
       ) : null}
-      {renaming === undefined ? null : <RenameDialog key={renaming.id} api={api} agent={renaming} onClose={() => setRenamingId(undefined)} />}
     </div>
   );
 }

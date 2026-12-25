@@ -1,0 +1,65 @@
+== launch both
+$ lane-launch L1
+lane-launch: launched L1 (pid 90249, session stub-90410) (launch)
+  exit 0
+$ lane-launch L2
+lane-launch: launched L2 (pid 90893, session stub-91076) (launch)
+  exit 0
+{"lane":"L1","state":"running","reason":"","hold":null}
+{"lane":"L2","state":"running","reason":"","hold":null}
+== phase launch-pad in L1
+$ phase-launch
+phase-launch: launched launch-pad (pid 93008, session stub-93219) (launch) — wait with phase-wait
+  exit 0
+== hold L1 then stop it (TERM the lane wrapper, what stopLane does)
+$ hold
+automate-hold: held — L1 — owner since 2026-12-25T08:33:05Z
+  exit 0
+$ lane-remove --stop
+lane-remove: refused — L1 — branch lane has 1 commit(s) not on origin
+  exit 1
+lane wrapper gone
+PHASE wrapper 93008 STILL ALIVE after the stop
+{"lane":"L1","state":"died","reason":"process exited with no terminal result (2026-12-25T08:33:06Z)","hold":{"state":"held","by":"owner","since":"2026-12-25T08:33:05Z","reason":"stopped by the owner (Studio)","scope":"lane"}}
+{"lane":"L2","state":"running","reason":"","hold":null}
+== every launch form on the held lane
+$ --resume-run
+lane-launch: HELD — L1 — hold: owner since 2026-12-25T08:33:05Z
+  exit 4
+{"lane":"L1","state":"held_for_load","reason":"held for load: hold: owner since 2026-12-25T08:33:05Z","hold":{"state":"held","by":"owner","since":"2026-12-25T08:33:05Z","reason":"stopped by the owner (Studio)","scope":"lane"}}
+{"lane":"L2","state":"running","reason":"","hold":null}
+$ --continue
+lane-launch: HELD — L1 — hold: owner since 2026-12-25T08:33:05Z
+  exit 4
+$ plain
+lane-launch: HELD — L1 — hold: owner since 2026-12-25T08:33:05Z
+  exit 4
+$ phase-launch supervisor
+phase-launch: HELD — supervisor — hold: owner since 2026-12-25T08:33:05Z — nothing started; it starts after the release
+  exit 4
+claude starts for L1 so far: 0
+       3
+== auto-resume triggers
+$ fire load_cleared
+auto-resume: held — L1 is held by the owner
+  exit 0
+$ fire install
+auto-resume: --lane is for --trigger hold_released, load_cleared, checks_settled or network_back
+  exit 0
+== TERM the phase wrapper
+phase wrapper gone
+no child left
+== release
+$ release
+automate-hold: releasing — L1 — owner
+auto-resume: hold_released — L1 continue (exit 0) — L1 was held_for_load
+automate-hold: released — L1
+  exit 0
+{"lane":"L1","state":"running","reason":"","hold":null}
+{"lane":"L2","state":"running","reason":"","hold":null}
+- 2026-12-25T00:00:01Z run created
+- 2026-12-25T08:33:05Z hold: entered — owner — L1 — stopped by the owner (Studio)
+- 2026-12-25T08:33:12Z hold: released — owner — L1
+- 2026-12-25T08:33:13Z auto-resume: hold_released — L1 was held_for_load — continue: lane-launch: launched L1 (pid 13429, session stub-13694) (continue) (exit 0)
+== cleanup
+<tmp>/probe/run.GCVE

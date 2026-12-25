@@ -22,7 +22,7 @@ interface FieldTextProps {
   readonly id?: string;
   /** Shown above the field in the label style; never replaced by the placeholder. */
   readonly label: string;
-  readonly hint?: string;
+  readonly hint?: ReactNode;
   /** The message under the field; sets `aria-invalid` and `aria-describedby`. Not an apology. */
   readonly error?: string;
   /** The label is read by assistive tech but not drawn: for a field in a row whose title already says it. */

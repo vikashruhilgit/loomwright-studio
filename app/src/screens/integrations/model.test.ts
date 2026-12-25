@@ -17,6 +17,7 @@ import {
   holdsMoreThanNeeded,
   expiryOf,
   githubRow,
+  githubUse,
   grantedAgents,
   hasToken,
   isAppConnection,
@@ -27,6 +28,7 @@ import {
   permissionLabel,
   permissionLines,
   refusalOf,
+  peopleText,
   replyOf,
   replyText,
   rowMeta,
@@ -38,6 +40,8 @@ import {
 // ---- Fixtures --------------------------------------------------------------------------------
 
 const NOW = new Date("2026-10-28T12:00:00.000Z");
+/** One of three can use GitHub. */
+const USE = githubUse([agent("wright", "Wright", []), agent("mason", "Mason", ["github"]), agent("pim", "Pim", [])]);
 
 function connector(status: ConnectorStatus, overrides: Partial<Connector> = {}): Connector {
   return {
@@ -105,13 +109,13 @@ describe("the designed state of each status", () => {
     const view = viewOf(answered(connector("rejected")));
     expect(view).toMatchObject({ state: "none", row: undefined, refused: true });
     expect(hasToken(view)).toBe(false);
-    expect(rowMeta(view, false, NOW)).toEqual({ dot: "idle", text: "not connected · the last token was refused" });
+    expect(rowMeta(view, false, NOW, USE)).toEqual({ dot: "idle", text: "Not connected · the last token was refused" });
   });
 
   it("a disconnected row reads plain 'not connected', with no refused note", () => {
     const view = viewOf(answered(connector("disconnected")));
     expect(view.refused).toBe(false);
-    expect(rowMeta(view, false, NOW)).toEqual({ dot: "idle", text: "not connected" });
+    expect(rowMeta(view, false, NOW, USE)).toEqual({ dot: "idle", text: "Not connected" });
   });
 
   it("a token state carries its row; only the github kind counts", () => {
@@ -126,7 +130,7 @@ describe("the designed state of each status", () => {
 describe("the read phases", () => {
   it("before any answer the view is loading (no state is claimed)", () => {
     expect(viewOf({ latest: undefined, lastOk: undefined })).toMatchObject({ phase: "loading", state: "none" });
-    expect(rowMeta(viewOf({ latest: undefined, lastOk: undefined }), false, NOW).text).toBe("checking…");
+    expect(rowMeta(viewOf({ latest: undefined, lastOk: undefined }), false, NOW, USE).text).toBe("Checking…");
   });
 
   it("a status 0 answer with a connection is unreachable, never not connected (AC7)", () => {
@@ -135,8 +139,8 @@ describe("the read phases", () => {
     expect(view.phase).toBe("unreachable");
     expect(isOffline(view)).toBe(true);
     expect(view.message).toBe("Couldn't reach the kernel (daemon_not_running).");
-    expect(rowMeta(view, false, NOW)).toEqual({ dot: "none", text: "status unknown · kernel unreachable" });
-    expect(rowMeta(view, false, NOW).text).not.toContain("not connected");
+    expect(rowMeta(view, false, NOW, USE)).toEqual({ dot: "none", text: "Can't check right now" });
+    expect(rowMeta(view, false, NOW, USE).text).not.toMatch(/not connected/i);
   });
 
   it("an unreachable answer keeps the last good row, so the detail can show it read-only", () => {
@@ -152,11 +156,11 @@ describe("the read phases", () => {
     const view = viewOf({ latest: reply, lastOk: good.lastOk });
     expect(view).toMatchObject({ phase: "error", state: "expiring", message: "db is locked" });
     expect(isOffline(view)).toBe(false);
-    expect(rowMeta(viewOf({ latest: reply, lastOk: undefined }), false, NOW).text).toBe("status unknown");
+    expect(rowMeta(viewOf({ latest: reply, lastOk: undefined }), false, NOW, USE).text).toBe("Can't check right now");
   });
 
   it("while connecting the list row says so, whatever the state", () => {
-    expect(rowMeta(viewOf(answered()), true, NOW)).toEqual({ dot: "working", text: "connecting · checking the token with GitHub" });
+    expect(rowMeta(viewOf(answered()), true, NOW, USE)).toEqual({ dot: "working", text: "Checking the token with GitHub" });
   });
 });
 
@@ -183,15 +187,28 @@ describe("replyOf", () => {
 // ---- Words ---------------------------------------------------------------------------------------
 
 describe("the list row's words", () => {
-  it("connected names the account; expiring counts the days; expired names the account", () => {
-    expect(rowMeta(viewOf(answered(connector("connected"))), false, NOW)).toEqual({ dot: "ok", text: "connected · octo-owner" });
+  it("connected says who can use it; expiring counts the days; expired needs reconnecting", () => {
+    expect(rowMeta(viewOf(answered(connector("connected"))), false, NOW, USE)).toEqual({ dot: "ok", text: "Mason can use it" });
     const soon = connector("expiring", { expires_at: "2026-11-05T00:00:00.000Z" });
-    expect(rowMeta(viewOf(answered(soon)), false, NOW)).toEqual({ dot: "waiting", text: "expiring in 8 days · octo-owner" });
-    expect(rowMeta(viewOf(answered(connector("expired"))), false, NOW)).toEqual({ dot: "danger", text: "expired · octo-owner" });
+    expect(rowMeta(viewOf(answered(soon)), false, NOW, USE)).toEqual({ dot: "waiting", text: "Sign-in ends in 8 days" });
+    expect(rowMeta(viewOf(answered(connector("expired"))), false, NOW, USE)).toEqual({ dot: "danger", text: "Needs reconnecting" });
   });
 
-  it("a row with no account login drops the account, never prints null", () => {
-    expect(rowMeta(viewOf(answered(connector("connected", { account_login: null }))), false, NOW).text).toBe("connected");
+  it("counts who can use it, warns when nobody can, and never says nobody when a grant could not be read", () => {
+    const view = viewOf(answered(connector("connected")));
+    const who = (roster: RosterEntry[] | undefined) => rowMeta(view, false, NOW, githubUse(roster));
+    expect(who([agent("wright", "Wright", []), agent("mason", "Mason", [])])).toEqual({ dot: "waiting", text: "Nobody can use it yet" });
+    expect(who([agent("wright", "Wright", ["github"]), agent("mason", "Mason", ["github"]), agent("pim", "Pim", [])])).toEqual({ dot: "ok", text: "2 of 3 can use it" });
+    expect(who([agent("mason", "Mason", null as never)])).toEqual({ dot: "ok", text: "Connected" });
+    expect(who(undefined)).toEqual({ dot: "ok", text: "Connected" });
+  });
+
+  it("names up to three people, then counts them", () => {
+    const crew = ["Wright", "Mason", "Pim", "Ada"].map((name) => agent(name.toLowerCase(), name, []));
+    expect(peopleText(crew.slice(0, 1), 9)).toBe("Wright");
+    expect(peopleText(crew.slice(0, 2), 9)).toBe("Wright and Mason");
+    expect(peopleText(crew.slice(0, 3), 9)).toBe("Wright, Mason and Pim");
+    expect(peopleText(crew, 9)).toBe("4 of your 9 agents");
   });
 });
 
@@ -312,18 +329,18 @@ describe("a GitHub App connection", () => {
     expect(isAppConnection(viewOf(read(connector("connected"))))).toBe(false);
   });
 
-  it("a connected App is the connected designed state, with 'GitHub App' in the list row", () => {
+  it("a connected App is the connected designed state, and its row says who can use it", () => {
     const view = viewOf(read(app("connected")));
     expect(view.state).toBe("connected");
-    expect(rowMeta(view, false, NOW)).toEqual({ dot: "ok", text: "connected · octo-owner · GitHub App" });
+    expect(rowMeta(view, false, NOW, USE)).toEqual({ dot: "ok", text: "Mason can use it" });
   });
 
-  it("a rejected App that had been installed is revoked: Disconnect exists, the row says GitHub no longer accepts it", () => {
+  it("a rejected App that had been installed is revoked: Disconnect exists, the row says it needs reconnecting", () => {
     const view = viewOf(read(app("rejected")));
     expect(isRevokedApp(app("rejected"))).toBe(true);
     expect(view.state).toBe("revoked");
     expect(hasToken(view)).toBe(true);
-    expect(rowMeta(view, false, NOW)).toEqual({ dot: "danger", text: "rejected · GitHub no longer accepts the App" });
+    expect(rowMeta(view, false, NOW, USE)).toEqual({ dot: "danger", text: "Needs reconnecting" });
   });
 
   it("a rejected App that was never installed (or a rejected token) is not connected", () => {

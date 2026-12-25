@@ -48,6 +48,76 @@ export const RefreshGlyph = () => (
   </Glyph>
 );
 
+export const ChevronGlyph = () => (
+  <Glyph>
+    <path d="m9 6 6 6-6 6" />
+  </Glyph>
+);
+export const EyeGlyph = () => (
+  <Glyph>
+    <path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z" />
+    <circle cx="12" cy="12" r="3" />
+  </Glyph>
+);
+const LockGlyph = () => (
+  <Glyph>
+    <rect x="4" y="11" width="16" height="10" rx="2" />
+    <path d="M8 11V7a4 4 0 0 1 8 0v4" />
+  </Glyph>
+);
+const BoxGlyph = () => (
+  <Glyph>
+    <rect x="4" y="4" width="16" height="16" rx="3" />
+  </Glyph>
+);
+const ClockGlyph = () => (
+  <Glyph>
+    <circle cx="12" cy="12" r="9" />
+    <path d="M12 7v5l3 2" />
+  </Glyph>
+);
+
+/** The panes a service has a mark for. The marks beside GitHub's are Studio's own line drawings, not the services' logos. */
+export type ServiceId = "github" | "policy" | "slack" | "clickup" | "jira" | "telegram";
+
+const MARKS: Readonly<Record<Exclude<ServiceId, "github">, ReactNode>> = {
+  policy: <path d="M4 19.5V5a2 2 0 0 1 2-2h14v14H6.5a2.5 2.5 0 0 0 0 5H20" />,
+  slack: <path d="M9 3 7 21M17 3l-2 18M4 9h17M3 15h17" />,
+  clickup: <path d="m5 11 7-6 7 6M5 16c4 5 10 5 14 0" />,
+  jira: <path d="M12 3l9 9-9 9-9-9zM12 9.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z" />,
+  telegram: <path d="M21 4 3 11l6 3 2 6 3-4 5 3zM9 14 21 4" />,
+};
+
+/** A service's mark on its tile: the list rows, the pane heads and the first-time page. */
+export function ServiceTile({ service, size }: { readonly service: ServiceId; readonly size?: "big" }) {
+  return (
+    <span className="integrations-tile" data-size={size} aria-hidden="true">
+      {service === "github" ? <GitHubMark /> : <Glyph>{MARKS[service]}</Glyph>}
+    </span>
+  );
+}
+
+/** What the owner should know before connecting: how they sign in, that nobody gets anything, that writes ask first. */
+export function ConnectFacts({ signIn, children }: { readonly signIn: string; readonly children?: ReactNode }) {
+  return (
+    <ul className="integrations-facts">
+      <li>
+        <LockGlyph />
+        <span>{signIn}</span>
+      </li>
+      <li>
+        <BoxGlyph />
+        <span>Nobody can use it until you say who. Everyone starts with nothing.</span>
+      </li>
+      <li>
+        <ClockGlyph />
+        <span>Anything that gets sent or changed asks you first.</span>
+      </li>
+      {children}
+    </ul>
+  );
+}
+
 export const ExternalGlyph = () => (
   <Glyph>
     <path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" />

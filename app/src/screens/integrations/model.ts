@@ -10,7 +10,6 @@
 // child. The pasted token is not in this file at all: it never leaves
 // `ConnectSheet.tsx`'s submit handler and the one call in `actions.ts`.
 import type {
-  AgentDetailResponse,
   ApiError,
   ApiResult,
   Connector,
@@ -25,7 +24,7 @@ import type {
   RosterEntry,
   UnreachedRepo,
 } from "../../api/contract";
-import { acceptedSettings, githubGranted, isRecord, isWright, MCP_KIND_LABELS, mcpToolsHeld, orderRoster, outcomeOf } from "../team/model";
+import { githubGranted, isRecord, MCP_KIND_LABELS, orderRoster, outcomeOf } from "../team/model";
 
 /** The ids the unit tests and the e2e spec target; the screen sets no other test id. */
 export const INTEGRATIONS_TEST_IDS = {
@@ -138,10 +137,20 @@ export const INTEGRATIONS_TEST_IDS = {
   mcpDisconnectConfirm: "integrations-mcp-disconnect-confirm",
   mcpNotice: "integrations-mcp-notice",
   mcpWorkspace: "integrations-mcp-workspace",
-  mcpTools: "integrations-mcp-tools",
-  mcpTool: "integrations-mcp-tool",
-  mcpToolCell: "integrations-mcp-tool-cell",
-  mcpTeam: "integrations-mcp-team",
+  // D205: the first-time page and the tick boxes.
+  first: "integrations-first",
+  firstConnect: "integrations-first-connect",
+  mcpSay: "integrations-mcp-say",
+  mcpSees: "integrations-mcp-sees",
+  mcpTicks: "integrations-mcp-ticks",
+  mcpTick: "integrations-mcp-tick",
+  mcpPerson: "integrations-mcp-person",
+  mcpTickFailed: "integrations-mcp-tick-failed",
+  mcpTickRetry: "integrations-mcp-tick-retry",
+  mcpPartly: "integrations-mcp-partly",
+  mcpPlainUnavailable: "integrations-mcp-plain-unavailable",
+  mcpOther: "integrations-mcp-other",
+  mcpDetails: "integrations-mcp-details",
   upgrade: "integrations-upgrade",
   upgradeAccept: "integrations-upgrade-accept",
   upgradeAddress: "integrations-upgrade-address",
@@ -388,23 +397,61 @@ export function whenText(iso: string | null, now: Date): string {
 
 export type RowDot = "ok" | "waiting" | "danger" | "idle" | "working" | "none";
 
-/** The list row's dot and words for each designed state (the mockup's `rowMeta`). */
-export function rowMeta(view: IntegrationsView, connecting: boolean, now: Date): { readonly dot: RowDot; readonly text: string } {
-  if (connecting) return { dot: "working", text: "connecting · checking the token with GitHub" };
-  if (view.phase === "loading") return { dot: "idle", text: "checking…" };
-  if (view.phase === "unreachable") return { dot: "none", text: "status unknown · kernel unreachable" };
+export interface RowMeta {
+  readonly dot: RowDot;
+  readonly text: string;
+}
+
+/** The kernel (or the read) can't say how things stand. */
+export const CANT_CHECK = "Can't check right now";
+
+/** How many agents can use a connected service: `users` of `total`, or `undefined` while the team can't be read. */
+export interface UseCount {
+  readonly users: readonly RosterEntry[];
+  readonly total: number;
+  /** Some agent's ticks could not be read, so "nobody" can't be said. */
+  readonly unsure: boolean;
+}
+
+/** A connected service's row: who can use it. */
+function whoMeta(use: UseCount | undefined): RowMeta {
+  if (use === undefined || (use.users.length === 0 && use.unsure)) return { dot: "ok", text: "Connected" };
+  const [only] = use.users;
+  if (only === undefined) return { dot: "waiting", text: "Nobody can use it yet" };
+  return { dot: "ok", text: use.users.length === 1 ? `${only.display_name} can use it` : `${use.users.length} of ${use.total} can use it` };
+}
+
+/** "Wright", "Wright and Mason", "Wright, Mason and Pim"; past three people, "5 of your 9 agents". */
+export function peopleText(users: readonly RosterEntry[], total: number): string {
+  if (users.length > 3) return `${users.length} of your ${total} agents`;
+  const names = users.map((agent) => agent.display_name);
+  return names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1] ?? ""}`;
+}
+
+/** GitHub's list row: who can use it, or the one thing wrong. */
+export function rowMeta(view: IntegrationsView, connecting: boolean, now: Date, use: UseCount | undefined): RowMeta {
+  if (connecting) return { dot: "working", text: "Checking the token with GitHub" };
+  if (view.phase === "loading") return { dot: "idle", text: CHECKING };
+  if (view.phase === "unreachable") return { dot: "none", text: CANT_CHECK };
   const { row } = view;
   if (view.state === "none") {
-    if (view.phase === "error") return { dot: "none", text: "status unknown" };
-    return { dot: "idle", text: view.refused ? "not connected · the last token was refused" : "not connected" };
+    if (view.phase === "error") return { dot: "none", text: CANT_CHECK };
+    return { dot: "idle", text: view.refused ? "Not connected · the last token was refused" : "Not connected" };
   }
-  const who = row?.account_login ? ` · ${row.account_login}` : "";
-  if (view.state === "revoked") return { dot: "danger", text: "rejected · GitHub no longer accepts the App" };
-  if (row?.status === "needs_permissions") return { dot: "waiting", text: `needs new permissions${who}${isAppRow(row) ? " · GitHub App" : ""}` };
-  if (view.state === "connected") return { dot: "ok", text: `connected${who}${isAppRow(row) ? " · GitHub App" : ""}` };
-  if (view.state === "expired") return { dot: "danger", text: `expired${who}` };
+  if (view.state === "revoked" || view.state === "expired") return { dot: "danger", text: "Needs reconnecting" };
+  if (row?.status === "needs_permissions") return { dot: "waiting", text: "Needs new permissions" };
+  if (view.state === "connected") return whoMeta(use);
   const days = daysLeft(row?.expires_at ?? null, now);
-  return { dot: "waiting", text: `${days === undefined ? "expiring" : `expiring in ${plural(Math.max(days, 0), "day", "days")}`}${who}` };
+  return { dot: "waiting", text: days === undefined ? "Sign-in ends soon" : `Sign-in ends in ${plural(Math.max(days, 0), "day", "days")}` };
+}
+
+/** The words of a row whose first answer has not landed. */
+export const CHECKING = "Checking…";
+
+/** The agents the roster says can use GitHub. */
+export function githubUse(roster: readonly RosterEntry[] | undefined): UseCount | undefined {
+  if (roster === undefined) return undefined;
+  return { users: grantedAgents(roster), total: roster.length, unsure: roster.some((agent) => githubGranted(agent) === undefined) };
 }
 
 // ---- Permissions ---------------------------------------------------------------------------------
@@ -503,21 +550,29 @@ export function ungrantedNote(roster: readonly RosterEntry[]): string | undefine
 // server's or the kernel's text: untrusted, rendered as a React text child.
 
 /** The MCP kinds the screen lists, in the order of the mockup's list. */
-export const MCP_KINDS: readonly McpConnectionKind[] = Object.freeze(["jira", "clickup", "slack"] as const);
+export const MCP_KINDS: readonly McpConnectionKind[] = Object.freeze(["slack", "clickup", "jira"] as const);
 
 export interface McpVendor {
   /** The connector's name in the list and the headings. */
   readonly name: string;
   /** Who runs the hosted server the owner approves Studio at. */
   readonly vendor: string;
+  /** The name of the app the owner allows on the vendor's page: Slack's app is the owner's own (D205), the trackers register as Studio. */
+  readonly app: string;
+  /** What Studio does with it, for the first-time page and the pane before connecting. */
+  readonly gives: string;
+  /** How far "everything your account can see" goes there. */
+  readonly sees: string;
   /** What stays the owner's to do at the vendor after a disconnect (`cnDialog`'s disconnect view). */
   readonly revoke: string;
 }
 
+const GIVES_TICKETS = "Read your tickets, and update them when you say yes.";
+
 export const MCP_VENDORS: Readonly<Record<McpConnectionKind, McpVendor>> = Object.freeze({
-  jira: { name: MCP_KIND_LABELS.jira, vendor: "Atlassian", revoke: "Remove “Loomwright Studio” from the apps connected to your Atlassian account" },
-  clickup: { name: MCP_KIND_LABELS.clickup, vendor: "ClickUp", revoke: "Remove “Loomwright Studio” from the apps connected to your ClickUp account" },
-  slack: { name: MCP_KIND_LABELS.slack, vendor: "Slack", revoke: "Remove the “Wright” app from your Slack workspace (Settings → Manage apps), or delete it at api.slack.com/apps" },
+  jira: { name: MCP_KIND_LABELS.jira, vendor: "Atlassian", app: "Loomwright Studio", gives: GIVES_TICKETS, sees: "restricted projects included", revoke: "Remove “Loomwright Studio” from the apps connected to your Atlassian account" },
+  clickup: { name: MCP_KIND_LABELS.clickup, vendor: "ClickUp", app: "Loomwright Studio", gives: GIVES_TICKETS, sees: "private lists included", revoke: "Remove “Loomwright Studio” from the apps connected to your ClickUp account" },
+  slack: { name: MCP_KIND_LABELS.slack, vendor: "Slack", app: "LW Studio", gives: "Read and search messages for you, and post when you say yes.", sees: "private channels and direct messages included", revoke: "Remove the “LW Studio” app from your Slack workspace (Settings → Manage apps), or delete it at api.slack.com/apps" },
 });
 
 /** The Keychain item an MCP kind's tokens live in (`docs/architecture/mcp-connectors.md`); named here, never read. */
@@ -544,15 +599,15 @@ export function mcpStateOf(row: McpConnection | undefined): McpState {
   return "none";
 }
 
-/** The list row's dot and words for an MCP kind (the mockup's `lstat`). */
-export function mcpRowMeta(row: McpConnection | undefined, view: Pick<IntegrationsView, "phase">, connecting: boolean, hasData: boolean): { readonly dot: RowDot; readonly text: string } {
-  if (connecting) return { dot: "working", text: "connecting · waiting for you" };
-  if (view.phase === "unreachable") return { dot: "none", text: "status unknown · kernel unreachable" };
-  if (!hasData) return view.phase === "loading" ? { dot: "idle", text: "checking…" } : { dot: "none", text: "status unknown" };
+/** The list row's dot and words for an MCP kind: who can use it, or the one thing wrong. */
+export function mcpRowMeta(row: McpConnection | undefined, view: Pick<IntegrationsView, "phase">, connecting: boolean, hasData: boolean, roster: readonly RosterEntry[] | undefined, kind: McpConnectionKind): RowMeta {
+  if (connecting) return { dot: "working", text: "Waiting for you in the browser" };
+  if (view.phase === "unreachable") return { dot: "none", text: CANT_CHECK };
+  if (!hasData) return view.phase === "loading" ? { dot: "idle", text: CHECKING } : { dot: "none", text: CANT_CHECK };
   const state = mcpStateOf(row);
-  if (state === "connected") return { dot: "ok", text: row?.server_url ? `connected · ${row.server_url}` : "connected" };
-  if (state === "expired") return { dot: "danger", text: "expired" };
-  return { dot: "idle", text: "not connected" };
+  if (state === "connected") return whoMeta(mcpUse(roster, kind, row));
+  if (state === "expired") return { dot: "danger", text: "Needs reconnecting" };
+  return { dot: "idle", text: "Not connected" };
 }
 
 // ---- A connect's refusal ----
@@ -630,29 +685,28 @@ export function mcpRefusalCopy(kind: McpConnectionKind, refusal: McpRefusal): Mc
   }
 }
 
-// ---- The tools and who holds each ----
-
-export type ToolCell = "granted" | "not_granted" | "unknown";
-
-/** The crew members whose roster entry says they hold `kind` at all, or who are unreported: the ones whose detail is read. */
-export function needsToolRead(agent: RosterEntry, kind: McpConnectionKind): boolean {
-  if (isWright(agent)) return false;
-  const held = agent.connectors;
-  return held === undefined || held === null || held.includes(kind);
-}
+// ---- Who holds what (D205) ----
 
 /**
- * One cell of the tools table. A roster that says the agent does not hold the kind is "not granted" for every tool; Wright
- * has no detail route, so with the kind held its per-tool grant is unknown, never "not granted".
+ * The tools of `kind` the roster says `agent` holds: `[]` for none, `undefined` (unknown, never none) when its settings
+ * file does not read, or the kernel sent no `connector_grants`.
  */
-export function toolCell(agent: RosterEntry, kind: McpConnectionKind, tool: string, details: ReadonlyMap<string, AgentDetailResponse>): ToolCell {
-  const held = agent.connectors;
-  if (held !== undefined && held !== null && !held.includes(kind)) return "not_granted";
-  if (isWright(agent)) return "unknown";
-  const detail = details.get(agent.id);
-  const tools = detail === undefined ? undefined : mcpToolsHeld(acceptedSettings(detail), kind);
-  if (tools === undefined) return "unknown";
-  return tools.includes(tool) ? "granted" : "not_granted";
+export function mcpHeldBy(agent: RosterEntry, kind: McpConnectionKind): readonly string[] | undefined {
+  const grants = agent.connector_grants;
+  if (grants === undefined || grants === null) return undefined;
+  return grants[kind] ?? [];
+}
+
+/** The agents that hold at least one tool the connection lists, Wright first. A tool the server dropped gives nobody anything. */
+export function mcpUse(roster: readonly RosterEntry[] | undefined, kind: McpConnectionKind, row: McpConnection | undefined): UseCount | undefined {
+  if (roster === undefined) return undefined;
+  const listed = row?.granted_tools ?? [];
+  const crew = orderRoster(roster);
+  return {
+    users: crew.filter((agent) => mcpHeldBy(agent, kind)?.some((tool) => listed.includes(tool)) === true),
+    total: crew.length,
+    unsure: crew.some((agent) => mcpHeldBy(agent, kind) === undefined),
+  };
 }
 
 // ---- Phase 8: the GitHub App upgrade ----------------------------------------------------------------
@@ -836,11 +890,11 @@ export interface PolicyRead {
 
 /** The "Repo policy" list row's dot and words (the mockup's `lstat`). */
 export function policyRowMeta(read: PolicyRead, offline: boolean): { readonly dot: RowDot; readonly text: string } {
-  if (read.phase === "idle") return { dot: "idle", text: "open to read the repos" };
-  if (read.phase === "loading") return { dot: "idle", text: "checking…" };
-  if (read.phase === "error" && read.repos.length === 0) return { dot: "none", text: "status unknown" };
-  if (offline) return { dot: "none", text: "status unknown · kernel unreachable" };
-  if (read.repos.length === 0) return { dot: "idle", text: "no repos reached yet" };
+  if (read.phase === "idle") return { dot: "idle", text: "Open to read the repos" };
+  if (read.phase === "loading") return { dot: "idle", text: CHECKING };
+  if (read.phase === "error" && read.repos.length === 0) return { dot: "none", text: CANT_CHECK };
+  if (offline) return { dot: "none", text: CANT_CHECK };
+  if (read.repos.length === 0) return { dot: "idle", text: "No repos reached yet" };
   const set = read.repos.filter((repo) => repo.kind !== null).length;
-  return set === read.repos.length ? { dot: "ok", text: "all repos set" } : { dot: "waiting", text: `${set} of ${read.repos.length} repos set` };
+  return set === read.repos.length ? { dot: "ok", text: "All repos set" } : { dot: "waiting", text: `${set} of ${read.repos.length} repos set` };
 }

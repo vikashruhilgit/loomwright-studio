@@ -88,6 +88,7 @@ import { RUN_LOGIN_BLOCK, runLoginHold } from "../sessions/run-login.js";
 import { requestWake } from "./wake-supervisor.js";
 import { recheckRunCards } from "../sessions/step-loop.js";
 import { LANE_STOP_EVENT, LANE_WATCH_MS, openLaneRuns } from "./lane-watch.js";
+import { LANE_OWNER_STOPPED_STATE, withOwnerStop } from "./lane-owner-stop.js";
 import type { LaneRunRow } from "./lane-watch.js";
 import { NOT_MISTAKE_DENY_REASONS } from "../brain/studio-view.js";
 import { isSlotHold } from "../automate/lane-slots.js";
@@ -132,8 +133,8 @@ export const LANE_WORKING_STATES: readonly string[] = Object.freeze(["created", 
  * and is never a stuck wait (D87).
  */
 export const LANE_SLOT_HELD_STATE = "held_for_slot";
-/** Lane states the coordinator itself drives: no wake (`lane-wait`'s quiet set, 18.11.4), and D119's slot hold. */
-export const LANE_QUIET_STATES: readonly string[] = Object.freeze(["awaiting_merge", "awaiting_go", "done", "removed", "abandoned", LANE_SLOT_HELD_STATE]);
+/** Lane states the coordinator itself drives: no wake (`lane-wait`'s quiet set, 18.11.4), D119's slot hold, and a lane the owner stopped. */
+export const LANE_QUIET_STATES: readonly string[] = Object.freeze(["awaiting_merge", "awaiting_go", "done", "removed", "abandoned", LANE_SLOT_HELD_STATE, LANE_OWNER_STOPPED_STATE]);
 /** The owner's lane question: relayed by Studio's lane answer, never a wake. */
 export const LANE_QUESTION_STATE = "awaiting_input";
 
@@ -193,8 +194,9 @@ export function parseWakeDoc(out: string): WakeDoc | undefined {
     if (typeof r.hold === "object" && r.hold !== null) held.push(r.lane);
     // Loomwright's fail-safe read is `unknown`; an unreadable state is one too, and wakes (toward a wake, as lane-wait).
     const state = oneLine(r.state, 60) ?? "unknown";
+    // A lane the owner stopped is theirs to bring back, never the coordinator's (`./lane-owner-stop.ts`).
     // D119: the kernel's own slot hold (its reason is the slot marker) is the kernel's to release, not the coordinator's.
-    lanes.push({ lane: r.lane, state: state === "held_for_load" && isSlotHold(r.hold) ? LANE_SLOT_HELD_STATE : state, pr: pullUrlOf(r.pr), ...optional("scope_wait", scopeWaitOf(r.scope_wait)), ...optional("path", lanePathOf(r.path)), ...optional("item", oneLine(r.item, 500)), ...optional("questions", Array.isArray(r.questions) && r.questions.length > 0 ? r.questions.length : null) });
+    lanes.push({ lane: r.lane, state: state === "held_for_load" && isSlotHold(r.hold) ? LANE_SLOT_HELD_STATE : withOwnerStop(state, r.hold), pr: pullUrlOf(r.pr), ...optional("scope_wait", scopeWaitOf(r.scope_wait)), ...optional("path", lanePathOf(r.path)), ...optional("item", oneLine(r.item, 500)), ...optional("questions", Array.isArray(r.questions) && r.questions.length > 0 ? r.questions.length : null) });
   }
   const waves: { pr: string; state: string | null; lanes: string[] }[] = [];
   for (const raw of Array.isArray(d.waves) ? d.waves : []) {
