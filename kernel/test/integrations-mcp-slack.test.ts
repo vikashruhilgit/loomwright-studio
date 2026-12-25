@@ -186,6 +186,8 @@ describe("the Slack definition (D75, D76)", () => {
       ["post", true],
       ["write", true],
     ]);
+    // D205: short enough for one row; the app says "asks you first" from `changes`.
+    for (const c of SLACK_CAPABILITIES) expect(c.label).not.toMatch(/approval/i);
     const all = SLACK_CAPABILITIES.flatMap((c) => c.tools);
     expect(new Set(all).size).toBe(all.length);
     const changing = SLACK_CAPABILITIES.filter((c) => c.changes).flatMap((c) => c.tools);

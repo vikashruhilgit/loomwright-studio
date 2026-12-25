@@ -353,14 +353,13 @@ function proxyToolsOf(store: Store, grants: McpToolGrants): readonly Contributed
  * (`mcpToolGrantsFor`), the proxies built from a connector row in use
  * (`proxyToolsOf`), narrowed by `toolsForConnectors` to a kind in `connectors`
  * and a tool the grant names. Read afresh at every start and resume, so a
- * grant change applies at the next one. `[]` for Wright: its sessions behave
- * as before, a granted Wright still needs the proxy in its own `allowedTools`.
+ * grant change applies at the next one. Wright is read like any agent (D205):
+ * what the owner ticks for it, its sessions may call; a write is still held.
  * Any refusal or throw on the way lists, and so adds, none.
  */
 export function mcpProxyToolsFor(dataDir: string, store: Store): (agent: string, connectors: readonly ConnectorKind[]) => readonly string[] {
   const grantsOf = mcpToolGrantsFor(dataDir);
   return (agent, connectors) => {
-    if (agent === WRIGHT_ID) return [];
     const grants = grantsOf(agent);
     return toolsForConnectors(proxyToolsOf(store, grants), connectors, false, grants).map((t) => `mcp__${KERNEL_MCP_SERVER_NAME}__${t.name}`);
   };

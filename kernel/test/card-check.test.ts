@@ -67,10 +67,10 @@ async function boot(): Promise<void> {
   );
 }
 
-function writeWright(limits?: Record<string, number>, effort?: string): void {
+function writeWright(limits?: Record<string, number>, effort?: string, connectors?: object): void {
   const file = agentSettingsPath(dataDir, "wright");
   mkdirSync(join(file, ".."), { recursive: true });
-  writeFileSync(file, JSON.stringify({ ...(JSON.parse(defaultWrightSettingsJson()) as object), model: "claude-sonnet-5-5", ...(limits === undefined ? {} : { limits }), ...(effort === undefined ? {} : { effort }) }));
+  writeFileSync(file, JSON.stringify({ ...(JSON.parse(defaultWrightSettingsJson()) as object), model: "claude-sonnet-5-5", ...(limits === undefined ? {} : { limits }), ...(effort === undefined ? {} : { effort }), ...(connectors === undefined ? {} : { connectors }) }));
 }
 
 /** A lane's own question card, as the inbox pass writes it. */
@@ -172,6 +172,15 @@ describe("the check's session (D199)", () => {
     expect(Object.keys(toolsOf(lastCall())).sort()).toEqual([CARD_CHECK_DIFFERS_TOOL, CARD_CHECK_RECORD_TOOL, "kernel_github_pr_comments", "kernel_github_pr_diff", "kernel_github_pr_files", "kernel_github_pr_get"]);
     expect(options.cwd).toBe(kernel.store.dataDir);
     expect(kernel.store.prepare("SELECT agent, start_reason FROM sessions WHERE id = ?").get(r.check.session)).toEqual({ agent: "wright", start_reason: "owner_help" });
+  });
+
+  it("gains nothing the owner ticked for Wright, whose name it runs in: no connector and no GitHub write tool (D205)", async () => {
+    writeWright(undefined, undefined, { github: "write", slack: ["slack_read_channel"] });
+    const spy = vi.spyOn(kernel.sessions, "startSession");
+    await start();
+    expect(spy.mock.calls[0]?.[0].policy.ownerGrants).toBeUndefined();
+    expect(Object.keys(toolsOf(lastCall())).sort()).toEqual([CARD_CHECK_DIFFERS_TOOL, CARD_CHECK_RECORD_TOOL, "kernel_github_pr_comments", "kernel_github_pr_diff", "kernel_github_pr_files", "kernel_github_pr_get"]);
+    expect(await gate("mcp__kernel__kernel_github_pr_comment", { repo: "owner/project", number: 1300, body: "x" })).toBe("deny");
   });
 
   it("runs at its model's default effort, not Wright's: a saved level goes with the model it was saved for (D197)", async () => {

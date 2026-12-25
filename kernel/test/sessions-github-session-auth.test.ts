@@ -138,7 +138,7 @@ function setup(o: Options = {}) {
   };
   const start = (pb: number | undefined, extra: { dryRun?: boolean; agent?: string; policy?: ToolPolicy } = {}) =>
     manager.startSession(
-      startParams(tmp, { policy: extra.policy ?? LIVE_POLICY, ...(extra.dryRun === undefined ? {} : { dryRun: extra.dryRun }), ...(extra.agent === undefined ? {} : { agent: extra.agent }), ...(pb === undefined ? {} : { playbook: pb, playbookVersion: 1 }) }),
+      startParams(tmp, { policy: { ...(extra.policy ?? LIVE_POLICY), ownerGrants: true }, ...(extra.dryRun === undefined ? {} : { dryRun: extra.dryRun }), ...(extra.agent === undefined ? {} : { agent: extra.agent }), ...(pb === undefined ? {} : { playbook: pb, playbookVersion: 1 }) }),
     );
   const envOf = (n = fakes.calls.length - 1): Record<string, string | undefined> => fakes.calls[n]?.options.env ?? {};
   const gateOf = (n = fakes.calls.length - 1) => {

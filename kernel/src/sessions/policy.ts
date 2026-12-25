@@ -1997,6 +1997,7 @@ export function freezePolicy(policy: ToolPolicy): ToolPolicy {
     allowedTools: Object.freeze([...policy.allowedTools]),
     allowedBashPrefixes: Object.freeze([...policy.allowedBashPrefixes]),
     ...(policy.never === undefined ? {} : { never: Object.freeze([...policy.never]) }),
+    ...(policy.ownerGrants === true ? { ownerGrants: true } : {}),
     ...(policy.loomwrightScripts === undefined ? {} : { loomwrightScripts: Object.freeze([...policy.loomwrightScripts]) }),
     ...(policy.heldLoomwrightSteps === undefined
       ? {}

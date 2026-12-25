@@ -447,6 +447,7 @@ describe("the advise wake's session", () => {
     expect(starts[0]).not.toHaveProperty("effort");
     expect(starts[0]!.policy.allowedTools).toEqual(["Read", "Glob", "Grep", "mcp__kernel__kernel_card_advise"]);
     expect(starts[0]!.policy.allowedBashPrefixes).toEqual([]);
+    expect(starts[0]!.policy.ownerGrants).toBeUndefined(); // D205: an advise wake never gains what the owner ticked
     expect(starts[0]!.policy.readScope?.roots).toEqual(expect.arrayContaining([expect.stringMatching(/\/loomwright$/)]));
     expect(adviseWakeText).toBeTypeOf("function");
   });

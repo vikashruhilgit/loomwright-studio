@@ -8,7 +8,7 @@
 //   POST /connectors/github/token        body {token, declared_read_only?}: validate, then store it; {connector}, never the token.
 //                                        `declared_read_only: true` is the owner declaring that every permission they gave a
 //                                        fine-grained token is Read (used only when GitHub reports none); a non-boolean is 400
-//   POST /connectors/github/disconnect   delete every GitHub credential Keychain item (the token's and the GitHub App's, whichever is current), the row reads `disconnected`; {connector}
+//   POST /connectors/github/disconnect   delete every GitHub credential Keychain item (the token's and the GitHub App's, whichever is current), the row reads `disconnected`, every agent's GitHub grant is removed (D205); {connector, grants}
 //   GET  /connectors/github/repos        {repos, verified_at}; `?refresh=1` re-reads them from GitHub first
 //
 // Refusals and failures are typed answers, never a throw: `{error, message,
@@ -23,6 +23,7 @@
 // the connector: never the Agent SDK, the session manager or `kernel.ts`
 // (`kernel/test/feature-seams.test.ts` pins the registry's module graph).
 import type { ContributedRoute, ContributedRouteRequest, ContributedRouteResponse } from "../../features/contribution.js";
+import { clearConnectorGrants } from "../../agents/settings-write.js";
 import { listMcpConnections } from "../mcp/connector.js";
 import type { IntegrationsPart } from "../types.js";
 import { connectorView, githubConnector, githubConnectorRow, listConnectors } from "./connector.js";
@@ -93,7 +94,10 @@ export function githubRoutes(connector: GitHubConnector = githubConnector): read
       handler: (req: ContributedRouteRequest) =>
         total(async () => {
           if (!objectOrAbsent(req.body)) return { status: 400, body: { error: "invalid_body", message: "disconnect takes no body" } };
-          return answer(await connector.disconnect(req.store, req.now));
+          // D205: the ticks go first (see `../mcp/routes.ts`).
+          const grants = githubConnectorRow(req.store) === undefined ? undefined : clearConnectorGrants(req, "github");
+          const out = answer(await connector.disconnect(req.store, req.now));
+          return out.status === 200 && grants !== undefined ? { status: 200, body: { ...(out.body as Record<string, unknown>), grants } } : out;
         }),
     },
     {

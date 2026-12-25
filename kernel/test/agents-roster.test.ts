@@ -873,6 +873,7 @@ describe("studio agents list | show (AC8)", () => {
       sessions_running: 2,
       sessions_at_once: 3,
       connectors: [],
+      connector_grants: {},
       archived_at: null,
       usage: { state: "in_use", last_used_at: at },
       workspace_mismatches: 0,

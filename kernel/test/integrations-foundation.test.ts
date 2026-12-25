@@ -901,7 +901,7 @@ describe("the session seams (AC7, AC8)", () => {
 
   it("an agent with connectors [github] in its settings: the tool is listed", async () => {
     const { kernel, fakes } = await kernelWith(["github"]);
-    await kernel.sessions.startSession(startParams(tmp));
+    await kernel.sessions.startSession(startParams(tmp, { policy: { allowedTools: ["Read"], allowedBashPrefixes: [], ownerGrants: true } }));
     await vi.waitFor(() => expect(fakes.calls).toHaveLength(1));
     expect(listedTools(fakes)).toEqual(expect.arrayContaining(["kernel_fake_plain", "kernel_fake_github_read"]));
   });
@@ -909,13 +909,14 @@ describe("the session seams (AC7, AC8)", () => {
   it("a granted agent's playbook session: the gate's policy input carries mode draft and connectors [github]; the caller's policy is never mutated, and its own mode/connectors never reach the gate", async () => {
     const { kernel, fakes } = await kernelWith(["github"]);
     const playbook = createPlaybook(kernel.store, { agent: "wright", name: "Review", intent: "review PRs", trigger: CRON }, NOW).playbook;
-    const policy = Object.freeze({ allowedTools: ["Read"], allowedBashPrefixes: [], mode: "live", connectors: [] }) as unknown as ToolPolicy;
+    const policy = Object.freeze({ allowedTools: ["Read"], allowedBashPrefixes: [], mode: "live", connectors: [], ownerGrants: true }) as unknown as ToolPolicy;
     await kernel.sessions.startSession(startParams(tmp, { policy, playbook: playbook.id, playbookVersion: playbook.version }));
     await vi.waitFor(() => expect(fakes.calls).toHaveLength(1));
     await gate(fakes);
-    expect(gateInput()).toEqual({ allowedTools: ["Read"], allowedBashPrefixes: [], mode: "draft", connectors: ["github"] });
+    // D205: the grant adds the four GitHub reads.
+    expect(gateInput()).toEqual({ allowedTools: ["Read", "mcp__kernel__kernel_github_pr_get", "mcp__kernel__kernel_github_pr_files", "mcp__kernel__kernel_github_pr_comments", "mcp__kernel__kernel_github_pr_diff"], allowedBashPrefixes: [], mode: "draft", connectors: ["github"], ownerGrants: true });
     expect(Object.isFrozen(gateInput())).toBe(true);
-    expect(policy).toEqual({ allowedTools: ["Read"], allowedBashPrefixes: [], mode: "live", connectors: [] });
+    expect(policy).toEqual({ allowedTools: ["Read"], allowedBashPrefixes: [], mode: "live", connectors: [], ownerGrants: true });
   });
 
   it("the manager alone fills them, failing closed: a connectorsFor that throws grants none, an unknown kind is dropped, a stored mode outside the list reads draft; a resume fills them again", async () => {
@@ -956,9 +957,9 @@ describe("the session seams (AC7, AC8)", () => {
         .run(sid, pluginDir, playbook.id).lastInsertRowid,
     );
     store.prepare("UPDATE playbooks SET mode = 'draft' WHERE id = ?").run(playbook.id);
-    await manager.resumeSession(id, { permissionMode: "default", cwd: tmp, policy: { allowedTools: [], allowedBashPrefixes: [] } });
+    await manager.resumeSession(id, { permissionMode: "default", cwd: tmp, policy: { allowedTools: [], allowedBashPrefixes: [], ownerGrants: true } });
     await gate(fakes, 1);
-    expect(gateInput()).toEqual({ allowedTools: [], allowedBashPrefixes: [], mode: "draft", connectors: ["github"] });
+    expect(gateInput()).toEqual({ ownerGrants: true, allowedTools: ["mcp__kernel__kernel_github_pr_get", "mcp__kernel__kernel_github_pr_files", "mcp__kernel__kernel_github_pr_comments", "mcp__kernel__kernel_github_pr_diff"], allowedBashPrefixes: [], mode: "draft", connectors: ["github"] });
     expect(seen).toEqual([[], ["github"]]);
     await manager.stopAll();
   });
