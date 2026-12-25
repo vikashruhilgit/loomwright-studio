@@ -12,6 +12,7 @@ import { ManagerQuestionsTab, ProjectSettingsTab } from "./ProjectSettings";
 import type { TabProps } from "./ProjectTabs";
 import { useAnyDraft } from "../../shell/navigation";
 import { SetupTab } from "./SetupTab";
+import { setupFailure } from "./upkeep-model";
 import { readJanitor, reportFailed, reportNamed, setupCount } from "./model";
 import { SETTINGS_TABS, workspaceLink } from "./route";
 import type { LoomwrightTab, SettingsTabId } from "./route";
@@ -38,12 +39,14 @@ export const SETTINGS_SECTIONS: readonly SettingsSection[] = Object.freeze(SETTI
 
 export const settingsSection = (tab: LoomwrightTab): SettingsSection | undefined => SETTINGS_SECTIONS.find((s) => s.id === tab);
 
-/** The Settings entry's mark on the strip: checks to fix, or that Setup was never checked. */
+/** The Settings entry's mark on the strip: checks to fix, or that Setup was never checked or its check failed. */
 export function settingsMark(data: LoomwrightWorkspaceResponse): ReactNode {
   const count = setupCount(data.readiness);
-  if (count === null)
+  const failed = setupFailure(data.readiness) !== null;
+  const unknown = failed ? "Setup check failed" : "Setup not checked";
+  if (count === null || failed)
     return (
-      <span className="badge" data-tone="neutral" role="img" aria-label="Setup not checked" title="Setup not checked">
+      <span className="badge" data-tone="neutral" role="img" aria-label={unknown} title={unknown}>
         ?
       </span>
     );
@@ -59,6 +62,7 @@ const quiet = (words: string): ReactNode => <span className="loomwright-side-not
 
 function setupMark(data: LoomwrightWorkspaceResponse): ReactNode {
   const count = setupCount(data.readiness);
+  if (setupFailure(data.readiness) !== null) return quiet("Check failed");
   if (count === null) return quiet(data.readiness.running ? "Checking" : "Not checked");
   if (count.toFix === 0) return null;
   return (

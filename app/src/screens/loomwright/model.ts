@@ -876,6 +876,8 @@ export interface JanitorRow {
   readonly reason: string;
   readonly state: string;
   readonly evidence: string;
+  /** Its disk use in whole MB, on a row that names a folder; null otherwise. */
+  readonly sizeMb: number | null;
 }
 
 export interface JanitorGroup {
@@ -885,7 +887,7 @@ export interface JanitorGroup {
   readonly rows: readonly JanitorRow[];
 }
 
-export type JanitorView = { readonly kind: "ok"; readonly groups: readonly JanitorGroup[]; readonly actionable: number | null } | { readonly kind: "not_understood" };
+export type JanitorView = { readonly kind: "ok"; readonly groups: readonly JanitorGroup[]; readonly actionable: number | null; /** When Loomwright made this list; null when it doesn't say. */ readonly generatedAt: string | null } | { readonly kind: "not_understood" };
 
 /** The janitor report's body (`janitor-report.sh --json`): its groups and each row's action and reason. */
 export function readJanitor(body: unknown): JanitorView {
@@ -896,13 +898,13 @@ export function readJanitor(body: unknown): JanitorView {
     const rows: JanitorRow[] = [];
     for (const r of Array.isArray(raw.rows) ? (raw.rows as unknown[]) : []) {
       if (!isRecord(r) || typeof r.id !== "string" || r.id === "") continue;
-      rows.push({ id: safe(r.id), what: text(r.what), action: text(r.action) || "none", reason: text(r.reason), state: text(r.state), evidence: text(r.evidence) });
+      rows.push({ id: safe(r.id), what: text(r.what), action: text(r.action) || "none", reason: text(r.reason), state: text(r.state), evidence: text(r.evidence), sizeMb: count(r.size_mb) });
     }
     const notes = Array.isArray(raw.notes) ? (raw.notes as unknown[]).filter((n): n is string => typeof n === "string").map(safe) : [];
     groups.push({ group: text(raw.group), title: text(raw.title) || text(raw.group) || "Other", notes, rows });
   }
   const actionable = isRecord(body.summary) ? count(body.summary.actionable) : null;
-  return { kind: "ok", groups, actionable };
+  return { kind: "ok", groups, actionable, generatedAt: textOrNull(body.generated_at) };
 }
 
 /** The row actions a cockpit start never takes (the kernel's fixed exception refuses them: `force_unlock_refused`). */

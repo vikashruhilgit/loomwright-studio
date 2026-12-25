@@ -128,17 +128,20 @@ export function stagesOf(status: RoutingStatus): readonly StageGroup[] {
 
 const onWord = (s: RoutingSeat): string => (s.provider === null ? "Stopped" : providerName(s.provider));
 
-/** A stage's one-line summary: "All on Claude", "On Claude" (one step), or "3 on Claude · 1 on Grok". */
+/** A stage's one-line summary: "All 4 on Claude", "On Claude" (one step), or "3 on Claude · 1 on Grok". */
 export function stageSummary(seats: readonly RoutingSeat[]): string {
   const counts = new Map<string, number>();
   for (const s of seats) counts.set(onWord(s), (counts.get(onWord(s)) ?? 0) + 1);
   if (counts.size === 1) {
     const only = onWord(seats[0] as RoutingSeat);
     if (only === "Stopped") return seats.length === 1 ? "Stops" : "Every step stops";
-    return seats.length === 1 ? `On ${only}` : `All on ${only}`;
+    return seats.length === 1 ? `On ${only}` : `All ${seats.length} on ${only}`;
   }
   return [...counts.entries()].map(([p, n]) => (p === "Stopped" ? `${n} stopped` : `${n} on ${p}`)).join(" · ");
 }
+
+/** Steps of a stage that run on Claude although the project asked for another AI: said on the closed line too. */
+export const notAsChosen = (seats: readonly RoutingSeat[]): number => seats.filter((s) => whyOf(s).tone === "fallback").length;
 
 /** The whole routing in one line, at the top of its section. */
 export function routingSummary(status: RoutingStatus): string {

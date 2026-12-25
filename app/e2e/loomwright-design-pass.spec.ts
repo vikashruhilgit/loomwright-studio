@@ -311,30 +311,65 @@ test("Run page: a parallel run's lanes", async ({}, testInfo) => {
   await screenshots(page, "run-lanes", testInfo);
 });
 
-/** D202: the project as Settings' side list reads it: three setup checks to fix, one nobody ran, one leftover to clear. */
+/** Cleanup's list as Loomwright 18.34.0 made it: two sets one click clears, single rows, old versions, and rows only reported. */
+const leftover = (id: string, action: string, what: string, reason: string, over: object = {}) => ({ id, group: "g", what, action, reason, state: "removable", evidence: "", ...over });
+const janitorGroups = [
+  {
+    group: "processes",
+    title: "Processes",
+    notes: [],
+    rows: [
+      leftover("fin-1", "reap", "3 finished registry entries", "their processes are gone; reap prunes the entry files and sends no signal", { state: "finished" }),
+      leftover("reg-1", "reap", "worker process pid 4242 (registry entry w-1)", "orphaned; reap re-checks its lstart and command-line hash, sends TERM, then KILL after its grace only if it still matches", { state: "orphaned", evidence: "age 90000s" }),
+      leftover("reg-2", "none", "lane process pid 4300 (registry entry l-2)", "running within its cap — the run that started it owns it", { state: "running" }),
+    ],
+  },
+  {
+    group: "lanes",
+    title: "Lanes",
+    notes: [],
+    rows: [
+      leftover("wave-1", "wave-prune", "wave folder automate-20261208-101500", "its lanes are removed and its run is done", { size_mb: 23 }),
+      leftover("lane-1", "none", "lane L22 of automate-20261222-090000", "running — its run removes it after the merge", { state: "running" }),
+    ],
+  },
+  {
+    group: "worktrees",
+    title: "Worktrees and branches",
+    notes: ["sweep: summary — 6 would-remove, 12 kept"],
+    rows: [
+      ...["queue-rows", "lane-stop", "help-hold", "answer-days", "run-metrics", "scope-hold"].map((b, i) => leftover(`br-${i}`, "sweep-apply", `branch feat/${b}`, "its PR is merged at the tip", { evidence: `PR #${580 + i} merged` })),
+      ...["a", "b", "c"].map((w) => leftover(`wtp-${w}`, "worktree-prune", `worktree record /Users/owner/code/wt-${w}`, "only git's record is left", { state: "prunable" })),
+    ],
+  },
+  { group: "storage", title: "Storage", notes: [], rows: ["18.31.0", "18.32.0", "18.33.0"].map((v) => leftover(`plugv-${v}`, "plugin-version-remove", `loomwright ${v} in the plugin cache`, "an older version nothing uses", { state: "not in use", size_mb: 31 })) },
+];
+
+/** D202: the project as Settings' side list reads it: three setup checks to fix, one nobody ran, fifteen leftovers to clear. */
 const settled: LoomwrightWorkspaceResponse = {
   ...workspace,
   catch_up: second.catch_up,
+  reports: [...workspace.reports.filter((r) => r.report !== "janitor"), { ...(workspace.reports.find((r) => r.report === "janitor") as LoomwrightWorkspaceResponse["reports"][number]), plugin_version: "18.34.0", status: "ok", reason: null, stale: false, running: false, declared: true, has_result: true, finished_at: AT }],
+  actions: [
+    ...workspace.actions.filter((a) => a.name !== "janitor-act"),
+    { name: "janitor-act", kind: "action", description: null, effect: "local-write", exclusive: false, needs_input: [], secret_input: false, refuses: "acts only on the picked row ids", report: "janitor", source: "declared", mode: "manual", forced_manual: null, handled_by: null, changes: "It may change files on this Mac; it pushes nothing.", last_run: null, unavailable: null } as unknown as LoomwrightWorkspaceResponse["actions"][number],
+  ],
   readiness: {
     running: false,
     result: {
       ...({ finished_at: AT, checked_at: AT } as object),
       checks: [
-        { id: "gh_auth", state: "ok", evidence: "gh is signed in", fix: null },
-        { id: "base_branch", state: "missing", evidence: "No base branch is recorded for this repo.", fix: null },
-        { id: "notifications", state: "partial", evidence: "One of two channels is set.", fix: null },
-        { id: "required_checks", state: "unknown", evidence: "The branch rules were not read.", fix: { kind: "studio", place: "repo_policy", step: "Detect the repo's policy on Integrations." } },
-        { id: "setup:providers", state: "unknown", evidence: "This check asks each AI a question, so it is never run for you.", fix: null },
+        { id: "install", state: "ok", evidence: "Loomwright 19.2.0 at /Users/owner/.claude/plugins/loomwright", fix: null },
+        { id: "not_protected", state: "ok", evidence: "the folder is outside the ones macOS protects", fix: null },
+        { id: "github_remote", state: "ok", evidence: "gh can read the remote", fix: null },
+        { id: "base_branch", state: "missing", evidence: ".supervisor/config.json pins no base_branch", fix: { kind: "action", action: "setup", args: ["base-branch"], step: "Run Loomwright's setup for base-branch in this project." } },
+        { id: "required_checks", state: "unknown", evidence: "Studio has not detected the repo's policy", fix: { kind: "studio", place: "repo_policy", step: "Detect the repo's policy on Integrations, so Studio reads the default branch's protection." } },
+        { id: "setup:statusline", state: "partial", evidence: "Statusline readiness: foreign", fix: { kind: "manual", step: "Another status line is set, and Loomwright leaves it alone. To replace it, run its status line setup yourself." } },
+        { id: "setup:providers", state: "unknown", evidence: "not run: it starts each AI's own tool", fix: null },
       ],
     },
   } as unknown as LoomwrightWorkspaceResponse["readiness"],
-  bodies: {
-    janitor: {
-      schema_version: 1,
-      summary: { rows: 1, actionable: 1, by_action: { reap: 1 } },
-      groups: [{ group: "processes", title: "Processes", notes: [], rows: [{ id: "reg-1", group: "processes", what: "lane process pid 10", action: "reap", reason: "past its cap", state: "orphaned", evidence: "age 90000s" }] }],
-    },
-  },
+  bodies: { janitor: { schema_version: 1, generated_at: AT, summary: { rows: 17, actionable: 15 }, groups: janitorGroups } },
 };
 
 const SECTIONS = [
@@ -352,7 +387,7 @@ for (const [id, label] of SECTIONS) {
     const entry = page.getByRole("navigation", { name: "Project" }).getByRole("link", { name: "Settings 3 to fix in Setup checks" });
     await expect(entry).toHaveAttribute("aria-current", "true");
     const list = page.getByRole("navigation", { name: "Settings" });
-    await expect(list.getByRole("link", { name: "Cleanup 1" })).toBeVisible();
+    await expect(list.getByRole("link", { name: "Cleanup 15" })).toBeVisible();
     await list.getByRole("link", { name: label }).click();
     await expect(page).toHaveURL(new RegExp(`#/loomwright/1/${id}$`));
     await expect(page.getByRole("heading", { level: 2, name: label })).toBeVisible();
@@ -367,6 +402,42 @@ for (const [id, label] of SECTIONS) {
     }
   });
 }
+
+test("Setup checks: nothing left to fix opens what is ready", async ({}, testInfo) => {
+  const checks = (settled.readiness.result?.checks ?? []).filter((c) => c.state === "ok" || c.id === "setup:providers");
+  const page = await open("#/loomwright/1/setup", { "GET /loomwright/workspaces/:id": ok({ ...settled, readiness: { running: false, result: { ...settled.readiness.result, checks } } }) });
+  await expect(page.getByTestId("loomwright-setup-progress")).toHaveText("Nothing to fix. 3 ready, 1 not checked.");
+  await expect(page.getByText("GitHub can be reached")).toBeVisible();
+  await screenshots(page, "setup-ready", testInfo);
+});
+
+test("Cleanup: folds open to every row behind them; a set is one button", async ({}, testInfo) => {
+  const page = await open("#/loomwright/1/cleanup", { "GET /loomwright/workspaces/:id": ok(settled) });
+  await expect(page.getByTestId("loomwright-cleanup-read")).toContainText("by Loomwright 18.34.0");
+  await expect(page.getByRole("button", { name: "Clear all 6: 6 merged branches" })).toBeVisible();
+  await page.getByTestId("loomwright-cleanup-together-sweep-apply").getByText("Which ones").click();
+  await expect(page.getByText(/branch feat\/scope-hold/)).toBeVisible();
+  await page.getByTestId("loomwright-cleanup-versions").locator("summary").first().click();
+  await expect(page.getByRole("button", { name: "Clear Loomwright 18.33.0" })).toBeVisible();
+  await page.getByTestId("loomwright-cleanup-kept").locator("summary").first().click();
+  await expect(page.getByText("running — its run removes it after the merge")).toBeVisible();
+  await screenshots(page, "cleanup-open", testInfo);
+});
+
+test("Cleanup: nothing to clear", async ({}, testInfo) => {
+  const kept = janitorGroups.map((g) => ({ ...g, rows: g.rows.filter((r) => r.action === "none") }));
+  const page = await open("#/loomwright/1/cleanup", { "GET /loomwright/workspaces/:id": ok({ ...settled, bodies: { janitor: { generated_at: AT, summary: { rows: 2, actionable: 0 }, groups: kept } } }) });
+  await expect(page.getByTestId("loomwright-cleanup-empty")).toBeVisible();
+  await screenshots(page, "cleanup-empty", testInfo);
+});
+
+test("Cleanup: an old list says so", async ({}, testInfo) => {
+  const reports = settled.reports.map((r) => (r.report === "janitor" ? { ...r, status: "timeout" as const, reason: "no answer in 120 s", stale: true, plugin_version: "19.2.0" } : r));
+  const page = await open("#/loomwright/1/cleanup", { "GET /loomwright/workspaces/:id": ok({ ...settled, reports }) });
+  await expect(page.getByTestId("loomwright-cleanup-old")).toHaveText("The last read failed. This list may be out of date. (no answer in 120 s)");
+  await expect(page.getByRole("navigation", { name: "Settings" }).getByRole("link", { name: "Cleanup Not current" })).toBeVisible();
+  await screenshots(page, "cleanup-old", testInfo);
+});
 
 test("Settings (D202): a count that isn't known says so", async ({}, testInfo) => {
   const page = await open("#/loomwright/1/setup", { "GET /loomwright/workspaces/:id": ok({ ...workspace, reports: [] }) });

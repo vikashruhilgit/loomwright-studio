@@ -2,15 +2,16 @@
 // answers it (`GET /loomwright/workspaces/:id/ai-routing`, its cockpit report `routing-status`), with the providers this
 // Mac has (`GET /detect`, presence only, never a secret's value). Loomwright owns every seat, provider, default and
 // grant (invariant 1): this tab says them in words, grouped by stage, and changes them only through Loomwright's own
-// guarded setup actions, on the owner's click:
+// guarded setup actions, on the owner's click. Each stage is one line until the owner opens it; a closed line still says
+// what isn't saved, what stopped and what isn't on the AI the project chose:
 // - Save (`PUT …/ai-routing`): the steps and the "can't run" setting the owner changed. Nothing changes until Save, and
-//   the Save bar says what Loomwright's provider check sends before it is pressed.
+//   the Save bar, there only while something isn't saved, says what Loomwright's provider check sends before it is pressed.
 // - Allow… (`POST …/ai-routing/grants`, op allow): held on an approval card that says what is sent where; the tab waits
 //   for the owner's decision there and reads the routing again once it is decided.
 // - Remove (op remove): one click; it narrows what is sent and calls no provider.
 // An install whose routing actions aren't declared shows the routing read-only, with why. Every kernel string renders
 // as React text only.
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
 import type { AiRoutingWriteResponse, DetectResponse, LoomwrightActionRun, RoutingSeat, RoutingStatus, RoutingWrites, StudioBridge } from "../../api/contract";
 import { Badge } from "../../components/Badge/Badge";
 import { Button } from "../../components/Button/Button";
@@ -19,7 +20,7 @@ import { SelectField } from "../../components/Input/Input";
 import type { Reply } from "../schedules/model";
 import { safe } from "../settings/model";
 import { readActionRun, readAiRouting, readDetect, replyProblem, saveAiRouting, usePolledRead, writeAiRoutingGrant } from "./cockpit-api";
-import { Note, ReadNote, SettingList, SettingPanel, SettingRow } from "./parts";
+import { Fold, Note, OldRead, type ReadStand, SettingPanel, SettingRow, Unread } from "./parts";
 import type { TabProps } from "./ProjectTabs";
 import {
   GROK_OVERHEAD_TOKENS,
@@ -28,6 +29,7 @@ import {
   choicesFor,
   draftOf,
   needsOf,
+  notAsChosen,
   onUnavailableWords,
   providerLines,
   providerName,
@@ -40,7 +42,7 @@ import {
   stagesOf,
   whyOf,
 } from "./ai-routing-model";
-import type { Cell, ProviderLine, RoutingDraft } from "./ai-routing-model";
+import type { Cell, ProviderLine, RoutingDraft, StageDef } from "./ai-routing-model";
 import { Loading, SkeletonLines } from "../../components/Loader/Loader";
 import { useDraft } from "../../shell/navigation";
 
@@ -108,20 +110,20 @@ function ProviderRow({ line, acts }: { readonly line: ProviderLine; readonly act
   );
 }
 
-function Providers({ status, detect, detectProblem, acts }: { readonly status: RoutingStatus; readonly detect: DetectResponse | undefined; readonly detectProblem: string | null; readonly acts: Acts }) {
+function Providers({ status, detect, mac, acts }: { readonly status: RoutingStatus; readonly detect: DetectResponse | undefined; readonly mac: ReadStand; readonly acts: Acts }) {
   const lines = providerLines(status, detect);
   // Only what applies: a provider this Mac doesn't have and this repo doesn't name is one quiet line, not a row.
   const shown = lines.filter((l) => l.installed !== false || l.allowed !== "none" || l.requested);
   const absent = lines.filter((l) => !shown.includes(l));
   return (
-    <SettingPanel title="Providers on this Mac" note="What this Mac has, and what this repo may send to" testId="loomwright-routing-providers">
+    <SettingPanel title="AI on this Mac" note="and what this repo may send to it" testId="loomwright-routing-providers">
       <ul className="loomwright-routing-providers" aria-label="Providers">
         {shown.map((l) => (
           <ProviderRow key={l.id} line={l} acts={acts} />
         ))}
       </ul>
       {absent.length === 0 ? null : <Note testId="loomwright-routing-providers-absent">{`Not on this Mac: ${absent.map((l) => l.name).join(", ")}.`}</Note>}
-      {detectProblem === null ? null : <Note testId="loomwright-routing-detect-problem">{`This Mac's providers can't be read: ${detectProblem}.`}</Note>}
+      {detect === undefined ? <Unread testId="loomwright-routing-detect-problem" polled={mac} reading="Looking for AIs on this Mac…" failed="Can't tell which AIs are on this Mac." route="GET /detect" /> : <OldRead testId="loomwright-routing-detect-old" polled={mac} verb="Looked" />}
     </SettingPanel>
   );
 }
@@ -252,6 +254,74 @@ function StepRow({
   );
 }
 
+function Stage({
+  stage,
+  seats,
+  status,
+  base,
+  draft,
+  detect,
+  acts,
+  onPick,
+}: {
+  readonly stage: StageDef;
+  readonly seats: readonly RoutingSeat[];
+  readonly status: RoutingStatus;
+  readonly base: RoutingDraft;
+  readonly draft: RoutingDraft;
+  readonly detect: DetectResponse | undefined;
+  readonly acts: Acts;
+  readonly onPick: (ids: readonly string[], cell: Cell) => void;
+}) {
+  const cellOf = (s: RoutingSeat): Cell => draft.seats[s.id] ?? null;
+  const isChanged = (s: RoutingSeat): boolean => cellOf(s) !== (base.seats[s.id] ?? null);
+  const unsaved = seats.filter(isChanged).length;
+  const off = notAsChosen(seats);
+  const together = stageCell(seats, draft);
+  // It starts open on changes left from an earlier visit; after that it moves only when the owner moves it.
+  const [startsOpen] = useState(unsaved > 0);
+  return (
+    <Fold
+      title={stage.title}
+      note={stage.when}
+      open={startsOpen}
+      testId={`loomwright-routing-stage-${stage.id}`}
+      side={
+        <>
+          {off === 0 ? null : <Badge tone="attention">{`${off} not on the AI you chose`}</Badge>}
+          {unsaved === 0 ? null : <Badge tone="accent">{`${unsaved} not saved`}</Badge>}
+          <span>{stageSummary(seats)}</span>
+        </>
+      }
+    >
+      {acts.writes.save && seats.length > 1 ? (
+        <div className="loomwright-routing-stage-pick">
+          <span className="loomwright-quiet">Every step in this stage</span>
+          <CellPicker
+            label={`AI for every step in ${stage.title}`}
+            value={together.cell}
+            mixed={!together.same}
+            detect={detect}
+            disabled={acts.busy.saving}
+            onPick={(cell) =>
+              onPick(
+                seats.map((s) => s.id),
+                cell,
+              )
+            }
+            testId={`loomwright-routing-stage-pick-${stage.id}`}
+          />
+        </div>
+      ) : null}
+      <ul className="loomwright-routing-steps" aria-label={`${stage.title} steps`}>
+        {seats.map((s) => (
+          <StepRow key={s.id} seat={s} status={status} cell={cellOf(s)} changed={isChanged(s)} detect={detect} acts={acts} onPick={(c) => onPick([s.id], c)} />
+        ))}
+      </ul>
+    </Fold>
+  );
+}
+
 function Routing({
   status,
   base,
@@ -270,41 +340,20 @@ function Routing({
   const unavailable = onUnavailableWords(status.on_unavailable);
   const pick = (ids: readonly string[], cell: Cell): void => setDraft({ ...draft, seats: { ...draft.seats, ...Object.fromEntries(ids.map((id) => [id, cell])) } });
   const editing = acts.writes.save;
+  const stepsId = useId();
   return (
     <>
-      {stagesOf(status).map(({ stage, seats }) => {
-        const together = stageCell(seats, draft);
-        return (
-          <SettingPanel key={stage.id} title={stage.title} note={`${stage.when} · ${stageSummary(seats)}`} testId={`loomwright-routing-stage-${stage.id}`}>
-            {editing && seats.length > 1 ? (
-              <div className="loomwright-routing-stage-pick">
-                <span className="loomwright-quiet">Every step in this stage</span>
-                <CellPicker
-                  label={`AI for every step in ${stage.title}`}
-                  value={together.cell}
-                  mixed={!together.same}
-                  detect={detect}
-                  disabled={acts.busy.saving}
-                  onPick={(cell) =>
-                    pick(
-                      seats.map((s) => s.id),
-                      cell,
-                    )
-                  }
-                  testId={`loomwright-routing-stage-pick-${stage.id}`}
-                />
-              </div>
-            ) : null}
-            <ul className="loomwright-routing-steps" aria-label={`${stage.title} steps`}>
-              {seats.map((s) => {
-                const cell = draft.seats[s.id] ?? null;
-                return <StepRow key={s.id} seat={s} status={status} cell={cell} changed={cell !== (base.seats[s.id] ?? null)} detect={detect} acts={acts} onPick={(c) => pick([s.id], c)} />;
-              })}
-            </ul>
-          </SettingPanel>
-        );
-      })}
-      <SettingList title="When the chosen AI can't run" testId="loomwright-routing-unavailable">
+      <section className="loomwright-group" aria-labelledby={stepsId}>
+        <h3 id={stepsId} className="loomwright-label">
+          Steps
+        </h3>
+        <div className="loomwright-upkeep">
+          {stagesOf(status).map(({ stage, seats }) => (
+            <Stage key={stage.id} stage={stage} seats={seats} status={status} base={base} draft={draft} detect={detect} acts={acts} onPick={pick} />
+          ))}
+        </div>
+      </section>
+      <div className="loomwright-upkeep loomwright-machine-list" data-testid="loomwright-routing-unavailable">
         <SettingRow
           title="If a step's AI isn't installed"
           testId="loomwright-routing-unavailable-row"
@@ -320,20 +369,17 @@ function Routing({
           }
           control={
             editing ? (
-              <fieldset className="loomwright-routing-radios" disabled={acts.busy.saving} data-testid="loomwright-routing-unavailable-pick">
-                <legend className="field-label-hidden">If a step's AI isn't installed</legend>
-                {(
-                  [
-                    ["fallback_to_default", "Use Claude instead"],
-                    ["strict", "Stop the step and tell me"],
-                  ] as const
-                ).map(([value, label]) => (
-                  <label key={value} className="loomwright-routing-radio">
-                    <input type="radio" name="loomwright-routing-unavailable" value={value} checked={draft.onUnavailable === value} onChange={() => setDraft({ ...draft, onUnavailable: value })} />
-                    {label}
-                  </label>
-                ))}
-              </fieldset>
+              <SelectField
+                label="If a step's AI isn't installed"
+                labelHidden
+                value={draft.onUnavailable}
+                disabled={acts.busy.saving}
+                onChange={(e) => setDraft({ ...draft, onUnavailable: e.target.value === "strict" ? "strict" : "fallback_to_default" })}
+                data-testid="loomwright-routing-unavailable-pick"
+              >
+                <option value="fallback_to_default">Use Claude instead (default)</option>
+                <option value="strict">Stop the step and tell me</option>
+              </SelectField>
             ) : undefined
           }
           about={
@@ -342,7 +388,7 @@ function Routing({
             </p>
           }
         />
-      </SettingList>
+      </div>
     </>
   );
 }
@@ -375,16 +421,16 @@ function SaveBar({
   return (
     <div className="loomwright-routing-foot" data-testid="loomwright-routing-foot" data-changes={String(n)}>
       {writes.save ? (
-        <p className="loomwright-routing-foot-text">
-          <span data-testid="loomwright-routing-foot-state">
-            {n === 0 ? "Nothing here changes until you press Save. Loomwright's own setup saves it, and the next run uses it." : `${n} ${n === 1 ? "change" : "changes"} not saved yet.`}
-          </span>
-          {note === null || n === 0 ? null : (
-            <span className="loomwright-routing-foot-check" data-testid="loomwright-routing-check-note">
-              {note}
-            </span>
-          )}
-        </p>
+        n === 0 ? null : (
+          <p className="loomwright-routing-foot-text">
+            <span data-testid="loomwright-routing-foot-state">{`${n} ${n === 1 ? "change" : "changes"} not saved yet.`}</span>
+            {note === null ? null : (
+              <span className="loomwright-routing-foot-check" data-testid="loomwright-routing-check-note">
+                {note}
+              </span>
+            )}
+          </p>
+        )
       ) : (
         <p className="loomwright-routing-foot-text loomwright-quiet" data-testid="loomwright-routing-readonly">
           {safe(writes.why ?? "This Loomwright can't change its AI routing from Studio.")}
@@ -394,13 +440,13 @@ function SaveBar({
         <button type="button" className="loomwright-inline-action" onClick={refresh} disabled={saving} data-testid="loomwright-routing-refresh">
           Read it again
         </button>
-        {writes.save && n > 0 ? (
+        {n > 0 ? (
           <Button variant="ghost" disabled={saving} onClick={onUndo} data-testid="loomwright-routing-undo">
             Undo changes
           </Button>
         ) : null}
-        {writes.save ? (
-          <Button variant="primary" loading={saving} disabled={n === 0} onClick={onSave} aria-label="Save AI routing" data-testid="loomwright-routing-save">
+        {n > 0 || saving ? (
+          <Button variant="primary" loading={saving} onClick={onSave} aria-label="Save AI routing" data-testid="loomwright-routing-save">
             Save
           </Button>
         ) : null}
@@ -423,6 +469,8 @@ export function AiRoutingTab({ api, workspace, pollMs }: TabProps) {
   return <AiRoutingView key={workspace} api={api} workspace={workspace} pollMs={pollMs} />;
 }
 
+const READING = "Reading which AI runs each step…";
+
 const NO_BUSY: Busy = { saving: false, held: null, granting: null };
 
 /** What a write's reply says in the owner's words, and the problem when it was refused. */
@@ -437,8 +485,6 @@ function AiRoutingView({ api, workspace, pollMs }: { readonly api: StudioBridge;
   const { read, reload } = polled;
   const routing = read.lastOk?.routing;
   const detect = detected.read.lastOk;
-  const detectLatest = detected.read.latest;
-  const detectProblem = detect === undefined && detectLatest !== undefined && detectLatest.kind !== "ok" ? replyProblem("GET /detect", detectLatest) : null;
   const [edits, setEdits] = useDraft<RoutingDraft | null>(`ai-routing:${workspace}:edits`, null);
   const [busy, setBusy] = useState<Busy>(NO_BUSY);
   const [said, setSaid] = useState<string | null>(null);
@@ -515,20 +561,20 @@ function AiRoutingView({ api, workspace, pollMs }: { readonly api: StudioBridge;
     });
   };
 
-  const intro = (
-    <p className="loomwright-routing-intro" data-testid="loomwright-routing-intro">
-      {status !== null && status.repo !== null ? <span className="loomwright-routing-repo">{status.repo}</span> : null}
-      {"Claude runs every step unless this project chooses otherwise."}
-      {status === null ? null : <strong data-testid="loomwright-routing-summary">{`${routingSummary(status)}.`}</strong>}
-    </p>
-  );
+  const intro =
+    status === null ? null : (
+      <p className="loomwright-routing-intro" data-testid="loomwright-routing-intro">
+        {status.repo === null ? null : <span className="loomwright-routing-repo">{status.repo}</span>}
+        <strong data-testid="loomwright-routing-summary">{`${routingSummary(status)}.`}</strong>
+        {` Claude runs every step unless this project chooses otherwise.${writes.save ? " Nothing changes until you press Save; the next run uses it." : ""}`}
+      </p>
+    );
   let body;
   if (routing === undefined) {
-    const latest = read.latest;
-    body = <ReadNote testId="loomwright-routing-state" latest={latest} reading="Reading this project's AI routing…" failed="The AI routing can't be read" route="GET /loomwright/workspaces/:id/ai-routing" shape="rows" count={6} onRetry={reload} />;
+    body = <Unread testId="loomwright-routing-state" polled={polled} reading={READING} failed="Can't read which AI runs each step. It may not be Claude." route="GET /loomwright/workspaces/:id/ai-routing" shape="rows" count={6} />;
   } else if (routing.state === "reading") {
     body = (
-      <Loading text="Asking Loomwright which AI runs each step…" testId="loomwright-routing-state">
+      <Loading text={READING} testId="loomwright-routing-state">
         <SkeletonLines count={6} />
       </Loading>
     );
@@ -555,7 +601,8 @@ function AiRoutingView({ api, workspace, pollMs }: { readonly api: StudioBridge;
             )}
           </p>
         )}
-        <Providers status={status} detect={detect} detectProblem={detectProblem} acts={acts} />
+        <OldRead testId="loomwright-routing-old" polled={polled} />
+        <Providers status={status} detect={detect} mac={detected} acts={acts} />
         <Routing status={status} base={base} draft={draft} setDraft={(d) => setEdits(changeCount(base, d) === 0 ? null : d)} detect={detect} acts={acts} />
         <SaveBar
           base={base}
