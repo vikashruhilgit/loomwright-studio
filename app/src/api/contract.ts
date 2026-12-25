@@ -2088,7 +2088,7 @@ export interface BudgetCapWindowReading {
  * session); the kernel never backfills one. `lane_builds` (D189) is not a start reason: it is the use of a parallel
  * run's lanes, which their coordinator records, so it is work and never counts as the coordinator's.
  */
-export type BudgetStartReason = "owner_chat" | "playbook_trigger" | "run_work" | "lane_builds" | "coordinator_wake" | "manager_check" | "message" | "other" | "unknown";
+export type BudgetStartReason = "owner_chat" | "playbook_trigger" | "run_work" | "lane_builds" | "coordinator_wake" | "manager_check" | "message" | "owner_help" | "other" | "unknown";
 
 /** D160: one start reason's use over a window. `cost_estimate_usd` is an "≈ at API rates" estimate only (D24). */
 export interface BudgetStartReasonRow {

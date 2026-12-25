@@ -17,6 +17,7 @@
 // - `run_work`: a Loomwright run session the kernel launched that no wake started: a backlog start, a PR drain
 //   (`review_pr`), a merge of a parked item, the owner's Resume or Continue, a cockpit command run.
 // - `message`: a message from another session or crew member (`from_agent`, `../agents/delegate.ts`).
+// - `owner_help`: a check of a question card the owner asked for with "Help me decide" (`../loomwright/card-check.ts`, D199).
 // - `other`: anything else the kernel queues (a machine-watch wake, a version note), and any start that named no reason.
 //
 // Overhead is the kernel's own coordination, not the owner's work: `coordinator_wake`, `manager_check` and `message`.
@@ -24,7 +25,7 @@
 import { SessionError } from "./types.js";
 
 /** Every start reason, in the order the Budget & audit page lists them. */
-export const START_REASON_KINDS = Object.freeze(["owner_chat", "playbook_trigger", "run_work", "coordinator_wake", "manager_check", "message", "other"] as const);
+export const START_REASON_KINDS = Object.freeze(["owner_chat", "playbook_trigger", "run_work", "coordinator_wake", "manager_check", "message", "owner_help", "other"] as const);
 
 export type StartReasonKind = (typeof START_REASON_KINDS)[number];
 

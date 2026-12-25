@@ -8,6 +8,7 @@
 import { withdrawOwnerQuestions } from "./approvals/replace.js";
 import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
+import { CARD_CHECK_TOOLS, recoverCardChecks } from "./loomwright/card-check.js";
 import { registerProposedToolsAudit } from "./agents/past-tool-lists.js";
 import { WRIGHT_ID, readAgentSettings } from "./agents/settings.js";
 import type { AgentLimits } from "./agents/settings.js";
@@ -586,13 +587,15 @@ export async function startKernel(options: KernelOptions = {}, deps: KernelDeps 
         // write tools: the agent's `github: write` grant, read by the same reader as above; none for no agent or a throw): it only narrows.
         // An MCP connector's proxy tools are built per launch from the agent's per-tool grant and the connector's stored tool list;
         // the filter keeps only the granted ones, and the pre-hold check below still sees only the contributed tools.
-        mcpServers: ({ sessionId, agent, connectors }) => {
+        mcpServers: ({ sessionId, agent, connectors, only }) => {
           const grants = mcpGrantsOf(agent);
           return {
             [KERNEL_MCP_SERVER_NAME]: createKernelMcpServer(
               { store, sessions: manager, sessionId, now, ...githubOf },
-              toolsForConnectors([...contributions.tools, ...proxyToolsOf(store, grants)], connectors, writeGrantOf(dataDir, agent), grants),
+              // D199: a card's check records through two tools no contribution holds, so no other session is ever offered them.
+              toolsForConnectors([...contributions.tools, ...proxyToolsOf(store, grants), ...(only === undefined ? [] : CARD_CHECK_TOOLS)], connectors, writeGrantOf(dataDir, agent), grants),
               toolCatalogue,
+              only,
             ),
           };
         },
@@ -617,6 +620,8 @@ export async function startKernel(options: KernelOptions = {}, deps: KernelDeps 
     setMachineHealthSource(healthWatchSource(HEALTH_SAMPLER, store, () => manager.loomwrightStatus()));
     // 28o: no session is live yet, so a question card still pending from before this start can never be answered.
     withdrawOwnerQuestions(store, null, "kernel_start", now().toISOString());
+    // D199: a check of a question card that a stopped kernel left running is closed, and its session never resumed.
+    recoverCardChecks(store, now());
     // S1, invariant 2: a card delivery a stopped kernel claimed and never finished is finished now (in the background:
     // it runs Loomwright's lane commands, and never throws).
     void recoverCardDeliveries(store, { installOf: (id) => installOfSession(store, id), envOf: (id) => manager.laneCommandEnv(id), now });
