@@ -522,3 +522,11 @@ The sign-in and the email tools (D214) are tested only against the fake server. 
 
 - **Checked locally 2026-12-25:** kernel tests with stand-ins for the check and the Manager, and the built app against a fixture kernel ([pictures](evidence/help-me-decide/README.md)).
 - **Not verified, and to record here with the card number and times:** a press on a real card that brings real help; the Manager being refused while the hold stands, and answering after it ends; the notification at the end; a lane's wait shown against its real one; the app restarting in the middle of a hold.
+
+### D223: what the Mac says of itself in a short background wake (NEEDS VERIFICATION on the next closed-lid night)
+
+- **Known on 2026-12-26:** the capability bits read 15 on the owner's Mac when it was fully awake. Apple's header names bit 2 "graphics", and the power log shows no video in any of 303 background wakes.
+- **Not verified:** the bits themselves during a real short wake. They are expected to read 9, with bit 2 clear.
+- **How the next night settles it:** once D222's first part is installed and the lid stays closed long enough for a sleep of two minutes or more, the kernel records the reading by itself, with no Mac setting changed. Read `power` in that night's `system_wake_detected` events where `lid_closed` is true. Bit 2 clear in all of them confirms it. Bit 2 set in one the power log calls "DarkWake" disproves it.
+- **If it is disproved:** nothing false is said and the 45-second wakes are still held, because the time since the last sleep decides too. The bit should then be dropped.
+- Also check in that night's audit log that a held Manager start reads "waits until the Mac is fully awake", and that no Manager session started between the lid closing and opening.

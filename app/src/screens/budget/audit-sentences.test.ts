@@ -460,6 +460,12 @@ describe("the sentences", () => {
     expect(auditSentence("lane_card_delivery", { approval_id: 108, kind: "interrupted", lane: "L3", message: "the run was closed" }, refs())).toBe("Studio stopped while it sent the answer on card #108 to L3, and couldn't finish it: the run was closed.");
   });
 
+  it("a Manager's start held for the Mac's short wake says what it waits for (D223)", () => {
+    expect(auditSentence("event_parked", { queue_id: 12, kind: "message", reason: "mac_short_wake", retry_at: "2026-12-26T03:53:15.000Z" }, refs())).toBe(
+      "The queued message #12 waits until the Mac is fully awake: it was only in a short background wake.",
+    );
+  });
+
   it("the kernel's auto-resume scan reads Loomwright's own lines, and a failed scan its reason", () => {
     const kinds = kernelKinds();
     expect([...(kinds.get("loomwright_auto_resume") ?? [])]).toEqual(["loomwright/auto-resume.ts"]);
