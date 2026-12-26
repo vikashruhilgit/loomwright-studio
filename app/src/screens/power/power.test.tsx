@@ -115,6 +115,24 @@ describe("Settings, This Mac, Power", () => {
     await waitFor(() => expect(screen.getByTestId("settings-power-caption").textContent).toBe("No alerts. Studio still shows it on the page. Charging now, 64%."));
   });
 
+  it("Enter saves the percent once, though locking the field also blurs it", async () => {
+    const { api, puts } = bridge(viewOf({ power: CHARGER }));
+    render(<PowerSection api={api} offline={false} active />);
+    const low = await screen.findByTestId<HTMLInputElement>("settings-power-low");
+    fireEvent.change(low, { target: { value: "30" } });
+    fireEvent.submit(low.closest("form")!);
+    expect(low.disabled).toBe(true);
+    fireEvent.blur(low);
+    // The browser's blur can also land after the reply, before React has drawn the unlocked field.
+    for (let i = 0; i < 20; i += 1) await Promise.resolve();
+    expect(low.disabled).toBe(true);
+    fireEvent.blur(low);
+    await waitFor(() => expect(low.disabled).toBe(false));
+    fireEvent.blur(low);
+    expect(puts).toEqual([{ low_percent: 30, alerts: "all" }]);
+    expect(low.value).toBe("30");
+  });
+
   it("a Mac without a battery has no percent to set", async () => {
     render(<PowerSection api={bridge(viewOf({ power: { ...CHARGER, battery_percent: null, charging: false } })).api} offline={false} active />);
     expect((await screen.findByTestId("settings-power-caption")).textContent).toContain("This Mac has no battery.");

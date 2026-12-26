@@ -1,6 +1,6 @@
 // D222, part 4: Settings, This Mac, Power: when Studio alerts the owner to the battery. A choice saves at once, the
 // percent when the field is left or Enter is pressed. The strip in the app shows whatever is chosen here.
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import type { PowerAlertChoice, PowerAlertsSetting, StudioBridge } from "../../api/contract";
 import { SelectField, TextField } from "../../components/Input/Input";
 import { replyProblem } from "../loomwright/cockpit-api";
@@ -14,6 +14,12 @@ export function PowerSection({ api, offline, active }: { readonly api: StudioBri
   const [saved, setSaved] = useState<PowerAlertsSetting | null>(null);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  // Locking the field while a save is sent also blurs it, and that blur would save the same change twice. The blur can
+  // land after the reply, so this clears only once the unlocked field is drawn.
+  const sending = useRef(false);
+  useLayoutEffect(() => {
+    if (!busy) sending.current = false;
+  });
   const body = read.lastOk;
   const setting = saved ?? body?.alerts;
   if (body === undefined || setting === undefined) return null;
@@ -22,19 +28,24 @@ export function PowerSection({ api, offline, active }: { readonly api: StudioBri
   const low = /^\d{1,3}$/.test(shown.trim()) ? Number(shown) : Number.NaN;
   const valid = low >= LOW_PERCENT_MIN && low <= LOW_PERCENT_MAX;
   const save = async (low_percent: number, alerts: PowerAlertChoice): Promise<void> => {
+    if (sending.current) return;
     if (low_percent === setting.low_percent && alerts === setting.alerts) {
       setTyped(null);
       return;
     }
+    sending.current = true;
     setBusy(true);
     setProblem(null);
-    const reply = await setPowerAlerts(api, { low_percent, alerts });
-    setBusy(false);
-    if (reply.kind === "ok") {
-      setSaved(reply.body.alerts);
-      setTyped(null);
-      reload();
-    } else setProblem(`That wasn't saved. ${replyProblem("PUT /power/alerts", reply)}`);
+    try {
+      const reply = await setPowerAlerts(api, { low_percent, alerts });
+      if (reply.kind === "ok") {
+        setSaved(reply.body.alerts);
+        setTyped(null);
+        reload();
+      } else setProblem(`That wasn't saved. ${replyProblem("PUT /power/alerts", reply)}`);
+    } finally {
+      setBusy(false);
+    }
   };
   const off = busy || offline;
   return (

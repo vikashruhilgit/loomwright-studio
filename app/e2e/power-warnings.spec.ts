@@ -136,4 +136,5 @@ test("Settings, This Mac: the battery alerts row saves the percent and the choic
   await page.getByTestId("settings-power-alerts").selectOption("off");
   await expect.poll(() => puts.length).toBe(2);
   await expect(page.getByTestId("settings-power-caption")).toContainText("No alerts.");
+  expect(puts).toEqual([{ low_percent: 30, alerts: "all" }, { low_percent: 30, alerts: "off" }]);
 });
