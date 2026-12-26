@@ -26,40 +26,32 @@ describe("the System health words", () => {
     expect(ownerText({ kind: "studio_session", session_id: 3, agent: null })).toBe("Studio session 3");
   });
 
-  it("says memory used as total minus available, and 'not reported' rather than guessing from free memory", () => {
+  it("says memory used as the kernel's own figure with its three parts, and 'not reported' rather than guessing", () => {
+    const use = { used_mb: 20168, app_mb: 7072, wired_mb: 2725, compressed_mb: 10371 };
     const reading = (memory: Partial<HealthReading["memory"]>) =>
-      ({ admission: { state: "ok", reason: null, busy_at: 24, overloaded_at: 36 }, memory: { total_mb: 24576, free_mb: 336, available_mb: 8163, compressed_mb: 4201, pressure: "warn", swap_used_mb: 2656, swap_total_mb: 4096, ...memory } }) as HealthReading;
+      ({ admission: { state: "ok", reason: null, busy_at: 24, overloaded_at: 36 }, memory: { total_mb: 24576, use, free_mb: 336, available_mb: 8163, compressed_mb: 4201, pressure: "warn", swap_used_mb: 2656, swap_total_mb: 4096, ...memory } }) as HealthReading;
+    const PRESSURE = "Memory pressure is the system's own measure of how tight memory is. Now: warn.";
+    const PARTS = ["Apps 6.9 GB, wired (locked by the system) 2.7 GB, compressed 10.1 GB. Activity Monitor lists the same three parts under Memory Used.", "Files kept in memory only for speed are not counted: the system drops them when it needs the room."];
+    // Loomwright's own available and compressed figures come from another moment and another definition: neither is used.
     expect(memoryView(reading({}))).toEqual({
       value: "The system says: getting tight",
       detail: "Loomwright goes by this answer, not by the GB used.",
-      means: "Used is all memory that isn't free or inactive.",
-      about: [
-        "Memory pressure is the system's own measure of how tight memory is. Now: warn.",
-        "4.1 GB is compressed: packed smaller so that more fits.",
-        "8 GB is free or inactive. Activity Monitor counts used memory in another way, so its figure can differ.",
-      ],
-      used_mb: 16413,
+      means: "Used is apps, plus memory the system locked, plus compressed memory.",
+      about: [PRESSURE, ...PARTS],
+      used_mb: 20168,
     });
-    // No available figure (an older Loomwright, or the kernel's own macOS reading): used is not reported, and free_mb is not used.
-    for (const missing of [{ available_mb: null }, { available_mb: undefined }]) {
-      expect(memoryView(reading({ ...missing, compressed_mb: null }))).toEqual({
-        value: "The system says: getting tight",
-        detail: "Loomwright goes by this answer, not by the GB used.",
-        means: "The Mac has 24 GB. How much is in use was not reported.",
-        about: ["Memory pressure is the system's own measure of how tight memory is. Now: warn."],
-        used_mb: null,
-      });
+    // Not read, or an older kernel: used is not reported, and neither free nor available memory stands in for it.
+    for (const missing of [{ use: null }, { use: undefined }]) {
+      expect(memoryView(reading(missing))).toMatchObject({ value: "The system says: getting tight", means: "The Mac has 24 GB. How much is in use was not reported.", about: [PRESSURE], used_mb: null });
     }
-    expect(memoryView(reading({ available_mb: null })).about).toContain("4.1 GB is compressed: packed smaller so that more fits.");
     expect(memoryView(reading({ pressure: "normal" })).value).toBe("The system says: fine");
     expect(memoryView(reading({ pressure: "critical" })).value).toBe("The system says: nearly full");
-    // Available is reported but compressed is not: the compressed figure is left out, not shown as zero.
-    expect(memoryView(reading({ compressed_mb: null, pressure: null }))).toMatchObject({ value: "The system gave no answer", detail: null, about: ["The system did not report its memory pressure level, its own measure of how tight memory is.", "8 GB is free or inactive. Activity Monitor counts used memory in another way, so its figure can differ."] });
+    expect(memoryView(reading({ pressure: null }))).toMatchObject({ value: "The system gave no answer", detail: null, about: ["The system did not report its memory pressure level, its own measure of how tight memory is.", ...PARTS] });
     // Without Loomwright the card names nobody who goes by the answer, and an old reading speaks in the past.
     expect(memoryView({ ...reading({}), admission: null }).detail).toBe("Go by this answer, not by the GB used.");
     expect(memoryView(reading({}), "4 min")).toMatchObject({ value: "The system said: getting tight", detail: null });
-    // A reading that says more is available than installed never shows less than none used.
-    expect(memoryView(reading({ available_mb: 30000 })).used_mb).toBe(0);
+    // Never more than the Mac has.
+    expect(memoryView(reading({ use: { ...use, used_mb: 30000 } })).used_mb).toBe(24576);
   });
 });
 

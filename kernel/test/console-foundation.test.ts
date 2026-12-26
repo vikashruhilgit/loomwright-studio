@@ -206,6 +206,7 @@ describe("the console contribution", () => {
       "PUT /usage-window",
       "GET /health",
       "GET /health/summary",
+      "GET /health/groups",
       "POST /health/kill",
       "GET /health/storage",
       "POST /health/hold",
@@ -225,8 +226,8 @@ describe("the console contribution", () => {
     ]);
   });
 
-  it("merges one part per sub-file, in order: events, output, control, pause, threads, workspaces, away, loomwright, usage; events carries GET /events, output has routes and subcommands, control has stop and kill, pause has pause and unpause, threads has GET /threads/:agent, workspaces has the three saved-workspaces routes, away has its four routes, the away verb and one due work, loomwright has the sixteen cockpit routes (lq2 added the Manager's three) and one due work, usage has its two window routes and its verb (hk-1), health has D70's five routes and its one due work (settling kill cards), disk has D133's three routes and its one due work (settling clean cards), app-watch has D112's heartbeat and its one due work", () => {
-    expect(healthPart.routes.map((r) => `${r.method} ${r.path}`)).toEqual(["GET /health", "GET /health/summary", "POST /health/kill", "GET /health/storage", "POST /health/hold"]);
+  it("merges one part per sub-file, in order: events, output, control, pause, threads, workspaces, away, loomwright, usage; events carries GET /events, output has routes and subcommands, control has stop and kill, pause has pause and unpause, threads has GET /threads/:agent, workspaces has the three saved-workspaces routes, away has its four routes, the away verb and one due work, loomwright has the sixteen cockpit routes (lq2 added the Manager's three) and one due work, usage has its two window routes and its verb (hk-1), health has D70's five routes and D227's groups route and its one due work (settling kill cards), disk has D133's three routes and its one due work (settling clean cards), app-watch has D112's heartbeat and its one due work", () => {
+    expect(healthPart.routes.map((r) => `${r.method} ${r.path}`)).toEqual(["GET /health", "GET /health/summary", "GET /health/groups", "POST /health/kill", "GET /health/storage", "POST /health/hold"]);
     expect(healthPart.dueWork).toHaveLength(1);
     expect(CONSOLE_PARTS).toEqual([eventsPart, outputPart, controlPart, pausePart, threadsPart, workspacesPart, awayPart, loomwrightPart, usagePart, healthPart, diskPart, appWatchPart, requirementsPart]);
     expect(CONSOLE_PARTS[12]).toBe(requirementsPart);

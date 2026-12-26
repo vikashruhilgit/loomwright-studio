@@ -1,18 +1,19 @@
 // One System health reading (D70). When the active Loomwright has `scripts/machine-health.sh`, its `--json` sample is
 // the numbers (so Loomwright's holds and this page never disagree about a number) and the kernel adds only what
-// Loomwright can't know: Studio's own sessions. Otherwise the kernel reads its own minimal sample: Node `os` for load,
-// CPUs and memory, `sysctl` (macOS) or `/proc/meminfo` (Linux) for swap and pressure, `df` for disk, `ps` and `lsof`
-// for the top processes. Every tool runs with `LC_ALL=C TZ=UTC`, a timeout, and never a shell. A tool that fails
-// leaves its field null and says so; a reading never throws. Deterministic and token-free (no model is involved).
+// Loomwright can't know, Studio's own sessions, and its own read of the memory in use (`vm_stat`). Otherwise the kernel
+// reads its own minimal sample: Node `os` for load, CPUs and memory, `sysctl` (macOS) or `/proc/meminfo` (Linux) for
+// swap and pressure, `df` for disk, `ps` and `lsof` for the top processes. Every tool runs with `LC_ALL=C TZ=UTC`, a
+// timeout, and never a shell. A tool that fails leaves its field null and says so; a reading never throws.
+// Deterministic and token-free (no model is involved).
 import { spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { cpus, freemem, homedir, loadavg, platform, tmpdir, totalmem } from "node:os";
 import { join, resolve } from "node:path";
 import { type LiveStudioSession, type StudioSelf, attributeProcesses, topPids } from "./attribute.js";
 import { parseAdmission, readLoomwrightMachine } from "./loomwright-sample.js";
-import { PS_ARGS, parseDf, parseLsofCwd, parseMeminfo, parsePressureLevel, parsePs, parseSwapUsage } from "./parse.js";
+import { PS_ARGS, parseDf, parseLsofCwd, parseMeminfo, parsePressureLevel, parsePs, parseSwapUsage, parseVmStat } from "./parse.js";
 import type { PsRow } from "./parse.js";
-import type { AdmissionReading, DiskReading, HealthReading, LoadReading, LoomwrightHealthCapability, MemoryReading, ProcessReading } from "./types.js";
+import type { AdmissionReading, DiskReading, HealthReading, LoadReading, LoomwrightHealthCapability, MemoryReading, MemoryUse, ProcessReading } from "./types.js";
 
 /** How many of the heaviest processes by CPU, and by RSS, are read (merged, so at most twice this). */
 export const PROCESS_TOP_N = 12;
@@ -176,7 +177,14 @@ function kernelLoad(os: OsView): LoadReading | null {
 
 const round2 = (n: number): number => Math.round(n * 100) / 100;
 
-async function kernelMemory(deps: HealthDeps): Promise<MemoryReading> {
+/** The memory in use, read by the kernel itself on macOS, with or without Loomwright (D227). */
+async function readMemoryUse(deps: HealthDeps): Promise<MemoryUse | null> {
+  if (deps.os.platform !== "darwin") return null;
+  const vm = await deps.exec("/usr/bin/vm_stat", []);
+  return vm.ok ? parseVmStat(vm.stdout) : null;
+}
+
+async function kernelMemory(deps: HealthDeps): Promise<Omit<MemoryReading, "use">> {
   const total_mb = Math.round(deps.os.totalmem() / 1048576);
   if (deps.os.platform === "darwin") {
     const [swap, pressure] = await Promise.all([deps.exec("/usr/sbin/sysctl", ["-n", "vm.swapusage"]), deps.exec("/usr/sbin/sysctl", ["-n", "kern.memorystatus_vm_pressure_level"])]);
@@ -224,7 +232,7 @@ export async function readProcessTable(deps: HealthDeps): Promise<{ readonly tab
   return { table, note: null };
 }
 
-async function readCwds(deps: HealthDeps, pids: readonly number[]): Promise<Map<number, string>> {
+export async function readCwds(deps: HealthDeps, pids: readonly number[]): Promise<Map<number, string>> {
   if (pids.length === 0) return new Map();
   const lsof = await deps.exec("/usr/sbin/lsof", ["-a", "-d", "cwd", "-Fn", "-p", pids.join(",")]);
   return parseLsofCwd(lsof.stdout);
@@ -257,11 +265,12 @@ export async function readHealth(ctx: HealthContext, deps: HealthDeps = REAL_DEP
   const at = deps.now().toISOString();
   const loomwright = loomwrightCapability(ctx.loomwright, deps.fileExists);
   const admissionP = readAdmission(deps, ctx);
+  const useP = readMemoryUse(deps);
   let fallback_reason: string | null = null;
   if (loomwright.machine_health && ctx.loomwright.status === "ok") {
     const lw = await readLoomwrightMachine(deps, ctx, join(ctx.loomwright.install_path, "scripts", "machine-health.sh"));
     if (lw.ok) {
-      return { schema_version: 1, at, source: "loomwright", fallback_reason: null, loomwright, ...lw.reading, admission: lw.reading.admission ?? (await admissionP) };
+      return { schema_version: 1, at, source: "loomwright", fallback_reason: null, loomwright, ...lw.reading, memory: { ...lw.reading.memory, use: await useP }, admission: lw.reading.admission ?? (await admissionP) };
     }
     fallback_reason = lw.reason;
   }
@@ -279,7 +288,7 @@ export async function readHealth(ctx: HealthContext, deps: HealthDeps = REAL_DEP
     loomwright,
     load: kernelLoad(deps.os),
     cpus: deps.os.cpus(),
-    memory,
+    memory: { ...memory, use: await useP },
     disks,
     processes: procs.processes,
     processes_note: procs.note,
