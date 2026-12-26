@@ -2,7 +2,7 @@
 
 The System health page and the Dock link from D70, in the built app against the fixture kernel (`app/e2e/system-health.spec.ts`).
 
-The CPU, Memory and Swap cards were reworded on 2026-12-25 (D204); their pictures are in [plain-words](plain-words/README.md). The pictures below show the wording before that.
+The CPU, Memory and Swap cards were reworded on 2026-12-25 (D204); their pictures are in [plain-words](plain-words/README.md). CPU and Memory became dials on 2026-12-26 (D227); those pictures are in [dials](dials/README.md). The pictures below show the wording before that.
 
 | File | What it shows |
 |---|---|

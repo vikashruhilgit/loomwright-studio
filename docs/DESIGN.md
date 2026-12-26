@@ -469,6 +469,12 @@ The owner couldn't copy text in most of the app (System health's "Heaviest proce
 - **One difference from the approved page (D223):** the page says to record a real short wake before anything relies on how the Mac describes itself. Part 2, what LW Manager is told, was built first. It never relies on that alone: the Mac is called awake only when it has also been up for two minutes since it last slept. The record is still owed ([OPEN_QUESTIONS](OPEN_QUESTIONS.md)).
 - **The slowed line** stands under the row of a lane at work, open or folded, in the Lanes tab's Running now list, and on the card of a run at work. A lane's own time leaves the sleep out, and its details show "Mac asleep". Pictures, light and dark: [evidence](design/evidence/mac-sleep-slowed/README.md) (fixture kernel).
 
+**System health's dials and process groups (D227, 2026-12-26).** Approved as [`docs/design/mockups/health-crowd.html`](design/mockups/health-crowd.html), with the Classic dial; no new token.
+
+- **The dials** use `ok`, `attention` and `danger` for the CPU dial's zones, which are Loomwright's own limits. The memory dial is plain `border`. The number is the `display` style.
+- **Kept from the page before:** About beside CPU and Memory, and one more quiet line saying what "used" counts. The approved page left both out.
+- Pictures, light and dark, wide and narrow: [evidence](evidence/system-health/dials/README.md) (fixture kernel).
+
 **Ticking requirements to start them (D194, 2026-12-24).** From the same approved mockup; no new token.
 
 - **A tick** is the native checkbox in the accent color, first in the row. A folder's tick stands in its heading, is partly set when only some items are ticked, and leaves out what looks already built. A row that can't start has no tick, only its reason.

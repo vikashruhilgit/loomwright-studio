@@ -1,6 +1,6 @@
 /* System health (D70). Colour comes only from tokens.css custom properties. No threshold ships, so no number has a
-   warning colour: figures are `ink`, words about them `ink-secondary`/`ink-tertiary`. The only tinted line is a failed
-   read (`danger`), which is about the read, not the machine. Focus keeps the shell's ring. */
+   warning colour: figures are `ink`, words about them `ink-secondary`/`ink-tertiary`. Two things are tinted: a failed
+   read (`danger`), and the CPU dial's zones, which are Loomwright's own limits (D227). Focus keeps the shell's ring. */
 
 .health {
   display: flex;
@@ -40,7 +40,12 @@
 }
 .health-stats {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr)) minmax(0, 15rem);
+  gap: var(--space-3);
+}
+.health-stack {
+  display: grid;
+  align-content: stretch;
   gap: var(--space-3);
 }
 .health-stat,
@@ -82,8 +87,7 @@
   letter-spacing: var(--type-caption-tracking);
   color: var(--ink-tertiary);
 }
-/* Memory used against total, in plain ink: D70 shows raw numbers with no colour judgement until the owner's rule
-   exists, so the OS's pressure level is said in words beside it, never as a colour. */
+/* Disk used against total, in plain ink: a low-disk warning is Loomwright's, said in words. */
 .health-bar {
   height: 6px;
   margin: var(--space-2) 0;
@@ -253,7 +257,109 @@
 .health-storage th:nth-child(3) {
   width: auto;
 }
-/* D139: Disk free is a card like the other three: label, figure, bar, quiet line. Beside its label, About (the same
+/* The two dials (D227). The zones differ in thickness as well as colour, and the limits are written on the scale. */
+.health-dial {
+  display: grid;
+  grid-template-columns: 168px minmax(0, 1fr);
+  align-items: center;
+  gap: 0 var(--space-4);
+}
+.health-dial > .health-stat-about {
+  grid-column: 1 / -1;
+}
+.health-dial-value {
+  margin: 0;
+  font-size: var(--type-title-2-size);
+  line-height: var(--type-title-2-line);
+  font-weight: var(--type-title-2-weight);
+  color: var(--ink);
+  text-wrap: pretty;
+}
+.health-dial-value + .health-detail {
+  margin-top: var(--space-1);
+}
+.health-old {
+  font-weight: var(--type-body-strong-weight);
+  color: var(--ink);
+}
+.health-gauge {
+  display: block;
+  width: 168px;
+  overflow: visible;
+}
+.health-gauge text {
+  font-family: var(--type-body-family);
+  font-size: var(--type-caption-size);
+  font-variant-numeric: tabular-nums;
+  text-anchor: middle;
+  fill: var(--ink-secondary);
+}
+.health-gauge .health-gauge-number {
+  font-size: var(--type-display-size);
+  font-weight: var(--type-display-weight);
+  letter-spacing: var(--type-display-tracking);
+  fill: var(--ink);
+}
+.health-gauge .health-gauge-unit {
+  font-size: var(--type-title-2-size);
+  letter-spacing: 0;
+}
+.health-gauge .health-gauge-missing {
+  font-size: var(--type-title-2-size);
+  font-weight: var(--type-title-2-weight);
+}
+.health-gauge-face {
+  fill: var(--ground);
+  stroke: var(--hairline);
+}
+.health-gauge-zone {
+  fill: none;
+  stroke: var(--border);
+}
+.health-gauge-zone[data-zone="ok"] {
+  stroke: var(--ok);
+}
+.health-gauge-zone[data-zone="attention"] {
+  stroke: var(--attention);
+}
+.health-gauge-zone[data-zone="danger"] {
+  stroke: var(--danger);
+}
+.health-gauge-tick {
+  stroke: var(--ink-tertiary);
+  stroke-width: 1.25;
+}
+.health-gauge-needle {
+  fill: var(--ink);
+  transform-origin: 84px 80px;
+}
+.health-gauge-hub {
+  fill: var(--ink);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .health-gauge-needle {
+    transition: transform var(--duration-slow) var(--ease-standard);
+  }
+}
+/* Not now: an old reading keeps its number on a grey dial with an outlined needle; a missing one has neither. */
+.health-gauge:not([data-state="now"]) .health-gauge-zone {
+  stroke: var(--border);
+  opacity: 0.45;
+}
+.health-gauge[data-state="none"] .health-gauge-zone {
+  stroke-dasharray: 3 3;
+}
+.health-gauge[data-state="old"] .health-gauge-needle {
+  fill: var(--surface);
+  stroke: var(--ink-tertiary);
+  stroke-width: 1.25;
+  stroke-dasharray: 3 2;
+}
+.health-gauge[data-state="old"] .health-gauge-hub,
+.health-gauge[data-state="old"] .health-gauge-number {
+  fill: var(--ink-tertiary);
+}
+/* D139: Disk free is a card like the others: label, figure, bar, quiet line. Beside its label, About (the same
    toggle as a Loomwright setting's) and a compact Details link to the disk detail page (D133). */
 .health-stat-head {
   display: flex;
@@ -263,6 +369,7 @@
 }
 .health-stat-head > .health-label {
   margin: 0;
+  white-space: nowrap;
 }
 .health-about-toggle,
 .health-details-link {
@@ -475,13 +582,28 @@
 .health-limits {
   max-width: 72ch;
 }
-@media (max-width: 900px) {
-  .health-stats {
+@media (max-width: 1100px) {
+  .health-stats,
+  .health-stack {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .health-stack {
+    grid-column: 1 / -1;
+  }
+}
+@media (max-width: 900px) {
+  .health-dial {
+    grid-template-columns: minmax(0, 1fr);
+    align-content: start;
+    gap: var(--space-2);
+  }
+  .health-gauge {
+    justify-self: center;
   }
 }
 @media (max-width: 560px) {
-  .health-stats {
+  .health-stats,
+  .health-stack {
     grid-template-columns: minmax(0, 1fr);
   }
 }
