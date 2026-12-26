@@ -384,19 +384,31 @@ export function closeAnsweredLaneCard(
     // Loomwright's answer file has one note for the whole answer: shown under the first question, as the card asks it.
     const first = Object.keys(answers)[0];
     const notes = answered.note !== null && answered.note.trim() !== "" && first !== undefined ? { notes: { [first]: answered.note.slice(0, MAX_ANSWER_TEXT) } } : {};
-    const elsewhere: LaneAnsweredElsewhere = { label: answered.label.slice(0, MAX_ANSWER_TEXT), source: answered.source?.slice(0, MAX_ANSWER_TAG) ?? null, via: answered.via?.slice(0, MAX_ANSWER_TAG) ?? null, studio_by: answered.studio_by };
+    const who = answeredByElsewhere(answered);
+    const said = answered.source?.slice(0, MAX_ANSWER_TAG) ?? null;
+    const source = answerSource(said, who);
+    const elsewhere = { label: answered.label.slice(0, MAX_ANSWER_TEXT), source, ...(source === said ? {} : { loomwright_source: said }), via: answered.via?.slice(0, MAX_ANSWER_TAG) ?? null, studio_by: answered.studio_by };
     appendEvent(
       store,
       "approval_decided",
       { sessionId: row.requesting_session, taskId: null },
       {
-        id, decision: "once", by, action: row.action, withdrawn_question: "lane_question_answered", answered_elsewhere: elsewhere, answered_by: answeredByElsewhere(answered), answers, ...notes,
+        id, decision: "once", by, action: row.action, withdrawn_question: "lane_question_answered", answered_elsewhere: elsewhere, answered_by: who, answers, ...notes,
         ...(twinOf === undefined ? {} : { lane_twin_of: { parent_run_id: twinOf.parent_run_id, lane: twinOf.lane, tool_use_id: twinOf.tool_use_id } }),
       },
       at,
     );
     return true;
   });
+}
+
+/**
+ * D224: the `source` Studio records for an answer `who` chose. Loomwright writes `human` for every `lane-answer`
+ * (19.2.0, `_lanes_answer_file_write`), so when Studio knows a crew member chose it, the record says that role and keeps
+ * Loomwright's word beside it (`loomwright_source`). Seen live: event 158198, the Manager's answer recorded `human`. Pure.
+ */
+export function answerSource(said: string | null, who: AnsweredBy): string | null {
+  return said === "human" && (who.role === "manager" || who.role === "agent") ? who.role : said;
 }
 
 /**

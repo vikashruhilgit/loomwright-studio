@@ -23,10 +23,15 @@ export function processEnv(): Record<string, string> {
   return env;
 }
 
-/** Launches the built app (`npm run build` first), its window hidden unless `hidesAppWindow` says otherwise. */
-export async function launchApp(env: Readonly<Record<string, string>>): Promise<ElectronApplication> {
+/**
+ * Launches the built app (`npm run build` first), its window hidden unless `hidesAppWindow` says otherwise.
+ *
+ * `profile`: this launch's own Electron profile. Without one a launch uses the installed Studio's: while that is open its
+ * window storage is locked and nothing a test stores is kept, and while it is closed a test writes into the owner's.
+ */
+export async function launchApp(env: Readonly<Record<string, string>>, profile?: string): Promise<ElectronApplication> {
   const hidden: Record<string, string> = hidesAppWindow(process.env, process.platform) ? { [HIDDEN_WINDOW_ENV]: "1" } : {};
-  return electron.launch({ args: [APP_DIR], cwd: APP_DIR, env: { ...env, ...hidden } });
+  return electron.launch({ args: [...(profile === undefined ? [] : [`--user-data-dir=${profile}`]), APP_DIR], cwd: APP_DIR, env: { ...env, ...hidden } });
 }
 
 export type GalleryTarget = { readonly url: string } | { readonly file: string };

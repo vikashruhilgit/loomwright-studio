@@ -7,11 +7,12 @@
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { cleanup, render } from "@testing-library/react";
+import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { AVATAR_STATES, Avatar, WRIGHT_ID, avatarIsStill, creatureFor, originOf } from "./Avatar";
 import type { AvatarAgent, AvatarState } from "./Avatar";
-import { CREW_CREATURES, CREW_HUES, SHAPES, seedOf } from "./creatures";
+import { CREW_CREATURES, CREW_HUES, SHAPES, WRIGHT_LOOKS, WRIGHT_SHAPES, seedOf } from "./creatures";
+import { setWrightLook } from "./look";
 
 // Sources are read from disk, not imported with `?raw`: vitest stubs CSS (`Avatar.css?raw` is ""), and the
 // design lives outside the app's Vite root, which `?raw` refuses. A plain path, not a URL object: jsdom
@@ -19,6 +20,7 @@ import { CREW_CREATURES, CREW_HUES, SHAPES, seedOf } from "./creatures";
 const HERE = dirname(fileURLToPath(import.meta.url));
 const read = (relative: string): string => readFileSync(resolve(HERE, relative), "utf8");
 const designAvatarJs = read("../../../../docs/design/avatar/avatar.js");
+const voiceMockup = read("../../../../docs/design/mockups/voice-mode.html");
 const avatarCss = read("Avatar.css");
 const avatarTsx = read("Avatar.tsx");
 const creaturesTs = read("creatures.ts");
@@ -59,7 +61,10 @@ const WORDS: Record<AvatarState, string> = {
   danger: "killed",
 };
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  setWrightLook("whale");
+});
 
 function renderAvatar(agent: AvatarAgent, state: AvatarState, extra: { size?: number; action?: string } = {}): HTMLElement {
   const { container } = render(<Avatar agent={agent} state={state} {...extra} />);
@@ -168,7 +173,7 @@ describe("the thread carries the state with motion off", () => {
 describe("Wright and the crew", () => {
   const whaleParts = designParts("whale");
 
-  it("Wright is the whale with one crown in accent, whatever shape and hue are passed", () => {
+  it("Wright starts as the whale with one crown in accent, whatever shape and hue are passed", () => {
     for (const agent of [WRIGHT, { ...WRIGHT, shape: "shark", hue: "teal" }, { id: "wright", name: "Wright" }]) {
       const root = renderAvatar(agent, "working");
       expect(renderedParts(root)).toEqual(whaleParts);
@@ -176,6 +181,40 @@ describe("Wright and the crew", () => {
       expect(root.querySelector(".crown")?.getAttribute("d")).toBe("M9.5 8.5l1.5-5 3 3 2-4.5 2 4.5 3-3 1.5 5z");
       expect(root.style.getPropertyValue("--bot")).toBe("var(--accent)");
     }
+  });
+
+  it("each of Wright's looks keeps the crown, the accent colour and every state's thread", () => {
+    for (const look of WRIGHT_LOOKS) {
+      const { creature, crown } = WRIGHT_SHAPES[look];
+      setWrightLook(look);
+      const seen = AVATAR_STATES.map((state) => {
+        const root = renderAvatar(WRIGHT, state);
+        expect(root.getAttribute("aria-label")).toBe(`Wright · ${WORDS[state]}`);
+        expect(root.querySelectorAll(".rig > svg > :not(.crown)")).toHaveLength(creature.parts.length);
+        expect(root.querySelector(".crown")?.getAttribute("d")).toContain(`M${crown[0] - 6.5} ${crown[1] + 4.5}l`);
+        expect(root.style.getPropertyValue("--bot")).toBe("var(--accent)");
+        return [...root.querySelectorAll(".t")].map((t) => t.getAttribute("d")).join();
+      });
+      // Working shares idle's thread, as every avatar does.
+      expect(new Set(seen).size).toBe(AVATAR_STATES.length - 1);
+    }
+  });
+
+  it("the spool is the approved mockup's, and Wright's alone", () => {
+    for (const part of WRIGHT_SHAPES.spool.creature.parts) if (part.tag === "path") expect(voiceMockup.replaceAll("22.500", "22.5")).toContain(`'${part.d}'`);
+    expect(Object.keys(SHAPES)).not.toContain("spool");
+    expect(creatureFor({ id: "nemo", name: "Nemo", shape: "spool" })).toBe("fish");
+  });
+
+  it("a change redraws every Wright already on screen, and no crew member", () => {
+    const { container } = render(<>{[WRIGHT, WRIGHT, MASON].map((agent, i) => <Avatar key={i} agent={agent} state="idle" />)}</>);
+    const bodies = (): (string | undefined)[] => [...container.querySelectorAll(".bot .rig > svg")].map((svg) => svg.innerHTML);
+    const before = bodies();
+    act(() => void setWrightLook("spool"));
+    const after = bodies();
+    expect(after[0]).not.toBe(before[0]);
+    expect(after[1]).toBe(after[0]);
+    expect(after[2]).toBe(before[2]);
   });
 
   it("a crew member never gets the crown or the whale; asking for the whale falls back to the fish", () => {

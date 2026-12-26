@@ -268,6 +268,10 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
       if (g("rule") === "held_answer_lost") {
         return `Studio asks you again on ${card}: the earlier answer${g("option") === undefined ? "" : ` "${g("option")}"`} never reached ${g("lane") === undefined ? "the lane" : `lane ${g("lane")}`}.`;
       }
+      // D224: a question that asks for the owner's ruling, held before or instead of the Manager's pick.
+      if (g("rule") === "owner_ruling") {
+        return `Studio held ${card} for you: it asks for your ruling${g("option") === undefined ? "" : `, so ${g("proposed_by") ?? "the Manager"}'s pick "${g("option")}" was not applied`}.`;
+      }
       // D105: an AUT-DISMISS answer that would leave a flagged finding unfixed.
       if (g("rule") === "dismiss_flagged_finding") {
         return `Studio held ${card} for you: ${g("proposed_by") ?? "the Manager"} picked ${g("option") === undefined ? "an option" : `"${g("option")}"`}${withText(g("kind"), " on ")}, which would leave a finding marked for your ruling, or introduced by the PR, unfixed, so it was not applied.`;
@@ -441,6 +445,8 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
   },
   event_parked: (p, r) => {
     const g = reader(p);
+    // D223: one row however long the wait, so no retry time.
+    if (g("reason") === "mac_short_wake") return `The queued ${g("kind") ?? "event"}${withText(g("queue_id"), " #")} waits until the Mac is fully awake: it was only in a short background wake.`;
     return `The queued ${g("kind") ?? "event"}${withText(g("queue_id"), " #")} is parked${withText(words(g("reason")), ": ")}${withText(timeOf(fields(p).retry_at, r), ". Retry ")}.`;
   },
   event_unhandled: (p) => {
