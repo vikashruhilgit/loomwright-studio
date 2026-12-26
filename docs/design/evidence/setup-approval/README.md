@@ -41,6 +41,18 @@ The installed 19.2.0 equals its recorded `gitCommitSha` tree byte for byte, apar
 
 Pull requests: (1) read, no screen; (2) approve and resume; (3) card and run line; (4) first step and record; (5) update press; (6) put back; (7) live check on a practice project.
 
+## Pictures
+
+Taken on 2026-12-26 from `docs/design/mockups/setup-approval.html`, before the three choices on that page were reworded from recommendations to decisions; no picture shows that section.
+
+| Picture | Shows |
+|---|---|
+| [`stopped-wide-light.png`](stopped-wide-light.png) | A run stopped because the owner's instructions for every project changed, with the changed lines and what approving or not approving does |
+| [`first-wide-light.png`](first-wide-light.png) | The first approval on the Loomwright page: today's whole setup in groups, with one automatic command marked worth a look |
+| [`moved-wide-dark.png`](moved-wide-dark.png) | The file changed again after the card opened, so nothing was approved and the new line is marked |
+| [`secret-narrow-light.png`](secret-narrow-light.png) | A project's connected tool changed: its key values are hidden, and a warning says it runs a program from Downloads |
+| [`lane-narrow-dark.png`](lane-narrow-dark.png) | One lane stopped over a new private instruction file that Studio recorded the lane writing, with an approval for that lane only |
+
 ## Not verified
 
 The path on a live run. A parked lane's resume after approval. How often `.claude/agent-memory/` writes would trip the check. Whether masking catches a key in ordinary prose (it can't always). Plugins the desktop app loads and `@path` imports are outside Loomwright's check.
