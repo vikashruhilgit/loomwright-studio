@@ -460,6 +460,12 @@ describe("the sentences", () => {
     expect(auditSentence("lane_card_delivery", { approval_id: 108, kind: "interrupted", lane: "L3", message: "the run was closed" }, refs())).toBe("Studio stopped while it sent the answer on card #108 to L3, and couldn't finish it: the run was closed.");
   });
 
+  it("a Manager's start held for the Mac's short wake says what it waits for (D223)", () => {
+    expect(auditSentence("event_parked", { queue_id: 12, kind: "message", reason: "mac_short_wake", retry_at: "2026-12-26T03:53:15.000Z" }, refs())).toBe(
+      "The queued message #12 waits until the Mac is fully awake: it was only in a short background wake.",
+    );
+  });
+
   it("the kernel's auto-resume scan reads Loomwright's own lines, and a failed scan its reason", () => {
     const kinds = kernelKinds();
     expect([...(kinds.get("loomwright_auto_resume") ?? [])]).toEqual(["loomwright/auto-resume.ts"]);
@@ -657,6 +663,11 @@ describe("D90: who chose an answer", () => {
     // D105: a Fix none that would leave a flagged AUT-DISMISS finding unfixed.
     expect(AUDIT_SENTENCES.approval_held!({ id: 191, by: "kernel", rule: "dismiss_flagged_finding", kind: "AUT-DISMISS", option: "Fix none (follow-up all)", proposed_by: "lw-manager" }, r)).toBe(
       'Studio held question card 191 for you: lw-manager picked "Fix none (follow-up all)" on AUT-DISMISS, which would leave a finding marked for your ruling, or introduced by the PR, unfixed, so it was not applied.',
+    );
+    // D224: a question that asks for the owner's ruling, held before the Manager was asked, and instead of its pick.
+    expect(AUDIT_SENTENCES.approval_held!({ id: 380, by: "kernel", rule: "owner_ruling", kind: "AUT-DISMISS", lane: "L37" }, r)).toBe("Studio held question card 380 for you: it asks for your ruling.");
+    expect(AUDIT_SENTENCES.approval_held!({ id: 380, by: "kernel", rule: "owner_ruling", kind: "AUT-DISMISS", option: "Fix all listed on this PR", proposed_by: "lw-manager" }, r)).toBe(
+      'Studio held question card 380 for you: it asks for your ruling, so lw-manager\'s pick "Fix all listed on this PR" was not applied.',
     );
     // D206: help on a question card, and until when the Manager waits.
     expect(AUDIT_SENTENCES.approval_help_started!({ id: 276, check: 1, by: "owner", until: "x", manager_waits: true }, r)).toBe("You asked for help with question card 276: a read-only check started, and the Manager waits while you read it.");

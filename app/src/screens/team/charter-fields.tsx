@@ -3,6 +3,7 @@
 import { type ReactNode, useState } from "react";
 import type { DetectedModel } from "../../api/contract";
 import { Avatar } from "../../components/Avatar/Avatar";
+import { useWrightLook } from "../../components/Avatar/look";
 import { Dialog } from "../../components/Dialog/Dialog";
 import { SelectField, TextField } from "../../components/Input/Input";
 import { AVATAR_SHAPES, type CharterForm, NEVER_CATEGORIES, PERMISSION_MODES } from "./model";
@@ -138,12 +139,15 @@ export function ToolsDialog({ form, onUse, onCancel, held }: ToolsDialogProps) {
 
 export function ShapeDialog({ form, onUse, onCancel }: { readonly form: CharterForm; readonly onUse: (shape: string) => void; readonly onCancel: () => void }) {
   const [shape, setShape] = useState(form.shape);
+  // D216: a new wearer isn't offered Wright's look. A crew member already in it keeps it.
+  const wrights = useWrightLook();
+  const offered = AVATAR_SHAPES.filter((s) => s !== wrights || s === form.shape);
   return (
-    <Dialog kind="decision" title="Shape" description="The creature this crew member wears. The whale is Wright's alone." action={{ label: "Use shape", onAction: () => onUse(shape) }} onCancel={onCancel}>
+    <Dialog kind="decision" title="Shape" description={`The creature this crew member wears. ${wrights === "jellyfish" ? "The whale and the jellyfish are" : "The whale is"} Wright's.`} action={{ label: "Use shape", onAction: () => onUse(shape) }} onCancel={onCancel}>
       <fieldset className="team-new-group" data-testid="team-shape-picker">
         <legend className="team-new-legend">Shape</legend>
         <div className="team-shapes">
-          {AVATAR_SHAPES.map((s) => (
+          {offered.map((s) => (
             <label key={s} className="team-shape">
               <input type="radio" name="shape" value={s} checked={shape === s} onChange={() => setShape(s)} />
               <span aria-hidden="true" className="team-shape-avatar">

@@ -413,8 +413,8 @@ export function EditCrewMember({ api, agent, onCancel: leave, onSaved }: EditCre
               <fieldset className="team-new-group" data-testid="team-edit-fixed">
                 <legend className="team-new-legend">Fixed for Wright</legend>
                 <dl className="crew-fact">
-                  <dt>Name and avatar</dt>
-                  <dd>Wright, the crowned whale. The lead agent is the same everywhere in Studio, and no crew member can take either.</dd>
+                  <dt>Name, crown and colour</dt>
+                  <dd>The same everywhere in Studio, and no crew member can take them. You pick how Wright looks in Settings, under Talk.</dd>
                   <dt>Persona</dt>
                   <dd>Wright's own memory files hold it. Edit them on the Memory screen.</dd>
                   <dt>Tools, permission mode and workspaces</dt>

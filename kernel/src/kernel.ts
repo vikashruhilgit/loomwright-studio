@@ -34,6 +34,8 @@ import { registerGateway } from "./gateway/gateway.js";
 import type { GatewayAdapter } from "./gateway/types.js";
 import { stopAllLanes } from "./loomwright/lane-watch.js";
 import { updateHoldRefusal } from "./loomwright/update-hold.js";
+import { shortWakeRefusal } from "./health/mac-state.js";
+import type { MacReaders } from "./health/mac-state.js";
 import { runStepDenyText, startRunStep } from "./sessions/run-steps.js";
 import { recordSessionOutput } from "./console/output.js";
 import { isPaused } from "./console/pause.js";
@@ -233,13 +235,14 @@ export function admissionFor(
   provider: string | readonly string[],
   paused?: () => boolean,
   restartingUntil?: () => Date | undefined,
-  updateHold?: (request: AdmissionRequest) => AdmissionDecision | undefined,
+  hold?: (request: AdmissionRequest) => AdmissionDecision | undefined,
 ): (request: AdmissionRequest) => AdmissionDecision {
   return (request) => {
     if (paused?.() === true) return { admitted: false, reason: "paused", retryAt: null };
     // D93: while the owner's Loomwright update hold is on, a start in a saved workspace or a Manager wake waits in the
     // queue (retried each minute) instead of starting, so the run reaches a quiet point for the update.
-    const held = updateHold?.(request);
+    // D223: a Manager wake also waits while the Mac is in a short background wake.
+    const held = hold?.(request);
     if (held !== undefined) return held;
     // D42 (23u): while an auth-switch restart checks for running sessions, nothing new is admitted, so no session can
     // start between that check and the stop. The event retries shortly after, on the restarted kernel.
@@ -255,6 +258,11 @@ export function admissionFor(
     }
     return { admitted: true };
   };
+}
+
+/** What holds a start in the queue before the budget is asked: the owner's update hold (D93), then the Mac's short background wake (D223). */
+export function startHold(store: Store, request: AdmissionRequest, now: Date, mac?: MacReaders): AdmissionDecision | undefined {
+  return updateHoldRefusal(store, request, now) ?? shortWakeRefusal(store, request, now, mac);
 }
 
 /** The two limits the budget applies, from a parsed `limits` (`delegation_depth` is not the budget's). */
@@ -578,7 +586,7 @@ export async function startKernel(options: KernelOptions = {}, deps: KernelDeps 
         // The console's session output log (a no-op until phase 5 item 03 fills it in).
         onOutput: (sessionId, message) => recordSessionOutput(store, sessionId, message),
         // The owner's pause refuses every start and resume first (it never stops a running session).
-        admission: admissionFor(budget, runAuthProvider === undefined ? authProvider.id : [authProvider.id, runAuthProvider.id], () => isPaused(store), () => restartingUntil, (request) => updateHoldRefusal(store, request, now())),
+        admission: admissionFor(budget, runAuthProvider === undefined ? authProvider.id : [authProvider.id, runAuthProvider.id], () => isPaused(store), () => restartingUntil, (request) => startHold(store, request, now())),
         // The owner's connector grants, read afresh at each start and resume; the manager fills `ToolPolicy.connectors` from them.
         connectorsFor: connectorsFor(dataDir),
         // The proxy tools a session lists join its policy's allowedTools (in memory only), through the same chain the factory below lists them by.

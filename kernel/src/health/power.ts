@@ -13,8 +13,8 @@ export interface PowerReading {
   /** Null: no battery, or unreadable. */
   readonly battery_percent: number | null;
   /**
-   * The system capability bits as macOS gives them: 15 on a Mac that is fully awake. What they read during a short
-   * background wake has not been recorded yet, so this is kept raw and nothing is decided from it.
+   * The system capability bits as macOS gives them (`kIOPMSystemCapability*`, `IOPM.h`): 15 on a Mac that is fully
+   * awake. Kept raw; `mac-state.ts` reads the graphics bit, and never alone (D223).
    */
   readonly capabilities: number | null;
 }
