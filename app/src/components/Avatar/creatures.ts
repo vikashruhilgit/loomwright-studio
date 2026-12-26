@@ -115,8 +115,29 @@ export const SHAPES: Readonly<Record<CreatureName, Creature>> = {
   },
 };
 
-/** The crown's anchor on the whale (avatar.js `SHAPES.whale.crown`). */
-export const WHALE_CROWN: readonly [number, number] = [16, 4];
+/** The looks the owner can give Wright (D216), the first one its own. Each wears the crown and the accent colour. */
+export const WRIGHT_LOOKS = ["whale", "spool", "jellyfish"] as const;
+export type WrightLook = (typeof WRIGHT_LOOKS)[number];
+
+/** A bobbin of thread, Wright's alone: no charter can name it. From docs/design/mockups/voice-mode.html (`SEA.spool`). */
+const SPOOL: Creature = {
+  parts: [
+    { tag: "path", cls: "fill", d: "M8 3h16v4H8zM8 25h16v4H8zM10 7h12c2 6 2 12 0 18H10c-2-6-2-12 0-18z" },
+    { tag: "path", cls: "st", d: "M8 3h16v4H8zM8 25h16v4H8zM10 7c-2 6-2 12 0 18M22 7c2 6 2 12 0 18" },
+    { tag: "path", cls: "ln", d: "M10 11h12M10 20h12M10 22.5h12" },
+    { tag: "circle", cls: "knot", cx: 13, cy: 15.5, r: 1.3 },
+    { tag: "circle", cls: "knot", cx: 19, cy: 15.5, r: 1.3 },
+  ],
+  // Left of the bobbin, so a slack thread hangs clear of it.
+  tail: [6.8, 17],
+};
+
+/** Each look's drawing, and where its crown sits. */
+export const WRIGHT_SHAPES: Readonly<Record<WrightLook, { readonly creature: Creature; readonly crown: readonly [number, number] }>> = {
+  whale: { creature: SHAPES.whale, crown: [16, 4] },
+  spool: { creature: SPOOL, crown: [16, -1] },
+  jellyfish: { creature: SHAPES.jellyfish, crown: [16, 2.5] },
+};
 
 /** The crew creatures in the design's order (avatar.js `SHAPE_ORDER`: every shape but the whale). */
 export const CREW_CREATURES: readonly CrewCreature[] = ["shark", "seahorse", "octopus", "turtle", "jellyfish", "fish", "crab"];
@@ -139,7 +160,7 @@ export function threadPaths([tx, ty]: readonly [number, number]): Readonly<Recor
   };
 }
 
-/** Wright's crown, built from the whale's crown anchor (avatar.js `crown`). */
+/** Wright's crown, built from the look's crown anchor (avatar.js `crown`). */
 export function crownPath([cx, cy]: readonly [number, number]): string {
   return `M${cx - 6.5} ${cy + 4.5}l1.5-5 3 3 2-4.5 2 4.5 3-3 1.5 5z`;
 }

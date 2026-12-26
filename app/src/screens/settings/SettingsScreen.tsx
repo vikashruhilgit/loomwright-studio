@@ -51,6 +51,7 @@ import {
   newestSettingsEventId,
   themeDescription,
 } from "./model";
+import { LookSection } from "./LookSection";
 import { Skeleton, Switch, WarnGlyph } from "./parts";
 import { TalkSection } from "./TalkSection";
 import { ThreadsSection } from "./ThreadsSection";
@@ -311,7 +312,10 @@ export function SettingsScreen({ api, registry = commandRegistry }: SettingsScre
           </ul>
         </section>
         </div>
-        <div hidden={!show("talk")}><TalkSection api={api} active={show("talk")} /></div>
+        <div hidden={!show("talk")}>
+          <TalkSection api={api} active={show("talk")} />
+          <LookSection api={api} />
+        </div>
         {/* Last, so its rows landing after the reads above move nothing already shown. */}
         <div hidden={!show("threads")}><ThreadsSection api={api} offline={offline} /></div>
         <div hidden={!show("workspaces")}><WorkspacesSection api={api} offline={offline} /></div>

@@ -51,7 +51,7 @@
 - the approval count
 - quick actions: Open, **Pause all**, **Kill switch**
 
-**Avatars** (*added in review*, D23): every crew member is a sea creature stitched from its own thread; Wright is the crowned whale. The loose thread end carries the kernel state (sways, sews, rises to you, hangs slack, ties a bow, is cut), so state is legible with motion off. Specified in the design system's Avatar component.
+**Avatars** (*added in review*, D23): every crew member is a sea creature stitched from its own thread; Wright is the crowned whale, or the look the owner picked for it (D216). The loose thread end carries the kernel state (sways, sews, rises to you, hangs slack, ties a bow, is cut), so state is legible with motion off. Specified in the design system's Avatar component.
 
 **Limits** (*added in review*, D24): tokens per day and sessions at once per agent; dollars only as estimates.
 

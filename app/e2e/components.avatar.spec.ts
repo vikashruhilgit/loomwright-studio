@@ -28,9 +28,10 @@ const CREATURES = join(APP_DIR, "src/components/Avatar/creatures.ts");
 const TOKENS = join(APP_DIR, "src/styles/tokens.css");
 
 const THEMES = ["light", "dark"] as const;
-const SECTIONS = ["states", "creatures", "sizes"] as const;
-// 12 in states (6 x Wright, 6 x Mason), 7 crew creatures, 6 sizes.
-const AVATAR_COUNT = 12 + 7 + 6;
+const SECTIONS = ["states", "creatures", "sizes", "looks"] as const;
+// 12 in states (6 x Wright, 6 x Mason), 7 crew creatures, 6 sizes, 3 looks x 6 states x 2 sizes.
+const AVATAR_COUNT = 12 + 7 + 6 + 36;
+const LOOKS_DIR = fileURLToPath(new URL("../../docs/design/evidence/wright-look/", import.meta.url));
 
 // The page mirrors preview.html's rows: states (Wright and Mason, 56px), the
 // crew creatures (idle, 44px, hues assigned in the design's order), and sizes
@@ -40,7 +41,7 @@ import { createRoot } from "react-dom/client";
 import ${JSON.stringify(TOKENS)};
 import "./gallery.css";
 import { AVATAR_STATES, Avatar, STATE_WORDS } from ${JSON.stringify(AVATAR)};
-import { CREW_CREATURES, CREW_HUES } from ${JSON.stringify(CREATURES)};
+import { CREW_CREATURES, CREW_HUES, WRIGHT_LOOKS } from ${JSON.stringify(CREATURES)};
 
 const wright = { id: "wright", name: "Wright", shape: "whale", hue: "accent" };
 const mason = { id: "mason", name: "Mason", shape: "shark", hue: "teal" };
@@ -83,6 +84,18 @@ function Gallery() {
             </Cell>
           ))}
         </div>
+      </section>
+      <section id="looks">
+        <h2>Wright's looks · 56px and 24px</h2>
+        {WRIGHT_LOOKS.map((look) => (
+          <div className="row" key={look}>
+            {[56, 24].flatMap((size) => AVATAR_STATES.map((state) => (
+              <Cell key={size + state} label={size === 56 ? look + " · " + STATE_WORDS[state] : ""}>
+                <Avatar agent={wright} look={look} state={state} size={size} />
+              </Cell>
+            )))}
+          </div>
+        ))}
       </section>
     </>
   );
@@ -212,10 +225,11 @@ test.describe.serial("Avatar component page", () => {
 
   test("captures states, creatures and sizes in light and dark", async () => {
     await mkdir(EVIDENCE_DIR, { recursive: true });
+    await mkdir(LOOKS_DIR, { recursive: true });
     for (const theme of THEMES) {
       await setTheme(theme);
       for (const section of SECTIONS) {
-        await page.locator(`#${section}`).screenshot({ path: join(EVIDENCE_DIR, `${section}-${theme}.png`) });
+        await page.locator(`#${section}`).screenshot({ path: join(section === "looks" ? LOOKS_DIR : EVIDENCE_DIR, `${section}-${theme}.png`) });
       }
     }
   });
