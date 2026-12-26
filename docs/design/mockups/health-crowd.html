@@ -247,15 +247,17 @@ button:focus-visible,summary:focus-visible,.fit:focus-visible{outline:2px solid 
 .w[data-w="760"] .gc>div:last-child{justify-self:stretch}
 .g{display:block;width:168px;overflow:visible}
 .g text{font-family:var(--font-sans);text-anchor:middle;fill:var(--ink-secondary);font-size:11px;font-variant-numeric:tabular-nums}
-.g .big{fill:var(--ink);font-weight:600;font-size:15px}.g[data-g=slim] .big{font-size:22px}.g[data-g=slim] .gb{font-size:16px}
+.g .big{fill:var(--ink);font-weight:600;font-size:26px;letter-spacing:-.02em}.g .un2{font-size:14px;letter-spacing:0}.g .of{font-size:12px}
+.g .tr{fill:none;stroke:var(--border)}.g .tk{stroke:var(--ink-tertiary);stroke-width:1.25}
 .g .face{fill:var(--ground);stroke:var(--hairline)}
 .g .z{fill:none}
 .g .nd{transition:transform var(--duration-slow) var(--ease-standard)}
 .g .nd path{fill:var(--ink)}.g .hub{fill:var(--ink)}
 .g[data-old] .nd path{fill:var(--surface);stroke:var(--ink-tertiary);stroke-width:1.25;stroke-dasharray:3 2}
 .g[data-old] .hub{fill:var(--ink-tertiary)}.g[data-old] .big{fill:var(--ink-tertiary)}
+.g[data-old] .tr,.g[data-none] .tr,.g[data-old] .tk,.g[data-none] .tk{opacity:.5}.g[data-none] .tr{stroke-dasharray:3 3}
 .g[data-old] .z,.g[data-none] .z{stroke:var(--border)!important;opacity:.45!important}
-.g[data-none] .z{stroke-dasharray:3 3}.g[data-none] .big{font-size:13px;fill:var(--ink-secondary)}
+.g[data-none] .z{stroke-dasharray:3 3}.g[data-none] .big{font-size:15px;letter-spacing:0;fill:var(--ink-secondary)}
 @media(prefers-reduced-motion:reduce){.g .nd{transition:none}}
 .old{color:var(--ink);font-weight:600}
 .sec{display:grid;gap:var(--space-2)}
@@ -316,7 +318,7 @@ summary{cursor:pointer;min-height:44px;display:flex;align-items:center;font-weig
 <section>
 <h2>Four choices for you</h2>
 <ol class="choices">
-<li><h3>Which gauge?</h3><p><strong>I suggest Classic,</strong> a speedometer with a needle and numbers around the dial. You can see how far the limits are.</p><p class="quiet">Or Slim: a half circle with a large number. It is calmer, but shows no limits on the dial.</p></li>
+<li><h3>Which gauge?</h3><p><strong>I suggest Classic,</strong> a speedometer with a needle and a round dial. The needle is easy to read at a glance.</p><p class="quiet">Or Slim: a half circle with a small pointer. It is lower and calmer. Both show the same numbers and limits.</p></li>
 <li><h3>May Studio stop a stuck process outside your saved projects?</h3><p><strong>I suggest yes,</strong> one process at a time, and only after you approve a card for it.</p><p class="quiet">Or no: Studio only shows it, and you quit it in Activity Monitor.</p></li>
 <li><h3>Show the Claude session's title?</h3><p><strong>I suggest yes.</strong> Claude Code keeps it in a file on this Mac. If that file changes or is missing, the line shows the folder.</p><p class="quiet">Or no: always show only the folder.</p></li>
 <li><h3>After how long does a process look stuck?</h3><p><strong>I suggest 10 minutes.</strong> You could change it in Settings, under This Mac.</p><p class="quiet">Or 30 minutes: fewer false alarms, but a later warning.</p></li>
@@ -339,13 +341,14 @@ summary{cursor:pointer;min-height:44px;display:flex;align-items:center;font-weig
 <section>
 <h2>What the gauges show</h2>
 <ul class="bul">
-<li><strong>CPU: how many tasks are running or waiting.</strong> The zones on this Mac start at 12, its number of cores, then at 24 and 36, where Loomwright slows and then holds new lanes. The words beside the gauge use the same limits, so the two always agree.</li>
-<li><strong>Memory: the system's own answer,</strong> which is fine, tight or nearly full. The needle has only those three positions. Loomwright uses the same answer to hold new lanes, and the amount in use doesn't decide it.</li>
+<li><strong>CPU: the load,</strong> which is how many tasks were running or waiting, averaged over the last minute. It is shown beside the number of cores, 12 on this Mac. It isn't a percentage, so it can go above 12. The dial marks 12, then 24 and 36, where Loomwright slows and then holds new lanes.</li>
+<li><strong>Memory: the GB used, out of the GB this Mac has.</strong> The needle follows that amount.</li>
+<li><strong>For memory, the system's answer decides, not the GB used.</strong> Loomwright holds new lanes by whether the system says fine, tight or nearly full. A Mac can use most of its memory and still be fine, so the memory dial has no coloured zones and no limit marks.</li>
 <li><strong>Above the end of the scale,</strong> the needle stops at the end and the number still tells the truth.</li>
-<li><strong>An old reading</strong> turns the dial grey, the needle becomes an outline and its age is shown. With no reading there is no needle, so it never looks like zero.</li>
-<li><strong>Colour never stands alone.</strong> The zones get thicker or have gaps between them, and the words say the same. A screen reader hears the number and the words.</li>
+<li><strong>An old reading</strong> turns the dial grey, the needle becomes an outline and its age is shown beside the number. With no reading there is no number and no needle, so it never looks like zero.</li>
+<li><strong>Colour never stands alone.</strong> The limits are written on the CPU dial, and the words say the same. A screen reader hears the number and the words.</li>
 </ul>
-<p class="txt">Disk and memory moved to disk get no gauge, because neither has limits here to draw. There is no history line either: the kernel keeps only the latest reading. Until now this page avoided colour as a judgement, so the gauges would change that rule. Their colours follow Loomwright's and the system's limits, never limits of Studio's own.</p>
+<p class="txt">Disk and memory moved to disk get no gauge, because neither has limits here to draw. There is no history line either: the kernel keeps only the latest reading. Until now this page avoided colour as a judgement, so the CPU gauge would change that rule. Its colours follow the number of cores and Loomwright's limits, never limits of Studio's own.</p>
 </section>
 
 <section>
@@ -375,8 +378,8 @@ summary{cursor:pointer;min-height:44px;display:flex;align-items:center;font-weig
 <section>
 <h2>Build plan, after your yes</h2>
 <ol class="build">
-<li><p><strong>The gauges,</strong> in the style you pick. They need nothing new from the kernel, so they can come first.</p></li>
-<li><p><strong>The reading.</strong> The kernel groups processes, finds who started them and measures each group.</p></li>
+<li><p><strong>The gauges,</strong> in the style you pick. The kernel already reads both numbers when Loomwright is installed, so they can come first.</p></li>
+<li><p><strong>The reading.</strong> The kernel groups processes, finds who started them and measures each group. It also reads the memory in use itself, so that gauge works without Loomwright.</p></li>
 <li><p><strong>The list.</strong> The new lines replace “Heaviest processes”.</p></li>
 <li><p><strong>The stuck line,</strong> with your number of minutes in Settings.</p></li>
 <li><p><strong>Kill on a stuck process,</strong> only if you say yes to it.</p></li>
@@ -386,10 +389,11 @@ summary{cursor:pointer;min-height:44px;display:flex;align-items:center;font-weig
 <ul class="bul">
 <li><strong>Gauge cost.</strong> They draw the reading the page already has, with no extra sampling. The needle turns once, for 0.24 seconds, when a new value arrives, and not at all with reduced motion. The CPU cost in the built app isn't measured yet.</li>
 <li><strong>What counts as old.</strong> The newest reading failed, the kernel can't be reached, or the numbers are more than 60 seconds old, which is the kernel's own longest wait between readings.</li>
-<li><strong>Without Loomwright's limits,</strong> the CPU gauge has two zones, split at the number of cores.</li>
+<li><strong>Without Loomwright,</strong> the CPU gauge has two zones, split at the number of cores. On a Mac the kernel doesn't read the memory in use by itself yet, so that gauge says “No reading” until step 2 adds it. The system's answer still shows.</li>
+<li><strong>What “used” means.</strong> It is all memory except what macOS reports as free or inactive. When I checked, that gave 15.6 GB here. Adding up app, wired and compressed memory, the parts Activity Monitor lists, gave 16.7 GB. Step 2 can switch to that sum. I haven't compared either with Activity Monitor side by side.</li>
 <li><strong>Cost of the list.</strong> The kernel already reads the whole process table for this page (about 0.02 seconds here). Groups come from that same read. Folders are looked up for at most 40 processes.</li>
 <li><strong>Busy Mac.</strong> Groups come from the kernel's own read, so they don't wait for Loomwright's slower one. Whether a slow, old reading also hid the 32 test runs that day isn't known.</li>
-<li><strong>Memory.</strong> The figure the page uses today differs from Activity Monitor's: 209 MB against 350 MB for one process here. The build would read the system's own figure with <code>top</code> (0.5 seconds of CPU), only while the page is open and at most every 30 seconds. I haven't compared <code>top</code> with Activity Monitor side by side.</li>
+<li><strong>Memory of each process.</strong> The figure the page uses today differs from the system's own: 209 MB against 350 MB for one process here. The build would read the system's figure with <code>top</code> (0.5 seconds of CPU), only while the page is open and at most every 30 seconds. I haven't compared <code>top</code> with Activity Monitor side by side.</li>
 <li><strong>Session titles.</strong> All 9 session files on this Mac had a title and matched a running process by its start time. The file isn't a documented part of Claude Code, so it can change.</li>
 <li><strong>Test runs</strong> are recognised by known tools such as Vitest, Jest, Playwright and pytest. Anything else is named by its program.</li>
 <li><strong>The live check</strong> will use a separate kernel and a few harmless fake processes, never a heavy load.</li>
@@ -411,15 +415,15 @@ const crowd=['32 test runs',32,S,'962%','7.1 GB','6 min',[['Started by',S+', whi
 const lane=['3 test runs',9,'Lane L6','74%','1.3 GB','4 min',[['Started by','Lane L6 of a Loomwright run'],['To stop them','Stop the lane from its page.']],[[5210,'31%','226 MB'],[5214,'24%','198 MB'],[5219,'19%','187 MB']],6];
 const BUSY=[['6 test runs',6,S,'214%','1.4 GB','3 min',[['Started by',S+', which is still open'],['Folder','~/Documents/shop/.claude/worktrees/flaky-tests'],['To stop them','Ask that session to stop its tests. Studio only shows them.']],[],0],lane,app('Browser',24,'31%','3.2 GB','6 h'),sess('22%','690 MB'),own,app('Mail',3,'2%','420 MB','6 h')];
 let A={
-quiet:{name:'Quiet',load:2.1,mp:0,mg:'11.2 GB',say:'Six lines and a total for the rest. Today the page shows 10 to 24 rows.',cpu:['Room to spare','About 10 of 12 cores are free. Steady for the last 15 minutes.'],mem:['11.2 GB of 24 GB used','The system says memory is fine.'],sw:'None',
+quiet:{name:'Quiet',load:2.1,mg:11.2,say:'Six lines and a total for the rest. Today the page shows 10 to 24 rows.',cpu:['Room to spare','About 10 of 12 cores are free. Steady for the last 15 minutes.'],mem:['The system says: fine','Loomwright goes by this answer, not by the GB used.'],sw:'None',
  rows:[app('Browser',24,'31%','3.2 GB','6 h'),sess('12%','640 MB'),own,app('Mail',3,'2%','420 MB','6 h'),app('Notes',2,'1%','210 MB','3 h'),app('Music',2,'1%','190 MB','1 h')],rest:[501,'19%','6.3 GB']},
-over:{name:'Overloaded',load:120,mp:1,mg:'22.6 GB',say:'The CPU needle is at the end of the scale, and the number says 120. The crowd is one line, at the top because it uses the most. It is open here to show what is inside.',cpu:['Overloaded: Loomwright is holding new lanes','About 108 tasks are waiting. Rising in the last few minutes.'],mem:['22.6 GB of 24 GB used','The system says memory is getting tight.'],sw:'6.4 GB',open:0,
+over:{name:'Overloaded',load:120,mg:22.6,say:'The CPU needle is at the end of the scale, and the number says 120. The crowd is one line, at the top because it uses the most. It is open here to show what is inside.',cpu:['Overloaded: Loomwright is holding new lanes','About 108 tasks are waiting. Rising in the last few minutes.'],mem:['The system says: getting tight','Loomwright goes by this answer, not by the GB used.'],sw:'6.4 GB',open:0,
  rows:[crowd,lane,app('Browser',24,'31%','3.2 GB','6 h'),sess('22%','690 MB'),own,app('Mail',3,'2%','420 MB','6 h')],rest:[506,'48%','6.4 GB']},
-stuck:{name:'One looks stuck',load:3.2,mp:0,mg:'12.0 GB',say:'The stuck process gets its own line above the list, with what the page is sure of and what it isn’t. The Kill button is there only if you allow it above.',cpu:['Room to spare','About 9 of 12 cores are free. Steady for the last 15 minutes.'],mem:['12.0 GB of 24 GB used','The system says memory is fine.'],sw:'None',stuck:1,
+stuck:{name:'One looks stuck',load:3.2,mg:12.0,say:'The stuck process gets its own line above the list, with what the page is sure of and what it isn’t. The Kill button is there only if you allow it above.',cpu:['Room to spare','About 9 of 12 cores are free. Steady for the last 15 minutes.'],mem:['The system says: fine','Loomwright goes by this answer, not by the GB used.'],sw:'None',stuck:1,
  rows:[['Test run',1,'Not known: it has ended','99%','212 MB','40 min',[['Command','node vitest'],['Process ID','2210'],['Folder','~/Documents/shop/.claude/worktrees/old-search'],['Started by','Not known. What started it has ended.']],[],0],app('Browser',24,'31%','3.2 GB','6 h'),sess('12%','640 MB'),own,app('Mail',3,'2%','420 MB','6 h')],rest:[505,'22%','6.7 GB']},
-old:{name:'Old reading',load:27,mp:0,mg:'15.8 GB',old:'4 min',say:'The newest reading failed, so the last good one stays, marked with its age. It can’t be mistaken for now.',cpu:['Was busy 4 minutes ago','Studio could not get a newer reading. It will try again.'],mem:['15.8 GB of 24 GB used','The system said memory was fine.'],sw:'1.1 GB',rows:BUSY,rest:[503,'41%','6.6 GB']},
-fail:{name:'No reading',load:null,mp:null,mg:null,say:'With no numbers there is no needle, so an empty gauge never looks like a quiet Mac.',cpu:['Not reported','The Mac gave no CPU load.'],mem:['24 GB of memory','The system did not say how tight memory is.'],sw:'Not reported',fail:1,rows:[]}};
-A={quiet:A.quiet,busy:{name:'Busy',load:27,mp:0,mg:'15.8 GB',say:'Between 24 and 36 the needle is in the busy zone, and the words say busy too.',cpu:['Busy: things will feel slower','About 15 tasks are waiting. Rising in the last few minutes.'],mem:['15.8 GB of 24 GB used','The system says memory is fine.'],sw:'1.1 GB',rows:BUSY,rest:[503,'41%','6.6 GB']},over:A.over,stuck:A.stuck,old:A.old,fail:A.fail};
+old:{name:'Old reading',load:27.4,mg:20.9,old:'4 min',say:'The newest reading failed, so the last good one stays, marked with its age. It can’t be mistaken for now.',cpu:['Was busy 4 minutes ago','Studio could not get a newer reading. It will try again.'],mem:['The system said: fine','Studio could not get a newer reading. It will try again.'],sw:'1.1 GB',rows:BUSY,rest:[503,'41%','11.7 GB']},
+fail:{name:'No reading',load:null,mg:null,say:'With no reading there is no number and no needle, so an empty gauge never looks like a quiet Mac.',cpu:['Not reported','The Mac gave no CPU load.'],mem:['Not reported','The Mac has 24 GB. It did not say how much is used, or how tight memory is.'],sw:'Not reported',fail:1,rows:[]}};
+A={quiet:A.quiet,busy:{name:'Busy',load:27.4,mg:20.9,say:'CPU is between its limits of 24 and 36, so the words say busy. Memory shows 20.9 of 24 GB, and the system still calls that fine.',cpu:['Busy: things will feel slower','About 15 tasks are waiting. Rising in the last few minutes.'],mem:['The system says: fine','Loomwright goes by this answer, not by the GB used.'],sw:'1.1 GB',rows:BUSY,rest:[503,'41%','11.7 GB']},over:A.over,stuck:A.stuck,old:A.old,fail:A.fail};
 let cur='over',gs='classic',was=[-120,-120],open=new Set([0]),all=false,about=false;
 const facts=f=>`<dl class="f">${f.map(([a,b])=>`<dt>${esc(a)}</dt><dd>${esc(b)}</dd>`).join('')}</dl>`;
 const li=([p,c,m],age)=>`<li><span>Test process</span><span class="m">${p}</span><span>${c}</span><span>${m}</span><span>${age}</span></li>`;
@@ -431,17 +435,17 @@ const stat=(l,v,d)=>`<div class="stat"><p class="lb">${l}</p><p class="v">${v}</
 // the gauges: angles in degrees from straight up; classic sweeps -120..120, slim -90..90
 const pt=(r,a,cy)=>{const t=a*Math.PI/180;return (84+r*Math.sin(t)).toFixed(1)+' '+(cy-r*Math.cos(t)).toFixed(1)};
 const arc=(r,a,b,cy)=>`M${pt(r,a,cy)}A${r} ${r} 0 ${b-a>180?1:0} 1 ${pt(r,b,cy)}`;
-const TOP=48,COL=['--ok','--ok','--attention','--danger'],M3=['--ok','--attention','--danger'];
-function gauge(k,a,i){const cl=gs==='classic',E=cl?120:90,cy=cl?80:78,cpu=k==='cpu',val=cpu?a.load:a.mp,none=val===null;
-const ed=cpu?[0,12,24,36,48]:[0,1,2,3],max=cpu?TOP:3,at=v=>-E+2*E*Math.min(v,max)/max,col=cpu?COL:M3;
-const to=none?-E:at(cpu?val:val+.5),z=none?-1:cpu?ed.findLastIndex((e,n)=>n<4&&val>=e):val;
-const num=none?'No reading':cpu?String(val<10?val:Math.round(val)):a.mg;
-const say=none?`${cpu?'CPU':'Memory'}: no reading`:`${a.old?'Reading from '+a.old+' ago. ':''}${cpu?`About ${Math.round(val)} tasks for 12 cores. ${a.cpu[0]}`:`${a.mem[0]}. ${a.mem[1]}`}`;
-const zs=col.map((c,n)=>{const w=cl?(cpu?4:5)+n*2:13;return `<path class="z" d="${arc(cl?56-w/2:66,at(ed[n])+(n?1.6:0),at(ed[n+1])-(n<col.length-1?1.6:0),cy)}" style="stroke:var(${c});stroke-width:${w};opacity:${cl||n===z?1:.38}"/>`}).join('');
-const lb=(t,a,q)=>{const [x,y]=pt(q,a,cy).split(' ');return `<text x="${x}" y="${+y+4}">${t}</text>`};
-const mk=!cl?'':cpu?ed.map(e=>lb(e,at(e),70)).join(''):['Fine','Tight','Full'].map((t,n)=>lb(t,at(n+.5),n===1?70:73)).join('');
-const nd=cl?`<path d="M81.2 80L83.3 37h1.4L86.8 80z"/>`:`<path d="M84 21L79.5 31h9z"/>`;
-return {to,html:`<svg class="g" data-g="${gs}" ${a.old?'data-old':''} ${none?'data-none':''} viewBox="0 0 168 ${cl?122:92}" ${none?'role="img"':`role="meter" aria-valuemin="0" aria-valuemax="${max}" aria-valuenow="${Math.min(cpu?val:val+.5,max)}" aria-valuetext="${esc(say)}"`} aria-label="${none?say:cpu?'CPU':'Memory'}">${cl?`<path class="face" d="${arc(59,-128,128,cy)}Z"/>`:''}${zs}${mk}${none?'':`<g class="nd" style="transform:rotate(${was[i]}deg);transform-origin:84px ${cy}px">${nd}</g>${cl?`<circle class="hub" cx="84" cy="80" r="5"/>`:''}`}<text class="big${cpu?'':' gb'}" x="84" y="${cl?(none?84:112):(none?74:82)}">${num}</text></svg>`}}
+const TOP=48,GB=24,COL=['--ok','--ok','--attention','--danger'];
+function gauge(k,a,i){const cl=gs==='classic',E=cl?120:90,cy=cl?80:84,cpu=k==='cpu',val=cpu?a.load:a.mg,none=val===null;
+const ed=cpu?[0,12,24,36,48]:[0,6,12,18,24],max=cpu?TOP:GB,at=v=>-E+2*E*Math.min(v,max)/max;
+const to=none?-E:at(val),z=none?-1:ed.findLastIndex((e,n)=>n<4&&val>=e),num=none?'':val<100?val.toFixed(1):String(Math.round(val));
+const say=none?`${cpu?'CPU':'Memory'}: no reading`:`${a.old?'Reading from '+a.old+' ago. ':''}${cpu?`${num} tasks for 12 cores. ${a.cpu[0]}`:`${num} GB of ${GB} GB used. ${a.mem[0]}`}`;
+// CPU has zones, because it has limits. Memory has one plain track: no limit is set on the amount.
+const zs=cpu?COL.map((c,n)=>{const w=cl?4+n*2:12;return `<path class="z" d="${arc(cl?56-w/2:58,at(ed[n])+(n?1.6:0),at(ed[n+1])-(n<3?1.6:0),cy)}" style="stroke:var(${c});stroke-width:${w};opacity:${cl||n===z?1:.38}"/>`}).join(''):`<path class="tr" d="${arc(cl?53:58,-E,E,cy)}" style="stroke-width:${cl?4:12}"/>`;
+const tk=cpu?'':ed.map(e=>`<path class="tk" d="M${pt(cl?48:52,at(e),cy)}L${pt(cl?56:64,at(e),cy)}"/>`).join('');
+const lb=e=>{const end=!cl&&(e===0||e===max),[x,y]=end?[e?142:26,cy+10]:pt(cl?70:75,at(e),cy).split(' ');return `<text x="${x}" y="${+y+4}">${e}</text>`};
+const nd=cl?`<path d="M81.2 80L83.3 37h1.4L86.8 80z"/>`:`<path d="M84 34L79.5 44h9z"/>`,y=cl?127:76;
+return {to,html:`<svg class="g" data-g="${gs}" ${a.old?'data-old':''} ${none?'data-none':''} viewBox="0 0 168 ${cl?147:115}" ${none?'role="img"':`role="meter" aria-valuemin="0" aria-valuemax="${max}" aria-valuenow="${Math.min(val,max)}" aria-valuetext="${esc(say)}"`} aria-label="${none?say:cpu?'CPU':'Memory'}">${cl?`<path class="face" d="${arc(59,-128,128,cy)}Z"/>`:''}${zs}${tk}${ed.map(lb).join('')}${none?'':`<g class="nd" style="transform:rotate(${was[i]}deg);transform-origin:84px ${cy}px">${nd}</g>${cl?`<circle class="hub" cx="84" cy="80" r="5"/>`:''}`}<text class="big" x="84" y="${none?(cl?84:76):y}">${none?'No reading':num+(cpu||!cl?'':'<tspan class="un2"> GB</tspan>')}</text>${none?'':`<text class="of" x="84" y="${cl?143:111}">${cpu?'tasks for 12 cores':cl?`of ${GB} GB used`:`GB used of ${GB}`}</text>`}</svg>`}}
 const gcard=(l,g,[v,d],a)=>`<div class="gc">${g.html}<div><p class="lb">${l}</p><p class="v">${v}</p><p class="d">${a.old?`<span class="old">Read ${a.old} ago.</span> `:''}${d}</p></div></div>`;
 const stuck=()=>`<div class="st"><p><span class="bd">Looks stuck</span><strong>A test run has kept one core busy for 40 minutes, and what started it has ended.</strong></p><button class="btn">Kill…</button><dl class="f"><dt>Sure</dt><dd>It used 39 minutes of CPU time in the 40 minutes since it started.</dd><dt>Not sure</dt><dd>Whether it is still doing something useful.</dd><dt>Folder</dt><dd>~/Documents/shop/.claude/worktrees/old-search</dd></dl></div>`;
 function draw(focus){const a=A[cur];
