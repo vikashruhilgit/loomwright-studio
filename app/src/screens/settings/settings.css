@@ -782,3 +782,45 @@
   width: 200px;
   accent-color: var(--accent);
 }
+
+/* Wright's look: one button per look, in one row where there is room. The chosen one is filled as well as edged. */
+.settings-look-hint {
+  margin: 0;
+}
+.settings-looks {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-2);
+}
+.settings-look {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-1);
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  cursor: pointer;
+}
+.settings-look[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  font-weight: 600;
+}
+.settings-look:disabled {
+  border-color: var(--hairline);
+  cursor: default;
+}
+.settings-look:disabled .settings-look-face {
+  opacity: 0.5;
+}
+.settings-look-face {
+  padding: var(--space-2);
+}
+.settings-look > .settings-cap {
+  font-weight: 400;
+}

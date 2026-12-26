@@ -7,8 +7,9 @@
 import { useEffect, useRef } from "react";
 import type { CSSProperties, ReactElement } from "react";
 import "./Avatar.css";
-import { CREW_CREATURES, CREW_HUES, SHAPES, WHALE_CROWN, crownPath, seedOf, threadPaths } from "./creatures";
-import type { CreatureName, CreaturePart, CrewCreature, CrewHue, ThreadName } from "./creatures";
+import { CREW_CREATURES, CREW_HUES, SHAPES, WRIGHT_SHAPES, crownPath, seedOf, threadPaths } from "./creatures";
+import type { CreaturePart, CrewCreature, CrewHue, ThreadName, WrightLook } from "./creatures";
+import { useWrightLook } from "./look";
 
 /** The six kernel states an avatar carries. */
 export type AvatarState = "idle" | "working" | "waiting" | "parked" | "done" | "danger";
@@ -56,7 +57,7 @@ const CREW_HUE_TOKENS: Readonly<Record<CrewHue, string>> = {
 export interface AvatarAgent {
   readonly id: string;
   readonly name: string;
-  /** A crew creature. Ignored for Wright (always the whale); unknown or `whale` falls back to `fish` for anyone else. */
+  /** A crew creature. Ignored for Wright (the owner's pick, `look.ts`); unknown or `whale` falls back to `fish` for anyone else. */
   readonly shape?: string;
   /**
    * A crew hue, canonically the kernel's `AgentRow.avatar_hue` as sent over the wire (`crew-teal`, `crew-berry`,
@@ -82,6 +83,8 @@ export interface AvatarProps {
    * states keep their motion wherever they are drawn: it says something is happening.
    */
   readonly live?: boolean;
+  /** Wright drawn in this look instead of the owner's pick: only for the picker's own previews. */
+  readonly look?: WrightLook;
 }
 
 /**
@@ -129,9 +132,8 @@ export function crewHueOf(hue: string | undefined): CrewHue | undefined {
   return isCrewHue(bare) ? bare : undefined;
 }
 
-/** Wright is the whale; any other agent is its crew creature, or the fish when the shape is unknown or the whale. */
-export function creatureFor(agent: AvatarAgent): CreatureName {
-  if (agent.id === WRIGHT_ID) return "whale";
+/** A crew member's creature, or the fish when the shape is unknown or the whale. Wright's comes from `look.ts`. */
+export function creatureFor(agent: AvatarAgent): CrewCreature {
   return isCrewCreature(agent.shape) ? agent.shape : "fish";
 }
 
@@ -181,7 +183,7 @@ function Part({ part }: { readonly part: CreaturePart }): ReactElement {
   }
 }
 
-export function Avatar({ agent, state, size, action, live }: AvatarProps): ReactElement {
+export function Avatar({ agent, state, size, action, live, look }: AvatarProps): ReactElement {
   const still = avatarIsStill(state, live);
   const ref = useRef<HTMLSpanElement>(null);
   // A still avatar runs no animation, so only a moving one is watched for leaving the viewport.
@@ -196,7 +198,9 @@ export function Avatar({ agent, state, size, action, live }: AvatarProps): React
     };
   }, [still]);
   const isWright = agent.id === WRIGHT_ID;
-  const creature = SHAPES[creatureFor(agent)];
+  const chosen = useWrightLook();
+  const wright = WRIGHT_SHAPES[look ?? chosen];
+  const creature = isWright ? wright.creature : SHAPES[creatureFor(agent)];
   const [tx, ty] = creature.tail;
   const threads = threadPaths(creature.tail);
   const label = avatarLabel(agent.name, state, action);
@@ -220,7 +224,7 @@ export function Avatar({ agent, state, size, action, live }: AvatarProps): React
             {creature.parts.map((part, index) => (
               <Part key={index} part={part} />
             ))}
-            {isWright ? <path className="crown" d={crownPath(WHALE_CROWN)} /> : null}
+            {isWright ? <path className="crown" d={crownPath(wright.crown)} /> : null}
           </svg>
           <span className="layer tail" style={{ transformOrigin: originOf(tx, ty) }}>
             <svg viewBox={VIEW_BOX}>

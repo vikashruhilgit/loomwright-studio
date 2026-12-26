@@ -5,7 +5,7 @@
 // through the bridge; a refusal shows the kernel's words as text and leaves
 // the card in place. Every kernel string is a React text child only.
 import { Fragment, useLayoutEffect, useRef, useState } from "react";
-import type { Approval, PlaybookListing, StudioBridge, Trigger } from "../../api/contract";
+import type { Approval, PlaybookListing, RoutePath, StudioBridge, Trigger } from "../../api/contract";
 import { Button } from "../../components/Button/Button";
 import { EventCard } from "../../components/EventCard/EventCard";
 import { POLICY_FIELDS, PolicyEditor, modePolicyRow, policyRows, provenance } from "../../components/PlaybookPolicy/PlaybookPolicy";
@@ -323,7 +323,7 @@ export function PlaybookCard({ api, playbookId, playbook, trigger, agent }: Play
   }
   const params = { id: playbook.id };
   const changes = playbookChanges(agent);
-  const run = (path: string, body?: unknown): void =>
+  const run = (path: RoutePath, body?: unknown): void =>
     act(path, async () => {
       // A disabled playbook has no actions row: the focused Turn off unmounts once the list says
       // disabled, which may be before this write answers. Armed only once the guard let the write

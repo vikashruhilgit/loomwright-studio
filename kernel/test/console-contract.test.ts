@@ -56,7 +56,7 @@ const ENTRY_LINE = /^\{ method: "([A-Z]+)", path: "([^"]+)", origin: "([a-z0-9-]
 
 /**
  * The `CONTRACT_ROUTES` entries in `text`, in order. Every non-blank line
- * between the declaration and its closing `]);` must be one entry: a line in
+ * between the declaration and its closing `]` must be one entry: a line in
  * any other shape (an entry split over lines, a comment, a spread) throws,
  * so a reformatted contract fails loudly instead of losing entries silently.
  */
@@ -64,8 +64,8 @@ function contractRoutes(text: string): ContractEntry[] {
   const open = text.indexOf("export const CONTRACT_ROUTES");
   if (open === -1) throw new Error("contract.ts has no `export const CONTRACT_ROUTES`");
   const start = text.indexOf("Object.freeze([", open);
-  const end = text.indexOf("]);", start);
-  if (start === -1 || end === -1) throw new Error("CONTRACT_ROUTES is not an `Object.freeze([ … ]);` list");
+  const end = text.indexOf("\n]", start);
+  if (start === -1 || end === -1) throw new Error("CONTRACT_ROUTES is not an `Object.freeze([ … ])` list");
   const body = text.slice(start + "Object.freeze([".length, end);
   const entries: ContractEntry[] = [];
   for (const raw of body.split("\n")) {
