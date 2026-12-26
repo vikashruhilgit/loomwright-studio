@@ -14,6 +14,7 @@ import { fileURLToPath } from "node:url";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AgentDetailResponse, ApiRequest, ApiResult, Approval, BrainMessage, EventFrame, RosterEntry, SessionSummary, StatusBody } from "../../api/contract";
+import { setWrightLook } from "../../components/Avatar/look";
 import { createCommandRegistry } from "../../commands/registry";
 import type { CommandRegistry } from "../../commands/registry";
 import { fakeBridge, ok } from "../../store/fake-bridge";
@@ -1211,6 +1212,21 @@ describe("New crew member", () => {
     const picker = await screen.findByRole("dialog", { name: "Shape" });
     expect(within(picker).getAllByRole("radio").map((r) => (r as HTMLInputElement).value)).toEqual(kernelShapes);
     expect(within(picker).getAllByRole("radio").some((r) => (r as HTMLInputElement).checked)).toBe(false);
+  });
+
+  it("the shape picker leaves out the look Wright wears, and says whose it is", async () => {
+    setWrightLook("jellyfish");
+    try {
+      await startTeam();
+      const form = await openNewForm();
+      fireEvent.click(within(form).getByTestId("team-pick-shape"));
+      const picker = await screen.findByRole("dialog", { name: "Shape" });
+      expect(within(picker).queryByRole("radio", { name: "jellyfish" })).toBeNull();
+      expect(within(picker).getAllByRole("radio")).toHaveLength(AVATAR_SHAPES.length - 1);
+      expect(within(picker).getByText(/The whale and the jellyfish are Wright's/)).toBeTruthy();
+    } finally {
+      act(() => void setWrightLook("whale"));
+    }
   });
 
   it("the hue picker offers exactly the kernel's AVATAR_HUES", async () => {

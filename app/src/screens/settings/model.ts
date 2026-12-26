@@ -68,6 +68,8 @@ export const SETTINGS_TEST_IDS = {
   talk: "settings-talk",
   talkLoading: "settings-talk-loading",
   talkNote: "settings-talk-note",
+  look: "settings-look",
+  lookNote: "settings-look-note",
   row: "settings-row",
   threads: "settings-threads",
   threadsLoading: "settings-threads-loading",
