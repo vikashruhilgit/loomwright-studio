@@ -63,6 +63,13 @@ export function useCardHelp(api: StudioBridge, approval: Approval | undefined): 
     setSeen(mark);
     if (asked) reload();
   }, [mark, seen, asked, reload]);
+  // The list and this card are read apart. This card can see a check end and the next one begin before the list says
+  // either, and then the list's word never changes. So whenever a newly read list and the help read last disagree on
+  // whether a check runs, the help is read again: once per change of either, never in a loop.
+  const checking = read.lastOk?.help == null ? undefined : read.lastOk.help.check.status === "running";
+  useEffect(() => {
+    if (approval?.help !== undefined && checking !== undefined && (approval.help === "checking") !== checking) reload();
+  }, [approval, checking, reload]);
 
   const latest = asked ? (read.lastOk?.help ?? undefined) : undefined;
   const mine = posted?.id === id ? posted?.help : undefined;

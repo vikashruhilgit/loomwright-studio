@@ -263,6 +263,8 @@ export const CONTRACT_ROUTES = Object.freeze([
   { method: "POST", path: "/connectors/mcp/:kind/connect", origin: "p8-item-06" },
   { method: "POST", path: "/connectors/mcp/:kind/connect/cancel", origin: "p8-item-06" },
   { method: "POST", path: "/connectors/mcp/:kind/disconnect", origin: "p8-item-06" },
+  { method: "GET", path: "/connectors/mcp/:kind/setup", origin: "p8-item-06" },
+  { method: "POST", path: "/connectors/mcp/:kind/setup/remove", origin: "p8-item-06" },
   { method: "GET", path: "/repos/policy", origin: "p8-item-08" },
   { method: "POST", path: "/repos/policy/:owner/:repo/detect", origin: "p8-item-08" },
   { method: "POST", path: "/repos/policy/:owner/:repo", origin: "p8-item-08" },
@@ -1449,6 +1451,19 @@ export interface HeartbeatFrame {
   readonly latest_id: number;
 }
 
+/**
+ * A piece of a reply an agent is writing now, for the message row `message_id`. `from` is how many characters of it came
+ * before; 0 starts the text again. It has no event id, is never stored and is never replayed: the row's `reply_text` is
+ * the reply. Untrusted text.
+ */
+export interface ReplyTextFrame {
+  readonly type: "reply_text";
+  readonly message_id: number;
+  readonly agent: string;
+  readonly from: number;
+  readonly text: string;
+}
+
 /** The client's first (and only) frame: every event with id > `after` (0 for all), oldest first, then each new one. */
 export interface SubscribeFrame {
   readonly type: "subscribe";
@@ -1456,7 +1471,7 @@ export interface SubscribeFrame {
 }
 
 /** What the kernel sends on the feed. */
-export type FeedServerFrame = EventFrame | TruncatedEventFrame | HeartbeatFrame;
+export type FeedServerFrame = EventFrame | TruncatedEventFrame | HeartbeatFrame | ReplyTextFrame;
 
 /** What the app sends on the feed. */
 export type FeedClientFrame = SubscribeFrame;
@@ -2547,8 +2562,24 @@ export interface McpOwnerClient {
   readonly client_secret: string;
 }
 
-/** A connect's body: the owner's client when it was just typed, and the ids of further permissions to ask for (D220, `McpConnection.can_ask`). */
-export type McpConnectBody = Partial<McpOwnerClient> & { readonly permissions?: readonly string[] };
+/**
+ * A connect's body: the owner's client when it was just typed, the account they say it is for (D226: kept with the client, and
+ * a first sign-in as another one is `account_not_expected`), and the ids of further permissions to ask for (D220, `McpConnection.can_ask`).
+ */
+export type McpConnectBody = Partial<McpOwnerClient> & { readonly account_address?: string; readonly permissions?: readonly string[] };
+
+/** A setup the owner has not finished (D226): the kernel keeps their client, and no sign-in was made with it. */
+export interface McpSetup {
+  /** The account the owner typed; `null` for a client kept before Studio asked. Untrusted text. */
+  readonly account_address: string | null;
+  /** The other account the last sign-in was made with, until the kernel restarts; `null` when there was none. Untrusted text. */
+  readonly signed_in_as: string | null;
+}
+
+/** `GET /connectors/mcp/:kind/setup`, and what `POST …/setup/remove` answers (`setup: null`; 409 `setup_in_use` once signed in). */
+export interface McpSetupResponse {
+  readonly setup: McpSetup | null;
+}
 
 /**
  * `POST /connectors/mcp/:kind/connect` (item 06): opens the one setup window (like the
@@ -2782,6 +2813,8 @@ export interface ContractRouteMap {
   "POST /connectors/mcp/:kind/connect": Route<NoQuery, McpConnectBody | undefined, McpConnectResponse>;
   "POST /connectors/mcp/:kind/connect/cancel": Route<NoQuery, undefined, GitHubAppSetupCancelResponse>;
   "POST /connectors/mcp/:kind/disconnect": Route<NoQuery, undefined, ConnectorChangeResponse>;
+  "GET /connectors/mcp/:kind/setup": Route<NoQuery, undefined, McpSetupResponse>;
+  "POST /connectors/mcp/:kind/setup/remove": Route<NoQuery, undefined, McpSetupResponse>;
   "GET /repos/policy": Route<NoQuery, undefined, RepoPoliciesResponse>;
   "POST /repos/policy/:owner/:repo/detect": Route<NoQuery, undefined, RepoPolicy>;
   "POST /repos/policy/:owner/:repo": Route<NoQuery, RepoPolicySetBody, RepoPolicy>;

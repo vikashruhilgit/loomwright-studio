@@ -1,0 +1,45 @@
+// What System health costs in CPU, in the built app against the fixture kernel. Copy to app/e2e/cpu-measure.spec.ts,
+// then: npm run build && npx playwright test e2e/cpu-measure.spec.ts --workers=1
+// CPU time is Electron's own cumulative figure for every process of the app (main, page, GPU, helpers).
+import { expect, test } from "@playwright/test";
+import { launchApp } from "./electron-harness";
+import { cannedStatus, startFixtureKernel } from "./fixture-kernel";
+
+test("cpu", async () => {
+  test.setTimeout(170_000);
+  let one = 5;
+  let step = 0;
+  let served = 0;
+  const reading = () => ({
+    schema_version: 1, at: new Date(Date.UTC(2026, 11, 26, 12, 0, step === 0 ? 0 : served)).toISOString(), source: "loomwright", fallback_reason: null,
+    loomwright: { status: "ok", version: "19.2.0", machine_health: true, hold: false, message: null },
+    load: { one, five: 20, fifteen: 14 }, cpus: 12,
+    memory: { total_mb: 24576, free_mb: 336, available_mb: 3000 + Math.round(one * 200), compressed_mb: 4201, pressure: "normal", swap_used_mb: 0, swap_total_mb: 0 },
+    disks: [{ mount: "/", holds: ["home"], free_mb: 41984, total_mb: 471482 }], processes: [], processes_note: null,
+    admission: { state: "ok", reason: null, busy_at: 24, overloaded_at: 36 }, warnings: [],
+  });
+  const kernel = await startFixtureKernel({ routes: { "GET /status": { status: 200, body: cannedStatus() }, "GET /health": () => {
+    served += 1;
+    if (step !== 0) one = one === 5 ? 40 : 5;
+    return { status: 200, body: { health: reading(), freshness: { age_s: 0, refreshing: false, note: null } } };
+  } } as never });
+  const app = await launchApp(kernel.env);
+  const page = await app.firstWindow();
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().forEach((w) => w.webContents.setBackgroundThrottling(false)));
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.getByRole("button", { name: "System health" }).click();
+  await expect(page.getByTestId("health-load")).toBeVisible();
+  const cpu = () => app.evaluate(({ app: a }) => a.getAppMetrics().reduce((sum, m) => sum + (m.cpu.cumulativeCPUUsage ?? NaN), 0));
+  const spend = async (work: () => Promise<void>) => { const [c, t] = [await cpu(), Date.now()]; await work(); return { cpu_s: (await cpu()) - c, wall_s: (Date.now() - t) / 1000 }; };
+  const arrivals = (n: number) => async () => { for (let i = 0; i < n; i++) { await page.getByTestId("health-refresh").click(); await page.waitForTimeout(600); } };
+  await page.waitForTimeout(6_000);
+  const idle = await spend(() => page.waitForTimeout(30_000));
+  const same = await spend(arrivals(40));
+  step = 1;
+  const moving = await spend(arrivals(40));
+  const frames = await page.evaluate(() => new Promise<number>((done) => { let n = 0; const end = performance.now() + 1000; const f = () => { n += 1; if (performance.now() < end) requestAnimationFrame(f); else done(n); }; requestAnimationFrame(f); }));
+  const running = await page.evaluate(() => document.getAnimations().filter((a) => a.playState === "running").length);
+  console.log("CPU", JSON.stringify({ idle_pct: (idle.cpu_s / idle.wall_s) * 100, same_ms_each: (same.cpu_s / 40) * 1000, moving_ms_each: (moving.cpu_s / 40) * 1000, frames, running }));
+  await app.close();
+  await kernel.close();
+});

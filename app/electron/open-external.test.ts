@@ -237,9 +237,9 @@ describe("a kernel-answered address", () => {
     expect(isAllowedExternal(clickup, PORT, state, NOW)).toBe(true);
   });
 
-  it("drops that kind's address on its disconnect", () => {
+  it.each(["disconnect", "setup/remove"])("drops that kind's address on its %s", (end) => {
     let state = remember(NO_KERNEL_URLS, connect("jira", AUTHORIZE));
-    state = remember(state, { request: { method: "POST", path: "/connectors/mcp/:kind/disconnect", params: { kind: "jira" } }, result: { ok: true, status: 200, body: {} } });
+    state = remember(state, { request: { method: "POST", path: `/connectors/mcp/:kind/${end}`, params: { kind: "jira" } }, result: { ok: true, status: 200, body: {} } });
     expect(isAllowedExternal(AUTHORIZE, PORT, state, NOW)).toBe(false);
   });
 

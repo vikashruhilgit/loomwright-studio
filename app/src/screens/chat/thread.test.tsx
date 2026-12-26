@@ -1564,3 +1564,40 @@ describe("the charter card's Ask or change: Go to the reply, then Wright answere
     await waitFor(() => expect(calls).toHaveLength(2));
   });
 });
+
+describe("an answer as it is written (D216)", () => {
+  const piece = (from: number, text: string) => ({ type: "reply_text", message_id: 1, agent: "wright", from, text }) as const;
+
+  it("grows in Wright's bubble under the message, then the finished reply takes its place", async () => {
+    const row = message(1, { status: "running", text: "How many lanes?" });
+    const k = kit({ threads: { wright: thread([row]) } });
+    const view = await renderChat(k);
+    await screen.findByText("How many lanes?");
+    expect(view.container.querySelector('.chat-bubble[data-from="wright"]'), "nothing before the first words").toBeNull();
+    await act(async () => k.fake.emit(piece(0, "Three ")));
+    await act(async () => k.fake.emit(piece(6, `lanes. ${XSS_IMG}`)));
+    const bubble = screen.getByRole("article", { name: "Wright, streaming" });
+    expect(bubble.textContent).toContain(`Three lanes. ${XSS_IMG}`);
+    expect(view.container.querySelector("img")).toBeNull();
+    expect(within(bubble).getByTestId("chat-bubble-caret")).toBeTruthy();
+    expect(screen.getByText("Wright is working on it")).toBeTruthy();
+
+    k.state.threads.wright = thread([{ ...row, status: "replied", reply_text: "Three lanes." }]);
+    await done(k);
+    await waitFor(() => expect(screen.queryByText("Wright is working on it")).toBeNull());
+    expect(view.container.querySelectorAll('.chat-bubble[data-from="wright"]')).toHaveLength(1);
+    expect(screen.queryByTestId("chat-bubble-caret")).toBeNull();
+  });
+
+  it("a message that failed shows why, not the unfinished words", async () => {
+    const row = message(1, { status: "running", text: "How many lanes?" });
+    const k = kit({ threads: { wright: thread([row]) } });
+    await renderChat(k);
+    await screen.findByText("How many lanes?");
+    await act(async () => k.fake.emit(piece(0, "Thr")));
+    k.state.threads.wright = thread([{ ...row, status: "failed", detail: "session_stopped" }]);
+    await done(k);
+    expect(await screen.findByText("session_stopped")).toBeTruthy();
+    expect(screen.queryByText("Thr")).toBeNull();
+  });
+});

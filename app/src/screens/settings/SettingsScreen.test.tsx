@@ -18,6 +18,7 @@ import { SETUP_STEPS } from "../../shell/KernelStates";
 import { fakeBridge, ok } from "../../store/fake-bridge";
 import type { FakeBridge } from "../../store/fake-bridge";
 import { liveStoreFor } from "../../store/react";
+import { actUntil } from "../../test-support/act-until";
 import { SETTINGS_OWNER } from "./commands";
 import { SETTINGS_TEST_IDS as IDS } from "./model";
 import { SettingsScreen } from "./SettingsScreen";
@@ -612,12 +613,10 @@ describe("the kernel unreachable", () => {
     kernel.settings = () => ok(settingsBody({ dataDir: "/moved" }));
     emit(kernel, "loomwright_contract_changed");
     // The feed comes back (the store retries after its backoff and a frame proves it open): the band's reach clears, the subtitle with it, and Reveal works again.
-    await waitFor(
-      () => {
-        act(() => kernel.fake.emit({ type: "heartbeat", latest_id: 0 }));
-        expect(button(IDS.reveal).disabled).toBe(false);
-      },
-      { timeout: 5000 },
+    await actUntil(
+      () => act(() => kernel.fake.emit({ type: "heartbeat", latest_id: 0 })),
+      () => expect(button(IDS.reveal).disabled).toBe(false),
+      5_000,
     );
     expect(text(IDS.dataDir)).toContain("/moved");
     expect(subtitle()).toBe("");

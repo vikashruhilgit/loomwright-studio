@@ -1220,25 +1220,30 @@ describe("the three owner routes (AC1, AC6, AC7, AC11)", () => {
         throw new Error("leak");
       },
       disconnect: () => Promise.reject(new Error("leak")),
+      setup: () => {
+        throw new Error("leak");
+      },
+      removeSetup: () => Promise.reject(new Error("leak")),
       refreshDue: () => Promise.resolve(),
       oauth: createMcpConnector().oauth,
     };
-    const [connect, cancel, disconnect] = mcpRoutes(throwing);
-    for (const [route, params] of [[connect, { kind: "jira" }], [cancel, { kind: "jira" }], [disconnect, { kind: "jira" }]] as const) {
-      const res = await route?.handler({ params, query: {}, body: undefined, store: env.store, now: env.now });
+    for (const route of mcpRoutes(throwing)) {
+      const res = await route.handler({ params: { kind: "jira" }, query: {}, body: undefined, store: env.store, now: env.now });
       expect(res).toEqual({ status: 500, body: { error: "connector_failed", message: "the connector could not answer" } });
     }
   });
 });
 
 describe("the mcp part", () => {
-  it("is filled: the three POST routes and the renewal as due work, no tool, subcommand or handler of its own", () => {
+  it("is filled: its five routes and the renewal as due work, no tool, subcommand or handler of its own", () => {
     expect(mcpPart.name).toBe("mcp");
     expect(Object.isFrozen(mcpPart)).toBe(true);
     expect(mcpPart.routes.map((r) => `${r.method} ${r.path}`)).toEqual([
       "POST /connectors/mcp/:kind/connect",
       "POST /connectors/mcp/:kind/connect/cancel",
       "POST /connectors/mcp/:kind/disconnect",
+      "GET /connectors/mcp/:kind/setup",
+      "POST /connectors/mcp/:kind/setup/remove",
     ]);
     expect(mcpPart.routes.some((r) => r.unauthenticated === true)).toBe(false);
     expect(mcpPart.tools).toEqual([]);

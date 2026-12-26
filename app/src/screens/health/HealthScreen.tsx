@@ -3,7 +3,7 @@
 // pause, and the heaviest processes, each with its owner.
 //
 // The page reads; its actions live in `./HealthActions.tsx`, each asking the kernel, never acting itself. `GET /health` is read on mount and every `PAGE_POLL_MS`, one read at a time; the last good reading stays on
-// screen through a failed read, marked with what failed, and is stamped with its age while the kernel takes a newer one. No threshold ships (invariant 1): the cards use words, never a warning colour. A
+// screen through a failed read, marked with what failed, and is stamped with its age while the kernel takes a newer one. No threshold ships (invariant 1): the CPU dial's zones are the core count and Loomwright's own limits (D227). A
 // process the kernel marks a leftover (a saved checkout's, worktree's or lane's, with no live session on its parent
 // chain) is labelled so with the kernel's reason; everything else is report-only. Every string from the kernel is a
 // React text child, never markup.
@@ -11,6 +11,8 @@ import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from 
 import type { ApiResult, HealthFreshness, HealthHoldRun, HealthKillRecord, HealthProcess, HealthReading, HealthResponse, StudioBridge } from "../../api/contract";
 import { DISK_HASH, DISK_TEST_IDS } from "./disk-model";
 import { HoldControls, KillControl, Optimise, RecentKills } from "./HealthActions";
+import { Gauge } from "./Gauge";
+import { cpuGauge, memoryGauge, oldAge } from "./gauge-model";
 import { Badge } from "../../components/Badge/Badge";
 import { Button } from "../../components/Button/Button";
 import { ClippedValue } from "../../components/CopyValue/CopyValue";
@@ -52,6 +54,8 @@ interface Read {
   readonly holds: readonly HealthHoldRun[];
   readonly problem: Problem | undefined;
   readonly busy: boolean;
+  /** When the shown reading arrived (`Date.now()`, which counts time asleep), so its age still grows while the kernel can't be reached. */
+  readonly readAt: number;
 }
 
 function problemOf(result: ApiResult<HealthResponse> | undefined): Problem | undefined {
@@ -69,7 +73,7 @@ function problemOf(result: ApiResult<HealthResponse> | undefined): Problem | und
  * was ever shown: the 2026-12-11 hang.) A refresh asked for during a read runs once that read is back.
  */
 export function useHealthRead(api: StudioBridge, pollMs: number = PAGE_POLL_MS): Read & { readonly refetch: () => void } {
-  const [read, setRead] = useState<Read>({ reading: undefined, freshness: undefined, kills: [], holds: [], problem: undefined, busy: true });
+  const [read, setRead] = useState<Read>({ reading: undefined, freshness: undefined, kills: [], holds: [], problem: undefined, busy: true, readAt: 0 });
   const inFlight = useRef(false);
   const again = useRef(false);
   const alive = useRef(true);
@@ -98,6 +102,7 @@ export function useHealthRead(api: StudioBridge, pollMs: number = PAGE_POLL_MS):
         holds: body === undefined ? r.holds : Array.isArray(body.holds) ? body.holds : [],
         problem: ok === undefined ? problemOf(result) : undefined,
         busy: false,
+        readAt: ok === undefined ? r.readAt : Date.now(),
       }));
       if (again.current) {
         again.current = false;
@@ -172,44 +177,68 @@ function Stat({ label, value, about, testId, children }: { readonly label: strin
   );
 }
 
-/** How busy the CPU is, in words (D70: words, never a colour), with the raw load numbers behind About. */
-function CpuStat({ reading }: { readonly reading: HealthReading }) {
-  const view = cpuView(reading);
+/** One dial with its words beside it (D227): the label with About, the answer, then the quiet lines. */
+function DialCard({ label, value, about, testId, dial, children }: { readonly label: string; readonly value: string; readonly about: { readonly key: string; readonly testId: string; readonly lines: readonly string[] }; readonly testId: string; readonly dial: ReactNode; readonly children?: ReactNode }) {
+  const [open, setOpen] = useKept(about.key, false);
+  const aboutId = useId();
   return (
-    <Stat testId={IDS.load} label="CPU" value={view.value} about={{ key: "health:cpu-about", testId: IDS.loadAbout, lines: view.about }}>
+    <div className="health-stat health-dial" data-testid={testId}>
+      {dial}
+      <div className="health-dial-words">
+        <div className="health-stat-head">
+          <p className="health-label">{label}</p>
+          <AboutToggle open={open} controls={aboutId} onToggle={() => setOpen((o) => !o)} testId={about.testId} />
+        </div>
+        <p className="health-dial-value">{value}</p>
+        {children}
+      </div>
+      <div id={aboutId} className="health-stat-about" hidden={!open}>
+        {about.lines.map((line) => (
+          <p key={line} className="health-text">
+            {line}
+          </p>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/** Beside an old reading's grey dial: its age, and that a newer one is not here yet. */
+function OldLine({ old }: { readonly old: string }) {
+  return (
+    <p className="health-detail">
+      <strong className="health-old">{`Read ${old} ago.`}</strong> Studio has no newer reading yet. It will try again.
+    </p>
+  );
+}
+
+/** How busy the CPU is: the one-minute load on a dial whose limits are Loomwright's, and what that means in words. */
+function CpuStat({ reading, old }: { readonly reading: HealthReading; readonly old: string | null }) {
+  const view = cpuView(reading, old);
+  return (
+    <DialCard testId={IDS.load} label="CPU" value={view.value} about={{ key: "health:cpu-about", testId: IDS.loadAbout, lines: view.about }} dial={<Gauge gauge={cpuGauge(reading)} words={view.value} old={old} testId={IDS.loadGauge} />}>
+      {old === null ? null : <OldLine old={old} />}
       {view.detail === null ? null : <p className="health-detail">{view.detail}</p>}
       {view.lanes === null ? null : (
         <p className="health-detail" data-testid={IDS.loadLanes}>
           {view.lanes}
         </p>
       )}
-    </Stat>
+    </DialCard>
   );
 }
 
-/** Used of total, a plain-ink bar (D70: no colour judgement until the owner's rule exists), and the system's own word on
- *  it; the pressure level and the compressed figure are behind About. */
-function MemoryStat({ reading }: { readonly reading: HealthReading }) {
-  const view = memoryView(reading);
-  const total = reading.memory.total_mb;
+/** GB used of the GB installed on a dial without zones, beside the system's own answer, which is what decides. */
+function MemoryStat({ reading, old }: { readonly reading: HealthReading; readonly old: string | null }) {
+  const view = memoryView(reading, old);
   return (
-    <Stat testId={IDS.memory} label="Memory" value={view.value} about={{ key: "health:memory-about", testId: IDS.memoryAbout, lines: view.about }}>
-      {view.used_mb === null || total <= 0 ? null : (
-        <div
-          className="health-bar"
-          role="meter"
-          aria-label="Memory used"
-          aria-valuemin={0}
-          aria-valuemax={total}
-          aria-valuenow={view.used_mb}
-          aria-valuetext={view.value}
-          data-testid={IDS.memoryBar}
-        >
-          <span className="health-bar-fill" style={{ width: `${Math.round((view.used_mb / total) * 1000) / 10}%` }} />
-        </div>
-      )}
-      <p className="health-detail">{view.detail}</p>
-    </Stat>
+    <DialCard testId={IDS.memory} label="Memory" value={view.value} about={{ key: "health:memory-about", testId: IDS.memoryAbout, lines: view.about }} dial={<Gauge gauge={memoryGauge(reading, view.used_mb)} words={view.value} old={old} testId={IDS.memoryGauge} />}>
+      {old === null ? null : <OldLine old={old} />}
+      {view.detail === null ? null : <p className="health-detail">{view.detail}</p>}
+      <p className="health-detail" data-testid={IDS.memoryMeans}>
+        {view.means}
+      </p>
+    </DialCard>
   );
 }
 
@@ -280,7 +309,7 @@ function DiskStat({ reading, home }: { readonly reading: HealthReading; readonly
   );
 }
 
-function Machine({ reading, home }: { readonly reading: HealthReading; readonly home: string | undefined }) {
+function Machine({ reading, home, old }: { readonly reading: HealthReading; readonly home: string | undefined; readonly old: string | null }) {
   const warnings = reading.warnings;
   const swap = swapView(reading);
   return (
@@ -295,12 +324,14 @@ function Machine({ reading, home }: { readonly reading: HealthReading; readonly 
         </ul>
       )}
       <div className="health-stats">
-        <CpuStat reading={reading} />
-        <MemoryStat reading={reading} />
-        <Stat testId={IDS.swap} label="Memory moved to disk" value={swap.value}>
-          {swap.detail === null ? null : <p className="health-detail">{swap.detail}</p>}
-        </Stat>
-        <DiskStat reading={reading} home={home} />
+        <CpuStat reading={reading} old={old} />
+        <MemoryStat reading={reading} old={old} />
+        <div className="health-stack">
+          <Stat testId={IDS.swap} label="Memory moved to disk" value={swap.value}>
+            {swap.detail === null ? null : <p className="health-detail">{swap.detail}</p>}
+          </Stat>
+          <DiskStat reading={reading} home={home} />
+        </div>
       </div>
     </section>
   );
@@ -443,7 +474,7 @@ export interface HealthScreenProps {
 }
 
 export function HealthScreen({ api, pollMs }: HealthScreenProps) {
-  const { reading, freshness, kills, holds, problem, busy, refetch } = useHealthRead(api, pollMs);
+  const { reading, freshness, kills, holds, problem, busy, readAt, refetch } = useHealthRead(api, pollMs);
   const home = useHomeDir(api);
   return (
     <div className="health" data-testid={IDS.screen}>
@@ -460,7 +491,7 @@ export function HealthScreen({ api, pollMs }: HealthScreenProps) {
       {reading === undefined && busy && problem === undefined ? <LargeLoader text="Reading the machine…" testId="health-loading" onRetry={refetch} /> : null}
       {reading === undefined ? null : (
         <div className="health-body">
-          <Machine reading={reading} home={home} />
+          <Machine reading={reading} home={home} old={oldAge(freshness, problem !== undefined, problem === undefined ? 0 : (Date.now() - readAt) / 1000)} />
           <PauseAndHold api={api} reading={reading} holds={holds} home={home} onDone={refetch} />
           <Processes api={api} reading={reading} home={home} onAsked={refetch} />
           <RecentKills kills={kills} />

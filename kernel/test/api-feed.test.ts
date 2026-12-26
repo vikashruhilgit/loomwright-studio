@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WebSocket } from "ws";
 import { hasLiveClient } from "../src/api/live-clients.js";
+import { endLiveReply, writeLiveReply } from "../src/api/live-replies.js";
 import { startApiServer } from "../src/api/index.js";
 import type { ApiServer, ApiServerOptions } from "../src/api/index.js";
 import {
@@ -734,5 +735,46 @@ describe("the kill switch and stopping (AC6)", () => {
     expect(await late.closed).toEqual({ code: 1001, reason: "feed stopped" });
     await sleep(600);
     expect(intervals.live()).toEqual([]);
+  });
+});
+
+describe("a reply being written (D216)", () => {
+  const pieces = (conn: Conn): Frame[] => conn.frames.filter((f) => f.type === "reply_text");
+  /** What a window holds after these frames: `from` 0 starts again, any other must follow what is held. */
+  const held = (conn: Conn): string => pieces(conn).reduce((text, f) => {
+    expect([0, text.length]).toContain(f.from);
+    return (f.from === 0 ? "" : text) + String(f.text);
+  }, "");
+
+  it("goes to every window in pieces, whole to one that joins late, started again on a fresh block; nothing is stored", async () => {
+    const server = await serve();
+    const before = await get(server, "/events");
+    const a = await subscribed(server, 0);
+    await until(() => expect(hasLiveClient(store)).toBe(true));
+    writeLiveReply(store, 9, "wright", "Let me ", true);
+    writeLiveReply(store, 9, "wright", "look 🐳.", false);
+    await until(() => expect(held(a)).toBe("Let me look 🐳."));
+    expect(Object.keys(pieces(a)[0] ?? {}).sort()).toEqual(contractKeys("ReplyTextFrame").sort());
+    const b = await subscribed(server, 0);
+    await until(() => expect(held(b)).toBe("Let me look 🐳."));
+    const sent = pieces(a).length;
+    writeLiveReply(store, 9, "wright", " Still looking.", false);
+    await until(() => expect(held(a)).toBe("Let me look 🐳. Still looking."));
+    expect(pieces(a).slice(sent).every((f) => f.from !== 0)).toBe(true);
+    writeLiveReply(store, 9, "wright", "Three lanes.", true);
+    await until(() => expect([held(a), held(b)]).toEqual(["Three lanes.", "Three lanes."]));
+    endLiveReply(store, 9);
+    const c = await subscribed(server, 0);
+    await sleep(200);
+    expect(pieces(c)).toEqual([]);
+    expect(await get(server, "/events")).toEqual(before);
+  });
+
+  it("a client that has not subscribed is sent none", async () => {
+    const server = await serve();
+    const conn = await open(server);
+    writeLiveReply(store, 9, "wright", "Hi", true);
+    await sleep(200);
+    expect(conn.frames).toEqual([]);
   });
 });

@@ -183,10 +183,10 @@ test("System health: the Dock's first icon says the machine's numbers and opens 
   await health.click();
   await expect(page.getByTestId("health-screen")).toBeVisible();
   await expect(page.getByTestId("health-load")).toContainText("Overloaded: Loomwright is holding new lanes");
-  await expect(page.getByTestId("health-memory")).toContainText("The system says memory is getting tight.");
+  await expect(page.getByTestId("health-memory")).toContainText("The system says: getting tight");
   // The kernel's own macOS reading has no available figure: used is not reported, never guessed from free memory.
   await expect(page.getByTestId("health-memory")).toContainText("How much is in use was not reported.");
-  await expect(page.getByTestId("health-memory-bar")).toHaveCount(0);
+  await expect(page.getByRole("img", { name: "Memory: no reading" })).toBeVisible();
   await expect(page.getByTestId("health-admission")).toContainText("Loomwright is holding new lanes: overloaded");
   await expect(page.getByTestId("health-pause")).toContainText("does not touch Loomwright's lanes");
   const rows = page.getByTestId("health-process");
@@ -229,15 +229,15 @@ test("System health's actions: Kill… asks for an approval card, Optimise measu
   await screenshots(page, "actions", testInfo);
 });
 
-test("System health's Memory card: used of total from Loomwright's available figure, with a plain-ink bar", async ({}, testInfo) => {
+test("System health's Memory card: used of total from Loomwright's available figure, on a dial without coloured zones", async ({}, testInfo) => {
   const page = await open(false, LW_MEMORY_READING);
   await page.getByRole("button", { name: "System health" }).click();
   const card = page.getByTestId("health-memory");
-  await expect(card).toContainText("16 GB of 24 GB used");
-  await expect(card).toContainText("The system says memory is getting tight. 8 GB is available.");
-  const bar = page.getByRole("meter", { name: "Memory used" });
-  await expect(bar).not.toHaveAttribute("data-tone", /.*/);
-  await expect(bar).toHaveAttribute("aria-valuenow", "16413");
+  await expect(card).toContainText("The system says: getting tight");
+  await expect(card).toContainText("Loomwright goes by this answer, not by the GB used.");
+  const dial = page.getByRole("meter", { name: "Memory", exact: true });
+  await expect(dial).toHaveAttribute("aria-valuetext", "16.0 GB of 24 GB used. The system says: getting tight");
+  await expect(dial.locator('[data-zone]:not([data-zone="none"])')).toHaveCount(0);
   await screenshots(page, "memory", testInfo);
 });
 
@@ -262,7 +262,7 @@ test("System health's Memory card from a live reading", async ({}, testInfo) => 
   await page.getByRole("button", { name: "System health" }).click();
   const card = page.getByTestId("health-memory");
   const available = live.memory.available_mb;
-  if (typeof available === "number") await expect(page.getByRole("meter", { name: "Memory used" })).toHaveAttribute("aria-valuenow", String(live.memory.total_mb - available));
+  if (typeof available === "number") await expect(page.getByRole("meter", { name: "Memory", exact: true })).toHaveAttribute("aria-valuenow", String((live.memory.total_mb - available) / 1024));
   else await expect(card).toContainText("How much is in use was not reported.");
   const dir = process.env.HEALTH_SHOTS;
   for (const theme of THEMES) {
@@ -306,10 +306,10 @@ test("System health's Disk free card: one card like the others, the shared volum
 
 // The CPU card in the owner's words (2026-12-25), in each state, wide and narrow: only the machine's cards are captured.
 const CPU_STATES = [
-  { name: "normal", load: { one: 5.2, five: 5.6, fifteen: 6.1 }, state: "ok", words: ["Room to spare", "About 7 of 12 cores are free. Steady for the last 15 minutes.", "Loomwright holds new lanes at 36. Now: 5.2."] },
-  { name: "in-use", load: { one: 13.2, five: 11.4, fifteen: 12.3 }, state: "ok", words: ["All 12 cores in use", "About 1 task is waiting. Steady for the last 15 minutes.", "Loomwright holds new lanes at 36. Now: 13."] },
-  { name: "busy", load: { one: 27.4, five: 19.8, fifteen: 14.1 }, state: "busy", words: ["Busy: things will feel slower", "About 15 tasks are waiting. Rising in the last few minutes.", "Loomwright holds new lanes at 36. Now: 27."] },
-  { name: "overloaded", load: { one: 44.1, five: 38.6, fifteen: 27.2 }, state: "overloaded", words: ["Overloaded: Loomwright is holding new lanes", "About 32 tasks are waiting. Rising over the last 15 minutes.", "Loomwright holds new lanes at 36. Now: 44."] },
+  { name: "normal", load: { one: 5.2, five: 5.6, fifteen: 6.1 }, state: "ok", words: ["Room to spare", "About 7 of 12 cores are free. Steady for the last 15 minutes."]  },
+  { name: "in-use", load: { one: 13.2, five: 11.4, fifteen: 12.3 }, state: "ok", words: ["All 12 cores in use", "About 1 task is waiting. Steady for the last 15 minutes."]  },
+  { name: "busy", load: { one: 27.4, five: 19.8, fifteen: 14.1 }, state: "busy", words: ["Busy: things will feel slower", "About 15 tasks are waiting. Rising in the last few minutes."]  },
+  { name: "overloaded", load: { one: 44.1, five: 38.6, fifteen: 27.2 }, state: "overloaded", words: ["Overloaded: Loomwright is holding new lanes", "About 32 tasks are waiting. Rising over the last 15 minutes."]  },
 ] as const;
 
 for (const cpu of CPU_STATES) {
@@ -331,6 +331,46 @@ for (const cpu of CPU_STATES) {
     }
     await page.setViewportSize({ width: 800, height: 1200 });
     await shotsOf(machine, `cpu-${cpu.name}-narrow`, dir, testInfo);
+  });
+}
+
+// D227: the two dials in every state, wide and narrow, light and dark. The numbers are the approved mockup's.
+const GB = 1024;
+const memoryOf = (usedGb: number, pressure: "normal" | "warn") => ({ total_mb: 24 * GB, free_mb: 336, available_mb: Math.round((24 - usedGb) * GB), compressed_mb: 4201, pressure, swap_used_mb: 0, swap_total_mb: 0 });
+const FRESH = { age_s: 0, refreshing: false, note: null };
+const LIMITS = { reason: null, busy_at: 24, overloaded_at: 36 };
+const DIALS = [
+  { name: "quiet", over: { load: { one: 2.1, five: 2.2, fifteen: 2.4 }, memory: memoryOf(11.2, "normal"), admission: { ...LIMITS, state: "ok" } }, freshness: FRESH, cpu: "2.1 tasks for 12 cores. Room to spare", memory: "11.2 GB of 24 GB used. The system says: fine" },
+  { name: "busy", over: { load: { one: 27.4, five: 19.8, fifteen: 14.1 }, memory: memoryOf(20.9, "normal"), admission: { ...LIMITS, state: "busy" } }, freshness: FRESH, cpu: "27.4 tasks for 12 cores. Busy: things will feel slower", memory: "20.9 GB of 24 GB used. The system says: fine" },
+  { name: "overloaded", over: { load: { one: 120.2, five: 60, fifteen: 31 }, memory: memoryOf(22.6, "warn"), admission: { ...LIMITS, state: "overloaded" } }, freshness: FRESH, cpu: "120 tasks for 12 cores. Overloaded: Loomwright is holding new lanes", memory: "22.6 GB of 24 GB used. The system says: getting tight" },
+  { name: "old", over: { load: { one: 27.4, five: 19.8, fifteen: 14.1 }, memory: memoryOf(20.9, "normal"), admission: { ...LIMITS, state: "busy" } }, freshness: { age_s: 240, refreshing: false, note: "machine-health.sh timed out." }, cpu: "Read 4 min ago. 27.4 tasks for 12 cores. Was busy 4 min ago", memory: "Read 4 min ago. 20.9 GB of 24 GB used. The system said: fine" },
+  { name: "missing", over: { load: null, memory: { ...memoryOf(0, "normal"), available_mb: null, compressed_mb: null, pressure: null }, admission: { ...LIMITS, state: "unknown" } }, freshness: FRESH, cpu: null, memory: null },
+] as const;
+
+for (const dial of DIALS) {
+  test(`System health's dials: ${dial.name}`, async ({}, testInfo) => {
+    const page = await open(false, { ...OWNER_DISKS, ...dial.over }, dial.freshness);
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.getByRole("button", { name: "System health" }).click();
+    for (const [name, text] of [["CPU", dial.cpu], ["Memory", dial.memory]] as const) {
+      if (text === null) await expect(page.getByRole("img", { name: `${name}: no reading` })).toBeVisible();
+      else await expect(page.getByRole("meter", { name, exact: true })).toHaveAttribute("aria-valuetext", text);
+    }
+    const machine = page.getByTestId("health-machine");
+    const dir = process.env.HEALTH_DIAL_SHOTS;
+    for (const [size, width] of [["wide", 1280], ["narrow", 800]] as const) {
+      await page.setViewportSize({ width, height: 1200 });
+      // Nothing on a dial prints over its number, and no card is wider than its box.
+      expect(await page.evaluate(() => [...document.querySelectorAll(".health-gauge")].flatMap((dialEl) => {
+        const box = (e: Element) => e.getBoundingClientRect();
+        const number = dialEl.querySelector(".health-gauge-number");
+        if (number === null) return [];
+        const n = box(number);
+        return [...dialEl.querySelectorAll(".health-gauge-mark, .health-gauge-needle path, .health-gauge-of")].filter((e) => { const b = box(e); return b.left < n.right && n.left < b.right && b.top < n.bottom - 6 && n.top + 7 < b.bottom; }).map((e) => e.textContent);
+      }))).toEqual([]);
+      expect(await machine.evaluate((m) => [m, ...m.querySelectorAll(".health-stat, .health-dial-words")].filter((e) => e.scrollWidth > e.clientWidth + 1).length)).toBe(0);
+      await shotsOf(machine, `dials-${dial.name}-${size}`, dir, testInfo);
+    }
   });
 }
 

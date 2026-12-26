@@ -1,6 +1,6 @@
 # Phase 8 item 18c evidence: saved workspaces
 
-**What shipped:** the kernel keeps one list of the owner's saved repo folders (`saved_workspaces`, migration 24), served by three owner routes (`GET /workspaces[?repo=]`, `POST /workspaces`, `POST /workspaces/:id/remove`), with `lookupSavedWorkspaces` exported for 18d. Settings → Workspaces lists the folders, adds one through a folder picker (the new bridge member `chooseFolder()`, channel `studio:choose-folder`) and removes rows with Undo. Design: [agents.md, Saved workspaces](../architecture/agents.md#saved-workspaces) (kernel) and [app.md, Settings → Workspaces](../architecture/app.md#settings--workspaces-phase-8-item-18c) (app).
+**What shipped:** the kernel keeps one list of the owner's saved repo folders (`saved_workspaces`, migration 24), served by three owner routes (`GET /workspaces[?repo=]`, `POST /workspaces`, `POST /workspaces/:id/remove`), with `lookupSavedWorkspaces` exported for 18d. Settings → Workspaces lists the folders, adds one through a folder picker (the new bridge member `chooseFolder()`, channel `studio:choose-folder`) and removes rows with Undo. Design: [agents.md, Saved workspaces](../architecture/crew-agents.md#saved-workspaces) (kernel) and [app.md, Settings → Workspaces](../architecture/app.md#settings--workspaces-phase-8-item-18c) (app).
 
 This file holds the static suites' results and the owner's running-system check (Validation 2). The worker that wrote it does not write the Validation 2 verdict. Only the owner's report does.
 

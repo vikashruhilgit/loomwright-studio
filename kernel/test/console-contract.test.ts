@@ -202,6 +202,8 @@ const EXPECTED_ROUTES: readonly ContractEntry[] = [
   { method: "POST", path: "/connectors/mcp/:kind/connect", origin: "p8-item-06" },
   { method: "POST", path: "/connectors/mcp/:kind/connect/cancel", origin: "p8-item-06" },
   { method: "POST", path: "/connectors/mcp/:kind/disconnect", origin: "p8-item-06" },
+  { method: "GET", path: "/connectors/mcp/:kind/setup", origin: "p8-item-06" },
+  { method: "POST", path: "/connectors/mcp/:kind/setup/remove", origin: "p8-item-06" },
   { method: "GET", path: "/repos/policy", origin: "p8-item-08" },
   { method: "POST", path: "/repos/policy/:owner/:repo/detect", origin: "p8-item-08" },
   { method: "POST", path: "/repos/policy/:owner/:repo", origin: "p8-item-08" },
@@ -462,6 +464,8 @@ describe("the app contract's routes (app/src/api/contract.ts, read as text)", ()
       ["p8-item-06", "POST /connectors/mcp/:kind/connect"],
       ["p8-item-06", "POST /connectors/mcp/:kind/connect/cancel"],
       ["p8-item-06", "POST /connectors/mcp/:kind/disconnect"],
+      ["p8-item-06", "GET /connectors/mcp/:kind/setup"],
+      ["p8-item-06", "POST /connectors/mcp/:kind/setup/remove"],
       ["p8-item-08", "GET /repos/policy"],
       ["p8-item-08", "POST /repos/policy/:owner/:repo/detect"],
       ["p8-item-08", "POST /repos/policy/:owner/:repo"],
@@ -488,7 +492,7 @@ describe("the app contract's routes (app/src/api/contract.ts, read as text)", ()
     const served = new Set(merged.routes.map(key));
     const phase8 = routes.filter((r) => r.origin.startsWith("p8-"));
     const servedBy = (origin: string): string[] => phase8.filter((r) => r.origin === origin && served.has(key(r))).map(key);
-    expect(servedBy("p8-item-06")).toEqual(["POST /connectors/mcp/:kind/connect", "POST /connectors/mcp/:kind/connect/cancel", "POST /connectors/mcp/:kind/disconnect"]);
+    expect(servedBy("p8-item-06")).toEqual(["POST /connectors/mcp/:kind/connect", "POST /connectors/mcp/:kind/connect/cancel", "POST /connectors/mcp/:kind/disconnect", "GET /connectors/mcp/:kind/setup", "POST /connectors/mcp/:kind/setup/remove"]);
     expect(servedBy("p8-item-03")).toEqual(["GET /connectors/github/app/upgrade"]);
     expect(servedBy("p8-item-08")).toEqual(["GET /repos/policy", "POST /repos/policy/:owner/:repo/detect", "POST /repos/policy/:owner/:repo"]);
     expect(servedBy("p8-item-17")).toEqual(["POST /threads/:agent/:thread/summarize", "GET /threads/:agent/:thread/summary", "POST /threads/:agent/:thread/start-fresh", "POST /threads/:agent/:thread/rename"]);

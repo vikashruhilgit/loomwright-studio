@@ -1,6 +1,6 @@
 # wa-g evidence: new crew charters leave the guide's rules to the crew guide
 
-Requirement: `.supervisor/requirements/wright-aware/2026-11-28-130000-wa-g-new-crew-charters-leave-the-guide-rules-to-the-crew-guide.md`. Code: `renderRoleMd` in `kernel/src/agents/charter-files.ts`. Design: [agents: the rendered `role.md`](../architecture/agents.md#the-rendered-rolemd), [brain: honest limits](../architecture/brain.md). Base commit `8addd9ac`.
+Requirement: `.supervisor/requirements/wright-aware/2026-11-28-130000-wa-g-new-crew-charters-leave-the-guide-rules-to-the-crew-guide.md`. Code: `renderRoleMd` in `kernel/src/agents/charter-files.ts`. Design: [agents: the rendered `role.md`](../architecture/crew-agents.md#the-rendered-rolemd), [brain: honest limits](../architecture/brain.md). Base commit `8addd9ac`.
 
 ## What changed
 
