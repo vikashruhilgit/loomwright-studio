@@ -99,7 +99,7 @@ import { threadSummarizeHintTokens } from "../agents/settings.js";
 import { isKillSwitchEngaged } from "../api/kill-switch.js";
 import { shown } from "../approvals/cli.js";
 import { answeredElsewhereText, laneAnsweredElsewhereOf } from "../approvals/replace.js";
-import { approvalView, getApproval } from "../approvals/store.js";
+import { approvalView, getApproval, withoutEmail } from "../approvals/store.js";
 import type { ApprovalRow, ApprovalView } from "../approvals/store.js";
 import { readThreadSummary, threadSummaryRelativePath, writeThreadSummary } from "../brain/memory.js";
 import { ensureBrainMessage, getBrainMessage } from "../brain/messages.js";
@@ -571,7 +571,9 @@ const threadRoute: ContributedRoute = {
       return { status: 404, body: { error: "no_such_agent" } };
     }
     const limit = rawLimit === undefined ? DEFAULT_THREAD_LIMIT : Number(rawLimit);
-    return { status: 200, body: readThreadPage(req.store, agent, cursor, limit) };
+    const page = readThreadPage(req.store, agent, cursor, limit);
+    // D220: a session reads that an email waits, never the email.
+    return { status: 200, body: req.caller?.client === "session" ? { ...page, pending_approvals: page.pending_approvals.map(withoutEmail) } : page };
   },
 };
 

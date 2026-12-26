@@ -72,7 +72,8 @@ describe("D107: a kernel-held card's answers", () => {
   });
 
   it("every kernel-held action source has two answers, once then deny, and the gateway's buttons are exactly them", () => {
-    expect(Object.keys(KERNEL_HELD_CHOICES).sort()).toEqual([...SOURCES].sort());
+    // D220: an email to send has its two answers too, but in Studio only; `integrations-email-send.test.ts` covers its card.
+    expect(Object.keys(KERNEL_HELD_CHOICES).sort()).toEqual([...SOURCES, "email-send"].sort());
     for (const source of SOURCES) {
       const id = held(source);
       const view = listApprovals(store).find((a) => a.id === id);

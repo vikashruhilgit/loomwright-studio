@@ -748,9 +748,10 @@ export type ToolCallClass =
       readonly payload: ApprovalPayload;
       /**
        * It writes outside, but runs without asking (D214: an email draft, which reaches nobody). The `never` boundary,
-       * a dry run and draft mode still read it as outward; only the hold is skipped.
+       * a dry run and draft mode still read it as outward; only the hold is skipped. `own_card`: the call itself sends
+       * nothing and only files the kernel's own card for the owner (D220: sending an email), so holding it would ask twice.
        */
-      readonly unheld?: true;
+      readonly unheld?: true | "own_card";
       /**
        * The other outward forms the rail read in the same call (another gh
        * reading, `git alias` beside `git push`, a path label), present only
@@ -909,7 +910,7 @@ export const ALWAYS_HELD_TOOLS: readonly string[] = Object.freeze([
  * - `mcp_write`: a call to an MCP connector's proxy tool that is not read-only
  *   (`mcp__kernel__kernel_mcp_w_<kind>_<tool>`, phase 8 item 06): the rail
  *   treats any `kernel_mcp_` name that is not `kernel_mcp_r_` the same, so it
- *   fails closed. Also a saved email draft (`kernel_email_draft`, D214).
+ *   fails closed. Also a saved email draft (`kernel_email_draft`, D214) and asking to send one (`kernel_email_send`, D220).
  * - `settings_write`: the `~/.claude/` and `a settings*.json file` targets,
  *   both the Bash form (`Bash naming …`) and the Write/Edit/NotebookEdit form.
  * - `hooks_write`: the `a hooks file` target, both forms.
@@ -1013,7 +1014,7 @@ export function neverCategoriesOf(action: string): readonly NeverCategory[] {
   for (const [, sub] of GH_ISSUE_OUTWARD) if (action === `gh issue ${sub}`) return NEVER_CATEGORIES.filter((c) => c === `gh_issue_${sub}`);
   // `gh api <METHOD>` (any non-GET method) and `gh api (flag unread)`.
   if (action.startsWith("gh api ")) return ["gh_api_write"];
-  if (action === MCP_WRITE_ACTION || action === EMAIL_DRAFT_ACTION) return ["mcp_write"];
+  if (action === MCP_WRITE_ACTION || action === EMAIL_DRAFT_ACTION || action === EMAIL_SEND_ACTION) return ["mcp_write"];
   for (const [label, category] of OUTWARD_PATH_CATEGORIES) {
     if (action === `Bash naming ${label}` || Object.keys(WRITE_TOOLS).some((tool) => action === `${tool} ${label}`)) return [category];
   }
@@ -1094,12 +1095,15 @@ const KERNEL_TOOL_PREFIX = "mcp__kernel__";
 const MCP_PROXY_PREFIX = `${KERNEL_TOOL_PREFIX}kernel_mcp_`;
 const MCP_READ_PROXY_PREFIX = `${MCP_PROXY_PREFIX}r_`;
 
-/** The kernel's email tools (D214). A name under the prefix that is none of the three is an outward write (it fails closed). */
+/** The kernel's email tools (D214). A name under the prefix that is none of the four is an outward write (it fails closed). */
 const EMAIL_PREFIX = `${KERNEL_TOOL_PREFIX}kernel_email_`;
 export const EMAIL_READ_TOOLS: readonly string[] = Object.freeze([`${EMAIL_PREFIX}search`, `${EMAIL_PREFIX}read`]);
 export const EMAIL_DRAFT_TOOL = `${EMAIL_PREFIX}draft`;
-/** The `outward` action of a saved email draft, in the `mcp_write` category. */
+/** Asks the owner to send a draft; the kernel sends it on their yes (D220). */
+export const EMAIL_SEND_TOOL = `${EMAIL_PREFIX}send`;
+/** The `outward` actions of a saved email draft and of an email to send, in the `mcp_write` category. */
 const EMAIL_DRAFT_ACTION = "email_draft";
+const EMAIL_SEND_ACTION = "email_send";
 
 /** The `outward` action of a non-read-only MCP proxy tool call (the `mcp_write` category). */
 const MCP_WRITE_ACTION = "mcp_write";
@@ -1224,7 +1228,8 @@ const API_MERGE_MUTATION = /mergePullRequest|enablePullRequestAutoMerge|enqueueP
  *    `mcp_write`; payload `{tool, input, cwd}`). It is not in
  *    `ALWAYS_HELD_TOOLS`, so the owner's per-playbook "always" can cover it; a
  *    `never` list with `mcp_write` still denies it first. `kernel_email_draft`
- *    (action: `email_draft`) is outward too, but `unheld` (D214).
+ *    (action: `email_draft`) is outward too, but `unheld` (D214), and
+ *    `kernel_email_send` (action: `email_send`) files its own card (D220).
  *
  * Bash recognition is argv-shaped: the command is split into shell words
  * (`shellWords`), and only the program's basename (case-folded) and the words
@@ -1321,6 +1326,9 @@ export function classifyToolCall(toolName: string, toolInput: unknown, ctx: Rail
 
   if (toolName === EMAIL_DRAFT_TOOL) {
     return { kind: "outward", action: EMAIL_DRAFT_ACTION, payload: { tool: toolName, input: toolInput, cwd: payloadCwd }, unheld: true };
+  }
+  if (toolName === EMAIL_SEND_TOOL) {
+    return { kind: "outward", action: EMAIL_SEND_ACTION, payload: { tool: toolName, input: toolInput, cwd: payloadCwd }, unheld: "own_card" };
   }
   if (toolName.startsWith(EMAIL_PREFIX) && !EMAIL_READ_TOOLS.includes(toolName)) {
     return { kind: "outward", action: MCP_WRITE_ACTION, payload: { tool: toolName, input: toolInput, cwd: payloadCwd } };

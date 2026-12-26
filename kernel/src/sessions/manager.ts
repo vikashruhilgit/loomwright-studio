@@ -66,7 +66,7 @@ import { latestOrphanReason } from "./orphans.js";
 import { EFFORT_ENV, SESSION_EFFORT_EVENT, decideEffort } from "./effort.js";
 import { SESSION_COMPACTED_EVENT, SESSION_CONTEXT_EVENT, contextTokensOf, contextWindowOf } from "./context-size.js";
 import { readScopeVerdict, scopedGithubToolNames, searchToolOptIn } from "./read-scope.js";
-import { ALWAYS_HELD_TOOLS, EMAIL_DRAFT_TOOL, EMAIL_READ_TOOLS, GITHUB_WRITE_TOOLS, boundaryDecision, boundaryDenyReason, classifyToolCall, decideToolUse, freezePolicy, mayCreateRunFile, NEVER_CATEGORIES, runFileWrite, runGateView, runSystemPrompt, safeRunFileCreation, shellCommandOf, writeToolPath } from "./policy.js";
+import { ALWAYS_HELD_TOOLS, EMAIL_DRAFT_TOOL, EMAIL_READ_TOOLS, EMAIL_SEND_TOOL, GITHUB_WRITE_TOOLS, boundaryDecision, boundaryDenyReason, classifyToolCall, decideToolUse, freezePolicy, mayCreateRunFile, NEVER_CATEGORIES, runFileWrite, runGateView, runSystemPrompt, safeRunFileCreation, shellCommandOf, writeToolPath } from "./policy.js";
 import type { NeverCategory, ToolCallClass, ToolDecisionReason } from "./policy.js";
 import { heldAnswerRelayDenial, laneAnswerRelayOf, optoutRelayDenial, recordLaneAnswerRelay, relayedCardOf } from "./lane-answer-relay.js";
 import { QUESTION_NOTICE_DEFER_MS, managerAnswersInAutoMode } from "../automate/question-routing.js";
@@ -3803,8 +3803,8 @@ export class SessionManager {
             // 28o: admitted, not held: the kernel's `canUseTool` holds it as one owner question and waits for the answer.
             decision = "allow";
             reason = "owner_question";
-          } else if (rail.kind === "outward" && rail.unheld === true) {
-            // D214: an email draft runs without asking. Every narrower answer above (never, dry run, draft mode) came first.
+          } else if (rail.kind === "outward" && rail.unheld !== undefined) {
+            // D214: an email draft runs without asking. D220: asking to send one files its own card. Every narrower answer above (never, dry run, draft mode) came first.
             decision = d.decision;
             reason = d.reason;
           } else if (rail.kind === "outward") {
@@ -4234,7 +4234,7 @@ export class SessionManager {
 
   /**
    * `mcpProxyToolsFor(agent, connectors)`: the session-facing proxy names it
-   * answers, only those under `mcp__kernel__kernel_mcp_` and the three email tools (the option can never
+   * answers, only those under `mcp__kernel__kernel_mcp_` and the four email tools (the option can never
    * add another tool). `[]` with no option, no agent, a lookup that throws or
    * an answer that is not an array (fail closed).
    */
@@ -4242,7 +4242,7 @@ export class SessionManager {
     if (agent === null || this.#mcpProxyToolsFor === undefined) return [];
     try {
       const named: unknown = this.#mcpProxyToolsFor(agent, connectors);
-      if (Array.isArray(named)) return (named as unknown[]).filter((n): n is string => typeof n === "string" && (n.startsWith(MCP_PROXY_SESSION_PREFIX) || n === EMAIL_DRAFT_TOOL || EMAIL_READ_TOOLS.includes(n)));
+      if (Array.isArray(named)) return (named as unknown[]).filter((n): n is string => typeof n === "string" && (n.startsWith(MCP_PROXY_SESSION_PREFIX) || n === EMAIL_DRAFT_TOOL || n === EMAIL_SEND_TOOL || EMAIL_READ_TOOLS.includes(n)));
     } catch {
       // Fail closed: no grant, so no proxy name joins the policy.
     }

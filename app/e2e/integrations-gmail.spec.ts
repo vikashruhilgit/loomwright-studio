@@ -174,3 +174,28 @@ test("connected, ended by Google, a different mailbox, and Disconnect", async ({
   await expect.poll(() => fx.mcpDisconnects).toEqual(["gmail"]);
   await expect(id(page, "integrations-mcp-account")).toHaveCount(0);
 });
+
+test("Send email: the first tick asks at Google, and is set once Google allows it", async ({}, testInfo) => {
+  const { fx, page } = await launch({ mcp: { gmail: "connected" }, roster: crew([]) });
+  await id(page, "integrations-row-gmail").click();
+  const tick = page.getByLabel("Wright: Send email");
+  await expect(id(page, "integrations-mcp-ticks")).toContainText("Google hasn't been asked to allow this yet");
+  await shoot(page, "send-not-asked", testInfo);
+  await tick.click();
+  await expect(id(page, "integrations-gmail-ask-send")).toBeVisible();
+  await shoot(page, "send-ask", testInfo);
+  await page.getByRole("button", { name: "Continue to Google" }).click();
+  await expect(id(page, "integrations-mcp-wait")).toContainText("This time it also asks to send email");
+  expect(fx.mcpConnectBodies.at(-1)).toEqual({ permissions: ["send"] });
+  await shoot(page, "send-waiting", testInfo);
+  fx.refuseMcpEvent("gmail", "permission_missing", { missing: ["send"], status: "connected" });
+  await expect(id(page, "integrations-mcp-refused")).toContainText("Sending email wasn't allowed");
+  await shoot(page, "send-left-out", testInfo);
+  await id(page, "integrations-mcp-retry").click();
+  await expect(id(page, "integrations-mcp-wait")).toBeVisible();
+  fx.changeMcp("gmail", "connected");
+  await expect(tick).toBeChecked();
+  await expect(page.getByLabel("Mason: Send email")).not.toBeChecked();
+  expect(fx.grantSets.map((g) => g.id)).toEqual(["wright"]);
+  await shoot(page, "send-allowed", testInfo);
+});

@@ -223,16 +223,17 @@ Tests: `kernel/test/integrations-mcp-owner-client.test.ts`, over the fake server
 
 ## Email (D214)
 
-Gmail's server is Google's, but no agent is offered Google's tools. Code: `kernel/src/integrations/email/` (`tools.ts`: what a session calls; `gmail.ts`: the one file that knows Google's names and answers; `made-drafts.ts`) and `mcp/gmail.ts`. Tests: `kernel/test/integrations-email.test.ts`.
+Gmail's server is Google's, but no agent is offered Google's tools. Code: `kernel/src/integrations/email/` (`tools.ts`: what a session calls; `gmail.ts`: the one file that knows Google's names and answers; `send.ts`; `made-drafts.ts`) and `mcp/gmail.ts`. Tests: `kernel/test/integrations-email.test.ts`, `integrations-email-send.test.ts`.
 
 | Action (the grant) | Session tool | Carried out with | The gate |
 |---|---|---|---|
 | `email_search` | `mcp__kernel__kernel_email_search` | `search_threads` | Ordinary |
 | `email_read` | `mcp__kernel__kernel_email_read` | `get_thread`, `get_message` | Ordinary |
 | `email_draft` | `mcp__kernel__kernel_email_draft` | `create_draft`, `update_draft`, `get_draft` | Outward (`email_draft`, category `mcp_write`), not held |
+| `email_send` | `mcp__kernel__kernel_email_send` | `get_draft`, then `send_message` by the kernel | Outward (`email_send`, category `mcp_write`); files its own card. See [Sending](#sending-an-email-d220) |
 
 - **At connect**, `planProxyTools` hands Gmail's list to `planEmailActions`. The row stores the kernel's actions, each only when the server lists every tool it needs. `granted_tools`, the ticks (`EMAIL_CAPABILITIES`) and the grant (`"gmail": ["email_search", "email_read"]`) all use those names.
-- **Permissions asked:** `openid email`, `gmail.messages.readonly` and `gmail.drafts`. Google refuses a send under them.
+- **Permissions asked:** `openid email`, `gmail.messages.readonly` and `gmail.drafts`. Google refuses a send under them. `gmail.send` is added only when the owner first ticks "Send email" ([below](#sending-an-email-d220)).
 - **`unheld`.** `classifyToolCall` marks a draft `outward` with `unheld: true`. `never`, draft mode and the dry run answer first, as for any outward call; only the hold is skipped. Any other `kernel_email_` name is a held `mcp_write`.
 - **What an agent reads** is JSON built from fields the kernel knows, inside one `<untrusted-data source="email:…">` wrapper, at most 48,000 bytes so the CLI doesn't move it to a file. Control, bidi and zero-width characters are dropped. The newest emails of a long conversation are kept first, and the ids of those left out are named.
 - **Drafts.** Plain text and plain addresses only. `email_drafts` (migration 53) holds the ids Studio made, per mailbox; a change to any other is `email_draft_not_studios`. Google's `update_draft` drops attachments and `get_draft` doesn't list them, but it answers the `RAW` form only for a draft without any, so a draft is changed only once that read works (`email_not_plain` otherwise).
@@ -240,6 +241,23 @@ Gmail's server is Google's, but no agent is offered Google's tools. Code: `kerne
 - **The session log** keeps none of it: [session output](session-output.md#rows).
 - **The page.** `app/src/screens/integrations/GmailSetup.tsx` is the three steps; the rest is the pane every MCP service has (`McpConnect.tsx`). [Pictures](../evidence/integrations-gmail/README.md). Google's two fixed pages are allowed whole in `app/electron/open-external.ts`.
 - **The warning beside the ticks** comes from `open_access` on each `GET /agents` entry: the ways an agent's tool policy lets it send text off this Mac with no card, `"web"` (WebFetch or WebSearch) and `"commands"` (an allowed command not on a short list of local, read-only ones). It is `null` when the settings file does not read ok.
+
+### Sending an email (D220)
+
+**The permission.** A definition's `optional` lists what the owner may ask for later (Gmail: `send`). A row names those not yet given as `can_ask: [{id, label}]`, and `POST /connectors/mcp/:kind/connect` takes `{"permissions": ["send"]}` (`permission_unknown` for any other). That is a whole new sign-in with every permission; a later reconnect keeps it. If the owner leaves it unticked at Google, the connection stays as it was.
+
+**The steps** (`send.ts`, run as due work):
+
+1. `kernel_email_send {draft_id}` reads the draft and files a card: `source: "email-send"`, `stage: "send"`, the whole email. It sends nothing. A second ask for the same unchanged draft answers with the first card.
+2. On the owner's yes the kernel reads the draft again. A difference in From, To, Cc, Bcc, Subject or either body files a new card with `note: "changed"`.
+3. It writes `email_send_started`, then calls `send_message {draftId}`. If Gmail answers with a question of its own, a card with `stage: "service"` shows it. The answer goes back with the service's opaque state, after one more comparison. Gmail's "always" choices are never offered.
+4. `email_send_settled` records the end in kernel words, and the asking agent gets one message. A lost connection, or a start with no end after a restart, files a card with `stage: "unknown"`; nothing is tried again by itself.
+
+**One call doesn't use the MCP SDK.** `callMcpToolAsking` (`client.ts`) speaks the stateless protocol `2026-07-28`, because Google sends its question as an unfinished answer, which the SDK's older protocol can't carry.
+
+**Who may answer.** The card is kernel-held, like the other cards in `approvals/store.ts`: `always` is refused, and no session, Manager or standing answer can decide it. `GET /approvals`, `GET /threads/:agent` and `kernel_approval_list` give a session the card without the email (`withoutEmail`). The phone shows To, Cc, Bcc and Subject, with no buttons. Events hold no recipient, subject or text; the card itself keeps the email as the record of what was approved.
+
+**The app.** `app/src/screens/approvals/EmailCard.tsx`, on Approvals and in the thread ([pictures](../evidence/approvals-email/README.md)). It may open `https://mail.google.com/mail/` pages only.
 
 ## The proxy tools
 

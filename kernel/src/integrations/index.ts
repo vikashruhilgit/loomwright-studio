@@ -13,9 +13,10 @@
 // routes served by `github/app-setup.ts`; `github/app-port.ts` is the App port
 // (stores the App's credentials, records the installation, mints installation
 // tokens through `github/app-token.ts`), built by the App tokens item.
-// Phase 8 adds two parts. `mcp` (item 06: MCP connectors with OAuth 2.1, D38) is
+// Phase 8 adds three parts. `mcp` (item 06: MCP connectors with OAuth 2.1, D38) is
 // filled: `mcp/connector.ts` builds it (the three `/connectors/mcp/:kind/…` owner
 // routes and the token renewal), with its session tools in `mcp/tools.ts`.
+// `email` (D220) is the due work that sends an email once the owner said yes (`email/send.ts`).
 // `repo-policy` (item 08: the per-repo merge policy, D40) is filled: `github/repo-policy-routes.ts`
 // builds it (the three `/repos/policy` owner routes, and no agent tool), over
 // `github/repo-policy.ts` (detect, propose, `policyMet`).
@@ -36,6 +37,7 @@ import { githubConnectorPart } from "./github/connector.js";
 import { githubRoutesPart } from "./github/routes.js";
 import { githubToolsPart } from "./github/tools.js";
 import { repoPolicyPart } from "./github/repo-policy-routes.js";
+import { emailPart } from "./email/send.js";
 import { mcpPart } from "./mcp/connector.js";
 import type { IntegrationsPart } from "./types.js";
 
@@ -46,7 +48,7 @@ export const INTEGRATIONS_NAME = "integrations";
  * Every part, in merge order: tools, routes, subcommands and due work keep this order.
  * `githubAppRoutesPart` stays last (`integrations-github-app-contract.test.ts` pins it).
  */
-export const INTEGRATIONS_PARTS: readonly IntegrationsPart[] = Object.freeze([githubConnectorPart, githubRoutesPart, githubToolsPart, draftsPart, mcpPart, repoPolicyPart, githubAppRoutesPart]);
+export const INTEGRATIONS_PARTS: readonly IntegrationsPart[] = Object.freeze([githubConnectorPart, githubRoutesPart, githubToolsPart, draftsPart, mcpPart, emailPart, repoPolicyPart, githubAppRoutesPart]);
 
 /**
  * The contribution `parts` make: `name` always, and only the non-empty keys

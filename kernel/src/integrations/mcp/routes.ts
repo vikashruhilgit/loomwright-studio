@@ -8,7 +8,7 @@
 //
 // `:kind` is `jira`, `clickup`, `slack` or `gmail`; anything else (GitHub has its own routes) is
 // 404 `unknown_kind`. Only connect takes a body, and only for a service the owner
-// brings their own client to (D212): `{client_id, client_secret}`, both or neither. No answer repeats them. The browser's return does not come
+// brings their own client to (D212): `{client_id, client_secret}`, both or neither, and `{permissions}`, the optional permissions to ask for too (D220). No answer repeats them. The browser's return does not come
 // through these routes: it lands on the connect's own loopback listener
 // (`oauth.ts`), so the kernel serves no unauthenticated route for it.
 //
@@ -61,6 +61,7 @@ export const MCP_ERROR_STATUS: Readonly<Record<McpErrorCode, number>> = Object.f
   client_id_invalid: 422,
   client_secret_invalid: 422,
   client_not_accepted: 422,
+  permission_unknown: 422,
 });
 
 const CONNECT_PATH = "/connectors/mcp/:kind/connect";
@@ -90,6 +91,12 @@ function clientOf(body: unknown): McpOwnerClient | undefined | null {
   const { client_id: id, client_secret: secret } = (body ?? {}) as Record<string, unknown>;
   if (id === undefined && secret === undefined) return undefined;
   return typeof id === "string" && typeof secret === "string" ? { client_id: id, client_secret: secret } : null;
+}
+
+/** The optional permissions a connect asks for: `[]` for none, `null` for a value that is not a list of ids. */
+function permissionsOf(body: unknown): string[] | null {
+  const { permissions = [] } = (body ?? {}) as { permissions?: unknown };
+  return Array.isArray(permissions) && permissions.length <= 10 && permissions.every((p) => typeof p === "string") ? (permissions as string[]) : null;
 }
 
 /** Runs `fn`; any throw is a fixed `connector_failed` answer whose message is never kept. */
@@ -131,7 +138,9 @@ export function mcpRoutes(connector: McpConnector): readonly ContributedRoute[] 
           if (typeof kind !== "string") return kind;
           const client = clientOf(req.body);
           if (client === null) return { status: 400, body: { error: "invalid_body", message: "connect takes no body, or client_id and client_secret together" } };
-          const opened = await connector.connect(req.store, kind, req.now, client);
+          const permissions = permissionsOf(req.body);
+          if (permissions === null) return { status: 400, body: { error: "invalid_body", message: "permissions must be a list of ids" } };
+          const opened = await connector.connect(req.store, kind, req.now, client, permissions);
           if (!opened.ok) return failed(opened);
           return { status: 200, body: { authorize_url: opened.authorize_url, expires_at: opened.expires_at } };
         }),

@@ -99,7 +99,7 @@ describe("the first connect", () => {
   it("is three steps in order with one open at a time, and says why Studio needs its own key", async () => {
     const { kernel } = await start();
     const page = screen.getByTestId(IDS.mcp).textContent;
-    expect(page).toContain("Studio can't send, delete or forward email.");
+    expect(page).toContain("Studio can't delete or forward email. It can send only if you allow that later");
     expect(page).toContain("Reading Gmail in the Outlook app? Connect it here too");
     click(IDS.mcpConnect);
     await waitFor(() => expect(step()).toBe("1"));
@@ -277,5 +277,63 @@ describe("connected", () => {
     fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Disconnect" }));
     await waitFor(() => expect(screen.getByTestId(IDS.mcpConnect)).toBeTruthy());
     expect(screen.queryByText(/Google couldn't be told/) === null).toBe(told);
+  });
+});
+
+describe("Send email (D220)", () => {
+  const SET = "POST /agents/:id/set";
+  const SEND = { id: "send", label: "Send email" };
+  const without = () => row({ can_ask: [SEND] });
+  const allowed = () => row({ granted_tools: [...READ, "email_draft", "email_send"], can_ask: [], capabilities: [...(row().capabilities ?? []), { ...SEND, changes: true, tools: ["email_send"] }] });
+  const tick = (who: string) => screen.getByLabelText(`${who}: Send email`) as HTMLInputElement;
+  const crew = () => [holding("wright", "Wright", READ, []), holding("mason", "Mason", [], [])];
+
+  async function toGoogle(started: Started): Promise<void> {
+    fireEvent.click(tick("Wright"));
+    fireEvent.click(await screen.findByText("Continue to Google"));
+    await waitFor(() => expect(screen.getByTestId(IDS.mcpWait).textContent).toContain("This time it also asks to send email"));
+    expect(requests(started.kernel, CONNECT).map((r) => r.body)).toEqual([{ permissions: ["send"] }]);
+  }
+
+  it("the first tick asks at Google first, and is set for that member once Google allowed it", async () => {
+    const started = await start([without()], crew());
+    started.kernel.fake.route(SET, () => ok({ changed: true, agent: {} }));
+    expect(screen.getByTestId(IDS.mcp).textContent).toContain("Asks you every time, with the full email. Google hasn't been asked to allow this yet");
+    fireEvent.click(tick("Wright"));
+    expect(tick("Wright").checked).toBe(false);
+    expect(screen.getByTestId(IDS.gmailAskSend).textContent).toContain("every email still waits for you");
+    fireEvent.click(screen.getByText("Cancel"));
+    expect(requests(started.kernel, CONNECT)).toEqual([]);
+    await toGoogle(started);
+    expect(requests(started.kernel, SET)).toEqual([]);
+    started.mcp = [allowed()];
+    emit(started.kernel, "connector_status", { connector_id: 5, kind: "gmail", status: "connected" });
+    await waitFor(() => expect(requests(started.kernel, SET).map((r) => [r.params?.["id"], r.body])).toEqual([["wright", { field: "connectors", value: "gmail:email_search,email_read,email_send" }]]));
+    expect(tick("Wright").checked).toBe(true);
+    expect(tick("Mason").checked).toBe(false);
+    // The toast itself: the same words are also in the stack's hidden announcer, a moment later.
+    expect(await screen.findByText(/Every email still asks you first/, { selector: ".toast-text" })).toBeTruthy();
+    // The next member's tick needs nothing at Google.
+    fireEvent.click(tick("Mason"));
+    await waitFor(() => expect(requests(started.kernel, SET)).toHaveLength(2));
+    expect(requests(started.kernel, CONNECT)).toHaveLength(1);
+  });
+
+  it("not allowed at Google: nothing changed, no tick, and Try again asks for the same", async () => {
+    const started = await start([without()], crew());
+    await toGoogle(started);
+    emit(started.kernel, "connector_status", refusal("permission_missing", { status: "connected", missing: ["send"] }));
+    await waitFor(() => expect(screen.getByTestId(IDS.mcpRefused).textContent).toContain("Sending email wasn't allowed"));
+    expect(screen.getByTestId(IDS.mcpRefused).textContent).toContain("Gmail is still connected, and still can't send");
+    click(IDS.mcpRetry);
+    await waitFor(() => expect(requests(started.kernel, CONNECT).map((r) => r.body)).toEqual([{ permissions: ["send"] }, { permissions: ["send"] }]));
+    click(IDS.mcpCancel);
+    expect(tick("Wright").checked).toBe(false);
+    expect(requests(started.kernel, SET)).toEqual([]);
+  });
+
+  it("an older kernel, which names nothing to ask for, shows no such box", async () => {
+    await start([row()], crew());
+    expect(screen.queryByLabelText("Wright: Send email")).toBeNull();
   });
 });

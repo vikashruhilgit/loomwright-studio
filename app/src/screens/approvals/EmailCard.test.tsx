@@ -1,0 +1,119 @@
+// @vitest-environment jsdom
+// An email to send (D220) on the Approvals screen and in the thread: the whole email, its two answers and no Always, the
+// Gmail pages it opens, and what became of it.
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, it } from "vitest";
+import type { Approval, StudioBridge } from "../../api/contract";
+import { isAllowedExternal } from "../../../electron/open-external";
+import { createCommandRegistry } from "../../commands/registry";
+import { fakeBridge, ok } from "../../store/fake-bridge";
+import { ApprovalCard } from "../chat/cards";
+import { ApprovalsScreen } from "./ApprovalsScreen";
+import { GMAIL_SENT_URL } from "./EmailCard";
+import { EMAIL, QUESTION, decidedEmail, emailApproval } from "./email-fixture";
+import { HELD_ALWAYS_REFUSED } from "./subject";
+
+afterEach(() => {
+  cleanup();
+  delete (window as { api?: StudioBridge }).api;
+});
+
+function mount(first: Approval, after?: Approval) {
+  const fake = fakeBridge();
+  const opened: string[] = [];
+  const posts: unknown[] = [];
+  let list = [first];
+  fake.route("GET /approvals", (req) => ok({ approvals: list.filter((a) => a.status === "pending" || req.query?.all === "1") }));
+  fake.route("GET /approvals/grants", () => ok({ grants: [] }));
+  fake.route("GET /sessions", () => ok({ sessions: [] }));
+  fake.route("GET /messages", () => ok({ messages: [] }));
+  fake.route("GET /playbooks", () => ok({ playbooks: [] }));
+  for (const path of ["approve", "deny"] as const)
+    fake.route(`POST /approvals/:id/${path}`, (req) => {
+      posts.push([path, req.body]);
+      list = after === undefined ? [] : [after];
+      return ok({ approval: { ...(after ?? first), email_send: undefined } });
+    });
+  (window as { api?: StudioBridge }).api = { ...fake.bridge, openExternal: (url: string) => Promise.resolve(opened.push(url) > 0) };
+  render(<ApprovalsScreen registry={createCommandRegistry()} />);
+  return { opened, posts };
+}
+
+describe("on the Approvals screen", () => {
+  it("shows everyone it goes to and the whole text, says there is no Always, and hides the raw payload under Details", async () => {
+    const { posts, opened } = mount(emailApproval());
+    const card = await screen.findByTestId("email-card");
+    expect(screen.getByTestId("approval-action").textContent).toBe("Send this email?");
+    expect(card.textContent).toContain("If you allow it, Studio sends exactly this from your Gmail, once.");
+    expect([...card.querySelectorAll("dt")].map((dt) => `${dt.textContent}: ${dt.nextElementSibling?.textContent}`)).toEqual(["From: owner@example.test", "To: maya@example.org", "Cc: accounts@example.org", "Bcc: Nobody", "Subject: Re: Invoice 1182"]);
+    expect(screen.getByTestId("email-text").textContent).toBe(EMAIL.body);
+    expect((screen.getByTestId("approval-details") as HTMLDetailsElement).open).toBe(false);
+    expect(screen.queryByText("Always for this playbook")).toBeNull();
+    fireEvent.keyDown(window, { key: "A", shiftKey: true });
+    await waitFor(() => expect(screen.getByTestId("approval-notice").textContent).toBe(HELD_ALWAYS_REFUSED));
+    fireEvent.click(screen.getByText("Open the draft in Gmail"));
+    expect(opened).toEqual([EMAIL.url]);
+    expect(posts).toEqual([]);
+  });
+
+  it("Send posts one yes, and the card then says what became of it", async () => {
+    const { posts } = mount(emailApproval(), decidedEmail("sent", "Gmail confirmed it. It is in your Sent folder."));
+    fireEvent.click(await screen.findByRole("button", { name: /^Send/ }));
+    await waitFor(() => expect(screen.getByTestId("email-band").textContent).toContain("Gmail confirmed it."));
+    expect(screen.getByTestId("approval-action").textContent).toBe("Email sent");
+    expect(posts).toEqual([["approve", { decision: "once" }]]);
+  });
+
+  it("text that tries to be markup, reorder itself or hide is shown as inert text", async () => {
+    mount(emailApproval(1, { email: { ...EMAIL, to: ["a@b.test\u202e"], subject: "<b>x</b>", body: "<img src=x onerror=1>\u200e", html: "<a href='https://evil.test'>x</a>" } }));
+    const card = await screen.findByTestId("email-card");
+    expect(card.querySelector("img, a, dd b")).toBeNull();
+    expect(card.textContent).toContain("a@b.test\\u202e");
+    expect(card.textContent).toContain("<img src=x onerror=1>\\u200e");
+    expect(card.textContent).toContain("This email also has formatting");
+  });
+
+  it.each([
+    [{ note: "changed" }, "Send this email?", "The draft was changed in Gmail", ["Send", "Don't send"]],
+    [{ stage: "service", question: QUESTION }, "Gmail asks you too", "wants to send an email to maya@example.org and accounts@example.org.", ["Allow once", "Deny"]],
+    [{ stage: "unknown" }, "Studio can't tell if this was sent", "Studio won't send it again unless you say so.", ["It was sent", "It wasn't. Ask me again"]],
+  ])("%j", async (payload, title, words, labels) => {
+    const { opened } = mount(emailApproval(1, payload));
+    expect((await screen.findByTestId("email-card")).textContent).toContain(words);
+    expect(screen.getByTestId("approval-action").textContent).toBe(title);
+    for (const label of labels) expect(screen.getByRole("button", { name: new RegExp(`^${label.replace(".", "\\.")}`) })).toBeTruthy();
+    if ("stage" in payload && payload.stage === "unknown") {
+      fireEvent.click(screen.getByText("Open Sent in Gmail"));
+      expect(opened).toEqual([GMAIL_SENT_URL]);
+    }
+  });
+});
+
+describe("in the thread", () => {
+  it("shows the whole email there too, and Don't send posts the no", async () => {
+    const fake = fakeBridge();
+    const posts: unknown[] = [];
+    fake.route("POST /approvals/:id/deny", (req) => {
+      posts.push(req.params);
+      return ok({ approval: emailApproval() });
+    });
+    render(<ApprovalCard api={fake.bridge} approval={emailApproval()} agent="wright" playbooks={[]} />);
+    expect(screen.getByTestId("email-text").textContent).toBe(EMAIL.body);
+    fireEvent.click(screen.getByText("Don't send"));
+    await waitFor(() => expect(posts).toEqual([{ id: 412 }]));
+  });
+
+  it("another agent's email is not in this thread", () => {
+    render(<ApprovalCard api={fakeBridge().bridge} approval={emailApproval()} agent="mason" playbooks={[]} />);
+    expect(screen.queryByTestId("email-card")).toBeNull();
+  });
+});
+
+describe("the pages it may open", () => {
+  it.each([EMAIL.url, GMAIL_SENT_URL, "https://mail.google.com/mail/u/0/#sent/FMfcgz", "https://mail.google.com/mail/?tab=rm#drafts?compose=abc"])("allows %s", (url) => {
+    expect(isAllowedExternal(url, 1)).toBe(true);
+  });
+  it.each(["https://mail.google.com/", "http://mail.google.com/mail/#sent", "https://mail.google.com.evil.test/mail/#sent", "https://a@mail.google.com/mail/#sent", "https://mail.google.com/mail/../x#sent", "https://evil.test/#https://mail.google.com/mail/#sent", "https://mail.google.com/mail/#sent\nx"])("refuses %s", (url) => {
+    expect(isAllowedExternal(url, 1)).toBe(false);
+  });
+});

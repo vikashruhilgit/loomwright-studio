@@ -226,7 +226,7 @@ describe("a Gmail connection", () => {
     expect(mcpProxyTools(env.store, { gmail: ["send_message", "email_search"] })).toEqual([]);
     expect(names([])).toEqual([]);
     // The kernel's own listing takes them (the SDK's serialiser included).
-    expect((await listKernelTools(emailTools(env.store, { gmail: ALL }))).map((t) => t.name)).toEqual(expect.arrayContaining(EMAIL_ACTIONS.map((a) => a.tool)));
+    expect((await listKernelTools(emailTools(env.store, { gmail: ALL }))).map((t) => t.name)).toEqual(expect.arrayContaining(EMAIL_ACTIONS.filter((a) => ALL.includes(a.action)).map((a) => a.tool)));
     for (const status of ["expired", "disconnected", "rejected"]) {
       env.store.prepare("UPDATE mcp_connections SET status = ? WHERE kind = 'gmail'").run(status);
       expect(names(ALL), status).toEqual([]);
@@ -409,9 +409,9 @@ describe("the gate", () => {
     expect(rail(SEARCH)).toEqual({ kind: "ordinary" });
     expect(rail(READ)).toEqual({ kind: "ordinary" });
     expect(rail(DRAFT)).toMatchObject({ kind: "outward", action: "email_draft", unheld: true });
-    const send = rail("mcp__kernel__kernel_email_send");
-    expect(send).toMatchObject({ kind: "outward", action: "mcp_write" });
-    expect(send).not.toHaveProperty("unheld");
+    const other = rail("mcp__kernel__kernel_email_forward");
+    expect(other).toMatchObject({ kind: "outward", action: "mcp_write" });
+    expect(other).not.toHaveProperty("unheld");
   });
 
   it("a never list denies a draft, draft mode records it, and a dry run says it would run", () => {

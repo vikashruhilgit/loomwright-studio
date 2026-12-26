@@ -119,6 +119,7 @@ export const INTEGRATIONS_TEST_IDS = {
   gmailLeave: "integrations-gmail-leave",
   gmailOtherMailbox: "integrations-gmail-other-mailbox",
   gmailOpenAccess: "integrations-gmail-open-access",
+  gmailAskSend: "integrations-gmail-ask-send",
   mcpAccount: "integrations-mcp-account",
   // D77 build 3: the messaging gateway's Telegram row and pane.
   rowTelegram: "integrations-row-telegram",
@@ -586,11 +587,11 @@ export const MCP_VENDORS: Readonly<Record<McpConnectionKind, McpVendor>> = Objec
     name: MCP_KIND_LABELS.gmail,
     vendor: "Google",
     app: "LW Studio",
-    gives: "Search and read your email, and write drafts for you.",
+    gives: "Search and read your email, write drafts, and send when you say yes.",
     sees: "password resets and private mail included",
     revoke: "Remove the name you gave Studio's key from the apps connected to your Google account",
     // A draft is not held (D212), so "asks you first" would be false.
-    under: { read: "Sees everything in this mailbox", draft: "Saved in your Drafts folder. Nobody receives them" },
+    under: { read: "Sees everything in this mailbox", draft: "Saved in your Drafts folder. Nobody receives them", send: "Asks you every time, with the full email" },
   },
   slack: { name: MCP_KIND_LABELS.slack, vendor: "Slack", app: "LW Studio", gives: "Read and search messages for you, and post when you say yes.", sees: "private channels and direct messages included", revoke: "Remove the “LW Studio” app from your Slack workspace (Settings → Manage apps), or delete it at api.slack.com/apps" },
 });
@@ -691,7 +692,7 @@ export interface McpRefusalCopy {
 }
 
 /** A permission Google's page lets the owner untick, in the words of its tick. */
-const PERMISSION_WORDS: Readonly<Record<string, string>> = { read: "Reading email", draft: "Writing drafts" };
+const PERMISSION_WORDS: Readonly<Record<string, string>> = { read: "Reading email", draft: "Writing drafts", send: "Sending email" };
 
 /** The refusals only Gmail gives (D212), or `undefined` for one every service can. */
 function gmailRefusalCopy(code: string, missing: readonly string[]): McpRefusalCopy | undefined {
@@ -703,8 +704,9 @@ function gmailRefusalCopy(code: string, missing: readonly string[]): McpRefusalC
     case "permission_missing": {
       const words = missing.map((id) => PERMISSION_WORDS[id]).filter((word) => word !== undefined);
       const one = words[0];
-      const what = one === undefined ? "A permission" : words.length === 1 ? one : `${one} and ${(words[1] as string).toLowerCase()}`;
-      return { title: `${what} ${words.length > 1 ? "weren't" : "wasn't"} allowed`, text: "Something on Google's page was left unticked, so Studio didn't connect. Try again and leave both ticked." };
+      const rest = words.slice(1).map((word) => word.toLowerCase());
+      const what = one === undefined ? "A permission" : rest.length === 0 ? one : `${[one, ...rest.slice(0, -1)].join(", ")} and ${rest.at(-1)}`;
+      return { title: `${what} ${words.length > 1 ? "weren't" : "wasn't"} allowed`, text: "Something on Google's page was left unticked, so Studio didn't connect. Try again and leave every box ticked." };
     }
     case "account_unknown":
       return { title: "Google didn't say which mailbox this is", text: "Studio needs to know, so nothing was connected. Try again." };

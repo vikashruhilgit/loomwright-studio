@@ -722,6 +722,16 @@ export interface ApprovalPlaybook {
 }
 
 /** An approval as the API shows it. `payload`, `display` and `apply_detail` are untrusted. */
+export interface EmailSendView {
+  /** `service_asks`, `unknown`, `changed`, `not_reached` and `asked_again` each filed a new card (`next`). */
+  readonly outcome: "sent" | "service_asks" | "unknown" | "changed" | "not_reached" | "asked_again" | "refused" | "denied" | "withdrawn" | "replaced" | "owner_says_sent";
+  readonly text: string;
+  readonly at: IsoTime;
+  readonly next?: number;
+  /** The sent email's page in Gmail. */
+  readonly url?: string;
+}
+
 export interface Approval {
   readonly id: number;
   readonly requesting_agent: string;
@@ -750,6 +760,8 @@ export interface Approval {
    * `ApprovalView.withdrawn_for_discard`). Present only then. Untrusted text: render escaped.
    */
   readonly withdrawn_for_discard?: string;
+  /** D220: on a decided email card, what became of the email, in the kernel's words. Absent while Studio is still at it, and on every other card. */
+  readonly email_send?: EmailSendView;
   /** 28o: an answered owner question's answers, question text to the chosen option(s). Untrusted text: render escaped. */
   readonly answers?: Readonly<Record<string, string>>;
   /** 28o: the owner's notes on those answers, by question text. */
@@ -2509,6 +2521,8 @@ export interface McpConnection {
   readonly token_expiry: IsoTime | null;
   /** D212: the account the sign-in is for, when the service names one (the mailbox, for Gmail); untrusted text. Absent from an older kernel. */
   readonly account_address?: string | null;
+  /** D220: what the service has not been asked to allow yet (Gmail: `send`), in the words of its tick. A connect naming the id asks for it too. Absent from an older kernel. */
+  readonly can_ask?: readonly { readonly id: string; readonly label: string }[];
 }
 
 /** One thing a crew member may be let do in a tracker, in words. `tools` are the server's own names (untrusted text), the enforced detail. */
@@ -2525,10 +2539,13 @@ export interface McpCapability {
  * What a connect sends for a service the owner makes a client at (D212, Gmail), the first time or to replace it. Sent by the
  * main process straight to the kernel, which keeps it in the Keychain; no answer repeats it.
  */
-export interface McpConnectBody {
+export interface McpOwnerClient {
   readonly client_id: string;
   readonly client_secret: string;
 }
+
+/** A connect's body: the owner's client when it was just typed, and the ids of further permissions to ask for (D220, `McpConnection.can_ask`). */
+export type McpConnectBody = Partial<McpOwnerClient> & { readonly permissions?: readonly string[] };
 
 /**
  * `POST /connectors/mcp/:kind/connect` (item 06): opens the one setup window (like the

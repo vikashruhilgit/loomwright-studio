@@ -102,6 +102,8 @@ export const KIND_ROUTES: readonly { readonly prefix: string; readonly resources
   { prefix: "approval_", resources: ["approvals", "grants"] },
   // LW Manager's advice on a pending card (`GET /approvals`'s `advice`), recorded after the card.
   { prefix: "card_advice_", resources: ["approvals"] },
+  // D220: what became of an email the owner said yes to, and the card that follows it.
+  { prefix: "email_send_", resources: ["approvals", "messages"] },
   { prefix: "agent_message_", resources: ["messages"] },
   { prefix: "agent_", resources: ["agents", "archivedAgents"] },
   { prefix: "playbook_", resources: ["playbooks", "archivedPlaybooks", "triggers"] },

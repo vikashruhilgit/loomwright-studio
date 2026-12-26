@@ -1,8 +1,9 @@
-// The email tools a session gets (D212, D214): `kernel_email_search`,
-// `kernel_email_read` and `kernel_email_draft`, named for email and not for
-// Google, each offered only to an agent the owner ticked for it
-// (`connectors: {gmail: ["email_search", …]}`). No tool sends, deletes, labels
-// or forwards.
+// The email tools a session gets (D212, D214, D220): `kernel_email_search`,
+// `kernel_email_read`, `kernel_email_draft` and `kernel_email_send`, named for
+// email and not for Google, each offered only to an agent the owner ticked for it
+// (`connectors: {gmail: ["email_search", …]}`). No tool deletes, labels or
+// forwards, and none sends: `kernel_email_send` files a card for the owner, and
+// the kernel sends on their yes (`./send.ts`).
 //
 // Email is written by strangers (invariant 3). Everything read reaches the model
 // as JSON inside one `<untrusted-data>` wrapper, so a sender can forge neither
@@ -33,6 +34,7 @@ import type { McpProxyTool, McpToolGrants, McpToolsDeps } from "../mcp/tools.js"
 import { EMAIL_ID, EmailServiceError, gmailService } from "./gmail.js";
 import type { EmailConversation, EmailFailureCode, EmailMessage, EmailService } from "./gmail.js";
 import { madeByStudio, recordMadeDraft } from "./made-drafts.js";
+import { askToSend } from "./send.js";
 
 /** The connector kind behind the email tools. */
 export const EMAIL_KIND = "gmail";
@@ -210,7 +212,7 @@ const draft: Build = (open) =>
   defineTool({
     name: "kernel_email_draft",
     description:
-      "Save an email as a draft in the owner's mailbox. It is never sent: the owner reads it in Gmail and sends it there. " +
+      "Save an email as a draft in the owner's mailbox. This never sends it: the owner can send it from Gmail, or you can ask with kernel_email_send when you have that tool. " +
       "Without draft_id it makes a new draft (body needed; reply_to_message_id makes it a reply, with the earlier email quoted below). " +
       "With draft_id it changes a draft made here, keeping each field you leave out. A draft the owner wrote can't be changed.",
     shape: {
@@ -239,7 +241,32 @@ const draft: Build = (open) =>
     },
   });
 
-const BUILDS: Readonly<Record<string, Build>> = Object.freeze({ email_search: search, email_read: read, email_draft: draft });
+const send: Build = (open) =>
+  defineTool({
+    name: "kernel_email_send",
+    description:
+      "Ask the owner to send a draft made here with kernel_email_draft. This sends nothing: the owner sees the whole email in Studio and decides, every time. " +
+      "On their yes Studio sends it once, and what became of it arrives as a new message. End your turn after asking, and do not ask again for the same draft.",
+    shape: { draft_id: idShape("The draft to send, from an earlier kernel_email_draft.") },
+    requiresConnector: EMAIL_KIND,
+    async handler(args, ctx) {
+      const { mail, mailbox } = open(ctx);
+      if (!madeByStudio(ctx.store, args.draft_id, mailbox)) throw refusal("email_draft_not_studios", "Studio did not make that draft, so it is the owner's to send; save a new one instead");
+      let email;
+      try {
+        email = await mail.readDraft(args.draft_id);
+      } catch (err) {
+        if (err instanceof EmailServiceError && err.code === "not_plain") throw refusal("email_not_plain", "that draft can't be sent from here: a file was added to it, or it was sent or deleted");
+        return await answered(Promise.reject(err as Error));
+      }
+      const agent = ctx.store.prepare<[number], string | null>("SELECT agent FROM sessions WHERE id = ?").pluck().get(ctx.sessionId) ?? null;
+      const asked = askToSend(ctx.store, { agent, session: ctx.sessionId, mailbox, draftId: args.draft_id, email }, ctx.now());
+      if (!asked.ok) throw refusal("email_not_sendable", `that draft can't be sent: ${asked.why}`);
+      return `${asked.already ? "already with the owner" : "held"} as approval ${asked.approval_id}. Nothing was sent. The owner reads the whole email and decides in Studio; what became of it arrives as a new message. End your turn now, and do not repeat the call.`;
+    },
+  });
+
+const BUILDS: Readonly<Record<string, Build>> = Object.freeze({ email_search: search, email_read: read, email_draft: draft, email_send: send });
 
 /**
  * The email tools `grants` names, over the connected mailbox. As

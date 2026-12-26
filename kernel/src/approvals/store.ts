@@ -347,6 +347,8 @@ export interface ApprovalView {
    * report signal. Absent when no run row names the card.
    */
   readonly started_by?: CockpitStarter;
+  /** D220: on a decided email card, what became of it. Absent while Studio is sending. */
+  readonly email_send?: EmailSendView;
 }
 
 /** Who may start a cockpit run (`../loomwright/actions.ts` `LOOMWRIGHT_ACTION_STARTERS`, read here as stored). */
@@ -696,6 +698,7 @@ export function approvalView(store: Store, row: ApprovalRow): ApprovalView {
   const advice = shownAdviceOf(store, row.id);
   const payload = parsed(raw);
   const startedBy = cockpitStarterOf(store, row, payload);
+  const emailSend = row.status !== "pending" && isEmailSendPayload(payload) ? emailSendOf(store, row.id) : undefined;
   const delivery = row.requesting_session === null ? laneDeliveryOf(store, row.id) : undefined;
   const asksAgain = row.requesting_session === null ? lostAnswerBehind(store, row.id) : undefined;
   return {
@@ -704,9 +707,16 @@ export function approvalView(store: Store, row: ApprovalRow): ApprovalView {
     ...(choices === undefined ? {} : { choices }),
     ...(advice === undefined ? {} : { advice }),
     ...(startedBy === undefined ? {} : { started_by: startedBy }),
+    ...(emailSend === undefined ? {} : { email_send: emailSend }),
     ...(delivery === undefined ? {} : { lane_delivery: delivery }),
     ...(asksAgain === undefined ? {} : { asks_again: asksAgain }),
   };
+}
+
+/** An email card without its email, for a session (D220): the text is the owner's to read, not a member's who holds no mailbox tick, and no session's log keeps it. */
+export function withoutEmail(view: ApprovalView): ApprovalView {
+  if (!isEmailSendPayload(view.payload)) return view;
+  return { ...view, payload: { source: EMAIL_SEND_CARD_SOURCE, draft_id: (view.payload as { draft_id?: unknown }).draft_id ?? null, note: "the email is shown to the owner only" } };
 }
 
 /** Every pending approval (oldest first); with `all`, then the decided ones (newest first, at most `MAX_DECIDED_LIST`). */
@@ -784,6 +794,7 @@ function messageAgent(store: Store, row: ApprovalRow): string | null {
  * accepted `always` is a grant that can match.
  */
 export function alwaysRefusal(store: Store, row: ApprovalRow): string | undefined {
+  if (isEmailSendPayload(parsed(row.payload_json))) return "always never covers sending an email: the owner decides every one; approve it once";
   const requested = store
     .prepare<[number], string>(`SELECT (${REQUESTED_EVENT}) FROM approvals a WHERE a.id = ?`)
     .pluck()
@@ -1011,6 +1022,48 @@ export const STEP_LOOP_CARD_SOURCE = "run-step-loop" as const;
  */
 export const RUN_LOGIN_CARD_SOURCE = "run-login" as const;
 
+/**
+ * The payload `source` of a card about sending an email (D220, `../integrations/email/send.ts`): no session waits on it,
+ * and on the owner's yes the kernel sends that email itself. Its payload holds the whole email.
+ */
+export const EMAIL_SEND_CARD_SOURCE = "email-send" as const;
+/** How a decided email card ended (`email_send_settled`, by `approval_id`). */
+export const EMAIL_SEND_SETTLED = "email_send_settled";
+/**
+ * `sent`: Gmail confirmed it. `service_asks`, `unknown`, `changed`, `not_reached` and `asked_again` each filed a new card
+ * for the owner. `refused`, `denied` and `withdrawn`: it was not sent. `replaced`: a newer card for the same draft came.
+ */
+export type EmailSendOutcome = "sent" | "service_asks" | "unknown" | "changed" | "not_reached" | "asked_again" | "refused" | "denied" | "withdrawn" | "replaced" | "owner_says_sent";
+/** What became of a decided email card, as the owner is shown it. */
+export interface EmailSendView {
+  readonly outcome: EmailSendOutcome;
+  readonly text: string;
+  readonly at: string;
+  /** The card that carries on from this one. */
+  readonly next?: number;
+  /** The sent email's page in Gmail. */
+  readonly url?: string;
+}
+
+/** Whether a payload is an email card's. */
+export const isEmailSendPayload = (payload: unknown): boolean => typeof payload === "object" && payload !== null && (payload as { source?: unknown }).source === EMAIL_SEND_CARD_SOURCE;
+
+/** The two answers of an email card at `stage`. Gmail's own question carries Gmail's own words for them. */
+function emailChoicesOf(payload: unknown): readonly HeldCardChoice[] {
+  const { stage, question } = payload as { stage?: unknown; question?: { allow?: unknown; deny?: unknown } };
+  if (stage === "unknown") return [{ label: "It was sent", decision: "once" }, { label: "It wasn't. Ask me again", decision: "deny" }];
+  if (stage !== "service") return KERNEL_HELD_CHOICES[EMAIL_SEND_CARD_SOURCE] ?? [];
+  const words = (v: unknown, or: string): string => (typeof v === "string" && /^[\p{L}\p{N}\p{P} ]{1,40}$/u.test(v) ? v : or);
+  return [{ label: words(question?.allow, "Allow once"), decision: "once" }, { label: words(question?.deny, "Don't allow"), decision: "deny" }];
+}
+
+function emailSendOf(store: Store, id: number): EmailSendView | undefined {
+  const row = store.prepare<[string, number], { at: string; payload_json: string }>("SELECT at, payload_json FROM events WHERE kind = ? AND json_extract(payload_json, '$.approval_id') = ? ORDER BY id DESC LIMIT 1").get(EMAIL_SEND_SETTLED, id);
+  if (row === undefined) return undefined;
+  const { outcome, text, next, url } = JSON.parse(row.payload_json) as Omit<EmailSendView, "at">;
+  return { outcome, text, at: row.at, ...(next === undefined ? {} : { next }), ...(url === undefined ? {} : { url }) };
+}
+
 /** One answer a kernel-held card takes (D107): the button's words and the decision it makes. */
 export interface HeldCardChoice {
   readonly label: string;
@@ -1035,6 +1088,8 @@ export const KERNEL_HELD_CHOICES: Readonly<Record<string, readonly [HeldCardChoi
   [STEP_LOOP_CARD_SOURCE]: [{ label: "Resume it", decision: "once" }, { label: "Leave it", decision: "deny" }],
   // D102: Retry resumes each run the expired run login held, once the owner has signed in again in Terminal.
   [RUN_LOGIN_CARD_SOURCE]: [{ label: "Retry", decision: "once" }, { label: "Leave it", decision: "deny" }],
+  // D220: the yes sends exactly the email on the card, once. The other email cards' answers are `emailChoicesOf`'s.
+  [EMAIL_SEND_CARD_SOURCE]: [{ label: "Send", decision: "once" }, { label: "Don't send", decision: "deny" }],
   // D96: the yes sends the Manager's recommendation as the owner's reply; the no leaves the question to the owner.
   [MANAGER_ESCALATION_CARD_SOURCE]: [{ label: "Send its recommendation", decision: "once" }, { label: "I'll answer it", decision: "deny" }],
 } satisfies Record<string, readonly [HeldCardChoice, HeldCardChoice]>);
@@ -1052,6 +1107,7 @@ export function heldChoicesOf(row: Pick<ApprovalRow, "payload_json" | "requestin
     return typeof payload === "object" && payload !== null && (payload as { tool?: unknown }).tool === "mcp__kernel__kernel_access_request" ? ACCESS_CHOICES : undefined;
   }
   if (ownerQuestionsOf(payload) !== undefined) return undefined;
+  if (isEmailSendPayload(payload)) return emailChoicesOf(payload);
   const source = typeof payload === "object" && payload !== null ? (payload as { source?: unknown }).source : undefined;
   return typeof source === "string" && Object.hasOwn(KERNEL_HELD_CHOICES, source) ? KERNEL_HELD_CHOICES[source] : undefined;
 }
@@ -1059,14 +1115,14 @@ export function heldChoicesOf(row: Pick<ApprovalRow, "payload_json" | "requestin
 /**
  * Whether `row` is a card the kernel holds itself: no requesting session (only the kernel can request one) and the
  * payload marked `source: KERNEL_HELD_CARD_SOURCE`, `LANE_QUESTION_CARD_SOURCE`, `HEALTH_KILL_CARD_SOURCE`, `DISK_CLEAN_CARD_SOURCE`,
- * `LANE_WATCHDOG_CARD_SOURCE`, `RUN_STALL_CARD_SOURCE`, `MANAGER_ESCALATION_CARD_SOURCE`, `STEP_LOOP_CARD_SOURCE` or `RUN_LOGIN_CARD_SOURCE`. Its decision queues no message: the kernel acts on it, so no
+ * `LANE_WATCHDOG_CARD_SOURCE`, `RUN_STALL_CARD_SOURCE`, `MANAGER_ESCALATION_CARD_SOURCE`, `STEP_LOOP_CARD_SOURCE`, `RUN_LOGIN_CARD_SOURCE` or `EMAIL_SEND_CARD_SOURCE`. Its decision queues no message: the kernel acts on it, so no
  * agent turn follows (and none could read it as leave to act itself).
  */
 function isKernelHeldCard(row: ApprovalRow): boolean {
   if (row.requesting_session !== null) return false;
   const payload = parsed(row.payload_json);
   const source = typeof payload === "object" && payload !== null ? (payload as { source?: unknown }).source : undefined;
-  return source === KERNEL_HELD_CARD_SOURCE || source === LANE_QUESTION_CARD_SOURCE || source === HEALTH_KILL_CARD_SOURCE || source === DISK_CLEAN_CARD_SOURCE || source === LANE_WATCHDOG_CARD_SOURCE || source === RUN_STALL_CARD_SOURCE || source === MANAGER_ESCALATION_CARD_SOURCE || source === STEP_LOOP_CARD_SOURCE || source === RUN_LOGIN_CARD_SOURCE;
+  return source === KERNEL_HELD_CARD_SOURCE || source === LANE_QUESTION_CARD_SOURCE || source === HEALTH_KILL_CARD_SOURCE || source === DISK_CLEAN_CARD_SOURCE || source === LANE_WATCHDOG_CARD_SOURCE || source === RUN_STALL_CARD_SOURCE || source === MANAGER_ESCALATION_CARD_SOURCE || source === STEP_LOOP_CARD_SOURCE || source === RUN_LOGIN_CARD_SOURCE || source === EMAIL_SEND_CARD_SOURCE;
 }
 
 /** The decision's message text (Design 2's table): what happened, and whether the agent repeats the call. */

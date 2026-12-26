@@ -15,8 +15,13 @@
 //     `get_draft` does not list them; but it answers the `RAW` form only for a
 //     draft with a body alone. So a draft is changed only once it reads as RAW.
 //   - `update_draft` keeps the old value of a field sent empty.
-import { McpClientError, callMcpToolData } from "../mcp/client.js";
-import type { McpHttpOptions } from "../mcp/client.js";
+//
+// Sending (D220) names a draft and nothing else, so what goes out is the draft
+// as it stands. On a personal account Google puts its own question before every
+// send to someone else (its elicitation guide, read 2026-12-26), and says it
+// must be shown to the person: `sendDraft` hands it back, and never answers it.
+import { McpClientError, callMcpToolAsking, callMcpToolData } from "../mcp/client.js";
+import type { McpAskingResult, McpHttpOptions, McpQuestionAnswer } from "../mcp/client.js";
 
 /** A message or a draft in Google's id shape. */
 export const EMAIL_ID = /^[A-Za-z0-9_-]{1,128}$/;
@@ -59,6 +64,35 @@ export interface SavedDraft {
   readonly url?: string;
 }
 
+/** A draft as it would go out. */
+export interface EmailDraft {
+  readonly from: string;
+  readonly to: readonly string[];
+  readonly cc: readonly string[];
+  readonly bcc: readonly string[];
+  readonly subject: string;
+  /** Its text. For a draft with formatting alone, the service's plain version of it. */
+  readonly body: string;
+  /** Its formatted version, or empty. */
+  readonly html: string;
+  readonly url?: string;
+}
+
+/** The service's own question before it sends, with the two answers Studio offers; `state` goes back with the answer. */
+export interface EmailSendQuestion {
+  readonly title: string;
+  readonly message: string;
+  readonly allow: string;
+  readonly deny: string;
+  readonly state: { readonly key: string; readonly field: string; readonly value: string; readonly state: string };
+}
+
+/**
+ * How a send ended. `sent`: the service confirmed it. `asks`: nothing was sent, and the service wants the owner's answer.
+ * `refused`: nothing was sent. `unknown`: it may or may not have been sent, so it must never be tried again by itself.
+ */
+export type EmailSendResult = { readonly kind: "sent"; readonly url?: string } | { readonly kind: "asks"; readonly question: EmailSendQuestion } | { readonly kind: "refused" } | { readonly kind: "unauthorized" } | { readonly kind: "unknown" };
+
 /**
  * Why an email call failed. `refused`: Gmail ran the call and said no.
  * `unreadable`: it answered something the kernel cannot read. `not_plain`: the
@@ -82,6 +116,10 @@ export interface EmailService {
   readMessage(messageId: string): Promise<EmailMessage>;
   createDraft(fields: EmailDraftFields, replyTo: string | undefined): Promise<SavedDraft>;
   changeDraft(draftId: string, fields: EmailDraftFields): Promise<SavedDraft>;
+  /** The draft as it is now; `not_plain` when it holds more than text, or is gone. */
+  readDraft(draftId: string): Promise<EmailDraft>;
+  /** Send the draft as it is now, once. With `answer`, carrying the owner's yes to the service's question. Never throws. */
+  sendDraft(draftId: string, answer?: EmailSendQuestion["state"]): Promise<EmailSendResult>;
 }
 
 type Obj = Record<string, unknown>;
@@ -109,13 +147,22 @@ function conversationOf(raw: Obj, whole: boolean): EmailConversation[] {
   return [{ thread_id: id, messages_total: typeof total === "number" && Number.isSafeInteger(total) && total >= messages.length ? total : messages.length, messages }];
 }
 
+/** An email's page, only when it is one of Gmail's. */
+function pageOf(raw: Obj): { readonly url?: string } {
+  const url = text(raw["viewUrl"]);
+  return /^https:\/\/mail\.google\.com\/[\x21-\x7e]{0,500}$/.test(url) ? { url } : {};
+}
+
 /** A saved draft's id and its page in Gmail. */
 function savedOf(raw: Obj): SavedDraft {
   const id = text(raw["id"]);
   if (!EMAIL_ID.test(id)) throw new EmailServiceError("unreadable");
-  const url = text(raw["viewUrl"]);
-  return { draft_id: id, ...(/^https:\/\/mail\.google\.com\/[\x21-\x7e]{0,500}$/.test(url) ? { url } : {}) };
+  return { draft_id: id, ...pageOf(raw) };
 }
+
+/** The only answers of Google's that Studio offers. Its "always" ones are left out: every send is asked about (D212). */
+const ALLOW = "ALLOW_ONCE";
+const DENY = "DENY_ONCE";
 
 /** Only the fields that were given: an absent one is never sent. */
 const given = (fields: EmailDraftFields): Obj => Object.fromEntries(Object.entries(fields).filter(([, v]) => v !== undefined));
@@ -156,6 +203,44 @@ export function gmailService(serverUrl: string, accessToken: string, http?: McpH
     async changeDraft(draftId, fields) {
       await call("get_draft", { draftId, messageFormat: "RAW" }, "not_plain");
       return savedOf(await call("update_draft", { draftId, ...given(fields) }));
+    },
+    async readDraft(draftId) {
+      // Answered only for a draft with a body alone, which is how an attached file is noticed.
+      await call("get_draft", { draftId, messageFormat: "RAW" }, "not_plain");
+      const raw = await call("get_draft", { draftId, messageFormat: "FULL_CONTENT" }, "not_plain");
+      if (raw["id"] !== draftId) throw new EmailServiceError("unreadable");
+      const html = text(raw["htmlBody"]);
+      let body = text(raw["plaintextBody"]);
+      if (body === "" && html !== "") body = text((await call("get_draft", { draftId, messageFormat: "PLAIN_TEXT" }, "not_plain"))["plaintextBody"]);
+      return { from: text(raw["sender"]), to: texts(raw["toRecipients"]), cc: texts(raw["ccRecipients"]), bcc: texts(raw["bccRecipients"]), subject: text(raw["subject"]), body, html, ...pageOf(raw) };
+    },
+    async sendDraft(draftId, answer) {
+      let result: McpAskingResult;
+      try {
+        result = await callMcpToolAsking(serverUrl, accessToken, "send_message", { draftId }, answer satisfies McpQuestionAnswer | undefined, http);
+      } catch (err) {
+        return { kind: err instanceof McpClientError && (err.code === "unauthorized" || err.code === "refused_url") ? "unauthorized" : "unknown" };
+      }
+      if (result.kind === "refused") return result;
+      if (result.kind === "asks") {
+        const { key, field, state, title, message, options } = result.question;
+        const [allow, deny] = [ALLOW, DENY].map((value) => options.find((o) => o.value === value)?.label);
+        // A question without these two answers is not one the owner's yes or no fits.
+        if (allow === undefined || deny === undefined) return { kind: "refused" };
+        return { kind: "asks", question: { title, message, allow, deny, state: { key, field, value: ALLOW, state } } };
+      }
+      if (!result.is_error) {
+        const sent = asObj(result.data);
+        return sent !== undefined && EMAIL_ID.test(text(sent["id"])) ? { kind: "sent", ...pageOf(sent) } : { kind: "unknown" };
+      }
+      if (result.error_code !== undefined && result.error_code >= 400 && result.error_code < 500 && result.error_code !== 408 && result.error_code !== 499) return { kind: "refused" };
+      // A failure that doesn't say why: an email that went out is a draft no longer.
+      try {
+        await call("get_draft", { draftId, messageFormat: "MINIMAL" });
+        return { kind: "refused" };
+      } catch {
+        return { kind: "unknown" };
+      }
     },
   };
 }

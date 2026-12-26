@@ -83,6 +83,9 @@ export interface TickBoxesProps {
   readonly ticks: Ticks;
   /** The connection needs the owner, or the kernel is unreachable: the ticks are shown and can't be changed. */
   readonly locked: boolean;
+  /** Things the service has not been asked to allow yet (D220): drawn unticked, and a click asks through `onAsk` instead of saving. */
+  readonly askable?: readonly { readonly id: string; readonly label: string }[];
+  readonly onAsk?: (agent: RosterEntry, id: string) => void;
 }
 
 const columnWidth = (people: number): number => (people > 4 ? 92 : 108);
@@ -95,8 +98,12 @@ export function columnsFit(width: number, people: number): boolean {
 
 const isOff = (agent: RosterEntry): boolean => agent.status !== "active";
 
-export function TickBoxes({ kind, crew, capabilities, ticks, locked }: TickBoxesProps) {
-  const { name, under: words } = MCP_VENDORS[kind];
+const NONE: NonNullable<TickBoxesProps["askable"]> = [];
+
+export function TickBoxes({ kind, crew, capabilities: given, ticks, locked, askable = NONE, onAsk }: TickBoxesProps) {
+  const { name, vendor, under: words } = MCP_VENDORS[kind];
+  const capabilities = [...given, ...askable.map(({ id, label }): McpCapability => ({ id, label, changes: true, tools: [] }))];
+  const asks = (capability: McpCapability) => capability.tools.length === 0;
   const wrap = useRef<HTMLDivElement>(null);
   const [fits, setFits] = useState(true);
   const people = crew.length;
@@ -112,10 +119,11 @@ export function TickBoxes({ kind, crew, capabilities, ticks, locked }: TickBoxes
 
   const stateOf = (agent: RosterEntry, capability: McpCapability): CapabilityState | undefined => {
     const held = ticks.heldBy(agent);
-    return held === undefined ? undefined : capabilityState(capability, held);
+    return held === undefined ? undefined : asks(capability) ? { status: "none", held: 0, of: 0, words: "" } : capabilityState(capability, held);
   };
-  const under = (capability: McpCapability) => words?.[capability.id] ?? (capability.changes ? "Asks you before anything is sent or changed" : `Sees what your ${name} account can see`);
-  const box = (agent: RosterEntry, capability: McpCapability) => <Box agent={agent} capability={capability} state={stateOf(agent, capability)} locked={locked} onToggle={(on) => ticks.toggle(agent, capability, on)} />;
+  const under = (capability: McpCapability) => `${ownWords(capability)}${asks(capability) ? `. ${vendor} hasn't been asked to allow this yet` : ""}`;
+  const ownWords = (capability: McpCapability) => words?.[capability.id] ?? (capability.changes ? "Asks you before anything is sent or changed" : `Sees what your ${name} account can see`);
+  const box = (agent: RosterEntry, capability: McpCapability) => <Box agent={agent} capability={capability} state={stateOf(agent, capability)} locked={locked} onToggle={(on) => (asks(capability) ? onAsk?.(agent, capability.id) : ticks.toggle(agent, capability, on))} />;
   const note = (agent: RosterEntry, capability: McpCapability) => {
     const text = boxNote(stateOf(agent, capability));
     return text === undefined ? null : <span className="integrations-tick-note">{text}</span>;
@@ -166,14 +174,14 @@ export function TickBoxes({ kind, crew, capabilities, ticks, locked }: TickBoxes
         <div className="integrations-people">
           {crew.map((agent, index) => {
             const held = ticks.heldBy(agent);
-            const given = held === undefined ? undefined : capabilities.filter((c) => capabilityState(c, held).status !== "none").length;
+            const count = held === undefined ? undefined : given.filter((c) => capabilityState(c, held).status !== "none").length;
             return (
               <details key={agent.id} open={people < 5 && index === 0 ? true : undefined} data-testid={IDS.mcpPerson} data-agent-id={agent.id}>
                 <summary>
                   {face(agent)}
                   <span>
                     <span className="integrations-tick-name">{`${agent.display_name}${isOff(agent) ? " (off)" : ""}`}</span>
-                    <span className="integrations-cap">{given === undefined ? "Couldn't read their ticks" : given === 0 ? "Nothing ticked" : `${given} of ${capabilities.length} ticked`}</span>
+                    <span className="integrations-cap">{count === undefined ? "Couldn't read their ticks" : count === 0 ? "Nothing ticked" : `${count} of ${capabilities.length} ticked`}</span>
                   </span>
                   <ChevronGlyph />
                 </summary>

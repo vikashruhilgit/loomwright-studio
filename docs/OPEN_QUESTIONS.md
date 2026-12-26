@@ -505,6 +505,14 @@ The sign-in and the email tools (D214) are tested only against the fake server. 
 - [ ] Changing a draft works, and is refused after a file is attached to it in Gmail. That rests on `get_draft` refusing the `RAW` form of such a draft.
 - [ ] The largest read (48,000 bytes) reaches the agent whole, not as a file.
 
+**Sending (D220)**, settled by the second check in the same steps:
+
+- [ ] Google's page adds `gmail.send` for the owner's own key, and the connection keeps reading and drafting.
+- [ ] An email to yourself is sent on one yes, and is in Sent once.
+- [ ] An email to someone else brings Gmail's own question, in the shape its guide shows; the owner's answer sends it. The guide was read on 2026-12-26; no real answer has been seen.
+- [ ] After a send the draft is gone, so asking to send it again is refused.
+- [ ] Google says its server keeps no `initialize` sessions, while Studio's search, read and draft calls start one through the MCP SDK (1.31.0). If those calls fail in the first check, move them to `callMcpToolAsking`'s protocol.
+
 ### D213: a note to a working lane (NEEDS VERIFICATION on a real run)
 
 - **Checked 2026-12-25:** Studio's own send and read against Loomwright's real script at 8db68a65, on an invented lane with a live stand-in process: queued, listed as waiting and holding the merge, refused for a home-folder path, refused for a lane an older Loomwright started, and null when the notes can't be read. The page was checked in the built app against a fixture kernel ([pictures](design/evidence/lane-note-while-working/README.md)).
