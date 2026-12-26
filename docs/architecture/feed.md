@@ -4,7 +4,7 @@ Part of [Phase 5 features](../ARCHITECTURE.md#phase-5-features). Built and docum
 
 **Routes:** `GET /events/stream` (the WebSocket upgrade), `GET /events`, and `GET /events/tail` (the newest rows, for a cold start).
 
-**Contract types it fills** (`app/src/api/contract.ts`): `SubscribeFrame` / `FeedClientFrame`, `EventFrame`, `TruncatedEventFrame` and `HeartbeatFrame` / `FeedServerFrame`, `FEED_CLOSE_CODES`, `EventsQuery`, `EventsTailQuery` and `EventsResponse`.
+**Contract types it fills** (`app/src/api/contract.ts`): `SubscribeFrame` / `FeedClientFrame`, `EventFrame`, `TruncatedEventFrame`, `HeartbeatFrame` and `ReplyTextFrame` / `FeedServerFrame`, `FEED_CLOSE_CODES`, `EventsQuery`, `EventsTailQuery` and `EventsResponse`.
 
 The feed streams the append-only `events` table by id, so every approval, reply and session change reaches the app as soon as the kernel records it. It is a mechanism (invariant 1) and read-only: it reads `id, at, kind, session_id, task_id, payload_json` and writes nothing. A payload is untrusted data (invariant 3). It is parsed as JSON and passed on, never interpreted. REST stays for reads and actions.
 
@@ -21,7 +21,16 @@ The API server authenticates the upgrade and checks its path before upgrading, w
 
 An event frame is `{"type":"event","id","at","kind","session_id","task_id","payload"}`. `payload` is the stored `payload_json` parsed as a JSON value, or `null` when the column is null. Stored text that does not parse is sent as the raw string (no writer produces it).
 
-A connected client that has not subscribed yet gets no events and no heartbeats. The backlog and the switch to live run in one synchronous stretch (the store is synchronous), so no event can fall between them. During live streaming each client is sent only events above its own last id, so an event appended during a client's catch-up reaches it exactly once.
+A connected client that has not subscribed yet gets no events, no heartbeats and no reply text. The backlog and the switch to live run in one synchronous stretch (the store is synchronous), so no event can fall between them. During live streaming each client is sent only events above its own last id, so an event appended during a client's catch-up reaches it exactly once.
+
+## A reply being written
+
+Wright's answer to the owner is shown as it is written (D216). Beside the events, the feed sends `{"type":"reply_text","message_id","agent","from","text"}`: the piece `text`, which follows the first `from` characters of what message `message_id`'s session has written so far. `from` 0 starts the text again: the first piece, a new block of text after a tool call, or a client that joined halfway, which gets all of it so far.
+
+- **Where it comes from.** The chat handler passes `onText` to the session (`StartSessionParams.onText`). Only then does the session manager ask the SDK for partial messages (`includePartialMessages`, [probe 26](../evidence/p26-partial-messages.md)). It passes on the session's own text: never its thinking, a tool's input or a subagent's text. No observer, the budget and the session output log among them, sees a piece. The handler asks for it only for an answer in Wright's own chat (the owner's message, a reminder or a decision on a card), never for a crew member's session, another agent's message or a Manager wake.
+- **It is never stored.** `kernel/src/api/live-replies.ts` holds the text in memory until the session ends. It has no event id, `after` never replays it, and it is in no log. The row's `reply_text`, written once at the end, is the reply. A kernel killed halfway loses only what was on screen.
+- **Bounds.** Pieces are gathered for 80 ms (`FEED_REPLY_TEXT_MS`) and sent as one frame. At most 200,000 characters of one reply are kept (`LIVE_REPLY_MAX_CHARS`). The slow-client bound below applies as for an event. No timer runs while nothing is being written or no client is connected.
+- **In the app.** The live store keeps it apart from the resources, so only the bubble that shows it draws again. It is dropped when the feed closes, and the kernel sends it whole on the next one. It is untrusted text, like any reply.
 
 ## Bounds
 

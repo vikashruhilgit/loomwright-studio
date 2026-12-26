@@ -361,7 +361,7 @@ export function createKernelConnection(deps: KernelConnectionDeps): KernelConnec
           return;
         }
         const type = typeof frame === "object" && frame !== null ? (frame as { type?: unknown }).type : undefined;
-        if (type === "event" || type === "heartbeat") onFrame(frame as FeedServerFrame);
+        if (type === "event" || type === "heartbeat" || type === "reply_text") onFrame(frame as FeedServerFrame);
       });
       socket.on("close", (code, reason) => onFrame({ type: "closed", code, reason: String(reason ?? "").slice(0, 200) }));
       // An error is followed by a close; its detail is dropped.

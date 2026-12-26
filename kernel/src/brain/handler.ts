@@ -104,6 +104,7 @@ import { handlePlaybookMessage } from "../playbooks/runs.js";
 import type { Store } from "../store/store.js";
 import { relayCockpitDecision } from "../loomwright/actions.js";
 import { relayRequirementDecision } from "../loomwright/requirement-threads.js";
+import { endLiveReply, writeLiveReply } from "../api/live-replies.js";
 import { wrightAccessTools } from "./access.js";
 import { MAX_MESSAGE_CHARS, buildContext, loomwrightSummaryOf } from "./context.js";
 import type { ContextInput, LoomwrightSummary } from "./context.js";
@@ -252,7 +253,8 @@ function attachReply(store: Store, row: BrainMessageRow, handle: SessionHandle, 
     })
     .catch(() => {
       // The store is closed or the write failed: nothing else to do.
-    });
+    })
+    .finally(() => endLiveReply(store, row.id));
 }
 
 /** What a session of the agent starts with, once its files and settings are read. */
@@ -519,13 +521,15 @@ export function brainMessageHandler(deps: BrainHandlerDeps = {}): EventHandler {
     const scoped = { ...session.policy, ...(readScope === undefined ? {} : { readScope }), ...(advise ? {} : { ownerGrants: true as const }) };
     const policy = advise ? { ...scoped, allowedTools: advisePolicyTools(session.policy.allowedTools), allowedBashPrefixes: [] } : scoped;
     const wakeModel = advise ? ADVISE_MODEL : model;
+    // D216: an answer in Wright's own chat shows as it is written. Never one to another agent, nor a Manager wake's.
+    const written = agent === "wright" && row.from_agent === null && !managerWake ? { onText: (piece: string, fresh: boolean) => writeLiveReply(store, row.id, agent, piece, fresh) } : {};
     let handle: SessionHandle | undefined;
     let started: { session_id: number; continuation?: Continuation } | { refused: string };
     try {
       started = await ctx.runStepAsync("start-session", async () => {
         if (continuing && plan?.replay !== undefined) {
           // A continuation: the resume, else (a precondition refused) the one replay. An admission refusal parks either.
-          const base = { agent, ...(event.taskId === null ? {} : { task: event.taskId }), model, effort, permissionMode, cwd, policy, ...beside, startReason };
+          const base = { agent, ...(event.taskId === null ? {} : { task: event.taskId }), model, effort, permissionMode, cwd, policy, ...beside, startReason, ...written };
           if (plan.resumeFrom !== undefined) {
             try {
               handle = await sessions.startSession({ ...base, prompt: contextOf({ resumed: true, ...refs }), continueFrom: plan.resumeFrom });
@@ -546,8 +550,8 @@ export function brainMessageHandler(deps: BrainHandlerDeps = {}): EventHandler {
         const resumeId = advise ? undefined : interruptedAgentSession(store, agent, event.taskId);
         handle =
           resumeId === undefined
-            ? await sessions.startSession({ agent, ...(event.taskId === null ? {} : { task: event.taskId }), prompt, model: wakeModel, ...(advise ? {} : { effort }), permissionMode, cwd, policy, ...beside, startReason })
-            : await sessions.resumeSession(resumeId, { prompt, effort, permissionMode, cwd, policy, ...beside });
+            ? await sessions.startSession({ agent, ...(event.taskId === null ? {} : { task: event.taskId }), prompt, model: wakeModel, ...(advise ? {} : { effort }), permissionMode, cwd, policy, ...beside, startReason, ...written })
+            : await sessions.resumeSession(resumeId, { prompt, effort, permissionMode, cwd, policy, ...beside, ...written });
         return { session_id: handle.id };
       });
     } catch (err) {
