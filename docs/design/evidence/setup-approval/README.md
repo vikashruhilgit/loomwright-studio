@@ -1,6 +1,6 @@
 # Approve setup changes: findings and build plan
 
-Status: design, waiting for the owner. Mockup: `docs/design/mockups/setup-approval.html`. No product code. Read against `vikashruhilgit/loomwright` PR 1332 at `3a07d10` (open). Paths below are in `loomwright/scripts/` there.
+Status: approved by the owner on 2026-12-26 with all three recommendations ([D225](../../../decisions/D225.md)): the Update press approves files that match the published release, a Claude tool update never stops a run, and a press is enough. Not built yet. Mockup: `docs/design/mockups/setup-approval.html`. No product code. Read against `vikashruhilgit/loomwright` PR 1332 at `3a07d10` (open). Paths below are in `loomwright/scripts/` there.
 
 ## What the code does
 

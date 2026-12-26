@@ -329,11 +329,11 @@ h1{font-size:clamp(28px,4.4vw,38px);line-height:1.1;letter-spacing:-.02em;paddin
 <div class="stage" id="stage"></div>
 <div class="pg">
 
-<h2 style="margin-top:12px">Three choices for you</h2>
+<h2 style="margin-top:12px">Three choices, decided on 26 December</h2>
 <div class="three">
-<div><h3>1. Does pressing Update Loomwright also approve its new files?</h3><p><b>I recommend yes</b>, but only when the installed files match the published release exactly. If Studio updates by itself, you're still asked once.</p></div>
-<div><h3>2. Should runs stop each time the Claude tool updates itself?</h3><p><b>I recommend no.</b> Studio lists the new version in the record instead. Loomwright still refuses a version that is too old.</p></div>
-<div><h3>3. Is a press enough, or should it also ask for Touch ID?</h3><p><b>I recommend a press.</b> A harmful program running as you could change the approved list directly, so Touch ID would add a step without closing that gap.</p></div>
+<div><h3>1. Does pressing Update Loomwright also approve its new files?</h3><p><b>Decided: yes</b>, but only when the installed files match the published release exactly. If Studio updates by itself, you're still asked once.</p></div>
+<div><h3>2. Should runs stop each time the Claude tool updates itself?</h3><p><b>Decided: no.</b> Studio lists the new version in the record instead. Loomwright still refuses a version that is too old.</p></div>
+<div><h3>3. Is a press enough, or should it also ask for Touch ID?</h3><p><b>Decided: a press.</b> A harmful program running as you could change the approved list directly, so Touch ID would add a step without closing that gap.</p></div>
 </div>
 
 <h2>When it asks, and when it doesn't</h2>
@@ -359,7 +359,7 @@ h1{font-size:clamp(28px,4.4vw,38px);line-height:1.1;letter-spacing:-.02em;paddin
 
 <h2>Not verified</h2>
 <ul class="rows two" id="un"></ul>
-<footer>Design only. No app, kernel or Loomwright code was written, nothing was approved, and no real file contents appear here. Based on Loomwright pull request 1332 at 3a07d10, read on 26 December.</footer>
+<footer>Design approved on 26 December. No app, kernel or Loomwright code was written, nothing was approved, and no real file contents appear here. Based on Loomwright pull request 1332 at 3a07d10, read on 26 December.</footer>
 </div>
 <script>
 {
@@ -368,7 +368,7 @@ const esc=s=>String(s).replace(/[&<>"']/g,c=>`&#${c.charCodeAt(0)};`);
 const rows=(id,a)=>$(id).innerHTML=a.map(r=>`<li>${r.map((c,i)=>i?`<p>${c}</p>`:`<h3>${c}</h3>`).join('')}</li>`).join('');
 rows('#asks',[
 ['A project file changed through a merged pull request','<strong class="no">Doesn\'t ask</strong>','Loomwright already lets this pass. The review was the check.'],
-['You press Update Loomwright','<strong class="no">Doesn\'t ask</strong>','If you agree with choice 1, and the files match the release. The copy installed now matches its release file for file, apart from the markers in the next row.'],
+['You press Update Loomwright','<strong class="no">Doesn\'t ask</strong>','Choice 1, when the files match the release. The copy installed now matches its release file for file, apart from the markers in the next row.'],
 ['A session opens or closes, or a plugin shop refreshes its list','<strong class="no">Shouldn\'t ask</strong>','Today both read as a change, though nothing you run is different. Loomwright needs to ignore them.'],
 ['Studio updates Loomwright by itself','<strong class="yes">Asks once</strong>','Nobody pressed anything. The runs wait for one card.'],
 ['Another plugin updates','<strong class="yes">Asks once</strong>','One line per plugin, however many files it has.'],
@@ -390,7 +390,7 @@ rows('#prs',[
 ['2. Approve it','The owner-only request, one approval at a time, then the runs that stopped for this start again. Tests cover each refused caller and a file that changes in between.'],
 ['3. The card and the stopped run','The changed-file card in Approvals, and one line on the run instead of one per lane.'],
 ['4. First time and the record','The one-step first approval for all projects, the same step for a project you add later, and the list of past approvals.'],
-['5. Update counts as your yes','Only if you agree with choice 1. It is recorded before the waiting runs start.'],
+['5. Update counts as your yes','Choice 1. It is recorded before the waiting runs start.'],
 ['6. Put the old version back','After Loomwright\'s part. The button stays out until then.'],
 ['7. Live check','The whole path on a practice project: change a file, see the stop, approve, and see the run start.']]);
 rows('#un',[
