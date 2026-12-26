@@ -920,3 +920,17 @@ describe("D188: the quick filter", () => {
     expect(screen.getAllByTestId("loomwright-plan").map((p) => p.getAttribute("data-plan"))).toEqual([P28L.path]);
   });
 });
+
+describe("D222: a run the Mac's sleep slowed", () => {
+  const slowed = { asleep_ms: 437 * 60_000, of_ms: 465 * 60_000 };
+  const run = { ...(PAUSED as Extract<LoomwrightAutomateRun, { kind: "run" }>), slowed };
+
+  it("a run at work says so on its card; a parked one does not", async () => {
+    mount(() => page([{ ...run, status: "running", pause_reason: null }]));
+    expect((await screen.findByTestId("loomwright-slowed")).textContent).toBe("Slowed: the Mac was asleep for 7 h 17 min of the last 7 h 45 min.");
+    cleanup();
+    mount(() => page([run]));
+    await screen.findByTestId("loomwright-run-card");
+    expect(screen.queryByTestId("loomwright-slowed")).toBeNull();
+  });
+});

@@ -203,16 +203,16 @@ export function queuedRuns(store: Store): QueuedRun[] {
 }
 
 /** The live kernel run sessions (an `automate-run` step's stored session that has not ended, `ENDED_STATUSES`: an interrupted one is not live, D87), with their realpath cwd. */
-export function liveRunSessions(store: Store): { readonly id: number; readonly agent: string; readonly checkout: string }[] {
+export function liveRunSessions(store: Store): { readonly id: number; readonly agent: string; readonly checkout: string; readonly started: string | null }[] {
   const placeholders = ENDED_STATUSES.map(() => "?").join(", ");
   const rows = store
-    .prepare<unknown[], { id: number; agent: string; cwd: string | null }>(
-      `SELECT s.id, s.agent, s.cwd FROM sessions s WHERE s.status NOT IN (${placeholders}) AND s.id IN (
+    .prepare<unknown[], { id: number; agent: string; cwd: string | null; started: string | null }>(
+      `SELECT s.id, s.agent, s.cwd, s.started_at AS started FROM sessions s WHERE s.status NOT IN (${placeholders}) AND s.id IN (
          ${AUTOMATE_RUN_SESSION_IDS})
        ORDER BY s.id`,
     )
     .all(...ENDED_STATUSES);
-  return rows.filter((r) => r.cwd !== null).map((r) => ({ id: r.id, agent: r.agent, checkout: resolvedPath(r.cwd as string) }));
+  return rows.filter((r) => r.cwd !== null).map((r) => ({ id: r.id, agent: r.agent, checkout: resolvedPath(r.cwd as string), started: r.started }));
 }
 
 /** What a checkout is busy with for a launch of `kind` (and, for a resume, its run id), or `undefined` when it is free. */
