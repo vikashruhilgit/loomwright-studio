@@ -608,7 +608,16 @@ export function GmailSteps({ api, setup, attempt, controller, blocked, mailbox, 
       <RefusedBand attempt={attempt} />
       <ol className="integrations-gmail-steps" ref={list}>
         <Step number={1} current={current} title="Say which Gmail this is" done="Everything below is for this account.">
-          <WhichAccount setup={setup} attempt={attempt} blocked={undefined} onSaid={(typed) => setup.change({ address: typed, said: true })} />
+          <WhichAccount
+            setup={setup}
+            attempt={attempt}
+            blocked={undefined}
+            onSaid={(typed) => {
+              setup.change({ address: typed, said: true });
+              // The refusal was about the address before this one: kept, it would hold the steps here.
+              if (refusedCode(attempt) === "account_address_invalid") controller.dismiss();
+            }}
+          />
         </Step>
         <Step number={2} current={current} title="Make its key at Google" done="Done on Google's page.">
           <OpenPage api={api} setup={setup} address={address} />

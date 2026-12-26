@@ -323,6 +323,28 @@ describe("a setup that is not finished (D226)", () => {
     expect(addressField()).toBeTruthy();
   });
 
+  it.each([["a key kept without an account", { account_address: null, signed_in_as: null }], ["the four steps", null]] as const)("an address only the kernel refuses is said on its field, and a corrected one goes on: %s", async (_name, kept) => {
+    const started = await start([], undefined, kept);
+    const connect = started.connect;
+    started.connect = (req) => ((req.body as McpConnectBody | undefined)?.account_address === "too.long@example.test" ? refused(422, { error: "account_address_invalid", message: "not an address" }) : connect(req));
+    if (kept === null) {
+      click(IDS.mcpConnect);
+      await waitFor(() => expect(step()).toBe("1"));
+    }
+    sayAddress("too.long@example.test");
+    if (kept === null) {
+      click(IDS.gmailOpenKeyPage);
+      click(IDS.gmailHaveKey);
+      fireEvent.change(idField(), { target: { value: ID } });
+      fireEvent.change(secretField(), { target: { value: SECRET } });
+      click(IDS.gmailContinue);
+    }
+    await waitFor(() => expect(addressField().getAttribute("aria-invalid")).toBe("true"));
+    sayAddress(ADDRESS);
+    if (kept === null) await waitFor(() => expect(step()).not.toBe("1"));
+    else await waitFor(() => expect(screen.getByTestId(IDS.mcpWait).textContent).toContain(`Choose ${ADDRESS}`));
+  });
+
   it("a kernel that can't say is not shown as an unfinished setup", async () => {
     const kernel = createKernel({ connectors: () => ok({ connectors: [], mcp_connections: [] }) });
     kernel.fake.route(SETUP, () => refused(500, { error: "keychain_failed" }));

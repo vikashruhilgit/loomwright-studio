@@ -478,7 +478,7 @@ test("phase 8 exit: tickets become PRs, comments are triaged, the owner is re-re
     sessionTokenMint: () => ({ ok: true as const, token: "ghs_fixture_session_token_0001", expires_at: "2030-01-01T00:00:00.000Z" }),
   };
   kernel = await startKernel(
-    { dataDir, env: { PATH: "/usr/bin" }, sessions: sessionOptions, contributions: exitContributions({ github, reader: clickup.reader, clock }) },
+    { dataDir, env: { PATH: "/usr/bin" }, sessions: sessionOptions, contributions: exitContributions({ github, reader: clickup.reader, keychain: clickup.keychain, clock }) },
     deps,
   );
   const store = kernel.store;

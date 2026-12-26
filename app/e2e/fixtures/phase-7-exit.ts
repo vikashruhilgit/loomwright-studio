@@ -113,6 +113,8 @@ export const PHASE_7_EXIT_ROUTE_KEYS = [
   "POST /connectors/github/disconnect",
   "POST /connectors/github/app/setup",
   "POST /connectors/github/app/setup/cancel",
+  // D226: the screen asks for a Gmail setup that was not finished while Gmail is not connected.
+  "GET /connectors/mcp/:kind/setup",
   // D205: GitHub's pane reads each repo's merge rule when it opens.
   "GET /repos/policy",
   // D77: the Telegram row and pane read these on mount.
@@ -256,6 +258,7 @@ export function phase7ExitFixture(init: Phase7ExitInit = {}): Phase7ExitFixture 
     "POST /connectors/github/disconnect": i("POST /connectors/github/disconnect"),
     "POST /connectors/github/app/setup": i("POST /connectors/github/app/setup"),
     "POST /connectors/github/app/setup/cancel": i("POST /connectors/github/app/setup/cancel"),
+    "GET /connectors/mcp/:kind/setup": i("GET /connectors/mcp/:kind/setup"),
     "GET /gateway": i("GET /gateway"),
     "GET /gateway/telegram": i("GET /gateway/telegram"),
   };
