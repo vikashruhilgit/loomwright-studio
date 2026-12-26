@@ -45,6 +45,7 @@ const MCP_KINDS: ReadonlySet<string> = new Set(["jira", "clickup", "slack", "gma
 const MCP_CONNECT_PATH = "/connectors/mcp/:kind/connect";
 const MCP_CANCEL_PATH = "/connectors/mcp/:kind/connect/cancel";
 const MCP_DISCONNECT_PATH = "/connectors/mcp/:kind/disconnect";
+const MCP_SETUP_REMOVE_PATH = "/connectors/mcp/:kind/setup/remove";
 const UPGRADE_PATH = "/connectors/github/app/upgrade";
 /** D77 build 3: the gateway's Telegram pairing route, its unpair and disconnect, and BotFather's page. */
 const TELEGRAM_PAIR_PATH = "/gateway/telegram/pair";
@@ -100,7 +101,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  * It reads the answer and never alters it, and it is total over untrusted input:
  *   - `POST /connectors/mcp/:kind/connect`, answered ok with an `authorize_url` and an `expires_at`, replaces
  *     that kind's entry (the next connect drops the last); an ok answer that is not usable drops it;
- *   - the same kind's cancel, or its disconnect, drops its entry;
+ *   - the same kind's cancel, its disconnect, or the removal of its setup drops its entry;
  *   - `GET /connectors/github/app/upgrade`, answered ok, remembers the non-null `url` (a null drops it).
  * Any other request, and any answer that is not ok, leaves the state as it was (bar dropping what has expired by `now`).
  */
@@ -113,7 +114,7 @@ export function rememberKernelUrl(before: KernelUrls, request: unknown, result: 
   const body = answered && isRecord(result) && isRecord(result.body) ? result.body : undefined;
 
   if (request.method === "POST" && mcpKind !== undefined) {
-    if (request.path === MCP_CANCEL_PATH || request.path === MCP_DISCONNECT_PATH) return withoutMcp(current, mcpKind);
+    if (request.path === MCP_CANCEL_PATH || request.path === MCP_DISCONNECT_PATH || request.path === MCP_SETUP_REMOVE_PATH) return withoutMcp(current, mcpKind);
     if (request.path === MCP_CONNECT_PATH && answered) {
       const url = body?.authorize_url;
       const expiresAt = typeof body?.expires_at === "string" ? Date.parse(body.expires_at) : Number.NaN;

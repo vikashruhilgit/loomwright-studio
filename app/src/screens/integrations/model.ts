@@ -109,6 +109,17 @@ export const INTEGRATIONS_TEST_IDS = {
   rowGmail: "integrations-row-gmail",
   gmailSetup: "integrations-gmail-setup",
   gmailStep: "integrations-gmail-step",
+  // D226: which account the setup is for, and a setup that was not finished.
+  gmailAddress: "integrations-gmail-address",
+  gmailAddressNext: "integrations-gmail-address-next",
+  gmailFor: "integrations-gmail-for",
+  gmailChangeAddress: "integrations-gmail-change-address",
+  gmailMismatch: "integrations-gmail-mismatch",
+  gmailNewKey: "integrations-gmail-new-key",
+  gmailUnfinished: "integrations-gmail-unfinished",
+  gmailOtherAccount: "integrations-gmail-other-account",
+  gmailUseOther: "integrations-gmail-use-other",
+  gmailRemove: "integrations-gmail-remove",
   gmailOpenKeyPage: "integrations-gmail-open-key-page",
   gmailHaveKey: "integrations-gmail-have-key",
   gmailBackToPage: "integrations-gmail-back-to-page",
@@ -630,6 +641,9 @@ export function mcpRowMeta(row: McpConnection | undefined, view: Pick<Integratio
   if (state === "expired") return { dot: "danger", text: "Needs reconnecting" };
   return { dot: "idle", text: "Not connected" };
 }
+
+/** Gmail's row while a setup waits to be finished (D226). */
+export const UNFINISHED_SETUP: RowMeta = Object.freeze({ dot: "waiting", text: "Setup not finished" });
 
 // ---- A connect's refusal ----
 

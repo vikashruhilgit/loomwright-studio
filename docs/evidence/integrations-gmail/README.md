@@ -1,12 +1,17 @@
 # Gmail on the Integrations page
 
-The built app against the fixture kernel, light and dark, at 1180 px (`wide`) and 900 px, the window's own minimum (`narrow`). Every mailbox, key and name is invented; no Google page was opened. The drawing: [`email-connections.html`](../../design/mockups/email-connections.html).
+The built app against the fixture kernel, light and dark, at 1180 px (`wide`) and 900 px, the window's own minimum (`narrow`). Every mailbox, key and name is invented; no Google page was opened. The drawings: [`email-connections.html`](../../design/mockups/email-connections.html), and [`gmail-accounts.html`](../../design/mockups/gmail-accounts.html) for the setup (D226).
 
 | Picture | What it shows |
 |---|---|
 | `start` | Not connected: what to know first |
-| `step-1`, `step-2`, `waiting` | The three steps, one open at a time |
-| `secret-refused` | Google refused the secret: back at step 2, with the field marked |
+| `step-1`, `step-2`, `step-3`, `waiting` | The four steps, one open at a time, with the account in view on each |
+| `google-error` | What Google's `client_user_mismatch` means, and the two ways out |
+| `unfinished` | Left at Google's page: the key is kept, for the account you typed. Continue, or remove it |
+| `remove` | What "Remove this setup" does |
+| `key-without-account` | A key saved before Studio asked for the account: it asks |
+| `other-account` | Signed in as another account than the one typed: nothing connected |
+| `secret-refused` | Google refused the secret: back at step 3, with the field marked |
 | `permission-left-out` | A box on Google's page was unticked: nothing connected |
 | `connected` | The mailbox, the ticks, and the warning for a member with a way out |
 | `ended` | Google ended the sign-in: ticks kept, Reconnect |

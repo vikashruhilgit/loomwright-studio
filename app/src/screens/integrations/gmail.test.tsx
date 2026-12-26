@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
-// Integrations, Gmail (D212): the three steps of a first connect, one open at a time and in order; what is kept between
-// them (never the client secret); every way it can stop; and the connected pane's words about reading a mailbox. Over the
+// Integrations, Gmail (D212, D226): the four steps of a first connect, one open at a time and in order; what is kept between
+// them (never the client secret); every way it can stop; a setup that is not finished, which is continued or removed; and the connected pane's words about reading a mailbox. Over the
 // scripted bridge of `test-support.tsx`; every value here is invented fixture data.
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
-import type { ApiRequest, McpConnection, RosterEntry } from "../../api/contract";
+import type { ApiRequest, McpConnectBody, McpConnection, McpSetup, RosterEntry } from "../../api/contract";
 import { ok } from "../../store/fake-bridge";
 import { isAllowedExternal } from "../../../electron/open-external";
 import { GOOGLE_KEY_URL } from "./GmailSetup";
@@ -17,8 +17,11 @@ afterEach(cleanup);
 const CONNECT = "POST /connectors/mcp/:kind/connect";
 const CANCEL = "POST /connectors/mcp/:kind/connect/cancel";
 const DISCONNECT = "POST /connectors/mcp/:kind/disconnect";
+const SETUP = "GET /connectors/mcp/:kind/setup";
+const REMOVE = "POST /connectors/mcp/:kind/setup/remove";
 const AUTHORIZE_URL = "https://accounts.example.test/authorize?state=fixture-state-gmail";
 const ADDRESS = "owner@example.test";
+const OTHER = "someone.else@example.test";
 const ID = "123-fixture.apps.googleusercontent.com";
 const SECRET = "GOCSPX-fixture-secret-0123456789";
 const READ = ["email_search", "email_read"];
@@ -43,20 +46,29 @@ interface Started {
   mcp: McpConnection[];
   connect: (req: ApiRequest) => unknown;
   disconnect: () => unknown;
+  /** The key the kernel keeps, and the account it is for. */
+  kept: McpSetup | null;
+  remove: () => unknown;
 }
 
 const holding = (id: string, name: string, grants: readonly string[], open: RosterEntry["open_access"]): RosterEntry => ({ ...agent(id, name, []), connector_grants: grants.length === 0 ? {} : { gmail: grants }, open_access: open ?? [] });
 
 /** The kernel's own rule: with no key kept and none sent it answers `client_required`; a sent one is kept once a window opens. */
-async function start(mcp: McpConnection[] = [], roster?: RosterEntry[]): Promise<Started> {
-  let kept = mcp.length > 0;
+async function start(mcp: McpConnection[] = [], roster?: RosterEntry[], kept: McpSetup | null = null): Promise<Started> {
+  const live = () => started.mcp.some((r) => r.status !== "disconnected");
   const kernel = createKernel({ ...(roster === undefined ? {} : { roster }), connectors: () => ok({ connectors: [], mcp_connections: started.mcp }) });
   const started: Started = {
     kernel,
     mcp,
+    kept,
+    remove: () => {
+      started.kept = null;
+      return ok({ setup: null });
+    },
     connect: (req) => {
-      if (req.body !== undefined) kept = true;
-      return kept ? ok({ authorize_url: AUTHORIZE_URL, expires_at: new Date(Date.now() + 600_000).toISOString() }) : refused(409, { error: "client_required" });
+      const body = (req.body ?? {}) as McpConnectBody;
+      if (body.client_id !== undefined || started.kept !== null) started.kept = { account_address: body.account_address ?? started.kept?.account_address ?? null, signed_in_as: null };
+      return started.kept !== null || live() ? ok({ authorize_url: AUTHORIZE_URL, expires_at: new Date(Date.now() + 600_000).toISOString() }) : refused(409, { error: "client_required" });
     },
     disconnect: () => {
       started.mcp = [row({ status: "disconnected", granted_tools: [], capabilities: [], account_address: null })];
@@ -65,9 +77,12 @@ async function start(mcp: McpConnection[] = [], roster?: RosterEntry[]): Promise
   };
   kernel.fake.route(CONNECT, (req) => started.connect(req) as ReturnType<typeof ok>);
   kernel.fake.route(CANCEL, () => ok({ cancelled: true }));
+  kernel.fake.route(SETUP, () => ok({ setup: live() ? null : started.kept }));
+  kernel.fake.route(REMOVE, () => started.remove() as ReturnType<typeof ok>);
   kernel.fake.route(DISCONNECT, () => started.disconnect() as ReturnType<typeof ok>);
   await mountScreen(kernel);
   fireEvent.click(screen.getByTestId(IDS.rowGmail));
+  await waitFor(() => expect(screen.getByTestId(IDS.mcp).getAttribute("data-state")).not.toBe("loading"));
   return started;
 }
 
@@ -78,10 +93,17 @@ const idField = () => screen.getByTestId(IDS.gmailClientId) as HTMLInputElement;
 const secretField = () => screen.getByTestId(IDS.gmailClientSecret) as HTMLInputElement;
 const refusal = (code: string, extra: Record<string, unknown> = {}) => ({ connector_id: 5, kind: "gmail", status: "disconnected", refused: code, message: "kernel words", ...extra });
 
-/** From the start page to step 2, with both values typed. */
+const addressField = () => screen.getByTestId(IDS.gmailAddress) as HTMLInputElement;
+const sayAddress = (value: string) => {
+  fireEvent.change(addressField(), { target: { value } });
+  click(IDS.gmailAddressNext);
+};
+
+/** From the start page to step 3, with the account said and both values typed. */
 async function toValues(): Promise<void> {
   click(IDS.mcpConnect);
   await waitFor(() => expect(step()).toBe("1"));
+  sayAddress(` ${ADDRESS} `);
   click(IDS.gmailOpenKeyPage);
   await waitFor(() => expect(screen.getByTestId(IDS.gmailHaveKey).textContent).toBe("I have both values"));
   click(IDS.gmailHaveKey);
@@ -96,7 +118,7 @@ async function toWaiting(): Promise<void> {
 }
 
 describe("the first connect", () => {
-  it("is three steps in order with one open at a time, and says why Studio needs its own key", async () => {
+  it("is four steps in order with one open at a time, names the account on each, and says why Studio needs its own key", async () => {
     const { kernel } = await start();
     const page = screen.getByTestId(IDS.mcp).textContent;
     expect(page).toContain("Studio can't delete or forward email. It can send only if you allow that later");
@@ -106,37 +128,52 @@ describe("the first connect", () => {
     expect(screen.getByTestId(IDS.gmailSetup).textContent).toContain("you make a key that works only for you");
     // The refusal that opened the steps is not an error to the owner.
     expect(screen.queryByTestId(IDS.mcpRefused)).toBeNull();
-    expect(states()).toEqual(["now", "next", "next"]);
-    expect(screen.getByTestId(IDS.mcp).querySelectorAll("input")).toHaveLength(0);
+    expect(states()).toEqual(["now", "next", "next", "next"]);
+    // Only a whole address goes on, and nothing is asked of the kernel for it.
+    const calls = requests(kernel, CONNECT).length;
+    for (const bad of ["", "owner", "owner@example"]) {
+      sayAddress(bad);
+      expect(addressField().getAttribute("aria-invalid"), bad).toBe("true");
+    }
+    expect(step()).toBe("1");
+    sayAddress(ADDRESS);
+    expect(states()).toEqual(["done", "now", "next", "next"]);
+    expect(screen.getByTestId(IDS.gmailFor).textContent).toContain(ADDRESS);
+    expect(requests(kernel, CONNECT)).toHaveLength(calls);
+    click(IDS.gmailChangeAddress);
+    expect(addressField().value).toBe(ADDRESS);
+    click(IDS.gmailAddressNext);
     click(IDS.gmailOpenKeyPage);
     await waitFor(() => expect(kernel.opened).toEqual([GOOGLE_KEY_URL]));
     click(IDS.gmailHaveKey);
-    expect(states()).toEqual(["done", "now", "next"]);
+    expect(states()).toEqual(["done", "done", "now", "next"]);
+    expect(screen.getByTestId(IDS.gmailFor).textContent).toContain(ADDRESS);
     expect(document.activeElement).toBe(idField());
     expect(secretField().type).toBe("password");
     fireEvent.change(idField(), { target: { value: ID } });
     fireEvent.change(secretField(), { target: { value: SECRET } });
     click(IDS.gmailContinue);
     await waitFor(() => expect(screen.getByTestId(IDS.mcpWait)).toBeTruthy());
-    expect(states()).toEqual(["done", "done", "now"]);
+    expect(states()).toEqual(["done", "done", "done", "now"]);
+    expect(screen.getByTestId(IDS.mcpWait).textContent).toContain(`Choose ${ADDRESS}`);
     expect(kernel.opened).toEqual([GOOGLE_KEY_URL, AUTHORIZE_URL]);
-    expect(requests(kernel, CONNECT).map((r) => r.body)).toEqual([undefined, { client_id: ID, client_secret: SECRET }]);
+    expect(requests(kernel, CONNECT).map((r) => r.body)).toEqual([undefined, { client_id: ID, client_secret: SECRET, account_address: ADDRESS }]);
     expect(screen.getByTestId(IDS.rowGmail).textContent).toContain("Waiting for you in the browser");
     // The secret is nowhere on the page, nor kept anywhere the page keeps things.
     expect(document.body.innerHTML).not.toContain(SECRET);
     expect(JSON.stringify([{ ...window.localStorage }, { ...window.sessionStorage }, window.history.state])).not.toContain(SECRET);
   });
 
-  it("the main process opens the address of step 1", () => {
+  it("the main process opens the address of step 2", () => {
     expect(isAllowedExternal(GOOGLE_KEY_URL, 1)).toBe(true);
   });
 
-  it("goes straight to Google when the kernel already has the key", async () => {
+  it("goes straight to Google when the kernel has the key and could not say so before", async () => {
     const started = await start();
     started.connect = () => ok({ authorize_url: AUTHORIZE_URL, expires_at: new Date(Date.now() + 600_000).toISOString() });
     click(IDS.mcpConnect);
     await waitFor(() => expect(screen.getByTestId(IDS.mcpWait)).toBeTruthy());
-    expect(step()).toBe("3");
+    expect(step()).toBe("4");
   });
 
   it("says what is wrong with a value before asking the kernel, one field at a time", async () => {
@@ -163,25 +200,33 @@ describe("the first connect", () => {
     await waitFor(() => expect(screen.getByTestId(IDS.gmailContinue).textContent).toBe("Opening Google…"));
     await act(async () => answer.resolve(refused(422, { error: "client_id_invalid" })));
     await waitFor(() => expect(idField().getAttribute("aria-invalid")).toBe("true"));
-    expect(step()).toBe("2");
+    expect(step()).toBe("3");
     expect(secretField().value).toBe(SECRET);
     expect(screen.queryByTestId(IDS.mcpRefused)).toBeNull();
   });
 
-  it("Cancel goes back to step 3 with the key kept, and the values can be changed", async () => {
+  it("stopping at Google keeps the key and says so, and Continue needs nothing typed", async () => {
     const { kernel } = await start();
     await toWaiting();
+    expect(screen.getByTestId(IDS.mcpCancel).textContent).toBe("Stop, and keep the key");
     click(IDS.mcpCancel);
-    await waitFor(() => expect(screen.queryByTestId(IDS.mcpWait)).toBeNull());
+    const page = await screen.findByTestId(IDS.gmailUnfinished);
     expect(requests(kernel, CANCEL)).toHaveLength(1);
-    expect(step()).toBe("3");
+    expect(page.textContent).toContain("One step left: allow Studio at Google");
+    expect(page.textContent).toContain(`You said this is for ${ADDRESS}. Google hasn't confirmed it.`);
+    expect(screen.getByTestId(IDS.rowGmail).textContent).toContain("Setup not finished");
     click(IDS.gmailContinue);
     await waitFor(() => expect(screen.getByTestId(IDS.mcpWait)).toBeTruthy());
     expect(requests(kernel, CONNECT).at(-1)?.body).toBeUndefined();
-    click(IDS.mcpCancel);
-    await waitFor(() => expect(screen.queryByTestId(IDS.mcpWait)).toBeNull());
+  });
+
+  it("after a refusal the two values can be changed", async () => {
+    const { kernel } = await start();
+    await toWaiting();
+    emit(kernel, "connector_status", refusal("permission_missing", { missing: ["read"] }));
+    await waitFor(() => expect(screen.getByTestId(IDS.gmailChangeKey)).toBeTruthy());
     click(IDS.gmailChangeKey);
-    expect(step()).toBe("2");
+    expect(step()).toBe("3");
     expect(idField().value.trim()).toBe(ID);
     expect(secretField().value).toBe("");
   });
@@ -196,12 +241,104 @@ describe("the first connect", () => {
   });
 });
 
+describe("a setup that is not finished (D226)", () => {
+  const confirmRemove = () => fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Remove this setup" }));
+
+  it("is shown when Studio opens again, instead of a page that says nothing is set up", async () => {
+    const { kernel } = await start([], undefined, { account_address: ADDRESS, signed_in_as: null });
+    expect(screen.getByTestId(IDS.gmailUnfinished).textContent).toContain(ADDRESS);
+    expect(screen.queryByTestId(IDS.mcpConnect)).toBeNull();
+    // Reading that it is there opens nothing.
+    expect(requests(kernel, CONNECT)).toEqual([]);
+  });
+
+  it("Remove asks first, deletes it, and the next setup starts at step 1 with nothing filled in", async () => {
+    const { kernel } = await start([], undefined, { account_address: ADDRESS, signed_in_as: null });
+    click(IDS.gmailRemove);
+    const dialog = screen.getByRole("alertdialog");
+    expect(dialog.textContent).toContain(`Remove the setup for ${ADDRESS}?`);
+    expect(dialog.textContent).toContain("The key also stays at Google until you delete it there.");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(requests(kernel, REMOVE)).toEqual([]);
+    click(IDS.gmailRemove);
+    confirmRemove();
+    await waitFor(() => expect(screen.getByTestId(IDS.mcpConnect)).toBeTruthy());
+    expect(requests(kernel, REMOVE)).toHaveLength(1);
+    expect(screen.getByTestId(IDS.rowGmail).textContent).toContain("Not connected");
+    click(IDS.mcpConnect);
+    await waitFor(() => expect(step()).toBe("1"));
+    expect(addressField().value).toBe("");
+  });
+
+  it("a removal the kernel refused is said, and the setup stays", async () => {
+    const started = await start([], undefined, { account_address: ADDRESS, signed_in_as: null });
+    started.remove = () => refused(500, { error: "keychain_failed", message: "the item could not be changed" });
+    click(IDS.gmailRemove);
+    confirmRemove();
+    await waitFor(() => expect(screen.getByTestId(IDS.mcpNotice).textContent).toContain("Couldn't remove the setup"));
+    expect(screen.getByTestId(IDS.gmailUnfinished)).toBeTruthy();
+  });
+
+  it("a key kept before Studio asked: the account is asked for, never guessed, then sent with the connect", async () => {
+    const { kernel } = await start([], undefined, { account_address: null, signed_in_as: null });
+    expect(screen.getByTestId(IDS.gmailUnfinished).textContent).toContain("Studio doesn't know which Gmail this key is for.");
+    sayAddress("nobody");
+    expect(requests(kernel, CONNECT)).toEqual([]);
+    sayAddress(ADDRESS);
+    await waitFor(() => expect(screen.getByTestId(IDS.mcpWait).textContent).toContain(`Choose ${ADDRESS}`));
+    expect(requests(kernel, CONNECT).map((r) => r.body)).toEqual([{ account_address: ADDRESS }]);
+  });
+
+  it("Google's own error is explained while waiting, and a new key removes the old one and keeps the address", async () => {
+    const { kernel } = await start();
+    await toWaiting();
+    const help = screen.getByTestId(IDS.gmailMismatch);
+    expect(help.textContent).toContain("client_user_mismatch");
+    expect(help.textContent).toContain(`Open Google again and choose ${ADDRESS}.`);
+    click(IDS.gmailNewKey);
+    await waitFor(() => expect(step()).toBe("2"));
+    expect(requests(kernel, REMOVE)).toHaveLength(1);
+    expect(screen.getByTestId(IDS.gmailFor).textContent).toContain(ADDRESS);
+    click(IDS.gmailHaveKey);
+    expect(idField().value).toBe("");
+  });
+
+  it("signed in as another account: both are named, nothing connected, and that one can be set up instead", async () => {
+    const started = await start();
+    await toWaiting();
+    started.kept = { account_address: ADDRESS, signed_in_as: OTHER };
+    emit(started.kernel, "connector_status", refusal("account_not_expected"));
+    await waitFor(() => expect(screen.getByTestId(IDS.gmailOtherAccount).textContent).toContain(`You set this up for ${ADDRESS}, but signed in as ${OTHER}.`));
+    click(IDS.gmailUseOther);
+    await waitFor(() => expect(screen.getByTestId(IDS.mcpWait).textContent).toContain(`Choose ${OTHER}`));
+    expect(requests(started.kernel, CONNECT).at(-1)?.body).toEqual({ account_address: OTHER });
+  });
+
+  it("⌘K's Connect Gmail also asks which account a key is for before Google opens", async () => {
+    const { kernel } = await start([], undefined, { account_address: null, signed_in_as: null });
+    await act(async () => {
+      await kernel.registry.get("integrations.connect-gmail")?.run();
+    });
+    expect(requests(kernel, CONNECT)).toEqual([]);
+    expect(addressField()).toBeTruthy();
+  });
+
+  it("a kernel that can't say is not shown as an unfinished setup", async () => {
+    const kernel = createKernel({ connectors: () => ok({ connectors: [], mcp_connections: [] }) });
+    kernel.fake.route(SETUP, () => refused(500, { error: "keychain_failed" }));
+    await mountScreen(kernel);
+    fireEvent.click(await screen.findByTestId(IDS.rowGmail));
+    await waitFor(() => expect(screen.getByTestId(IDS.mcpConnect)).toBeTruthy());
+    expect(screen.getByTestId(IDS.rowGmail).textContent).toContain("Not connected");
+  });
+});
+
 describe("a sign-in that stops", () => {
-  it("a secret Google refuses goes back to step 2 with the field marked", async () => {
+  it("a secret Google refuses goes back to step 3 with the field marked", async () => {
     const { kernel } = await start();
     await toWaiting();
     emit(kernel, "connector_status", refusal("client_rejected"));
-    await waitFor(() => expect(step()).toBe("2"));
+    await waitFor(() => expect(step()).toBe("3"));
     expect(screen.getByTestId(IDS.mcpRefused).textContent).toContain("Google didn't accept the client secret");
     expect(screen.getByTestId(IDS.mcp).textContent).not.toContain("kernel words");
     expect(secretField().getAttribute("aria-invalid")).toBe("true");
@@ -213,12 +350,12 @@ describe("a sign-in that stops", () => {
     [["draft"], "Writing drafts wasn't allowed"],
     [["read", "draft"], "Reading email and writing drafts weren't allowed"],
     [["<b>x</b>"], "A permission wasn't allowed"],
-  ])("a permission left out (%j) is named, and step 3 tries again", async (missing, words) => {
+  ])("a permission left out (%j) is named, and step 4 tries again", async (missing, words) => {
     const { kernel } = await start();
     await toWaiting();
     emit(kernel, "connector_status", refusal("permission_missing", { missing }));
     await waitFor(() => expect(screen.getByTestId(IDS.mcpRefused).textContent).toContain(words));
-    expect(step()).toBe("3");
+    expect(step()).toBe("4");
     click(IDS.gmailContinue);
     await waitFor(() => expect(screen.getByTestId(IDS.mcpWait)).toBeTruthy());
   });
