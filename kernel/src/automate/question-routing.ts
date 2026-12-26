@@ -53,7 +53,7 @@ import { z } from "zod";
 import { agentMemoryDir } from "../agents/memory.js";
 import { readAgentSettings } from "../agents/settings.js";
 import { helpHoldMinutes } from "../approvals/help-hold.js";
-import { OWNER_HOLD, baseQuestionId, cardHold, heldLanesOf, kernelHoldApproval, holdCode, holdText, laneQuestionHold } from "../approvals/hold.js";
+import { OWNER_HOLD, baseQuestionId, cardHold, handedToManager, heldLanesOf, kernelHoldApproval, holdCode, holdText, laneQuestionHold } from "../approvals/hold.js";
 import { managerAnsweredBy } from "../approvals/provenance.js";
 import { ApprovalError, decideApproval, getApproval } from "../approvals/store.js";
 import { KERNEL_TOOL_PREFIX } from "../features/catalogue.js";
@@ -70,6 +70,7 @@ import { createResolvingGitHubClient } from "../integrations/github/connector.js
 import { requireReach } from "../integrations/github/tools.js";
 import { ownerStepIn } from "./owner-words.js";
 import { DISMISS_FLAGGED, DISMISS_HEADER, flaggedFindings, flaggedText, leftUnfixed } from "../loomwright/dismiss-guard.js";
+import { OWNER_RULING, asksOwnerRuling } from "../loomwright/owner-ruling.js";
 import type { FlaggedFinding } from "../loomwright/dismiss-guard.js";
 import { INTRODUCED_FIELD, introducedFactsOf } from "../loomwright/dismiss-introduced.js";
 import type { IntroducedFacts } from "../loomwright/dismiss-introduced.js";
@@ -733,7 +734,7 @@ function holdOwnerOnly(
   };
 }
 
-/** Why the kernel holds a Manager's pick for the owner: D92's owner-only option or D105's flagged dismissed finding. */
+/** Why the kernel holds a Manager's pick for the owner: D92's owner-only option, D105's flagged dismissed finding or D224's ruling. */
 interface HoldRule {
   readonly ground: string;
   /** The notification title's reason, in brackets. */
@@ -766,6 +767,14 @@ function flaggedDismissRule(option: string, left: readonly FlaggedFinding[]): Ho
     record: { flagged_findings: left },
   };
 }
+
+/** D224: the hold rule for any answer to a question that asks for the owner's ruling. */
+const RULING_RULE: HoldRule = {
+  ground: OWNER_RULING,
+  title: "it asks for your ruling",
+  line: "Part of this question asks for your ruling, so the whole question is yours: it takes one answer.",
+  because: "part of this question asks for the owner's ruling, so the owner answers all of it",
+};
 
 /** D152: the refusal text for a pick `pickOptions` refused. Pure. */
 function picksRefusal(e: "not_an_option" | "ambiguous_option" | "one_option" | "repeated_option", which: string, options: readonly string[], multiSelect: boolean): string {
@@ -949,6 +958,10 @@ function answerCard(store: Store, callerSession: number, agent: string, approval
     return holdOwnerOnly(store, { agent, sessionId: session, workspaceId: ctx.workspaceId, runId: g.runId, kind: DISMISS_HEADER, option, card: approvalId, ref: { approval_id: approvalId }, question: uq.question, input }, now, flaggedDismissRule(option, unfixed.left));
   }
   const label = labels.join(" / ");
+  // D224: no pick at all answers a question that asks for the owner's ruling, "Fix all" included.
+  if (asksOwnerRuling(questions) && !handedToManager(store, approvalId)) {
+    return holdOwnerOnly(store, { agent, sessionId: session, workspaceId: ctx.workspaceId, runId: g.runId, kind: kinds.join(" + "), option: label, card: approvalId, ref: { approval_id: approvalId }, question: questions.map((q) => q.question).join("\n\n"), input }, now, RULING_RULE);
+  }
   const extras = extrasOf(auto, label, input);
   if ("ok" in extras) return extras;
   const problem = citationProblem(store, input.citations, ctx.checkout, agent, [], auto ? { roots: autoCitationRoots(store, ctx.checkout, g.runId), repo: repoOf(store, ctx.workspaceId) } : undefined);
@@ -1017,6 +1030,9 @@ function answerStopQuestion(store: Store, callerSession: number, agent: string, 
   // question was answered through the stopped coordinator's "L10 has a question open" and the coordinator's relay).
   const heldNamed = heldLanesOfRun(store, ctx.checkout, g.runId).find((h) => lanesNamed(question).includes(h.lane));
   if (heldNamed !== undefined) return no(OWNER_HOLD, `session ${sessionId}'s question is about lane ${heldNamed.lane}, and ${holdText(store, heldNamed.approval_id)}`);
+  // D224: words that ask for the owner's ruling (live: a coordinator that ended its turn on an AUT-DISMISS list). There is
+  // no card to hold, so the escalation makes one (D96).
+  if (asksOwnerRuling([{ header: null, question }])) return no(OWNER_RULING, `session ${sessionId}'s question asks for the owner's ruling: call kernel_run_question_escalate with session_id ${sessionId} and your recommendation, and the owner gets it as a card`);
   // A lane the owner stopped is theirs alone (live, L35 of run automate-2026-12-17-202218: "Restart L35" was applied).
   const ownerStopped = ownerStoppedAsked(ownerStoppedIn(store, ctx.checkout, g.runId), question, answer, lanesNamed);
   if (ownerStopped !== undefined) return no(OWNER_HOLD, ownerStoppedRefusal(ownerStopped));
@@ -1266,6 +1282,18 @@ async function answerClaimedLaneQuestion(
     );
   }
   const label = labels.join(" / ");
+  // D224: no pick at all answers a question that asks for the owner's ruling, "Fix all" included.
+  if (asksOwnerRuling(parts.map((p) => ({ header: p.kind, question: p.question ?? q.question })))) {
+    const card = pendingLaneCard(store, lr.id, q.lane, q.tool_use_id);
+    if (card === undefined || !handedToManager(store, card)) {
+      return holdOwnerOnly(
+        store,
+        { agent, sessionId: lr.coordinator_session, workspaceId, runId: lr.parent_run_id, kind, option: label, card, ref: { lane: q.lane, tool_use_id: q.tool_use_id }, lane: q.lane, question: q.question ?? "", input },
+        deps.now(),
+        RULING_RULE,
+      );
+    }
+  }
   const extras = extrasOf(auto, label, input);
   if ("ok" in extras) return extras;
   const wider = auto ? { roots: autoCitationRoots(store, lr.checkout, lr.parent_run_id), repo: repoOf(store, workspaceId) } : undefined;
