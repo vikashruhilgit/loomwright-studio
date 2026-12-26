@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 // D206: "Help me decide" on a question card, state by state, on the panel every surface draws. What matters most: nothing
 // here answers but the owner's press, and what a press sends is the kernel's answer shape.
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Approval, CardHelp } from "../../api/contract";
 import { fakeBridge, ok } from "../../store/fake-bridge";
 import { clock, tokensText, waitText } from "./HelpMeDecide";
@@ -79,6 +79,62 @@ describe("while the check runs", () => {
     await waitFor(() => expect(posted.map((p) => p.path)).toEqual(["/approvals/:id/help/stop"]));
     fireEvent.click(screen.getByTestId("card-advice-use"));
     await waitFor(() => expect(posted.at(-1)?.path).toBe("/approvals/:id/approve"));
+  });
+});
+
+describe("a list and a card read at different moments", () => {
+  const running = (id: number): CardHelp => cardHelp(Date.now(), { id, status: "running", ended_at: null, result: null, compare: null, tokens: null });
+
+  it("a second check shows at once, though the list never said that the first one ended", async () => {
+    vi.useFakeTimers();
+    try {
+      const { fake, view, set } = show(running(1), { help: "checking" });
+      const settle = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+      const listed = () => view.rerender(<LaneQuestionAnswer api={fake.bridge} approval={helpCard({ help: "checking" })} />);
+      const reads = () => fake.requestsTo("GET /approvals/:id/help").length;
+      await settle(0);
+      expect(screen.getByTestId("help-checking")).toBeDefined();
+      // The card's own read sees the first check end. The list still says "checking".
+      set(cardHelp(Date.now(), { id: 1 }));
+      await settle(2_000);
+      expect(screen.queryByTestId("help-checking")).toBeNull();
+      expect(screen.getByTestId("help-facts")).toBeDefined();
+      // A second check began before the list was read again, so its word never changed.
+      set(running(2));
+      listed();
+      await settle(0);
+      expect(screen.getByTestId("help-checking")).toBeDefined();
+      // A list that agrees with the card asks for nothing more.
+      const before = reads();
+      listed();
+      await settle(0);
+      expect(reads()).toBe(before);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("an old answer that lands after the newer list is read again", async () => {
+    vi.useFakeTimers();
+    try {
+      const { fake, view } = show(running(1), { help: "checking" });
+      const settle = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+      await settle(0);
+      // The next read is answered when the first check has ended, but its answer is late.
+      let land = (): void => undefined;
+      const late = new Promise<void>((done) => (land = done));
+      fake.route("GET /approvals/:id/help", () => late.then(() => ok({ help: cardHelp(Date.now(), { id: 1 }) })));
+      await settle(2_000);
+      // Meanwhile the list is read with the second check in it, and says the same word as before.
+      fake.route("GET /approvals/:id/help", () => ok({ help: running(2) }));
+      view.rerender(<LaneQuestionAnswer api={fake.bridge} approval={helpCard({ help: "checking" })} />);
+      await settle(0);
+      land();
+      await settle(0);
+      expect(screen.getByTestId("help-checking")).toBeDefined();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
