@@ -658,6 +658,11 @@ describe("D90: who chose an answer", () => {
     expect(AUDIT_SENTENCES.approval_held!({ id: 191, by: "kernel", rule: "dismiss_flagged_finding", kind: "AUT-DISMISS", option: "Fix none (follow-up all)", proposed_by: "lw-manager" }, r)).toBe(
       'Studio held question card 191 for you: lw-manager picked "Fix none (follow-up all)" on AUT-DISMISS, which would leave a finding marked for your ruling, or introduced by the PR, unfixed, so it was not applied.',
     );
+    // D224: a question that asks for the owner's ruling, held before the Manager was asked, and instead of its pick.
+    expect(AUDIT_SENTENCES.approval_held!({ id: 380, by: "kernel", rule: "owner_ruling", kind: "AUT-DISMISS", lane: "L37" }, r)).toBe("Studio held question card 380 for you: it asks for your ruling.");
+    expect(AUDIT_SENTENCES.approval_held!({ id: 380, by: "kernel", rule: "owner_ruling", kind: "AUT-DISMISS", option: "Fix all listed on this PR", proposed_by: "lw-manager" }, r)).toBe(
+      'Studio held question card 380 for you: it asks for your ruling, so lw-manager\'s pick "Fix all listed on this PR" was not applied.',
+    );
     // D206: help on a question card, and until when the Manager waits.
     expect(AUDIT_SENTENCES.approval_help_started!({ id: 276, check: 1, by: "owner", until: "x", manager_waits: true }, r)).toBe("You asked for help with question card 276: a read-only check started, and the Manager waits while you read it.");
     expect(AUDIT_SENTENCES.approval_help_ended!({ id: 276, check: 1, status: "done" }, r)).toBe("The check of question card 276 is done.");

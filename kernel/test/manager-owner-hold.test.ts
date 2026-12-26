@@ -209,7 +209,7 @@ describe("a held lane question (the live card #164)", () => {
     expect(laneAnswerCallOf(`bash /lw-install/scripts/automate-lanes.sh lane-answer ${laneDir()} ${L10_ID} --deliver-pending`)).toBeUndefined();
     expect(laneAnswerCallOf("bash /lw-install/scripts/automate-lanes.sh lane-status x --inbox")).toBeUndefined();
 
-    // Released, the relay runs; Loomwright writes its answer file (`source: "human"` whatever sent it) and the next
+    // Released, the relay runs; Loomwright writes its answer file (`source: "human"` whatever sent it; D224 records the Manager instead) and the next
     // inbox pass closes the card: it must say the Manager chose, in auto mode, through run session `relayer`.
     liftApprovalHold(store, { id: laneCard }, T1);
     const relay = laneAnswerRelayOf(store, command);
@@ -222,7 +222,7 @@ describe("a held lane question (the live card #164)", () => {
     return notifyLaneQuestions(store, { run: scripts, installOf, now: () => T1 }).then(() => {
       const view = approvalView(store, getApproval(store, laneCard)!);
       expect(view).toMatchObject({ status: "approved", withdrawn_question: "lane_question_answered" });
-      expect(view.answered_elsewhere).toMatchObject({ source: "human", via: "lw-manager", studio_by: MANAGER });
+      expect(view.answered_elsewhere).toMatchObject({ source: "manager", via: "lw-manager", studio_by: MANAGER });
       expect(view.answered_by).toEqual({ role: "manager", agent: MANAGER, mode: "auto", session: relayer });
     });
   });

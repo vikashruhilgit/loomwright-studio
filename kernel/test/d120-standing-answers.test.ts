@@ -291,13 +291,13 @@ describe("what a standing answer leaves alone", () => {
     expect(getApproval(store, id)).toMatchObject({ status: "approved", decided_by: "owner" });
   });
 
-  it("an AUT-DISMISS card listing a finding Loomwright flags for the owner's ruling (D105)", () => {
-    standing("AUT-DISMISS", ["Fix all", "Fix selected on this PR", "Fix none (follow-up all)"], "Fix none (follow-up all)");
+  it.each(["Fix none (follow-up all)", "Fix all"])("an AUT-DISMISS card that asks for the owner's ruling, whatever the standing answer (D224): %s", (answer) => {
+    standing("AUT-DISMISS", ["Fix all", "Fix selected on this PR", "Fix none (follow-up all)"], answer);
     // #191's shape (lane L17): finding 1 carries Loomwright's "needs your ruling" marker.
     const q = '2 dismissed review finding(s) on this PR could still be fixed now: 1. "Dismissed finding: needs your ruling: the guard misses a symlinked path" — draft a.md; 2. "Dismissed finding: a typo in a comment" — draft b.md';
     card([Q("AUT-DISMISS", ["Fix all", "Fix selected on this PR", "Fix none (follow-up all)"], q)]);
     expect(applyStandingAnswers(store, T1, CATALOG)).toEqual([]);
-    expect(events(STANDING_ANSWER_SKIPPED_EVENT)[0]?.reason).toMatch(/^dismiss_flagged_finding/);
+    expect(events(STANDING_ANSWER_SKIPPED_EVENT)[0]?.reason).toMatch(/^owner_ruling/);
   });
 });
 

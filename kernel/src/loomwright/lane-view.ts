@@ -41,6 +41,7 @@ import type { LaneRunRow } from "./lane-watch.js";
 import { isRunId } from "../automate/run-state.js";
 import { INTRODUCED_FIELD, dismissPartOf, ghPrCommits, introducedFacts } from "./dismiss-introduced.js";
 import type { IntroducedFacts, PrCommitsReader } from "./dismiss-introduced.js";
+import { OWNER_RULING, asksOwnerRuling } from "./owner-ruling.js";
 import { stripCredentialEnv } from "../auth/credential-env.js";
 import { runGh } from "./readiness.js";
 import { laneEndOf } from "./lane-end.js";
@@ -1359,6 +1360,8 @@ export async function notifyLaneQuestions(
           const approvalId = card
             ? requestApproval(store, { agent: r.agent, sessionId: null, action: `${q.tool_use_id === SCOPE_HOLD_ID ? `Lane ${q.lane} is held` : `Lane ${q.lane} asks`}: ${q.header ?? "a question"}`.slice(0, 200), payload, source: "tool", notify: false }, at).id
             : undefined;
+          // D224: a question that asks for the owner's ruling is held for them from the start: the Manager only advises.
+          if (approvalId !== undefined && asksOwnerRuling(q.parts)) kernelHoldApproval(store, { id: approvalId, rule: OWNER_RULING, kind: q.header ?? "a question", lane: q.lane }, at);
           if (notified) return false;
           const notice = laneQuestionNotice(r, q, payload !== undefined);
           const row = recordNotification(store, { source: LANE_QUESTION_SOURCE, title: notice.title, body: notice.body, sessionId: r.coordinator_session }, at);
