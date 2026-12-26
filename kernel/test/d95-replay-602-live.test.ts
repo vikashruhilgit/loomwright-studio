@@ -145,8 +145,8 @@ describe.skipIf(LIVE === undefined)("D95 replay of session 602 on a copy of the 
     expect(text).toContain(`Kernel run step ${marker.step} (automate-wave.sh wave-build) that session 602 started: running now (process group ${marker.pgid} alive).`);
     expect(text).toContain("This run is not stalled: a kernel run step of it still runs");
     // The night: a tick at 17:25:30Z, then none until 02:27:16Z; the OS confirms the sleep.
-    expect(detectSystemWake(store, new Date("2026-12-14T17:25:30.000Z"), () => OS_SLEEP)).toBeUndefined();
-    expect(detectSystemWake(store, new Date("2026-12-15T02:27:16.470Z"), () => OS_SLEEP)).toMatchObject({ kind: "sleep", from: OS_SLEEP.slept_at, to: OS_SLEEP.woke_at });
+    expect(detectSystemWake(store, new Date("2026-12-14T17:25:30.000Z"), { os: () => OS_SLEEP })).toBeUndefined();
+    expect(detectSystemWake(store, new Date("2026-12-15T02:27:16.470Z"), { os: () => OS_SLEEP })).toMatchObject({ kind: "sleep", from: OS_SLEEP.slept_at, to: OS_SLEEP.woke_at });
     // The forced re-read at the wake: a detached step is not ended by a sleep (only 602's CLI ending its own task was).
     const wokeFromSleep = { from: OS_SLEEP.slept_at, to: OS_SLEEP.woke_at };
     expect(await checkRunSteps(store, { ...deps(store, "2026-12-15T02:27:17.000Z"), procs: p.procs, wokeFromSleep })).toEqual([]);

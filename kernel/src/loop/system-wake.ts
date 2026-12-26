@@ -4,33 +4,47 @@
 // Sleep at 17:25Z with battery at 1% and woke at 02:27Z; every kernel timer that came due in those nine hours fired in
 // the first seconds after the wake, all at once, and nothing in the kernel read that a step a run owned had died in
 // between. So each due-work tick compares the wall clock with the last tick's: a gap of `SYSTEM_WAKE_GAP_MS` or more (the
-// loop ticks every second) is recorded as `system_wake_detected`, with the OS's own sleep and wake times where the OS
-// gives them (macOS `sysctl kern.sleeptime kern.waketime`), so a gap the OS confirms is told as a sleep and any other
-// gap (a stopped process, a stalled tick) as the kernel's ticks pausing. The caller then re-reads every live run at
+// loop ticks every second) is recorded as `system_wake_detected`, a `sleep` or a `pause`:
+// - how long the Mac was asleep in the gap comes from the counter macOS stops while it sleeps (`../health/power.ts`), so
+//   a night of short background wakes is measured, not inferred. Asleep for half the gap or more is a `sleep`; anything
+//   else (a stopped process, a stalled tick) is the kernel's ticks pausing. Both keep `asleep_ms`;
+// - where that counter can't be read, a gap that holds the OS's last wake (`sysctl kern.sleeptime kern.waketime`) is a
+//   `sleep`. Those times also give the sleep's start and end where they fall in the gap.
+// Each record keeps the Mac's power at that moment (`power`): the lid, the charger, the battery and the raw capability
+// bits. A short background wake that lasts one tick is therefore recorded as it happens.
+// The caller then re-reads every live run at
 // once: the run-step check (`../sessions/run-steps.ts`, which names the sleep on a death it finds) and the coordinator
 // wake pass, instead of waiting for their throttles. A false gap costs one early re-read and nothing else.
 
 import { execFileSync } from "node:child_process";
+import { readAsleepSinceBoot, readPower } from "../health/power.js";
+import type { PowerReading } from "../health/power.js";
 import { appendEvent } from "./internal.js";
 import type { Store } from "../store/store.js";
 
 export const SYSTEM_WAKE_EVENT = "system_wake_detected";
 /** The least gap between two due-work ticks that reads as a sleep or a pause (the loop ticks every second). */
 export const SYSTEM_WAKE_GAP_MS = 120_000;
+/** The least gap after which the asleep counter is read again, so a short sleep is never counted in a later gap. */
+const ASLEEP_REREAD_MS = 5_000;
 /** How long after a detected wake a death found is told as found after it. */
 export const SYSTEM_WAKE_WINDOW_MS = 10 * 60_000;
 
 /** What the OS says of its last sleep and wake, or `undefined` where it says nothing (not macOS, or unreadable). */
 export type OsSleepRead = () => { readonly slept_at: string; readonly woke_at: string } | undefined;
 
-/** macOS: `kern.sleeptime` and `kern.waketime`, each `{ sec = <epoch>, usec = <n> } <date>`. */
+/** `sysctl -n kern.sleeptime kern.waketime`, each `{ sec = <epoch>, usec = <n> } <date>`, as ISO times. The `\b` keeps `usec` out. Pure. */
+export function parseOsSleep(out: string): { readonly slept_at: string; readonly woke_at: string } | undefined {
+  const secs = [...out.matchAll(/\bsec = (\d+)/g)].map((m) => Number(m[1]));
+  if (secs.length < 2 || secs.some((s) => !Number.isFinite(s) || s <= 0)) return undefined;
+  return { slept_at: new Date((secs[0] as number) * 1000).toISOString(), woke_at: new Date((secs[1] as number) * 1000).toISOString() };
+}
+
+/** macOS: `kern.sleeptime` and `kern.waketime`. */
 export const readOsSleep: OsSleepRead = () => {
   if (process.platform !== "darwin") return undefined;
   try {
-    const out = execFileSync("/usr/sbin/sysctl", ["-n", "kern.sleeptime", "kern.waketime"], { encoding: "utf8", timeout: 2_000, stdio: ["ignore", "pipe", "ignore"] });
-    const secs = [...out.matchAll(/sec = (\d+)/g)].map((m) => Number(m[1]));
-    if (secs.length < 2 || secs.some((s) => !Number.isFinite(s) || s <= 0)) return undefined;
-    return { slept_at: new Date((secs[0] as number) * 1000).toISOString(), woke_at: new Date((secs[1] as number) * 1000).toISOString() };
+    return parseOsSleep(execFileSync("/usr/sbin/sysctl", ["-n", "kern.sleeptime", "kern.waketime"], { encoding: "utf8", timeout: 2_000, stdio: ["ignore", "pipe", "ignore"] }));
   } catch {
     return undefined;
   }
@@ -40,28 +54,48 @@ export interface SystemWake {
   readonly from: string;
   readonly to: string;
   readonly gap_ms: number;
-  /** `sleep` when the OS's own wake falls in the gap, else `pause` (the kernel's ticks stopped for another reason). */
+  /** `sleep` when the Mac was asleep for half the gap or more, else `pause` (the kernel's ticks stopped for another reason). */
   readonly kind: "sleep" | "pause";
+  /** How long of the gap the Mac was asleep. Absent where the counter can't be read. */
+  readonly asleep_ms?: number;
+  /** The Mac's power at the first tick after the gap. Absent where it can't be read. */
+  readonly power?: PowerReading;
 }
 
-const lastTick = new WeakMap<Store, number>();
+/** What the Mac says of itself. A reader left out says nothing. */
+export interface SystemWakeReaders {
+  readonly os?: OsSleepRead;
+  readonly asleepSinceBoot?: () => number | undefined;
+  readonly power?: () => PowerReading | undefined;
+}
+
+const REAL_READERS: SystemWakeReaders = Object.freeze({ os: readOsSleep, asleepSinceBoot: readAsleepSinceBoot, power: readPower });
+
+const lastTick = new WeakMap<Store, { readonly at: number; readonly asleep: number | undefined }>();
 
 /**
  * Called once per due-work tick: answers the gap when the wall clock moved `SYSTEM_WAKE_GAP_MS` or more since the last
  * tick (and records it), else `undefined`. The first tick of a process only sets the mark. Never throws.
  */
-export function detectSystemWake(store: Store, now: Date, readOs: OsSleepRead = readOsSleep): SystemWake | undefined {
+export function detectSystemWake(store: Store, now: Date, readers: SystemWakeReaders = REAL_READERS): SystemWake | undefined {
   const t = now.getTime();
   const last = lastTick.get(store);
-  lastTick.set(store, t);
-  if (last === undefined || t - last < SYSTEM_WAKE_GAP_MS) return undefined;
-  const os = readOs();
-  const inGap = os !== undefined && Date.parse(os.woke_at) > last && Date.parse(os.woke_at) <= t + 1_000;
+  const gap = last === undefined ? 0 : t - last.at;
+  const asleepNow = last === undefined || gap >= ASLEEP_REREAD_MS ? readers.asleepSinceBoot?.() : last.asleep;
+  lastTick.set(store, { at: t, asleep: asleepNow });
+  if (last === undefined || gap < SYSTEM_WAKE_GAP_MS) return undefined;
+  const asleep = asleepNow === undefined || last.asleep === undefined ? undefined : Math.min(gap, Math.max(0, asleepNow - last.asleep));
+  const os = readers.os?.();
+  const inGap = os !== undefined && Date.parse(os.woke_at) > last.at && Date.parse(os.woke_at) <= t + 1_000;
+  const slept = asleep === undefined ? inGap : asleep >= gap / 2;
+  const power = readers.power?.();
   const wake: SystemWake = {
-    from: inGap && os !== undefined && Date.parse(os.slept_at) >= last ? os.slept_at : new Date(last).toISOString(),
-    to: inGap && os !== undefined ? os.woke_at : now.toISOString(),
-    gap_ms: t - last,
-    kind: inGap ? "sleep" : "pause",
+    from: slept && inGap && os !== undefined && Date.parse(os.slept_at) >= last.at ? os.slept_at : new Date(last.at).toISOString(),
+    to: slept && inGap && os !== undefined ? os.woke_at : now.toISOString(),
+    gap_ms: gap,
+    kind: slept ? "sleep" : "pause",
+    ...(asleep === undefined ? {} : { asleep_ms: asleep }),
+    ...(power === undefined ? {} : { power }),
   };
   try {
     appendEvent(store, SYSTEM_WAKE_EVENT, { sessionId: null, taskId: null }, { ...wake }, now.toISOString());
@@ -80,6 +114,25 @@ export function recentSystemWake(store: Store, now: Date): SystemWake | undefine
   } catch {
     return undefined;
   }
+}
+
+/**
+ * How long the Mac is recorded asleep between `sinceMs` and `untilMs`: what a "nothing happened for N minutes" timer
+ * leaves out, since nothing can happen on a Mac that sleeps. Only recorded sleeps count, so a gap under
+ * `SYSTEM_WAKE_GAP_MS` and a `pause` are not left out.
+ */
+export function asleepMsBetween(store: Store, sinceMs: number, untilMs: number): number {
+  const rows = store
+    .prepare<[string, string], { payload_json: string }>("SELECT payload_json FROM events WHERE kind = ? AND at > ? ORDER BY id")
+    .all(SYSTEM_WAKE_EVENT, new Date(sinceMs).toISOString());
+  let total = 0;
+  for (const row of rows) {
+    const w = JSON.parse(row.payload_json) as SystemWake;
+    if (w.kind !== "sleep") continue;
+    const overlap = Math.min(Date.parse(w.to), untilMs) - Math.max(Date.parse(w.from), sinceMs);
+    total += Math.max(0, Math.min(overlap, w.asleep_ms ?? overlap));
+  }
+  return total;
 }
 
 /** Forget the tick mark (tests). */

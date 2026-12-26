@@ -448,17 +448,17 @@ describe("root cause 5: the held-input ceiling counts awake time, so a sleep nev
 
 describe("root cause 4: a gap in the kernel's ticks (a sleep) is noticed, confirmed by the OS, and recorded", () => {
   it("the live sleep: a 9-hour gap whose OS wake falls in it is a sleep, with the OS's own times", () => {
-    expect(detectSystemWake(store, new Date("2026-12-14T17:25:30.000Z"), () => undefined)).toBeUndefined();
-    expect(detectSystemWake(store, new Date("2026-12-14T17:25:31.000Z"), () => undefined)).toBeUndefined();
+    expect(detectSystemWake(store, new Date("2026-12-14T17:25:30.000Z"), {})).toBeUndefined();
+    expect(detectSystemWake(store, new Date("2026-12-14T17:25:31.000Z"), {})).toBeUndefined();
     const os = () => ({ slept_at: "2026-12-14T17:26:11.000Z", woke_at: "2026-12-15T02:27:05.000Z" });
-    const wake = detectSystemWake(store, new Date("2026-12-15T02:27:16.470Z"), os);
+    const wake = detectSystemWake(store, new Date("2026-12-15T02:27:16.470Z"), { os });
     expect(wake).toEqual({ from: "2026-12-14T17:26:11.000Z", to: "2026-12-15T02:27:05.000Z", gap_ms: Date.parse("2026-12-15T02:27:16.470Z") - Date.parse("2026-12-14T17:25:31.000Z"), kind: "sleep" });
     expect(store.prepare<[string], number>("SELECT COUNT(*) FROM events WHERE kind = ?").pluck().get(SYSTEM_WAKE_EVENT)).toBe(1);
   });
 
   it("a gap the OS does not explain is a pause, not a claimed sleep; short gaps are nothing", () => {
-    detectSystemWake(store, new Date("2026-12-14T10:00:00.000Z"), () => undefined);
-    expect(detectSystemWake(store, new Date("2026-12-14T10:01:00.000Z"), () => undefined)).toBeUndefined();
-    expect(detectSystemWake(store, new Date("2026-12-14T10:05:00.000Z"), () => ({ slept_at: "2026-12-13T01:00:00.000Z", woke_at: "2026-12-13T02:00:00.000Z" }))).toMatchObject({ kind: "pause", gap_ms: 240_000 });
+    detectSystemWake(store, new Date("2026-12-14T10:00:00.000Z"), {});
+    expect(detectSystemWake(store, new Date("2026-12-14T10:01:00.000Z"), {})).toBeUndefined();
+    expect(detectSystemWake(store, new Date("2026-12-14T10:05:00.000Z"), { os: () => ({ slept_at: "2026-12-13T01:00:00.000Z", woke_at: "2026-12-13T02:00:00.000Z" }) })).toMatchObject({ kind: "pause", gap_ms: 240_000 });
   });
 });

@@ -17,6 +17,7 @@ import {
   APP_UNRESPONSIVE_TITLE,
   createAppWatch,
   pidAlive,
+  APP_WAKE_GRACE_MS,
 } from "../src/console/app-watch.js";
 import { countsAsOwnerSeen } from "../src/console/away.js";
 import type { ContributedRouteResponse, RouteCaller } from "../src/features/contribution.js";
@@ -146,6 +147,48 @@ describe("the app watch (D112)", () => {
     await beat({ pid: PID });
     run(APP_HEARTBEAT_MS);
     expect(notifications()).toEqual([]);
+  });
+
+  it("a wake from sleep is not a silence: the live false alarm of 2026-12-25 22:43Z", async () => {
+    await healthy(9_000);
+    // Asleep 928 s, awake, and the app's first beat only 15 s after the wake.
+    clock += 928_000;
+    void watch.pass({ store, now });
+    run(15_000);
+    expect(notifications()).toEqual([]);
+    await beat({ pid: PID });
+    run(TICK_MS);
+    expect(notifications()).toEqual([]);
+  });
+
+  it("a night of 45 s background wakes with an app that never gets to beat raises nothing", async () => {
+    await healthy(9_000);
+    for (let i = 0; i < 20; i += 1) {
+      clock += 927_000;
+      void watch.pass({ store, now });
+      run(45_000);
+    }
+    expect(notifications()).toEqual([]);
+    expect(events(store, APP_UNRESPONSIVE_EVENT)).toEqual([]);
+  });
+
+  it("an app still silent a minute after the wake is a hang, and the time asleep is not in its silence", async () => {
+    await healthy(9_000);
+    clock += 928_000;
+    void watch.pass({ store, now });
+    run(APP_WAKE_GRACE_MS + 2 * TICK_MS);
+    expect(notifications()).toHaveLength(1);
+    expect(notifications()[0]?.body).toContain("has not answered for 61 s");
+  });
+
+  it("a kernel that keeps blocking for 12 s at a time still notices a silent app", async () => {
+    await beat({ pid: PID });
+    run(TICK_MS);
+    for (let i = 0; i < 12; i += 1) {
+      clock += 12_000;
+      void watch.pass({ store, now });
+    }
+    expect(events(store, APP_UNRESPONSIVE_EVENT)).toHaveLength(1);
   });
 
   it("a kernel whose ticks stay late (every 6-8 s for a minute) still notices a silent app, exactly once", async () => {
