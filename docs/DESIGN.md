@@ -457,13 +457,15 @@ The owner couldn't copy text in most of the app (System health's "Heaviest proce
 
 **Requirements and Runs show one list (D193, 2026-12-24).** Approved as [`docs/design/mockups/requirements-runs.html`](design/mockups/requirements-runs.html); no new token.
 
-**The Mac's sleep and battery during a run (D222, 2026-12-26).** Approved as [`docs/design/mockups/mac-sleep.html`](design/mockups/mac-sleep.html); no new token.
-
 - **Requirements** has five filter chips and opens on To do: Ready to start in a box per folder, Can't start yet, In a run. A row is a title, one plain line and, on the right, its PR, badge, Preview and Discuss. The path and Loomwright's own words are in the row's panel.
 - **The attention tone** marks "Looks already built" and an item that asks the owner something. An old item list is a quiet band with Read again; a failed one takes the attention tone.
 - **Runs** draws a run's items left in the same rows, without controls, and ready items as one line per folder with "Choose items".
 - **Below 40rem of box width** a row's facts go under its text.
 - Before and after, light and dark: [evidence](evidence/requirements-runs-shared/README.md) (fixture kernel).
+
+**The Mac's sleep and battery during a run (D222, 2026-12-26).** Approved as [`docs/design/mockups/mac-sleep.html`](design/mockups/mac-sleep.html); no new token.
+
+- **One difference from the approved page (D223):** the page says to record a real short wake before anything relies on how the Mac describes itself. Part 2, what LW Manager is told, was built first. It never relies on that alone: the Mac is called awake only when it has also been up for two minutes since it last slept. The record is still owed ([OPEN_QUESTIONS](OPEN_QUESTIONS.md)).
 
 **Ticking requirements to start them (D194, 2026-12-24).** From the same approved mockup; no new token.
 

@@ -445,6 +445,8 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
   },
   event_parked: (p, r) => {
     const g = reader(p);
+    // D223: one row however long the wait, so no retry time.
+    if (g("reason") === "mac_short_wake") return `The queued ${g("kind") ?? "event"}${withText(g("queue_id"), " #")} waits until the Mac is fully awake: it was only in a short background wake.`;
     return `The queued ${g("kind") ?? "event"}${withText(g("queue_id"), " #")} is parked${withText(words(g("reason")), ": ")}${withText(timeOf(fields(p).retry_at, r), ". Retry ")}.`;
   },
   event_unhandled: (p) => {
