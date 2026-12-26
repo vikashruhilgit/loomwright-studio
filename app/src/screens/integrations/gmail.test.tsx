@@ -311,7 +311,8 @@ describe("Send email (D220)", () => {
     await waitFor(() => expect(requests(started.kernel, SET).map((r) => [r.params?.["id"], r.body])).toEqual([["wright", { field: "connectors", value: "gmail:email_search,email_read,email_send" }]]));
     expect(tick("Wright").checked).toBe(true);
     expect(tick("Mason").checked).toBe(false);
-    expect(await screen.findByText(/Every email still asks you first/)).toBeTruthy();
+    // The toast itself: the same words are also in the stack's hidden announcer, a moment later.
+    expect(await screen.findByText(/Every email still asks you first/, { selector: ".toast-text" })).toBeTruthy();
     // The next member's tick needs nothing at Google.
     fireEvent.click(tick("Mason"));
     await waitFor(() => expect(requests(started.kernel, SET)).toHaveLength(2));
