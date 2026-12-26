@@ -16,6 +16,7 @@ import type {
   StudioBridge,
   ThemePreference,
 } from "../api/contract";
+import { contractPath } from "../api/contract-path";
 
 export type Responder = (req: ApiRequest) => ApiResult<unknown> | Promise<ApiResult<unknown>>;
 
@@ -29,6 +30,7 @@ export interface FakeBridge {
   closeAfterSubscribe: number;
   readonly connectionCalls: number[];
   readonly subscribeCalls: { readonly at: number; readonly after: number }[];
+  /** Every request the main process would send; one it refuses (`contractPath`) is answered 400 and is not here. */
   readonly requests: { readonly at: number; readonly req: ApiRequest }[];
   unsubscribes: number;
   /** Answer `"<METHOD> <path>"` (the contract path, before params are filled). */
@@ -114,6 +116,8 @@ export function fakeBridge(initial: KernelConnectionState = { state: "connected"
         return fake.connectionAnswer;
       },
       request: async <R>(req: ApiRequest): Promise<ApiResult<R>> => {
+        // The real main process sends nothing for a request outside the contract, such as a path with an id written into it.
+        if (contractPath(req) === undefined) return { ok: false, status: 400, body: { error: "not_in_contract" } };
         fake.requests.push({ at: Date.now(), req });
         const responder = routes.get(`${req.method} ${req.path}`);
         const answer = responder === undefined ? { ok: false as const, status: 404, body: { error: "not_found" } } : await responder(req);

@@ -4,7 +4,7 @@
 // Every kernel string is untrusted data (invariant 3): nothing here builds
 // markup or an `href` from one; the parsers only read the kernel's own fixed
 // phrasing (`retry at <ISO>`, `agent:<id>`).
-import type { ApiResult, Approval, KernelConnectionState, RosterEntry, StudioBridge, Trigger } from "../../api/contract";
+import type { ApiResult, Approval, KernelConnectionState, RosterEntry, RoutePath, StudioBridge, Trigger } from "../../api/contract";
 import { getBridge } from "../../api/bridge";
 import type { AvatarState } from "../../components/Avatar/Avatar";
 import type { EventKind } from "../../components/EventCard/EventCard";
@@ -316,7 +316,7 @@ export function refusalOf(result: ApiResult<unknown> | undefined): { readonly st
  */
 export async function write<R = unknown>(
   api: StudioBridge,
-  path: string,
+  path: RoutePath,
   params: Readonly<Record<string, string | number>> | undefined,
   body: unknown,
   refetch: readonly ResourceName[],
