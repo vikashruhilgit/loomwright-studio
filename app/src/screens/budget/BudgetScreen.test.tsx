@@ -1290,18 +1290,39 @@ describe("Unusual use (D161)", () => {
     expect(window.location.hash).toBe("#/loomwright/4/lanes?run=automate-2026-12-17-202218");
   });
 
-  it("dismisses and mutes through the owner's routes, and reads again", async () => {
+  it.each([
+    ["Dismiss", "POST /budget/alerts/:id/dismiss"],
+    ["Mute this rule", "POST /budget/alerts/:id/mute"],
+  ])("%s sends the owner's route with the alert's id, and the row goes away", async (label, key) => {
+    const kernel = createKernel();
+    let open = [alert(2, "unusual")];
+    kernel.fake.route("GET /budget/alerts", () => ok(answer({ alerts: open })));
+    kernel.fake.route(key, () => {
+      open = [];
+      return ok({});
+    });
+    await mount(kernel);
+    fireEvent.click(within(await screen.findByTestId(IDS.unusualRow)).getByText(label));
+    await waitFor(() => expect(screen.queryByTestId(IDS.unusualRow)).toBeNull());
+    expect(reads(kernel, key).map((r) => r.params)).toEqual([{ id: 2 }]);
+    expect(screen.queryByTestId(IDS.unusualNotice)).toBeNull();
+  });
+
+  it("a refused action's notice stays after the reload, and clears once an action succeeds", async () => {
     const kernel = createKernel();
     kernel.fake.route("GET /budget/alerts", () => ok(answer({ alerts: [alert(2, "unusual")] })));
-    kernel.fake.route("POST /budget/alerts/2/dismiss", () => ok({}));
-    kernel.fake.route("POST /budget/alerts/2/mute", () => ok({}));
+    kernel.fake.route("POST /budget/alerts/:id/dismiss", () => ({ ok: false, status: 409, body: { error: "busy", message: "try again" } }));
+    kernel.fake.route("POST /budget/alerts/:id/mute", () => ok({}));
     await mount(kernel);
-    const row = await screen.findByTestId(IDS.unusualRow);
-    fireEvent.click(within(row).getByText("Dismiss"));
-    await waitFor(() => expect(kernel.fake.requestsTo("POST /budget/alerts/2/dismiss")).toHaveLength(1));
-    fireEvent.click(within(await screen.findByTestId(IDS.unusualRow)).getByText("Mute this rule"));
-    await waitFor(() => expect(kernel.fake.requestsTo("POST /budget/alerts/2/mute")).toHaveLength(1));
-    await waitFor(() => expect(kernel.fake.requestsTo("GET /budget/alerts").length).toBeGreaterThanOrEqual(3));
+    const before = kernel.fake.requestsTo("GET /budget/alerts").length;
+    fireEvent.click(within(await screen.findByTestId(IDS.unusualRow)).getByText("Dismiss"));
+    await waitFor(() => expect(kernel.fake.requestsTo("GET /budget/alerts").length).toBeGreaterThan(before));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(screen.getByTestId(IDS.unusualNotice).textContent).toBe("The kernel didn't take that: try again. Nothing changed.");
+    fireEvent.click(within(screen.getByTestId(IDS.unusualRow)).getByText("Mute this rule"));
+    await waitFor(() => expect(screen.queryByTestId(IDS.unusualNotice)).toBeNull());
   });
 
   it("D165: with two or more open, Dismiss all clears them through one owner route; one alone has no Dismiss all", async () => {

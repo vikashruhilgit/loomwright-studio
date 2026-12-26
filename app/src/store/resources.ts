@@ -15,6 +15,7 @@ import type {
   MessagesResponse,
   NotificationsResponse,
   PlaybooksResponse,
+  RoutePath,
   SessionsResponse,
   StatusBody,
   ThreadResponse,
@@ -24,7 +25,7 @@ import type {
 /** One read: a contract route (method and path exactly as in `CONTRACT_ROUTES`), its query, and its path params. */
 export interface ResourceRequest {
   readonly method: "GET";
-  readonly path: string;
+  readonly path: RoutePath;
   readonly query?: Readonly<Record<string, string>>;
   readonly params?: Readonly<Record<string, string>>;
 }
