@@ -116,23 +116,40 @@ export function recentSystemWake(store: Store, now: Date): SystemWake | undefine
   }
 }
 
-/**
- * How long the Mac is recorded asleep between `sinceMs` and `untilMs`: what a "nothing happened for N minutes" timer
- * leaves out, since nothing can happen on a Mac that sleeps. Only recorded sleeps count, so a gap under
- * `SYSTEM_WAKE_GAP_MS` and a `pause` are not left out.
- */
-export function asleepMsBetween(store: Store, sinceMs: number, untilMs: number): number {
+/** One recorded sleep: its start and end, and how long of it the Mac was asleep (short background wakes left out). */
+export interface RecordedSleep {
+  readonly from: number;
+  readonly to: number;
+  readonly asleep_ms: number;
+}
+
+/** The sleeps recorded after `sinceMs`, oldest first. A gap under `SYSTEM_WAKE_GAP_MS` and a `pause` are not among them. */
+export function sleepsSince(store: Store, sinceMs: number): readonly RecordedSleep[] {
   const rows = store
     .prepare<[string, string], { payload_json: string }>("SELECT payload_json FROM events WHERE kind = ? AND at > ? ORDER BY id")
     .all(SYSTEM_WAKE_EVENT, new Date(sinceMs).toISOString());
-  let total = 0;
-  for (const row of rows) {
+  return rows.flatMap((row) => {
     const w = JSON.parse(row.payload_json) as SystemWake;
-    if (w.kind !== "sleep") continue;
-    const overlap = Math.min(Date.parse(w.to), untilMs) - Math.max(Date.parse(w.from), sinceMs);
-    total += Math.max(0, Math.min(overlap, w.asleep_ms ?? overlap));
-  }
+    if (w.kind !== "sleep") return [];
+    const from = Date.parse(w.from);
+    const to = Date.parse(w.to);
+    return [{ from, to, asleep_ms: w.asleep_ms ?? to - from }];
+  });
+}
+
+/** How long of `sinceMs` to `untilMs` the Mac was asleep, by `sleeps`. Pure. */
+export function asleepWithin(sleeps: readonly RecordedSleep[], sinceMs: number, untilMs: number): number {
+  let total = 0;
+  for (const s of sleeps) total += Math.max(0, Math.min(Math.min(s.to, untilMs) - Math.max(s.from, sinceMs), s.asleep_ms));
   return total;
+}
+
+/**
+ * How long the Mac is recorded asleep between `sinceMs` and `untilMs`: what a "nothing happened for N minutes" timer
+ * leaves out, since nothing can happen on a Mac that sleeps.
+ */
+export function asleepMsBetween(store: Store, sinceMs: number, untilMs: number): number {
+  return asleepWithin(sleepsSince(store, sinceMs), sinceMs, untilMs);
 }
 
 /** Forget the tick mark (tests). */

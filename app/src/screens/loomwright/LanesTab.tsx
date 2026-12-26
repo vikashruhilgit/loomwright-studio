@@ -59,6 +59,7 @@ import { LaneQuestionAnswers, pendingLaneCards } from "../approvals/LaneQuestion
 import { useResource } from "../../store/react";
 import { safe } from "../settings/model";
 import { durationText } from "../sessions/model";
+import { SlowedLine, asleepText } from "./slowed";
 import { RunReply, SessionReport, canReply, replyToRun, sessionReportHead } from "../tasks/ParkedRunCard";
 import { changeLanesAtOnce, continueOneLane, recheckLanePr, relaunchGuardOff, retryLaneNetwork, readLanePage, readLanes, readTellStatus, replyProblem, send, stopOneLane, tellOneLane, usePolledRead } from "./cockpit-api";
 import { HeldAnswerLine, PrLink, QuestionRow, ScopeHoldRow, ScopeOutcomeNote, asksOwner, laneWaitsFor, tokenWords } from "./LaneRuns";
@@ -203,7 +204,7 @@ export function laneCompleted(lane: Pick<LaneDetail, "kernel_state" | "state" | 
 const ms = (iso: string | null): number => (iso === null ? Number.NaN : new Date(iso).getTime());
 
 /** The lane's elapsed time: start to end, or to now while it is in flight. */
-export function laneElapsed(lane: Pick<LaneDetail, "started_at" | "ended_at" | "kernel_state" | "holds" | "owner_stop">, now: number): string {
+export function laneElapsed(lane: Pick<LaneDetail, "started_at" | "ended_at" | "kernel_state" | "holds" | "owner_stop" | "asleep">, now: number): string {
   const start = ms(lane.started_at);
   if (!Number.isFinite(start)) return "—";
   let end = ms(lane.ended_at);
@@ -216,7 +217,10 @@ export function laneElapsed(lane: Pick<LaneDetail, "started_at" | "ended_at" | "
   const waited = heldMs(lane.holds, start, end);
   // The hours a lane sat held (a scope re-gate, a Serialize behind another lane) are not work: shown apart, from the
   // lane's own recorded holds, and the whole span when they can't be read.
-  return waited > 0 ? `working ${durationText(end - start - waited)} · waited ${durationText(waited)}` : durationText(end - start);
+  // D222: nor are the hours the Mac slept, which its details show as "Mac asleep".
+  const asleep = lane.asleep?.working_ms ?? 0;
+  const working = durationText(Math.max(0, end - start - waited - asleep));
+  return waited > 0 ? `working ${working} · waited ${durationText(waited)}` : asleep > 0 ? `working ${working}` : working;
 }
 
 /** How long `holds` overlap `[start, end]`, each open hold counted to `end`; 0 for none or unread. */
@@ -915,6 +919,7 @@ function LaneBlock({
       {safe(lane.put_off.reason)}
     </p>
   );
+  const slowed = <SlowedLine slowed={lane.slowed} />;
   const stopBlock = <StopBlock lane={lane.lane} stop={stop} />;
   const earlier = tries.length === 0 ? null : (
     <div className="lanes-tries" data-testid="lanes-tries">
@@ -934,6 +939,7 @@ function LaneBlock({
       <li className="loomwright-row lanes-lane lanes-lane-collapsed" {...rowProps}>
         {head}
         {stopBlock}
+        {slowed}
         {why}
         {earlier}
       </li>
@@ -943,6 +949,7 @@ function LaneBlock({
     <li className="loomwright-row lanes-lane" {...rowProps}>
       {head}
       {stopBlock}
+      {slowed}
       {why}
       {earlier}
       <div id={bodyId} className="lanes-lane-body">
@@ -994,6 +1001,12 @@ function LaneBlock({
             <dt>Started</dt>
             <dd data-testid="lanes-started">{lane.started_at === null ? "—" : timeText(lane.started_at)}</dd>
           </div>
+          {lane.asleep == null || lane.asleep.total_ms < 60_000 ? null : (
+            <div>
+              <dt>Mac asleep</dt>
+              <dd data-testid="lanes-asleep">{asleepText(lane.asleep.total_ms)}</dd>
+            </div>
+          )}
           <div>
             <dt>Tokens</dt>
             <dd data-testid="lanes-tokens">{`${countText(lane.counted_tokens)}${lane.partial ? " or more" : ""}`}</dd>
@@ -1981,6 +1994,7 @@ function RunningRun({ api, workspace, runId, pollMs }: { readonly api: TabProps[
                   )}
                 </span>
                 {l.item === null ? null : <span className="loomwright-mono loomwright-quiet loomwright-item-evidence">{safe(l.item)}</span>}
+                <SlowedLine slowed={l.slowed} />
                 {waits === null ? null : (
                   <span className="loomwright-item-evidence" data-testid="lanes-now-waits">
                     {`${safe(l.lane)} waits for ${safe(waits)} (you chose Serialize). It goes on once ${safe(waits)} is ready for release or finished. Nothing to answer.`}

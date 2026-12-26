@@ -148,6 +148,7 @@ import { isRunId } from "../automate/run-state.js";
 import type { RunStateRead } from "../automate/run-state.js";
 import { registerLiveWorkReader } from "../loomwright/live-work.js";
 import { answerLane, installOfSession, laneAnswerInputOf, laneQuestionsDue, laneReadInstallOf, workspaceLanes } from "../loomwright/lane-view.js";
+import { runSlowed } from "../loomwright/slowed.js";
 import { continueOneLane, lanePage, laneStopInputOf, stopOneLane } from "../loomwright/lane-page.js";
 import { isClientNoteId, laneNoteInputOf, laneNoteStatus, tellLane } from "../loomwright/lane-note.js";
 import { guardOffInputOf, relaunchLaneGuardOff } from "../loomwright/lane-guard-off.js";
@@ -905,7 +906,7 @@ function queryInt(raw: string | undefined, fallback: number, min: number, max: n
  * field of the workspace read, so a checkout with hundreds of run files never slows that read. It reads the
  * workspace's files and nothing else; like every cockpit route it answers `503 cockpit_unavailable` with no engine.
  */
-const automateRunsRoute = withEngine((_engine, req) => {
+const automateRunsRoute = withEngine((engine, req) => {
   const ws = workspaceParam(req);
   if (isResponse(ws)) return ws;
   const offset = queryInt(req.query.offset, 0, 0, MAX_RUN_OFFSET);
@@ -923,7 +924,10 @@ const automateRunsRoute = withEngine((_engine, req) => {
   const meta = metaReadOf(req.store.dataDir, ws);
   const read = readAutomateHistory(ws.path, offset, limit, meta.read, query);
   if (!read.ok) return refusal("run_state_unreadable", `Loomwright's run files in ${ws.path} can't be read (${read.reason})`);
-  return { status: 200, body: { workspace_id: ws.id, ...read.page, meta: read.meta, meta_freshness: meta.freshness, plans: read.plans } };
+  // D222: this checkout's unfinished runs also say when the Mac's sleep slowed them.
+  const now = engine.deps.now();
+  const runs = read.page.runs.map((r) => (r.kind === "run" && r.origin === "checkout" && r.status !== "done" ? { ...r, slowed: runSlowed(req.store, ws.path, r, now) } : r));
+  return { status: 200, body: { workspace_id: ws.id, ...read.page, runs, meta: read.meta, meta_freshness: meta.freshness, plans: read.plans } };
 });
 
 /** lc-9, read only: one run's details, read when the owner opens it in the Automate runs tab. */
