@@ -7,7 +7,9 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { API_HOST, LONG_REQUEST_ROUTES, LONG_REQUEST_TIMEOUT_MS, SLOW_READ_ROUTES, SLOW_READ_TIMEOUT_MS, contractPath, createKernelConnection, resolveDataDir, tokenReaderFor } from "./kernel-connection";
+import { API_HOST, LONG_REQUEST_ROUTES, LONG_REQUEST_TIMEOUT_MS, SLOW_READ_ROUTES, SLOW_READ_TIMEOUT_MS, createKernelConnection, resolveDataDir, tokenReaderFor } from "./kernel-connection";
+import type { RoutePath } from "../src/api/contract";
+import { contractPath } from "../src/api/contract-path";
 import type { FeedSocket, KernelConnectionDeps } from "./kernel-connection";
 
 /** A token of the kernel's shape that appears nowhere else, so any leak of it is visible. */
@@ -186,7 +188,7 @@ describe("the CLI's order and the loopback-only rule", () => {
     expect(calls[0]?.url).toBe("http://127.0.0.1:51234/approvals/12/approve?x=1");
     expect(calls[0]?.init.body).toBe(JSON.stringify({ decision: "once" }));
     for (const path of ["//evil.example/status", "/status/../stop-all", "/events/stream", "/nope", "http://127.0.0.1:1/status"]) {
-      expect(await conn.request({ method: "GET", path })).toEqual({ ok: false, status: 400, body: { error: "not_in_contract" } });
+      expect(await conn.request({ method: "GET", path: path as RoutePath })).toEqual({ ok: false, status: 400, body: { error: "not_in_contract" } });
     }
     expect(await conn.request({ method: "POST", path: "/approvals/:id/approve" })).toEqual({ ok: false, status: 400, body: { error: "not_in_contract" } });
     expect(calls).toHaveLength(1);

@@ -5,7 +5,7 @@
 // repeat-wake limit (D162) sits under the rule it answers, and the explanation is behind About (D130).
 // Nothing here stops anything: "Pause the run" opens the run's Lanes page, where the owner's Stop is.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { StudioBridge, UsageAlert, UsageAlertsResponse, UsageChecks, UsageRule, WakeStopResponse } from "../../api/contract";
+import type { ApiRequest, StudioBridge, UsageAlert, UsageAlertsResponse, UsageChecks, UsageRule, WakeStopResponse } from "../../api/contract";
 import { Badge } from "../../components/Badge/Badge";
 import { Button } from "../../components/Button/Button";
 import { TextField } from "../../components/Input/Input";
@@ -41,7 +41,11 @@ const ABOUT = (
 /** `refreshKey`: the screen's last usage answer; each new one (a live read, the kernel back) reads the alerts again. */
 export function UnusualUse({ api, refreshKey }: { readonly api: StudioBridge; readonly refreshKey: unknown }) {
   const [data, setData] = useState<UsageAlertsResponse | undefined>(undefined);
-  const [notice, setNotice] = useState<string | null>(null);
+  /** The last read's refusal: the next good read clears it. */
+  const [readNotice, setReadNotice] = useState<string | null>(null);
+  /** The last action's refusal: it outlives the reload after it, until an action succeeds. */
+  const [actNotice, setActNotice] = useState<string | null>(null);
+  const notice = actNotice ?? readNotice;
   const [busy, setBusy] = useState(false);
   /** A kernel older than D161 has no alerts route: the section is left out, never shown as a failure. */
   const [absent, setAbsent] = useState(false);
@@ -54,12 +58,12 @@ export function UnusualUse({ api, refreshKey }: { readonly api: StudioBridge; re
       if (generation.current !== mine) return;
       if (reply.kind === "ok") {
         setData(reply.body);
-        setNotice(null);
+        setReadNotice(null);
         setAbsent(false);
       } else if (reply.kind === "refused" && reply.status === 404) setAbsent(true);
       // A kernel that is unreachable, or a bridge call that failed, is the shell's band (the screen draws none of its
       // own); the last read stays, with no notice. Only a kernel that answered and refused is said here.
-      else if (reply.kind === "refused") setNotice(`Couldn't read the unusual-use alerts (${reply.error}). What is shown is the last read.`);
+      else if (reply.kind === "refused") setReadNotice(`Couldn't read the unusual-use alerts (${reply.error}). What is shown is the last read.`);
     });
   }, [api]);
 
@@ -67,11 +71,12 @@ export function UnusualUse({ api, refreshKey }: { readonly api: StudioBridge; re
     load();
   }, [load, refreshKey]);
 
-  const act = (path: string, method: "POST" | "PUT", body?: unknown): void => {
+  const act = (request: ApiRequest): void => {
     setBusy(true);
-    void send(api, { method, path, ...(body === undefined ? {} : { body }) }).then((reply) => {
+    void send(api, request).then((reply) => {
       setBusy(false);
-      if (reply.kind !== "ok") setNotice(reply.kind === "refused" && typeof reply.message === "string" ? `The kernel didn't take that: ${reply.message}. Nothing changed.` : "The kernel didn't take that. Nothing changed.");
+      if (reply.kind === "ok") setActNotice(null);
+      else setActNotice(reply.kind === "refused" && typeof reply.message === "string" ? `The kernel didn't take that: ${reply.message}. Nothing changed.` : "The kernel didn't take that. Nothing changed.");
       load();
     });
   };
@@ -107,7 +112,7 @@ export function UnusualUse({ api, refreshKey }: { readonly api: StudioBridge; re
           </p>
           {/* D165: one Dismiss for every open alert, once there is more than one. */}
           {alerts.length < 2 ? null : (
-            <Button size="row" variant="ghost" disabled={busy} onClick={() => act("/budget/alerts/dismiss-all", "POST")} data-testid="budget-unusual-dismiss-all">
+            <Button size="row" variant="ghost" disabled={busy} onClick={() => act({ method: "POST", path: "/budget/alerts/dismiss-all" })} data-testid="budget-unusual-dismiss-all">
               {`Dismiss all ${alerts.length}`}
             </Button>
           )}
@@ -121,11 +126,17 @@ export function UnusualUse({ api, refreshKey }: { readonly api: StudioBridge; re
       {alerts.length === 0 ? null : (
         <ul className="budget-alerts" aria-label="Open alerts">
           {alerts.map((a) => (
-            <AlertRow key={a.id} alert={a} busy={busy} onDismiss={() => act(`/budget/alerts/${a.id}/dismiss`, "POST")} onMute={() => act(`/budget/alerts/${a.id}/mute`, "POST")} />
+            <AlertRow
+              key={a.id}
+              alert={a}
+              busy={busy}
+              onDismiss={() => act({ method: "POST", path: "/budget/alerts/:id/dismiss", params: { id: a.id } })}
+              onMute={() => act({ method: "POST", path: "/budget/alerts/:id/mute", params: { id: a.id } })}
+            />
           ))}
         </ul>
       )}
-      {data === undefined ? null : <Checks data={data} busy={busy} onSave={(checks) => act("/budget/usage-checks", "PUT", { checks })} api={api} />}
+      {data === undefined ? null : <Checks data={data} busy={busy} onSave={(checks) => act({ method: "PUT", path: "/budget/usage-checks", body: { checks } })} api={api} />}
       {data === undefined || data.recent.length === 0 ? null : (
         <p className="budget-cap">
           {"Cleared lately: "}

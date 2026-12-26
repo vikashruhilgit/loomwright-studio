@@ -170,7 +170,7 @@ export interface ContractRoute {
  * The run queue's four routes are `lq1` (D55): its read, the owner's limit (the app's seventh `PUT`), and moving
  * or removing a queued run. No agent tool calls them, and the kernel refuses a write from a kernel-started session.
  */
-export const CONTRACT_ROUTES: readonly ContractRoute[] = Object.freeze([
+export const CONTRACT_ROUTES = Object.freeze([
   { method: "GET", path: "/status", origin: "phase-1" },
   { method: "POST", path: "/stop-all", origin: "phase-1" },
   { method: "POST", path: "/resume", origin: "phase-1" },
@@ -393,7 +393,10 @@ export const CONTRACT_ROUTES: readonly ContractRoute[] = Object.freeze([
   { method: "GET", path: "/approvals/:id/standing-answer", origin: "d120" },
   { method: "POST", path: "/approvals/:id/standing-answer", origin: "d120" },
   { method: "GET", path: "/automate/tiers/:run_id", origin: "d120" },
-]);
+] as const satisfies readonly ContractRoute[]);
+
+/** A route's path exactly as listed above. One with an id written into it (`/agents/7`) is not, so it doesn't compile: send the template and `params`. */
+export type RoutePath = (typeof CONTRACT_ROUTES)[number]["path"];
 
 // ---- D77: the messaging gateway (build 3: Telegram's setup on Integrations) ----------------------------
 
@@ -5099,7 +5102,7 @@ export type ApiResult<R> =
 /** A request: `params` fill the path's `:segments`. */
 export interface ApiRequest {
   readonly method: HttpMethod;
-  readonly path: string;
+  readonly path: RoutePath;
   readonly params?: Readonly<Record<string, string | number>>;
   readonly query?: Readonly<Record<string, string>>;
   readonly body?: unknown;

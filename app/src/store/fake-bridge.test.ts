@@ -1,0 +1,19 @@
+// The fake bridge refuses what the real main process refuses, so a test can't pass on a request the app never sends.
+import { describe, expect, it } from "vitest";
+import type { ApiRequest } from "../api/contract";
+import { fakeBridge, ok } from "./fake-bridge";
+
+describe("fakeBridge", () => {
+  it("refuses a path with an id written into it, even when a test routes it, and takes the template with params", async () => {
+    const fake = fakeBridge();
+    fake.route("POST /budget/alerts/2/dismiss", () => ok({}));
+    fake.route("POST /budget/alerts/:id/dismiss", () => ok({}));
+    const refused = { ok: false, status: 400, body: { error: "not_in_contract" } };
+    // @ts-expect-error a literal path is not a contract route's path
+    const literal: ApiRequest = { method: "POST", path: "/budget/alerts/2/dismiss" };
+    expect(await fake.bridge.request(literal)).toEqual(refused);
+    expect(await fake.bridge.request({ method: "POST", path: "/budget/alerts/:id/dismiss" })).toEqual(refused);
+    expect(fake.requests).toEqual([]);
+    expect(await fake.bridge.request({ method: "POST", path: "/budget/alerts/:id/dismiss", params: { id: 2 } })).toEqual(ok({}));
+  });
+});

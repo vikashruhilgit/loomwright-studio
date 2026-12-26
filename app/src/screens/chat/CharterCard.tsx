@@ -27,7 +27,7 @@
 //
 // Every kernel string is untrusted: `printable`, as a React text child only.
 import { useEffect, useRef, useState } from "react";
-import type { Approval, ApprovalsResponse, ConnectorsResponse, McpCapability, McpConnection, McpConnectionKind, OwnerGrant, StudioBridge, ThreadFigures, ThreadItem } from "../../api/contract";
+import type { Approval, ApprovalsResponse, ConnectorsResponse, McpCapability, McpConnection, McpConnectionKind, OwnerGrant, RoutePath, StudioBridge, ThreadFigures, ThreadItem } from "../../api/contract";
 import { Button } from "../../components/Button/Button";
 import { useResource } from "../../store/react";
 import { CharterDisplay } from "../approvals/CharterDisplay";
@@ -335,7 +335,7 @@ export function CharterCard({ api, approval, agent, items, threads }: CharterCar
   const { all, failed: versionsFailed } = useAllApprovals(api);
   const changes = approvalChanges(agent);
   const params = { id: approval.id };
-  const decide = (key: "create" | "deny", path: string, body: unknown): void =>
+  const decide = (key: "create" | "deny", path: RoutePath, body: unknown): void =>
     act(key, async () => {
       const outcome = await write(api, path, params, body, changes);
       setRefusal(outcome.ok ? "" : outcome.text);
