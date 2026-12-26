@@ -366,7 +366,7 @@ describe("charterDisplayParts", () => {
 
 // ---- The readiness block (phase 8 item 18b, AC12 app half) ----------------------------
 //
-// The inputs are the kernel's own documented lines (`docs/architecture/agents.md` §"The
+// The inputs are the kernel's own documented lines (`docs/architecture/crew-agents.md` §"The
 // readiness check": approval #19's charter; §"The update": a member whose stored duties are
 // bare lines), built from the mirrored prefixes, which the last test pins to the kernel file.
 

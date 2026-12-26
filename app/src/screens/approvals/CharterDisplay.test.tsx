@@ -128,7 +128,7 @@ const UNAVAILABLE_DISPLAY = [
 ].join("\n");
 
 /**
- * Approval #19's charter as the kernel holds it now (phase 8 item 18b; `docs/architecture/agents.md`
+ * Approval #19's charter as the kernel holds it now (phase 8 item 18b; `docs/architecture/crew-agents.md`
  * §"The readiness check"): the readiness block right after the head, then the jobs, then the raw lines.
  */
 const READINESS_LINES = [
