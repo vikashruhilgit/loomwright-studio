@@ -1,0 +1,60 @@
+/* D222, part 4: the strip to plug in the Mac, the Power card and the battery alerts row. */
+.power-strip {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr) auto;
+  gap: var(--space-1) var(--space-3);
+  align-items: start;
+  padding: var(--space-3) var(--space-4);
+  margin-bottom: var(--space-4);
+  border-radius: var(--radius-md);
+  background: var(--attention-soft);
+}
+.power-strip > svg {
+  color: var(--attention);
+}
+.power-strip p {
+  margin: 0;
+  max-width: 74ch;
+  text-wrap: pretty;
+}
+.power-strip strong {
+  font-weight: 600;
+}
+.power-strip p + p {
+  margin-top: 2px;
+}
+.health > .power-strip {
+  flex: none;
+  margin: var(--space-2) var(--space-5) var(--space-4);
+}
+/* The Runs page has a gap of its own. */
+.lw-runs > .power-strip {
+  margin-bottom: 0;
+}
+.power-card .power-card-now {
+  color: var(--ink);
+}
+.power-alerts-controls,
+.power-alerts-low {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-2);
+}
+.power-alerts-low .field {
+  width: 56px;
+}
+@media (max-width: 860px) {
+  .power-strip {
+    grid-template-columns: 20px minmax(0, 1fr);
+  }
+  .power-strip > button {
+    grid-column: 2;
+    justify-self: start;
+    /* The words line up, not the button's edge. */
+    margin-left: calc(-1 * var(--space-2));
+  }
+  .settings-box > .power-alerts {
+    flex-wrap: wrap;
+  }
+}

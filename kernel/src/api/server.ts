@@ -43,6 +43,7 @@ import { isWrightAccessWrite } from "../brain/access.js";
 import { isDiskActionWrite } from "../console/disk.js";
 import { isRequirementWrite } from "../console/requirements.js";
 import { isHealthActionWrite } from "../console/health.js";
+import { isPowerAlertsWrite } from "../health/power-alerts.js";
 import { isMergeOverlapPolicyWrite } from "../loomwright/merge-overlap.js";
 import { isWaveModeWrite } from "../loomwright/wave-mode.js";
 import { isMergeModeWrite } from "../loomwright/merge-mode.js";
@@ -822,6 +823,12 @@ export async function startApiServer(options: ApiServerOptions, deps: ApiServerD
       // D87: the lane watchdog's period and action are the owner's policy (invariant 1); Wright may only propose them.
       req.resume();
       send(res, 403, { error: "session_refused", message: "the lane watchdog's setting is the owner's: a session can't change it (Wright may propose one)" });
+      return;
+    }
+    if (isPowerAlertsWrite(req.method, path) && seenClientOf(req.headers) === "session") {
+      // D222: when the owner hears of the battery is theirs to set.
+      req.resume();
+      send(res, 403, { error: "session_refused", message: "the battery alerts are the owner's setting: a session can't change them" });
       return;
     }
     if (isWakeStopWrite(req.method, path) && seenClientOf(req.headers) === "session") {

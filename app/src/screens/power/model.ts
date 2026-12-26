@@ -1,0 +1,98 @@
+// D222, part 4: the words of the power strip, the Power card and the battery alerts row. The kernel decides what there
+// is to say and when (`kernel/src/health/power-watch.ts`); this only words it.
+import type { PowerAlertChoice, PowerReading, PowerView, PowerWarning } from "../../api/contract";
+import { asleepText } from "../loomwright/slowed";
+
+export const LOW_PERCENT_MIN = 5;
+export const LOW_PERCENT_MAX = 50;
+
+/** `about 50 minutes`, `about 1 h 5 min`; nothing without an estimate. */
+export function minutesText(minutes: number | null): string | null {
+  if (minutes === null) return null;
+  return minutes < 60 ? `about ${minutes} ${minutes === 1 ? "minute" : "minutes"}` : `about ${asleepText(minutes * 60_000)}`;
+}
+
+const sentence = (text: string): string => `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
+
+export interface StripText {
+  /** What to do. */
+  readonly title: string;
+  readonly text: string;
+  /** The button that closes it, or null: a low battery stays until the Mac is plugged in. */
+  readonly close: "Hide" | "Close" | null;
+}
+
+/** The strip for one warning. */
+export function stripText(w: PowerWarning, p: PowerReading): StripText {
+  const left = minutesText(p.minutes_left);
+  const at = p.battery_percent === null ? "" : ` at ${p.battery_percent}%`;
+  if (w.kind === "low") {
+    return {
+      title: `Plug in the Mac now. The battery is${at}${left === null ? "" : `, ${left} left`}.`,
+      text: "When it runs out, the Mac sleeps and the run stops until you plug in. Finished work is kept.",
+      close: null,
+    };
+  }
+  if (w.kind === "unplugged") {
+    return {
+      title: "Plug in the Mac.",
+      text: `It is on battery${at}${left === null ? "" : `, ${left},`} and a run is working. Keep the lid open too: closing it puts the Mac to sleep and the run stops moving.`,
+      close: "Hide",
+    };
+  }
+  const onBattery = p.plugged_in === false;
+  const lid = p.lid_closed === true ? "open the lid" : "keep the lid open";
+  const slept = w.slept;
+  // Under half the time asleep, the run did more than barely move.
+  const effect = slept !== null && slept.asleep_ms * 2 >= slept.of_ms ? "this run barely moved" : "this run was slowed";
+  return {
+    title: onBattery ? `Plug in the Mac and ${lid}.` : `${sentence(lid)}.`,
+    text: `${slept === null ? "The Mac was asleep" : `${onBattery ? "It" : "The Mac"} was asleep for ${asleepText(slept.asleep_ms)} of the last ${asleepText(slept.of_ms)}`}, so ${effect}. The run is working again now.${onBattery && at !== "" ? ` The battery is${at}.` : ""}`,
+    close: "Close",
+  };
+}
+
+const CLOCK = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit" });
+
+export interface CardText {
+  readonly value: string;
+  readonly detail: string | null;
+  readonly quiet: string | null;
+}
+
+/** The Power card in System health. */
+export function cardText(view: PowerView | null): CardText {
+  const p = view?.power ?? null;
+  if (view === null || p === null) return { value: "No reading", detail: "This Mac didn't say how it is powered.", quiet: null };
+  const percent = p.battery_percent === null ? "" : `, ${p.battery_percent}%`;
+  const value = p.plugged_in === false ? `On battery${percent}` : p.plugged_in === null ? "No reading" : p.charging ? `Charging${percent}` : `Plugged in${percent}`;
+  const left = minutesText(p.minutes_left);
+  const detail =
+    p.plugged_in === false
+      ? [left === null ? null : `${sentence(left)} left.`, view.run_working === true ? "A run is working, so plug in the Mac." : null].filter((s) => s !== null).join(" ")
+      : p.plugged_in === true && p.battery_percent === null
+        ? "This Mac has no battery."
+        : "";
+  const lid = p.lid_closed === null ? null : `Lid ${p.lid_closed ? "closed" : "open"}.`;
+  const slept = view.sleep === null || view.sleep.asleep_ms < 60_000 ? null : `Asleep for ${asleepText(view.sleep.asleep_ms)}, from ${CLOCK.format(new Date(view.sleep.from))} to ${CLOCK.format(new Date(view.sleep.to))}.`;
+  const quiet = [lid, slept].filter((s) => s !== null).join(" ");
+  return { value, detail: detail === "" ? null : detail, quiet: quiet === "" ? null : quiet };
+}
+
+/** A Mac known to have no battery. */
+export const hasNoBattery = (p: PowerReading | null): boolean => p !== null && p.plugged_in === true && p.battery_percent === null;
+
+export const ALERT_CHOICES: readonly { readonly value: PowerAlertChoice; readonly label: string }[] = [
+  { value: "all", label: "And when unplugged" },
+  { value: "low", label: "Only when low" },
+  { value: "off", label: "Off" },
+];
+
+/** The Battery alerts row's line: when they come, and the battery now. */
+export function alertsCaption(view: PowerView | null, choice: PowerAlertChoice): string {
+  const when = choice === "off" ? "No alerts. Studio still shows it on the page." : choice === "low" ? "While a run works." : "While a run works, and once after the Mac slept through one.";
+  const p = view?.power ?? null;
+  const at = p?.battery_percent ?? null;
+  const now = p === null || p.plugged_in === null ? "" : hasNoBattery(p) ? " This Mac has no battery." : ` ${p.plugged_in === false ? "On battery" : p.charging ? "Charging" : "Plugged in"} now${at === null ? "" : `, ${at}%`}.`;
+  return `${when}${now}`;
+}
