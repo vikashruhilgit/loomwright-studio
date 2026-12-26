@@ -42,6 +42,8 @@ import {
 } from "./model";
 import { LargeLoader } from "../../components/Loader/Loader";
 import { useKept } from "../../shell/navigation";
+import { PowerCard } from "../power/PowerCard";
+import { PowerStrip } from "../power/PowerStrip";
 
 type Problem = { readonly kind: "unreachable" } | { readonly kind: "unsupported" } | { readonly kind: "failed"; readonly text: string };
 
@@ -280,7 +282,7 @@ function DiskStat({ reading, home }: { readonly reading: HealthReading; readonly
   );
 }
 
-function Machine({ reading, home }: { readonly reading: HealthReading; readonly home: string | undefined }) {
+function Machine({ api, reading, home }: { readonly api: StudioBridge; readonly reading: HealthReading; readonly home: string | undefined }) {
   const warnings = reading.warnings;
   const swap = swapView(reading);
   return (
@@ -301,6 +303,7 @@ function Machine({ reading, home }: { readonly reading: HealthReading; readonly 
           {swap.detail === null ? null : <p className="health-detail">{swap.detail}</p>}
         </Stat>
         <DiskStat reading={reading} home={home} />
+        <PowerCard api={api} />
       </div>
     </section>
   );
@@ -456,11 +459,12 @@ export function HealthScreen({ api, pollMs }: HealthScreenProps) {
           Refresh
         </Button>
       </div>
+      <PowerStrip api={api} />
       {problem === undefined ? null : <ProblemLine problem={problem} held={reading !== undefined} />}
       {reading === undefined && busy && problem === undefined ? <LargeLoader text="Reading the machine…" testId="health-loading" onRetry={refetch} /> : null}
       {reading === undefined ? null : (
         <div className="health-body">
-          <Machine reading={reading} home={home} />
+          <Machine api={api} reading={reading} home={home} />
           <PauseAndHold api={api} reading={reading} holds={holds} home={home} onDone={refetch} />
           <Processes api={api} reading={reading} home={home} onAsked={refetch} />
           <RecentKills kills={kills} />

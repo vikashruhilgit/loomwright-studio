@@ -108,6 +108,7 @@ export type RouteOrigin =
   | "d175"
   | "d193"
   | "d217"
+  | "d222"
   | "d195"
   | "d201";
 
@@ -378,6 +379,8 @@ export const CONTRACT_ROUTES = Object.freeze([
   { method: "POST", path: "/health/disk/measure", origin: "d133" },
   { method: "POST", path: "/health/disk/clean", origin: "d133" },
   { method: "POST", path: "/app/heartbeat", origin: "d112" },
+  { method: "GET", path: "/power", origin: "d222" },
+  { method: "PUT", path: "/power/alerts", origin: "d222" },
   { method: "GET", path: "/gateway", origin: "d77" },
   { method: "POST", path: "/gateway/remote", origin: "d77" },
   { method: "GET", path: "/gateway/telegram", origin: "d77" },
@@ -2868,6 +2871,8 @@ export interface ContractRouteMap {
   "GET /health/disk": Route<NoQuery, undefined, DiskResponse>;
   "POST /health/disk/measure": Route<NoQuery, DiskMeasureBody, DiskMeasureResponse>;
   "POST /health/disk/clean": Route<NoQuery, DiskCleanBody, DiskCleanResponse>;
+  "GET /power": Route<NoQuery, undefined, PowerResponse>;
+  "PUT /power/alerts": Route<NoQuery, PowerAlertsBody, PowerAlertsResponse>;
   "POST /app/heartbeat": Route<NoQuery, AppHeartbeatBody, AppHeartbeatResponse>;
   "GET /standing-answers": Route<StandingAnswersQuery, undefined, StandingAnswersResponse>;
   "POST /standing-answers/:id/revoke": Route<NoQuery, undefined, StandingAnswerResponse>;
@@ -3080,7 +3085,7 @@ export interface LaneDetail {
    * while still held. `null` when the run file can't be read: the elapsed time is then shown whole.
    */
   readonly holds: readonly { readonly from: string; readonly to: string | null }[] | null;
-  /** D222: only for a lane at work that the Mac's sleep slowed lately; absent from an older kernel. */
+  /** D222: only for a lane at work that the Mac's sleep slowed lately, and not once the owner's Stop on it is in flight; absent from an older kernel. */
   readonly slowed?: Slowed | null;
   /**
    * D222: how long the Mac was asleep since the lane started, until it ended or now: all of it, and the part outside
@@ -5868,6 +5873,57 @@ export interface MergeOverlapPolicyBody {
 export interface MergeOverlapPolicySaveResponse {
   readonly ok: true;
   readonly line: string;
+}
+
+/** D222: one reading of the Mac's power (`kernel/src/health/power.ts`). Null: the Mac did not say. */
+export interface PowerReading {
+  readonly lid_closed: boolean | null;
+  readonly plugged_in: boolean | null;
+  /** Null: no battery, or unread. */
+  readonly battery_percent: number | null;
+  /** macOS's estimate while on battery. Null: none yet. */
+  readonly minutes_left: number | null;
+  readonly charging: boolean;
+}
+
+/** One thing the power strip can say. `key` names the event, so closing one never closes the next. */
+export interface PowerWarning {
+  readonly kind: "low" | "slept" | "unplugged";
+  readonly key: string;
+  readonly slept: Slowed | null;
+}
+
+export interface PowerView {
+  readonly read_at: string;
+  readonly power: PowerReading | null;
+  /** Null: not looked at (plugged in, and no sleep lately). */
+  readonly run_working: boolean | null;
+  /** Most pressing first. */
+  readonly warnings: readonly PowerWarning[];
+  /** The last day's latest sleep, with the short wakes inside it. */
+  readonly sleep: { readonly asleep_ms: number; readonly from: string; readonly to: string } | null;
+}
+
+/** `all`: unplugged, low battery and after sleep. `low`: low battery only. */
+export type PowerAlertChoice = "all" | "low" | "off";
+
+export interface PowerAlertsSetting {
+  readonly state: "set" | "unset" | "invalid";
+  readonly low_percent: number;
+  readonly alerts: PowerAlertChoice;
+}
+
+/** `GET /power`: null until the kernel's first reading. */
+export interface PowerResponse {
+  readonly power: PowerView | null;
+  readonly alerts: PowerAlertsSetting;
+}
+
+/** `PUT /power/alerts`: low at 5 to 50 percent and a choice, or `{alerts: null}` for the default. Owner only. */
+export type PowerAlertsBody = { readonly low_percent: number; readonly alerts: PowerAlertChoice } | { readonly alerts: null };
+
+export interface PowerAlertsResponse {
+  readonly alerts: PowerAlertsSetting;
 }
 
 /**

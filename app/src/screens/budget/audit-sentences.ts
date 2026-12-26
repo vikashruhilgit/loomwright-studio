@@ -1255,6 +1255,23 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
       ? `The computer slept${min}; on waking the kernel re-checked every live run.`
       : `The kernel's clock stalled${min} with no sleep the computer reports; it then re-checked every live run.`;
   },
+  // D222 (`kernel/src/health/power-watch.ts`): the charger was out while a run worked, `{percent, runs}`; that ended,
+  // `{stretch, why: "plugged_in" | "run_ended"}`; the owner was alerted, `{alert, percent, asleep_ms}`; the owner's setting.
+  power_stretch_started: (p) => {
+    const n = fields(p).percent;
+    return `The Mac was unplugged while a run was working${typeof n === "number" ? `, with the battery at ${n}%` : ""}.`;
+  },
+  power_stretch_ended: (p) => (fields(p).why === "plugged_in" ? "The Mac was plugged in again for 10 minutes." : "The run that worked on battery ended."),
+  power_alert: (p) => {
+    const f = fields(p);
+    if (f.alert === "slept") return "You were told that the Mac's sleep slowed a run.";
+    return `You were told to plug in the Mac${typeof f.percent === "number" ? `, with the battery at ${f.percent}%` : ""}.`;
+  },
+  power_alerts_set: (p) => {
+    const f = fields(p);
+    if (typeof f.low_percent !== "number") return "You set the battery alerts back to their default.";
+    return f.alerts === "off" ? "You turned the battery alerts off." : `You set the battery alerts to come at ${f.low_percent}%${f.alerts === "all" ? ", and when the Mac is unplugged" : " only"}.`;
+  },
   run_stall_started: (p) => `Run${withText(reader(p)("parent_run_id"), " ")} went still: no lane working, nothing starting or running for it, and no card pending.`,
   run_stall_ended: (p) => {
     const g = reader(p);

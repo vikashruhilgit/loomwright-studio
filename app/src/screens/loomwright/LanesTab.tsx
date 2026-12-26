@@ -59,6 +59,7 @@ import { LaneQuestionAnswers, pendingLaneCards } from "../approvals/LaneQuestion
 import { useResource } from "../../store/react";
 import { safe } from "../settings/model";
 import { durationText } from "../sessions/model";
+import { PowerStrip } from "../power/PowerStrip";
 import { SlowedLine, asleepText } from "./slowed";
 import { RunReply, SessionReport, canReply, replyToRun, sessionReportHead } from "../tasks/ParkedRunCard";
 import { changeLanesAtOnce, continueOneLane, recheckLanePr, relaunchGuardOff, retryLaneNetwork, readLanePage, readLanes, readTellStatus, replyProblem, send, stopOneLane, tellOneLane, usePolledRead } from "./cockpit-api";
@@ -2085,5 +2086,14 @@ function PickRun({ api, workspace, pollMs }: { readonly api: TabProps["api"]; re
 /** The project's Lanes page: `?run=` picks the run, `&lane=` the lane it opens on. */
 export function LanesTab({ api, workspace, args, pollMs }: TabProps) {
   const runId = args.run;
-  return runId === undefined || runId === "" ? <PickRun api={api} workspace={workspace} pollMs={pollMs} /> : <RunLanesPage api={api} workspace={workspace} runId={runId} focusLane={args.lane ?? null} focusWorking={args.focus === "working"} pollMs={pollMs} />;
+  return (
+    <>
+      <PowerStrip api={api} />
+      {runId === undefined || runId === "" ? (
+        <PickRun api={api} workspace={workspace} pollMs={pollMs} />
+      ) : (
+        <RunLanesPage api={api} workspace={workspace} runId={runId} focusLane={args.lane ?? null} focusWorking={args.focus === "working"} pollMs={pollMs} />
+      )}
+    </>
+  );
 }

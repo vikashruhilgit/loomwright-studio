@@ -2,7 +2,7 @@
 // Reads only: `ioreg`, `pmset -g batt` and `sysctl`. Nothing here changes a power setting.
 //
 // Mechanism only (invariant 1): facts, no threshold and no verdict. A fact the Mac does not give is null, never a guess.
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 
 /** One reading of the Mac's power. */
 export interface PowerReading {
@@ -17,6 +17,13 @@ export interface PowerReading {
    * awake. Kept raw; `mac-state.ts` reads the graphics bit, and never alone (D223).
    */
   readonly capabilities: number | null;
+}
+
+/** A reading with what the owner is told of the battery: how long it lasts. */
+export interface BatteryReading extends PowerReading {
+  /** macOS's own estimate while on battery. Null: plugged in, no battery, or no estimate yet (the first minutes). */
+  readonly minutes_left: number | null;
+  readonly charging: boolean;
 }
 
 /** `ioreg -r -n IOPMrootDomain -d 1`: the lid and the capability bits. Pure. */
@@ -34,6 +41,14 @@ export function parseBattery(out: string): Pick<PowerReading, "plugged_in" | "ba
     plugged_in: from === "AC Power" ? true : from === "Battery Power" ? false : null,
     battery_percent: percent === undefined ? null : Number(percent),
   };
+}
+
+/** `pmset -g batt`: macOS's estimate while on battery, and whether it charges. Pure. */
+export function parseBatteryTime(out: string): Pick<BatteryReading, "minutes_left" | "charging"> {
+  const left = /; discharging; (\d+):(\d\d) remaining/.exec(out);
+  // Just after a change macOS prints 0:00 while it works the estimate out.
+  const minutes = left === null ? 0 : Number(left[1]) * 60 + Number(left[2]);
+  return { minutes_left: minutes > 0 ? minutes : null, charging: /; charging;/.test(out) };
 }
 
 /**
@@ -65,6 +80,21 @@ export function readPower(): PowerReading | undefined {
   const battery = read("/usr/bin/pmset", ["-g", "batt"]);
   if (root === "" && battery === "") return undefined;
   return { ...parseRootDomain(root), ...parseBattery(battery) };
+}
+
+/** `read` off the caller's thread. */
+function readSoon(file: string, args: readonly string[]): Promise<string> {
+  if (process.platform !== "darwin") return Promise.resolve("");
+  return new Promise((done) => {
+    execFile(file, [...args], { encoding: "utf8", timeout: 5_000 }, (err, stdout) => done(err === null ? stdout : ""));
+  });
+}
+
+/** The Mac's power and battery now, never blocking the loop, or `undefined` where nothing could be read. */
+export async function readBattery(): Promise<BatteryReading | undefined> {
+  const [root, battery] = await Promise.all([readSoon("/usr/sbin/ioreg", ["-r", "-n", "IOPMrootDomain", "-d", "1"]), readSoon("/usr/bin/pmset", ["-g", "batt"])]);
+  if (root === "" && battery === "") return undefined;
+  return { ...parseRootDomain(root), ...parseBattery(battery), ...parseBatteryTime(battery) };
 }
 
 /** `parseAsleepSinceBoot`, read now. */

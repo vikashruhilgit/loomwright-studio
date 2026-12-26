@@ -20,7 +20,7 @@ import { readAsleepSinceBoot, readPower } from "./power.js";
 import type { PowerReading } from "./power.js";
 
 /** `kIOPMSystemCapabilityGraphics` (`IOPM.h`): set on a Mac that is fully awake, clear in a background wake. */
-const GRAPHICS_BIT = 2;
+export const GRAPHICS_BIT = 2;
 /** How long a background wake is a short one. The night of 25 December they lasted 45 seconds. */
 export const SHORT_WAKE_MS = 2 * 60_000;
 /** How soon a held start is asked again: it starts this long after the lid opens, at most. */
@@ -92,7 +92,7 @@ export function shortWakeRefusal(store: Store, request: Pick<AdmissionRequest, "
 }
 
 /** `6 h 3 min`, `45 min`. */
-function duration(ms: number): string {
+export function duration(ms: number): string {
   const min = Math.round(ms / 60_000);
   const h = Math.floor(min / 60);
   return h === 0 ? `${min} min` : min % 60 === 0 ? `${h} h` : `${h} h ${min % 60} min`;

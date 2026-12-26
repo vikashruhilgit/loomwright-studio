@@ -467,6 +467,10 @@ The owner couldn't copy text in most of the app (System health's "Heaviest proce
 
 - **One difference from the approved page (D223):** the page says to record a real short wake before anything relies on how the Mac describes itself. Part 2, what LW Manager is told, was built first. It never relies on that alone: the Mac is called awake only when it has also been up for two minutes since it last slept. The record is still owed ([OPEN_QUESTIONS](OPEN_QUESTIONS.md)).
 - **The slowed line** stands under the row of a lane at work, open or folded, in the Lanes tab's Running now list, and on the card of a run at work. A lane's own time leaves the sleep out, and its details show "Mac asleep". Pictures, light and dark: [evidence](design/evidence/mac-sleep-slowed/README.md) (fixture kernel).
+- **The strip** stands at the top of the Lanes and Runs pages and of System health. It shows one warning, the most pressing: low battery, then after sleep, then unplugged. Hide and Close last until Studio is opened again, on every page. It asks only for what still needs doing: plugged in after a night asleep, it says "Keep the lid open."
+- **The Power card** in System health and **Settings, This Mac, Power** have no keep-awake part until that is built. The mock's "Keep awake has stopped" is left out of the low alert for the same reason. The card gives the times of the last day's sleep without "last night".
+- **The alert after sleep** comes when the Mac is really awake, with the final numbers. The approved page let it come during the night and update in place.
+- Pictures of the warnings, light and dark, wide and narrow: [evidence](design/evidence/mac-power-warnings/README.md) (fixture kernel).
 
 **Ticking requirements to start them (D194, 2026-12-24).** From the same approved mockup; no new token.
 
