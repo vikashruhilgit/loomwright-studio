@@ -52,6 +52,7 @@ import {
   themeDescription,
 } from "./model";
 import { Skeleton, Switch, WarnGlyph } from "./parts";
+import { TalkSection } from "./TalkSection";
 import { ThreadsSection } from "./ThreadsSection";
 import { WrightAccessSection } from "./WrightAccessSection";
 import { MISSING_TOOLS_HEADING, WRIGHT_SETTINGS_FILE, type WrightToolsView, missingToolWords, toolPolicyStatusText, wrightToolsSummary } from "./tool-policy";
@@ -62,6 +63,7 @@ import "./settings.css";
 const SETTINGS_PANES = [
   ["ai-providers", "AI providers"],
   ["mac", "This Mac"],
+  ["talk", "Talk"],
   ["kernel", "Kernel"],
   ["threads", "Threads"],
   ["workspaces", "Workspaces"],
@@ -72,7 +74,7 @@ type SettingsPane = (typeof SETTINGS_PANES)[number][0];
 
 /** `#/settings/<pane>` selects that pane. A bare `#/settings`, and the old `#/settings/account`, open AI providers (D201). */
 export function settingsPaneFromHash(hash: string): SettingsPane {
-  const id = /^#\/settings\/(ai-providers|mac|kernel|threads|workspaces|away)(?:$|[/?#])/.exec(hash)?.[1];
+  const id = /^#\/settings\/(ai-providers|mac|talk|kernel|threads|workspaces|away)(?:$|[/?#])/.exec(hash)?.[1];
   return SETTINGS_PANES.some((pane) => pane[0] === id) ? (id as SettingsPane) : "ai-providers";
 }
 
@@ -309,6 +311,7 @@ export function SettingsScreen({ api, registry = commandRegistry }: SettingsScre
           </ul>
         </section>
         </div>
+        <div hidden={!show("talk")}><TalkSection api={api} active={show("talk")} /></div>
         {/* Last, so its rows landing after the reads above move nothing already shown. */}
         <div hidden={!show("threads")}><ThreadsSection api={api} offline={offline} /></div>
         <div hidden={!show("workspaces")}><WorkspacesSection api={api} offline={offline} /></div>

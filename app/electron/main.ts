@@ -18,9 +18,11 @@ import { createKernelConnection, resolveDataDir, tokenReaderFor } from "./kernel
 import type { FeedHandle, KernelConnection } from "./kernel-connection";
 import { NO_KERNEL_URLS, isAllowedExternal, rememberKernelUrl } from "./open-external";
 import type { KernelUrls } from "./open-external";
-import { createPreferences } from "./settings";
+import { createPreferences, prefsDirFor, usesFakeOs } from "./settings";
 import type { Preferences } from "./settings";
 import { createTray } from "./tray";
+import { createVoice, fakeSpeaker, macSpeaker } from "./voice";
+import type { Voice } from "./voice";
 
 /** The window's options. The three security settings are pinned by `electron/main.test.ts`. */
 export function windowOptions(preload: string): BrowserWindowConstructorOptions {
@@ -55,7 +57,7 @@ export function windowOptions(preload: string): BrowserWindowConstructorOptions 
 const KERNEL_LOG_FILE = join("logs", "kernel.err.log");
 
 /** Wires the bridge's channels to `kernel`, answering only `owner`'s window. */
-function handleBridge(kernel: KernelConnection, prefs: Preferences, dataDir: string, owner: () => WebContents | undefined): void {
+function handleBridge(kernel: KernelConnection, prefs: Preferences, voice: Voice, dataDir: string, owner: () => WebContents | undefined): void {
   const fromOwner = (event: IpcMainInvokeEvent): boolean => event.sender === owner();
   let feed: FeedHandle | undefined;
   // The addresses the kernel itself answered (an MCP authorize URL, the App upgrade URL): the open-external
@@ -129,6 +131,23 @@ function handleBridge(kernel: KernelConnection, prefs: Preferences, dataDir: str
     if (!fromOwner(event)) throw new Error("refused");
     return prefs.set(patch);
   });
+  // Wright's voice (`voice.ts`). `set` validates its patch against the voices macOS lists; Play and Stop take no argument.
+  ipcMain.handle(CHANNELS.voiceGet, async (event) => {
+    if (!fromOwner(event)) throw new Error("refused");
+    return voice.get();
+  });
+  ipcMain.handle(CHANNELS.voiceSet, async (event, patch: unknown) => {
+    if (!fromOwner(event)) throw new Error("refused");
+    return voice.set(patch);
+  });
+  ipcMain.handle(CHANNELS.voicePlay, async (event) => {
+    if (!fromOwner(event)) throw new Error("refused");
+    return voice.play();
+  });
+  ipcMain.handle(CHANNELS.voiceStop, async (event) => {
+    if (!fromOwner(event)) throw new Error("refused");
+    voice.stop();
+  });
   ipcMain.handle(CHANNELS.revealDataDir, async (event) => {
     if (!fromOwner(event)) throw new Error("refused");
     return prefs.revealDataDir();
@@ -196,6 +215,8 @@ async function main(): Promise<void> {
     log: (line) => console.warn(`loomwright-studio: ${line}`),
   });
   const prefs = createPreferences({ env: process.env, isPackaged: app.isPackaged, dataDir });
+  const voiceDir = (): string => prefsDirFor(process.env, app.isPackaged, () => app.getPath("userData"));
+  const voice = createVoice({ dir: voiceDir, speaker: usesFakeOs(process.env, app.isPackaged) ? fakeSpeaker(voiceDir) : macSpeaker });
   let window: BrowserWindow | undefined;
   const shows = showsWindow(process.env, app.isPackaged);
 
@@ -213,6 +234,7 @@ async function main(): Promise<void> {
     else created.webContents.setBackgroundThrottling(false);
     created.on("closed", () => {
       if (window === created) window = undefined;
+      voice.stop();
     });
     void created.loadFile(join(app.getAppPath(), "dist", "index.html"));
     window = created;
@@ -223,7 +245,7 @@ async function main(): Promise<void> {
     else if (shows) window.show();
   };
 
-  handleBridge(kernel, prefs, dataDir, () => window?.webContents);
+  handleBridge(kernel, prefs, voice, dataDir, () => window?.webContents);
   registerDeepLinks({
     navigate: (route) => {
       showWindow();
@@ -240,7 +262,10 @@ async function main(): Promise<void> {
   createTray({ kernel, showWindow });
   // D112: the kernel notices if this thread stops answering (a timer here is silent exactly when the app is hung).
   const heartbeat = startAppHeartbeat({ kernel, pid: process.pid, log: (line) => console.warn(`loomwright-studio: ${line}`) });
-  app.on("before-quit", () => void heartbeat.closing());
+  app.on("before-quit", () => {
+    voice.stop();
+    void heartbeat.closing();
+  });
   createWindow();
   // macOS: closing the window keeps the app (and, after item 17, the tray) running.
   app.on("activate", showWindow);

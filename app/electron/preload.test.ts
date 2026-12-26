@@ -48,11 +48,12 @@ describe("the preload bridge", () => {
 
   it("holds only the bridge's methods: nothing that is ipcRenderer, a Node API or a secret", () => {
     const api = bridge();
-    expect(Object.keys(api).sort()).toEqual(["chooseFolder", "connection", "feed", "homeDir", "onHistorySwipe", "onNavigate", "openExternal", "prefs", "request", "revealKernelLog"]);
+    expect(Object.keys(api).sort()).toEqual(["chooseFolder", "connection", "feed", "homeDir", "onHistorySwipe", "onNavigate", "openExternal", "prefs", "request", "revealKernelLog", "voice"]);
+    expect(Object.keys(api.voice as object).sort()).toEqual(["get", "play", "set", "stop"]);
     expect(Object.keys(api.feed as object).sort()).toEqual(["onFrame", "subscribe", "unsubscribe"]);
     expect(Object.keys(api.prefs as object).sort()).toEqual(["get", "revealDataDir", "set"]);
-    for (const value of [...Object.values(api), ...Object.values(api.feed as object), ...Object.values(api.prefs as object)]) {
-      if (value !== api.feed && value !== api.prefs) expect(typeof value).toBe("function");
+    for (const value of [...Object.values(api), ...Object.values(api.feed as object), ...Object.values(api.prefs as object), ...Object.values(api.voice as object)]) {
+      if (value !== api.feed && value !== api.prefs && value !== api.voice) expect(typeof value).toBe("function");
     }
     expect(JSON.stringify(Object.keys(api))).not.toMatch(/token|ipc|require|process/i);
   });
@@ -67,6 +68,7 @@ describe("the preload bridge", () => {
       chooseFolder(...args: unknown[]): Promise<unknown>;
       revealKernelLog(...args: unknown[]): Promise<unknown>;
       prefs: { get(): Promise<unknown>; set(patch: unknown): Promise<unknown>; revealDataDir(...args: unknown[]): Promise<unknown> };
+      voice: { get(): Promise<unknown>; set(patch: unknown): Promise<unknown>; play(...args: unknown[]): Promise<unknown>; stop(...args: unknown[]): Promise<unknown> };
     };
     const request = { method: "GET", path: "/status" };
     await api.connection();
@@ -80,6 +82,10 @@ describe("the preload bridge", () => {
     await api.prefs.get();
     await api.prefs.set({ theme: "dark" });
     await api.prefs.revealDataDir("/Users/o/.ssh");
+    await api.voice.get();
+    await api.voice.set({ wordsPerMinute: 200 });
+    await api.voice.play("words from the renderer");
+    await api.voice.stop("x");
     expect(electron.invoked).toEqual([
       { channel: "studio:connection", args: [] },
       { channel: "studio:request", args: [request] },
@@ -96,6 +102,11 @@ describe("the preload bridge", () => {
       { channel: "studio:prefs:set", args: [{ theme: "dark" }] },
       // Reveal sends nothing: the main process opens its own data dir, never a path from the renderer.
       { channel: "studio:reveal-data-dir", args: [] },
+      { channel: "studio:voice:get", args: [] },
+      { channel: "studio:voice:set", args: [{ wordsPerMinute: 200 }] },
+      // Play sends nothing: the main process speaks its own sample, never words from the renderer.
+      { channel: "studio:voice:play", args: [] },
+      { channel: "studio:voice:stop", args: [] },
     ]);
   });
 

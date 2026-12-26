@@ -11,6 +11,14 @@ export const CHANNELS = Object.freeze({
   prefsGet: "studio:prefs:get",
   /** Renderer -> main: a patch of the app's own preferences; the main process validates it. */
   prefsSet: "studio:prefs:set",
+  /** Renderer -> main: Wright's voice (`voice.ts`): the voices on this Mac, the one chosen and its speed. */
+  voiceGet: "studio:voice:get",
+  /** Renderer -> main: change the voice or its speed; the main process validates it. */
+  voiceSet: "studio:voice:set",
+  /** Renderer -> main: speak the fixed sample. Carries no argument. */
+  voicePlay: "studio:voice:play",
+  /** Renderer -> main: end the sample. Carries no argument. */
+  voiceStop: "studio:voice:stop",
   /** Renderer -> main: open the main process's own resolved data dir in Finder. Carries no argument. */
   revealDataDir: "studio:reveal-data-dir",
   /** Renderer -> main: reveal the kernel service's own log in Finder. Carries no argument. */
@@ -36,6 +44,10 @@ export const INVOKE_CHANNELS: readonly string[] = [
   CHANNELS.openExternal,
   CHANNELS.prefsGet,
   CHANNELS.prefsSet,
+  CHANNELS.voiceGet,
+  CHANNELS.voiceSet,
+  CHANNELS.voicePlay,
+  CHANNELS.voiceStop,
   CHANNELS.revealDataDir,
   CHANNELS.revealKernelLog,
   CHANNELS.homeDir,

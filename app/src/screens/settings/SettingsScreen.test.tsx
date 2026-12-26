@@ -161,7 +161,7 @@ describe("the states", () => {
     showPane("Workspaces");
     const region = await screen.findByRole("region", { name: "Workspaces" });
     expect(region.getAttribute("data-testid")).toBe(WORKSPACES_TEST_IDS.section);
-    expect(within(screen.getByRole("navigation", { name: "Settings" })).getAllByRole("button").map((b) => b.textContent)).toEqual(["AI providers", "This Mac", "Kernel", "Threads", "Workspaces", "Away"]);
+    expect(within(screen.getByRole("navigation", { name: "Settings" })).getAllByRole("button").map((b) => b.textContent)).toEqual(["AI providers", "This Mac", "Talk", "Kernel", "Threads", "Workspaces", "Away"]);
     expect(screen.queryByRole("region", { name: "Threads" })).toBeNull();
     expect(screen.queryByRole("region", { name: "Away" })).toBeNull();
     await within(region).findByTestId(WORKSPACES_TEST_IDS.empty);
@@ -708,7 +708,7 @@ describe("the keyboard", () => {
 
   it("every switch, button and status has an accessible name", async () => {
     await start();
-    for (const pane of ["AI providers", "This Mac", "Kernel", "Threads", "Workspaces", "Away"]) {
+    for (const pane of ["AI providers", "This Mac", "Talk", "Kernel", "Threads", "Workspaces", "Away"]) {
       showPane(pane);
       for (const el of screen.getAllByRole("button")) expect(el.getAttribute("aria-label") ?? el.textContent, el.outerHTML).toMatch(/\S/);
     }

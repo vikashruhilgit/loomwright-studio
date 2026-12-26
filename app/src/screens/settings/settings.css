@@ -767,3 +767,18 @@
     grid-column: 1 / -1;
   }
 }
+
+/* Talk: Wright's voice and speed. The house field-control draws the picker's edge, fill and focus. */
+.settings-select {
+  flex: none;
+  width: 160px;
+}
+/* The field style takes a control's own look away; a picker keeps its arrow, or it reads as a text box. */
+.settings-select > select {
+  appearance: auto;
+}
+.settings-range {
+  flex: none;
+  width: 200px;
+  accent-color: var(--accent);
+}

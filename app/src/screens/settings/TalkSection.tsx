@@ -1,0 +1,166 @@
+// Settings, Talk (D221): Wright's voice, how fast it speaks, and a sample of both. The first of the voice work the
+// owner can see, so it says plainly that talking isn't ready and that Studio doesn't listen. A setting that would do
+// nothing yet is not here. The main process keeps the choice and makes the sound (`electron/voice.ts`).
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { VOICE_SAMPLE, VOICE_SPEED } from "../../api/contract";
+import type { StudioBridge, VoiceOption, VoicePatch, VoiceSettings } from "../../api/contract";
+import { Button } from "../../components/Button/Button";
+import "../../components/Input/Input.css";
+import { SETTINGS_TEST_IDS as IDS } from "./model";
+import { Skeleton } from "./parts";
+
+const REGIONS: Readonly<Record<string, string>> = { AU: "Australia", GB: "UK", IE: "Ireland", IN: "India", US: "US", ZA: "South Africa" };
+const regionName = (region: string): string => REGIONS[region] ?? region;
+
+/** "Aman (English (India))" is "Aman" in a list already grouped by country; macOS's full name is what is sent. */
+const shortName = (name: string): string => name.replace(/ \(English \(.*$/, "");
+
+/** The voices by country, in the order macOS first lists each country. */
+export function voiceGroups(voices: readonly VoiceOption[]): (readonly [string, readonly VoiceOption[]])[] {
+  const groups = new Map<string, VoiceOption[]>();
+  for (const voice of voices) groups.set(voice.region, [...(groups.get(voice.region) ?? []), voice]);
+  return [...groups].map(([region, list]) => [regionName(region), list] as const);
+}
+
+export function TalkSection({ api, active }: { readonly api: StudioBridge; readonly active: boolean }) {
+  const bridge = api.voice;
+  const [state, setState] = useState<VoiceSettings | undefined>(undefined);
+  const [failed, setFailed] = useState<"read" | "save" | "play" | undefined>(undefined);
+  const [speed, setSpeed] = useState<number>(VOICE_SPEED.normal);
+  const [playing, setPlaying] = useState(false);
+  // Only the newest answer counts: a slider sends one change per step.
+  const asked = useRef(0);
+  const plays = useRef(0);
+  const saved = useRef<number>(VOICE_SPEED.normal);
+
+  const ask = useCallback(
+    async (call: Promise<VoiceSettings>, what: "read" | "save") => {
+      const mine = (asked.current += 1);
+      try {
+        const next = await call;
+        if (mine !== asked.current) return;
+        setState(next);
+        saved.current = next.wordsPerMinute;
+        setSpeed(next.wordsPerMinute);
+        setFailed(undefined);
+      } catch {
+        if (mine !== asked.current) return;
+        setFailed(what);
+        setSpeed(saved.current);
+      }
+    },
+    [],
+  );
+
+  // Read each time the page opens, since a voice may have been added in macOS. Leaving it ends the sample.
+  useEffect(() => {
+    if (!active || bridge === undefined) return;
+    void ask(bridge.get(), "read");
+    return () => {
+      asked.current += 1;
+      bridge.stop().catch(() => undefined);
+    };
+  }, [active, bridge, ask]);
+
+  const change = (patch: VoicePatch): void => {
+    if (bridge !== undefined) void ask(bridge.set(patch), "save");
+  };
+  const play = async (): Promise<void> => {
+    if (bridge === undefined) return;
+    const mine = (plays.current += 1);
+    setPlaying(true);
+    setFailed(undefined);
+    const ended = await bridge.play().catch(() => "failed" as const);
+    if (mine !== plays.current) return;
+    setPlaying(false);
+    if (ended === "failed") setFailed("play");
+  };
+  const stop = (): void => void bridge?.stop().catch(() => undefined);
+
+  const groups = useMemo(() => voiceGroups(state?.voices ?? []), [state?.voices]);
+  const problem =
+    bridge === undefined
+      ? "This window can't reach this Mac's voices."
+      : failed === "read" || (state !== undefined && state.voice === null)
+        ? "Studio couldn't find an English voice on this Mac. You can add one in System Settings, under Accessibility."
+        : failed === "save"
+          ? "That change wasn't saved. Try again."
+          : failed === "play"
+            ? "The sample didn't play. Try again, or pick another voice."
+            : undefined;
+  const ready = state !== undefined && state.voice !== null;
+
+  return (
+    <section className="settings-blk" aria-labelledby="settings-h-talk" data-testid={IDS.talk}>
+      <div className="settings-sech">
+        <h2 className="settings-label" id="settings-h-talk">
+          Wright's voice
+        </h2>
+      </div>
+      <p className="settings-notice" data-tone="neutral">
+        You can't talk to Wright yet, and Studio doesn't use your microphone. You can pick its voice now, for when it can speak.
+      </p>
+      {problem === undefined ? null : (
+        <p className="settings-notice" data-tone="danger" role="alert" data-testid={IDS.talkNote}>
+          {problem}
+        </p>
+      )}
+      {bridge !== undefined && state === undefined && failed === undefined ? <Skeleton testId={IDS.talkLoading} what="this Mac's voices" rows={3} /> : null}
+      {!ready ? null : (
+        <ul className="settings-box" aria-label="Wright's voice">
+          <li>
+            <span className="settings-ttext">
+              <b id="settings-talk-voice">Voice</b>
+              <span className="settings-cap" data-tone={state.gone === null ? undefined : "attention"}>
+                {state.gone === null ? "The English voices on this Mac." : `${shortName(state.gone)} is no longer on this Mac, so Wright uses ${shortName(state.voice ?? "")}.`}
+              </span>
+            </span>
+            <span className="field settings-select">
+              <select className="field-control" aria-labelledby="settings-talk-voice" value={state.voice ?? ""} onChange={(e) => change({ voice: e.target.value })}>
+                {groups.map(([region, list]) => (
+                  <optgroup key={region} label={`English, ${region}`}>
+                    {list.map((voice) => (
+                      <option key={voice.name} value={voice.name}>
+                        {shortName(voice.name)}
+                      </option>
+                    ))}
+                  </optgroup>
+                ))}
+              </select>
+            </span>
+          </li>
+          <li>
+            <span className="settings-ttext">
+              <b id="settings-talk-speed">Speed</b>
+              <span className="settings-cap settings-tn">{`${speed} words a minute${speed === VOICE_SPEED.normal ? ", the normal speed" : ""}`}</span>
+            </span>
+            <input
+              className="settings-range"
+              type="range"
+              aria-labelledby="settings-talk-speed"
+              aria-valuetext={`${speed} words a minute`}
+              min={VOICE_SPEED.min}
+              max={VOICE_SPEED.max}
+              step={VOICE_SPEED.step}
+              value={speed}
+              onChange={(e) => {
+                const next = Number(e.target.value);
+                setSpeed(next);
+                change({ wordsPerMinute: next });
+              }}
+            />
+          </li>
+          <li>
+            <span className="settings-ttext">
+              <b>Sample</b>
+              <span className="settings-cap">{`“${VOICE_SAMPLE}”`}</span>
+            </span>
+            <Button size="row" variant="secondary" onClick={() => (playing ? stop() : void play())}>
+              {playing ? "Stop" : "Play sample"}
+            </Button>
+          </li>
+        </ul>
+      )}
+    </section>
+  );
+}

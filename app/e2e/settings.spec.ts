@@ -83,7 +83,7 @@ const byId = (page: Page, id: string): Locator => page.getByTestId(id);
 const switchNamed = (page: Page, name: string): Locator => page.getByRole("switch", { name });
 
 /** One settings pane is on screen. A bare `#/settings` opens AI providers. */
-async function showPane(page: Page, name: "AI providers" | "This Mac" | "Kernel" | "Threads" | "Workspaces" | "Away"): Promise<void> {
+async function showPane(page: Page, name: "AI providers" | "This Mac" | "Talk" | "Kernel" | "Threads" | "Workspaces" | "Away"): Promise<void> {
   await page.getByRole("navigation", { name: "Settings" }).getByRole("button", { name }).click();
 }
 

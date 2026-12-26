@@ -125,7 +125,7 @@ async function readText(path: string): Promise<string | undefined> {
 }
 
 /** Writes `text` to `path` atomically: a temp file in the same directory, then a rename. */
-async function writeAtomically(path: string, text: string): Promise<void> {
+export async function writeAtomically(path: string, text: string): Promise<void> {
   const temp = `${path}.${process.pid}.tmp`;
   try {
     await writeFile(temp, text, { mode: 0o600 });
