@@ -47,6 +47,7 @@ import { ownerQuestionsOf } from "../sessions/owner-question.js";
 import type { OwnerQuestion } from "../sessions/owner-question.js";
 import type { Store } from "../store/index.js";
 import { laneTwinOf } from "../automate/lane-twin.js";
+import { OWNER_RULING, asksOwnerRuling } from "../loomwright/owner-ruling.js";
 import { LANE_NO_HEADER, RUN_STOP_QUESTION, cardIntroduced, dismissLeftUnfixed, workspaceOfLaunch } from "../automate/question-routing.js";
 import { runLaunchOf } from "../automate/run-sessions.js";
 import { answerNeeds, picksFindings } from "../loomwright/answer-picks.js";
@@ -237,6 +238,8 @@ export function standingAnsweredBy(id: number): AnsweredBy {
 
 /** Why the standing answers can't answer this card now, or the labels they give, one per question. */
 function skipReason(store: Store, approvalId: number, questions: readonly OwnerQuestion[], picks: readonly { readonly id: number; readonly answer: string }[], catalog: CatalogRead): { readonly skip: string } | { readonly labels: readonly string[] } {
+  // D224: a ruling is made on the card in front of the owner, never by an answer they set earlier.
+  if (asksOwnerRuling(questions)) return { skip: `${OWNER_RULING}: the card asks for your ruling` };
   const labels: string[] = [];
   for (const [i, q] of questions.entries()) {
     const pick = picks[i] as { id: number; answer: string };

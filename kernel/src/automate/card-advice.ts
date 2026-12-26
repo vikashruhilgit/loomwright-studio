@@ -50,6 +50,7 @@ import { KERNEL_TOOL_PREFIX } from "../features/catalogue.js";
 import { answerNeeds, isFixSelected, isWaiver, numbersOnlyNote, picksFindings, waiverNeedsNote } from "../loomwright/answer-picks.js";
 import { DISMISS_HEADER, flaggedFindings, leftUnfixed } from "../loomwright/dismiss-guard.js";
 import type { FlaggedFinding } from "../loomwright/dismiss-guard.js";
+import { asksOwnerRuling } from "../loomwright/owner-ruling.js";
 import { dismissedFindings } from "../loomwright/dismiss-introduced.js";
 import { readGateCatalog } from "../loomwright/gate-catalog.js";
 import type { CatalogRead } from "../loomwright/gate-catalog.js";
@@ -562,6 +563,7 @@ export function adviseWakeText(store: Store, c: HeldCard, project: CardProject, 
             `${(flagged.get(i) ?? []).length === 1 ? "Finding" : "Findings"} ${(flagged.get(i) ?? []).map((f) => f.finding ?? "?").join(", ")} ${(flagged.get(i) ?? []).length === 1 ? "is" : "are"} the owner's to rule on (Loomwright marks them "needs your ruling", or they point at a change this pull request made). If your pick leaves one unfixed, say so by its number in the summary or the reason, so the owner sees the ruling they make by clicking; otherwise the card gets no one-click button.`,
           ]),
     ]),
+    ...(asksOwnerRuling(c.questions) ? ["Part of this card asks for the owner's ruling. Start the summary with what the owner is being asked to rule on, and say what your pick would mean for it."] : []),
     ...(esc === undefined ? [] : ["The Manager's earlier escalation of this card (data, its own words):", fence(`Why: ${esc.reason}${esc.recommendation === null ? "" : `\nRecommendation: ${esc.recommendation}`}`)]),
     `Where to read (absolute paths; you read only inside your projects' checkouts and their lane folders): ${evidenceLines(store, project, c).join("; ")}.`,
     "Never pick, and never recommend, an option that stops, drops, discards, abandons, deletes, dismisses or waives work unless nothing else fits; the owner picks those themselves either way.",

@@ -21,6 +21,8 @@
 // Manager picks an option Loomwright's gate catalog marks owner-only (`kernelHoldApproval`): the answer is not applied and the card
 // waits for the owner, its `approval_held` event `by: "kernel"` with the rule, the option and who proposed it. Which
 // options are owner-only is Loomwright's catalog data; the kernel only applies the mark. The owner lifts it as any hold.
+// D224: a question that asks for the owner's ruling (`../loomwright/owner-ruling.ts`) is held as soon as its card exists,
+// before the Manager is asked; the owner lifting that hold is the owner handing it over (`handedToManager`).
 //
 // Beside it stands the timed hold of "Help me decide" (`./help-hold.ts`): `cardHold`, `heldLaneQuestions` and all that
 // read them honour both, and `holdCode` / `holdText` say which one it is. "Leave for me" replaces a help hold; lifting
@@ -44,7 +46,7 @@ export const OWNER_HOLD = "owner_hold";
 
 /** The words every refusal and wake line uses. */
 export function ownerHoldText(approvalId: number): string {
-  return `card ${approvalId} is held for the owner to answer ("Leave for me", or an option only the owner picks, D92): no automatic answer, not even through the run or the lane`;
+  return `card ${approvalId} is held for the owner to answer ("Leave for me", an option only the owner picks, D92, or a question that asks for the owner's ruling, D224): no automatic answer, not even through the run or the lane`;
 }
 
 /** The card whose help hold covers card `approvalId` (itself, or the same lane question's other card), or itself. */
@@ -175,16 +177,16 @@ export function holdApproval(store: Store, input: HoldInput, now: Date): Approva
 /** D190: the rule that holds a question asked again because the answer Loomwright kept for it (`option`) never reached the lane. */
 export const HELD_ANSWER_LOST = "held_answer_lost";
 
-/** D92: why the kernel held a card: the Manager picked an option the catalog marks owner-only. */
+/** Why the kernel held a card: by default D92's (the Manager picked an option the catalog marks owner-only), else `rule`'s. */
 export interface KernelHoldInput {
   readonly id: number;
-  /** The rule that held it (`owner_only_option`; D190: `HELD_ANSWER_LOST`). */
+  /** The rule that held it (`owner_only_option`; D190: `HELD_ANSWER_LOST`; D224: `OWNER_RULING`). */
   readonly rule: string;
-  /** The gate code and the option the Manager picked. */
+  /** The gate code, and the option the Manager picked (absent when the kernel held the card before any pick, D224). */
   readonly kind: string;
-  readonly option: string;
-  /** The Manager that proposed it. */
-  readonly proposed_by: string;
+  readonly option?: string;
+  /** The Manager that proposed it (absent with no pick). */
+  readonly proposed_by?: string;
   /** A lane question's lane, when the card is one. */
   readonly lane?: string;
 }
@@ -205,11 +207,21 @@ export function kernelHoldApproval(store: Store, input: KernelHoldInput, now: Da
       store,
       APPROVAL_HELD_EVENT,
       { sessionId: row.requesting_session, taskId: null },
-      { id: input.id, by: "kernel", rule: input.rule, kind: input.kind, option: input.option, proposed_by: input.proposed_by, ...(input.lane === undefined ? {} : { lane: input.lane }), action: row.action },
+      { id: input.id, by: "kernel", rule: input.rule, kind: input.kind, ...(input.option === undefined ? {} : { option: input.option }), ...(input.proposed_by === undefined ? {} : { proposed_by: input.proposed_by }), ...(input.lane === undefined ? {} : { lane: input.lane }), action: row.action },
       at,
     );
     return getApproval(store, input.id) as ApprovalRow;
   });
+}
+
+/** D224: whether the owner lifted a hold on card `id` ("Let auto mode answer"): their own act, so the Manager may answer it. */
+export function handedToManager(store: Store, id: number): boolean {
+  return (
+    store
+      .prepare<[string, number], number>("SELECT 1 FROM events WHERE kind = ? AND json_valid(payload_json) AND json_extract(payload_json, '$.id') = ? AND json_extract(payload_json, '$.by') = 'owner' LIMIT 1")
+      .pluck()
+      .get(APPROVAL_HOLD_LIFTED_EVENT, id) !== undefined
+  );
 }
 
 /**

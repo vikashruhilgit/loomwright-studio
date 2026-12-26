@@ -430,6 +430,10 @@ The owner's rule: an automatic answer never throws away a lane's work, or decide
 - **The wake names them.** A card or lane wake whose options include a marked one says which, before the Manager picks (`ownerOnlyWakeLine`).
 - **Limits.** Until Loomwright prints the column, nothing is held. A stop question is free text with no catalog row, so it is not matched. A lane question with no card is not applied, but there is no card to hold.
 
+### Questions that ask for the owner's ruling (D224)
+
+`kernel/src/loomwright/owner-ruling.ts` reads Loomwright's "needs your ruling" marker anywhere in a question, or "ruling" in its header. The kernel holds that question's card (`approval_held`, `rule: owner_ruling`) when the lane inbox pass raises it (`notifyLaneQuestions`), or before a run session's card would wake the Manager (`wakeCards`). The Manager then only advises (D169). `question-routing.ts` applies the same rule to an answer that arrives anyway, and refuses one to a stopped turn. A card the owner released is exempt (`handedToManager`). See [D224](../decisions/D224.md).
+
 ### Dismissed findings an automatic answer may not leave unfixed (D105)
 
 Loomwright's AUT-DISMISS question lists the review findings a lane's drain left unfixed: `Fix none (follow-up all)` · `Fix all listed on this PR` · `Fix selected on this PR` (the note names the numbers).
