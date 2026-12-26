@@ -50,6 +50,7 @@ import type {
   EventsResponse,
   FeedRelayFrame,
   KernelConnectionState,
+  ReplyTextFrame,
   StatusBody,
   StudioBridge,
   TruncatedEventFrame,
@@ -67,6 +68,8 @@ export const BACKOFF_CAP_MS = 10_000;
 export const REFETCH_THROTTLE_MS = 250;
 /** How many events the store keeps in `eventLog` (oldest dropped first). */
 export const EVENT_LOG_LIMIT = 1_000;
+/** How many replies being written the store holds (oldest dropped first). */
+export const LIVE_REPLY_LIMIT = 8;
 
 /** `idsPid` when a reconnect probe ran on the ids and no row check decided: never equal to a pid, and not nullish. */
 const UNVERIFIED: unique symbol = Symbol("unverified");
@@ -143,6 +146,10 @@ export interface LiveStore {
   getSnapshot(): LiveSnapshot;
   /** Called synchronously after every change. Returns the unsubscribe. */
   subscribe(listener: () => void): () => void;
+  /** What an agent has written so far of its reply to message `messageId`; `undefined` when nothing has arrived. */
+  replyText(messageId: number): string | undefined;
+  /** Called after each piece of a reply. Apart from `subscribe`, so only the bubble that shows it renders. */
+  subscribeReplies(listener: () => void): () => void;
 }
 
 interface Slot {
@@ -171,6 +178,7 @@ function isNotConnected(state: KernelConnectionState): state is NotConnected {
 function wellFormed(frame: FeedRelayFrame): boolean {
   if (typeof frame !== "object" || frame === null) return false;
   if (frame.type === "event") return Number.isSafeInteger(frame.id) && frame.id > 0 && typeof frame.kind === "string";
+  if (frame.type === "reply_text") return Number.isSafeInteger(frame.message_id) && Number.isSafeInteger(frame.from) && frame.from >= 0 && typeof frame.text === "string";
   return frame.type === "heartbeat" || frame.type === "closed";
 }
 
@@ -192,6 +200,8 @@ export function createLiveStore(bridge: StudioBridge, options: LiveStoreOptions 
   const eventLogLimit = options.eventLogLimit ?? EVENT_LOG_LIMIT;
 
   const listeners = new Set<() => void>();
+  const replies = new Map<number, string>();
+  const replyListeners = new Set<() => void>();
   const slots = new Map<ResourceName, Slot>();
   const timers = new Set<unknown>();
 
@@ -436,15 +446,45 @@ export function createLiveStore(bridge: StudioBridge, options: LiveStoreOptions 
     else route(frame.kind);
   };
 
+  const emitReplies = (): void => {
+    for (const listener of [...replyListeners]) listener();
+  };
+
+  /** The feed is gone: the kernel sends the text from its start to the next one, so none is kept to be shown late. */
+  const dropReplies = (): void => {
+    if (replies.size === 0) return;
+    replies.clear();
+    emitReplies();
+  };
+
+  const onReplyText = (frame: ReplyTextFrame): void => {
+    const before = frame.from === 0 ? "" : replies.get(frame.message_id);
+    // A piece that does not follow what is held cannot be placed.
+    if (before === undefined || before.length !== frame.from) return;
+    replies.set(frame.message_id, before + frame.text);
+    for (const id of replies.keys()) {
+      if (replies.size <= LIVE_REPLY_LIMIT) break;
+      replies.delete(id);
+    }
+    emitReplies();
+  };
+
   const onFrame = (frame: FeedRelayFrame): void => {
     if (!running || !wellFormed(frame)) return;
     if (frame.type === "closed") {
+      dropReplies();
       onClosed();
       emit();
       return;
     }
     // A frame proves the subscription open.
-    if (phase === "subscribing" || phase === "pending") succeed();
+    const opened = phase === "subscribing" || phase === "pending";
+    if (opened) succeed();
+    if (frame.type === "reply_text") {
+      onReplyText(frame);
+      if (opened) emit();
+      return;
+    }
     if (frame.type === "heartbeat") received();
     else onEvent(frame);
     emit();
@@ -641,6 +681,7 @@ export function createLiveStore(bridge: StudioBridge, options: LiveStoreOptions 
       offFrame = undefined;
       for (const handle of timers) clearTimer(handle);
       timers.clear();
+      dropReplies();
       retryTimer = undefined;
       settleTimer = undefined;
       for (const slot of slots.values()) {
@@ -687,6 +728,17 @@ export function createLiveStore(bridge: StudioBridge, options: LiveStoreOptions 
       listeners.add(listener);
       return () => {
         listeners.delete(listener);
+      };
+    },
+
+    replyText(messageId) {
+      return replies.get(messageId);
+    },
+
+    subscribeReplies(listener) {
+      replyListeners.add(listener);
+      return () => {
+        replyListeners.delete(listener);
       };
     },
   };

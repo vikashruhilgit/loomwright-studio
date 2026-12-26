@@ -1451,6 +1451,19 @@ export interface HeartbeatFrame {
   readonly latest_id: number;
 }
 
+/**
+ * A piece of a reply an agent is writing now, for the message row `message_id`. `from` is how many characters of it came
+ * before; 0 starts the text again. It has no event id, is never stored and is never replayed: the row's `reply_text` is
+ * the reply. Untrusted text.
+ */
+export interface ReplyTextFrame {
+  readonly type: "reply_text";
+  readonly message_id: number;
+  readonly agent: string;
+  readonly from: number;
+  readonly text: string;
+}
+
 /** The client's first (and only) frame: every event with id > `after` (0 for all), oldest first, then each new one. */
 export interface SubscribeFrame {
   readonly type: "subscribe";
@@ -1458,7 +1471,7 @@ export interface SubscribeFrame {
 }
 
 /** What the kernel sends on the feed. */
-export type FeedServerFrame = EventFrame | TruncatedEventFrame | HeartbeatFrame;
+export type FeedServerFrame = EventFrame | TruncatedEventFrame | HeartbeatFrame | ReplyTextFrame;
 
 /** What the app sends on the feed. */
 export type FeedClientFrame = SubscribeFrame;

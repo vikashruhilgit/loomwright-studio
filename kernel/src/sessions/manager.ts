@@ -489,6 +489,10 @@ interface LiveSession {
   readonly id: number;
   sdkSessionId: string;
   readonly policy: ToolPolicy;
+  /** `StartSessionParams.onText`: set before the first launch, dropped if it throws. */
+  onText: ((text: string, fresh: boolean) => void) | undefined;
+  /** The next piece of text starts a new block. */
+  textFresh: boolean;
   status: SessionStatus;
   attempt: Attempt | undefined;
   stopping: boolean;
@@ -1326,6 +1330,7 @@ export class SessionManager {
     });
 
     const live = this.#newLive(id, sdkSessionId, this.#sessionPolicy(policy, params.agent, params.playbook ?? null, forceDraft, githubToken !== undefined, scriptPaths), "starting", dryRun, forceDraft, auth);
+    live.onText = params.onText;
     let attempt: Attempt;
     try {
       // Before the spawn; a failure here is a spawn failure.
@@ -1653,6 +1658,7 @@ export class SessionManager {
     this.#writePlaybook(id, params);
 
     const live = this.#newLive(id, row.sdk_session_id, this.#sessionPolicy(policy, row.agent, playbook, forceDraft, githubToken !== undefined, scriptPaths), "interrupted", dryRun, forceDraft, auth);
+    live.onText = params.onText;
     let githubEnv: ChildEnv = {};
     try {
       if (githubToken !== undefined) githubEnv = this.#github.install(id, githubToken);
@@ -2071,6 +2077,8 @@ export class SessionManager {
       id,
       sdkSessionId,
       policy,
+      onText: undefined,
+      textFresh: true,
       status,
       auth,
       attempt: undefined,
@@ -2181,6 +2189,8 @@ export class SessionManager {
       // Start and resume share this line, so they cannot diverge; the kernel's value wins.
       env: launchEnv,
       includeHookEvents: true,
+      // Probe p26: the same calls to the model, with each piece of text as it comes.
+      ...(live.onText === undefined ? {} : { includePartialMessages: true }),
       hooks: { PreToolUse: [{ hooks: [this.#gate(live)] }] },
       // 28o: the SDK gives a session the AskUserQuestion tool only with a `canUseTool`, so a session whose policy
       // allows the tool gets one; it answers only what the gate already allowed (`#canUseTool`).
@@ -2376,6 +2386,12 @@ export class SessionManager {
     if (stream === undefined) return { kind: "rejected", error: new Error("no query") };
     try {
       for await (const message of stream) {
+        // A piece of a message: shown early and nothing else. The whole message follows, and is what every observer,
+        // the budget and the session's record read.
+        if (message.type === "stream_event") {
+          this.#streamText(live, message);
+          continue;
+        }
         // A stop accepted while the session was still `starting` (it stays
         // `starting` until it ends): it never runs a turn, so nothing the CLI
         // sends during the stop is its output. The budget still sees it.
@@ -2661,6 +2677,21 @@ export class SessionManager {
       decision.retryAt,
       admissionRefusalMessage(request.kind, String(request.agent), request.account, decision.reason, decision.retryAt),
     );
+  }
+
+  /** Pass a piece of the reply's text to `onText`: the session's own text only, never a subagent's, and none once it is stopping. */
+  #streamText(live: LiveSession, message: Extract<SDKMessage, { type: "stream_event" }>): void {
+    if (live.onText === undefined || live.stopping || message.parent_tool_use_id !== null) return;
+    const { event } = message;
+    if (event.type === "content_block_start") live.textFresh = true;
+    if (event.type !== "content_block_delta" || event.delta.type !== "text_delta" || event.delta.text === "") return;
+    try {
+      live.onText(event.delta.text, live.textFresh);
+      live.textFresh = false;
+    } catch {
+      // Showing text early never breaks a session: stop showing it.
+      live.onText = undefined;
+    }
   }
 
   /** Both observers, each guarded on its own: one's throw never skips the other. `output: false` skips `onOutput` only. */

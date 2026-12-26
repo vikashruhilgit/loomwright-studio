@@ -15,6 +15,7 @@ import { join } from "node:path";
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { API_TOKEN_KEYCHAIN_SERVICE, engageKillSwitch } from "../src/api/index.js";
+import { liveReplies } from "../src/api/live-replies.js";
 import { KeychainError } from "../src/auth/index.js";
 import type { AuthProvider, KeychainReader, KeychainWriter } from "../src/auth/index.js";
 import {
@@ -1372,5 +1373,38 @@ describe("studio ask: parsing and the answers it gets", () => {
 
   it("terminalText escapes C0 (but newline and tab), DEL, C1 and bidi overrides", () => {
     expect(terminalText("a\tb\nc\r\u0000\u007f\u0085‏⁦")).toBe("a\tb\nc\\u000d\\u0000\\u007f\\u0085\\u200f\\u2066");
+  });
+});
+
+describe("Wright's answer as it is written (D216)", () => {
+  it("shows under the owner's message while the session runs, and is gone once the reply is on the row", async () => {
+    setModel();
+    const store = openStore();
+    const { sessions, settle } = heldSessions(store);
+    const id = enqueueMessage(store, { agent: "wright", text: "How many lanes?" }).id;
+    await tickBrain(store, sessions);
+    const row = getBrainMessageByQueueId(store, id) as BrainMessageRow;
+    sessions.starts[0]?.onText?.("Three ", true);
+    sessions.starts[0]?.onText?.("lanes.", false);
+    expect(liveReplies(store)).toEqual([{ messageId: row.id, agent: "wright", block: 1, text: "Three lanes." }]);
+    expect(getBrainMessageByQueueId(store, id)?.reply_text, "nothing is stored early").toBeNull();
+    settle("completed", "Three lanes.");
+    await vi.waitFor(() => expect(getBrainMessageByQueueId(store, id)).toMatchObject({ status: "replied", reply_text: "Three lanes." }));
+    await vi.waitFor(() => expect(liveReplies(store)).toEqual([]));
+  });
+
+  it("a session that fails leaves none, and another agent's message to Wright asks for none", async () => {
+    setModel();
+    const store = openStore();
+    const { sessions, settle } = heldSessions(store);
+    enqueueMessage(store, { agent: "wright", text: "How many lanes?" });
+    await tickBrain(store, sessions);
+    sessions.starts[0]?.onText?.("Thr", true);
+    settle("failed", null);
+    await vi.waitFor(() => expect(liveReplies(store)).toEqual([]));
+    enqueueEvent(store, { kind: "message", payload: { agent: "wright", text: "Built it.", from_agent: "mason", depth: 1 } });
+    await tickBrain(store, sessions);
+    expect(sessions.starts).toHaveLength(2);
+    expect(sessions.starts[1]?.onText).toBeUndefined();
   });
 });

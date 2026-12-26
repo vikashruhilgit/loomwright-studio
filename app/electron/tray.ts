@@ -275,6 +275,8 @@ export function createTray(deps: TrayDeps): () => void {
     const mine = feedGeneration;
     const onFrame = (frame: FeedRelayFrame): void => {
       if (mine !== feedGeneration) return;
+      // A reply being written changes nothing the menu bar shows.
+      if (frame.type === "reply_text") return;
       if (frame.type === "closed") {
         feed = undefined;
         feedGeneration += 1;
