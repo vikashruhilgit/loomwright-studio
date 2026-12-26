@@ -13,7 +13,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createAgent } from "../src/agents/charter-files.js";
 import { CARD_ADVICE_EVENT, recordCardAdvice, shownAdviceOf } from "../src/approvals/advice.js";
-import { kernelHoldApproval } from "../src/approvals/hold.js";
+import { kernelHoldApproval, liftApprovalHold } from "../src/approvals/hold.js";
 import { approvalRoutes } from "../src/approvals/routes.js";
 import { approvalView, getApproval, requestApproval } from "../src/approvals/store.js";
 import {
@@ -214,6 +214,8 @@ function adviseSession(): number {
 
 describe("replay of card 276 (lane L7, auto mode)", () => {
   it("while the Manager's own answer wake may still come, no advise wake is queued; once its chance has passed, exactly one", () => {
+    // D224 holds this card from the start (finding 3 asks for the owner's ruling), so the owner hands it over first.
+    liftApprovalHold(store, { id: card }, ASKED);
     // The lane's answer wake is queued, as the live sweep queued 15936.
     const answer = enqueueEvent(store, { kind: "message", payload: { agent: MANAGER, text: "answer" }, sourceRef: `lw-manager-lane:1:L7:${TOOL}` }, ASKED);
     expect(adviseHeldCards(store, LATER)).toEqual([]);

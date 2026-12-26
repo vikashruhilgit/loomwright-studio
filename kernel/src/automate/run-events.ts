@@ -89,7 +89,7 @@ import { stepKind } from "../sessions/step-loop.js";
 import { HOLD_STOP_REASON } from "../loomwright/update-hold.js";
 import { settleEscalationCards } from "./escalation-card.js";
 import { laneTwinOf } from "./lane-twin.js";
-import { cardHold, heldLanesOf, laneQuestionHold } from "../approvals/hold.js";
+import { cardHold, handedToManager, heldLanesOf, kernelHoldApproval, laneQuestionHold } from "../approvals/hold.js";
 import { lanesNamed, optoutGateInstalled, priorAnswers, priorAnswersLines } from "./prior-answers.js";
 import { trackedPrsLine } from "./escalation-prs.js";
 import { OPTOUT_GATE, namesGateOptout } from "../loomwright/gate-optout-env.js";
@@ -102,6 +102,7 @@ import { blockedStops, latestBlocks, recordBlock, reofferLine, reofferRef, targe
 import type { Block, BlockTarget } from "./question-blocks.js";
 import { INTRODUCED_FIELD, introducedFactsOf, introducedLines } from "../loomwright/dismiss-introduced.js";
 import { DISMISS_HEADER, flaggedFindings, flaggedWakeLine } from "../loomwright/dismiss-guard.js";
+import { OWNER_RULING, asksOwnerRuling } from "../loomwright/owner-ruling.js";
 import { FIX_SELECTED_LABEL, isFixSelected } from "../loomwright/answer-picks.js";
 import { lastSessionMessage, laterRunSessionOf } from "./run-sessions.js";
 import { MANAGER_RUN_REF, laneQuestionSettled, stopMovedOn } from "./stale-run-wake.js";
@@ -373,6 +374,11 @@ function wakeCards(store: Store, p: Project, catalog: CatalogRead, now: Date, bl
     // D90: a card held for the owner is theirs alone: nothing wakes for it.
     if (cardHold(store, row.id) !== undefined) continue;
     const questions = ownerQuestionsOf(JSON.parse(row.payload_json) as unknown) ?? [];
+    // D224: a card that asks for the owner's ruling is held for them before the Manager is asked, unless they handed it over.
+    if (asksOwnerRuling(questions) && !handedToManager(store, row.id)) {
+      kernelHoldApproval(store, { id: row.id, rule: OWNER_RULING, kind: questions.map((q) => q.header).join(" + ") }, now);
+      continue;
+    }
     const multiSelect = questions.some((q) => q.multiSelect);
     const offer = offerOf(
       store,

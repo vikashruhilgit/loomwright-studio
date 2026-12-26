@@ -21,6 +21,7 @@ import type { CatalogRead } from "../src/automate/question-routing.js";
 import { resetRunFileSweep, wakeManagersOnRunEvents } from "../src/automate/run-events.js";
 import { AUTOMATE_RUN_KEY } from "../src/automate/run-sessions.js";
 import { MAX_PIECES, checkFindings, findingsNote, pickOptions } from "../src/loomwright/answer-picks.js";
+import { liftApprovalHold } from "../src/approvals/hold.js";
 import { DISMISS_FLAGGED } from "../src/loomwright/dismiss-guard.js";
 import { deliverCardAnswer } from "../src/loomwright/lane-card.js";
 import { answerLane, notifyLaneQuestions } from "../src/loomwright/lane-view.js";
@@ -244,7 +245,9 @@ describe("card #243 replayed: L3's AUT-DISMISS with Fix selected (run automate-2
       await notify();
     });
 
-    it("why #243 reached the owner at all (intended, D105): Fix none, and a Fix selected that leaves 4 out, are held", async () => {
+    it("why #243 reached the owner at all (D224: it asks for a ruling); handed to the Manager, a Fix selected that leaves 4 out is still held (D105)", async () => {
+      expect(await answerLaneQuestion(store, manager(), { ...lane, answer: "Fix selected on this PR", findings: [1, 2, 3], reason: NOTE, citations: cite() }, CATALOG, laneDeps())).toMatchObject({ ok: false, error: "owner_hold" });
+      liftApprovalHold(store, { id: laneCard(TOOL_243) as number }, T1);
       expect(await answerLaneQuestion(store, manager(), { ...lane, answer: "Fix selected on this PR", findings: [1, 2, 3], reason: NOTE, citations: cite() }, CATALOG, laneDeps())).toMatchObject({
         ok: true,
         applied: false,
