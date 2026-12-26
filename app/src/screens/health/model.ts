@@ -1,5 +1,5 @@
 // System health (D70): the words and numbers the page and the Dock show. Pure. No threshold ships (invariant 1), so
-// nothing here colours a number or judges it by a level of Studio's: the CPU card's words come from the core count and
+// nothing here judges a number by a level of Studio's: the CPU card's words come from the core count and
 // Loomwright's own levels, memory's from the OS's own pressure word, and Loomwright's admission state is its behaviour.
 import type { HealthFreshness, HealthProcessOwner, HealthReading, HealthSummary, HealthKillRecord } from "../../api/contract";
 
@@ -12,7 +12,9 @@ export const HEALTH_TEST_IDS = {
   loadLanes: "health-load-lanes",
   memory: "health-memory",
   memoryAbout: "health-memory-about",
-  memoryBar: "health-memory-bar",
+  loadGauge: "health-load-gauge",
+  memoryGauge: "health-memory-gauge",
+  memoryMeans: "health-memory-means",
   swap: "health-swap",
   warnings: "health-warnings",
   diskWarning: "health-disk-warning",
@@ -262,10 +264,11 @@ export function loadTrend(load: NonNullable<HealthReading["load"]>): string {
   return "Steady for the last 15 minutes.";
 }
 
-/** The CPU card: the answer first, what it means, Loomwright's level when it gave one, and the raw numbers for About. */
+/** The CPU card's words beside its dial: the answer first, what it means, and the raw numbers for About. */
 export interface CpuView {
   readonly value: string;
   readonly detail: string | null;
+  /** Said only when lanes are held although this load alone would not hold them; the dial already shows the limit. */
   readonly lanes: string | null;
   readonly about: readonly string[];
 }
@@ -281,7 +284,7 @@ const LOAD_MEANS = "Load is how many tasks are running or waiting for a core, on
  * from this load, so the two can disagree: over the level without that state, the card says what Loomwright does at
  * the level; under it with that state, the small line says lanes are held though this load alone would not hold them.
  */
-export function cpuView(reading: HealthReading): CpuView {
+export function cpuView(reading: HealthReading, old: string | null = null): CpuView {
   const { load, cpus, admission } = reading;
   if (load === null || cpus < 1) return { value: "Not reported", detail: cpus < 1 ? null : `${count(cpus, "core", "cores")}.`, lanes: null, about: [LOAD_MEANS] };
   const now = load.one;
@@ -303,6 +306,10 @@ export function cpuView(reading: HealthReading): CpuView {
             ? "The only core is in use"
             : `All ${cpus} cores in use`;
 
+  const was = `${
+    levels !== null && now >= levels.overloadedAt ? "Was overloaded" : levels !== null && now >= levels.busyAt ? "Was busy" : now < cpus ? "Had room to spare" : cpus === 1 ? "The only core was in use" : `All ${cpus} cores were in use`
+  } ${old} ago`;
+
   const free = cpus - Math.round(now);
   const waiting = Math.round(now - cpus);
   const amount =
@@ -317,46 +324,44 @@ export function cpuView(reading: HealthReading): CpuView {
           : `About ${free} of ${cpus} cores ${free === 1 ? "is" : "are"} free.`;
 
   const shown = formatLoadBeside(now, levels === null ? [cpus] : [cpus, levels.busyAt, levels.overloadedAt]);
-  const lanes =
-    levels === null
-      ? null
-      : holding && now < levels.overloadedAt
-        ? `Loomwright is holding new lanes. For CPU load alone it does so at ${levels.overloadedAt}. Now: ${shown}.`
-        : `Loomwright holds new lanes at ${levels.overloadedAt}. Now: ${shown}.`;
+  const lanes = old === null && levels !== null && holding && now < levels.overloadedAt ? `Loomwright is holding new lanes. For CPU load alone it does so at ${levels.overloadedAt}. Now: ${shown}.` : null;
 
   const about = [LOAD_MEANS, `Load over the last 1, 5 and 15 minutes: ${formatLoad(load.one)} · ${formatLoad(load.five)} · ${formatLoad(load.fifteen)}, on ${count(cpus, "core", "cores")}.`];
   if (levels !== null) about.push(`Loomwright counts ${levels.busyAt} as busy and ${levels.overloadedAt} as overloaded on this machine.`);
-  return { value, detail: `${amount} ${loadTrend(load)}`, lanes, about };
+  return { value: old === null ? value : was, detail: old === null ? `${amount} ${loadTrend(load)}` : null, lanes, about };
 }
 
 /** The system's memory-pressure level in plain words, said as the system's, never as Studio's judgement. */
-const PRESSURE_WORDS = {
-  normal: "The system says memory is fine.",
-  warn: "The system says memory is getting tight.",
-  critical: "The system says memory is nearly full.",
-} as const;
+const PRESSURE_WORDS = { normal: "fine", warn: "getting tight", critical: "nearly full" } as const;
 
-/** The Memory card: used of total, the system's own word on it, the figures behind it, and the bar's fill. */
+/** The Memory card's words beside its dial: the system's own answer, what goes by it, and what "used" counts. */
 export interface MemoryView {
   readonly value: string;
-  readonly detail: string;
+  readonly detail: string | null;
+  /** What the number on the dial is, in plain words, or why there is none. */
+  readonly means: string;
   readonly about: readonly string[];
-  /** Used MB for the bar, or null when Loomwright (or the OS) gives no available figure: then no bar is drawn. */
+  /** Used MB for the dial, or null when Loomwright (or the OS) gives no available figure: then it says "No reading". */
   readonly used_mb: number | null;
 }
 
+/** Loomwright's `available_mb` on macOS is free + speculative + inactive pages, so the rest is what is shown as used. */
+const USED_MEANS = "Used is all memory that isn't free or inactive.";
+
 /** Used = total − available. Without an available figure, used is "not reported": free memory is not available
  *  memory on macOS (the compressor and file cache count as used there), so it is never guessed from `free_mb`. */
-export function memoryView(reading: HealthReading): MemoryView {
+export function memoryView(reading: HealthReading, old: string | null = null): MemoryView {
   const m = reading.memory;
   const available = typeof m.available_mb === "number" && Number.isFinite(m.available_mb) ? m.available_mb : null;
   const compressed = typeof m.compressed_mb === "number" && Number.isFinite(m.compressed_mb) ? m.compressed_mb : null;
-  const pressure = m.pressure === null ? "" : `${PRESSURE_WORDS[m.pressure]} `;
+  const value = m.pressure === null ? "The system gave no answer" : `The system ${old === null ? "says" : "said"}: ${PRESSURE_WORDS[m.pressure]}`;
+  const detail = m.pressure === null || old !== null ? null : reading.admission === null ? "Go by this answer, not by the GB used." : "Loomwright goes by this answer, not by the GB used.";
   const about = [m.pressure === null ? "The system did not report its memory pressure level, its own measure of how tight memory is." : `Memory pressure is the system's own measure of how tight memory is. Now: ${m.pressure}.`];
   if (compressed !== null) about.push(`${formatMb(compressed)} is compressed: packed smaller so that more fits.`);
-  if (available === null) return { value: `${formatMb(m.total_mb)} of memory`, detail: `${pressure}How much is in use was not reported.`, about, used_mb: null };
+  if (available === null) return { value, detail, means: `The Mac has ${formatMb(m.total_mb)}. How much is in use was not reported.`, about, used_mb: null };
   const used = Math.min(m.total_mb, Math.max(0, m.total_mb - available));
-  return { value: `${formatMb(used)} of ${formatMb(m.total_mb)} used`, detail: `${pressure}${formatMb(available)} is available.`, about, used_mb: used };
+  about.push(`${formatMb(available)} is free or inactive. Activity Monitor counts used memory in another way, so its figure can differ.`);
+  return { value, detail, means: USED_MEANS, about, used_mb: used };
 }
 
 /** The swap card: how much memory the system moved to disk, and what that means. */

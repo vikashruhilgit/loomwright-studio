@@ -64,16 +64,81 @@ async function settle(ms = 0): Promise<void> {
 const aboutOf = (testId: string): HTMLElement => document.getElementById(screen.getByTestId(testId).getAttribute("aria-controls") ?? "") as HTMLElement;
 
 /** A card's words in view, line by line: its label, its headline and its quiet lines. */
-const cardWords = (testId: string): (string | null)[] => [...screen.getByTestId(testId).querySelectorAll(".health-label, .health-value, .health-detail")].map((p) => p.textContent);
+const cardWords = (testId: string): (string | null)[] => [...screen.getByTestId(testId).querySelectorAll(".health-label, .health-value, .health-dial-value, .health-detail")].map((p) => p.textContent);
+
+/** What a dial prints: its scale, then its number and what it is out of. */
+const dialText = (dial: HTMLElement): (string | null)[] => [...dial.querySelectorAll("text")].map((t) => t.textContent);
+
+const needle = (testId: string): string => (screen.getByTestId(testId).querySelector(".health-gauge-needle") as SVGGElement).style.transform;
+
+const NORMAL_MEMORY = { total_mb: 24576, free_mb: 336, available_mb: 8163, compressed_mb: 4201, pressure: "normal" as const, swap_used_mb: 0, swap_total_mb: 0 };
 
 describe("System health", () => {
-  it("the CPU card says the answer first, in the owner's words, with the raw load numbers behind About and no colour", async () => {
+  it("the CPU dial shows the measured load on a scale with Loomwright's limits, and turns only when the load changes", async () => {
+    const fake = fakeBridge();
+    let one = 27.44;
+    fake.route("GET /health", () => ok({ health: { ...READING, load: { one, five: 20, fifteen: 14 }, admission: { state: "busy", reason: null, busy_at: 24, overloaded_at: 36 } } }));
+    render(<HealthScreen api={fake.bridge} pollMs={1000} />);
+    await settle();
+    const dial = screen.getByTestId(IDS.loadGauge);
+    expect(dialText(dial)).toEqual(["0", "12", "24", "36", "48", "27.4", "tasks for 12 cores"]);
+    expect([...dial.querySelectorAll("[data-zone]")].map((z) => z.getAttribute("data-zone"))).toEqual(["ok", "ok", "attention", "danger"]);
+    expect(dial.getAttribute("aria-valuetext")).toBe("27.4 tasks for 12 cores. Busy: things will feel slower");
+    expect(needle(IDS.loadGauge)).toBe("rotate(17.2deg)");
+    await settle(1000);
+    expect(needle(IDS.loadGauge)).toBe("rotate(17.2deg)");
+    // Past the end of the scale the needle stops there and the number stays true.
+    one = 120.6;
+    await settle(1000);
+    expect(needle(IDS.loadGauge)).toBe("rotate(120.0deg)");
+    expect(dialText(dial)).toContain("120");
+  });
+
+  it("an old reading keeps its number, greyed, with its age, and never reads as now", async () => {
+    const fake = fakeBridge();
+    fake.route("GET /health", () => ok({ health: { ...READING, load: { one: 27.4, five: 20, fifteen: 14 }, memory: NORMAL_MEMORY }, freshness: { age_s: 240, refreshing: false, note: "machine-health.sh timed out." } }));
+    render(<HealthScreen api={fake.bridge} />);
+    await settle();
+    expect(screen.getByTestId(IDS.loadGauge).getAttribute("data-state")).toBe("old");
+    expect(screen.getByTestId(IDS.memoryGauge).getAttribute("data-state")).toBe("old");
+    expect(cardWords(IDS.load)).toEqual(["CPU", "Was busy 4 min ago", "Read 4 min ago. Studio has no newer reading yet. It will try again."]);
+    expect(cardWords(IDS.memory).slice(1, 3)).toEqual(["The system said: fine", "Read 4 min ago. Studio has no newer reading yet. It will try again."]);
+    expect(screen.getByTestId(IDS.loadGauge).getAttribute("aria-valuetext")).toBe("Read 4 min ago. 27.4 tasks for 12 cores. Was busy 4 min ago");
+  });
+
+  it("the shown reading turns old as soon as the kernel can't be reached, and comes back with the next good one", async () => {
+    const fake = fakeBridge();
+    let up = true;
+    fake.route("GET /health", () => (up ? ok({ health: READING, freshness: { age_s: 1, refreshing: false, note: null } }) : { ok: false as const, status: 0 as const, connection: { state: "unreachable" as const, reason: "timeout" as const } }));
+    render(<HealthScreen api={fake.bridge} pollMs={1000} />);
+    await settle();
+    expect(screen.getByTestId(IDS.loadGauge).getAttribute("data-state")).toBe("now");
+    up = false;
+    await settle(1000);
+    expect(screen.getByTestId(IDS.loadGauge).getAttribute("data-state")).toBe("old");
+    up = true;
+    await settle(1000);
+    expect(screen.getByTestId(IDS.loadGauge).getAttribute("data-state")).toBe("now");
+  });
+
+  it("with no load the CPU dial has no number and no needle, never a zero", async () => {
+    const fake = fakeBridge();
+    fake.route("GET /health", () => ok({ health: { ...READING, load: null } }));
+    render(<HealthScreen api={fake.bridge} />);
+    await settle();
+    const dial = screen.getByTestId(IDS.loadGauge);
+    expect([dial.getAttribute("role"), dial.getAttribute("aria-label"), dial.hasAttribute("aria-valuenow")]).toEqual(["img", "CPU: no reading", false]);
+    expect(dialText(dial)).toEqual(["0", "12", "24", "36", "48", "No reading"]);
+    expect(dial.querySelector(".health-gauge-needle")).toBeNull();
+  });
+
+  it("the CPU card says the answer first, in the owner's words, with the raw load numbers behind About", async () => {
     const fake = fakeBridge();
     // The owner's screenshot of 2026-12-25.
     fake.route("GET /health", () => ok({ health: { ...READING, load: { one: 13.2, five: 11.4, fifteen: 12.3 }, admission: { state: "ok", reason: null, busy_at: 24, overloaded_at: 36 } } }));
     render(<HealthScreen api={fake.bridge} />);
     await settle();
-    expect(cardWords(IDS.load)).toEqual(["CPU", "All 12 cores in use", "About 1 task is waiting. Steady for the last 15 minutes.", "Loomwright holds new lanes at 36. Now: 13."]);
+    expect(cardWords(IDS.load)).toEqual(["CPU", "All 12 cores in use", "About 1 task is waiting. Steady for the last 15 minutes."]);
     const button = screen.getByTestId(IDS.loadAbout);
     const body = aboutOf(IDS.loadAbout);
     expect(button.getAttribute("aria-expanded")).toBe("false");
@@ -99,7 +164,7 @@ describe("System health", () => {
     expect(screen.getByTestId(IDS.load).textContent).not.toMatch(/lane|Loomwright/);
   });
 
-  it("the Memory card shows used of total, what is available and compressed, and a plain-ink bar", async () => {
+  it("the Memory card's dial shows the GB used of the GB installed, and the system's answer in words decides", async () => {
     const fake = fakeBridge();
     // Loomwright 18.16.1's memory block on the owner's machine, 2026-12-11.
     const health = { ...READING, memory: { total_mb: 24576, free_mb: 336, available_mb: 8163, compressed_mb: 4201, pressure: "normal" as const, swap_used_mb: 2656, swap_total_mb: 4096 } };
@@ -107,16 +172,16 @@ describe("System health", () => {
     render(<HealthScreen api={fake.bridge} />);
     await settle();
     const card = screen.getByTestId(IDS.memory);
-    expect(card.querySelector(".health-value")?.textContent).toBe("16 GB of 24 GB used");
-    expect(card.querySelector(".health-detail")?.textContent).toBe("The system says memory is fine. 8 GB is available.");
-    expect(aboutOf(IDS.memoryAbout).textContent).toBe("Memory pressure is the system's own measure of how tight memory is. Now: normal.4.1 GB is compressed: packed smaller so that more fits.");
-    const bar = screen.getByTestId(IDS.memoryBar);
-    expect(bar.getAttribute("role")).toBe("meter");
-    expect(bar.getAttribute("aria-valuenow")).toBe("16413");
-    expect(bar.getAttribute("aria-valuemax")).toBe("24576");
-    // D70: no colour judgement until the owner's rule exists, so the bar carries no tone.
-    expect(bar.hasAttribute("data-tone")).toBe(false);
-    expect((bar.firstElementChild as HTMLElement).style.width).toBe("66.8%");
+    expect(cardWords(IDS.memory)).toEqual(["Memory", "The system says: fine", "Loomwright goes by this answer, not by the GB used.", "Used is all memory that isn't free or inactive."]);
+    expect(aboutOf(IDS.memoryAbout).textContent).toBe("Memory pressure is the system's own measure of how tight memory is. Now: normal.4.1 GB is compressed: packed smaller so that more fits.8 GB is free or inactive. Activity Monitor counts used memory in another way, so its figure can differ.");
+    const dial = screen.getByTestId(IDS.memoryGauge);
+    expect(dial.getAttribute("role")).toBe("meter");
+    expect(dial.getAttribute("aria-valuemax")).toBe("24");
+    expect(dial.getAttribute("aria-valuetext")).toBe("16.0 GB of 24 GB used. The system says: fine");
+    expect(dialText(dial)).toEqual(["0", "6", "12", "18", "24", "16.0 GB", "of 24 GB used"]);
+    // High use can still be fine, so the amount has no coloured zone.
+    expect([...dial.querySelectorAll("[data-zone]")].map((z) => z.getAttribute("data-zone"))).toEqual(["none"]);
+    expect(card.contains(dial)).toBe(true);
   });
 
   it("shows the machine's numbers, Loomwright's admission as Loomwright's, and which pause pauses what", async () => {
@@ -125,13 +190,14 @@ describe("System health", () => {
     render(<HealthScreen api={fake.bridge} />);
     await settle();
     expect(screen.getByTestId(IDS.source).textContent).toContain("The kernel's own reading: Loomwright 18.13.1 has no machine-health.sh.");
-    expect(cardWords(IDS.load)).toEqual(["CPU", "Overloaded: Loomwright is holding new lanes", "About 32 tasks are waiting. Rising in the last few minutes.", "Loomwright holds new lanes at 36. Now: 44."]);
-    expect(screen.getByTestId(IDS.memory).textContent).toContain("24 GB of memory");
-    // This reading has no available figure: used is not reported, and no bar is drawn (free memory is not available memory).
+    expect(cardWords(IDS.load)).toEqual(["CPU", "Overloaded: Loomwright is holding new lanes", "About 32 tasks are waiting. Rising in the last few minutes."]);
+    expect(screen.getByTestId(IDS.memory).textContent).toContain("The Mac has 24 GB.");
+    // This reading has no available figure: no number and no needle (free memory is not available memory).
     expect(screen.getByTestId(IDS.memory).textContent).toContain("How much is in use was not reported.");
-    expect(screen.queryByTestId(IDS.memoryBar)).toBeNull();
+    expect(screen.getByTestId(IDS.memoryGauge).getAttribute("aria-label")).toBe("Memory: no reading");
+    expect(screen.getByTestId(IDS.memoryGauge).querySelector(".health-gauge-needle, .health-gauge-number")).toBeNull();
     expect(screen.getByTestId(IDS.swap).textContent).toBe("Memory moved to disk2.8 GBThe system moves memory to disk (swap) when it runs short. Disk is slower. 4 GB is set aside for it.");
-    expect(screen.getByTestId(IDS.memory).textContent).toContain("The system says memory is getting tight.");
+    expect(screen.getByTestId(IDS.memory).textContent).toContain("The system says: getting tight");
     // D139: the Disk card is a card like the others: the figure, one line, About and a compact Details link.
     expect(screen.getByTestId(IDS.disks).querySelector(".health-value")?.textContent).toBe("41 GB free");
     expect(screen.getAllByTestId(IDS.diskGroup).map((p) => p.textContent)).toEqual(["of 460 GB · Data volume · your home and temp files"]);
@@ -153,7 +219,7 @@ describe("System health", () => {
     expect(pause).toContain("Pause all (in the bottom bar) pauses Studio's own sessions");
     expect(pause).toContain("does not touch Loomwright's lanes");
     expect(pause).toContain("Loomwright 18.13.1 has no automate-hold.sh, so Studio can't hold a run yet");
-    // No verdict colour anywhere: no number is marked as a warning.
+    // The only judged colours are the CPU dial's zones, which are Loomwright's limits: no number or word is toned.
     expect(document.querySelector('[data-tone="attention"], [data-tone="danger"]')).toBeNull();
   });
 
@@ -239,7 +305,7 @@ describe("System health", () => {
     await settle();
     expect(fake.requestsTo("GET /health")).toHaveLength(3);
     expect(screen.getByTestId(IDS.problem).textContent).toBe("The kernel answered 500: ps broke The numbers below are the last ones read.");
-    expect(screen.getByTestId(IDS.load).textContent).toContain("Now: 44.");
+    expect(screen.getByTestId(IDS.load).textContent).toContain("44.1tasks for 12 cores");
   });
 
   it("a read slower than the poll is waited for, never overlapped or dropped, and its answer shows (the 2026-12-11 hang)", async () => {
@@ -260,7 +326,7 @@ describe("System health", () => {
     expect(fake.requestsTo("GET /health")).toHaveLength(1);
     await settle(1_000);
     // The first answer is shown, not thrown away because two polls came while it was out.
-    expect(screen.getByTestId(IDS.load).textContent).toContain("Now: 44.");
+    expect(screen.getByTestId(IDS.load).textContent).toContain("44.1tasks for 12 cores");
     await settle(60_000);
     expect(most).toBe(1);
     // One read at a time: about one per 12 s answer plus the poll that follows it, never one per 5 s poll.

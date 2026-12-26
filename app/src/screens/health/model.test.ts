@@ -28,28 +28,37 @@ describe("the System health words", () => {
 
   it("says memory used as total minus available, and 'not reported' rather than guessing from free memory", () => {
     const reading = (memory: Partial<HealthReading["memory"]>) =>
-      ({ memory: { total_mb: 24576, free_mb: 336, available_mb: 8163, compressed_mb: 4201, pressure: "warn", swap_used_mb: 2656, swap_total_mb: 4096, ...memory } }) as HealthReading;
+      ({ admission: { state: "ok", reason: null, busy_at: 24, overloaded_at: 36 }, memory: { total_mb: 24576, free_mb: 336, available_mb: 8163, compressed_mb: 4201, pressure: "warn", swap_used_mb: 2656, swap_total_mb: 4096, ...memory } }) as HealthReading;
     expect(memoryView(reading({}))).toEqual({
-      value: "16 GB of 24 GB used",
-      detail: "The system says memory is getting tight. 8 GB is available.",
-      about: ["Memory pressure is the system's own measure of how tight memory is. Now: warn.", "4.1 GB is compressed: packed smaller so that more fits."],
+      value: "The system says: getting tight",
+      detail: "Loomwright goes by this answer, not by the GB used.",
+      means: "Used is all memory that isn't free or inactive.",
+      about: [
+        "Memory pressure is the system's own measure of how tight memory is. Now: warn.",
+        "4.1 GB is compressed: packed smaller so that more fits.",
+        "8 GB is free or inactive. Activity Monitor counts used memory in another way, so its figure can differ.",
+      ],
       used_mb: 16413,
     });
     // No available figure (an older Loomwright, or the kernel's own macOS reading): used is not reported, and free_mb is not used.
     for (const missing of [{ available_mb: null }, { available_mb: undefined }]) {
       expect(memoryView(reading({ ...missing, compressed_mb: null }))).toEqual({
-        value: "24 GB of memory",
-        detail: "The system says memory is getting tight. How much is in use was not reported.",
+        value: "The system says: getting tight",
+        detail: "Loomwright goes by this answer, not by the GB used.",
+        means: "The Mac has 24 GB. How much is in use was not reported.",
         about: ["Memory pressure is the system's own measure of how tight memory is. Now: warn."],
         used_mb: null,
       });
     }
     expect(memoryView(reading({ available_mb: null })).about).toContain("4.1 GB is compressed: packed smaller so that more fits.");
-    expect(memoryView(reading({ pressure: "normal" })).detail).toBe("The system says memory is fine. 8 GB is available.");
-    expect(memoryView(reading({ pressure: "critical" })).detail).toBe("The system says memory is nearly full. 8 GB is available.");
+    expect(memoryView(reading({ pressure: "normal" })).value).toBe("The system says: fine");
+    expect(memoryView(reading({ pressure: "critical" })).value).toBe("The system says: nearly full");
     // Available is reported but compressed is not: the compressed figure is left out, not shown as zero.
-    expect(memoryView(reading({ compressed_mb: null, pressure: null }))).toMatchObject({ detail: "8 GB is available.", about: ["The system did not report its memory pressure level, its own measure of how tight memory is."] });
-    // A reading that says more is available than installed never draws a negative bar.
+    expect(memoryView(reading({ compressed_mb: null, pressure: null }))).toMatchObject({ value: "The system gave no answer", detail: null, about: ["The system did not report its memory pressure level, its own measure of how tight memory is.", "8 GB is free or inactive. Activity Monitor counts used memory in another way, so its figure can differ."] });
+    // Without Loomwright the card names nobody who goes by the answer, and an old reading speaks in the past.
+    expect(memoryView({ ...reading({}), admission: null }).detail).toBe("Go by this answer, not by the GB used.");
+    expect(memoryView(reading({}), "4 min")).toMatchObject({ value: "The system said: getting tight", detail: null });
+    // A reading that says more is available than installed never shows less than none used.
     expect(memoryView(reading({ available_mb: 30000 })).used_mb).toBe(0);
   });
 });
@@ -78,8 +87,8 @@ describe("the CPU card", () => {
   it("takes the limits from Loomwright's reading, whatever they are", () => {
     const own: Admission = { state: "ok", reason: null, busy_at: 6, overloaded_at: 19.5 };
     // A busy limit under the core count: Loomwright calls it busy, so the card does too.
-    expect(at(7, own)).toMatchObject({ value: "Busy: things will feel slower", detail: "About 5 of 12 cores are free. Steady for the last 15 minutes.", lanes: "Loomwright holds new lanes at 19.5. Now: 7." });
-    expect(at(19.7, { ...own, state: "overloaded" })).toMatchObject({ value: "Overloaded: Loomwright is holding new lanes", lanes: "Loomwright holds new lanes at 19.5. Now: 20." });
+    expect(at(7, own)).toMatchObject({ value: "Busy: things will feel slower", detail: "About 5 of 12 cores are free. Steady for the last 15 minutes.", lanes: null });
+    expect(at(19.7, { ...own, state: "overloaded" })).toMatchObject({ value: "Overloaded: Loomwright is holding new lanes", lanes: null });
   });
 
   it("says lanes are held only when Loomwright's reading says so", () => {
@@ -88,7 +97,13 @@ describe("the CPU card", () => {
     // Memory pressure alone makes Loomwright hold lanes at a low load: the card must not read as if none were held.
     expect(at(5, over("overloaded"))).toMatchObject({ value: "Room to spare", lanes: "Loomwright is holding new lanes. For CPU load alone it does so at 36. Now: 5." });
     // Busy is not holding: only a lane that comes right after another one waits.
-    expect(at(30, over("busy")).lanes).toBe("Loomwright holds new lanes at 36. Now: 30.");
+    expect(at(30, over("busy")).lanes).toBeNull();
+  });
+
+  it("speaks of an old reading in the past, with its age and nothing about now", () => {
+    const old = (one: number) => cpuView({ load: { one, five: one, fifteen: one }, cpus: 12, admission: LW } as HealthReading, "4 min");
+    expect([5, 13, 27, 44].map((n) => old(n).value)).toEqual(["Had room to spare 4 min ago", "All 12 cores were in use 4 min ago", "Was busy 4 min ago", "Was overloaded 4 min ago"]);
+    expect(old(27)).toMatchObject({ detail: null, lanes: null });
   });
 
   it("without both of Loomwright's limits, has two headlines and never mentions lanes or Loomwright", () => {
@@ -126,7 +141,7 @@ describe("the CPU card", () => {
     expect([13.2, 5.94, 35.7, 35.97, 36, 40.4].map((n) => formatLoadBeside(n, [12, 24, 36]))).toEqual(["13", "5.9", "35.7", "35.9", "36", "40"]);
     expect(formatLoadBeside(19.52, [19.55])).toBe("19.5");
     expect(formatLoadBeside(19.57, [19.55])).toBe("20");
-    expect(at(35.7).lanes).toBe("Loomwright holds new lanes at 36. Now: 35.7.");
+    expect(at(35.7, { ...LW, state: "overloaded" } as Admission).lanes).toBe("Loomwright is holding new lanes. For CPU load alone it does so at 36. Now: 35.7.");
   });
 
   it("the trend: the last minute against the last 5, then the last 15; a move is over a quarter, and over 1", () => {
