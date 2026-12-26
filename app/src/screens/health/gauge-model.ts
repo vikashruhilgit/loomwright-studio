@@ -22,7 +22,7 @@ export interface GaugeView {
   readonly zones: readonly { readonly from: number; readonly to: number; readonly zone: GaugeZone }[];
 }
 
-/** The numbers are older than this: the kernel's own longest wait between readings (`HEALTH_MAX_BACKOFF_MS`). */
+/** The numbers are older than this: the kernel's own longest wait between readings (`HEALTH_MAX_BACKOFF_MS`; the test reads it from the kernel's source, so the two can't drift apart). */
 export const OLD_AFTER_S = 60;
 
 /**

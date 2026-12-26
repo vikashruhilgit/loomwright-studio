@@ -19,8 +19,18 @@ export interface LoadReading {
   readonly fifteen: number;
 }
 
+/** The memory in use (D227): apps + wired + compressed, the three parts Activity Monitor lists under Memory Used. */
+export interface MemoryUse {
+  readonly used_mb: number;
+  readonly app_mb: number;
+  readonly wired_mb: number;
+  readonly compressed_mb: number;
+}
+
 export interface MemoryReading {
   readonly total_mb: number;
+  /** The kernel's own read (`vm_stat`) whatever the source of the rest; null when it can't be read, and off macOS. */
+  readonly use: MemoryUse | null;
   /** What the OS calls free. On macOS this is misleading (the page says so); pressure is the measure. */
   readonly free_mb: number | null;
   /** What the OS can hand out without swapping (Loomwright's `available_mb`, Linux `MemAvailable`); null when not

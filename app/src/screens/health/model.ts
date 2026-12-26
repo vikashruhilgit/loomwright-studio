@@ -341,27 +341,24 @@ export interface MemoryView {
   /** What the number on the dial is, in plain words, or why there is none. */
   readonly means: string;
   readonly about: readonly string[];
-  /** Used MB for the dial, or null when Loomwright (or the OS) gives no available figure: then it says "No reading". */
+  /** Used MB for the dial, or null when the kernel could not read it: then it says "No reading". */
   readonly used_mb: number | null;
 }
 
-/** Loomwright's `available_mb` on macOS is free + speculative + inactive pages, so the rest is what is shown as used. */
-const USED_MEANS = "Used is all memory that isn't free or inactive.";
+const USED_MEANS = "Used is apps, plus memory the system locked, plus compressed memory.";
 
-/** Used = total − available. Without an available figure, used is "not reported": free memory is not available
- *  memory on macOS (the compressor and file cache count as used there), so it is never guessed from `free_mb`. */
+/** Used is the kernel's own figure (D227). Without it, used is "not reported": free memory is not available memory on
+ *  macOS (files kept only for speed fill it), so it is never guessed from `free_mb` or `available_mb`. */
 export function memoryView(reading: HealthReading, old: string | null = null): MemoryView {
   const m = reading.memory;
-  const available = typeof m.available_mb === "number" && Number.isFinite(m.available_mb) ? m.available_mb : null;
-  const compressed = typeof m.compressed_mb === "number" && Number.isFinite(m.compressed_mb) ? m.compressed_mb : null;
+  const use = m.use ?? null;
   const value = m.pressure === null ? "The system gave no answer" : `The system ${old === null ? "says" : "said"}: ${PRESSURE_WORDS[m.pressure]}`;
   const detail = m.pressure === null || old !== null ? null : reading.admission === null ? "Go by this answer, not by the GB used." : "Loomwright goes by this answer, not by the GB used.";
   const about = [m.pressure === null ? "The system did not report its memory pressure level, its own measure of how tight memory is." : `Memory pressure is the system's own measure of how tight memory is. Now: ${m.pressure}.`];
-  if (compressed !== null) about.push(`${formatMb(compressed)} is compressed: packed smaller so that more fits.`);
-  if (available === null) return { value, detail, means: `The Mac has ${formatMb(m.total_mb)}. How much is in use was not reported.`, about, used_mb: null };
-  const used = Math.min(m.total_mb, Math.max(0, m.total_mb - available));
-  about.push(`${formatMb(available)} is free or inactive. Activity Monitor counts used memory in another way, so its figure can differ.`);
-  return { value, detail, means: USED_MEANS, about, used_mb: used };
+  if (use === null) return { value, detail, means: `The Mac has ${formatMb(m.total_mb)}. How much is in use was not reported.`, about, used_mb: null };
+  about.push(`Apps ${formatMb(use.app_mb)}, wired (locked by the system) ${formatMb(use.wired_mb)}, compressed ${formatMb(use.compressed_mb)}. Activity Monitor lists the same three parts under Memory Used.`);
+  about.push("Files kept in memory only for speed are not counted: the system drops them when it needs the room.");
+  return { value, detail, means: USED_MEANS, about, used_mb: Math.min(m.total_mb, Math.max(0, use.used_mb)) };
 }
 
 /** The swap card: how much memory the system moved to disk, and what that means. */

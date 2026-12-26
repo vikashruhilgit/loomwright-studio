@@ -1,7 +1,7 @@
 // Pure parsers for the kernel's own minimal reading (D70): `ps`, `lsof`, `df`, macOS `sysctl` and Linux
 // `/proc/meminfo`. Each takes the tool's text (printed under `LC_ALL=C TZ=UTC`) and returns plain values, so the tests
 // feed them fixtures and never reach the machine. A line a parser cannot read is skipped, never guessed at.
-import type { MemoryPressure } from "./types.js";
+import type { MemoryPressure, MemoryUse } from "./types.js";
 
 const MONTHS: Readonly<Record<string, number>> = { Jan: 0, Feb: 1, Mar: 2, Apr: 3, May: 4, Jun: 5, Jul: 6, Aug: 7, Sep: 8, Oct: 9, Nov: 10, Dec: 11 };
 
@@ -106,6 +106,33 @@ export function parseSwapUsage(text: string): { readonly used_mb: number | null;
 export function parsePressureLevel(text: string): MemoryPressure | null {
   const n = Number(text.trim());
   return n === 1 ? "normal" : n === 2 ? "warn" : n === 4 ? "critical" : null;
+}
+
+/**
+ * macOS `vm_stat`: the memory in use, as the three parts Activity Monitor lists under Memory Used. App memory is the
+ * anonymous pages that can't simply be dropped (anonymous minus purgeable), then wired, then what the compressor
+ * occupies. Files kept in memory only for speed are not counted. Null unless every part was read, never a partial sum.
+ */
+export function parseVmStat(text: string): MemoryUse | null {
+  const size = Number(/page size of (\d+) bytes/.exec(text)?.[1] ?? Number.NaN);
+  const pages = (label: string): number => Number(new RegExp(`^${label}:\\s+(\\d+)\\.?\\s*$`, "m").exec(text)?.[1] ?? Number.NaN);
+  const app = Math.max(0, pages("Anonymous pages") - pages("Pages purgeable"));
+  const wired = pages("Pages wired down");
+  const compressed = pages("Pages occupied by compressor");
+  const mb = (n: number): number => Math.round((n * size) / 1048576);
+  const used_mb = mb(app + wired + compressed);
+  return Number.isFinite(used_mb) && used_mb > 0 ? { used_mb, app_mb: mb(app), wired_mb: mb(wired), compressed_mb: mb(compressed) } : null;
+}
+
+/** macOS `top -l 1 -stats pid,mem`: each process's own memory (its footprint, compressed pages included) in MB. */
+export function parseTopMem(text: string): Map<number, number> {
+  const out = new Map<number, number>();
+  const rows = text.slice(Math.max(0, text.search(/^PID\s+MEM/m)));
+  for (const m of rows.matchAll(/^(\d+)\s+(\d+(?:\.\d+)?)([BKMGT])[+-]?\s*$/gm)) {
+    const unit = m[3] === "B" ? 1 / 1048576 : (UNIT_MB[m[3] as string] ?? 1);
+    out.set(Number(m[1]), Number(m[2]) * unit);
+  }
+  return out;
 }
 
 /** Linux `/proc/meminfo`: swap and available memory, in MB. */

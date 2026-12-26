@@ -1,7 +1,14 @@
 // The two dials' numbers (D227): the scale comes from the core count and Loomwright's own limits, never Studio's.
 import { describe, expect, it } from "vitest";
 import type { HealthReading } from "../../api/contract";
-import { angleOf, cpuGauge, memoryGauge, oldAge } from "./gauge-model";
+import { OLD_AFTER_S, angleOf, cpuGauge, memoryGauge, oldAge } from "./gauge-model";
+
+// The kernel's file is read from disk, as in `../approvals/kernel-mirror.test.ts`.
+interface NodeFs {
+  readFileSync(path: string, encoding: "utf8"): string;
+}
+const nodeFs = (globalThis as unknown as { process: { getBuiltinModule(id: "node:fs"): NodeFs } }).process.getBuiltinModule("node:fs");
+const here = (import.meta as unknown as { dirname: string }).dirname;
 
 const reading = (over: Partial<HealthReading>): HealthReading => ({ cpus: 12, load: { one: 5, five: 5, fifteen: 5 }, memory: { total_mb: 24576 }, admission: { state: "ok", reason: null, busy_at: 24, overloaded_at: 36 }, ...over }) as HealthReading;
 const load = (one: number) => ({ one, five: one, fifteen: one });
@@ -49,6 +56,10 @@ describe("the memory dial", () => {
 });
 
 describe("the needle and the age", () => {
+  it("counts as old exactly the kernel's own longest wait between readings", () => {
+    const kernel = /export const HEALTH_MAX_BACKOFF_MS = ([\d_]+);/.exec(nodeFs.readFileSync(`${here}/../../../../kernel/src/health/index.ts`, "utf8"));
+    expect(OLD_AFTER_S * 1000).toBe(Number(kernel?.[1]?.replaceAll("_", "")));
+  });
   it("stops at either end of the scale", () => {
     expect([-5, 0, 24, 48, 400].map((v) => angleOf(v, 48))).toEqual([-120, -120, 0, 120, 120]);
   });

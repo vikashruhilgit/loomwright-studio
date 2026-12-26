@@ -16,7 +16,7 @@ import { janitorHasStorage, liveLoomwrightVersions, readStorage } from "../src/h
 import type { LoomwrightAdapterStatus } from "../src/loomwright/active-install.js";
 import { parseLoomwrightMachine } from "../src/health/loomwright-sample.js";
 import { decideApproval, getApproval } from "../src/approvals/store.js";
-import { parseDf, parseLsofCwd, parseLstart, parseMeminfo, parsePressureLevel, parsePs, parseSwapUsage } from "../src/health/parse.js";
+import { parseDf, parseLsofCwd, parseLstart, parseMeminfo, parsePressureLevel, parsePs, parseSwapUsage, parseVmStat } from "../src/health/parse.js";
 import type { PsRow } from "../src/health/parse.js";
 import { Store } from "../src/store/store.js";
 
@@ -177,10 +177,23 @@ function deps(answers: Record<string, string | undefined>, files: readonly strin
   };
 }
 
+// `vm_stat` on the owner's Mac (24 GB), 2026-12-26, the lines the reading uses and two it must not.
+const VM_STAT = [
+  "Mach Virtual Memory Statistics: (page size of 16384 bytes)",
+  "Pages free:                                    68741.",
+  "Pages wired down:                             174279.",
+  "Pages purgeable:                                 413.",
+  "File-backed pages:                            194369.",
+  "Anonymous pages:                              451883.",
+  "Pages stored in compressor:                  1615464.",
+  "Pages occupied by compressor:                 665050.",
+].join("\n");
+
 const KERNEL_ANSWERS = {
   "/usr/sbin/sysctl -n vm.swapusage": "total = 4096.00M  used = 2867.20M  free = 1228.80M  (encrypted)",
   "/usr/sbin/sysctl -n kern.memorystatus_vm_pressure_level": "2",
   "/bin/df -kP": "Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/d5 1000000 900000 102400 90% /System/Volumes/Data\n/dev/d1 1000000 1000 102400 1% /\n/dev/d5 1000000 900000 102400 90% /System/Volumes/Data\n",
+  "/usr/bin/vm_stat": VM_STAT,
   "/bin/ps": PS_TEXT,
   "/usr/sbin/lsof": `p10\nfcwd\nn${CHECKOUT}/.claude/worktrees/leak\np30\nfcwd\nn/\n`,
 };
@@ -200,7 +213,7 @@ describe("readHealth", () => {
       load: { one: 44.1, five: 30, fifteen: 20 },
       cpus: 12,
       // macOS free memory is not available memory: the kernel's own reading reports no available or compressed figure.
-      memory: { total_mb: 24576, free_mb: 1024, available_mb: null, compressed_mb: null, pressure: "warn", swap_used_mb: 2867, swap_total_mb: 4096 },
+      memory: { total_mb: 24576, use: { used_mb: 20169, app_mb: 7054, wired_mb: 2723, compressed_mb: 10391 }, free_mb: 1024, available_mb: null, compressed_mb: null, pressure: "warn", swap_used_mb: 2867, swap_total_mb: 4096 },
       disks: [
         { mount: "/System/Volumes/Data", holds: ["home", "tmp"], free_mb: 100, total_mb: 977 },
         { mount: "/", holds: ["root"], free_mb: 100, total_mb: 977 },
@@ -231,20 +244,33 @@ describe("readHealth", () => {
     expect(r.processes_note).toMatch(/ps gave no process table/);
   });
 
+  it("reads the memory in use as apps, wired and compressed, and as null when any part is missing", () => {
+    const pages = 451883 - 413 + 174279 + 665050;
+    expect(parseVmStat(VM_STAT)).toEqual({ used_mb: Math.round((pages * 16384) / 1048576), app_mb: 7054, wired_mb: 2723, compressed_mb: 10391 });
+    for (const part of ["page size of 16384 bytes", "Pages wired down", "Pages purgeable", "Anonymous pages", "Pages occupied by compressor"]) expect(parseVmStat(VM_STAT.replace(part, "gone"))).toBeNull();
+    expect(parseVmStat("")).toBeNull();
+  });
+
+  it("reads the memory in use itself beside Loomwright's numbers", async () => {
+    const d = deps({ [`/bin/bash ${LW}/scripts/machine-health.sh --json`]: JSON.stringify(MACHINE), "/bin/ps": PS_TEXT, "/usr/bin/vm_stat": VM_STAT }, [`${LW}/scripts/machine-health.sh`]);
+    const r = await readHealth(ctx(), d);
+    expect(r).toMatchObject({ source: "loomwright", memory: { compressed_mb: 3000, use: { compressed_mb: 10391 } } });
+  });
+
   it("passes Loomwright 18.16.1's available and compressed memory through", async () => {
     // Loomwright 18.16.1's own output on the owner's machine, 2026-12-11 (`machine-health.sh --json`, `.memory`).
     const memory = { pressure: "ok", pressure_source: "macos-pressure-level:1", total_mb: 24576, free_mb: 336, available_mb: 8163, compressed_mb: 4201, swap_used_mb: 2656, swap_total_mb: 4096 };
     const d = deps({ [`/bin/bash ${LW}/scripts/machine-health.sh --json`]: JSON.stringify({ ...MACHINE, memory }), "/bin/ps": PS_TEXT }, [`${LW}/scripts/machine-health.sh`]);
     const r = await readHealth(ctx(), d);
     expect(r.source).toBe("loomwright");
-    expect(r.memory).toEqual({ total_mb: 24576, free_mb: 336, available_mb: 8163, compressed_mb: 4201, pressure: "normal", swap_used_mb: 2656, swap_total_mb: 4096 });
+    expect(r.memory).toEqual({ total_mb: 24576, use: null, free_mb: 336, available_mb: 8163, compressed_mb: 4201, pressure: "normal", swap_used_mb: 2656, swap_total_mb: 4096 });
   });
 
   it("on Linux the kernel's own reading takes available from MemAvailable and free from the OS", async () => {
     const d = deps({});
     const linux = { ...d, os: { ...d.os, platform: "linux" as const }, readText: (p: string) => (p === "/proc/meminfo" ? "MemTotal: 25165824 kB\nMemFree: 1048576 kB\nMemAvailable: 8388608 kB\nSwapTotal: 4194304 kB\nSwapFree: 2097152 kB\n" : undefined) };
     const r = await readHealth(ctx({ loomwright: { status: "absent", message: "none" } }), linux);
-    expect(r.memory).toEqual({ total_mb: 24576, free_mb: 1024, available_mb: 8192, compressed_mb: null, pressure: null, swap_used_mb: 2048, swap_total_mb: 4096 });
+    expect(r.memory).toEqual({ total_mb: 24576, use: null, free_mb: 1024, available_mb: 8192, compressed_mb: null, pressure: null, swap_used_mb: 2048, swap_total_mb: 4096 });
   });
 
   it("the Dock's summary reads no process table", async () => {
@@ -285,7 +311,7 @@ describe("readHealth", () => {
     const r = await readHealth(ctx(), d);
     expect(r).toMatchObject({ source: "loomwright", fallback_reason: null, loomwright: { machine_health: true, hold: true }, load: { one: 40.5, five: 33, fifteen: 21 }, memory: { pressure: "warn", swap_used_mb: 2800 }, admission: { state: "overloaded", busy_at: 24, overloaded_at: 36 } });
     // available_mb: null stays null, never guessed from free_mb; compressed_mb passes through.
-    expect(r.memory).toEqual({ total_mb: 24576, free_mb: 900, available_mb: null, compressed_mb: 3000, pressure: "warn", swap_used_mb: 2800, swap_total_mb: 4096 });
+    expect(r.memory).toEqual({ total_mb: 24576, use: null, free_mb: 900, available_mb: null, compressed_mb: 3000, pressure: "warn", swap_used_mb: 2800, swap_total_mb: 4096 });
     expect(r).toMatchObject({ disks: [{ mount: "/", holds: ["home", "tmp"], free_mb: 42000, total_mb: 470000 }] });
     expect(r.processes.map((p) => [p.pid, p.owner.kind, p.kill.offered])).toEqual([
       [10, "checkout", true],

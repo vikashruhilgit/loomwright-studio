@@ -71,7 +71,7 @@ const dialText = (dial: HTMLElement): (string | null)[] => [...dial.querySelecto
 
 const needle = (testId: string): string => (screen.getByTestId(testId).querySelector(".health-gauge-needle") as SVGGElement).style.transform;
 
-const NORMAL_MEMORY = { total_mb: 24576, free_mb: 336, available_mb: 8163, compressed_mb: 4201, pressure: "normal" as const, swap_used_mb: 0, swap_total_mb: 0 };
+const NORMAL_MEMORY = { total_mb: 24576, use: { used_mb: 16413, app_mb: 9400, wired_mb: 2812, compressed_mb: 4201 }, free_mb: 336, available_mb: 8163, compressed_mb: 4201, pressure: "normal" as const, swap_used_mb: 0, swap_total_mb: 0 };
 
 describe("System health", () => {
   it("the CPU dial shows the measured load on a scale with Loomwright's limits, and turns only when the load changes", async () => {
@@ -166,14 +166,14 @@ describe("System health", () => {
 
   it("the Memory card's dial shows the GB used of the GB installed, and the system's answer in words decides", async () => {
     const fake = fakeBridge();
-    // Loomwright 18.16.1's memory block on the owner's machine, 2026-12-11.
-    const health = { ...READING, memory: { total_mb: 24576, free_mb: 336, available_mb: 8163, compressed_mb: 4201, pressure: "normal" as const, swap_used_mb: 2656, swap_total_mb: 4096 } };
+    // Loomwright 18.16.1's memory block on the owner's machine, 2026-12-11, with the kernel's own read of the memory in use.
+    const health = { ...READING, memory: { total_mb: 24576, use: { used_mb: 16413, app_mb: 9400, wired_mb: 2812, compressed_mb: 4201 }, free_mb: 336, available_mb: 8163, compressed_mb: 4201, pressure: "normal" as const, swap_used_mb: 2656, swap_total_mb: 4096 } };
     fake.route("GET /health", () => ok({ health }));
     render(<HealthScreen api={fake.bridge} />);
     await settle();
     const card = screen.getByTestId(IDS.memory);
-    expect(cardWords(IDS.memory)).toEqual(["Memory", "The system says: fine", "Loomwright goes by this answer, not by the GB used.", "Used is all memory that isn't free or inactive."]);
-    expect(aboutOf(IDS.memoryAbout).textContent).toBe("Memory pressure is the system's own measure of how tight memory is. Now: normal.4.1 GB is compressed: packed smaller so that more fits.8 GB is free or inactive. Activity Monitor counts used memory in another way, so its figure can differ.");
+    expect(cardWords(IDS.memory)).toEqual(["Memory", "The system says: fine", "Loomwright goes by this answer, not by the GB used.", "Used is apps, plus memory the system locked, plus compressed memory."]);
+    expect(aboutOf(IDS.memoryAbout).textContent).toBe("Memory pressure is the system's own measure of how tight memory is. Now: normal.Apps 9.2 GB, wired (locked by the system) 2.7 GB, compressed 4.1 GB. Activity Monitor lists the same three parts under Memory Used.Files kept in memory only for speed are not counted: the system drops them when it needs the room.");
     const dial = screen.getByTestId(IDS.memoryGauge);
     expect(dial.getAttribute("role")).toBe("meter");
     expect(dial.getAttribute("aria-valuemax")).toBe("24");
@@ -192,7 +192,7 @@ describe("System health", () => {
     expect(screen.getByTestId(IDS.source).textContent).toContain("The kernel's own reading: Loomwright 18.13.1 has no machine-health.sh.");
     expect(cardWords(IDS.load)).toEqual(["CPU", "Overloaded: Loomwright is holding new lanes", "About 32 tasks are waiting. Rising in the last few minutes."]);
     expect(screen.getByTestId(IDS.memory).textContent).toContain("The Mac has 24 GB.");
-    // This reading has no available figure: no number and no needle (free memory is not available memory).
+    // This reading has no figure for the memory in use: no number and no needle (it is never guessed from free memory).
     expect(screen.getByTestId(IDS.memory).textContent).toContain("How much is in use was not reported.");
     expect(screen.getByTestId(IDS.memoryGauge).getAttribute("aria-label")).toBe("Memory: no reading");
     expect(screen.getByTestId(IDS.memoryGauge).querySelector(".health-gauge-needle, .health-gauge-number")).toBeNull();

@@ -133,12 +133,12 @@ const STORAGE: HealthStorageResponse = {
   },
 };
 
-// Loomwright 18.16.1's machine-health.sh memory block, as it read on the owner's machine on 2026-12-11.
+// Loomwright 18.16.1's machine-health.sh memory block, as it read on the owner's machine on 2026-12-11, with the kernel's own read of the memory in use.
 const LW_MEMORY_READING: HealthReading = {
   ...READING,
   source: "loomwright",
   loomwright: { ...READING.loomwright, version: "18.16.1", machine_health: true },
-  memory: { total_mb: 24576, free_mb: 336, available_mb: 8163, compressed_mb: 4201, pressure: "warn", swap_used_mb: 2656, swap_total_mb: 4096 },
+  memory: { total_mb: 24576, use: { used_mb: 16413, app_mb: 9400, wired_mb: 2812, compressed_mb: 4201 }, free_mb: 336, available_mb: 8163, compressed_mb: 4201, pressure: "warn", swap_used_mb: 2656, swap_total_mb: 4096 },
 };
 
 async function open(withActions = false, reading: HealthReading = READING, freshness?: unknown): Promise<Page> {
@@ -184,7 +184,7 @@ test("System health: the Dock's first icon says the machine's numbers and opens 
   await expect(page.getByTestId("health-screen")).toBeVisible();
   await expect(page.getByTestId("health-load")).toContainText("Overloaded: Loomwright is holding new lanes");
   await expect(page.getByTestId("health-memory")).toContainText("The system says: getting tight");
-  // The kernel's own macOS reading has no available figure: used is not reported, never guessed from free memory.
+  // This reading has no figure for the memory in use: it is not reported, never guessed from free memory.
   await expect(page.getByTestId("health-memory")).toContainText("How much is in use was not reported.");
   await expect(page.getByRole("img", { name: "Memory: no reading" })).toBeVisible();
   await expect(page.getByTestId("health-admission")).toContainText("Loomwright is holding new lanes: overloaded");
@@ -229,7 +229,7 @@ test("System health's actions: Kill… asks for an approval card, Optimise measu
   await screenshots(page, "actions", testInfo);
 });
 
-test("System health's Memory card: used of total from Loomwright's available figure, on a dial without coloured zones", async ({}, testInfo) => {
+test("System health's Memory card: used of total from the kernel's own read, on a dial without coloured zones", async ({}, testInfo) => {
   const page = await open(false, LW_MEMORY_READING);
   await page.getByRole("button", { name: "System health" }).click();
   const card = page.getByTestId("health-memory");
@@ -261,8 +261,8 @@ test("System health's Memory card from a live reading", async ({}, testInfo) => 
   const page = await open(false, live);
   await page.getByRole("button", { name: "System health" }).click();
   const card = page.getByTestId("health-memory");
-  const available = live.memory.available_mb;
-  if (typeof available === "number") await expect(page.getByRole("meter", { name: "Memory", exact: true })).toHaveAttribute("aria-valuenow", String((live.memory.total_mb - available) / 1024));
+  const use = live.memory.use ?? null;
+  if (use !== null) await expect(page.getByRole("meter", { name: "Memory", exact: true })).toHaveAttribute("aria-valuenow", String(use.used_mb / 1024));
   else await expect(card).toContainText("How much is in use was not reported.");
   const dir = process.env.HEALTH_SHOTS;
   for (const theme of THEMES) {
@@ -336,7 +336,7 @@ for (const cpu of CPU_STATES) {
 
 // D227: the two dials in every state, wide and narrow, light and dark. The numbers are the approved mockup's.
 const GB = 1024;
-const memoryOf = (usedGb: number, pressure: "normal" | "warn") => ({ total_mb: 24 * GB, free_mb: 336, available_mb: Math.round((24 - usedGb) * GB), compressed_mb: 4201, pressure, swap_used_mb: 0, swap_total_mb: 0 });
+const memoryOf = (usedGb: number, pressure: "normal" | "warn") => ({ total_mb: 24 * GB, use: { used_mb: Math.round(usedGb * GB), app_mb: Math.round(usedGb * GB) - 7013, wired_mb: 2812, compressed_mb: 4201 }, free_mb: 336, available_mb: Math.round((24 - usedGb) * GB), compressed_mb: 4201, pressure, swap_used_mb: 0, swap_total_mb: 0 });
 const FRESH = { age_s: 0, refreshing: false, note: null };
 const LIMITS = { reason: null, busy_at: 24, overloaded_at: 36 };
 const DIALS = [
@@ -344,7 +344,7 @@ const DIALS = [
   { name: "busy", over: { load: { one: 27.4, five: 19.8, fifteen: 14.1 }, memory: memoryOf(20.9, "normal"), admission: { ...LIMITS, state: "busy" } }, freshness: FRESH, cpu: "27.4 tasks for 12 cores. Busy: things will feel slower", memory: "20.9 GB of 24 GB used. The system says: fine" },
   { name: "overloaded", over: { load: { one: 120.2, five: 60, fifteen: 31 }, memory: memoryOf(22.6, "warn"), admission: { ...LIMITS, state: "overloaded" } }, freshness: FRESH, cpu: "120 tasks for 12 cores. Overloaded: Loomwright is holding new lanes", memory: "22.6 GB of 24 GB used. The system says: getting tight" },
   { name: "old", over: { load: { one: 27.4, five: 19.8, fifteen: 14.1 }, memory: memoryOf(20.9, "normal"), admission: { ...LIMITS, state: "busy" } }, freshness: { age_s: 240, refreshing: false, note: "machine-health.sh timed out." }, cpu: "Read 4 min ago. 27.4 tasks for 12 cores. Was busy 4 min ago", memory: "Read 4 min ago. 20.9 GB of 24 GB used. The system said: fine" },
-  { name: "missing", over: { load: null, memory: { ...memoryOf(0, "normal"), available_mb: null, compressed_mb: null, pressure: null }, admission: { ...LIMITS, state: "unknown" } }, freshness: FRESH, cpu: null, memory: null },
+  { name: "missing", over: { load: null, memory: { ...memoryOf(0, "normal"), use: null, available_mb: null, compressed_mb: null, pressure: null }, admission: { ...LIMITS, state: "unknown" } }, freshness: FRESH, cpu: null, memory: null },
 ] as const;
 
 for (const dial of DIALS) {

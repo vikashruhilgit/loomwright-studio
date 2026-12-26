@@ -3710,6 +3710,8 @@ export interface HealthReading {
   readonly cpus: number;
   readonly memory: {
     readonly total_mb: number;
+    /** The memory in use, from the kernel's own read: apps + wired + compressed. Null when not read. Absent from a kernel older than this field. */
+    readonly use?: { readonly used_mb: number; readonly app_mb: number; readonly wired_mb: number; readonly compressed_mb: number } | null;
     readonly free_mb: number | null;
     /** What the OS can hand out without swapping; null when not reported. Absent from a kernel older than this field. */
     readonly available_mb?: number | null;
