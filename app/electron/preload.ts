@@ -14,6 +14,9 @@ import type {
   KernelConnectionState,
   KernelLogReveal,
   StudioBridge,
+  VoicePatch,
+  VoicePlayed,
+  VoiceSettings,
 } from "../src/api/contract";
 import { CHANNELS } from "./channels";
 
@@ -48,6 +51,13 @@ const api: StudioBridge = {
     set: (patch: AppPreferencesPatch) => ipcRenderer.invoke(CHANNELS.prefsSet, patch) as Promise<AppPreferences>,
     // No argument: the main process opens its own data dir, never a path from here.
     revealDataDir: () => ipcRenderer.invoke(CHANNELS.revealDataDir) as Promise<boolean>,
+  },
+  voice: {
+    get: () => ipcRenderer.invoke(CHANNELS.voiceGet) as Promise<VoiceSettings>,
+    set: (patch: VoicePatch) => ipcRenderer.invoke(CHANNELS.voiceSet, patch) as Promise<VoiceSettings>,
+    // No argument: the main process speaks its own fixed sample, never words from here.
+    play: () => ipcRenderer.invoke(CHANNELS.voicePlay) as Promise<VoicePlayed>,
+    stop: () => ipcRenderer.invoke(CHANNELS.voiceStop) as Promise<void>,
   },
 };
 

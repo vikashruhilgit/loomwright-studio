@@ -236,6 +236,10 @@ describe("the main window", () => {
       "studio:request",
       "studio:reveal-data-dir",
       "studio:reveal-kernel-log",
+      "studio:voice:get",
+      "studio:voice:play",
+      "studio:voice:set",
+      "studio:voice:stop",
     ]);
     const handler = electron.handlers.get("studio:request");
     await expect(Promise.resolve(handler?.({ sender: {} }, { method: "GET", path: "/status" }))).rejects.toThrow("refused");
@@ -462,6 +466,7 @@ describe("the preferences channels", () => {
       await expect(call("studio:prefs:get", { sender })).rejects.toThrow("refused");
       await expect(call("studio:prefs:set", { sender }, { theme: "light", launchAtLogin: true })).rejects.toThrow("refused");
       await expect(call("studio:reveal-data-dir", { sender })).rejects.toThrow("refused");
+      for (const channel of ["get", "set", "play", "stop"]) await expect(call(`studio:voice:${channel}`, { sender }, { wordsPerMinute: 300 })).rejects.toThrow("refused");
     }
     expect(electron.os.loginSets).toEqual([]);
     expect(electron.os.opened).toEqual([]);
