@@ -509,7 +509,7 @@ The sign-in and the email tools (D214) are tested only against the fake server. 
 
 - [ ] Google's page adds `gmail.send` for the owner's own key, and the connection keeps reading and drafting.
 - [ ] An email to yourself is sent on one yes, and is in Sent once.
-- [ ] An email to someone else brings Gmail's own question, in the shape its guide shows; the owner's answer sends it. The guide was read on 2026-12-25; no real answer has been seen.
+- [ ] An email to someone else brings Gmail's own question, in the shape its guide shows; the owner's answer sends it. The guide was read on 2026-12-26; no real answer has been seen.
 - [ ] After a send the draft is gone, so asking to send it again is refused.
 - [ ] Google says its server keeps no `initialize` sessions, while Studio's search, read and draft calls start one through the MCP SDK (1.31.0). If those calls fail in the first check, move them to `callMcpToolAsking`'s protocol.
 
