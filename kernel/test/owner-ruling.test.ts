@@ -1,4 +1,4 @@
-// D223: a run's question that asks for the owner's ruling is the owner's, whatever the Manager would pick, and the record
+// D224: a run's question that asks for the owner's ruling is the owner's, whatever the Manager would pick, and the record
 // of an answer never says a person gave one the Manager gave.
 //
 // Live case (run automate-2026-12-17-202218, read with `sqlite3 -readonly` from studio.db on 2026-12-26): card #380 (lane
