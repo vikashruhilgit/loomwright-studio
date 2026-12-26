@@ -17,7 +17,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { APPROVAL_HELD_EVENT, cardHold } from "../src/approvals/hold.js";
+import { APPROVAL_HELD_EVENT, cardHold, liftApprovalHold } from "../src/approvals/hold.js";
 import { getApproval, requestApproval } from "../src/approvals/store.js";
 import { answerLaneQuestion, answerRunQuestion, parseCatalog, setQuestionSettings } from "../src/automate/question-routing.js";
 import type { CatalogRead } from "../src/automate/question-routing.js";
@@ -183,6 +183,10 @@ describe("replay of card #191 on the lane path (lane L17, auto mode)", () => {
     laneCard = store.prepare("SELECT id FROM approvals WHERE requesting_session IS NULL AND status = 'pending'").pluck().get() as number;
     expect(laneCard).toBeGreaterThan(0);
     expect((JSON.parse(getApproval(store, laneCard)!.payload_json) as Record<string, unknown>)[INTRODUCED_FIELD]).toEqual(FACT_191);
+    // D224: the card asks for the owner's ruling, so it is held from the start. The owner hands it to the Manager here:
+    // D105's own checks still bind the answer.
+    expect(cardHold(store, laneCard)).toBe(laneCard);
+    liftApprovalHold(store, { id: laneCard }, T1);
   });
 
   it("session 598's answer, Fix none, is not applied: no lane-answer runs and the card is held for the owner", async () => {
@@ -191,7 +195,7 @@ describe("replay of card #191 on the lane path (lane L17, auto mode)", () => {
     expect(calls.some((c) => c[0] === "lane-answer")).toBe(false);
     expect(cardHold(store, laneCard)).toBe(laneCard);
     expect(getApproval(store, laneCard)).toMatchObject({ status: "pending" });
-    expect(events(APPROVAL_HELD_EVENT)).toEqual([expect.objectContaining({ id: laneCard, by: "kernel", rule: DISMISS_FLAGGED, kind: "AUT-DISMISS", option: "Fix none (follow-up all)", lane: "L17" })]);
+    expect(events(APPROVAL_HELD_EVENT).slice(1)).toEqual([expect.objectContaining({ id: laneCard, by: "kernel", rule: DISMISS_FLAGGED, kind: "AUT-DISMISS", option: "Fix none (follow-up all)", lane: "L17" })]);
     expect(events("run_question_escalated")).toEqual([
       expect.objectContaining({ lane: "L17", ground: DISMISS_FLAGGED, proposed_answer: "Fix none (follow-up all)", reason: REASON, flagged_findings: [{ finding: 3, why: ["needs_ruling"] }, { finding: 4, why: ["needs_ruling"] }] }),
     ]);
@@ -209,7 +213,7 @@ describe("replay of card #191 on the lane path (lane L17, auto mode)", () => {
     expect(events("run_question_escalated")[0]).toMatchObject({ flagged_findings: [{ finding: 4, why: ["needs_ruling"] }] });
   });
 
-  it("Fix all is applied as before", async () => {
+  it("Fix all is applied once the owner handed the card over", async () => {
     expect(await answerLaneQuestion(store, manager(), { ...lane, answer: "Fix all listed on this PR", citations: cite() }, CATALOG, deps())).toMatchObject({ ok: true, answered: "lane" });
     expect(calls.some((c) => c[0] === "lane-answer")).toBe(true);
   });
