@@ -611,6 +611,8 @@ export type AdmissionRefusalReason =
   | "discard_running"
   /** D93: the owner's Loomwright update hold is on, and this session would start in a saved workspace or is a Manager wake (`loomwright/update-hold.ts`). */
   | "update_hold"
+  /** D223: a Manager wake while the Mac is in a short background wake (`health/mac-state.ts`). */
+  | "mac_short_wake"
   /** 28m: the launch's playbook is a draft waiting for the owner's review; the enable wakes it (`playbooks/store.ts`). */
   | "playbook_draft"
   /** lq1 (D55): the run launch waits in the kernel's run queue (its checkout busy, or not its turn); `automate/run-queue.ts`. */

@@ -91,6 +91,7 @@ import { readAgentSettings } from "../agents/settings.js";
 import type { AgentSettingsRefusal } from "../agents/settings.js";
 import { AUTOMATE_RUN_KEY, handleAutomateRun } from "../automate/launch.js";
 import { managerReadScope, managesAProject } from "../automate/manager-reads.js";
+import { macStateLine } from "../health/mac-state.js";
 import { isManagerWakeRef, staleManagerWake } from "../automate/stale-run-wake.js";
 import { ADVISE_MODEL, adviseCardOf, advisePolicyTools } from "../automate/card-advice.js";
 import type { LoomwrightAdapterStatus } from "../loomwright/active-install.js";
@@ -141,6 +142,8 @@ export interface BrainHandlerDeps {
    * manager has it), or "isn't available" when there is no such function.
    */
   readonly loomwright?: (sessions: EventSessions | undefined, dataDir: string) => LoomwrightSummary;
+  /** D222: the Mac's real state, for a Manager wake. Defaults to the Mac's own reading. */
+  readonly macState?: (store: Store, now: Date) => string;
 }
 
 /** The session manager as the kernel passes it: `EventSessions`, and the adapter status `GET /status` reports. */
@@ -375,6 +378,7 @@ export function brainMessageHandler(deps: BrainHandlerDeps = {}): EventHandler {
   const now = deps.now ?? (() => new Date());
   const timeZone = deps.timeZone ?? (() => Intl.DateTimeFormat().resolvedOptions().timeZone);
   const loomwright = deps.loomwright ?? defaultLoomwright;
+  const macState = deps.macState ?? ((store: Store, at: Date) => macStateLine(store, at));
 
   return async (ctx: EventContext): Promise<void> => {
     // A playbook's message: its run (no `brain_messages` row).
@@ -489,16 +493,18 @@ export function brainMessageHandler(deps: BrainHandlerDeps = {}): EventHandler {
     // What the owner had open when they wrote (D216), read from the row's own queued payload, so a replay keeps it.
     const place = messagePlaceOf(store, row);
     const placeOf = place === null ? {} : { place: placeSection(store, place) };
+    // D78: a Manager wake is admitted beside the Manager's own run sessions (its coordinator), not queued behind them.
+    const managerWake = isManagerWakeRef(event.sourceRef);
+    // D222: read now, not when the wake was queued: it may have waited for hours.
+    const wording = managerWake ? `${row.text}\n${macState(store, now())}` : row.text;
     const contextOf = (extra: Pick<ContextInput, "history" | "resumed">): string =>
-      buildContext({ dataDir, agent, source: row.source, text: row.text, loomwright: loomwright(sessions, dataDir), now: now(), timeZone: timeZone(), ...guideOf, studio, ...placeOf, ...extra });
+      buildContext({ dataDir, agent, source: row.source, text: wording, loomwright: loomwright(sessions, dataDir), now: now(), timeZone: timeZone(), ...guideOf, studio, ...placeOf, ...extra });
     const refs = plan === undefined || plan.references.length === 0 ? {} : { history: plan.references };
     const continuing = plan !== undefined && plan.replay !== undefined;
     const prompt = continuing ? "" : contextOf(refs);
 
     // d. Start (or resume) the session: the step's first effect, so an admission refusal leaves nothing to repeat.
     const { model, effort, permissionMode } = session;
-    // D78: a Manager wake is admitted beside the Manager's own run sessions (its coordinator), not queued behind them.
-    const managerWake = isManagerWakeRef(event.sourceRef);
     const beside = managerWake ? { besideRuns: true as const } : {};
     // D160: why this session starts, from the kernel-written queue ref and the row's source.
     const startReason = brainStartReason({ sourceRef: event.sourceRef, source: row.source, managerWake, agent });
