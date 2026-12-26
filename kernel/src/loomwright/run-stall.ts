@@ -50,6 +50,7 @@ import { RUN_LOGIN_BLOCK, runLoginHold } from "../sessions/run-login.js";
 import { STEP_LOOP_BLOCK, stepLoopHold } from "../sessions/step-loop.js";
 import { hasEnded } from "../sessions/types.js";
 import { WAKE_CAME_OUTCOME, withdrawKernelCard } from "../sessions/kernel-cards.js";
+import { asleepMsBetween } from "../loop/system-wake.js";
 import type { Store } from "../store/store.js";
 import { LANE_WORKING_STATES, endReason, queuedLaunchOf } from "./coordinator-wake.js";
 import { LANE_OWNER_STOPPED_STATE } from "./lane-owner-stop.js";
@@ -384,9 +385,11 @@ export function watchRunStall(store: Store, run: LaneRunRow, doc: WakeDoc, deps:
     const last = cards[cards.length - 1];
     if (last !== undefined && last.outcome === null) return undefined;
     const since = Date.parse(last?.at ?? stall.at);
-    const quietMs = now.getTime() - since;
+    // Time asleep is not time without progress, as in the lane watchdog.
+    const awakeSince = (from: number): number => now.getTime() - from - asleepMsBetween(store, from, now.getTime());
+    const quietMs = awakeSince(since);
     if (!(quietMs >= setting.after_minutes * 60_000)) return undefined;
-    const minutes = Math.floor((now.getTime() - Date.parse(stall.at)) / 60_000);
+    const minutes = Math.floor(awakeSince(Date.parse(stall.at)) / 60_000);
     const message = lastCoordinatorMessage(store, run);
     const display = displayOf(run, doc, minutes, setting.after_minutes, message);
     const card = requestApproval(

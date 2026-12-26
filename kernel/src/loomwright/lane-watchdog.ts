@@ -51,6 +51,7 @@ import { LANE_WATCHDOG_CARD_SOURCE, requestApproval } from "../approvals/store.j
 import { latestRunSessionOf } from "../automate/run-sessions.js";
 import { appendEvent } from "../loop/internal.js";
 import { recordNotification } from "../notifications/record.js";
+import { asleepMsBetween } from "../loop/system-wake.js";
 import type { Store } from "../store/store.js";
 import { writeFileAtomic } from "../tools/handoff.js";
 import { runLoginHold } from "../sessions/run-login.js";
@@ -377,7 +378,9 @@ export function watchLanes(store: Store, run: LaneRunRow, doc: WakeDoc, deps: Pi
     for (const [key, wait] of openWaits(store, run.id)) {
       const { lane, state } = partsOfKey(key);
       if (pendingCardOf(store, run, lane) !== undefined || comingFor(store, run) !== undefined) continue;
-      const quietMs = now.getTime() - lastActivityOf(store, run, lane, wait);
+      // Time asleep is not time without progress: nothing could act on the lane while the Mac slept.
+      const since = lastActivityOf(store, run, lane, wait);
+      const quietMs = now.getTime() - since - asleepMsBetween(store, since, now.getTime());
       if (!(quietMs >= setting.after_minutes * 60_000)) continue;
       const taken = stepsOf(store, run.id, wait.id).map((s) => s.step);
       // A no on this wait's card: the owner left it; nothing more is asked for it.

@@ -20,8 +20,12 @@
 // Fail-safe on both sides: the kernel arms only after a first beat (an app that never runs, or an older one that does
 // not beat, is never reported), and one episode raises one notification. A tick that comes late (the kernel itself
 // was stalled) is not judged, but only one in a row: beats sent during the stall are read before the next tick, and a
-// kernel that stays slow still notices a hang. The clock is monotonic, so a wall-clock step never fires it; on macOS
-// it does not advance while the machine sleeps, so a sleep is not a silence either.
+// kernel that stays slow still notices a hang. The clock is monotonic, so a wall-clock step never fires it. It does run on
+// while the machine sleeps, so a sleep looks like a silence, and an app that just woke needs time for its first beat.
+// (Live, 2026-12-25: the kernel told the owner "has not answered for 941 s" at 22:43:20Z, 12 s after a wake; the app beat
+// at 22:43:23Z. The same at 22:25Z.) So a tick later than the window starts the silence again from that tick, with
+// `APP_WAKE_GRACE_MS` in place of the window. A short background wake is shorter than that, so it can't raise the alert;
+// an app still silent a minute after a real wake does.
 // A heartbeat is never an owner act: `countsAsOwnerSeen` leaves this route out (D51's seen hook).
 //
 // Mechanism only (invariant 1): it reports a fact and does nothing to the app (invariant 2: the owner quits it).
@@ -38,6 +42,8 @@ export const APP_HEARTBEAT_PATH = "/app/heartbeat";
 export const APP_HEARTBEAT_MS = 3_000;
 /** A silence longer than this, with the app's pid alive, is a hang. */
 export const APP_HANG_AFTER_MS = 10_000;
+/** The window after a stretch in which the kernel itself did not run (a sleep). Longer than a short background wake (45 s seen). */
+export const APP_WAKE_GRACE_MS = 60_000;
 
 export const APP_UNRESPONSIVE_EVENT = "app_unresponsive";
 export const APP_RESPONSIVE_EVENT = "app_responsive";
@@ -71,7 +77,7 @@ export function createAppWatch(deps: AppWatchDeps = {}): { readonly routes: read
   const isAlive = deps.isAlive ?? pidAlive;
   const hangAfterMs = deps.hangAfterMs ?? APP_HANG_AFTER_MS;
   /** The latest beat: armed. */
-  let beat: { readonly pid: number; at: number } | undefined;
+  let beat: { readonly pid: number; at: number; window: number } | undefined;
   /** The current episode, when the app is silent past the window. */
   let hungSince: number | undefined;
   let lastTick: number | undefined;
@@ -94,7 +100,7 @@ export function createAppWatch(deps: AppWatchDeps = {}): { readonly routes: read
       appendEvent(req.store, APP_RESPONSIVE_EVENT, NO_REF, { pid: beat.pid, silent_s: silentSeconds(t) }, req.now().toISOString());
     }
     hungSince = undefined;
-    beat = body.closing === true ? undefined : { pid: body.pid, at: t };
+    beat = body.closing === true ? undefined : { pid: body.pid, at: t, window: hangAfterMs };
     return { status: 200, body: { ok: true } };
   };
 
@@ -107,13 +113,22 @@ export function createAppWatch(deps: AppWatchDeps = {}): { readonly routes: read
     // socket (the timer can run before the poll phase reads them). Skip judging this one tick, without moving the
     // window: by the next tick the loop has read them. Only one tick in a row is skipped, so a kernel whose ticks
     // stay late (5-10 s blocks under load, OPEN_QUESTIONS) still judges every other tick and a hang still fires.
+    const gap = previous === undefined ? 0 : t - previous;
+    if (gap > hangAfterMs && hungSince === undefined) {
+      // The kernel did not run for longer than the window: a sleep, or a very long block. A long one starts the wake grace;
+      // a further one under the grace only takes itself out, less one window, so a kernel that keeps blocking still judges.
+      if (gap >= APP_WAKE_GRACE_MS || beat.window === hangAfterMs) {
+        beat.at = t;
+        beat.window = Math.max(hangAfterMs, APP_WAKE_GRACE_MS);
+      } else beat.at += gap - hangAfterMs;
+    }
     const late = previous !== undefined && t - previous > hangAfterMs / 2;
     if (late && !forgaveLast) {
       forgaveLast = true;
       return;
     }
     forgaveLast = false;
-    if (t - beat.at <= hangAfterMs) return;
+    if (t - beat.at <= beat.window) return;
     const at = ctx.now().toISOString();
     if (!isAlive(beat.pid)) {
       appendEvent(ctx.store, APP_EXITED_EVENT, NO_REF, { pid: beat.pid, silent_s: silentSeconds(t), was_unresponsive: hungSince !== undefined }, at);

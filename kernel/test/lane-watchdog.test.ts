@@ -29,6 +29,7 @@ import { openLaneRuns } from "../src/loomwright/lane-watch.js";
 import type { LaneRunRow } from "../src/loomwright/lane-watch.js";
 import type { ScriptRun } from "../src/loomwright/lanes.js";
 import { enqueueEvent } from "../src/loop/index.js";
+import { detectSystemWake } from "../src/loop/system-wake.js";
 import { Store } from "../src/store/index.js";
 import { makeCheckout } from "./fixtures/loomwright-run-files/harness.js";
 
@@ -145,6 +146,21 @@ describe("a waiting lane nobody acts on gets a wake or a card within one period"
     expect(watchLanes(store, run, doc(lanes), deps(at(20)))).toEqual([expect.objectContaining({ key: "state L10 stalled", step: "wake" })]);
     expect(queuedRuns(store)).toHaveLength(1);
     expect(watchLanes(store, run, doc(lanes), deps(at(60)))).toEqual([]);
+  });
+
+  it("time asleep is not time stuck: a lane that waited 5 minutes, then 7 hours of sleep, is left its other 15 awake minutes", () => {
+    const run = coordinator();
+    spent(run, [["L10", "stalled"]]);
+    const lanes = [["L10", "stalled"]] as const;
+    watchLanes(store, run, doc(lanes), deps(T0));
+    let asleep = 0;
+    const readers = { asleepSinceBoot: () => asleep };
+    detectSystemWake(store, at(5), readers);
+    asleep = 420 * 60_000;
+    expect(detectSystemWake(store, at(425), readers)).toMatchObject({ kind: "sleep" });
+    expect(watchLanes(store, run, doc(lanes), deps(at(425)))).toEqual([]);
+    expect(watchLanes(store, run, doc(lanes), deps(at(439)))).toEqual([]);
+    expect(watchLanes(store, run, doc(lanes), deps(at(440)))).toEqual([expect.objectContaining({ step: "wake", why: "nothing acted on L10 (stalled) for 20 min" })]);
   });
 
   it("an answer Loomwright keeps: the question's card held the watchdog off while it asked; once settled (D190) a long wait gets a wake", () => {

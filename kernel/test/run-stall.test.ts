@@ -31,6 +31,7 @@ import {
   watchRunStall,
 } from "../src/loomwright/run-stall.js";
 import { enqueueEvent } from "../src/loop/index.js";
+import { detectSystemWake } from "../src/loop/system-wake.js";
 import { Store } from "../src/store/index.js";
 import { makeCheckout, writeRunLock } from "./fixtures/loomwright-run-files/harness.js";
 
@@ -161,6 +162,19 @@ describe("today's state: lanes awaiting_merge, coordinator ended, no card pendin
     await wakeCoordinators(store, deps(at(90), { run: status }));
     expect(pendingCards()).toHaveLength(1);
     expect(queuedRuns(store)).toEqual([]);
+  });
+
+  it("time asleep is not time standing still: no card at the wake, and the card counts awake minutes", () => {
+    const run = coordinator();
+    watchRunStall(store, run, doc(), deps(T0));
+    let asleep = 0;
+    const readers = { asleepSinceBoot: () => asleep };
+    detectSystemWake(store, at(5), readers);
+    asleep = 420 * 60_000;
+    detectSystemWake(store, at(425), readers);
+    expect(watchRunStall(store, run, doc(), deps(at(425)))).toBeUndefined();
+    expect(watchRunStall(store, run, doc(), deps(at(440)))).toMatchObject({ step: "card" });
+    expect(pendingCards()[0]?.payload).toMatchObject({ quiet_minutes: 20 });
   });
 
   it("quotes whichever coordinator spoke last: the kernel's own session when it ended after the resumer's line", () => {
