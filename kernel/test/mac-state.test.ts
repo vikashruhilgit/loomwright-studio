@@ -10,7 +10,7 @@ import { createAgent } from "../src/agents/charter-files.js";
 import { requestApproval } from "../src/approvals/store.js";
 import { brainMessageHandler, getBrainMessageByQueueId } from "../src/brain/index.js";
 import { Budget } from "../src/budget/index.js";
-import { SHORT_WAKE_MS, fullyAwake, macStateLine, shortWakeRefusal } from "../src/health/mac-state.js";
+import { SHORT_WAKE_MS, macStateLine, shortWakeRefusal } from "../src/health/mac-state.js";
 import type { PowerReading } from "../src/health/power.js";
 import { admissionFor, agentLimitsFor, startHold } from "../src/kernel.js";
 import { appendEvent } from "../src/loop/internal.js";
@@ -32,7 +32,8 @@ let store: Store;
 let clock: Date;
 let power: PowerReading | undefined;
 let asleep: number | undefined;
-const readers = { power: () => power, asleepSinceBoot: () => asleep };
+let wokeAt: string | undefined;
+const readers = { power: () => power, asleepSinceBoot: () => asleep, wokeAt: () => wokeAt };
 const later = (ms: number): void => {
   clock = new Date(clock.getTime() + ms);
 };
@@ -43,6 +44,7 @@ beforeEach(() => {
   clock = T0;
   power = SHORT_WAKE;
   asleep = 0;
+  wokeAt = undefined;
 });
 afterEach(() => {
   if (store.isOpen) store.close();
@@ -109,7 +111,13 @@ describe("a queued Manager wake and the Mac's short background wakes", () => {
     return enqueueEvent(store, { kind: "message", payload: { agent: MANAGER, text: "Lane L37 has a question." }, sourceRef: `lw-manager-question:${card}` }, clock).id;
   }
 
-  it("the live case: nothing starts in the 45-second wakes, the wake is kept, and it starts once the lid is open", async () => {
+  // The bit has not been read in a real short wake, so the same night must hold with it set too.
+  it.each([
+    ["with the graphics bit clear", SHORT_WAKE],
+    ["with the graphics bit set, against every sign so far", { ...SHORT_WAKE, capabilities: 15 }],
+  ])("the live case, %s: nothing starts in the 45-second wakes, the wake is kept, and it starts once the lid is open", async (_, reading) => {
+    power = reading;
+    wokeAt = T0.toISOString();
     const id = managerWake();
     for (let night = 0; night < 3; night++) {
       for (let s = 0; s < 45; s += 15) {
@@ -118,6 +126,7 @@ describe("a queued Manager wake and the Mac's short background wakes", () => {
       }
       later(15 * 60_000);
       asleep = (asleep as number) + 15 * 60_000;
+      wokeAt = clock.toISOString();
     }
     expect(sessions()).toBe(0);
     expect(getBrainMessageByQueueId(store, id)?.status).toBe("parked");
@@ -176,15 +185,31 @@ describe("shortWakeRefusal", () => {
     expect(ask()).toBeUndefined();
     power = { ...SHORT_WAKE, capabilities: null };
     expect(ask()).toBeUndefined();
+    power = { ...SHORT_WAKE, capabilities: 15 };
+    asleep = 60_000;
+    expect(ask()).toBeUndefined();
     const never = () => {
       throw new Error("read");
     };
-    expect(shortWakeRefusal(store, {}, clock, { power: never, asleepSinceBoot: never })).toBeUndefined();
+    expect(shortWakeRefusal(store, {}, clock, { power: never, asleepSinceBoot: never, wokeAt: never })).toBeUndefined();
   });
 
-  it("only the graphics bit decides: a Mac with a closed lid and an outside screen is awake", () => {
-    expect(fullyAwake({ ...AWAKE, lid_closed: true })).toBe(true);
-    expect(fullyAwake(SHORT_WAKE)).toBe(false);
+  it("a closed lid with an outside screen: held for the first two minutes after a sleep, then never", () => {
+    power = { ...AWAKE, lid_closed: true };
+    wokeAt = T0.toISOString();
+    later(SHORT_WAKE_MS - 1);
+    expect(ask()).toMatchObject({ admitted: false, reason: "mac_short_wake" });
+    later(1);
+    expect(ask()).toBeUndefined();
+    expect(macStateLine(store, clock, readers)).toContain("This Mac is fully awake. The lid is closed and it is plugged in");
+  });
+
+  it("an open lid starts at once, though the line does not yet call the Mac awake", () => {
+    power = AWAKE;
+    wokeAt = T0.toISOString();
+    later(10_000);
+    expect(ask()).toBeUndefined();
+    expect(macStateLine(store, clock, readers)).toContain("This Mac woke 10 s ago. This may be only a short wake");
   });
 });
 
@@ -197,6 +222,28 @@ describe("macStateLine", () => {
         "The lid is closed and it is on battery at 25%. It slept for 6 h 3 min of the last 6 h 21 min. That you are running does not mean it is awake: never say that it is. " +
         "Only the owner can keep it awake. Never stop, restart or drop a lane for being slow while the Mac slept.",
     );
+  });
+
+  it("the 09:23 wake with the graphics bit set: never told as awake, by the kernel's record of the sleep or by macOS's wake time alone", () => {
+    power = { ...SHORT_WAKE, capabilities: 15 };
+    const expected =
+      "This Mac woke 15 s ago. This may be only a short wake, and it can go back to sleep at any moment. The lid is closed and it is on battery at 25%.";
+    wokeAt = "2026-12-26T03:52:45.000Z";
+    expect(macStateLine(store, T0, readers)).toContain(expected);
+    wokeAt = undefined;
+    slept("2026-12-26T03:36:00.000Z", "2026-12-26T03:52:45.000Z", 1_005_000);
+    const line = macStateLine(store, T0, readers);
+    expect(line).toContain(expected);
+    expect(line).toContain("never say that it is.");
+    expect(line).not.toContain("fully awake");
+  });
+
+  it("the graphics bit set, but no word on when the Mac last slept: not confirmed", () => {
+    power = AWAKE;
+    asleep = 60 * 60_000;
+    expect(macStateLine(store, T0, readers)).toContain("Studio could not confirm that this Mac is fully awake: it could not read when the Mac last slept.");
+    asleep = undefined;
+    expect(macStateLine(store, T0, readers)).toContain("could not confirm");
   });
 
   it("awake after a sleep still says how long it slept; a pause is not a sleep", () => {

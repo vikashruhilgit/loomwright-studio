@@ -5,12 +5,16 @@
 // asleep". So every Manager wake now carries one line the kernel wrote from the Mac's own reading, read when the wake is
 // delivered (a queued wake can wait for hours), and no Manager wake starts while the Mac is in a short background wake.
 //
-// Told apart by macOS's own bits (`IOPM.h`, `kIOPMSystemCapabilityGraphics`): a background wake runs with graphics off. A
-// reading the Mac does not give holds nothing. A background wake that lasts `SHORT_WAKE_MS` is not short, so the start
-// goes ahead: with a run held awake behind a closed lid, a question must not wait for the lid.
+// Two facts tell a background wake. The first is macOS's own bit (`IOPM.h`, `kIOPMSystemCapabilityGraphics`): by Apple's
+// names and this Mac's power log, a background wake runs with graphics off. That bit has not been read during a real one
+// (docs/OPEN_QUESTIONS.md, D223), so a bit that says awake is never enough: the Mac must also have been up for
+// `SHORT_WAKE_MS` since it last slept. Until then the line says it may be only a short wake, and a closed lid still holds
+// the start. A reading the Mac does not give holds nothing and is never told as awake. No wake is short after
+// `SHORT_WAKE_MS`, so the start then goes ahead: with an outside screen, or a run held awake behind a closed lid, a
+// question must not wait for the lid.
 import type { AdmissionDecision, AdmissionRequest } from "../sessions/types.js";
 import type { Store } from "../store/store.js";
-import { SYSTEM_WAKE_EVENT, asleepMsBetween } from "../loop/system-wake.js";
+import { SYSTEM_WAKE_EVENT, asleepMsBetween, readOsSleep } from "../loop/system-wake.js";
 import type { SystemWake } from "../loop/system-wake.js";
 import { readAsleepSinceBoot, readPower } from "./power.js";
 import type { PowerReading } from "./power.js";
@@ -30,36 +34,61 @@ const LOOK_BACK_MS = 12 * 60 * 60_000;
 export interface MacReaders {
   readonly power: () => PowerReading | undefined;
   readonly asleepSinceBoot: () => number | undefined;
+  /** When macOS says it last woke. */
+  readonly wokeAt: () => string | undefined;
 }
 
-const REAL_READERS: MacReaders = Object.freeze({ power: readPower, asleepSinceBoot: readAsleepSinceBoot });
+const REAL_READERS: MacReaders = Object.freeze({ power: readPower, asleepSinceBoot: readAsleepSinceBoot, wokeAt: () => readOsSleep()?.woke_at });
 
-/** Whether the Mac is fully awake, or `undefined` where it does not say. Pure. */
-export function fullyAwake(power: PowerReading | undefined): boolean | undefined {
-  if (power === undefined || power.capabilities === null) return undefined;
-  return (power.capabilities & GRAPHICS_BIT) !== 0;
+/**
+ * - `awake`: the graphics bit is set, and the Mac has been up for `SHORT_WAKE_MS` or has not slept since it started.
+ * - `background`: the graphics bit is clear.
+ * - `unconfirmed`: the bit is set, but the Mac slept less than `SHORT_WAKE_MS` ago, or when it last slept can't be read.
+ * - `unknown`: the Mac does not give its bits.
+ */
+export type MacWake = "awake" | "background" | "unconfirmed" | "unknown";
+
+/** Ms since the Mac last woke, by its own word and the kernel's records, whichever is later. `undefined`: neither says. */
+function upFor(store: Store, now: Date, readers: MacReaders): number | undefined {
+  const recorded = store
+    .prepare<[string], string | null>("SELECT json_extract(payload_json, '$.to') FROM events WHERE kind = ? AND json_extract(payload_json, '$.kind') = 'sleep' ORDER BY id DESC LIMIT 1")
+    .pluck()
+    .get(SYSTEM_WAKE_EVENT);
+  const woke = [readers.wokeAt(), recorded].map((at) => Date.parse(at ?? "")).filter((ms) => Number.isFinite(ms) && ms <= now.getTime());
+  return woke.length === 0 ? undefined : now.getTime() - Math.max(...woke);
+}
+
+function macWake(store: Store, now: Date, power: PowerReading | undefined, readers: MacReaders): { readonly wake: MacWake; readonly upMs?: number } {
+  if (power === undefined || power.capabilities === null) return { wake: "unknown" };
+  if ((power.capabilities & GRAPHICS_BIT) === 0) return { wake: "background" };
+  const upMs = upFor(store, now, readers);
+  if (upMs !== undefined) return { wake: upMs >= SHORT_WAKE_MS ? "awake" : "unconfirmed", upMs };
+  const asleep = readers.asleepSinceBoot();
+  return { wake: asleep !== undefined && asleep < NEW_WAKE_ASLEEP_MS ? "awake" : "unconfirmed" };
 }
 
 const wakeSeen = new WeakMap<Store, { readonly at: number; readonly asleep: number | undefined }>();
 
 /**
  * Admission's check for a Manager wake (`besideRuns`): refused `mac_short_wake` while the Mac is in a background wake
- * first seen less than `SHORT_WAKE_MS` ago, and asked again after `SHORT_WAKE_RETRY_MS`. The queue keeps the wake. Every
+ * first seen less than `SHORT_WAKE_MS` ago, or says it is awake with its lid closed that soon after a sleep; asked again after `SHORT_WAKE_RETRY_MS`. The queue keeps the wake. Every
  * other start (the owner's chat, a coordinator) is untouched and reads nothing.
  */
 export function shortWakeRefusal(store: Store, request: Pick<AdmissionRequest, "besideRuns">, now: Date, readers: MacReaders = REAL_READERS): AdmissionDecision | undefined {
   if (request.besideRuns !== true) return undefined;
-  if (fullyAwake(readers.power()) !== false) {
+  const power = readers.power();
+  const { wake, upMs } = macWake(store, now, power, readers);
+  const hold: AdmissionDecision = { admitted: false, reason: "mac_short_wake", retryAt: new Date(now.getTime() + SHORT_WAKE_RETRY_MS).toISOString() };
+  if (wake !== "background") {
     wakeSeen.delete(store);
-    return undefined;
+    return wake === "unconfirmed" && upMs !== undefined && power?.lid_closed === true ? hold : undefined;
   }
   const asleep = readers.asleepSinceBoot();
   const seen = wakeSeen.get(store);
   const sameWake = seen !== undefined && (asleep === undefined || seen.asleep === undefined || Math.abs(asleep - seen.asleep) < NEW_WAKE_ASLEEP_MS);
   const since = sameWake ? seen.at : now.getTime();
   if (!sameWake) wakeSeen.set(store, { at: since, asleep });
-  if (now.getTime() - since >= SHORT_WAKE_MS) return undefined;
-  return { admitted: false, reason: "mac_short_wake", retryAt: new Date(now.getTime() + SHORT_WAKE_RETRY_MS).toISOString() };
+  return now.getTime() - since >= SHORT_WAKE_MS ? undefined : hold;
 }
 
 /** `6 h 3 min`, `45 min`. */
@@ -92,23 +121,27 @@ function recentSleep(store: Store, now: Date): string | undefined {
 }
 
 /** The one line every Manager wake carries: the Mac's real state, in the kernel's words. Reads only. */
-export function macStateLine(store: Store, now: Date, readers: Pick<MacReaders, "power"> = REAL_READERS): string {
+export function macStateLine(store: Store, now: Date, readers: MacReaders = REAL_READERS): string {
   const power = readers.power();
-  const awake = fullyAwake(power);
-  const state =
-    awake === true
-      ? "This Mac is fully awake."
-      : awake === false
-        ? "This Mac is in a background wake. It is not fully awake, and it can go back to sleep at any moment."
-        : "Studio could not read whether this Mac is fully awake.";
+  const { wake, upMs } = macWake(store, now, power, readers);
+  const awake = wake === "awake";
+  const state = {
+    awake: "This Mac is fully awake.",
+    background: "This Mac is in a background wake. It is not fully awake, and it can go back to sleep at any moment.",
+    unconfirmed:
+      upMs === undefined
+        ? "Studio could not confirm that this Mac is fully awake: it could not read when the Mac last slept."
+        : `This Mac woke ${Math.round(upMs / 1000)} s ago. This may be only a short wake, and it can go back to sleep at any moment.`,
+    unknown: "Studio could not read whether this Mac is fully awake.",
+  }[wake];
   const slept = recentSleep(store, now);
   return [
     `The Mac, read by the kernel as you were started (${now.toISOString()}):`,
     state,
     power === undefined ? undefined : lidAndPower(power),
     slept,
-    awake === true ? undefined : "That you are running does not mean it is awake: never say that it is.",
-    awake === true && slept === undefined ? undefined : "Only the owner can keep it awake. Never stop, restart or drop a lane for being slow while the Mac slept.",
+    awake ? undefined : "That you are running does not mean it is awake: never say that it is.",
+    awake && slept === undefined ? undefined : "Only the owner can keep it awake. Never stop, restart or drop a lane for being slow while the Mac slept.",
   ]
     .filter((s) => s !== undefined)
     .join(" ");
