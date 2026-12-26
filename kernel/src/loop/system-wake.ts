@@ -23,14 +23,18 @@ export const SYSTEM_WAKE_WINDOW_MS = 10 * 60_000;
 /** What the OS says of its last sleep and wake, or `undefined` where it says nothing (not macOS, or unreadable). */
 export type OsSleepRead = () => { readonly slept_at: string; readonly woke_at: string } | undefined;
 
-/** macOS: `kern.sleeptime` and `kern.waketime`, each `{ sec = <epoch>, usec = <n> } <date>`. */
+/** `sysctl -n kern.sleeptime kern.waketime`, each `{ sec = <epoch>, usec = <n> } <date>`, as ISO times. Pure. */
+export function parseOsSleep(out: string): { readonly slept_at: string; readonly woke_at: string } | undefined {
+  const secs = [...out.matchAll(/sec = (\d+)/g)].map((m) => Number(m[1]));
+  if (secs.length < 2 || secs.some((s) => !Number.isFinite(s) || s <= 0)) return undefined;
+  return { slept_at: new Date((secs[0] as number) * 1000).toISOString(), woke_at: new Date((secs[1] as number) * 1000).toISOString() };
+}
+
+/** macOS: `kern.sleeptime` and `kern.waketime`. */
 export const readOsSleep: OsSleepRead = () => {
   if (process.platform !== "darwin") return undefined;
   try {
-    const out = execFileSync("/usr/sbin/sysctl", ["-n", "kern.sleeptime", "kern.waketime"], { encoding: "utf8", timeout: 2_000, stdio: ["ignore", "pipe", "ignore"] });
-    const secs = [...out.matchAll(/sec = (\d+)/g)].map((m) => Number(m[1]));
-    if (secs.length < 2 || secs.some((s) => !Number.isFinite(s) || s <= 0)) return undefined;
-    return { slept_at: new Date((secs[0] as number) * 1000).toISOString(), woke_at: new Date((secs[1] as number) * 1000).toISOString() };
+    return parseOsSleep(execFileSync("/usr/sbin/sysctl", ["-n", "kern.sleeptime", "kern.waketime"], { encoding: "utf8", timeout: 2_000, stdio: ["ignore", "pipe", "ignore"] }));
   } catch {
     return undefined;
   }
