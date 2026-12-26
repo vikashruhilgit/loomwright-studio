@@ -40,6 +40,7 @@ import type { DueWorkFn, FeatureContribution } from "../../../kernel/src/feature
 import { INTEGRATIONS_PARTS, createGitHubTools, integrationsContributionOf, repoPolicyRoutes } from "../../../kernel/src/integrations/index.js";
 import { createGitHubWriteTools } from "../../../kernel/src/integrations/github/write-tools.js";
 import { createMcpConnector } from "../../../kernel/src/integrations/mcp/connector.js";
+import { mcpRoutes } from "../../../kernel/src/integrations/mcp/routes.js";
 import { createMcpTicketReader } from "../../../kernel/src/integrations/mcp/trackers.js";
 import type { McpTicketReader } from "../../../kernel/src/integrations/mcp/trackers.js";
 import type {
@@ -282,6 +283,8 @@ export async function startClickup(clock: Clock): Promise<Clickup> {
 export interface World {
   readonly github: SandboxGitHub;
   readonly reader: McpTicketReader;
+  /** Where the kernel's own MCP connector keeps sign-ins: in memory, never the Mac's Keychain. */
+  readonly keychain: FakeKeychain;
   readonly clock: Clock;
 }
 
@@ -319,11 +322,14 @@ export function exitContributions(world: World): readonly FeatureContribution[] 
       return part;
     }),
   ]);
-  // All seven parts, in their order; only the GitHub tools and the repo-policy routes are rebuilt (the other five keep the shipped part).
+  // The Integrations screen asks the MCP routes about an unfinished Gmail setup, which reads the Keychain (D226).
+  const mcp = createMcpConnector({ keychain: world.keychain.reader, writer: world.keychain.writer, deleter: world.keychain.deleter, allowLoopbackHttp: true });
+  // Every part, in its order; only the GitHub tools, the repo-policy routes and the MCP connector's routes and renewal are rebuilt.
   const integrations = integrationsContributionOf(
     INTEGRATIONS_PARTS.map((part) => {
       if (part.name === "github-tools") return { ...part, tools: [...createGitHubTools({ client }), ...createGitHubWriteTools({ client })] };
       if (part.name === "repo-policy") return { ...part, routes: repoPolicyRoutes({ client }) };
+      if (part.name === "mcp") return { ...part, routes: mcpRoutes(mcp), dueWork: [({ store, now }) => mcp.refreshDue(store, now())] };
       return part;
     }),
   );

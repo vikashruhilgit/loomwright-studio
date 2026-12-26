@@ -75,6 +75,7 @@ export const MCP_CONNECT_REFUSALS = Object.freeze([
   "token_exchange_failed",
   "account_unknown",
   "account_changed",
+  "account_not_expected",
   "permission_missing",
   "tools_list_failed",
   "credential_failed",
@@ -95,6 +96,7 @@ const PAGES: Readonly<Partial<Record<McpConnectRefusal | "done" | "state_mismatc
   client_rejected: { heading: "The key was not accepted", text: "The service did not accept the client ID and secret typed into Studio. Return to Studio to correct them." },
   account_unknown: { heading: "Connection did not finish", text: "The service did not say which account this is. Return to Studio and connect again." },
   account_changed: { heading: "This is a different account", text: "Studio is set up with another account, so nothing changed. To use this one, disconnect in Studio first, then connect again." },
+  account_not_expected: { heading: "This is a different account", text: "It is not the account typed into Studio, so nothing was connected. Return to Studio to see what you can do." },
   permission_missing: { heading: "A permission was left out", text: "Studio needs every permission it asked for, so nothing was connected. Return to Studio to see which one, then connect again." },
   tools_list_failed: { heading: "Connection did not finish", text: "Studio signed in but could not read the service's tools. Return to Studio and connect again." },
   credential_failed: { heading: "Connection did not finish", text: "Studio could not store the sign-in safely. Return to Studio and connect again." },
@@ -133,6 +135,8 @@ export interface McpOpenParams<T> {
    * sent; the owner's own client (D212) has one, sent to the token endpoint only.
    */
   readonly client?: { readonly client_id: string; readonly client_secret?: string };
+  /** The account to preselect on the service's page (OpenID `login_hint`): a help to the owner, never a check. */
+  readonly loginHint?: string;
   /** A fixed listener port, for a client whose registered redirect names one. Default: an OS-picked port. */
   readonly port?: number;
   /** The redirect's host name: `127.0.0.1` (default) or `localhost` (what the client registered). The listener binds `127.0.0.1` either way. */
@@ -425,6 +429,7 @@ export function createMcpOAuth(deps: McpOAuthDeps = {}): McpOAuth {
     authorize.searchParams.set("code_challenge_method", "S256");
     authorize.searchParams.set("resource", resource);
     if (params.scope !== undefined) authorize.searchParams.set("scope", params.scope);
+    if (params.loginHint !== undefined) authorize.searchParams.set("login_hint", params.loginHint);
     return { ok: true, authorize_url: authorize.toString(), expires_at: new Date(win.expiresAtMs).toISOString(), done };
   }
 

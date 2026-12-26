@@ -1,5 +1,5 @@
-// Gmail on the Integrations page (D212, `docs/design/mockups/email-connections.html`) in the built app against the fixture
-// kernel: the three steps of a first connect, each way it can stop, the connected pane and Disconnect. The browser never
+// Gmail on the Integrations page (D212, D226, `docs/design/mockups/gmail-accounts.html`) in the built app against the fixture
+// kernel: the four steps of a first connect, each way it can stop, a setup left unfinished and its removal, the connected pane and Disconnect. The browser never
 // opens: `shell.openExternal` records instead. No Google address is reached. Run `npm run build` first.
 //
 // Screenshots: with `INTEGRATIONS_GMAIL_EVIDENCE=1` they are written to `docs/evidence/integrations-gmail/`; otherwise to
@@ -26,6 +26,7 @@ const WIDTHS = { wide: 1180, narrow: 900 } as const;
 /** Invented values, in the shape Google gives. */
 const CLIENT_ID = "123456789-fixture.apps.googleusercontent.com";
 const CLIENT_SECRET = "GOCSPX-E2ESECRET0123456789";
+const OTHER_MAILBOX = "garden.club@example.net";
 const KEY_PAGE = "https://console.cloud.google.com/auth/overview/personal?apis=ws,wsmcp,tasksmcp&clientType=desktop&isAgent=true";
 
 let app: ElectronApplication | undefined;
@@ -106,7 +107,7 @@ const crew = (open: RosterEntry["open_access"]): RosterEntry[] => [
   { ...ADA, connector_grants: {}, open_access: [] },
 ];
 
-test("the first connect: three steps in order, a refused secret, a permission left out, then connected", async ({}, testInfo) => {
+test("the first connect: four steps in order, a refused secret, a permission left out, then connected", async ({}, testInfo) => {
   const { fx, page } = await launch();
   await leaveFirstPage(page, "gmail");
   await expect(id(page, "integrations-mcp")).toHaveAttribute("data-state", "none");
@@ -114,23 +115,29 @@ test("the first connect: three steps in order, a refused secret, a permission le
   await id(page, "integrations-mcp-connect").click();
   const setup = id(page, "integrations-gmail-setup");
   await expect(setup).toHaveAttribute("data-step", "1");
+  await id(page, "integrations-gmail-address").fill(MAILBOX);
   await shoot(page, "step-1", testInfo);
+  await id(page, "integrations-gmail-address-next").click();
+  await expect(setup).toHaveAttribute("data-step", "2");
+  await expect(id(page, "integrations-gmail-for")).toContainText(MAILBOX);
+  await shoot(page, "step-2", testInfo);
   await id(page, "integrations-gmail-open-key-page").click();
   await expect.poll(opened).toEqual([KEY_PAGE]);
   await id(page, "integrations-gmail-have-key").click();
-  await expect(setup).toHaveAttribute("data-step", "2");
+  await expect(setup).toHaveAttribute("data-step", "3");
   await id(page, "integrations-gmail-client-id").fill(CLIENT_ID);
   await id(page, "integrations-gmail-client-secret").fill(CLIENT_SECRET);
-  await shoot(page, "step-2", testInfo);
+  await shoot(page, "step-3", testInfo);
   await id(page, "integrations-gmail-continue").click();
   await expect(id(page, "integrations-mcp-wait")).toBeVisible();
   await expect.poll(opened).toEqual([KEY_PAGE, fx.mcpUrls[0]]);
-  expect(fx.mcpConnectBodies.at(-1)).toEqual({ client_id: CLIENT_ID, client_secret: CLIENT_SECRET });
+  expect(fx.mcpConnectBodies.at(-1)).toEqual({ client_id: CLIENT_ID, client_secret: CLIENT_SECRET, account_address: MAILBOX });
   expect(await page.content()).not.toContain(CLIENT_SECRET);
+  await expect(id(page, "integrations-mcp-wait")).toContainText(`Choose ${MAILBOX}`);
   await shoot(page, "waiting", testInfo);
 
   fx.refuseMcpEvent("gmail", "client_rejected");
-  await expect(setup).toHaveAttribute("data-step", "2");
+  await expect(setup).toHaveAttribute("data-step", "3");
   await expect(id(page, "integrations-mcp-refused")).toContainText("Google didn't accept the client secret");
   await shoot(page, "secret-refused", testInfo);
   await id(page, "integrations-gmail-client-secret").fill(CLIENT_SECRET);
@@ -148,6 +155,50 @@ test("the first connect: three steps in order, a refused secret, a permission le
   await expect(id(page, "integrations-mcp-account")).toHaveText(MAILBOX);
   await expect(setup).toHaveCount(0);
   await expect(page.locator('[data-testid="integrations-mcp-tick"]:checked')).toHaveCount(0);
+});
+
+test("a setup left at Google: Google's own error explained, kept and named, another account, then removed", async ({}, testInfo) => {
+  const { fx, page } = await launch({ gmailKey: MAILBOX });
+  // Nothing else is connected: the screen opens on what waits for the owner.
+  const unfinished = id(page, "integrations-gmail-unfinished");
+  await expect(unfinished).toContainText(`You said this is for ${MAILBOX}.`);
+  await expect(id(page, "integrations-row-gmail")).toContainText("Setup not finished");
+  expect(fx.mcpConnects).toEqual([]);
+  await shoot(page, "unfinished", testInfo);
+
+  await id(page, "integrations-gmail-continue").click();
+  await expect(id(page, "integrations-mcp-wait")).toContainText(`Choose ${MAILBOX}`);
+  await id(page, "integrations-gmail-mismatch").locator("summary").click();
+  await expect(id(page, "integrations-gmail-new-key")).toBeVisible();
+  await shoot(page, "google-error", testInfo);
+
+  fx.signInAsOther(OTHER_MAILBOX);
+  await expect(id(page, "integrations-gmail-other-account")).toContainText(`signed in as ${OTHER_MAILBOX}`);
+  await shoot(page, "other-account", testInfo);
+  await id(page, "integrations-gmail-use-other").click();
+  await expect(id(page, "integrations-mcp-wait")).toContainText(`Choose ${OTHER_MAILBOX}`);
+  expect(fx.mcpConnectBodies.at(-1)).toEqual({ account_address: OTHER_MAILBOX });
+  await id(page, "integrations-mcp-cancel").click();
+  await expect(unfinished).toContainText(OTHER_MAILBOX);
+
+  await id(page, "integrations-gmail-remove").click();
+  const dialog = page.getByRole("alertdialog");
+  await expect(dialog).toContainText(`Remove the setup for ${OTHER_MAILBOX}?`);
+  await shoot(page, "remove", testInfo);
+  await dialog.getByRole("button", { name: "Remove this setup" }).click();
+  // Nothing is left to finish and nothing is connected: the first-time page again.
+  await expect(id(page, "integrations-first")).toBeVisible();
+  expect(fx.gmailRemovals).toHaveLength(1);
+});
+
+test("a key saved before Studio asked for the account: it asks, then goes on to Google", async ({}, testInfo) => {
+  const { fx, page } = await launch({ gmailKey: null });
+  await expect(id(page, "integrations-gmail-unfinished")).toContainText("Studio doesn't know which Gmail this key is for.");
+  await shoot(page, "key-without-account", testInfo);
+  await id(page, "integrations-gmail-address").fill(MAILBOX);
+  await id(page, "integrations-gmail-address-next").click();
+  await expect(id(page, "integrations-mcp-wait")).toContainText(`Choose ${MAILBOX}`);
+  expect(fx.mcpConnectBodies).toEqual([{ account_address: MAILBOX }]);
 });
 
 test("connected, ended by Google, a different mailbox, and Disconnect", async ({}, testInfo) => {

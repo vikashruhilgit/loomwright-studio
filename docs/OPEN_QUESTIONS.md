@@ -496,6 +496,8 @@ Each of these needs a probe of the real SDK or CLI, with the finding recorded.
 The sign-in and the email tools (D214) are tested only against the fake server. The owner's first check on the Integrations page ([steps](design/evidence/email-connections/first-test.md)) settles these:
 
 - [ ] Google's token answer to a personal desktop client carries a refresh token, and an `id_token` with the address when the sign-in asks for `openid email`.
+- [ ] The address typed in step 1 (`login_hint`) preselects that account on Google's page. Google documents it for desktop sign-ins, not for a personal key (D226).
+- [ ] Where Google shows `client_user_mismatch`: on its own page only, or also back to Studio. Its guide names the error, not that. Studio explains it on the waiting page either way (D226).
 - [ ] It accepts the `resource` parameter and a loopback redirect on a random port.
 - [ ] The two narrow permissions (`gmail.messages.readonly`, `gmail.drafts`) can be asked for. Google's tool pages name them; its general list of Gmail permissions does not.
 - [ ] After the Mac sleeps for over an hour and wakes, the connection renews by itself, with no "needs you".

@@ -60,6 +60,7 @@ import { GithubPane, type RepoList } from "./GithubPane";
 import { ConnectSheet } from "./ConnectSheet";
 import type { SheetMode } from "./ConnectSheet";
 import { useIntegrationsCommands } from "./commands";
+import { useGmailKept } from "./GmailSetup";
 import { McpConnect, useMcpConnect } from "./McpConnect";
 import { useRepoPolicies } from "./RepoPolicyCard";
 import { type TelegramRead, TelegramPane, telegramRowMeta, useTelegram } from "./TelegramPane";
@@ -89,6 +90,7 @@ import {
   rowMeta,
   switchToApp,
   viewOf,
+  UNFINISHED_SETUP,
 } from "./model";
 import { AppsPageLink, ConnectFacts, ExternalLink, type ServiceId, ServiceTile } from "./parts";
 import "./integrations.css";
@@ -431,14 +433,18 @@ export function IntegrationsView({ api, registry = commandRegistry }: Integratio
     jira: mcpConnected("jira"),
     telegram: telegramConnected(telegram.read),
   };
+  const mcp = useMcpConnect(api, eventLog, mcpRows);
+  // D226: Gmail's setup the owner has not finished, read again wherever a connect gets to.
+  const gmailAt = mcp.attempt?.kind === "gmail" ? mcp.attempt.phase.kind : "";
+  const gmailKept = useGmailKept(api, connections.gmail === false && !offline, gmailAt);
+  const gmailUnfinished = gmailKept.setup !== undefined && gmailKept.setup !== null;
   // Until the owner chooses, the first service that is connected. The first-time page needs every answer in: it never says
   // "connect the tools you use" over a service Studio could not check.
-  const selected: Pane = chosen ?? CREW_SERVICES.find((service) => connections[service] === true) ?? (connections.telegram === true ? "telegram" : "github");
-  const nothing = chosen === undefined && view.phase === "ready" && CREW_SERVICES.every((service) => connections[service] === false);
-  /** Telegram's answer is still out, and it decides between the first-time page and the list: neither is claimed yet. */
-  const settling = nothing && connections.telegram === undefined && telegram.read.error === undefined;
-  const first = nothing && connections.telegram === false;
-  const mcp = useMcpConnect(api, eventLog, mcpRows);
+  const selected: Pane = chosen ?? CREW_SERVICES.find((service) => connections[service] === true) ?? (connections.telegram === true ? "telegram" : gmailUnfinished ? "gmail" : "github");
+  const nothing = !gmailUnfinished && chosen === undefined && view.phase === "ready" && CREW_SERVICES.every((service) => connections[service] === false);
+  /** Telegram's answer, or whether Gmail's setup waits, is still out, and it decides between the first-time page and the list: neither is claimed yet. */
+  const settling = nothing && ((connections.telegram === undefined && telegram.read.error === undefined) || gmailKept.pending);
+  const first = nothing && !settling && connections.telegram === false;
   // The merge rules are read when GitHub's pane is first shown with a connection: a screen without one asks the kernel for nothing.
   const [rulesShown, setRulesShown] = useState(false);
   if (selected === "github" && view.row !== undefined && !rulesShown) setRulesShown(true);
@@ -668,6 +674,8 @@ export function IntegrationsView({ api, registry = commandRegistry }: Integratio
   const connectKind = (kind: McpConnectionKind) => {
     if (offline) return;
     setSelected(kind);
+    // A key with no account named: the pane asks which one first (D226).
+    if (kind === "gmail" && gmailKept.setup?.account_address === null) return;
     mcp.connect(kind);
   };
   // The palette's "Choose who approves a merge": GitHub's pane, with the keyboard at its repos once the pane is drawn.
@@ -750,7 +758,7 @@ export function IntegrationsView({ api, registry = commandRegistry }: Integratio
   const mcpMeta = (kind: McpConnectionKind) => mcpRowMeta(mcpRowOf(mcpRows, kind), view, connectingKind === kind, hasData, roster, kind);
   const metas: Readonly<Record<Pane, RowMeta>> = {
     github: settling ? { dot: "idle", text: CHECKING } : githubMeta,
-    gmail: mcpMeta("gmail"),
+    gmail: gmailUnfinished && connectingKind !== "gmail" ? UNFINISHED_SETUP : mcpMeta("gmail"),
     slack: mcpMeta("slack"),
     clickup: mcpMeta("clickup"),
     jira: mcpMeta("jira"),
@@ -770,6 +778,7 @@ export function IntegrationsView({ api, registry = commandRegistry }: Integratio
         controller={mcp}
         roster={roster}
         rosterError={rosterError}
+        gmailKept={gmailKept}
         onChanged={refetch}
       />
     ) : selected === "telegram" ? (
