@@ -5137,6 +5137,8 @@ export interface StudioBridge {
    * "preferences unavailable".
    */
   prefs?: AppPreferencesBridge;
+  /** Wright's voice (D221), kept by the main process. It plays sound and never listens. Optional, as `prefs`. */
+  voice?: VoiceBridge;
 }
 
 /**
@@ -5175,6 +5177,45 @@ export interface AppPreferencesBridge {
   set(patch: AppPreferencesPatch): Promise<AppPreferences>;
   /** Opens the main process's own resolved data folder in Finder (it takes no path); `false` if it could not be opened. */
   revealDataDir(): Promise<boolean>;
+}
+
+/** One of this Mac's English voices. `region` is its country code ("IN"). */
+export interface VoiceOption {
+  readonly name: string;
+  readonly region: string;
+}
+
+/** How fast Wright speaks, in words a minute. Measured on macOS 26: many voices sound the same below 150, and between steps smaller than this. */
+export const VOICE_SPEED = Object.freeze({ min: 150, max: 300, step: 25, normal: 200 });
+
+/** The one sentence Play sample speaks. Shown on the page, and spoken by the main process from here. */
+export const VOICE_SAMPLE = "Lane 34 is waiting on you. Its pull request is ready, and every check has passed. Shall I open the card?";
+
+export interface VoiceSettings {
+  /** Empty when macOS listed none, or couldn't be asked. */
+  readonly voices: readonly VoiceOption[];
+  /** The voice Wright uses: the owner's pick, or the default. `null` when there is none at all. */
+  readonly voice: string | null;
+  readonly wordsPerMinute: number;
+  /** The owner's pick when it is no longer on this Mac; `voice` is then the default. */
+  readonly gone: string | null;
+}
+
+/** What `voice.set` accepts: a listed voice, a speed on the scale, or both. Anything else changes nothing. */
+export interface VoicePatch {
+  readonly voice?: string;
+  readonly wordsPerMinute?: number;
+}
+
+/** How a sample ended. */
+export type VoicePlayed = "played" | "stopped" | "failed";
+
+export interface VoiceBridge {
+  get(): Promise<VoiceSettings>;
+  set(patch: VoicePatch): Promise<VoiceSettings>;
+  /** Speaks `VOICE_SAMPLE` in the chosen voice and answers when it has ended. */
+  play(): Promise<VoicePlayed>;
+  stop(): Promise<void>;
 }
 
 /** D143: what kind of AI tool a detected CLI is: runs Studio's sessions, a Loomwright routed step, listed only, or a plain tool. */
