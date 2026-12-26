@@ -62,6 +62,9 @@ import type { WakeDoc } from "./coordinator-wake.js";
 import { LANE_OWNER_STOPPED_STATE, ownerStopSince, placeOwnerStop, releaseOwnerStop, withOwnerStop, withOwnerStopReleased } from "./lane-owner-stop.js";
 import type { HoldResult, OwnerStopTarget } from "./lane-owner-stop.js";
 import { laneWaitPurpose } from "./lane-watchdog.js";
+import { laneAsleepOf, laneAtWork, laneLastStart, slowedOf } from "./slowed.js";
+import type { LaneAsleep, Slowed } from "./slowed.js";
+import { sleepsSince } from "../loop/system-wake.js";
 import { requestWake } from "./wake-supervisor.js";
 import { liveRunSessions } from "../automate/run-queue.js";
 import { isSlotHold } from "../automate/lane-slots.js";
@@ -192,6 +195,10 @@ export interface LaneDetail {
   readonly put_off: LanePutOff | null;
   /** The owner's Stop on this lane: running now, or why nothing runs it; null otherwise (`ownerStopOf`). */
   readonly owner_stop: LaneOwnerStop | null;
+  /** D222: how much of the recent stretch the Mac slept through, only for a lane at work it slowed (`./slowed.ts`). */
+  readonly slowed: Slowed | null;
+  /** D222: how long the Mac was asleep between the lane's start and its end, or now; null when either is unread. */
+  readonly asleep: LaneAsleep | null;
 }
 
 /**
@@ -638,6 +645,9 @@ export async function lanePage(store: Store, checkout: string, parentRunId: stri
   const tries = readLaneTries(r.checkout, r.parent_run_id, table, ends, r.settled_at !== null);
   const names = [...new Set([...table.map((t) => t.lane), ...(detail?.lanes ?? []).map((l) => l.lane), ...usage.keys()])].sort((a, b) => Number(a.slice(1)) - Number(b.slice(1)));
   const ownerStops = r.settled_at === null ? ownerStopsOf(store, r.id) : new Map<string, never>();
+  const nowMs = deps.nowMs?.() ?? Date.now();
+  const starts = (detail?.lanes ?? []).map((l) => Date.parse(l.started_at ?? "")).filter(Number.isFinite);
+  const sleeps = starts.length === 0 ? [] : sleepsSince(store, Math.min(...starts));
   const lanes: LaneDetail[] = names.map((name) => {
     const lw = detail?.lanes.find((l) => l.lane === name);
     const row = table.find((t) => t.lane === name);
@@ -659,9 +669,13 @@ export async function lanePage(store: Store, checkout: string, parentRunId: stri
     // One the owner stopped waits for exactly that, whatever the coordinator is doing (D208).
     const continueView = lw?.owner_stopped === true && r.settled_at === null ? ({ state: "ready", why: null } as const) : lw !== undefined && r.settled_at === null && lw.state !== null && CONTINUABLE_LANE_STATES.includes(lw.state) ? (resumeNow ??= continueStateOf(store, r)) : null;
     const ownerStop = ownerStopOf({ inFlight: stopsInFlight.get(store)?.get(`${r.id}:${name}`), heldSince: lw?.owner_stopped === true && r.settled_at === null ? ownerStopSince(r.checkout, r.parent_run_id, name) : undefined, stop: ownerStops.get(name), pidStart: row?.pid_start ?? null, kernelState: kernelStates.get(name) ?? null, state: lw?.state ?? null });
+    const holds = readHolds(r.checkout, r.parent_run_id, row);
+    const kernelState = kernelStates.get(name) ?? null;
+    const inFlight = kernelState === "running" || kernelState === "awaiting_input" || kernelState === "resuming";
+    const endMs = lw?.ended_at != null ? Date.parse(lw.ended_at) : ownerStop?.state === "stopped" ? Date.parse(ownerStop.at) : inFlight ? nowMs : Number.NaN;
     return {
       lane: name,
-      kernel_state: kernelStates.get(name) ?? null,
+      kernel_state: kernelState,
       state: lw?.state ?? null,
       reason: lw?.reason ?? null,
       item: lw?.item ?? row?.item ?? null,
@@ -675,7 +689,7 @@ export async function lanePage(store: Store, checkout: string, parentRunId: stri
       steps: lw?.steps ?? [],
       wave,
       next: putOffNextOf(tries.get(name)) ?? ownerStopNextOf(ownerStop, continueView) ?? laneNextOf(lw?.owner_stopped === true ? LANE_OWNER_STOPPED_STATE : (lw?.state ?? null), detail?.mode ?? null, lw?.slot_held ?? false),
-      holds: readHolds(r.checkout, r.parent_run_id, row),
+      holds,
       counted_tokens: u?.counted_tokens ?? 0,
       partial: u?.partial ?? false,
       progress,
@@ -694,6 +708,8 @@ export async function lanePage(store: Store, checkout: string, parentRunId: stri
       end: lw?.end ?? null,
       put_off: tries.get(name) ?? null,
       owner_stop: ownerStop,
+      slowed: laneAtWork(kernelState) && ownerStop === null ? slowedOf(sleeps, laneLastStart(row?.pid_start, lw?.started_at ?? null), nowMs) : null,
+      asleep: laneAsleepOf(sleeps, Date.parse(lw?.started_at ?? ""), endMs, holds),
     };
   });
   return {

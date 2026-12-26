@@ -466,6 +466,7 @@ The owner couldn't copy text in most of the app (System health's "Heaviest proce
 **The Mac's sleep and battery during a run (D222, 2026-12-26).** Approved as [`docs/design/mockups/mac-sleep.html`](design/mockups/mac-sleep.html); no new token.
 
 - **One difference from the approved page (D223):** the page says to record a real short wake before anything relies on how the Mac describes itself. Part 2, what LW Manager is told, was built first. It never relies on that alone: the Mac is called awake only when it has also been up for two minutes since it last slept. The record is still owed ([OPEN_QUESTIONS](OPEN_QUESTIONS.md)).
+- **The slowed line** stands under the row of a lane at work, open or folded, in the Lanes tab's Running now list, and on the card of a run at work. A lane's own time leaves the sleep out, and its details show "Mac asleep". Pictures, light and dark: [evidence](design/evidence/mac-sleep-slowed/README.md) (fixture kernel).
 
 **Ticking requirements to start them (D194, 2026-12-24).** From the same approved mockup; no new token.
 

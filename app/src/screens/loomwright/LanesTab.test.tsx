@@ -289,6 +289,10 @@ describe("the Lanes page", () => {
     expect(laneElapsed(held, Date.parse("2026-12-12T06:00:00Z"))).toBe("working 25m 30s · waited 10h 11m");
     // A run file that can't be read: the whole span, never a guessed split.
     expect(laneElapsed({ ...l7, holds: null }, Date.parse("2026-12-12T16:54:27Z"))).toBe("21h 31m");
+    // D222: the hours the Mac slept are not work either; its waiting keeps its own hours.
+    const night = { started_at: "2026-12-25T20:48:00Z", ended_at: null, kernel_state: "running", holds: null, asleep: { total_ms: 437 * 60_000, working_ms: 437 * 60_000 } } as const;
+    expect(laneElapsed(night, Date.parse("2026-12-26T05:17:00Z"))).toBe("working 1h 12m");
+    expect(laneElapsed({ ...night, asleep: { total_ms: 0, working_ms: 0 } }, Date.parse("2026-12-26T05:17:00Z"))).toBe("8h 29m");
   });
 
   it("words the wave being worked now with its real number (L7's third wave)", () => {

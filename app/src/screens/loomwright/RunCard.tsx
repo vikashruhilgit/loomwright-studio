@@ -16,6 +16,7 @@ import type { TabProps } from "./ProjectTabs";
 import { RunOpened } from "./RunDetails";
 import { EarlierTries } from "./lane-tries";
 import { Chevron } from "./parts";
+import { SlowedLine } from "./slowed";
 import { itemKey, prWords, waveProgressText } from "./planRun";
 import type { PlanRunReads } from "./planRun";
 import { laneLink, lanesLink, workspaceLink } from "./route";
@@ -189,6 +190,7 @@ export function RunCard({ api, workspace, pollMs, card, plan, reads, items, item
           <span style={{ width: `${share}%` }} />
         </div>
       )}
+      {kind === "running" ? <SlowedLine slowed={run.slowed} /> : null}
       {state.kind === "reading" ? <p className="loomwright-quiet">Studio hasn't read whether this run is parked yet.</p> : null}
       {needs
         .filter((n) => n.kind === "parked" || n.lane === null)

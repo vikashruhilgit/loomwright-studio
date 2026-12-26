@@ -3043,6 +3043,12 @@ export interface LaneStep {
   readonly ended_at: string | null;
 }
 
+/** D222: the Mac was asleep for `asleep_ms` of the last `of_ms` (`kernel/src/loomwright/slowed.ts`), which slowed a lane or run at work. */
+export interface Slowed {
+  readonly asleep_ms: number;
+  readonly of_ms: number;
+}
+
 /** One lane block of the Lanes page (`GET …/lanes/:run_id`). */
 export interface LaneDetail {
   readonly lane: string;
@@ -3071,6 +3077,13 @@ export interface LaneDetail {
    * while still held. `null` when the run file can't be read: the elapsed time is then shown whole.
    */
   readonly holds: readonly { readonly from: string; readonly to: string | null }[] | null;
+  /** D222: only for a lane at work that the Mac's sleep slowed lately; absent from an older kernel. */
+  readonly slowed?: Slowed | null;
+  /**
+   * D222: how long the Mac was asleep since the lane started, until it ended or now: all of it, and the part outside
+   * `holds`, which its working time leaves out. Null when unread, absent from an older kernel.
+   */
+  readonly asleep?: { readonly total_ms: number; readonly working_ms: number } | null;
   readonly counted_tokens: number;
   readonly partial: boolean;
   readonly progress: readonly LaneLogLine[];
@@ -4850,6 +4863,8 @@ export type LoomwrightAutomateRun =
       readonly lane?: { readonly parent_run_id: string; readonly lane: string } | null;
       /** 2026-12-11: on the Runs tab, this run's lane run files in lane order (absent elsewhere). */
       readonly lane_runs?: readonly LoomwrightLaneRunRow[];
+      /** D222: on the Runs tab, only for a run at work that the Mac's sleep slowed lately (absent elsewhere). */
+      readonly slowed?: Slowed | null;
     }
   | { readonly kind: "problem"; readonly origin: LoomwrightRunOrigin; readonly run_id: string; readonly error: string; readonly message: string };
 

@@ -2698,6 +2698,12 @@ a.loomwright-item-main:focus-visible {
   max-width: 72ch;
   overflow-wrap: anywhere;
 }
+/* D222: the Mac's sleep slowed this lane or run. */
+.lw-slowed {
+  margin: 0;
+  max-width: 72ch;
+  color: var(--attention);
+}
 .lanes-tries {
   display: grid;
   justify-items: start;
