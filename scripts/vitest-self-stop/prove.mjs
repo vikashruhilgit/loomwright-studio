@@ -79,6 +79,14 @@ const cases = {
     if (line === undefined) throw new Error(`the stuck file is not named:\n${run.output}`);
     console.log(`     ${line}`);
   },
+  "a passed file's last reports come late": async () => {
+    const reporters = ["--reporter=default", `--reporter=${join(FIXTURES, "late-reports.mjs")}`];
+    const run = start("npx", [...vitest("hooks"), "steady", ...reporters], { STUDIO_TEST_STALL_MS: "5000" });
+    await until("the worker to start", () => family(run.pid).some(isWorker));
+    await until("the run to end", () => run.code !== undefined);
+    if (!run.output.includes("a hook's report came after its file had ended")) throw new Error(`no report came late, so this proves nothing:\n${run.output}`);
+    if (run.code !== 0) throw new Error(`exit code ${run.code}, expected 0:\n${run.output}`);
+  },
   "a background run outlives its shell": async () => {
     const log = join(scratch, "background.log");
     const run = start("sh", ["-c", `nohup npx ${vitest("slow").join(" ")} >'${log}' 2>&1 & sleep 3`]);

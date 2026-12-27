@@ -119,12 +119,14 @@ function watch(vitest: Vitest): void {
   const running = new Map<string, Running>();
   const override = Number(process.env["STUDIO_TEST_STALL_MS"]);
   const baseMs = override > 0 ? override : STALL_MS;
+  // Only a file's start puts it on the list. vitest handles report batches side by side, so on a loaded machine a file's
+  // last hooks can be reported after its end; on 2026-12-27 that put a passed file back, and CI ended a healthy run.
   const progress = (module: TestModule, last: string): void => {
-    const file = running.get(module.moduleId) ?? { quietMs: 0, limitMs: baseMs, last };
-    running.set(module.moduleId, { ...file, quietMs: 0, last });
+    const file = running.get(module.moduleId);
+    if (file !== undefined) Object.assign(file, { quietMs: 0, last });
   };
   vitest.config.reporters.push({
-    onTestModuleQueued: (module: TestModule) => progress(module, "the file started"),
+    onTestModuleQueued: (module: TestModule) => running.set(module.moduleId, { quietMs: 0, limitMs: baseMs, last: "the file started" }),
     onTestModuleCollected: (module: TestModule) => {
       progress(module, "its tests were collected");
       const longest = Math.max(0, ...[...module.children.allTests()].map((test) => test.options.timeout ?? 0));
