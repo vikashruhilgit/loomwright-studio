@@ -136,4 +136,4 @@ A refused call throws `real notifier refused in a test run: <file> (…)` before
 
 **`STUDIO_LIVE=1` (live harnesses)** turns the guard off: nothing is wrapped, and a live harness's notifications post as before. The guard's own pins that would reach a real notifier skip. The real-osascript quoting probe in `kernel/test/notifications.test.ts` runs only then (and only on macOS).
 
-**Outside the guard:** kernels run as child processes (`kernel/test/fixtures/*.mjs`) do not load the setup file. Today neither can post. `triggers-crash.mjs` records notifications but runs only the triggers' due work, and `crash-harness.mjs` runs the shipped delivery but records no notification. A fixture that does both would post for real.
+**Outside the guard:** kernels run as child processes (`kernel/test/fixtures/*.mjs`) do not load the setup file, and `crash-harness.mjs` uses the Mac's [host](host.md). Today neither can post. `triggers-crash.mjs` records notifications but runs only the triggers' due work, and `crash-harness.mjs` runs the shipped delivery but records no notification. A fixture that does both would post for real.

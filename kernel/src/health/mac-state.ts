@@ -14,9 +14,9 @@
 // question must not wait for the lid.
 import type { AdmissionDecision, AdmissionRequest } from "../sessions/types.js";
 import type { Store } from "../store/store.js";
-import { SYSTEM_WAKE_EVENT, asleepMsBetween, readOsSleep } from "../loop/system-wake.js";
+import { host } from "../host/current.js";
+import { SYSTEM_WAKE_EVENT, asleepMsBetween } from "../loop/system-wake.js";
 import type { SystemWake } from "../loop/system-wake.js";
-import { readAsleepSinceBoot, readPower } from "./power.js";
 import type { PowerReading } from "./power.js";
 
 /** `kIOPMSystemCapabilityGraphics` (`IOPM.h`): set on a Mac that is fully awake, clear in a background wake. */
@@ -38,7 +38,7 @@ export interface MacReaders {
   readonly wokeAt: () => string | undefined;
 }
 
-const REAL_READERS: MacReaders = Object.freeze({ power: readPower, asleepSinceBoot: readAsleepSinceBoot, wokeAt: () => readOsSleep()?.woke_at });
+const HOST_READERS: MacReaders = Object.freeze({ power: () => host().power.now(), asleepSinceBoot: () => host().power.asleepSinceBoot(), wokeAt: () => host().power.lastSleep()?.woke_at });
 
 /**
  * - `awake`: the graphics bit is set, and the Mac has been up for `SHORT_WAKE_MS` or has not slept since it started.
@@ -74,7 +74,7 @@ const wakeSeen = new WeakMap<Store, { readonly at: number; readonly asleep: numb
  * first seen less than `SHORT_WAKE_MS` ago, or says it is awake with its lid closed that soon after a sleep; asked again after `SHORT_WAKE_RETRY_MS`. The queue keeps the wake. Every
  * other start (the owner's chat, a coordinator) is untouched and reads nothing.
  */
-export function shortWakeRefusal(store: Store, request: Pick<AdmissionRequest, "besideRuns">, now: Date, readers: MacReaders = REAL_READERS): AdmissionDecision | undefined {
+export function shortWakeRefusal(store: Store, request: Pick<AdmissionRequest, "besideRuns">, now: Date, readers: MacReaders = HOST_READERS): AdmissionDecision | undefined {
   if (request.besideRuns !== true) return undefined;
   const power = readers.power();
   const { wake, upMs } = macWake(store, now, power, readers);
@@ -121,7 +121,7 @@ function recentSleep(store: Store, now: Date): string | undefined {
 }
 
 /** The one line every Manager wake carries: the Mac's real state, in the kernel's words. Reads only. */
-export function macStateLine(store: Store, now: Date, readers: MacReaders = REAL_READERS): string {
+export function macStateLine(store: Store, now: Date, readers: MacReaders = HOST_READERS): string {
   const power = readers.power();
   const { wake, upMs } = macWake(store, now, power, readers);
   const awake = wake === "awake";

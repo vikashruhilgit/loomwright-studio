@@ -27,8 +27,10 @@
 import { createRequire, syncBuiltinESMExports } from "node:module";
 import { basename } from "node:path";
 import { promisify } from "node:util";
-import { SECURITY_BIN } from "../src/auth/keychain.js";
-import { OSASCRIPT_PATH, TERMINAL_NOTIFIER_PATHS } from "../src/notifications/notifier.js";
+import { SECURITY_BIN, securityCliKeychain, securityCliKeychainDeleter, securityCliKeychainWriter } from "../src/auth/keychain.js";
+import { hostInUse, useHost } from "../src/host/current.js";
+import { OSASCRIPT_PATH, TERMINAL_NOTIFIER_PATHS, chooseNotifier, postNotification } from "../src/notifications/notifier.js";
+import { standInHost } from "./host-stand-in.js";
 
 /** The shared record: the refusals not yet taken, and whether the wrapper is in place. */
 interface GuardRecord {
@@ -183,13 +185,28 @@ export function guardChildProcess(cp: Record<string, unknown>): void {
 }
 
 /**
+ * The test run's host, on every system: the stand-in, but its keys and notices are the shipped ones, which this guard
+ * refuses. So a test that reaches a default still fails with its name. A test that needs keys passes its own.
+ */
+function installTestHost(): void {
+  if (hostInUse() !== undefined) return;
+  useHost({
+    ...standInHost(),
+    secrets: { ...securityCliKeychain(), ...securityCliKeychainWriter(), ...securityCliKeychainDeleter() },
+    notices: { choice: () => chooseNotifier(), post: (n) => postNotification(n, "") },
+  });
+}
+
+/**
  * Wrap `node:child_process` once per process (a no-op when the record says
  * it is installed, or when the guard is disabled), then sync the patch into
  * the builtin's ESM namespace so named imports see it.
  */
 export function installNotifierGuard(): void {
+  if (!notifierGuardEnabled()) return;
+  installTestHost();
   const r = record();
-  if (r.installed || !notifierGuardEnabled()) return;
+  if (r.installed) return;
   guardChildProcess(createRequire(import.meta.url)("node:child_process") as Record<string, unknown>);
   syncBuiltinESMExports();
   r.installed = true;

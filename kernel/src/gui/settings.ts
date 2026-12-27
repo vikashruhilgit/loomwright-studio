@@ -23,7 +23,7 @@
 //     one Keychain read. The body is built field by field: never a token, a key,
 //     Keychain output or the provider object.
 //   - `data_dir`: the store's data dir.
-//   - `notifier`: `chooseNotifier()`'s choice, as `terminal-notifier`
+//   - `notifier`: the host's choice, as `terminal-notifier`
 //     (`click`), `osascript` (`plain`) or `none`.
 //   - `loomwright`: the adapter's state (`status_threw` when its reader threw).
 //   - `wright_tools`: `{status, missing: [{name, job, purpose}], upgrade_pending}` from Wright's
@@ -54,7 +54,7 @@ import { isWholeApiKey } from "../auth/token-shape.js";
 import { isUpgradableToolPolicy, proposedToolsMissing, readWrightToolPolicy } from "../agents/past-tool-lists.js";
 import { KERNEL_TOOL_PREFIX, TOOL_JOBS, catalogueTool } from "../features/catalogue.js";
 import { slackBuildClientId } from "../integrations/mcp/slack.js";
-import { chooseNotifier } from "../notifications/notifier.js";
+import { host } from "../host/current.js";
 import type { NotifierChoice } from "../notifications/notifier.js";
 import type { GuiPart } from "./types.js";
 
@@ -117,7 +117,7 @@ async function settings(req: ContributedRouteRequest): Promise<ContributedRouteR
       // the session provider. A choice that differs from in_use applies at the next start.
       runs_provider: runsProviderView(req),
       data_dir: req.store.dataDir,
-      notifier: notifierKindOf(chooseNotifier()),
+      notifier: notifierKindOf(host().notices.choice()),
       loomwright,
       wright_tools: wrightTools(req),
       build: { slack_app: slackBuildClientId() !== undefined },

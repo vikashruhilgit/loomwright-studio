@@ -32,7 +32,8 @@
 // session manager or `kernel.ts` (`kernel/test/feature-seams.test.ts` pins the
 // registry's module graph), only the connector, the token holder, the client,
 // the credential lock and the Keychain module.
-import { WRITE_ARG, securityCliKeychain, securityCliKeychainDeleter, securityCliKeychainWriter } from "../../auth/keychain.js";
+import { WRITE_ARG } from "../../auth/keychain.js";
+import { host } from "../../host/current.js";
 import type { KeychainDeleter, KeychainReader, KeychainWriter } from "../../auth/keychain.js";
 import type { Store } from "../../store/store.js";
 import type { ConnectorRow, GitHubAppConversion, GitHubAppPort, GitHubAppPortError, GitHubAppPortResult, GitHubClient } from "../types.js";
@@ -66,11 +67,11 @@ import {
 
 /** What the port reads, writes and calls. Every default resolves only when a call needs it, so building the shipped port touches nothing. */
 export interface GitHubAppPortDeps {
-  /** Default: `securityCliKeychain()`. */
+  /** Default: `host().secrets`. */
   readonly keychain?: KeychainReader;
-  /** Default: `securityCliKeychainWriter()`. */
+  /** Default: `host().secrets`. */
   readonly writer?: KeychainWriter;
-  /** Default: `securityCliKeychainDeleter()`. */
+  /** Default: `host().secrets`. */
   readonly deleter?: KeychainDeleter;
   /** The installation-token holder. Default: `githubAppTokens`, the process-wide one (it reads the real Keychain on its own); with `keychain` given, a holder over that reader. */
   readonly tokens?: GitHubAppTokens;
@@ -153,7 +154,7 @@ export function createGitHubAppPort(deps: GitHubAppPortDeps = {}): GitHubAppPort
   // An injected Keychain gets its own holder (as `createResolvingGitHubClient` does): the
   // process-wide one reads the real Keychain, which a caller that injected one never meant.
   const tokens = holderOf(deps);
-  const keychain = (): KeychainReader => (reader ??= securityCliKeychain());
+  const keychain = (): KeychainReader => (reader ??= host().secrets);
   const clientFor = deps.clientFor ?? ((tokenProvider: GitHubTokenProviderResolver): GitHubClient => createGitHubClient({ tokenProvider }));
 
   // One call at a time, on the queue the token connector shares (`credential-lock.ts`): a store,
@@ -174,12 +175,12 @@ export function createGitHubAppPort(deps: GitHubAppPortDeps = {}): GitHubAppPort
   /** Replaces one item: delete (none is fine), add (never an overwrite), then trust only the read-back. Never throws. */
   function putItem(service: string, secret: string): boolean {
     try {
-      (deleter ??= securityCliKeychainDeleter()).delete(service);
+      (deleter ??= host().secrets).delete(service);
     } catch {
       return false;
     }
     try {
-      (writer ??= securityCliKeychainWriter()).add(service, GITHUB_KEYCHAIN_ACCOUNT, secret);
+      (writer ??= host().secrets).add(service, GITHUB_KEYCHAIN_ACCOUNT, secret);
     } catch {
       // The read-back below decides.
     }
@@ -195,7 +196,7 @@ export function createGitHubAppPort(deps: GitHubAppPortDeps = {}): GitHubAppPort
     let all = true;
     for (const service of services) {
       try {
-        (deleter ??= securityCliKeychainDeleter()).delete(service);
+        (deleter ??= host().secrets).delete(service);
       } catch {
         all = false;
       }
@@ -291,7 +292,7 @@ export function createGitHubAppPort(deps: GitHubAppPortDeps = {}): GitHubAppPort
 
     // 5. The App replaces the token connection: its Keychain item goes. A PAT left behind would stay current.
     try {
-      (deleter ??= securityCliKeychainDeleter()).delete(GITHUB_KEYCHAIN_SERVICE);
+      (deleter ??= host().secrets).delete(GITHUB_KEYCHAIN_SERVICE);
     } catch {
       return fail("install_failed", MESSAGES.pat_kept);
     }

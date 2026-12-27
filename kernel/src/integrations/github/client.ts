@@ -46,7 +46,8 @@
 // infers them, least of all from a write attempt. An App installation token's
 // permissions are different: GitHub reports them in the mint response
 // (`mintInstallationToken`).
-import { securityCliKeychain, WRITE_ARG } from "../../auth/keychain.js";
+import { WRITE_ARG } from "../../auth/keychain.js";
+import { host } from "../../host/current.js";
 import type { KeychainReader } from "../../auth/keychain.js";
 import type {
   ConnectorMethod,
@@ -290,7 +291,7 @@ export interface GitHubClientDeps {
    * `readToken` / `keychain`, as before the App existed.
    */
   readonly tokenProvider?: GitHubTokenProviderResolver;
-  /** The Keychain reader the default token source uses. Default: `securityCliKeychain()`, built only when a call runs. */
+  /** The Keychain reader the default token source uses. Default: `host().secrets`, built only when a call runs. */
   readonly keychain?: KeychainReader;
   /** Default: the global `fetch`. */
   readonly fetch?: typeof fetch;
@@ -941,7 +942,7 @@ export function createGitHubClient(deps: GitHubClientDeps = {}): GitHubClient & 
   /** The PAT, read fresh. Throws when the source does; `begin` catches. */
   function readPat(): string | undefined {
     if (deps.readToken !== undefined) return deps.readToken();
-    keychain ??= securityCliKeychain();
+    keychain ??= host().secrets;
     return keychain.read(GITHUB_KEYCHAIN_SERVICE);
   }
 
