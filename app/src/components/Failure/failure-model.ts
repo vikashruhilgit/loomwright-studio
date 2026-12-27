@@ -61,15 +61,17 @@ export function mayHaveHappened(result: ApiResult<unknown> | undefined): boolean
 }
 
 const MAX_WORDS = 300;
+/** A run's name, which the owner sees on its card: long, but no key. */
+const RUN_ID = /^automate-[\d-]+\.?$/;
 /**
- * Text from outside the app, fit for the details and a copy: inert, one line, short, and without what must not leave with it:
+ * Text from outside the app, fit for the screen, the details and a copy: inert, one line, short, and without what must not leave with it:
  * an email address, a home folder, or a long run of letters and digits that could be a key.
  */
 export function safeWords(text: string): string {
   const clean = printable(text.slice(0, MAX_WORDS * 4))
     .replace(/[^\s@<>"'(),;:]+@[^\s@<>"'(),;:]+/g, "[address]")
     .replace(/(?:~|\/Users\/[^\s/]+|\/home\/[^\s/]+)(?:\/[^\s"'(),;]*)?/g, "[path]")
-    .replace(/[A-Za-z0-9_+/=.-]{20,}/g, (run) => (/\d/.test(run) && /[A-Za-z]/.test(run) ? "[hidden]" : run));
+    .replace(/[A-Za-z0-9_+/=.-]{20,}/g, (run) => (/\d/.test(run) && /[A-Za-z]/.test(run) && !RUN_ID.test(run) ? "[hidden]" : run));
   return clean.length > MAX_WORDS ? `${clean.slice(0, MAX_WORDS)}…` : clean;
 }
 
@@ -94,7 +96,7 @@ export function failureOf(result: ApiResult<unknown> | undefined, step: FailedSt
   const body: Readonly<Record<string, unknown>> = result.ok || typeof result.body !== "object" || result.body === null ? {} : result.body;
   const code = result.ok ? "invalid_response" : typeof body.error === "string" && body.error !== "" ? body.error : "refused";
   const message = typeof body.message === "string" && body.message.trim() !== "" ? body.message : undefined;
-  const refused = step.refused?.(code, result.status) ?? (message === undefined ? `The kernel refused, so ${step.undone}.` : withUndone(sentence(printable(message)), step.undone));
+  const refused = step.refused?.(code, result.status) ?? (message === undefined ? `The kernel refused, so ${step.undone}.` : withUndone(sentence(safeWords(message)), step.undone));
   return {
     text: unsure ? unsureText : refused,
     report: { ...report, happened, code: printable(code).slice(0, 80), status: result.status, ...(message === undefined ? {} : { said: safeWords(message) }) },

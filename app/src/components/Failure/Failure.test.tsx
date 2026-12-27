@@ -43,10 +43,13 @@ describe("the sentence", () => {
 });
 
 describe("the actual error", () => {
-  const report = failureOf(no(409, { error: "run_live", message: "ask owner@example.test about /Users/someone/key.txt, ghp_0123456789abcdefABCDEF" }), STEP, AT).report;
+  const { report, text } = failureOf(no(409, { error: "run_live", message: "ask owner@example.test about /Users/someone/key.txt, ghp_0123456789abcdefABCDEF" }), STEP, AT);
 
   it("carries no address, path or key, however long the text is", () => {
     expect(report.said).toBe("ask [address] about [path], [hidden]");
+    // The kernel's words are the sentence too when the step has none of its own: cleaned the same way.
+    expect(text).toBe("ask [address] about [path], [hidden]. Nothing was retired.");
+    expect(safeWords("run automate-2026-12-09-005520 is live")).toBe("run automate-2026-12-09-005520 is live");
     expect(safeWords("x".repeat(5000)).length).toBeLessThanOrEqual(301);
     expect(safeWords("a\u202eb\nc")).not.toContain("\u202e");
   });
