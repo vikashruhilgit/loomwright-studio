@@ -122,6 +122,20 @@ export interface HeldLoomwrightStep {
   readonly why: string;
 }
 
+/** The owner's yes to one change read back to them: it allows that change once (`talk-hold.ts`). */
+export interface TalkYes {
+  readonly id: number;
+  readonly tool: string;
+  /** The action and its arguments, in one canonical text. */
+  readonly key: string;
+  /** The input to repeat, as JSON. */
+  readonly input: string;
+}
+
+export interface TalkPolicy {
+  readonly yes?: TalkYes;
+}
+
 export interface ToolPolicy {
   readonly allowedTools: readonly string[];
   readonly allowedBashPrefixes: readonly string[];
@@ -253,6 +267,11 @@ export interface ToolPolicy {
    * still decides every call; this only narrows what the session is told it has (`docs/evidence/p24-only-listed-tools.md`).
    */
   readonly onlyAllowedTools?: true;
+  /**
+   * D232: this session answers something the owner said out loud, so the gate holds each change until their yes
+   * (`./talk-hold.ts`). Set only by the brain handler, never by a charter or a settings file. It only narrows.
+   */
+  readonly talk?: TalkPolicy;
   /**
    * The exact absolute paths `bash <path>` may run (`matchLoomwrightScript`,
    * `loomwright-scripts.ts`): `loomwrightScripts` under the install the

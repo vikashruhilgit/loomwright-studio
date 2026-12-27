@@ -53,6 +53,7 @@ How: `npm run test:listener`, then `listener-tests <model>` with `stop1`, `stop2
 | Speaking, the sentence being said is brighter | [light](speaking-wide-light.png), [dark](speaking-wide-dark.png) | [light](speaking-narrow-light.png), [dark](speaking-narrow-dark.png) |
 | Talked over | [light](talked-over-wide-light.png), [dark](talked-over-wide-dark.png) | [light](talked-over-narrow-light.png), [dark](talked-over-narrow-dark.png) |
 | Settings during a talk | [light](settings-in-a-talk-wide-light.png), [dark](settings-in-a-talk-wide-dark.png) | [light](settings-in-a-talk-narrow-light.png), [dark](settings-in-a-talk-narrow-dark.png) |
-| First use | [light](first-use-wide-light.png), [dark](first-use-wide-dark.png) | [light](first-use-narrow-light.png), [dark](first-use-narrow-dark.png) |
+
+The first-use panel changed since: [its pictures](../talk-same-access/README.md).
 
 To take them again: `npm run build`, then `STUDIO_EVIDENCE=1 npx playwright test e2e/talk.spec.ts` in `app/`.

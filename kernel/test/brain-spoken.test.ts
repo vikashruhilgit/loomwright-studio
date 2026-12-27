@@ -1,5 +1,5 @@
-// A message the owner said out loud (D216): what `POST /ask` takes, what the session that answers it may use, and that
-// nothing but the owner's own message counts as spoken.
+// A message the owner said out loud (D216, D232): what `POST /ask` takes, what the session that answers it is given, and
+// that nothing but the owner's own message counts as spoken. The hold on changes: `talk-access.test.ts`.
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -9,13 +9,14 @@ import { brainMessageHandler } from "../src/brain/handler.js";
 import { ensureBrainMessage } from "../src/brain/messages.js";
 import { brainRoutes } from "../src/brain/routes.js";
 import { PROPOSED_ALLOWED_TOOLS, defaultWrightSettingsJson, wrightSettingsPath } from "../src/brain/settings.js";
-import { LOOK_ONLY_TOOLS, SPOKEN_LINES, messageSpokenOf, talkPolicy } from "../src/brain/spoken.js";
+import { SPOKEN_LINES, messageSpokenOf, talkPolicy } from "../src/brain/spoken.js";
 import { threadsPart } from "../src/console/threads.js";
 import type { ContributedRouteRequest } from "../src/features/contribution.js";
 import { EventLoop } from "../src/loop/loop.js";
 import { enqueueEvent } from "../src/loop/queue.js";
 import type { EventSessions } from "../src/loop/types.js";
 import type { StartSessionParams } from "../src/sessions/index.js";
+import { talkMayUse } from "../src/sessions/talk-hold.js";
 import { Store } from "../src/store/index.js";
 
 const NOW = new Date("2026-12-27T10:00:00.000Z");
@@ -60,16 +61,17 @@ async function started(): Promise<StartSessionParams[]> {
   return starts;
 }
 
-describe("a talk only looks", () => {
-  it("a spoken message may use the look-only tools and nothing else; the next typed one has Wright's own again", async () => {
+describe("what a talk is given", () => {
+  it("a spoken message has Wright's own tools without what needs typing; the next typed one has them all", async () => {
     await ask({ text: "start a lane and merge it", spoken: true });
     await ask({ text: "hello" });
     const starts = await started();
     const spoken = starts.find((s) => s.prompt.includes("start a lane"));
     const typed = starts.find((s) => s.prompt.includes("hello"));
     expect(spoken?.policy).toMatchObject({ onlyAllowedTools: true, allowedBashPrefixes: [] });
-    expect(spoken?.policy.allowedTools).toEqual(PROPOSED_ALLOWED_TOOLS.filter((t) => LOOK_ONLY_TOOLS.includes(t)));
-    expect(spoken?.policy).not.toHaveProperty("ownerGrants");
+    expect(spoken?.policy.allowedTools).toEqual(PROPOSED_ALLOWED_TOOLS.filter(talkMayUse));
+    expect(spoken?.policy).toMatchObject({ ownerGrants: true, talk: {} });
+    expect(typed?.policy.talk).toBeUndefined();
     expect(spoken?.prompt).toContain(`## Spoken\n\n${SPOKEN_LINES}`);
     expect(typed?.policy.onlyAllowedTools).toBeUndefined();
     expect(typed?.policy.allowedTools).toEqual(PROPOSED_ALLOWED_TOOLS);
@@ -77,14 +79,58 @@ describe("a talk only looks", () => {
     expect(typed?.prompt).not.toContain("## Spoken");
   });
 
-  it("no tool that writes, asks for a card, runs work or gives access is on the list", () => {
-    for (const tool of [...LOOK_ONLY_TOOLS]) expect(tool).toMatch(/^(Read|Glob|Grep)$|_(list|get|state|usage|capabilities|live_work|open_screen)$/);
-    expect(LOOK_ONLY_TOOLS).not.toContain("mcp__kernel__kernel_access_request");
+  it("what Wright starts with, sorted: these it may use in a talk, these need typing", () => {
+    const name = (t: string) => t.replace("mcp__kernel__kernel_", "");
+    // A new tool of Wright's lands in one of these lists on purpose, or not at all.
+    expect(PROPOSED_ALLOWED_TOOLS.filter((t) => !talkMayUse(t)).map(name)).toMatchInlineSnapshot(`
+      [
+        "trigger_remove",
+        "notify",
+        "playbook_create",
+        "playbook_update",
+        "playbook_dry_run",
+        "schedule_wakeup",
+        "request_stop",
+        "agent_message",
+        "loomwright_action",
+      ]
+    `);
+    expect(PROPOSED_ALLOWED_TOOLS.filter(talkMayUse).map(name)).toMatchInlineSnapshot(`
+      [
+        "task_create",
+        "task_update",
+        "task_list",
+        "task_get",
+        "trigger_register",
+        "trigger_list",
+        "approval_request",
+        "loomwright_capabilities",
+        "playbook_list",
+        "playbook_disable",
+        "playbook_enable",
+        "agent_create",
+        "agent_update",
+        "agent_list",
+        "Read",
+        "Glob",
+        "Grep",
+        "session_list",
+        "session_get",
+        "event_list",
+        "approval_list",
+        "budget_usage",
+        "settings_get",
+        "memory_propose",
+        "skill_propose",
+        "loomwright_state",
+        "access_request",
+      ]
+    `);
   });
 
   it("only ever narrows: a tool the owner took away stays away, and live work and screens need their yes", () => {
     const cut = talkPolicy({ allowedTools: ["Read", "Bash", "mcp__github__merge"], allowedBashPrefixes: ["rm"] });
-    expect(cut).toEqual({ allowedTools: ["Read"], allowedBashPrefixes: [], onlyAllowedTools: true });
+    expect(cut).toEqual({ allowedTools: ["Read"], allowedBashPrefixes: [], onlyAllowedTools: true, talk: {} });
     expect(PROPOSED_ALLOWED_TOOLS).not.toContain(LIVE_WORK_FULL_NAME);
     expect(talkPolicy({ allowedTools: [LIVE_WORK_FULL_NAME, OPEN_SCREEN_FULL_NAME], allowedBashPrefixes: [] }).allowedTools).toEqual([LIVE_WORK_FULL_NAME, OPEN_SCREEN_FULL_NAME]);
   });
@@ -93,6 +139,16 @@ describe("a talk only looks", () => {
 describe("what counts as spoken", () => {
   it.each([false, "true", 1, null])("%j is refused, and queues nothing", async (spoken) => {
     expect(await ask({ text: "hello", spoken })).toMatchObject({ status: 400, body: { error: "invalid_body" } });
+    expect(queued()).toBe(0);
+  });
+
+  it("heard goes only with a spoken message that continues another, and a session of Studio's own can't speak", async () => {
+    for (const body of [{ text: "yes", heard: true }, { text: "yes", spoken: true, heard: true }, { text: "yes", spoken: true, continues: 1, heard: "true" }]) {
+      expect(await ask(body)).toMatchObject({ status: 400, body: { error: "invalid_body" } });
+    }
+    const route = brainRoutes.find((r) => r.method === "POST" && r.path === "/ask");
+    const caller = { client: "session" } as unknown as ContributedRouteRequest["caller"];
+    expect(await route?.handler(request({ body: { text: "yes", spoken: true }, caller }))).toMatchObject({ status: 403, body: { error: "session_refused" } });
     expect(queued()).toBe(0);
   });
 

@@ -15,6 +15,7 @@ import { Loader } from "../components/Loader/Loader";
 import { WRIGHT } from "../screens/chat/model";
 import { liveStoreFor, useLiveStore } from "../store/react";
 import { navigation, readDraft, writeDraft } from "./navigation";
+import { ASKS_YES } from "./spoken";
 import { Talk } from "./talk";
 import type { TalkProblem, TalkState } from "./talk";
 import { WrightFigure } from "./WrightFigure";
@@ -87,7 +88,10 @@ export function TalkFirstUse({ onContinue, onCancel }: { readonly onContinue: ()
           <li>
             Your Mac turns speech into words. The words go to Claude, <b>and so can other people's nearby.</b> No sound is saved or sent.
           </li>
-          <li>Wright can see which screen is open, explain it and open another.</li>
+          <li>Wright has the same access as in Chat, and sees which screen is open. What it reads out, others nearby can hear.</li>
+          <li>
+            <b>It reads a change back first</b> and makes it only after your yes. Studio can't tell whose voice says it.
+          </li>
           <li>Merging, sending, deleting, spending and giving access always need your own press.</li>
           <li>Next, macOS asks for the microphone.</li>
         </ul>
@@ -273,7 +277,7 @@ function shownOf(s: TalkState, level: ReactNode): Shown {
   }
   switch (s.last?.kind) {
     case "answer":
-      return { ...listening, hint: mute ?? (answer?.over === "cut" ? "You spoke, so Wright stopped. The rest is in Chat" : "Wright answered in Chat"), words: answer?.says.join(" ") ?? s.last.text };
+      return { ...listening, hint: mute ?? (answer?.over === "cut" ? "You spoke, so Wright stopped. The rest is in Chat" : answer?.over === "done" && answer.says.at(-1) === ASKS_YES ? "Say “yes” to go ahead" : "Wright answered in Chat"), words: answer?.says.join(" ") ?? s.last.text };
     case "not-for-wright":
       return { ...listening, words: <span className="talk-quiet">“{s.last.text}” didn't sound meant for Wright, so it stayed quiet.</span> };
     case "failed":

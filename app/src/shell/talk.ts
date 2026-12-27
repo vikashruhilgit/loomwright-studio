@@ -1,14 +1,15 @@
 // A talk with Wright (D216, D221): what happens to the words the Mac heard. The main process holds the microphone
 // (`electron/talk.ts`); this file decides what is sent, when, and when a talk ends. No React here.
 //
-// - Words go to Wright as a normal message in its chat, marked `spoken`, so the kernel lets its answer only look and open
-//   screens. The first one starts a fresh conversation; the rest of the talk continues it.
+// - Words go to Wright as a normal message in its chat, marked `spoken`, so the kernel holds each change its answer
+//   tries until the owner's yes (D232). The first one starts a fresh conversation; the rest of the talk continues it.
 // - One question at a time: what is said while Wright works waits, joined together, and goes when the answer is in.
 // - An answer is spoken a sentence at a time, as soon as each is whole (`spoken.ts`), while Wright still writes the rest. The
 //   helper that listens makes the sound (`electron/talk.ts`), and ends it by itself when the owner speaks over it.
 // - "Stop" is Studio's own word. It acts on the words as they are heard, stops the answer and the voice, and is never sent on.
 //   After it Studio does nothing until the owner speaks again.
-// - Words approve nothing: there is no path from here to a card.
+// - Words approve nothing: there is no path from here to a card. A yes to a change Wright read back is a message like any
+//   other; this file only adds `heard`, that the voice had come to the end of that answer. The kernel decides the rest.
 // - Words that couldn't be sent wait in Chat's message box. Nothing heard is written to disk here.
 import type { AskPlace, AskResponse, BrainMessage, StudioBridge, TalkEnd, TalkEvent, TalkSpeak, TalkStart } from "../api/contract";
 import { askBodyOf } from "../screens/chat/continuity";
@@ -114,6 +115,10 @@ export class Talk {
   #sending = false;
   /** This turn already stopped Wright. */
   #stoppedThisTurn = false;
+  /** The last sentence of the newest answer that the voice has begun. */
+  #reached = -1;
+  /** How many sentences that answer had when the owner, having heard them all, said what waits now. */
+  #heardAll: number | undefined;
   /** The sentences of the block of text being written that the voice has been given. */
   #given: readonly string[] = [];
   #quiet: ReturnType<typeof setTimeout> | undefined;
@@ -179,6 +184,7 @@ export class Talk {
     this.#talk += 1;
     this.#question += 1;
     this.#continues = undefined;
+    this.#heardAll = undefined;
     this.#stoppedThisTurn = false;
     this.#sending = false;
     clearTimeout(this.#quiet);
@@ -251,6 +257,9 @@ export class Talk {
         const rest = this.#stoppedThisTurn && wordsOf(said).length < 3 && !wordsOf(event.text).includes("stop") ? "" : said;
         const stopped = rest !== event.text.trim();
         if (stopped && !this.#stoppedThisTurn) this.#halt();
+        const { answer, waiting } = this.#state;
+        const whole = answer !== null && answer.says.length > 0 && (answer.over === "done" || (answer.over !== "failed" && this.#reached === answer.says.length - 1));
+        this.#heardAll = rest !== "" && waiting === "" && !stopped && whole ? answer.says.length : undefined;
         // It speaks over nobody: whatever is still to be said of an earlier answer is in Chat.
         if (rest !== "") this.#voice({ t: "hush", n: this.#question });
         this.#stoppedThisTurn = false;
@@ -261,6 +270,7 @@ export class Talk {
       case "voice": {
         const { answer } = this.#state;
         if (event.n !== this.#question || answer === null) return;
+        if (event.s === "on") this.#reached = event.i;
         this.#change({ answer: event.s === "on" ? { ...answer, at: event.i, over: null } : { ...answer, at: null, over: event.s } });
         break;
       }
@@ -279,6 +289,7 @@ export class Talk {
     this.#voice({ t: "hush", n: this.#question });
     if (working !== null && working.id === null) this.#stopped.add(this.#question);
     this.#question += 1;
+    this.#heardAll = undefined;
     this.#change({ working: null, answer: null, waiting: "", retrying: false, last: { kind: "stopped" } });
     if (working !== null && working.id !== null) void this.#stopAnswer(working.id);
   }
@@ -304,21 +315,25 @@ export class Talk {
   #next(): void {
     const text = this.#state.waiting;
     if (this.#state.phase !== "on" || this.#state.working !== null || text === "") return;
+    const { answer, last } = this.#state;
+    const heard = last?.kind === "answer" && this.#heardAll !== undefined && answer?.says.length === this.#heardAll;
+    this.#heardAll = undefined;
+    this.#reached = -1;
     this.#given = [];
     this.#change({ working: { text, id: null }, answer: null, waiting: "", last: null });
     const talk = this.#talk;
     const mine = (this.#question += 1);
     const current = (): boolean => talk === this.#talk && mine === this.#question;
-    void this.#ask(text, talk, mine, current).catch(() => {
+    void this.#ask(text, heard, talk, mine, current).catch(() => {
       if (current()) this.#done({ kind: "failed", text: "" });
     });
   }
 
-  async #ask(text: string, talk: number, mine: number, current: () => boolean): Promise<void> {
+  async #ask(text: string, heard: boolean, talk: number, mine: number, current: () => boolean): Promise<void> {
     const place = this.#parts.place();
     let id: number | undefined;
     for (let attempt = 0; id === undefined; attempt += 1) {
-      const body = askBodyOf({ text: text.slice(0, MAX_ASK), agent: WRIGHT, spoken: true, ...(this.#continues === undefined ? {} : { continues: this.#continues }), ...(place === undefined ? {} : { place }) });
+      const body = askBodyOf({ text: text.slice(0, MAX_ASK), agent: WRIGHT, spoken: true, ...(this.#continues === undefined ? {} : { continues: this.#continues, ...(heard ? { heard: true as const } : {}) }), ...(place === undefined ? {} : { place }) });
       this.#sending = true;
       const sent = await write<AskResponse>(this.#parts.api, "/ask", undefined, body, [`thread:${WRIGHT}`, "messages"]);
       if (current()) this.#sending = false;
