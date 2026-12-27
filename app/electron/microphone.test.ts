@@ -166,5 +166,6 @@ it("the packaged app tells macOS why it asks, without promising more than is tru
   const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { build: { mac: { extendInfo: Record<string, string> } } };
   expect(pkg.build.mac.extendInfo).toEqual({
     NSMicrophoneUsageDescription: "Studio listens only while you talk to Wright. Your voice is turned into words on this Mac, and no sound is saved.",
+    NSSpeechRecognitionUsageDescription: "Studio turns what you say to Wright into words on this Mac. No sound is saved or sent.",
   });
 });

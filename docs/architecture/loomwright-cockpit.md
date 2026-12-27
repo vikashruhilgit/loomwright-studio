@@ -13,6 +13,7 @@ Mechanism only (invariant 1): the kernel ships no refresh interval, no mode othe
 | `kernel/src/loomwright/action-policy.ts` | Holds the frozen per-effect-class session policy for a command run (`read`, `local-write`, `outward`). |
 | `kernel/src/loomwright/readiness.ts` | Runs the readiness checks (below). It keeps the latest result per workspace in memory and starts a re-run after a fix ends. |
 | `kernel/src/automate/run-history.ts` | lc-6 and lc-7, read only: every `/automate` run file in a checkout, newest first, one page at a time, with each run's Queue items, their PRs and the job brief each item's done stamp records. It fails closed per run file. Since lc-7 it also reads the checkout's Loomwright meta branch, through a source `run-state-checkout.ts` builds with git (`readMetaBranch`), and every `_BACKLOG*.md` plan doc. |
+| `kernel/src/loomwright/setup-review.ts`, `setup-review-parse.ts` | D225: runs Loomwright's setup review when asked, and reads its answer strictly ([below](#the-setup-review-d225)). Its routes are in `kernel/src/console/setup-review.ts`. |
 | `kernel/src/console/loomwright.ts` | The console part: the fourteen owner routes, the one due work, and the engine registry. |
 
 ### How the CLI-safe console part reaches the engine (Design decision 2)
@@ -153,3 +154,21 @@ Two project tabs give the owner the controls for page runs. Every write is an ex
   - **What Studio does:** it passes no flag and never merges, and the kernel still refuses every merge flag on a session's own call. An install that doesn't answer the key shows why, and no control.
   - **Still parked:** the outside-change alert and the one-time copy (lq4, lq7). The Integrations screen's repo policy card is unchanged.
 - **Leftovers after a merge (D151).** Loomwright's automation-profile key `cleanup` (`auto` | `ask`, Loomwright's default `ask`), read and saved the same way at `GET|PUT /loomwright/workspaces/:id/cleanup-mode`, refused to a kernel-started session. `auto` has Loomwright clean the close-out leftovers it classes safe with no question; Loomwright reads it at each close-out, lanes included. Studio cleans nothing itself.
+
+## The setup review (D225)
+
+What Loomwright says changed in the setup and instruction files since the owner approved them: `config-integrity.sh review --json --project <folder>`, for this Mac and for each saved project. It only reads. The card, the approve and the resume are later steps, and nothing in Studio starts `approve` today.
+
+| Route | Answer |
+|---|---|
+| `GET /loomwright/setup-review` | `{reading, targets}`: one row for this Mac (`workspace_id: null`) and one per project, with the last review's state, counts, reasons and `review_id`, or `review: null` when it hasn't been read since the kernel started. It starts no read. A kernel-started session gets `{waits}` alone: `true`, `false`, or `null` for not known. |
+| `POST /loomwright/setup-review/read` | Reads them all in the background: `202 {started, reading, targets}`. `started: false` means a read was already going. |
+| `POST /loomwright/setup-review/lines` | `{workspace_id: number \| null}`: reads that one afresh and answers its changes with their lines; `lines[i]` belongs to `review.changes[i]`. The answer takes as long as the read, so the app gives it the long time limit (`LONG_REQUEST_ROUTES`). |
+
+A marked session is refused both `POST`s before their body is read (`403 session_refused`), and its own `config-integrity.sh approve`, `review` and `diff` calls are denied. `check` stays allowed, because `/automate` runs it at its start.
+
+- **When it runs.** Only when one of the two `POST`s asks. No timer, no loop tick and no kernel start reads it.
+- **Off the kernel's thread.** Each read is its own process, one at a time across this Mac and every project, with a 120-second limit and a 16 MB limit on the answer. At the limit, or when the kernel stops, the whole process group is ended with SIGTERM, then SIGKILL after 2 seconds.
+- **What it costs** (measured 2026-12-27 on the owner's Mac, with nothing approved yet): 6.3 to 6.5 s for the Mac alone (951 changes, 422 KB), 8.5 s for one project, and 26.1 s for this repository (3,006 changes, 1.4 MB).
+- **What is kept.** Names, counts, reasons and `review_id`, in memory, until the kernel stops. The lines are handed to the one request that asked and are kept nowhere: not in memory, the database, an event or a log. The script's error output is dropped unread.
+- **What the states mean.** `none` is said only by a complete answer that says so. `not_supported` is an installed Loomwright without `review` (19.3.0 is one). `unreadable` carries a `reason`: Loomwright's own (`loomwright`, with its list), or Studio's (`timeout`, `too_large`, `failed`, `bad_answer`, `in_session`, `no_loomwright`, `no_folder`). Neither has a `review_id`, and neither means nothing changed.

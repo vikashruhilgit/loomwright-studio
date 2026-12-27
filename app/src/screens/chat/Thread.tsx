@@ -59,6 +59,7 @@ import "./chat.css";
 import { Bar, Loading } from "../../components/Loader/Loader";
 import { useDraft, useKept, usePlaceName } from "../../shell/navigation";
 import { placeText } from "../../shell/place";
+import { NOT_FOR_WRIGHT, isNotForWright } from "../../shell/talk";
 
 export const WRIGHT_EMPTY = "Ask Wright anything. It drafts playbooks and crew for you to approve.";
 
@@ -88,7 +89,8 @@ function AgentAvatar({ agent, roster, size = 24 }: { readonly agent: string; rea
 function LiveReply({ api, item, roster, onGrow }: { readonly api: StudioBridge; readonly item: MessageItem; readonly roster: readonly RosterEntry[] | undefined; readonly onGrow: () => void }) {
   const text = useReplyText(item.id, api);
   useLayoutEffect(onGrow, [text, onGrow]);
-  if (text === undefined || text.trim() === "") return null;
+  // Words heard in a talk that weren't for Wright: its mark is never shown, also while it arrives.
+  if (text === undefined || text.trim() === "" || (item.spoken === true && NOT_FOR_WRIGHT.startsWith(text.trim()))) return null;
   return (
     <ChatBubble
       speaker={nameOf(roster, item.agent)}
@@ -122,7 +124,9 @@ interface MessageViewProps {
 function MessageView({ api, onGrow, item, agent, roster, replyLabel, note, actions, lit }: MessageViewProps) {
   const name = nameOf(roster, item.agent);
   let outcome: ReactNode = null;
-  if (item.status === "replied") {
+  if (item.status === "replied" && item.spoken === true && isNotForWright(item.reply_text)) {
+    outcome = <p className="chat-state">This didn't sound meant for Wright, so it stayed quiet.</p>;
+  } else if (item.status === "replied") {
     outcome = (
       <ChatBubble
         speaker={name}
@@ -174,7 +178,7 @@ function MessageView({ api, onGrow, item, agent, roster, replyLabel, note, actio
       ) : item.from_agent === null ? (
         <>
           {replyLabel === undefined ? null : <p className="chat-thread-replyto">{replyLabel}</p>}
-          <ChatBubble speaker="You" from="user" time={clock(item.created_at)} body={item.text} />
+          <ChatBubble speaker="You" from="user" time={item.spoken === true ? `Spoken, ${clock(item.created_at)}` : clock(item.created_at)} body={item.text} />
           {item.place == null ? null : (
             <p className="chat-thread-replyto" data-testid="chat-sent-place">
               Wright was told you had open: {placeText(item.place)}
