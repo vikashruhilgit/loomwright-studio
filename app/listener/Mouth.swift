@@ -27,6 +27,8 @@ final class Mouth: @unchecked Sendable {
   private let lock = NSLock(), making = DispatchQueue(label: "voice"), telling = DispatchQueue(label: "voice.tell"), listener: (Voiced) -> Void
   private var name = "", speed = 200.0
   private var lines: [Line] = [], line = 0, at = 0  // what is played now: `lines[line]`, from sample `at`
+  /// What the answer before this one said, and when it ended: the reader can write it down a moment later.
+  private var earlier = (words: "", at: -100.0)
   private var ends = -1, refused = -1, told = -1  // answers: whose last sentence is in, no more of, and told to be over
   private var want = Want.play {
     didSet {
@@ -102,8 +104,9 @@ final class Mouth: @unchecked Sendable {
 
   /// Some of an answer is being said, or is about to be.
   var speaking: Bool { lock.withLock { want != .cut && line < lines.count } }
-  /// Every sentence of the answer being said, or the last one said.
-  var words: String { lock.withLock { lines.map(\.text).joined(separator: " ") } }
+  /// Every sentence of the answer being said, or the last one said, and for a moment of the one before it: "Let me check." has
+  /// hardly ended when the answer begins.
+  var words: String { lock.withLock { ((now() - earlier.at < 3 ? [earlier.words] : []) + lines.map(\.text)).joined(separator: " ") } }
 
   // MARK: the sound
 
@@ -158,6 +161,7 @@ final class Mouth: @unchecked Sendable {
   }
   private func drop() {
     if let last = lines.last, last.n <= refused, last.n > told { told = last.n; over = even; tell(.cut(n: last.n)) }
+    if !lines.isEmpty { earlier = (lines.map(\.text).joined(separator: " "), now()) }
     lines.removeAll(); line = 0; at = 0; want = .play; gain = 1
   }
   private func measure(_ x: Float) {

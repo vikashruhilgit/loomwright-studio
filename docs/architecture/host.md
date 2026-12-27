@@ -23,7 +23,7 @@ The host is the one place the kernel asks for what only the computer can do. The
 
 ## The host at the other end of a pipe
 
-`daemon.js --host-pipe` (`host/pipe.ts`). The program that started the kernel is its host, over the kernel's own stdin and stdout. It is for Windows (D238), where the kernel runs in Studio's Linux. The Windows program itself is not built yet.
+`daemon.js --host-pipe` (`host/pipe.ts`). The program that started the kernel is its host, over the kernel's own stdin and stdout. It is for Windows ([D238](../decisions/D238.md)), where the kernel runs in Studio's Linux. The Windows program itself is not built yet.
 
 One JSON object a line, UTF-8, at most 1 MiB. The kernel opens no port for this.
 

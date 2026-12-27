@@ -35,6 +35,8 @@ let draft: Record<string, unknown> | undefined;
 let sends: ((params: Record<string, unknown>) => Raw)[];
 let sentWith: Record<string, unknown>[];
 let session: number;
+/** What went to the kernel's log. */
+let logged: string[];
 
 const result = (value: object): Raw => ({ body: { result: { resultType: "complete", content: [], ...value } } });
 const sentOk = (): Raw => result({ structuredContent: { id: "m9", threadId: "t9", viewUrl: "https://mail.google.com/mail/#sent/m9" } });
@@ -60,6 +62,7 @@ beforeEach(async () => {
   draft = { ...DRAFT };
   sends = [];
   sentWith = [];
+  logged = [];
   f = await startFakeMcp({
     registration: false,
     ownerClient: { id: CLIENT.client_id, secret: CLIENT.client_secret },
@@ -78,7 +81,7 @@ beforeEach(async () => {
   f.idClaims = { email: "Owner@example.test", email_verified: true };
   kc = fakeKeychain();
   connector = createMcpConnector({ keychain: kc.reader, writer: kc.writer, deleter: kc.deleter, serverFor: () => ({ ...MCP_SERVERS.gmail, url: f.mcpUrl, revokeUrl: `${f.origin}/revoke` }), allowLoopbackHttp: true });
-  sender = new EmailSender({ keychain: kc.reader, http: { allowLoopbackHttp: true } });
+  sender = new EmailSender({ keychain: kc.reader, http: { allowLoopbackHttp: true }, warn: (line) => logged.push(line) });
   session = Number(env.store.prepare("INSERT INTO sessions (agent, status) VALUES ('wright', 'running')").run().lastInsertRowid);
 });
 
@@ -128,6 +131,9 @@ async function answer(card: ApprovalView, yes: boolean): Promise<EmailSendView |
 }
 
 const outcomeOf = (id: number): EmailSendView | undefined => approvalView(env.store, getApproval(env.store, id) as never).email_send;
+/** What the event log kept about why a send wasn't confirmed. */
+const reasonOf = (id: number): unknown =>
+  (JSON.parse(env.store.prepare<[number], string>("SELECT payload_json FROM events WHERE kind = 'email_send_settled' AND json_extract(payload_json, '$.approval_id') = ?").pluck().get(id) as string) as { reason?: unknown }).reason;
 const stage = (card: ApprovalView): Record<string, unknown> => card.payload as Record<string, unknown>;
 const told = (): { text: string; agent: string }[] =>
   env.store.prepare<[], string>("SELECT payload_json FROM event_queue WHERE kind = 'message'").pluck().all().map((p) => JSON.parse(p) as { text: string; agent: string }).filter((p) => p.text.includes("the email in draft"));
@@ -306,38 +312,51 @@ describe("Google's own question", () => {
 });
 
 describe("how a send can end", () => {
-  const NOT_SENT: [string, () => Raw][] = [
-    ["HTTP 403", () => ({ status: 403 })],
-    ["HTTP 400", () => ({ status: 400 })],
-    ["a refused argument", () => ({ body: { error: { code: -32602, message: "x" } } })],
-    ["a tool error with a reason", () => refusal(403)],
-    ["a tool error, the draft still there", () => refusal()],
-    ["a question Studio can't show", () => result({ resultType: "input_required" })],
+  const FIELDS = ["resultType", "content", "isError"];
+  const NOT_SENT: [string, () => Raw, object][] = [
+    ["HTTP 403", () => ({ status: 403 }), { case: "sign_in", http_status: 403 }],
+    ["HTTP 400", () => ({ status: 400 }), { case: "turned_down", http_status: 400 }],
+    ["a refused argument", () => ({ body: { error: { code: -32602, message: "x" } } }), { case: "turned_down", http_status: 200, rpc_code: -32602 }],
+    ["headers the protocol wants", () => ({ status: 400, body: { error: { code: -32020, message: "Header mismatch" } } }), { case: "turned_down", http_status: 400, rpc_code: -32020 }],
+    ["a protocol version it doesn't speak", () => ({ status: 400, body: { error: { code: -32022, message: "x" } } }), { case: "turned_down", http_status: 400, rpc_code: -32022 }],
+    ["a tool error with a reason", () => refusal(403), { case: "said_no", http_status: 200, service_code: 403, fields: [...FIELDS, "_meta"] }],
+    ["a tool error, the draft still there", () => refusal(), { case: "said_no", http_status: 200, fields: FIELDS }],
+    ["a question Studio can't show", () => result({ resultType: "input_required" }), { case: "turned_down", http_status: 200, fields: ["resultType", "content"] }],
   ];
-  it.each(NOT_SENT)("%s: not sent, and not tried again", async (_n, how) => {
+  it.each(NOT_SENT)("%s: not sent, not tried again, and the reason kept", async (_n, how, reason) => {
     sends = [how];
-    expect(await answer(await asked(), true)).toMatchObject({ outcome: "refused" });
+    const card = await asked();
+    expect(await answer(card, true)).toMatchObject({ outcome: "refused" });
+    expect(reasonOf(card.id)).toEqual(reason);
+    expect(logged).toEqual([`studio: email card ${card.id}: ${(reason as { case: string }).case === "sign_in" ? "unauthorized" : "refused"}, ${JSON.stringify(reason)}`]);
     await pass();
     expect(sentWith).toHaveLength(1);
     expect(JSON.stringify(told())).not.toContain("SERVER-WORDS");
   });
 
-  const UNKNOWN: [string, () => Raw][] = [
-    ["a dropped connection", () => ({ drop: true })],
-    ["HTTP 503", () => ({ status: 503 })],
-    ["an internal error", () => ({ body: { error: { code: -32603, message: "x" } } })],
-    ["an answer with no email id", () => result({ structuredContent: {} })],
-    ["a tool error, the draft gone", () => ((draft = undefined), refusal())],
+  const UNKNOWN: [string, () => Raw, object, string, string][] = [
+    ["a dropped connection", () => ({ drop: true }), { case: "dropped" }, "dropped", "The connection dropped while sending."],
+    ["no answer in time", () => ({ hang: true }), { case: "timeout" }, "timeout", "Gmail took too long to answer."],
+    ["HTTP 503", () => ({ status: 503 }), { case: "unreadable", http_status: 503 }, "answer", "Gmail's answer didn't say"],
+    ["an internal error", () => ({ body: { error: { code: -32603, message: "SERVER-WORDS" } } }), { case: "server_error", http_status: 200, rpc_code: -32603 }, "answer", "Gmail's answer didn't say"],
+    ["an answer with no email id", () => result({ structuredContent: { messageId: "SECRET-ID", "ana@example.test": 1, a1b2c3: 1 } }), { case: "no_message_id", http_status: 200, fields: ["resultType", "content", "structuredContent", "data.messageId", "data.?", "data.?"] }, "answer", "Gmail's answer didn't say"],
+    ["a tool error, the draft gone", () => ((draft = undefined), refusal()), { case: "draft_gone", http_status: 200, fields: FIELDS }, "answer", "Gmail's answer didn't say"],
   ];
-  it.each(UNKNOWN)("%s: unknown, asked of the owner, never tried again by itself", async (_n, how) => {
+  it.each(UNKNOWN)("%s: unknown, asked of the owner in true words, the reason kept, never tried again by itself", async (n, how, reason, why, words) => {
     sends = [how];
-    expect(await answer(await asked(), true)).toMatchObject({ outcome: "unknown" });
+    const card = await asked();
+    if (n === "no answer in time") sender = new EmailSender({ keychain: kc.reader, http: { allowLoopbackHttp: true, timeoutMs: 500 }, warn: (line) => logged.push(line) });
+    const ended = await answer(card, true);
+    expect(ended).toMatchObject({ outcome: "unknown", text: expect.stringContaining(words) });
+    expect(reasonOf(card.id)).toEqual(reason);
+    expect(logged).toEqual([`studio: email card ${card.id}: unknown, ${JSON.stringify(reason)}`]);
     const next = waiting();
-    expect(stage(next)["stage"]).toBe("unknown");
+    expect(stage(next)).toMatchObject({ stage: "unknown", unknown_why: why });
     expect(next.choices?.map((c) => c.label)).toEqual(["It was sent", "It wasn't. Ask me again"]);
     expect(await tool("email_send", { draft_id: "d1" }).catch(String)).not.toMatch(/^held/);
     await pass();
     expect(sentWith).toHaveLength(1);
+    expect(JSON.stringify([logged, env.store.prepare("SELECT payload_json FROM events").all()])).not.toMatch(/SERVER-WORDS|SECRET-ID|a1b2c3|ana@example/);
   });
 
   it("the owner settles an unknown one: it was sent, or a new card asks again", async () => {
@@ -360,7 +379,8 @@ describe("how a send can end", () => {
     env.store.prepare("INSERT INTO events (at, kind, payload_json) VALUES (?, 'email_send_started', ?)").run(env.now().toISOString(), JSON.stringify({ approval_id: card.id }));
     sender = new EmailSender({ keychain: kc.reader, http: { allowLoopbackHttp: true } });
     await pass();
-    expect(outcomeOf(card.id)?.outcome).toBe("unknown");
+    expect(outcomeOf(card.id)).toMatchObject({ outcome: "unknown", text: expect.stringContaining("Studio stopped before it saw") });
+    expect(stage(waiting())["unknown_why"]).toBe("stopped");
     expect(sentWith).toEqual([]);
   });
 });

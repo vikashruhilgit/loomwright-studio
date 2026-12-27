@@ -110,7 +110,7 @@ test("send, changed, Gmail's own question, unknown, and how each ends", async ({
   await expect(page.getByTestId("email-question")).toContainText("wants to send an email to");
   await shoot(page, "gmail-asks", testInfo);
 
-  await show(emailApproval(415, { stage: "unknown" }));
+  await show(emailApproval(415, { stage: "unknown", unknown_why: "dropped" }));
   await expect(button(page, "Open Sent in Gmail")).toBeVisible();
   await shoot(page, "unknown", testInfo);
   expect(kernel.posts).toEqual([]);

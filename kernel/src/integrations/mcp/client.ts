@@ -45,11 +45,25 @@ export type McpClientErrorCode = "unauthorized" | "unreachable" | "timeout" | "p
 /** A failed remote call. `code` is closed; the message is a fixed sentence per code. */
 export class McpClientError extends Error {
   readonly code: McpClientErrorCode;
-  constructor(code: McpClientErrorCode) {
+  /** From `callMcpToolAsking` alone: what is safe to record about the answer. */
+  readonly facts: McpAnswerFacts;
+  constructor(code: McpClientErrorCode, facts: McpAnswerFacts = {}) {
     super(`the MCP server call failed: ${code}`);
     this.name = "McpClientError";
     this.code = code;
+    this.facts = facts;
   }
+}
+
+/** What may be recorded about an answer: numbers and the names of its fields, never a value or a word of the server's. */
+export interface McpAnswerFacts {
+  readonly http_status?: number;
+  /** The JSON-RPC error's code. */
+  readonly rpc_code?: number;
+  /** The service's own error code (`_meta["google.com/error"].code`). */
+  readonly service_code?: number;
+  /** The result's field names, and `data.<name>` for those of what the tool gave back. */
+  readonly fields?: readonly string[];
 }
 
 /** The knobs of a remote call. Defaults are the shipped ones; tests turn loopback `http` on and shorten the deadline. */
@@ -305,12 +319,21 @@ export interface McpQuestionAnswer {
  * not run. Anything that leaves it unknown whether the tool ran is a thrown `McpClientError`.
  */
 export type McpAskingResult =
-  | { readonly kind: "answered"; readonly data: unknown; readonly is_error: boolean; readonly error_code: number | undefined }
+  | { readonly kind: "answered"; readonly data: unknown; readonly is_error: boolean; readonly error_code: number | undefined; readonly facts: McpAnswerFacts }
   | { readonly kind: "asks"; readonly question: McpQuestion }
-  | { readonly kind: "refused" };
+  | { readonly kind: "refused"; readonly facts: McpAnswerFacts };
 
-/** JSON-RPC errors that say the call never ran: a bad request, method or argument, and a client that can't show a question. */
-const NEVER_RAN: readonly number[] = Object.freeze([-32600, -32601, -32602, -32700, -32021]);
+/**
+ * JSON-RPC errors that say the call never ran: a bad request, method or argument, and the protocol's own three (headers
+ * that don't match the body, a client that can't show a question, a version the server doesn't speak).
+ */
+const NEVER_RAN: readonly number[] = Object.freeze([-32600, -32601, -32602, -32700, -32020, -32021, -32022]);
+
+const MAX_FACT_FIELDS = 40;
+/** A code as a small whole number, or nothing. */
+const codeOf = (value: unknown): number | undefined => (typeof value === "number" && Number.isInteger(value) && Math.abs(value) < 100_000 ? value : undefined);
+/** Field names of letters and `_` alone: a key that could be an id, an address or a token reads `?`. */
+const namesOf = (value: unknown, prefix = ""): string[] => Object.keys(asRecord(value) ?? {}).map((key) => prefix + (/^[A-Za-z_]{1,32}$/.test(key) ? key : "?"));
 
 const asRecord = (value: unknown): Record<string, unknown> | undefined => (typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined);
 const asText = (value: unknown): string => (typeof value === "string" ? value : "");
@@ -365,38 +388,51 @@ export async function callMcpToolAsking(serverUrl: string, accessToken: string, 
       },
     },
   };
-  let status: number;
+  let status: number | undefined;
   let text: string | undefined;
   let eventStream: boolean;
   try {
     const res = await transportFetch(options)(serverUrl, {
       method: "POST",
-      headers: { authorization: `Bearer ${accessToken}`, "content-type": "application/json", accept: "application/json, text/event-stream", "mcp-protocol-version": ASKING_PROTOCOL },
+      headers: {
+        authorization: `Bearer ${accessToken}`,
+        "content-type": "application/json",
+        accept: "application/json, text/event-stream",
+        "mcp-protocol-version": ASKING_PROTOCOL,
+        // This protocol requires both, equal to the body's: without them the server turns the call down unrun (-32020).
+        "mcp-method": "tools/call",
+        "mcp-name": name,
+      },
       body: JSON.stringify(body),
     });
     status = res.status;
     eventStream = (res.headers.get("content-type") ?? "").includes("text/event-stream");
     text = await readBoundedText(res.body, MAX_ASKING_BYTES);
   } catch (err) {
-    throw classify(err);
+    throw new McpClientError(classify(err).code, status === undefined ? {} : { http_status: status });
   }
-  if (status === 401 || status === 403) throw new McpClientError("unauthorized");
+  const http = { http_status: status };
+  if (status === 401 || status === 403) throw new McpClientError("unauthorized", http);
   const message = text === undefined ? undefined : rpcAnswer(text, eventStream);
   const error = asRecord(message?.["error"]);
   if (error !== undefined) {
-    if (NEVER_RAN.includes(error["code"] as number)) return { kind: "refused" };
-    throw new McpClientError("protocol");
+    const rpc = codeOf(error["code"]);
+    const facts = { ...http, ...(rpc === undefined ? {} : { rpc_code: rpc }) };
+    if (rpc !== undefined && NEVER_RAN.includes(rpc)) return { kind: "refused", facts };
+    throw new McpClientError("protocol", facts);
   }
   const result = asRecord(message?.["result"]);
   if (result === undefined) {
-    if (status >= 400 && status < 500 && status !== 408) return { kind: "refused" };
-    throw new McpClientError("protocol");
+    if (status >= 400 && status < 500 && status !== 408) return { kind: "refused", facts: http };
+    throw new McpClientError("protocol", http);
   }
+  const data = answerData(result as z.infer<typeof CallAnswer>);
+  const service = codeOf(asRecord(asRecord(result["_meta"])?.["google.com/error"])?.["code"]);
+  const facts = { ...http, ...(service === undefined ? {} : { service_code: service }), fields: [...namesOf(result), ...namesOf(data, "data.")].slice(0, MAX_FACT_FIELDS) };
   if (result["resultType"] === "input_required") {
     const question = questionOf(result);
     // It did not run, and a question Studio can't show can't be answered.
-    return question === undefined ? { kind: "refused" } : { kind: "asks", question };
+    return question === undefined ? { kind: "refused", facts } : { kind: "asks", question };
   }
-  const code = asRecord(asRecord(result["_meta"])?.["google.com/error"])?.["code"];
-  return { kind: "answered", data: answerData(result as z.infer<typeof CallAnswer>), is_error: result["isError"] === true, error_code: typeof code === "number" ? code : undefined };
+  return { kind: "answered", data, is_error: result["isError"] === true, error_code: service, facts };
 }

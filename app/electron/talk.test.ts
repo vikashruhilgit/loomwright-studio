@@ -171,6 +171,8 @@ describe("speaking", () => {
 it("passes on only lines it knows", () => {
   expect(parseLine('{"t":"live","text":"what is"}')).toEqual({ t: "live", text: "what is" });
   expect(parseLine('{"t":"level","n":3,"sound":"AAAA"}')).toEqual({ t: "level", n: 3 });
+  expect(parseLine('{"t":"about","faint":true,"noise":false,"db":-40}')).toEqual({ t: "about", faint: true, noise: false });
+  expect(parseLine('{"t":"about","faint":"very"}')).toBeNull();
   expect(parseLine('{"t":"voice","s":"on","n":2,"i":0,"x":1}')).toEqual({ t: "voice", s: "on", n: 2, i: 0 });
   expect(parseLine('{"t":"voice","s":"cut","n":2}')).toEqual({ t: "voice", s: "cut", n: 2 });
   for (const line of ['{"t":"voice","s":"on","n":2}', '{"t":"voice","s":"loud","n":2}', "", "null", "[]", "not json", '{"t":"level","n":9}', '{"t":"turn"}', '{"t":"ended","why":"stopped"}', JSON.stringify({ t: "turn", text: "x".repeat(20_001) })]) {
@@ -196,11 +198,12 @@ describe("the helper's process", () => {
     expect(macEars({ ...mac, dir }).problem()).toBe("missing");
     writeFileSync(join(dir, "wright-listener"), "");
     expect(macEars({ ...mac, dir }).problem()).toBeNull();
-    expect(helperDir(true, "/App/Resources", "/x")).toBe("/App/Resources/listener");
-    expect(helperDir(false, "/App/Resources", "/x")).toBe("/x/dist-listener");
+    expect(helperDir(true, "/App/Resources", "/x")).toBe(join("/App/Resources", "listener"));
+    expect(helperDir(false, "/App/Resources", "/x")).toBe(join("/x", "dist-listener"));
   });
 
-  it("is given the model, no environment and an open input, and close kills it", async () => {
+  // The stand-in helper is a bash script, and the real one is a Mac program.
+  it.skipIf(process.platform === "win32")("is given the model, no environment and an open input, and close kills it", async () => {
     writeFileSync(join(dir, "wright-listener"), `#!/bin/bash\necho "$$ $# $1 $2 [$SECRET]" > "${dir}/seen"\nprintf '{"t":"rea'\nsleep 0.1\nprintf 'dy"}\\n'\nread -r nothing\necho closed > "${dir}/input-closed"\n`);
     chmodSync(join(dir, "wright-listener"), 0o755);
     process.env.SECRET = "from Studio";
