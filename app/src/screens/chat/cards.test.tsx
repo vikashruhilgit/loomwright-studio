@@ -249,7 +249,7 @@ describe("cards", () => {
     const card = await playbookCard();
     await focusAndPress(card, "Edit token limit per day");
     await typeAndEnter(card, "token limit per day", "lots");
-    expect((await within(card).findByRole("alert")).textContent).toBe("token_limit must be a positive whole number of tokens per day (invalid_input)");
+    expect((await within(card).findByRole("alert")).textContent).toBe("token_limit must be a positive whole number of tokens per day. Nothing was changed.");
     const form = editor(card, "token limit per day");
     expect((within(form).getByRole("textbox", { name: "New token limit per day" }) as HTMLInputElement).value).toBe("lots");
     expect(k.posted("POST /playbooks/:id/set")).toHaveLength(1);
@@ -320,7 +320,7 @@ describe("cards", () => {
     await typeAndEnter(card, "token limit per day", "lots");
     await tryToLeave(card, "token limit per day");
     await act(async () => release());
-    expect((await within(card).findByRole("alert")).textContent).toBe("token_limit must be a positive whole number of tokens per day (invalid_input)");
+    expect((await within(card).findByRole("alert")).textContent).toBe("token_limit must be a positive whole number of tokens per day. Nothing was changed.");
     const form = editor(card, "token limit per day");
     expect((within(form).getByRole("textbox", { name: "New token limit per day" }) as HTMLInputElement).value).toBe("lots");
     expect(heldButtons(card)).toEqual([]);
@@ -407,7 +407,7 @@ describe("cards", () => {
     await renderChat(k);
     const card = await playbookCard();
     await press(card, "Run now");
-    expect((await within(card).findByRole("alert")).textContent).toBe("pb-3 is disabled (not_enabled)");
+    expect((await within(card).findByRole("alert")).textContent).toBe("pb-3 is disabled. Nothing was changed.");
     expect(screen.getByRole("region", { name: "Playbook pb-3" })).toBeTruthy();
   });
 

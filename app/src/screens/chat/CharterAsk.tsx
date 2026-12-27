@@ -269,7 +269,7 @@ function folderRefusal(outcome: Extract<WriteOutcome<unknown>, { ok: false }>): 
 }
 
 function sendRefusal(outcome: Extract<WriteOutcome<unknown>, { ok: false }>): string {
-  return refusalWords({ status: outcome.status, code: outcome.code, text: outcome.text, ...(outcome.body === undefined ? {} : { body: outcome.body }) });
+  return refusalWords(outcome);
 }
 
 export interface CharterAskProps {

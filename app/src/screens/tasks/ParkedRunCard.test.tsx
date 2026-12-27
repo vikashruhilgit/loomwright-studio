@@ -7,7 +7,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ApiResult, PausedRunBlock, PausedRunRetireResponse, PausedRunView, UnclosedRunView } from "../../api/contract";
 import { fakeBridge, ok } from "../../store/fake-bridge";
-import { ParkedRunCard, SessionReport, UnclosedRunCard, sessionCommands, blockText, closeAgainErrorText, closeRetiredRun, readPausedRuns, replyToRun, resumeErrorText, resumePausedRun, retireErrorText, retirePausedRun, unclosedText } from "./ParkedRunCard";
+import { ParkedRunCard, SessionReport, UnclosedRunCard, sessionCommands, blockText, closeAgainFailure, closeRetiredRun, readPausedRuns, replyToRun, resumeFailure, resumePausedRun, retireFailure, retirePausedRun, unclosedText } from "./ParkedRunCard";
 
 const ESC = String.fromCharCode(0x1b);
 const RLO = "‮";
@@ -280,7 +280,7 @@ describe("Resume", () => {
     await act(async () => {
       fireEvent.click(resumeButton());
     });
-    expect(screen.getByTestId("parked-run-error").textContent).toBe("Couldn't reach the kernel; nothing was resumed.");
+    expect(screen.getByTestId("parked-run-error").textContent).toBe("The kernel took too long to answer, so Studio can't tell if that worked. Look at where the run stands before you try again.");
   });
 });
 
@@ -288,7 +288,7 @@ describe("the words", () => {
   it("escapes a block word it does not know, and a refusal's code and message", () => {
     expect(blockText(`new_word${ESC}`)).toBe("new_word\\x1b");
     expect(blockText("constructor")).toBe("constructor");
-    expect(resumeErrorText({ ok: false, status: 400, body: { error: "invalid_body", message: `bad${ESC}` } })).toBe("The kernel refused (400 invalid_body): bad\\x1b.");
+    expect(resumeFailure({ ok: false, status: 400, body: { error: "invalid_body", message: `bad${ESC}` } }).text).toBe("bad\\x1b. Nothing was resumed.");
   });
 });
 
@@ -501,7 +501,7 @@ describe("Retire (27b)", () => {
     await act(async () => {
       fireEvent.click(screen.getByTestId("parked-run-retire-confirm-yes"));
     });
-    expect(screen.getByTestId("parked-run-retire-error").textContent).toBe("Couldn't reach the kernel; nothing was retired.");
+    expect(screen.getByTestId("parked-run-retire-error").textContent).toBe("The kernel took too long to answer, so Studio can't tell if that worked. Look at where the run stands before you try again.");
   });
 
   it("never drops focus: the confirm takes it, Keep it and a refusal hand it back to Retire", async () => {
@@ -558,9 +558,9 @@ describe("Retire (27b)", () => {
   });
 
   it("words a 404 and an unknown refusal, escaped", () => {
-    expect(retireErrorText({ ok: false, status: 404, body: { error: "not_found" } })).toBe("Couldn't retire: this run is no longer listed here.");
-    expect(retireErrorText({ ok: false, status: 409, body: { error: `run_file_unreadable${ESC}` } })).toBe("Couldn't retire: run_file_unreadable\\x1b.");
-    expect(retireErrorText({ ok: false, status: 400, body: { error: "invalid_body", message: "the body is {agent, checkout}" } })).toBe("The kernel refused (400 invalid_body): the body is {agent, checkout}.");
+    expect(retireFailure({ ok: false, status: 404, body: { error: "not_found" } }).text).toBe("Couldn't retire: this run is no longer listed here.");
+    expect(retireFailure({ ok: false, status: 409, body: { error: `run_file_unreadable${ESC}` } }).text).toBe("Couldn't retire: run_file_unreadable\\x1b.");
+    expect(retireFailure({ ok: false, status: 400, body: { error: "invalid_body", message: "the body is {agent, checkout}" } }).text).toBe("the body is {agent, checkout}. Nothing was retired.");
   });
 
   it("Retire posts exactly {agent, checkout} to the run's retire path", async () => {
@@ -635,7 +635,7 @@ describe("a retired run Loomwright did not close", () => {
       fireEvent.click(screen.getByTestId("unclosed-run-close"));
     });
     expect(screen.getByTestId("unclosed-run-note").textContent).toMatch(/^Couldn't try again now: /);
-    expect(closeAgainErrorText({ ok: false, status: 404, body: { error: "not_found" } })).toBe("Loomwright has closed this run already.");
+    expect(closeAgainFailure({ ok: false, status: 404, body: { error: "not_found" } }).text).toBe("This run isn't listed as unfinished any more.");
   });
 });
 

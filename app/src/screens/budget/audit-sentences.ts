@@ -397,6 +397,13 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     const g = reader(p);
     return `The ${g("kind") ?? "connector"} connector is ${g("status") ?? "unknown"}${paren(withText(words(g("refused")), "refused: "))}.`;
   },
+  // D240: a failed step the owner was shown in the app, kept so it can be found later. Codes and the app's own words only.
+  app_failure: (p) => {
+    const g = reader(p);
+    const status = g("status");
+    const error = `${g("code") ?? "no code"}${status === undefined ? "" : `, status ${status}`}${withText(g("request"), ", ")}`;
+    return `“${g("action") ?? "Something"}” failed in the app; ${g("happened") === "no" ? "nothing was done" : "Studio can't tell if it was done"}. The error: ${error}.`;
+  },
   email_send_settled: (p) => {
     const g = reader(p);
     const card = `card #${g("approval_id") ?? "?"}`;
@@ -406,7 +413,7 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
       service_asks: "Gmail asked you a question of its own first; nothing was sent yet",
       unknown: "Studio can't tell if the email was sent, and asked you to look",
       changed: "the draft had changed, so nothing was sent and Studio asked you again",
-      not_reached: "Gmail could not be reached; nothing was sent, and Studio asked you again",
+      not_reached: "nothing was sent: Studio couldn't get as far as sending, and asked you again",
       asked_again: "you said it wasn't sent, so Studio asked you again",
       refused: "Gmail did not send the email",
       denied: "you said no; nothing was sent",
@@ -415,7 +422,10 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
       owner_says_sent: "you said the email was sent",
     };
     const outcome = g("outcome") ?? "";
-    return `Email, ${card}: ${Object.hasOwn(became, outcome) ? became[outcome] : "it ended in a way this page doesn't know"}.`;
+    const reason = reader(fields(p).reason);
+    const status = reason("http_status");
+    const error = reason("case") === undefined ? "" : ` The error: ${words(reason("case"))}${status === undefined ? "" : `, status ${status}`}.`;
+    return `Email, ${card}: ${Object.hasOwn(became, outcome) ? became[outcome] : "it ended in a way this page doesn't know"}.${error}`;
   },
   email_send_started: (p) => `On your yes to card #${reader(p)("approval_id") ?? "?"}, the kernel asked Gmail to send the email.`,
   draft_output_recorded: (p) => {
@@ -1044,7 +1054,9 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     const f = fields(p);
     const g = reader(p);
     const lanes = Array.isArray(f.lanes) ? f.lanes.map((l) => fields(l)).map((l) => `${typeof l.lane === "string" ? l.lane : "a lane"} ${typeof l.outcome === "string" ? l.outcome : "unknown"}`) : [];
-    return `The kernel stopped the lanes of run ${g("parent_run_id") ?? ""} (${g("why") ?? "a stop"})${lanes.length === 0 ? "" : `: ${lanes.join(", ")}`}${withText(g("error"), "; ")}.`;
+    // A lane whose stop failed, or that only got the signal, may still run: never "stopped".
+    const sure = g("error") === undefined && !(Array.isArray(f.lanes) ? f.lanes : []).some((l) => ["failed", "term_sent"].includes(String(fields(l).outcome)));
+    return `The kernel ${sure ? "stopped" : "tried to stop"} the lanes of run ${g("parent_run_id") ?? ""} (${g("why") ?? "a stop"})${lanes.length === 0 ? "" : `: ${lanes.join(", ")}`}${withText(g("error"), "; ")}.`;
   },
   lane_auth_not_cli_login: (p) => {
     const g = reader(p);

@@ -5,6 +5,7 @@
 // usage state beside the title. Every value is the
 // kernel's own answer (the live store and the screen's two reads); nothing here is
 // predicted or defaulted, and an unset value reads "not set".
+import { FailureLine } from "../../components/Failure/Failure";
 import { useState } from "react";
 import type { Approval, PlaybookChangeResponse, PlaybookListing, PlaybookRun, RosterEntry, Trigger, UsageWindow } from "../../api/contract";
 import { Avatar } from "../../components/Avatar/Avatar";
@@ -208,7 +209,7 @@ function ModeControl({
     // Dropped by the guard: an earlier write is still pending, and its answer is the one to show.
     if (outcome === undefined) return;
     if (!outcome.ok) {
-      setNote({ tone: "danger", text: outcome.text });
+      setNote({ tone: "danger", text: outcome.text, report: outcome.failure.report });
       setNext(null);
       return;
     }
@@ -264,9 +265,11 @@ function ModeControl({
         </span>
       )}
       {note === undefined ? null : (
-        <p className="pb-notice" data-tone={note.tone} role={note.tone === "danger" ? "alert" : "status"} data-testid={IDS.modeNote}>
-          {note.text}
-        </p>
+        <FailureLine report={note.report}>
+          <p className="pb-notice" data-tone={note.tone} role={note.tone === "danger" ? "alert" : "status"} data-testid={IDS.modeNote}>
+            {note.text}
+          </p>
+        </FailureLine>
       )}
       {next !== null ? (
         <div className="pb-actions" data-testid={IDS.modeNextStep}>
@@ -360,9 +363,11 @@ export function PlaybookDetail({
           )}
         </div>
         {archiveNotice === undefined ? null : (
-          <p className="pb-notice" data-tone={archiveNotice.tone} role={archiveNotice.tone === "danger" ? "alert" : "status"} data-testid="pb-archive-notice">
-            {archiveNotice.text}
-          </p>
+          <FailureLine report={archiveNotice.report}>
+            <p className="pb-notice" data-tone={archiveNotice.tone} role={archiveNotice.tone === "danger" ? "alert" : "status"} data-testid="pb-archive-notice">
+              {archiveNotice.text}
+            </p>
+          </FailureLine>
         )}
         <p className="pb-status-line" role="status" data-tone={runNotice?.tone} data-testid={IDS.runNowStatus}>
           {runNotice?.text ?? (on ? "" : "Run now needs the playbook on.")}
@@ -426,9 +431,11 @@ export function PlaybookDetail({
           <PlaybookSwitch playbook={playbook} actions={actions} />
         </div>
         {offNotice === undefined ? null : (
-          <p className="pb-notice" data-tone={offNotice.tone} role="alert">
-            {offNotice.text}
-          </p>
+          <FailureLine report={offNotice.report}>
+            <p className="pb-notice" data-tone={offNotice.tone} role="alert">
+              {offNotice.text}
+            </p>
+          </FailureLine>
         )}
         {turnOnOpen && !on ? <TurnOnNote playbook={playbook} approval={approval} actions={actions} /> : null}
         <TokensSection playbook={playbook} runs={runs} />

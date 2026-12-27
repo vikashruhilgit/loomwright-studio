@@ -22,6 +22,7 @@
 //
 // Every string from the kernel (name, intent, slug, item_ref, a refusal's message) is
 // untrusted data: a React text child, never markup.
+import { FailureLine } from "../../components/Failure/Failure";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import type { PlaybookChangeResponse, PlaybookListing, PlaybookRunResponse, StudioBridge, Trigger, UsageWindow } from "../../api/contract";
@@ -113,9 +114,11 @@ interface ListProps {
 /** hk-1: an Archive or Restore answer above the list (done, or the kernel's refusal). */
 function ArchiveNotice({ notice }: { readonly notice: Notice }) {
   return (
-    <p className="pb-notice" data-tone={notice.tone} role={notice.tone === "danger" ? "alert" : "status"} data-testid="pb-archive-notice">
-      {notice.text}
-    </p>
+    <FailureLine report={notice.report}>
+      <p className="pb-notice" data-tone={notice.tone} role={notice.tone === "danger" ? "alert" : "status"} data-testid="pb-archive-notice">
+        {notice.text}
+      </p>
+    </FailureLine>
   );
 }
 
@@ -404,7 +407,7 @@ function PlaybooksView({ api, registry }: { readonly api: StudioBridge; readonly
   const turnOff = (playbook: PlaybookListing): void => {
     void guarded(`off:${playbook.id}`, async () => {
       const outcome = await write(api, "/playbooks/:id/off", { id: playbook.id }, undefined, ["playbooks", "triggers"]);
-      setOffNotice(outcome.ok ? undefined : { id: playbook.id, notice: { tone: "danger", text: `Turn off: ${outcome.text}` } });
+      setOffNotice(outcome.ok ? undefined : { id: playbook.id, notice: { tone: "danger", text: `Turn off: ${outcome.text}`, report: outcome.failure.report } });
       if (outcome.ok) setTurnOn(undefined);
     });
   };
@@ -415,7 +418,7 @@ function PlaybooksView({ api, registry }: { readonly api: StudioBridge; readonly
         id: playbook.id,
         notice: outcome.ok
           ? { tone: "ok", text: outcome.body.created ? `Run queued (#${outcome.body.queue_id}).` : `That run was already queued (#${outcome.body.queue_id}).` }
-          : { tone: "danger", text: `Run now: ${outcome.text}` },
+          : { tone: "danger", text: `Run now: ${outcome.text}`, report: outcome.failure.report },
       });
       if (outcome.ok) runs.refetch();
     });
@@ -438,7 +441,7 @@ function PlaybooksView({ api, registry }: { readonly api: StudioBridge; readonly
   /** The ⌘K Draft command: `mode draft` at once, from any view; a refusal shows on the card's status line. */
   const setModeDraft = (playbook: PlaybookListing): void => {
     void setField(playbook, "mode", "draft").then((outcome) => {
-      if (outcome !== undefined && !outcome.ok) setRunNotice({ id: playbook.id, notice: { tone: "danger", text: `Set mode draft: ${outcome.text}` } });
+      if (outcome !== undefined && !outcome.ok) setRunNotice({ id: playbook.id, notice: { tone: "danger", text: `Set mode draft: ${outcome.text}`, report: outcome.failure.report } });
     });
   };
 
@@ -450,7 +453,7 @@ function PlaybooksView({ api, registry }: { readonly api: StudioBridge; readonly
         "triggers",
       ]);
       if (!outcome.ok) {
-        setArchiveNotice({ id: playbook.id, notice: { tone: "danger", text: `${to === "archive" ? "Archive" : "Restore"}: ${outcome.text}` } });
+        setArchiveNotice({ id: playbook.id, notice: { tone: "danger", text: `${to === "archive" ? "Archive" : "Restore"}: ${outcome.text}`, report: outcome.failure.report } });
         return;
       }
       const name = safe(playbook.name);
@@ -559,9 +562,11 @@ function PlaybooksView({ api, registry }: { readonly api: StudioBridge; readonly
         {archiveNotice === undefined ? null : <ArchiveNotice notice={archiveNotice.notice} />}
         <PlaybookTable playbooks={playbooks} lastRuns={lastRuns} tokensToday={tokensToday} offline={offline} actions={actions} triggerOf={triggerOf} onOpen={open} usageWindow={usageWindow} />
         {offNotice === undefined ? null : (
-          <p className="pb-notice" data-tone={offNotice.notice.tone} role="alert" data-testid={IDS.notice}>
-            {offNotice.notice.text}
-          </p>
+          <FailureLine report={offNotice.notice.report}>
+            <p className="pb-notice" data-tone={offNotice.notice.tone} role="alert" data-testid={IDS.notice}>
+              {offNotice.notice.text}
+            </p>
+          </FailureLine>
         )}
         {revealed === undefined || stateOf(revealed) === "on" ? null : <TurnOnNote playbook={revealed} approval={pendingEnableApproval(approvals, revealed)} actions={actions} />}
       </>

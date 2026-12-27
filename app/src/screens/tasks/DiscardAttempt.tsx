@@ -18,6 +18,9 @@
 import { useEffect, useId, useRef, useState } from "react";
 import type { ApiResult, DiscardPlan, DiscardPlanResponse, DiscardResponse, DiscardStep, PausedRunView, StudioBridge } from "../../api/contract";
 import { Button } from "../../components/Button/Button";
+import { FailureLine } from "../../components/Failure/Failure";
+import type { Failure } from "../../components/Failure/failure-model";
+import { failed } from "../../components/Failure/failure-log";
 import { printable } from "../approvals/printable";
 import { table } from "./model";
 import { DISCARD_RUNNING_TEXT, blockText } from "./ParkedRunCard";
@@ -139,25 +142,27 @@ function discardBlockText(code: string): string {
 }
 
 /** What a failed plan read says. */
-export function planErrorText(result: ApiResult<unknown>): string {
-  if (result.ok) return "";
-  if ("connection" in result) return "Couldn't reach the kernel; nothing was discarded.";
-  const code = String(result.body.error);
-  if (result.status === 404) return "Couldn't read the plan: this run is no longer listed here.";
-  if (result.status === 409) return `Couldn't read the plan: ${discardBlockText(code)}.`;
-  return `The kernel refused (${result.status} ${printable(code)}).`;
+export function planFailure(result: ApiResult<unknown>): Failure {
+  // Reading the plan changes nothing, whatever became of the answer.
+  const failure = failed(result, {
+    action: "Read the discard plan",
+    request: "GET /automate/paused-runs/:run_id/discard-plan",
+    undone: "nothing was discarded",
+    check: "",
+    refused: (code, status) => (status === 404 ? "Couldn't read the plan: this run is no longer listed here." : status === 409 ? `Couldn't read the plan: ${discardBlockText(code)}.` : undefined),
+  });
+  return failure.report.happened === "no" ? failure : { ...failure, text: "Studio couldn't read the plan. Nothing was discarded." };
 }
 
 /** What a refused or failed Discard says (a 409 `plan_changed` is handled by reading the plan again). */
-export function discardErrorText(result: ApiResult<unknown>): string {
-  if (result.ok) return "";
-  // A timeout or a dropped connection: the kernel may have acted. Never claim it didn't.
-  if ("connection" in result) return "Couldn't reach the kernel, so Studio can't tell what was discarded. Press Discard attempt again to see what is left.";
-  const code = String(result.body.error);
-  if (result.status === 409) return `Nothing was discarded: ${discardBlockText(code)}.`;
-  if (result.status === 404) return "Nothing was discarded: this run is no longer listed here.";
-  const message = typeof result.body.message === "string" ? `: ${printable(result.body.message)}` : "";
-  return `The kernel refused (${result.status} ${printable(code)})${message}. Nothing was discarded.`;
+export function discardFailure(result: ApiResult<unknown>): Failure {
+  return failed(result, {
+    action: "Discard an attempt",
+    request: "POST /automate/paused-runs/:run_id/discard",
+    undone: "nothing was discarded",
+    check: "Press Discard attempt again to see what is left.",
+    refused: (code, status) => (status === 409 ? `Nothing was discarded: ${discardBlockText(code)}.` : status === 404 ? "Nothing was discarded: this run is no longer listed here." : undefined),
+  });
 }
 
 /** One step of the result, as one line. */
@@ -218,7 +223,7 @@ function Section({ title, lines, testId }: { readonly title: string; readonly li
  */
 export function DiscardAttempt({ run, calls, off }: DiscardAttemptProps) {
   const [stage, setStage] = useState<Stage>({ kind: "closed" });
-  const [error, setError] = useState<string | undefined>();
+  const [error, setError] = useState<Failure | undefined>();
   const [askRemote, setAskRemote] = useState(false);
   const [remoteConfirmed, setRemoteConfirmed] = useState(false);
   const [planReads, setPlanReads] = useState(0);
@@ -273,7 +278,7 @@ export function DiscardAttempt({ run, calls, off }: DiscardAttemptProps) {
     const result = await calls.plan(run);
     if (!result.ok) {
       setStage({ kind: "closed" });
-      setError(planErrorText(result));
+      setError(planFailure(result));
       return;
     }
     setPlanReads((n) => n + 1);
@@ -298,14 +303,16 @@ export function DiscardAttempt({ run, calls, off }: DiscardAttemptProps) {
       return;
     }
     setStage({ kind: "confirm", plan });
-    setError(discardErrorText(result));
+    setError(discardFailure(result));
   };
 
   const errorNote =
     error === undefined ? null : (
-      <span className="ticket-foot-note ticket-foot-full" role="status" data-tone="danger" data-testid="discard-attempt-error">
-        {error}
-      </span>
+      <FailureLine report={error.report}>
+        <span className="ticket-foot-note ticket-foot-full" role="status" data-tone="danger" data-testid="discard-attempt-error">
+          {error.text}
+        </span>
+      </FailureLine>
     );
 
   if (stage.kind === "closed" || stage.kind === "reading") {

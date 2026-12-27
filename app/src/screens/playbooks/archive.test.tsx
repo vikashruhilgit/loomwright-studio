@@ -91,7 +91,7 @@ describe("Playbooks: usage state and archive (hk-1)", () => {
     await screen.findByTestId(IDS.detail);
     expect(screen.getByTestId("pb-detail-usage").dataset.state).toBe("in_use");
     fireEvent.click(screen.getByTestId("pb-archive"));
-    await waitFor(() => expect(screen.getByTestId("pb-archive-notice").textContent).toBe("Archive: playbook 21 has a live run (run 88): stop it or let it end first (live_run)"));
+    await waitFor(() => expect(screen.getByTestId("pb-archive-notice").textContent).toBe("Archive: playbook 21 has a live run (run 88): stop it or let it end first. Nothing was changed."));
     expect(posts(kernel, "POST /playbooks/:id/archive")[0]).toMatchObject({ params: { id: 21 } });
     expect(screen.getByTestId(IDS.detail)).toBeTruthy();
   });

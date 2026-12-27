@@ -26,6 +26,10 @@
 - **Accessibility:** WCAG 2.1 AA, including contrast in both themes and full screen-reader labels.
 - **Every state designed:** empty, loading, error and "waiting on you" states are designed, never left as defaults.
 - **Honest status:** a task or session never shows green unless the kernel has verified it.
+- **Honest errors** (D240): a failure is one plain sentence (what failed, whether anything was done, what to do next) with the info icon at its end, which opens the actual error on a press.
+  - Word it with `failed()` and draw it with `FailureLine` (`app/src/components/Failure/`), never with words of the screen's own for "no answer".
+  - "Nothing was changed" only when the request never left the app or was refused. After a deadline, a lost connection or a 5xx: "Studio can't tell if that worked".
+  - Never name a cause Studio doesn't know, and put no code in the sentence. Text from outside goes in the details only, through `safeWords`.
 - **A polish gate per screen:** each built screen passes a design review in the running app, not just in the mockup.
 
 ## Screens

@@ -3,7 +3,10 @@
 // or gives it after a "Not now". Data: `GET /wright/access`, read on mount and when the kernel answers again. The switch is
 // `PUT /wright/access`, which answers the new state, so what is shown is always the kernel's own.
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { ApiRequest, StudioBridge, WrightAccessBody, WrightAccessResponse, WrightAccessState } from "../../api/contract";
+import type { ApiRequest, ApiResult, StudioBridge, WrightAccessBody, WrightAccessResponse, WrightAccessState } from "../../api/contract";
+import { FailureLine } from "../../components/Failure/Failure";
+import type { Failure } from "../../components/Failure/failure-model";
+import { failed } from "../../components/Failure/failure-log";
 import { type Reply, failureDetail, replyOf } from "../schedules/model";
 import { isRecord } from "./model";
 import { Skeleton, Switch } from "./parts";
@@ -56,19 +59,27 @@ export function accessNote(state: WrightAccessState): string | undefined {
 export function WrightAccessSection({ api, offline }: { readonly api: StudioBridge; readonly offline: boolean }) {
   const [state, setState] = useState<States | undefined>(undefined);
   const [problem, setProblem] = useState<string | undefined>(undefined);
+  /** A switch that didn't go through, or that nobody can tell about. */
+  const [unchanged, setUnchanged] = useState<Failure | undefined>(undefined);
   const [busy, setBusy] = useState<Access | undefined>(undefined);
   const mounted = useRef(true);
   const send = useCallback(
     async (label: string, request: ApiRequest): Promise<void> => {
-      let reply: Reply<WrightAccessResponse>;
+      let result: ApiResult<WrightAccessResponse> | undefined;
       try {
-        reply = replyOf(await api.request<WrightAccessResponse>(request));
+        result = await api.request<WrightAccessResponse>(request);
       } catch {
-        reply = replyOf<WrightAccessResponse>(undefined);
+        // `undefined`: it never left the app.
       }
+      const reply: Reply<WrightAccessResponse> = replyOf(result);
       if (!mounted.current) return;
       const next = reply.kind === "ok" ? accessesOf(reply.body) : undefined;
       if (next !== undefined) setState(next);
+      if (request.method === "PUT") {
+        setUnchanged(next !== undefined ? undefined : failed(result, { action: "Change what Wright may do", request: label, undone: "nothing was changed", check: "Leave this page and come back to see the switch as it is." }));
+        if (next !== undefined) setProblem(undefined);
+        return;
+      }
       setProblem(next !== undefined ? undefined : reply.kind === "ok" ? `${label} · invalid_response` : reply.kind === "unreachable" ? "the kernel isn't answering" : failureDetail(label, reply));
     },
     [api],
@@ -127,8 +138,15 @@ export function WrightAccessSection({ api, offline }: { readonly api: StudioBrid
       ) : null}
       {problem === undefined ? null : (
         <p className="settings-cap" data-tone="danger" role={state === undefined ? undefined : "alert"} data-testid={IDS.error}>
-          {state === undefined ? `Couldn't read it: ${problem}` : `Nothing was changed: ${problem}`}
+          Couldn&apos;t read it: {problem}
         </p>
+      )}
+      {unchanged === undefined ? null : (
+        <FailureLine report={unchanged.report}>
+          <p className="settings-cap" data-tone="danger" role="alert" data-testid={IDS.error}>
+            {unchanged.text}
+          </p>
+        </FailureLine>
       )}
     </section>
   );

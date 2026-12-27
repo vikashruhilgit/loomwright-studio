@@ -64,9 +64,10 @@ export const LONG_REQUEST_TIMEOUT_MS = 600_000;
  * kernel CPU one took 16 s, the 10 s deadline said "the kernel took too long to answer", and the note was queued.
  * D156's guard-off relaunch and D163's network Retry run the same `lane-launch`. So does Continue on a lane the owner
  * stopped (D208). D225: the setup review's lines come from a fresh read, 26 s for this repository on 2026-12-27, under
- * the kernel's own 120 s limit.
+ * the kernel's own 120 s limit. D240: Retire and "Try closing again" run Loomwright's close, which may take 300 s
+ * (`kernel/src/gui/paused-runs.ts`); at 10 s the card said nothing was retired while the kernel went on to retire it.
  */
-export const LONG_REQUEST_ROUTES: ReadonlySet<string> = new Set(["GET /automate/paused-runs/:run_id/discard-plan", "POST /automate/paused-runs/:run_id/discard", "POST /loomwright/workspaces/:id/lanes/tell", "POST /loomwright/workspaces/:id/lanes/stop", "POST /loomwright/workspaces/:id/lanes/continue", "POST /loomwright/workspaces/:id/lanes/guard-off-relaunch", "POST /loomwright/workspaces/:id/lanes/network-retry", "POST /loomwright/setup-review/lines"]);
+export const LONG_REQUEST_ROUTES: ReadonlySet<string> = new Set(["GET /automate/paused-runs/:run_id/discard-plan", "POST /automate/paused-runs/:run_id/discard", "POST /automate/paused-runs/:run_id/retire", "POST /automate/paused-runs/:run_id/close", "POST /loomwright/workspaces/:id/lanes/tell", "POST /loomwright/workspaces/:id/lanes/stop", "POST /loomwright/workspaces/:id/lanes/continue", "POST /loomwright/workspaces/:id/lanes/guard-off-relaunch", "POST /loomwright/workspaces/:id/lanes/network-retry", "POST /loomwright/setup-review/lines"]);
 
 /**
  * The deadline of the lane reads, which run Loomwright's `lane-status` (and `--inbox`) and read every lane's process

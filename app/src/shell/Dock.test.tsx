@@ -132,8 +132,8 @@ describe("the dock's Pause", () => {
     await advance(0);
     expect(fake.requestsTo("POST /pause")).toHaveLength(1);
     const snapshot = menubarActions.getSnapshot();
-    expect(snapshot.lastFailure).toEqual({ action: "pause-all", text: "Pause all didn't go through. The kernel is busy." });
-    expect(snapshot.toasts.at(-1)).toMatchObject({ title: "Pause all didn't go through.", body: "The kernel is busy.", status: { state: "failed" } });
+    expect(snapshot.lastFailure).toMatchObject({ action: "pause-all", text: "Pause all didn't go through. The kernel is busy. Nothing changed.", report: { code: "busy", status: 409, happened: "no" } });
+    expect(snapshot.toasts.at(-1)).toMatchObject({ title: "Pause all didn't go through.", body: "The kernel is busy. Nothing changed.", status: { state: "failed" } });
   });
 });
 

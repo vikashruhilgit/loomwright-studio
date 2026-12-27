@@ -1043,6 +1043,8 @@ export interface EmailSendView {
   readonly next?: number;
   /** The sent email's page in Gmail. */
   readonly url?: string;
+  /** Why it wasn't confirmed (`EmailSendReason`, `../integrations/email/gmail.ts`): a case, codes and field names, never a word of Gmail's. */
+  readonly reason?: Readonly<Record<string, unknown>>;
 }
 
 /** Whether a payload is an email card's. */
@@ -1060,8 +1062,8 @@ function emailChoicesOf(payload: unknown): readonly HeldCardChoice[] {
 function emailSendOf(store: Store, id: number): EmailSendView | undefined {
   const row = store.prepare<[string, number], { at: string; payload_json: string }>("SELECT at, payload_json FROM events WHERE kind = ? AND json_extract(payload_json, '$.approval_id') = ? ORDER BY id DESC LIMIT 1").get(EMAIL_SEND_SETTLED, id);
   if (row === undefined) return undefined;
-  const { outcome, text, next, url } = JSON.parse(row.payload_json) as Omit<EmailSendView, "at">;
-  return { outcome, text, at: row.at, ...(next === undefined ? {} : { next }), ...(url === undefined ? {} : { url }) };
+  const { outcome, text, next, url, reason } = JSON.parse(row.payload_json) as Omit<EmailSendView, "at">;
+  return { outcome, text, at: row.at, ...(next === undefined ? {} : { next }), ...(url === undefined ? {} : { url }), ...(reason === undefined ? {} : { reason }) };
 }
 
 /** One answer a kernel-held card takes (D107): the button's words and the decision it makes. */
