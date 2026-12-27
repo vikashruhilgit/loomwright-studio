@@ -111,12 +111,12 @@
 // (`./owner-comment.ts` among them, which brings the GitHub connector row and the brain's
 // `wrapUntrusted` and `cutChars`): never the Agent SDK, the session manager or `kernel.ts`.
 import { readFileSync } from "node:fs";
-import { hostname } from "node:os";
 import { join, resolve, sep } from "node:path";
 import { PARALLEL_AUTH_PROVIDER, isParallel, runFileParallel, runFlagWords, runFlagsOf } from "./run-flags.js";
 import type { RunFlags } from "./run-flags.js";
 import { getAgent } from "../agents/registry.js";
 import { readAgentSettings } from "../agents/settings.js";
+import { host } from "../host/current.js";
 import { getRepoPolicy, isRepoName, loomwrightMergeFlags, TRUST_UNPROTECTED_FLAG } from "../integrations/github/repo-policy.js";
 import { handRequiredChecks } from "../loomwright/required-checks.js";
 import { linkCoordinator, runsAtStart } from "../loomwright/coordinator-link.js";
@@ -1199,7 +1199,7 @@ async function startRun(ctx: EventContext, run: Run, queuedContinuation?: Contin
   const playbookOf = played === undefined ? {} : { playbook: played.playbook };
   const taskId = played?.caller.task_id ?? null;
   // 28g: Loomwright's PR claim holder, which its --inline-phases drain needs in the session's own env (`studioClaimHolder`).
-  const claimHolder = studioClaimHolder(run.repo, hostname());
+  const claimHolder = studioClaimHolder(run.repo, host().computerName());
   // 28l: the playbook's PR claim, read now, so the owner's latest value applies to a resume or continuation too. Off
   // (the default: unset reads off) runs out of Loomwright's claim scope; on names the run's repo owner, since
   // Loomwright 19 has no default scope (unset is out of scope). A page run has no playbook: no scope set.

@@ -41,7 +41,7 @@ About five minutes. Do it only once steps 1 to 10 worked.
 16. Do the same with an email to a second address of yours, or to someone who expects it. After **Send**, a second card should appear: **Gmail asks you too**. That is Google's own question. Press **Allow once**, then check **Sent** again.
 17. Ask for one more and press **Don't send**. Nothing is sent, and the draft stays in Drafts.
 
-If a card says **Studio can't tell if this was sent**, look in Sent first, then answer what you see.
+If a card says **Studio can't tell if this was sent**, look in Sent first, then answer what you see. **It wasn't. Ask me again** brings a new card with the same draft, and nothing is sent until you press **Send** on it.
 
 ## If something goes wrong
 

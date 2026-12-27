@@ -1,0 +1,84 @@
+name: Windows
+
+# What Windows needs from Studio: the app builds and passes its unit tests there, and a kernel running in Linux on the
+# same computer (WSL2) answers the Windows side. Only for changes that can break it, and not a required check.
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - app/**
+      - "!app/listener/**"
+      - "!app/e2e/**"
+      - kernel/src/**
+      - kernel/scripts/**
+      - kernel/package.json
+      - kernel/package-lock.json
+      - .gitattributes
+      - .github/workflows/windows.yml
+
+permissions:
+  contents: read
+
+# A new push to the same pull request ends the older run.
+concurrency:
+  group: windows-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  app:
+    name: app on Windows
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      # A Windows computer's usual setting. `.gitattributes` has to win over it.
+      - name: Turn automatic line endings on
+        run: git config --global core.autocrlf true
+
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Scripts keep their line endings
+        run: node app/scripts/windows-proof/line-endings.mjs
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            app/package-lock.json
+            kernel/package-lock.json
+
+      # better-sqlite3 brings its Windows build with it; npm would compile it anyway, which needs Visual Studio.
+      - name: Install
+        run: |
+          npm ci --prefix app
+          npm ci --prefix kernel --ignore-scripts
+
+      - name: Typecheck
+        working-directory: app
+        run: npm run typecheck
+
+      - name: Test
+        working-directory: app
+        run: npm test
+
+      - name: Build
+        working-directory: app
+        run: npm run build
+
+  linux-kernel:
+    name: kernel in Linux on Windows
+    runs-on: windows-latest
+    timeout-minutes: 15
+    env:
+      WSL_UTF8: "1"
+    steps:
+      - name: Turn automatic line endings on
+        run: git config --global core.autocrlf true
+
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Start the kernel in Linux and ask it from Windows
+        run: node app/scripts/windows-proof/kernel-in-linux.mjs

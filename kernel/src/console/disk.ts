@@ -17,7 +17,7 @@
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ContributedRoute, ContributedRouteRequest, ContributedRouteResponse } from "../features/contribution.js";
-import { REAL_DEPS } from "../health/index.js";
+import { HOST_DEPS } from "../health/index.js";
 import type { ExecFn } from "../health/index.js";
 import { scanCaches, scanDownloads } from "../health/disk/caches.js";
 import { DiskCleaner, isCleanRequest, recentCleans, requestClean } from "../health/disk/clean.js";
@@ -61,12 +61,12 @@ interface Slot {
 }
 
 export function makeDiskPart(options: DiskPartOptions = {}): ConsolePart {
-  const exec = options.exec ?? REAL_DEPS.exec;
+  const exec = options.exec ?? ((file, args, o) => HOST_DEPS.exec(file, args, o));
   const fs = options.fs ?? REAL_FS;
   const home = options.home ?? homedir();
   const tmp = options.tmpdir ?? tmpdir();
   const dirs = toolDirs(home, options.envPath ?? process.env.PATH);
-  const readText = options.readText ?? REAL_DEPS.readText;
+  const readText = options.readText ?? ((path) => HOST_DEPS.readText(path));
   const cleaner = options.cleaner ?? new DiskCleaner();
   const stale = new Set<DiskSectionId>();
   const slots = new Map<DiskSectionId, Slot>(DISK_SECTIONS.map((id) => [id, { value: undefined, running: undefined }]));

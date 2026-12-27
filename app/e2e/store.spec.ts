@@ -17,6 +17,7 @@ import { expect, test } from "@playwright/test";
 import type { ElectronApplication } from "@playwright/test";
 import { createKernelConnection } from "../electron/kernel-connection";
 import type { FeedHandle } from "../electron/kernel-connection";
+import { macKernelPlace } from "../electron/kernel-place";
 import type { ApiRequest, ApiResult, Approval, EventFrame, FeedRelayFrame, StudioBridge } from "../src/api/contract";
 import { BACKOFF_CAP_MS, SETTLE_MS, createLiveStore } from "../src/store/store";
 import type { LiveStore } from "../src/store/store";
@@ -51,9 +52,9 @@ function approval(id: number): Approval {
   };
 }
 
-/** A `StudioBridge` over the real `createKernelConnection`, with `electron/main.ts`'s feed handling. */
+/** A `StudioBridge` over the real `createKernelConnection` and `macKernelPlace`, with `electron/main.ts`'s feed handling. */
 function nodeBridge(dataDir: string): { readonly bridge: StudioBridge; readonly afters: number[] } {
-  const kernel = createKernelConnection({ dataDir, readToken: async () => FIXTURE_TOKEN });
+  const kernel = createKernelConnection({ place: macKernelPlace({ dataDir, readToken: async () => FIXTURE_TOKEN }) });
   const listeners = new Set<(frame: FeedRelayFrame) => void>();
   const afters: number[] = [];
   let feed: FeedHandle | undefined;

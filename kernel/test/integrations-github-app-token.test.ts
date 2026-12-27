@@ -868,7 +868,7 @@ describe("githubAppTokens and the source", () => {
     expect(src).not.toMatch(/\bconsole\./);
     expect(src).not.toMatch(/node:fs|node:child_process|writeFile|process\.stdout|process\.stderr/);
     expect(src).not.toMatch(/claude-agent-sdk|session-manager|\.\.\/\.\.\/kernel/);
-    expect([...src.matchAll(/^import .* from "([^"]+)";$/gm)].map((m) => m[1])).toEqual(["node:crypto", "../../auth/keychain.js", "../../auth/keychain.js", "./client.js", "./client.js"]);
+    expect([...src.matchAll(/^import .* from "([^"]+)";$/gm)].map((m) => m[1])).toEqual(["node:crypto", "../../auth/keychain.js", "../../host/current.js", "../../auth/keychain.js", "./client.js", "./client.js"]);
   });
 
   it("catches every throw: the signing, the encoding, the Keychain read, the mint and the holder's methods each have a catch", () => {

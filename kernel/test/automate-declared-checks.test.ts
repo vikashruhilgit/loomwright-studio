@@ -38,14 +38,6 @@ import type { ToolEnv } from "./fixtures/loomwright-run-files/harness.js";
 import { events } from "./loop-helpers.js";
 import { fakeSessions, makePluginDir, startParams, stubProvider } from "./session-fakes.js";
 
-// No test here reads GitHub; the default client would read the real Keychain, so it must never get that far.
-vi.mock("../src/auth/keychain.js", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../src/auth/keychain.js")>()),
-  securityCliKeychain: () => {
-    throw new Error("the real Keychain must not be read in a test");
-  },
-}));
-
 const REPO = "o/r";
 
 /** The absolute git the fixtures run (`execFileSync("git", …)` finds it the same way), resolved once at load. */
