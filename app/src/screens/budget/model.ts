@@ -596,6 +596,23 @@ export function newestEventId(eventLog: readonly { readonly id: number }[]): num
   return eventLog[eventLog.length - 1]?.id ?? 0;
 }
 
+/**
+ * The event kinds that move the Dock's usage numbers: an unusual-use alert opened or cleared, a session's status moved
+ * (its tokens are recorded before it ends, and an alert is red while its session runs), or the cap changed.
+ */
+export function isUsageKind(kind: string): boolean {
+  return kind.startsWith("usage_alert_") || kind === "session_status" || kind.startsWith("cap_");
+}
+
+/** The id of the newest event in the feed that makes the Dock read the usage again, 0 when none. */
+export function newestUsageEventId(eventLog: readonly { readonly id: number; readonly kind: string }[]): number {
+  for (let i = eventLog.length - 1; i >= 0; i -= 1) {
+    const e = eventLog[i];
+    if (e !== undefined && isUsageKind(e.kind)) return e.id;
+  }
+  return 0;
+}
+
 // ---- D160: where the tokens went ----------------------------------------------------------------------------------
 
 /** Each start reason's name and what it covers, in the owner's words. A kind a later kernel adds reads as itself. */

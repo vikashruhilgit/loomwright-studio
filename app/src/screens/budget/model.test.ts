@@ -32,6 +32,7 @@ import {
   limitMeterLabel,
   localDay,
   newestEventId,
+  newestUsageEventId,
   nextCursor,
   pageNewer,
   pageNumber,
@@ -383,5 +384,11 @@ describe("an event as a row", () => {
   it("the newest event id is the feed's last, 0 when there is none", () => {
     expect(newestEventId([{ id: 3 }, { id: 9 }])).toBe(9);
     expect(newestEventId([])).toBe(0);
+  });
+
+  it("the newest usage event id skips the events that move none of the Dock's numbers", () => {
+    const log = ["usage_alert_opened", "usage_alert_cleared", "session_status", "cap_rejected", "tool_decision", "session_output_appended", "notify"].map((kind, i) => ({ id: i + 1, kind }));
+    expect([1, 2, 3, 4, 7].map((n) => newestUsageEventId(log.slice(0, n)))).toEqual([1, 2, 3, 4, 4]);
+    expect(newestUsageEventId(log.slice(4))).toBe(0);
   });
 });
