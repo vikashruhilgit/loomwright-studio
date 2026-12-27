@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { stripCredentialEnv } from "../src/auth/credential-env.js";
-import { refusalsFrom } from "../src/fence/refusals.js";
+import { noteFrom, refusalsFrom } from "../src/fence/refusals.js";
 import { FENCE_FILE, isFenceWrite, readFenceSetting, writeFenceSetting } from "../src/fence/setting.js";
 import type { Fence, FenceCheck, FenceRefusal, FenceScope } from "../src/fence/types.js";
 import { SessionManager, spawnInNewProcessGroup } from "../src/sessions/index.js";
@@ -92,7 +92,7 @@ describe("which sessions get the fence", () => {
     await expect(t.start(SHELL)).rejects.toMatchObject({ code: "fence_unavailable" });
     expect(t.spawned).toEqual([]);
     expect(notes()).toHaveLength(1);
-    expect(notes()[0]?.body).toMatch(/macOS did not hold it.*studio fence off/s);
+    expect(notes()[0]?.body).toMatch(/macOS did not hold it.*Settings, Kernel, Saved keys/s);
     // A session that can't run commands is not held up by it.
     await t.start(NO_SHELL);
     expect(t.spawned).toHaveLength(1);
@@ -205,5 +205,15 @@ describe("what macOS says, in plain words", () => {
       ["touch", false, 1],
       ["security", false, 1],
     ]);
+  });
+
+  it("isn't fooled by a name with a line break in it", () => {
+    const forged = line("Sandbox: cat(7) deny(1) file-read-data /w/a\nt-2", "t-1");
+    expect(refusalsFrom(forged, "t-2")).toEqual([]);
+    expect(refusalsFrom(forged, "t-1")).toHaveLength(1);
+    expect(refusalsFrom(line("Sandbox: a\nb(7) deny(1) file-read-data /Users/x/.loomwright-studio/api.json"), "t-1").map((r) => [r.program, r.serious])).toEqual([["a?b", true]]);
+    // A run is only noted, so a refusal can't be a note, nor a note a refusal.
+    expect(refusalsFrom(line("Sandbox: cat(7) allow file-read-data /w/a"), "t-1")).toEqual([]);
+    expect(noteFrom(line("Sandbox: cat(7) deny(1) file-read-data /w/a"), "t-")).toBeUndefined();
   });
 });

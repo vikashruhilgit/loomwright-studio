@@ -52,6 +52,7 @@ import {
   themeDescription,
 } from "./model";
 import { PowerSection } from "../power/PowerSection";
+import { FenceSection } from "./FenceSection";
 import { LookSection } from "./LookSection";
 import { MicrophoneSection } from "./MicrophoneSection";
 import { Skeleton, Switch, WarnGlyph } from "./parts";
@@ -245,6 +246,7 @@ export function SettingsScreen({ api, registry = commandRegistry }: SettingsScre
         ) : null}
         {view?.wrightTools !== undefined && view.wrightTools !== null ? <WrightToolsSection tools={view.wrightTools} /> : null}
         {view === undefined ? null : <WrightAccessSection api={api} offline={offline} />}
+        {view === undefined ? null : <FenceSection api={api} offline={offline} />}
         </div>
 
         <div hidden={!show("mac")}>

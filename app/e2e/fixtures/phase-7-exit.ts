@@ -79,8 +79,9 @@ export const PHASE_7_EXIT_ROUTE_KEYS = [
   "GET /agents/:id",
   "GET /workspaces",
   "GET /away",
-  // Settings → Kernel: what Wright may see (D217).
+  // Settings → Kernel: what Wright may see (D217), and the switch for the saved keys (D235).
   "GET /wright/access",
+  "GET /fence",
   // Tasks, the session list a session card takes its kernel title from (phase 8 item 17c), and the log of the session behind a card.
   "GET /tasks",
   "GET /tasks/:kind/:id",
@@ -227,6 +228,7 @@ export function phase7ExitFixture(init: Phase7ExitInit = {}): Phase7ExitFixture 
     "GET /workspaces": g("GET /workspaces"),
     "GET /away": g("GET /away"),
     "GET /wright/access": g("GET /wright/access"),
+    "GET /fence": g("GET /fence"),
     // Tasks.
     "GET /tasks": t("GET /tasks"),
     "GET /tasks/:kind/:id": t("GET /tasks/:kind/:id"),

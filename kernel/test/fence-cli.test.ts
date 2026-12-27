@@ -6,6 +6,8 @@ import type { Server, ServerResponse } from "node:http";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { stripCredentialEnv } from "../src/auth/credential-env.js";
+import { macosFence } from "../src/fence/macos.js";
+import { RunNotes } from "../src/fence/run-notes.js";
 import { SessionManager } from "../src/sessions/index.js";
 import { Store } from "../src/store/index.js";
 import { events } from "./loop-helpers.js";
@@ -93,5 +95,30 @@ describe.skipIf(process.platform !== "darwin")("a fenced session on the real CLI
     const next = await manager.startSession({ ...ask, continueFrom: s.id });
     expect(await next.done).toBe("completed");
     expect(toolResult).toContain("AGAIN");
+  }, 60_000);
+
+  it("a Loomwright run is refused nothing, and what the fence would have refused is written down", async () => {
+    command = `bash -c 'cat ${join(root, "data", "token")}; ps -p $$ >/dev/null && echo PS; sleep 3'`;
+    const url = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+    const buildEnv = (base: Record<string, string | undefined>) => ({ ...stripCredentialEnv(base), ANTHROPIC_API_KEY: KEY, ANTHROPIC_BASE_URL: url });
+    const runNotes = new RunNotes({ store, fence: macosFence(), homeDir: join(root, "home"), apiPort: () => undefined, now: () => new Date() });
+    const manager = new SessionManager(
+      {
+        store,
+        authProvider: stubProvider({ buildEnv }),
+        runAuthProvider: { ...stubProvider({ buildEnv }), id: "run-stub" },
+        runNotes,
+        loomwrightPath: makePluginDir(root),
+        baseEnv: { PATH: process.env.PATH, HOME: join(root, "home"), USER: process.env.USER, SHELL: "/bin/bash", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1" },
+      },
+      { homeDir: join(root, "home") },
+    );
+    const s = await manager.startSession({ agent: "tester", cwd: join(root, "ws"), model: "claude-haiku-4-5", permissionMode: "default", policy: { allowedTools: [], allowedBashPrefixes: ["bash"] }, prompt: "go", authUse: "run" });
+    expect(await s.done).toBe("completed");
+    expect(toolResult).toMatch(/MADEUP-SECRET[^]*PS/);
+    await new Promise((r) => setTimeout(r, 2_000));
+    runNotes.stop();
+    expect(events(store, "session_unfenced").at(-1)?.payload).toEqual({ reason: "loomwright_run", noted: true });
+    expect(JSON.stringify(events(store, "session_fence_noted").map((e) => e.payload))).toContain("data/token");
   }, 60_000);
 });

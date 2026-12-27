@@ -128,7 +128,7 @@ jobs:
         working-directory: kernel
         env:
           STUDIO_LIVE: "1"
-        run: npx vitest run test/fence-attacks.test.ts test/fence-cli.test.ts
+        run: npx vitest run test/fence-attacks.test.ts test/fence-cli.test.ts test/fence-notes.test.ts
 
   # The desktop app (app/): install, typecheck, unit tests, build, then the
   # Playwright Electron smoke under xvfb. A sibling of `ci`, not a step in it,

@@ -872,7 +872,16 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
   fence_set: (p) => (reader(p)("sessions") === "off" ? "The fence around Studio's saved keys was turned off." : "The fence around Studio's saved keys was turned on."),
   session_unfenced: (p, r) => {
     const why = reader(p)("reason");
+    if (why === "loomwright_run" && fields(p).noted === true) return `${sessionNo(r)}, a Loomwright run, was only watched: the fence around Studio's saved keys refused it nothing.`;
     return `${sessionNo(r)} ran without the fence around Studio's saved keys${why === "loomwright_run" ? ": Loomwright runs are not fenced yet" : why === "owner_off" ? ": the fence was turned off" : ""}.`;
+  },
+  session_fence_noted: (p, r) => {
+    const noted = fields(p).noted;
+    const all = Array.isArray(noted) ? (noted as unknown[]) : [];
+    const more = fields(p).more;
+    const n = all.length + (typeof more === "number" ? more : 0);
+    const first = reader(all[0]);
+    return `The fence would have stopped ${sessionNo(r).toLowerCase()} ${n === 1 ? "in 1 thing" : `in ${n} things`}${withText(first("program"), ": ")}${first("program") === undefined ? "" : withText(first("what"), " ")}. Nothing was refused.`;
   },
   session_fence_refused: (p, r) => {
     const all = Array.isArray(fields(p).refused) ? (fields(p).refused as unknown[]) : [];

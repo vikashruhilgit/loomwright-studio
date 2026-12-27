@@ -46,7 +46,7 @@ import type {
   AgentDetailResponse,
   AgentsResponse,
   AuthHealth,
-  AwayResponse, WrightAccessResponse,
+  AwayResponse, FenceResponse, WrightAccessResponse,
   DetectResponse,
   EventFrame,
   LoomwrightAdapterStatus,
@@ -310,6 +310,7 @@ export function settingsFixture(options: SettingsFixtureOptions = {}): SettingsF
     // Settings → Away (D51) reads the setting; off, as on a fresh data dir.
     "GET /away": () => ({ status: 200, body: { away: null } satisfies AwayResponse }),
     // Settings → Kernel reads what Wright may see (D217); not given, as on a fresh data dir.
+    "GET /fence": () => ({ status: 200, body: { sessions: "on" } satisfies FenceResponse }),
     "GET /wright/access": () => ({ status: 200, body: { access: [{ access: "live_work", given: false, changed_at: null, waiting_approval: null, refused: false }, { access: "open_screens", given: false, changed_at: null, waiting_approval: null, refused: false }] } satisfies WrightAccessResponse }),
     ...aiRoutes(options.signIns ?? SIGN_INS, clock),
     ...(options.agents === undefined ? {} : threadsRoutes(options.agents)),

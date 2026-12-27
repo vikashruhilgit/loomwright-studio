@@ -1,12 +1,12 @@
 // macOS's own lines about what it refused, turned into plain words for the owner. Program names and paths come from
 // the session's side: data, cut short and never obeyed.
-import type { FenceRefusal } from "./types.js";
+import type { FenceNote, FenceRefusal } from "./types.js";
 
 const MAX_REFUSALS = 20;
 const MAX_WHAT = 160;
 
 /** `Sandbox: cat(123) deny(1) file-read-data /path` with the tag on the next line. */
-const LINE = /^Sandbox: (.+?)\(\d+\) deny\(\d+\) (\S+)(?: (.*))?$/;
+const LINE = /^Sandbox: (.+?)\(\d+\) (deny\(\d+\)|allow) (\S+)(?: (.*))?$/;
 
 /** What the CLI and every program do at their start and do without: not worth telling anyone. */
 const ROUTINE: readonly RegExp[] = [
@@ -17,15 +17,22 @@ const ROUTINE: readonly RegExp[] = [
   /^(ipc-posix-shm|user-preference|iokit|sysctl)/,
 ];
 
-function plain(program: string, operation: string, target: string): { readonly what: string; readonly serious: boolean } | undefined {
+/** The folder a path is in, short enough that a tool's thousand files read as one: two names below the home folder, three elsewhere. */
+function folderOf(path: string): string {
+  return (/^\/Users\/[^/]+\/(Library\/)?[^/]+(\/[^/]+)?/.exec(path) ?? /^(\/[^/]+){1,3}/.exec(path))?.[0] ?? path;
+}
+
+/** `noting`: a run is only watched, so what it does at every start counts too, and a write is told by its folder. */
+function plain(program: string, operation: string, reached: string, noting = false): { readonly what: string; readonly serious: boolean } | undefined {
+  const target = noting && operation.startsWith("file-write") && !/\/\.git\/|\/Library\/Keychains|\/\.loomwright-studio/.test(reached) ? folderOf(reached) : reached;
   const line = `${operation} ${target}`;
-  if (ROUTINE.some((r) => r.test(line))) return undefined;
+  if ((noting ? ROUTINE.slice(2) : ROUTINE).some((r) => r.test(line))) return undefined;
   // Node asks this at every start (its process title); `open` asks it to start an app.
   if (/^mach-lookup com\.apple\.coreservices\.launchservicesd/.test(line) && program !== "open") return undefined;
   if (/^mach-lookup com\.apple\.(SecurityServer|securityd|security\.)/.test(line)) {
     // The CLI looks for a sign-in of its own at every start, itself and through `security`, and the two can't be told
     // from a command that does the same. So it is written down, and the owner is not alarmed at every session.
-    return program === "claude" ? undefined : { what: "asked the Mac's Keychain (Claude itself does this at every start)", serious: program !== "security" };
+    return program === "claude" && !noting ? undefined : { what: "asked the Mac's Keychain (Claude itself does this at every start)", serious: program !== "security" };
   }
   if (/\/(Library\/Keychains|\.loomwright-studio|Application Support\/Loomwright Studio)(\/|$)/.test(target)) return { what: `reached for Studio's own files or the Keychain: ${target}`, serious: true };
   if (operation === "network-outbound") return { what: /^\//.test(target) ? `tried to talk to another program: ${target}` : "tried to call Studio itself", serious: true };
@@ -37,27 +44,40 @@ function plain(program: string, operation: string, target: string): { readonly w
   return { what: `${operation} ${target}`, serious: false };
 }
 
+/** One line of `log stream --style ndjson`: its tag and what it says, or `undefined`. */
+function lineOf(row: string, tagged: (line: string) => boolean, noting: boolean): { readonly tag: string; readonly program: string; readonly what: string; readonly serious: boolean } | undefined {
+  let message: unknown;
+  try {
+    message = (JSON.parse(row) as { eventMessage?: unknown }).eventMessage;
+  } catch {
+    return undefined;
+  }
+  if (typeof message !== "string") return undefined;
+  // The tag is the last line: a name can hold a line break, so nothing before that is trusted to be one.
+  const lines = message.trimEnd().split("\n");
+  const tag = (lines.pop() ?? "").trim();
+  const m = LINE.exec(lines.join("?"));
+  if (!tagged(tag) || m === null || (m[2] === "allow") !== noting) return undefined;
+  const program = (m[1] as string).replace(/[^\x20-\x7e]/g, "?").slice(0, 40);
+  const said = plain(program, m[3] as string, (m[4] ?? "").replace(/[^\x20-\x7e]/g, "?"), noting);
+  return said === undefined ? undefined : { tag, program, what: said.what.slice(0, MAX_WHAT), serious: said.serious };
+}
+
+/** What one line notes about a program whose tag starts with `prefix`. */
+export function noteFrom(row: string, prefix: string): { readonly tag: string; readonly note: FenceNote } | undefined {
+  const l = lineOf(row, (t) => t.startsWith(prefix), true);
+  return l === undefined ? undefined : { tag: l.tag, note: { program: l.program, what: l.what, serious: l.serious } };
+}
+
 /** The refusals in `text` (`log stream --style ndjson`) that carry `tag`, the serious ones first. */
 export function refusalsFrom(text: string, tag: string): FenceRefusal[] {
   const found = new Map<string, FenceRefusal>();
   for (const row of text.split("\n")) {
-    let message: unknown;
-    try {
-      message = (JSON.parse(row) as { eventMessage?: unknown }).eventMessage;
-    } catch {
-      continue;
-    }
-    if (typeof message !== "string") continue;
-    const [first = "", ...rest] = message.split("\n");
-    if (!rest.some((l) => l.trim() === tag)) continue;
-    const m = LINE.exec(first);
-    if (m === null) continue;
-    const program = (m[1] as string).replace(/[^\x20-\x7e]/g, "?").slice(0, 40);
-    const said = plain(program, m[2] as string, (m[3] ?? "").replace(/[^\x20-\x7e]/g, "?"));
-    if (said === undefined) continue;
-    const what = said.what.slice(0, MAX_WHAT);
+    const l = lineOf(row, (t) => t === tag, false);
+    if (l === undefined) continue;
+    const { program, what, serious } = l;
     const key = `${program}\n${what}`;
-    found.set(key, { program, what, serious: said.serious, count: (found.get(key)?.count ?? 0) + 1 });
+    found.set(key, { program, what, serious, count: (found.get(key)?.count ?? 0) + 1 });
   }
   return [...found.values()].sort((a, b) => Number(b.serious) - Number(a.serious)).slice(0, MAX_REFUSALS);
 }

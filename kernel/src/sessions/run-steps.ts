@@ -113,17 +113,20 @@ export interface RunStepRequest {
   readonly env: NodeJS.ProcessEnv;
 }
 
+/** D235: puts the notes about what the fence would refuse around a step, or `undefined` to start it as it is. */
+export type NoteStep = (command: { readonly command: string; readonly args: readonly string[] }, at: { readonly sessionId: number; readonly cwd: string }) => { readonly command: string; readonly args: readonly string[] } | undefined;
+
 /** The process side of a step, injected by the tests. */
 export interface RunStepProcs {
   /** Start `/bin/bash -c <wrapper>` detached in its own group, stdout and stderr to `outFd`; answers its pid. */
-  readonly spawnDetached: (args: readonly string[], cwd: string, env: NodeJS.ProcessEnv, outFd: number) => number;
+  readonly spawnDetached: (args: readonly string[], cwd: string, env: NodeJS.ProcessEnv, outFd: number, command?: string) => number;
   readonly readLeader: (pgid: number) => Promise<GroupLeader>;
   readonly isGroupAlive: (pgid: number) => boolean;
   readonly killGroup: (pgid: number) => Promise<boolean>;
 }
 
 export const realRunStepProcs: RunStepProcs = {
-  spawnDetached: (args, cwd, env, outFd) => spawnDetachedToFd("/bin/bash", args, cwd, env, outFd),
+  spawnDetached: (args, cwd, env, outFd, command = "/bin/bash") => spawnDetachedToFd(command, args, cwd, env, outFd),
   readLeader: readGroupLeaderAsync,
   isGroupAlive: isProcessGroupAlive,
   killGroup: (pgid) => killGroupUntilGone(pgid),
@@ -133,7 +136,7 @@ export const realRunStepProcs: RunStepProcs = {
  * Start `request.command` as a kernel step of session `request.sessionId`: a detached group, the marker on disk and
  * `run_step_started` recorded. Throws when it could not start (the gate then denies the call as a gate error).
  */
-export async function startRunStep(store: Store, request: RunStepRequest, now: Date, procs: RunStepProcs = realRunStepProcs): Promise<RunStepMarker> {
+export async function startRunStep(store: Store, request: RunStepRequest, now: Date, procs: RunStepProcs = realRunStepProcs, note?: NoteStep): Promise<RunStepMarker> {
   const step = `${now.toISOString().replace(/[-:.]/g, "")}-${randomBytes(3).toString("hex")}`;
   const dir = join(store.dataDir, RUN_STEP_DIR, `step-${step}`);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -142,7 +145,9 @@ export async function startRunStep(store: Store, request: RunStepRequest, now: D
   const fd = openSync(output, "a", 0o600);
   let pid: number;
   try {
-    pid = procs.spawnDetached(["-c", WRAPPER, "run-step", request.command, exit], request.cwd, request.env, fd);
+    const plain = { command: "/bin/bash", args: ["-c", WRAPPER, "run-step", request.command, exit] };
+    const noted = note?.(plain, { sessionId: request.sessionId, cwd: request.cwd }) ?? plain;
+    pid = procs.spawnDetached(noted.args, request.cwd, request.env, fd, noted.command);
   } finally {
     closeSync(fd);
   }
