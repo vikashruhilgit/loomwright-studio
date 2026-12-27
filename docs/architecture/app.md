@@ -151,6 +151,15 @@ A known limit: the step-2 signal is any non-refusal `connector_status` after the
 
 **Tests:** `app-setup.test.ts` (the model, and the dialog over the scripted kernel: the setup call and the opened address, step 2, cancel by each route, reopen, expiry, a test per refusal reason as an event and as the route's refusal, a refused channel, the links, the unreachable kernel), `connect-sheet.test.tsx` (the choice), `integrations.test.tsx` (the detail pane, revoked, the App's disconnect confirm, `⌘K`) and `model.test.ts`.
 
+## The microphone permission (Settings, Talk)
+
+`app/electron/microphone.ts` settles whether Studio may use the microphone; nothing opens it yet ([D216](../decisions/D216.md), [D221](../decisions/D221.md)). The renderer reaches it as the optional `window.api.microphone`: `get()` reads a state, `ask()` shows macOS's question only if it was never answered, and `openSettings()` opens the microphone page of System Settings. `window.api.voice.more()` opens the page for downloading voices. All four take no argument, answer only the owner's window, and the two addresses are fixed in the main process, outside the open-external allowlist.
+
+- **States:** `ask`, `allowed`, `refused`, `blocked` (macOS's `restricted`), `none` (no real input device in `system_profiler SPAudioDataType`), `restart` (allowed after a refusal seen in this run) and `unknown`.
+- **Web permissions:** the window's own requests, the microphone's included, are all still refused in `main.ts`. The part that listens decides what it needs.
+- **Packaging:** `NSMicrophoneUsageDescription` is set in `app/package.json`; macOS shows it in its question.
+- **Test seam:** under `STUDIO_APP_FAKE_OS=1`, unpackaged only, `microphone-fake.json` says what macOS answers and `microphone-calls.json` records what was asked and opened.
+
 ## The app's own preferences (Settings)
 
 The Settings screen's "This app" section sets three things that belong to the app, not the kernel: launch at login, notifications and the theme. They live in the main process (`app/electron/settings.ts`; `main.ts` only wires it), reached as the optional `window.api.prefs` member of `StudioBridge` (`AppPreferencesBridge` in `app/src/api/contract.ts`; a caller treats a missing member as "preferences unavailable"). The preload still exposes exactly one key, `api`, and nothing on it is named `token`, `ipc`, `require` or `process`.

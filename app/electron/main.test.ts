@@ -34,7 +34,10 @@ const electron = vi.hoisted(() => {
   };
   // The application menu set, every context menu popped up, and every clipboard write.
   const menus = { app: undefined as unknown, popups: [] as { template: unknown; options: unknown }[], clipboard: [] as string[] };
+  // The microphone permission macOS holds, and every question it was asked to show.
+  const mic = { status: "not-determined", asked: [] as string[] };
   return {
+    mic,
     menus,
     windows,
     handlers,
@@ -151,7 +154,15 @@ vi.mock("electron", () => {
     },
     clipboard: { writeText: async (text: string) => void electron.menus.clipboard.push(text) },
     nativeImage: { createFromBitmap: () => ({ setTemplateImage: (): void => undefined }) },
-    systemPreferences: { getAnimationSettings: () => ({ prefersReducedMotion: false }) },
+    systemPreferences: {
+      getAnimationSettings: () => ({ prefersReducedMotion: false }),
+      getMediaAccessStatus: () => electron.mic.status,
+      askForMediaAccess: async (kind: string) => {
+        electron.mic.asked.push(kind);
+        electron.mic.status = "granted";
+        return true;
+      },
+    },
     dialog: {
       showMessageBox: async () => ({ response: 0 }),
       showOpenDialog: async (...args: unknown[]) => {
@@ -223,6 +234,28 @@ describe("the main window", () => {
     expect(decide).toHaveBeenCalledWith(false);
   });
 
+  it("still refuses its own window the microphone, the camera and everything else, before and after the owner's press", async () => {
+    const own = electron.windows[0]?.contents;
+    // Electron's list, from `setPermissionRequestHandler`'s documentation.
+    const every = ["clipboard-read", "clipboard-sanitized-write", "display-capture", "fullscreen", "geolocation", "idle-detection", "media", "mediaKeySystem", "midi", "midiSysex", "notifications", "pointerLock", "keyboardLock", "openExternal", "speaker-selection", "storage-access", "top-level-storage-access", "window-management", "fileSystem", "unknown"];
+    const ask = electron.permission as unknown as (c: unknown, p: string, decide: (ok: boolean) => void, details: unknown) => void;
+    const answers = (): boolean[] => {
+      const got: boolean[] = [];
+      for (const contents of [own, {}, undefined]) {
+        for (const permission of every) ask(contents, permission, (ok) => void got.push(ok), {});
+        for (const mediaTypes of [["audio"], ["video"], ["audio", "video"], []]) ask(contents, "media", (ok) => void got.push(ok), { mediaTypes });
+      }
+      return got;
+    };
+    expect(new Set(answers())).toEqual(new Set([false]));
+    electron.mic.status = "not-determined";
+    await electron.handlers.get("studio:microphone:ask")?.({ sender: own });
+    // Off a Mac, `microphone.ts` never asks; the refusals below hold either way.
+    expect(electron.mic.status).toBe(process.platform === "darwin" ? "granted" : "not-determined");
+    expect(answers()).toHaveLength(3 * (every.length + 4));
+    expect(new Set(answers())).toEqual(new Set([false]));
+  });
+
   it("handles exactly the bridge's channels, and refuses a caller that is not its window", async () => {
     expect([...electron.handlers.keys()].sort()).toEqual([
       "studio:choose-folder",
@@ -230,6 +263,9 @@ describe("the main window", () => {
       "studio:feed:subscribe",
       "studio:feed:unsubscribe",
       "studio:home-dir",
+      "studio:microphone:ask",
+      "studio:microphone:get",
+      "studio:microphone:settings",
       "studio:open-external",
       "studio:prefs:get",
       "studio:prefs:set",
@@ -237,6 +273,7 @@ describe("the main window", () => {
       "studio:reveal-data-dir",
       "studio:reveal-kernel-log",
       "studio:voice:get",
+      "studio:voice:more",
       "studio:voice:play",
       "studio:voice:set",
       "studio:voice:stop",
@@ -462,14 +499,18 @@ describe("the preferences channels", () => {
   });
 
   it("refuses a caller that is not the window, on each channel, and changes and opens nothing", async () => {
+    const [asked, opened] = [[...electron.mic.asked], [...kernel.opened]];
     for (const sender of [{}, undefined]) {
       await expect(call("studio:prefs:get", { sender })).rejects.toThrow("refused");
       await expect(call("studio:prefs:set", { sender }, { theme: "light", launchAtLogin: true })).rejects.toThrow("refused");
       await expect(call("studio:reveal-data-dir", { sender })).rejects.toThrow("refused");
-      for (const channel of ["get", "set", "play", "stop"]) await expect(call(`studio:voice:${channel}`, { sender }, { wordsPerMinute: 300 })).rejects.toThrow("refused");
+      for (const channel of ["get", "set", "play", "stop", "more"]) await expect(call(`studio:voice:${channel}`, { sender }, { wordsPerMinute: 300 })).rejects.toThrow("refused");
+      for (const channel of ["get", "ask", "settings"]) await expect(call(`studio:microphone:${channel}`, { sender })).rejects.toThrow("refused");
     }
     expect(electron.os.loginSets).toEqual([]);
     expect(electron.os.opened).toEqual([]);
+    expect(electron.mic.asked).toEqual(asked);
+    expect(kernel.opened).toEqual(opened);
     expect(electron.os.themeSource).toBe("dark");
   });
 

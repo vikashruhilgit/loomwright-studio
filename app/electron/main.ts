@@ -6,7 +6,7 @@
 // untrusted text (invariant 3).
 import { stat } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
-import { BrowserWindow, Menu, app, clipboard, dialog, ipcMain, session, shell } from "electron";
+import { BrowserWindow, Menu, app, clipboard, dialog, ipcMain, session, shell, systemPreferences } from "electron";
 import type { BrowserWindowConstructorOptions, IpcMainInvokeEvent, OpenDialogOptions, WebContents } from "electron";
 import type { ApiRequest, FeedRelayFrame, KernelLogReveal } from "../src/api/contract";
 import { startAppHeartbeat } from "./app-heartbeat";
@@ -16,6 +16,8 @@ import { registerDeepLinks } from "./deeplink";
 import { showsWindow } from "./hidden-window";
 import { createKernelConnection, resolveDataDir, tokenReaderFor } from "./kernel-connection";
 import type { FeedHandle, KernelConnection } from "./kernel-connection";
+import { createMicrophone, fakeMicrophone, macMicrophone } from "./microphone";
+import type { Microphone } from "./microphone";
 import { NO_KERNEL_URLS, isAllowedExternal, rememberKernelUrl } from "./open-external";
 import type { KernelUrls } from "./open-external";
 import { createPreferences, prefsDirFor, usesFakeOs } from "./settings";
@@ -57,7 +59,7 @@ export function windowOptions(preload: string): BrowserWindowConstructorOptions 
 const KERNEL_LOG_FILE = join("logs", "kernel.err.log");
 
 /** Wires the bridge's channels to `kernel`, answering only `owner`'s window. */
-function handleBridge(kernel: KernelConnection, prefs: Preferences, voice: Voice, dataDir: string, owner: () => WebContents | undefined): void {
+function handleBridge(kernel: KernelConnection, prefs: Preferences, voice: Voice, microphone: Microphone, dataDir: string, owner: () => WebContents | undefined): void {
   const fromOwner = (event: IpcMainInvokeEvent): boolean => event.sender === owner();
   let feed: FeedHandle | undefined;
   // The addresses the kernel itself answered (an MCP authorize URL, the App upgrade URL): the open-external
@@ -148,6 +150,23 @@ function handleBridge(kernel: KernelConnection, prefs: Preferences, voice: Voice
     if (!fromOwner(event)) throw new Error("refused");
     voice.stop();
   });
+  ipcMain.handle(CHANNELS.voiceMore, async (event) => {
+    if (!fromOwner(event)) throw new Error("refused");
+    return microphone.openSettings("voices");
+  });
+  // The microphone permission (`microphone.ts`). All three take no argument, and none opens the microphone.
+  ipcMain.handle(CHANNELS.microphoneGet, async (event) => {
+    if (!fromOwner(event)) throw new Error("refused");
+    return microphone.get();
+  });
+  ipcMain.handle(CHANNELS.microphoneAsk, async (event) => {
+    if (!fromOwner(event)) throw new Error("refused");
+    return microphone.ask();
+  });
+  ipcMain.handle(CHANNELS.microphoneSettings, async (event) => {
+    if (!fromOwner(event)) throw new Error("refused");
+    return microphone.openSettings("microphone");
+  });
   ipcMain.handle(CHANNELS.revealDataDir, async (event) => {
     if (!fromOwner(event)) throw new Error("refused");
     return prefs.revealDataDir();
@@ -217,6 +236,16 @@ async function main(): Promise<void> {
   const prefs = createPreferences({ env: process.env, isPackaged: app.isPackaged, dataDir });
   const voiceDir = (): string => prefsDirFor(process.env, app.isPackaged, () => app.getPath("userData"));
   const voice = createVoice({ dir: voiceDir, speaker: usesFakeOs(process.env, app.isPackaged) ? fakeSpeaker(voiceDir) : macSpeaker });
+  const microphone = createMicrophone(
+    usesFakeOs(process.env, app.isPackaged)
+      ? fakeMicrophone(voiceDir)
+      : macMicrophone({
+          platform: process.platform,
+          getMediaAccessStatus: (kind) => systemPreferences.getMediaAccessStatus(kind),
+          askForMediaAccess: (kind) => systemPreferences.askForMediaAccess(kind),
+          openExternal: (url) => shell.openExternal(url),
+        }),
+  );
   let window: BrowserWindow | undefined;
   const shows = showsWindow(process.env, app.isPackaged);
 
@@ -245,7 +274,7 @@ async function main(): Promise<void> {
     else if (shows) window.show();
   };
 
-  handleBridge(kernel, prefs, voice, dataDir, () => window?.webContents);
+  handleBridge(kernel, prefs, voice, microphone, dataDir, () => window?.webContents);
   registerDeepLinks({
     navigate: (route) => {
       showWindow();
@@ -254,11 +283,14 @@ async function main(): Promise<void> {
   });
 
   await app.whenReady();
+  // Every web permission stays refused, the microphone too: nothing in the window listens yet, so it needs none. macOS's
+  // own question is asked by this process alone (`microphone.ts`), after the owner's press.
   session.defaultSession.setPermissionRequestHandler((_contents, _permission, decide) => decide(false));
   // An explicit Edit menu, so ⌘C, ⌘V, ⌘X, ⌘A and ⌘Z work in every field and on every selection.
   Menu.setApplicationMenu(Menu.buildFromTemplate(appMenuTemplate(app.isPackaged, process.platform)));
   // The theme goes on before any window exists, so the first paint is already in the owner's theme.
   await prefs.load();
+  void microphone.start();
   createTray({ kernel, showWindow });
   // D112: the kernel notices if this thread stops answering (a timer here is silent exactly when the app is hung).
   const heartbeat = startAppHeartbeat({ kernel, pid: process.pid, log: (line) => console.warn(`loomwright-studio: ${line}`) });

@@ -221,6 +221,7 @@ describe("the console contribution", () => {
       ...REQUIREMENTS_ROUTES.map((r) => `${r.method} ${r.path}`),
       "GET /power",
       "PUT /power/alerts",
+      "PUT /power/keep-awake",
       "GET /loomwright/setup-review",
       "POST /loomwright/setup-review/read",
       "POST /loomwright/setup-review/lines",

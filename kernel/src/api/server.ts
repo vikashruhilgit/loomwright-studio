@@ -43,6 +43,7 @@ import { isWrightAccessWrite } from "../brain/access.js";
 import { isDiskActionWrite } from "../console/disk.js";
 import { isRequirementWrite } from "../console/requirements.js";
 import { isHealthActionWrite } from "../console/health.js";
+import { isKeepAwakeWrite } from "../health/keep-awake.js";
 import { isPowerAlertsWrite } from "../health/power-alerts.js";
 import { isSetupReviewAsk } from "../console/setup-review.js";
 import { isMergeOverlapPolicyWrite } from "../loomwright/merge-overlap.js";
@@ -836,6 +837,12 @@ export async function startApiServer(options: ApiServerOptions, deps: ApiServerD
       // D225: the changed setup lines are untrusted text for the owner's eyes; a session learns only that a change waits.
       req.resume();
       send(res, 403, { error: "session_refused", message: "the setup review is the owner's: a session can only learn that a setup change waits" });
+      return;
+    }
+    if (isKeepAwakeWrite(req.method, path) && seenClientOf(req.headers) === "session") {
+      // D222: only the owner keeps the Mac awake.
+      req.resume();
+      send(res, 403, { error: "session_refused", message: "keep awake is the owner's choice: a session can't change it" });
       return;
     }
     if (isWakeStopWrite(req.method, path) && seenClientOf(req.headers) === "session") {

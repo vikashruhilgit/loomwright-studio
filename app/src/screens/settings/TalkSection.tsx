@@ -1,6 +1,6 @@
 // Settings, Talk (D221): Wright's voice, how fast it speaks, and a sample of both. The first of the voice work the
 // owner can see, so it says plainly that talking isn't ready and that Studio doesn't listen. A setting that would do
-// nothing yet is not here. The main process keeps the choice and makes the sound (`electron/voice.ts`).
+// nothing yet is not here. The microphone permission is its own section below (`MicrophoneSection.tsx`). The main process keeps the choice and makes the sound (`electron/voice.ts`).
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { VOICE_SAMPLE, VOICE_SPEED } from "../../api/contract";
 import type { StudioBridge, VoiceOption, VoicePatch, VoiceSettings } from "../../api/contract";
@@ -25,13 +25,15 @@ export function voiceGroups(voices: readonly VoiceOption[]): (readonly [string, 
 export function TalkSection({ api, active }: { readonly api: StudioBridge; readonly active: boolean }) {
   const bridge = api.voice;
   const [state, setState] = useState<VoiceSettings | undefined>(undefined);
-  const [failed, setFailed] = useState<"read" | "save" | "play" | undefined>(undefined);
+  const [failed, setFailed] = useState<"read" | "save" | "play" | "more" | undefined>(undefined);
   const [speed, setSpeed] = useState<number>(VOICE_SPEED.normal);
   const [playing, setPlaying] = useState(false);
   // Only the newest answer counts: a slider sends one change per step.
   const asked = useRef(0);
   const plays = useRef(0);
   const saved = useRef<number>(VOICE_SPEED.normal);
+  // Set once System Settings was opened for voices: coming back to Studio reads the list again.
+  const gettingMore = useRef(false);
 
   const ask = useCallback(
     async (call: Promise<VoiceSettings>, what: "read" | "save") => {
@@ -56,7 +58,13 @@ export function TalkSection({ api, active }: { readonly api: StudioBridge; reado
   useEffect(() => {
     if (!active || bridge === undefined) return;
     void ask(bridge.get(), "read");
+    const back = (): void => {
+      if (gettingMore.current) void ask(bridge.get(), "read");
+    };
+    window.addEventListener("focus", back);
     return () => {
+      window.removeEventListener("focus", back);
+      gettingMore.current = false;
       asked.current += 1;
       bridge.stop().catch(() => undefined);
     };
@@ -75,6 +83,12 @@ export function TalkSection({ api, active }: { readonly api: StudioBridge; reado
     setPlaying(false);
     if (ended === "failed") setFailed("play");
   };
+  const getMore = async (): Promise<void> => {
+    if (bridge === undefined) return;
+    gettingMore.current = true;
+    const opened = await bridge.more().catch(() => false);
+    setFailed((now) => (opened ? (now === "more" ? undefined : now) : "more"));
+  };
   const stop = (): void => void bridge?.stop().catch(() => undefined);
 
   const groups = useMemo(() => voiceGroups(state?.voices ?? []), [state?.voices]);
@@ -82,13 +96,27 @@ export function TalkSection({ api, active }: { readonly api: StudioBridge; reado
     bridge === undefined
       ? "This window can't reach this Mac's voices."
       : failed === "read" || (state !== undefined && state.voice === null)
-        ? "Studio couldn't find an English voice on this Mac. You can add one in System Settings, under Accessibility."
+        ? "Studio couldn't find an English voice on this Mac. You can download one in System Settings, under Accessibility, Read & Speak."
         : failed === "save"
           ? "That change wasn't saved. Try again."
           : failed === "play"
             ? "The sample didn't play. Try again, or pick another voice."
-            : undefined;
+            : failed === "more"
+              ? "Studio couldn't open System Settings. Open it yourself, then go to Accessibility, Read & Speak."
+              : undefined;
   const ready = state !== undefined && state.voice !== null;
+
+  const moreVoices = (
+    <li>
+      <span className="settings-ttext">
+        <b>More voices</b>
+        <span className="settings-cap">Download them from Apple in System Settings, under Accessibility, Read & Speak. Then come back here.</span>
+      </span>
+      <Button size="row" variant="secondary" onClick={() => void getMore()}>
+        Get more voices
+      </Button>
+    </li>
+  );
 
   return (
     <section className="settings-blk" aria-labelledby="settings-h-talk" data-testid={IDS.talk}>
@@ -98,7 +126,7 @@ export function TalkSection({ api, active }: { readonly api: StudioBridge; reado
         </h2>
       </div>
       <p className="settings-notice" data-tone="neutral">
-        You can't talk to Wright yet, and Studio doesn't use your microphone. You can pick its voice now, for when it can speak.
+        You can't talk to Wright yet, and Studio doesn't use your microphone. You can pick its voice and allow the microphone now, for when you can.
       </p>
       {problem === undefined ? null : (
         <p className="settings-notice" data-tone="danger" role="alert" data-testid={IDS.talkNote}>
@@ -106,6 +134,11 @@ export function TalkSection({ api, active }: { readonly api: StudioBridge; reado
         </p>
       )}
       {bridge !== undefined && state === undefined && failed === undefined ? <Skeleton testId={IDS.talkLoading} what="this Mac's voices" rows={3} /> : null}
+      {ready || bridge === undefined || (state === undefined && failed === undefined) ? null : (
+        <ul className="settings-box" aria-label="More voices">
+          {moreVoices}
+        </ul>
+      )}
       {!ready ? null : (
         <ul className="settings-box" aria-label="Wright's voice">
           <li>
@@ -159,6 +192,7 @@ export function TalkSection({ api, active }: { readonly api: StudioBridge; reado
               {playing ? "Stop" : "Play sample"}
             </Button>
           </li>
+          {moreVoices}
         </ul>
       )}
     </section>

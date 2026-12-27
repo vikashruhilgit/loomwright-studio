@@ -1,6 +1,6 @@
 // D222, part 4: the words of the power strip, the Power card and the battery alerts row. The kernel decides what there
 // is to say and when (`kernel/src/health/power-watch.ts`); this only words it.
-import type { PowerAlertChoice, PowerReading, PowerView, PowerWarning } from "../../api/contract";
+import type { KeepAwakeChoice, KeepAwakeView, OnBatteryChoice, PowerAlertChoice, PowerReading, PowerView, PowerWarning } from "../../api/contract";
 import { asleepText } from "../loomwright/slowed";
 
 export const LOW_PERCENT_MIN = 5;
@@ -22,15 +22,28 @@ export interface StripText {
   readonly close: "Hide" | "Close" | null;
 }
 
-/** The strip for one warning. */
-export function stripText(w: PowerWarning, p: PowerReading): StripText {
+/** Keep awake, for a warning with no run at work: what it does on battery, and the low mark. */
+export interface KeptOnly {
+  readonly on_battery: OnBatteryChoice;
+  readonly low_percent: number;
+}
+
+/** The strip for one warning. `kept`: no run works, and the Mac is only kept awake for the owner. */
+export function stripText(w: PowerWarning, p: PowerReading, kept: KeptOnly | null = null): StripText {
   const left = minutesText(p.minutes_left);
   const at = p.battery_percent === null ? "" : ` at ${p.battery_percent}%`;
   if (w.kind === "low") {
     return {
       title: `Plug in the Mac now. The battery is${at}${left === null ? "" : `, ${left} left`}.`,
-      text: "When it runs out, the Mac sleeps and the run stops until you plug in. Finished work is kept.",
+      text: kept === null ? "When it runs out, the Mac sleeps and the run stops until you plug in. Finished work is kept." : "When it runs out, the Mac sleeps. Keep awake has stopped.",
       close: null,
+    };
+  }
+  if (w.kind === "unplugged" && kept !== null) {
+    return {
+      title: "Plug in the Mac.",
+      text: `It is on battery${at}${left === null ? "" : `, ${left}`}. Keep awake ${kept.on_battery === "pause" ? "is paused until you do" : `stops at ${kept.low_percent}%`}.`,
+      close: "Hide",
     };
   }
   if (w.kind === "unplugged") {
@@ -90,9 +103,35 @@ export const ALERT_CHOICES: readonly { readonly value: PowerAlertChoice; readonl
 
 /** The Battery alerts row's line: when they come, and the battery now. */
 export function alertsCaption(view: PowerView | null, choice: PowerAlertChoice): string {
-  const when = choice === "off" ? "No alerts. Studio still shows it on the page." : choice === "low" ? "While a run works." : "While a run works, and once after the Mac slept through one.";
+  const when = choice === "off" ? "No alerts. Studio still shows it on the page." : choice === "low" ? "While a run works or keep awake is on." : "While a run works or keep awake is on, and once after the Mac slept through a run.";
   const p = view?.power ?? null;
   const at = p?.battery_percent ?? null;
   const now = p === null || p.plugged_in === null ? "" : hasNoBattery(p) ? " This Mac has no battery." : ` ${p.plugged_in === false ? "On battery" : p.charging ? "Charging" : "Plugged in"} now${at === null ? "" : `, ${at}%`}.`;
   return `${when}${now}`;
 }
+
+export const KEEP_AWAKE_CHOICES: readonly { readonly value: KeepAwakeChoice; readonly label: string }[] = [
+  { value: "run", label: "While a run is working" },
+  { value: "hour", label: "For 1 hour" },
+  { value: "until", label: "Until I turn it off" },
+  { value: "off", label: "Off" },
+];
+
+export const ON_BATTERY_CHOICES: readonly { readonly value: OnBatteryChoice; readonly label: string }[] = [
+  { value: "pause", label: "Pause until plugged in" },
+  { value: "low", label: "Keep going until low" },
+];
+
+/** What keep awake does now, in one line. */
+function keepAwakeNow(k: KeepAwakeView, p: PowerReading | null): string {
+  const end = k.ends_at === null ? null : CLOCK.format(new Date(k.ends_at));
+  if (k.state === "off") return "Off now.";
+  if (k.state === "ready") return "Ready. No run is working.";
+  if (k.state === "paused") return `Paused until you plug in the Mac.${end === null ? "" : ` It ends at ${end}.`}`;
+  if (k.state === "low") return `Stopped${p?.battery_percent == null ? "" : `: the battery is at ${p.battery_percent}%`}. Plug in the Mac.`;
+  if (!k.holding) return "Not on yet: macOS did not take the request. Studio tries again.";
+  return `On now, until ${k.choice === "run" ? "the run ends" : (end ?? "you turn it off")}.`;
+}
+
+/** The Keep this Mac awake row's line, always with what it can't do. Null: the kernel can't be reached, so no claim. */
+export const keepAwakeCaption = (k: KeepAwakeView | null, p: PowerReading | null): string => `${k === null ? "" : `${keepAwakeNow(k, p)} `}Closing the lid still puts it to sleep.`;

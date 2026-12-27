@@ -1,7 +1,7 @@
 // System health (D70): the words and numbers the page and the Dock show. Pure. No threshold ships (invariant 1), so
 // nothing here judges a number by a level of Studio's: the CPU card's words come from the core count and
 // Loomwright's own levels, memory's from the OS's own pressure word, and Loomwright's admission state is its behaviour.
-import type { HealthFreshness, HealthProcessOwner, HealthReading, HealthSummary, HealthKillRecord } from "../../api/contract";
+import type { HealthFreshness, HealthReading, HealthSummary, HealthKillRecord } from "../../api/contract";
 
 export const HEALTH_TEST_IDS = {
   screen: "health-screen",
@@ -25,11 +25,15 @@ export const HEALTH_TEST_IDS = {
   admission: "health-admission",
   pause: "health-pause",
   processes: "health-processes",
-  processRow: "health-process",
-  processCommand: "health-process-command",
-  processToggle: "health-process-toggle",
-  processWhy: "health-process-why",
   processesAbout: "health-processes-about",
+  processesProblem: "health-processes-problem",
+  group: "health-group",
+  groupToggle: "health-group-toggle",
+  groupFacts: "health-group-facts",
+  groupMember: "health-group-member",
+  groupMore: "health-group-more",
+  groupRest: "health-group-rest",
+  leftover: "health-leftover",
   problem: "health-problem",
   refresh: "health-refresh",
   kill: "health-kill",
@@ -92,68 +96,6 @@ export function dockMachineText(summary: HealthSummary | undefined): string | nu
 export function dockHealthTip(word: string, summary: HealthSummary | undefined): string {
   const machine = dockMachineText(summary);
   return machine === null ? `System health · ${word}` : `System health · ${word} · ${machine}`;
-}
-
-const lastSegment = (path: string): string => path.split("/").filter((p) => p !== "").pop() ?? path;
-
-/** Who a process belongs to, in a few words. */
-export function ownerText(owner: HealthProcessOwner): string {
-  switch (owner.kind) {
-    case "studio_session":
-      return owner.agent === null ? `Studio session ${owner.session_id}` : `Studio session ${owner.session_id} (${owner.agent})`;
-    case "lane":
-      return `Lane ${owner.lane} of ${owner.run_id}`;
-    case "checkout":
-      return owner.worktree === null ? `Checkout ${lastSegment(owner.checkout)}` : `Worktree ${lastSegment(owner.worktree)} in ${lastSegment(owner.checkout)}`;
-    case "loomwright":
-      return `Loomwright (${owner.detail})`;
-    case "host_session":
-      return "Claude Code session";
-    case "studio":
-      return owner.part === "kernel" ? "Studio's own kernel" : "The Studio app";
-    case "other":
-      return "Not Studio's or Loomwright's";
-  }
-}
-
-/** The owner as one short badge word or two; `ownerText` is the full line, shown in the row's details. */
-export function ownerBadge(owner: HealthProcessOwner): string {
-  switch (owner.kind) {
-    case "studio_session":
-      return `Session ${owner.session_id}`;
-    case "lane":
-      return `Lane ${owner.lane}`;
-    case "checkout":
-      return owner.worktree === null ? `Checkout ${lastSegment(owner.checkout)}` : `Worktree ${lastSegment(owner.worktree)}`;
-    case "loomwright":
-      return "Loomwright";
-    case "host_session":
-      return "Claude Code";
-    case "studio":
-      return owner.part === "kernel" ? "Studio kernel" : "Studio app";
-    case "other":
-      return "Other";
-  }
-}
-
-const INTERPRETERS = /^(node|python\d*(\.\d+)?|ruby|bash|zsh|sh|deno|bun|perl|java)$/;
-
-/**
- * A process's short name, from its command line: a macOS app's executable (`Xcode`, `Loomwright Studio Helper
- * (Renderer)`), an interpreter with its script (`node daemon.js`), or the program's file name (`claude`). The full line
- * stays one click away; this is only what the table leads with.
- */
-export function processName(command: string): string {
-  const app = /\.app\/Contents\/MacOS\/(.+?)(?=\s+-|$)/.exec(command);
-  if (app?.[1] !== undefined) return app[1];
-  const words = command.trim().split(/\s+/);
-  const base = (w: string): string => w.split("/").filter((p) => p !== "").pop() ?? w;
-  const program = base(words[0] ?? command);
-  if (INTERPRETERS.test(program)) {
-    const script = words.slice(1).find((w) => !w.startsWith("-"));
-    if (script !== undefined) return `${program} ${base(script)}`;
-  }
-  return program === "" ? command : program;
 }
 
 /**
@@ -391,12 +333,8 @@ export function holdText(reading: HealthReading): string {
   return "Hold run pauses a Loomwright run's lanes through Loomwright's automate-hold.sh: nothing new starts in a held run, and running steps finish. Release lets it go on.";
 }
 
-/** What the process list is, said once behind "About this list". */
-export const PROCESSES_ABOUT =
-  "The top processes by CPU and by memory. A leftover is a process in one of your saved checkouts, their worktrees or lanes with no live session on its parent chain: Kill… asks for an approval card naming it. Everything else is report-only. Open a row for its full command, folder, owner, and what to do about it.";
-
 export const HONEST_LIMITS =
-  "Load is a one-minute average and lags a burst. Owners are read by working directory and parent chain, so a process that changed directory reads as not Studio's. Only the heaviest processes by CPU and by memory are listed. On macOS, free memory is misleading: the OS's pressure level is the measure.";
+  "Load is a one-minute average and lags a burst. What started a process is read from what started what; once that has ended, nothing says who it was. Leftovers are looked for only among the heaviest processes, by the folder they work in. On macOS, free memory is misleading: the OS's pressure level is the measure.";
 
 /** What became of a kill card: the kernel's own words once settled, else where it stands. */
 export function killOutcomeText(k: HealthKillRecord): string {

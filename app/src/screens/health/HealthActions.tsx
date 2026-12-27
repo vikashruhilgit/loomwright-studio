@@ -1,10 +1,10 @@
 // System health's actions (D70): the guarded kill of a leftover, the kills already asked for, the Optimise list and
 // Hold/Release of a Loomwright run. None of them acts on its own:
 //
-// - "Kill…" on a leftover's row only asks (`POST /health/kill`): the kernel re-checks the pid and holds one approval
+// - "Kill…" on a leftover, in its opened line, only asks (`POST /health/kill`): the kernel re-checks the pid and holds one approval
 //   card naming the process; nothing is signalled until the owner approves that card in Approvals, and the kernel
 //   re-checks again before it signals.
-// - The Optimise list is facts with who may act: leftovers point at their row's Kill, storage rows are measured only on
+// - The Optimise list is facts with who may act: leftovers point at their line's Kill, storage rows are measured only on
 //   the owner's press, and a row Studio can't clear says so. A Loomwright row links to Cleanup in the project's Settings, where
 //   janitor's guarded helper clears what the owner ticks.
 // - Hold and Release call Loomwright's automate-hold.sh through the kernel (`POST /health/hold`), shown only when the
@@ -116,7 +116,7 @@ export function Optimise({ api, reading, home }: { readonly api: StudioBridge; r
       <p className="health-text" data-testid={IDS.leftovers}>
         {leftovers.length === 0
           ? "No leftover processes among the heaviest."
-          : `${leftovers.length === 1 ? "1 leftover process" : `${leftovers.length} leftover processes`} (PID ${leftovers.map((p) => p.pid).join(", ")}): each row's Kill… asks for an approval card, and nothing is signalled until you approve it.`}
+          : `${leftovers.length === 1 ? "1 leftover process" : `${leftovers.length} leftover processes`} (PID ${leftovers.map((p) => p.pid).join(", ")}): open ${leftovers.length === 1 ? "its line" : "their lines"} above for Kill…, which asks for an approval card. Nothing is signalled until you approve it.`}
       </p>
       <div className="health-tbar-inline">
         <p className="health-detail">

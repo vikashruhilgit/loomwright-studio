@@ -74,6 +74,7 @@ test("the voice and speed are kept, and the sample plays, stops and ends on leav
   await expect(picker()).toHaveValue("Rishi");
   await expect(slider()).toHaveValue("200");
   await expect(page.getByText("You can't talk to Wright yet, and Studio doesn't use your microphone.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Get more voices" })).toBeVisible();
   await shots(page, testInfo.outputDir);
 
   await picker().selectOption({ label: "Aman" });
