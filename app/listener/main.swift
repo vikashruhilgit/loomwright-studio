@@ -25,8 +25,8 @@ let mouth = Mouth { v in
 }
 /// How evenly the answer that has just ended was said.
 func count() {
-  let e = mouth.lastEvenness, wait = Int(e.longestWait * 1000), bursts = talk?.listener.bursts ?? 0, restarts = talk?.microphone.restarts ?? 0
-  numbers.notice("answer over: lowered \(e.lowered), paused \(e.paused), restarted \(e.restarted), cut \(e.cut); sound asked for \(e.cycles) times, late \(e.late), skipped \(e.skipped), longest wait \(wait) ms; so far in the talk: bursts of its own voice \(bursts), device changes \(restarts)")
+  let e = mouth.lastEvenness, wait = Int(e.longestWait * 1000), bursts = talk?.listener.bursts ?? 0, restarts = talk?.microphone.restarts ?? 0, ignored = talk?.listener.ignored ?? 0
+  numbers.notice("answer over: lowered \(e.lowered), paused \(e.paused), restarted \(e.restarted), cut \(e.cut); sound asked for \(e.cycles) times, late \(e.late), skipped \(e.skipped), longest wait \(wait) ms; so far in the talk: bursts of its own voice \(bursts), sounds that were nobody speaking \(ignored), device changes \(restarts)")
 }
 endWhenInputCloses(mouth)
 

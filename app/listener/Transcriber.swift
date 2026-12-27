@@ -8,7 +8,8 @@ func wordCount(_ s: String) -> Int { s.split { !$0.isLetter && !$0.isNumber && $
 /// the settled words of that stretch, each with its time. In a quiet the reader makes up words, such as "Yeah" or "you",
 /// and puts them in one stretch with the sentence that follows, so what was before the turn is dropped word by word.
 struct Heard {
-  private var words: [(text: String, end: Double)] = [], open: (from: Double, to: Double, text: String)?
+  /// Each word ends at `end`. Words with no time of their own have their whole stretch's.
+  private var words: [(text: String, from: Double, end: Double)] = [], open: (from: Double, to: Double, text: String)?
   /// The open stretch's text from before the turn: its live text goes on beginning with it.
   private var before = "", cut = 0.0
 
@@ -22,19 +23,24 @@ struct Heard {
     return now.dropFirst(zip(now, old).prefix { Self.same($0, $1) }.count).joined(separator: " ")
   }
   var text: String { Self.tidy(words.map(\.text).joined() + " " + live) }
+  /// The text without what came while nobody was heard speaking.
+  func text(where spoken: (Double, Double) -> Bool) -> String {
+    Self.tidy(words.filter { spoken($0.from, $0.end) }.map(\.text).joined() + (open.map { spoken($0.from, $0.to) } ?? false ? " " + live : ""))
+  }
 
   mutating func live(from: Double, to: Double, _ text: String) {
     if to > cut { open = (from, to, text) } else { (open, before) = (nil, text) }
   }
-  mutating func settle(from: Double, to: Double, _ new: [(String, Double)]) {
-    var kept = new.filter { $0.1 > cut }.map { (text: $0.0, end: $0.1) }
+  /// Each new word with its end, and `starts` with its start. The last word's end can be well into the quiet after it.
+  mutating func settle(from: Double, to: Double, _ new: [(String, Double)], starts: [Double] = []) {
+    var kept = new.indices.filter { new[$0].1 > cut }.map { (text: new[$0].0, from: starts.indices.contains($0) ? starts[$0] : new[$0].1, end: new[$0].1) }
     // Asked to finish early, Apple's settled text can lose words the live text had. The one with more words is kept.
     if let o = open, o.from < to {
-      if wordCount(live) > wordCount(kept.map(\.text).joined()) { kept = [(live, o.to)] }
+      if wordCount(live) > wordCount(kept.map(\.text).joined()) { kept = [(live, max(o.from, cut), o.to)] }
       open = nil
     }
     before = ""
-    words += (kept.isEmpty ? [] : [(" ", kept[0].end)]) + kept
+    words += (kept.isEmpty ? [] : [(" ", kept[0].from, kept[0].end)]) + kept
   }
   mutating func forget(before time: Double) {
     guard time > cut else { return }
@@ -84,10 +90,10 @@ final class Transcriber: @unchecked Sendable {
   private func take(_ r: SpeechTranscriber.Result) {
     let from = r.range.start.seconds, to = r.range.end.seconds
     // Only settled text says when each word was.
-    let words = r.text.runs.map { (String(r.text[$0.range].characters), $0.audioTimeRange?.end.seconds ?? to) }
+    let words = r.text.runs.map { (String(r.text[$0.range].characters), $0.audioTimeRange?.end.seconds ?? to) }, starts = r.text.runs.map { $0.audioTimeRange?.start.seconds ?? from }
     lock.withLock {
       settled = max(settled, r.resultsFinalizationTime.seconds); lastResult = now()
-      if r.isFinal { heard.settle(from: from, to: to, words) } else { heard.live(from: from, to: to, words.map(\.0).joined()) }
+      if r.isFinal { heard.settle(from: from, to: to, words, starts: starts) } else { heard.live(from: from, to: to, words.map(\.0).joined()) }
     }
   }
   func hear(_ b: AVAudioPCMBuffer) {
@@ -96,6 +102,7 @@ final class Transcriber: @unchecked Sendable {
   }
   var failed: Bool { lock.withLock { broken } }
   var text: String { lock.withLock { heard.text } }
+  func text(where spoken: (Double, Double) -> Bool) -> String { lock.withLock { heard.text(where: spoken) } }
   /// Forgets everything heard until now, also what is still on its way.
   func clear() { lock.withLock { heard.forget(before: fed) } }
   func forget(before time: Double) { lock.withLock { heard.forget(before: time) } }
@@ -103,7 +110,7 @@ final class Transcriber: @unchecked Sendable {
   /// Settled up to the last sound (a word's tail may be cut a little short), or nothing new for half a second after
   /// asking. Apple never settles the quiet after it, so waiting for the newest sound could stall.
   static func settledEnough(settled: Double, lastSound: Double, still: Double) -> Bool { settled >= lastSound - 0.3 || still >= 0.5 }
-  func settle(lastSound: Double, limit: Double = 3) async -> String {
+  func settle(lastSound: Double, limit: Double = 3) async {
     let start = now()
     try? await analyzer.finalize(through: nil)
     let asked = now()
@@ -112,7 +119,6 @@ final class Transcriber: @unchecked Sendable {
       if Self.settledEnough(settled: done, lastSound: lastSound, still: now() - max(asked, heardAt)) { break }
       try? await Task.sleep(for: .milliseconds(15))
     }
-    return text
   }
   func end() async { feed.finish(); await analyzer.cancelAndFinishNow() }
 }

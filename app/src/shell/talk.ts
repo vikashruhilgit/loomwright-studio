@@ -10,11 +10,16 @@
 //   After it Studio does nothing until the owner speaks again.
 // - Words approve nothing: there is no path from here to a card. A yes to a change Wright read back is a message like any
 //   other; this file only adds `heard`, that the voice had come to the end of that answer. The kernel decides the rest.
+// - Studio itself says "Let me check." when an answer takes a moment (D236): at once when the words plainly ask Wright for something,
+//   else once Wright has begun to look something up, so never to somebody else's chat. It is no part of the answer: not shown,
+//   saved or counted as heard, and it has a number of its own for the voice.
+// - Words Wright finds weren't for it leave no trace: an answer they cut off goes on.
 // - Words that couldn't be sent wait in Chat's message box. Nothing heard is written to disk here.
-import type { AskPlace, AskResponse, BrainMessage, StudioBridge, TalkEnd, TalkEvent, TalkSpeak, TalkStart } from "../api/contract";
+import type { AskAround, AskPlace, AskResponse, BrainMessage, StudioBridge, TalkEnd, TalkEvent, TalkSpeak, TalkStart } from "../api/contract";
 import { askBodyOf } from "../screens/chat/continuity";
 import { WRIGHT, write } from "../screens/chat/model";
-import { NOT_FOR_WRIGHT, sentencesOf } from "./spoken";
+import { CHECKING, STILL_CHECKING, isNicety, plainlyAsks } from "./meant";
+import { ASKS_YES, NOT_FOR_WRIGHT, sentencesOf } from "./spoken";
 
 export { NOT_FOR_WRIGHT };
 
@@ -23,6 +28,11 @@ export const QUIET_MS = 2 * 60_000;
 const RETRY_MS = [2_000, 5_000] as const;
 /** How often a message's row is read: the kernel is on this Mac. */
 const POLL_MS = 250;
+/** With no sentence of the answer by then, Studio says that Wright is looking; and once more this long after that. */
+export const CHECKING_MS = 1_200;
+export const STILL_MS = 8_000;
+/** The answer waits for that line to end, but no longer than this. */
+const LINE_MS = 4_000;
 /** How long a "stop" said before Wright's session began keeps trying to stop it. */
 const STOP_TRIES = 120;
 const MAX_ASK = 8_000;
@@ -81,7 +91,7 @@ export interface TalkState {
   /** Sending failed, and Studio is trying again. */
   readonly retrying: boolean;
   /** What the last turn came to. */
-  readonly last: { readonly kind: "answer" | "not-for-wright" | "failed"; readonly text: string } | { readonly kind: "stopped" } | null;
+  readonly last: { readonly kind: "answer" | "failed"; readonly text: string } | { readonly kind: "not-for-wright"; readonly text: string; /** A change waited for the owner's yes, and the kernel let it go. */ readonly dropped: boolean } | { readonly kind: "stopped" } | null;
   readonly problem: TalkProblem | null;
   /** The first-use panel is up: macOS hasn't been asked yet. */
   readonly asking: boolean;
@@ -93,6 +103,8 @@ export interface TalkParts {
   readonly api: StudioBridge;
   /** What Wright has written so far of its answer to a message (the live store). */
   readonly reply: { text(id: number): string | undefined; whole(id: number): boolean; subscribe(listener: () => void): () => void };
+  /** Whether this session has begun to look something up. */
+  readonly looking: (session: number) => boolean;
   /** What the owner has open now. */
   readonly place: () => AskPlace | undefined;
   /** Puts words that couldn't be sent in Wright's message box, after what is already there. */
@@ -121,6 +133,26 @@ export class Talk {
   #heardAll: number | undefined;
   /** The sentences of the block of text being written that the voice has been given. */
   #given: readonly string[] = [];
+  /** The number the voice knows the newest answer by. A line of Studio's own takes the number before it. */
+  #n = 0;
+  /** When this question was sent, and what Studio has said while Wright works on it. */
+  #sentAt = 0;
+  #lines = { said: 0, at: 0 };
+  /** Which of its ways to say so comes next. */
+  #turn = 0;
+  /** Studio's own line, while it is said, and the start of the answer that waits for it. */
+  #line: { readonly n: number; begun: boolean; readonly parts: TalkSpeak[]; readonly limit: ReturnType<typeof setTimeout> } | undefined;
+  /** An answer the owner's last words cut off, from the sentence it was in. It goes on if they weren't for Wright. */
+  #cutOff: { readonly says: readonly string[]; readonly from: number; readonly text: string } | undefined;
+  /** This answer goes on after words that weren't for Wright, so no yes can be to it. */
+  #again = false;
+  /** A change was read out before the words Wright judges now. */
+  #readBack = false;
+  /** What the Mac noticed about the words that wait. */
+  #about = { faint: false, noise: false };
+  #around: { faint: boolean; noise: boolean } | undefined;
+  /** When Wright or the owner last spoke. */
+  #spokeAt: number | undefined;
   #quiet: ReturnType<typeof setTimeout> | undefined;
   #off: (() => void) | undefined;
 
@@ -187,6 +219,11 @@ export class Talk {
     this.#heardAll = undefined;
     this.#stoppedThisTurn = false;
     this.#sending = false;
+    this.#n += 1;
+    this.#dropLine();
+    this.#cutOff = undefined;
+    this.#again = this.#readBack = false;
+    this.#around = this.#spokeAt = undefined;
     clearTimeout(this.#quiet);
     this.#set({ ...OFF, problem });
     if (unsent !== "") this.#parts.keep(unsent);
@@ -211,11 +248,48 @@ export class Talk {
   }
 
   #voice(part: TalkSpeak): void {
+    if (part.t === "hush") this.#dropLine();
+    else if (this.#line !== undefined) {
+      // It hasn't been heard yet, and the answer is here.
+      if (!this.#line.begun) this.#voice({ t: "hush", n: this.#line.n });
+      else return void this.#line.parts.push(part);
+    }
     void this.#parts.api.talk?.speak(part).catch(() => undefined);
   }
 
-  /** Gives the voice what is new and whole in `text`, the answer to question `mine` so far. `whole`: no more of this text comes. */
-  #say(mine: number, text: string, whole: boolean): void {
+  #dropLine(): void {
+    clearTimeout(this.#line?.limit);
+    this.#line = undefined;
+  }
+
+  /** Studio's line is over: what waited for it is said. */
+  #lineOver(): void {
+    const parts = this.#line?.parts ?? [];
+    this.#dropLine();
+    for (const part of parts) this.#voice(part);
+  }
+
+  /** Says that Wright is looking, when it is time to. `session`: the one that answers. */
+  #saysChecking(text: string, session: number | null): void {
+    const { answer, waiting, live } = this.#state;
+    // Somebody is talking, or the answer has begun.
+    if (answer !== null || waiting !== "" || live !== "" || this.#line !== undefined) return;
+    const { said, at } = this.#lines;
+    const now = Date.now();
+    const due = said === 0 ? now - this.#sentAt >= CHECKING_MS && (plainlyAsks(text) || (session !== null && this.#parts.looking(session))) : said === 1 && now - at >= STILL_MS;
+    if (!due) return;
+    const ways = said === 0 ? CHECKING : STILL_CHECKING;
+    const n = this.#n;
+    if (said === 0) this.#turn += 1;
+    this.#voice({ t: "say", n, i: 0, text: ways[(this.#turn - 1) % ways.length] ?? ways[0] });
+    this.#voice({ t: "end", n });
+    this.#lines = { said: said + 1, at: now };
+    this.#n += 1;
+    this.#line = { n, begun: false, parts: [], limit: setTimeout(() => this.#lineOver(), LINE_MS) };
+  }
+
+  /** Gives the voice what is new and whole in `text`, the answer so far. `whole`: no more of this text comes. */
+  #say(text: string, whole: boolean): void {
     const answer = this.#state.answer ?? { says: [], at: null, over: null };
     const sentences = sentencesOf(text, whole);
     // After a tool call Wright starts a new text, and what it said before it has been said.
@@ -223,7 +297,7 @@ export class Talk {
     const fresh = sentences.slice(this.#given.length);
     if (fresh.length === 0) return;
     this.#given = sentences;
-    fresh.forEach((text, k) => this.#voice({ t: "say", n: mine, i: answer.says.length + k, text }));
+    fresh.forEach((text, k) => this.#voice({ t: "say", n: this.#n, i: answer.says.length + k, text }));
     this.#change({ answer: { ...answer, says: [...answer.says, ...fresh] } });
   }
 
@@ -251,17 +325,31 @@ export class Talk {
         this.#stoppedThisTurn = false;
         this.#change({ live: "", thinking: false });
         return;
+      case "about":
+        this.#about = event;
+        return;
       case "turn": {
+        const { faint, noise } = this.#about;
+        this.#about = { faint: false, noise: false };
         const said = afterStop(event.text);
         // Heard as "stop" at first and settled as another word or two ("Top."): still only "stop".
         const rest = this.#stoppedThisTurn && wordsOf(said).length < 3 && !wordsOf(event.text).includes("stop") ? "" : said;
         const stopped = rest !== event.text.trim();
         if (stopped && !this.#stoppedThisTurn) this.#halt();
         const { answer, waiting } = this.#state;
+        // It asks nothing and answers nothing, so it isn't worth a session.
+        if (rest !== "" && isNicety(rest) && answer?.says.at(-1)?.endsWith("?") !== true) {
+          this.#stoppedThisTurn = false;
+          this.#change({ live: "", thinking: false });
+          break;
+        }
         const whole = answer !== null && answer.says.length > 0 && (answer.over === "done" || (answer.over !== "failed" && this.#reached === answer.says.length - 1));
         this.#heardAll = rest !== "" && waiting === "" && !stopped && whole ? answer.says.length : undefined;
         // It speaks over nobody: whatever is still to be said of an earlier answer is in Chat.
-        if (rest !== "") this.#voice({ t: "hush", n: this.#question });
+        if (rest !== "") {
+          this.#voice({ t: "hush", n: this.#n });
+          this.#around = { faint: faint && this.#around?.faint !== false, noise: noise || this.#around?.noise === true };
+        }
         this.#stoppedThisTurn = false;
         this.#change({ live: "", thinking: false, waiting: [this.#state.waiting, rest].filter((w) => w !== "").join(" ") });
         this.#next();
@@ -269,7 +357,13 @@ export class Talk {
       }
       case "voice": {
         const { answer } = this.#state;
-        if (event.n !== this.#question || answer === null) return;
+        if (event.n === this.#line?.n) {
+          if (event.s === "on") this.#line.begun = true;
+          else this.#lineOver();
+          return;
+        }
+        if (event.n !== this.#n || answer === null) return;
+        this.#spokeAt = Date.now();
         if (event.s === "on") this.#reached = event.i;
         this.#change({ answer: event.s === "on" ? { ...answer, at: event.i, over: null } : { ...answer, at: null, over: event.s } });
         break;
@@ -286,10 +380,13 @@ export class Talk {
   #halt(): void {
     const { working } = this.#state;
     // The sound first. The helper has usually ended it already.
-    this.#voice({ t: "hush", n: this.#question });
+    this.#voice({ t: "hush", n: this.#n });
     if (working !== null && working.id === null) this.#stopped.add(this.#question);
     this.#question += 1;
+    this.#n += 1;
     this.#heardAll = undefined;
+    this.#cutOff = this.#around = undefined;
+    this.#readBack = false;
     this.#change({ working: null, answer: null, waiting: "", retrying: false, last: { kind: "stopped" } });
     if (working !== null && working.id !== null) void this.#stopAnswer(working.id);
   }
@@ -316,24 +413,45 @@ export class Talk {
     const text = this.#state.waiting;
     if (this.#state.phase !== "on" || this.#state.working !== null || text === "") return;
     const { answer, last } = this.#state;
-    const heard = last?.kind === "answer" && this.#heardAll !== undefined && answer?.says.length === this.#heardAll;
+    const heard = last?.kind === "answer" && !this.#again && this.#heardAll !== undefined && answer?.says.length === this.#heardAll;
+    // What they cut off, or, after words that weren't for Wright either, still the one before those.
+    if (last?.kind !== "not-for-wright") {
+      this.#cutOff = undefined;
+      this.#readBack = false;
+    }
+    if (last?.kind === "answer" && answer !== null) {
+      this.#readBack = answer.says.at(-1) === ASKS_YES && !this.#again;
+      if (answer.over !== "done" && answer.over !== "failed" && answer.says.length > 0 && !this.#readBack) this.#cutOff = { says: answer.says, from: Math.max(0, this.#reached), text: last.text };
+    }
+    const now = Date.now();
+    const around: AskAround = {
+      ...(answer?.says.at(-1)?.endsWith("?") === true ? { asked: true } : {}),
+      ...(this.#spokeAt === undefined ? {} : { after_s: Math.min(3600, Math.round((now - this.#spokeAt) / 1000)) }),
+      ...(this.#around?.faint === true ? { faint: true } : {}),
+      ...(this.#around?.noise === true ? { noise: true } : {}),
+    };
+    this.#around = undefined;
+    this.#spokeAt = this.#sentAt = now;
+    this.#lines = { said: 0, at: 0 };
+    this.#again = false;
     this.#heardAll = undefined;
     this.#reached = -1;
     this.#given = [];
     this.#change({ working: { text, id: null }, answer: null, waiting: "", last: null });
     const talk = this.#talk;
     const mine = (this.#question += 1);
+    this.#n += 1;
     const current = (): boolean => talk === this.#talk && mine === this.#question;
-    void this.#ask(text, heard, talk, mine, current).catch(() => {
+    void this.#ask(text, heard, around, talk, mine, current).catch(() => {
       if (current()) this.#done({ kind: "failed", text: "" });
     });
   }
 
-  async #ask(text: string, heard: boolean, talk: number, mine: number, current: () => boolean): Promise<void> {
+  async #ask(text: string, heard: boolean, around: AskAround, talk: number, mine: number, current: () => boolean): Promise<void> {
     const place = this.#parts.place();
     let id: number | undefined;
     for (let attempt = 0; id === undefined; attempt += 1) {
-      const body = askBodyOf({ text: text.slice(0, MAX_ASK), agent: WRIGHT, spoken: true, ...(this.#continues === undefined ? {} : { continues: this.#continues, ...(heard ? { heard: true as const } : {}) }), ...(place === undefined ? {} : { place }) });
+      const body = askBodyOf({ text: text.slice(0, MAX_ASK), agent: WRIGHT, spoken: true, ...(this.#continues === undefined ? {} : { continues: this.#continues, ...(heard ? { heard: true as const } : {}) }), ...(place === undefined ? {} : { place }), ...(Object.keys(around).length === 0 ? {} : { around }) });
       this.#sending = true;
       const sent = await write<AskResponse>(this.#parts.api, "/ask", undefined, body, [`thread:${WRIGHT}`, "messages"]);
       if (current()) this.#sending = false;
@@ -364,7 +482,7 @@ export class Talk {
     const asked = id;
     const read = (): void => {
       const text = reply.text(asked);
-      if (current() && text !== undefined) this.#say(mine, text, reply.whole(asked));
+      if (current() && text !== undefined) this.#say(text, reply.whole(asked));
     };
     const off = reply.subscribe(read);
     read();
@@ -379,18 +497,33 @@ export class Talk {
       if (row?.status === "replied") {
         this.#continues = id;
         // All of it, also when no feed brought it as it was written.
-        this.#say(mine, row.reply_text ?? "", true);
-        this.#voice({ t: "end", n: mine });
-        return this.#done(isNotForWright(row.reply_text) ? { kind: "not-for-wright", text } : { kind: "answer", text: row.reply_text ?? "" });
+        this.#say(row.reply_text ?? "", true);
+        if (isNotForWright(row.reply_text)) return this.#notForWright(text);
+        this.#voice({ t: "end", n: this.#n });
+        return this.#done({ kind: "answer", text: row.reply_text ?? "" });
       }
       if (row?.status === "failed") {
-        this.#voice({ t: "end", n: mine });
+        this.#voice({ t: "end", n: this.#n });
         return this.#done({ kind: "failed", text: "" });
       }
       // A limit: the message waits its turn in Chat, and the talk doesn't (D216).
       if (row?.status === "parked") return this.end("waits");
+      if (row !== undefined) this.#saysChecking(text, row.session_id);
       await wait(POLL_MS);
     }
+  }
+
+  /** Wright found that `text` wasn't meant for it. What those words cut off goes on, from the start of its sentence. */
+  #notForWright(text: string): void {
+    const cutOff = this.#cutOff;
+    if (this.#state.waiting !== "" || cutOff === undefined) return this.#done({ kind: "not-for-wright", text, dropped: this.#readBack });
+    this.#cutOff = undefined;
+    this.#again = true;
+    this.#reached = -1;
+    this.#change({ answer: { says: cutOff.says, at: null, over: null } });
+    cutOff.says.slice(cutOff.from).forEach((said, k) => this.#voice({ t: "say", n: this.#n, i: cutOff.from + k, text: said }));
+    this.#voice({ t: "end", n: this.#n });
+    this.#done({ kind: "answer", text: cutOff.text });
   }
 
   #done(last: TalkState["last"]): void {
