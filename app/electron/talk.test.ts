@@ -196,11 +196,12 @@ describe("the helper's process", () => {
     expect(macEars({ ...mac, dir }).problem()).toBe("missing");
     writeFileSync(join(dir, "wright-listener"), "");
     expect(macEars({ ...mac, dir }).problem()).toBeNull();
-    expect(helperDir(true, "/App/Resources", "/x")).toBe("/App/Resources/listener");
-    expect(helperDir(false, "/App/Resources", "/x")).toBe("/x/dist-listener");
+    expect(helperDir(true, "/App/Resources", "/x")).toBe(join("/App/Resources", "listener"));
+    expect(helperDir(false, "/App/Resources", "/x")).toBe(join("/x", "dist-listener"));
   });
 
-  it("is given the model, no environment and an open input, and close kills it", async () => {
+  // The stand-in helper is a bash script, and the real one is a Mac program.
+  it.skipIf(process.platform === "win32")("is given the model, no environment and an open input, and close kills it", async () => {
     writeFileSync(join(dir, "wright-listener"), `#!/bin/bash\necho "$$ $# $1 $2 [$SECRET]" > "${dir}/seen"\nprintf '{"t":"rea'\nsleep 0.1\nprintf 'dy"}\\n'\nread -r nothing\necho closed > "${dir}/input-closed"\n`);
     chmodSync(join(dir, "wright-listener"), 0o755);
     process.env.SECRET = "from Studio";
