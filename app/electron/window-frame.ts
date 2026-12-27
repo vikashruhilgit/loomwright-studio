@@ -38,10 +38,28 @@ function windowsLook(): WindowsLook {
   return { ground, overlay: { color: "#00000000", symbolColor: ink, height: TITLE_BAR_HEIGHT } };
 }
 
+/** Whether Windows' taskbar is dark. Under a contrast theme Windows goes on answering for the theme before it, so its own ground decides. */
+export function taskbarIsDark(): boolean {
+  if (!nativeTheme.shouldUseHighContrastColors) return nativeTheme.shouldUseDarkColorsForSystemIntegratedUI;
+  const [red = 0, green = 0, blue = 0] = (systemColour("window").match(/[0-9a-f]{2}/gi) ?? []).map((part) => Number.parseInt(part, 16));
+  return 0.299 * red + 0.587 * green + 0.114 * blue < 128;
+}
+
 export function windowsFrame(): BrowserWindowConstructorOptions {
   const { ground, overlay } = windowsLook();
   // The menu stays for its keys; without this, Alt would show it over the title bar.
   return { titleBarStyle: "hidden", titleBarOverlay: overlay, backgroundColor: ground, autoHideMenuBar: true };
+}
+
+/** Calls `changed` whenever Windows' theme or its colours change. Answers what ends that. */
+export function onThemeChange(changed: () => void): () => void {
+  nativeTheme.on("updated", changed);
+  // From one contrast theme to another only the colours change.
+  systemPreferences.on("color-changed", changed);
+  return () => {
+    nativeTheme.off("updated", changed);
+    systemPreferences.off("color-changed", changed);
+  };
 }
 
 /** Keeps a Windows frame in the theme that is on now. Ends with the window. */
@@ -52,11 +70,5 @@ export function followTheme(window: BrowserWindow): void {
     window.setBackgroundColor(ground);
     window.setTitleBarOverlay(overlay);
   };
-  nativeTheme.on("updated", paint);
-  // From one contrast theme to another only the colours change.
-  systemPreferences.on("color-changed", paint);
-  window.once("closed", () => {
-    nativeTheme.off("updated", paint);
-    systemPreferences.off("color-changed", paint);
-  });
+  window.once("closed", onThemeChange(paint));
 }
