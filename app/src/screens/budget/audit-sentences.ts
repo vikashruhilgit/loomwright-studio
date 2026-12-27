@@ -11,6 +11,7 @@
 // owner's per playbook (invariant 1), so no sentence says what a playbook "usually" does, and no
 // sentence carries a dollar figure (D24).
 import { placeHash, placeText } from "../../shell/place";
+import { namesOf, notStopped } from "../menubar/not-stopped";
 import { safe } from "../schedules/model";
 import { WORDS } from "../../platform/words";
 
@@ -1592,7 +1593,9 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
   },
   stop_all_completed: (p) => {
     const sessions = fields(p).sessions;
-    return Array.isArray(sessions) ? `Stop all finished for ${sessions.length} ${sessions.length === 1 ? "session" : "sessions"}.` : "Stop all finished.";
+    const left = notStopped(fields(p));
+    const but = left.length === 0 ? "" : `, but the kernel couldn't confirm that ${namesOf(left)} stopped`;
+    return Array.isArray(sessions) ? `Stop all finished for ${sessions.length} ${sessions.length === 1 ? "session" : "sessions"}${but}.` : `Stop all finished${but}.`;
   },
   stop_failed: (p, r) => `Stopping ${sessionNo(r).toLowerCase()} failed${withText(reader(p)("error"), ": ")}.`,
   stop_requested: (_p, r) => `${sessionNo(r)} asked to stop and left a handoff.`,

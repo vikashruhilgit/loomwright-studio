@@ -775,3 +775,9 @@ it("D240: a failure the owner was shown can be found later, an email's reason to
   expect(stop({ lanes: [{ lane: "L1", outcome: "failed" }] })).toMatch(/^The kernel tried to stop the lanes/);
   expect(stop({ lanes: [], error: "the lane table cannot be read" })).toMatch(/^The kernel tried to stop the lanes/);
 });
+
+it("D240: stop_all_completed names what could not be confirmed stopped", () => {
+  const said = (payload: object): string => auditSentence("stop_all_completed", payload, refs());
+  expect(said({ sessions: [{ id: 1, status: "stopped" }] })).toBe("Stop all finished for 1 session.");
+  expect(said({ sessions: [], lanes: [{ parent_run_id: "r1", lanes: [{ lane: "L2", outcome: "failed", detail: "" }] }] })).toBe("Stop all finished for 0 sessions, but the kernel couldn't confirm that lane L2 of run r1 stopped.");
+});

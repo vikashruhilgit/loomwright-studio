@@ -239,14 +239,20 @@ function seen(store: Store, kind: string, laneRun: number, session?: number): bo
 }
 
 /** Runs one stop of `run`'s lanes at a time per run (a second request joins the first). */
-const inFlight = new WeakMap<Store, Map<number, Promise<LaneStopOutcome[]>>>();
+const inFlight = new WeakMap<Store, Map<number, Promise<RunLanesStopped>>>();
+
+/** What a stop of one run's lanes did. `error`: why the lanes left out of `lanes` were never reached, so they may still run. */
+export interface RunLanesStopped {
+  readonly lanes: readonly LaneStopOutcome[];
+  readonly error?: string;
+}
 
 /**
  * Stop `run`'s live lanes through Loomwright (`stopLane` per lane of its table that is not already removed), and append
  * one `lane_stop` event with every outcome (`why`: `owner_stop`, `owner_kill`, `stop_all`, `lane_auth_not_cli_login`).
- * Answers the outcomes; never throws.
+ * Answers the outcomes, and the error that ended it early; never throws.
  */
-export function stopRunLanes(store: Store, sessions: Pick<LaneWatchSessions, "getSession">, run: LaneRunRow, mode: "stop" | "kill", why: string, deps: StopLaneDeps = realStopDeps): Promise<LaneStopOutcome[]> {
+export function stopRunLanes(store: Store, sessions: Pick<LaneWatchSessions, "getSession">, run: LaneRunRow, mode: "stop" | "kill", why: string, deps: StopLaneDeps = realStopDeps): Promise<RunLanesStopped> {
   let runs = inFlight.get(store);
   if (runs === undefined) {
     runs = new Map();
@@ -254,7 +260,7 @@ export function stopRunLanes(store: Store, sessions: Pick<LaneWatchSessions, "ge
   }
   const joined = runs.get(run.id);
   if (joined !== undefined) return joined;
-  const work = (async (): Promise<LaneStopOutcome[]> => {
+  const work = (async (): Promise<RunLanesStopped> => {
     const outcomes: LaneStopOutcome[] = [];
     let error: string | undefined;
     try {
@@ -275,16 +281,16 @@ export function stopRunLanes(store: Store, sessions: Pick<LaneWatchSessions, "ge
     } catch {
       // The stop ran either way.
     }
-    return outcomes;
+    return { lanes: outcomes, ...(error === undefined ? {} : { error }) };
   })().finally(() => runs?.delete(run.id));
   runs.set(run.id, work);
   return work;
 }
 
 /** Stop every open linked run's lanes (`POST /stop-all`). */
-export async function stopAllLanes(store: Store, sessions: Pick<LaneWatchSessions, "getSession">, deps: StopLaneDeps = realStopDeps): Promise<{ readonly parent_run_id: string; readonly lanes: LaneStopOutcome[] }[]> {
-  const out: { parent_run_id: string; lanes: LaneStopOutcome[] }[] = [];
-  for (const run of openLaneRuns(store)) out.push({ parent_run_id: run.parent_run_id, lanes: await stopRunLanes(store, sessions, run, "kill", "stop_all", deps) });
+export async function stopAllLanes(store: Store, sessions: Pick<LaneWatchSessions, "getSession">, deps: StopLaneDeps = realStopDeps): Promise<({ readonly parent_run_id: string } & RunLanesStopped)[]> {
+  const out: ({ readonly parent_run_id: string } & RunLanesStopped)[] = [];
+  for (const run of openLaneRuns(store)) out.push({ parent_run_id: run.parent_run_id, ...(await stopRunLanes(store, sessions, run, "kill", "stop_all", deps)) });
   return out;
 }
 
