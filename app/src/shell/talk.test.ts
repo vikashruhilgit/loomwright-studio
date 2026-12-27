@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ApiResult, AskBody, BrainMessage, StudioBridge, TalkEvent, TalkSpeak, TalkStart } from "../api/contract";
 import { fakeBridge, ok } from "../store/fake-bridge";
 import CASES from "../../listener/tests/stop-cases.json";
+import { ASKS_YES } from "./spoken";
 import { NOT_FOR_WRIGHT, QUIET_MS, Talk, afterStop, isStop } from "./talk";
 
 beforeEach(() => void vi.useFakeTimers());
@@ -366,5 +367,63 @@ describe("starting and ending", () => {
     await t.settle(QUIET_MS / 2);
     expect(t.talk.snapshot()).toMatchObject({ phase: "off", problem: "quiet" });
     expect(t.mic.stops).toBe(1);
+  });
+});
+
+describe("a yes counts only for an answer heard to its end", () => {
+  const READ_BACK = `This is what I understood: add a task called “Call Ana”. ${ASKS_YES}`;
+  /** Wright has read a change back; the voice was told to say its two sentences. */
+  async function readBack() {
+    const t = await talking();
+    await t.say("Add a task to call Ana");
+    await t.reply(1, { status: "replied", reply_text: READ_BACK });
+    return t;
+  }
+
+  it("said once all of it was heard, or during its last sentence", async () => {
+    const t = await readBack();
+    await t.hear({ t: "voice", s: "on", n: 1, i: 0 });
+    await t.hear({ t: "voice", s: "on", n: 1, i: 1 });
+    await t.hear({ t: "voice", s: "done", n: 1 });
+    await t.say("Yes");
+    expect(t.asks().at(-1)).toMatchObject({ text: "Yes", spoken: true, continues: 1, heard: true });
+
+    const cut = await readBack();
+    await cut.hear({ t: "voice", s: "on", n: 1, i: 1 });
+    await cut.hear({ t: "voice", s: "cut", n: 1 });
+    await cut.say("Yes please");
+    expect(cut.asks().at(-1)).toMatchObject({ heard: true });
+  });
+
+  it("not before that, not when this Mac's voice failed, and not joined to other words", async () => {
+    const early = await readBack();
+    await early.say("Yes");
+    expect(early.asks().at(-1)).toMatchObject({ text: "Yes", continues: 1 });
+    expect(early.asks().at(-1)).not.toHaveProperty("heard");
+
+    const cut = await readBack();
+    await cut.hear({ t: "voice", s: "on", n: 1, i: 0 });
+    await cut.hear({ t: "voice", s: "cut", n: 1 });
+    await cut.say("Yes");
+    expect(cut.asks().at(-1)).not.toHaveProperty("heard");
+
+    const mute = await readBack();
+    await mute.hear({ t: "voice", s: "failed", n: 1 });
+    await mute.say("Yes");
+    expect(mute.asks().at(-1)).not.toHaveProperty("heard");
+
+    // Said while Wright still wrote, over a sentence that turned out not to be the last.
+    const more = await talking();
+    await more.say("Add a task");
+    await more.write(1, "Let me look. ");
+    await more.hear({ t: "voice", s: "on", n: 1, i: 0 });
+    await more.say("Yes");
+    await more.reply(1, { status: "replied", reply_text: `Let me look. ${READ_BACK}` });
+    expect(more.asks().at(-1)).toMatchObject({ text: "Yes", continues: 1 });
+    expect(more.asks().at(-1)).not.toHaveProperty("heard");
+  });
+
+  it("the question is the kernel's own", () => {
+    expect(readFileSync(join(import.meta.dirname, "../../../kernel/src/sessions/talk-hold.ts"), "utf8")).toContain(`ASKS_YES = ${JSON.stringify(ASKS_YES)}`);
   });
 });

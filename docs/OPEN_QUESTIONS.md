@@ -555,6 +555,17 @@ Checked with made-up sound in memory only ([numbers and what isn't proven](desig
 - [ ] Wright never answers or stops itself, on the speakers at a normal volume.
 - [ ] A cough or somebody else's talk doesn't end the voice. Another person's or a television's "stop" will: Studio can't tell voices apart.
 
+### D232: a talk with the owner's own access (NEEDS VERIFICATION on the owner's next talk)
+
+Checked with a stand-in for the model, the microphone and every service. To check then:
+
+- [ ] Asked about email, Wright searches the ticked mailbox at once and gives the gist.
+- [ ] Wright says Studio's read-back word for word. If the model changes the words, the yes doesn't count and it asks again: safe, but tiring.
+- [ ] A plain "yes" after the question makes the change once. A "yes" said while the voice still speaks is not sent, so it has to be said again.
+- [ ] The owner can follow an address read out sign by sign.
+
+Found on the way: four things Wright can do in typed chat file no card, though they delete, start work or spend. They are `kernel_trigger_remove`, `kernel_loomwright_action` in Auto mode, `kernel_agent_message` and `kernel_playbook_dry_run`. A talk can't use them. Typed chat is unchanged.
+
 ### D225: the setup review's read (NEEDS VERIFICATION once a Loomwright with `review` is installed)
 
 - **Built and tested with stubs:** the read, its three routes and their refusals to a session. The parser also reads a real document that Loomwright's own branch printed for a throwaway home.

@@ -90,6 +90,21 @@ describe("a talk", () => {
     expect(strip()?.textContent).toContain("Wright answered in Chat");
   });
 
+  it("says that a yes goes ahead, once a change was read back to its end", async () => {
+    const t = await show();
+    await t.press("Start talk");
+    await t.hear({ t: "ready" });
+    await t.hear({ t: "turn", text: "Add a task" });
+    t.replied("This is what I understood: add a task called “Call Ana”. Shall I go ahead?");
+    await vi.waitFor(() => expect(strip()?.textContent).toContain("Listening"), { timeout: 3_000 });
+    expect(strip()?.textContent).not.toContain("to go ahead");
+    await t.hear({ t: "voice", s: "on", n: 1, i: 1 });
+    // A yes said over the voice isn't sent, so it isn't asked for yet.
+    expect(strip()?.textContent).not.toContain("to go ahead");
+    await t.hear({ t: "voice", s: "done", n: 1 });
+    expect(strip()?.textContent).toMatch(/Listening.*Say “yes” to go ahead.*Call Ana/);
+  });
+
   it("shows the sentence being said, that it was cut off, and a voice that failed; the answer stays", async () => {
     const t = await show();
     await t.press("Start talk");
@@ -136,7 +151,7 @@ describe("before and instead of a talk", () => {
     const t = await show(["ask", "started"]);
     await t.press("Start talk");
     const panel = screen.getByRole("dialog", { name: "Talk to Wright" });
-    expect(panel.textContent).toMatch(/only during a talk.*so can other people's nearby.*No sound is saved or sent.*always need your own press/);
+    expect(panel.textContent).toMatch(/only during a talk.*so can other people's nearby.*No sound is saved or sent.*same access as in Chat.*reads a change back first.*always need your own press/);
     expect(t.seen).toEqual(["open"]);
     await t.press("Continue");
     expect(t.seen).toEqual(["open", "macOS", "open"]);

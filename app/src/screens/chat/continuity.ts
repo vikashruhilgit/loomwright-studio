@@ -34,6 +34,8 @@ export interface AskInput {
   readonly place?: AskPlace;
   /** The owner said it out loud (D216), for a message to Wright. */
   readonly spoken?: true;
+  /** They had heard the whole answer it continues (D232). Only with `spoken`. */
+  readonly heard?: true;
 }
 
 /**
@@ -50,6 +52,7 @@ export function askBodyOf(input: AskInput): AskBody {
     ...(input.references === undefined || input.references.length === 0 ? {} : { references: input.references.map((r) => ({ thread: r.thread, use: r.use })) }),
     ...(input.place === undefined ? {} : { place: input.place }),
     ...(input.spoken === undefined ? {} : { spoken: input.spoken }),
+    ...(input.heard === undefined ? {} : { heard: input.heard }),
   };
 }
 

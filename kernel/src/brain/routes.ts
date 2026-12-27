@@ -1,7 +1,7 @@
 // The brain's routes on the loopback API (reached only with the bearer
 // token): what `studio ask` and `studio messages` call.
 //
-//   POST /ask            body {text, agent?, workspace?, continues?, references?, place?, spoken?} (text 1-8000 characters, not blank)
+//   POST /ask            body {text, agent?, workspace?, continues?, references?, place?, spoken?, heard?} (text 1-8000 characters, not blank)
 //                        202 {message_id, queue_id}
 //   GET  /messages/:id   200 the `brain_messages` row (status, session_id, reply_text, detail, …)
 //   GET  /messages       200 {messages: [...]}, newest last: the 50 newest rows
@@ -27,10 +27,11 @@
 // the owner had open when they wrote (`./place.ts`, D216): `400 invalid_body` when it is
 // not in that grammar, or when the message is not for Wright (a crew member sees
 // only its own items). `spoken: true` says the owner said it out loud (`./spoken.ts`), so the
-// session that answers it can only look: `400 invalid_body` for any other value, or when the
-// message is not for Wright. `agent` absent is Wright,
+// kernel holds each change its session tries until the owner's spoken yes: `400 invalid_body` for any other value, or
+// when the message is not for Wright. `heard: true` says the owner heard the whole answer it `continues`, so a yes can
+// count: `400` without `spoken` and `continues`. A kernel-started session sends neither (`403 session_refused`). `agent` absent is Wright,
 // answered exactly as before crew members existed. Otherwise it queues the
-// message for the agent (payload `{text, agent}`, plus `workspace`, `place` and `spoken` when
+// message for the agent (payload `{text, agent}`, plus `workspace`, `place`, `spoken` and `heard` when
 // given) and writes its row (`queued`, source `ask`, `from_agent` null, depth
 // 0) in ONE transaction, the queue row first (the row's `queue_id` references
 // it), with its thread data (`./threads.ts`) when it carries `continues` or
@@ -111,7 +112,7 @@ export function continuationWorkspaces(dataDir: string, agent: string): { readon
 async function ask(req: ContributedRouteRequest): Promise<ContributedRouteResponse> {
   const body = req.body;
   if (typeof body !== "object" || body === null || Array.isArray(body)) return { status: 400, body: { error: "invalid_body", message: "the body must be a JSON object {text}" } };
-  const { text, agent: rawAgent, workspace, continues, references: rawReferences, place: rawPlace, spoken } = body as { text?: unknown; place?: unknown; spoken?: unknown; agent?: unknown; workspace?: unknown; continues?: unknown; references?: unknown };
+  const { text, agent: rawAgent, workspace, continues, references: rawReferences, place: rawPlace, spoken, heard } = body as { text?: unknown; heard?: unknown; place?: unknown; spoken?: unknown; agent?: unknown; workspace?: unknown; continues?: unknown; references?: unknown };
   const problem = askTextProblem(text);
   if (problem !== undefined) return { status: 400, body: { error: "invalid_body", message: problem } };
   if (workspace !== undefined && typeof workspace !== "string") return { status: 400, body: { error: "invalid_body", message: "workspace must be a string" } };
@@ -134,7 +135,9 @@ async function ask(req: ContributedRouteRequest): Promise<ContributedRouteRespon
   if (spoken !== undefined) {
     if (spoken !== true) return { status: 400, body: { error: "invalid_body", message: "spoken must be true or absent" } };
     if (rawAgent !== undefined && rawAgent !== ASK_AGENT) return { status: 400, body: { error: "invalid_body", message: "spoken is only for a message to Wright" } };
+    if (req.caller?.client === "session") return { status: 403, body: { error: "session_refused", message: "only the owner speaks to Wright: a session can't" } };
   }
+  if (heard !== undefined && (heard !== true || spoken !== true || continues === undefined)) return { status: 400, body: { error: "invalid_body", message: "heard must be true, on a spoken message that continues another" } };
   if (isKillSwitchEngaged(req.store)) return { status: 409, body: { error: "kill_switch_engaged" } };
 
   // The agent: Wright when absent; else Wright or a registered crew member that is `active`.
@@ -171,7 +174,7 @@ async function ask(req: ContributedRouteRequest): Promise<ContributedRouteRespon
 
   const at = req.now();
   const { messageId, queueId } = req.store.transaction(() => {
-    const payload = { text: text as string, agent, ...(rowWorkspace === null ? {} : { workspace: rowWorkspace }), ...(place === undefined ? {} : { place }), ...(spoken === true ? { spoken } : {}) };
+    const payload = { text: text as string, agent, ...(rowWorkspace === null ? {} : { workspace: rowWorkspace }), ...(place === undefined ? {} : { place }), ...(spoken === true ? { spoken } : {}), ...(heard === true ? { heard } : {}) };
     const queued = enqueueEvent(req.store, { kind: "message", payload }, at);
     const row = ensureBrainMessage(
       req.store,

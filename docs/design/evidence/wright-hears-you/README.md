@@ -9,7 +9,7 @@ The part of [talking to Wright](../voice-mode/README.md) where Studio listens ([
 | What is said while Wright works waits, and goes as one message | `app/src/shell/talk.test.ts` |
 | Words that couldn't be sent are tried three times, then wait in the message box | same |
 | Everything that closes the microphone | `app/electron/talk.test.ts`, `app/electron/main.test.ts`, and the e2e |
-| A spoken message can only look and open screens, whatever Wright's own tools are | `kernel/test/brain-spoken.test.ts` |
+| A spoken message has the access typing has, and each change waits for a yes ([D232](../../../decisions/D232.md); before it, a talk could only look) | `kernel/test/talk-access.test.ts`, `kernel/test/brain-spoken.test.ts` |
 | The listener itself, with a computer voice played from memory | `npm run test:listener`, and `listener-tests <model> talk` and `edges` ([how](../../../architecture/app.md)) |
 
 **Measured on this Mac with that computer voice:** a turn ends 0.84 to 0.90 s after the last sound, and "stop" is seen 0.43 to 0.46 s after it. The helper uses 2 to 3% of one core in quiet and 5 to 6% while someone talks, with 113 MB at most. Apple's speech service adds about 3% of one core. Echo removal isn't in these numbers, because it needs the microphone.

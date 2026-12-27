@@ -634,8 +634,10 @@ export interface AskBody {
   readonly continues?: number;
   readonly references?: readonly AskReference[];
   readonly place?: AskPlace;
-  /** D216: the owner said it out loud, so the answer may only look and open screens. Only for a message to Wright. */
+  /** D216, D232: the owner said it out loud, so the kernel holds each change until their spoken yes. Only for a message to Wright. */
   readonly spoken?: true;
+  /** D232: the owner had heard the whole answer this continues, so a yes can count. Only with `spoken` and `continues`. */
+  readonly heard?: true;
 }
 
 /**

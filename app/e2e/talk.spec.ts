@@ -3,7 +3,8 @@
 // a test writes the lines the listener would say. Nothing here opens the microphone, makes a sound
 // or asks macOS.
 //
-// `STUDIO_EVIDENCE=1` also writes the pictures to `docs/design/evidence/wright-hears-you/` and `wright-answers-aloud/`.
+// `STUDIO_EVIDENCE=1` also writes the pictures to `docs/design/evidence/`: `wright-hears-you/`,
+// `wright-answers-aloud/` and `talk-same-access/`.
 import { expect, test } from "@playwright/test";
 import type { ElectronApplication, Page } from "@playwright/test";
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -18,6 +19,7 @@ import type { FixtureKernel, FixtureRequest, FixtureRoute } from "./fixture-kern
 import { chatThreadsFixture } from "./fixtures/chat-threads";
 
 const EVIDENCE = fileURLToPath(new URL("../../docs/design/evidence/wright-hears-you/", import.meta.url));
+const ACCESS = fileURLToPath(new URL("../../docs/design/evidence/talk-same-access/", import.meta.url));
 const ALOUD = fileURLToPath(new URL("../../docs/design/evidence/wright-answers-aloud/", import.meta.url));
 
 let app: ElectronApplication | undefined;
@@ -125,7 +127,7 @@ test("a talk: asked once, heard, answered in writing, stopped by voice and ended
   await button(page, "Start talk").click();
   await expect(page.getByRole("dialog", { name: "Talk to Wright" })).toBeVisible();
   expect(mic()).toEqual([]);
-  await shots(page, info.outputDir, "first-use", ALOUD);
+  await shots(page, info.outputDir, "first-use", ACCESS);
   await button(page, "Continue").click();
   await expect(strip(page)).toContainText("Listening");
   await expect(page.getByTestId("talk-mic")).toHaveText("Talking: microphone on");
@@ -229,6 +231,26 @@ test('an answer is spoken a sentence at a time while it is written; talking over
   await button(page, "End talk").click();
   await expect(button(page, "Play sample")).toBeEnabled();
   expect(mic()).toEqual(["open", "close"]);
+});
+
+test("a change is read back, and the yes to it says the owner heard all of it", async ({}, info) => {
+  macSays({ status: "granted" });
+  const page = await open();
+  await button(page, "Start talk").click();
+  await expect(strip(page)).toContainText("Listening");
+  hears({ t: "turn", text: "Add a task to call Ana." });
+  await expect.poll(() => asks.length).toBe(1);
+  const first = last;
+  replies("This is what I understood: add a task called “Call Ana”, with the state “todo”. Shall I go ahead?");
+  await expect.poll(() => said().length).toBe(2);
+  hears({ t: "voice", s: "on", n: 1, i: 0 }, { t: "voice", s: "on", n: 1, i: 1 });
+  await expect(strip(page).getByRole("status")).toHaveText("Speaking");
+  await expect(strip(page)).not.toContainText("Say “yes” to go ahead");
+  hears({ t: "voice", s: "done", n: 1 });
+  await expect(strip(page)).toContainText("Say “yes” to go ahead");
+  await shots(page, info.outputDir, "read-back", ACCESS);
+  hears({ t: "turn", text: "Yes, go ahead." });
+  await expect.poll(() => asks.at(-1)).toMatchObject({ text: "Yes, go ahead.", spoken: true, continues: first, heard: true });
 });
 
 test("each way there is no talk has its own line, and typing is one press away", async ({}, info) => {
