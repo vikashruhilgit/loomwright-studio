@@ -291,8 +291,9 @@ export class Talk {
     this.#change({ held: null });
     // What the owner said after it goes first, as it does without a hold.
     if (answer === null || answer.says.length === 0 || waiting !== "") return;
-    // Other people may have been there meanwhile, so no yes counts for what was read out before.
-    if (working === null && answer.says.at(-1) === ASKS_YES) return this.#change({ answer: null, last: { kind: "dropped" } });
+    // Other people may have been there meanwhile, so no yes counts for what was read out before. One that came during the hold
+    // is read out now, all of it.
+    if (this.#reached >= 0 && answer.says.at(-1) === ASKS_YES) return this.#change({ answer: null, last: { kind: "dropped" } });
     // The owner's "hold on" is what cut it off. One they cut off before that stays cut off.
     if (answer.over !== null && !(answer.over === "cut" && this.#heldByWords)) return;
     const from = Math.max(0, this.#reached);
@@ -457,7 +458,11 @@ export class Talk {
         return;
       case "turn": {
         if (isEnd(event.text)) return this.stop();
-        if (isHold(afterStop(event.text))) return this.hold();
+        if (isHold(afterStop(event.text))) {
+          // "Stop. Hold on.": the answer ends too.
+          if (afterStop(event.text) !== event.text.trim() && !this.#stoppedThisTurn) this.#halt();
+          return this.hold();
+        }
         const { faint, noise } = this.#about;
         this.#about = { faint: false, noise: false };
         const said = afterStop(event.text);

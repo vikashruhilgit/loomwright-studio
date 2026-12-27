@@ -435,6 +435,34 @@ describe("hold", () => {
     expect(t.talk.snapshot().phase).toBe("hold");
   });
 
+  it('"stop, hold on" in one breath ends the answer too', async () => {
+    const t = await talking();
+    await t.say("What is running?");
+    await t.reply(1, { status: "replied", reply_text: "Two lanes. One waits." });
+    await t.hear({ t: "voice", s: "on", n: 1, i: 0 });
+    await t.hear({ t: "voice", s: "cut", n: 1 });
+    await t.hear({ t: "turn", text: "Stop. Hold on." });
+    t.spoken.length = 0;
+    await t.talk.carryOn();
+    await t.hear({ t: "ready" });
+    expect([t.said(), t.talk.snapshot().answer]).toEqual([[], null]);
+  });
+
+  it("a change that came during the hold is read out afterwards, and a yes to it counts", async () => {
+    const t = await talking();
+    await t.say("Add a task to call Ana");
+    await t.say("Hold on.");
+    await t.reply(1, { status: "replied", reply_text: `This is what I understood: add a task called “Call Ana”. ${ASKS_YES}` });
+    await t.talk.carryOn();
+    await t.hear({ t: "ready" });
+    expect(t.said()).toHaveLength(2);
+    await t.hear({ t: "voice", s: "on", n: 2, i: 0 });
+    await t.hear({ t: "voice", s: "on", n: 2, i: 1 });
+    await t.hear({ t: "voice", s: "done", n: 2 });
+    await t.say("Yes");
+    expect(t.asks().at(-1)).toMatchObject({ text: "Yes", heard: true });
+  });
+
   it("carrying on starts the interrupted sentence again, in the same conversation", async () => {
     const t = await talking();
     await t.say("What is running?");
