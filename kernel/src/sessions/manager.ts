@@ -1154,7 +1154,7 @@ export class SessionManager {
     return this.#store
       .prepare<[number], SessionRow>(
         `SELECT id, agent, task_id, sdk_session_id, status, model, pgid, auth_account, auth_provider, loomwright_path,
-                leader_started_at, kill_incomplete_at, playbook, playbook_version, cwd, started_at, ended_at, updated_at
+                leader_started_at, owner_pid, kill_incomplete_at, playbook, playbook_version, cwd, started_at, ended_at, updated_at
            FROM sessions WHERE id = ?`,
       )
       .get(id);
@@ -1655,7 +1655,7 @@ export class SessionManager {
     let check: GroupCheck;
     let probeError: string | undefined;
     try {
-      check = this.#checkGroup(row.pgid, row.leader_started_at);
+      check = this.#checkGroup(row.pgid, row.leader_started_at, row.owner_pid);
     } catch (err) {
       check = "leader_unverified";
       probeError = errorMessage(err);
@@ -1842,8 +1842,8 @@ export class SessionManager {
     // awaited last (D88: it may probe for a process still carrying one), so the reap's own kills start in the same tick.
     const swept = this.#github.sweep();
     const rows = this.#store
-      .prepare<[], { id: number; pgid: number | null; status: string; leader_started_at: string | null }>(
-        "SELECT id, pgid, status, leader_started_at FROM sessions WHERE status IN ('starting', 'running', 'orphaned') ORDER BY id",
+      .prepare<[], { id: number; pgid: number | null; status: string; leader_started_at: string | null; owner_pid: number | null }>(
+        "SELECT id, pgid, status, leader_started_at, owner_pid FROM sessions WHERE status IN ('starting', 'running', 'orphaned') ORDER BY id",
       )
       .all();
     const results: ReapResult[] = [];
@@ -1862,7 +1862,7 @@ export class SessionManager {
       this.#reapingRow = row.id;
       handled.add(row.id);
       try {
-        reason = await this.#reapOne(row.id, row.pgid, row.leader_started_at);
+        reason = await this.#reapOne(row.id, row.pgid, row.leader_started_at, row.owner_pid);
       } catch (err) {
         // A failed `ps`, or a kill error other than ESRCH/EPERM: nothing proves the group gone.
         reason = "reap_error";
@@ -1907,8 +1907,8 @@ export class SessionManager {
   async #retryTerminalKills(handled: Set<number>): Promise<void> {
     const placeholders = TERMINAL_STATUSES.map(() => "?").join(", ");
     const rows = this.#store
-      .prepare<string[], { id: number; pgid: number | null; status: string; leader_started_at: string | null }>(
-        `SELECT id, pgid, status, leader_started_at FROM sessions
+      .prepare<string[], { id: number; pgid: number | null; status: string; leader_started_at: string | null; owner_pid: number | null }>(
+        `SELECT id, pgid, status, leader_started_at, owner_pid FROM sessions
           WHERE kill_incomplete_at IS NOT NULL AND status IN (${placeholders}) ORDER BY id`,
       )
       .all(...TERMINAL_STATUSES);
@@ -1932,7 +1932,7 @@ export class SessionManager {
       let error: string | undefined;
       handled.add(row.id);
       try {
-        reason = await this.#reapOne(row.id, row.pgid, row.leader_started_at);
+        reason = await this.#reapOne(row.id, row.pgid, row.leader_started_at, row.owner_pid);
       } catch (err) {
         reason = "reap_error";
         error = errorMessage(err);
@@ -1989,11 +1989,11 @@ export class SessionManager {
    * unless something in it outlives that), and a group whose leader exited
    * before it was first seen is never recorded (`descendantGroups`).
    */
-  async #reapOne(sessionId: number, pgid: number | null, recordedStart: string | null): Promise<ReapResult["reason"]> {
+  async #reapOne(sessionId: number, pgid: number | null, recordedStart: string | null, ownerPid: number | null): Promise<ReapResult["reason"]> {
     let check: GroupCheck;
     try {
       // Throws when `ps` failed: the caller records `reap_error` and kills nothing of the CLI's.
-      check = this.#checkGroup(pgid, recordedStart);
+      check = this.#checkGroup(pgid, recordedStart, ownerPid);
     } catch (err) {
       await this.#killRecordedGroups(sessionId);
       throw err;
@@ -2022,7 +2022,7 @@ export class SessionManager {
    * either led by the session's CLI (basename `claude` with the recorded start
    * time) or leaderless (a pid is never reused while its group exists).
    */
-  #checkGroup(pgid: number | null, recordedStart: string | null): GroupCheck {
+  #checkGroup(pgid: number | null, recordedStart: string | null, ownerPid: number | null): GroupCheck {
     if (pgid === null || !isValidPgid(pgid)) return "no_pgid";
     if (!this.#isGroupAlive(pgid)) return "group_gone";
     const leader = this.#readLeader(pgid);
@@ -2031,12 +2031,15 @@ export class SessionManager {
       const recordedMs = recordedStart === null ? Number.NaN : Date.parse(recordedStart);
       if (!Number.isFinite(recordedMs)) return "leader_unverified";
       if (Math.abs(leader.startedAtMs - recordedMs) > LEADER_START_TOLERANCE_MS) return "pgid_reused";
-      // D123: the session's own CLI, still the child of a live process that is not this kernel: another kernel runs it
-      // (live 2026-12-17: a kernel started over a copied data dir reaped the live kernel's coordinator 714 with SIGKILL).
-      // A dead kernel's CLI has been re-parented to launchd (pid 1). Never signalled; re-examined by the next reap.
+      // D123: the session's own CLI, still the child of the kernel that started it, which is not this one: that kernel is
+      // alive and runs it (live 2026-12-17: a kernel started over a copied data dir reaped the live kernel's coordinator
+      // 714 with SIGKILL). Never signalled; re-examined by the next reap. A dead kernel's CLI has another parent: launchd
+      // (pid 1) on a Mac, a process that stays alive in WSL2. A row from before `owner_pid` was recorded can't tell those
+      // apart, so there any live parent counts.
       if (this.#readParentPid !== undefined) {
         const parent = this.#readParentPid(pgid);
-        if (parent !== undefined && parent > 1 && parent !== process.pid && this.#isProcessAlive(parent)) return "owner_alive";
+        const owned = ownerPid === null ? parent !== undefined && parent > 1 : parent === ownerPid;
+        if (owned && parent !== process.pid && this.#isProcessAlive(parent as number)) return "owner_alive";
       }
     }
     return "ours";
@@ -2241,8 +2244,8 @@ export class SessionManager {
         // pgid with another process's start time or kill state (a resume only
         // launches once the earlier group is gone or proven foreign).
         this.#store
-          .prepare("UPDATE sessions SET pgid = ?, leader_started_at = NULL, kill_incomplete_at = NULL, updated_at = ? WHERE id = ?")
-          .run(pgid, this.#nowIso(), live.id);
+          .prepare("UPDATE sessions SET pgid = ?, owner_pid = ?, leader_started_at = NULL, kill_incomplete_at = NULL, updated_at = ? WHERE id = ?")
+          .run(pgid, process.pid, this.#nowIso(), live.id);
         // The leader's start time lets a later reaper tell this CLI from an
         // unrelated process that reuses the pgid. Read without blocking the
         // event loop and not awaited: it lands a moment later. Unreadable (or

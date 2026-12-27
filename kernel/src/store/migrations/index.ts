@@ -52,6 +52,7 @@ import { requirementThreadDrafts } from "./051_requirement_thread_drafts.js";
 import { mcpAccountAddress } from "./052_mcp_account_address.js";
 import { emailDrafts } from "./053_email_drafts.js";
 import { wrightAccess } from "./054_wright_access.js";
+import { sessionOwnerPid } from "./055_session_owner_pid.js";
 import type { Migration } from "./types.js";
 
 export type { Migration } from "./types.js";
@@ -112,4 +113,5 @@ export const migrations: readonly Migration[] = [
   mcpAccountAddress,
   emailDrafts,
   wrightAccess,
+  sessionOwnerPid,
 ];

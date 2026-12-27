@@ -695,6 +695,8 @@ export interface SessionRow {
    * is left alone and the row `orphaned`.
    */
   readonly leader_started_at: string | null;
+  /** D123: the pid of the kernel that started the group `pgid` names; null on a row from before it was recorded. */
+  readonly owner_pid: number | null;
   /**
    * When a live kernel's kill of the recorded group last gave up or errored
    * (ISO-8601), or `null`. While set on a terminal row, every `reapOrphans`
@@ -790,7 +792,7 @@ export interface SessionManagerDeps {
   /** Defaults to `readGroupLeader`: throws when `ps` failed, never reports that as `absent`. */
   readonly readGroupLeader?: (pgid: number) => GroupLeader;
   /**
-   * D123: the parent pid of a group's leader, for the reaper's "a live kernel still runs it" check. Defaults to
+   * D123: the parent pid of a group's leader, for the reaper's "the kernel that started it still runs it" check. Defaults to
    * `readParentPid`, or, when `readGroupLeader` is injected without it, to nothing (no owner is read: a fake pgid
    * never reaches the real `ps`). Throws when `ps` failed.
    */

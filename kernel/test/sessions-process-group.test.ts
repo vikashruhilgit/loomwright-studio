@@ -8,6 +8,7 @@
 // so EPERM here means "not gone yet", never "gone". One SIGKILL can miss a
 // child forked during it, so cleanup re-sends SIGKILL until ESRCH.
 import { execFileSync, spawn } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
 import { getEventListeners } from "node:events";
 import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -387,7 +388,7 @@ describe("stopSession on a real process group (AC4)", () => {
     const pgid = handle.pgid;
     if (pgid === undefined) throw new Error("no pgid");
     groups.push(pgid);
-    expect(manager.getSession(handle.id)?.pgid).toBe(pgid);
+    expect(manager.getSession(handle.id)).toMatchObject({ pgid, owner_pid: process.pid });
     expect(isProcessGroupAlive(pgid)).toBe(true);
 
     expect(await manager.stopSession(handle.id)).toBe("stopped");
@@ -399,11 +400,11 @@ describe("stopSession on a real process group (AC4)", () => {
 });
 
 describe("reapOrphans on a real process group (AC5)", () => {
-  function insertRunning(store: Store, pgid: number, leaderStartedAt: string | null): number {
+  function insertRunning(store: Store, pgid: number, leaderStartedAt: string | null, ownerPid: number | null | undefined = null): number {
     return Number(
       store
-        .prepare("INSERT INTO sessions (agent, status, pgid, sdk_session_id, leader_started_at) VALUES ('wright', 'running', ?, 'sid', ?)")
-        .run(pgid, leaderStartedAt).lastInsertRowid,
+        .prepare("INSERT INTO sessions (agent, status, pgid, sdk_session_id, leader_started_at, owner_pid) VALUES ('wright', 'running', ?, 'sid', ?, ?)")
+        .run(pgid, leaderStartedAt, ownerPid ?? null).lastInsertRowid,
     );
   }
 
@@ -443,27 +444,61 @@ describe("reapOrphans on a real process group (AC5)", () => {
     expect(manager.getSession(id)?.status).toBe("interrupted");
   });
 
-  // D123 (live 2026-12-17): a kernel started over a copied data dir read the live kernel's coordinator 714 as an orphan
-  // (claude, the recorded start time) and SIGKILLed it, with the lane it had just relaunched. A dead kernel's CLI is
-  // re-parented to launchd; one whose parent still runs belongs to a live kernel and is never reaped.
-  it("leaves a claude-led group alone while its parent, another live kernel, runs it (owner_alive); reaps it once that parent is gone", async () => {
-    const store = openStore();
-    // The "other kernel": a process that starts the group's leader in a new group and stays alive as its parent.
+  /** The "other kernel": a process that starts the group's leader in a new group and stays alive as its parent. */
+  async function startOwner(): Promise<{ owner: ChildProcess; pgid: number }> {
     const owner = spawn(process.execPath, ["-e", "const c=require('node:child_process').spawn('sleep',['60'],{detached:true,stdio:'ignore'});console.log(c.pid);setInterval(()=>{},1000)"], { stdio: ["ignore", "pipe", "ignore"] });
     const pgid = await new Promise<number>((done) => owner.stdout.once("data", (d: Buffer) => done(Number(String(d).trim()))));
     groups.push(pgid);
+    return { owner, pgid };
+  }
+
+  // D123 (live 2026-12-17): a kernel started over a copied data dir read the live kernel's coordinator 714 as an orphan
+  // (claude, the recorded start time) and SIGKILLed it, with the lane it had just relaunched. A CLI that is still the
+  // child of the kernel that started it is never reaped. A dead kernel's CLI gets another parent, and which one is up to
+  // the computer: pid 1 on a Mac, a process that stays alive in WSL2.
+  it("leaves a claude-led group alone while its parent, another live kernel, runs it (owner_alive); reaps it once that parent is gone", async () => {
+    const store = openStore();
+    const { owner, pgid } = await startOwner();
     try {
-      const id = insertRunning(store, pgid, realStartIso(pgid));
+      const id = insertRunning(store, pgid, realStartIso(pgid), owner.pid);
       const manager = new SessionManager({ store, authProvider: provider, loomwrightPath: pluginDir }, { readGroupLeader: asClaude, readParentPid });
       expect(await manager.reapOrphans()).toEqual([{ sessionId: id, pgid, status: "orphaned", reason: "owner_alive" }]);
       expect(isProcessGroupAlive(pgid)).toBe(true);
       owner.kill("SIGKILL");
       await new Promise((done) => owner.once("exit", done));
-      // The parent is gone: the leader is now launchd's orphan, and the next reap kills it as before.
       const until = Date.now() + GONE_DEADLINE_MS;
-      while (readParentPid(pgid) !== 1 && Date.now() < until) await new Promise((r) => setTimeout(r, 25));
+      while (readParentPid(pgid) === owner.pid && Date.now() < until) await new Promise((r) => setTimeout(r, 25));
       expect(await manager.reapOrphans()).toEqual([{ sessionId: id, pgid, status: "interrupted", reason: "group_killed" }]);
       expect(await waitGone(pgid)).toBe(true);
+    } finally {
+      owner.kill("SIGKILL");
+    }
+  }, 10_000);
+
+  it("reaps a dead kernel's group whose new parent stays alive (WSL2)", async () => {
+    const store = openStore();
+    // `owner` is the process the orphan was given to; the kernel that started it (another pid) is gone.
+    const { owner, pgid } = await startOwner();
+    try {
+      const deadKernel = spawn("/bin/sh", ["-c", "exit 0"]);
+      await new Promise((done) => deadKernel.once("exit", done));
+      const id = insertRunning(store, pgid, realStartIso(pgid), deadKernel.pid);
+      const manager = new SessionManager({ store, authProvider: provider, loomwrightPath: pluginDir }, { readGroupLeader: asClaude, readParentPid });
+      expect(readParentPid(pgid)).toBe(owner.pid);
+      expect(await manager.reapOrphans()).toEqual([{ sessionId: id, pgid, status: "interrupted", reason: "group_killed" }]);
+    } finally {
+      owner.kill("SIGKILL");
+    }
+  }, 10_000);
+
+  it("leaves a group with any live parent alone when its row was written before the owner was recorded", async () => {
+    const store = openStore();
+    const { owner, pgid } = await startOwner();
+    try {
+      const id = insertRunning(store, pgid, realStartIso(pgid));
+      const manager = new SessionManager({ store, authProvider: provider, loomwrightPath: pluginDir }, { readGroupLeader: asClaude, readParentPid });
+      expect(await manager.reapOrphans()).toEqual([{ sessionId: id, pgid, status: "orphaned", reason: "owner_alive" }]);
+      expect(isProcessGroupAlive(pgid)).toBe(true);
     } finally {
       owner.kill("SIGKILL");
     }
