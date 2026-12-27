@@ -6,6 +6,7 @@ import { dirname, join } from "node:path";
 import type { ChildEnv } from "../auth/types.js";
 import { FENCE_SOURCE, readFenceSetting } from "../fence/setting.js";
 import type { Fence, FenceRefusal } from "../fence/types.js";
+import { appendEvent } from "../loop/internal.js";
 import { recordNotification } from "../notifications/record.js";
 import type { Store } from "../store/store.js";
 import { SessionError } from "./types.js";
@@ -118,9 +119,7 @@ export function fenceLaunch(req: FenceRequest): FencedLaunch | undefined {
 function tell(req: FenceRequest, refused: readonly FenceRefusal[]): void {
   if (refused.length === 0) return;
   const at = req.now();
-  req.store
-    .prepare("INSERT INTO events (at, kind, actor, session_id, payload_json) VALUES (?, ?, 'kernel', ?, ?)")
-    .run(at.toISOString(), FENCE_REFUSED_EVENT, req.sessionId, JSON.stringify({ refused }));
+  appendEvent(req.store, FENCE_REFUSED_EVENT, { sessionId: req.sessionId, taskId: null }, { refused }, at.toISOString());
   const serious = refused.filter((r) => r.serious);
   if (serious.length === 0) return;
   recordNotification(
