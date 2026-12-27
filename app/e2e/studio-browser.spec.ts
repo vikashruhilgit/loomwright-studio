@@ -248,7 +248,8 @@ test("refuses everything that is not the public web, also behind a name or a red
 
 test("a name that turns private between the check and the connection still leads nowhere", async () => {
   // Public when the browser checks it, private when the connection is made. The public one is never reached.
-  await start({ hosts: { "turned.test": ["93.184.215.14", "192.168.1.1"] } });
+  await start({ hosts: { "turned.test": ["93.184.215.14", "192.168.1.1"], "down.test": 1 } });
+  expect(await call("open", "http://down.test/")).toMatchObject({ ok: false, reason: "could-not-load" });
   expect(await call("open", "http://turned.test/")).toMatchObject({ ok: false, reason: "private-address" });
 });
 

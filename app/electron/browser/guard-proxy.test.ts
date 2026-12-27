@@ -79,6 +79,11 @@ it("cuts off a refused address, plain or sealed, and says which", async () => {
   expect(got).toBeUndefined();
 });
 
+it("cuts a request whose site doesn't answer, and never makes up a page", async () => {
+  site.close();
+  expect(await get("http://good.example/", auth())).toBe("cut");
+});
+
 it("answers nobody without this page's password, and no ordinary web request", async () => {
   for (const wrong of [undefined, "Basic c3R1ZGlvOg==", "Basic x"]) expect(await get("http://good.example/", wrong)).toMatch(/^407/);
   expect(await tunnel("good.example:443", "Basic x")).toMatch(/^HTTP\/1\.1 407/);

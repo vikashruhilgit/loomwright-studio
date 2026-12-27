@@ -74,7 +74,8 @@ export async function startGuardProxy({ vet, onBytes, onRefused }: GuardProxyOpt
         answer.on("error", () => res.destroy());
         answer.pipe(res);
       });
-      upstream.on("error", () => (res.headersSent ? res.destroy() : res.writeHead(502).end()));
+      // Cut rather than answered: an answer made up here would pass for the site's own page.
+      upstream.on("error", () => req.socket.destroy());
       res.on("close", () => upstream.destroy());
       req.pipe(upstream);
     })().catch(() => req.socket.destroy());

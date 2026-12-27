@@ -328,7 +328,13 @@ export function createStudioBrowser({ siteCheck, lookup = systemLookup, testPort
     contents.on("destroyed", () => live() && end("crashed"));
     // Cheap (Electron already holds the numbers), and only while a page is open.
     made.timer = setInterval(() => {
-      const own = new Set(contents.mainFrame.framesInSubtree.map((frame) => frame.osProcessId));
+      let own: Set<number>;
+      try {
+        own = new Set(contents.mainFrame.framesInSubtree.map((frame) => frame.osProcessId));
+      } catch {
+        // A frame that is going away can't be asked. The next look, a second later, will do.
+        return;
+      }
       const held = app.getAppMetrics().reduce((sum, metric) => sum + (own.has(metric.pid) ? metric.memory.workingSetSize * 1024 : 0), 0);
       if (held > limits.memoryBytes) end("too-much-memory");
     }, MEMORY_CHECK_MS);
