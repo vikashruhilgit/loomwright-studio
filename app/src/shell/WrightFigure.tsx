@@ -4,7 +4,7 @@
 import type { WrightLook } from "../components/Avatar/creatures";
 import { useWrightLook } from "../components/Avatar/look";
 
-export type WrightPose = "idle" | "listen" | "work" | "speak";
+export type WrightPose = "idle" | "listen" | "work" | "speak" | "muted";
 
 interface Drawing {
   /** The filled shape, its outline and its light lines. */
@@ -55,6 +55,7 @@ const THREAD: Readonly<Record<WrightPose, string>> = {
   idle: "c-9 3-12 12-6 20",
   listen: "c-9 3-12 12-6 20",
   speak: "c-9 3-12 12-6 20",
+  muted: "c-4 6-3 14-2 24",
   work: "c-14-2-18 13-8 17s18-9 7-12-15 10-4 14",
 };
 
@@ -73,12 +74,17 @@ export function WrightFigure({ pose }: { readonly pose: WrightPose }) {
             <path className="wright-figure-lines" d={lines} />
           </g>
           <path className="wright-figure-crown" transform={crown} d={CROWN} />
-          {eyes.map(([cx, cy]) => (
-            <circle key={cx} className="wright-figure-eye" cx={cx} cy={cy} r={pose === "listen" ? 4.6 : 3.8} />
-          ))}
+          {eyes.map(([cx, cy]) =>
+            pose === "muted" ? (
+              <path key={cx} className="wright-figure-thread" d={`M${cx - 4} ${cy}h8`} />
+            ) : (
+              <circle key={cx} className="wright-figure-eye" cx={cx} cy={cy} r={pose === "listen" ? 4.6 : 3.8} />
+            ),
+          )}
           <path className="wright-figure-thread" d={`M${thread} ${THREAD[pose]}`} />
         </g>
         {pose === "listen" ? <path className="wright-figure-thread" d={`M${x + 4} ${y - 7}c5 4 5 10 0 14M${x + 11} ${y - 13}c9 8 9 18 0 26`} /> : null}
+        {pose === "muted" ? <path className="wright-figure-thread" d={`M${x + 5} ${y - 5}l10 10M${x + 15} ${y - 5}l-10 10`} /> : null}
         {pose === "speak" ? <path className="wright-figure-thread wright-figure-mouth" d={`M${x + 3} ${y}q3-9 6 0t6 0 6 0`} /> : null}
       </svg>
     </span>

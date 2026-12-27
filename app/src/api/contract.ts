@@ -5390,14 +5390,16 @@ export interface MicrophoneBridge {
 export type TalkStart = "started" | "older" | "missing" | Exclude<MicrophoneState, "allowed">;
 
 /**
- * Why a talk ended. `stopped` is the owner's press or the window going away, and isn't told to the window; `locked`, `asleep` and `longest` are the main process; `files` (Apple's speech
+ * Why the microphone closed. `stopped` is the owner's press or the window going away, and isn't told to the window; `locked`, `asleep`, `dark` (the screen turned
+ * off) and `longest` are the main process, and the first three only put the talk on hold (D221); `files` (Apple's speech
  * files are not on this Mac), `permission`, `sound` (no sound arrives) and `broken` are the listening helper.
  */
-export type TalkEnd = "stopped" | "locked" | "asleep" | "longest" | "files" | "permission" | "sound" | "broken";
+export type TalkEnd = "stopped" | "locked" | "asleep" | "dark" | "longest" | "files" | "permission" | "sound" | "broken";
 
 /** What the main process tells the window during a talk. `live` is the turn so far; `turn` is a finished one. */
 export type TalkEvent =
-  | { readonly t: "ready" | "thinking" | "noise" }
+  /** `last-minute`: the longest talk is a minute away. */
+  | { readonly t: "ready" | "thinking" | "noise" | "last-minute" }
   | { readonly t: "level"; readonly n: number }
   | { readonly t: "live" | "turn"; readonly text: string }
   /** Right before a `turn`: it was much softer than the ones before it, or other sounds went with it. */
@@ -5418,13 +5420,30 @@ export type TalkSpeak =
   | { readonly t: "say"; readonly n: number; readonly i: number; readonly text: string }
   | { readonly t: "end" | "hush"; readonly n: number };
 
+/** The choices Settings offers for when a talk rests and ends (D221). `null`, Never, is always one of them. */
+export const TALK_LIMIT_CHOICES = Object.freeze({
+  /** Seconds nobody speaks before the talk goes on hold. */
+  quiet: [30, 60, 120, 300],
+  /** Minutes on hold before it ends. */
+  held: [10, 30, 120],
+  /** The longest talk in minutes, not counting time on hold. */
+  longest: [15, 30, 60, 120],
+} as const);
+export type TalkLimits = { readonly [K in keyof typeof TALK_LIMIT_CHOICES]: (typeof TALK_LIMIT_CHOICES)[K][number] | null };
+export const TALK_LIMITS: TalkLimits = Object.freeze({ quiet: 60, held: 30, longest: 30 });
+
 export interface TalkBridge {
-  /** Opens the microphone. Only the owner's press calls it. */
+  /** Opens the microphone, for a new talk or one on hold. Only the owner's press calls it. */
   start(): Promise<TalkStart>;
+  /** Closes the microphone and ends Wright's voice, as `stop`, but the talk goes on at the next `start`. */
+  hold(): Promise<void>;
   /** Closes the microphone, and ends Wright's voice, at once. */
   stop(): Promise<void>;
   /** Wright's voice, only during a talk. Outside one it does nothing. */
   speak(part: TalkSpeak): Promise<void>;
+  limits(): Promise<TalkLimits>;
+  /** One or more of the choices above. Anything else changes nothing. Counts from the next talk. */
+  setLimits(patch: Partial<TalkLimits>): Promise<TalkLimits>;
   onEvent(listener: (event: TalkEvent) => void): () => void;
 }
 

@@ -16,6 +16,7 @@ import type {
   MicrophoneState,
   StudioBridge,
   TalkEvent,
+  TalkLimits,
   TalkSpeak,
   TalkStart,
   VoicePatch,
@@ -75,6 +76,9 @@ const api: StudioBridge = {
   talk: {
     start: () => ipcRenderer.invoke(CHANNELS.talkStart) as Promise<TalkStart>,
     stop: () => ipcRenderer.invoke(CHANNELS.talkStop) as Promise<void>,
+    hold: () => ipcRenderer.invoke(CHANNELS.talkHold) as Promise<void>,
+    limits: () => ipcRenderer.invoke(CHANNELS.talkLimitsGet) as Promise<TalkLimits>,
+    setLimits: (patch: Partial<TalkLimits>) => ipcRenderer.invoke(CHANNELS.talkLimitsSet, patch) as Promise<TalkLimits>,
     // Wright's own sentences: the main process checks them, and speaks them only during a talk.
     speak: (part: TalkSpeak) => ipcRenderer.invoke(CHANNELS.talkSpeak, part) as Promise<void>,
     onEvent: (listener: (event: TalkEvent) => void) => listen(CHANNELS.talkEvent, listener),

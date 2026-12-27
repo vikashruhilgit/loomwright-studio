@@ -4,7 +4,7 @@
 // or asks macOS.
 //
 // `STUDIO_EVIDENCE=1` also writes the pictures to `docs/design/evidence/`: `wright-hears-you/`,
-// `wright-answers-aloud/` and `talk-same-access/`.
+// `wright-answers-aloud/`, `talk-same-access/` and `talk-hold/`.
 import { expect, test } from "@playwright/test";
 import type { ElectronApplication, Page } from "@playwright/test";
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -20,6 +20,7 @@ import { chatThreadsFixture } from "./fixtures/chat-threads";
 
 const EVIDENCE = fileURLToPath(new URL("../../docs/design/evidence/wright-hears-you/", import.meta.url));
 const ACCESS = fileURLToPath(new URL("../../docs/design/evidence/talk-same-access/", import.meta.url));
+const HOLD = fileURLToPath(new URL("../../docs/design/evidence/talk-hold/", import.meta.url));
 const ALOUD = fileURLToPath(new URL("../../docs/design/evidence/wright-answers-aloud/", import.meta.url));
 
 let app: ElectronApplication | undefined;
@@ -278,6 +279,65 @@ test("a change is read back, and the yes to it says the owner heard all of it", 
   await expect.poll(() => asks.at(-1)).toMatchObject({ text: "Yes, go ahead.", spoken: true, continues: first, heard: true });
 });
 
+test('"hold on" turns the microphone off and keeps the place; Carry on, ⌘J and Wright go on; "end the talk" ends it', async ({}, info) => {
+  macSays({ status: "granted" });
+  const page = await open();
+  await button(page, "Start talk").click();
+  await expect(strip(page)).toContainText("Listening");
+  hears({ t: "turn", text: "What does it ask?" });
+  await expect.poll(() => asks.length).toBe(1);
+  const first = last;
+  replies("It asks whether lane L31 may go on. The plan changes two screens.");
+  await expect.poll(() => said().length).toBe(2);
+  hears({ t: "voice", s: "on", n: 1, i: 0 }, { t: "voice", s: "cut", n: 1 }, { t: "turn", text: "Hold on." });
+  await expect(page.getByTestId("talk-mic")).toHaveText("On hold: microphone off");
+  await expect(strip(page)).toContainText("Nothing you say is heard.");
+  await expect.poll(mic).toEqual(["open", "close"]);
+  await shots(page, info.outputDir, "on-hold", HOLD);
+  // Said while it is on hold: nobody hears it.
+  hears({ t: "turn", text: "Dinner is ready." });
+  await page.waitForTimeout(500);
+  expect([asks.length, said().length]).toEqual([1, 2]);
+
+  await strip(page).getByRole("button", { name: "Carry on" }).last().click();
+  await expect(page.getByTestId("talk-mic")).toHaveText("Talking: microphone on");
+  await expect.poll(mic).toEqual(["open", "close", "open"]);
+  await expect.poll(said).toEqual(["It asks whether lane L31 may go on.", "The plan changes two screens.", "It asks whether lane L31 may go on.", "The plan changes two screens."]);
+  hears({ t: "voice", s: "on", n: 2, i: 1 }, { t: "voice", s: "done", n: 2 });
+  await button(page, "Put on hold").click();
+  await expect(page.getByTestId("talk-mic")).toHaveText("On hold: microphone off");
+  await page.keyboard.press("Meta+j");
+  await expect(strip(page)).toContainText("Listening");
+  hears({ t: "turn", text: "Which two?" });
+  await expect.poll(() => asks.at(-1)).toMatchObject({ text: "Which two?", continues: first });
+  hears({ t: "turn", text: "And the talk." });
+  await expect(strip(page)).toHaveCount(0);
+  await expect.poll(mic).toEqual(["open", "close", "open", "close", "open", "close"]);
+  expect(asks).toHaveLength(2);
+});
+
+test("the choices in Settings are kept, and a quiet talk goes on hold after the time chosen", async ({}, info) => {
+  macSays({ status: "granted" });
+  const page = await open();
+  await go(page, "#/settings/talk");
+  const quiet = page.getByRole("combobox", { name: "Go on hold after quiet" });
+  await expect(quiet).toHaveValue("60");
+  await quiet.scrollIntoViewIfNeeded();
+  await page.getByTestId("settings-talk-limits").evaluate((e) => e.scrollIntoView({ block: "start" }));
+  await shots(page, info.outputDir, "settings", HOLD);
+  await quiet.selectOption({ label: "Never" });
+  await expect(page.getByText("words it hears nearby still go to Claude")).toBeVisible();
+  await quiet.selectOption({ label: "30 seconds" });
+  await expect.poll(() => (existsSync(join(dir, "talk.json")) ? JSON.parse(readFileSync(join(dir, "talk.json"), "utf8")) : {})).toMatchObject({ quiet: 30, held: 30, longest: 30 });
+  await go(page, "#/approvals/130");
+  await button(page, "Start talk").click();
+  await expect(strip(page)).toContainText("Listening");
+  await expect(strip(page)).toContainText(/On hold in \d+ s/, { timeout: 25_000 });
+  await shots(page, info.outputDir, "on-hold-soon", HOLD);
+  await expect(strip(page)).toContainText("Wright kept its place.", { timeout: 15_000 });
+  await expect.poll(mic).toEqual(["open", "close"]);
+});
+
 test("each way there is no talk has its own line, and typing is one press away", async ({}, info) => {
   hears("older");
   macSays({ status: "denied" });
@@ -324,8 +384,10 @@ test("missing speech files, a lost listener, a lock, a reload and closing the wi
   await closed();
   await talk();
   await app?.evaluate(({ powerMonitor }) => void powerMonitor.emit("lock-screen"));
-  await expect(panel).toContainText("Your Mac was locked");
+  await expect(strip(page)).toContainText("Your Mac was locked. Wright kept its place.");
   await closed();
+  await button(page, "End talk").first().click();
+  await expect(strip(page)).toHaveCount(0);
   await talk();
   await page.reload();
   await expect(page.getByTestId("talk-mic")).toHaveText("Off: microphone off");
