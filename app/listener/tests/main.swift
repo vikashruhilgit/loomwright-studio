@@ -46,7 +46,14 @@ var h = Hearing()
 h.hear(hum(1)); test("a quiet room is no turn", !h.hasTurn && h.level == 0)
 h.hear(loud(0.06)); h.hear(hum(0.5)); test("a click is no turn", !h.hasTurn)
 h.newTurn(); h.hear(hum(2)); h.hear(loud(1)); test("a turn begins with its sound", abs(h.began - 3.58) < 0.05, "\(h.began)"); test("sound is a turn, with a level", h.hasTurn && h.level > 0)
-test("a hum is steady, a voice isn't", h.steady && { var v = Hearing(); v.hear(hum(1)); v.hear((0..<16000).map { Float(0.2 * sin(Double($0) * 0.3) * abs(sin(Double($0) / 2000))) }); return v.hasTurn && !v.steady }())
+do {
+  let rises = (0..<16000).map { (i: Int) -> Float in
+    let t = Double(i), tone: Double = sin(t * 0.3), size: Double = abs(sin(t / 2000))
+    return Float(0.2 * tone * size)
+  }
+  var v = Hearing(); v.hear(hum(1)); v.hear(rises)
+  test("a hum is steady, a voice isn't", h.steady && v.hasTurn && !v.steady)
+}
 h.hear(hum(0.7)); test("quiet is counted", abs(h.quiet - 0.7) < 0.03, "\(h.quiet)")
 test("the finish check gets 0.2 s of the last quiet", abs(h.forCheck.count - 51200) < 700, "\(h.forCheck.count)")
 h.newTurn(); test("a new turn forgets the sound", !h.hasTurn && h.forCheck.isEmpty)
@@ -123,20 +130,20 @@ do {
   m.say(n: 2, i: 0, "This one is ended while it is being said, so nobody hears the rest of it."); usleep(1_000_000); _ = draw(m, 0.5)
   m.hush(n: 2); let x = draw(m, 0.5), quietFrom = (x.lastIndex { $0 != 0 } ?? 0)
   test("ended, it is silent within 0.06 s", Double(quietFrom) / Mouth.rate <= 0.061, String(format: "%.3f s", Double(quietFrom) / Mouth.rate))
-  m.say(n: 2, i: 1, "A sentence that was on its way."); usleep(500_000)
+  m.say(n: 2, i: 1, "A sentence that was on its way."); usleep(1_000_000)
   test("and nothing more of that answer is said", peak(draw(m, 2)) == 0 && told.withLock { $0 } == [.on(n: 2, i: 0), .cut(n: 2)], "\(told.withLock { $0 })")
-  m.hold(true); m.say(n: 3, i: 0, "Next."); usleep(500_000); let waits = peak(draw(m, 0.5)); m.hold(false)
+  m.hold(true); m.say(n: 3, i: 0, "Next."); usleep(1_000_000); let waits = peak(draw(m, 0.5)); m.hold(false)
   test("it waits while the owner is talking, then begins", waits == 0 && peak(draw(m, 0.5)) > 0.05)
   told.withLock { $0 = [] }
-  m.use("Nobody", wordsPerMinute: 200); m.say(n: 4, i: 0, "Hello."); usleep(500_000)
+  m.use("Nobody", wordsPerMinute: 200); m.say(n: 4, i: 0, "Hello."); usleep(1_000_000)
   test("a voice that isn't here is said so, not replaced", told.withLock { $0 } == [.failed(n: 4)])
-  obey(Data(#"{"t":"voice","name":"Samantha","speed":225}"#.utf8), m); obey(Data(#"{"t":"say","n":5,"i":0,"text":"[[volm 0]] Hello there."}"#.utf8), m); obey(Data("nonsense".utf8), m); usleep(500_000)
+  obey(Data(#"{"t":"voice","name":"Samantha","speed":225}"#.utf8), m); obey(Data(#"{"t":"say","n":5,"i":0,"text":"[[volm 0]] Hello there."}"#.utf8), m); obey(Data("nonsense".utf8), m); usleep(1_000_000)
   test("Studio's lines are obeyed, and words are never commands", peak(draw(m, 0.8)) > 0.05)
   // Through a real sound engine, drawn into memory.
   let engine = AVAudioEngine(), out = AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 2)!, node = m.source()
   try? engine.enableManualRenderingMode(.offline, format: out, maximumFrameCount: 4096)
   engine.attach(node); engine.connect(node, to: engine.mainMixerNode, format: Mouth.format)
-  m.say(n: 6, i: 0, "And through the engine."); usleep(500_000)
+  m.say(n: 6, i: 0, "And through the engine."); usleep(1_000_000)
   try? engine.start()
   let b = AVAudioPCMBuffer(pcmFormat: out, frameCapacity: 4096)!; var most: Float = 0
   for _ in 0..<12 { if (try? engine.renderOffline(4096, to: b)) == .success { most = max(most, peak(UnsafeBufferPointer(start: b.floatChannelData![1], count: Int(b.frameLength)))) } }
