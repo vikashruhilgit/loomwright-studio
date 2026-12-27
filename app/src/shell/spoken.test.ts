@@ -28,7 +28,8 @@ describe("sentences", () => {
 describe("what isn't spoken", () => {
   it.each([
     ["code", "Run this:\n```\nrm -rf x\n```", ["Run this:", IN_CHAT]],
-    ["inline code that isn't a word", "Change `kernel/src/a.ts` first.", ["Change first.", IN_CHAT]],
+    ["a file, by its own name", "Change `kernel/src/a.ts` first.", ["Change a.ts first."]],
+    ["inline code that isn't a word", "Run `f(x) => 1` first.", ["Run first.", IN_CHAT]],
     ["an address", "It is at https://github.com/a/b/pull/3.", ["It is at", IN_CHAT]],
     ["a table", "Here:\n| a | b |\n|---|---|\n| 1 | 2 |", ["Here:", IN_CHAT]],
     ["only code", "```\nx\n```", [IN_CHAT]],

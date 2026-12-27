@@ -546,6 +546,15 @@ Checked with stand-ins and recorded sound only ([what was not checked](design/ev
 - [ ] A real voice is understood well enough, a pause in the middle doesn't end the sentence, and "stop" ends the answer.
 - [ ] Echo removal and other people in the room.
 
+### D231: Wright's voice with a real microphone (NEEDS VERIFICATION on the owner's next talk)
+
+Checked with made-up sound in memory only ([numbers and what isn't proven](design/evidence/wright-answers-aloud/README.md)). To check then:
+
+- [ ] Wright is heard, in the chosen voice, on the speakers and on headphones.
+- [ ] "Stop" during a long answer silences it within half a second, and Studio stays quiet until spoken to.
+- [ ] Wright never answers or stops itself, on the speakers at a normal volume.
+- [ ] A cough or somebody else's talk doesn't end the voice. Another person's or a television's "stop" will: Studio can't tell voices apart.
+
 ### D225: the setup review's read (NEEDS VERIFICATION once a Loomwright with `review` is installed)
 
 - **Built and tested with stubs:** the read, its three routes and their refusals to a session. The parser also reads a real document that Loomwright's own branch printed for a throwaway home.

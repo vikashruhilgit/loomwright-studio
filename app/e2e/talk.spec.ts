@@ -125,7 +125,7 @@ test("a talk: asked once, heard, answered in writing, stopped by voice and ended
   await button(page, "Start talk").click();
   await expect(page.getByRole("dialog", { name: "Talk to Wright" })).toBeVisible();
   expect(mic()).toEqual([]);
-  await shots(page, info.outputDir, "first-use");
+  await shots(page, info.outputDir, "first-use", ALOUD);
   await button(page, "Continue").click();
   await expect(strip(page)).toContainText("Listening");
   await expect(page.getByTestId("talk-mic")).toHaveText("Talking: microphone on");
@@ -197,6 +197,7 @@ test('an answer is spoken a sentence at a time while it is written; talking over
   await expect(strip(page)).toContainText("Answering");
   writes(" screens. Nothing is merged.", true);
   await expect.poll(() => said().length).toBe(3);
+  expect(said()[1]).toBe("The plan is plan.md, and it changes two screens.");
   hears({ t: "voice", s: "on", n: 1, i: 0 });
   await expect(strip(page).getByRole("status")).toHaveText("Speaking");
   await shots(page, info.outputDir, "speaking", ALOUD);

@@ -273,7 +273,7 @@ function shownOf(s: TalkState, level: ReactNode): Shown {
   }
   switch (s.last?.kind) {
     case "answer":
-      return { ...listening, hint: mute ?? (answer?.over === "cut" ? "You spoke, so Wright stopped. The rest is in Chat" : "Wright answered in Chat"), words: s.last.text };
+      return { ...listening, hint: mute ?? (answer?.over === "cut" ? "You spoke, so Wright stopped. The rest is in Chat" : "Wright answered in Chat"), words: answer?.says.join(" ") ?? s.last.text };
     case "not-for-wright":
       return { ...listening, words: <span className="talk-quiet">“{s.last.text}” didn't sound meant for Wright, so it stayed quiet.</span> };
     case "failed":

@@ -16,6 +16,9 @@ const ITEM = /^\s*(?:[-*+]|\d+[.)])\s+/;
 const SENTENCE = /(?<!\b(?:e\.g|i\.e|vs|dr|mr|ms|mrs|no|etc|approx))[.!?…]+["'”’)\]*_`]*(?=\s)/giu;
 /** Inline code that reads as a word or a name. */
 const WORDLIKE = /^[\p{L}\p{N}][\p{L}\p{N} '-]{0,39}$/u;
+/** A file or a folder: said by its own name, so the sentence around it stays whole. */
+const PATH = /^[\w@~.-]*(?:\/[\w@.-]+)*\/?$/;
+const nameOf = (path: string): string => path.split("/").findLast((part) => part !== "") ?? "";
 
 /** A piece without its marks, and whether something was left out of it. */
 function plain(text: string): { readonly said: string; readonly left: boolean } {
@@ -25,7 +28,7 @@ function plain(text: string): { readonly said: string; readonly left: boolean } 
     .replaceAll(NOT_FOR_WRIGHT, " ")
     .replace(/!\[[^\]]*\]\([^)]*\)/g, drop)
     .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
-    .replace(/`+([^`]+)`+/g, (_, code: string) => (WORDLIKE.test(code.trim()) ? code : drop()))
+    .replace(/`+([^`]+)`+/g, (_, code: string) => (WORDLIKE.test(code.trim()) ? code : PATH.test(code) && code.length <= 120 && nameOf(code).length <= 40 ? nameOf(code) : drop()))
     .replace(/<?\b(?:https?:\/\/|www\.)[^\s>)]+>?/gi, drop)
     .replace(/<\/?[a-z][^>]*>/gi, " ")
     .replace(/^\s*(?:#{1,6}|>)+\s*/, "")
