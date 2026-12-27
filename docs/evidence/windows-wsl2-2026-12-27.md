@@ -34,6 +34,8 @@ That socket can be written by every user. Nothing answered on it here, but a Lin
 
 83 of 84 tests on stopping and cleaning up sessions passed. The other one, "reaps it once that parent is gone", found a real fault: after a kernel dies, its leftover session is reported `owner_alive` and left running. `#checkGroup` (`kernel/src/sessions/manager.ts`) takes a parent other than process 1 for another live kernel. In WSL2 an orphan is given to a different process, which stays alive.
 
+**Fixed the same day.** The real kernel was then killed there in the middle of a session (`kernel/test/crash-resume.test.ts`, with a stand-in for Claude). Before the fix ([run](https://github.com/vikashruhilgit/loomwright-studio/actions/runs/52172928807)), the restarted kernel left the session running and the work it was doing ended as failed. The kernel now records its own pid with each session it starts (`sessions.owner_pid`), and only that parent counts as a live owner. With the fix ([run](https://github.com/vikashruhilgit/loomwright-studio/actions/runs/52173276505)), the leftover was ended, the session went on and the work finished.
+
 ## What this does not show
 
 - Days of running, sleep, battery, or a Windows update.
