@@ -9,6 +9,8 @@ import { fileURLToPath } from "node:url";
 
 const FIXTURES = relative(process.cwd(), fileURLToPath(new URL("./fixtures", import.meta.url)));
 const WAIT_MS = 60_000;
+/** How often a run may miss what it is there to show: about 10 s each. On GitHub it failed the job four times in three days. */
+const LATE_TRIES = 6;
 const scratch = mkdtempSync(join(tmpdir(), "self-stop-"));
 const seen = new Set();
 
@@ -81,11 +83,17 @@ const cases = {
   },
   "a passed file's last reports come late": async () => {
     const reporters = ["--reporter=default", `--reporter=${join(FIXTURES, "late-reports.mjs")}`];
-    const run = start("npx", [...vitest("hooks"), "steady", ...reporters], { STUDIO_TEST_STALL_MS: "5000" });
-    await until("the worker to start", () => family(run.pid).some(isWorker));
-    await until("the run to end", () => run.code !== undefined);
-    if (!run.output.includes("a hook's report came after its file had ended")) throw new Error(`no report came late, so this proves nothing:\n${run.output}`);
-    if (run.code !== 0) throw new Error(`exit code ${run.code}, expected 0:\n${run.output}`);
+    // Whether a report comes late is up to how the machine schedules two processes, so a run without one proves nothing
+    // and is done again. A run that fails is a failure at once, late report or not.
+    for (let tries = 1; ; tries += 1) {
+      const run = start("npx", [...vitest("hooks"), "steady", ...reporters], { STUDIO_TEST_STALL_MS: "5000" });
+      await until("the worker to start", () => family(run.pid).some(isWorker));
+      await until("the run to end", () => run.code !== undefined);
+      if (run.code !== 0) throw new Error(`exit code ${run.code}, expected 0:\n${run.output}`);
+      if (run.output.includes("a hook's report came after its file had ended")) return;
+      if (tries === LATE_TRIES) throw new Error(`no report came late in ${LATE_TRIES} runs, so this proves nothing:\n${run.output}`);
+      console.log(`     no report came late in run ${tries}: once more`);
+    }
   },
   "a background run outlives its shell": async () => {
     const log = join(scratch, "background.log");

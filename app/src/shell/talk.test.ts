@@ -3,20 +3,24 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ApiResult, AskBody, BrainMessage, StudioBridge, TalkEvent, TalkSpeak, TalkStart } from "../api/contract";
+import { TALK_LIMITS } from "../api/contract";
+import type { ApiResult, AskBody, BrainMessage, StudioBridge, TalkEvent, TalkLimits, TalkSpeak, TalkStart } from "../api/contract";
 import { fakeBridge, ok } from "../store/fake-bridge";
 import CASES from "../../listener/tests/stop-cases.json";
 import { CHECKING, STILL_CHECKING, isNicety, plainlyAsks } from "./meant";
 import { ASKS_YES } from "./spoken";
-import { CHECKING_MS, NOT_FOR_WRIGHT, QUIET_MS, STILL_MS, Talk, afterStop, isStop } from "./talk";
+import { CHECKING_MS, NOT_FOR_WRIGHT, SOON_MS, STILL_MS, Talk, afterStop, isEnd, isHold, isStop } from "./talk";
 
 beforeEach(() => void vi.useFakeTimers());
 afterEach(() => void vi.useRealTimers());
 
-function setup(answer: TalkStart = "started") {
+const QUIET_MS = 60_000;
+const HELD_MS = 30 * 60_000;
+
+function setup(answer: TalkStart = "started", limits: Partial<TalkLimits> = {}) {
   const fake = fakeBridge();
   let hear: (event: TalkEvent) => void = () => undefined;
-  const mic = { starts: 0, stops: 0 };
+  const mic = { starts: 0, stops: 0, holds: 0, answer };
   const rows = new Map<number, Partial<BrainMessage>>();
   const refusals: ApiResult<unknown>[] = [];
   const kept: string[] = [];
@@ -29,8 +33,11 @@ function setup(answer: TalkStart = "started") {
   const bridge: StudioBridge = {
     ...fake.bridge,
     talk: {
-      start: async () => ((mic.starts += 1), answer),
+      start: async () => ((mic.starts += 1), mic.answer),
       stop: async () => void (mic.stops += 1),
+      hold: async () => void (mic.holds += 1),
+      limits: async () => ({ ...TALK_LIMITS, ...limits }),
+      setLimits: async () => TALK_LIMITS,
       speak: async (part) => void spoken.push(part),
       onEvent: (listener) => ((hear = listener), () => undefined),
     },
@@ -71,8 +78,8 @@ function setup(answer: TalkStart = "started") {
     stops: () => fake.requestsTo("POST /sessions/:id/stop").map((r) => r.req.params?.id),
   };
 }
-async function talking() {
-  const t = setup();
+async function talking(limits: Partial<TalkLimits> = {}) {
+  const t = setup("started", limits);
   await t.talk.start();
   await t.hear({ t: "ready" });
   return t;
@@ -262,7 +269,7 @@ describe("the voice", () => {
     expect(t.said().at(-1)).toBe("2.0 Half is left.");
   });
 
-  it("the quiet minutes start when it has finished", async () => {
+  it("the quiet minute starts when it has finished", async () => {
     const t = await talking();
     await t.say("What is running?");
     await t.reply(1, { status: "replied", reply_text: "Two lanes." });
@@ -271,7 +278,7 @@ describe("the voice", () => {
     expect(t.talk.snapshot().phase).toBe("on");
     await t.hear({ t: "voice", s: "done", n: 1 });
     await t.settle(QUIET_MS);
-    expect(t.talk.snapshot()).toMatchObject({ phase: "off", problem: "quiet" });
+    expect(t.talk.snapshot()).toMatchObject({ phase: "hold", held: "quiet" });
   });
 });
 
@@ -354,13 +361,13 @@ describe("starting and ending", () => {
     expect(t.talk.snapshot().asking).toBe(false);
   });
 
-  it.each(["locked", "asleep", "longest", "files", "permission", "sound", "broken"] as const)("%s from the main process ends it with its reason", async (why) => {
+  it.each(["longest", "files", "permission", "sound", "broken"] as const)("%s from the main process ends it with its reason", async (why) => {
     const t = await talking();
     await t.hear({ t: "ended", why });
     expect(t.talk.snapshot()).toMatchObject({ phase: "off", problem: why });
   });
 
-  it("two quiet minutes end it; the time Wright works doesn't count, and noise doesn't help", async () => {
+  it("a quiet minute puts it on hold, with a word 10 seconds before; the time Wright works doesn't count, and noise doesn't help", async () => {
     const t = await talking();
     await t.say("What is running?");
     await t.settle(QUIET_MS * 2);
@@ -369,9 +376,250 @@ describe("starting and ending", () => {
     await t.settle(QUIET_MS / 2);
     await t.hear({ t: "level", n: 4 });
     await t.hear({ t: "noise" });
-    await t.settle(QUIET_MS / 2);
-    expect(t.talk.snapshot()).toMatchObject({ phase: "off", problem: "quiet" });
-    expect(t.mic.stops).toBe(1);
+    expect(t.talk.snapshot().holdsAt).toBeNull();
+    await t.settle(QUIET_MS / 2 - SOON_MS);
+    expect(Math.abs((t.talk.snapshot().holdsAt ?? 0) - Date.now() - SOON_MS)).toBeLessThan(1_000);
+    await t.hear({ t: "live", text: "Hm" });
+    expect(t.talk.snapshot().holdsAt).toBeNull();
+    await t.settle(QUIET_MS);
+    expect(t.talk.snapshot()).toMatchObject({ phase: "hold", held: "quiet", holdsAt: null, problem: null });
+    expect([t.mic.holds, t.mic.stops]).toEqual([1, 0]);
+  });
+
+  it("Never, and a longer quiet, are kept to", async () => {
+    const never = await talking({ quiet: null });
+    await never.settle(HELD_MS * 10);
+    expect(never.talk.snapshot().phase).toBe("on");
+    const longer = await talking({ quiet: 300 });
+    await longer.settle(299_000);
+    expect(longer.talk.snapshot().phase).toBe("on");
+    await longer.settle(1_000);
+    expect(longer.talk.snapshot().phase).toBe("hold");
+  });
+
+  it('"end the talk" ends it, however the Mac wrote it, and is never sent', async () => {
+    for (const text of ["End the talk.", "And the talk.", "Okay, finish the talk, please."]) {
+      const t = await talking();
+      await t.say(text);
+      expect([t.talk.snapshot().phase, t.talk.snapshot().problem, t.mic.stops, t.asks()]).toEqual(["off", null, 1, []]);
+    }
+  });
+});
+
+describe("hold", () => {
+  it.each(["Hold on.", "hold on", "Hold on, hold on.", "Okay, hold on please.", "Wait, hold on.", "One moment."])("%j holds", (text) => expect([isHold(text), isEnd(text)]).toEqual([true, false]));
+  it.each(["Hold on to that idea.", "Hold the merge", "What is on hold?", "One moment ago it ran", "Hold on. What is running?", "When does the talk end?", "End the talk at five.", "wait", "please", ""])("%j is neither", (text) => expect([isHold(text), isEnd(text)]).toEqual([false, false]));
+
+  it('"hold on" closes the microphone, and nothing is heard, said or sent until the owner carries on', async () => {
+    const t = await talking();
+    await t.say("Hold on.");
+    expect(t.talk.snapshot()).toMatchObject({ phase: "hold", held: "asked", live: "", waiting: "" });
+    expect([t.mic.holds, t.mic.stops]).toEqual([1, 0]);
+    // Lines that were on their way.
+    await t.hear({ t: "live", text: "Dinner is" });
+    await t.hear({ t: "turn", text: "Dinner is ready." });
+    await t.settle(HELD_MS / 2);
+    expect([t.asks(), t.spoken, t.talk.snapshot().phase]).toEqual([[], [], "hold"]);
+    t.talk.toggle();
+    await t.settle();
+    expect([t.mic.starts, t.talk.snapshot().phase]).toEqual([2, "starting"]);
+    await t.hear({ t: "ready" });
+    expect(t.talk.snapshot()).toMatchObject({ phase: "on", held: null });
+    await t.say("What is running?");
+    expect(t.asks()).toHaveLength(1);
+  });
+
+  it("after stop, it still holds", async () => {
+    const t = await talking();
+    await t.say("Stop. Hold on.");
+    expect(t.talk.snapshot().phase).toBe("hold");
+  });
+
+  it('"stop, hold on" in one breath ends the answer too', async () => {
+    const t = await talking();
+    await t.say("What is running?");
+    await t.reply(1, { status: "replied", reply_text: "Two lanes. One waits." });
+    await t.hear({ t: "voice", s: "on", n: 1, i: 0 });
+    await t.hear({ t: "voice", s: "cut", n: 1 });
+    await t.hear({ t: "turn", text: "Stop. Hold on." });
+    t.spoken.length = 0;
+    await t.talk.carryOn();
+    await t.hear({ t: "ready" });
+    expect([t.said(), t.talk.snapshot().answer]).toEqual([[], null]);
+  });
+
+  it("a change that came during the hold is read out afterwards, and a yes to it counts", async () => {
+    const t = await talking();
+    await t.say("Add a task to call Ana");
+    await t.say("Hold on.");
+    await t.reply(1, { status: "replied", reply_text: `This is what I understood: add a task called “Call Ana”. ${ASKS_YES}` });
+    await t.talk.carryOn();
+    await t.hear({ t: "ready" });
+    expect(t.said()).toHaveLength(2);
+    await t.hear({ t: "voice", s: "on", n: 2, i: 0 });
+    await t.hear({ t: "voice", s: "on", n: 2, i: 1 });
+    await t.hear({ t: "voice", s: "done", n: 2 });
+    await t.say("Yes");
+    expect(t.asks().at(-1)).toMatchObject({ text: "Yes", heard: true });
+  });
+
+  it("carrying on starts the interrupted sentence again, in the same conversation", async () => {
+    const t = await talking();
+    await t.say("What is running?");
+    await t.reply(1, { status: "replied", reply_text: "Two lanes. One waits. The other builds." });
+    await t.hear({ t: "voice", s: "on", n: 1, i: 0 });
+    await t.hear({ t: "voice", s: "on", n: 1, i: 1 });
+    await t.hear({ t: "voice", s: "cut", n: 1 });
+    await t.say("Hold on.");
+    t.spoken.length = 0;
+    await t.talk.carryOn();
+    expect(t.spoken).toEqual([]);
+    await t.hear({ t: "ready" });
+    expect(t.spoken).toEqual([{ t: "say", n: 2, i: 1, text: "One waits." }, { t: "say", n: 2, i: 2, text: "The other builds." }, { t: "end", n: 2 }]);
+    await t.hear({ t: "voice", s: "on", n: 2, i: 1 });
+    expect(t.talk.snapshot().answer).toMatchObject({ at: 1, over: null });
+    await t.hear({ t: "voice", s: "done", n: 2 });
+    await t.say("Which one waits?");
+    expect(t.asks().at(-1)).toMatchObject({ continues: 1 });
+  });
+
+  it("an answer that comes while it is on hold is said afterwards, and what the owner had said next is sent then", async () => {
+    const t = await talking();
+    await t.say("What is running?");
+    await t.say("Hold on.");
+    await t.reply(1, { status: "replied", reply_text: "Two lanes." });
+    await t.settle(20_000);
+    expect(t.said()).toEqual([]);
+    await t.talk.carryOn();
+    await t.hear({ t: "ready" });
+    expect(t.said()).toEqual(["2.0 Two lanes."]);
+
+    const next = await talking();
+    await next.say("What is running?");
+    await next.say("And the budget?");
+    await next.say("Hold on.");
+    await next.reply(1, { status: "replied", reply_text: "Two lanes." });
+    expect(next.asks()).toHaveLength(1);
+    await next.talk.carryOn();
+    await next.hear({ t: "ready" });
+    expect([next.asks().at(-1)?.text, next.said()]).toEqual(["And the budget?", []]);
+  });
+
+  it("carried on while Wright still writes, the rest follows", async () => {
+    const t = await talking();
+    await t.say("What is running?");
+    await t.write(1, "Two lanes. ");
+    await t.say("Hold on.");
+    await t.write(1, "Two lanes. One waits. ");
+    t.spoken.length = 0;
+    await t.talk.carryOn();
+    await t.hear({ t: "ready" });
+    await t.reply(1, { status: "replied", reply_text: "Two lanes. One waits. The other builds." });
+    expect(t.said()).toEqual(["2.0 Two lanes.", "2.1 One waits.", "2.2 The other builds."]);
+    expect(t.spoken.at(-1)).toEqual({ t: "end", n: 2 });
+  });
+
+  it("an answer that was over before is not said again", async () => {
+    for (const s of ["done", "failed", "cut"] as const) {
+      const t = await talking();
+      await t.say("What is running?");
+      await t.reply(1, { status: "replied", reply_text: "Two lanes." });
+      await t.hear({ t: "voice", s: "on", n: 1, i: 0 });
+      await t.hear({ t: "voice", s, n: 1 });
+      await t.settle(QUIET_MS);
+      t.spoken.length = 0;
+      await t.talk.carryOn();
+      await t.hear({ t: "ready" });
+      expect(t.said()).toEqual([]);
+    }
+  });
+
+  it("no yes counts for a change read out before it", async () => {
+    const t = await talking();
+    await t.say("Add a task to call Ana");
+    await t.reply(1, { status: "replied", reply_text: `This is what I understood: add a task called “Call Ana”. ${ASKS_YES}` });
+    await t.hear({ t: "voice", s: "on", n: 1, i: 1 });
+    await t.hear({ t: "voice", s: "done", n: 1 });
+    await t.say("Hold on.");
+    await t.talk.carryOn();
+    await t.hear({ t: "ready" });
+    expect(t.talk.snapshot()).toMatchObject({ answer: null, last: { kind: "dropped" } });
+    await t.say("Yes");
+    expect(t.asks().at(-1)).toMatchObject({ text: "Yes", continues: 1 });
+    expect(t.asks().at(-1)).not.toHaveProperty("heard");
+  });
+
+  it.each(["locked", "asleep", "dark"] as const)("%s holds it, and nothing carries it on by itself", async (why) => {
+    const t = await talking();
+    await t.hear({ t: "ended", why });
+    await t.settle(HELD_MS / 2);
+    expect(t.talk.snapshot()).toMatchObject({ phase: "hold", held: why, problem: null });
+    expect(t.mic.starts).toBe(1);
+  });
+
+  it("it ends after 30 minutes on hold, and the words that waited go to the message box", async () => {
+    const t = await talking();
+    await t.say("What is running?");
+    await t.say("And the budget?");
+    t.talk.hold();
+    await t.settle(HELD_MS - 30_000);
+    expect(t.talk.snapshot().phase).toBe("hold");
+    await t.settle(30_000);
+    expect(t.talk.snapshot()).toMatchObject({ phase: "off", problem: "held" });
+    expect([t.mic.stops, t.kept]).toEqual([1, ["And the budget?"]]);
+  });
+
+  it("a Mac that slept through that time: the next press starts a new talk", async () => {
+    const t = await talking();
+    await t.say("What is running?");
+    await t.reply(1, { status: "replied", reply_text: "Two lanes." });
+    t.talk.hold();
+    // Timers stand still in sleep; the clock doesn't.
+    vi.setSystemTime(Date.now() + HELD_MS);
+    t.talk.toggle();
+    await t.settle();
+    await t.hear({ t: "ready" });
+    expect(t.talk.snapshot()).toMatchObject({ phase: "on", problem: null, answer: null });
+    await t.say("And now?");
+    expect(t.asks().at(-1)).not.toHaveProperty("continues");
+  });
+
+  it("Never keeps it on hold", async () => {
+    const t = await talking({ held: null });
+    t.talk.hold();
+    await t.settle(HELD_MS * 20);
+    expect(t.talk.snapshot().phase).toBe("hold");
+  });
+
+  it("a microphone that can't be opened again: held once more if nobody knows why, ended with its reason if so", async () => {
+    const t = await talking();
+    t.talk.hold();
+    t.mic.answer = "unknown";
+    await t.talk.carryOn();
+    expect(t.talk.snapshot()).toMatchObject({ phase: "hold", held: "again" });
+    t.mic.answer = "none";
+    await t.talk.carryOn();
+    expect(t.talk.snapshot()).toMatchObject({ phase: "off", problem: "none" });
+  });
+
+  it("End talk and the kill switch end it on hold, and it stays ended", async () => {
+    const t = await talking();
+    t.talk.hold();
+    t.talk.stop();
+    await t.settle(HELD_MS * 2);
+    expect(t.talk.snapshot()).toMatchObject({ phase: "off", problem: null });
+    const killed = await talking();
+    killed.talk.hold();
+    killed.talk.end("killed");
+    expect(killed.talk.snapshot()).toMatchObject({ phase: "off", problem: "killed" });
+  });
+
+  it("says when the longest talk is a minute away", async () => {
+    const t = await talking();
+    await t.hear({ t: "last-minute" });
+    expect(t.talk.snapshot().lastMinute).toBe(true);
+    t.talk.hold();
+    expect(t.talk.snapshot().lastMinute).toBe(false);
   });
 });
 

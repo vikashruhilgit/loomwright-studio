@@ -55,6 +55,7 @@ import { PowerSection } from "../power/PowerSection";
 import { LookSection } from "./LookSection";
 import { MicrophoneSection } from "./MicrophoneSection";
 import { Skeleton, Switch, WarnGlyph } from "./parts";
+import { TalkLimitsSection } from "./TalkLimitsSection";
 import { TalkSection } from "./TalkSection";
 import { ThreadsSection } from "./ThreadsSection";
 import { WrightAccessSection } from "./WrightAccessSection";
@@ -317,6 +318,7 @@ export function SettingsScreen({ api, registry = commandRegistry }: SettingsScre
         </div>
         <div hidden={!show("talk")}>
           <TalkSection api={api} active={show("talk")} />
+          <TalkLimitsSection api={api} active={show("talk")} />
           <MicrophoneSection api={api} active={show("talk")} />
           <LookSection api={api} />
         </div>
