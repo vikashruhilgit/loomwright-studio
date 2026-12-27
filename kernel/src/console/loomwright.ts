@@ -166,7 +166,7 @@ import { laneWatchDue } from "../loomwright/lane-watch.js";
 import { autoResumeDue } from "../loomwright/auto-resume.js";
 import { coordinatorWakeDue, forceCoordinatorWakePass, scopeHoldNotice } from "../loomwright/coordinator-wake.js";
 import { runStepsDue } from "../sessions/run-steps.js";
-import { detectSystemWake, recentSystemWake } from "../loop/system-wake.js";
+import { detectSystemWake, recentSystemWake, wakeUnread } from "../loop/system-wake.js";
 import { laneCardsDue } from "../loomwright/lane-card.js";
 import { MAX_RUN_QUERY, RUN_HISTORY_DEFAULT_LIMIT, RUN_HISTORY_MAX_LIMIT, readAutomateHistory, readRunDetail } from "../automate/run-history.js";
 import { readRunMetrics } from "../automate/run-metrics.js";
@@ -1999,6 +1999,8 @@ async function cockpitDueWork(ctx: DueWorkContext): Promise<void> {
   // hold, not the step, decides whether anything is woken).
   const now = engine.deps.now();
   const wake = detectSystemWake(engine.store, now);
+  // A computer that hasn't said yet how long it slept: the next tick asks again, so no run is told as stuck for it.
+  if (wakeUnread(engine.store)) return;
   if (wake !== undefined) forceCoordinatorWakePass(engine.store);
   const slept = recentSystemWake(engine.store, now);
   runStepsDue(

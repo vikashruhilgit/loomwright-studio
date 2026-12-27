@@ -10,7 +10,7 @@
 // Studio adds only what Loomwright can't know (D70): its own sessions. A process Loomwright calls `host_session` or
 // `other` whose parent chain holds a Studio session's group reads as that session. A kill is offered only when
 // Loomwright says `checkout_orphan` AND the kernel's own parent-chain read finds no live session: both must agree.
-import { type LiveStudioSession, COMMAND_MAX, commandHash, isHostSessionCommand, ownerOfCwd, studioKillWhy, studioPartOf } from "./attribute.js";
+import { type LiveStudioSession, COMMAND_MAX, NOT_OURS, commandHash, isHostSessionCommand, ownerOfCwd, studioKillWhy, studioPartOf } from "./attribute.js";
 import { parseLstart } from "./parse.js";
 import type { PsRow } from "./parse.js";
 import type { HealthContext, HealthDeps } from "./sample.js";
@@ -169,7 +169,7 @@ function readProcesses(j: Obj, table: readonly PsRow[], ctx: HealthContext, nowM
         ? { offered: false, why: `Studio session ${owner.session_id}'s process: stop it from that session.` }
         : read.orphan
           ? { offered: false, why: table.length === 0 ? "The kernel could not read the process table to re-check its parent chain: report only." : "A live session on its parent chain still owns it: report only." }
-          : { offered: false, why: owner.kind === "other" ? "Not Studio's or Loomwright's: report only. Close it in its own app or in Activity Monitor." : owner.kind === "lane" ? `Lane ${owner.lane}'s process: Loomwright stops a lane (lane-remove --stop).` : owner.kind === "loomwright" ? "Loomwright's: stop it through Loomwright." : "A Claude Code session: report only." };
+          : { offered: false, why: owner.kind === "other" ? NOT_OURS() : owner.kind === "lane" ? `Lane ${owner.lane}'s process: Loomwright stops a lane (lane-remove --stop).` : owner.kind === "loomwright" ? "Loomwright's: stop it through Loomwright." : "A Claude Code session: report only." };
     out.push({
       pid,
       ppid: mine?.ppid ?? num(row, "ppid") ?? 0,

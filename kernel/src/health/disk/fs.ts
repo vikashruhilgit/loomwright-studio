@@ -100,6 +100,6 @@ export function findTool(name: string, dirs: readonly string[], fs: Pick<DiskFs,
 /** Where tools are looked for: the service's PATH, then the usual install folders (a launchd service's PATH is short). */
 export function toolDirs(home: string, envPath: string | undefined): string[] {
   const fromEnv = (envPath ?? "").split(":").filter((d) => d.startsWith("/"));
-  const usual = ["/opt/homebrew/bin", "/usr/local/bin", `${home}/.docker/bin`, "/Applications/Docker.app/Contents/Resources/bin", `${home}/.volta/bin`, `${home}/Library/pnpm`, "/usr/bin", "/bin"];
+  const usual = ["/opt/homebrew/bin", "/usr/local/bin", `${home}/.docker/bin`, "/Applications/Docker.app/Contents/Resources/bin", `${home}/.volta/bin`, `${home}/Library/pnpm`, ...(process.platform === "linux" ? [`${home}/.local/share/pnpm`, `${home}/.local/bin`] : []), "/usr/bin", "/bin"];
   return [...new Set([...fromEnv, ...usual])];
 }

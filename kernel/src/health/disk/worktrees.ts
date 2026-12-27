@@ -36,6 +36,8 @@ export function parseWorktreeList(text: string): WorktreeRecord[] {
 export interface WorktreeScanDeps {
   readonly exec: ExecFn;
   readonly git: string;
+  /** Default: the Mac's. */
+  readonly lsof?: string;
   readonly checkouts: readonly string[];
   /** Saved workspace ids by checkout path: the Cleanup section's link. */
   readonly workspaceIds: Readonly<Record<string, number>>;
@@ -64,7 +66,7 @@ export async function scanWorktrees(deps: WorktreeScanDeps): Promise<DiskSection
     for (const wt of parseWorktreeList(list.stdout)) records.push({ checkout, wt });
   }
   // One read of every process's working directory: a worktree with a process in it is in use, whoever started it.
-  const lsof = records.length === 0 ? { ok: true, stdout: "", message: "" } : await deps.exec("/usr/sbin/lsof", ["-d", "cwd", "-Fn"], { timeoutMs: 20_000 });
+  const lsof = records.length === 0 ? { ok: true, stdout: "", message: "" } : await deps.exec(deps.lsof ?? "/usr/sbin/lsof", ["-d", "cwd", "-Fn"], { timeoutMs: 20_000 });
   const cwds = [...parseLsofCwd(lsof.stdout).entries()];
   if (records.length > 0 && cwds.length === 0) notes.push("The kernel could not read which processes run where, so every worktree is treated as possibly in use.");
   const facts = await bounded(records, 2, startMs + SECTION_DEADLINE_MS, () => deps.now().getTime(), async ({ wt }) => {
