@@ -105,6 +105,14 @@ async function firstAnswer(port, token) {
   return answer;
 }
 
+/** The files in Linux that hold `text`, which goes in through stdin and not as an argument. */
+function onLinuxDisk(text) {
+  const r = spawnSync("wsl.exe", ["-d", LINUX, "-u", "root", "--cd", "/", "--", "grep", "-rlF", "-f", "-", "/home/studio", "/tmp", "/var"], { input: `${text}\n`, encoding: "utf8", timeout: 60_000 });
+  // 0 is found, 1 is not found, anything else is a search that failed.
+  if (r.status !== 0 && r.status !== 1) throw new Error(`the search in Linux failed (${r.status ?? r.error ?? r.signal}): ${r.stderr}`);
+  return r.stdout.trim();
+}
+
 for (const start of ["first start", "second start"]) {
   const before = keys.get(TOKEN);
   const kernel = startKernel();
@@ -114,8 +122,9 @@ for (const start of ["first start", "second start"]) {
   if (before !== undefined) expect(`${start}: the kernel took the token Windows kept`, token === before, true);
   expect(`${start}: Windows gets the kernel's status`, await firstAnswer(port, token), 200);
   expect(`${start}: a wrong token is refused`, await ask(port, "0".repeat(64)), 401);
-  const found = spawnSync("wsl.exe", ["-d", LINUX, "-u", "root", "--cd", "/", "--", "grep", "-rlF", "-f", "-", "/home/studio", "/tmp", "/var"], { input: `${token}\n`, encoding: "utf8", timeout: 60_000 });
-  expect(`${start}: the token is on no Linux disk (grep finds nothing)`, `${found.status} ${found.stdout.trim()}`, "1 ");
+  // The database is found by its own first words, so finding no token means it isn't there.
+  expect(`${start}: a search finds what is on the Linux disk`, onLinuxDisk("SQLite format 3").includes("studio.db"), true);
+  expect(`${start}: the token is not on it`, onLinuxDisk(token), "");
   kernel.close();
   expect(`${start}: the kernel stops cleanly when the pipe closes`, await Promise.race([kernel.ended, sleep(20_000, "still running", { ref: false })]), 0);
   expect(`${start}: nothing answers after that`, await ask(port, token), null);
