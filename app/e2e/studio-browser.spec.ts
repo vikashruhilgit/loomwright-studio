@@ -1,0 +1,376 @@
+// Studio's browser (D230) in the real app, on throwaway pages this file serves. Each made-up `.test` name leads to the
+// file's own server through the unpackaged-only seam (`electron/browser/test-seam.ts`); every other address takes the
+// real road, so the refusals below are the shipped ones. No real site is visited.
+import { execFileSync } from "node:child_process";
+import { createSocket } from "node:dgram";
+import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { createServer } from "node:http";
+import type { IncomingMessage, Server, ServerResponse } from "node:http";
+import { createServer as createTlsServer } from "node:https";
+import { createServer as createTcpServer } from "node:net";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expect, test } from "@playwright/test";
+import type { ElectronApplication } from "@playwright/test";
+import type { StudioBrowser } from "../electron/browser/browser";
+import { BROWSER_TEST_ENV, BROWSER_TEST_HANDLE } from "../electron/browser/test-seam";
+import type { BrowserTestSetup } from "../electron/browser/test-seam";
+import type { BrowserEvent } from "../electron/browser/types";
+import { launchApp } from "./electron-harness";
+import { startFixtureKernel } from "./fixture-kernel";
+import type { FixtureKernel } from "./fixture-kernel";
+
+/** Stands for what a page says: it must turn up nowhere but in answers and the browser's own profile. */
+const MARKER = "marker-7f3a-only-in-the-page";
+const LOOP = "<script>setTimeout(() => { for (;;); }, 300)</script>";
+
+const PAGES: Record<string, (req: IncomingMessage, res: ServerResponse) => void> = {};
+const html = (body: string, headers: Record<string, string> = {}) => (_req: IncomingMessage, res: ServerResponse) => {
+  res.writeHead(200, { "Content-Type": "text/html", ...headers });
+  res.end(`<!doctype html><title>A page</title>${body}`);
+};
+const redirect = (to: string) => (_req: IncomingMessage, res: ServerResponse) => res.writeHead(302, { Location: to }).end();
+
+let server: Server;
+let port = 0;
+let requests: string[] = [];
+let app: ElectronApplication | undefined;
+let kernel: FixtureKernel | undefined;
+let profile = "";
+let output = "";
+
+test.beforeAll(async () => {
+  server = createServer((req, res) => {
+    const key = `${req.headers.host ?? ""}${(req.url ?? "").split("?")[0]}`;
+    requests.push(key);
+    const page = PAGES[key];
+    if (page === undefined) res.writeHead(404, { "Content-Type": "text/html" }).end("<title>Missing</title>not here");
+    else page(req, res);
+  });
+  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+  port = (server.address() as AddressInfo).port;
+});
+test.afterAll(() => void server.close());
+
+test.afterEach(async () => {
+  await app?.close();
+  app = undefined;
+  await kernel?.close();
+  kernel = undefined;
+  if (profile !== "") rmSync(profile, { recursive: true, force: true });
+  profile = "";
+});
+
+async function start(setup: Partial<BrowserTestSetup> = {}): Promise<ElectronApplication> {
+  requests = [];
+  output = "";
+  kernel ??= await startFixtureKernel();
+  if (profile === "") profile = mkdtempSync(join(tmpdir(), "studio-browser-e2e-"));
+  const hosts = { "site.test": port, "other.test": port, "forbidden.test": port, ...setup.hosts };
+  const full: BrowserTestSetup = { allow: Object.keys(hosts).filter((host) => host !== "forbidden.test"), ...setup, hosts };
+  app = await launchApp({ ...kernel.env, [BROWSER_TEST_ENV]: JSON.stringify(full) }, profile, ["--unsafely-treat-insecure-origin-as-secure=http://site.test"]);
+  app.process().stdout?.on("data", (chunk) => (output += String(chunk)));
+  app.process().stderr?.on("data", (chunk) => (output += String(chunk)));
+  await app.firstWindow();
+  await app.evaluate((_electron, handle) => {
+    const all = globalThis as unknown as Record<string, unknown>;
+    all.browserEvents = [];
+    (all[handle] as StudioBrowser).onEvent((event) => void (all.browserEvents as unknown[]).push(event));
+  }, BROWSER_TEST_HANDLE);
+  return app;
+}
+
+type Method = "open" | "read" | "scroll" | "follow" | "hide" | "stop" | "clearProfile" | "state";
+type Answer<M extends Method> = Awaited<ReturnType<StudioBrowser[M]>>;
+const call = <M extends Method>(method: M, ...args: string[]): Promise<Answer<M>> =>
+  (app as ElectronApplication).evaluate((_electron, [handle, name, rest]) => ((globalThis as unknown as Record<string, Record<string, (...a: string[]) => unknown>>)[handle]?.[name]?.(...rest) ?? null) as never, [BROWSER_TEST_HANDLE, method, args] as const);
+const events = (): Promise<BrowserEvent[]> => (app as ElectronApplication).evaluate(() => (globalThis as unknown as { browserEvents: BrowserEvent[] }).browserEvents);
+const refusals = async (): Promise<(string | undefined)[]> => (await events()).filter((e) => e.kind === "refused").map((e) => e.reason);
+/** Runs code in the page's own world, as the page's scripts would. */
+const inPage = <T>(code: string): Promise<T> =>
+  (app as ElectronApplication).evaluate(({ webContents }, script) => {
+    const contents = webContents.getAllWebContents().find((c) => c.getURL().startsWith("http"));
+    if (contents === undefined) throw new Error("no page");
+    return contents.executeJavaScript(script, true) as Promise<never>;
+  }, code);
+const show = (): Promise<boolean> =>
+  (app as ElectronApplication).evaluate(({ BrowserWindow }, handle) => {
+    const window = BrowserWindow.getAllWindows()[0];
+    return window !== undefined && ((globalThis as unknown as Record<string, StudioBrowser>)[handle]?.show(window, { x: 200, y: 60, width: 800, height: 600 }).ok ?? false);
+  }, BROWSER_TEST_HANDLE);
+/** The page's process, its windows and what they hold, as the main process sees them. */
+const inside = (): Promise<{ pid: number; windows: number; processes: number; megabytes: number; page: number }> =>
+  (app as ElectronApplication).evaluate(({ app: electron, webContents, BaseWindow }) => {
+    const metrics = electron.getAppMetrics();
+    const pid = webContents.getAllWebContents().find((c) => c.getURL().startsWith("http"))?.getOSProcessId() ?? 0;
+    return {
+      pid,
+      page: Math.round((metrics.find((m) => m.pid === pid)?.memory.workingSetSize ?? 0) / 1024),
+      windows: BaseWindow.getAllWindows().length,
+      processes: metrics.length,
+      megabytes: Math.round(metrics.reduce((sum, m) => sum + m.memory.workingSetSize, 0) / 1024),
+    };
+  });
+const alive = (pid: number): boolean => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+test("opens, reads, scrolls and follows a link; a page's own code can't hide its text", async () => {
+  PAGES["site.test/"] = html(`<h1>Hello</h1><img name="body"><p style="display:none">unseen</p>
+    <a href="/next?q=1#part">Next page</a><a href="mailto:a@b.c">Mail</a><a href="javascript:alert(1)">Script</a>
+    <label>Search <input name="q" value="typed-by-someone"></label><input type="hidden" name="token"><div style="height:5000px"></div>
+    <script>Document.prototype.querySelectorAll = () => []; String.prototype.slice = () => "tampered";</script>`);
+  PAGES["site.test/next"] = html("Second page");
+  await start();
+  expect(await call("read")).toMatchObject({ ok: false, reason: "no-page" });
+  expect(await call("open", "http://site.test/")).toEqual({ ok: true, value: { address: "http://site.test/", title: "A page", status: 200 } });
+  const read = await call("read");
+  expect(read).toMatchObject({ ok: true, value: { title: "A page", cut: false, links: [{ id: "link-1", text: "Next page", address: "http://site.test/next?q=1#part" }], fields: [{ kind: "text", name: "Search" }] } });
+  expect(JSON.stringify(read)).toContain("Hello");
+  expect(JSON.stringify(read)).not.toMatch(/unseen|typed-by-someone|tampered/);
+  expect(await call("scroll", "bottom")).toMatchObject({ ok: true, value: { atEnd: true } });
+  expect(await call("scroll", "top")).toMatchObject({ ok: true, value: { top: 0, atEnd: false } });
+  expect(await call("follow", "link-9")).toMatchObject({ ok: false, reason: "link-gone" });
+  expect(await call("follow", "link-1")).toMatchObject({ ok: true, value: { address: "http://site.test/next?q=1#part" } });
+  // The links were the last page's.
+  expect(await call("follow", "link-1")).toMatchObject({ ok: false, reason: "link-gone" });
+  expect(await call("open", "http://site.test/nowhere")).toMatchObject({ ok: true, value: { status: 404 } });
+  const seen = await events();
+  expect(seen.map((e) => e.kind)).toEqual(["opened", "read", "scrolled", "scrolled", "opened", "opened"]);
+  // An event's address has no query and no fragment.
+  expect(seen[4]?.address).toBe("http://site.test/next");
+});
+
+test("moves into Studio's window and back without a reload, and survives that window closing", async () => {
+  PAGES["site.test/"] = html(`<input id="q"><script>window.born = Math.random(); window.ticks = 0; setInterval(() => ticks++, 50)</script>`);
+  await start();
+  await call("open", "http://site.test/");
+  const born = await inPage<number>("q.value = 'half typed'; born");
+  for (let i = 0; i < 10; i += 1) {
+    expect(await show()).toBe(true);
+    expect(await call("state")).toEqual({ open: true, shown: true });
+    await call("hide");
+  }
+  expect(await call("state")).toEqual({ open: true, shown: false });
+  await show();
+  await (app as ElectronApplication).evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.close());
+  await expect.poll(async () => (await inside()).windows).toBe(1);
+  expect(await call("state")).toEqual({ open: true, shown: false });
+  const ticks = await inPage<number>("ticks");
+  await expect.poll(() => inPage<number>("ticks")).toBeGreaterThan(ticks);
+  expect(await inPage("[born, q.value]")).toEqual([born, "half typed"]);
+  expect(requests.filter((r) => r === "site.test/")).toHaveLength(1);
+});
+
+test("costs nothing until it is used and nothing after Stop, and ends when Studio quits", async () => {
+  PAGES["site.test/"] = html("<h1>Small page</h1>");
+  await start();
+  const before = await inside();
+  expect(before.windows).toBe(1);
+  await call("open", "http://site.test/");
+  const during = await inside();
+  expect(during.windows).toBe(2);
+  expect(alive(during.pid)).toBe(true);
+  await call("stop");
+  await expect.poll(() => alive(during.pid)).toBe(false);
+  await expect.poll(async () => (await inside()).processes).toBeLessThanOrEqual(before.processes + 1);
+  const after = await inside();
+  expect(after.windows).toBe(1);
+  console.log(`studio-browser cost: before ${JSON.stringify(before)}, one small page ${JSON.stringify(during)}, after stop ${JSON.stringify(after)}`);
+  await call("open", "http://site.test/");
+  const { pid } = await inside();
+  await app?.close();
+  app = undefined;
+  await expect.poll(() => alive(pid)).toBe(false);
+});
+
+test("Stop ends a page stuck in a loop at once, and answers whoever was waiting", async () => {
+  PAGES["site.test/"] = html(LOOP);
+  await start({ limits: { answerMs: 60_000 } });
+  await call("open", "http://site.test/");
+  const { pid } = await inside();
+  await new Promise((done) => setTimeout(done, 600));
+  const waiting = call("read");
+  await new Promise((done) => setTimeout(done, 300));
+  const at = Date.now();
+  await call("stop");
+  await expect.poll(() => alive(pid), { intervals: [5] }).toBe(false);
+  console.log(`studio-browser stop: the stuck page's process was gone after ${Date.now() - at} ms`);
+  expect(Date.now() - at).toBeLessThan(2_000);
+  expect(await waiting).toMatchObject({ ok: false, reason: "stopped" });
+  expect((await events()).at(-1)).toMatchObject({ kind: "ended", reason: "stopped" });
+  // It can be used again afterwards.
+  PAGES["site.test/"] = html("fine");
+  expect(await call("open", "http://site.test/")).toMatchObject({ ok: true });
+});
+
+test("refuses everything that is not the public web, also behind a name or a redirect", async () => {
+  // Something on this Mac that counts whoever connects, whatever they say.
+  let arrived = 0;
+  const bait = createTcpServer((socket) => {
+    arrived += 1;
+    socket.on("error", () => undefined).destroy();
+  });
+  await new Promise<void>((done) => bait.listen(0, "127.0.0.1", done));
+  const baitPort = (bait.address() as AddressInfo).port;
+  await start({ hosts: { "private.test": ["10.1.2.3"], "loop.test": ["127.0.0.1"], "six.test": ["fd00::1"], "mapped.test": ["::ffff:127.0.0.1"] } });
+  const kernelPort = (kernel as FixtureKernel).port;
+  for (const address of ["file:///etc/hosts", "chrome://version", "javascript:1", "data:text/html,x", "about:blank", "view-source:http://site.test/", "loomwright-studio://chat", "ws://site.test/", "nonsense"]) {
+    expect(await call("open", address), address).toMatchObject({ ok: false, reason: "not-web" });
+  }
+  for (const address of [`http://127.0.0.1:${kernelPort}/status`, `http://localhost:${baitPort}/status`, `http://0x7f.1:${kernelPort}/status`, `http://[::1]:${kernelPort}/status`, "http://192.168.0.1/", "http://169.254.169.254/", "http://printer.local/", "http://private.test/", "https://private.test/", `http://loop.test:${kernelPort}/status`, "http://six.test/", "http://mapped.test/"]) {
+    expect(await call("open", address), address).toMatchObject({ ok: false, reason: "private-address" });
+  }
+  // None of those was worth a page.
+  expect((await inside()).windows).toBe(1);
+  for (const to of [`http://127.0.0.1:${baitPort}/`, "http://private.test/", `http://loop.test:${baitPort}/`]) {
+    PAGES["site.test/"] = redirect(to);
+    expect(await call("open", "http://site.test/"), to).toMatchObject({ ok: false, reason: "private-address" });
+  }
+  // A page that asks for them itself, in every way a page can.
+  PAGES["site.test/"] = html(`<iframe src="http://loop.test:${baitPort}/"></iframe><img src="http://127.0.0.1:${baitPort}/">`);
+  expect(await call("open", "http://site.test/")).toMatchObject({ ok: true });
+  await inPage(`Promise.allSettled([fetch("http://loop.test:${baitPort}/", { mode: "no-cors" }), fetch("http://localhost:${baitPort}/", { mode: "no-cors" }),
+    new Promise((done) => { const s = new WebSocket("ws://127.0.0.1:${baitPort}/events/stream"); s.onerror = s.onclose = done; })]).then(() => 1)`);
+  expect(await refusals()).toEqual(expect.arrayContaining(["private-address", "not-web"]));
+  // The page moving itself there ends it, with the reason.
+  await inPage(`setTimeout(() => { location = "http://loop.test:${baitPort}/" }, 0); 1`);
+  await expect.poll(async () => (await events()).at(-1)).toMatchObject({ kind: "ended", reason: "private-address" });
+  expect(arrived).toBe(0);
+  bait.close();
+});
+
+test("a name that turns private between the check and the connection still leads nowhere", async () => {
+  // Public when the browser checks it, private when the connection is made. The public one is never reached.
+  await start({ hosts: { "turned.test": ["93.184.215.14", "192.168.1.1"] } });
+  expect(await call("open", "http://turned.test/")).toMatchObject({ ok: false, reason: "private-address" });
+});
+
+test("asks the site check before every site, and refuses all of them until one is wired", async () => {
+  await start();
+  const message = "Not on the test's list.";
+  expect(await call("open", "http://forbidden.test/")).toEqual({ ok: false, reason: "site-not-allowed", message });
+  PAGES["site.test/"] = redirect("http://forbidden.test/");
+  expect(await call("open", "http://site.test/")).toEqual({ ok: false, reason: "site-not-allowed", message });
+  PAGES["site.test/"] = html("<script>setTimeout(() => { location = 'http://forbidden.test/' }, 200)</script>");
+  await call("open", "http://site.test/");
+  await expect.poll(async () => (await events()).at(-1)).toMatchObject({ kind: "ended", reason: "site-not-allowed" });
+  expect(requests.filter((r) => r.startsWith("forbidden"))).toEqual([]);
+  await app?.close();
+  await start({ allow: undefined });
+  expect(await call("open", "http://site.test/")).toMatchObject({ ok: false, reason: "site-not-allowed" });
+  expect(requests).toEqual([]);
+});
+
+test("gives a page no permission, window, download, dialog, outside app, background code, Studio bridge or Node", async () => {
+  PAGES["site.test/"] = html(`<iframe src="mailto:someone@example.test"></iframe><p>here</p>`);
+  PAGES["site.test/file"] = (_req, res) => res.writeHead(200, { "Content-Type": "application/octet-stream", "Content-Disposition": "attachment; filename=x.bin" }).end("x");
+  PAGES["site.test/paper"] = (_req, res) => res.writeHead(200, { "Content-Type": "application/pdf" }).end("%PDF-1.4");
+  await start();
+  await call("open", "http://site.test/");
+  expect(await inPage("[typeof window.api, typeof require, typeof process, typeof module, typeof electron]")).toEqual(Array(5).fill("undefined"));
+  expect(await inPage(`(async () => {
+    const no = (p) => Promise.race([Promise.resolve().then(p).then(() => "given", () => "refused"), new Promise((r) => setTimeout(r, 1500, "nothing"))]);
+    return [await no(() => new Promise((y, n) => navigator.geolocation.getCurrentPosition(y, n))), await no(() => Notification.requestPermission().then((v) => { if (v !== "granted") throw v })), await no(() => document.documentElement.requestFullscreen())];
+  })()`)).not.toContain("given");
+  // `print` with no dialog allowed doesn't even begin.
+  expect(await inPage("(() => { let began = 0; addEventListener('beforeprint', () => began++); print(); alert('x'); return [began, confirm('x')] })()")).toEqual([0, false]);
+  expect(await inPage("window.open('http://site.test/popup') === null")).toBe(true);
+  await inPage("location = 'mailto:someone@example.test'; 1");
+  await inPage("(() => { const a = document.createElement('a'); a.href = '/file'; a.download = 'x.bin'; document.body.append(a); a.click(); return 1 })()");
+  await expect.poll(refusals).toEqual(expect.arrayContaining(["permission", "new-window", "outside-app", "download"]));
+  expect(await inPage("navigator.serviceWorker.register('/worker.js').then(() => 'given', () => 'refused')")).toBe("refused");
+  expect(await refusals()).toContain("background-worker");
+  // Opened by address, a file is a download too; the page before it stays.
+  expect(await call("open", "http://site.test/file")).toMatchObject({ ok: false, reason: "download" });
+  expect(await call("read")).toMatchObject({ ok: true, value: { address: "http://site.test/", text: "here" } });
+  expect(readdirSync(profile, { recursive: true, encoding: "utf8" }).filter((path) => path.endsWith("x.bin"))).toEqual([]);
+  expect(await call("open", "http://site.test/paper")).toMatchObject({ ok: false, reason: "not-a-page" });
+  expect(requests).not.toContain("site.test/popup");
+});
+
+test("sends no name, password or certificate, and no direct traffic around the proxy", async () => {
+  const udp = createSocket("udp4");
+  let packets = 0;
+  udp.on("message", () => (packets += 1));
+  await new Promise<void>((done) => udp.bind(0, "127.0.0.1", done));
+  PAGES["site.test/"] = html("here");
+  PAGES["site.test/locked"] = (_req, res) => res.writeHead(401, { "WWW-Authenticate": "Basic realm=x", "Content-Type": "text/html" }).end("locked");
+  await start();
+  await call("open", "http://site.test/");
+  await inPage(`(async () => { const c = new RTCPeerConnection({ iceServers: [{ urls: "stun:127.0.0.1:${udp.address().port}" }] }); c.createDataChannel("x"); await c.setLocalDescription(); 
+    new WebTransport("https://127.0.0.1:${udp.address().port}/").ready.catch(() => 0); await new Promise((r) => setTimeout(r, 1500)); return 1 })()`);
+  udp.close();
+  expect(packets).toBe(0);
+  expect(await call("open", "http://site.test/locked")).toMatchObject({ ok: true, value: { status: 401 } });
+  // A real question for a certificate needs one in the Mac's keychain, so Electron's event is stood in for here.
+  const sent = await (app as ElectronApplication).evaluate(({ webContents }) => {
+    const contents = webContents.getAllWebContents().find((c) => c.getURL().startsWith("http"));
+    const seen: unknown[] = [];
+    const event = { preventDefault: () => void seen.push("prevented") };
+    contents?.emit("select-client-certificate", event, "https://x.test", [{ subjectName: "owner" }], (certificate: unknown) => void seen.push(certificate));
+    contents?.emit("select-bluetooth-device", event, [{ deviceId: "1" }], (id: unknown) => void seen.push(id));
+    return seen;
+  });
+  expect(sent).toEqual(["prevented", null, "prevented", ""]);
+  expect(await refusals()).toEqual(expect.arrayContaining(["site-password", "client-certificate"]));
+});
+
+test("an https page goes through sealed, and a site that can't prove itself is not opened", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "studio-browser-tls-"));
+  execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj", "/CN=tls.test", "-keyout", join(dir, "key.pem"), "-out", join(dir, "cert.pem")], { stdio: "ignore" });
+  const tls = createTlsServer({ key: readFileSync(join(dir, "key.pem")), cert: readFileSync(join(dir, "cert.pem")) }, (_req, res) => res.end("x"));
+  rmSync(dir, { recursive: true, force: true });
+  await new Promise<void>((done) => tls.listen(0, "127.0.0.1", done));
+  await start({ hosts: { "tls.test": (tls.address() as AddressInfo).port } });
+  // Only a finished exchange through the proxy can tell the browser that the certificate is bad.
+  expect(await call("open", "https://tls.test/")).toMatchObject({ ok: false, reason: "bad-certificate" });
+  tls.close();
+});
+
+test("closes a page that is too slow, too big or holds too much memory, and says which", async () => {
+  PAGES["site.test/slow"] = () => undefined;
+  PAGES["site.test/stuck"] = html("<script>for (;;);</script>");
+  PAGES["site.test/big"] = (_req, res) => void res.writeHead(200, { "Content-Type": "text/html" }).end("x".repeat(3_000_000));
+  PAGES["site.test/late"] = html("text first<img src='/slow'>");
+  PAGES["site.test/hungry"] = html("<script>window.kept = []; setInterval(() => { if (kept.length < 60) kept.push(new Uint8Array(10_000_000).fill(1)) }, 20)</script>");
+  await start({ limits: { loadMs: 3_000, settleMs: 300, pageBytes: 2_000_000, memoryBytes: 400_000_000 } });
+  for (const [path, reason] of [["slow", "too-slow"], ["stuck", "too-slow"], ["big", "too-big"]] as const) {
+    expect(await call("open", `http://site.test/${path}`), path).toMatchObject({ ok: false, reason });
+    expect(await call("state")).toEqual({ open: false, shown: false });
+  }
+  expect(await call("open", "http://site.test/late")).toMatchObject({ ok: true });
+  expect(await call("open", "http://site.test/hungry")).toMatchObject({ ok: true });
+  await expect.poll(async () => (await events()).at(-1), { timeout: 15_000 }).toMatchObject({ kind: "ended", reason: "too-much-memory" });
+});
+
+test("keeps what sites store in its own profile, apart from Studio's, writes no page anywhere, and can be cleared", async () => {
+  PAGES["site.test/"] = html(`<h1>${MARKER}</h1><script>console.log("${MARKER}"); document.title = "${MARKER}"</script>`, { "Set-Cookie": "kept=yes; Max-Age=86400", "Cache-Control": "max-age=3600" });
+  await start();
+  await call("open", "http://site.test/");
+  expect(JSON.stringify(await call("read"))).toContain(MARKER);
+  await call("open", `http://127.0.0.1/${MARKER}`);
+  await inPage("localStorage.setItem('kept', 'yes')");
+  expect(await (app as ElectronApplication).evaluate(({ session }) => session.defaultSession.cookies.get({}))).toEqual([]);
+  expect(JSON.stringify(await events())).not.toContain(MARKER);
+  await app?.close();
+  expect(output).not.toContain(MARKER);
+  // Neither inside the browser's profile (it has no disk cache) nor beside it.
+  const files = readdirSync(profile, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile());
+  expect(files.some((entry) => entry.parentPath.includes(join("Partitions", "studio-browser")))).toBe(true);
+  expect(files.filter((entry) => readFileSync(join(entry.parentPath, entry.name)).includes(MARKER)).map((entry) => entry.name)).toEqual([]);
+
+  await start();
+  await call("open", "http://site.test/");
+  expect(await inPage("[document.cookie, localStorage.kept]")).toEqual(["kept=yes", "yes"]);
+  await call("clearProfile");
+  PAGES["site.test/"] = html("now without a cookie");
+  await call("open", "http://site.test/");
+  expect(await inPage("[document.cookie, localStorage.kept ?? null]")).toEqual(["", null]);
+});

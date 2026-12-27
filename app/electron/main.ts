@@ -10,6 +10,7 @@ import { BrowserWindow, Menu, app, clipboard, dialog, ipcMain, session, shell, s
 import type { BrowserWindowConstructorOptions, IpcMainInvokeEvent, OpenDialogOptions, WebContents } from "electron";
 import type { ApiRequest, FeedRelayFrame, KernelLogReveal } from "../src/api/contract";
 import { startAppHeartbeat } from "./app-heartbeat";
+import { setUpBrowser } from "./browser";
 import { CHANNELS } from "./channels";
 import { appMenuTemplate, contextMenuTemplate } from "./context-menu";
 import { registerDeepLinks } from "./deeplink";
@@ -246,6 +247,8 @@ async function main(): Promise<void> {
           openExternal: (url) => shell.openExternal(url),
         }),
   );
+  // Studio's own browser (D230). Nothing starts until a page is opened, and nothing in the app opens one yet.
+  const browser = setUpBrowser(process.env, app.isPackaged);
   let window: BrowserWindow | undefined;
   const shows = showsWindow(process.env, app.isPackaged);
 
@@ -295,6 +298,7 @@ async function main(): Promise<void> {
   // D112: the kernel notices if this thread stops answering (a timer here is silent exactly when the app is hung).
   const heartbeat = startAppHeartbeat({ kernel, pid: process.pid, log: (line) => console.warn(`loomwright-studio: ${line}`) });
   app.on("before-quit", () => {
+    browser.stop();
     voice.stop();
     void heartbeat.closing();
   });
