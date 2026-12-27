@@ -594,6 +594,11 @@ Checked with stand-ins for the microphone, macOS and the model. To check then:
 - [ ] Telling a press from a page's own background traffic on a signed-in site. It must be answered before any signed-in site.
 - [ ] A task across a real sleep, a locked screen and an app update.
 - [ ] **The owner's test, not run:** whether Google accepts a sign-in by hand in a separate Chrome that Studio controls. Studio's Chrome is not built unless it does. A refusal is final.
+- [ ] **A page may have been ended too early on Linux, not proven.** In [CI run 52173640383](https://github.com/vikashruhilgit/loomwright-studio/actions/runs/52173640383), attempt 1 (2026-12-27), the test "counts all of a page's data" in `app/e2e/studio-browser.spec.ts` waited 30 s for a script's answer.
+  - Known: Electron never answers a script whose page is ended (tried on purpose). The log suggests that Studio ended the page about 25 s before the test gave up.
+  - Not known: whether the script had run and only its answer was lost, or Studio ended the page before its time. The second would be a fault in Studio's browser.
+  - Tried: 814 rounds of the same moment on a Mac, some slowed down, all answered. Not tried on Linux.
+  - Next time the test fails at once and gives Studio's reason. Any reason but `too-big` points to the second. `too-big` fits both, so it doesn't settle this alone.
 
 ### D238: Studio on Windows (NEEDS VERIFICATION as it is built)
 
