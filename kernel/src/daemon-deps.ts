@@ -24,6 +24,7 @@ import { createResolvingGitHubClient } from "./integrations/github/connector.js"
 import type { KernelDeps } from "./kernel.js";
 import type { SessionTokenMint, SessionTokenMintResult } from "./sessions/github-session-auth.js";
 import type { Store } from "./store/store.js";
+import { words } from "./host/words.js";
 
 /**
  * The short, fixed text of each way a mint can fail: what the refusal's `detail`
@@ -35,8 +36,12 @@ import type { Store } from "./store/store.js";
 const MINT_FAILURE_TEXTS: Readonly<Record<GitHubSessionTokenError, string>> = Object.freeze({
   repo_not_reached: "a repo the playbook names is not one the GitHub App's installation reaches",
   needs_permissions: "the GitHub App's installation does not report every permission a session token needs, at write",
-  no_credentials: "no GitHub App is connected and in use, or its credentials are missing from the Keychain",
-  keychain_failed: "the Keychain could not be read for the GitHub App's credentials",
+  get no_credentials() {
+    return `no GitHub App is connected and in use, or its credentials are missing from the ${words().keyStore}`;
+  },
+  get keychain_failed() {
+    return `the ${words().keyStore} could not be read for the GitHub App's credentials`;
+  },
   bad_key: "the stored GitHub App key could not be used to sign a request",
   unreachable: "GitHub could not be reached, or answered something unreadable",
   rate_limited: "GitHub rate-limited the token request",

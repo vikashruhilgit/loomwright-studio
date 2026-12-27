@@ -6,6 +6,7 @@
 // `[A-Za-z0-9_.@-]` (no colon can reach `security -i`'s command line), and the secret part never holds a `.`, so the
 // value is stored with its one `:` as `.` and read back the other way. Nothing here logs, and no error carries a value.
 import type { KeychainDeleter, KeychainReader, KeychainWriter } from "../../auth/keychain.js";
+import { words } from "../../host/words.js";
 
 export const TELEGRAM_KEYCHAIN_SERVICE = "loomwright-studio-gateway-telegram";
 /** The Keychain item's account label: a fixed constant, never a login or the OS user name. */
@@ -47,7 +48,7 @@ export function storeBotToken(keychain: TelegramKeychain, token: string): void {
   if (value === undefined) throw new RangeError("that is not a BotFather token");
   keychain.deleter.delete(TELEGRAM_KEYCHAIN_SERVICE);
   keychain.writer.add(TELEGRAM_KEYCHAIN_SERVICE, TELEGRAM_KEYCHAIN_ACCOUNT, value);
-  if (readBotToken(keychain) !== token) throw new Error("the Keychain did not keep the token");
+  if (readBotToken(keychain) !== token) throw new Error(`the ${words().keyStore} did not keep the token`);
 }
 
 /** Delete the stored token; `true` when one was deleted. */

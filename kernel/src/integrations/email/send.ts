@@ -40,6 +40,7 @@ import { signInOf } from "../mcp/tools.js";
 import type { IntegrationsPart } from "../types.js";
 import { EmailServiceError, gmailService } from "./gmail.js";
 import type { EmailDraft, EmailSendQuestion, EmailSendReason, EmailService } from "./gmail.js";
+import { words } from "../../host/words.js";
 
 export const EMAIL_SEND_STARTED = "email_send_started";
 
@@ -69,7 +70,7 @@ function notReachedWords({ case: why, http_status: status }: EmailSendReason): s
     case "sign_in_expired":
       return "Studio's sign-in at Google had run out.";
     case "keychain":
-      return "Studio couldn't read its Gmail sign-in from this Mac's Keychain.";
+      return `Studio couldn't read its Gmail sign-in from this ${words().computer}'s ${words().keyStore}.`;
     case "not_connected":
       return "Gmail wasn't connected.";
     case "draft_refused":

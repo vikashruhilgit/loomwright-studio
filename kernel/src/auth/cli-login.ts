@@ -21,6 +21,7 @@
 import { execFileSync } from "node:child_process";
 import { stripCredentialEnv } from "./credential-env.js";
 import type { AuthHealth, AuthProvider, AuthProviderDeps, BaseEnv, ChildEnv } from "./types.js";
+import { words } from "../host/words.js";
 
 export const CLI_LOGIN_PROVIDER_ID = "cli-login";
 
@@ -61,7 +62,9 @@ export function createCliLoginProvider(deps: CliLoginDeps = {}): AuthProvider {
   return {
     id: CLI_LOGIN_PROVIDER_ID,
     // A label only: the CLI's own login, never its account (Studio never reads it).
-    account: "CLI login on this Mac",
+    get account(): string {
+      return `CLI login on this ${words().computer}`;
+    },
     buildEnv(baseEnv: BaseEnv): ChildEnv {
       // Strip, and set nothing: the CLI's stored login is the session's only credential.
       return stripCredentialEnv(baseEnv);

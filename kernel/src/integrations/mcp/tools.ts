@@ -53,6 +53,7 @@ import { planEmailActions } from "./gmail.js";
 import { MCP_KINDS, isUsableMcpStatus, mcpRow, storedToolsOf } from "./rows.js";
 import type { McpKind, McpRow, McpStoredTool } from "./rows.js";
 import { SLACK_WRITE_TOOLS } from "./slack.js";
+import { words } from "../../host/words.js";
 
 /**
  * Per kind, the server tools that always change things (D76): planned as
@@ -242,7 +243,7 @@ export function signInOf(store: Store, kind: McpKind, keychain: () => KeychainRe
   try {
     credential = readMcpCredential(keychain(), kind);
   } catch {
-    throw refusal("keychain_failed", `the ${kind} connector's Keychain item could not be read`);
+    throw refusal("keychain_failed", `the ${kind} connector's ${words().keyStore} item could not be read`);
   }
   if (credential === undefined) throw refusal("connector_missing", `the ${kind} connector has no stored sign-in; connect it again`);
   if (credential.expires_at !== undefined && Date.parse(credential.expires_at) <= now.getTime()) {

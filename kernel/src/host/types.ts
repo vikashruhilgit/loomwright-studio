@@ -6,7 +6,12 @@ import type { HealthDeps } from "../health/sample.js";
 import type { OsSleepRead } from "../loop/system-wake.js";
 import type { DeliveryOutcome, NotifierChoice } from "../notifications/notifier.js";
 
+/** The computer the owner sits at. On Windows the kernel itself runs in a Linux of Studio's own (D238). */
+export type Computer = "mac" | "windows";
+
 export interface Host {
+  /** Names the computer in the kernel's sentences (`words.ts`), and says which rules of that computer hold. */
+  readonly computer: Computer;
   /** Saved keys, by service name. Answers at once, and keeps nothing in a file of Studio's. */
   readonly secrets: KeychainReader & KeychainWriter & KeychainDeleter;
   readonly notices: {

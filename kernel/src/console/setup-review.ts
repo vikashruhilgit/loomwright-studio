@@ -14,6 +14,7 @@ import type { ContributedRouteRequest, ContributedRouteResponse } from "../featu
 import { setupChangeWaits, setupReviewsOf } from "../loomwright/setup-review.js";
 import type { SetupReviews, SetupTarget } from "../loomwright/setup-review.js";
 import type { ConsolePart } from "./types.js";
+import { words } from "../host/words.js";
 
 const UNAVAILABLE: ContributedRouteResponse = { status: 503, body: { error: "cockpit_unavailable", message: "The setup review needs the running kernel." } };
 
@@ -57,7 +58,7 @@ async function readLines(req: ContributedRouteRequest): Promise<ContributedRoute
   if (reviews === undefined) return UNAVAILABLE;
   const body = req.body as Record<string, unknown> | null | undefined;
   const id = typeof body === "object" && body !== null && Object.keys(body).length === 1 ? body.workspace_id : undefined;
-  if (id !== null && !Number.isSafeInteger(id)) return { status: 400, body: { error: "invalid_body", message: "the body is {workspace_id}: a saved project's id, or null for this Mac" } };
+  if (id !== null && !Number.isSafeInteger(id)) return { status: 400, body: { error: "invalid_body", message: `the body is {workspace_id}: a saved project's id, or null for this ${words().computer}` } };
   const target = reviews.targets().find((t) => t.workspace_id === id);
   if (target === undefined) return { status: 404, body: { error: "workspace_unknown", message: "That project isn't saved in Studio." } };
   const read = await reviews.readLines(target);
