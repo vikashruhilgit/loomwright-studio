@@ -91,6 +91,21 @@ The same job's second part. `WORDS` (`app/src/platform/words.ts`) holds the few 
 
 **Tests:** `app/src/platform/words.test.ts`, which also fails a screen that says Keychain, Finder, macOS, System Settings or Mac by hand.
 
+## The window, the tray and links on Windows
+
+Built by job 07 of Studio on Windows ([D238](../decisions/D238.md)). Nothing here changes the Mac: `main.ts` asks `process.platform` once, and the styles hang on a mark only Windows' page has.
+
+- **The window** (`app/electron/window-frame.ts`): Windows draws its own minimise, maximise and close buttons over Studio's title bar. Nothing is see-through, so the sidebar and the window's ground are the theme's own `ground`. The buttons' colour follows the theme while the window is open. The menu is hidden and keeps its keys.
+- **Styles** (`app/src/styles/windows.css`): the solid sidebar, and room at the end of the title bar for Windows' buttons, by the width Windows gives. `main.tsx` sets `data-platform="windows"` there. The font lists in `docs/design/tokens.json` reach Segoe UI and Cascadia Mono; the Mac stops at its own fonts before them.
+- **Contrast themes:** Windows replaces every colour with a few of the owner's. The same file says again what Studio says with a ground alone (chosen, on, a button's shape), and draws every focus ring.
+- **The tray** (`createTray({ windows: true })`): the same glyph, white on a dark taskbar and black on a light one, drawn again when that changes. A click opens Studio, a right click its menu. Windows shows no number beside the picture, so its tip says how many wait.
+- **Closing the window** keeps the app while there is a tray. Without one it quits, or nothing would be left to open or quit it with.
+- **One app at a time.** Windows starts a second Studio for a link. That one hands over what it was started with and ends, and the first opens the page. A first start opens its own link. The link is one argument among others (`linkIn`), and goes through the same closed grammar as on the Mac. The packaged app registers `loomwright-studio://` for its Windows user as it starts, with no administrator.
+- **Notifications** (`app/electron/notices.ts`): `postNotice` posts one with the app's own name, and a press opens `loomwright-studio://notifications/<id>`, so it works when Studio was quit too. Nothing calls it yet. The keeper will, for the kernel (job 11).
+- **No talk yet:** the preload leaves out `talk`, `voice` and `microphone`, so no control for a talk appears, and Settings, Talk says it in one line.
+
+**Tests:** `window-frame.test.ts`, `notices.test.ts`, `deeplink.test.ts`, `tray.test.ts` and `preload.test.ts` in `app/electron/`, and `app/e2e/windows.spec.ts`, which GitHub's Windows machine runs on a pull request (`.github/workflows/windows.yml`). The contrast test in it runs everywhere. A launch on Windows gets its own profile from the harness, because a second Studio on one profile ends.
+
 ## Failures (D240)
 
 Decision: [D240](../decisions/D240.md). Code: `app/src/components/Failure/`.
