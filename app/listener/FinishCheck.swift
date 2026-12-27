@@ -78,7 +78,9 @@ struct FinishCheck {
     round = t.rounders
     guard round.count == 4 + 16 * Self.blocks + 10 else { return nil }
     window = (0..<400).map { Float(0.5 - 0.5 * cos(2 * Double.pi * Double($0) / 400)) }
-    let waves = (0..<201).flatMap { k in (0..<400).map { 2 * Double.pi * Double(k * $0 % 400) / 400 } }
+    // Types are written out here and in `attend`: older compilers give up on these lines without them.
+    var waves: [Double] = []
+    for k in 0..<201 { for n in 0..<400 { waves.append(2 * Double.pi * Double((k * n) % 400) / 400) } }
     cosines = Matrix(rows: 201, cols: 400, v: waves.map { Float(cos($0)) })
     sines = Matrix(rows: 201, cols: 400, v: waves.map { Float(sin($0)) })
     mel = Self.melBands()
@@ -110,9 +112,16 @@ struct FinishCheck {
     let q = r[5](Matrix(rows: q.rows, cols: q.cols, v: vDSP.multiply(scale, q.v))), k = r[6](Matrix(rows: k.rows, cols: k.cols, v: vDSP.multiply(scale, k.v)))
     var out = q
     for h in 0..<Self.heads {
-      func part(_ m: Matrix) -> Matrix { Matrix(rows: m.rows, cols: size, v: (0..<m.rows).flatMap { m.v[($0 * m.cols + h * size)..<($0 * m.cols + (h + 1) * size)] }) }
+      func part(_ m: Matrix) -> Matrix {
+        var v: [Float] = []
+        for i in 0..<m.rows { let from: Int = i * m.cols + h * size; v += m.v[from..<(from + size)] }
+        return Matrix(rows: m.rows, cols: size, v: v)
+      }
       let heard = r[9](r[8](Self.softmax(r[7](part(q).times(part(k), turned: true)))).times(part(v)))
-      for i in 0..<heard.rows { out.v.replaceSubrange((i * q.cols + h * size)..<(i * q.cols + (h + 1) * size), with: heard.v[(i * size)..<((i + 1) * size)]) }
+      for i in 0..<heard.rows {
+        let to: Int = i * q.cols + h * size, from: Int = i * size
+        out.v.replaceSubrange(to..<(to + size), with: heard.v[from..<(from + size)])
+      }
     }
     return out
   }
