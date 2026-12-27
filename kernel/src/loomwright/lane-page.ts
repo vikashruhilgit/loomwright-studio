@@ -195,7 +195,10 @@ export interface LaneDetail {
   readonly put_off: LanePutOff | null;
   /** The owner's Stop on this lane: running now, or why nothing runs it; null otherwise (`ownerStopOf`). */
   readonly owner_stop: LaneOwnerStop | null;
-  /** D222: how much of the recent stretch the Mac slept through, only for a lane at work it slowed (`./slowed.ts`). */
+  /**
+   * D222: how much of the recent stretch the Mac slept through, only for a lane at work it slowed, and not once the
+   * owner's Stop on it is in flight (`./slowed.ts`).
+   */
   readonly slowed: Slowed | null;
   /** D222: how long the Mac was asleep between the lane's start and its end, or now; null when either is unread. */
   readonly asleep: LaneAsleep | null;

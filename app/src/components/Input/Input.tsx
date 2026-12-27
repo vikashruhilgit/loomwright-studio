@@ -107,6 +107,7 @@ export interface TextFieldProps extends FieldTextProps, Omit<ComponentPropsWithR
 export function TextField({
   id: idProp,
   label,
+  labelHidden,
   hint,
   error,
   variant = "text",
@@ -120,7 +121,7 @@ export function TextField({
   const { id, hintId, errorId, describedBy } = useFieldIds({ id: idProp, label, hint, error }, ariaDescribedBy);
   const search = variant === "search";
   return (
-    <FieldFrame id={id} label={label} hint={hint} error={error} hintId={hintId} errorId={errorId} variant={variant}>
+    <FieldFrame id={id} label={label} labelHidden={labelHidden} hint={hint} error={error} hintId={hintId} errorId={errorId} variant={variant}>
       {search ? (
         <span className="field-icon" aria-hidden="true">
           {icon ?? <SearchGlyph />}

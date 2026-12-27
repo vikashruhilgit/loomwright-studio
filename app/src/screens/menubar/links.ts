@@ -16,11 +16,14 @@
 // - `kernel:away` (the away setting's one ask, D51) -> `#/settings`, where
 //   its pause time and Keep running are. Agents can post only `agent:<name>`
 //   sources, so an agent cannot forge it.
+// - `kernel:power` (D222): the run it is about, on its Lanes or Runs page, when the source names one
+//   (`kernel:power:lanes:<workspace>:<run id>`); else System health.
 // - any other `kernel:<reason>` -> the app opens where it is, no toast.
 // - a 404, a failed read, or any other shape -> one toast, nothing else.
 //
 // Plain functions: no component, no DOM access.
 import type { ApiResult } from "../../api/contract";
+import { automateRunLink, lanesLink } from "../loomwright/route";
 import { threadHash } from "../chat/model";
 
 /** The kernel's source for an approval's notification (`recordNotification` in `kernel/src/approvals/store.ts`). */
@@ -34,6 +37,9 @@ export const AWAY_SOURCE = "kernel:away";
 
 /** Where the away ask opens: Settings, which holds the away control (its pause time and Keep running). */
 export const AWAY_HASH = "#/settings";
+
+/** The kernel's source for a power alert (`POWER_SOURCE` in `kernel/src/health/power-watch.ts`), and the run it names. */
+const POWER_ALERT = /^kernel:power(?::(lanes|runs):([1-9][0-9]{0,15}):([A-Za-z0-9][A-Za-z0-9._-]{0,119}))?$/;
 
 const TRIGGER_SOURCE = /^trigger:[1-9][0-9]{0,15}$/;
 const AGENT_PREFIX = "agent:";
@@ -85,6 +91,12 @@ export function linkTarget(result: ApiResult<unknown> | undefined): LinkTarget {
   }
   if (TRIGGER_SOURCE.test(source)) return { kind: "open", hash: "#/chat" };
   if (source === AWAY_SOURCE) return { kind: "open", hash: AWAY_HASH };
+  const power = POWER_ALERT.exec(source);
+  if (power !== null) {
+    const [, page, workspace, run] = power;
+    if (run === undefined) return { kind: "open", hash: "#/health" };
+    return { kind: "open", hash: (page === "lanes" ? lanesLink : automateRunLink)(Number(workspace), run) };
+  }
   if (source.startsWith(KERNEL_PREFIX) && source.length > KERNEL_PREFIX.length) return STAY;
   return NOTHING;
 }

@@ -3,7 +3,7 @@
 // only the sub-file it owns: item 02 `events.ts`, item 03 `output.ts`, item
 // 04 `control.ts`, item 05 `pause.ts`, item 06 `threads.ts`, phase 8
 // item 18c `workspaces.ts`, D51's `away.ts` and lc-1's `loomwright.ts`. Every
-// part is empty until its item fills it in. Today all eight parts are filled: events (the `GET /events` route), output
+// part is empty until its item fills it in. Today every part is filled: events (the `GET /events` route), output
 // (the `GET /sessions` and `GET /sessions/:id/output` routes and the
 // `studio sessions` subcommand), control (the `POST /sessions/:id/stop` and
 // `POST /sessions/:id/kill` routes), pause (the `POST /pause` and
@@ -20,9 +20,11 @@
 // Hold/Release: `GET /health`, `GET /health/summary`, `POST /health/kill`,
 // `GET /health/storage`, `POST /health/hold`, and its one due work, which
 // settles approved kill cards) and app-watch (D112's `POST /app/heartbeat`
-// and its one due work, which notices an app that stopped answering),
+// and its one due work, which notices an app that stopped answering) and
+// power (D222's `GET /power`, `PUT /power/alerts` and its one due work, the
+// warnings to plug in the Mac),
 // so the contribution is its name, those routes, those subcommands and those
-// four due works: no tools or handlers (the app's live feed
+// due works: no tools or handlers (the app's live feed
 // socket is
 // `handleEventFeed` in `../api/feed.ts`, and the session manager's output
 // observer is `recordSessionOutput` in `./output.ts`, which keeps each
@@ -45,6 +47,7 @@ import { healthPart } from "./health.js";
 import { loomwrightPart } from "./loomwright.js";
 import { outputPart } from "./output.js";
 import { pausePart } from "./pause.js";
+import { powerPart } from "./power.js";
 import { requirementsPart } from "./requirements.js";
 import { threadsPart } from "./threads.js";
 import type { ConsolePart } from "./types.js";
@@ -55,7 +58,7 @@ import { workspacesPart } from "./workspaces.js";
 export const CONSOLE_NAME = "console";
 
 /** Every part, in merge order: tools, routes, subcommands and due work keep this order. */
-export const CONSOLE_PARTS: readonly ConsolePart[] = Object.freeze([eventsPart, outputPart, controlPart, pausePart, threadsPart, workspacesPart, awayPart, loomwrightPart, usagePart, healthPart, diskPart, appWatchPart, requirementsPart]);
+export const CONSOLE_PARTS: readonly ConsolePart[] = Object.freeze([eventsPart, outputPart, controlPart, pausePart, threadsPart, workspacesPart, awayPart, loomwrightPart, usagePart, healthPart, diskPart, appWatchPart, requirementsPart, powerPart]);
 
 /** The parts joined: tools, routes, subcommands and due work in part order, and the handlers. */
 export interface MergedConsoleParts {

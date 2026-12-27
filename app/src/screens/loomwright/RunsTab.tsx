@@ -42,6 +42,7 @@ import "../tasks/tasks.css";
 import "./runs.css";
 import { Loading, SkeletonLines } from "../../components/Loader/Loader";
 import { navigation, useKept } from "../../shell/navigation";
+import { PowerStrip } from "../power/PowerStrip";
 
 const RUNS_ROUTE = "GET /loomwright/workspaces/:id/automate-runs";
 /** What Start does in this mode, in a few words; the whole sentence is behind the line that shows it. */
@@ -226,6 +227,7 @@ export function RunsTab({ api, workspace, data, args, pollMs, query = "" }: TabP
   const liveSection = shownCards.length > 0 || (shows("running") && (liveIds.length > 0 || sessions.length > 0 || live.problem !== null)) || (head !== undefined && !searching && filter !== "ready" && filter !== "blocked" && filter !== "done");
   return (
     <div className="lw-runs" data-testid="loomwright-runs" aria-busy={settling || undefined}>
+      <PowerStrip api={api} />
       {head === undefined ? null : (
         <div className="tasks-chips" role="group" aria-label="Filter runs" data-testid="loomwright-runs-filter">
           {RUN_FILTERS.map((f) => (
