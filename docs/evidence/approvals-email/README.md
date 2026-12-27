@@ -7,7 +7,7 @@ The built app against the fixture kernel (D220), light and dark, at 1180 px (`wi
 | `send` | The whole email and its two answers; no "Always" |
 | `changed` | The draft was changed after the last card: asked again, with the new text |
 | `gmail-asks` | Gmail's own question, on a second card |
-| `unknown` | The connection dropped while sending |
+| `unknown` | Nobody can tell how the send ended; here because the connection dropped |
 | `sending`, `sent` | After the yes |
 | `not-sent` | After the no |
 

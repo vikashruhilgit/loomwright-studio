@@ -76,7 +76,9 @@ describe("on the Approvals screen", () => {
   it.each([
     [{ note: "changed" }, "Send this email?", "The draft was changed in Gmail", ["Send", "Don't send"]],
     [{ stage: "service", question: QUESTION }, "Gmail asks you too", "wants to send an email to maya@example.org and accounts@example.org.", ["Allow once", "Deny"]],
-    [{ stage: "unknown" }, "Studio can't tell if this was sent", "Studio won't send it again unless you say so.", ["It was sent", "It wasn't. Ask me again"]],
+    [{ stage: "unknown", unknown_why: "dropped" }, "Studio can't tell if this was sent", "The connection dropped while sending.", ["It was sent"]],
+    [{ stage: "unknown", unknown_why: "answer" }, "Studio can't tell if this was sent", "Gmail's answer didn't say whether it was sent.", ["It was sent"]],
+    [{ stage: "unknown" }, "Studio can't tell if this was sent", "Studio didn't get a clear answer from Gmail. Look in your Gmail Sent folder. Studio won't send it again unless you say so.", ["It was sent", "It wasn't. Ask me again"]],
   ])("%j", async (payload, title, words, labels) => {
     const { opened } = mount(emailApproval(1, payload));
     expect((await screen.findByTestId("email-card")).textContent).toContain(words);

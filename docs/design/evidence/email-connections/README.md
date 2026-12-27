@@ -16,6 +16,7 @@
 
 10. **The setup must read as steps, not choices.** The owner, on the approved drawing: it was not clear whether making a key at Google, typing the client ID and secret, and "Allow Studio" were three ways or three steps. Build the row's setup as numbered steps done once, in order, with one clear action at a time, and one line on why Studio needs its own key when other apps don't. Built so (D218).
 11. **Reconnecting from a row that reads disconnected but keeps its mailbox** (the Keychain lost the sign-in) can answer `account_changed`. The row then needs its own way to switch: Disconnect works on such a row, and clears the ticks. Built (D218).
+12. **The first real send never reached Gmail's send tool (2026-12-28).** Google's page for custom clients lists the headers without `Mcp-Method` and `Mcp-Name`, but the [protocol it names](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http) requires both on a tool call. Studio left them out. Asked with no sign-in and a read-only tool's name, Google's server answers such a call with HTTP 400 and `{"error": {"code": -32020, "message": "Header mismatch"}}`, in 0.4 to 1.3 seconds; with both headers the same call gets as far as the sign-in check (HTTP 401). Studio read `-32020` as an unknown end, and its stand-in server didn't check the headers. Both are fixed. The owner's send ended after 473 ms as `unknown`, which fits; its answer wasn't recorded, so that it was this one is a conclusion, not a reading.
 
 ## Checked
 
