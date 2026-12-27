@@ -113,16 +113,25 @@ function glyphImage(state: GlyphState): NativeImage {
 const WINDOWS_SCALES = [1, 1.25, 1.5, 2, 3] as const;
 const WINDOWS_POINTS = 16;
 
-/** The same still frame in white for a dark taskbar and black for a light one. */
+/** The glyph's thin lines fade when drawn this small. */
+const WINDOWS_STRENGTH = 1.5;
+
+/**
+ * The same still frame in white for a dark taskbar and black for a light one. Windows multiplies a tray picture's colour
+ * by its alpha itself, so the white is whole here: already multiplied, as Electron's bitmaps are, it comes out grey.
+ */
 function windowsGlyphImage(state: GlyphState, dark: boolean): NativeImage {
   const { buffer, size } = glyphBitmap(state, 0, true);
-  // Premultiplied: white's colours are its alpha.
-  if (dark) for (let i = 0; i < buffer.length; i += 4) buffer.fill(buffer[i + 3] ?? 0, i, i + 3);
   const drawn = nativeImage.createFromBitmap(buffer, { width: size, height: size });
   const image = nativeImage.createEmpty();
   for (const scaleFactor of WINDOWS_SCALES) {
     const side = Math.round(WINDOWS_POINTS * scaleFactor);
-    image.addRepresentation({ scaleFactor, width: side, height: side, buffer: drawn.resize({ width: side, height: side, quality: "best" }).toBitmap() });
+    const pixels = drawn.resize({ width: side, height: side, quality: "best" }).toBitmap();
+    for (let i = 0; i < pixels.length; i += 4) {
+      pixels.fill(dark ? 255 : 0, i, i + 3);
+      pixels[i + 3] = Math.min(255, Math.round((pixels[i + 3] ?? 0) * WINDOWS_STRENGTH));
+    }
+    image.addRepresentation({ scaleFactor, width: side, height: side, buffer: pixels });
   }
   return image;
 }

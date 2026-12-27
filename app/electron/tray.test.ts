@@ -62,10 +62,10 @@ vi.mock("electron", () => {
     nativeImage: {
       createFromBitmap: (buffer: Buffer, options: unknown) => {
         const image = { buffer, options, template: false, setTemplateImage: (on: boolean) => void (image.template = on) };
-        return Object.assign(image, { resize: (size: { width: number }) => ({ toBitmap: () => ({ buffer, side: size.width }) }) });
+        return Object.assign(image, { resize: (size: { width: number }) => ({ toBitmap: () => Buffer.alloc(size.width ** 2 * 4, Buffer.from([0, 0, 0, 100])) }) });
       },
       createEmpty: () => {
-        const sizes: { scaleFactor: number; width: number; buffer: { buffer: Buffer; side: number } }[] = [];
+        const sizes: { scaleFactor: number; width: number; buffer: Buffer }[] = [];
         return { sizes, addRepresentation: (one: (typeof sizes)[number]) => void sizes.push(one) };
       },
     },
@@ -753,27 +753,20 @@ describe("the feed", () => {
 
 describe("the tray on Windows", () => {
   interface Drawn {
-    readonly sizes: readonly { scaleFactor: number; width: number; buffer: { buffer: Buffer; side: number } }[];
+    readonly sizes: readonly { scaleFactor: number; width: number; buffer: Buffer }[];
   }
-  /** The colour of the picture's strongest point, out of its alpha: 0 black, 1 white. */
-  const ink = (image: unknown): number => {
-    const bitmap = (image as Drawn).sizes[0]?.buffer.buffer ?? Buffer.alloc(0);
-    let at = 0;
-    for (let i = 0; i < bitmap.length; i += 4) if ((bitmap[i + 3] ?? 0) > (bitmap[at + 3] ?? 0)) at = i;
-    return (bitmap[at] ?? Number.NaN) / (bitmap[at + 3] ?? Number.NaN);
-  };
-
   it("draws the picture in white on a dark taskbar and black on a light one, at every size Windows asks for", async () => {
     electron.theme.shouldUseDarkColorsForSystemIntegratedUI = true;
     const { kernel } = fakeKernel();
     const stop = createTray({ kernel, showWindow, windows: true });
     await settle();
     expect(electron.trays).toHaveLength(1);
-    expect((electron.trays[0]?.image as Drawn).sizes.map((one) => [one.scaleFactor, one.width, one.buffer.side])).toEqual([[1, 16, 16], [1.25, 20, 20], [1.5, 24, 24], [2, 32, 32], [3, 48, 48]]);
-    expect(ink(electron.trays[0]?.image)).toBe(1);
+    expect((electron.trays[0]?.image as Drawn).sizes.map((one) => [one.scaleFactor, one.width, one.buffer.length / one.width / 4])).toEqual([[1, 16, 16], [1.25, 20, 20], [1.5, 24, 24], [2, 32, 32], [3, 48, 48]]);
+    // The white is whole, and stronger than the Mac's.
+    expect([...((electron.trays[0]?.image as Drawn).sizes[0]?.buffer.subarray(0, 4) ?? [])]).toEqual([255, 255, 255, 150]);
     electron.theme.shouldUseDarkColorsForSystemIntegratedUI = false;
     for (const listener of electron.theme.listeners) listener();
-    expect(ink(electron.trays[0]?.image)).toBe(0);
+    expect([...((electron.trays[0]?.image as Drawn).sizes[0]?.buffer.subarray(0, 4) ?? [])]).toEqual([0, 0, 0, 150]);
     stop();
     expect(electron.theme.listeners.size).toBe(0);
   });
