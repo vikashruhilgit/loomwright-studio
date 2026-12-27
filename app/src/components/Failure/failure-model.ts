@@ -14,6 +14,8 @@ export interface FailureReport {
   /** Studio's own words for the step that failed ("Approve a card"): letters and spaces only, never a name or an id. */
   readonly action: string;
   readonly happened: "no" | "unknown";
+  /** What became of it, for a step that was half done: said in place of `happened`'s words. Studio's own words, shown only. */
+  readonly result?: string;
   /** When, as ISO time. */
   readonly at: string;
   /** What went wrong, as a code (`timeout`, `approval_not_pending`). */
@@ -21,7 +23,7 @@ export interface FailureReport {
   readonly status?: number;
   /** The route's declared pattern, never a filled one. */
   readonly request?: string;
-  /** More about it, one line each: codes and field names. */
+  /** More about it, one line each: codes, field names, or words made safe (`safeWords`). Shown only, never recorded. */
   readonly more?: readonly (readonly [label: string, value: string])[];
   /** What the kernel answered, made safe (`safeWords`). Shown here only: never recorded. */
   readonly said?: string;
@@ -112,7 +114,7 @@ export function reportLines(report: FailureReport): readonly (readonly [label: s
   return [
     ["Step", report.action],
     ["When", dateTimeText(new Date(report.at), { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" })],
-    ["Result", happenedWords(report.happened)],
+    ["Result", report.result ?? happenedWords(report.happened)],
     ["Error", report.status === undefined ? report.code : `${report.code} (status ${report.status})`],
     ...(report.request === undefined ? [] : [["Request", report.request] as const]),
     ...(report.more ?? []),

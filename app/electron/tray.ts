@@ -29,6 +29,7 @@ import type { ApiResult, FeedRelayFrame, StatusBody } from "../src/api/contract"
 import { MENUBAR_DOTS, MENUBAR_WORDS, TRAY_SEAM_ENV, TRAY_SEAM_GLOBAL, menubarState } from "../src/screens/menubar/state";
 import type { MenubarDotState, TrayItemId, TrayModel, TrayModelItem, TrayModelState, TraySeam } from "../src/screens/menubar/state";
 import type { FeedHandle, KernelConnection } from "./kernel-connection";
+import { NOT_ALL_STOPPED, notStoppedFailure } from "../src/screens/menubar/not-stopped";
 import { createFailureLog } from "../src/components/Failure/failure-log";
 import { type Failure, failureOf, reportText } from "../src/components/Failure/failure-model";
 import { GLYPH_SCALE, glyphBitmap } from "./tray-glyph";
@@ -356,13 +357,19 @@ export function createTray(deps: TrayDeps): () => void {
       failures.keep(failure.report);
       // Not awaited: the menu goes on working while the box is open.
       void tell(failure);
+    } else if (path === "/stop-all") {
+      const left = notStoppedFailure(result.body);
+      if (left !== undefined) {
+        failures.keep(left.report);
+        void tell(left, NOT_ALL_STOPPED);
+      }
     }
     await refresh();
   };
 
   /** Says what failed, in a box of its own: the tray has no other place, and a kill switch that didn't work must be seen. */
-  const tell = async ({ text, report }: Failure): Promise<void> => {
-    const message = report.happened === "no" ? `${report.action} didn't go through.` : `${report.action} may not have gone through.`;
+  const tell = async ({ text, report }: Failure, title?: string): Promise<void> => {
+    const message = title !== undefined ? title : report.happened === "no" ? `${report.action} didn't go through.` : `${report.action} may not have gone through.`;
     try {
       const { response } = await dialog.showMessageBox({ type: "warning", message, detail: text, buttons: [...FAILURE_BUTTONS], defaultId: 0, cancelId: 0, noLink: true });
       if (response !== FAILURE_SHOW) return;

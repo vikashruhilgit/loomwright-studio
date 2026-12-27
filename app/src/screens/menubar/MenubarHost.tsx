@@ -31,12 +31,13 @@ import { commandRegistry } from "../../commands/registry";
 import type { Command, CommandRegistry } from "../../commands/registry";
 import { Dialog } from "../../components/Dialog/Dialog";
 import type { Failure } from "../../components/Failure/failure-model";
-import { failed } from "../../components/Failure/failure-log";
+import { failed, keepFailure } from "../../components/Failure/failure-log";
 import { ToastStack } from "../../components/Toast/Toast";
 import type { ToastItem } from "../../components/Toast/Toast";
 import { liveStoreFor, useResource } from "../../store/react";
 import { printable } from "../approvals/printable";
 import { LINK_NOTHING_TITLE, linkTarget } from "./links";
+import { NOT_ALL_STOPPED, NOT_ALL_WAS_STOPPED, notStoppedFailure } from "./not-stopped";
 import { INVALID_LINK_ROUTE, notificationRoute, parseNavigateRoute } from "./state";
 import type { NavigateRoute } from "./state";
 
@@ -150,7 +151,7 @@ export interface MenubarActionsSnapshot {
    * goes through or a `GET /status` answer shows its goal reached. The toast closes
    * on its own; this does not, so a kill switch that did not engage stays said.
    */
-  readonly lastFailure: ({ readonly action: KernelAction } & Failure) | undefined;
+  readonly lastFailure: ({ readonly action: KernelAction; /** The kill switch is on but left something running: stands until it is released. */ readonly left?: true } & Failure) | undefined;
 }
 
 /** Whether `status` already shows what `action` asked for (so its earlier failure no longer applies). */
@@ -198,6 +199,10 @@ export function createMenubarActions(): MenubarActions {
   let snapshot: MenubarActionsSnapshot = { busy: new Set(), confirmingKill: false, toasts: [], lastFailure: undefined };
   const listeners = new Set<() => void>();
   let toastId = 0;
+  /** The kill switch as the last status read had it. */
+  let engaged = false;
+  /** How often the switch was released: a stop's answer may take minutes, and the owner may release it before that. */
+  let releases = 0;
   const set = (next: Partial<MenubarActionsSnapshot>): void => {
     snapshot = { ...snapshot, ...next };
     for (const listener of [...listeners]) listener();
@@ -234,8 +239,12 @@ export function createMenubarActions(): MenubarActions {
       if (snapshot.toasts.some((t) => t.id === id)) set({ toasts: snapshot.toasts.filter((t) => t.id !== id) });
     },
     observeStatus(status) {
+      if (status === undefined) return;
+      const released = engaged && !status.kill_switch.engaged;
+      engaged = status.kill_switch.engaged;
+      if (released) releases += 1;
       const last = snapshot.lastFailure;
-      if (last !== undefined && status !== undefined && actionReached(status, last.action)) set({ lastFailure: undefined });
+      if (last !== undefined && (last.left === true ? released : actionReached(status, last.action))) set({ lastFailure: undefined });
     },
   };
 
@@ -243,17 +252,25 @@ export function createMenubarActions(): MenubarActions {
   async function send(api: StudioBridge, action: KernelAction): Promise<void> {
     if (snapshot.busy.has(action)) return;
     set({ busy: new Set(snapshot.busy).add(action) });
+    const releasesBefore = releases;
     const result = await request(api, { method: "POST", path: ACTION_PATHS[action] });
     const busy = new Set(snapshot.busy);
     busy.delete(action);
     set({ busy });
+    if (action === "resume" && result?.ok === true) releases += 1;
+    let left: Failure | undefined;
     if (result?.ok !== true) {
       const { text, report } = failed(result, { action: ACTION_NAMES[action], request: `POST ${ACTION_PATHS[action]}`, undone: "nothing changed", check: "The status here shows where it stands once the kernel answers." });
       // Nobody can tell whether an unanswered one went through, so nothing here says it didn't.
       const title = report.happened === "no" ? `${ACTION_NAMES[action]} didn't go through.` : `${ACTION_NAMES[action]} may not have gone through.`;
       set({ lastFailure: { action, text: `${title} ${text}`, report } });
       actions.toast({ status: { state: "failed", label: report.happened === "no" ? "not done" : "not known" }, title, body: text, report });
-    } else if (snapshot.lastFailure?.action === action) {
+    } else if (action === "kill-switch" && (left = notStoppedFailure(result.body)) !== undefined) {
+      keepFailure(left.report);
+      const stillOn = releases === releasesBefore;
+      if (stillOn) set({ lastFailure: { action, left: true, text: `${NOT_ALL_STOPPED} ${left.text}`, report: left.report } });
+      actions.toast({ status: { state: "failed", label: "not all stopped" }, title: stillOn ? NOT_ALL_STOPPED : NOT_ALL_WAS_STOPPED, body: left.text, report: left.report });
+    } else if (snapshot.lastFailure?.action === action || (action === "resume" && snapshot.lastFailure?.left === true)) {
       // Only this action's own failure: another action's (a refused kill switch while Pause goes through) still
       // stands, and an older answer landing late must not clear a newer failure. Every other clear is a status read's.
       set({ lastFailure: undefined });

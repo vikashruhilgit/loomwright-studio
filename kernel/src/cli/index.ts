@@ -336,9 +336,11 @@ const ALREADY_ENDED: ReadonlySet<string> = new Set(["completed", "interrupted", 
  * confirmed gone is `stop_failed`, never `failed:auth`. Anything else
  * (`failed` without the field, e.g. `kill_incomplete`, `stop_failed`,
  * `orphaned`, or a status this CLI does not know) is "not confirmed stopped"
- * and makes `confirmed` false, so the command exits non-zero.
+ * and makes `confirmed` false, so the command exits non-zero. `lanes` is the
+ * answer's own field (`stopAllLanes`): a lane that is not stopped, or a run
+ * whose lanes were not all reached, is not confirmed either (D240).
  */
-export function summarizeStopAll(sessions: unknown): { readonly text: string; readonly confirmed: boolean } {
+export function summarizeStopAll(sessions: unknown, lanes?: unknown): { readonly text: string; readonly confirmed: boolean } {
   type Outcome = { id?: unknown; status?: unknown; ended_on_its_own?: unknown };
   const outcomes = (Array.isArray(sessions) ? sessions : []) as readonly Outcome[];
   const label = (o: Outcome): string => `#${String(o.id ?? "?")} ${String(o.status ?? "unknown")}`;
@@ -353,7 +355,20 @@ export function summarizeStopAll(sessions: unknown): { readonly text: string; re
   if (unconfirmed.length > 0) {
     parts.push(`${unconfirmed.length} not confirmed stopped (${unconfirmed.map(label).join(", ")}), see studio status`);
   }
-  return { text: parts.join("; "), confirmed: unconfirmed.length === 0 };
+  const left = lanesLeft(lanes);
+  if (left.length > 0) parts.push(`lanes not confirmed stopped: ${left.join(", ")}`);
+  return { text: parts.join("; "), confirmed: unconfirmed.length === 0 && left.length === 0 };
+}
+
+/** The lanes `/stop-all`'s answer does not confirm as stopped, by name. */
+function lanesLeft(lanes: unknown): string[] {
+  if (lanes === undefined || lanes === null) return [];
+  if (!Array.isArray(lanes)) return ["all (they could not be read)"];
+  return (lanes as readonly { parent_run_id?: unknown; lanes?: unknown; error?: unknown }[]).flatMap((run) => {
+    const id = shown(String(run.parent_run_id ?? "?"));
+    const left = (Array.isArray(run.lanes) ? (run.lanes as readonly { lane?: unknown; outcome?: unknown }[]) : []).filter((l) => !["removed", "stopped", "not_running"].includes(String(l.outcome)));
+    return [...left.map((l) => `${shown(String(l.lane ?? "?"))} of ${id} (${shown(String(l.outcome ?? "unknown"))})`), ...(run.error === undefined ? [] : [`the rest of ${id}`])];
+  });
 }
 
 /** A short human summary of `/status`. */
@@ -663,7 +678,7 @@ export async function runCli(argv: readonly string[], deps: CliDeps = {}): Promi
     if (command.kind === "status") {
       stdout.write(command.json ? `${JSON.stringify(body, null, 2)}\n` : formatStatus(body as StatusBody));
     } else if (command.kind === "stop-all") {
-      const summary = summarizeStopAll((body as { sessions?: unknown }).sessions);
+      const summary = summarizeStopAll((body as { sessions?: unknown }).sessions, (body as { lanes?: unknown }).lanes);
       stdout.write(`kill switch engaged: ${summary.text}; the event loop is halted until studio resume\n`);
       return summary.confirmed ? 0 : 1;
     } else if (command.kind === "abandon") {

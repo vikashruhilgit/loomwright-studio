@@ -10,7 +10,10 @@
 // per bridge (`./lastKnown.ts`) so a screen that mounts again while the kernel is down starts from it.
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { AppPreferences, AppPreferencesPatch, AwayResponse, SettingsResponse, StudioBridge } from "../../api/contract";
+import type { Failure } from "../../components/Failure/failure-model";
+import { keepFailure } from "../../components/Failure/failure-log";
 import { NO_ANSWER_TEXT, NOT_READ, type Read, type Reply, nextRead, replyOf } from "../schedules/model";
+import { type PrefKey, prefFailure } from "./prefs-failure";
 import { getLastView, setLastView } from "./lastKnown";
 import { type SettingsView, viewReply } from "./model";
 
@@ -97,22 +100,21 @@ export function useAwayRead(api: StudioBridge, offline: boolean): { readonly lat
   return { latest, refetch };
 }
 
-/** The app's preferences one control changes. */
-export type PrefKey = "login" | "notifications" | "theme";
-
 export interface Preferences {
   /** The bridge has a `prefs` member at all (a bridge without one cannot read or change them). */
   readonly available: boolean;
   /** What the main process last reported; `undefined` until it answered. */
   readonly prefs: AppPreferences | undefined;
-  /** A call to the main process failed (no answer). */
+  /** The read of the preferences failed (no answer). */
   readonly failed: boolean;
   /** The last launch-at-login change was asked and the OS read-back says it did not take. */
   readonly loginRefused: boolean;
+  /** Each control's last change that didn't stick; gone once a change of it is saved. */
+  readonly failures: Readonly<Partial<Record<PrefKey, Failure>>>;
   /** The controls whose change is in flight. */
   readonly busy: ReadonlySet<PrefKey>;
-  /** Apply `patch` for `key`; one change per control at a time. The answer is the state read back from the main process. */
-  readonly change: (key: PrefKey, patch: AppPreferencesPatch) => Promise<void>;
+  /** Apply `patch` for `key`; one change per control at a time. The state is read back from the main process; answers what went wrong, already kept. */
+  readonly change: (key: PrefKey, patch: AppPreferencesPatch) => Promise<Failure | undefined>;
   /** Reveal the main process's own data folder in Finder; `false` when it could not be opened. Sends no path. */
   readonly reveal: () => Promise<boolean>;
 }
@@ -122,6 +124,7 @@ export function usePreferences(api: StudioBridge): Preferences {
   const [prefs, setPrefs] = useState<AppPreferences | undefined>(undefined);
   const [failed, setFailed] = useState(false);
   const [loginRefused, setLoginRefused] = useState(false);
+  const [failures, setFailures] = useState<Preferences["failures"]>({});
   const [busy, setBusy] = useState<ReadonlySet<PrefKey>>(new Set());
   const inFlight = useRef(new Set<PrefKey>());
   const waitingTheme = useRef<AppPreferencesPatch | undefined>(undefined);
@@ -143,15 +146,17 @@ export function usePreferences(api: StudioBridge): Preferences {
   }, [bridge]);
 
   const change = useCallback(
-    async (key: PrefKey, patch: AppPreferencesPatch): Promise<void> => {
-      if (bridge === undefined) return;
+    async (key: PrefKey, patch: AppPreferencesPatch): Promise<Failure | undefined> => {
+      if (bridge === undefined) return undefined;
       if (inFlight.current.has(key)) {
         // A switch pressed twice would send the same value again. A theme is a new choice: the last one goes next.
         if (key === "theme") waitingTheme.current = patch;
-        return;
+        return undefined;
       }
       inFlight.current.add(key);
       setBusy(new Set(inFlight.current));
+      let answer: AppPreferences | undefined;
+      let refused = false;
       try {
         let next = await bridge.set(patch);
         while (key === "theme" && waitingTheme.current !== undefined) {
@@ -163,14 +168,20 @@ export function usePreferences(api: StudioBridge): Preferences {
         }
         setPrefs(next);
         setFailed(false);
-        if (patch.launchAtLogin !== undefined) setLoginRefused(next.launchAtLogin.enabled !== patch.launchAtLogin);
+        answer = next;
+        refused = patch.launchAtLogin !== undefined && next.launchAtLogin.enabled !== patch.launchAtLogin;
       } catch {
-        setFailed(true);
+        // No answer: `prefFailure` says that nobody knows.
       } finally {
         if (key === "theme") waitingTheme.current = undefined;
         inFlight.current.delete(key);
         setBusy(new Set(inFlight.current));
       }
+      if (key === "login") setLoginRefused(refused);
+      const failure = prefFailure(key, answer, refused);
+      if (failure !== undefined) keepFailure(failure.report);
+      setFailures((prev) => ({ ...prev, [key]: failure }));
+      return failure;
     },
     [bridge],
   );
@@ -183,5 +194,5 @@ export function usePreferences(api: StudioBridge): Preferences {
     }
   }, [bridge]);
 
-  return { available: bridge !== undefined, prefs, failed, loginRefused, busy, change, reveal };
+  return { available: bridge !== undefined, prefs, failed, loginRefused, failures, busy, change, reveal };
 }

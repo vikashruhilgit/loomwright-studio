@@ -164,8 +164,16 @@ describe("the preferences file", () => {
     electron.userData = join(parent, "blocker");
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const prefs = createPreferences({ env: {}, isPackaged: false, dataDir: DATA_DIR });
-    await expect(prefs.set({ theme: "dark" })).resolves.toMatchObject({ theme: "dark" });
+    await expect(prefs.set({ theme: "dark" })).resolves.toMatchObject({ theme: "dark", unsaved: expect.stringMatching(/^E[A-Z]+$/) });
     expect(electron.themeSource).toBe("dark");
+    // The answer says so once; a later read does not repeat it, and a login change is none of it.
+    expect(await prefs.get()).not.toHaveProperty("unsaved");
+    expect(await prefs.set({ launchAtLogin: true })).not.toHaveProperty("unsaved");
+    // The same choice again is written again, and is saved once it can be.
+    await expect(prefs.set({ theme: "dark" })).resolves.toHaveProperty("unsaved");
+    rmSync(join(parent, "blocker"));
+    expect(await prefs.set({ theme: "dark" })).not.toHaveProperty("unsaved");
+    expect(read(join(parent, "blocker"), PREFS_FILENAME)).toEqual({ notifications: true, theme: "dark" });
     expect(warn).toHaveBeenCalledWith("loomwright-studio: could not save preferences");
     expect(warn.mock.calls.flat().join(" ")).not.toContain(parent);
   });

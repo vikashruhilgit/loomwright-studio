@@ -579,6 +579,13 @@ export type StopAllOutcome =
 export interface StopAllResponse {
   readonly engaged: true;
   readonly sessions: readonly StopAllOutcome[];
+  /**
+   * What became of each parallel run's lanes, or why no run's lanes were reached. The switch is on either way: what may
+   * still run is read with `notStopped` (`../screens/menubar/not-stopped.ts`).
+   */
+  readonly lanes?:
+    | readonly { readonly parent_run_id: string; readonly lanes: readonly { readonly lane: string; readonly outcome: "removed" | "stopped" | "term_sent" | "not_running" | "failed"; readonly detail: string }[]; readonly error?: string }[]
+    | { readonly error: string };
 }
 
 /** `POST /resume`: releases the kill switch (and, after item 05, a pause). */
@@ -5339,6 +5346,11 @@ export interface AppPreferences {
   /** The app's own notifications preference (kept in the app's `prefs.json`; the kernel's notifier does not read it). */
   readonly notifications: boolean;
   readonly theme: ThemePreference;
+  /**
+   * Only in `set`'s answer, when the change could not be written to disk: it holds until the app quits (D240). The
+   * system's own code for why (`ENOSPC`), or `unknown`; never a path.
+   */
+  readonly unsaved?: string;
 }
 
 /** What `prefs.set` accepts: known keys with valid values only. Anything else is refused whole and the state comes back unchanged. */

@@ -747,6 +747,14 @@ describe("studio service (item 09, AC1; H07)", () => {
 });
 
 describe("studio stop --all: sessions that ended on their own (H04, AC5)", () => {
+  it("names the lanes that are not confirmed stopped, and then is not confirmed (D240)", () => {
+    const gone = [{ parent_run_id: "automate-1", lanes: [{ lane: "L1", outcome: "removed" }, { lane: "L2", outcome: "not_running" }] }];
+    expect(summarizeStopAll([], gone)).toEqual({ text: "0 sessions stopped", confirmed: true });
+    const left = [{ parent_run_id: "automate-1", lanes: [{ lane: "L1", outcome: "stopped" }, { lane: "L2", outcome: "term_sent" }], error: "x" }];
+    expect(summarizeStopAll([], left)).toEqual({ text: "0 sessions stopped; lanes not confirmed stopped: L2 of automate-1 (term_sent), the rest of automate-1", confirmed: false });
+    expect(summarizeStopAll([], { error: "x" }).confirmed).toBe(false);
+  });
+
   it("counts a failed outcome carrying ended_on_its_own as already ended (exit 0), and one without it as unconfirmed (exit 1)", async () => {
     const ended = summarizeStopAll([
       { id: 1, status: "stopped" },
