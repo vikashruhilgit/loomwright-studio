@@ -176,7 +176,8 @@ describe("the reads", () => {
     expect(review).toMatchObject({ state: "unreadable", reason: "timeout", review_id: null });
     expect(log()).toEqual(["cleaned"]);
     const child = Number(readFileSync(join(tmp, "child"), "utf8"));
-    expect(() => process.kill(child, 0)).toThrow();
+    // The signal has gone out, but the system may take a moment to clear the ended process away. Left alone it runs for 30 s.
+    await expect.poll(() => { try { return process.kill(child, 0); } catch { return false; } }, { timeout: 2_000, interval: 10 }).toBe(false);
   });
 
   it("the kernel's stop ends the running read and starts none of the waiting ones", async () => {

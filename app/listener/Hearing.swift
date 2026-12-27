@@ -1,3 +1,4 @@
+import Accelerate
 import Foundation
 
 /// What the sound itself says about a turn: when it began, how long it has been quiet, and the last 8 seconds for the
@@ -22,13 +23,28 @@ struct Hearing {
   private(set) var knowsEcho = false
   /// This much louder than the voice's own echo is somebody else.
   static let overEcho: Float = 10
+  /// Echo removal leaves nothing most of the time and lets short bursts of the voice through, up to about this much of it.
+  /// Sound over the voice that such a burst explains counts only when it lasts like a word, with no gap to speak of.
+  static let burstLeak: Float = -30
+  static let shortestFaint = 0.19, gapFaint = 0.1
+  /// How much a piece of sound is what Wright's voice just played, 0 to 1. Set once, by the listener.
+  var likeOwn: (([Float]) -> Float)?
+  /// Measured on made-up voices in made-up rooms: its own scores 0.8 to 0.9 where the speaker is near the microphone, as in a
+  /// Mac, and somebody else's is over this once in 300.
+  static let own: Float = 0.5
+  /// How many bursts of its own voice were known for that.
+  private(set) var bursts = 0
+  /// The sound over the voice that no burst explains: how long, and since when. Without the voice all sound is clear.
+  private var clearFor = 0.0, clearBegan = 0.0
   private var recent: [Float] = [], quietRun = 0, floor: Float = -60, rest: [Float] = []
 
   var quiet: Double { fed - lastLoud }
-  var hasTurn: Bool { loudFor >= Self.shortest }
+  var hasTurn: Bool { clear || loudFor >= Self.shortestFaint }
+  /// Louder than a burst of Wright's own voice.
+  var clear: Bool { clearFor >= Self.shortest }
   var forCheck: [Float] { Array(recent.dropLast(max(0, quietRun - Self.quietForCheck))) }
 
-  mutating func newTurn() { recent.removeAll(keepingCapacity: true); loudFor = 0; mostOver = -90 }
+  mutating func newTurn() { recent.removeAll(keepingCapacity: true); loudFor = 0; clearFor = 0; mostOver = -90 }
   /// A fan or a machine: this turn's sound has hardly changed. Somebody's voice rises and falls.
   var steady: Bool { loudest - softest < 4 }
   /// What was taken for the owner turned out to be Wright's own voice: it comes back louder than thought.
@@ -48,9 +64,10 @@ struct Hearing {
       fed += 0.02
       let db = 10 * log10(max(part.reduce(0) { $0 + $1 * $1 } / Float(step), 1e-9))
       floor = db < floor ? db : min(floor + 0.02, -35)  // follows the room: down at once, up 1 dB a second
-      var least = max(floor + 12, -52)
+      var least = max(floor + 12, -52), clearly = least
       if let voice {
         least = max(least, voice + leak + Self.overEcho)
+        clearly = max(least, voice + Self.burstLeak + Self.overEcho)
         if db > least { mostOver = max(mostOver, db - voice) } else if loudFor == 0 || quiet > 0.3 {
           // Most of it, not the loudest: the soft first moments of somebody's word are in here too.
           leaks[leakAt] = db - voice; leakAt = (leakAt + 1) % leaks.count
@@ -59,13 +76,47 @@ struct Hearing {
         }
       }
       if db > least {
-        if !hasTurn, quiet > 1 { loudFor = 0 }  // a click a while ago is not the start of this
+        let counted = hasTurn
+        if !hasTurn {  // a click or a burst a while ago is not the start of this
+          if quiet > 1 { clearFor = 0 }
+          if quiet > (voice == nil ? 1 : Self.gapFaint) { loudFor = 0 }
+        }
         if loudFor == 0 { began = fed; softest = 0; loudest = -90 }
         softest = min(softest, db); loudest = max(loudest, db)
         quietRun = 0; loudFor += 0.02; lastLoud = fed
+        if db > clearly {
+          if clearFor == 0 { clearBegan = began }
+          clearFor += 0.02
+          if clear { began = min(began, clearBegan) }
+        }
+        // Asked once, as it begins to count. Somebody still talking counts 0.1 to 0.2 s later even when this is wrong.
+        if voice != nil, !counted, hasTurn, let likeOwn {
+          let end = recent.count - (rest.count - at), from = max(0, end - Int(Self.shortestFaint * Double(Self.rate)))
+          if likeOwn(Array(recent[from..<end])) > Self.own { loudFor = 0; clearFor = 0; bursts += 1 }
+        }
         level = min(5, max(1, Int((db + 55) / 7)))
       } else { quietRun += step; level = 0 }
     }
     rest.removeFirst(at)
   }
+}
+
+/// How much `heard` is a copy of some part of `played`, from 0 to 1, whatever its loudness and however late. Both at the same
+/// rate. A room and echo removal change the sound but keep most of its shape; another voice has another shape, even in the same
+/// word.
+func sameSound(_ heard: [Float], in played: [Float]) -> Float {
+  // High sounds tell voices apart, and low ones are much the same in all: each sample less the one two before.
+  let a = zip(heard.dropFirst(2), heard).map { $0 - $1 }, b = zip(played.dropFirst(2), played).map { $0 - $1 }
+  guard a.count > 100, b.count >= a.count else { return 0 }
+  let places = b.count - a.count + 1
+  var fits = [Float](repeating: 0, count: places)
+  vDSP_conv(b, 1, a, 1, &fits, 1, vDSP_Length(places), vDSP_Length(a.count))
+  let whole = vDSP.sumOfSquares(a)
+  var power = vDSP.sumOfSquares(b[0..<a.count]), powers = [power]
+  for k in 1..<max(1, places) { power += b[k + a.count - 1] * b[k + a.count - 1] - b[k - 1] * b[k - 1]; powers.append(max(0, power)) }
+  // Next to silence anything fits.
+  let least = max(vDSP.maximum(powers) * 0.02, 1e-9)
+  var best: Float = 0
+  for k in 0..<places where powers[k] > least { best = max(best, abs(fits[k]) / (whole * powers[k]).squareRoot()) }
+  return best
 }
