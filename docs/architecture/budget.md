@@ -111,7 +111,7 @@ Two read-only routes serve the Budget & audit screen, from the `gui` feature's `
 
   D143 adds two fields to each account and changes one. **`utilization`** is the stored value, or, when that is null, the same window's figure in the newest stored event's `unifiedWindows` (a row is matched by `rate_limit_type`; Claude's events carry the figure there, 845 of 845 on this Mac, and leave the top-level field null). **`windows`** is `{read_at, list}`: every window that newest `unifiedWindows` names (`rate_limit_type`, `status`, `resets_at`, `utilization`), parsed as untrusted JSON (a malformed entry is dropped), with `read_at` the `updated_at` of the row it came from; `null` when no row stored one. **`in_use`** is whether this account is the provider the kernel's sessions use (`auth.inUse`) or the one Loomwright's runs use (`auth.runsInUse`); `null` (unknown) when the composition wired no auth controls or left `runsInUse` absent. The screen folds an account whose `in_use` is `false` into one closed "Older readings" line, never deleting its rows, and shows `null` as in use.
 
-- **`alerts`** (D161) is `{open, burning, newest}`: how many unusual-use alerts are open, how many name a running session, and the newest `{id, rule, title, opened_at}` (or null). The Dock's badge reads it.
+- **`alerts`** (D161) is `{open, burning, newest}`: how many unusual-use alerts are open, how many name a running session, and the newest `{id, rule, title, opened_at}` (or null). The Dock's badge reads it. The Dock reads this route again when the feed brings a `usage_alert_*`, `session_status` or `cap_*` event, at most once every 2 seconds, and never on a timer.
 
 ### Unusual use (D161)
 

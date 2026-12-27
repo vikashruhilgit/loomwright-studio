@@ -12,10 +12,10 @@ import type { BudgetUsageCapState, StatusBody, StudioBridge, ThemePreference } f
 import { formatEstimate } from "../components/formatEstimate";
 import { Glyph } from "../components/Glyph";
 import { actionEnabled, menubarActions } from "../screens/menubar/MenubarHost";
-import { daySeries, unusualBadge, utilizationPercent } from "../screens/budget/model";
+import { daySeries, newestUsageEventId, unusualBadge, utilizationPercent } from "../screens/budget/model";
 import { isStale, splitAccounts } from "../screens/budget/cap";
 import { usePreferences } from "../screens/settings/useSettings";
-import { useUsageRead } from "../screens/budget/useUsage";
+import { useFeedRefetch, useUsageRead } from "../screens/budget/useUsage";
 import { useLiveStore, useResource } from "../store/react";
 import { dockHealthTip } from "../screens/health/model";
 import { useHealthSummary } from "../screens/health/useHealthSummary";
@@ -138,11 +138,21 @@ export interface DockProps {
 }
 
 export function Dock({ api, onGo }: DockProps) {
-  const { connection, status } = useLiveStore(api);
+  const { connection, eventLog, status } = useLiveStore(api);
   const approvals = useResource("approvals", api);
   const now = new Date();
   const monthDays = now.getDate();
   const usage = useUsageRead(api, monthDays);
+  // The bar is never unmounted, so it follows the feed: only the events that move its numbers, at most one read per
+  // `LIVE_THROTTLE_MS`, and none while nothing changes.
+  const refetchUsage = usage.refetch;
+  useFeedRefetch(newestUsageEventId(eventLog), refetchUsage);
+  // A read the kernel did not answer is asked again once the feed is live, as the budget screen does.
+  const live = connection.state === "live";
+  const usageUnanswered = usage.read.latest?.kind === "unreachable" || usage.read.latest?.kind === "failed";
+  useEffect(() => {
+    if (live && usageUnanswered) refetchUsage();
+  }, [live, usageUnanswered, refetchUsage]);
   const preferences = usePreferences(api);
   const word = kernelWord(connection, status);
   const waiting = approvals?.data?.approvals.filter((item) => item.status === "pending").length ?? 0;
@@ -162,7 +172,7 @@ export function Dock({ api, onGo }: DockProps) {
     window.location.hash = `#/budget/${section}`;
   };
   const tokenCount = tokensToday(status);
-  const health = useHealthSummary(api, connection.state === "live");
+  const health = useHealthSummary(api, live);
   // The one machine reading the shell already makes also stills the loaders while this Mac is overloaded.
   useEffect(() => reportMachineLoad(health), [health]);
 

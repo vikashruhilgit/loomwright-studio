@@ -5,12 +5,14 @@
 // The status is the live store's, read over a fake bridge in fake time, as the frame tests do.
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Approval, BudgetUsageResponse, StatusBody } from "../api/contract";
+import type { ApiResult, Approval, BudgetUsageResponse, StatusBody, UsageAlert, UsageAlertsResponse } from "../api/contract";
 import { menubarActions } from "../screens/menubar/MenubarHost";
+import { LIVE_THROTTLE_MS } from "../screens/budget/model";
+import { UnusualUse } from "../screens/budget/UnusualUse";
 import { fakeBridge, ok } from "../store/fake-bridge";
 import type { FakeBridge } from "../store/fake-bridge";
 import { liveStoreFor } from "../store/react";
-import { REFETCH_THROTTLE_MS } from "../store/store";
+import { BACKOFF_CAP_MS, REFETCH_THROTTLE_MS } from "../store/store";
 import { Dock, weeklyLimitTip } from "./Dock";
 
 const STATUS: StatusBody = {
@@ -260,5 +262,145 @@ describe("the dock's unusual-use badge (D161)", () => {
   it("turns red while an alert names a running session", async () => {
     await renderDock(withUsage(usage({ open: 1, burning: 1, newest: { id: 7, rule: "heavy_session", title: "Session 200 used 12,000,000 tokens", opened_at: "2026-10-22T09:00:00Z" } })));
     expect(button("Unusual use, 1 open").querySelector<HTMLElement>(".dock-badge")?.dataset.tone).toBe("danger");
+  });
+});
+
+describe("the dock's usage numbers stay current with the window left open", () => {
+  const UNREACHABLE: ApiResult<unknown> = { ok: false, status: 0, connection: { state: "unreachable", reason: "daemon_not_running" } };
+  const alert = (id: number): UsageAlert => ({
+    id,
+    rule: "heavy_session",
+    title: `Session ${id} used 17,802,250 tokens`,
+    status: "open",
+    severity: "unusual",
+    evidence: { sessions: [id], tokens: 17_802_250, cost_usd: null, threshold: "over 5,100,000 tokens", detail: "wright" },
+    workspace_id: null,
+    opened_at: "2026-10-22T09:00:00Z",
+    cleared_at: null,
+    cleared_by: null,
+  });
+
+  /** A kernel that holds open alerts, clears them on the owner's actions, and writes the events the real one writes (`usage-checks.ts`). */
+  function alertKernel(ids: number[]) {
+    const fake = kernel();
+    const state = { open: ids.map(alert), cost: 1, up: true, eventId: 0 };
+    const event = (kind: string): void => {
+      state.eventId += 1;
+      fake.emit({ type: "event", id: state.eventId, at: new Date().toISOString(), kind, session_id: null, task_id: null, payload: {} });
+    };
+    const clear = (gone: (a: UsageAlert) => boolean): ApiResult<unknown> => {
+      const cleared = state.open.filter(gone);
+      state.open = state.open.filter((a) => !gone(a));
+      for (const _ of cleared) event("usage_alert_cleared");
+      return ok({});
+    };
+    const checks = { every_minutes: 5, heavy_session: { max_tokens: 5_100_000 } };
+    fake.route("GET /budget/usage", () => {
+      if (!state.up) return UNREACHABLE;
+      const newest = state.open.at(-1);
+      const row = { day: "2026-10-22", agent: "wright", playbook: null, counted_tokens: 1, cache_read_tokens: 0, cost_estimate_usd: state.cost };
+      return ok({ rows: [row], limits: [], cap_state: [], alerts: { open: state.open.length, burning: 0, newest: newest === undefined ? null : { id: newest.id, rule: newest.rule, title: newest.title, opened_at: newest.opened_at } } } satisfies BudgetUsageResponse);
+    });
+    fake.route("GET /budget/alerts", () => ok({ setting: { state: "set", checks }, proposal: { checks, basis: [], sessions_read: 0 }, alerts: state.open, recent: [] } satisfies UsageAlertsResponse));
+    fake.route("POST /budget/alerts/:id/dismiss", (req) => clear((a) => String(a.id) === String(req.params?.id)));
+    fake.route("POST /budget/alerts/:id/mute", () => clear((a) => a.rule === "heavy_session"));
+    fake.route("POST /budget/alerts/dismiss-all", () => clear(() => true));
+    const open = (id: number): void => {
+      state.open = [...state.open, alert(id)];
+      event("usage_alert_opened");
+    };
+    return { fake, state, event, open, reads: () => fake.requestsTo("GET /budget/usage").length };
+  }
+
+  const badge = (): string | undefined => button(/^Unusual use/).querySelector(".dock-badge")?.textContent ?? undefined;
+
+  it.each([
+    ["Dismiss", [1245]],
+    ["Dismiss all 2", [1245, 1246]],
+    ["Mute this rule", [1245]],
+  ])("the badge goes after %s", async (action, ids) => {
+    const { fake } = alertKernel(ids);
+    await renderDock(fake);
+    render(<UnusualUse api={fake.bridge} refreshKey={undefined} />);
+    await advance(0);
+    expect(badge()).toBe(String(ids.length));
+    fireEvent.click(button(action));
+    await advance(LIVE_THROTTLE_MS);
+    expect(badge()).toBeUndefined();
+    expect(button("Unusual use").dataset.tip).toBe("Unusual use · nothing open");
+  });
+
+  it("the badge appears when a new alert opens", async () => {
+    const { fake, open } = alertKernel([]);
+    await renderDock(fake);
+    expect(badge()).toBeUndefined();
+    act(() => open(1245));
+    await advance(0);
+    expect(badge()).toBe("1");
+    expect(button("Unusual use, 1 open").dataset.tip).toBe("Unusual use · Session 1245 used 17,802,250 tokens");
+  });
+
+  it("the spend is read again when a session's status moves", async () => {
+    const { fake, state, event } = alertKernel([]);
+    await renderDock(fake);
+    expect(button("Spend at API rates").dataset.tip).toContain("$1.00");
+    state.cost = 2;
+    act(() => event("session_status"));
+    await advance(0);
+    expect(button("Spend at API rates").dataset.tip).toContain("$2.00");
+  });
+
+  it("a kernel that was unreachable at the first read is read again once it is back", async () => {
+    const { fake, state } = alertKernel([1245]);
+    state.up = false;
+    fake.connectionAnswer = { state: "unreachable", reason: "daemon_not_running" };
+    render(<Dock api={fake.bridge} onGo={() => undefined} />);
+    await advance(1_000);
+    expect(button("Unusual use").dataset.tip).toBe("Unusual use · not read yet");
+    state.up = true;
+    fake.connectionAnswer = { state: "connected", port: 1 };
+    await advance(BACKOFF_CAP_MS);
+    act(() => fake.emit({ type: "heartbeat", latest_id: 0 }));
+    await advance(0);
+    expect(badge()).toBe("1");
+  });
+
+  it("a kernel that went away and came back with an alert opened meanwhile shows it", async () => {
+    const { fake, state, event } = alertKernel([]);
+    await renderDock(fake);
+    state.up = false;
+    act(() => fake.emit({ type: "closed", code: 1006, reason: "" }));
+    await advance(100);
+    state.up = true;
+    state.open = [alert(1245)];
+    await advance(BACKOFF_CAP_MS);
+    // The feed resumes after the last id seen, so what happened meanwhile is replayed.
+    act(() => event("usage_alert_opened"));
+    await advance(0);
+    expect(badge()).toBe("1");
+  });
+
+  it("reads nothing while nothing changes, nor for events that move none of its numbers, and at most once per throttle window", async () => {
+    const { fake, event, open, reads } = alertKernel([]);
+    await renderDock(fake);
+    const before = reads();
+    await advance(60_000);
+    act(() => {
+      for (const kind of ["tool_decision", "event_done", "agent_message_sent", "notify"]) event(kind);
+    });
+    await advance(60_000);
+    expect(reads()).toBe(before);
+    act(() => {
+      for (let id = 1; id <= 20; id += 1) open(id);
+    });
+    await advance(0);
+    act(() => {
+      for (let id = 21; id <= 40; id += 1) open(id);
+    });
+    await advance(LIVE_THROTTLE_MS - 1);
+    expect(reads()).toBe(before + 1);
+    await advance(60_000);
+    expect(reads()).toBe(before + 2);
+    expect(badge()).toBe("40");
   });
 });
