@@ -20,7 +20,8 @@ const strict = process.argv.includes("--strict");
 const tests = process.argv.includes("--tests");
 const MODEL = "smart-turn-v3.2.onnx";
 const MODEL_SHA256 = "2bb026316b14a660486a75b1733cd3fbab8c2fd0314dc9af7be49f8cca967e4f";
-const SHARED = ["FinishCheck.swift", "Hearing.swift", "Transcriber.swift", "Listener.swift", "Microphone.swift"];
+const SHARED = ["FinishCheck.swift", "Hearing.swift", "Transcriber.swift", "Mouth.swift", "CutIn.swift", "Listener.swift", "Microphone.swift"];
+const SHIMS = ["Catch.m", "Voice.m"];
 const FLAGS = ["-O", "-Xcc", "-DACCELERATE_NEW_LAPACK", "-target", "arm64-apple-macosx26.0"];
 
 const skip = (why) => {
@@ -50,14 +51,14 @@ copyFileSync(join(from, MODEL), join(to, MODEL));
 copyFileSync(join(from, "smart-turn-LICENSE"), join(to, "smart-turn-LICENSE"));
 
 const build = (main, folder, name, extra = []) => {
-  const files = [...SHARED, main, "Catch.h", "Catch.m", "Info.plist"];
+  const files = [...SHARED, main, ...SHIMS, "Catch.h", "Voice.h", "Info.plist"];
   const stamp = sha(sdk, FLAGS.join(" "), readFileSync(fileURLToPath(import.meta.url)), ...files.map((f) => readFileSync(join(from, f))));
   const out = join(folder, name);
   const stampFile = join(cache, `${name}.sha256`);
   if (existsSync(out) && existsSync(stampFile) && readFileSync(stampFile, "utf8") === stamp) return out;
-  const object = join(cache, "listener-catch.o");
-  run("/usr/bin/xcrun", ["clang", "-c", "-O2", "-fobjc-arc", "-target", "arm64-apple-macosx26.0", "Catch.m", "-o", object]);
-  run("/usr/bin/xcrun", ["swiftc", ...FLAGS, "-import-objc-header", "Catch.h", ...SHARED, main, object, "-o", out, ...extra]);
+  const objects = SHIMS.map((shim) => join(cache, `listener-${shim}.o`));
+  SHIMS.forEach((shim, i) => run("/usr/bin/xcrun", ["clang", "-c", "-O2", "-fobjc-arc", "-target", "arm64-apple-macosx26.0", shim, "-o", objects[i]]));
+  run("/usr/bin/xcrun", ["swiftc", ...FLAGS, "-import-objc-header", "Catch.h", ...SHARED, main, ...objects, "-framework", "ApplicationServices", "-o", out, ...extra]);
   writeFileSync(stampFile, stamp);
   return out;
 };

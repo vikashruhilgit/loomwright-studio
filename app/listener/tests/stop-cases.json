@@ -1,0 +1,22 @@
+{
+  "stop": [
+    "Stop.",
+    "stop",
+    "Stop stop stop",
+    "Okay, stop.",
+    "Please stop",
+    "No, wait, stop.",
+    "Stop talking",
+    "Wright, stop",
+    "Can you stop, please?"
+  ],
+  "not": [
+    "Stop lane 34",
+    "Did the Supervisor stop, or is it still working?",
+    "Don't stop",
+    "Do not stop",
+    "What happens when I stop a run?",
+    "wait",
+    ""
+  ]
+}

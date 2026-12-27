@@ -20,18 +20,18 @@ func step(_ body: () throws -> Void) throws {
 }
 
 /// The ONE place that opens the microphone. Only `main.swift` makes one, only for a talk the owner started.
-/// Echo removal takes the Mac's own sounds out of what the microphone hears. The player is silent for now; the setup
-/// is kept as it was tried with the owner, where Wright's voice plays through it.
+/// Echo removal takes the Mac's own sounds out of what the microphone hears. Wright's voice plays through the same engine, so
+/// it goes where the Mac's sound goes, and echo removal knows what to take out.
 final class Microphone: @unchecked Sendable {
-  private let engine = AVAudioEngine(), player = AVAudioPlayerNode(), lock = NSLock()
+  private let engine = AVAudioEngine(), voice: AVAudioSourceNode, lock = NSLock()
   private var sink: AVAudioSinkNode?, watch: NSObjectProtocol?, tapped = false, open = false, real = false
   private let lost: () -> Void
 
-  private init(lost: @escaping () -> Void) { self.lost = lost }
+  private init(_ mouth: Mouth, lost: @escaping () -> Void) { voice = mouth.source(); self.lost = lost }
 
-  static func open(_ listener: Listener, lost: @escaping () -> Void) async -> Microphone? {
+  static func open(_ listener: Listener, _ mouth: Mouth, lost: @escaping () -> Void) async -> Microphone? {
     await firstWorking { setup in
-      let m = Microphone(lost: lost)
+      let m = Microphone(mouth, lost: lost)
       do { try m.start(setup, listener); try await m.soundArrives() } catch {
         m.close()
         try? await Task.sleep(for: .milliseconds(250))
@@ -52,8 +52,8 @@ final class Microphone: @unchecked Sendable {
     let f = input.outputFormat(forBus: 0)
     guard f.sampleRate > 0, f.channelCount > 0, let mono = AVAudioFormat(standardFormatWithSampleRate: f.sampleRate, channels: 1) else { throw SetupFailure() }
     try step {
-      engine.attach(player)
-      engine.connect(player, to: engine.mainMixerNode, format: AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 1))
+      engine.attach(voice)
+      engine.connect(voice, to: engine.mainMixerNode, format: Mouth.format)
       // With echo removal on, the microphone's and the speaker's formats must be the same, or it fails with -10875.
       if setup == .echoMatched { engine.connect(engine.mainMixerNode, to: engine.outputNode, format: f) }
       if setup == .echoMono { engine.connect(engine.mainMixerNode, to: engine.outputNode, format: mono) }
@@ -76,12 +76,12 @@ final class Microphone: @unchecked Sendable {
         tapped = true
       }
     }
-    try step { engine.prepare(); try engine.start(); player.play() }
+    try step { engine.prepare(); try engine.start() }
     open = true
     // macOS stops the engine when a device or format changes; it can usually start again as it is.
     watch = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [weak self] _ in
       guard let self, self.open, !self.engine.isRunning else { return }
-      do { try step { try self.engine.start(); self.player.play() } } catch { self.lost() }
+      do { try step { try self.engine.start() } } catch { self.lost() }
     }
   }
   private func got(_ data: UnsafePointer<Float>, _ n: Int, _ stride: Int, _ mono: AVAudioFormat, _ listener: Listener) {
