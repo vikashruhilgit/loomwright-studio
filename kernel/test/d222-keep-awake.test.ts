@@ -327,6 +327,23 @@ describe("the warnings with keep awake on and no run", () => {
     expect(watch.view()?.warnings).toEqual([]);
   });
 
+  it("a stretch ends for whichever ended last, the run or keep awake", async () => {
+    const run: OpenRun = { checkout: "/w/app", run_id: "automate-1", workspace_id: 3, parallel: true, working: true, starts: [now] };
+    for (const last of ["keep_awake_ended", "run_ended"]) {
+      runs = [run];
+      await pass(2 * MIN);
+      choose("until");
+      await pass(MIN);
+      if (last === "run_ended") choose("off");
+      else runs = [];
+      await pass(MIN);
+      runs = [];
+      choose("off");
+      await pass(MIN);
+    }
+    expect(events("power_stretch_ended")).toMatchObject([{ why: "keep_awake_ended" }, { why: "run_ended" }]);
+  });
+
   it("While a run is working brings no warning by itself, and is named in a run's low alert", async () => {
     choose("run");
     await pass(HOUR);

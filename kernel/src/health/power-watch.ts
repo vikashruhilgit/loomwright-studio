@@ -115,7 +115,7 @@ function sourceOf(run: OpenRun): string {
 interface Stretch {
   readonly id: number;
   readonly runs: Set<string>;
-  /** The owner kept the Mac awake for a time in it. */
+  /** The owner kept the Mac awake for a time at the last look: it, not a run, was the last to end. */
   keepAwake: boolean;
 }
 
@@ -186,9 +186,9 @@ export function createPowerWatch(deps: PowerWatchDeps = {}): { readonly pass: Du
       if (out && kept) stretch.keepAwake = true;
       const over = !(stretch.keepAwake && kept) && !open.some((r) => stretch?.runs.has(keyOf(r)));
       if (over || (backSince !== undefined && nowMs - backSince >= PLUGGED_ENDS_MS)) {
-        appendEvent(store, POWER_STRETCH_ENDED_EVENT, NO_REF, { stretch: stretch.id, why: !over ? "plugged_in" : stretch.runs.size > 0 ? "run_ended" : "keep_awake_ended" }, at);
+        appendEvent(store, POWER_STRETCH_ENDED_EVENT, NO_REF, { stretch: stretch.id, why: !over ? "plugged_in" : stretch.keepAwake ? "keep_awake_ended" : "run_ended" }, at);
         stretch = undefined;
-      }
+      } else if (!kept) stretch.keepAwake = false;
     }
 
     const setting = readPowerAlerts(store.dataDir);
