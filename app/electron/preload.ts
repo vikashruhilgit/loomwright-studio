@@ -15,6 +15,8 @@ import type {
   KernelLogReveal,
   MicrophoneState,
   StudioBridge,
+  TalkEvent,
+  TalkStart,
   VoicePatch,
   VoicePlayed,
   VoiceSettings,
@@ -67,6 +69,12 @@ const api: StudioBridge = {
     get: () => ipcRenderer.invoke(CHANNELS.microphoneGet) as Promise<MicrophoneState>,
     ask: () => ipcRenderer.invoke(CHANNELS.microphoneAsk) as Promise<MicrophoneState>,
     openSettings: () => ipcRenderer.invoke(CHANNELS.microphoneSettings) as Promise<boolean>,
+  },
+  // Words and states only: the sound stays in the listening helper, and the window gets no web permission.
+  talk: {
+    start: () => ipcRenderer.invoke(CHANNELS.talkStart) as Promise<TalkStart>,
+    stop: () => ipcRenderer.invoke(CHANNELS.talkStop) as Promise<void>,
+    onEvent: (listener: (event: TalkEvent) => void) => listen(CHANNELS.talkEvent, listener),
   },
 };
 

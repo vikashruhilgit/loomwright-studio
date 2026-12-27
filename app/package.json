@@ -15,7 +15,8 @@
     "tokens": "node scripts/tokens.mjs --write",
     "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.node.json",
     "test": "vitest run src electron scripts",
-    "build": "vite build && node scripts/build-electron.mjs",
+    "build": "vite build && node scripts/build-electron.mjs && node scripts/build-listener.mjs",
+    "test:listener": "node scripts/build-listener.mjs --strict --tests",
     "start": "electron .",
     "e2e": "playwright test e2e --workers=1",
     "package": "npm run build && electron-builder --mac dir --publish never"
@@ -55,6 +56,12 @@
       "dist-electron/**",
       "package.json"
     ],
+    "extraResources": [
+      {
+        "from": "dist-listener",
+        "to": "listener"
+      }
+    ],
     "protocols": [
       {
         "name": "Loomwright Studio link",
@@ -74,7 +81,8 @@
       "gatekeeperAssess": false,
       "notarize": false,
       "extendInfo": {
-        "NSMicrophoneUsageDescription": "Studio listens only while you talk to Wright. Your voice is turned into words on this Mac, and no sound is saved."
+        "NSMicrophoneUsageDescription": "Studio listens only while you talk to Wright. Your voice is turned into words on this Mac, and no sound is saved.",
+        "NSSpeechRecognitionUsageDescription": "Studio turns what you say to Wright into words on this Mac. No sound is saved or sent."
       }
     },
     "publish": null

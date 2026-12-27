@@ -5256,6 +5256,8 @@ export interface StudioBridge {
   voice?: VoiceBridge;
   /** The microphone permission (D221). It asks macOS and opens System Settings; it never listens. Optional, as `prefs`. */
   microphone?: MicrophoneBridge;
+  /** A talk with Wright (D216). It carries words and states, never sound. Optional, as `prefs`. */
+  talk?: TalkBridge;
 }
 
 /**
@@ -5350,6 +5352,33 @@ export interface MicrophoneBridge {
   ask(): Promise<MicrophoneState>;
   /** Opens the microphone page of System Settings. `false` when it couldn't. */
   openSettings(): Promise<boolean>;
+}
+
+/**
+ * What pressing Start talk came to: `started`, or why not. A `MicrophoneState` means what it means there; `older` is a Mac
+ * without macOS 26 or Apple silicon, `missing` a Studio built without the listening helper.
+ */
+export type TalkStart = "started" | "older" | "missing" | Exclude<MicrophoneState, "allowed">;
+
+/**
+ * Why a talk ended. `stopped` is the owner's press or the window going away, and isn't told to the window; `locked`, `asleep` and `longest` are the main process; `files` (Apple's speech
+ * files are not on this Mac), `permission`, `sound` (no sound arrives) and `broken` are the listening helper.
+ */
+export type TalkEnd = "stopped" | "locked" | "asleep" | "longest" | "files" | "permission" | "sound" | "broken";
+
+/** What the main process tells the window during a talk. `live` is the turn so far; `turn` is a finished one. */
+export type TalkEvent =
+  | { readonly t: "ready" | "thinking" | "noise" }
+  | { readonly t: "level"; readonly n: number }
+  | { readonly t: "live" | "turn"; readonly text: string }
+  | { readonly t: "ended"; readonly why: TalkEnd };
+
+export interface TalkBridge {
+  /** Opens the microphone. Only the owner's press calls it. */
+  start(): Promise<TalkStart>;
+  /** Closes the microphone at once. */
+  stop(): Promise<void>;
+  onEvent(listener: (event: TalkEvent) => void): () => void;
 }
 
 /** D143: what kind of AI tool a detected CLI is: runs Studio's sessions, a Loomwright routed step, listed only, or a plain tool. */

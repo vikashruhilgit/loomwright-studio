@@ -36,7 +36,15 @@ const electron = vi.hoisted(() => {
   const menus = { app: undefined as unknown, popups: [] as { template: unknown; options: unknown }[], clipboard: [] as string[] };
   // The microphone permission macOS holds, and every question it was asked to show.
   const mic = { status: "not-determined", asked: [] as string[] };
+  // A talk's stand-in microphone, and what listens to the app, the window, its page and the Mac, by event name.
+  const talk = { open: 0, opened: 0 };
+  const events = new Map<string, ((...args: unknown[]) => void)[]>();
+  const on = (name: string, listener: unknown): void => void events.set(name, [...(events.get(name) ?? []), listener as (...args: unknown[]) => void]);
+  Object.assign(process, { getSystemVersion: () => "26.0" });
   return {
+    talk,
+    events,
+    on,
     mic,
     menus,
     windows,
@@ -81,6 +89,20 @@ vi.mock("./kernel-connection", () => ({
   }),
 }));
 
+// The real rules of a talk, over a stand-in microphone that macOS allows.
+vi.mock("./talk", async (original) => {
+  const real = await original<typeof import("./talk")>();
+  const ears = {
+    problem: () => null,
+    open: () => {
+      electron.talk.open += 1;
+      electron.talk.opened += 1;
+      return { close: () => void (electron.talk.open -= 1) };
+    },
+  };
+  return { ...real, macEars: () => ears, createTalk: (parts: Parameters<typeof real.createTalk>[0]) => real.createTalk({ ...parts, microphone: async () => "allowed" }) };
+});
+
 vi.mock("electron", () => {
   class BrowserWindow {
     static readonly made: BrowserWindow[] = [];
@@ -98,6 +120,7 @@ vi.mock("electron", () => {
           record.openHandler = handler;
         },
         on: (event: string, listener: (e: { preventDefault(): void }) => void) => {
+          electron.on(`page ${event}`, listener);
           if (event === "will-navigate") record.navigate = listener;
           if (event === "context-menu") record.contextMenu = listener as unknown as (e: unknown, params: unknown) => void;
         },
@@ -109,7 +132,9 @@ vi.mock("electron", () => {
       Object.assign(this, { loadFile: async (path: string) => void (record.loaded = path) });
     }
     once(): void {}
-    on(): void {}
+    on(event: string, listener: unknown): void {
+      electron.on(`window ${event}`, listener);
+    }
     show(): void {}
   }
   return {
@@ -124,9 +149,10 @@ vi.mock("electron", () => {
         electron.os.login = { openAtLogin: settings.openAtLogin, status: settings.openAtLogin ? "enabled" : "not-registered" };
       },
       whenReady: async () => undefined,
-      on: () => undefined,
+      on: (event: string, listener: unknown) => electron.on(`app ${event}`, listener),
       quit: () => undefined,
     },
+    powerMonitor: { on: (event: string, listener: unknown) => electron.on(`mac ${event}`, listener) },
     ipcMain: {
       handle: (channel: string, handler: (event: unknown, ...args: unknown[]) => unknown) => {
         electron.handlers.set(channel, handler);
@@ -272,6 +298,8 @@ describe("the main window", () => {
       "studio:request",
       "studio:reveal-data-dir",
       "studio:reveal-kernel-log",
+      "studio:talk:start",
+      "studio:talk:stop",
       "studio:voice:get",
       "studio:voice:more",
       "studio:voice:play",
@@ -506,10 +534,12 @@ describe("the preferences channels", () => {
       await expect(call("studio:reveal-data-dir", { sender })).rejects.toThrow("refused");
       for (const channel of ["get", "set", "play", "stop", "more"]) await expect(call(`studio:voice:${channel}`, { sender }, { wordsPerMinute: 300 })).rejects.toThrow("refused");
       for (const channel of ["get", "ask", "settings"]) await expect(call(`studio:microphone:${channel}`, { sender })).rejects.toThrow("refused");
+      for (const channel of ["start", "stop"]) await expect(call(`studio:talk:${channel}`, { sender })).rejects.toThrow("refused");
     }
     expect(electron.os.loginSets).toEqual([]);
     expect(electron.os.opened).toEqual([]);
     expect(electron.mic.asked).toEqual(asked);
+    expect(electron.talk.opened).toBe(0);
     expect(kernel.opened).toEqual(opened);
     expect(electron.os.themeSource).toBe("dark");
   });
@@ -688,5 +718,42 @@ describe("the feed relay", () => {
     await third;
     expect(kernel.feeds[1]?.closed).toBe(true);
     expect(kernel.feeds[2]?.closed).toBe(true);
+  });
+});
+
+describe("a talk's microphone", () => {
+  const own = () => ({ sender: electron.windows[0]?.contents });
+  const fire = (name: string, ...args: unknown[]): void => {
+    expect(electron.events.get(name) ?? []).not.toHaveLength(0);
+    for (const listener of electron.events.get(name) ?? []) listener(...args);
+  };
+
+  // `why`: what the window is told, when it didn't end the talk itself. Closing comes last: no window is left after it.
+  it.each([
+    ["End talk", null, () => electron.handlers.get("studio:talk:stop")?.(own())],
+    ["a reload", null, () => fire("page did-start-navigation", { isMainFrame: true, isSameDocument: false })],
+    ["a crashed page", null, () => fire("page render-process-gone", {}, { reason: "crashed" })],
+    ["sleep", "asleep", () => fire("mac suspend")],
+    ["a locked screen", "locked", () => fire("mac lock-screen")],
+    ["quitting", null, () => fire("app before-quit")],
+    ["closing the window", null, () => fire("window closed")],
+  ] as const)("%s closes it at once", async (_name, why, end) => {
+    await expect(electron.handlers.get("studio:talk:start")?.(own())).resolves.toBe("started");
+    expect(electron.talk.open).toBe(1);
+    void end();
+    expect(electron.talk.open).toBe(0);
+    if (why !== null) expect(electron.windows[0]?.sent.at(-1)).toEqual(["studio:talk:event", { t: "ended", why }]);
+  });
+
+  it("isn't closed by moving between Studio's own screens", async () => {
+    // The first window has closed; `activate` makes the next.
+    fire("app activate");
+    const next = { sender: electron.windows[1]?.contents };
+    await electron.handlers.get("studio:talk:start")?.(next);
+    fire("page did-start-navigation", { isMainFrame: true, isSameDocument: true });
+    fire("page did-start-navigation", { isMainFrame: false, isSameDocument: false });
+    expect(electron.talk.open).toBe(1);
+    await electron.handlers.get("studio:talk:stop")?.(next);
+    expect(electron.talk.open).toBe(0);
   });
 });
