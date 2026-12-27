@@ -188,7 +188,7 @@ test('an answer is spoken a sentence at a time while it is written; talking over
   await go(page, "#/chat");
   await button(page, "Start talk").click();
   await expect(strip(page)).toContainText("Listening");
-  hears({ t: "turn", text: "What does this card ask?" });
+  hears({ t: "turn", text: "What does it ask?" });
   await expect.poll(() => asks.length).toBe(1);
   writes("It asks whether lane L31 may go on");
   await page.waitForTimeout(300);
@@ -231,6 +231,31 @@ test('an answer is spoken a sentence at a time while it is written; talking over
   await button(page, "End talk").click();
   await expect(button(page, "Play sample")).toBeEnabled();
   expect(mic()).toEqual(["open", "close"]);
+});
+
+test("Studio says that Wright is looking, and words for somebody else leave no trace", async () => {
+  macSays({ status: "granted" });
+  const page = await open();
+  await button(page, "Start talk").click();
+  await expect(strip(page)).toContainText("Listening");
+  // Not plainly for Wright, so Studio is silent until Wright looks something up.
+  hears({ t: "turn", text: "And the one from yesterday?" });
+  await expect.poll(() => asks.length).toBe(1);
+  await page.waitForTimeout(2_000);
+  expect(said()).toEqual([]);
+  kernel?.appendEvent({ type: "event", id: 95_000, at: new Date().toISOString(), kind: "tool_decision", session_id: 900 + last, task_id: null, payload: { tool: "Read", decision: "allow", reason: "tool_allowed" } });
+  await expect.poll(said).toEqual(["Let me check."]);
+  hears({ t: "voice", s: "on", n: 1, i: 0 }, { t: "voice", s: "done", n: 1 });
+  replies("It failed on Monday. The tests were red.");
+  await expect.poll(said).toEqual(["Let me check.", "It failed on Monday.", "The tests were red."]);
+  // Only the answer is Wright's.
+  await expect(strip(page)).toContainText("It failed on Monday.");
+  await expect(strip(page)).not.toContainText("Let me check.");
+
+  hears({ t: "voice", s: "on", n: 2, i: 1 }, { t: "voice", s: "cut", n: 2 }, { t: "about", faint: false, noise: true }, { t: "turn", text: "Shoes on, sweetie." });
+  await expect.poll(() => asks.at(-1)).toMatchObject({ text: "Shoes on, sweetie.", around: { noise: true } });
+  replies("[not for me]");
+  await expect.poll(() => told().slice(-2)).toEqual([{ t: "say", n: 3, i: 1, text: "The tests were red." }, { t: "end", n: 3 }]);
 });
 
 test("a change is read back, and the yes to it says the owner heard all of it", async ({}, info) => {

@@ -641,6 +641,20 @@ export interface AskBody {
   readonly spoken?: true;
   /** D232: the owner had heard the whole answer this continues, so a yes can count. Only with `spoken` and `continues`. */
   readonly heard?: true;
+  /** D236: what the Mac noticed about how the words were said. Only with `spoken`. */
+  readonly around?: AskAround;
+}
+
+/** D236: hints for Wright on whether words were meant for it (`TalkAround` in `kernel/src/brain/spoken.ts`). At least one is given. */
+export interface AskAround {
+  /** Wright's last answer ended with a question. */
+  readonly asked?: true;
+  /** Whole seconds since Wright or the owner last spoke in this talk. */
+  readonly after_s?: number;
+  /** Much softer than what was said before in this talk. */
+  readonly faint?: true;
+  /** There were other sounds. */
+  readonly noise?: true;
 }
 
 /**
@@ -5396,6 +5410,8 @@ export type TalkEvent =
   | { readonly t: "ready" | "thinking" | "noise" }
   | { readonly t: "level"; readonly n: number }
   | { readonly t: "live" | "turn"; readonly text: string }
+  /** Right before a `turn`: it was much softer than the ones before it, or other sounds went with it. */
+  | { readonly t: "about"; readonly faint: boolean; readonly noise: boolean }
   | TalkVoice
   | { readonly t: "ended"; readonly why: TalkEnd };
 

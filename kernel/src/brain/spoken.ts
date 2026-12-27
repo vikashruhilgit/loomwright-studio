@@ -31,7 +31,43 @@ export const SPOKEN_LINES =
   "Running commands, writing files, browsing the web, deleting, starting work, messaging the crew and drafting playbooks need typing: say so, and offer to open the screen for it. " +
   "If you lack the access something needs, say in plain words what is missing and where they give it: a service such as Gmail or Slack is connected and ticked for you on the Integrations screen; for live work or opening screens, ask with kernel_access_request. Offer to open that screen. Never talk about tools or sessions. " +
   "Others may hear you: give the gist of private messages, and never say a password or a code out loud. " +
-  `The microphone also hears other people. If the words don't sound meant for you, answer exactly ${NOT_FOR_WRIGHT} and nothing else.`;
+  "While you look something up, Studio says \"Let me check\" for you, so don't announce it. " +
+  "The microphone also hears other people, so first judge whether the words are for you. Not for you: talk to a child or to somebody in the room, one side of a phone call, a TV, or half a sentence that asks nothing. " +
+  `Then answer exactly ${NOT_FOR_WRIGHT} and nothing else, without looking anything up, and never bring those words up later. ` +
+  "What answers your own question, or asks about their work, mail, calendar or Studio, is for you. If only part of it is, answer that part. " +
+  "If you can't tell and it sounds like a request, ask only \"Was that for me?\", at most once in a talk; after that, decide yourself.";
+
+/** What the Mac noticed about how the words were said: yes or no, and a number. Never text, so nothing said near the Mac gets in by it. */
+export interface TalkAround {
+  readonly asked?: true;
+  readonly after_s?: number;
+  readonly faint?: true;
+  readonly noise?: true;
+}
+
+/** `value` when it is a `TalkAround` with something in it. A field this doesn't know is refused. */
+export function parseAround(value: unknown): TalkAround | undefined {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
+  const fields = Object.entries(value);
+  const known = ([key, v]: [string, unknown]): boolean => (key === "after_s" ? typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= 3600 : ["asked", "faint", "noise"].includes(key) && v === true);
+  return fields.length > 0 && fields.every(known) ? (value as TalkAround) : undefined;
+}
+
+/** The lines for `around`, after `SPOKEN_LINES`. */
+export function aroundLines(around: TalkAround): string {
+  const facts = [
+    around.asked === true ? "Your last answer ended with a question, so this may be the reply." : "",
+    around.after_s === undefined ? "" : `The last words between you were ${around.after_s} seconds ago.`,
+    around.faint === true ? "It was much softer than what was said before: somebody far from the Mac, or the owner speaking quietly." : "",
+    around.noise === true ? "There were other sounds, so words may be missing or wrong." : "",
+  ];
+  return `What this Mac noticed, only as hints on whether the words are for you: ${facts.filter((f) => f !== "").join(" ")}`;
+}
+
+/** What the Mac noticed about the owner's spoken `row`. */
+export function messageAroundOf(store: Store, row: Pick<BrainMessageRow, "queue_id" | "source">): TalkAround | undefined {
+  return parseAround(ownPayloadOf(store, row)?.around);
+}
 
 /** The lines that follow when the message is the owner's yes to a change. */
 export function yesLines(yes: TalkYes): string {
