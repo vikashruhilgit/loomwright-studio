@@ -1,7 +1,7 @@
 import { randomUUID as nodeRandomUUID } from "node:crypto";
 import { lstatSync, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { query as sdkQuery } from "@anthropic-ai/claude-agent-sdk";
 import type {
   CanUseTool,
@@ -1076,10 +1076,12 @@ export class SessionManager {
   /** D235: the key fence, or none when a test injects its own `spawn` (nothing real starts then). */
   readonly #fence: Fence | undefined;
   readonly #apiPort: (() => number | undefined) | undefined;
+  readonly #runNotes: SessionManagerOptions["runNotes"];
 
   constructor(options: SessionManagerOptions, deps: SessionManagerDeps = {}) {
     this.#fence = deps.fence ?? (deps.spawn === undefined ? platformFence() : undefined);
     this.#apiPort = options.apiPort;
+    this.#runNotes = options.runNotes;
     this.#store = options.store;
     this.#auth = options.authProvider;
     // lq8 (D60): a run provider with the session provider's own id is the session provider (no second provider).
@@ -2275,15 +2277,18 @@ export class SessionManager {
   /**
    * D235: what a session's CLI is started with, so that nothing it runs can reach what Studio keeps secret. Its key goes
    * over a pipe, never in the environment; and a session that can run commands gets the fence around it, or does not
-   * start (`fence_unavailable`). A Loomwright run is not covered yet: its lanes read the key from the environment, and
+   * start (`fence_unavailable`). A Loomwright run is only noted yet (`RunNotes`): its lanes read the key from the environment, and
    * on the run provider its CLI reads the Mac's own login from the Keychain. That, and a fence the owner turned off,
    * is recorded, never silent.
    */
   #protect(live: LiveSession, options: SpawnOptions): { readonly options: SpawnOptions; readonly credential: string | undefined; readonly fenced: FencedLaunch | undefined } {
     const run = (live.policy.loomwrightScripts ?? []).length > 0 || (this.#runAuth !== undefined && live.auth.id === this.#runAuth.id);
     if (run) {
-      if (this.#fence !== undefined && canRunCommands(live.policy)) this.#recordSafely(SESSION_UNFENCED_EVENT, live.id, { reason: "loomwright_run" });
-      return { options, credential: undefined, fenced: undefined };
+      if (this.#fence === undefined || !canRunCommands(live.policy)) return { options, credential: undefined, fenced: undefined };
+      const gh = options.env["GH_CONFIG_DIR"];
+      const noted = this.#runNotes?.wrap(options, { sessionId: live.id, cwd: options.cwd ?? process.cwd(), own: [this.#makeLoomwrightStateDir(live.id), ...(gh === undefined ? [] : [dirname(gh)])] });
+      this.#recordSafely(SESSION_UNFENCED_EVENT, live.id, { reason: "loomwright_run", noted: noted !== undefined });
+      return { options: noted === undefined ? options : { ...options, command: noted.command, args: noted.args }, credential: undefined, fenced: undefined };
     }
     const { env, credential } = credentialByPipe(options.env);
     const handed: SpawnOptions = { ...options, env };

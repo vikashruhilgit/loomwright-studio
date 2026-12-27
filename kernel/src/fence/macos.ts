@@ -10,8 +10,8 @@ import { tmpdir } from "node:os";
 import { dirname, join, relative, sep } from "node:path";
 import { isInsideResolved, resolvedPath } from "../protected-paths.js";
 import { gitDirsOf } from "./git-dirs.js";
-import { refusalsFrom } from "./refusals.js";
-import type { Fence, FenceCheck, FenceListener, FenceScope, FencedCommand } from "./types.js";
+import { noteFrom, refusalsFrom } from "./refusals.js";
+import type { Fence, FenceCheck, FenceListener, FenceNote, FenceScope, FencedCommand } from "./types.js";
 
 const SANDBOX_EXEC = "/usr/bin/sandbox-exec";
 const CHECK_TIMEOUT_MS = 10_000;
@@ -20,6 +20,7 @@ const LISTEN_LIMIT = "12h";
 /** How long after the session's end a last refusal may still arrive. */
 const LISTEN_TAIL_MS = 1_000;
 const MAX_HEARD_BYTES = 512 * 1024;
+const FOLLOW_AGAIN_MS = 5_000;
 
 /** The macOS services ordinary command-line work asks. The Keychain, app launching, Apple events and the clipboard are not among them. */
 const SERVICES: readonly string[] = [
@@ -70,6 +71,19 @@ const sbRegexText = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$
 const literal = (p: string): string => `(literal ${sbString(p)})`;
 const subpath = (p: string): string => `(subpath ${sbString(p)})`;
 const regex = (r: string): string => `(regex ${sbString(r)})`;
+
+/**
+ * The same rules turned into notes: whatever the fence would refuse is allowed and reported. macOS still refuses three
+ * things to a program inside any set of rules, so these are noted once, as they start, and then run as if there were none: a program that
+ * runs with more rights, one that makes a sandbox of its own (browsers, Electron, Swift), and what those start.
+ */
+function noteProfile(scope: FenceScope): string {
+  const noted = macosProfile(scope)
+    .split("\n")
+    .map((l) => (l.startsWith("(deny ") ? l.replace("(deny ", "(allow ").replace(" (with no-report)", "").replace("(with message ", "(with report) (with message ") : l));
+  const out = (filter: string): string => `(allow process-exec* ${filter} (with no-sandbox) (with report) (with message ${sbString(scope.tag)}))`;
+  return [...noted, out("(file-mode #o4000)"), out("(file-mode #o2000)"), out(literal(SANDBOX_EXEC)), out(regex("\\.app/Contents/")), out(regex("/(chrome-headless-shell|headless_shell)$")), `(allow process-exec* ${regex("/Python\\.app/Contents/")})`, ""].join("\n");
+}
 
 /** The rules for one session. A later rule wins over an earlier one. */
 export function macosProfile(scope: FenceScope): string {
@@ -154,6 +168,57 @@ function tryOut(): FenceCheck {
   }
 }
 
+/** Whether noting stays out of the way here: a made-up secret can still be read, and the programs macOS is strict about still start. */
+function tryNote(): boolean {
+  let dir: string | undefined;
+  try {
+    dir = mkdtempSync(join(realpathSync(tmpdir()), "studio-fence-check-"));
+    writeFileSync(join(dir, "secret"), "made-up");
+    const scope: FenceScope = { tag: "studio-fence-check", cwd: "/", homeDir: join(dir, "home"), dataDir: dir, tmpDir: join(dir, "none"), apiPort: undefined, readOnly: [], readWrite: [] };
+    const script = `/bin/cat "${join(dir, "secret")}" && /bin/ps -p $$ >/dev/null && ${SANDBOX_EXEC} -p '(version 1)(allow default)' /bin/echo nested`;
+    const r = spawnSync(SANDBOX_EXEC, ["-p", noteProfile(scope), "/bin/sh", "-c", script], { encoding: "utf8", timeout: CHECK_TIMEOUT_MS, stdio: ["ignore", "pipe", "ignore"], env: { PATH: "/usr/bin:/bin" } });
+    return r.status === 0 && (r.stdout ?? "") === "made-upnested\n";
+  } catch {
+    return false;
+  } finally {
+    if (dir !== undefined) rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+/** Every note under `prefix`, for as long as the kernel wants them. The listener ends by itself, so it is started again. */
+function follow(prefix: string, onNote: (tag: string, note: FenceNote) => void): () => void {
+  let stopped = false;
+  let child: ReturnType<typeof spawn> | undefined;
+  let again: NodeJS.Timeout | undefined;
+  const kill = (): void => void child?.kill("SIGKILL");
+  const start = (): void => {
+    let rest = "";
+    child = spawn("/usr/bin/log", ["stream", "--style", "ndjson", "--timeout", LISTEN_LIMIT, "--predicate", `sender == "Sandbox" AND eventMessage CONTAINS "${prefix}"`], { stdio: ["ignore", "pipe", "ignore"] });
+    child.on("error", () => undefined);
+    child.stdout?.on("data", (d: Buffer) => {
+      const rows = (rest + d.toString("utf8")).split("\n");
+      rest = (rows.pop() ?? "").slice(-MAX_HEARD_BYTES);
+      for (const row of rows) {
+        const heard = noteFrom(row, prefix);
+        if (heard !== undefined) onNote(heard.tag, heard.note);
+      }
+    });
+    child.once("close", () => {
+      if (stopped) return;
+      again = setTimeout(start, FOLLOW_AGAIN_MS);
+      again.unref();
+    });
+  };
+  start();
+  process.once("exit", kill);
+  return () => {
+    stopped = true;
+    clearTimeout(again);
+    kill();
+    process.off("exit", kill);
+  };
+}
+
 /** macOS only says what it refused while it happens (nothing is kept), so this listens for as long as the session runs. */
 function listen(tag: string): FenceListener {
   let heard = "";
@@ -182,6 +247,7 @@ function listen(tag: string): FenceListener {
 export function macosFence(): Fence {
   // Once per kernel start: it can't change while the kernel runs, and a failure is tried again.
   let good: FenceCheck | undefined;
+  let mayNote: boolean | undefined;
   return {
     check: () => {
       if (good !== undefined) return good;
@@ -191,5 +257,10 @@ export function macosFence(): Fence {
     },
     wrap,
     listen,
+    note: (command, scope) => {
+      mayNote ??= tryNote();
+      return mayNote ? { command: SANDBOX_EXEC, args: ["-p", noteProfile(scope), command.command, ...command.args] } : undefined;
+    },
+    follow,
   };
 }

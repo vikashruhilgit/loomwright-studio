@@ -1,3 +1,4 @@
+import type { RunNotes } from "../fence/run-notes.js";
 import type { Fence } from "../fence/types.js";
 import type { CardRelay } from "../loomwright/lane-card.js";
 import type { HeldScope } from "../automate/lane-twin.js";
@@ -861,6 +862,8 @@ export interface SessionManagerOptions {
   readonly baseEnv?: BaseEnv;
   /** D235: the port of the kernel's own API, which the fence closes to every session. Read at each start: the API opens after this manager is built. */
   readonly apiPort?: () => number | undefined;
+  /** D235: notes what the fence would refuse a Loomwright run. Absent: runs start as they are. */
+  readonly runNotes?: Pick<RunNotes, "wrap">;
   /** How long `stopSession` waits after closing the input before killing the group. Default `DEFAULT_STOP_GRACE_MS` (2 000 ms). */
   readonly stopGraceMs?: number;
   /** After the first auth-failure signal, the group is killed within this long. Default 30 000 ms. */

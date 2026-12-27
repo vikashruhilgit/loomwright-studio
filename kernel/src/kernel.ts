@@ -7,6 +7,7 @@
 // are merged once, before the store opens.
 import { withdrawOwnerQuestions } from "./approvals/replace.js";
 import { readFileSync, rmSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { CARD_CHECK_TOOLS, recoverCardChecks } from "./loomwright/card-check.js";
 import { registerProposedToolsAudit } from "./agents/past-tool-lists.js";
@@ -57,6 +58,8 @@ import { startLoopLagWatch } from "./loop/loop-lag.js";
 import type { LoopLagWatchDeps } from "./loop/loop-lag.js";
 import type { EventHandlers, EventLoopDeps } from "./loop/types.js";
 import type { SessionTokenMint } from "./sessions/github-session-auth.js";
+import { platformFence } from "./fence/index.js";
+import { RunNotes } from "./fence/run-notes.js";
 import { SessionManager } from "./sessions/manager.js";
 import type { AdmissionDecision, AdmissionRequest, SessionManagerDeps, SessionManagerOptions } from "./sessions/types.js";
 import { Store, resolveDataDir } from "./store/store.js";
@@ -483,6 +486,7 @@ export async function startKernel(options: KernelOptions = {}, deps: KernelDeps 
   // D142: the event-loop lag watch, stopped before the loop.
   let stopLoopLagWatch: (() => void) | undefined;
   let api: ApiServer | undefined;
+  let runNotes: RunNotes | undefined;
   // lc-2: the Loomwright cockpit engine registered over this store (Design decision 2); dropped before the store closes.
   let unregisterCockpit: (() => void) | undefined;
   // D77 build 2: the messaging gateway's live parts over this store, with the kernel's applier, so a decision from a
@@ -505,6 +509,7 @@ export async function startKernel(options: KernelOptions = {}, deps: KernelDeps 
     if (stopLoopLagWatch !== undefined) await step(() => (stopLoopLagWatch as () => void)());
     if (loop !== undefined) await step(() => (loop as EventLoop).stop());
     if (sessions !== undefined) await step(() => (sessions as SessionManager).stopAll({ mode: "shutdown" }));
+    if (runNotes !== undefined) await step(() => (runNotes as RunNotes).stop());
     setMachineHealthSource(undefined);
     await step(() => removeApiInfoIfOurs(apiInfoPath, pid));
     if (unregisterCockpit !== undefined) await step(() => (unregisterCockpit as () => void)());
@@ -565,11 +570,14 @@ export async function startKernel(options: KernelOptions = {}, deps: KernelDeps 
     // The session token minter, built over the open store; absent stays absent (no minter ⇒ a live, write-granted session is refused `no_minter`).
     const mintOf = deps.sessionTokenMintFor === undefined ? {} : { sessionTokenMint: deps.sessionTokenMintFor(store) };
     const mcpGrantsOf = mcpToolGrantsFor(dataDir);
+    // D235: Loomwright runs are only noted yet. Not with a stand-in for the CLI, whose tests start nothing real.
+    if (deps.sessionDeps?.spawn === undefined) runNotes = new RunNotes({ store, fence: deps.sessionDeps?.fence ?? platformFence(), homeDir: deps.sessionDeps?.homeDir ?? homedir(), apiPort: () => api?.port, now });
     const manager = new SessionManager(
       {
         store,
         // D235: read at each start; the API opens below, before the loop starts anything.
         apiPort: () => api?.port,
+        ...(runNotes === undefined ? {} : { runNotes }),
         authProvider,
         // lq8 (D60): Loomwright's kernel-launched runs (`authUse: "run"`) run on the owner's run provider.
         ...runAuthOf,
@@ -580,7 +588,7 @@ export async function startKernel(options: KernelOptions = {}, deps: KernelDeps 
         onMessage: budget.observe,
         // D95: a run session's background command runs as a kernel step, detached from the session (`sessions/run-steps.ts`).
         runSteps: async (request) => {
-          const marker = await startRunStep(store, request, now());
+          const marker = await startRunStep(store, request, now(), undefined, (command, at) => runNotes?.wrap(command, at));
           return { step: marker.step, denyText: runStepDenyText(marker) };
         },
         // D197: which effort levels a session's model takes, from the model list already read (none read: the CLI decides).
