@@ -1,13 +1,13 @@
 // @vitest-environment jsdom
-// D222, part 4: the strip, the Power card and the battery alerts row, in the approved words.
+// D222, parts 4 and 5: the strip, the Power card, keep awake and the battery alerts row, in the approved words.
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { ApiRequest, PowerAlertsSetting, PowerReading, PowerView, StudioBridge } from "../../api/contract";
+import type { ApiRequest, KeepAwakeBody, KeepAwakeView, PowerAlertsSetting, PowerReading, PowerView, StudioBridge } from "../../api/contract";
 import { linkTarget } from "../menubar/links";
 import { PowerCard } from "./PowerCard";
 import { PowerSection } from "./PowerSection";
 import { PowerStrip } from "./PowerStrip";
-import { cardText, stripText } from "./model";
+import { cardText, keepAwakeCaption, stripText } from "./model";
 
 afterEach(cleanup);
 
@@ -16,6 +16,7 @@ const SLEPT = { asleep_ms: 437 * MIN, of_ms: 465 * MIN };
 const BATTERY: PowerReading = { lid_closed: false, plugged_in: false, battery_percent: 35, minutes_left: 50, charging: false };
 const CHARGER: PowerReading = { ...BATTERY, plugged_in: true, battery_percent: 64, minutes_left: null, charging: true };
 const viewOf = (over: Partial<PowerView>): PowerView => ({ read_at: "2026-12-26T18:00:00Z", power: BATTERY, run_working: true, warnings: [], sleep: null, ...over });
+const KEEP: KeepAwakeView = { choice: "off", on_battery: "pause", state: "off", holding: false, ends_at: null, offer: false };
 const DEFAULT: PowerAlertsSetting = { state: "unset", low_percent: 20, alerts: "all" };
 
 function bridge(power: PowerView | null, status = 200): { readonly api: StudioBridge; readonly puts: unknown[] } {
@@ -70,7 +71,7 @@ describe("the strip", () => {
   });
 
   it("shows nothing with nothing to say, or on a kernel without the route", async () => {
-    for (const b of [bridge(viewOf({ power: CHARGER, run_working: null })), bridge(null), bridge(null, 404)]) {
+    for (const b of [bridge(viewOf({ power: CHARGER, run_working: false })), bridge(null), bridge(null, 404)]) {
       render(<PowerStrip api={b.api} />);
       await waitFor(() => expect(b.api.request).toHaveBeenCalled());
       expect(screen.queryByTestId("power-strip")).toBeNull();
@@ -87,7 +88,7 @@ describe("the Power card", () => {
   });
 
   it("says only what is known: charging, full, no run, no battery, no reading", () => {
-    expect(cardText(viewOf({ power: CHARGER, run_working: null }))).toEqual({ value: "Charging, 64%", detail: null, quiet: "Lid open." });
+    expect(cardText(viewOf({ power: CHARGER, run_working: false }))).toEqual({ value: "Charging, 64%", detail: null, quiet: "Lid open." });
     expect(cardText(viewOf({ power: { ...CHARGER, charging: false, battery_percent: 100 } })).value).toBe("Plugged in, 100%");
     expect(cardText(viewOf({ run_working: false })).detail).toBe("About 50 minutes left.");
     expect(cardText(viewOf({ power: { ...CHARGER, lid_closed: null, charging: false, battery_percent: null } }))).toEqual({ value: "Plugged in", detail: "This Mac has no battery.", quiet: null });
@@ -99,7 +100,7 @@ describe("Settings, This Mac, Power", () => {
   it("saves the percent on leaving the field and the choice at once, and refuses a percent out of range", async () => {
     const { api, puts } = bridge(viewOf({ power: CHARGER }));
     render(<PowerSection api={api} offline={false} active />);
-    expect((await screen.findByTestId("settings-power-caption")).textContent).toBe("While a run works, and once after the Mac slept through one. Charging now, 64%.");
+    expect((await screen.findByTestId("settings-power-caption")).textContent).toBe("While a run works or keep awake is on, and once after the Mac slept through a run. Charging now, 64%.");
     const low = screen.getByTestId<HTMLInputElement>("settings-power-low");
     expect(low.value).toBe("20");
     fireEvent.change(low, { target: { value: "3" } });
@@ -152,6 +153,126 @@ describe("Settings, This Mac, Power", () => {
     render(<PowerSection api={bridge(viewOf({ power: { ...CHARGER, battery_percent: null, charging: false } })).api} offline={false} active />);
     expect((await screen.findByTestId("settings-power-caption")).textContent).toContain("This Mac has no battery.");
     expect(screen.queryByTestId("settings-power-low")).toBeNull();
+  });
+});
+
+describe("keep awake", () => {
+  /** A kernel with keep awake: `answer` is what a change gets back, by default what the kernel would have saved. */
+  function keepBridge(first: KeepAwakeView, view: PowerView = viewOf({ power: CHARGER }), answer?: () => { status: number; body: unknown }) {
+    const puts: unknown[] = [];
+    const now = { keep: first };
+    const request = vi.fn(async (r: ApiRequest) => {
+      if (r.method !== "PUT") return { ok: true, status: 200, body: { power: view, alerts: DEFAULT, keep_awake: now.keep } };
+      puts.push(r.body);
+      const refused = answer?.();
+      if (refused !== undefined) return { ok: false, ...refused };
+      const body = r.body as KeepAwakeBody;
+      const change: Partial<KeepAwakeView> = "choice" in body ? { choice: body.choice, state: body.choice === "off" ? "off" : "on", holding: body.choice !== "off" } : "on_battery" in body ? body : {};
+      now.keep = { ...now.keep, ...change, offer: false };
+      return { ok: true, status: 200, body: { keep_awake: now.keep } };
+    });
+    return { api: { request } as unknown as StudioBridge, puts, now };
+  }
+  const chip = (name: string): HTMLElement => screen.getByRole("button", { name });
+  const pressed = (name: string): string | null => chip(name).getAttribute("aria-pressed");
+  const caption = (): string | null => screen.getByTestId("settings-keep-awake-caption").textContent;
+
+  it("shows the kernel's choice and saves each change on its own", async () => {
+    const { api, puts } = keepBridge(KEEP);
+    render(<PowerSection api={api} offline={false} active />);
+    await screen.findByTestId("settings-keep-awake");
+    expect(caption()).toBe("Off now. Closing the lid still puts it to sleep.");
+    expect(pressed("Off")).toBe("true");
+    fireEvent.click(chip("While a run is working"));
+    fireEvent.click(chip("For 1 hour"));
+    await waitFor(() => expect(pressed("While a run is working")).toBe("true"));
+    expect(caption()).toBe("On now, until the run ends. Closing the lid still puts it to sleep.");
+    fireEvent.click(chip("Keep going until low"));
+    await waitFor(() => expect(pressed("Keep going until low")).toBe("true"));
+    expect(puts).toEqual([{ choice: "run" }, { on_battery: "low" }]);
+  });
+
+  it("follows the kernel when it ends a choice by itself after a change here", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const { api, now } = keepBridge(KEEP);
+      render(<PowerSection api={api} offline={false} active />);
+      await screen.findByTestId("settings-keep-awake");
+      fireEvent.click(chip("Until I turn it off"));
+      await waitFor(() => expect(pressed("Until I turn it off")).toBe("true"));
+      now.keep = KEEP;
+      await vi.advanceTimersByTimeAsync(6_000);
+      await waitFor(() => expect(pressed("Off")).toBe("true"));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("says why a change was refused, and keeps the choice", async () => {
+    const { api } = keepBridge(KEEP, viewOf({}), () => ({ status: 409, body: { error: "battery_low", message: "The battery is at 11%. Plug in the Mac first." } }));
+    render(<PowerSection api={api} offline={false} active />);
+    await screen.findByTestId("settings-keep-awake");
+    fireEvent.click(chip("For 1 hour"));
+    expect((await screen.findByRole("alert")).textContent).toContain("The battery is at 11%. Plug in the Mac first.");
+    expect(pressed("Off")).toBe("true");
+  });
+
+  it("claims nothing while the kernel can't be reached, and is not there on a kernel without it", async () => {
+    render(<PowerSection api={keepBridge({ ...KEEP, choice: "until", state: "on", holding: true }).api} offline active />);
+    await screen.findByTestId("settings-keep-awake");
+    expect(caption()).toBe("Closing the lid still puts it to sleep.");
+    expect(pressed("Until I turn it off")).toBe("false");
+    expect((chip("Off") as HTMLButtonElement).disabled).toBe(true);
+    cleanup();
+    render(<PowerSection api={bridge(viewOf({ power: CHARGER })).api} offline={false} active />);
+    await screen.findByTestId("settings-power-caption");
+    expect(screen.queryByTestId("settings-keep-awake")).toBeNull();
+  });
+
+  it("a Mac without a battery has no choice for it", async () => {
+    render(<PowerSection api={keepBridge(KEEP, viewOf({ power: { ...CHARGER, battery_percent: null, charging: false } })).api} offline={false} active />);
+    await screen.findByTestId("settings-keep-awake");
+    expect(screen.queryByTestId("settings-on-battery")).toBeNull();
+  });
+
+  it("says each state, always with the lid", () => {
+    const at = new Date(2026, 11, 27, 19, 45).toISOString();
+    const say = (over: Partial<KeepAwakeView>, p: PowerReading = CHARGER): string => {
+      const text = keepAwakeCaption({ ...KEEP, holding: true, ...over }, p);
+      expect(text).toMatch(/ Closing the lid still puts it to sleep\.$/);
+      return text.replace(" Closing the lid still puts it to sleep.", "");
+    };
+    expect(say({ choice: "run", state: "ready" })).toBe("Ready. No run is working.");
+    expect(say({ choice: "hour", state: "on", ends_at: at })).toBe("On now, until 19:45.");
+    expect(say({ choice: "until", state: "on" })).toBe("On now, until you turn it off.");
+    expect(say({ choice: "until", state: "on", holding: false })).toBe("Not on yet: macOS did not take the request. Studio tries again.");
+    expect(say({ choice: "hour", state: "paused", ends_at: at }, BATTERY)).toBe("Paused until you plug in the Mac. It ends at 19:45.");
+    expect(say({ choice: "run", state: "low" }, { ...BATTERY, battery_percent: 11 })).toBe("Stopped: the battery is at 11%. Plug in the Mac.");
+  });
+
+  it("the strip offers it once, and either answer closes the offer", async () => {
+    for (const [name, sent] of [["Keep it awake", { choice: "run" }], ["No thanks", { offer: "declined" }]] as const) {
+      const { api, puts } = keepBridge({ ...KEEP, offer: true });
+      render(<PowerStrip api={api} />);
+      expect((await screen.findByTestId("keep-awake-offer")).textContent).toContain("Keep this Mac awake while a run is working?If you step away, it may go to sleep and the run stops moving. The lid must stay open.");
+      fireEvent.click(chip(name));
+      await waitFor(() => expect(screen.queryByTestId("keep-awake-offer")).toBeNull());
+      expect(puts).toEqual([sent]);
+      cleanup();
+    }
+  });
+
+  it("a warning comes before the offer", async () => {
+    render(<PowerStrip api={keepBridge({ ...KEEP, offer: true }, viewOf({ warnings: [{ kind: "unplugged", key: "unplugged:9", slept: null }] })).api} />);
+    await screen.findByTestId("power-strip");
+    expect(screen.queryByTestId("keep-awake-offer")).toBeNull();
+  });
+
+  it("with no run, the strip speaks of keep awake", async () => {
+    render(<PowerStrip api={keepBridge({ ...KEEP, choice: "until", state: "paused" }, viewOf({ run_working: false, warnings: [{ kind: "unplugged", key: "unplugged:8", slept: null }] })).api} />);
+    expect((await screen.findByTestId("power-strip")).textContent).toContain("Plug in the Mac.It is on battery at 35%, about 50 minutes. Keep awake is paused until you do.");
+    expect(stripText({ kind: "unplugged", key: "a", slept: null }, { ...BATTERY, minutes_left: null }, { on_battery: "low", low_percent: 20 }).text).toBe("It is on battery at 35%. Keep awake stops at 20%.");
+    expect(stripText({ kind: "low", key: "a", slept: null }, BATTERY, { on_battery: "low", low_percent: 35 }).text).toBe("When it runs out, the Mac sleeps. Keep awake has stopped.");
   });
 });
 

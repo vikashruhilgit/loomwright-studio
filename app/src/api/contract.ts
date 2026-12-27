@@ -383,6 +383,7 @@ export const CONTRACT_ROUTES = Object.freeze([
   { method: "POST", path: "/app/heartbeat", origin: "d112" },
   { method: "GET", path: "/power", origin: "d222" },
   { method: "PUT", path: "/power/alerts", origin: "d222" },
+  { method: "PUT", path: "/power/keep-awake", origin: "d222" },
   { method: "GET", path: "/gateway", origin: "d77" },
   { method: "POST", path: "/gateway/remote", origin: "d77" },
   { method: "GET", path: "/gateway/telegram", origin: "d77" },
@@ -2906,6 +2907,7 @@ export interface ContractRouteMap {
   "POST /health/disk/clean": Route<NoQuery, DiskCleanBody, DiskCleanResponse>;
   "GET /power": Route<NoQuery, undefined, PowerResponse>;
   "PUT /power/alerts": Route<NoQuery, PowerAlertsBody, PowerAlertsResponse>;
+  "PUT /power/keep-awake": Route<NoQuery, KeepAwakeBody, KeepAwakeResponse>;
   "POST /app/heartbeat": Route<NoQuery, AppHeartbeatBody, AppHeartbeatResponse>;
   "GET /standing-answers": Route<StandingAnswersQuery, undefined, StandingAnswersResponse>;
   "POST /standing-answers/:id/revoke": Route<NoQuery, undefined, StandingAnswerResponse>;
@@ -5931,8 +5933,7 @@ export interface PowerWarning {
 export interface PowerView {
   readonly read_at: string;
   readonly power: PowerReading | null;
-  /** Null: not looked at (plugged in, and no sleep lately). */
-  readonly run_working: boolean | null;
+  readonly run_working: boolean;
   /** Most pressing first. */
   readonly warnings: readonly PowerWarning[];
   /** The last day's latest sleep, with the short wakes inside it. */
@@ -5948,10 +5949,37 @@ export interface PowerAlertsSetting {
   readonly alerts: PowerAlertChoice;
 }
 
-/** `GET /power`: null until the kernel's first reading. */
+/** The owner's one saved choice: never, while a run works, for an hour, or until turned off. */
+export type KeepAwakeChoice = "off" | "run" | "hour" | "until";
+/** On battery: pause until plugged in, or go on until the low mark. */
+export type OnBatteryChoice = "pause" | "low";
+
+/** D222: keep awake as the kernel has it (`kernel/src/health/keep-awake.ts`): every place that shows it reads this. */
+export interface KeepAwakeView {
+  readonly choice: KeepAwakeChoice;
+  readonly on_battery: OnBatteryChoice;
+  /** `ready`: chosen, but no run works. `paused`: on battery. `low`: stopped at the low mark until plugged in. */
+  readonly state: "off" | "ready" | "on" | "paused" | "low";
+  /** macOS keeps the Mac awake for Studio now. False while `on`: it could not be asked, and is asked again. */
+  readonly holding: boolean;
+  /** When `hour` ends. */
+  readonly ends_at: string | null;
+  /** Offer `run` now: the choice is off, and a run the owner was not asked about works. */
+  readonly offer: boolean;
+}
+
+/** `GET /power`: `power` is null until the kernel's first reading, `keep_awake` absent on a kernel without it. */
 export interface PowerResponse {
   readonly power: PowerView | null;
   readonly alerts: PowerAlertsSetting;
+  readonly keep_awake?: KeepAwakeView;
+}
+
+/** `PUT /power/keep-awake`: one change. Owner only; 409 `kill_switch` or `battery_low` when a timed choice can't start. */
+export type KeepAwakeBody = { readonly choice: KeepAwakeChoice } | { readonly on_battery: OnBatteryChoice } | { readonly offer: "declined" };
+
+export interface KeepAwakeResponse {
+  readonly keep_awake: KeepAwakeView;
 }
 
 /** `PUT /power/alerts`: low at 5 to 50 percent and a choice, or `{alerts: null}` for the default. Owner only. */

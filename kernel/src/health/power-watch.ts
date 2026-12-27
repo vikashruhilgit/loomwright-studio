@@ -1,12 +1,13 @@
 // D222, part 4: the kernel tells the owner to plug in the Mac while a run works on battery, and after the Mac slept
 // through a run. It reads the power every `POWER_READ_MS`, off the loop's thread, and changes no power setting.
 //
-// - Unplugged: the charger has been out for one minute, awake, while a run works. That opens a stretch.
+// - Unplugged: the charger has been out for one minute, awake, while a run works or the owner keeps the Mac awake for a
+//   time (`keep-awake.ts`: For 1 hour, Until I turn it off). That opens a stretch.
 // - Low: the battery is at the owner's mark in an open stretch.
 // - Slept: the Mac slept 10 minutes or more in total while a run that works now was at it.
 //
 // Each comes once: at most the first two in one stretch, and one after sleep until the Mac has been awake for 30
-// minutes. A stretch ends when the charger has been back for 10 minutes, or every run it was for is over; a charger
+// minutes. A stretch ends when the charger has been back for 10 minutes, or all it was for is over; a charger
 // back for less is the same stretch. The log keeps the stretches and the alerts, so a kernel restart repeats none.
 //
 // Nobody sees an alert raised in a 45-second background wake, and its figures are old by the time the lid opens. So
@@ -21,6 +22,7 @@ import type { Slowed } from "../loomwright/slowed.js";
 import { recordNotification } from "../notifications/record.js";
 import type { Store } from "../store/store.js";
 import { GRAPHICS_BIT, SHORT_WAKE_MS, duration } from "./mac-state.js";
+import type { KeepAwakeFacts, KeepAwakeView } from "./keep-awake.js";
 import { readBattery } from "./power.js";
 import type { BatteryReading } from "./power.js";
 import { readPowerAlerts } from "./power-alerts.js";
@@ -57,8 +59,8 @@ export interface PowerView {
   readonly read_at: string;
   /** Null: this Mac gave no reading. */
   readonly power: BatteryReading | null;
-  /** A run works on this Mac now. Null: not looked at (plugged in, and no sleep lately). */
-  readonly run_working: boolean | null;
+  /** A run works on this Mac now. */
+  readonly run_working: boolean;
   /** Most pressing first. */
   readonly warnings: readonly PowerWarning[];
   /** The last day's latest sleep, with the short wakes inside it. */
@@ -68,6 +70,8 @@ export interface PowerView {
 export interface PowerWatchDeps {
   readonly power?: () => Promise<BatteryReading | undefined>;
   readonly runs?: OpenRunsRead;
+  /** Keep awake now, for the warnings and their words. Absent: off. */
+  readonly keepAwake?: (store: Store) => Pick<KeepAwakeView, "choice">;
 }
 
 /** The last run of sleeps with under `SLEPT_OVER_MS` awake between them, oldest first. Pure. */
@@ -79,14 +83,21 @@ export function lastSleeps(sleeps: readonly RecordedSleep[]): readonly RecordedS
 
 const about = (minutes: number): string => (minutes < 60 ? `${minutes} minutes` : `${duration(minutes * 60_000)}`);
 
+/** What an alert is about: a run at work, or only the owner's keep awake; and whether keep awake was chosen. */
+export interface AlertAbout {
+  readonly run: boolean;
+  readonly keepAwake: boolean;
+}
+
 /** The alert's title and body, in the approved words. Pure. */
-export function powerAlertText(kind: PowerWarningKind, p: BatteryReading, slept: Slowed | null): { readonly title: string; readonly body: string } {
+export function powerAlertText(kind: PowerWarningKind, p: BatteryReading, slept: Slowed | null, of: AlertAbout = { run: true, keepAwake: false }): { readonly title: string; readonly body: string } {
   const left = p.minutes_left;
   if (kind === "unplugged") {
-    return { title: "Plug in the Mac", body: `A run is working on battery${p.battery_percent === null ? "" : `: ${p.battery_percent}%`}${left === null ? "" : `, about ${about(left)}`}.` };
+    return { title: "Plug in the Mac", body: `${of.run ? "A run is working on battery" : "Keep awake is on, and the Mac is on battery"}${p.battery_percent === null ? "" : `: ${p.battery_percent}%`}${left === null ? "" : `, about ${about(left)}`}.` };
   }
   if (kind === "low") {
-    return { title: `Plug in the Mac now: ${p.battery_percent}% left`, body: left === null ? "When it runs out, the Mac sleeps and the run stops." : `About ${about(left)} until it sleeps and the run stops.` };
+    const then = of.run ? "sleeps and the run stops" : "sleeps";
+    return { title: `Plug in the Mac now: ${p.battery_percent}% left`, body: `${left === null ? `When it runs out, the Mac ${then}.` : `About ${about(left)} until it ${then}.`}${of.keepAwake ? " Keep awake has stopped." : ""}` };
   }
   // Only what still needs doing: the lid may be open again, or the charger in.
   const unplugged = p.plugged_in === false;
@@ -104,6 +115,8 @@ function sourceOf(run: OpenRun): string {
 interface Stretch {
   readonly id: number;
   readonly runs: Set<string>;
+  /** The owner kept the Mac awake for a time in it. */
+  keepAwake: boolean;
 }
 
 /** The stretch the log has open, or undefined. */
@@ -112,15 +125,16 @@ function openStretch(store: Store): Stretch | undefined {
     .prepare<[string, string], { id: number; kind: string; payload_json: string }>("SELECT id, kind, payload_json FROM events WHERE kind IN (?, ?) ORDER BY id DESC LIMIT 1")
     .get(POWER_STRETCH_STARTED_EVENT, POWER_STRETCH_ENDED_EVENT);
   if (last?.kind !== POWER_STRETCH_STARTED_EVENT) return undefined;
-  const runs = (JSON.parse(last.payload_json) as { runs?: unknown }).runs;
-  return { id: last.id, runs: new Set(Array.isArray(runs) ? runs.filter((r): r is string => typeof r === "string") : []) };
+  const { runs, keep_awake } = JSON.parse(last.payload_json) as { runs?: unknown; keep_awake?: unknown };
+  return { id: last.id, keepAwake: keep_awake === true, runs: new Set(Array.isArray(runs) ? runs.filter((r): r is string => typeof r === "string") : []) };
 }
 
 /** A fresh watch: its pass, and what it last saw. In memory only: how long the charger has been out or back. */
-export function createPowerWatch(deps: PowerWatchDeps = {}): { readonly pass: DueWorkFn; readonly look: (store: Store, now: Date) => Promise<void>; readonly view: () => PowerView | null } {
+export function createPowerWatch(deps: PowerWatchDeps = {}): { readonly pass: DueWorkFn; readonly look: (store: Store, now: Date) => Promise<void>; readonly view: () => PowerView | null; readonly facts: () => KeepAwakeFacts } {
   const power = deps.power ?? readBattery;
   const runsOf = deps.runs ?? readOpenRuns;
   let view: PowerView | null = null;
+  let facts: KeepAwakeFacts = { plugged_in: null, battery_percent: null, working: [] };
   let lastAt: number | undefined;
   let outSince: number | undefined;
   let backSince: number | undefined;
@@ -152,26 +166,34 @@ export function createPowerWatch(deps: PowerWatchDeps = {}): { readonly pass: Du
       backSince = out ? undefined : (backSince ?? nowMs);
     }
     const justSlept = sinceSleep < SLEPT_OVER_MS;
-    const open = out || justSlept || stretch !== undefined ? runsOf(store, now) : null;
-    const working = (open ?? []).filter((r) => r.working);
+    // One failed reading of the power is no news: the last one stands. A run that can't be read keeps nothing awake.
+    facts = { ...(p === undefined || p.plugged_in === null ? facts : { plugged_in: p.plugged_in, battery_percent: p.battery_percent }), working: [] };
+    const open = runsOf(store, now);
+    const working = open.filter((r) => r.working);
+    facts = { ...facts, working: working.map(keyOf) };
+    const choice = deps.keepAwake?.(store).choice ?? "off";
+    // While a run is working is no reason of its own: with no run it keeps nothing awake.
+    const kept = choice === "hour" || choice === "until";
+    const atWork = working.length > 0 || kept;
 
-    if (stretch === undefined && out && working.length > 0 && outSince !== undefined && nowMs - outSince >= UNPLUGGED_AFTER_MS) {
+    if (stretch === undefined && out && atWork && outSince !== undefined && nowMs - outSince >= UNPLUGGED_AFTER_MS) {
       const runs = working.map(keyOf);
-      appendEvent(store, POWER_STRETCH_STARTED_EVENT, NO_REF, { percent: p?.battery_percent ?? null, runs }, at);
+      appendEvent(store, POWER_STRETCH_STARTED_EVENT, NO_REF, { percent: p?.battery_percent ?? null, runs, keep_awake: kept }, at);
       stretch = openStretch(store);
     }
-    if (stretch !== undefined && open !== null) {
+    if (stretch !== undefined) {
       for (const r of working) if (out) stretch.runs.add(keyOf(r));
-      const over = !open.some((r) => stretch?.runs.has(keyOf(r)));
+      if (out && kept) stretch.keepAwake = true;
+      const over = !(stretch.keepAwake && kept) && !open.some((r) => stretch?.runs.has(keyOf(r)));
       if (over || (backSince !== undefined && nowMs - backSince >= PLUGGED_ENDS_MS)) {
-        appendEvent(store, POWER_STRETCH_ENDED_EVENT, NO_REF, { stretch: stretch.id, why: over ? "run_ended" : "plugged_in" }, at);
+        appendEvent(store, POWER_STRETCH_ENDED_EVENT, NO_REF, { stretch: stretch.id, why: !over ? "plugged_in" : stretch.runs.size > 0 ? "run_ended" : "keep_awake_ended" }, at);
         stretch = undefined;
       }
     }
 
     const setting = readPowerAlerts(store.dataDir);
     const warnings: PowerWarning[] = [];
-    if (p !== undefined && working.length > 0) {
+    if (p !== undefined && atWork) {
       const low = p.battery_percent !== null && p.battery_percent <= setting.low_percent;
       if (stretch !== undefined && out && low) warnings.push({ kind: "low", key: `low:${stretch.id}`, slept: null });
       let slept: Slowed | null = null;
@@ -194,15 +216,15 @@ export function createPowerWatch(deps: PowerWatchDeps = {}): { readonly pass: Du
       if (setting.alerts !== "off" && !maybeShort) {
         for (const w of warnings) {
           if ((w.kind !== "low" && setting.alerts === "low") || alerted(store, w, stretch, firstSleep)) continue;
-          const run = (w.kind === "slept" ? sleptRun : undefined) ?? (working[0] as OpenRun);
+          const run = (w.kind === "slept" ? sleptRun : undefined) ?? working[0];
           store.transaction(() => {
-            const n = recordNotification(store, { source: sourceOf(run), ...powerAlertText(w.kind, p, w.slept) }, now);
-            appendEvent(store, POWER_ALERT_EVENT, NO_REF, { alert: w.kind, stretch: w.kind === "slept" ? null : (stretch?.id ?? null), percent: p.battery_percent, asleep_ms: w.slept?.asleep_ms ?? null, run_id: run.run_id, notification: n.id }, at);
+            const n = recordNotification(store, { source: run === undefined ? POWER_SOURCE : sourceOf(run), ...powerAlertText(w.kind, p, w.slept, { run: run !== undefined, keepAwake: choice !== "off" }) }, now);
+            appendEvent(store, POWER_ALERT_EVENT, NO_REF, { alert: w.kind, stretch: w.kind === "slept" ? null : (stretch?.id ?? null), percent: p.battery_percent, asleep_ms: w.slept?.asleep_ms ?? null, run_id: run?.run_id ?? null, notification: n.id }, at);
           });
         }
       }
     }
-    view = { read_at: at, power: p ?? null, run_working: open === null ? null : working.length > 0, warnings, sleep };
+    view = { read_at: at, power: p ?? null, run_working: working.length > 0, warnings, sleep };
   };
 
   const look = async (store: Store, now: Date): Promise<void> => {
@@ -226,7 +248,7 @@ export function createPowerWatch(deps: PowerWatchDeps = {}): { readonly pass: Du
       });
   };
 
-  return { pass, look, view: () => view };
+  return { pass, look, view: () => view, facts: () => facts };
 }
 
 /** Whether this warning's alert was already sent: once per stretch and kind, and once per run of sleeps. A low battery alert says all the unplugged one would. */
