@@ -1,6 +1,6 @@
 // The token pin (Criterion 8): `kernel-connection.ts` never puts the API
 // token in a log line (its own log, the console, stdout or stderr) or in
-// anything it returns to the bridge, on any path: connected, a refusal, a
+// anything it returns to the bridge, on any path and any `KernelPlace`: connected, a refusal, a
 // failed or timed-out call, the feed. It also pins the CLI's order (api.json,
 // the pid check, then the token) and that it connects only to 127.0.0.1.
 import { spawnSync } from "node:child_process";
@@ -8,10 +8,12 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { API_HOST, LONG_REQUEST_ROUTES, LONG_REQUEST_TIMEOUT_MS, SLOW_READ_ROUTES, SLOW_READ_TIMEOUT_MS, createKernelConnection, resolveDataDir, tokenReaderFor } from "./kernel-connection";
+import { API_HOST, LONG_REQUEST_ROUTES, LONG_REQUEST_TIMEOUT_MS, SLOW_READ_ROUTES, SLOW_READ_TIMEOUT_MS, createKernelConnection } from "./kernel-connection";
 import type { RoutePath } from "../src/api/contract";
 import { contractPath } from "../src/api/contract-path";
 import type { FeedSocket, KernelConnection, KernelConnectionDeps } from "./kernel-connection";
+import { macKernelPlace, resolveDataDir, tokenReaderFor } from "./kernel-place";
+import type { KernelPlace, KernelWhere, MacKernelPlaceDeps } from "./kernel-place";
 
 /** `security`, never the real one: `execFile` is the only way this app runs it. */
 const keychain = vi.hoisted(() => ({
@@ -35,11 +37,9 @@ function jsonResponse(status: number, body: unknown): Response {
 
 const calls: { url: string; init: RequestInit }[] = [];
 
-function deps(overrides: Partial<KernelConnectionDeps> = {}): KernelConnectionDeps {
+function deps({ readToken = async () => TOKEN, isPidAlive = () => true, ...overrides }: Partial<KernelConnectionDeps & MacKernelPlaceDeps> = {}): KernelConnectionDeps {
   return {
-    dataDir,
-    readToken: async () => TOKEN,
-    isPidAlive: () => true,
+    place: macKernelPlace({ dataDir, readToken, isPidAlive }),
     fetch: (async (url: URL | string, init?: RequestInit) => {
       calls.push({ url: String(url), init: init ?? {} });
       return jsonResponse(200, { ok: "yes" });
@@ -285,7 +285,7 @@ describe("the CLI's order and the loopback-only rule", () => {
 describe("the kernel on this Mac", () => {
   /** A pid that was alive and is not any more: what a `kill -9` leaves in api.json. */
   const deadPid = (): number => spawnSync(process.execPath, ["-e", ""]).pid;
-  const mac = (answer: typeof fetch): KernelConnection => createKernelConnection({ dataDir, readToken: tokenReaderFor({}, true), fetch: answer, log: (line) => logged.push(line) });
+  const mac = (answer: typeof fetch): KernelConnection => createKernelConnection({ place: macKernelPlace({ dataDir, readToken: tokenReaderFor({}, true) }), fetch: answer, log: (line) => logged.push(line) });
   /** `security` ends with `code` (null: success) after printing `stdout`. */
   const security = (code: number | null, stdout: string): void => {
     keychain.execFile.mockImplementation((_file, _args, _options, done) => done(code === null ? null : Object.assign(new Error(`security said ${stdout}`), { code }), stdout));
@@ -351,6 +351,64 @@ describe("the kernel on this Mac", () => {
       expect(everythingSeen([state])).not.toContain(TOKEN);
     }
     expect(calls).toEqual([]);
+  });
+});
+
+describe("a kernel somewhere else, which has no pid here", () => {
+  /** A stand-in place: no file, no pid, no Keychain. */
+  const stand = (where: KernelWhere, token: string | undefined = TOKEN): KernelPlace & { readonly token: ReturnType<typeof vi.fn<KernelPlace["token"]>> } => ({
+    where: async () => where,
+    token: vi.fn(async () => token),
+  });
+  const conn = (place: KernelPlace, answer?: () => Promise<Response>): KernelConnection =>
+    createKernelConnection({ ...deps(answer === undefined ? {} : { fetch: answer as unknown as typeof fetch }), place });
+  const found: KernelWhere = { state: "found", port: 51_234 };
+
+  it("connects when the kernel answers with the token, and looks at no process", async () => {
+    const kill = vi.spyOn(process, "kill");
+    const place = stand(found);
+    expect(await conn(place).connection()).toEqual({ state: "connected", port: 51_234 });
+    expect(await conn(place).request({ method: "GET", path: "/agents" })).toEqual({ ok: true, status: 200, body: { ok: "yes" } });
+    expect(calls.map((c) => [c.url, (c.init.headers as Record<string, string>)["Authorization"]])).toEqual([
+      ["http://127.0.0.1:51234/status", `Bearer ${TOKEN}`],
+      ["http://127.0.0.1:51234/agents", `Bearer ${TOKEN}`],
+    ]);
+    expect(kill).not.toHaveBeenCalled();
+  });
+
+  it("is not connected when nothing answers, or when what answers refuses the token", async () => {
+    const silent = async (): Promise<Response> => {
+      throw new TypeError("fetch failed");
+    };
+    expect(await conn(stand(found), silent).connection()).toEqual({ state: "unreachable", reason: "connection_failed" });
+    expect(await conn(stand(found), async () => jsonResponse(401, {})).connection()).toEqual({ state: "unreachable", reason: "token_rejected" });
+  });
+
+  it("passes on a place's own no, and asks it for no token", async () => {
+    for (const no of [{ state: "not_installed", dataDir: "/elsewhere" }, { state: "unreachable", reason: "daemon_not_running" }] as const) {
+      const place = stand(no);
+      expect(await conn(place).connection()).toEqual(no);
+      expect(place.token).not.toHaveBeenCalled();
+    }
+    expect(calls).toEqual([]);
+  });
+
+  it("a place that wrongly puts the token in its answer: it reaches neither the window nor a log", async () => {
+    for (const where of [found, { state: "not_installed", dataDir: "/elsewhere" }, { state: "unreachable", reason: "daemon_not_running" }] as const) {
+      const place = stand({ ...where, token: TOKEN } as unknown as KernelWhere);
+      const { state } = await conn(place).openFeed(0, () => undefined);
+      const seen = [await conn(place).connection(), await conn(place).request({ method: "GET", path: "/status" }), state];
+      expect(everythingSeen(seen)).not.toContain(TOKEN);
+    }
+    const throws = async (): Promise<never> => {
+      throw new Error(`could not look, with ${TOKEN}`);
+    };
+    const failed = [await conn({ where: throws, token: throws }).connection(), await conn({ where: async () => found, token: throws }).connection()];
+    expect(failed).toEqual([
+      { state: "unreachable", reason: "api_info_unreadable" },
+      { state: "unreachable", reason: "token_unavailable" },
+    ]);
+    expect(everythingSeen(failed)).not.toContain(TOKEN);
   });
 });
 
