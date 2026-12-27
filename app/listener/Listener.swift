@@ -58,7 +58,9 @@ final class Listener: @unchecked Sendable {
   private let q = DispatchQueue(label: "sound")
   private var hearing = Hearing(), toWords: AVAudioConverter?, from: AVAudioFormat?, arrivedAt = now()
 
-  init(words: Transcriber, check: FinishCheck, mouth: Mouth, say: @escaping (Said) -> Void) { self.words = words; self.check = check; self.mouth = mouth; self.say = say }
+  init(words: Transcriber, check: FinishCheck, mouth: Mouth, say: @escaping (Said) -> Void) { self.words = words; self.check = check; self.mouth = mouth; self.say = say; hearing.likeOwn = mouth.like }
+  /// Bursts of Wright's own voice that were left alone, since the talk began.
+  var bursts: Int { held { hearing.bursts } }
 
   func hear(_ b: AVAudioPCMBuffer) {
     q.async { [self] in
@@ -153,7 +155,7 @@ final class Listener: @unchecked Sendable {
           note?("heard \(whole), \(last), speech \(speech), paused \(mouth.paused), knows \(h.knowsEcho)")
           // "Mm-hm", or only its own echo: Wright goes on. When somebody did speak and no word was understood it stays quiet: a
           // missed "stop" must not start it again.
-          let echo = last == .own && !h.knowsEcho
+          let echo = last == .own && (!h.knowsEcho || !h.clear)
           if echo { held { hearing.wasEcho() } }
           if last != .listening, !echo, mouth.paused { if let n = mouth.answer { mouth.hush(n: n) } } else { mouth.resume() }
           say(.noise); newTurn()

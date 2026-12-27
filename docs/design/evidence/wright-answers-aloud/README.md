@@ -22,7 +22,7 @@ The first row is the 0.7 s of quiet that shows the owner has finished, plus the 
 | Checked | Result |
 |---|---|
 | "Stop" over a long answer: four voices, with none, 1% and 3% of the voice coming back | 12 of 12 silent, 0.01 to 0.15 s after the word ended and 0.46 to 0.52 s after it began; nothing but "Stop" passed on |
-| Its own voice alone in the room, 0.3% to 60% of it coming back | 6 of 6: it says everything, and no word of it is a message or a "stop" |
+| Its own voice alone in the room, 0.3% to 60% of it coming back | 6 of 6: it says everything, and no word of it is a message or a "stop". It didn't check that the voice stays even, and real echo comes in bursts: [later evidence](../wright-even-voice/README.md) |
 | Talking over it | silent 0.49 s after the first word, and one turn with only the new words |
 | A cough, typing, a fan, "yeah" | the voice goes on |
 | `hush`, from the end of a talk or a new question | silent within 0.06 s |

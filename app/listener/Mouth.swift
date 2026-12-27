@@ -3,6 +3,14 @@ import AVFoundation
 /// How Wright's voice is getting on, for Studio: `n` is the answer, `i` the sentence.
 enum Voiced: Equatable { case on(n: Int, i: Int), done(n: Int), cut(n: Int), failed(n: Int) }
 
+/// How evenly an answer was said, in numbers only: what the listener did to the voice, and whether the sound came on time.
+struct Evenness: Equatable {
+  var lowered = 0, paused = 0, restarted = 0, cut = 0
+  /// Times the sound engine asked for more, those over 30 ms after the last (it asks every 11), and those that skipped some.
+  var cycles = 0, late = 0, skipped = 0, longestWait = 0.0
+  var touched: Bool { lowered + paused + restarted + cut > 0 }
+}
+
 /// Wright's voice: sentences in, sound out. It makes sound in memory only, and whoever plays it asks for the next samples
 /// (`render`), so a fade is exact and a test needs no speaker. `loudness` says how loud it was just now: what the
 /// microphone may hear of it.
@@ -20,7 +28,16 @@ final class Mouth: @unchecked Sendable {
   private var name = "", speed = 200.0
   private var lines: [Line] = [], line = 0, at = 0  // what is played now: `lines[line]`, from sample `at`
   private var ends = -1, refused = -1, told = -1  // answers: whose last sentence is in, no more of, and told to be over
-  private var want = Want.play, gain: Float = 1, held = false
+  private var want = Want.play {
+    didSet {
+      guard want != oldValue else { return }
+      if want == .low { even.lowered += 1 } else if want == .paused { even.paused += 1 } else if want == .cut, line < lines.count { even.cut += 1 }
+    }
+  }
+  private var gain: Float = 1, held = false
+  private var even = Evenness(), over = Evenness(), nextSample = -1.0, askedAt = 0.0
+  /// The last second it played, for `like`: kept in memory, written over all the time.
+  private var played = [Float](repeating: 0, count: Int(rate)), playedAt = 0
   private var step = 0, power: Float = 0, clock = 0.0, loud: [(at: Double, db: Float)] = []
 
   init(tell: @escaping (Voiced) -> Void) { listener = tell }
@@ -36,7 +53,7 @@ final class Mouth: @unchecked Sendable {
   func say(n: Int, i: Int, _ text: String) {
     let ok = lock.withLock { () -> Bool in
       guard n > refused else { return false }
-      if let last = lines.last, last.n != n { drop() }
+      if lines.last?.n != n { drop(); even = Evenness(); askedAt = 0; nextSample = -1 }
       lines.append(Line(n: n, i: i, text: text))
       return true
     }
@@ -76,6 +93,9 @@ final class Mouth: @unchecked Sendable {
   func pause() { lock.withLock { if want == .play || want == .low { want = .paused } } }
   /// Carries on from the start of the sentence it was in.
   func resume() { lock.withLock { if want == .paused || want == .low { want = .play } } }
+  /// The answer being said, or the last one, and the last one that is over.
+  var evenness: Evenness { lock.withLock { even } }
+  var lastEvenness: Evenness { lock.withLock { over } }
   var paused: Bool { lock.withLock { want == .paused } }
   /// Waits to begin while the owner is in the middle of a sentence. It never stops what has begun.
   func hold(_ on: Bool) { lock.withLock { held = on } }
@@ -90,7 +110,8 @@ final class Mouth: @unchecked Sendable {
   static let format = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 1)!
   /// The voice as a part of a sound engine.
   func source() -> AVAudioSourceNode {
-    AVAudioSourceNode(format: Self.format) { [weak self] silent, _, count, list in
+    AVAudioSourceNode(format: Self.format) { [weak self] silent, when, count, list in
+      self?.asked(when.pointee.mSampleTime, Int(count))
       let b = UnsafeMutableAudioBufferListPointer(list)[0]
       guard let p = b.mData?.assumingMemoryBound(to: Float.self) else { return noErr }
       if let self { silent.pointee = ObjCBool(!self.render(p, Int(count))) } else { p.update(repeating: 0, count: Int(count)); silent.pointee = true }
@@ -98,6 +119,15 @@ final class Mouth: @unchecked Sendable {
     }
   }
 
+  private func asked(_ sample: Double, _ count: Int) {
+    lock.withLock {
+      let t = now()
+      even.cycles += 1
+      if askedAt > 0 { even.longestWait = max(even.longestWait, t - askedAt); if t - askedAt > 0.03 { even.late += 1 } }
+      if nextSample >= 0, abs(sample - nextSample) > 2 { even.skipped += 1 }
+      askedAt = t; nextSample = sample + Double(count)
+    }
+  }
   /// The next `count` samples. Called by the sound engine, on its own thread. Answers whether there is any sound in them.
   @discardableResult func render(_ out: UnsafeMutablePointer<Float>, _ count: Int) -> Bool {
     var news: [Voiced] = [], any = false
@@ -109,7 +139,7 @@ final class Mouth: @unchecked Sendable {
         var x: Float = 0
         if gain != target { gain = target > gain ? min(target, gain + change) : max(target, gain - change) }
         if gain == 0, want == .cut { drop() }
-        if gain == 0, want == .paused { at = 0 }
+        if gain == 0, want == .paused { if at > 0 { even.restarted += 1 }; at = 0 }
         while line < lines.count, lines[line].made, at >= lines[line].sound.count { line += 1; at = 0 }
         if line < lines.count, at < lines[line].sound.count, gain > 0, !(held && line == 0 && at == 0) {
           if !lines[line].told { lines[line].told = true; news.append(.on(n: lines[line].n, i: lines[line].i)) }
@@ -118,15 +148,16 @@ final class Mouth: @unchecked Sendable {
           any = true
         }
         out[k] = x
+        played[playedAt] = x; playedAt = (playedAt + 1) % played.count
         measure(x)
       }
-      if let last = lines.last, line == lines.count, last.n <= ends, last.n > told, last.n > refused { told = last.n; news.append(.done(n: last.n)) }
+      if let last = lines.last, line == lines.count, last.n <= ends, last.n > told, last.n > refused { told = last.n; over = even; news.append(.done(n: last.n)) }
     }
     for v in news { tell(v) }
     return any
   }
   private func drop() {
-    if let last = lines.last, last.n <= refused, last.n > told { told = last.n; tell(.cut(n: last.n)) }
+    if let last = lines.last, last.n <= refused, last.n > told { told = last.n; over = even; tell(.cut(n: last.n)) }
     lines.removeAll(); line = 0; at = 0; want = .play; gain = 1
   }
   private func measure(_ x: Float) {
@@ -136,6 +167,17 @@ final class Mouth: @unchecked Sendable {
     loud.append((clock, 10 * log10(max(power / Float(step), 1e-9))))
     if loud.count > 50 { loud.removeFirst() }
     step = 0; power = 0
+  }
+  /// How much `heard`, just now and at `Hearing.rate`, is this voice coming back, 0 to 1.
+  func like(_ heard: [Float]) -> Float {
+    let last = lock.withLock { Array(played[playedAt...] + played[..<playedAt]) }
+    let step = Self.rate / Double(Hearing.rate), want = heard.count + Int(Self.tail * Double(Hearing.rate))
+    let count = min(want, Int(Double(last.count - 1) / step)), from = Double(last.count - 1) - Double(count) * step
+    let same = (0..<count).map { k -> Float in
+      let x = from + Double(k) * step, i = Int(x), part = Float(x - Double(i))
+      return last[i] * (1 - part) + last[i + 1] * part
+    }
+    return sameSound(heard, in: same)
   }
   /// The loudest 20 ms the room may be hearing of it now, in dB, or nil when it has been silent long enough.
   var loudness: Float? {

@@ -6,7 +6,8 @@
 //   listener-tests <model> talk      real sentences after a long quiet, and the load; needs Apple's speech files
 //   listener-tests <model> edges     a pause, "stop", noise and lost sound; needs them too
 //   listener-tests <model> stop1     Wright's voice, made up as well, in the same room: "stop" over it (stop2: other people),
-//                                    cutin: talking over it, a cough, typing; alone1, alone2: its own voice coming back.
+//                                    cutin: talking over it, a cough, typing; alone1, alone2: its own voice coming back,
+//                                    burst1, burst2, burst4: in bursts, burst3: "stop" among them, soft: "stop" said quietly.
 //                                    Each takes about a minute and needs the speech files
 import AVFoundation
 import Foundation
@@ -102,6 +103,15 @@ do {  // Wright's own voice in the room, and somebody over it.
   h = Hearing(); h.hear(hum(1)); h.hear(voice(1, 0.3), voice: -17); let first = h.hasTurn
   test("until it is known, it can't be told from somebody", !h.knowsEcho)
   h.wasEcho(); h.newTurn(); h.hear(voice(1, 0.3), voice: -17); test("a louder echo is learnt once it is known for one", first && !h.hasTurn)
+  // Echo removal that leaves nothing, then lets a short burst through: louder than what it has learnt, and nobody.
+  h = Hearing(); h.hear(hum(1)); h.hear(hum(3), voice: -17)
+  var turns = 0
+  for _ in 0..<8 { h.hear(voice(0.16, 0.05), voice: -17); h.hear(hum(0.4), voice: -17); if h.hasTurn { turns += 1 } }
+  test("bursts of its own voice are nobody", turns == 0 && h.knowsEcho, "\(turns) of 8")
+  h.hear(hum(1.2), voice: -17); h.hear(voice(0.2, 0.05), voice: -17); test("a faint word is somebody, once it has lasted like one", h.hasTurn && !h.clear)
+  h.newTurn(); h.likeOwn = { _ in 0.8 }; h.hear(hum(1.2), voice: -17); h.hear(voice(0.6, 0.05), voice: -17)
+  test("a longer burst that is its own sound is nobody", !h.hasTurn && h.bursts > 0)
+  h.likeOwn = { _ in 0.3 }; h.newTurn(); h.hear(hum(1.2), voice: -17); h.hear(voice(0.14, 0.5), voice: -17); test("a clear word is somebody at once", h.hasTurn && h.clear)
 }
 
 /// The mouth, drawn in memory: nothing is played.
@@ -160,7 +170,12 @@ final class Room: @unchecked Sendable {
   var noise: Float = 0.0006
   /// Wright's voice in the same room: `leak` of it comes back to the microphone 60 ms after it is played.
   let mouth: Mouth, tellVoice = OSAllocatedUnfairLock(initialState: { (_: Voiced) in })
-  var leak: Float = 0; private var echo = [Float](repeating: 0, count: 960), voiced: [(at: Double, loud: Float)] = []
+  var leak: Float = 0
+  /// What echo removal lets through now and then: how much, and each how many seconds, for 0.1 to 0.2 s.
+  var burst: (much: Float, every: Double) = (0, 1); private var tick = 0, burstLeft = 0
+  var burstFor = 5
+  private var walls = [Float](repeating: 0, count: 480)
+  private var echo = [Float](repeating: 0, count: 960), voiced: [(at: Double, loud: Float)] = []
   init() { let t = tellVoice; mouth = Mouth { v in t.withLock { $0 }(v) }; tellVoice.withLock { [weak self] in $0 = { v in self?.note(.voice(v)) } } }
   /// How loud Wright was, 20 ms at a time, since `from`.
   func voice(since from: Double) -> [(at: Double, loud: Float)] { lock.withLock { voiced.filter { $0.at >= from } } }
@@ -181,8 +196,21 @@ final class Room: @unchecked Sendable {
       v.withUnsafeMutableBufferPointer { _ = mouth.render($0.baseAddress!, 441) }
       lock.withLock {
         voiced.append((now(), peak(v)))
-        echo += (0..<320).map { v[$0 * 441 / 320] }
-        for k in 0..<320 { p[k] = Float.random(in: -noise...noise) + (k < queue.count ? queue[k] : 0) + echo[k] * leak }
+        // The room adds its reflections: 5, 11, 17 and 29 ms later.
+        for k in 0..<320 {
+          walls.append(v[k * 441 / 320])
+          let n = walls.count - 1
+          var x = walls[n] + 0.4 * walls[n - 80]
+          x += 0.3 * walls[n - 176] - 0.25 * walls[n - 272]
+          x += 0.2 * walls[n - 464]
+          echo.append(x * 0.85)
+        }
+        walls.removeFirst(320)
+        tick += 1
+        if burst.much > 0, tick % Int(burst.every * 50) == 0 { burstLeft = burstFor + (tick / 50) % (burstFor == 5 ? 6 : 11) }
+        let through = burstLeft > 0 ? burst.much : leak
+        burstLeft -= 1
+        for k in 0..<320 { p[k] = Float.random(in: -noise...noise) + (k < queue.count ? queue[k] : 0) + echo[k] * through }
         echo.removeFirst(320)
         queue.removeFirst(min(320, queue.count))
       }
@@ -217,7 +245,7 @@ func aloud(_ part: String, _ room: Room, _ mouth: Mouth) async {
   await nap(1)
   var n = 0
   /// What became of the voice, from the end of the sound put into the room.
-  struct Got { var quietAfterEnd = Double.infinity, quietAfterStart = Double.infinity, said: [Said] = [], turns: [String] = [], all = false, dipped = false }
+  struct Got { var quietAfterEnd = Double.infinity, quietAfterStart = Double.infinity, said: [Said] = [], turns: [String] = [], even = Evenness() }
   func over(_ sound: [Float], leak: Float = 0.01, wait: Double = 2.5) async -> Got {
     n += 1
     let from = room.said.count, answer = n
@@ -230,7 +258,7 @@ func aloud(_ part: String, _ room: Room, _ mouth: Mouth) async {
     await nap(end - start + wait)
     let said = room.said.dropFirst(from).map(\.1), loud = room.voice(since: start)
     var got = Got(said: said, turns: said.compactMap { if case .turn(let s) = $0 { s } else { nil } })
-    got.dipped = loud.contains { $0.loud < 0.001 && $0.at > start } 
+    got.even = mouth.evenness
     // Silent for good: after the last 20 ms with any sound in them.
     if let last = loud.last(where: { $0.loud > 0.001 })?.at, last < now() - 1 { got.quietAfterEnd = last - end; got.quietAfterStart = last - start }
     mouth.hush(n: answer)
@@ -259,10 +287,42 @@ func aloud(_ part: String, _ room: Room, _ mouth: Mouth) async {
   let g = await over(await room.voice("Yeah.", "Rishi"), wait: 5)
   test("\"yeah\" doesn't end it for good", g.quietAfterEnd == .infinity && g.turns.isEmpty, "turns \(g.turns)\(g.quietAfterEnd <= 0.5 ? "" : " \(g.said.filter { if case .level = $0 { false } else { true } })")")
   }
+  // Nobody speaks, and echo removal lets bursts through, as measured with the owner's speakers and microphone: the voice
+  // played beside it, through it, and worse than either.
+  for (leak, much, every) in part == "burst1" ? [(Float(0.0002), Float(0.03), 0.9), (0.0002, 0.09, 1.3)] : part == "burst2" ? [(0.0013, 0.06, 1.1), (0.0013, 0.13, 1.7)] : [] {
+    room.burst = (much, every)
+    let g = await over([], leak: leak, wait: 13)
+    room.burst.much = 0
+    test("alone in the room, \(much) of it coming back in bursts: it says all of it, evenly", g.said.contains(.voice(.done(n: n))) && g.turns.isEmpty && !g.even.touched, "\(g.even) \(g.turns)")
+  }
+  // Longer and louder than any measured: 0.3 to 0.5 s.
+  for (much, every) in part == "burst4" ? [(Float(0.09), 1.3), (0.13, 1.7)] : [] {
+    room.burst = (much, every); room.burstFor = 15
+    let g = await over([], leak: 0.0013, wait: 13)
+    room.burst.much = 0; room.burstFor = 5
+    test("alone in the room, \(much) of it coming back in long bursts: it says all of it, evenly", g.said.contains(.voice(.done(n: n))) && g.turns.isEmpty && !g.even.touched, "\(g.even) \(g.turns)")
+  }
+  // The same bursts don't hide a real "stop".
+  if part == "burst3" {
+    for (who, much) in [("Rishi", Float(0.09)), ("Samantha", 0.09), ("Karen", 0.13)] {
+      room.burst = (much, 1.3)
+      let g = await over(await room.voice("Stop.", who), leak: 0.0013)
+      room.burst.much = 0
+      test("\"stop\" by \(who) among bursts of its own voice: silent within 0.5 s", g.quietAfterEnd <= 0.5 && g.turns.allSatisfy { CutIn.isStop(CutIn.tokens($0)) }, "\(secs(g.quietAfterEnd)) after the word, \(secs(g.quietAfterStart)) after its start; turns \(g.turns)")
+    }
+  }
+  // Said quietly, once the talk has learnt how little of the voice comes back.
+  if part == "soft" {
+    _ = await over([], leak: 0.0002, wait: 5)
+    for by in [Float(0.3), 0.15, 0.08] {
+      let g = await over(await room.voice("Stop.", "Rishi").map { $0 * by }, leak: 0.0002)
+      test("\"stop\" at \(by) of the usual loudness: silent within 0.5 s", g.quietAfterEnd <= 0.5 && g.turns.allSatisfy { CutIn.isStop(CutIn.tokens($0)) }, "\(secs(g.quietAfterEnd)) after the word; turns \(g.turns)")
+    }
+  }
   // Nobody speaks: from echo removal that works to none at all.
   for leak in part == "alone1" ? [Float(0.003), 0.01, 0.03] : part == "alone2" ? [0.1, 0.3, 0.6] : [] {
     let g = await over([], leak: leak, wait: 13)
-    test("alone in the room, \(leak) of it coming back: it says all of it, and nothing is a turn", g.said.contains(.voice(.done(n: n))) && g.turns.isEmpty && !g.said.contains(.live("Stop")), "\(g.said.filter { if case .level = $0 { false } else { true } })")
+    test("alone in the room, \(leak) of it coming back: it says all of it, evenly, and nothing is a turn", g.said.contains(.voice(.done(n: n))) && g.turns.isEmpty && !g.said.contains(.live("Stop")) && !g.even.touched, "\(g.even) \(g.said.filter { if case .level = $0 { false } else { true } })")
   }
 }
 
@@ -320,7 +380,7 @@ func speech(_ part: String) async {
 }
 
 Task {
-  if let part = CommandLine.arguments.last, ["talk", "edges", "stop1", "stop2", "cutin", "alone1", "alone2"].contains(part) { await speech(part) }
+  if let part = CommandLine.arguments.last, ["talk", "edges", "stop1", "stop2", "cutin", "alone1", "alone2", "burst1", "burst2", "burst3", "burst4", "soft"].contains(part) { await speech(part) }
   print(bad == 0 ? "ALL OK" : "\(bad) FAILED")
   exit(bad == 0 ? 0 : 1)
 }
