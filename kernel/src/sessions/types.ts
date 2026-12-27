@@ -371,8 +371,9 @@ export interface StartSessionParams {
    * Called with each piece of the reply's text as the model writes it (the SDK's partial messages, asked for only when
    * this is given): `fresh` on the first piece of a new block of text, which replaces what came before. A subagent's
    * text and the model's thinking never reach it. The session's result is the reply; this is only for showing it early.
+   * `whole`: the block is finished, and `text` is empty. The session itself ends seconds later.
    */
-  readonly onText?: (text: string, fresh: boolean) => void;
+  readonly onText?: (text: string, fresh: boolean, whole?: boolean) => void;
 }
 
 export interface ResumeSessionParams {
@@ -406,7 +407,7 @@ export interface ResumeSessionParams {
   /** D78: as `StartSessionParams.besideRuns`, on every attempt of this resume. */
   readonly besideRuns?: boolean;
   /** As `StartSessionParams.onText`, on every attempt of this resume. */
-  readonly onText?: (text: string, fresh: boolean) => void;
+  readonly onText?: (text: string, fresh: boolean, whole?: boolean) => void;
 }
 
 /** Resume is retryable, up to this many attempts in total (AC6). */

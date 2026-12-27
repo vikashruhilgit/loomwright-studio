@@ -527,7 +527,7 @@ export function brainMessageHandler(deps: BrainHandlerDeps = {}): EventHandler {
     const policy = advise ? { ...scoped, allowedTools: advisePolicyTools(session.policy.allowedTools), allowedBashPrefixes: [] } : scoped;
     const wakeModel = advise ? ADVISE_MODEL : model;
     // D216: an answer in Wright's own chat shows as it is written. Never one to another agent, nor a Manager wake's.
-    const written = agent === "wright" && row.from_agent === null && !managerWake ? { onText: (piece: string, fresh: boolean) => writeLiveReply(store, row.id, agent, piece, fresh) } : {};
+    const written = agent === "wright" && row.from_agent === null && !managerWake ? { onText: (piece: string, fresh: boolean, whole?: boolean) => writeLiveReply(store, row.id, agent, piece, fresh, whole) } : {};
     let handle: SessionHandle | undefined;
     let started: { session_id: number; continuation?: Continuation } | { refused: string };
     try {

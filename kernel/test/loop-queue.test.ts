@@ -482,6 +482,23 @@ describe("EventLoop.tick", () => {
     expect(() => new EventLoop({ store: env.store, handlers: {} }, { tickMs: 0 })).toThrow(RangeError);
   });
 
+  it("nudge() ticks now instead of at the next tick, leaving one timer chain; it does nothing while stopped or ticking", async () => {
+    const { schedule, fire, live } = fakeScheduler();
+    const loop = new EventLoop({ store: env.store, handlers: {} }, { now: env.now, schedule, tickMs: 500 });
+    loop.nudge();
+    expect(live()).toEqual([]);
+    loop.start();
+    fire(live()[0]);
+    await vi.waitFor(() => expect(live().map((s) => s.ms)).toEqual([500]));
+    loop.nudge();
+    expect(live().map((s) => s.ms)).toEqual([0]);
+    fire(live()[0]);
+    loop.nudge();
+    await vi.waitFor(() => expect(live().map((s) => s.ms)).toEqual([500]));
+    await loop.stop();
+    expect(live()).toHaveLength(0);
+  });
+
   it("stop() then start() without awaiting the stop, during a running tick, leaves exactly one timer chain", async () => {
     const { scheduled, schedule, fire, live } = fakeScheduler();
     let open!: () => void;

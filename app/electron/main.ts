@@ -146,7 +146,8 @@ function handleBridge(kernel: KernelConnection, prefs: Preferences, voice: Voice
   });
   ipcMain.handle(CHANNELS.voicePlay, async (event) => {
     if (!fromOwner(event)) throw new Error("refused");
-    return voice.play();
+    // In a talk the microphone would hear it.
+    return talk.on() ? "stopped" : voice.play();
   });
   ipcMain.handle(CHANNELS.voiceStop, async (event) => {
     if (!fromOwner(event)) throw new Error("refused");
@@ -172,11 +173,16 @@ function handleBridge(kernel: KernelConnection, prefs: Preferences, voice: Voice
   // A talk (`talk.ts`). Start and Stop take no argument; only the owner's window can open the microphone.
   ipcMain.handle(CHANNELS.talkStart, async (event) => {
     if (!fromOwner(event)) throw new Error("refused");
+    voice.stop();
     return talk.start();
   });
   ipcMain.handle(CHANNELS.talkStop, async (event) => {
     if (!fromOwner(event)) throw new Error("refused");
     talk.stop("stopped");
+  });
+  ipcMain.handle(CHANNELS.talkSpeak, async (event, part: unknown) => {
+    if (!fromOwner(event)) throw new Error("refused");
+    talk.speak(part);
   });
   ipcMain.handle(CHANNELS.revealDataDir, async (event) => {
     if (!fromOwner(event)) throw new Error("refused");
@@ -263,6 +269,7 @@ async function main(): Promise<void> {
       ? fakeEars(voiceDir)
       : macEars({ platform: process.platform, arch: process.arch, macos: process.getSystemVersion(), dir: helperDir(app.isPackaged, process.resourcesPath, app.getAppPath()) }),
     microphone: () => microphone.get(),
+    voice: () => voice.chosen(),
     tell: (event) => {
       if (window !== undefined && !window.webContents.isDestroyed()) window.webContents.send(CHANNELS.talkEvent, event);
     },

@@ -298,6 +298,7 @@ describe("the main window", () => {
       "studio:request",
       "studio:reveal-data-dir",
       "studio:reveal-kernel-log",
+      "studio:talk:speak",
       "studio:talk:start",
       "studio:talk:stop",
       "studio:voice:get",

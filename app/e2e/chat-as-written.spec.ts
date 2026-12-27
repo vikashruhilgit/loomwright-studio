@@ -67,7 +67,7 @@ test("Wright's answer appears as it is written, and becomes the reply", async ({
 
   const write = async (text: string, step: number): Promise<void> => {
     for (let from = 0; from < text.length; from += step) {
-      kernel?.sendReplyText({ type: "reply_text", message_id, agent: "wright", from, text: text.slice(from, from + step) });
+      kernel?.sendReplyText({ type: "reply_text", message_id, agent: "wright", from, text: text.slice(from, from + step), whole: false });
       await page.waitForTimeout(20);
     }
   };
@@ -90,7 +90,7 @@ test("Wright's answer appears as it is written, and becomes the reply", async ({
   // The owner scrolls up to read: the words that come after don't pull the view down.
   await scroll.evaluate((el) => void (el.scrollTop = 0));
   await page.waitForTimeout(100);
-  for (let from = half; from < ANSWER.length; from += 12) kernel.sendReplyText({ type: "reply_text", message_id, agent: "wright", from, text: ANSWER.slice(from, from + 12) });
+  for (let from = half; from < ANSWER.length; from += 12) kernel.sendReplyText({ type: "reply_text", message_id, agent: "wright", from, text: ANSWER.slice(from, from + 12), whole: false });
   await expect(bubble).toContainText("don't wait on it.");
   expect(await scroll.evaluate((el) => el.scrollTop)).toBe(0);
   await scroll.evaluate((el) => void (el.scrollTop = el.scrollHeight));

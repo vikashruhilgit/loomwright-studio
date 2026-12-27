@@ -4,7 +4,7 @@
 import type { WrightLook } from "../components/Avatar/creatures";
 import { useWrightLook } from "../components/Avatar/look";
 
-export type WrightPose = "idle" | "listen" | "work";
+export type WrightPose = "idle" | "listen" | "work" | "speak";
 
 interface Drawing {
   /** The filled shape, its outline and its light lines. */
@@ -54,6 +54,7 @@ const BODY: Readonly<Record<WrightLook, Drawing>> = {
 const THREAD: Readonly<Record<WrightPose, string>> = {
   idle: "c-9 3-12 12-6 20",
   listen: "c-9 3-12 12-6 20",
+  speak: "c-9 3-12 12-6 20",
   work: "c-14-2-18 13-8 17s18-9 7-12-15 10-4 14",
 };
 
@@ -78,6 +79,7 @@ export function WrightFigure({ pose }: { readonly pose: WrightPose }) {
           <path className="wright-figure-thread" d={`M${thread} ${THREAD[pose]}`} />
         </g>
         {pose === "listen" ? <path className="wright-figure-thread" d={`M${x + 4} ${y - 7}c5 4 5 10 0 14M${x + 11} ${y - 13}c9 8 9 18 0 26`} /> : null}
+        {pose === "speak" ? <path className="wright-figure-thread wright-figure-mouth" d={`M${x + 3} ${y}q3-9 6 0t6 0 6 0`} /> : null}
       </svg>
     </span>
   );

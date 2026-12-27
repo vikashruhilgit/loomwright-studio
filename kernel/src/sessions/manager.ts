@@ -490,7 +490,7 @@ interface LiveSession {
   sdkSessionId: string;
   readonly policy: ToolPolicy;
   /** `StartSessionParams.onText`: set before the first launch, dropped if it throws. */
-  onText: ((text: string, fresh: boolean) => void) | undefined;
+  onText: ((text: string, fresh: boolean, whole?: boolean) => void) | undefined;
   /** The next piece of text starts a new block. */
   textFresh: boolean;
   status: SessionStatus;
@@ -2684,8 +2684,11 @@ export class SessionManager {
     if (live.onText === undefined || live.stopping || message.parent_tool_use_id !== null) return;
     const { event } = message;
     if (event.type === "content_block_start") live.textFresh = true;
-    if (event.type !== "content_block_delta" || event.delta.type !== "text_delta" || event.delta.text === "") return;
+    // Only a block that gave text: `textFresh` is still set at the end of any other.
+    const whole = event.type === "content_block_stop" && !live.textFresh;
+    if (!whole && (event.type !== "content_block_delta" || event.delta.type !== "text_delta" || event.delta.text === "")) return;
     try {
+      if (event.type !== "content_block_delta" || event.delta.type !== "text_delta") return live.onText("", false, true);
       live.onText(event.delta.text, live.textFresh);
       live.textFresh = false;
     } catch {

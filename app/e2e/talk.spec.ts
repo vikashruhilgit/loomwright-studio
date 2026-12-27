@@ -1,15 +1,16 @@
-// Wright hears you (D216, D221), in the real window: a talk from the first press to the last, "stop", each way a talk can't
+// Wright hears you and answers aloud (D216, D221), in the real window: a talk from the first press to the last, "stop", each way a talk can't
 // be, and what closes the microphone. The microphone, macOS and the speech reader are stand-ins (`STUDIO_APP_FAKE_OS`):
-// a test writes the lines the listener would say. Nothing here opens the microphone or asks macOS.
+// a test writes the lines the listener would say. Nothing here opens the microphone, makes a sound
+// or asks macOS.
 //
-// `STUDIO_EVIDENCE=1` also writes the pictures to `docs/design/evidence/wright-hears-you/`.
+// `STUDIO_EVIDENCE=1` also writes the pictures to `docs/design/evidence/wright-hears-you/` and `wright-answers-aloud/`.
 import { expect, test } from "@playwright/test";
 import type { ElectronApplication, Page } from "@playwright/test";
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { AskBody, AskResponse, BrainMessage, ThreadResponse } from "../src/api/contract";
+import type { AskBody, AskResponse, BrainMessage, TalkSpeak, ThreadResponse } from "../src/api/contract";
 import { card } from "./back-navigation-fixture";
 import { launchApp } from "./electron-harness";
 import { startFixtureKernel } from "./fixture-kernel";
@@ -17,6 +18,7 @@ import type { FixtureKernel, FixtureRequest, FixtureRoute } from "./fixture-kern
 import { chatThreadsFixture } from "./fixtures/chat-threads";
 
 const EVIDENCE = fileURLToPath(new URL("../../docs/design/evidence/wright-hears-you/", import.meta.url));
+const ALOUD = fileURLToPath(new URL("../../docs/design/evidence/wright-answers-aloud/", import.meta.url));
 
 let app: ElectronApplication | undefined;
 let kernel: FixtureKernel | undefined;
@@ -29,7 +31,7 @@ let last = 0;
 test.describe.configure({ timeout: 120_000 });
 test.beforeEach(async () => {
   dir = mkdtempSync(join(tmpdir(), "studio-app-prefs-"));
-  [asks, stopped, answers, last] = [[], [], new Map(), 0];
+  [asks, stopped, answers, last, sent] = [[], [], new Map(), 0, 0];
   const chat = chatThreadsFixture();
   const routes = chat.options.routes ?? {};
   const call = (key: "POST /ask" | "GET /threads/:agent", req: FixtureRequest) => (routes[key] as Exclude<FixtureRoute, { status: number }>)(req);
@@ -71,6 +73,16 @@ function replies(text: string): void {
   answers.set(last, { ...answers.get(last), status: "replied", reply_text: text });
   kernel?.appendEvent({ type: "event", id: 90_000 + last, at: new Date().toISOString(), kind: "event_done", session_id: null, task_id: null, payload: {} });
 }
+/** A piece of the reply being written, as the kernel sends it. */
+let sent = 0;
+function writes(text: string, whole = false): void {
+  kernel?.sendReplyText({ type: "reply_text", message_id: last, agent: "wright", from: sent, text, whole });
+  sent += text.length;
+}
+/** What the voice was told. */
+const told = (): TalkSpeak[] =>
+  (existsSync(join(dir, "talk-spoken.jsonl")) ? readFileSync(join(dir, "talk-spoken.jsonl"), "utf8") : "").split("\n").filter((l) => l !== "").map((l) => JSON.parse(l) as TalkSpeak);
+const said = (): string[] => told().flatMap((s) => (s.t === "say" ? [s.text] : []));
 /** Each time the microphone was opened and closed. */
 const mic = (): unknown => (existsSync(join(dir, "talk-calls.json")) ? JSON.parse(readFileSync(join(dir, "talk-calls.json"), "utf8") || "[]") : []);
 const go = (page: Page, hash: string): Promise<void> => page.evaluate((h) => void (window.location.hash = h), hash);
@@ -87,9 +99,9 @@ async function open(): Promise<Page> {
   return page;
 }
 
-async function shots(page: Page, outputDir: string, name: string): Promise<void> {
+async function shots(page: Page, outputDir: string, name: string, folder = EVIDENCE): Promise<void> {
   const evidence = process.env.STUDIO_EVIDENCE === "1";
-  if (evidence) mkdirSync(EVIDENCE, { recursive: true });
+  if (evidence) mkdirSync(folder, { recursive: true });
   for (const [width, size] of [[1280, "wide"], [900, "narrow"]] as const) {
     await page.setViewportSize({ width, height: 820 });
     for (const theme of ["light", "dark"] as const) {
@@ -98,7 +110,7 @@ async function shots(page: Page, outputDir: string, name: string): Promise<void>
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth && document.documentElement.scrollHeight <= window.innerHeight)).toBe(true);
       const control = await page.getByTestId("talk-control").boundingBox();
       expect((control?.x ?? 0) + (control?.width ?? 0)).toBeLessThanOrEqual(width);
-      await page.screenshot({ path: `${evidence ? EVIDENCE : `${outputDir}/`}${name}-${size}-${theme}.png` });
+      await page.screenshot({ path: `${evidence ? folder : `${outputDir}/`}${name}-${size}-${theme}.png` });
     }
   }
   await page.setViewportSize({ width: 1280, height: 820 });
@@ -166,6 +178,56 @@ test("a talk: asked once, heard, answered in writing, stopped by voice and ended
   hears({ t: "turn", text: "Hello?" });
   await page.waitForTimeout(300);
   expect(asks).toHaveLength(3);
+});
+
+test('an answer is spoken a sentence at a time while it is written; talking over it, "stop" and End talk end the voice', async ({}, info) => {
+  macSays({ status: "granted" });
+  const page = await open();
+  await go(page, "#/chat");
+  await button(page, "Start talk").click();
+  await expect(strip(page)).toContainText("Listening");
+  hears({ t: "turn", text: "What does this card ask?" });
+  await expect.poll(() => asks.length).toBe(1);
+  writes("It asks whether lane L31 may go on");
+  await page.waitForTimeout(300);
+  expect(said()).toEqual([]);
+  writes(" with the plan it wrote. The plan is `docs/plan.md`, and it changes two");
+  // The session hasn't ended, and the first sentence is with the voice.
+  await expect.poll(said).toEqual(["It asks whether lane L31 may go on with the plan it wrote."]);
+  await expect(strip(page)).toContainText("Answering");
+  writes(" screens. Nothing is merged.", true);
+  await expect.poll(() => said().length).toBe(3);
+  hears({ t: "voice", s: "on", n: 1, i: 0 });
+  await expect(strip(page).getByRole("status")).toHaveText("Speaking");
+  await shots(page, info.outputDir, "speaking", ALOUD);
+  hears({ t: "voice", s: "on", n: 1, i: 1 });
+  await expect(strip(page).locator(".talk-words")).not.toContainText("It asks whether");
+
+  // Talked over: the helper has ended the sound, and the words are the next question.
+  hears({ t: "voice", s: "cut", n: 1 });
+  replies("It asks whether lane L31 may go on with the plan it wrote. The plan is `docs/plan.md`, and it changes two screens. Nothing is merged.");
+  await expect(strip(page)).toContainText("You spoke, so Wright stopped. The rest is in Chat");
+  await shots(page, info.outputDir, "talked-over", ALOUD);
+  hears({ t: "turn", text: "Which two screens?" });
+  await expect.poll(() => asks.at(-1)?.text).toBe("Which two screens?");
+  sent = 0;
+  writes("Budget and Chat. Budget gets", false);
+  await expect.poll(() => said().at(-1)).toBe("Budget and Chat.");
+  hears({ t: "voice", s: "on", n: 2, i: 0 }, { t: "live", text: "Stop" }, { t: "turn", text: "Stop" });
+  await expect(strip(page)).toContainText("Studio does nothing until you speak again.");
+  await expect.poll(() => told().at(-1)).toEqual({ t: "hush", n: 2 });
+  writes(" a new table.", true);
+  await page.waitForTimeout(500);
+  expect(told().at(-1)).toEqual({ t: "hush", n: 2 });
+  expect(asks).toHaveLength(2);
+
+  // The sample would be heard by the microphone.
+  await go(page, "#/settings/talk");
+  await expect(button(page, "Play sample")).toBeDisabled();
+  await shots(page, info.outputDir, "settings-in-a-talk", ALOUD);
+  await button(page, "End talk").click();
+  await expect(button(page, "Play sample")).toBeEnabled();
+  expect(mic()).toEqual(["open", "close"]);
 });
 
 test("each way there is no talk has its own line, and typing is one press away", async ({}, info) => {

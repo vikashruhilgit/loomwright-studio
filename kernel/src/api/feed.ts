@@ -97,7 +97,7 @@ interface FeedClient {
   /** The id of the last event it was sent (its `after` until then). */
   last: number;
   /** What it was sent of each reply being written, by message id. */
-  readonly replies: Map<number, { readonly block: number; readonly length: number }>;
+  readonly replies: Map<number, { readonly block: number; readonly length: number; readonly whole: boolean }>;
   /** Closed by the feed: nothing more is sent or read. */
   done: boolean;
 }
@@ -160,12 +160,12 @@ function sendReplyText(hub: FeedHub): void {
   for (const client of [...hub.clients]) {
     if (!client.live) continue;
     for (const id of client.replies.keys()) if (!replies.some((r) => r.messageId === id)) client.replies.delete(id);
-    for (const { messageId, agent, block, text } of replies) {
+    for (const { messageId, agent, block, text, whole } of replies) {
       const sent = client.replies.get(messageId);
       const from = sent?.block === block ? sent.length : 0;
-      if (from === text.length) continue;
-      if (!sendTo(hub, client, JSON.stringify({ type: "reply_text", message_id: messageId, agent, from, text: text.slice(from) }))) break;
-      client.replies.set(messageId, { block, length: text.length });
+      if (from === text.length && whole === (sent?.whole ?? false)) continue;
+      if (!sendTo(hub, client, JSON.stringify({ type: "reply_text", message_id: messageId, agent, from, text: text.slice(from), whole }))) break;
+      client.replies.set(messageId, { block, length: text.length, whole });
     }
   }
 }
