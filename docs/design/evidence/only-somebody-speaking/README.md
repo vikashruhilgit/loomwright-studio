@@ -8,12 +8,12 @@ The owner talked to Wright with a 4-month-old baby near the Mac. Studio took the
 
 | Checked | Before | After |
 |---|---|---|
-| **A baby, chewing, a cough or music while Wright has something to say: its answer begins** | **0 of 7** | **7 of 7, within @BEGIN@ s** |
+| **A baby, chewing, a cough or music while Wright has something to say: its answer begins** | **0 of 7** | **7 of 7, within 0.16 s** |
 | Words shown or sent for those sounds | 2 of 7 ("Black, black, black, black, black, black.") | 0 of 7 |
-| **A question beside a baby that goes on: it is sent** | **0 of 6** | **@Q@** |
-| "Yes." and "Stop." beside a baby: sent | 0 of 6 | @SHORT@ |
-| The same sounds over Wright's voice: it goes on evenly | 7 of 7 | @OVER@ |
-| "Stop", cutting in and "yes" when the baby began before Wright's answer | can't happen: the answer never began | @LATE@ |
+| **A question beside a baby that goes on: it is sent** | **0 of 6** | **6 of 6** (one word misheard, one extra "oh") |
+| "Yes." and "Stop." beside a baby: sent | 0 of 6 | 5 of 6; "Yes." beside babble was lost |
+| The same sounds over Wright's voice: it goes on evenly | 7 of 7 | 7 of 7 |
+| "Stop", cutting in and "yes" when the baby began before Wright's answer | can't happen: the answer never began | 9 of 9: silent 0.36 to 0.53 s after the owner began, and "yes" arrived |
 
 "Before", the owner's question was not lost for good. It would have gone, with the baby's words in it, once the room was quiet.
 
@@ -21,25 +21,27 @@ The owner talked to Wright with a 4-month-old baby near the Mac. Studio took the
 
 | Checked | After |
 |---|---|
-| "Stop" over a long answer, four voices, none to 3% of the voice coming back | @STOP@ |
-| "Stop" among bursts of Wright's own voice, and at 30%, 15% and 8% of the usual loudness | @SOFT@ |
-| Talking over it, a cough, typing, a fan, "yeah" | @CUTIN@ |
-| Wright alone in the room, 0.3% to 60% of its voice coming back, and in bursts | @ALONE@ |
-| A pause in the middle, noise, sound that stops | @EDGES@ |
-| **From the last sound to the words being sent, in a quiet room** | **@TALK@ s (before: 0.83 to 0.87)** |
+| "Stop" over a long answer, four voices, none to 3% of the voice coming back | 12 of 12 silent within 0.15 s of the word |
+| "Stop" among bursts of Wright's own voice, and at 30%, 15% and 8% of the usual loudness | 6 of 6, within 0.13 s |
+| Talking over it, a cough, typing, a fan, "yeah" | 6 of 6 as before |
+| Wright alone in the room, 0.3% to 60% of its voice coming back, and in bursts | all of it said evenly, 12 of 12 |
+| A pause in the middle, noise, sound that stops | 4 of 4 |
+| **From the last sound to the words being sent, in a quiet room** | **0.83 to 0.88 s (before: 0.84 to 0.88)** |
 
-Two things went wrong while this was built, and were fixed before these runs:
+Four things went wrong while this was built, and were fixed before these runs:
 
 - Long bursts of Wright's own voice ended its answer, because the classifier took them for a person. Now the helper compares the sound with what Wright just played once more before it silences the voice.
 - About one run in six missed or was late for a "stop" that began a second after a burst. The burst had passed for speech, and "nobody has spoken for 1.2 s" was true before the classifier had heard the new sound. Now a sound that has only begun gets 0.6 s first. After that, 48 of 48 were in time, and the same case came up in 7 of them.
+- In a quiet the speech reader makes up words, now and then the last "stop" again. Left over, it ended Wright's next answer in 3 of about 200 tries. Now words from before Wright's voice are forgotten as it begins. After that, 96 of 96 were right, though the made-up "stop" itself didn't come up again in them.
+- A sentence said again in a quiet room lost its last word, because the reader gave that word a late end and it was left out as not the owner's. Now a word counts from its start, and nothing is left out when there was no other sound. After that, 24 of 24 were whole.
 
 ## What it costs
 
 | The helper, share of one core | Before | After |
 |---|---|---|
-| Quiet room | 2.1% | @CALM@ |
-| Somebody talking | 5.2% | @BUSY@ |
-| Memory at most | 114 MB | @MEM@ |
+| Quiet room | 3% | 14% |
+| Somebody talking | 5% | 15% |
+| Memory at most | 112 MB | 148 MB |
 
 ## Why the classifier can be trusted this far
 
@@ -56,8 +58,9 @@ Two things went wrong while this was built, and were fixed before these runs:
 
 ## What it doesn't do
 
+- **A question in a quiet room can still wait 4.7 s,** when the check isn't sure that the sentence is finished. That was so before: 1 of 30 then.
 - **It doesn't know who speaks.** Other people and a TV count as before.
-- **Beside a baby Wright often answers later.** The check for a finished sentence hears the baby too, and @WAIT@ waited the full 4.7 s. The rule stays ([D231](../../../decisions/D231.md)): a shorter wait would cut the owner off.
+- **Beside a baby Wright often answers later.** The check for a finished sentence hears the baby too, and 4 of the 11 turns that arrived waited the full 4.7 s, in other runs up to half. The rule stays ([D231](../../../decisions/D231.md)): a shorter wait would cut the owner off.
 - **A "yes" beside babble may have to be said again.** If there is a yes in the words, everything that was heard goes on, and "yes, blah blah" is no plain yes to the kernel.
 - **A single word beside a loud baby can be misheard or lost.** The speech reader wrote no word at all for "Yes." beside babble. Wright then gets nothing.
 

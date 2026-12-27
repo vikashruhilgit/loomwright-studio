@@ -120,6 +120,8 @@ final class Listener: @unchecked Sendable {
       let somebody = h.hasTurn && (deaf || seen.looks >= SpeechSense.enough)
       // Other sound can go on after the owner's last word, so quiet is also no speech for a while.
       let gone = (somebody || speech) && !deaf && SpeechSense.isGone(at: h.fed, last: seen.to, since: h.since), last = gone ? min(h.lastLoud, seen.to) : h.lastLoud, quiet = h.fed - last
+      /// There was other sound before or after them.
+      let others = gone || seen.from > h.began
       if words.failed { return say(.failed("reader")) }
       if now() - arrived > 3 { return say(.failed("sound")) }
       tick += 1
@@ -158,12 +160,12 @@ final class Listener: @unchecked Sendable {
       if quiet < Hearing.quietToEnd, somebody, !over || meant == .words {
         if abs(asked - last) < 0.01 { continue }
         asked = last
-        if check.ask(gone || seen.from > h.began ? h.forCheck(from: from, to: last) : h.forCheck) <= 0.5 { if !live.isEmpty { say(.thinking) }; continue }
+        if check.ask(others ? h.forCheck(from: from, to: last) : h.forCheck) <= 0.5 { if !live.isEmpty { say(.thinking) }; continue }
       }
       await words.settle(lastSound: last)
       if held({ hearing.lastLoud }) > h.lastLoud + 0.15, !gone || sense.heard.short.last ?? 0 > h.fed { continue }  // still talking: one longer turn
       if !somebody { held { nobody += 1 } }
-      let whole = deaf || (over && meant != .words) ? words.text : Self.theirs(words.text(where: looks.near), of: words.text)
+      let whole = deaf || !others || (over && meant != .words) ? words.text : Self.theirs(words.text(where: looks.near), of: words.text)
       if over, meant == .nothing {
         var how = CutIn.meaning(whole, own: mouth.words, sure: speech && h.knowsEcho)
         // One word nobody planned for, said over the voice, is a misheard "stop" far more often than a question.

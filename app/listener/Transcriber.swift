@@ -31,8 +31,9 @@ struct Heard {
   mutating func live(from: Double, to: Double, _ text: String) {
     if to > cut { open = (from, to, text) } else { (open, before) = (nil, text) }
   }
-  mutating func settle(from: Double, to: Double, _ new: [(String, Double)]) {
-    var kept = new.filter { $0.1 > cut }.map { (text: $0.0, from: $0.1, end: $0.1) }
+  /// Each new word with its end, and `starts` with its start. The last word's end can be well into the quiet after it.
+  mutating func settle(from: Double, to: Double, _ new: [(String, Double)], starts: [Double] = []) {
+    var kept = new.indices.filter { new[$0].1 > cut }.map { (text: new[$0].0, from: starts.indices.contains($0) ? starts[$0] : new[$0].1, end: new[$0].1) }
     // Asked to finish early, Apple's settled text can lose words the live text had. The one with more words is kept.
     if let o = open, o.from < to {
       if wordCount(live) > wordCount(kept.map(\.text).joined()) { kept = [(live, max(o.from, cut), o.to)] }
@@ -89,10 +90,10 @@ final class Transcriber: @unchecked Sendable {
   private func take(_ r: SpeechTranscriber.Result) {
     let from = r.range.start.seconds, to = r.range.end.seconds
     // Only settled text says when each word was.
-    let words = r.text.runs.map { (String(r.text[$0.range].characters), $0.audioTimeRange?.end.seconds ?? to) }
+    let words = r.text.runs.map { (String(r.text[$0.range].characters), $0.audioTimeRange?.end.seconds ?? to) }, starts = r.text.runs.map { $0.audioTimeRange?.start.seconds ?? from }
     lock.withLock {
       settled = max(settled, r.resultsFinalizationTime.seconds); lastResult = now()
-      if r.isFinal { heard.settle(from: from, to: to, words) } else { heard.live(from: from, to: to, words.map(\.0).joined()) }
+      if r.isFinal { heard.settle(from: from, to: to, words, starts: starts) } else { heard.live(from: from, to: to, words.map(\.0).joined()) }
     }
   }
   func hear(_ b: AVAudioPCMBuffer) {

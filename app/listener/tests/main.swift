@@ -119,6 +119,8 @@ do {  // When somebody spoke, from the classifier's looks: 0.1 s apart, at the l
   var h = Heard()
   h.settle(from: 1, to: 9, [("Black,", 2), (" black.", 3), (" What", 6.5), (" is", 6.8), (" running?", 7.4), (" Blah,", 9)]); h.live(from: 10, to: 11, " blah")
   test("a baby's words before and after are left out", h.text(where: l.near) == "What is running?", h.text(where: l.near))
+  var late = Heard(); late.settle(from: 5, to: 10, [("last", 7.5), (" night.", 9)], starts: [7.1, 7.5])
+  test("the last word stays, though its end is well into the quiet", late.text(where: l.near) == "last night.", late.text(where: l.near))
   test("leaving words out never makes a plain yes", Listener.theirs("Yes.", of: "Yes. but wait") == "Yes. but wait" && Listener.theirs("go ahead", of: "don't go ahead") == "don't go ahead" && Listener.theirs("Do it.", of: "blah Do it.") == "blah Do it." && Listener.theirs("What is running?", of: "blah What is running?") == "What is running?")
   test("a word whose time is off is not lost", Listener.theirs("", of: "Stop.") == "Stop.")
   test("a sound that has only begun may be somebody", !SpeechSense.isGone(at: 3.8, last: 2.6, since: 3.7) && SpeechSense.isGone(at: 4.4, last: 2.6, since: 3.7) && !SpeechSense.isGone(at: 3.7, last: 2.6, since: 1))
@@ -533,8 +535,10 @@ func speech(_ part: String) async {
   await nap(10)
   let calmLoad = (processor() - calm) / (now() - calmAt) * 100
   let busy = processor(), busyAt = now()
-  for line in ["What is running right now?", "Which one is more important?", "Tell me about the one that failed last night."] {
-    let r = await hear([line])
+  // The finish check is only just sure of the last one, so now and then it waits the full 4.7 s. Said again, the reader gives
+  // its last word a late end.
+  for line in ["What is running right now?", "Which one is more important?"] + Array(repeating: "Tell me about the one that failed last night.", count: 4) {
+    let r = await hear([line], quiet: 5.5)
     test("one sentence is one turn", r.turns.count == 1 && plain(r.turns.first ?? "") == plain(line), String(format: "%.2f s after the last sound: %@", r.turnAfter, r.turns.joined(separator: " | ")))
   }
   let busyLoad = (processor() - busy) / (now() - busyAt) * 100
