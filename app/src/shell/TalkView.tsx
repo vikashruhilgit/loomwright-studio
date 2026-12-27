@@ -2,7 +2,7 @@
 // control in the title bar with the microphone's state beside it (⌘J), the strip under the screen while a talk is on,
 // Wright at the foot of the sidebar while none is, and a panel when a talk can't start. The rules are `talk.ts`'s.
 //
-// The strip has no buttons during a talk: Start and End are one control in one place. Each part reads only what it draws,
+// The strip's only button during a talk is Wright, who puts it on hold: Start, Carry on and End are one control in one place. Each part reads only what it draws,
 // so the level, which changes several times a second, redraws five small bars and nothing else.
 import { useEffect, useState, useSyncExternalStore } from "react";
 import type { ReactNode } from "react";
@@ -17,7 +17,7 @@ import { liveStoreFor, useLiveStore } from "../store/react";
 import { navigation, readDraft, writeDraft } from "./navigation";
 import { ASKS_YES } from "./spoken";
 import { Talk } from "./talk";
-import type { TalkProblem, TalkState } from "./talk";
+import type { HeldWhy, TalkProblem, TalkState } from "./talk";
 import { WrightFigure } from "./WrightFigure";
 import type { WrightPose } from "./WrightFigure";
 import { ariaKeys } from "../platform/keys";
@@ -51,15 +51,23 @@ function useTalk<T>(talk: Talk, read: (state: TalkState) => T): T {
   return useSyncExternalStore(talk.subscribe, () => read(talk.snapshot()));
 }
 
-/** Whether a talk is on, for a page that must not make a sound over it. */
+/** Whether a talk has the microphone, for a page that must not make a sound over it. */
 export function useTalking(api: StudioBridge): boolean {
-  return useTalk(talkOf(api), (s) => s.phase !== "off");
+  return useTalk(talkOf(api), (s) => s.phase === "starting" || s.phase === "on");
 }
 
 function VoiceIcon() {
   return (
     <Glyph className="talk-glyph">
       <path d="M4 10v4h3l5 4V6L7 10zM16 9a4 4 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11" />
+    </Glyph>
+  );
+}
+
+function PauseIcon() {
+  return (
+    <Glyph className="talk-glyph">
+      <path d="M9 5v14M15 5v14" />
     </Glyph>
   );
 }
@@ -87,7 +95,7 @@ export function TalkFirstUse({ onContinue, onCancel }: { readonly onContinue: ()
           <li>
             <b>The microphone is on only during a talk.</b> You start it and you end it, and {WORDS.system} shows its own light.
           </li>
-          <li>Just talk. Wright answers aloud and in Chat. Say “stop” to stop it, or talk over it.</li>
+          <li>Just talk. Wright answers aloud and in Chat. Say “stop” to stop it, or talk over it. Say “hold on” to pause the talk.</li>
           <li>
             Your {WORDS.computer} turns speech into words. The words go to Claude, <b>and so can other people's nearby.</b> No sound is saved or sent.
           </li>
@@ -111,29 +119,33 @@ export function TalkFirstUse({ onContinue, onCancel }: { readonly onContinue: ()
 export function TalkControl({ api, registry }: { readonly api: StudioBridge; readonly registry: CommandRegistry }) {
   const talk = talkOf(api);
   const phase = useTalk(talk, (s) => s.phase);
+  // Carrying on opens the microphone again: the talk is on hold until then.
+  const held = phase === "hold";
   const asking = useTalk(talk, (s) => s.asking);
   const killed = useLiveStore(api).status?.kill_switch.engaged === true;
 
   useEffect(
     () =>
       registry.register("talk", [
-        { id: "talk.toggle", title: phase === "off" ? "Start talk with Wright" : "End talk with Wright", group: "Wright", shortcut: "⌘J", keywords: ["voice", "speak", "microphone"], run: () => talk.toggle() },
+        { id: "talk.toggle", title: phase === "off" ? "Start talk with Wright" : held ? "Carry on talking with Wright" : "End talk with Wright", group: "Wright", shortcut: "⌘J", keywords: ["voice", "speak", "microphone"], run: () => talk.toggle() },
+        ...(phase === "on" ? [{ id: "talk.hold", title: "Put the talk on hold", group: "Wright", keywords: ["pause", "mute", "microphone"], run: () => talk.hold() }] : []),
+        ...(held ? [{ id: "talk.end", title: "End talk with Wright", group: "Wright", keywords: ["voice", "stop"], run: () => talk.stop() }] : []),
       ]),
-    [registry, talk, phase],
+    [registry, talk, phase, held],
   );
   // The kill switch stops everything, this too.
   useEffect(() => {
     if (killed && phase !== "off") talk.end("killed");
   }, [killed, phase, talk]);
 
-  const on = phase !== "off";
+  const on = phase === "starting" || phase === "on";
   return (
     <div className="talk-control" data-testid="talk-control">
       <span className="talk-mic" data-on={on ? "" : undefined} data-testid="talk-mic">
-        {on ? "Talking: microphone on" : "Off: microphone off"}
+        {on ? "Talking: microphone on" : held ? "On hold: microphone off" : "Off: microphone off"}
       </span>
-      <Button size="row" variant="secondary" icon={on ? <span className="talk-square" /> : <MicIcon />} kbd="⌘J" aria-keyshortcuts={ariaKeys("Meta+J")} onClick={() => talk.toggle()}>
-        {on ? "End talk" : "Start talk"}
+      <Button size="row" variant={held ? "primary" : "secondary"} icon={on ? <span className="talk-square" /> : <MicIcon />} kbd="⌘J" aria-keyshortcuts={ariaKeys("Meta+J")} onClick={() => talk.toggle()}>
+        {on ? "End talk" : held ? "Carry on" : "Start talk"}
       </Button>
       {asking ? <TalkFirstUse onContinue={() => void talk.allow()} onCancel={() => talk.dismiss()} /> : null}
     </div>
@@ -169,10 +181,8 @@ export const TALK_LINES: Readonly<Record<TalkProblem, Line>> = {
   // It ended by itself.
   sound: { title: "The talk ended", text: "The sound from the microphone stopped. Check that it's connected, then press Start talk.", offers: TYPE },
   broken: { title: "The talk ended", text: "The part of Studio that listens stopped working. Press Start talk to try again.", offers: TYPE },
-  locked: { title: "The talk ended", text: `Your ${WORDS.computer} was locked, so Studio turned the microphone off.`, offers: [] },
-  asleep: { title: "The talk ended", text: `Your ${WORDS.computer} went to sleep, so Studio turned the microphone off.`, offers: [] },
-  longest: { title: "The talk ended", text: "A talk lasts 30 minutes at most. Press Start talk to go on.", offers: [] },
-  quiet: { title: "The talk ended", text: "Nobody spoke for 2 minutes, so Studio turned the microphone off.", offers: [] },
+  longest: { title: "The talk ended", text: "It reached the longest time a talk may last. You can change that in Settings, under Talk.", offers: [] },
+  held: { title: "The talk ended", text: "It was on hold for too long. You can change that in Settings, under Talk.", offers: [] },
   killed: { title: "The talk ended", text: "The kill switch is on, so Wright can't work. Release it, then start again.", offers: [] },
   unsent: { title: "That didn't reach Wright", text: "Studio tried three times and ended the talk. Your words wait in the message box.", offers: TYPE },
   waits: { title: "Wright can't talk now", text: "A limit is reached. Your message waits its turn in Chat. Typing works, and it waits too.", offers: TYPE },
@@ -257,14 +267,41 @@ interface Shown {
   readonly state: string;
   readonly hint?: string;
   readonly words: ReactNode;
-  readonly tone?: "danger";
+  readonly tone?: "danger" | "held" | "soon";
+}
+
+/** Why it is on hold, when the owner didn't ask for it. */
+const HELD: Readonly<Record<HeldWhy, string>> = {
+  asked: "",
+  quiet: "Nobody spoke for a while. ",
+  again: "The microphone didn't open. ",
+  locked: `Your ${WORDS.computer} was locked. `,
+  asleep: `Your ${WORDS.computer} went to sleep. `,
+  dark: "Your screen turned off. ",
+};
+
+/** Seconds until a quiet talk goes on hold. */
+function Countdown({ until }: { readonly until: number }) {
+  const left = () => Math.max(0, Math.ceil((until - Date.now()) / 1000));
+  const [seconds, setSeconds] = useState(left);
+  useEffect(() => {
+    setSeconds(left());
+    const timer = setInterval(() => setSeconds(left()), 500);
+    return () => clearInterval(timer);
+  }, [until]);
+  return <span className="talk-count">{`${seconds} s`}</span>;
 }
 
 function shownOf(s: TalkState, level: ReactNode): Shown {
   const busy = <Loader />;
   if (s.phase === "starting") return { pose: "idle", icon: busy, state: "Getting ready", words: "Wait a moment before you speak." };
+  if (s.phase === "hold") {
+    const went = s.working !== null ? "Wright finishes its answer meanwhile, and tells you when you carry on." : "Wright kept its place.";
+    return { pose: "muted", icon: <PauseIcon />, state: "On hold", hint: "Microphone off", words: <span className="talk-quiet">{HELD[s.held ?? "asked"]}{went} Nothing you say is heard.</span>, tone: "held" };
+  }
+  if (s.holdsAt !== null) return { pose: "listen", icon: level, state: "Quiet", hint: "Say anything to go on", words: <>On hold in <Countdown until={s.holdsAt} /></>, tone: "soon" };
   const listening = { pose: "listen", icon: level, state: "Listening" } as const;
-  if (s.live !== "") return { ...listening, hint: s.thinking ? "Take your time" : "Say “stop” to stop an answer", words: s.live };
+  if (s.live !== "") return { ...listening, hint: s.thinking ? "Take your time" : "Say “hold on” to pause", words: s.live };
   const { answer } = s;
   if (answer !== null && answer.at !== null && answer.over === null) {
     // The sentence being said is brighter than the ones still to come.
@@ -285,6 +322,8 @@ function shownOf(s: TalkState, level: ReactNode): Shown {
       return { ...listening, words: <span className="talk-quiet">“{s.last.text}” didn't sound meant for Wright, so it stayed quiet.{s.last.dropped ? " The change it read out was dropped. Ask again if you still want it." : ""}</span> };
     case "failed":
       return { ...listening, words: <span className="talk-quiet">Wright couldn't answer that. Chat says why.</span> };
+    case "dropped":
+      return { ...listening, words: <span className="talk-quiet">The change Wright read out was dropped. Ask again if you still want it.</span> };
     case "stopped":
       return { ...listening, hint: "Stopped", words: <span className="talk-quiet">Studio does nothing until you speak again.</span> };
     default:
@@ -310,9 +349,17 @@ export function TalkStrip({ api }: { readonly api: StudioBridge }) {
   const state = useTalk(talk, steadyOf);
   if (state.phase === "off") return null;
   const { pose, icon, state: says, hint, words, tone } = shownOf(state, <Level talk={talk} />);
+  const held = state.phase === "hold";
   return (
     <section className="talk-strip" aria-label="Talk with Wright" data-testid="talk-strip" data-tone={tone}>
-      <WrightFigure pose={pose} />
+      {/* Hold replaces mute (D221): one click on Wright, and the next carries on. */}
+      {state.phase === "starting" ? (
+        <WrightFigure pose={pose} />
+      ) : (
+        <button type="button" className="talk-wright" aria-label={held ? "Carry on" : "Put on hold"} title={held ? "Carry on" : "Put on hold"} onClick={() => (held ? void talk.carryOn() : talk.hold())}>
+          <WrightFigure pose={pose} />
+        </button>
+      )}
       <div>
         {/* Only the state is announced: reading the owner's own words back over them would get in their way. */}
         <p className="talk-state">
@@ -322,6 +369,13 @@ export function TalkStrip({ api }: { readonly api: StudioBridge }) {
         </p>
         <p className="talk-words">{words}</p>
       </div>
+      {held ? (
+        <Button size="row" variant="ghost" onClick={() => talk.stop()}>
+          End talk
+        </Button>
+      ) : state.lastMinute ? (
+        <span className="talk-last">This talk ends in a minute</span>
+      ) : null}
     </section>
   );
 }
