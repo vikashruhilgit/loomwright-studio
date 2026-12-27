@@ -162,6 +162,8 @@ describe("the battery", () => {
       expect(put({ choice })).toMatchObject({ ok: false, error: "battery_low", message: "The battery is at 20%. Plug in the Mac first." });
     }
     expect(ends()).toMatchObject([{ why: "low_battery" }, { why: "low_battery" }]);
+    facts = { plugged_in: false, battery_percent: null, working: [] };
+    expect(put({ choice: "hour" })).toMatchObject({ ok: false, message: "The battery is low. Plug in the Mac first." });
   });
 });
 
