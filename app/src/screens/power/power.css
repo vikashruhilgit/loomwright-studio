@@ -1,4 +1,4 @@
-/* D222, parts 4 and 5: the strip, the Power card, and the Power rows in Settings. */
+/* D222: the strip, the Power card, the Power rows in Settings, and the cup in the bottom bar. */
 .power-strip {
   display: grid;
   grid-template-columns: 20px minmax(0, 1fr) auto;
@@ -93,4 +93,85 @@
   .settings-box > .power-alerts {
     flex-wrap: wrap;
   }
+}
+/* The cup and its menu. Each look has its own shape too, so none rests on its colour. */
+.cup {
+  position: relative;
+  display: inline-flex;
+}
+.cup > [data-look="on"] {
+  color: var(--accent);
+}
+.cup > [data-look="paused"] {
+  color: var(--parked);
+}
+.cup > [data-look="low"] {
+  color: var(--attention);
+}
+.cup > [aria-expanded="true"] {
+  background: var(--surface-sunken);
+}
+.cup > .dock-btn[aria-expanded="true"]::after {
+  content: none;
+}
+.cup-menu {
+  position: absolute;
+  z-index: 40;
+  bottom: calc(100% + 6px);
+  left: 0;
+  width: 292px;
+  padding: var(--space-1);
+  border-radius: var(--radius-md);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-2);
+  color: var(--ink);
+}
+.cup-menu p {
+  margin: 0;
+  padding: var(--space-2);
+}
+.cup-menu .cup-now {
+  font-weight: 600;
+}
+.cup-menu .cup-problem {
+  color: var(--danger);
+}
+.cup-menu .cup-lid {
+  margin-top: var(--space-1);
+  border-top: 1px solid var(--hairline);
+  color: var(--ink-secondary);
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-line);
+}
+.cup-menu button {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+  gap: 0 var(--space-2);
+  width: 100%;
+  padding: 5px var(--space-2);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+}
+.cup-menu button:hover {
+  background: var(--surface-sunken);
+}
+.cup-menu button::before {
+  content: "";
+}
+.cup-menu button[aria-checked="true"]::before {
+  content: "✓" / "";
+  color: var(--accent);
+  font-weight: 600;
+}
+.cup-menu button > span {
+  grid-column: 2;
+}
+.cup-menu button > .cup-note {
+  color: var(--ink-secondary);
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-line);
 }

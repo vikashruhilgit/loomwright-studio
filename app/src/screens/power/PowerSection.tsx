@@ -59,6 +59,7 @@ export function PowerSection({ api, offline, active }: { readonly api: StudioBri
         <h2 className="settings-label" id="settings-h-power">
           Power
         </h2>
+        {keepAwake.keep === undefined ? null : <span className="settings-cap">The same switch as the cup in the bottom bar</span>}
       </div>
       <ul className="settings-box" aria-label="Power">
         <KeepAwakeRows control={keepAwake} view={view} offline={offline} />

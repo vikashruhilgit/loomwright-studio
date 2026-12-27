@@ -1,7 +1,8 @@
-// D222, part 4: the words of the power strip, the Power card and the battery alerts row. The kernel decides what there
+// D222: the words of the power strip, the Power card, the battery alerts row, keep awake and its cup. The kernel decides what there
 // is to say and when (`kernel/src/health/power-watch.ts`); this only words it.
 import type { KeepAwakeChoice, KeepAwakeView, OnBatteryChoice, PowerAlertChoice, PowerReading, PowerView, PowerWarning } from "../../api/contract";
 import { asleepText } from "../loomwright/slowed";
+import type { Reply } from "../schedules/model";
 
 export const LOW_PERCENT_MIN = 5;
 export const LOW_PERCENT_MAX = 50;
@@ -135,3 +136,55 @@ function keepAwakeNow(k: KeepAwakeView, p: PowerReading | null): string {
 
 /** The Keep this Mac awake row's line, always with what it can't do. Null: the kernel can't be reached, so no claim. */
 export const keepAwakeCaption = (k: KeepAwakeView | null, p: PowerReading | null): string => `${k === null ? "" : `${keepAwakeNow(k, p)} `}Closing the lid still puts it to sleep.`;
+
+export interface CupText {
+  readonly look: KeepAwakeView["state"];
+  /** The tooltip, and the cup's name to a screen reader. */
+  readonly tip: string;
+  /** The menu's first line. */
+  readonly heading: string;
+  /** The battery left, once it stopped keep awake. */
+  readonly badge: string | null;
+}
+
+/** The cup in the bottom bar: what keep awake does now. */
+export function cupText(k: KeepAwakeView, view: PowerView | null): CupText {
+  const end = k.ends_at === null ? null : CLOCK.format(new Date(k.ends_at));
+  const until = k.choice === "run" ? "until the run ends" : `until ${end ?? "you turn it off"}`;
+  if (k.state === "off") return { look: "off", tip: "Keep awake · off", heading: "Not keeping this Mac awake", badge: null };
+  if (k.state === "ready") {
+    // Chosen, with a run at work, and still not on: the kill switch.
+    const why = view?.run_working === true ? "everything is stopped" : "no run is working";
+    return { look: "ready", tip: `Keep awake ready · ${why}`, heading: `Ready: ${why}`, badge: null };
+  }
+  if (k.state === "paused") {
+    return { look: "paused", tip: `Keep awake paused · on battery, plug in to continue${end === null ? "" : `, ends at ${end}`}`, heading: "Paused: the charger is out", badge: null };
+  }
+  if (k.state === "low") {
+    const percent = view?.power?.battery_percent ?? null;
+    const at = percent === null ? "low" : `at ${percent}%`;
+    return { look: "low", tip: `Keep awake stopped · battery ${at}, plug in the Mac`, heading: `Stopped: the battery is ${at}`, badge: percent === null ? null : `${percent}%` };
+  }
+  // macOS has not taken the request, so the Mac is not kept awake: never the look of "on".
+  if (!k.holding) return { look: "ready", tip: "Keep awake not on yet · macOS did not take the request, Studio tries again", heading: "Not on yet: macOS did not take the request", badge: null };
+  return { look: "on", tip: `Keeping this Mac awake · ${until}`, heading: `Keeping this Mac awake ${until}`, badge: null };
+}
+
+/** The disabled cup's words. It claims nothing about the Mac. */
+export function cupUnknown(live: boolean, latest: Reply<unknown> | undefined): string {
+  if (!live || latest?.kind === "unreachable") return "Keep awake · the kernel can't be reached";
+  if (latest === undefined) return "Keep awake · not read yet";
+  return latest.kind === "ok" || (latest.kind === "refused" && latest.status === 404) ? "Keep awake · needs a newer kernel" : "Keep awake · couldn't be read";
+}
+
+/** The line under a choice in the cup's menu. */
+export function choiceNote(choice: KeepAwakeChoice, view: PowerView | null): string | null {
+  if (choice === "until") return "Also ends if you quit Studio or the battery is low.";
+  if (choice !== "run") return null;
+  return view === null ? "Starts and ends by itself." : view.run_working ? "A run is working now. Ends by itself." : "No run is working now. Starts and ends by itself.";
+}
+
+/** The newest event in the feed that says keep awake changed, 0 when none. */
+export function newestKeepAwakeEventId(eventLog: readonly { readonly id: number; readonly kind: string }[]): number {
+  return eventLog.findLast((e) => e.kind.startsWith("keep_awake_"))?.id ?? 0;
+}

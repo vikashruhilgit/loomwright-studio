@@ -1,7 +1,7 @@
 // D222, parts 4 and 5: the warnings to plug in the Mac and keep awake, in the built app against the fixture kernel: the
-// strip on Lanes, Runs and System health, the Power card, and the Power rows in Settings. Every power figure is a
+// strip on Lanes, Runs and System health, the Power card, the Power rows in Settings, and the cup in the bottom bar. Every power figure is a
 // stand-in, and nothing keeps this Mac awake. It writes light and dark screenshots at two widths: to the test's output
-// dir, or to `POWER_SHOTS=<dir>` and, for keep awake, `KEEP_AWAKE_SHOTS=<dir>`. Run
+// dir, or to `POWER_SHOTS=<dir>`, `KEEP_AWAKE_SHOTS=<dir>` for keep awake and `CUP_SHOTS=<dir>` for the cup. Run
 // `npm run build` first.
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -80,6 +80,8 @@ async function open(hash: string, first: PowerView, keep: KeepAwakeView = KEEP):
       if ("choice" in body) keep_awake = { ...keep_awake, choice: body.choice, state: body.choice === "off" ? "off" : paused ? "paused" : "on", holding: body.choice !== "off" && !paused };
       if ("on_battery" in body) keep_awake = { ...keep_awake, on_battery: body.on_battery };
       keep_awake = { ...keep_awake, offer: false };
+      // The real kernel writes this too: every place that shows the choice reads it again.
+      fixture?.appendEvent({ type: "event", id: 1_000 + puts.length, at: new Date().toISOString(), kind: "keep_awake_set", session_id: null, task_id: null, payload: {} });
       return { status: 200, body: { keep_awake } };
     },
   };
@@ -177,3 +179,56 @@ test("the offer while a run is working: Keep it awake picks the choice and the o
   await expect(offer).toHaveCount(0);
   expect(puts).toEqual([{ choice: "run" }]);
 });
+
+test("the cup in the bottom bar: its menu by keyboard, the same choice as Settings", async ({}, testInfo) => {
+  const dir = process.env.CUP_SHOTS;
+  const { page, puts } = await open("#/settings/mac", viewOf({ power: CHARGER }));
+  const cup = page.getByTestId("keep-awake-cup");
+  await expect(cup).toHaveAttribute("aria-label", "Keep awake · off");
+  await expect(page.getByTestId("settings-power")).toContainText("The same switch as the cup in the bottom bar");
+  await page.getByRole("button", { name: "Pause all" }).focus();
+  await page.keyboard.press("Tab");
+  await expect(cup).toBeFocused();
+  await page.keyboard.press("Enter");
+  const menu = page.getByTestId("keep-awake-menu");
+  await expect(menu.getByRole("menuitemradio", { name: "Off", exact: true })).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter");
+  await expect(menu.getByRole("menuitemradio", { name: "While a run is working" })).toHaveAttribute("aria-checked", "true");
+  await expect(cup).toHaveAttribute("aria-label", "Keeping this Mac awake · until the run ends");
+  expect(puts).toEqual([{ choice: "run" }]);
+  await expect(page.getByTestId("settings-keep-awake-caption")).toContainText("On now, until the run ends.");
+  await shots(page, "menu", "keep-awake-menu", testInfo, dir);
+  await page.keyboard.press("Escape");
+  await expect(menu).toHaveCount(0);
+  await expect(cup).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("button", { name: "Command palette" })).toBeFocused();
+});
+
+/** The bar alone, at the window's left edge, with the cup's words showing. */
+async function looks(page: Page, name: string, testInfo: TestInfo): Promise<void> {
+  const dir = process.env.CUP_SHOTS;
+  await page.getByTestId("keep-awake-cup").hover({ force: true });
+  for (const theme of ["light", "dark"]) {
+    await page.evaluate((value) => void (document.documentElement.dataset.theme = value), theme);
+    const file = `look-${name}-${theme}.png`;
+    await page.screenshot({ path: dir === undefined ? testInfo.outputPath(file) : join(dir, file), animations: "disabled", clip: { x: 0, y: 830, width: 460, height: 70 } });
+  }
+}
+
+const LOOKS: readonly (readonly [string, PowerView, Partial<KeepAwakeView>, string])[] = [
+  ["off", PLUGGED_IN, {}, "Keep awake · off"],
+  ["ready", PLUGGED_IN, { choice: "run", state: "ready" }, "Keep awake ready · no run is working"],
+  ["on", viewOf({ power: CHARGER }), { choice: "run", state: "on", holding: true }, "Keeping this Mac awake · until the run ends"],
+  ["paused", viewOf({}), { choice: "run", state: "paused" }, "Keep awake paused · on battery, plug in to continue"],
+  ["low", LOW, { choice: "run", state: "low" }, "Keep awake stopped · battery at 11%, plug in the Mac"],
+];
+for (const [name, power, keep, words] of LOOKS) {
+  test(`the cup's look: ${name}`, async ({}, testInfo) => {
+    const { page } = await open("#/settings/mac", power, { ...KEEP, ...keep });
+    await expect(page.getByTestId("keep-awake-cup")).toHaveAttribute("aria-label", words);
+    await expect(page.getByTestId("keep-awake-cup")).toHaveAttribute("data-look", name);
+    await looks(page, name, testInfo);
+  });
+}

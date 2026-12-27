@@ -6,6 +6,7 @@
 // are today's estimate and this calendar month so far, always "at API rates" (D24), never a limit; D143 puts both on
 // one icon. The month is the day of the month (1–31), inside the kernel's 1–90 day ceiling. The budget
 // screen keeps its own 7-day read. D143: each budget icon opens its own section of the budget page.
+// D222: the cup beside Pause all is keep awake (`screens/power/KeepAwakeCup.tsx`).
 import { useEffect } from "react";
 import type { ReactNode } from "react";
 import type { BudgetUsageCapState, StatusBody, StudioBridge, ThemePreference } from "../api/contract";
@@ -17,6 +18,8 @@ import { isStale, splitAccounts } from "../screens/budget/cap";
 import { usePreferences } from "../screens/settings/useSettings";
 import { useFeedRefetch, useUsageRead } from "../screens/budget/useUsage";
 import { useLiveStore, useResource } from "../store/react";
+import { KeepAwakeCup } from "../screens/power/KeepAwakeCup";
+import { newestKeepAwakeEventId } from "../screens/power/model";
 import { dockHealthTip } from "../screens/health/model";
 import { useHealthSummary } from "../screens/health/useHealthSummary";
 import { requestPalette } from "./palette-event";
@@ -202,6 +205,7 @@ export function Dock({ api, onGo }: DockProps) {
           onClick={() => void menubarActions.run(api, pauseAction)}
           icon={<path d="M8 5v14M16 5v14" />}
         />
+        <KeepAwakeCup api={api} live={live} eventId={newestKeepAwakeEventId(eventLog)} beat={health} />
         <DockButton tip="Command palette  ⌘K" label="Command palette" onClick={requestPalette} icon={<><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></>} />
       </div>
       <div className="dock-group" role="group" aria-label="Budget">
