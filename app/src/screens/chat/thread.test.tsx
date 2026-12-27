@@ -355,7 +355,7 @@ describe("thread", () => {
     await act(async () => {
       fireEvent.click(within(card).getByRole("button", { name: /^Turn off/ }));
     });
-    expect((await within(card).findByRole("alert")).textContent).toBe("pb-3 is disabled (not_enabled)");
+    expect((await within(card).findByRole("alert")).textContent).toBe("pb-3 is disabled. Nothing was changed.");
     // A Run now in flight when the older page lands.
     await act(async () => {
       fireEvent.click(within(card).getByRole("button", { name: /^Run now/ }));
@@ -365,7 +365,7 @@ describe("thread", () => {
     await screen.findByText("older");
     // The same card, not a remount: its refusal is still there and its guard still holds.
     expect(screen.getByRole("region", { name: "Playbook pb-3" })).toBe(card);
-    expect(within(card).getByRole("alert").textContent).toBe("pb-3 is disabled (not_enabled)");
+    expect(within(card).getByRole("alert").textContent).toBe("pb-3 is disabled. Nothing was changed.");
     await act(async () => {
       fireEvent.click(within(card).getByRole("button", { name: /^Run now/ }));
     });

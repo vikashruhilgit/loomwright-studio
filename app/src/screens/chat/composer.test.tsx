@@ -448,7 +448,7 @@ describe("composer: Reply", () => {
     await renderChat(k);
     await type("still here");
     await send();
-    expect((await screen.findByRole("alert")).textContent).toBe("The kernel isn't reachable, so nothing was sent. Your text is kept; try again once it's back.");
+    expect((await screen.findByRole("alert")).textContent).toBe("The kernel didn't answer, so Studio can't tell if that worked. Look in the thread before you send it again. Your text is kept.");
     expect(composer().value).toBe("still here");
   });
 });

@@ -289,7 +289,7 @@ test("AC3: ⇧A with no playbook is disabled with the kernel's reason and sends 
   await expect(selectedRow(page)).toHaveAttribute("data-key", "1");
   await expect(always).toBeEnabled();
   await page.keyboard.press("Shift+A");
-  await expect(page.getByTestId("approval-notice")).toHaveText(alwaysHeldMessage(KERNEL_AGENT_CREATE));
+  await expect(page.getByTestId("approval-notice")).toHaveText(`${alwaysHeldMessage(KERNEL_AGENT_CREATE)}. This answer changed nothing.`);
   expect(postsTo(kernel, "/approve").map((p) => p.body)).toEqual([{ decision: "always" }]);
   await expect(page.getByTestId("approval-outcome")).toHaveCount(0);
   await expect(page.getByRole("button", { name: /^Allow once/ })).toBeEnabled();

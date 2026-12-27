@@ -11,6 +11,7 @@
 import type { AskAround, AskBody, AskPlace, AskReference, StudioBridge, ThreadFigures, ThreadItem } from "../../api/contract";
 import { hintValue } from "../settings/model";
 import { countText } from "../../components/format";
+import type { Failure } from "../../components/Failure/failure-model";
 
 export type MessageItem = Extract<ThreadItem, { readonly type: "message" }>;
 
@@ -119,6 +120,8 @@ export interface RefusalInput {
   readonly code: string;
   readonly text: string;
   readonly body?: unknown;
+  /** The failed write's own account (`write()`); a read has none. */
+  readonly failure?: Failure;
 }
 
 function field(body: unknown, name: string): unknown {
@@ -140,6 +143,8 @@ const NOTHING = { send: "nothing was sent", summarize: "nothing was summarized",
 export function refusalWords(refusal: RefusalInput, context: RefusalContext = "send"): string {
   const nothing = NOTHING[context];
   const body = refusal.body;
+  // It may have gone through: the write's own words say so, never "nothing was sent".
+  if (refusal.failure?.report.happened === "unknown") return `${refusal.failure.text} Your text is kept.`;
   if (refusal.status === 0) {
     if (refusal.code === "bridge_failed") return `The app couldn't ask the kernel, so ${nothing}. Your text is kept; try again.`;
     return `The kernel isn't reachable, so ${nothing}. Your text is kept; try again once it's back.`;

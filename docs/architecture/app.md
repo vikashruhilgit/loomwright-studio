@@ -91,6 +91,18 @@ The same job's second part. `WORDS` (`app/src/platform/words.ts`) holds the few 
 
 **Tests:** `app/src/platform/words.test.ts`, which also fails a screen that says Keychain, Finder, macOS, System Settings or Mac by hand.
 
+## Failures (D240)
+
+Decision: [D240](../decisions/D240.md). Code: `app/src/components/Failure/`.
+
+- **`failure-model.ts`** words a failed call. `failureOf(result, step)` gives the sentence and a report. `mayHaveHappened` decides which: the reasons that come before anything is sent (`daemon_not_running`, `token_unavailable` and so on), a rejected token and every 4xx mean that nothing was done. `timeout`, `connection_failed`, a 5xx and an unreadable answer mean that nobody can tell. A step may word the refusals it knows by code. `safeWords` strips addresses, home paths and key-like runs from what the kernel answered, in the sentence as well as in the details.
+- **`Failure.tsx`** draws it. `FailureLine` wraps the screen's own line, which stays the only thing announced, and puts the info icon at its end. The details open under it.
+- **`failure-log.ts`** keeps it. `failed()` is `failureOf` plus the record, and is called once, where the call failed. Records go to `POST /app/failures` and wait (at most 50) while the kernel doesn't answer. `main.tsx` installs the log and sends what waits when the store goes live. The tray has a log of its own and shows its failures in a message box.
+- **The route** (`kernel/src/console/app-failures.ts`) writes an `app_failure` event, which Budget & audit words. It takes closed shapes only: the app's own words for the step, a code, a status, a declared route pattern and a time. A session and the CLI are refused it, and it doesn't count as the owner being there.
+- **Retire and "Try closing again"** wait as long as the kernel may take (`LONG_REQUEST_ROUTES`).
+
+Chat's `write()` words and keeps a failure itself, except the two refusals that only ask for a next step (`needs_confirmation`, `summary_exists`). A read that fails is not kept. The screens that still use their own words are listed in the pull request of D240.
+
 ## The open-external channel
 
 The window can't open the system browser itself: `lockDown` (`app/electron/main.ts`) denies every new window and every navigation, and that stays. The one way out is the `studio:open-external` IPC channel, reached as `window.api.openExternal(url)` (an optional member of `StudioBridge`; a caller treats a missing method as `false`). It answers a boolean and nothing else: `true` once `shell.openExternal` accepted the address, `false` for everything else. The renderer is given no channel name, no `ipcRenderer` and no Node API. Three more invoke channels carry the app's own preferences (see "The app's own preferences" below); none of them opens an address.

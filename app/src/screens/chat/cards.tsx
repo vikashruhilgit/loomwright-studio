@@ -20,7 +20,7 @@ import type { OwnerQuestion, QuestionDraft } from "../approvals/QuestionCard";
 import { CardAdvicePanel } from "../approvals/CardAdvice";
 import { HelpHoldLine, useCardHelp } from "../approvals/HelpMeDecide";
 import { HELD_ALWAYS_REFUSED, MERGE_ALWAYS_REFUSED, approvalLink, approvalSourceText, heldChoiceLabels, isMergeApproval } from "../approvals/subject";
-import { Refusal, approvalChanges, useCardAction } from "./cardActions";
+import { type CardRefusal, Refusal, approvalChanges, useCardAction } from "./cardActions";
 import { focusLost, navigate, rehashIfCurrent, triggerSchedule, triggerState, when, write } from "./model";
 
 export { CharterCard } from "./CharterCard";
@@ -62,7 +62,7 @@ export function ApprovalCard(props: ApprovalCardProps) {
  * (`POST /approvals/:id/approve` with `decision: "once"`, `answers`, `notes`), and Decline its deny. No Always, ever.
  */
 function QuestionApprovalCard({ api, approval, agent, questions }: ApprovalCardProps & { readonly questions: readonly OwnerQuestion[] }) {
-  const [refusal, setRefusal] = useState("");
+  const [refusal, setRefusal] = useState<CardRefusal>("");
   const [draft, setDraft] = useQuestionDraft(approval.id);
   const { busy, act } = useCardAction();
   const help = useCardHelp(api, approval);
@@ -80,13 +80,13 @@ function QuestionApprovalCard({ api, approval, agent, questions }: ApprovalCardP
       const body = { decision: "once", ...questionBody(questions, sent), ...(answer?.recommended === true ? { recommended: true } : {}) };
       const outcome = await write(api, "/approvals/:id/approve", params, body, changes);
       if (outcome.ok) setDraft(EMPTY_DRAFT);
-      setRefusal(outcome.ok ? "" : outcome.text);
+      setRefusal(outcome.ok ? "" : outcome.failure);
     });
   };
   const decline = (): void =>
     act("deny", async () => {
       const outcome = await write(api, "/approvals/:id/deny", params, undefined, changes);
-      setRefusal(outcome.ok ? "" : outcome.text);
+      setRefusal(outcome.ok ? "" : outcome.failure);
     });
   return (
     <div className="chat-approval" data-approval={approval.id}>
@@ -114,20 +114,20 @@ function QuestionApprovalCard({ api, approval, agent, questions }: ApprovalCardP
         </div>
         <HelpHoldLine state={help} disabled={busy !== null} />
       </div>
-      <Refusal text={refusal} />
+      <Refusal refusal={refusal} />
     </div>
   );
 }
 
 /** An email to send (D220): the whole email, as on the Approvals screen, with the kernel's two answers. */
 function EmailApprovalCard({ api, approval, agent, email }: ApprovalCardProps & { readonly email: EmailApproval }) {
-  const [refusal, setRefusal] = useState("");
+  const [refusal, setRefusal] = useState<CardRefusal>("");
   const { busy, act } = useCardAction();
   const held = heldChoiceLabels(approval);
   const answer = (path: "/approvals/:id/approve" | "/approvals/:id/deny"): void =>
     act(path, async () => {
       const outcome = await write(api, path, { id: approval.id }, path === "/approvals/:id/approve" ? { decision: "once" } : undefined, approvalChanges(agent));
-      setRefusal(outcome.ok ? "" : outcome.text);
+      setRefusal(outcome.ok ? "" : outcome.failure);
     });
   const title = emailTitle(approval, email);
   return (
@@ -151,14 +151,14 @@ function EmailApprovalCard({ api, approval, agent, email }: ApprovalCardProps & 
           </button>
         </div>
       </div>
-      <Refusal text={refusal} />
+      <Refusal refusal={refusal} />
     </div>
   );
 }
 
 /** Any other pending approval: EventCard's Allow once / Always / Deny, or a kernel-held card's own two answers (D107). */
 function ActionApprovalCard({ api, approval, agent, playbooks }: ApprovalCardProps) {
-  const [refusal, setRefusal] = useState("");
+  const [refusal, setRefusal] = useState<CardRefusal>("");
   // EventCard's approval buttons take no `loading`, so the guard only drops repeats here.
   const { act } = useCardAction();
   const changes = approvalChanges(agent);
@@ -173,7 +173,7 @@ function ActionApprovalCard({ api, approval, agent, playbooks }: ApprovalCardPro
   const decide = (decision: "once" | "always"): void =>
     act(decision, async () => {
       const outcome = await write(api, "/approvals/:id/approve", params, { decision }, changes);
-      setRefusal(outcome.ok ? "" : outcome.text);
+      setRefusal(outcome.ok ? "" : outcome.failure);
     });
   return (
     <div className="chat-approval" data-approval={approval.id}>
@@ -218,7 +218,7 @@ function ActionApprovalCard({ api, approval, agent, playbooks }: ApprovalCardPro
         onDeny={() =>
           act("deny", async () => {
             const outcome = await write(api, "/approvals/:id/deny", params, undefined, changes);
-            setRefusal(outcome.ok ? "" : outcome.text);
+            setRefusal(outcome.ok ? "" : outcome.failure);
           })
         }
         onFullPayload={() => navigate("#/approvals")}
@@ -227,7 +227,7 @@ function ActionApprovalCard({ api, approval, agent, playbooks }: ApprovalCardPro
       {link === undefined ? null : (
         <a className="chat-approval-link" href={link.href} data-testid="chat-approval-link" onClick={() => rehashIfCurrent(link.href)}>{link.text}</a>
       )}
-      <Refusal text={refusal} />
+      <Refusal refusal={refusal} />
     </div>
   );
 }
@@ -281,7 +281,7 @@ export interface PlaybookCardProps {
  * and still offers each row's Set (the kernel keeps it disabled).
  */
 export function PlaybookCard({ api, playbookId, playbook, trigger, agent }: PlaybookCardProps) {
-  const [refusal, setRefusal] = useState("");
+  const [refusal, setRefusal] = useState<CardRefusal>("");
   // While a write is pending, which editor is open never changes (every Edit, and the open
   // editor's Cancel and Escape, wait for the answer), so a Set's answer is always its own editor's.
   // The one exception, a Turn off whose list already says disabled, has no Set pending (`editHeld`).
@@ -330,7 +330,7 @@ export function PlaybookCard({ api, playbookId, playbook, trigger, agent }: Play
       // through; a refusal disarms it, so a stale target never moves focus later.
       if (path === OFF) focusAfterSwap.current = "card";
       const outcome = await write(api, path, params, body, changes);
-      setRefusal(outcome.ok ? "" : outcome.text);
+      setRefusal(outcome.ok ? "" : outcome.failure);
       if (!outcome.ok && focusAfterSwap.current === "card") focusAfterSwap.current = null;
     });
   const confirm = (field: PolicyField, value: string): void =>
@@ -338,7 +338,7 @@ export function PlaybookCard({ api, playbookId, playbook, trigger, agent }: Play
       const outcome = await write(api, "/playbooks/:id/set", params, { field, value }, changes);
       if (!outcome.ok) {
         // The row stays in edit mode with the owner's text, under the kernel's words.
-        setRefusal(outcome.text);
+        setRefusal(outcome.failure);
         return;
       }
       setRefusal("");
@@ -430,7 +430,7 @@ export function PlaybookCard({ api, playbookId, playbook, trigger, agent }: Play
         </div>
       )}
       {trigger === undefined ? null : <TriggerCard api={api} trigger={trigger} agent={agent} nested />}
-      <Refusal text={refusal} />
+      <Refusal refusal={refusal} />
     </section>
   );
 }
@@ -448,7 +448,7 @@ export interface TriggerCardProps {
  * spent), with On and Off. A past `once` asks the owner once before it fires.
  */
 export function TriggerCard({ api, trigger, agent, nested = false }: TriggerCardProps) {
-  const [refusal, setRefusal] = useState("");
+  const [refusal, setRefusal] = useState<CardRefusal>("");
   const [confirm, setConfirm] = useState<string | null>(null);
   const { busy, act } = useCardAction();
   const onRef = useRef<HTMLButtonElement>(null);
@@ -475,7 +475,7 @@ export function TriggerCard({ api, trigger, agent, nested = false }: TriggerCard
       }
       if (confirmed) focusAfterSwap.current = "on";
       setConfirm(null);
-      setRefusal(outcome.ok ? "" : outcome.text);
+      setRefusal(outcome.ok ? "" : outcome.failure);
     });
   const state = triggerState(trigger);
   return (
@@ -516,7 +516,7 @@ export function TriggerCard({ api, trigger, agent, nested = false }: TriggerCard
             onClick={() =>
               act("off", async () => {
                 const outcome = await write(api, "/triggers/:id/off", params, undefined, changes);
-                setRefusal(outcome.ok ? "" : outcome.text);
+                setRefusal(outcome.ok ? "" : outcome.failure);
               })
             }
           >
@@ -544,7 +544,7 @@ export function TriggerCard({ api, trigger, agent, nested = false }: TriggerCard
           </div>
         </div>
       )}
-      <Refusal text={refusal} />
+      <Refusal refusal={refusal} />
     </section>
   );
 }

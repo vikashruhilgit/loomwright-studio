@@ -596,7 +596,7 @@ describe("the commands", () => {
     await waitFor(() => expect(toasts()).toHaveLength(0));
     const alert = screen.getByTestId("menubar-failure");
     expect(alert.getAttribute("role")).toBe("alert");
-    expect(alert.textContent).toBe("The kill switch didn't go through. Couldn't reach the kernel; nothing changed.");
+    expect(alert.textContent).toBe("The kill switch may not have gone through. The kernel didn't answer, so Studio can't tell if that worked. The status here shows where it stands once the kernel answers.");
     expect(panelState()).toBe("idle");
 
     // A later action that goes through clears it.

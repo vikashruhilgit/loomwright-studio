@@ -23,7 +23,8 @@
 // and its one due work, which notices an app that stopped answering) and
 // power (D222's `GET /power`, `PUT /power/alerts`, `PUT /power/keep-awake` and
 // its two due works, the warnings to plug in the Mac and keep awake) and
-// setup-review (D225's three `/loomwright/setup-review` routes, no due work),
+// setup-review (D225's three `/loomwright/setup-review` routes, no due work) and
+// app-failures (D240's `POST /app/failures`),
 // so the contribution is its name, those routes, those subcommands and those
 // due works: no tools or handlers (the app's live feed
 // socket is
@@ -39,6 +40,7 @@
 import { ContributionConflictError } from "../features/contribution.js";
 import type { ContributedRoute, ContributedSubcommand, ContributedTool, DueWorkFn, FeatureContribution } from "../features/contribution.js";
 import type { EventHandler, EventKind } from "../loop/types.js";
+import { appFailuresPart } from "./app-failures.js";
 import { appWatchPart } from "./app-watch.js";
 import { awayPart } from "./away.js";
 import { controlPart } from "./control.js";
@@ -61,7 +63,7 @@ import { workspacesPart } from "./workspaces.js";
 export const CONSOLE_NAME = "console";
 
 /** Every part, in merge order: tools, routes, subcommands and due work keep this order. */
-export const CONSOLE_PARTS: readonly ConsolePart[] = Object.freeze([eventsPart, outputPart, controlPart, pausePart, threadsPart, workspacesPart, awayPart, loomwrightPart, usagePart, healthPart, diskPart, appWatchPart, requirementsPart, powerPart, setupReviewPart, fencePart]);
+export const CONSOLE_PARTS: readonly ConsolePart[] = Object.freeze([eventsPart, outputPart, controlPart, pausePart, threadsPart, workspacesPart, awayPart, loomwrightPart, usagePart, healthPart, diskPart, appWatchPart, requirementsPart, powerPart, setupReviewPart, fencePart, appFailuresPart]);
 
 /** The parts joined: tools, routes, subcommands and due work in part order, and the handlers. */
 export interface MergedConsoleParts {

@@ -7,7 +7,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ApiResult, DiscardPlanResponse, DiscardResponse, PausedRunView } from "../../api/contract";
 import { fakeBridge, ok } from "../../store/fake-bridge";
-import { DiscardAttempt, discardAttempt, discardErrorText, readDiscardPlan, stepText, unsupportedText } from "./DiscardAttempt";
+import { DiscardAttempt, discardAttempt, discardFailure, readDiscardPlan, stepText, unsupportedText } from "./DiscardAttempt";
 import type { DiscardCalls, DiscardChoice } from "./DiscardAttempt";
 import { DISCARD_RUNNING_TEXT, ParkedRunCard } from "./ParkedRunCard";
 
@@ -325,10 +325,10 @@ describe("the result", () => {
     fireEvent.click(screen.getByTestId("discard-attempt-confirm-yes"));
     await waitFor(() => expect(screen.getByTestId("discard-attempt-error").textContent).toBe("Nothing was discarded: A discard in this workspace is already running."));
     expect(screen.getByTestId("discard-attempt-confirm")).toBeTruthy();
-    const lost = discardErrorText({ ok: false, status: 0, connection: { state: "unreachable", reason: "timeout" } });
-    expect(lost).toContain("can't tell what was discarded");
+    const lost = discardFailure({ ok: false, status: 0, connection: { state: "unreachable", reason: "timeout" } }).text;
+    expect(lost).toContain("can't tell if that worked");
     expect(lost).not.toContain("Nothing was discarded");
-    expect(discardErrorText({ ok: false, status: 409, body: { error: "resume_queued" } })).toBe("Nothing was discarded: Resume queued.");
+    expect(discardFailure({ ok: false, status: 409, body: { error: "resume_queued" } }).text).toBe("Nothing was discarded: Resume queued.");
   });
 
   it("stepText escapes an unknown step and outcome", () => {

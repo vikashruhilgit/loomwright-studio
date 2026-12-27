@@ -913,6 +913,7 @@
 }
 .approvals-email-band {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-start;
   gap: var(--space-2);
   padding: var(--space-2) var(--space-3);
@@ -925,6 +926,10 @@
 }
 .approvals-email-band[data-tone="danger"] {
   background: var(--danger-soft);
+}
+.approvals-email-band > p {
+  flex: 1;
+  min-width: 0;
 }
 .approvals-email-band .integrations-glyph {
   margin-top: 3px;

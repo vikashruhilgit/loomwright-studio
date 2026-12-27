@@ -71,6 +71,9 @@ import type { CommandRegistry } from "../../commands/registry";
 import { Badge } from "../../components/Badge/Badge";
 import { Button } from "../../components/Button/Button";
 import { Dialog } from "../../components/Dialog/Dialog";
+import { FailureLine } from "../../components/Failure/Failure";
+import type { FailureReport } from "../../components/Failure/failure-model";
+import { failed } from "../../components/Failure/failure-log";
 import { List } from "../../components/List/List";
 import type { ListDataItem } from "../../components/List/List";
 import { liveStoreFor, useResource } from "../../store/react";
@@ -134,7 +137,11 @@ const HELP_META: Readonly<Record<NonNullable<Approval["help"]>, string>> = { che
 interface Notice {
   readonly tone: "attention" | "danger";
   readonly text: string;
+  /** The actual error, when a call failed. */
+  readonly report?: FailureReport;
 }
+
+type GrantNotice = Pick<Notice, "text" | "report">;
 
 export interface ApprovalsScreenProps {
   /** Defaults to the app's one registry. */
@@ -242,16 +249,6 @@ function messageFor(id: number, messages: readonly BrainMessage[] | undefined): 
   return found;
 }
 
-/** A refusal's words, escaped: the kernel's `message` when it gave one, else its code. */
-function refusalText(result: ApiResult<unknown> | undefined, what: string): string {
-  if (result === undefined) return `The request failed before it reached the kernel; nothing was ${what}.`;
-  if (result.ok) return "";
-  if ("connection" in result) return `Couldn't reach the kernel; nothing was ${what}.`;
-  const message = typeof result.body.message === "string" ? printable(result.body.message) : undefined;
-  const code = printable(String(result.body.error));
-  return message === undefined ? `The kernel refused (${code}); nothing was ${what}.` : message;
-}
-
 function errorText(error: ResourceError): string {
   if (error.kind === "not_connected") return "The kernel isn't answering, so nothing here can be read or decided until it is back.";
   if (error.kind === "bridge_failed") return "The request failed before it reached the kernel.";
@@ -339,7 +336,7 @@ function ApprovalsInbox({ api, registry }: { readonly api: StudioBridge; readonl
   const [revokeTarget, setRevokeTarget] = useState<Grant | null>(null);
   /** The grants with a revoke in flight. Each grant's revoke is independent; only a second one for the same grant waits. */
   const [revokeBusy, setRevokeBusy] = useState<ReadonlySet<number>>(new Set());
-  const [grantNotice, setGrantNotice] = useState<string | undefined>(undefined);
+  const [grantNotice, setGrantNotice] = useState<GrantNotice | undefined>(undefined);
   const inFlight = useRef(new Set<number>());
   const revoking = useRef(new Set<number>());
   const mounted = useRef(true);
@@ -426,7 +423,7 @@ function ApprovalsInbox({ api, registry }: { readonly api: StudioBridge; readonl
     void send<ApprovalsResponse>(api, { method: "GET", path: "/approvals", query: { all: "1" } }).then((result) => {
       if (!live) return;
       if (result?.ok === true) setDecided({ approvals: result.body.approvals, loading: false, error: undefined });
-      else setDecided((d) => ({ ...d, loading: false, error: refusalText(result, "read") }));
+      else setDecided((d) => ({ ...d, loading: false, error: errorText(result === undefined || result.ok ? { kind: "bridge_failed" } : "connection" in result ? { kind: "not_connected", connection: result.connection } : { kind: "refused", status: result.status, body: result.body }) }));
     });
     return () => {
       live = false;
@@ -544,7 +541,10 @@ function ApprovalsInbox({ api, registry }: { readonly api: StudioBridge; readonl
         store.refetch("messages");
         return;
       }
-      setNotice(approval.id, { tone: "danger", text: refusalText(result, "decided") });
+      setNotice(approval.id, {
+        tone: "danger",
+        ...failed(result, { action: decision === "deny" ? "Deny a card" : "Allow a card", request: `${req.method} ${req.path}`, undone: "this answer changed nothing", check: "Look at the card again before you answer it a second time." }),
+      });
       if (result !== undefined && !result.ok && "body" in result && result.body.error === "approval_not_pending") store.refetch("approvals");
     },
     [api, store, setNotice],
@@ -554,7 +554,7 @@ function ApprovalsInbox({ api, registry }: { readonly api: StudioBridge; readonl
     async (grant: Grant): Promise<void> => {
       // A confirmed revoke is never dropped without a word: the only one not sent is a second for a grant already on its way.
       if (revoking.current.has(grant.id)) {
-        setGrantNotice(`Grant #${grant.id} is already being revoked; nothing more was sent.`);
+        setGrantNotice({ text: `Grant #${grant.id} is already being revoked; nothing more was sent.` });
         return;
       }
       revoking.current.add(grant.id);
@@ -571,11 +571,11 @@ function ApprovalsInbox({ api, registry }: { readonly api: StudioBridge; readonl
       const onOwnRow = focused instanceof HTMLElement && focused.closest(`[data-testid="grant-${grant.id}"]`) !== null;
       if (heading !== null && (focused === null || focused === document.body || onOwnRow)) heading.focus();
       if (result?.ok === true) {
-        setGrantNotice(`Revoked grant #${grant.id}. ${printable(grant.requesting_agent)} asks again next time.`);
+        setGrantNotice({ text: `Revoked grant #${grant.id}. ${printable(grant.requesting_agent)} asks again next time.` });
         store.refetch("grants");
         return;
       }
-      setGrantNotice(refusalText(result, "revoked"));
+      setGrantNotice(failed(result, { action: "Revoke a standing grant", request: "POST /approvals/grants/:id/revoke", undone: "nothing was revoked", check: "Look at the list again before you try a second time." }));
       store.refetch("grants");
     },
     [api, store],
@@ -813,9 +813,11 @@ function ApprovalsInbox({ api, registry }: { readonly api: StudioBridge; readonl
         {bar}
         {staleNote}
         {state === "empty" && goneNotice !== undefined ? (
-          <p className="approvals-notice" data-tone={goneNotice.tone} role="status" data-testid="approval-notice" data-approval-id={goneId ?? undefined}>
-            {goneNotice.text}
-          </p>
+          <FailureLine report={goneNotice.report}>
+            <p className="approvals-notice" data-tone={goneNotice.tone} role="status" data-testid="approval-notice" data-approval-id={goneId ?? undefined}>
+              {goneNotice.text}
+            </p>
+          </FailureLine>
         ) : null}
         <div className="approvals-column">
           {state === "error" ? (
@@ -1247,9 +1249,11 @@ function ApprovalDetail({
             </p>
           )}
           {notice === undefined ? null : (
-            <p className="approvals-notice" data-tone={notice.tone} role="status" data-testid="approval-notice">
-              {notice.text}
-            </p>
+            <FailureLine report={notice.report}>
+              <p className="approvals-notice" data-tone={notice.tone} role="status" data-testid="approval-notice">
+                {notice.text}
+              </p>
+            </FailureLine>
           )}
         </div>
       ) : null}
@@ -1283,9 +1287,11 @@ function GoneDetail({ focusLost, id, reason, action, notice }: GoneDetailProps) 
         approval (J / K or a click){reason === "hidden" ? "" : " to decide it"}; nothing here acts until you do.
       </p>
       {notice === undefined ? null : (
-        <p className="approvals-notice" data-tone={notice.tone} data-testid="approval-notice">
-          {notice.text}
-        </p>
+        <FailureLine report={notice.report}>
+          <p className="approvals-notice" data-tone={notice.tone} data-testid="approval-notice">
+            {notice.text}
+          </p>
+        </FailureLine>
       )}
     </section>
   );
@@ -1357,7 +1363,7 @@ interface GrantsSectionProps {
   readonly staleError: ResourceError | undefined;
   readonly loading: boolean;
   readonly headingRef: RefObject<HTMLHeadingElement | null>;
-  readonly notice: string | undefined;
+  readonly notice: GrantNotice | undefined;
   readonly busyIds: ReadonlySet<number>;
   readonly onRevoke: (grant: Grant) => void;
 }
@@ -1408,9 +1414,11 @@ function GrantsSection({ grants, error, staleError: stale, loading, headingRef, 
       )}
       {body}
       {notice === undefined ? null : (
-        <p className="approvals-note" role="status" data-testid="grant-notice">
-          {notice}
-        </p>
+        <FailureLine report={notice.report}>
+          <p className="approvals-note" role="status" data-testid="grant-notice">
+            {notice.text}
+          </p>
+        </FailureLine>
       )}
     </section>
   );

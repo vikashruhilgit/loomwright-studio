@@ -763,3 +763,13 @@ it("D235: the fence's switch, a session without it, and what it stopped, read as
   expect(say("session_unfenced", { reason: "loomwright_run" })).toContain("Loomwright runs are not fenced yet");
   expect(say("session_fence_refused", { refused: [{ program: "cat", what: "tried to read a file" }, {}] })).toMatch(/^The fence stopped .*: cat tried to read a file, and 1 more\.$/);
 });
+
+it("D240: a failure the owner was shown can be found later, an email's reason too, and a lane whose stop failed never reads as stopped", () => {
+  expect(auditSentence("app_failure", { action: "Retire a run", happened: "unknown", code: "timeout", request: "POST /automate/paused-runs/:run_id/retire" }, refs())).toBe("“Retire a run” failed in the app; Studio can't tell if it was done. The error: timeout, POST /automate/paused-runs/:run_id/retire.");
+  expect(auditSentence("app_failure", { action: "Allow a card", happened: "no", code: "busy", status: 409 }, refs())).toBe("“Allow a card” failed in the app; nothing was done. The error: busy, status 409.");
+  expect(auditSentence("email_send_settled", { approval_id: 12, outcome: "refused", reason: { case: "sign_in", http_status: 403 } }, refs())).toBe("Email, card #12: Gmail did not send the email. The error: sign in, status 403.");
+  const stop = (extra: object): string => auditSentence("lane_stop", { parent_run_id: "r1", why: "stop_all", lanes: [{ lane: "L1", outcome: "removed" }], ...extra }, refs());
+  expect(stop({})).toMatch(/^The kernel stopped the lanes/);
+  expect(stop({ lanes: [{ lane: "L1", outcome: "failed" }] })).toMatch(/^The kernel tried to stop the lanes/);
+  expect(stop({ lanes: [], error: "the lane table cannot be read" })).toMatch(/^The kernel tried to stop the lanes/);
+});

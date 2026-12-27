@@ -8,6 +8,8 @@ The built app against the fixture kernel (D220), light and dark, at 1180 px (`wi
 | `changed` | The draft was changed after the last card: asked again, with the new text |
 | `gmail-asks` | Gmail's own question, on a second card |
 | `unknown` | Nobody can tell how the send ended; here because the connection dropped |
+| `error-closed` | The same card when Studio recorded why (D240): the plain sentence, and the info icon |
+| `error-open` | The icon pressed: the step, the time, the code and a copy button |
 | `sending`, `sent` | After the yes |
 | `not-sent` | After the no |
 

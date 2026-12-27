@@ -8,6 +8,8 @@ import type { ApiResult, Approval, KernelConnectionState, RosterEntry, RoutePath
 import { getBridge } from "../../api/bridge";
 import type { AvatarState } from "../../components/Avatar/Avatar";
 import type { EventKind } from "../../components/EventCard/EventCard";
+import { type Failure, failureOf } from "../../components/Failure/failure-model";
+import { keepFailure } from "../../components/Failure/failure-log";
 import type { StatusState } from "../../components/StatusDot/StatusDot";
 import { liveStoreFor } from "../../store/react";
 import type { ResourceName } from "../../store/resources";
@@ -298,7 +300,7 @@ export function when(iso: string): string {
 /** A refusal carries the kernel's body when it answered one (thread continuity reads its `reason`, `size`, `bound`). */
 export type WriteOutcome<R> =
   | { readonly ok: true; readonly status: number; readonly body: R }
-  | { readonly ok: false; readonly status: number; readonly code: string; readonly text: string; readonly body?: unknown };
+  | { readonly ok: false; readonly status: number; readonly code: string; readonly text: string; readonly body?: unknown; readonly failure: Failure };
 
 /** A refusal as the owner reads it: the kernel's `message` and its `error` code, as text. */
 export function refusalOf(result: ApiResult<unknown> | undefined): { readonly status: number; readonly code: string; readonly text: string } {
@@ -309,6 +311,28 @@ export function refusalOf(result: ApiResult<unknown> | undefined): { readonly st
   const message = typeof result.body?.message === "string" ? result.body.message : "";
   return { status: result.status, code, text: message === "" ? code : `${message} (${code})` };
 }
+
+/** What each write does, in words, for the actual error (D240). */
+const WRITES: Readonly<Partial<Record<RoutePath, string>>> = Object.freeze({
+  "/approvals/:id/approve": "Allow a card",
+  "/approvals/:id/deny": "Deny a card",
+  "/ask": "Send a message",
+  "/playbooks/:id/archive": "Archive a playbook",
+  "/playbooks/:id/off": "Turn a playbook off",
+  "/playbooks/:id/restore": "Restore a playbook",
+  "/playbooks/:id/run": "Run a playbook",
+  "/playbooks/:id/set": "Change a playbook",
+  "/sessions/:id/stop": "Stop a session",
+  "/threads/:agent/:thread/rename": "Rename a thread",
+  "/threads/:agent/:thread/start-fresh": "Start a thread fresh",
+  "/threads/:agent/:thread/summarize": "Summarize a thread",
+  "/triggers/:id/off": "Turn a schedule off",
+  "/triggers/:id/on": "Turn a schedule on",
+  "/workspaces": "Use a folder",
+});
+
+/** Refusals the caller answers with a next step, so nothing failed: a confirm, or the summary that is already there. */
+const NEXT_STEPS: ReadonlySet<string> = new Set(["needs_confirmation", "summary_exists"]);
 
 /**
  * One write through the bridge (`path` exactly as in `CONTRACT_ROUTES`), then
@@ -333,7 +357,17 @@ export async function write<R = unknown>(
     return { ok: true, status: result.status, body: result.body };
   }
   const refused = result !== undefined && !result.ok && "body" in result ? result.body : undefined;
-  return { ok: false, ...refusalOf(result), ...(refused === undefined ? {} : { body: refused }) };
+  const message = (refused as { readonly message?: unknown } | undefined)?.message;
+  const failure = failureOf(result, {
+    action: WRITES[path] ?? "Change something in Studio",
+    request: `POST ${path}`,
+    undone: path === "/ask" ? "nothing was sent" : "nothing was changed",
+    check: path === "/ask" ? "Look in the thread before you send it again." : "Look at where it stands before you try again.",
+    // A question, not a failure: the kernel's words alone, with no "Nothing was changed." after them.
+    refused: (code) => (NEXT_STEPS.has(code) && typeof message === "string" ? message : undefined),
+  });
+  if (!NEXT_STEPS.has(failure.report.code)) keepFailure(failure.report);
+  return { ok: false, ...refusalOf(result), text: failure.text, ...(refused === undefined ? {} : { body: refused }), failure };
 }
 
 /**
