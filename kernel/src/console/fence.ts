@@ -30,7 +30,7 @@ const fenceCommand: ContributedSubcommand = Object.freeze({
     }
     out.stdout.write(
       state === "on"
-        ? "on: Wright and crew members that can run commands can't reach Studio's saved keys. Loomwright runs are not fenced yet.\n"
+        ? "on: Wright and crew members that can run commands can't reach Studio's saved keys. Loomwright runs and other Loomwright commands still can.\n"
         : "off: sessions that can run commands start without the fence and could read Studio's saved keys (studio fence on turns it on)\n",
     );
     return 0;

@@ -110,6 +110,7 @@ export type RouteOrigin =
   | "d217"
   | "d222"
   | "d225"
+  | "d235"
   | "d227"
   | "d195"
   | "d201";
@@ -323,6 +324,8 @@ export const CONTRACT_ROUTES = Object.freeze([
   { method: "PUT", path: "/loomwright/machine-watch", origin: "d70" },
   { method: "GET", path: "/wright/access", origin: "d217" },
   { method: "PUT", path: "/wright/access", origin: "d217" },
+  { method: "GET", path: "/fence", origin: "d235" },
+  { method: "PUT", path: "/fence", origin: "d235" },
   { method: "GET", path: "/loomwright/workspaces/:id/lanes", origin: "lq8" },
   { method: "POST", path: "/loomwright/workspaces/:id/lanes/answer", origin: "lq8" },
   { method: "GET", path: "/loomwright/workspaces/:id/lanes/:run_id", origin: "lq8" },
@@ -2904,6 +2907,8 @@ export interface ContractRouteMap {
   "PUT /loomwright/machine-watch": Route<NoQuery, MachineWatchBody, MachineWatchResponse>;
   "GET /wright/access": Route<NoQuery, undefined, WrightAccessResponse>;
   "PUT /wright/access": Route<NoQuery, WrightAccessBody, WrightAccessResponse>;
+  "GET /fence": Route<NoQuery, undefined, FenceResponse>;
+  "PUT /fence": Route<NoQuery, FenceResponse, FenceResponse>;
   "GET /loomwright/workspaces/:id/lanes": Route<NoQuery, undefined, WorkspaceLanesResponse>;
   "POST /loomwright/workspaces/:id/lanes/answer": Route<NoQuery, LaneAnswerBody, LaneAnswerResponse>;
   "GET /loomwright/workspaces/:id/lanes/:run_id": Route<NoQuery, undefined, LanePageResponse>;
@@ -3644,6 +3649,11 @@ export interface WrightAccessResponse {
 export interface WrightAccessBody {
   readonly access: "live_work" | "open_screens";
   readonly given: boolean;
+}
+
+/** D235: `GET` and `PUT /fence`, and the write's body: the fence around Studio's saved keys. A session's write is refused. */
+export interface FenceResponse {
+  readonly sessions: "on" | "off";
 }
 
 /** One answer the project's Manager gave (a `run_question_answered` event), newest first. */

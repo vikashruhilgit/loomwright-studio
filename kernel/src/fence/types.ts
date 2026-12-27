@@ -8,6 +8,8 @@
 export interface FenceScope {
   /** Marks this session's refusals, so they can be told from any other program's. Letters, digits and `-`. */
   readonly tag: string;
+  /** The id Claude keeps this conversation under: its own files there may be written, no other session's. */
+  readonly conversation?: string;
   /** Where the session works. */
   readonly cwd: string;
   readonly homeDir: string;
@@ -42,9 +44,20 @@ export interface FenceListener {
   stop(): Promise<readonly FenceRefusal[]>;
 }
 
+/** One thing a noted program did that the fence would have refused. */
+export type FenceNote = Omit<FenceRefusal, "count">;
+
 export interface Fence {
   /** Whether the fence really holds on this computer right now: tried with a made-up secret, not assumed. */
   check(): FenceCheck;
   wrap(command: { readonly command: string; readonly args: readonly string[] }, scope: FenceScope): FencedCommand;
+  /** Hears what macOS reports, which isn't everything it refuses. */
   listen(tag: string): FenceListener;
+  /**
+   * The same rules, only noting: nothing is refused, and what would have been is told to `follow`. `undefined` when this
+   * computer can't do it without getting in the way, and the command then runs as it is.
+   */
+  note?(command: { readonly command: string; readonly args: readonly string[] }, scope: FenceScope): FencedCommand | undefined;
+  /** Hears every note whose tag starts with `prefix`, until the returned function is called. */
+  follow?(prefix: string, onNote: (tag: string, note: FenceNote) => void): () => void;
 }

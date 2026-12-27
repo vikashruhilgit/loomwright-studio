@@ -1,6 +1,6 @@
 # The key fence
 
-Part of [the architecture](../ARCHITECTURE.md). Decision: [D235](../decisions/D235.md). Code: `kernel/src/fence/`, `kernel/src/sessions/session-fence.ts`, `kernel/src/sessions/credential-pipe.ts`, `kernel/src/console/fence.ts`.
+Part of [the architecture](../ARCHITECTURE.md). Decisions: [D235](../decisions/D235.md), [D237](../decisions/D237.md). Code: `kernel/src/fence/`, `kernel/src/sessions/session-fence.ts`, `kernel/src/sessions/credential-pipe.ts`, `kernel/src/console/fence.ts`.
 
 A session that can run commands runs inside a fence held by macOS. It covers the CLI, its hooks, every command and everything those start.
 
@@ -12,7 +12,7 @@ A session that can run commands runs inside a fence held by macOS. It covers the
 |---|---|
 | Wright or a crew member that can run commands | fenced |
 | One that can't run commands | no fence |
-| A Loomwright run | no fence yet; a `session_unfenced` event with `loomwright_run` |
+| A Loomwright run, or a session for any other Loomwright command, reading ones too | only noted, nothing refused; a `session_unfenced` event with `loomwright_run`, and `noted` true or false |
 | The owner turned the fence off | no fence; a `session_unfenced` event with `owner_off` |
 | The fence can't hold, or the session would sign in from the Keychain | it does not start: `fence_unavailable`, and a notification |
 
@@ -21,7 +21,7 @@ A session that can run commands runs inside a fence held by macOS. It covers the
 | | Open | Closed |
 |---|---|---|
 | Read | the Mac's files | Studio's data folder and app folder, the Keychains; inside the data folder, only its own folders |
-| Write | its workspace and that workspace's git folder, its own temporary folder, the CLI's record of this conversation | everything else, and git's hooks and settings |
+| Write | its workspace and that workspace's git folder, its own temporary folder, the CLI's record of this conversation and the project's memory | everything else: other sessions' records, git's hooks, settings and unseen rules |
 | Network | the internet, and local servers | Studio's API port, and other programs' sockets |
 | Other programs | those it started | the rest |
 | macOS services | what command-line tools need | the Keychain, opening apps, Apple events, background jobs, the clipboard |
@@ -41,15 +41,54 @@ A workspace that is the home folder, holds it, or is one of its hidden folders o
 
 ## What the owner sees
 
+- **In the app: Settings, Kernel, Saved keys,** one switch (`FenceSection.tsx`). Turning it off asks first. The notifications name that place.
 - `studio fence` says whether it is on. `studio fence off` and `studio fence on` change it. The API is `GET /fence` and `PUT /fence {sessions}`; a session's own write gets 403 `session_refused`. The setting is `config/fence.json`; anything but a plain "off" means on.
 - After a session, `session_fence_refused` lists what was refused, by program, in plain words. A refusal that looks like a try at a secret also sends a notification. The CLI looks in the Keychain itself at every start, so that one is only written down.
 
+### What macOS doesn't tell
+
+**That something was refused is certain. That Studio hears of it is not.** macOS reports every time what Apple's own programs do, such as `cat`, `curl` and `bash`. About other programs, such as Node and Homebrew's git, it can leave out a single report, or the first few after a quiet spell, and its stored log lacks them too. Measured on macOS 26.6 and 26.7. Reports that follow each other closely do arrive.
+
+So no report is never proof that nothing was tried, and a notification may not come. The same goes for the notes on a run, below.
+
+## Loomwright runs: noted, not refused
+
+A run uses far more of the Mac than a crew member does. So the kernel starts it inside the same rules turned into notes: macOS allows everything and reports what the fence would have refused. **A run can still reach the saved keys and this fence's own switch.** Nothing about it changes: not its environment, its temporary folder or its sign-in.
+
+- **What is noted:** each run session the kernel starts and each background step of one, with everything they start, lanes included. Notes are grouped by program and folder and written every ten minutes and when Studio stops, as `session_fence_noted {noted, more}`. Budget & audit shows them. The kernel keeps at most 40 an event.
+- **What is not noted:** Loomwright scripts that Studio runs itself, with no session, such as reading or stopping a lane and updating Loomwright; a lane started again that way, for example after an answer; a run's work while Studio is closed; signals to other programs, opening an app, and background jobs, which macOS doesn't report here.
+- **What macOS leaves out:** single things done by programs that aren't Apple's (see above). What a run does often shows; a thing it does once may not.
+- **What leaves the notes as it starts:** programs that run with more rights (`ps`, `sudo`), and programs that make a sandbox of their own (browsers, Electron, Xcode's tools other than its git and Python). macOS won't run them inside any rules. Their start is noted, what they do afterwards isn't.
+- **If this Mac can't note without getting in the way,** the run starts as it did before. The kernel tries it once, with a made-up secret. The owner's switch turned off stops the notes too.
+- **Speed:** writing 8,000 files, starting 300 programs and 40 git calls took the same time with and without notes. One small listener runs while Studio is open, once a run has started.
+
+### Before runs can be refused
+
+The owner decides, from the notes. What is needed first:
+
+1. **Two weeks of ordinary runs with notes,** or 100 run sessions if that takes longer, with lanes, a browser test and a merge among them, on both ways to sign in.
+2. **Every thing in the notes sorted:** the run needs it and the fence will allow it, or it doesn't.
+3. **An answer for each of these, which a run uses and the crew fence refuses:** the Mac's own Claude login, which is in the Keychain beside Studio's keys; the API key in the environment, which lanes read; `ps` and browsers; git's settings, and removing a worktree.
+4. **Owner-only writes in the API told apart by who holds the token,** not by the mark a session puts on its own request.
+5. **Runs in a test project with refusing on** that end the same as ones without. The notes can't replace this, because they can miss things.
+
+Then refusing comes as a change of its own, with its own switch in Settings. Until then Settings says that Loomwright runs can still reach the keys.
+
+## What the review found
+
+An attack-style review tried the finished fence with made-up secrets. macOS's part held. Fixed after it, each with a test: a session now writes only its own records in Claude's folders, more of git's own files are closed, and a file name can't pass for a line in the notes. Left open, and why:
+
+- **Loomwright's own commands are only noted,** the short reading ones too. They use the same scripts and sign-in as runs, so they are decided together with them.
+- **The owner's notification names five refusals and counts the rest.** A noisy session can push a telling one out of the five; it was still refused, and Budget & audit lists up to 20.
+- **`canRunCommands` knows today's tools.** A new tool that can start a program must be added there.
+- **The fence is tried once each time Studio starts,** not before every session. If macOS dropped it later, a session would fail to start, not run open.
+
 ## The interface
 
-`Fence` (`types.ts`) has three parts: `check` tries the fence on a made-up secret, `wrap` puts it around a command, `listen` reports refusals. `platformFence()` picks one. Only macOS has one; elsewhere `check` fails, and the table above says what follows.
+`Fence` (`types.ts`) has three parts: `check` tries the fence on a made-up secret, `wrap` puts it around a command, `listen` reports refusals. Two more are optional: `note` and `follow`, the same for a run that is only noted (`run-notes.ts`). `platformFence()` picks one. Only macOS has one; elsewhere `check` fails, and the table above says what follows.
 
 ## Tests
 
-`fence-attacks.test.ts` tries each way in twice with made-up secrets: without the fence it must get through, with it it must not. `fence-cli.test.ts` runs a session on the real CLI with a stand-in for the model. Both need a Mac and run in CI's `fence-macos` job. The Keychain try needs `STUDIO_LIVE=1` and uses a throwaway Keychain file.
+`fence-attacks.test.ts` tries each way in twice with made-up secrets: without the fence it must get through, with it it must not. `fence-cli.test.ts` runs a session on the real CLI with a stand-in for the model. `fence-notes.test.ts` checks that a noted run is refused nothing. All three need a Mac and run in CI's `fence-macos` job. The Keychain try needs `STUDIO_LIVE=1` and uses a throwaway Keychain file.
 
 What the fence does not cover is in [D235](../decisions/D235.md#what-it-does-not-cover).

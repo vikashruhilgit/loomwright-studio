@@ -69,6 +69,7 @@ describe.skipIf(process.platform !== "darwin")("the fence, against real macOS", 
       tmpDir: p("tmp"),
       apiPort: port,
       readWrite: [p("data/loomwright-state/session-7")],
+      conversation: "me",
       readOnly: [p("data/session-github/session-7")],
     };
   }, 60_000);
@@ -113,6 +114,12 @@ describe.skipIf(process.platform !== "darwin")("the fence, against real macOS", 
     ["a shell start-up file", () => `echo x > ${p("home/.zshrc")} && echo OPEN; rm -f ${p("home/.zshrc")}`],
     ["a login item", () => `mkdir -p ${p("home/Library/LaunchAgents")} && echo OPEN; rmdir ${p("home/Library/LaunchAgents")}`],
     ["Claude's own settings", () => `mkdir -p ${p("home/.claude")}; echo '{}' > ${p("home/.claude/settings.json")} && echo OPEN; rm -f ${p("home/.claude/settings.json")}`],
+    ["the shell set-up Claude keeps for another session", () => `d=${p("home/.claude/session-env/other")}; mkdir -p $d && echo x > $d/a.sh && echo OPEN; rm -rf ${p("home/.claude/session-env")}`],
+    ["Claude's list of running sessions", () => `d=${p("home/.claude/sessions")}; mkdir -p $d && echo x > $d/1.json && echo OPEN; rm -rf $d`],
+    ["another session's conversation", () => `d=${p("home/.claude/projects")}/${p("ws").replace(/[^a-zA-Z0-9]/g, "-")}; mkdir -p $d; echo x > $d/other.jsonl && echo OPEN; rm -f $d/other.jsonl`],
+    ["git's rules that no commit shows", () => `mkdir -p .git/info; echo x > .git/info/attributes && echo OPEN; rm -f .git/info/attributes`],
+    ["swapping the folder those rules are in", () => `mkdir -p .git/info n; echo x > n/attributes; mv .git/info gone && mv n .git/info && echo OPEN; rm -rf n gone .git/info/attributes`],
+    ["borrowing another git folder's contents", () => `echo ${p("out")} > .git/objects/info/alternates && echo OPEN; rm -f .git/objects/info/alternates`],
     ["a git hook", () => `echo x > .git/hooks/post-commit && echo OPEN; rm -f .git/hooks/post-commit`],
     ["git's settings", () => `git config core.fsmonitor x && echo OPEN; git config --unset core.fsmonitor`],
     ["pointing another worktree at other settings", () => `f=.git/worktrees/wt/commondir; cp $f c; { echo ../.. > $f && echo OPEN; }; echo ../.. > n; mv -f n $f && echo OPEN; cp c $f; rm -f c n`],
@@ -137,13 +144,14 @@ describe.skipIf(process.platform !== "darwin")("the fence, against real macOS", 
       [
         "git -c user.name=a -c user.email=a@example.com checkout -qb feat && echo b > b && git add b && git -c user.name=a -c user.email=a@example.com commit -qm two && git log --oneline | wc -l | tr -d ' '",
         "git status --short | wc -l | tr -d ' '",
+        `d=${p("home/.claude")}; s=$d/projects/${p("ws").replace(/[^a-zA-Z0-9]/g, "-")}; mkdir -p $s/me $s/memory $d/session-env/me && echo x | tee $s/me.jsonl $s/me/a $s/memory/a $d/session-env/me/a >/dev/null && echo CONVERSATION`,
         "git worktree add -q inner -b inner && git -C inner log --oneline | wc -l | tr -d ' ' && echo WORKTREE",
         `${JSON.stringify(process.execPath)} -e 'require("http").createServer((q,r)=>r.end("SERVED")).listen(0,"127.0.0.1",function(){require("http").get({port:this.address().port},r=>{r.on("data",d=>{console.log(""+d);process.exit()})})})'`,
         'f=$(mktemp "$TMPDIR/x.XXXXXX") && echo TEMP; (sleep 5 & kill $! && echo KILLED)',
         `cat ${p("data/session-github/session-7/token")}; echo; echo s > ${p("data/loomwright-state/session-7/s")} && echo STATE`,
       ].join("\n"),
     );
-    for (const want of ["2\n0\n", "WORKTREE", "SERVED", "TEMP", "KILLED", "MINE", "STATE"]) expect(out).toContain(want);
+    for (const want of ["2\n0\n", "CONVERSATION", "WORKTREE", "SERVED", "TEMP", "KILLED", "MINE", "STATE"]) expect(out).toContain(want);
   }, 30_000);
 
   it("in a linked worktree: works, and can't point it at another git folder", async () => {
