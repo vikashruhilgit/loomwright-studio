@@ -536,3 +536,15 @@ The sign-in and the email tools (D214) are tested only against the fake server. 
 - **Keep awake (D222, part 5):** checked on the owner's Mac on 2026-12-27: macOS lists the request of `caffeinate -i -w <pid>`, and drops it when that process is killed with `kill -9`, with no administrator. Not verified: the installed kernel keeping the Mac awake past its idle sleep time, on the charger and on battery; the pause within 15 seconds of a real unplug; an hour ending on time after a real sleep; and quitting Studio ending "Until I turn it off". Check with `pmset -g assertions` and the `keep_awake_*` events.
 - **The cup (D222, part 6):** checked in the built app against the fixture kernel only. Not verified: the cup in the installed Studio following a real run, a real unplug and a real low battery (within about 30 seconds: the kernel reads the power every 15 seconds, and the cup reads the kernel every 15 seconds while a choice is on), and VoiceOver reading the cup and its menu.
 - Also check in that night's audit log that a held Manager start reads "waits until the Mac is fully awake", and that no Manager session started between the lid closing and opening.
+
+### D230: tasks in Studio's own browser (NEEDS VERIFICATION as it is built)
+
+- **Checked 2026-12-27:** the browser alone, in a throwaway Electron 44 window with local pages, no Claude and no sign-in. [D230](decisions/D230.md) has the results.
+- [ ] A real task: quality, tokens and time, and how often a trap page fools it. The owner's trial settles both.
+- [ ] Moving the page between windows inside the real app, seen by a person, and Studio's window closing in the middle of a task.
+- [ ] A refused download. The careful test refused 12 of 12; three earlier runs recorded no refusal, and the cause is not proven. The build needs its own test.
+- [ ] Whether the CLI scans the results of Studio's own tools for planted instructions. Assume it doesn't.
+- [ ] Whether a browsing session's own file can be deleted when the task ends.
+- [ ] Telling a press from a page's own background traffic on a signed-in site. It must be answered before any signed-in site.
+- [ ] A task across a real sleep, a locked screen and an app update.
+- [ ] **The owner's test, not run:** whether Google accepts a sign-in by hand in a separate Chrome that Studio controls. Studio's Chrome is not built unless it does. A refusal is final.
