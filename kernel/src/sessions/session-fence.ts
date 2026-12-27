@@ -61,7 +61,7 @@ function refuse(req: FenceRequest, why: string): never {
     {
       source: FENCE_SOURCE,
       title: `${req.agent} was not started`,
-      body: `Studio couldn't put the fence around your saved keys: ${why}. This session can run commands, so Studio didn't start it without the fence. To start such sessions unprotected: studio fence off`,
+      body: `Studio couldn't put the fence around your saved keys: ${why}. This session can run commands, so Studio didn't start it without the fence. To start such sessions without it: Settings, Kernel, Saved keys`,
       sessionId: req.sessionId,
     },
     req.now(),

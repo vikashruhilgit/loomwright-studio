@@ -92,7 +92,7 @@ describe("which sessions get the fence", () => {
     await expect(t.start(SHELL)).rejects.toMatchObject({ code: "fence_unavailable" });
     expect(t.spawned).toEqual([]);
     expect(notes()).toHaveLength(1);
-    expect(notes()[0]?.body).toMatch(/macOS did not hold it.*studio fence off/s);
+    expect(notes()[0]?.body).toMatch(/macOS did not hold it.*Settings, Kernel, Saved keys/s);
     // A session that can't run commands is not held up by it.
     await t.start(NO_SHELL);
     expect(t.spawned).toHaveLength(1);

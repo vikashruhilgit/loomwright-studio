@@ -38,6 +38,7 @@ describe("CONTRACT_ROUTES", () => {
       "PUT /loomwright/workspaces/:id/manager/help-hold lq3",
       "PUT /loomwright/machine-watch d70",
       "PUT /wright/access d217",
+      "PUT /fence d235",
       "PUT /loomwright/plugin-update/unattended d66",
       "PUT /loomwright/workspaces/:id/merge-overlap/policy d80",
       "PUT /loomwright/workspaces/:id/wave-mode d99",

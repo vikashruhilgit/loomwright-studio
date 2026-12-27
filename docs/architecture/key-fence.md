@@ -41,6 +41,7 @@ A workspace that is the home folder, holds it, or is one of its hidden folders o
 
 ## What the owner sees
 
+- **In the app: Settings, Kernel, Saved keys,** one switch (`FenceSection.tsx`). Turning it off asks first. The notifications name that place.
 - `studio fence` says whether it is on. `studio fence off` and `studio fence on` change it. The API is `GET /fence` and `PUT /fence {sessions}`; a session's own write gets 403 `session_refused`. The setting is `config/fence.json`; anything but a plain "off" means on.
 - After a session, `session_fence_refused` lists what was refused, by program, in plain words. A refusal that looks like a try at a secret also sends a notification. The CLI looks in the Keychain itself at every start, so that one is only written down.
 

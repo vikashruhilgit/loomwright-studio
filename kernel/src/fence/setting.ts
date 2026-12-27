@@ -37,7 +37,7 @@ export function writeFenceSetting(store: Store, setting: FenceSetting, at: Date)
         {
           source: FENCE_SOURCE,
           title: "The fence around your saved keys is off",
-          body: "Sessions that can run commands now start without it and could read Studio's saved keys. If this wasn't you, turn it on again: studio fence on",
+          body: "Sessions that can run commands now start without it and could read Studio's saved keys. If this wasn't you, turn it on again in Settings, Kernel, Saved keys",
         },
         at,
       );
