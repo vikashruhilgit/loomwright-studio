@@ -3,6 +3,7 @@
 // anything it returns to the bridge, on any path: connected, a refusal, a
 // failed or timed-out call, the feed. It also pins the CLI's order (api.json,
 // the pid check, then the token) and that it connects only to 127.0.0.1.
+import { spawnSync } from "node:child_process";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,7 +11,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { API_HOST, LONG_REQUEST_ROUTES, LONG_REQUEST_TIMEOUT_MS, SLOW_READ_ROUTES, SLOW_READ_TIMEOUT_MS, createKernelConnection, resolveDataDir, tokenReaderFor } from "./kernel-connection";
 import type { RoutePath } from "../src/api/contract";
 import { contractPath } from "../src/api/contract-path";
-import type { FeedSocket, KernelConnectionDeps } from "./kernel-connection";
+import type { FeedSocket, KernelConnection, KernelConnectionDeps } from "./kernel-connection";
+
+/** `security`, never the real one: `execFile` is the only way this app runs it. */
+const keychain = vi.hoisted(() => ({
+  execFile: vi.fn<(file: string, args: readonly string[], options: unknown, done: (err: Error | null, stdout: string) => void) => void>(),
+}));
+vi.mock("node:child_process", async (original) => ({ ...(await original<typeof import("node:child_process")>()), execFile: keychain.execFile }));
 
 /** A token of the kernel's shape that appears nowhere else, so any leak of it is visible. */
 const TOKEN = "5ec2e7".padEnd(64, "a");
@@ -270,6 +277,80 @@ describe("the CLI's order and the loopback-only rule", () => {
     }
     expect(calls).toEqual([]);
     expect(logged.join("\n")).not.toContain(TOKEN);
+  });
+});
+
+// What the Mac app does today, end to end: a real api.json, this Mac's own process check and the Keychain command, with
+// a stand-in for the command itself (never the real Keychain).
+describe("the kernel on this Mac", () => {
+  /** A pid that was alive and is not any more: what a `kill -9` leaves in api.json. */
+  const deadPid = (): number => spawnSync(process.execPath, ["-e", ""]).pid;
+  const mac = (answer: typeof fetch): KernelConnection => createKernelConnection({ dataDir, readToken: tokenReaderFor({}, true), fetch: answer, log: (line) => logged.push(line) });
+  /** `security` ends with `code` (null: success) after printing `stdout`. */
+  const security = (code: number | null, stdout: string): void => {
+    keychain.execFile.mockImplementation((_file, _args, _options, done) => done(code === null ? null : Object.assign(new Error(`security said ${stdout}`), { code }), stdout));
+  };
+  const answers = (async (url: URL | string, init?: RequestInit) => {
+    calls.push({ url: String(url), init: init ?? {} });
+    return jsonResponse(200, {});
+  }) as typeof fetch;
+
+  beforeEach(() => {
+    keychain.execFile.mockReset();
+    security(null, `${TOKEN}\n`);
+  });
+
+  it("running: connected, asked with the Keychain's token without its newline", async () => {
+    writeApiInfo({ pid: process.pid, port: 51_234 });
+    const state = await mac(answers).connection();
+    expect(state).toEqual({ state: "connected", port: 51_234 });
+    expect(keychain.execFile.mock.calls.map(([file, args, options]) => [file, args, options])).toEqual([
+      ["/usr/bin/security", ["find-generic-password", "-s", "loomwright-studio-api", "-w"], { encoding: "utf8", timeout: 10_000 }],
+    ]);
+    expect(calls.map((c) => [c.url, (c.init.headers as Record<string, string>)["Authorization"]])).toEqual([["http://127.0.0.1:51234/status", `Bearer ${TOKEN}`]]);
+    expect(everythingSeen([state])).not.toContain(TOKEN);
+  });
+
+  it("never installed: not installed, with the data dir, and nothing logged", async () => {
+    expect(await mac(answers).connection()).toEqual({ state: "not_installed", dataDir });
+    expect(logged).toEqual([]);
+    expect(keychain.execFile).not.toHaveBeenCalled();
+    expect(calls).toEqual([]);
+  });
+
+  it("a stale api.json: the daemon is not running, and the Keychain is never asked", async () => {
+    writeApiInfo({ pid: deadPid(), port: 51_234 });
+    expect(await mac(answers).connection()).toEqual({ state: "unreachable", reason: "daemon_not_running" });
+    expect(logged).toEqual(["kernel unreachable: daemon_not_running"]);
+    expect(keychain.execFile).not.toHaveBeenCalled();
+    expect(calls).toEqual([]);
+  });
+
+  it("a stale api.json whose pid another program now has: no answer, so not connected", async () => {
+    writeApiInfo({ pid: process.pid, port: 51_234 });
+    const refused = (async () => {
+      throw new TypeError("fetch failed");
+    }) as unknown as typeof fetch;
+    expect(await mac(refused).connection()).toEqual({ state: "unreachable", reason: "connection_failed" });
+  });
+
+  it("a pid that is missing or is not a number: api.json is unreadable, never a kernel without a pid", async () => {
+    for (const info of [{ port: 51_234 }, { pid: null, port: 51_234 }, { pid: "7", port: 51_234 }, { pid: 0, port: 51_234 }, { pid: 1 }, []]) {
+      writeApiInfo(info);
+      expect(await mac(answers).connection()).toEqual({ state: "unreachable", reason: "api_info_unreadable" });
+    }
+    expect(keychain.execFile).not.toHaveBeenCalled();
+  });
+
+  it("no Keychain item (44), or a Keychain that refuses: the token is unavailable, and nothing the command said crosses", async () => {
+    writeApiInfo({ pid: process.pid, port: 51_234 });
+    for (const code of [44, 128]) {
+      security(code, TOKEN);
+      const state = await mac(answers).connection();
+      expect(state).toEqual({ state: "unreachable", reason: "token_unavailable" });
+      expect(everythingSeen([state])).not.toContain(TOKEN);
+    }
+    expect(calls).toEqual([]);
   });
 });
 
