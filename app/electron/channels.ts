@@ -27,6 +27,10 @@ export const CHANNELS = Object.freeze({
   microphoneAsk: "studio:microphone:ask",
   /** Renderer -> main: open the microphone page of System Settings. Carries no argument. */
   microphoneSettings: "studio:microphone:settings",
+  /** Renderer -> main: open the microphone for a talk (`talk.ts`). Carries no argument. */
+  talkStart: "studio:talk:start",
+  /** Renderer -> main: end the talk and close the microphone. Carries no argument. */
+  talkStop: "studio:talk:stop",
   /** Renderer -> main: open the main process's own resolved data dir in Finder. Carries no argument. */
   revealDataDir: "studio:reveal-data-dir",
   /** Renderer -> main: reveal the kernel service's own log in Finder. Carries no argument. */
@@ -39,6 +43,8 @@ export const CHANNELS = Object.freeze({
   feedFrame: "studio:feed:frame",
   /** Main -> renderer: an app route a deep link asked for (item 17). */
   navigate: "studio:navigate",
+  /** Main -> renderer: one `TalkEvent`: words and states, never sound. */
+  talkEvent: "studio:talk:event",
   /** main -> renderer: macOS's swipe between pages (`back` or `forward`). */
   historySwipe: "studio:history-swipe",
 } as const);
@@ -60,6 +66,8 @@ export const INVOKE_CHANNELS: readonly string[] = [
   CHANNELS.microphoneGet,
   CHANNELS.microphoneAsk,
   CHANNELS.microphoneSettings,
+  CHANNELS.talkStart,
+  CHANNELS.talkStop,
   CHANNELS.revealDataDir,
   CHANNELS.revealKernelLog,
   CHANNELS.homeDir,

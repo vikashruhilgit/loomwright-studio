@@ -1948,8 +1948,9 @@ describe("run-state-checkout.ts runs git only (review iteration 4)", () => {
     const importers = files.filter((f) => /from\s+["']node:child_process["']/.test(readFileSync(new URL(f, dir), "utf8")));
     // 23s added the Discard's git and janitor modules, 28c the Retire's close of a run for Loomwright, and lc-2 the
     // cockpit's read-only report runner and its readiness check's `gh` read, 28r the meta mirror's fetch, lq8 the lane commands,
-    // D61 the Ready check's `git ls-remote`, D72 its guarded Pull, D62 Update Loomwright's two `claude plugin` commands, each pinned below.
-    expect(importers).toEqual(["attempt-branch.ts", "attempt-leftovers.ts", "gate-catalog.ts", "lanes.ts", "meta-mirror.ts", "plugin-update.ts", "readiness.ts", "ready-check.ts", "ready-pull.ts", "reports.ts", "run-close.ts", "run-lock.ts", "run-state-checkout.ts"]);
+    // D61 the Ready check's `git ls-remote`, D72 its guarded Pull, D62 Update Loomwright's two `claude plugin` commands,
+    // D225 the setup review's read, each pinned below.
+    expect(importers).toEqual(["attempt-branch.ts", "attempt-leftovers.ts", "gate-catalog.ts", "lanes.ts", "meta-mirror.ts", "plugin-update.ts", "readiness.ts", "ready-check.ts", "ready-pull.ts", "reports.ts", "run-close.ts", "run-lock.ts", "run-state-checkout.ts", "setup-review.ts"]);
     // lq8 (D60): lanes.ts runs Loomwright's lane script by exact install path (`/bin/bash <install>/scripts/automate-lanes.sh
     // <subcommand> …`), reads `ps`, and signals only the verified `_lane-run` wrapper with SIGTERM; nothing else.
     const lanes = readFileSync(new URL("lanes.ts", dir), "utf8");
@@ -2051,6 +2052,22 @@ describe("run-state-checkout.ts runs git only (review iteration 4)", () => {
     // Two runner calls, each with one of the two constant argvs; never `-y` (a marketplace-declared command is the owner's to accept in a terminal).
     expect(text.match(/await step\(/g)).toHaveLength(2);
     expect(text).not.toMatch(/"-y"|"--yes"|"--accept-command"|execFileSync|\bspawn(Sync)?\(|\bexecSync\(|shell: true/);
+  });
+
+  it("setup-review.ts (D225) runs only `/bin/bash <install>/scripts/config-integrity.sh review --json --project <folder>`, in its own process group, never a shell, never `approve`", () => {
+    const text = readFileSync(new URL("../src/loomwright/setup-review.ts", import.meta.url), "utf8");
+    expect(text.match(/\bspawn\(/g)).toHaveLength(1);
+    expect(text).toContain('spawn("/bin/bash", [script, ...args], { cwd: options.cwd, env: options.env, stdio: ["ignore", "pipe", "ignore"], detached: true })');
+    expect(text).toContain('export const SETUP_REVIEW_SCRIPT = join("scripts", "config-integrity.sh");');
+    expect(text).toContain("script = join(this.#deps.installOf(target.path), SETUP_REVIEW_SCRIPT);");
+    // The runner is called once, with the read's arguments; the comments may say "approved", an argument never does.
+    expect(text.match(/\?\? runReview\)\([^\]]*\]/g)).toEqual(['?? runReview)(script, ["review", "--json", "--project", target.path]']);
+    expect(text.match(/\brunReview\b/g)).toHaveLength(2);
+    expect(text).not.toMatch(/["'`](?:--)?approve["'`]/);
+    // Only the child's own group is signalled.
+    expect(text.match(/process\.kill\(/g)).toHaveLength(1);
+    expect(text).toContain("process.kill(-child.pid, signal);");
+    expect(text).not.toMatch(/\bexecFile(Sync)?\(|\bexec(Sync)?\(|\bspawnSync\(|shell:\s*true/);
   });
 
   it("readiness.ts (lc-2) runs only `gh repo view <repo> --json name` (its setup status scripts go through reports.ts's runner)", () => {

@@ -16,8 +16,9 @@
 //
 // How a start runs (AC8). The effective mode is the owner's stored mode (no row: `manual`), except that an action
 // marked `manual_only` runs at once when the owner starts it and is `manual` for Wright and a signal (contract v2:
-// "only the owner may start it"), and an action marked `never_from_host`, one that is the fix of a setup module whose
-// input is secret, or a command start that needs a script the safety kernel never admits (`policy_blocked`,
+// "only the owner may start it"), and an action marked `never_from_host` or `owner_tap_only` (D225, whatever else it is
+// marked), one that is the fix of a setup module whose input is secret, or a command start that needs a script the
+// safety kernel never admits (`policy_blocked`,
 // `NEVER_ADMITTED_SCRIPTS`: `janitor`, which needs `janitor-report.sh` and `proc-registry.sh`), is always `manual`.
 // The owner's own Run of a `manual` action with no forced reason starts it now (the press is the consent):
 // - `manual`: nothing runs and no row is written; the answer is one plain-words step (never a kernel id, a CLI line
@@ -194,6 +195,8 @@ export interface CockpitActionDef {
   readonly interactive: boolean;
   readonly manual_only: boolean;
   readonly never_from_host: boolean;
+  /** D225: only the owner's press on the card Studio shows for it may start it, so nothing in this module does. */
+  readonly owner_tap_only?: true;
   /** It is the `fix` of a setup module whose input is secret: only the owner can enter it. */
   readonly secret_input: boolean;
   /** The named inputs the owner fills (a guarded action's `needs_input`; a command takes none). */
@@ -271,6 +274,7 @@ export function cockpitActionsOf(contract: ResolvedCockpitContract): CockpitActi
       interactive: false,
       manual_only: a.manual_only,
       never_from_host: a.never_from_host,
+      ...(a.owner_tap_only === true ? { owner_tap_only: true as const } : {}),
       secret_input: secretFixes.has(a.name),
       needs_input: [...a.needs_input],
       blocked_scripts: [],
@@ -286,10 +290,16 @@ export function cockpitActionsOf(contract: ResolvedCockpitContract): CockpitActi
   return out;
 }
 
-/** Why `action` is always `manual`, or `null` when its stored mode applies. Pure. */
+/** D225: whether nothing in this module may ever start `action`, the owner's own Run included. Pure. */
+const neverStartedHere = (action: CockpitActionDef): boolean => action.never_from_host || action.owner_tap_only === true;
+
+/**
+ * Why `action` is always `manual`, or `null` when its stored mode applies. The strictest reason first (D225): an action
+ * may be `manual_only` and `never_from_host` at once, and `manual_only` alone lets the owner's Run start it. Pure.
+ */
 export function forcedManualReason(action: CockpitActionDef): ForcedManualReason | null {
+  if (neverStartedHere(action)) return "never_from_host";
   if (action.manual_only) return "manual_only";
-  if (action.never_from_host) return "never_from_host";
   if (action.secret_input) return "secret_input";
   if (action.blocked_scripts.length > 0) return "policy_blocked";
   return null;
@@ -694,7 +704,7 @@ export function singleDrainRefusal(deps: CockpitActionDeps, target: CockpitTarge
 /** The kill switch's read: `deps.killSwitchEngaged`, or the real switch in the store. */
 const killSwitchOf = (deps: CockpitActionDeps): (() => boolean) => deps.killSwitchEngaged ?? (() => isKillSwitchEngaged(deps.store));
 
-/** The kill switch, the fixed exceptions and (for an exclusive action) single drain, in that order. */
+/** The kill switch, an action nothing here may start, the fixed exceptions and (for an exclusive action) single drain, in that order. */
 function runRefusal(
   deps: CockpitActionDeps,
   target: CockpitTarget,
@@ -705,6 +715,8 @@ function runRefusal(
   seenPlan?: (plan: Exclude<ReturnType<typeof pageRunPlan>, { readonly error: string }>) => void,
 ): { error: string; message: string } | undefined {
   if (killSwitchOf(deps)()) return { error: "kill_switch", message: "the kill switch is engaged; nothing starts until the owner releases it" };
+  // D225: a start answers the Manual step before it gets here. This is for a card opened before Loomwright marked the action.
+  if (neverStartedHere(action)) return { error: "never_from_host", message: "Loomwright says this action must never be started from here; nothing ran" };
   const fixed = fixedException(deps.store, args, target.workspace.path);
   if (fixed !== undefined) return fixed;
   // lq2 (D56): a page `/automate` start is queued as the project's Manager's run (D55), never refused `run_live`; it

@@ -12,6 +12,7 @@ Modelled on the real Loomwright 17.2.0 `capabilities.json` (`contract_schema_ver
 | `capabilities-cockpit-bad.json` | Valid 18.3.0 with wrong-typed cockpit entries and fields, and scripts that are absolute, contain `..` or escape through a symlink (`scripts/escape.sh`, which the test creates). Each is dropped with a warning; none throws. |
 | `capabilities-cockpit-update.json` | `capabilities-cockpit-full.json` as version `18.4.0` with one setup module more (`statusline`) and `lane-remove`'s effect `local-write` → `outward`: the version watcher's update pair (lc-4). |
 | `cockpit-18.18.0.json` | The `reports[]` and `actions[]` of the real Loomwright 18.18.0 `capabilities.json`, copied verbatim (2026-12-13). `machine-load` and `loop-evidence` carry `schema_version: null`, `automate-hold` and `automate-release` carry `report: null`, as Loomwright's contract allows. |
+| `setup-review-first-approval.json` | What the real `config-integrity.sh review --json` printed on 2026-12-27 (Loomwright branch `combine/setup-approve-and-test-fix`, `c0f7ba0f`) for a throwaway home and project with no approved file, cut to its MCP server, hook and project and user instruction rows, with `counts` cut to match (D225). The token in it is made up. |
 
 The cockpit fixtures are hand-written: no real Loomwright contract declares cockpit fields yet (18.3.0 has only `name` and `description` per command).
 

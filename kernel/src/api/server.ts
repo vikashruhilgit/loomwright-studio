@@ -45,6 +45,7 @@ import { isRequirementWrite } from "../console/requirements.js";
 import { isHealthActionWrite } from "../console/health.js";
 import { isKeepAwakeWrite } from "../health/keep-awake.js";
 import { isPowerAlertsWrite } from "../health/power-alerts.js";
+import { isSetupReviewAsk } from "../console/setup-review.js";
 import { isMergeOverlapPolicyWrite } from "../loomwright/merge-overlap.js";
 import { isWaveModeWrite } from "../loomwright/wave-mode.js";
 import { isMergeModeWrite } from "../loomwright/merge-mode.js";
@@ -830,6 +831,12 @@ export async function startApiServer(options: ApiServerOptions, deps: ApiServerD
       // D222: when the owner hears of the battery is theirs to set.
       req.resume();
       send(res, 403, { error: "session_refused", message: "the battery alerts are the owner's setting: a session can't change them" });
+      return;
+    }
+    if (isSetupReviewAsk(req.method, path) && seenClientOf(req.headers) === "session") {
+      // D225: the changed setup lines are untrusted text for the owner's eyes; a session learns only that a change waits.
+      req.resume();
+      send(res, 403, { error: "session_refused", message: "the setup review is the owner's: a session can only learn that a setup change waits" });
       return;
     }
     if (isKeepAwakeWrite(req.method, path) && seenClientOf(req.headers) === "session") {

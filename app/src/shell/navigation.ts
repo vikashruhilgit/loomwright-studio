@@ -233,7 +233,16 @@ export class Navigation {
    * `key` changes when they go to another place or select something else, so a place they removed stays removed.
    */
   cameFrom(): { readonly key: string; readonly place: AskPlace } | undefined {
-    for (let at = this.#at - 1; at >= 0; at -= 1) {
+    return this.#placeFrom(this.#at - 1);
+  }
+
+  /** The place on show, or in Chat the one before it: what a message said out loud names. */
+  openNow(): { readonly key: string; readonly place: AskPlace } | undefined {
+    return this.#placeFrom(this.#at);
+  }
+
+  #placeFrom(newest: number): { readonly key: string; readonly place: AskPlace } | undefined {
+    for (let at = newest; at >= 0; at -= 1) {
       const step = this.#steps[at];
       const place = step === undefined ? undefined : placeOf(step.hash, step.item);
       if (step !== undefined && place !== undefined) return { key: `${step.id}:${JSON.stringify(place)}`, place };
@@ -449,6 +458,14 @@ export function useKept<T>(key: string, initial: T | (() => T)): [T, Dispatch<Se
     });
   }, []);
   return [value, setValue];
+}
+
+/** A held draft from outside React, and a change to it: the talk reads and fills Chat's message box. */
+export function readDraft<T>(key: string): T | undefined {
+  return drafts.get(key) as T | undefined;
+}
+export function writeDraft(key: string, value: unknown): void {
+  drafts.set(key, value);
 }
 
 /**

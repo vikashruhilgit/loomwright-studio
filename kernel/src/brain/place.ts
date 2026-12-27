@@ -104,18 +104,24 @@ export function parsePlace(raw: unknown): { readonly ok: true; readonly place: M
   };
 }
 
-/** The place `row` was sent from: its queued payload's, for the owner's own message only. Null when it has none. */
-export function messagePlaceOf(store: Store, row: Pick<BrainMessageRow, "queue_id" | "source">): MessagePlace | null {
+/** `row`'s queued payload, for the owner's own message only. Null for any other, or when it can't be read. */
+export function ownPayloadOf(store: Store, row: Pick<BrainMessageRow, "queue_id" | "source">): Readonly<Record<string, unknown>> | null {
   if (!isOwnerSource(row.source)) return null;
   const payload = store.prepare<[number], string>("SELECT payload_json FROM event_queue WHERE id = ?").pluck().get(row.queue_id);
   if (payload === undefined) return null;
   try {
     const raw: unknown = JSON.parse(payload);
-    const parsed = isRecord(raw) && raw.place !== undefined ? parsePlace(raw.place) : undefined;
-    return parsed?.ok === true ? parsed.place : null;
+    return isRecord(raw) ? raw : null;
   } catch {
     return null;
   }
+}
+
+/** The place `row` was sent from. Null when it has none. */
+export function messagePlaceOf(store: Store, row: Pick<BrainMessageRow, "queue_id" | "source">): MessagePlace | null {
+  const raw = ownPayloadOf(store, row)?.place;
+  const parsed = raw === undefined ? undefined : parsePlace(raw);
+  return parsed?.ok === true ? parsed.place : null;
 }
 
 const SCREEN_WORDS: Readonly<Record<PlaceScreen, string>> = {

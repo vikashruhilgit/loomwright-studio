@@ -103,7 +103,7 @@ test("macOS is asked once, after the panel, and a refusal is followed through a 
   await shots(page, testInfo.outputDir, "restart");
 
   page = await open();
-  await expect(section().getByText("Allowed in macOS. Studio doesn't use it until you can talk to Wright.")).toBeVisible();
+  await expect(section().getByText("Allowed in macOS. Studio uses it only during a talk you start.")).toBeVisible();
   await expect(section().getByRole("button")).toHaveCount(0);
   await shots(page, testInfo.outputDir, "allowed");
 });

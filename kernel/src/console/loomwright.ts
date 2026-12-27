@@ -127,6 +127,7 @@ import type { ResolvedCockpitContract } from "../loomwright/cockpit-contract.js"
 import { PIN_CATCH_UP_FROM, adoptedSetupModuleNames, applyCatchUp, catchUpView, resolveInstallCockpit } from "../loomwright/pin-adoption.js";
 import { PINNED_SETUP_STATUS, readinessFixActions, readinessOf, registerReadiness, startReadiness } from "../loomwright/readiness.js";
 import type { GhRunner, ReadinessDeps } from "../loomwright/readiness.js";
+import { registerSetupReviews } from "../loomwright/setup-review.js";
 import { cockpitSignalValue, registerCockpitToolEngine } from "../loomwright/cockpit-tools.js";
 import type { CockpitToolBody } from "../loomwright/cockpit-tools.js";
 import { cachedReportBodies, isReportRunning, parseReportScheduleInput, readCachedReportBody, readJsonPointer, readReportResults, refreshReports, runDueReportRefreshes, runDueReportRetries, setReportSchedule, workspaceReportsView } from "../loomwright/reports.js";
@@ -407,6 +408,14 @@ export function registerLoomwrightCockpit(store: Store, deps: LoomwrightCockpitD
       if (typeof report === "string") refreshReports(reports, { id: ws.id, path: ws.path }, [report]);
     },
   };
+  // D225: the setup review's reads. Registered only: nothing is read until the owner's app asks (`./setup-review.ts`).
+  const unregisterSetupReviews = registerSetupReviews({
+    store,
+    now: deps.now,
+    installOf: (path) => resolveInstall(path).installPath,
+    projects: () => listSavedWorkspaces(store).map((ws) => ({ workspace_id: ws.id, path: ws.path })),
+    ...(deps.baseEnv === undefined ? {} : { baseEnv: deps.baseEnv }),
+  });
   const unregisterReadiness = registerReadiness({
     store,
     now: deps.now,
@@ -492,6 +501,7 @@ export function registerLoomwrightCockpit(store: Store, deps: LoomwrightCockpitD
     unregisterTools();
     unregisterLiveWork();
     unregisterReadiness();
+    unregisterSetupReviews();
     unregisterRelay();
   };
 }
