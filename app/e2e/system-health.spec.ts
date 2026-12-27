@@ -1,7 +1,7 @@
 // System health (D70) in the built app against the fixture kernel: the Dock's first icon is a button whose words are
 // the kernel word and the machine's numbers, and it opens the page; the page shows how busy the CPU is in words, memory pressure
 // as the OS's, RAM and swap, disk per volume, Loomwright's admission as Loomwright's, what Pause all and a hold each
-// pause, and the heaviest processes with their owners, a leftover marked with the kernel's reason. It writes the
+// pause, and what is using the Mac, one line for each group of processes (D227). It writes the
 // page's light and dark screenshots: to the test's output dir, or to `HEALTH_SHOTS=<dir>`. Run `npm run build` first.
 //
 // The e2e project has no `jsx`, so the test ids below are repeated from `src/screens/health/model.ts`.
@@ -10,7 +10,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 import type { ElectronApplication, Locator, Page, TestInfo } from "@playwright/test";
-import type { HealthHoldRun, HealthKillRecord, HealthProcess, HealthReading, HealthStorageResponse, HealthSummaryResponse } from "../src/api/contract";
+import type { HealthGroup, HealthGroupsResponse, HealthHoldRun, HealthKillRecord, HealthProcess, HealthReading, HealthStorageResponse, HealthSummaryResponse } from "../src/api/contract";
 import { launchApp } from "./electron-harness";
 import { cannedStatus, startFixtureKernel } from "./fixture-kernel";
 import type { FixtureKernel } from "./fixture-kernel";
@@ -109,6 +109,37 @@ const READING: HealthReading = {
   warnings: [],
 };
 
+// The approved mockup's crowd (2026-12-26): one Claude session with 32 test runs, a lane's tests, two leftovers, and
+// enough small groups to fold some into "Everything else".
+const AT_MS = Date.parse(READING.at);
+const SESSION = { kind: "claude_session", pid: 5000, title: "Fix flaky tests", folder: `${homedir()}/Documents/shop/.claude/worktrees/flaky-tests`, lane: null } as const;
+const LANE = { kind: "claude_session", pid: 70211, title: null, folder: `${CHECKOUT}-lanes/automate-2026-12-09-005520/L6`, lane: { run_id: "automate-2026-12-09-005520", lane: "L6" } } as const;
+const members = (n: number, name: string, age_s: number, cpu = 38, mb = 342) => Array.from({ length: Math.min(n, 40) }, (_, i) => ({ pid: 4127 + i * 7 + n * 1000, started_at: new Date(AT_MS - age_s * 1000).toISOString(), name, cpu_pct: Math.max(0, cpu - i / 2), memory_mb: Math.max(20, mb - i * 8) }));
+const group = (over: Partial<HealthGroup> & Pick<HealthGroup, "key" | "kind" | "name" | "count" | "cpu_pct" | "memory_mb" | "age_s" | "started_by">): HealthGroup => ({ runs: null, memory_from: "system", folders: [], processes: members(over.count, over.name, over.age_s, over.cpu_pct / over.count, over.memory_mb / over.count), ...over });
+const appGroup = (name: string, count: number, cpu_pct: number, memory_mb: number, age_s: number): HealthGroup => group({ key: `app:${name}`, kind: "app", name, count, cpu_pct, memory_mb, age_s, started_by: { kind: "app", name } });
+const LEFT = READING.processes.filter((p) => p.kill.offered);
+const GROUPS: HealthGroupsResponse = {
+  groups: {
+    schema_version: 1,
+    at: READING.at,
+    groups: [
+      group({ key: "tests:claude:5000", kind: "tests", name: "Vitest", runs: 32, count: 64, cpu_pct: 962, memory_mb: 7270, age_s: 360, started_by: SESSION, folders: [SESSION.folder], processes: members(64, "node vitest", 360) }),
+      group({ key: "tests:ended", kind: "tests", name: "Vitest", runs: 2, count: 2, cpu_pct: 195.5, memory_mb: 1024, age_s: 75_180, started_by: { kind: "ended" }, folders: [LEFT[0]?.cwd as string], processes: LEFT.map((p) => ({ pid: p.pid, started_at: p.started_at, name: "node forks.js", cpu_pct: p.cpu_pct, memory_mb: p.rss_mb })) }),
+      group({ key: "tests:claude:70211", kind: "tests", name: "Vitest", runs: 3, count: 9, cpu_pct: 74, memory_mb: 1331, age_s: 240, started_by: LANE, folders: [LANE.folder], processes: members(9, "node vitest", 240, 31, 226) }),
+      appGroup("Browser", 24, 31, 3277, 21_600),
+      group({ key: "claude:5000", kind: "session", name: "Claude Code", count: 7, cpu_pct: 22, memory_mb: 690, age_s: 7_200, started_by: SESSION, folders: [SESSION.folder] }),
+      group({ key: "studio", kind: "studio", name: "Loomwright Studio", count: 5, cpu_pct: 9, memory_mb: 810, age_s: 21_600, started_by: { kind: "studio" } }),
+      group({ key: "unknown:mds_stores", kind: "program", name: "mds_stores", count: 1, cpu_pct: 6, memory_mb: 560, age_s: 260_000, started_by: { kind: "unknown" } }),
+      appGroup("Mail", 3, 2, 420, 21_600),
+      appGroup("Notes", 2, 1, 210, 10_800),
+      appGroup("Music", 2, 1, 190, 3_600),
+    ],
+    rest: { count: 502, cpu_pct: 46, memory_mb: 6154 },
+    note: null,
+  },
+  freshness: { age_s: 0, refreshing: false, note: null },
+};
+
 const SUMMARY: HealthSummaryResponse = { summary: { at: READING.at, load1: 44.1, cpus: 12, swap_used_mb: 2867, pressure: "warn", warnings: [] } };
 
 const ok = (body: unknown) => ({ status: 200, body });
@@ -148,6 +179,7 @@ async function open(withActions = false, reading: HealthReading = READING, fresh
       "GET /status": ok(cannedStatus()),
       "GET /health": ok(health),
       "GET /health/summary": ok(SUMMARY),
+      "GET /health/groups": ok(GROUPS),
       "POST /health/kill": ok({ approval_id: 42, deduped: false }),
       "GET /health/storage": ok(STORAGE),
     } as never,
@@ -176,7 +208,7 @@ async function screenshots(page: Page, name: string, testInfo: TestInfo): Promis
   }
 }
 
-test("System health: the Dock's first icon says the machine's numbers and opens the page, which shows them with each process's owner", async ({}, testInfo) => {
+test("System health: the Dock's first icon says the machine's numbers and opens the page, which shows them with what is using the Mac", async ({}, testInfo) => {
   const page = await open();
   const health = page.getByRole("button", { name: "System health" });
   await expect(health).toHaveAttribute("data-tip", "System health · idle · load 44/12, swap 2.8 GB");
@@ -189,25 +221,17 @@ test("System health: the Dock's first icon says the machine's numbers and opens 
   await expect(page.getByRole("img", { name: "Memory: no reading" })).toBeVisible();
   await expect(page.getByTestId("health-admission")).toContainText("Loomwright is holding new lanes: overloaded");
   await expect(page.getByTestId("health-pause")).toContainText("does not touch Loomwright's lanes");
-  const rows = page.getByTestId("health-process");
+  const rows = page.getByTestId("health-group");
   await expect(rows).toHaveCount(8);
-  await expect(rows.nth(0)).toHaveAttribute("data-leftover", "yes");
-  await expect(rows.nth(2)).toHaveAttribute("data-leftover", "no");
-  // Only the two leftovers offer Kill…; nothing is measured or held until the owner asks.
-  await expect(page.getByRole("button", { name: /kill/i })).toHaveCount(2);
+  await expect(rows.nth(0)).toContainText("32 test runs 64 processes");
+  await expect(rows.nth(0)).toContainText("Claude session “Fix flaky tests”");
+  await expect(rows.nth(1)).toHaveAttribute("data-leftover", "yes");
+  await expect(page.getByTestId("health-group-rest")).toContainText("Everything else 506 processes");
+  // Closed lines show no Kill…; nothing is measured or held until the owner asks.
+  await expect(page.getByRole("button", { name: /kill/i })).toHaveCount(0);
   await expect(page.getByTestId("health-storage-row")).toHaveCount(0);
   await expect(page.getByTestId("health-holds")).toHaveCount(0);
-  // The live case (2026-12-17): Studio's own kernel and app helpers read as Studio's, short-named, with no Kill….
-  const kernel = page.locator('[data-testid="health-process"][data-pid="27833"]');
-  await expect(kernel).toHaveAttribute("data-owner", "studio");
-  await expect(kernel.getByTestId("health-process-toggle")).toHaveText("node daemon.js");
-  await expect(kernel).toContainText("Studio kernel");
-  await expect(page.locator('[data-testid="health-process"][data-pid="2458"]').getByTestId("health-process-toggle")).toHaveText("Loomwright Studio Helper (Renderer)");
   await screenshots(page, "page", testInfo);
-  // A row opens on its name: the full command, folder, owner and the kernel's reason.
-  await kernel.getByTestId("health-process-toggle").click();
-  await expect(page.getByTestId("health-process-why").nth(5)).toHaveText("Studio's own kernel: never killed from here. Quit Studio from its menu to stop it.");
-  await screenshots(page, "row-open", testInfo);
 });
 
 test("System health's actions: Kill… asks for an approval card, Optimise measures storage on request, and Hold shows when Loomwright has automate-hold.sh", async ({}, testInfo) => {
@@ -216,6 +240,8 @@ test("System health's actions: Kill… asks for an approval card, Optimise measu
   await page.setViewportSize({ width: 1280, height: 2100 });
   await page.getByRole("button", { name: "System health" }).click();
   await expect(page.getByTestId("health-screen")).toBeVisible();
+  await page.getByTestId("health-group").nth(1).getByTestId("health-group-toggle").click();
+  await expect(page.getByRole("button", { name: /kill/i })).toHaveCount(2);
   await page.getByRole("button", { name: "Kill process 10550…" }).click();
   await expect(page.getByTestId("health-kill-asked")).toHaveText("Card #42 is waiting in Approvals. Nothing is signalled until you approve it.");
   await expect(page.getByTestId("health-kill-row")).toHaveCount(1);
@@ -249,6 +275,42 @@ test("System health on a busy machine: the last good reading, stamped with its a
   await expect(page.getByTestId("health-source")).toHaveText(/^Read by Loomwright 18\.16\.1's machine-health\.sh, plus Studio's own sessions\. Read 14 s ago \(\d\d:\d\d:\d\d\), refreshing…$/);
   await expect(page.getByTestId("health-load")).toContainText("Overloaded: Loomwright is holding new lanes");
   await screenshots(page, "refreshing", testInfo);
+});
+
+// D227 part 3: a crowd is one line, closed and open, wide and narrow, light and dark.
+test("What is using this Mac: a crowd of processes is one line that opens to what is inside", async ({}, testInfo) => {
+  const page = await open();
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.setViewportSize({ width: 1280, height: 1600 });
+  await page.getByRole("button", { name: "System health" }).click();
+  const list = page.getByTestId("health-processes");
+  const dir = process.env.HEALTH_LIST_SHOTS;
+  const both = async (name: string): Promise<void> => {
+    for (const [size, width] of [["wide", 1280], ["narrow", 800]] as const) {
+      await page.setViewportSize({ width, height: 1600 });
+      // Every line's numbers are inside the page, and Started by is said once at either width.
+      expect(await list.evaluate((e) => e.scrollWidth <= e.clientWidth + 1)).toBe(true);
+      await expect(list.getByText("Claude session “Fix flaky tests”", { exact: true }).filter({ visible: true })).toHaveCount(2);
+      await shotsOf(list, `list-${name}-${size}`, dir, testInfo);
+    }
+    await page.setViewportSize({ width: 1280, height: 1600 });
+  };
+  await expect(page.getByTestId("health-group")).toHaveCount(8);
+  await both("crowd");
+  const rows = page.getByTestId("health-group");
+  await rows.nth(0).getByTestId("health-group-toggle").click();
+  await expect(page.getByText("Ask that session to stop its tests. Studio only shows them.")).toBeVisible();
+  await expect(page.getByTestId("health-group-member").filter({ visible: true })).toHaveCount(5);
+  await both("crowd-open");
+  await rows.nth(0).getByTestId("health-group-toggle").click();
+  await rows.nth(1).getByTestId("health-group-toggle").click();
+  await expect(page.getByTestId("health-leftover").filter({ visible: true })).toHaveCount(2);
+  await both("leftover-open");
+  if (dir !== undefined) {
+    await rows.nth(1).getByTestId("health-group-toggle").click();
+    await page.setViewportSize({ width: 1280, height: 1100 });
+    await shotsOf(page.getByTestId("health-screen"), "list-page-wide", dir, testInfo);
+  }
 });
 
 // The live case: `HEALTH_LIVE_READING=<file>` is a HealthReading the kernel's `readHealth` read from this Mac's own

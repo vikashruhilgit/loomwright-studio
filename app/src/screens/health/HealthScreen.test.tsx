@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 // System health (D70): the page over a fake bridge. It shows the machine's numbers with no verdict, Loomwright's
-// admission as Loomwright's, what Pause all and a hold each pause, and the processes with their owners, marking a
-// leftover with the kernel's reason; it keeps the last reading through a failed read and says what failed.
+// admission as Loomwright's, what Pause all and a hold each pause, and a leftover's Kill…; it keeps the last reading through a failed read and says what failed.
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { HealthProcess, HealthReading } from "../../api/contract";
@@ -223,74 +222,6 @@ describe("System health", () => {
     expect(document.querySelector('[data-tone="attention"], [data-tone="danger"]')).toBeNull();
   });
 
-  it("lists each process with its owner; only a leftover is marked, with the kernel's reason, and only a leftover offers Kill…", async () => {
-    const fake = fakeBridge();
-    fake.route("GET /health", () => ok({ health: READING }));
-    render(<HealthScreen api={fake.bridge} />);
-    await settle();
-    const rows = screen.getAllByTestId(IDS.processRow);
-    expect(rows.map((r) => [r.getAttribute("data-pid"), r.getAttribute("data-owner"), r.getAttribute("data-leftover")])).toEqual([
-      ["10550", "checkout", "yes"],
-      ["30", "other", "no"],
-      ["41", "studio_session", "no"],
-      ["77", "lane", "no"],
-    ]);
-    // Each row leads with a short name, its PID and one owner badge; the full owner line is the badge's tooltip.
-    const leak = within(rows[0] as HTMLElement);
-    expect(leak.getByTestId(IDS.processToggle).textContent).toBe("node forks.js");
-    expect(leak.getByTestId(IDS.processToggle).getAttribute("title")).toBe("node vitest/dist/workers/forks.js");
-    expect(leak.getByText("Worktree leak-e26c25").getAttribute("title")).toBe("Worktree leak-e26c25 in studio");
-    expect(leak.getByText("leftover")).toBeTruthy();
-    expect(leak.getByText("21 h")).toBeTruthy();
-    expect(leak.getByText("98.4%")).toBeTruthy();
-    expect(leak.getByText("512 MB")).toBeTruthy();
-    expect(within(rows[1] as HTMLElement).getByTestId(IDS.processToggle).textContent).toBe("Xcode");
-    // "Other" is said once, on the badge; the advice is in the row's details, not repeated on the row.
-    expect(within(rows[1] as HTMLElement).getByText("Other").getAttribute("title")).toBe("Not Studio's or Loomwright's");
-    expect(within(rows[1] as HTMLElement).queryByText(/report only/)).toBeNull();
-    expect(within(rows[2] as HTMLElement).getByText("Session 7").getAttribute("title")).toBe("Studio session 7 (wright)");
-    expect(within(rows[3] as HTMLElement).getByText("Lane L6").getAttribute("title")).toBe("Lane L6 of automate-2026-12-09-005520");
-    expect(screen.getAllByRole("button", { name: /kill/i }).map((b) => b.getAttribute("aria-label"))).toEqual(["Kill process 10550…"]);
-  });
-
-  it("opens a row's details for its full command, folder, owner and the kernel's reason; the list's explanation is one About", async () => {
-    const fake = fakeBridge();
-    fake.route("GET /health", () => ok({ health: READING }));
-    render(<HealthScreen api={fake.bridge} />);
-    await settle();
-    const toggle = within(screen.getAllByTestId(IDS.processRow)[1] as HTMLElement).getByTestId(IDS.processToggle);
-    const details = document.getElementById(toggle.getAttribute("aria-controls") ?? "") as HTMLElement;
-    expect(toggle.getAttribute("aria-expanded")).toBe("false");
-    expect(details.hidden).toBe(true);
-    fireEvent.click(toggle);
-    expect(toggle.getAttribute("aria-expanded")).toBe("true");
-    expect(details.hidden).toBe(false);
-    expect(within(details).getByTestId(`${IDS.processCommand}-text`).textContent).toBe("/Applications/Xcode.app/Contents/MacOS/Xcode");
-    expect(within(details).getByTestId(IDS.processWhy).textContent).toBe("Not Studio's or Loomwright's: report only. Close it in its own app or in Activity Monitor.");
-    expect(within(details).getByText("Not Studio's or Loomwright's")).toBeTruthy();
-    // The cwd is a labelled Folder fact in the details, never a bare "/" under the command.
-    expect(within(details).getByText("Folder")).toBeTruthy();
-    const about = screen.getByTestId(IDS.processesAbout);
-    expect(about.tagName).toBe("DETAILS");
-    expect(about.textContent).toContain("A leftover is a process in one of your saved checkouts");
-    expect(screen.getAllByText(/A leftover is a process/)).toHaveLength(1);
-  });
-
-  it("labels Studio's own kernel and app as Studio's, with no Kill… (the 2026-12-17 live case)", async () => {
-    const fake = fakeBridge();
-    const kernel = proc({ pid: 27833, command: "/Users/o/.nvm/versions/node/v24.11.1/bin/node /Users/o/.loomwright-studio/app/0.0.0/dist/daemon.js --launchd", cwd: "/", owner: { kind: "studio", part: "kernel" }, kill: { offered: false, why: "Studio's own kernel: never killed from here. Quit Studio from its menu to stop it." } });
-    const gpu = proc({ pid: 2456, command: "/Applications/Loomwright Studio.app/Contents/Frameworks/Loomwright Studio Helper.app/Contents/MacOS/Loomwright Studio Helper --type=gpu-process", cwd: "/", owner: { kind: "studio", part: "app" }, kill: { offered: false, why: "Part of the Studio app: never killed from here. Quit Studio to stop it." } });
-    fake.route("GET /health", () => ok({ health: { ...READING, processes: [kernel, gpu] } }));
-    render(<HealthScreen api={fake.bridge} />);
-    await settle();
-    const [k, g] = screen.getAllByTestId(IDS.processRow) as HTMLElement[];
-    expect(within(k as HTMLElement).getByTestId(IDS.processToggle).textContent).toBe("node daemon.js");
-    expect(within(k as HTMLElement).getByText("Studio kernel")).toBeTruthy();
-    expect(within(g as HTMLElement).getByTestId(IDS.processToggle).textContent).toBe("Loomwright Studio Helper");
-    expect(within(g as HTMLElement).getByText("Studio app")).toBeTruthy();
-    expect(screen.queryAllByRole("button", { name: /kill/i })).toHaveLength(0);
-  });
-
   it("reads again on its interval and on Refresh, keeps the last reading through a failed read, and says what failed", async () => {
     const fake = fakeBridge();
     let answer: "ok" | "down" = "ok";
@@ -393,6 +324,7 @@ describe("System health's actions", () => {
     fake.route("POST /health/kill", () => ok({ approval_id: 42, deduped: false }));
     render(<HealthScreen api={fake.bridge} />);
     await settle();
+    fireEvent.click(screen.getByTestId(IDS.groupToggle));
     fireEvent.click(screen.getByTestId(IDS.kill));
     await settle();
     expect(fake.requestsTo("POST /health/kill").map((r) => r.req.body)).toEqual([{ pid: 10550, started_at: "2026-12-09T17:00:00.000Z", cmd_hash: "0123456789abcdef" }]);
@@ -409,6 +341,7 @@ describe("System health's actions", () => {
     fake.route("POST /health/kill", () => ({ ok: false, status: 409, body: { error: "changed", message: "PID 10550 now runs another program, so nothing was asked." } }));
     render(<HealthScreen api={fake.bridge} />);
     await settle();
+    fireEvent.click(screen.getByTestId(IDS.groupToggle));
     fireEvent.click(screen.getByTestId(IDS.kill));
     await settle();
     expect(screen.getByRole("alert").textContent).toBe("PID 10550 now runs another program, so nothing was asked.");

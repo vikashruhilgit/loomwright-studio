@@ -110,6 +110,9 @@
   font-size: var(--type-body-size);
   line-height: var(--type-body-line);
 }
+.health-problem-inline {
+  margin: 0;
+}
 .health-list {
   display: flex;
   flex-direction: column;
@@ -152,9 +155,6 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.health-owner-cell {
-  white-space: nowrap;
-}
 
 .health-table {
   width: 100%;
@@ -172,20 +172,17 @@
   text-transform: uppercase;
   color: var(--ink-tertiary);
 }
-/* Process, Owner, then three right-aligned numbers and the action. The numbers are fixed so they line up row to row. */
+/* What, Started by, then three right-aligned numbers, fixed so they line up row to row. */
 .health-table th:nth-child(1) {
   width: auto;
 }
 .health-table th:nth-child(2) {
-  width: 26%;
+  width: 38%;
 }
 .health-table th:nth-child(3),
 .health-table th:nth-child(4),
 .health-table th:nth-child(5) {
   width: 84px;
-}
-.health-table th:nth-child(6) {
-  width: 96px;
 }
 .health-table .health-th-num,
 .health-table td.health-num {
@@ -445,7 +442,7 @@
   transform: rotate(180deg);
 }
 
-/* A process row leads with its short name and PID; the chevron opens the full command, folder, owner and reason. */
+/* A line leads with what the group is; the chevron opens its facts and its processes. */
 .health-proc {
   white-space: nowrap;
 }
@@ -453,7 +450,7 @@
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
-  max-width: calc(100% - 8ch);
+  max-width: 100%;
   margin: 0;
   padding: 0;
   border: 0;
@@ -486,20 +483,85 @@
     transition: transform var(--duration-fast) var(--ease-enter);
   }
 }
-.health-proc-pid {
-  margin-left: var(--space-2);
-  font-family: var(--type-mono-family);
-  font-size: var(--type-caption-size);
-  font-variant-numeric: tabular-nums;
-  color: var(--ink-tertiary);
-  vertical-align: middle;
+/* A leftover's badge keeps its room beside a long name. */
+.health-row[data-leftover="yes"] .health-proc-toggle {
+  max-width: calc(100% - 11ch);
+  margin-right: var(--space-2);
 }
-.health-act {
+.health-proc-count {
+  font-weight: var(--type-body-weight);
+  color: var(--ink-tertiary);
+}
+.health-group-by {
+  color: var(--ink-secondary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* On a narrow page Started by moves under the name, and Age goes to the opened line. */
+.health-group-under {
+  display: none;
+  padding-left: calc(14px + var(--space-1));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.health-group-rest td {
+  color: var(--ink-secondary);
+}
+.health-group-rest td:first-child {
+  padding-left: calc(var(--space-2) + 14px + var(--space-1));
+}
+.health-members {
+  margin: var(--space-3) 0 0;
+  padding: 0;
+  border-top: 1px solid var(--hairline);
+  list-style: none;
+}
+.health-members > li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 60px 76px 76px 60px;
+  gap: var(--space-1) var(--space-2);
+  padding: var(--space-1) 0;
+  border-bottom: 1px solid var(--hairline);
+}
+.health-members .health-num {
   text-align: right;
 }
-.health-act .health-kill {
-  justify-content: flex-end;
+.health-member-name {
+  overflow: hidden;
+  color: var(--ink);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.health-members .health-leftover {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+.health-leftover .health-kill {
+  flex: none;
+  max-width: 50%;
   margin-top: 0;
+}
+.health-leftover > .health-detail {
+  overflow-wrap: anywhere;
+}
+.health-more-note {
+  margin-top: var(--space-2);
+}
+.health-row-details .health-leftover {
+  margin-top: var(--space-2);
+}
+.health-more {
+  margin-top: var(--space-2);
+  padding: var(--space-1) 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
 }
 .health-row[data-open="yes"] td {
   border-bottom-color: transparent;
@@ -532,6 +594,9 @@
   gap: var(--space-2);
   min-width: 0;
   margin: 0;
+}
+.health-fact {
+  display: contents;
 }
 .health-facts-compact {
   row-gap: var(--space-1);
@@ -599,6 +664,20 @@
   }
   .health-gauge {
     justify-self: center;
+  }
+  .health-group-under {
+    display: block;
+  }
+  /* Zero width, not display: none: a removed cell would leave its column to the opened line's colspan. */
+  .health-groups th:nth-child(2),
+  .health-groups th:nth-child(5) {
+    width: 0;
+  }
+  .health-groups .health-group-by,
+  .health-groups .health-age {
+    padding: 0;
+    font-size: 0;
+    visibility: hidden;
   }
 }
 @media (max-width: 560px) {

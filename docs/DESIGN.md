@@ -478,7 +478,8 @@ The owner couldn't copy text in most of the app (System health's "Heaviest proce
 
 - **The dials** use `ok`, `attention` and `danger` for the CPU dial's zones, which are Loomwright's own limits. The memory dial is plain `border`. The number is the `display` style.
 - **Kept from the page before:** About beside CPU and Memory, and one more quiet line saying what "used" counts. The approved page left both out.
-- Pictures, light and dark, wide and narrow: [evidence](evidence/system-health/dials/README.md) (fixture kernel).
+- **The list, "What is using this Mac"** (part 3), adds four things the approved page left open. Test runs always have a line, however light, because a crowd that is left out was the owner's complaint. A leftover's Kill… is beside that process in the opened line, never on the line. No command line is shown, because it can hold a secret: a process is named by its program, and the approval card still names the command. A line whose memory figure leaves out compressed memory says so.
+- Pictures, light and dark, wide and narrow: [the dials](evidence/system-health/dials/README.md) and [the list](evidence/system-health/list/README.md) (fixture kernel).
 
 **Ticking requirements to start them (D194, 2026-12-24).** From the same approved mockup; no new token.
 

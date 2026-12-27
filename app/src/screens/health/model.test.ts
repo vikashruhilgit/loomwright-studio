@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { HealthReading } from "../../api/contract";
-import { admissionText, cpuView, diskGroupLine, diskGroups, dockHealthTip, dockMachineText, folderWords, formatAge, formatLoad, formatLoadBeside, formatMb, loadTrend, memoryView, ownerBadge, ownerText, processName, swapView, volumeName } from "./model";
+import { admissionText, cpuView, diskGroupLine, diskGroups, dockHealthTip, dockMachineText, folderWords, formatAge, formatLoad, formatLoadBeside, formatMb, loadTrend, memoryView, swapView, volumeName } from "./model";
 
 describe("the System health words", () => {
   it("says sizes, loads and ages as people do", () => {
@@ -17,13 +17,6 @@ describe("the System health words", () => {
     expect(dockHealthTip("idle", { ...summary, load1: null, swap_used_mb: null })).toBe("System health · idle");
     // Loomwright's warnings join the numbers, in its words (D70 ruling 2).
     expect(dockHealthTip("working", { ...summary, warnings: ["disk_low: / has 41 GB free"] })).toBe("System health · working · load 44/12, swap 2.8 GB, Loomwright warns: disk_low: / has 41 GB free");
-  });
-
-  it("names every owner", () => {
-    expect(ownerText({ kind: "checkout", checkout: "/w/studio", worktree: null })).toBe("Checkout studio");
-    expect(ownerText({ kind: "loomwright", detail: "CI slot" })).toBe("Loomwright (CI slot)");
-    expect(ownerText({ kind: "host_session" })).toBe("Claude Code session");
-    expect(ownerText({ kind: "studio_session", session_id: 3, agent: null })).toBe("Studio session 3");
   });
 
   it("says memory used as the kernel's own figure with its three parts, and 'not reported' rather than guessing", () => {
@@ -167,25 +160,6 @@ describe("the swap card and the New lanes line", () => {
     const line = (state: string) => admissionText({ admission: { state, reason: null } } as HealthReading);
     expect(line("overloaded")).toBe("Loomwright is holding new lanes: overloaded.");
     expect(line("busy")).toBe("Loomwright starts new lanes one at a time, with a wait between them: busy.");
-  });
-});
-
-describe("processName: what the process table leads with", () => {
-  it("names an app by its executable, an interpreter by its script, and anything else by its program", () => {
-    expect(processName("/Applications/Xcode.app/Contents/MacOS/Xcode")).toBe("Xcode");
-    expect(processName("/Applications/Loomwright Studio.app/Contents/Frameworks/Loomwright Studio Helper (Renderer).app/Contents/MacOS/Loomwright Studio Helper (Renderer) --type=renderer --user-data-dir=/Users/o/Library/Application Support/Loomwright Studio")).toBe("Loomwright Studio Helper (Renderer)");
-    expect(processName("/Users/o/.nvm/versions/node/v24.11.1/bin/node /Users/o/.loomwright-studio/app/0.0.0/dist/daemon.js --launchd")).toBe("node daemon.js");
-    expect(processName("/usr/local/bin/node --max-old-space-size=4096 node_modules/vitest/dist/workers/forks.js")).toBe("node forks.js");
-    expect(processName("claude -p --output-format stream-json")).toBe("claude");
-    expect(processName("/bin/zsh")).toBe("zsh");
-  });
-
-  it("gives Studio's own processes and every other owner one short badge", () => {
-    expect(ownerBadge({ kind: "studio", part: "kernel" })).toBe("Studio kernel");
-    expect(ownerBadge({ kind: "studio", part: "app" })).toBe("Studio app");
-    expect(ownerText({ kind: "studio", part: "kernel" })).toBe("Studio's own kernel");
-    expect(ownerBadge({ kind: "other" })).toBe("Other");
-    expect(ownerBadge({ kind: "checkout", checkout: "/x/studio", worktree: "/x/studio/.claude/worktrees/w1" })).toBe("Worktree w1");
   });
 });
 

@@ -109,6 +109,7 @@ export type RouteOrigin =
   | "d193"
   | "d217"
   | "d222"
+  | "d227"
   | "d195"
   | "d201";
 
@@ -374,6 +375,7 @@ export const CONTRACT_ROUTES = Object.freeze([
   { method: "POST", path: "/loomwright/workspaces/:id/ai-routing/grants", origin: "d148" },
   { method: "GET", path: "/health", origin: "d70" },
   { method: "GET", path: "/health/summary", origin: "d70" },
+  { method: "GET", path: "/health/groups", origin: "d227" },
   { method: "POST", path: "/health/kill", origin: "d70" },
   { method: "GET", path: "/health/storage", origin: "d70" },
   { method: "POST", path: "/health/hold", origin: "d70" },
@@ -2898,6 +2900,7 @@ export interface ContractRouteMap {
   "POST /loomwright/plugin-update/hold/stop": Route<NoQuery, PluginUpdateHoldStopBody, PluginUpdateResponse>;
   "GET /health": Route<NoQuery, undefined, HealthResponse>;
   "GET /health/summary": Route<NoQuery, undefined, HealthSummaryResponse>;
+  "GET /health/groups": Route<NoQuery, undefined, HealthGroupsResponse>;
   "POST /health/kill": Route<NoQuery, HealthKillBody, HealthKillResponse>;
   "GET /health/storage": Route<{ readonly fresh?: "1" }, undefined, HealthStorageResponse>;
   "POST /health/hold": Route<NoQuery, HealthHoldBody, HealthHoldResponse>;
@@ -3779,6 +3782,58 @@ export interface HealthResponse {
   readonly freshness?: HealthFreshness;
   readonly kills?: readonly HealthKillRecord[];
   readonly holds?: readonly HealthHoldRun[];
+}
+
+/** What started a group (D227): proven from what started what, else `ended` or `unknown`, never guessed. */
+export type HealthGroupStarter =
+  | { readonly kind: "studio_session"; readonly session_id: number; readonly agent: string | null }
+  /** `title` is null when Claude Code's own session file gave none: then the folder names it. */
+  | { readonly kind: "claude_session"; readonly pid: number; readonly title: string | null; readonly folder: string | null; readonly lane: { readonly run_id: string; readonly lane: string } | null }
+  | { readonly kind: "studio" }
+  | { readonly kind: "app"; readonly name: string }
+  | { readonly kind: "ended" }
+  | { readonly kind: "unknown" };
+
+export interface HealthGroupMember {
+  readonly pid: number;
+  readonly started_at: IsoTime;
+  /** Its app's, program's or script's file name; never another argument. */
+  readonly name: string;
+  readonly cpu_pct: number;
+  readonly memory_mb: number;
+}
+
+export interface HealthGroup {
+  /** The same group keeps its key from one reading to the next. */
+  readonly key: string;
+  readonly kind: "tests" | "session" | "studio" | "app" | "program";
+  readonly name: string;
+  /** How many test runs (`kind: "tests"`), else null. */
+  readonly runs: number | null;
+  readonly count: number;
+  readonly cpu_pct: number;
+  readonly memory_mb: number;
+  /** `resident`: from `ps`, which misses compressed memory; `mixed`: some of each. */
+  readonly memory_from: "system" | "resident" | "mixed";
+  readonly age_s: number;
+  readonly started_by: HealthGroupStarter;
+  /** Empty when not looked up or not known. */
+  readonly folders: readonly string[];
+  /** The heaviest by CPU; `count` is all of them. */
+  readonly processes: readonly HealthGroupMember[];
+}
+
+/** `GET /health/groups` (D227): the processes in groups. Its own read, taken only when asked. Mirrors `kernel/src/health/groups.ts`. */
+export interface HealthGroupsResponse {
+  readonly groups: {
+    readonly schema_version: 1;
+    readonly at: IsoTime;
+    readonly groups: readonly HealthGroup[];
+    readonly rest: { readonly count: number; readonly cpu_pct: number; readonly memory_mb: number };
+    /** Why there are no groups, or null. */
+    readonly note: string | null;
+  };
+  readonly freshness: HealthFreshness;
 }
 
 /** `POST /health/kill`: the owner's ask, with the identity `GET /health` gave. 403 from a session, 409 `gone`/`changed`/`not_offered` after the kernel's re-check. */
