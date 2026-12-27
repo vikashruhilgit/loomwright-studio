@@ -92,6 +92,8 @@ describe("what a run is noted for", () => {
   });
 });
 
+// macOS always reports what Apple's own programs do, but can leave out single reports about others (key-fence.md, "What
+// macOS doesn't tell"). So what a test expects in the notes is done by Apple's: `bash`, `cat`, `curl`, `/usr/bin/git`.
 describe.skipIf(process.platform !== "darwin")("noting on macOS itself", () => {
   it("refuses nothing, and writes down what the fence would have refused", async () => {
     const p = (r: string): string => join(root, r);
@@ -107,7 +109,7 @@ describe.skipIf(process.platform !== "darwin")("noting on macOS itself", () => {
       `cat ${p("data/token")}; echo`,
       `curl -s -m 5 http://127.0.0.1:${port}/; echo`,
       `echo x > ${p("out/file")} && echo WROTE`,
-      "git config studio.test 1 && echo CONFIG",
+      "git config studio.test 1 && echo CONFIG; echo '# x' >> .git/config",
       `kill -0 ${process.pid} && echo SIGNAL`,
       "ps -p $$ >/dev/null && echo PS",
       "/usr/bin/sandbox-exec -p '(version 1)(allow default)(deny file-read* (literal \"/x\"))' /bin/echo NESTED",
@@ -140,7 +142,7 @@ describe.skipIf(process.platform !== "darwin")("noting on macOS itself", () => {
     ...["/usr/bin/python3", "/opt/homebrew/bin/python3", "/opt/homebrew/bin/python3.13"].map((c) => [c, (secret: string) => ["-c", PY(secret)], "MADEUP-SECRET\nCHILD\n"] as const),
     ["/usr/bin/git", (secret) => ["-c", `alias.x=!sleep 1; /bin/echo CHILD`, "-c", `include.path=${secret}`, "x"], "CHILD\n"],
   ];
-  it.each(cases.filter(([c]) => there(c)))("starts %s, lets it start a program, and keeps it in the notes", async (program, args, says) => {
+  it.each(cases.filter(([c]) => there(c)))("starts %s, lets it start a program, and keeps it in the notes if it is Apple's", async (program, args, says) => {
     const secret = join(root, "data", "token");
     writeFileSync(secret, program.endsWith("git") ? "" : "MADEUP-SECRET");
     const notes = new RunNotes({ store, fence: macosFence(), homeDir: join(root, "home"), apiPort: () => undefined, now: () => new Date() });
@@ -152,6 +154,6 @@ describe.skipIf(process.platform !== "darwin")("noting on macOS itself", () => {
     await new Promise((ok) => setTimeout(ok, 2_500));
     notes.stop();
     const noted = events(store, FENCE_NOTED_EVENT).flatMap((e) => (e.payload as { noted: { program: string; what: string }[] }).noted);
-    expect(noted.filter((n) => /python|git/i.test(n.program)).map((n) => n.what).join("\n")).toContain("data/token");
+    if (program.startsWith("/usr/bin/")) expect(noted.filter((n) => /python|git/i.test(n.program)).map((n) => n.what).join("\n")).toContain("data/token");
   }, 60_000);
 });

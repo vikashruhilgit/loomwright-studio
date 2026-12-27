@@ -45,12 +45,19 @@ A workspace that is the home folder, holds it, or is one of its hidden folders o
 - `studio fence` says whether it is on. `studio fence off` and `studio fence on` change it. The API is `GET /fence` and `PUT /fence {sessions}`; a session's own write gets 403 `session_refused`. The setting is `config/fence.json`; anything but a plain "off" means on.
 - After a session, `session_fence_refused` lists what was refused, by program, in plain words. A refusal that looks like a try at a secret also sends a notification. The CLI looks in the Keychain itself at every start, so that one is only written down.
 
+### What macOS doesn't tell
+
+**That something was refused is certain. That Studio hears of it is not.** macOS reports every time what Apple's own programs do, such as `cat`, `curl` and `bash`. About other programs, such as Node and Homebrew's git, it can leave out a single report, or the first few after a quiet spell, and its stored log lacks them too. Measured on macOS 26.6 and 26.7. Reports that follow each other closely do arrive.
+
+So no report is never proof that nothing was tried, and a notification may not come. The same goes for the notes on a run, below.
+
 ## Loomwright runs: noted, not refused
 
 A run uses far more of the Mac than a crew member does. So the kernel starts it inside the same rules turned into notes: macOS allows everything and reports what the fence would have refused. **A run can still reach the saved keys and this fence's own switch.** Nothing about it changes: not its environment, its temporary folder or its sign-in.
 
 - **What is noted:** each run session the kernel starts and each background step of one, with everything they start, lanes included. Notes are grouped by program and folder and written every ten minutes and when Studio stops, as `session_fence_noted {noted, more}`. Budget & audit shows them. The kernel keeps at most 40 an event.
 - **What is not noted:** Loomwright scripts that Studio runs itself, with no session, such as reading or stopping a lane and updating Loomwright; a lane started again that way, for example after an answer; a run's work while Studio is closed; signals to other programs, opening an app, and background jobs, which macOS doesn't report here.
+- **What macOS leaves out:** single things done by programs that aren't Apple's (see above). What a run does often shows; a thing it does once may not.
 - **What leaves the notes as it starts:** programs that run with more rights (`ps`, `sudo`), and programs that make a sandbox of their own (browsers, Electron, Xcode's tools other than its git and Python). macOS won't run them inside any rules. Their start is noted, what they do afterwards isn't.
 - **If this Mac can't note without getting in the way,** the run starts as it did before. The kernel tries it once, with a made-up secret. The owner's switch turned off stops the notes too.
 - **Speed:** writing 8,000 files, starting 300 programs and 40 git calls took the same time with and without notes. One small listener runs while Studio is open, once a run has started.
@@ -63,7 +70,7 @@ The owner decides, from the notes. What is needed first:
 2. **Every thing in the notes sorted:** the run needs it and the fence will allow it, or it doesn't.
 3. **An answer for each of these, which a run uses and the crew fence refuses:** the Mac's own Claude login, which is in the Keychain beside Studio's keys; the API key in the environment, which lanes read; `ps` and browsers; git's settings, and removing a worktree.
 4. **Owner-only writes in the API told apart by who holds the token,** not by the mark a session puts on its own request.
-5. **A run in a test project with refusing on** that ends the same as one without.
+5. **Runs in a test project with refusing on** that end the same as ones without. The notes can't replace this, because they can miss things.
 
 Then refusing comes as a change of its own, with its own switch in Settings. Until then Settings says that Loomwright runs can still reach the keys.
 

@@ -51,6 +51,7 @@ export interface Fence {
   /** Whether the fence really holds on this computer right now: tried with a made-up secret, not assumed. */
   check(): FenceCheck;
   wrap(command: { readonly command: string; readonly args: readonly string[] }, scope: FenceScope): FencedCommand;
+  /** Hears what macOS reports, which isn't everything it refuses. */
   listen(tag: string): FenceListener;
   /**
    * The same rules, only noting: nothing is refused, and what would have been is told to `follow`. `undefined` when this
