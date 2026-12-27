@@ -32,6 +32,8 @@ Job 07 of Studio on Windows ([D238](../../../decisions/D238.md)). Seen on 2026-1
 
 **A fault found on the way, on the Mac too:** a link that started Studio opened two windows, neither on the link's page. It was sent while the preferences were still being read. Fixed for both.
 
+**On the Tasks board, on the Mac too:** in a narrow window a card's state ("interrupted") stuck out of its card. It now goes under the kind when there is no room beside it. This changed after the 19 views were compared, and `app/e2e/tasks.spec.ts` measures it at three widths.
+
 **Not proven:**
 
 - Nothing here ran on a real PC, or on Windows 10 or 11 as people have it. No screen above 100% and no second screen was tried.
