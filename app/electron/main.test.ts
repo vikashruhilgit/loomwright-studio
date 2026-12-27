@@ -72,8 +72,6 @@ const kernel = vi.hoisted(() => {
 
 vi.mock("./kernel-connection", () => ({
   API_HOST: "127.0.0.1",
-  resolveDataDir: () => electron.dataDir,
-  tokenReaderFor: () => async () => undefined,
   createKernelConnection: () => ({
     connection: async () => kernel.where.current,
     request: async () => kernel.answer.current,
@@ -88,6 +86,13 @@ vi.mock("./kernel-connection", () => ({
         kernel.feeds.push(feed);
       }),
   }),
+}));
+
+// The data dir is the test's own, and nothing reads a token.
+vi.mock("./kernel-place", async (original) => ({
+  ...(await original<typeof import("./kernel-place")>()),
+  resolveDataDir: () => electron.dataDir,
+  tokenReaderFor: () => async () => undefined,
 }));
 
 // The real rules of a talk, over a stand-in microphone that macOS allows.
