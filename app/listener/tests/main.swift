@@ -117,7 +117,10 @@ do {
   let m = Mouth { v in told.withLock { $0.append(v) } }
   m.use("Samantha", wordsPerMinute: 200)
   m.say(n: 1, i: 0, "Two lanes are running, and one of them waits for you."); m.say(n: 1, i: 1, "Shall I open it?"); m.end(n: 1)
-  usleep(1_500_000)
+  // A Mac that has just started takes seconds to load its first voice.
+  let from = now()
+  while peak(draw(m, 0.02)) == 0, now() - from < 30 { usleep(20000) }
+  usleep(1_000_000)
   test("a sentence becomes sound", m.speaking && peak(draw(m, 1)) > 0.05)
   test("it says which sentence it is in", told.withLock { $0 } == [.on(n: 1, i: 0)])
   test("it knows how loud it is", (m.loudness ?? -90) > -40, "\(m.loudness ?? -90) dB")
