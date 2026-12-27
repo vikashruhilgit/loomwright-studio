@@ -607,3 +607,4 @@ Checked with stand-ins for the microphone, macOS and the model. To check then:
 - [ ] The kernel leaves its own leftover sessions running after a crash in WSL2. To fix before any real session runs there.
 - [ ] How the kernel, as one Linux user, stops the processes of another. Before sessions get their own user.
 - [ ] The terms for putting the Claude CLI inside Studio's Linux when someone other than the owner installs it.
+- [ ] On a real PC, with Studio installed: a notification's look, its name and a press on it; a link opened from another app; the tray's picture on a screen above 100%. The [evidence](design/evidence/windows-window/README.md) says what was tried.
