@@ -106,6 +106,7 @@ Four things went wrong while this was built, and were fixed before these runs:
 - **Beside a baby Wright often answers later.** The check for a finished sentence hears the baby too, and 4 of the 11 turns that arrived waited the full 4.7 s, in other runs up to half. The rule stays ([D231](../../../decisions/D231.md)): a shorter wait would cut the owner off.
 - **A "yes" beside babble may have to be said again.** If there is a yes in the words, everything that was heard goes on, and "yes, blah blah" is no plain yes to the kernel.
 - **Beside a loud sound a word can be misheard,** also one that matters: beside sneezing "more important" was once read as "not important". A change is read back before it runs (D232).
+- **The same sound isn't always heard the same.** "Tell me about the one that failed last night" beside babble arrived whole in the first runs. In 8 later runs it was "sailed", and in 7 of them "Blah, blah" came with it. The version of the test from before those runs did the same, and the sounds were identical to the last bit, so the difference is in macOS's speech reader. Why it changed was not found.
 - **A single word beside a loud baby can be misheard or lost.** The speech reader wrote no word at all for "Yes." beside babble. Wright then gets nothing.
 
 ## How

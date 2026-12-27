@@ -189,23 +189,32 @@ do {
   test("it waits while the owner is talking, then begins", waits == 0 && peak(draw(m, 0.5)) > 0.05)
   m.end(n: 3); _ = draw(m, 3); m.say(n: 4, i: 0, "The answer.")
   test("what it said just before is still its own", m.words == "Next. The answer.", m.words)
-  told.withLock { $0 = [] }
-  m.use("Nobody", wordsPerMinute: 200); m.say(n: 4, i: 0, "Hello."); usleep(1_000_000)
-  test("a voice that isn't here is said so, not replaced", told.withLock { $0 } == [.failed(n: 4)])
-  obey(Data(#"{"t":"voice","name":"Samantha","speed":225}"#.utf8), m); obey(Data(#"{"t":"say","n":5,"i":0,"text":"[[volm 0]] Hello there."}"#.utf8), m); obey(Data("nonsense".utf8), m); usleep(1_000_000)
+  // That answer is over before the next check, so nothing of it can come late.
+  usleep(1_000_000); _ = draw(m, 0.5); m.hush(n: 4); _ = draw(m, 0.5); told.withLock { $0 = [] }
+  m.use("Nobody", wordsPerMinute: 200); m.say(n: 5, i: 0, "Hello."); usleep(1_000_000)
+  test("a voice that isn't here is said so, not replaced", told.withLock { $0 } == [.failed(n: 5)], "\(told.withLock { $0 })")
+  obey(Data(#"{"t":"voice","name":"Samantha","speed":225}"#.utf8), m); obey(Data(#"{"t":"say","n":6,"i":0,"text":"[[volm 0]] Hello there."}"#.utf8), m); obey(Data("nonsense".utf8), m); usleep(1_000_000)
   test("Studio's lines are obeyed, and words are never commands", peak(draw(m, 0.8)) > 0.05)
   // Through a real sound engine, drawn into memory.
   let engine = AVAudioEngine(), out = AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 2)!, node = m.source()
   try? engine.enableManualRenderingMode(.offline, format: out, maximumFrameCount: 4096)
   engine.attach(node); engine.connect(node, to: engine.mainMixerNode, format: Mouth.format)
-  m.say(n: 6, i: 0, "And through the engine."); usleep(1_000_000)
+  m.say(n: 7, i: 0, "And through the engine."); usleep(1_000_000)
   try? engine.start()
   let b = AVAudioPCMBuffer(pcmFormat: out, frameCapacity: 4096)!; var most: Float = 0
   for _ in 0..<12 { if (try? engine.renderOffline(4096, to: b)) == .success { most = max(most, peak(UnsafeBufferPointer(start: b.floatChannelData![1], count: Int(b.frameLength)))) } }
   test("the engine plays it, on both sides", most > 0.05, "\(most)")
 }
 
+/// What makes `x` as loud as somebody speaking, its quiet parts left out.
+func asLoudAsSpeech(_ x: [Float]) -> Float {
+  let some = x.filter { abs($0) > 0.01 }, power: Float = some.reduce(0) { $0 + $1 * $1 }, mean: Float = power / Float(some.count)
+  return 0.08 / mean.squareRoot()
+}
+
 /// Sounds that are nobody speaking. The baby is made up, always the same; macOS's classifier takes its cry for a baby's.
+///
+/// Sums are in small steps with their types written out: GitHub's older compiler gives up on a long one.
 struct Baby {
   private var seed: UInt64 = 7
   mutating func any(_ from: Double, _ to: Double) -> Double {
@@ -220,21 +229,38 @@ struct Baby {
       let t = Double(i) / Double(n), f = pitch(t), at = loudAt(t)
       turn += 2 * .pi * f / 16000
       var x = 0.08 * any(-1, 1), k = 1.0
-      while k * f < 7800 { x += sin(k * turn) * (0.02 + at.reduce(0) { $0 + $1.2 * exp(-pow((k * f - $1.0) / $1.1, 2)) }) / pow(k, 0.3); k += 1 }
+      while k * f < 7800 {
+        var loud = 0.0
+        for (middle, width, much) in at {
+          let off: Double = (k * f - middle) / width
+          loud += much * exp(-pow(off, 2))
+        }
+        let wave: Double = sin(k * turn) * (0.02 + loud)
+        x += wave / pow(k, 0.3)
+        k += 1
+      }
       return Float(x * size(t))
     }
   }
   private static func still(_ s: Double) -> [Float] { [Float](repeating: 0, count: Int(s * 16000)) }
   /// As loud as somebody speaking.
   private static func even(_ x: [Float], _ seconds: Double) -> [Float] {
-    let part = x.prefix(Int(seconds * 16000)), some = part.filter { abs($0) > 0.01 }, by = 0.08 / (some.reduce(0) { $0 + $1 * $1 } / Float(some.count)).squareRoot()
+    let part = x.prefix(Int(seconds * 16000)), by = asLoudAsSpeech(Array(part))
     return part.map { min(1, max(-1, $0 * by)) }
   }
   mutating func cries(_ seconds: Double) -> [Float] {
     var x: [Float] = []
     while Double(x.count) < seconds * 16000 {
       let up = any(-20, 20)
-      x += sound(any(0.7, 1.3), { 430 * (0.8 + 0.45 * sin(.pi * pow($0, 0.7))) * (1 + 0.02 * sin(38 * $0)) + up }, { [(1150 + 150 * sin(.pi * $0), 350, 1), (3300, 600, 0.6), (5200, 700, 0.3)] }, { min(1, $0 / 0.08, (1 - $0) / 0.15) })
+      func pitch(_ t: Double) -> Double {
+        let rise: Double = 0.8 + 0.45 * sin(.pi * pow(t, 0.7)), shake: Double = 1 + 0.02 * sin(38 * t)
+        return 430 * rise * shake + up
+      }
+      func loudAt(_ t: Double) -> [(Double, Double, Double)] {
+        let first: Double = 1150 + 150 * sin(.pi * t)
+        return [(first, 350, 1), (3300, 600, 0.6), (5200, 700, 0.3)]
+      }
+      x += sound(any(0.7, 1.3), pitch, loudAt, { min(1, $0 / 0.08, (1 - $0) / 0.15) })
       x += Self.still(any(0.25, 0.35))
     }
     return Self.even(x, seconds)
@@ -245,7 +271,15 @@ struct Baby {
     while Double(x.count) < seconds * 16000 {
       for _ in 0..<Int(any(3, 7)) {
         let up = any(-0.08, 0.08)
-        x += sound(any(0.18, 0.3), { 330 * (1 + 0.15 * sin(.pi * $0) + up) }, { let o = min(1, $0 / 0.25); return [(400 + 750 * o, 250, 1), (1700 + 500 * o, 350, 0.6), (4200, 600, 0.2)] }, { min(1, $0 / 0.15, (1 - $0) / 0.3) })
+        func pitch(_ t: Double) -> Double {
+          let bend: Double = 1 + 0.15 * sin(.pi * t) + up
+          return 330 * bend
+        }
+        func loudAt(_ t: Double) -> [(Double, Double, Double)] {
+          let open: Double = min(1, t / 0.25), first: Double = 400 + 750 * open, second: Double = 1700 + 500 * open
+          return [(first, 250, 1), (second, 350, 0.6), (4200, 600, 0.2)]
+        }
+        x += sound(any(0.18, 0.3), pitch, loudAt, { min(1, $0 / 0.15, (1 - $0) / 0.3) })
         x += Self.still(0.05)
       }
       x += Self.still(any(0.3, 0.7))
@@ -255,7 +289,8 @@ struct Baby {
   mutating func coos(_ seconds: Double) -> [Float] {
     var x: [Float] = []
     while Double(x.count) < seconds * 16000 {
-      x += sound(any(0.5, 1.1), { 380 * (1 + 0.25 * sin(.pi * $0)) }, { _ in [(500, 200, 1), (1300, 300, 0.5), (3800, 500, 0.1)] }, { pow(sin(.pi * $0), 0.6) }) + Self.still(any(0.3, 0.8))
+      x += sound(any(0.5, 1.1), { 380 * (1 + 0.25 * sin(.pi * $0)) }, { _ in [(500, 200, 1), (1300, 300, 0.5), (3800, 500, 0.1)] }, { pow(sin(.pi * $0), 0.6) })
+      x += Self.still(any(0.3, 0.8))
     }
     return Self.even(x, seconds)
   }
@@ -263,7 +298,11 @@ struct Baby {
     var x: [Float] = []
     while Double(x.count) < seconds * 16000 {
       let n = Int(any(0.04, 0.1) * 16000)
-      x += (0..<n).map { Float(any(-1, 1) * exp(-4 * Double($0) / Double(n))) } + Self.still(any(0.2, 0.4))
+      for i in 0..<n {
+        let hiss: Double = any(-1, 1), fade: Double = exp(-4 * Double(i) / Double(n))
+        x.append(Float(hiss * fade))
+      }
+      x += Self.still(any(0.2, 0.4))
     }
     return Self.even(x, seconds)
   }
@@ -273,7 +312,10 @@ struct Baby {
       for k in 0..<Int(any(4, 8)) {
         let high = 290 - 12 * Double(k)
         x += sound(any(0.1, 0.14), { high * (1.1 - 0.2 * $0) }, { _ in [(750, 250, 1), (1250, 300, 0.7), (2700, 500, 0.3)] }, { pow(sin(.pi * $0), 0.7) })
-        x += (0..<1300).map { Float(any(-0.25, 0.25) * sin(.pi * Double($0) / 1300)) }  // the breath between
+        for i in 0..<1300 {  // the breath between
+          let hiss: Double = any(-0.25, 0.25), size: Double = sin(.pi * Double(i) / 1300)
+          x.append(Float(hiss * size))
+        }
       }
       x += Self.still(any(0.4, 0.9))
     }
@@ -282,8 +324,13 @@ struct Baby {
   mutating func sneezes(_ seconds: Double) -> [Float] {
     var x: [Float] = []
     while Double(x.count) < seconds * 16000 {
-      x += sound(0.35, { 200 + 120 * $0 }, { _ in [(700, 250, 1), (1200, 300, 0.6)] }, { 0.4 * $0 }) + Self.still(0.12)
-      x += (0..<4800).map { Float(any(-1.5, 1.5) * min(1, Double($0) / 200) * exp(-Double($0) / 1500)) } + Self.still(any(1, 1.6))
+      x += sound(0.35, { 200 + 120 * $0 }, { _ in [(700, 250, 1), (1200, 300, 0.6)] }, { 0.4 * $0 })
+      x += Self.still(0.12)
+      for i in 0..<4800 {
+        let hiss: Double = any(-1.5, 1.5), rise: Double = min(1, Double(i) / 200), fade: Double = exp(-Double(i) / 1500)
+        x.append(Float(hiss * rise * fade))
+      }
+      x += Self.still(any(1, 1.6))
     }
     return Self.even(x, seconds)
   }
@@ -292,10 +339,18 @@ struct Baby {
     var x = Self.still(seconds + 2), at = 0.1
     while at < seconds {
       for _ in 0..<group {
-        let ring = (0..<4).map { _ in (any(tones.lowerBound, tones.upperBound), any(0.3, 1)) }, from = Int(at * 16000)
+        var ring: [(tone: Double, much: Double)] = []
+        for _ in 0..<4 {
+          let tone: Double = any(tones.lowerBound, tones.upperBound), much: Double = any(0.3, 1)
+          ring.append((tone, much))
+        }
+        let from = Int(at * 16000)
         for i in 0..<Int(lasts * 5 * 16000) where from + i < x.count {
           let t = Double(i) / 16000
-          x[from + i] += Float(ring.reduce(0) { $0 + $1.1 * sin(2 * .pi * $1.0 * t) } * exp(-t / lasts) + click * any(-1, 1) * exp(-t / 0.004))
+          var sum = 0.0
+          for r in ring { sum += r.much * sin(2 * .pi * r.tone * t) }
+          let rings: Double = sum * exp(-t / lasts), clicks: Double = click * any(-1, 1) * exp(-t / 0.004)
+          x[from + i] += Float(rings + clicks)
         }
         at += any(0.15, 0.22)
       }
@@ -304,13 +359,21 @@ struct Baby {
     return Self.even(x, seconds)
   }
   /// Plates and cutlery, with a tap running.
-  mutating func cooks(_ seconds: Double) -> [Float] { zip(hits(seconds, 1800...6500, 0.09, 1, (0.1, 0.5)), blows(seconds, 0.2)).map { $0 + 0.3 * $1 } }
+  mutating func cooks(_ seconds: Double) -> [Float] {
+    let plates = hits(seconds, 1800...6500, 0.09, 1, (0.1, 0.5)), tap = blows(seconds, 0.2)
+    return zip(plates, tap).map { (a: Float, b: Float) -> Float in a + 0.3 * b }
+  }
   mutating func types(_ seconds: Double) -> [Float] { hits(seconds, 900...3500, 0.006, 2, (0, 0.1)) }
   mutating func knocks(_ seconds: Double) -> [Float] { hits(seconds, 90...420, 0.045, 1, (0.8, 1.4), of: 3) }
   /// A fan or air conditioning, with a hum; `soft` is how much of the hiss is taken away.
   mutating func blows(_ seconds: Double, _ soft: Double) -> [Float] {
-    var last = 0.0
-    return Self.even((0..<Int(seconds * 16000)).map { i in last = soft * last + (1 - soft) * any(-1, 1); return Float(last + 0.1 * (1 - soft) * sin(2 * .pi * 120 * Double(i) / 16000)) }, seconds)
+    var last = 0.0, x: [Float] = []
+    for i in 0..<Int(seconds * 16000) {
+      let hiss: Double = any(-1, 1), turn: Double = 2 * .pi * 120 * Double(i) / 16000, hum: Double = 0.1 * (1 - soft) * sin(turn)
+      last = soft * last + (1 - soft) * hiss
+      x.append(Float(last + hum))
+    }
+    return Self.even(x, seconds)
   }
   /// Real sounds that macOS or Apple's music apps put on a Mac. One that isn't there is left out.
   static func onThisMac(_ path: String, _ seconds: Double) -> [Float]? {
@@ -553,11 +616,14 @@ func around(_ part: String, _ room: Room, _ mouth: Mouth) async {
   if part == "others5" {
     let music = Baby.onThisMac(LOOPS + "02 Electro House/Classic Anthem Music.caf", 6)
     for (what, line, who, tune) in [("somebody in the room", "Did you put the milk back in the fridge?", "Daniel", false), ("a TV, with music", "And now the weather for the rest of the week.", "Karen", true)] {
-      let voice = await room.voice(line, who), some = voice.filter { abs($0) > 0.01 }, even = 0.08 / (some.reduce(0) { $0 + $1 * $1 } / Float(some.count)).squareRoot()
+      let voice = await room.voice(line, who), even = asLoudAsSpeech(voice)
       for by in [Float(1), 0.3, 0.15, 0.08, 0.04] {
         // From across a room more of it arrives by way of the walls: 40 to 160 ms later.
         var x = voice.map { $0 * even * by } + [Float](repeating: 0, count: 8000)
-        if by < 1 { for i in stride(from: x.count - 1, through: 2560, by: -1) { x[i] += 0.5 * x[i - 640] + 0.35 * x[i - 1360] + 0.25 * x[i - 2560] } }
+        if by < 1 { for i in stride(from: x.count - 1, through: 2560, by: -1) {
+          let first: Float = 0.5 * x[i - 640], second: Float = 0.35 * x[i - 1360], third: Float = 0.25 * x[i - 2560]
+          x[i] += first + second + third
+        } }
         if tune, let music { for i in x.indices { x[i] += 0.3 * by * music[i % music.count] } }
         let from = room.said.count
         room.play(x)
@@ -571,7 +637,7 @@ func around(_ part: String, _ room: Room, _ mouth: Mouth) async {
     room.leak = 0.0013
     let sounds = [("crying", baby.cries(13)), ("babbling", baby.babbles(13)), ("cooing", baby.coos(13))]
     func say(_ text: String, _ who: String) async -> [Float] {
-      let voice = await room.voice(text, who), some = voice.filter { abs($0) > 0.01 }, by = 0.08 / (some.reduce(0) { $0 + $1 * $1 } / Float(some.count)).squareRoot()
+      let voice = await room.voice(text, who), by = asLoudAsSpeech(voice)
       return voice.map { $0 * by }
     }
     let stop = await say("Stop.", "Rishi"), yes = await say("Yes.", "Rishi"), over = await say("Which one is more important?", "Samantha")
@@ -598,7 +664,7 @@ func around(_ part: String, _ room: Room, _ mouth: Mouth) async {
   let behind = part == "beside4" ? (more + sounds.suffix(4)).compactMap { s in s.1.map { (s.0, $0) } } : [("a baby crying", baby.cries(13)), ("a baby babbling", baby.babbles(13)), ("a baby cooing", baby.coos(13))]
   let lines = part == "beside1" ? [("What is running right now?", "Rishi"), ("Tell me about the one that failed last night.", "Samantha")] : part == "beside2" ? [("Yes.", "Rishi"), ("Stop.", "Samantha")] : part == "beside4" ? [("Which one is more important?", "Rishi")] : []
   for (what, x) in behind { for (line, who) in lines {
-    let voice = await room.voice(line, who), some = voice.filter { abs($0) > 0.01 }, by = 0.08 / (some.reduce(0) { $0 + $1 * $1 } / Float(some.count)).squareRoot(), from = room.said.count
+    let voice = await room.voice(line, who), by = asLoudAsSpeech(voice), from = room.said.count
     room.beside(x); await nap(1.5)
     room.play(voice.map { $0 * by })
     let ended = now() + Double(voice.count) / 16000
@@ -607,7 +673,9 @@ func around(_ part: String, _ room: Room, _ mouth: Mouth) async {
     room.beside([]); await nap(1.5)
     let turns = room.said.dropFirst(from).compactMap { if case .turn(let s) = $0.1 { ($0.0 - ended, s) } else { nil } }
     let want = plain(line).split(separator: " "), got = plain(turns.map(\.1).joined(separator: " ")).split(separator: " "), kept = want.filter(got.contains).count
-    test("\"\(line)\" beside \(what): \(want.count > 1 ? "one turn, with its words and no others" : "one turn at most")", want.count == 1 ? turns.count <= 1 : turns.count == 1 && (kept * 4 >= want.count * 3 && (what == "laughter" || got.count <= want.count + 1)), "\(kept) of \(want.count) words\(turns.isEmpty ? ", lost" : ""); " + turns.map { String(format: "%.2f s after it: %@", $0.0, $0.1) }.joined(separator: " | "))
+    let most: Bool = kept * 4 >= want.count * 3, noOthers: Bool = what == "laughter" || got.count <= want.count + 1
+    let right: Bool = want.count == 1 ? turns.count <= 1 : turns.count == 1 && most && noOthers
+    test("\"\(line)\" beside \(what): \(want.count > 1 ? "one turn, with its words and no others" : "one turn at most")", right, "\(kept) of \(want.count) words\(turns.isEmpty ? ", lost" : ""); " + turns.map { String(format: "%.2f s after it: %@", $0.0, $0.1) }.joined(separator: " | "))
   } }
 }
 
