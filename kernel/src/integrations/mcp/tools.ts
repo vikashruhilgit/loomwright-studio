@@ -40,7 +40,7 @@
 // siblings: never the Agent SDK, the session manager or `kernel.ts`
 // (`kernel/test/feature-seams.test.ts` pins the registry's module graph).
 import { z } from "zod";
-import { securityCliKeychain } from "../../auth/keychain.js";
+import { host } from "../../host/current.js";
 import type { KeychainReader } from "../../auth/keychain.js";
 import { wrapUntrusted } from "../../brain/context.js";
 import { defineTool } from "../../features/contribution.js";
@@ -213,7 +213,7 @@ export type McpProxyTool = ContributedTool & {
 
 /** What a proxy tool calls through. Defaults are the real Keychain and HTTP, resolved only when a call runs. */
 export interface McpToolsDeps {
-  /** Default: `securityCliKeychain()`. */
+  /** Default: `host().secrets`. */
   readonly keychain?: KeychainReader;
   /** Default: the shipped HTTP options (https only). */
   readonly http?: McpHttpOptions;
@@ -309,7 +309,7 @@ export function mcpProxyTools(store: Store, grants: McpToolGrants, deps: McpTool
   const tools: McpProxyTool[] = [];
   const seen = new Set<string>();
   let reader: KeychainReader | undefined = deps.keychain;
-  const keychain = (): KeychainReader => (reader ??= securityCliKeychain());
+  const keychain = (): KeychainReader => (reader ??= host().secrets);
 
   for (const kind of MCP_KINDS) {
     // Email has the kernel's own tools (`../email/tools.ts`), never a server's (D214).

@@ -1,0 +1,10 @@
+# Every text file keeps LF, whatever the computer's own git setting: bash can't run a script with CRLF, and a Windows
+# copy is also read by the kernel inside Linux.
+* text=auto eol=lf
+
+*.png binary
+*.jpg binary
+*.webp binary
+*.icns binary
+*.ico binary
+*.onnx binary

@@ -20,7 +20,7 @@
 // server text. Imports as `../mcp/tools.ts` does: never the Agent SDK, the
 // session manager or `kernel.ts`.
 import { z } from "zod";
-import { securityCliKeychain } from "../../auth/keychain.js";
+import { host } from "../../host/current.js";
 import type { KeychainReader } from "../../auth/keychain.js";
 import { wrapUntrusted } from "../../brain/context.js";
 import { defineTool } from "../../features/contribution.js";
@@ -282,7 +282,7 @@ export function emailTools(store: Store, grants: McpToolGrants, deps: McpToolsDe
   const openFor =
     (action: EmailAction): Open =>
     (ctx) => {
-      const { url, accessToken, row: current } = signInOf(ctx.store, EMAIL_KIND, () => (reader ??= securityCliKeychain()), ctx.now());
+      const { url, accessToken, row: current } = signInOf(ctx.store, EMAIL_KIND, () => (reader ??= host().secrets), ctx.now());
       if (!storedToolsOf(current.granted_tools).some((t) => t.name === action.action)) throw refusal("tool_unavailable", "the mailbox's connection no longer offers this; the owner can connect it again in Integrations");
       // Ownership of a draft hangs on the mailbox, so a row that names none can't be used.
       if (current.account_address === null) throw refusal("connector_missing", "the connection names no mailbox; the owner can connect it again in Integrations");

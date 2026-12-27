@@ -27,7 +27,7 @@
 // Imports: the MCP client, the credential and row modules, the store and the
 // Keychain reader's type and constructor; never `connector.ts` (which imports
 // this file), `tools.ts`, the Agent SDK, the session manager or `kernel.ts`.
-import { securityCliKeychain } from "../../auth/keychain.js";
+import { host } from "../../host/current.js";
 import type { KeychainReader } from "../../auth/keychain.js";
 import type { Store } from "../../store/store.js";
 import { McpClientError, callMcpTool } from "./client.js";
@@ -237,7 +237,7 @@ export interface McpTicketReader {
 
 /** What the reader reads and calls. Every default resolves only when a call needs it. */
 export interface McpTicketReaderDeps {
-  /** Default: `securityCliKeychain()`, built on the first call that gets as far as the Keychain. */
+  /** Default: `host().secrets`, built on the first call that gets as far as the Keychain. */
   readonly keychain?: KeychainReader;
   /** The HTTP knobs; tests turn loopback `http` on. */
   readonly http?: McpHttpOptions;
@@ -258,7 +258,7 @@ export interface McpTicketReaderDeps {
  */
 export function createMcpTicketReader(deps: McpTicketReaderDeps = {}): McpTicketReader {
   let reader: KeychainReader | undefined = deps.keychain;
-  const keychain = (): KeychainReader => (reader ??= securityCliKeychain());
+  const keychain = (): KeychainReader => (reader ??= host().secrets);
   const now = deps.now ?? ((): Date => new Date());
 
   async function call(store: Store, kind: McpKind, tool: string, args: Record<string, unknown>): Promise<McpTicketResult> {

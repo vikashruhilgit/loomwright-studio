@@ -51,7 +51,7 @@ function unselectableSelectors(css: string): string[] {
 const sheets = nodeFs
   .readdirSync(SRC, { recursive: true })
   .filter((f) => f.endsWith(".css") && !f.includes("node_modules"))
-  .map((f) => ({ file: f, css: nodeFs.readFileSync(`${SRC}/${f}`, "utf8") }));
+  .map((f) => ({ file: f.replaceAll("\\", "/"), css: nodeFs.readFileSync(`${SRC}/${f}`, "utf8") }));
 
 describe("text selection", () => {
   it("reads the app's stylesheets", () => {

@@ -1,5 +1,5 @@
 // The Electron main process: thin on purpose (D10). It owns the window, the
-// kernel connection (api.json, the pid check, the Keychain token), the tray
+// kernel connection (through a `KernelPlace`: where it is and its token), the tray
 // and the `loomwright-studio://` scheme. The renderer reaches the kernel only
 // through the preload's `window.api`, and every API call is made here, so the
 // token never enters the renderer, which is the surface that renders
@@ -15,8 +15,9 @@ import { CHANNELS } from "./channels";
 import { appMenuTemplate, contextMenuTemplate } from "./context-menu";
 import { registerDeepLinks } from "./deeplink";
 import { showsWindow } from "./hidden-window";
-import { createKernelConnection, resolveDataDir, tokenReaderFor } from "./kernel-connection";
+import { createKernelConnection } from "./kernel-connection";
 import type { FeedHandle, KernelConnection } from "./kernel-connection";
+import { macKernelPlace, resolveDataDir, tokenReaderFor } from "./kernel-place";
 import { createMicrophone, fakeMicrophone, macMicrophone } from "./microphone";
 import type { Microphone } from "./microphone";
 import { NO_KERNEL_URLS, isAllowedExternal, rememberKernelUrl } from "./open-external";
@@ -260,8 +261,7 @@ function addContextMenu(window: BrowserWindow): void {
 async function main(): Promise<void> {
   const dataDir = resolveDataDir(process.env);
   const kernel = createKernelConnection({
-    dataDir,
-    readToken: tokenReaderFor(process.env, app.isPackaged),
+    place: macKernelPlace({ dataDir, readToken: tokenReaderFor(process.env, app.isPackaged) }),
     // Reasons only: never a token or a response body.
     log: (line) => console.warn(`loomwright-studio: ${line}`),
   });
