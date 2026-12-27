@@ -106,23 +106,33 @@ export function openHostPipe(options: HostPipeOptions): HostPipe {
   // What waits for a `done`, by id.
   let lastId = 0;
   const waiting = new Map<number, (ok: boolean) => void>();
-  const ask = (message: Record<string, unknown>, answered: (ok: boolean) => void): void => {
+  const ask = (message: Record<string, unknown>, answered: (ok: boolean) => void): number => {
     lastId += 1;
-    waiting.set(lastId, answered);
-    send({ ...message, id: lastId });
+    const id = lastId;
+    waiting.set(id, answered);
+    send({ ...message, id });
+    return id;
   };
+  // Every `askSoon` still waiting. One reaction on `closed` serves them all: one each would stay there until the pipe closes.
+  const soon = new Set<() => void>();
+  void closed.then(() => soon.forEach((giveUp) => giveUp()));
   /** `ask`, answered `undefined` when nothing comes in time or the pipe closes. */
   const askSoon = (message: Record<string, unknown>): Promise<boolean | undefined> =>
     new Promise((done) => {
-      const timer = setTimeout(() => done(undefined), answerTimeoutMs);
-      timer.unref();
+      if (!open) return done(undefined);
       const settle = (ok: boolean | undefined): void => {
         clearTimeout(timer);
+        soon.delete(giveUp);
         done(ok);
       };
-      if (!open) return settle(undefined);
-      void closed.then(() => settle(undefined));
-      ask(message, settle);
+      const giveUp = (): void => {
+        waiting.delete(id);
+        settle(undefined);
+      };
+      const timer = setTimeout(giveUp, answerTimeoutMs);
+      timer.unref();
+      soon.add(giveUp);
+      const id = ask(message, settle);
     });
 
   readLines(
@@ -144,6 +154,8 @@ export function openHostPipe(options: HostPipeOptions): HostPipe {
         const answered = waiting.get(m.id);
         waiting.delete(m.id);
         if (answered !== undefined) return answered(m.ok);
+        // Asked, but no longer waited for: the answer came too late.
+        if (Number.isInteger(m.id) && m.id > 0 && m.id <= lastId) return;
       }
       log("host pipe: dropped a line the kernel did not expect");
     },

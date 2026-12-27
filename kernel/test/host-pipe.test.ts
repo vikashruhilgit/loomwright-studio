@@ -140,6 +140,22 @@ describe("notices and staying awake", () => {
     expect(await host.notices.post({ id: 9, title: "T", body: "B" })).toMatchObject({ detail: "the host did not answer", posted: false });
   });
 
+  it("asking leaves nothing on the pipe, and every request still waiting is given up when it closes", async () => {
+    const quick = await openHost({}, 5);
+    const added = vi.spyOn(quick.pipe.closed, "then");
+    for (const id of [1, 2, 3]) expect(await quick.host.notices.post({ id, title: "T", body: "B" })).toMatchObject({ detail: "the host did not answer" });
+    expect(added).not.toHaveBeenCalled();
+    // An answer that comes too late is no mistake of the host's.
+    quick.tell({ type: "done", id: 1, ok: true });
+    quick.tell({ type: "done", id: 4, ok: true });
+    await vi.waitFor(() => expect(quick.logged).toEqual(["host pipe: dropped a line the kernel did not expect"]));
+
+    const slow = await openHost({}, 60_000);
+    const posts = [1, 2].map((id) => slow.host.notices.post({ id, title: "T", body: "B" }));
+    slow.input.end();
+    for (const post of posts) expect(await post).toMatchObject({ detail: "the host did not answer", posted: false });
+  });
+
   it("one request for all holders, held only once the host says so, let go with the last", async () => {
     const { host, sent, tell, next } = await openHost();
     const a = host.awake();
