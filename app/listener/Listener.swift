@@ -56,11 +56,13 @@ func endWhenInputCloses(_ mouth: Mouth? = nil) {
 final class Listener: @unchecked Sendable {
   private let words: Transcriber, check: FinishCheck, mouth: Mouth, sense = SpeechSense(), say: (Said) -> Void
   private let q = DispatchQueue(label: "sound")
-  private var hearing = Hearing(), toWords: AVAudioConverter?, from: AVAudioFormat?, arrivedAt = now()
+  private var hearing = Hearing(), toWords: AVAudioConverter?, from: AVAudioFormat?, arrivedAt = now(), nobody = 0
 
   init(words: Transcriber, check: FinishCheck, mouth: Mouth, say: @escaping (Said) -> Void) { self.words = words; self.check = check; self.mouth = mouth; self.say = say; hearing.likeOwn = mouth.like }
   /// Bursts of Wright's own voice that were left alone, since the talk began.
   var bursts: Int { held { hearing.bursts } }
+  /// Sounds that were nobody speaking, since the talk began.
+  var ignored: Int { held { nobody } }
 
   func hear(_ b: AVAudioPCMBuffer) {
     q.async { [self] in
@@ -76,7 +78,7 @@ final class Listener: @unchecked Sendable {
       arrivedAt = now()
       let voice = mouth.loudness
       hearing.hear(Self.floats(out), voice: voice)
-      if voice != nil { sense.hear(out) } else { sense.forget() }
+      sense.hear(out)
       words.hear(out)
     }
   }
@@ -92,13 +94,15 @@ final class Listener: @unchecked Sendable {
   /// Speech over Wright's voice silences it this long after it began, before any word is recognised: a "stop" is over sooner
   /// than its word is known.
   static let speechToPause = 0.4
+  /// Words from this long before somebody is known to speak may be theirs. Older ones are a baby's, or music's.
+  static let mayBeTheirs = 1.5
 
   /// Only the tests set it: why the voice was left alone or ended.
   var note: ((String) -> Void)?
 
   /// Runs until cancelled, or until sound or the speech reader stops.
   func run() async {
-    var live = "", level = 0, tick = 0, asked = -1.0
+    var live = "", level = 0, tick = 0, asked = -1.0, sounding = false
     /// The turn began over Wright's voice, so its words may be Wright's own; what it has turned out to be so far.
     var over = false, begun = false, speech = false, meant = CutIn.Meaning.nothing
     func newTurn() { held { hearing.newTurn() }; words.clear(); live = ""; asked = -1; begun = false; over = false; speech = false; meant = .nothing }
@@ -111,60 +115,83 @@ final class Listener: @unchecked Sendable {
     newTurn()
     while !Task.isCancelled {
       try? await Task.sleep(for: .milliseconds(20))
-      let (h, arrived) = held { (hearing, arrivedAt) }
+      let (h, arrived) = held { (hearing, arrivedAt) }, looks = sense.heard, seen = looks.speech(since: h.began), deaf = looks.deaf(at: h.fed)
+      /// Somebody spoke in this turn. Without that, the sound is a baby, a cough, music or a fan, and nothing comes of it.
+      let somebody = h.hasTurn && (deaf || seen.looks >= SpeechSense.enough)
+      // Other sound can go on after the owner's last word, so quiet is also no speech for a while.
+      let gone = (somebody || speech) && !deaf && SpeechSense.isGone(at: h.fed, last: seen.to, since: h.since), last = gone ? min(h.lastLoud, seen.to) : h.lastLoud, quiet = h.fed - last
       if words.failed { return say(.failed("reader")) }
       if now() - arrived > 3 { return say(.failed("sound")) }
       tick += 1
       if tick % 4 == 0, h.level != level { level = h.level; say(.level(level)) }
       // Wright doesn't begin while the owner is in the middle of something.
-      mouth.hold(h.hasTurn && (h.quiet < 1 || !live.isEmpty))
-      let sounding = mouth.loudness != nil
+      mouth.hold(somebody ? quiet < 1 || !live.isEmpty : h.hasTurn && h.fed - h.began < SpeechSense.toKnow)
+      let wasSounding = sounding
+      sounding = mouth.loudness != nil
+      // In a quiet the reader makes up words, now and then the last "stop" again. From before the voice, none is about it.
+      if sounding, !wasSounding, !h.hasTurn { words.clear() }
       guard h.hasTurn else {
         // Said too softly to stand out from the voice, but the words are there.
         if sounding, CutIn.meaning(words.text, own: mouth.words) == .stop { end(.stop); say(.noise); newTurn() }
         continue
       }
-      if !begun { begun = true; over = sounding }
+      // A baby can begin before Wright and go on after it, so this is settled only once somebody speaks.
+      if !begun || (!somebody && !speech && meant == .nothing) { begun = true; over = sounding }
       // A word's time can be a little early. Over the voice, what came before is Wright's own.
-      words.forget(before: h.began - (over ? 0 : 0.3))
+      let from = max(h.began - (over ? 0 : 0.3), somebody && !deaf ? seen.from : h.fed - Self.mayBeTheirs)
+      words.forget(before: from)
       let text = words.text
       if over, meant == .nothing {
         switch CutIn.meaning(text, own: mouth.words, sure: speech && h.knowsEcho) {
         case .stop: end(.stop)
-        case .words: end(.words)
+        case .words where somebody: end(.words)
         default:
-          if sense.sure >= 2, h.quiet < 0.2, !h.steady { speech = true; mouth.low(true) }
+          if looks.run >= 2, h.quiet < 0.2, !h.steady, speech || !h.isOwn { speech = true; mouth.low(true) }
           if speech, h.fed - h.began >= Self.speechToPause { mouth.pause() }
           if h.quiet > 0.4, !mouth.paused { mouth.low(false) }
         }
       }
-      if !over || meant == .words, text != live, wordCount(text) > 0 { live = text; say(.live(over ? CutIn.withoutEcho(text, own: mouth.words) : text)) }
-      guard h.quiet >= Hearing.quietToAsk else { continue }
-      if h.quiet < Hearing.quietToEnd, !over || meant == .words {
-        if asked == h.lastLoud { continue }
-        asked = h.lastLoud
-        if check.ask(h.forCheck) <= 0.5 { if !live.isEmpty { say(.thinking) }; continue }
+      if !over || meant == .words, somebody, text != live, wordCount(text) > 0, !CutIn.isBabble(CutIn.tokens(text)) { live = text; say(.live(over ? CutIn.withoutEcho(text, own: mouth.words) : text)) }
+      guard quiet >= Hearing.quietToAsk else { continue }
+      // Beside other sound the reader can need longer for a word, and asked too early it gives none.
+      if somebody, !over, text.isEmpty, h.quiet < quiet, quiet < Hearing.quietToEnd { continue }
+      if quiet < Hearing.quietToEnd, somebody, !over || meant == .words {
+        if abs(asked - last) < 0.01 { continue }
+        asked = last
+        if check.ask(gone || seen.from > h.began ? h.forCheck(from: from, to: last) : h.forCheck) <= 0.5 { if !live.isEmpty { say(.thinking) }; continue }
       }
-      let whole = await words.settle(lastSound: h.lastLoud)
-      if held({ hearing.lastLoud }) > h.lastLoud + 0.15 { continue }  // still talking: one longer turn
+      await words.settle(lastSound: last)
+      if held({ hearing.lastLoud }) > h.lastLoud + 0.15, !gone || sense.heard.short.last ?? 0 > h.fed { continue }  // still talking: one longer turn
+      if !somebody { held { nobody += 1 } }
+      let whole = deaf || (over && meant != .words) ? words.text : Self.theirs(words.text(where: looks.near), of: words.text)
       if over, meant == .nothing {
-        var last = CutIn.meaning(whole, own: mouth.words, sure: speech && h.knowsEcho)
+        var how = CutIn.meaning(whole, own: mouth.words, sure: speech && h.knowsEcho)
         // One word nobody planned for, said over the voice, is a misheard "stop" far more often than a question.
-        if last == .word { last = speech ? .stop : .nothing }
-        if last == .stop || last == .words { end(last) } else {
-          note?("heard \(whole), \(last), speech \(speech), paused \(mouth.paused), knows \(h.knowsEcho)")
+        if how == .word { how = speech ? .stop : .nothing }
+        if how == .words, !somebody { how = .nothing }
+        if how == .stop || how == .words { end(how) } else {
+          note?("heard \(whole), \(how), speech \(speech), paused \(mouth.paused), knows \(h.knowsEcho)")
           // "Mm-hm", or only its own echo: Wright goes on. When somebody did speak and no word was understood it stays quiet: a
           // missed "stop" must not start it again.
-          let echo = last == .own && (!h.knowsEcho || !h.clear)
+          let echo = how == .own && (!h.knowsEcho || !h.clear)
           if echo { held { hearing.wasEcho() } }
-          if last != .listening, !echo, mouth.paused { if let n = mouth.answer { mouth.hush(n: n) } } else { mouth.resume() }
+          if how != .listening, !echo, mouth.paused { if let n = mouth.answer { mouth.hush(n: n) } } else { mouth.resume() }
           say(.noise); newTurn()
           continue
         }
       }
+      // A "stop" counts sooner than anything else: one look is enough.
+      guard over || somebody || (seen.looks > 0 && CutIn.isStop(CutIn.tokens(whole))) else { say(.noise); newTurn(); continue }
       say(Self.turn(over ? CutIn.withoutEcho(whole, own: mouth.words) : whole, stopped: meant == .stop))
       newTurn()
     }
+  }
+
+  /// The owner's words without a baby's between them. A yes goes on with everything that was heard around it: leaving a word
+  /// out must never make a plain yes of something else. A word's time can be off, so when none is left all of them count.
+  static func theirs(_ words: String, of all: String) -> String {
+    if wordCount(words) == 0 { return all }
+    return " \(CutIn.tokens(words).joined(separator: " ")) ".range(of: " (yes|yeah|yep|yup|go ahead|do it) ", options: .regularExpression) == nil ? words : all
   }
 
   /// What to pass on. After a "stop", words of Wright's own before it are left out, and a "stop" that the settled text spells in
@@ -174,6 +201,6 @@ final class Listener: @unchecked Sendable {
       if let at = whole.range(of: "\\bstop\\b", options: [.regularExpression, .caseInsensitive]) { return .turn(String(whole[at.lowerBound...])) }
       if wordCount(whole) < 3 { return .turn("Stop") }
     }
-    return wordCount(whole) == 0 ? .noise : .turn(whole)
+    return wordCount(whole) == 0 || CutIn.isBabble(CutIn.tokens(whole)) ? .noise : .turn(whole)
   }
 }

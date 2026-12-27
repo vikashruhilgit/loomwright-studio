@@ -38,11 +38,22 @@ struct Hearing {
   private var clearFor = 0.0, clearBegan = 0.0
   private var recent: [Float] = [], quietRun = 0, floor: Float = -60, rest: [Float] = []
 
+  /// When the sound that goes on now began, after 0.3 s of quiet or more.
+  private(set) var since = 0.0
   var quiet: Double { fed - lastLoud }
   var hasTurn: Bool { clear || loudFor >= Self.shortestFaint }
   /// Louder than a burst of Wright's own voice.
   var clear: Bool { clearFor >= Self.shortest }
   var forCheck: [Float] { Array(recent.dropLast(max(0, quietRun - Self.quietForCheck))) }
+  /// The same for speech with other sound around it: only what is between these times, and a little quiet's worth after.
+  func forCheck(from: Double, to: Double) -> [Float] {
+    let after = Int((fed - to) * Double(Self.rate)) - Self.quietForCheck, all = Int((fed - from) * Double(Self.rate))
+    return Array(recent.suffix(max(0, all)).dropLast(max(0, after, quietRun - Self.quietForCheck)))
+  }
+
+  /// Whether the sound just now is what Wright's voice just played, asked of more of it than when it began to count. Of that
+  /// much, its own long bursts score 0.47 and more, and a "stop" among bursts 0.22 at most.
+  var isOwn: Bool { likeOwn.map { $0(Array(recent.suffix(Int(0.3 * Double(Self.rate))))) > 0.35 } ?? false }
 
   mutating func newTurn() { recent.removeAll(keepingCapacity: true); loudFor = 0; clearFor = 0; mostOver = -90 }
   /// A fan or a machine: this turn's sound has hardly changed. Somebody's voice rises and falls.
@@ -77,6 +88,7 @@ struct Hearing {
       }
       if db > least {
         let counted = hasTurn
+        if quiet > 0.3 { since = fed }
         if !hasTurn {  // a click or a burst a while ago is not the start of this
           if quiet > 1 { clearFor = 0 }
           if quiet > (voice == nil ? 1 : Self.gapFaint) { loudFor = 0 }

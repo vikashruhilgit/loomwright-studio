@@ -9,6 +9,8 @@
 //                                    cutin: talking over it, a cough, typing; alone1, alone2: its own voice coming back,
 //                                    burst1, burst2, burst4: in bursts, burst3: "stop" among them, soft: "stop" said quietly.
 //                                    Each takes about a minute and needs the speech files
+//   listener-tests <model> others1   a baby, chewing, a cough, music (others2: over Wright's voice): nobody's words
+//   listener-tests <model> beside1   the owner's words with a baby beside them (beside2: short ones, and "stop"; beside3: over an answer)
 import AVFoundation
 import Foundation
 import os
@@ -95,6 +97,37 @@ do {
   test("its own words before the owner's are left out", CutIn.withoutEcho("lanes are running. Wait, open lane 34.", own: own) == "Wait, open lane 34." && CutIn.withoutEcho("running. Wait.", own: own) == "Wait." && CutIn.withoutEcho("lane three, is it done?", own: own) == "lane three, is it done?" && CutIn.withoutEcho("", own: own) == "")
   test("a \"stop\" spelt another way is still only stop", Listener.turn("Top.", stopped: true) == .turn("Stop") && Listener.turn("running stop. Thanks", stopped: true) == .turn("stop. Thanks") && Listener.turn("Top.", stopped: false) == .turn("Top."))
 }
+do {  // One sound again and again is nobody's sentence. Short answers and what people do repeat are.
+  let nobody = ["yum yum yum", "Yum, yum, yum, yum.", "Black, black, black, black, black, black.", "ba da ba da", "Bababa", "um", "Uh, um.", "Hmm.", "ha ha ha"]
+  let somebody = ["Stop.", "Stop stop stop", "Yes.", "No.", "No no no", "yes yes yes", "wait wait wait", "Okay.", "mm-hm", "uh-huh", "two two two", "34 34 34", "Mama", "Go ahead", "um, open lane 34", "very very very important", "What is it?", "Bananas", ""]
+  let wrong = nobody.filter { !CutIn.isBabble(CutIn.tokens($0)) } + somebody.filter { CutIn.isBabble(CutIn.tokens($0)) }
+  test("babble is told from short answers", wrong.isEmpty, "\(wrong)")
+  test("babble is no turn, and no words over the voice", Listener.turn("Yum yum yum.", stopped: false) == .noise && Listener.turn("Yes.", stopped: false) == .turn("Yes.") && CutIn.meaning("yum yum yum", own: "Two lanes are running.") == .nothing)
+}
+do {  // When somebody spoke, from the classifier's looks: 0.1 s apart, at the last 0.5 s and the last second.
+  var l = SpeechSense.Looks()
+  func look(_ from: Int, _ to: Int, _ speech: Double, long: Double, baby: Double = 0) { for k in from..<to { l.long(Double(k) / 10, speech: long); l.short(Double(k) / 10, speech: speech, baby: baby) } }
+  look(0, 50, 0.54, long: 0.27); test("a baby that sounds a little like speech is nobody", l.speech(since: 0).looks == 0 && l.run == 0)
+  look(50, 60, 0.6, long: 0.35, baby: 0.7); test("nor is one the classifier calls a baby", l.speech(since: 0).looks == 0 && l.run == 0)
+  look(60, 80, 0.9, long: 0.8); let one = l.speech(since: 0)
+  test("somebody beside it is known, and since when", one.looks >= 2 && one.from > 4.5 && one.from < 6 && l.run >= 2, "\(one)")
+  look(80, 120, 0.3, long: 0.1); let over = l.speech(since: 0)
+  test("and until when, though the baby goes on", abs(over.to - 7.65) < 0.2 && l.run == 0, "\(over)")
+  test("words are theirs only from their time", l.near(7, 7) && !l.near(3, 3) && !l.near(10, 10) && l.near(3, 10))
+  test("a turn that begins after them has nobody in it", l.speech(since: 8.4).looks == 0)
+  test("a classifier that says nothing is known for it", !l.deaf(at: 12.5) && l.deaf(at: 14))
+  var h = Heard()
+  h.settle(from: 1, to: 9, [("Black,", 2), (" black.", 3), (" What", 6.5), (" is", 6.8), (" running?", 7.4), (" Blah,", 9)]); h.live(from: 10, to: 11, " blah")
+  test("a baby's words before and after are left out", h.text(where: l.near) == "What is running?", h.text(where: l.near))
+  test("leaving words out never makes a plain yes", Listener.theirs("Yes.", of: "Yes. but wait") == "Yes. but wait" && Listener.theirs("go ahead", of: "don't go ahead") == "don't go ahead" && Listener.theirs("Do it.", of: "blah Do it.") == "blah Do it." && Listener.theirs("What is running?", of: "blah What is running?") == "What is running?")
+  test("a word whose time is off is not lost", Listener.theirs("", of: "Stop.") == "Stop.")
+  test("a sound that has only begun may be somebody", !SpeechSense.isGone(at: 3.8, last: 2.6, since: 3.7) && SpeechSense.isGone(at: 4.4, last: 2.6, since: 3.7) && !SpeechSense.isGone(at: 3.7, last: 2.6, since: 1))
+  let quiet = { (n: Double) in [Float](repeating: 0, count: Int(n * 16000)) }
+  var s = Hearing(); s.hear(quiet(1) + loud(0.5) + quiet(0.5) + loud(0.3) + quiet(0.2) + loud(0.2))
+  test("a sound begins anew after a quiet", abs(s.since - 2) < 0.05, "\(s.since)")
+  var v = Hearing(); v.hear(loud(8))
+  test("the finish check gets only their part", abs(v.forCheck(from: 2, to: 5).count - 51200) < 700, "\(v.forCheck(from: 2, to: 5).count)")
+}
 do {  // Wright's own voice in the room, and somebody over it.
   let voice = { (n: Double, by: Float) in loud(n).map { $0 * by } }
   var h = Hearing()
@@ -163,6 +196,79 @@ do {
   test("the engine plays it, on both sides", most > 0.05, "\(most)")
 }
 
+/// Sounds that are nobody speaking. The baby is made up, always the same; macOS's classifier takes its cry for a baby's.
+struct Baby {
+  private var seed: UInt64 = 7
+  mutating func any(_ from: Double, _ to: Double) -> Double {
+    seed = seed &* 6364136223846793005 &+ 1442695040888963407
+    return from + (to - from) * Double(seed >> 40) / Double(1 << 24)
+  }
+  /// One sound of a voice: its pitch, the places in its spectrum that are loud (where, how wide, how much) and its loudness, over time 0 to 1.
+  private mutating func sound(_ seconds: Double, _ pitch: (Double) -> Double, _ loudAt: (Double) -> [(Double, Double, Double)], _ size: (Double) -> Double) -> [Float] {
+    var turn = 0.0
+    let n = Int(seconds * 16000)
+    return (0..<n).map { i in
+      let t = Double(i) / Double(n), f = pitch(t), at = loudAt(t)
+      turn += 2 * .pi * f / 16000
+      var x = 0.08 * any(-1, 1), k = 1.0
+      while k * f < 7800 { x += sin(k * turn) * (0.02 + at.reduce(0) { $0 + $1.2 * exp(-pow((k * f - $1.0) / $1.1, 2)) }) / pow(k, 0.3); k += 1 }
+      return Float(x * size(t))
+    }
+  }
+  private static func still(_ s: Double) -> [Float] { [Float](repeating: 0, count: Int(s * 16000)) }
+  /// As loud as somebody speaking.
+  private static func even(_ x: [Float], _ seconds: Double) -> [Float] {
+    let part = x.prefix(Int(seconds * 16000)), some = part.filter { abs($0) > 0.01 }, by = 0.08 / (some.reduce(0) { $0 + $1 * $1 } / Float(some.count)).squareRoot()
+    return part.map { min(1, max(-1, $0 * by)) }
+  }
+  mutating func cries(_ seconds: Double) -> [Float] {
+    var x: [Float] = []
+    while Double(x.count) < seconds * 16000 {
+      let up = any(-20, 20)
+      x += sound(any(0.7, 1.3), { 430 * (0.8 + 0.45 * sin(.pi * pow($0, 0.7))) * (1 + 0.02 * sin(38 * $0)) + up }, { [(1150 + 150 * sin(.pi * $0), 350, 1), (3300, 600, 0.6), (5200, 700, 0.3)] }, { min(1, $0 / 0.08, (1 - $0) / 0.15) })
+      x += Self.still(any(0.25, 0.35))
+    }
+    return Self.even(x, seconds)
+  }
+  /// "Ba ba ba".
+  mutating func babbles(_ seconds: Double) -> [Float] {
+    var x: [Float] = []
+    while Double(x.count) < seconds * 16000 {
+      for _ in 0..<Int(any(3, 7)) {
+        let up = any(-0.08, 0.08)
+        x += sound(any(0.18, 0.3), { 330 * (1 + 0.15 * sin(.pi * $0) + up) }, { let o = min(1, $0 / 0.25); return [(400 + 750 * o, 250, 1), (1700 + 500 * o, 350, 0.6), (4200, 600, 0.2)] }, { min(1, $0 / 0.15, (1 - $0) / 0.3) })
+        x += Self.still(0.05)
+      }
+      x += Self.still(any(0.3, 0.7))
+    }
+    return Self.even(x, seconds)
+  }
+  mutating func coos(_ seconds: Double) -> [Float] {
+    var x: [Float] = []
+    while Double(x.count) < seconds * 16000 {
+      x += sound(any(0.5, 1.1), { 380 * (1 + 0.25 * sin(.pi * $0)) }, { _ in [(500, 200, 1), (1300, 300, 0.5), (3800, 500, 0.1)] }, { pow(sin(.pi * $0), 0.6) }) + Self.still(any(0.3, 0.8))
+    }
+    return Self.even(x, seconds)
+  }
+  mutating func chews(_ seconds: Double) -> [Float] {
+    var x: [Float] = []
+    while Double(x.count) < seconds * 16000 {
+      let n = Int(any(0.04, 0.1) * 16000)
+      x += (0..<n).map { Float(any(-1, 1) * exp(-4 * Double($0) / Double(n))) } + Self.still(any(0.2, 0.4))
+    }
+    return Self.even(x, seconds)
+  }
+  /// Real sounds that macOS or Apple's music apps put on a Mac. One that isn't there is left out.
+  static func onThisMac(_ path: String, _ seconds: Double) -> [Float]? {
+    let to = AVAudioFormat(standardFormatWithSampleRate: 16000, channels: 1)!
+    guard let f = try? AVAudioFile(forReading: URL(fileURLWithPath: path)), let b = AVAudioPCMBuffer(pcmFormat: f.processingFormat, frameCapacity: AVAudioFrameCount(min(Double(f.length), f.processingFormat.sampleRate * seconds))),
+      (try? f.read(into: b, frameCount: b.frameCapacity)) != nil, let c = AVAudioConverter(from: f.processingFormat, to: to), let o = AVAudioPCMBuffer(pcmFormat: to, frameCapacity: AVAudioFrameCount(seconds * 16000) + 64) else { return nil }
+    var given = false
+    c.convert(to: o, error: nil) { _, s in if given { s.pointee = .endOfStream; return nil }; given = true; s.pointee = .haveData; return b }
+    return even(Array(UnsafeBufferPointer(start: o.floatChannelData![0], count: Int(o.frameLength))), seconds)
+  }
+}
+
 /// Hands made-up speech to a `Listener` at the speed of real sound.
 final class Room: @unchecked Sendable {
   let format = AVAudioFormat(standardFormatWithSampleRate: 16000, channels: 1)!
@@ -182,6 +288,9 @@ final class Room: @unchecked Sendable {
   func note(_ s: Said) { lock.withLock { heard.append((now(), s)) } }
   var said: [(Double, Said)] { lock.withLock { heard } }
   func play(_ x: [Float]) { lock.withLock { queue += x } }
+  /// Goes on beside everything else, over and over.
+  private var behind: [Float] = [], behindAt = 0
+  func beside(_ x: [Float]) { lock.withLock { behind = x; behindAt = 0 } }
   var playing: Bool { lock.withLock { !queue.isEmpty } }
   func live(_ l: Listener) async {
     var due = now()
@@ -211,6 +320,7 @@ final class Room: @unchecked Sendable {
         let through = burstLeft > 0 ? burst.much : leak
         burstLeft -= 1
         for k in 0..<320 { p[k] = Float.random(in: -noise...noise) + (k < queue.count ? queue[k] : 0) + echo[k] * through }
+        if !behind.isEmpty { for k in 0..<320 { p[k] += behind[(behindAt + k) % behind.count] }; behindAt += 320 }
         echo.removeFirst(320)
         queue.removeFirst(min(320, queue.count))
       }
@@ -326,6 +436,79 @@ func aloud(_ part: String, _ room: Room, _ mouth: Mouth) async {
   }
 }
 
+let LOGIC = "/Library/Application Support/Logic/Alchemy Samples/Vocals/", LOOPS = "/Library/Audio/Apple Loops/Apple/"
+/// Sound that isn't meant for Wright, with Wright silent, at work or speaking.
+func around(_ part: String, _ room: Room, _ mouth: Mouth) async {
+  mouth.use("Tessa", wordsPerMinute: 225)
+  await nap(1)
+  var baby = Baby(), n = 100
+  let words = { (from: Int) in room.said.dropFirst(from).compactMap { if case .live(let s) = $0.1 { s } else if case .turn(let s) = $0.1 { "turn: " + s } else { nil } } }
+  let sounds: [(String, [Float]?)] = [
+    ("a baby crying", baby.cries(6)), ("a baby babbling", baby.babbles(6)), ("a baby cooing", baby.coos(6)), ("chewing", baby.chews(6)),
+    ("a cough", Baby.onThisMac(LOGIC + "Choir/Choir Words And FX/Choir Female Cough 02.wav", 6)),
+    ("music", Baby.onThisMac(LOOPS + "02 Electro House/Classic Anthem Music.caf", 6)), ("music with voices", Baby.onThisMac(LOOPS + "07 Chillwave/Before Dawn Vox.caf", 6)),
+  ]
+  for (what, x) in part.hasPrefix("others") ? sounds : [] {
+    guard let x else { print("     not on this Mac:", what); continue }
+    n += 1
+    let from = room.said.count, over = part == "others2"
+    // The answer comes 2.5 s into the sound, or the sound 1 s into the answer.
+    if !over { room.beside(x); await nap(2.5) }
+    let asked = now()
+    for (i, line) in ANSWER.prefix(over ? 3 : 1).enumerated() { mouth.say(n: n, i: i, line) }
+    mouth.end(n: n)
+    if over { await nap(1); room.beside(x) }
+    await nap(over ? 5 : 3)
+    let began = (room.said.dropFirst(from).first { $0.1 == .voice(.on(n: n, i: 0)) }?.0 ?? .infinity) - asked, even = mouth.evenness
+    room.beside([]); mouth.hush(n: n)
+    await nap(1.2)
+    test(over ? "\(what) over Wright's voice: it goes on evenly, and nothing is words" : "\(what): nothing is words, and Wright's answer begins at once", words(from).isEmpty && began < 1 && (!over || !even.touched), String(format: "began after %.2f s; ", began) + "\(over ? "\(even)" : "") \(words(from))")
+  }
+  // A baby that began before Wright's answer, and goes on after it.
+  if part == "beside3" {
+    room.leak = 0.0013
+    let sounds = [("crying", baby.cries(13)), ("babbling", baby.babbles(13)), ("cooing", baby.coos(13))]
+    func say(_ text: String, _ who: String) async -> [Float] {
+      let voice = await room.voice(text, who), some = voice.filter { abs($0) > 0.01 }, by = 0.08 / (some.reduce(0) { $0 + $1 * $1 } / Float(some.count)).squareRoot()
+      return voice.map { $0 * by }
+    }
+    let stop = await say("Stop.", "Rishi"), yes = await say("Yes.", "Rishi"), over = await say("Which one is more important?", "Samantha")
+    for (what, x) in sounds { for (words, voice, during) in [("Stop.", stop, true), ("Which one is more important?", over, true), ("Yes.", yes, false)] {
+      n += 1
+      let from = room.said.count
+      room.beside(x); await nap(1)
+      for (i, line) in (during ? ANSWER : ["Shall I go ahead?"]).enumerated() { mouth.say(n: n, i: i, line) }
+      mouth.end(n: n)
+      await nap(during ? 1.5 : 3)
+      let start = now()
+      room.play(voice)
+      await nap(Double(voice.count) / 16000 + (during ? 2 : 1))
+      let said = { room.said.dropFirst(from).first { if case .turn = $0.1 { true } else { false } }?.0 }
+      while !during, said() == nil, now() - start < 10 { await nap(0.1) }
+      let silent = (room.voice(since: start).last { $0.loud > 0.001 }?.at ?? start) - start
+      room.beside([]); await nap(1.2)
+      let turns = room.said.dropFirst(from).compactMap { if case .turn(let s) = $0.1 { s } else { nil } }, first = String(plain(words).prefix(5))
+      test("\"\(words)\" with a baby \(what) from before the answer\(during ? ": Wright is silent soon" : " until after it: it arrives")", silent < 1.2 && (words == "Stop." || turns.contains { plain($0).contains(first.trimmingCharacters(in: .whitespaces)) }), (during ? String(format: "silent %.2f s after its start; ", silent) : String(format: "%.2f s after its start; ", (said() ?? .infinity) - start)) + "\(turns)")
+      mouth.hush(n: n); await nap(0.3)
+    } }
+  }
+  // The owner beside a baby as loud as they are, that goes on after them.
+  let behind = [("crying", baby.cries(13)), ("babbling", baby.babbles(13)), ("cooing", baby.coos(13))]
+  let lines = part == "beside1" ? [("What is running right now?", "Rishi"), ("Tell me about the one that failed last night.", "Samantha")] : part == "beside2" ? [("Yes.", "Rishi"), ("Stop.", "Samantha")] : []
+  for (what, x) in behind { for (line, who) in lines {
+    let voice = await room.voice(line, who), some = voice.filter { abs($0) > 0.01 }, by = 0.08 / (some.reduce(0) { $0 + $1 * $1 } / Float(some.count)).squareRoot(), from = room.said.count
+    room.beside(x); await nap(1.5)
+    room.play(voice.map { $0 * by })
+    let ended = now() + Double(voice.count) / 16000
+    await nap(Double(voice.count) / 16000 + 1)
+    while !room.said.dropFirst(from).contains(where: { if case .turn = $0.1 { true } else { false } }), now() - ended < 10 { await nap(0.1) }
+    room.beside([]); await nap(1.5)
+    let turns = room.said.dropFirst(from).compactMap { if case .turn(let s) = $0.1 { ($0.0 - ended, s) } else { nil } }
+    let want = plain(line).split(separator: " "), got = plain(turns.map(\.1).joined(separator: " ")).split(separator: " "), kept = want.filter(got.contains).count
+    test("\"\(line)\" beside a baby \(what): \(want.count > 1 ? "one turn, with its words and no others" : "one turn at most")", want.count == 1 ? turns.count <= 1 : turns.count == 1 && (kept * 4 >= want.count * 3 && got.count <= want.count + 1), "\(kept) of \(want.count) words\(turns.isEmpty ? ", lost" : ""); " + turns.map { String(format: "%.2f s after it: %@", $0.0, $0.1) }.joined(separator: " | "))
+  } }
+}
+
 func speech(_ part: String) async {
   guard let language = await Transcriber.language(), let words = try? await Transcriber(language) else { return test("speech files are on this Mac", false) }
   let room = Room(), mouth = room.mouth, listener = Listener(words: words, check: check, mouth: room.mouth, say: room.note)
@@ -357,6 +540,8 @@ func speech(_ part: String) async {
   let busyLoad = (processor() - busy) / (now() - busyAt) * 100
   var u = rusage(); getrusage(RUSAGE_SELF, &u)
   print(String(format: "     load of this process: %.1f%% of one core in a quiet room, %.1f%% while someone talks; memory at most %d MB", calmLoad, busyLoad, u.ru_maxrss / 1_000_000))
+  } else if part.hasPrefix("others") || part.hasPrefix("beside") {
+    await around(part, room, mouth)
   } else if part != "edges" {
     await aloud(part, room, mouth)
   } else {
@@ -380,7 +565,7 @@ func speech(_ part: String) async {
 }
 
 Task {
-  if let part = CommandLine.arguments.last, ["talk", "edges", "stop1", "stop2", "cutin", "alone1", "alone2", "burst1", "burst2", "burst3", "burst4", "soft"].contains(part) { await speech(part) }
+  if let part = CommandLine.arguments.last, ["talk", "edges", "stop1", "stop2", "cutin", "alone1", "alone2", "burst1", "burst2", "burst3", "burst4", "soft", "others1", "others2", "beside1", "beside2", "beside3"].contains(part) { await speech(part) }
   print(bad == 0 ? "ALL OK" : "\(bad) FAILED")
   exit(bad == 0 ? 0 : 1)
 }
