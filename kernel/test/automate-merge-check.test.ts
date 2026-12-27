@@ -23,6 +23,7 @@
 //
 // Everything runs on a temp store and checkouts with `FakeGitHubClient`: no
 // network, no real Keychain, no real Loomwright, never the SDK or a model.
+import { host, useHost } from "../src/host/current.js";
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -52,14 +53,17 @@ import { fakeSessions, makePluginDir, startParams, stubProvider } from "./sessio
 
 // `createRepoPolicyClient` builds its client from the real Keychain reader. A test that injects a client must never get that far,
 // so the reader throws, and the keychain-mock test counts the calls.
-const keychainReads = vi.hoisted(() => ({ count: 0 }));
-vi.mock("../src/auth/keychain.js", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../src/auth/keychain.js")>()),
-  securityCliKeychain: () => {
-    keychainReads.count += 1;
-    throw new Error("the real Keychain must not be read in a test");
+const keychainReads = { count: 0 };
+useHost({
+  ...host(),
+  secrets: {
+    ...host().secrets,
+    read: () => {
+      keychainReads.count += 1;
+      throw new Error("the real Keychain must not be read in a test");
+    },
   },
-}));
+});
 
 const AUTOMATE_SRC = new URL("../src/automate/", import.meta.url);
 /** The scan's one reviewed exemption from its merge-TEXT patterns (25a): inert data, pinned by its own test below. */

@@ -25,7 +25,7 @@
 // approved. Imports as `./tools.ts` does.
 import { EMAIL_SEND_CARD_SOURCE, EMAIL_SEND_SETTLED, requestApproval } from "../../approvals/store.js";
 import type { EmailSendOutcome } from "../../approvals/store.js";
-import { securityCliKeychain } from "../../auth/keychain.js";
+import { host } from "../../host/current.js";
 import type { KeychainReader } from "../../auth/keychain.js";
 import { emptyConsolePart } from "../../console/types.js";
 import type { DueWorkContext } from "../../loop/types.js";
@@ -159,7 +159,7 @@ const eventOf = (store: Store, kind: string, field: string, id: number): Record<
 };
 
 export interface EmailSenderDeps {
-  /** Default: `securityCliKeychain()`, built when an email is first sent. */
+  /** Default: `host().secrets`, built when an email is first sent. */
   readonly keychain?: KeychainReader;
   readonly http?: McpHttpOptions;
 }
@@ -254,7 +254,7 @@ export class EmailSender {
     const row = mcpRow(store, "gmail");
     if (row === undefined || row.status === "disconnected" || row.account_address?.toLowerCase() !== card.mailbox) return { ok: false, gone: true };
     try {
-      const { url, accessToken } = signInOf(store, "gmail", () => (this.#reader ??= securityCliKeychain()), now);
+      const { url, accessToken } = signInOf(store, "gmail", () => (this.#reader ??= host().secrets), now);
       return { ok: true, mail: gmailService(url, accessToken, this.#deps.http) };
     } catch {
       return { ok: false, gone: false };

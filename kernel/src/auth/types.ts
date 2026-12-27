@@ -117,7 +117,7 @@ export interface AuthProvider {
 
 /** What every provider factory accepts. All of it is injectable for tests. */
 export interface AuthProviderDeps {
-  /** Defaults to the real `/usr/bin/security` reader. */
+  /** Defaults to the host's saved keys. */
   readonly keychain?: KeychainReader;
   /**
    * Where non-secret provider metadata (account label, token creation date)

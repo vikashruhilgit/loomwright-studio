@@ -21,7 +21,8 @@
 // `node:crypto`, the Keychain module and the client: never the Agent SDK, the
 // session manager or `kernel.ts` (`kernel/test/feature-seams.test.ts`).
 import { createPrivateKey, createSign } from "node:crypto";
-import { securityCliKeychain, WRITE_ARG } from "../../auth/keychain.js";
+import { WRITE_ARG } from "../../auth/keychain.js";
+import { host } from "../../host/current.js";
 import type { KeychainReader } from "../../auth/keychain.js";
 import { createGitHubClient, getAppIdentity, getAppIsPublic, getRepoInstallationId, listAppInstallations, mintInstallationToken } from "./client.js";
 import type { GitHubAppInstallation, GitHubAppTokenSource, GitHubClientDeps, InstallationTokenScope } from "./client.js";
@@ -265,7 +266,7 @@ export interface GitHubAppTokens extends GitHubAppTokenSource {
 }
 
 export type GitHubAppTokenDeps = Pick<GitHubClientDeps, "fetch" | "timeoutMs" | "maxBodyBytes" | "now"> & {
-  /** Default: `securityCliKeychain()`, built only when a call first needs it. */
+  /** Default: `host().secrets`, built only when a call first needs it. */
   readonly keychain?: KeychainReader;
 };
 
@@ -314,7 +315,7 @@ export function createGitHubAppTokens(deps: GitHubAppTokenDeps = {}): GitHubAppT
   /** One Keychain item: its secret, or why there is none. Never throws. */
   function readItem(service: string): Item {
     try {
-      keychain ??= securityCliKeychain();
+      keychain ??= host().secrets;
       const value = keychain.read(service);
       return value === undefined || value === "" ? { ok: false, result: NO_CREDENTIALS } : { ok: true, value };
     } catch {

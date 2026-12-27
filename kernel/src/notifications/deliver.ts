@@ -21,6 +21,7 @@
 // A row is settled once: the write is conditional on `pending`, so a `failed`
 // row gets exactly one `notification_delivery_failed` event, and no later
 // tick selects it again (D17: no retry loop).
+import { host } from "../host/current.js";
 import { appendEvent, clip, errorMessage, NO_REF } from "../loop/internal.js";
 import { WorkStepFailedError, WorkStepInterruptedError, runStepAsync } from "../loop/steps.js";
 import type { DueWorkContext } from "../loop/types.js";
@@ -61,12 +62,12 @@ function settle(store: Store, id: number, outcome: DeliveryOutcome, at: string):
 }
 
 /** Deliver notification `id` (pending) once; see the header. Never throws for a failed delivery. */
-async function deliverOne(store: Store, id: number, now: () => Date, deps: NotifierDeps): Promise<void> {
+async function deliverOne(store: Store, id: number, now: () => Date, deps: NotifierDeps | undefined): Promise<void> {
   const row = getNotification(store, id);
   if (row === undefined || row.delivery_status !== "pending") return;
   let outcome: DeliveryOutcome;
   try {
-    const stored = await runStepAsync(store, deliveryStepKey(id), () => postNotification(row, store.dataDir, deps), { now });
+    const stored = await runStepAsync(store, deliveryStepKey(id), () => (deps === undefined ? host().notices.post(row) : postNotification(row, store.dataDir, deps)), { now });
     outcome = isOutcome(stored) ? stored : { status: "failed", detail: "error: the delivery step stored no outcome", posted: false };
   } catch (err) {
     const interrupted = err instanceof WorkStepInterruptedError || (err instanceof WorkStepFailedError && err.reason === "interrupted");
@@ -76,14 +77,14 @@ async function deliverOne(store: Store, id: number, now: () => Date, deps: Notif
 }
 
 /** Post each pending notification once (see the header), oldest first, at most `DELIVERY_BATCH` per call. */
-export async function deliverPendingNotifications(ctx: DueWorkContext, deps: NotifierDeps = {}): Promise<void> {
+export async function deliverPendingNotifications(ctx: DueWorkContext, deps?: NotifierDeps): Promise<void> {
   for (const id of pendingNotificationIds(ctx.store, DELIVERY_BATCH)) await deliverOne(ctx.store, id, ctx.now, deps);
 }
 
-/** The due-work function: `deliverPendingNotifications` with `deps` (tests inject a stub notifier). */
-export function createDeliveryDueWork(deps: NotifierDeps = {}): (ctx: DueWorkContext) => Promise<void> {
+/** The due-work function: through the host, or with `deps` (tests inject a stub notifier). */
+export function createDeliveryDueWork(deps?: NotifierDeps): (ctx: DueWorkContext) => Promise<void> {
   return (ctx) => deliverPendingNotifications(ctx, deps);
 }
 
-/** The shipped due work: the real notifier. */
+/** The shipped due work: the host's notices. */
 export const deliveryDueWork = createDeliveryDueWork();
