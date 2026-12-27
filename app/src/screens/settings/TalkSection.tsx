@@ -24,6 +24,27 @@ export function voiceGroups(voices: readonly VoiceOption[]): (readonly [string, 
   return [...groups].map(([region, list]) => [regionName(region), list] as const);
 }
 
+/** The page on a computer Studio can't talk on: one line, and no control that would do nothing. */
+export function TalkNotYet() {
+  return (
+    <section className="settings-blk" aria-labelledby="settings-h-talk-not-yet" data-testid={IDS.talkNotYet}>
+      <div className="settings-sech">
+        <h2 className="settings-label" id="settings-h-talk-not-yet">
+          Voice and microphone
+        </h2>
+      </div>
+      <ul className="settings-box" aria-label="Voice and microphone">
+        <li>
+          <span className="settings-ttext">
+            <b>Not available yet</b>
+            <span className="settings-cap">{WORDS.talkNeeds} You can write to Wright in Chat.</span>
+          </span>
+        </li>
+      </ul>
+    </section>
+  );
+}
+
 export function TalkSection({ api, active }: { readonly api: StudioBridge; readonly active: boolean }) {
   const bridge = api.voice;
   const talking = useTalking(api);

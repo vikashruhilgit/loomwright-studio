@@ -4,7 +4,8 @@
 //
 // The scheme itself is registered by the packaged app's Info.plist
 // (`CFBundleURLTypes`, from `build.protocols` in app/package.json), so
-// LaunchServices routes it to `Loomwright Studio.app`. A deep link is
+// LaunchServices routes it to `Loomwright Studio.app`. On Windows Studio
+// registers it for its user, and the link comes as an argument. A deep link is
 // untrusted input (invariant 3): it is mapped to an app route through a closed
 // list (`parseDeepLink`) and never passed anywhere else. Only
 // `notification/<id>` or `invalid-link` reaches the renderer; the raw URL never
@@ -42,8 +43,19 @@ function liveWindow(): BrowserWindow | undefined {
   return BrowserWindow.getAllWindows().find((w) => !w.isDestroyed());
 }
 
-/** Listens for deep links. Call before `app.whenReady()`: macOS sends the launch link before ready. */
-export function registerDeepLinks(deps: DeepLinkDeps): void {
+/**
+ * The link Studio was started with on Windows, which puts it among the arguments, or `undefined`. Chromium may add
+ * arguments and change their order, so it is known by its scheme alone; the closed grammar still judges it.
+ */
+export function linkIn(argv: readonly string[]): string | undefined {
+  return argv.findLast((arg) => arg.toLowerCase().startsWith(`${DEEP_LINK_SCHEME}:`));
+}
+
+/**
+ * Listens for deep links. Call before `app.whenReady()`: macOS sends the launch link before ready. Answers a function
+ * that takes a link which arrived another way (Windows gives it as an argument); nothing happens for `undefined`.
+ */
+export function registerDeepLinks(deps: DeepLinkDeps): (url: string | undefined) => void {
   let ready = false;
   /** The latest link from before ready: the one the user clicked last. */
   let held: string | undefined;
@@ -64,14 +76,18 @@ export function registerDeepLinks(deps: DeepLinkDeps): void {
     window.webContents.once("did-finish-load", () => deps.navigate(route));
   };
 
-  app.on("open-url", (event, url) => {
-    event.preventDefault();
+  const receive = (url: string | undefined): void => {
+    if (url === undefined) return;
     const route = navigateRouteFor(parseDeepLink(url));
     if (!ready) {
       held = route;
       return;
     }
     deliver(route);
+  };
+  app.on("open-url", (event, url) => {
+    event.preventDefault();
+    receive(url);
   });
 
   const flush = (): void => {
@@ -82,4 +98,5 @@ export function registerDeepLinks(deps: DeepLinkDeps): void {
   };
   // Never a flush inside `.then`: `main.ts`'s code after its await must run first.
   void app.whenReady().then(() => setImmediate(flush));
+  return receive;
 }

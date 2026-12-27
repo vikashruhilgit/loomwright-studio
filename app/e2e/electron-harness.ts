@@ -14,7 +14,7 @@ import { _electron as electron } from "@playwright/test";
 import type { ElectronApplication, Page } from "@playwright/test";
 import { HIDDEN_WINDOW_ENV, hidesAppWindow } from "../electron/hidden-window";
 
-// No slash at the end: on Windows Playwright starts Electron through a shell, where the last one of `"C:\\app\\"` escapes
+// No slash at the end: on Windows Playwright starts Electron through a shell, where the last one of `"C:\app\"` escapes
 // the closing quote. Electron is then given a folder that isn't there, and no window ever comes.
 export const APP_DIR = resolve(fileURLToPath(new URL("..", import.meta.url)));
 
@@ -31,10 +31,13 @@ export function processEnv(): Record<string, string> {
  * `profile`: this launch's own Electron profile. Without one a launch uses the installed Studio's: while that is open its
  * window storage is locked and nothing a test stores is kept, and while it is closed a test writes into the owner's.
  * `switches`: Chromium switches, for a test that needs a throwaway page treated as an https one.
+ * `args`: what the app itself is started with, such as a link on Windows.
  */
-export async function launchApp(env: Readonly<Record<string, string>>, profile?: string, switches: readonly string[] = []): Promise<ElectronApplication> {
+export async function launchApp(env: Readonly<Record<string, string>>, profile?: string, switches: readonly string[] = [], args: readonly string[] = []): Promise<ElectronApplication> {
   const hidden: Record<string, string> = hidesAppWindow(process.env, process.platform) ? { [HIDDEN_WINDOW_ENV]: "1" } : {};
-  return electron.launch({ args: [...(profile === undefined ? [] : [`--user-data-dir=${profile}`]), ...switches, APP_DIR], cwd: APP_DIR, env: { ...env, ...hidden } });
+  // On Windows a second Studio on one profile hands over to the first and ends, so each launch there has its own.
+  if (process.platform === "win32") profile ??= mkdtempSync(join(tmpdir(), "studio-e2e-profile-"));
+  return electron.launch({ args: [...(profile === undefined ? [] : [`--user-data-dir=${profile}`]), ...switches, APP_DIR, ...args], cwd: APP_DIR, env: { ...env, ...hidden } });
 }
 
 export type GalleryTarget = { readonly url: string } | { readonly file: string };

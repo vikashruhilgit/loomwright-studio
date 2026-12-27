@@ -23,7 +23,7 @@
 // Feed frames are throttled: at most one re-read per `TRAY_FEED_THROTTLE_MS`
 // (the first frame reads at once, later ones fold into one trailing read), and
 // a heartbeat that does not advance the cursor reads nothing.
-import { Menu, Tray, app, clipboard, dialog, nativeImage } from "electron";
+import { Menu, Tray, app, clipboard, dialog, nativeImage, nativeTheme } from "electron";
 import type { MenuItemConstructorOptions, NativeImage } from "electron";
 import type { ApiResult, FeedRelayFrame, StatusBody } from "../src/api/contract";
 import { MENUBAR_DOTS, MENUBAR_WORDS, TRAY_SEAM_ENV, TRAY_SEAM_GLOBAL, menubarState } from "../src/screens/menubar/state";
@@ -39,6 +39,8 @@ export interface TrayDeps {
   readonly kernel: KernelConnection;
   /** Show (or create) the main window. */
   readonly showWindow: () => void;
+  /** Windows: its taskbar recolours no picture, shows no text beside one, and opens the app on a plain click. */
+  readonly windows?: boolean;
 }
 
 /** How often the tray re-reads, and retries its feed, while the feed is down. */
@@ -106,10 +108,34 @@ function glyphImage(state: GlyphState): NativeImage {
   return image;
 }
 
+/** The sizes Windows asks for: 16 points at 100, 125, 150, 200 and 300 percent. */
+const WINDOWS_SCALES = [1, 1.25, 1.5, 2, 3] as const;
+const WINDOWS_POINTS = 16;
+
+/** The same still frame in white for a dark taskbar and black for a light one. */
+function windowsGlyphImage(state: GlyphState, dark: boolean): NativeImage {
+  const { buffer, size } = glyphBitmap(state, 0, true);
+  // Premultiplied: white's colours are its alpha.
+  if (dark) for (let i = 0; i < buffer.length; i += 4) buffer.fill(buffer[i + 3] ?? 0, i, i + 3);
+  const drawn = nativeImage.createFromBitmap(buffer, { width: size, height: size });
+  const image = nativeImage.createEmpty();
+  for (const scaleFactor of WINDOWS_SCALES) {
+    const side = Math.round(WINDOWS_POINTS * scaleFactor);
+    image.addRepresentation({ scaleFactor, width: side, height: side, buffer: drawn.resize({ width: side, height: side, quality: "best" }).toBitmap() });
+  }
+  return image;
+}
+
 // ---- the tray --------------------------------------------------------------------------
 
 /** Held so the native tray is never garbage-collected (which would remove it). */
 let tray: Tray | undefined;
+
+/** The state with how many wait, which the Mac shows beside its glyph. */
+const withCount = (state: TrayModelState, word: string, pending: number): string => `${state === "waiting" ? "" : `${word} · `}${pending} waiting on you`;
+
+/** Whether the owner has a tray to open and quit Studio from. */
+export const trayShown = (): boolean => tray !== undefined;
 
 /**
  * Creates the tray and starts reading the kernel. Never throws: a tray the platform cannot show still keeps its model.
@@ -117,7 +143,8 @@ let tray: Tray | undefined;
  * poll or feed outlives it).
  */
 export function createTray(deps: TrayDeps): () => void {
-  const { kernel } = deps;
+  const { kernel, windows = false } = deps;
+  const imageOf = (state: GlyphState): NativeImage => (windows ? windowsGlyphImage(state, nativeTheme.shouldUseDarkColorsForSystemIntegratedUI) : glyphImage(state));
   // Reasons only: never a token, never a response body. A repeated reason is logged once.
   const lastLogged = new Map<string, string>();
   const log = (key: string, line: string): void => {
@@ -148,7 +175,7 @@ export function createTray(deps: TrayDeps): () => void {
       { id: "resume", label: "Resume", enabled: killed || paused },
       { id: "quit", label: "Quit Loomwright Studio", enabled: true },
     ];
-    return { state, stale: state !== "unknown" && staleRead, count: pending, title: pending > 0 ? String(pending) : "", tooltip: `Loomwright Studio: ${word}`, items };
+    return { state, stale: state !== "unknown" && staleRead, count: pending, title: pending > 0 ? String(pending) : "", tooltip: `Loomwright Studio: ${windows && pending > 0 ? withCount(state, word, pending) : word}`, items };
   };
 
   // ---- the glyph: one still image per state, set only when the state changes ----
@@ -162,7 +189,7 @@ export function createTray(deps: TrayDeps): () => void {
   const showGlyph = (next: GlyphState): void => {
     if (tray === undefined || next === glyph) return;
     try {
-      tray.setImage(glyphImage(next));
+      tray.setImage(imageOf(next));
       // Only once it is on screen: a failed set is tried again on the next render that changes the model.
       glyph = next;
     } catch (err) {
@@ -432,8 +459,10 @@ export function createTray(deps: TrayDeps): () => void {
   // ---- start ----
 
   try {
-    tray = new Tray(glyphImage("idle"));
+    tray = new Tray(imageOf("idle"));
     glyph = "idle";
+    // A right click opens the menu by itself.
+    if (windows) tray.on("click", () => deps.showWindow());
   } catch (err) {
     // A platform that cannot show a tray (a headless CI) keeps the model and the seam.
     tray = undefined;
@@ -449,7 +478,16 @@ export function createTray(deps: TrayDeps): () => void {
   openFeed();
   void refresh();
 
+  // The owner changed the taskbar's colour: the same glyph again, in the other one.
+  const repaint = (): void => {
+    const shown = glyph;
+    glyph = undefined;
+    if (shown !== undefined) showGlyph(shown);
+  };
+  if (windows) nativeTheme.on("updated", repaint);
+
   return () => {
+    if (windows) nativeTheme.off("updated", repaint);
     // A read still in flight renders nothing after this.
     stopped = true;
     if (feedWindow !== undefined) clearTimeout(feedWindow);

@@ -53,7 +53,7 @@ vi.mock("electron", () => {
 });
 
 const { BrowserWindow } = await import("electron");
-const { DEEP_LINK_SCHEME, registerDeepLinks } = await import("./deeplink");
+const { DEEP_LINK_SCHEME, linkIn, registerDeepLinks } = await import("./deeplink");
 
 interface FakeWindow {
   destroyed: boolean;
@@ -131,6 +131,33 @@ describe("the link grammar at the boundary", () => {
     const events = links.map(openUrl);
     for (const event of events) expect(event.preventDefault).toHaveBeenCalledOnce();
     expect(main.navigate.mock.calls.map((c) => c[0])).toEqual(["notification/7", "invalid-link", "invalid-link", "invalid-link", "invalid-link"]);
+  });
+});
+
+describe("a link among Windows' arguments", () => {
+  it("is found wherever it stands, and nothing else is taken for one", () => {
+    const link = "loomwright-studio://notifications/7";
+    expect(linkIn(["C:\\Studio\\Studio.exe", link])).toBe(link);
+    expect(linkIn(["Studio.exe", link, "--allow-file-access-from-files"])).toBe(link);
+    expect(linkIn(["Studio.exe", "LOOMWRIGHT-STUDIO://notifications/7"])).toBe("LOOMWRIGHT-STUDIO://notifications/7");
+    expect(linkIn(["Studio.exe", "C:\\loomwright-studio", "https://example.com/loomwright-studio://notifications/7"])).toBeUndefined();
+    expect(linkIn([])).toBeUndefined();
+  });
+
+  it("goes through the same grammar and the same wait as a link macOS sends, and no link does nothing", async () => {
+    const main = mainProcess();
+    const openLink = registerDeepLinks({ navigate: main.navigate });
+    openLink("loomwright-studio://notifications/7");
+    openLink(undefined);
+    expect(main.navigate).not.toHaveBeenCalled();
+    electron.resolveReady();
+    await nextTurn();
+    main.createWindow();
+    finishLoad(windows()[0]);
+    await nextTurn();
+    expect(main.navigate.mock.calls.at(-1)?.[0]).toBe("notification/7");
+    openLink("loomwright-studio://approve/7");
+    expect(main.navigate.mock.calls.at(-1)?.[0]).toBe("invalid-link");
   });
 });
 

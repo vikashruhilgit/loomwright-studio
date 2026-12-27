@@ -20,6 +20,8 @@ describe("hidesAppWindow", () => {
     expect(hidesAppWindow({ CI: "" }, "linux")).toBe(true);
     expect(hidesAppWindow({ CI: "false" }, "linux")).toBe(true);
     expect(hidesAppWindow({ CI: "true" }, "darwin")).toBe(true);
+    expect(hidesAppWindow({ CI: "true" }, "win32")).toBe(false);
+    expect(hidesAppWindow({}, "win32")).toBe(true);
     expect(hidesAppWindow({}, "darwin")).toBe(true);
   });
 });

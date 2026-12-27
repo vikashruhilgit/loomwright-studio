@@ -13,7 +13,7 @@ import { startAppHeartbeat } from "./app-heartbeat";
 import { setUpBrowser } from "./browser";
 import { CHANNELS } from "./channels";
 import { appMenuTemplate, contextMenuTemplate } from "./context-menu";
-import { registerDeepLinks } from "./deeplink";
+import { DEEP_LINK_SCHEME, linkIn, registerDeepLinks } from "./deeplink";
 import { showsWindow } from "./hidden-window";
 import { createKernelConnection } from "./kernel-connection";
 import type { FeedHandle, KernelConnection } from "./kernel-connection";
@@ -22,18 +22,22 @@ import { createMicrophone, fakeMicrophone, macMicrophone } from "./microphone";
 import type { Microphone } from "./microphone";
 import { NO_KERNEL_URLS, isAllowedExternal, rememberKernelUrl } from "./open-external";
 import type { KernelUrls } from "./open-external";
+import { APP_USER_MODEL_ID } from "./notices";
 import { createPreferences, prefsDirFor, usesFakeOs } from "./settings";
 import type { Preferences } from "./settings";
 import { createTalk, fakeEars, helperDir, macEars } from "./talk";
 import { createTalkLimits } from "./talk-limits";
 import type { TalkLimitsStore } from "./talk-limits";
 import type { Talk } from "./talk";
-import { createTray } from "./tray";
+import { createTray, trayShown } from "./tray";
 import { createVoice, fakeSpeaker, macSpeaker } from "./voice";
 import type { Voice } from "./voice";
+import { MAC_FRAME, followTheme, windowsFrame } from "./window-frame";
 
-/** The window's options. The three security settings are pinned by `electron/main.test.ts`. */
-export function windowOptions(preload: string): BrowserWindowConstructorOptions {
+const WINDOWS = process.platform === "win32";
+
+/** The window's options, in the frame its computer draws. The three security settings are pinned by `electron/main.test.ts`. */
+export function windowOptions(preload: string, frame: BrowserWindowConstructorOptions = MAC_FRAME): BrowserWindowConstructorOptions {
   return {
     title: "Loomwright Studio",
     width: 1180,
@@ -41,12 +45,7 @@ export function windowOptions(preload: string): BrowserWindowConstructorOptions 
     minWidth: 900,
     minHeight: 560,
     show: false,
-    // The approved layout: a 52px title bar with inset traffic lights over a vibrancy sidebar.
-    titleBarStyle: "hiddenInset",
-    trafficLightPosition: { x: 18, y: 18 },
-    vibrancy: "sidebar",
-    visualEffectState: "followWindow",
-    backgroundColor: "#00000000",
+    ...frame,
     webPreferences: {
       preload,
       contextIsolation: true,
@@ -259,6 +258,14 @@ function addContextMenu(window: BrowserWindow): void {
 }
 
 async function main(): Promise<void> {
+  if (WINDOWS) {
+    // Windows starts a second Studio for a link or another press on its icon. That one hands over what it was started
+    // with (`second-instance` below) and ends. On the Mac the system itself keeps to one.
+    if (!app.requestSingleInstanceLock()) return app.quit();
+    app.setAppUserModelId(APP_USER_MODEL_ID);
+    // On the Mac the packaged app's Info.plist does this. For this Windows user only, with no administrator.
+    if (app.isPackaged) app.setAsDefaultProtocolClient(DEEP_LINK_SCHEME);
+  }
   const dataDir = resolveDataDir(process.env);
   const kernel = createKernelConnection({
     place: macKernelPlace({ dataDir, readToken: tokenReaderFor(process.env, app.isPackaged) }),
@@ -299,7 +306,8 @@ async function main(): Promise<void> {
   const shows = showsWindow(process.env, app.isPackaged);
 
   const createWindow = (): BrowserWindow => {
-    const created = new BrowserWindow(windowOptions(join(app.getAppPath(), "dist-electron", "preload.cjs")));
+    const created = new BrowserWindow(windowOptions(join(app.getAppPath(), "dist-electron", "preload.cjs"), WINDOWS ? windowsFrame() : MAC_FRAME));
+    if (WINDOWS) followTheme(created);
     lockDown(created);
     addContextMenu(created);
     // Swipe between pages. `left` is macOS's own back (a positive deltaX, as in Apple's `swipeWithEvent:`).
@@ -326,16 +334,27 @@ async function main(): Promise<void> {
   };
   const showWindow = (): void => {
     if (window === undefined) createWindow();
-    else if (shows) window.show();
+    else if (shows) {
+      // Windows shows a minimised window without opening it.
+      if (WINDOWS && window.isMinimized()) window.restore();
+      window.show();
+    }
   };
 
   handleBridge(kernel, prefs, voice, microphone, talk, talkLimits, dataDir, () => window?.webContents);
-  registerDeepLinks({
+  const openLink = registerDeepLinks({
     navigate: (route) => {
       showWindow();
       window?.webContents.send(CHANNELS.navigate, route);
     },
   });
+  if (WINDOWS) {
+    openLink(linkIn(process.argv));
+    app.on("second-instance", (_event, argv) => {
+      showWindow();
+      openLink(linkIn(argv));
+    });
+  }
 
   await app.whenReady();
   // Every web permission stays refused, the microphone too: the listening helper hears a talk, never the window
@@ -350,7 +369,7 @@ async function main(): Promise<void> {
   powerMonitor.on("lock-screen", () => talk.stop("locked"));
   // A screen that turns off without locking. Electron has no event of its own for it.
   if (process.platform === "darwin") systemPreferences.subscribeWorkspaceNotification("NSWorkspaceScreensDidSleepNotification", () => talk.stop("dark"));
-  createTray({ kernel, showWindow });
+  createTray({ kernel, showWindow, windows: WINDOWS });
   // D112: the kernel notices if this thread stops answering (a timer here is silent exactly when the app is hung).
   const heartbeat = startAppHeartbeat({ kernel, pid: process.pid, log: (line) => console.warn(`loomwright-studio: ${line}`) });
   app.on("before-quit", () => {
@@ -360,10 +379,11 @@ async function main(): Promise<void> {
     void heartbeat.closing();
   });
   createWindow();
-  // macOS: closing the window keeps the app (and, after item 17, the tray) running.
+  // Closing the window keeps the app and its tray running. On Windows only while the tray is there: without it nothing
+  // would be left to open Studio with, or to quit it.
   app.on("activate", showWindow);
   app.on("window-all-closed", () => {
-    if (process.platform !== "darwin") app.quit();
+    if (process.platform !== "darwin" && !(WINDOWS && trayShown())) app.quit();
   });
 }
 

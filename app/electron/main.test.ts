@@ -138,6 +138,9 @@ vi.mock("electron", () => {
       Object.assign(this, { loadFile: async (path: string) => void (record.loaded = path) });
     }
     once(): void {}
+    isDestroyed(): boolean {
+      return false;
+    }
     on(event: string, listener: unknown): void {
       electron.on(`window ${event}`, listener);
     }
@@ -155,6 +158,8 @@ vi.mock("electron", () => {
         electron.os.login = { openAtLogin: settings.openAtLogin, status: settings.openAtLogin ? "enabled" : "not-registered" };
       },
       whenReady: async () => undefined,
+      requestSingleInstanceLock: () => true,
+      setAppUserModelId: () => undefined,
       on: (event: string, listener: unknown) => electron.on(`app ${event}`, listener),
       quit: () => undefined,
     },
@@ -172,6 +177,7 @@ vi.mock("electron", () => {
       },
     },
     Tray: class {
+      on(): void {}
       setImage(): void {}
       setTitle(): void {}
       setToolTip(): void {}
@@ -185,8 +191,12 @@ vi.mock("electron", () => {
       setApplicationMenu: (menu: unknown) => void (electron.menus.app = menu),
     },
     clipboard: { writeText: async (text: string) => void electron.menus.clipboard.push(text) },
-    nativeImage: { createFromBitmap: () => ({ setTemplateImage: (): void => undefined }) },
+    nativeImage: {
+      createFromBitmap: () => ({ setTemplateImage: (): void => undefined, resize: () => ({ toBitmap: () => Buffer.alloc(0) }) }),
+      createEmpty: () => ({ addRepresentation: (): void => undefined }),
+    },
     systemPreferences: {
+      on: () => undefined,
       subscribeWorkspaceNotification: (event: string, listener: unknown) => electron.on(`mac ${event}`, listener),
       getAnimationSettings: () => ({ prefersReducedMotion: false }),
       getMediaAccessStatus: () => electron.mic.status,
@@ -207,6 +217,7 @@ vi.mock("electron", () => {
       },
     },
     nativeTheme: {
+      on: () => undefined,
       get themeSource() {
         return electron.os.themeSource;
       },

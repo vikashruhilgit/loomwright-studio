@@ -68,7 +68,10 @@ describe("the preload bridge", () => {
         Object.defineProperty(process, "platform", { ...real, value: os });
         vi.resetModules();
         await import("./preload");
-        expect((electron.exposed.pop()?.value as { platform: string }).platform).toBe(name);
+        const api = electron.exposed.pop()?.value as Record<string, unknown>;
+        expect(api.platform).toBe(name);
+        // Windows has no talk yet, so its window is given nothing to start one with.
+        expect(["voice", "microphone", "talk"].filter((part) => part in api)).toEqual(name === "windows" ? [] : ["voice", "microphone", "talk"]);
       }
     } finally {
       Object.defineProperty(process, "platform", real);

@@ -67,6 +67,7 @@ export const SETTINGS_TEST_IDS = {
   themeLight: "settings-theme-light",
   themeDark: "settings-theme-dark",
   talk: "settings-talk",
+  talkNotYet: "settings-talk-not-yet",
   talkLoading: "settings-talk-loading",
   talkNote: "settings-talk-note",
   talkLimits: "settings-talk-limits",
