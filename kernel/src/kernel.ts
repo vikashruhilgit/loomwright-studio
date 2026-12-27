@@ -568,6 +568,8 @@ export async function startKernel(options: KernelOptions = {}, deps: KernelDeps 
     const manager = new SessionManager(
       {
         store,
+        // D235: read at each start; the API opens below, before the loop starts anything.
+        apiPort: () => api?.port,
         authProvider,
         // lq8 (D60): Loomwright's kernel-launched runs (`authUse: "run"`) run on the owner's run provider.
         ...runAuthOf,
