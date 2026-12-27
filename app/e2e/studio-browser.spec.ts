@@ -296,6 +296,93 @@ test("gives a page no permission, window, download, dialog, outside app, backgro
   expect(requests).not.toContain("site.test/popup");
 });
 
+/** Where the frames below try to send the whole page: an address the site check allows. */
+const AWAY = "http://other.test/moved";
+const WAYS = ["script", "click", "link"] as const;
+/** A frame's document. It tells the page around it that it has tried, and whether a real click was behind it. */
+const frameBody = (way: string): string => {
+  const tell = "top.postMessage({ tried: true, clicked: navigator.userActivation.isActive }, '*');";
+  const cover = "style='position:absolute;inset:0'";
+  if (way === "link") return `<a target="_top" href="${AWAY}" onclick="${tell}" ${cover}>go</a>`;
+  return `<script>const go = () => { ${tell} top.location = "${AWAY}"; };</script>${way === "click" ? `<button onclick="go()" ${cover}>go</button>` : "<script>go()</script>"}`;
+};
+const quoted = (text: string): string => text.replaceAll("&", "&amp;").replaceAll('"', "&quot;");
+const inScript = (text: string): string => JSON.stringify(text).replaceAll("<", "\\u003c");
+const FRAMES: Record<string, (way: string) => string> = {
+  "same site": (way) => `<iframe src="/frame-${way}"></iframe>`,
+  "other site": (way) => `<iframe src="http://other.test/frame-${way}"></iframe>`,
+  "allows itself": (way) => `<iframe sandbox="allow-scripts allow-same-origin allow-top-navigation allow-top-navigation-by-user-activation" src="http://other.test/frame-${way}"></iframe>`,
+  "made later, same site": (way) => `<script>onload = () => setTimeout(() => { const f = document.createElement("iframe"); f.src = "/frame-${way}"; document.body.append(f); }, 100)</script>`,
+  "made later, other site": (way) => `<script>onload = () => setTimeout(() => { const f = document.createElement("iframe"); f.src = "http://other.test/frame-${way}"; document.body.append(f); }, 100)</script>`,
+  srcdoc: (way) => `<iframe srcdoc="${quoted(frameBody(way))}"></iframe>`,
+  "about:blank": (way) => `<body><script>const f = document.createElement("iframe"); document.body.append(f); f.contentDocument.write(${inScript(frameBody(way))}); f.contentDocument.close()</script>`,
+};
+
+/** Every kind of frame tries every way to move the page. Answers the ones that did. */
+async function framesThatMovePage(): Promise<string[]> {
+  const moved: string[] = [];
+  PAGES["other.test/moved"] = html("moved");
+  for (const way of WAYS) for (const site of ["site.test", "other.test"]) PAGES[`${site}/frame-${way}`] = html(frameBody(way));
+  for (const [kind, frame] of Object.entries(FRAMES)) {
+    for (const way of WAYS) {
+      const name = `${kind}, ${way}`;
+      PAGES["site.test/"] = html(`<style>iframe { position: fixed; left: 0; top: 0; width: 300px; height: 200px; border: 0 }</style><script>addEventListener("message", (e) => { window.word = e.data })</script>${frame(way)}`);
+      requests = [];
+      // The answer is not looked at: with the lock off, the page can be gone before it has finished opening.
+      await call("open", "http://site.test/");
+      const look = (click: boolean): Promise<{ address: string; word?: { clicked: boolean } }> =>
+        (app as ElectronApplication).evaluate(async ({ webContents }, press) => {
+          const contents = webContents.getAllWebContents().find((c) => /^http:..(site|other)\.test/.test(c.getURL()));
+          if (contents === undefined) throw new Error("no page");
+          // No `userGesture` here: it would count as a click.
+          const word = (await contents.executeJavaScript("window.word").catch(() => undefined)) as { clicked: boolean } | undefined;
+          if (press && word === undefined) {
+            // `sendInputEvent` never reaches another site's frame; this takes a click's own road to whatever is under it.
+            if (!contents.debugger.isAttached()) contents.debugger.attach();
+            for (const type of ["mousePressed", "mouseReleased"]) await contents.debugger.sendCommand("Input.dispatchMouseEvent", { type, x: 150, y: 100, button: "left", clickCount: 1 }).catch(() => undefined);
+          }
+          return { address: contents.getURL(), word };
+        }, click);
+      const gone = (): boolean => requests.includes("other.test/moved");
+      await expect.poll(async () => gone() || (await look(way !== "script")).word !== undefined, { message: `${name}: tried`, intervals: [50] }).toBe(true);
+      await new Promise((done) => setTimeout(done, 300));
+      const { address, word } = await look(false);
+      if (gone()) moved.push(name);
+      else {
+        expect(address, name).toBe("http://site.test/");
+        expect(word?.clicked, `${name}: a real click`).toBe(way !== "script");
+      }
+    }
+  }
+  return moved;
+}
+
+test("no frame inside a page can move the page, by script, by a real click or by a link", async () => {
+  test.setTimeout(120_000);
+  await start();
+  expect(await framesThatMovePage()).toEqual([]);
+  expect((await events()).filter((e) => e.kind === "moved")).toEqual([]);
+  await app?.close();
+  // The same with only the sandbox policy taken off the page: the attempts are real ones, and it is what stops them.
+  await start();
+  await (app as ElectronApplication).evaluate(({ session }, partition) => {
+    const { webRequest } = session.fromPartition(partition, { cache: false });
+    const listen = webRequest.onHeadersReceived.bind(webRequest) as (listener: unknown) => void;
+    type Reply = { responseHeaders?: Record<string, string[]> };
+    webRequest.onHeadersReceived = ((listener: (details: unknown, answer: (reply: Reply) => void) => void) =>
+      listen((details: unknown, answer: (reply: Reply) => void) =>
+        listener(details, (reply) => {
+          delete reply.responseHeaders?.["content-security-policy"];
+          answer(reply);
+        }),
+      )) as typeof webRequest.onHeadersReceived;
+  }, "persist:studio-browser");
+  // Chromium itself stops only another site's frame that acts with no click.
+  const stopped = ["other site, script", "made later, other site, script"];
+  const all = Object.keys(FRAMES).flatMap((kind) => WAYS.map((way) => `${kind}, ${way}`));
+  expect(await framesThatMovePage()).toEqual(all.filter((name) => !stopped.includes(name)));
+});
+
 test("sends no name, password or certificate, and no direct traffic around the proxy", async () => {
   const udp = createSocket("udp4");
   let packets = 0;
