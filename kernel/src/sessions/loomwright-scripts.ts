@@ -138,6 +138,8 @@ const LANE_FORWARDED_SUBCOMMANDS: readonly string[] = [
   "lane-park-notify", "lane-wait", "phase-check", "phase-launch", "phase-wait", "phase-answer", "fleet-closeout", "wave-plan",
 ];
 
+const CONFIG_INTEGRITY_DENIED: DeniedSubcommands = Object.freeze({ anyPosition: false, subcommands: Object.freeze(["approve", "review", "diff"]) });
+
 export const LOOMWRIGHT_DENIED_SUBCOMMANDS: Readonly<Record<string, DeniedSubcommands>> = Object.freeze({
   "automate-helpers.sh": Object.freeze({
     anyPosition: false,
@@ -156,6 +158,9 @@ export const LOOMWRIGHT_DENIED_SUBCOMMANDS: Readonly<Record<string, DeniedSubcom
   // session's: both the Supervisor driver and the finalize-gate marker writer read the flags at any position.
   "supervisor-next-step.sh": Object.freeze({ anyPosition: true, subcommands: Object.freeze(["--skip-children-check", "--skip-preflight-sync"]) }),
   "guard-finalize-publish.sh": Object.freeze({ anyPosition: true, subcommands: Object.freeze(["--skip-children-check"]) }),
+  // D225: `approve` records changed setup files as the owner's, and `review` and `diff` print their changed lines. Only
+  // the kernel calls them. `check` prints names alone and stays the run's own.
+  "config-integrity.sh": CONFIG_INTEGRITY_DENIED,
 });
 
 /**
@@ -254,6 +259,7 @@ export const COORDINATOR_DENIED_SUBCOMMANDS: Readonly<Record<string, DeniedSubco
   "run-lock.sh": LOOMWRIGHT_DENIED_SUBCOMMANDS["run-lock.sh"] as DeniedSubcommands,
   "supervisor-next-step.sh": LOOMWRIGHT_DENIED_SUBCOMMANDS["supervisor-next-step.sh"] as DeniedSubcommands,
   "guard-finalize-publish.sh": LOOMWRIGHT_DENIED_SUBCOMMANDS["guard-finalize-publish.sh"] as DeniedSubcommands,
+  "config-integrity.sh": CONFIG_INTEGRITY_DENIED,
 });
 
 /** The coordinator's check (`COORDINATOR_*`): a denied word, or an allow-only script asked for an unlisted subcommand, or unreadable words. Pure. */

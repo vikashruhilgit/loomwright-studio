@@ -22,7 +22,8 @@
 // settles approved kill cards) and app-watch (D112's `POST /app/heartbeat`
 // and its one due work, which notices an app that stopped answering) and
 // power (D222's `GET /power`, `PUT /power/alerts`, `PUT /power/keep-awake` and
-// its two due works, the warnings to plug in the Mac and keep awake),
+// its two due works, the warnings to plug in the Mac and keep awake) and
+// setup-review (D225's three `/loomwright/setup-review` routes, no due work),
 // so the contribution is its name, those routes, those subcommands and those
 // due works: no tools or handlers (the app's live feed
 // socket is
@@ -49,6 +50,7 @@ import { outputPart } from "./output.js";
 import { pausePart } from "./pause.js";
 import { powerPart } from "./power.js";
 import { requirementsPart } from "./requirements.js";
+import { setupReviewPart } from "./setup-review.js";
 import { threadsPart } from "./threads.js";
 import type { ConsolePart } from "./types.js";
 import { usagePart } from "./usage.js";
@@ -58,7 +60,7 @@ import { workspacesPart } from "./workspaces.js";
 export const CONSOLE_NAME = "console";
 
 /** Every part, in merge order: tools, routes, subcommands and due work keep this order. */
-export const CONSOLE_PARTS: readonly ConsolePart[] = Object.freeze([eventsPart, outputPart, controlPart, pausePart, threadsPart, workspacesPart, awayPart, loomwrightPart, usagePart, healthPart, diskPart, appWatchPart, requirementsPart, powerPart]);
+export const CONSOLE_PARTS: readonly ConsolePart[] = Object.freeze([eventsPart, outputPart, controlPart, pausePart, threadsPart, workspacesPart, awayPart, loomwrightPart, usagePart, healthPart, diskPart, appWatchPart, requirementsPart, powerPart, setupReviewPart]);
 
 /** The parts joined: tools, routes, subcommands and due work in part order, and the handlers. */
 export interface MergedConsoleParts {
