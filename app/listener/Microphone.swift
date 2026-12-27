@@ -20,14 +20,18 @@ func step(_ body: () throws -> Void) throws {
 }
 
 /// The ONE place that opens the microphone. Only `main.swift` makes one, only for a talk the owner started.
-/// Echo removal takes the Mac's own sounds out of what the microphone hears. Wright's voice plays through the same engine, so
-/// it goes where the Mac's sound goes, and echo removal knows what to take out.
+/// Echo removal takes what the Mac plays out of what the microphone hears, whoever plays it. Wright's voice has an engine of its
+/// own beside it: played through the one with echo removal, macOS treats it as the far end of a phone call and changes how it
+/// sounds. Both follow the Mac's sound output.
 final class Microphone: @unchecked Sendable {
   private let engine = AVAudioEngine(), voice: AVAudioSourceNode, lock = NSLock()
-  private var sink: AVAudioSinkNode?, watch: NSObjectProtocol?, tapped = false, open = false, real = false
+  /// Plays the voice. Without echo removal it is the same engine.
+  private var speaker: AVAudioEngine
+  private(set) var setup = Setup.plain, restarts = 0
+  private var sink: AVAudioSinkNode?, watches: [NSObjectProtocol] = [], tapped = false, open = false, real = false
   private let lost: () -> Void
 
-  private init(_ mouth: Mouth, lost: @escaping () -> Void) { voice = mouth.source(); self.lost = lost }
+  private init(_ mouth: Mouth, lost: @escaping () -> Void) { voice = mouth.source(); speaker = engine; self.lost = lost }
 
   static func open(_ listener: Listener, _ mouth: Mouth, lost: @escaping () -> Void) async -> Microphone? {
     await firstWorking { setup in
@@ -43,7 +47,9 @@ final class Microphone: @unchecked Sendable {
 
   private func start(_ setup: Setup, _ listener: Listener) throws {
     let input = engine.inputNode
+    self.setup = setup
     if setup != .plain {
+      speaker = AVAudioEngine()
       try step {
         try input.setVoiceProcessingEnabled(true)
         input.voiceProcessingOtherAudioDuckingConfiguration = .init(enableAdvancedDucking: false, duckingLevel: .min)
@@ -52,8 +58,8 @@ final class Microphone: @unchecked Sendable {
     let f = input.outputFormat(forBus: 0)
     guard f.sampleRate > 0, f.channelCount > 0, let mono = AVAudioFormat(standardFormatWithSampleRate: f.sampleRate, channels: 1) else { throw SetupFailure() }
     try step {
-      engine.attach(voice)
-      engine.connect(voice, to: engine.mainMixerNode, format: Mouth.format)
+      speaker.attach(voice)
+      speaker.connect(voice, to: speaker.mainMixerNode, format: Mouth.format)
       // With echo removal on, the microphone's and the speaker's formats must be the same, or it fails with -10875.
       if setup == .echoMatched { engine.connect(engine.mainMixerNode, to: engine.outputNode, format: f) }
       if setup == .echoMono { engine.connect(engine.mainMixerNode, to: engine.outputNode, format: mono) }
@@ -76,13 +82,23 @@ final class Microphone: @unchecked Sendable {
         tapped = true
       }
     }
-    try step { engine.prepare(); try engine.start() }
+    try startAll()
     open = true
-    // macOS stops the engine when a device or format changes; it can usually start again as it is.
-    watch = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [weak self] _ in
-      guard let self, self.open, !self.engine.isRunning else { return }
-      do { try step { try self.engine.start() } } catch { self.lost() }
+    // macOS stops an engine when a device or format changes; it can usually start again as it is.
+    watches = engines.map { e in
+      NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: e, queue: .main) { [weak self] _ in self?.changed() }
     }
+  }
+  private var engines: [AVAudioEngine] { speaker === engine ? [engine] : [engine, speaker] }
+  /// Echo removal first, so it is there when the voice begins.
+  private func startAll() throws {
+    try step { for e in self.engines { e.prepare(); try e.start() } }
+  }
+  /// Both start again when one stopped, so both are on the output the Mac uses now.
+  private func changed() {
+    guard open, engines.contains(where: { !$0.isRunning }) else { return }
+    restarts += 1
+    do { try step { self.engines.forEach { $0.stop() } }; try startAll() } catch { lost() }
   }
   private func got(_ data: UnsafePointer<Float>, _ n: Int, _ stride: Int, _ mono: AVAudioFormat, _ listener: Listener) {
     guard n > 0, let m = AVAudioPCMBuffer(pcmFormat: mono, frameCapacity: AVAudioFrameCount(n)), let d = m.floatChannelData?[0] else { return }
@@ -103,10 +119,10 @@ final class Microphone: @unchecked Sendable {
   }
   private func close() {
     open = false
-    if let watch { NotificationCenter.default.removeObserver(watch) }
+    watches.forEach(NotificationCenter.default.removeObserver)
     _ = catchReason {
       if self.tapped { self.engine.inputNode.removeTap(onBus: 0) }
-      self.engine.stop()
+      self.engines.forEach { $0.stop() }
     }
   }
 }
