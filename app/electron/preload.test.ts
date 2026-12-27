@@ -33,8 +33,15 @@ vi.mock("electron", () => ({
   },
 }));
 
+// The Mac's bridge, whatever computer runs this: it has every part. What Windows leaves out is its own test below.
 beforeAll(async () => {
-  await import("./preload");
+  const real = Object.getOwnPropertyDescriptor(process, "platform") as PropertyDescriptor;
+  Object.defineProperty(process, "platform", { ...real, value: "darwin" });
+  try {
+    await import("./preload");
+  } finally {
+    Object.defineProperty(process, "platform", real);
+  }
 });
 
 function bridge(): Record<string, unknown> {
@@ -61,7 +68,7 @@ describe("the preload bridge", () => {
   });
 
   it("gives the computer's name and nothing more", async () => {
-    expect(bridge()["platform"]).toBe(process.platform === "win32" ? "windows" : "mac");
+    expect(bridge()["platform"]).toBe("mac");
     const real = Object.getOwnPropertyDescriptor(process, "platform") as PropertyDescriptor;
     try {
       for (const [os, name] of [["win32", "windows"], ["linux", "mac"], ["darwin", "mac"]] as const) {
