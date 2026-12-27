@@ -550,6 +550,26 @@ describe("This app", () => {
     await waitFor(() => expect(screen.getByTestId(IDS.revealNote)).toBeTruthy());
   });
 
+  it("a theme pressed while the last one is still being saved is not lost: the last press is sent when that is done", async () => {
+    const answers: (() => void)[] = [];
+    const kernel = createKernel();
+    const now = await (kernel.fake.bridge.prefs as NonNullable<typeof kernel.fake.bridge.prefs>).get();
+    const set = vi.fn((patch: Partial<AppPreferences>) => new Promise<AppPreferences>((resolve) => answers.push(() => resolve({ ...now, ...patch }))));
+    kernel.fake.bridge.prefs = { ...(kernel.fake.bridge.prefs as object), set } as never;
+    await mount(kernel);
+    showPane("This Mac");
+    fireEvent.click(button(IDS.themeLight));
+    fireEvent.click(button(IDS.themeSystem));
+    fireEvent.click(button(IDS.themeDark));
+    expect(set.mock.calls).toEqual([[{ theme: "light" }]]);
+    await act(async () => answers[0]?.());
+    await waitFor(() => expect(set.mock.calls).toEqual([[{ theme: "light" }], [{ theme: "dark" }]]));
+    await act(async () => answers[1]?.());
+    await waitFor(() => expect(button(IDS.themeDark).getAttribute("aria-pressed")).toBe("true"));
+    expect(button(IDS.themeDark).getAttribute("aria-busy")).toBeNull();
+    expect(set).toHaveBeenCalledTimes(2);
+  });
+
   it("one change per control at a time: a second click while the first is in flight sends nothing", async () => {
     let release: (value: AppPreferences) => void = () => undefined;
     const held = new Promise<AppPreferences>((resolve) => {
