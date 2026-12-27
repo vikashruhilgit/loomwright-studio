@@ -270,7 +270,9 @@ input[type="range"],
   left: 50%;
   transform: translate(-50%, 0);
 }
-/* The first icon sits at the window's left edge: its words open rightwards, so a long tip is never cut off. */
+/* These sit near the window's left edge: their words open rightwards, so a long tip is never cut off. */
+.cup > .dock-btn:hover::after,
+.cup > .dock-btn:focus-visible::after,
 .dock-health:hover::after,
 .dock-health:focus-visible::after {
   left: 0;

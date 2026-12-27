@@ -5,9 +5,11 @@
 // The status is the live store's, read over a fake bridge in fake time, as the frame tests do.
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ApiResult, Approval, BudgetUsageResponse, StatusBody, UsageAlert, UsageAlertsResponse } from "../api/contract";
+import type { ApiResult, Approval, BudgetUsageResponse, KeepAwakeBody, KeepAwakeView, PowerResponse, StatusBody, UsageAlert, UsageAlertsResponse } from "../api/contract";
 import { menubarActions } from "../screens/menubar/MenubarHost";
 import { LIVE_THROTTLE_MS } from "../screens/budget/model";
+import { PowerSection } from "../screens/power/PowerSection";
+import { DOCK_POLL_MS } from "../screens/health/model";
 import { UnusualUse } from "../screens/budget/UnusualUse";
 import { fakeBridge, ok } from "../store/fake-bridge";
 import type { FakeBridge } from "../store/fake-bridge";
@@ -402,5 +404,176 @@ describe("the dock's usage numbers stay current with the window left open", () =
     await advance(60_000);
     expect(reads()).toBe(before + 2);
     expect(badge()).toBe("40");
+  });
+});
+
+describe("the dock's cup: keep this Mac awake (D222)", () => {
+  const OFF: KeepAwakeView = { choice: "off", on_battery: "pause", state: "off", holding: false, ends_at: null, offer: false };
+  const RUN_ON: KeepAwakeView = { ...OFF, choice: "run", state: "on", holding: true };
+
+  /** A kernel with keep awake, which writes the event the real one writes at each change (`keep-awake.ts`). */
+  function awakeKernel(first: KeepAwakeView = OFF) {
+    const fake = kernel();
+    const state = { keep: first as KeepAwakeView | undefined, refuse: false, eventId: 0, percent: 64 };
+    const event = (kind: string): void => {
+      state.eventId += 1;
+      fake.emit({ type: "event", id: state.eventId, at: new Date().toISOString(), kind, session_id: null, task_id: null, payload: {} });
+    };
+    fake.route("GET /health/summary", () => ok({ summary: { at: new Date().toISOString(), load1: 1, cpus: 12, swap_used_mb: 0, pressure: "normal", warnings: [] } }));
+    fake.route("GET /power", () =>
+      ok({
+        power: { read_at: "2026-10-22T09:30:00Z", power: { lid_closed: false, plugged_in: true, battery_percent: state.percent, minutes_left: null, charging: true }, run_working: true, warnings: [], sleep: null },
+        alerts: { state: "unset", low_percent: 20, alerts: "all" },
+        ...(state.keep === undefined ? {} : { keep_awake: state.keep }),
+      } satisfies PowerResponse),
+    );
+    fake.route("PUT /power/keep-awake", (req) => {
+      if (state.refuse) return { ok: false, status: 409, body: { error: "battery_low", message: "The battery is at 11%. Plug in the Mac first." } };
+      const { choice } = req.body as Extract<KeepAwakeBody, { choice: unknown }>;
+      state.keep = { ...OFF, choice, state: choice === "off" ? "off" : "on", holding: choice !== "off" };
+      event("keep_awake_set");
+      return ok({ keep_awake: state.keep });
+    });
+    return { fake, state, event, reads: () => fake.requestsTo("GET /power").length };
+  }
+  const cup = (): HTMLButtonElement => screen.getByTestId("keep-awake-cup") as HTMLButtonElement;
+  const choice = (name: string): HTMLElement => screen.getByRole("menuitemradio", { name });
+  const press = (key: string, init: KeyboardEventInit = {}): boolean => fireEvent.keyDown(document.activeElement as Element, { key, ...init });
+
+  it("says what it does now, and its menu marks and changes the one saved choice", async () => {
+    const { fake } = awakeKernel();
+    await renderDock(fake);
+    expect([cup().getAttribute("aria-label"), cup().dataset.tip, cup().dataset.look]).toEqual(["Keep awake · off", "Keep awake · off", "off"]);
+    fireEvent.click(cup());
+    await advance(0);
+    expect(screen.getAllByRole("menuitemradio").map((b) => b.getAttribute("aria-checked"))).toEqual(["false", "false", "false", "true"]);
+    expect(screen.getByTestId("keep-awake-menu").textContent).toContain("Closing the lid still puts it to sleep.");
+    expect(document.activeElement).toBe(choice("Off"));
+    fireEvent.click(choice("While a run is working"));
+    await advance(LIVE_THROTTLE_MS);
+    expect(fake.requestsTo("PUT /power/keep-awake").map((r) => r.req.body)).toEqual([{ choice: "run" }]);
+    expect(choice("While a run is working").getAttribute("aria-checked")).toBe("true");
+    expect([cup().getAttribute("aria-label"), cup().dataset.look]).toEqual(["Keeping this Mac awake · until the run ends", "on"]);
+  });
+
+  it("the keyboard: arrows, Home and End move, Escape and Shift+Tab go back to the cup, and no key reaches a page's shortcut", async () => {
+    await renderDock(awakeKernel().fake);
+    const page = vi.fn();
+    window.addEventListener("keydown", page);
+    try {
+      fireEvent.click(cup());
+      await advance(0);
+      for (const [key, name] of [["ArrowDown", "While a run is working"], ["ArrowUp", "Off"], ["ArrowUp", "Until I turn it off"], ["Home", "While a run is working"], ["End", "Off"]] as const) {
+        press(key);
+        expect(document.activeElement).toBe(choice(name));
+      }
+      press("a");
+      press("Escape");
+      expect(screen.queryByRole("menu")).toBeNull();
+      expect(document.activeElement).toBe(cup());
+      expect(page).not.toHaveBeenCalled();
+      fireEvent.click(cup());
+      press("k", { metaKey: true });
+      expect(page).toHaveBeenCalledTimes(1);
+      press("Tab", { shiftKey: true });
+      expect(document.activeElement).toBe(cup());
+      expect(cup().getAttribute("aria-expanded")).toBe("false");
+    } finally {
+      window.removeEventListener("keydown", page);
+    }
+  });
+
+  it("closes when focus or a click goes elsewhere", async () => {
+    await renderDock(awakeKernel().fake);
+    fireEvent.click(cup());
+    act(() => button("Settings").focus());
+    expect(screen.queryByRole("menu")).toBeNull();
+    fireEvent.click(cup());
+    expect(screen.queryByRole("menu")).not.toBeNull();
+    fireEvent.pointerDown(document.body);
+    expect(screen.queryByRole("menu")).toBeNull();
+  });
+
+  it("says why the kernel refused, until the menu is closed", async () => {
+    const { fake, state } = awakeKernel();
+    await renderDock(fake);
+    state.refuse = true;
+    fireEvent.click(cup());
+    fireEvent.click(choice("For 1 hour"));
+    await advance(0);
+    expect(screen.getByRole("alert").textContent).toContain("The battery is at 11%. Plug in the Mac first.");
+    expect(choice("Off").getAttribute("aria-checked")).toBe("true");
+    press("Escape");
+    fireEvent.click(cup());
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("the cup and Settings show each other's change within one feed event", async () => {
+    const { fake } = awakeKernel();
+    await renderDock(fake);
+    render(<PowerSection api={fake.bridge} offline={false} active />);
+    await advance(0);
+    const chip = (name: string): HTMLElement => screen.getByRole("button", { name });
+    fireEvent.click(chip("Until I turn it off"));
+    await advance(0);
+    expect(cup().dataset.tip).toBe("Keeping this Mac awake · until you turn it off");
+    await advance(LIVE_THROTTLE_MS);
+    fireEvent.click(cup());
+    fireEvent.click(choice("Off"));
+    await advance(0);
+    expect(chip("Off").getAttribute("aria-pressed")).toBe("true");
+    expect(cup().dataset.look).toBe("off");
+  });
+
+  it("with Off, it is read once and never again while nothing changes; with a choice, only along with the machine reading", async () => {
+    const { fake, state, event, reads } = awakeKernel();
+    await renderDock(fake);
+    expect(reads()).toBe(1);
+    await advance(10 * 60_000);
+    act(() => event("session_status"));
+    await advance(LIVE_THROTTLE_MS);
+    expect(reads()).toBe(1);
+    state.keep = RUN_ON;
+    act(() => event("keep_awake_held"));
+    await advance(0);
+    expect(reads()).toBe(2);
+    expect(cup().dataset.look).toBe("on");
+    // The charger comes out: no event says so, the next machine reading does.
+    state.keep = { ...RUN_ON, state: "paused", holding: false };
+    await advance(DOCK_POLL_MS);
+    expect(reads()).toBe(3);
+    expect(cup().dataset.look).toBe("paused");
+    for (let i = 0; i < 4; i += 1) await advance(DOCK_POLL_MS);
+    expect(reads()).toBe(7);
+  });
+
+  it("claims nothing while the kernel can't be reached, and closes its menu", async () => {
+    const { fake } = awakeKernel(RUN_ON);
+    render(<Dock api={fake.bridge} onGo={() => undefined} />);
+    expect(cup().disabled).toBe(true);
+    cleanup();
+    await renderDock(fake);
+    expect(cup().dataset.look).toBe("on");
+    fireEvent.click(cup());
+    fake.connectionAnswer = { state: "unreachable", reason: "daemon_not_running" };
+    act(() => fake.emit({ type: "closed", code: 1006, reason: "" }));
+    await advance(100);
+    expect([cup().disabled, cup().dataset.look, cup().getAttribute("aria-label")]).toEqual([true, undefined, "Keep awake · the kernel can't be reached"]);
+    expect(screen.queryByRole("menu")).toBeNull();
+  });
+
+  it("claims nothing on a kernel too old for it, and doesn't ask again", async () => {
+    const old = awakeKernel();
+    old.state.keep = undefined;
+    const older = kernel();
+    older.route("GET /health/summary", () => ok({ summary: { at: "x", load1: 1, cpus: 12, swap_used_mb: 0, pressure: "normal", warnings: [] } }));
+    older.route("GET /power", () => ({ ok: false, status: 404, body: { error: "not_found" } }));
+    for (const fake of [old.fake, older]) {
+      await renderDock(fake);
+      expect([cup().disabled, cup().dataset.tip]).toEqual([true, "Keep awake · needs a newer kernel"]);
+      for (let i = 0; i < 4; i += 1) await advance(DOCK_POLL_MS);
+      expect(fake.requestsTo("GET /power")).toHaveLength(1);
+      cleanup();
+    }
   });
 });

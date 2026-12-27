@@ -7,7 +7,7 @@ import { linkTarget } from "../menubar/links";
 import { PowerCard } from "./PowerCard";
 import { PowerSection } from "./PowerSection";
 import { PowerStrip } from "./PowerStrip";
-import { cardText, keepAwakeCaption, stripText } from "./model";
+import { cardText, choiceNote, cupText, keepAwakeCaption, stripText } from "./model";
 
 afterEach(cleanup);
 
@@ -248,6 +248,36 @@ describe("keep awake", () => {
     expect(say({ choice: "until", state: "on", holding: false })).toBe("Not on yet: macOS did not take the request. Studio tries again.");
     expect(say({ choice: "hour", state: "paused", ends_at: at }, BATTERY)).toBe("Paused until you plug in the Mac. It ends at 19:45.");
     expect(say({ choice: "run", state: "low" }, { ...BATTERY, battery_percent: 11 })).toBe("Stopped: the battery is at 11%. Plug in the Mac.");
+  });
+
+  it("the cup: five looks, each with its own words, and no claim of on while macOS has not taken the request", () => {
+    const at = new Date(2026, 11, 27, 19, 45).toISOString();
+    const say = (over: Partial<KeepAwakeView>, view: PowerView | null = viewOf({ power: CHARGER })): unknown[] => {
+      const t = cupText({ ...KEEP, holding: true, ...over }, view);
+      return [t.look, t.tip, t.heading, t.badge];
+    };
+    expect(say({})).toEqual(["off", "Keep awake · off", "Not keeping this Mac awake", null]);
+    expect(say({ choice: "run", state: "ready" }, viewOf({ run_working: false }))).toEqual(["ready", "Keep awake ready · no run is working", "Ready: no run is working", null]);
+    expect(say({ choice: "run", state: "ready" })).toEqual(["ready", "Keep awake ready · everything is stopped", "Ready: everything is stopped", null]);
+    expect(say({ choice: "run", state: "on" })).toEqual(["on", "Keeping this Mac awake · until the run ends", "Keeping this Mac awake until the run ends", null]);
+    expect(say({ choice: "hour", state: "on", ends_at: at })[1]).toBe("Keeping this Mac awake · until 19:45");
+    expect(say({ choice: "until", state: "on" })[1]).toBe("Keeping this Mac awake · until you turn it off");
+    expect(say({ choice: "until", state: "on", holding: false }).slice(0, 2)).toEqual(["ready", "Keep awake not on yet · macOS did not take the request, Studio tries again"]);
+    expect(say({ choice: "run", state: "paused" })).toEqual(["paused", "Keep awake paused · on battery, plug in to continue", "Paused: the charger is out", null]);
+    expect(say({ choice: "hour", state: "paused", ends_at: at })[1]).toBe("Keep awake paused · on battery, plug in to continue, ends at 19:45");
+    const low = viewOf({ power: { ...BATTERY, battery_percent: 11 } });
+    expect(say({ choice: "run", state: "low" }, low)).toEqual(["low", "Keep awake stopped · battery at 11%, plug in the Mac", "Stopped: the battery is at 11%", "11%"]);
+    expect(say({ choice: "run", state: "low" }, null)).toEqual(["low", "Keep awake stopped · battery low, plug in the Mac", "Stopped: the battery is low", null]);
+    expect([null, viewOf({}), viewOf({ run_working: false })].map((v) => choiceNote("run", v))).toEqual(["Starts and ends by itself.", "A run is working now. Ends by itself.", "No run is working now. Starts and ends by itself."]);
+  });
+
+  it("Settings says it is the same switch as the cup, only when there is one", async () => {
+    render(<PowerSection api={keepBridge(KEEP).api} offline={false} active />);
+    expect(await screen.findByText("The same switch as the cup in the bottom bar")).toBeTruthy();
+    cleanup();
+    render(<PowerSection api={bridge(viewOf({ power: CHARGER })).api} offline={false} active />);
+    await screen.findByTestId("settings-power-caption");
+    expect(screen.queryByText("The same switch as the cup in the bottom bar")).toBeNull();
   });
 
   it("the strip offers it once, and either answer closes the offer", async () => {

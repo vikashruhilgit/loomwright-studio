@@ -31,12 +31,14 @@
 //                                   paused run and no unreadable workspace, as the kernel with no paused run answers
 //   GET /health/summary (declared)  the Dock's System health button reads it while the kernel is live (D70); no fixture
 //                                   serves it: a quiet machine with no warnings, numbers not reported
+//   GET /power          (declared)  the bottom bar's cup reads it once the kernel is live (D222); no fixture serves it: no
+//                                   reading of the Mac's power, and keep awake off
 //   GET /events/tail    (declared)  the app reads it once on a cold start, then subscribes the feed after the last id.
 //                                   No fixture keeps a history for these screens: an empty tail, as a kernel with no events answers
 //
 // Every other key has exactly one fixture that serves it. The unreachable state is the shell's: `GET /status`
 // answers 503, as `tasks.spec.ts` AC7 forces it.
-import type { DraftsResponse, EventsResponse, HealthSummaryResponse, PausedRunsResponse, RouteKey } from "../../src/api/contract";
+import type { DraftsResponse, EventsResponse, HealthSummaryResponse, PausedRunsResponse, PowerResponse, RouteKey } from "../../src/api/contract";
 import type { FixtureKernel, FixtureRoute } from "../fixture-kernel";
 import { budgetFixture } from "./budget";
 import type { BudgetFixture, BudgetFixtureOptions } from "./budget";
@@ -68,6 +70,7 @@ export const PHASE_7_EXIT_ROUTE_KEYS = [
   // The newest events, read once before the feed subscribes (a cold start).
   "GET /events/tail",
   "GET /health/summary",
+  "GET /power",
   // Settings, and the data directory Memory prints; each crew member's detail for Settings → Threads (phase 8 item 17c);
   // the saved workspaces Settings → Workspaces lists (phase 8 item 18c); the away setting Settings → Away reads (D51).
   "GET /settings",
@@ -215,6 +218,7 @@ export function phase7ExitFixture(init: Phase7ExitInit = {}): Phase7ExitFixture 
     "GET /drafts": () => ({ status: 200, body: { drafts: [] } satisfies DraftsResponse }),
     "GET /events/tail": () => ({ status: 200, body: { events: [] } satisfies EventsResponse }),
     "GET /health/summary": () => ({ status: 200, body: { summary: { at: "2026-12-10T00:00:00.000Z", load1: null, cpus: 8, swap_used_mb: null, pressure: null, warnings: [] } } satisfies HealthSummaryResponse }),
+    "GET /power": () => ({ status: 200, body: { power: null, alerts: { state: "unset", low_percent: 20, alerts: "all" }, keep_awake: { choice: "off", on_battery: "pause", state: "off", holding: false, ends_at: null, offer: false } } satisfies PowerResponse }),
     "GET /settings": g("GET /settings"),
     // Settings › AI providers looks at this Mac and at the two sign-ins when it opens (D201).
     "GET /detect": g("GET /detect"),
