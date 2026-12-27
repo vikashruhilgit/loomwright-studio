@@ -1,15 +1,20 @@
-// D222, part 4: Settings, This Mac, Power: when Studio alerts the owner to the battery. A choice saves at once, the
+// D222, parts 4 and 5: Settings, This Mac, Power: keep awake (`KeepAwakeRows.tsx`), and when Studio alerts the owner to
+// the battery. A choice saves at once, the
 // percent when the field is left or Enter is pressed. The strip in the app shows whatever is chosen here.
 import { useLayoutEffect, useRef, useState } from "react";
 import type { PowerAlertChoice, PowerAlertsSetting, StudioBridge } from "../../api/contract";
 import { SelectField, TextField } from "../../components/Input/Input";
 import { replyProblem } from "../loomwright/cockpit-api";
+import { KeepAwakeRows } from "./KeepAwakeRows";
 import { ALERT_CHOICES, LOW_PERCENT_MAX, LOW_PERCENT_MIN, alertsCaption, hasNoBattery } from "./model";
+import { useKeepAwake } from "./useKeepAwake";
 import { setPowerAlerts, usePower } from "./usePower";
 import "./power.css";
 
 export function PowerSection({ api, offline, active }: { readonly api: StudioBridge; readonly offline: boolean; readonly active: boolean }) {
-  const { read, reload } = usePower(api, active);
+  const polled = usePower(api, active);
+  const { read, reload } = polled;
+  const keepAwake = useKeepAwake(api, polled);
   const [typed, setTyped] = useState<string | null>(null);
   const [saved, setSaved] = useState<PowerAlertsSetting | null>(null);
   const [busy, setBusy] = useState(false);
@@ -56,6 +61,7 @@ export function PowerSection({ api, offline, active }: { readonly api: StudioBri
         </h2>
       </div>
       <ul className="settings-box" aria-label="Power">
+        <KeepAwakeRows control={keepAwake} view={view} offline={offline} />
         <li className="power-alerts">
           <span className="settings-ttext">
             <b>Battery alerts</b>

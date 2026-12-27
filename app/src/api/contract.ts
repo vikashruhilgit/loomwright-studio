@@ -109,6 +109,7 @@ export type RouteOrigin =
   | "d193"
   | "d217"
   | "d222"
+  | "d227"
   | "d195"
   | "d201";
 
@@ -374,6 +375,7 @@ export const CONTRACT_ROUTES = Object.freeze([
   { method: "POST", path: "/loomwright/workspaces/:id/ai-routing/grants", origin: "d148" },
   { method: "GET", path: "/health", origin: "d70" },
   { method: "GET", path: "/health/summary", origin: "d70" },
+  { method: "GET", path: "/health/groups", origin: "d227" },
   { method: "POST", path: "/health/kill", origin: "d70" },
   { method: "GET", path: "/health/storage", origin: "d70" },
   { method: "POST", path: "/health/hold", origin: "d70" },
@@ -383,6 +385,7 @@ export const CONTRACT_ROUTES = Object.freeze([
   { method: "POST", path: "/app/heartbeat", origin: "d112" },
   { method: "GET", path: "/power", origin: "d222" },
   { method: "PUT", path: "/power/alerts", origin: "d222" },
+  { method: "PUT", path: "/power/keep-awake", origin: "d222" },
   { method: "GET", path: "/gateway", origin: "d77" },
   { method: "POST", path: "/gateway/remote", origin: "d77" },
   { method: "GET", path: "/gateway/telegram", origin: "d77" },
@@ -2898,6 +2901,7 @@ export interface ContractRouteMap {
   "POST /loomwright/plugin-update/hold/stop": Route<NoQuery, PluginUpdateHoldStopBody, PluginUpdateResponse>;
   "GET /health": Route<NoQuery, undefined, HealthResponse>;
   "GET /health/summary": Route<NoQuery, undefined, HealthSummaryResponse>;
+  "GET /health/groups": Route<NoQuery, undefined, HealthGroupsResponse>;
   "POST /health/kill": Route<NoQuery, HealthKillBody, HealthKillResponse>;
   "GET /health/storage": Route<{ readonly fresh?: "1" }, undefined, HealthStorageResponse>;
   "POST /health/hold": Route<NoQuery, HealthHoldBody, HealthHoldResponse>;
@@ -2906,6 +2910,7 @@ export interface ContractRouteMap {
   "POST /health/disk/clean": Route<NoQuery, DiskCleanBody, DiskCleanResponse>;
   "GET /power": Route<NoQuery, undefined, PowerResponse>;
   "PUT /power/alerts": Route<NoQuery, PowerAlertsBody, PowerAlertsResponse>;
+  "PUT /power/keep-awake": Route<NoQuery, KeepAwakeBody, KeepAwakeResponse>;
   "POST /app/heartbeat": Route<NoQuery, AppHeartbeatBody, AppHeartbeatResponse>;
   "GET /standing-answers": Route<StandingAnswersQuery, undefined, StandingAnswersResponse>;
   "POST /standing-answers/:id/revoke": Route<NoQuery, undefined, StandingAnswerResponse>;
@@ -3779,6 +3784,58 @@ export interface HealthResponse {
   readonly freshness?: HealthFreshness;
   readonly kills?: readonly HealthKillRecord[];
   readonly holds?: readonly HealthHoldRun[];
+}
+
+/** What started a group (D227): proven from what started what, else `ended` or `unknown`, never guessed. */
+export type HealthGroupStarter =
+  | { readonly kind: "studio_session"; readonly session_id: number; readonly agent: string | null }
+  /** `title` is null when Claude Code's own session file gave none: then the folder names it. */
+  | { readonly kind: "claude_session"; readonly pid: number; readonly title: string | null; readonly folder: string | null; readonly lane: { readonly run_id: string; readonly lane: string } | null }
+  | { readonly kind: "studio" }
+  | { readonly kind: "app"; readonly name: string }
+  | { readonly kind: "ended" }
+  | { readonly kind: "unknown" };
+
+export interface HealthGroupMember {
+  readonly pid: number;
+  readonly started_at: IsoTime;
+  /** Its app's, program's or script's file name; never another argument. */
+  readonly name: string;
+  readonly cpu_pct: number;
+  readonly memory_mb: number;
+}
+
+export interface HealthGroup {
+  /** The same group keeps its key from one reading to the next. */
+  readonly key: string;
+  readonly kind: "tests" | "session" | "studio" | "app" | "program";
+  readonly name: string;
+  /** How many test runs (`kind: "tests"`), else null. */
+  readonly runs: number | null;
+  readonly count: number;
+  readonly cpu_pct: number;
+  readonly memory_mb: number;
+  /** `resident`: from `ps`, which misses compressed memory; `mixed`: some of each. */
+  readonly memory_from: "system" | "resident" | "mixed";
+  readonly age_s: number;
+  readonly started_by: HealthGroupStarter;
+  /** Empty when not looked up or not known. */
+  readonly folders: readonly string[];
+  /** The heaviest by CPU; `count` is all of them. */
+  readonly processes: readonly HealthGroupMember[];
+}
+
+/** `GET /health/groups` (D227): the processes in groups. Its own read, taken only when asked. Mirrors `kernel/src/health/groups.ts`. */
+export interface HealthGroupsResponse {
+  readonly groups: {
+    readonly schema_version: 1;
+    readonly at: IsoTime;
+    readonly groups: readonly HealthGroup[];
+    readonly rest: { readonly count: number; readonly cpu_pct: number; readonly memory_mb: number };
+    /** Why there are no groups, or null. */
+    readonly note: string | null;
+  };
+  readonly freshness: HealthFreshness;
 }
 
 /** `POST /health/kill`: the owner's ask, with the identity `GET /health` gave. 403 from a session, 409 `gone`/`changed`/`not_offered` after the kernel's re-check. */
@@ -5197,6 +5254,8 @@ export interface StudioBridge {
   prefs?: AppPreferencesBridge;
   /** Wright's voice (D221), kept by the main process. It plays sound and never listens. Optional, as `prefs`. */
   voice?: VoiceBridge;
+  /** The microphone permission (D221). It asks macOS and opens System Settings; it never listens. Optional, as `prefs`. */
+  microphone?: MicrophoneBridge;
 }
 
 /**
@@ -5274,6 +5333,23 @@ export interface VoiceBridge {
   /** Speaks `VOICE_SAMPLE` in the chosen voice and answers when it has ended. */
   play(): Promise<VoicePlayed>;
   stop(): Promise<void>;
+  /** Opens the System Settings page where macOS downloads voices. `false` when it couldn't. */
+  more(): Promise<boolean>;
+}
+
+/**
+ * Whether Studio may use the microphone: `ask` (macOS was never asked), `allowed`, `refused`, `blocked` (the Mac's own
+ * settings, so nobody can be asked), `none` (no microphone found), `restart` (allowed after a refusal in this run, which
+ * Studio picks up when it starts again) or `unknown` (macOS couldn't be read).
+ */
+export type MicrophoneState = "ask" | "allowed" | "refused" | "blocked" | "none" | "restart" | "unknown";
+
+export interface MicrophoneBridge {
+  get(): Promise<MicrophoneState>;
+  /** Shows macOS's question if it was never answered; answers the state after it. */
+  ask(): Promise<MicrophoneState>;
+  /** Opens the microphone page of System Settings. `false` when it couldn't. */
+  openSettings(): Promise<boolean>;
 }
 
 /** D143: what kind of AI tool a detected CLI is: runs Studio's sessions, a Loomwright routed step, listed only, or a plain tool. */
@@ -5931,8 +6007,7 @@ export interface PowerWarning {
 export interface PowerView {
   readonly read_at: string;
   readonly power: PowerReading | null;
-  /** Null: not looked at (plugged in, and no sleep lately). */
-  readonly run_working: boolean | null;
+  readonly run_working: boolean;
   /** Most pressing first. */
   readonly warnings: readonly PowerWarning[];
   /** The last day's latest sleep, with the short wakes inside it. */
@@ -5948,10 +6023,37 @@ export interface PowerAlertsSetting {
   readonly alerts: PowerAlertChoice;
 }
 
-/** `GET /power`: null until the kernel's first reading. */
+/** The owner's one saved choice: never, while a run works, for an hour, or until turned off. */
+export type KeepAwakeChoice = "off" | "run" | "hour" | "until";
+/** On battery: pause until plugged in, or go on until the low mark. */
+export type OnBatteryChoice = "pause" | "low";
+
+/** D222: keep awake as the kernel has it (`kernel/src/health/keep-awake.ts`): every place that shows it reads this. */
+export interface KeepAwakeView {
+  readonly choice: KeepAwakeChoice;
+  readonly on_battery: OnBatteryChoice;
+  /** `ready`: chosen, but no run works. `paused`: on battery. `low`: stopped at the low mark until plugged in. */
+  readonly state: "off" | "ready" | "on" | "paused" | "low";
+  /** macOS keeps the Mac awake for Studio now. False while `on`: it could not be asked, and is asked again. */
+  readonly holding: boolean;
+  /** When `hour` ends. */
+  readonly ends_at: string | null;
+  /** Offer `run` now: the choice is off, and a run the owner was not asked about works. */
+  readonly offer: boolean;
+}
+
+/** `GET /power`: `power` is null until the kernel's first reading, `keep_awake` absent on a kernel without it. */
 export interface PowerResponse {
   readonly power: PowerView | null;
   readonly alerts: PowerAlertsSetting;
+  readonly keep_awake?: KeepAwakeView;
+}
+
+/** `PUT /power/keep-awake`: one change. Owner only; 409 `kill_switch` or `battery_low` when a timed choice can't start. */
+export type KeepAwakeBody = { readonly choice: KeepAwakeChoice } | { readonly on_battery: OnBatteryChoice } | { readonly offer: "declined" };
+
+export interface KeepAwakeResponse {
+  readonly keep_awake: KeepAwakeView;
 }
 
 /** `PUT /power/alerts`: low at 5 to 50 percent and a choice, or `{alerts: null}` for the default. Owner only. */

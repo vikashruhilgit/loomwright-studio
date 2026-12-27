@@ -1,6 +1,6 @@
 // System health (D70), opened from the Dock's health glyph: the machine (the CPU in plain words, memory pressure, RAM and
 // swap, disk free per volume), Loomwright's own lane-admission state, what Pause all and a Loomwright hold each
-// pause, and the heaviest processes, each with its owner.
+// pause, and what is using the Mac: one line for each group of processes (D227, `./Groups.tsx`).
 //
 // The page reads; its actions live in `./HealthActions.tsx`, each asking the kernel, never acting itself. `GET /health` is read on mount and every `PAGE_POLL_MS`, one read at a time; the last good reading stays on
 // screen through a failed read, marked with what failed, and is stamped with its age while the kernel takes a newer one. No threshold ships (invariant 1): the CPU dial's zones are the core count and Loomwright's own limits (D227). A
@@ -8,21 +8,21 @@
 // chain) is labelled so with the kernel's reason; everything else is report-only. Every string from the kernel is a
 // React text child, never markup.
 import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from "react";
-import type { ApiResult, HealthFreshness, HealthHoldRun, HealthKillRecord, HealthProcess, HealthReading, HealthResponse, StudioBridge } from "../../api/contract";
+import type { ApiResult, HealthFreshness, HealthHoldRun, HealthKillRecord, HealthReading, HealthResponse, StudioBridge } from "../../api/contract";
 import { DISK_HASH, DISK_TEST_IDS } from "./disk-model";
-import { HoldControls, KillControl, Optimise, RecentKills } from "./HealthActions";
+import { About } from "./About";
+import { Groups } from "./Groups";
+import { HoldControls, Optimise, RecentKills } from "./HealthActions";
 import { Gauge } from "./Gauge";
 import { cpuGauge, memoryGauge, oldAge } from "./gauge-model";
 import { Badge } from "../../components/Badge/Badge";
 import { Button } from "../../components/Button/Button";
-import { ClippedValue } from "../../components/CopyValue/CopyValue";
 import { Icon } from "../../components/icons";
 import { formatHomePath } from "../../shell/home-path";
 import { useHomeDir } from "../../shell/useHomeDir";
 import {
   HEALTH_TEST_IDS as IDS,
   HONEST_LIMITS,
-  PROCESSES_ABOUT,
   PAGE_POLL_MS,
   PAUSE_ALL_TEXT,
   admissionText,
@@ -31,14 +31,10 @@ import {
   diskGroupLine,
   diskGroups,
   diskWarningText,
-  formatAge,
   freshnessText,
   formatMb,
   holdText,
   memoryView,
-  ownerBadge,
-  ownerText,
-  processName,
   sourceText,
   swapView,
 } from "./model";
@@ -366,109 +362,6 @@ function PauseAndHold({ api, reading, holds, home, onDone }: { readonly api: Stu
   );
 }
 
-/** One process: its short name and PID, one owner badge, and its numbers; the full command, folder, owner and the
- *  kernel's reason sit behind the row's disclosure. Kill… stays on the row for a leftover. */
-function ProcessRow({ api, p, home, onAsked }: { readonly api: StudioBridge; readonly p: HealthProcess; readonly home: string | undefined; readonly onAsked: () => void }) {
-  const [open, setOpen] = useKept(`health:process:${p.pid}`, false);
-  const detailsId = useId();
-  const name = processName(p.command);
-  return (
-    <>
-      <tr className="health-row" data-testid={IDS.processRow} data-pid={p.pid} data-owner={p.owner.kind} data-leftover={p.kill.offered ? "yes" : "no"} data-open={open ? "yes" : "no"}>
-        <td className="health-proc">
-          <button type="button" className="health-proc-toggle" aria-expanded={open} aria-controls={detailsId} title={p.command} onClick={() => setOpen((o) => !o)} data-testid={IDS.processToggle}>
-            <Icon name="back" className="health-glyph health-proc-chevron" />
-            <span className="health-proc-name">{name}</span>
-          </button>
-          <span className="health-proc-pid">{p.pid}</span>
-        </td>
-        <td className="health-owner-cell">
-          <span className="health-owner" title={ownerText(p.owner)}>
-            {ownerBadge(p.owner)}
-          </span>
-          {p.kill.offered ? <Badge tone="neutral">leftover</Badge> : null}
-        </td>
-        <td className="health-num">{`${p.cpu_pct.toFixed(1)}%`}</td>
-        <td className="health-num">{formatMb(p.rss_mb)}</td>
-        <td className="health-num health-age">{formatAge(p.age_s)}</td>
-        <td className="health-act">{p.kill.offered ? <KillControl api={api} p={p} onAsked={onAsked} /> : null}</td>
-      </tr>
-      <tr className="health-row-details" id={detailsId} hidden={!open}>
-        <td colSpan={6}>
-          <dl className="health-facts health-facts-compact">
-            <dt>Command</dt>
-            <dd>
-              <ClippedValue value={p.command} what="command" mono testId={IDS.processCommand} />
-            </dd>
-            <dt>PID</dt>
-            <dd>
-              <ClippedValue value={String(p.pid)} what="PID" mono />
-            </dd>
-            {p.cwd === null ? null : (
-              <>
-                <dt>Folder</dt>
-                <dd>
-                  <ClippedValue value={p.cwd} display={formatHomePath(p.cwd, home)} what="folder" mono />
-                </dd>
-              </>
-            )}
-            <dt>Owner</dt>
-            <dd className="health-text">{ownerText(p.owner)}</dd>
-            <dt>{p.kill.offered ? "Why Kill… is offered" : "What to do"}</dt>
-            <dd className="health-text" data-testid={IDS.processWhy}>
-              {p.kill.why}
-            </dd>
-          </dl>
-        </td>
-      </tr>
-    </>
-  );
-}
-
-function About({ label, children, testId }: { readonly label: string; readonly children: string; readonly testId?: string }) {
-  return (
-    <details className="health-about" data-testid={testId}>
-      <summary>{label}</summary>
-      <p className="health-text">{children}</p>
-    </details>
-  );
-}
-
-function Processes({ api, reading, home, onAsked }: { readonly api: StudioBridge; readonly reading: HealthReading; readonly home: string | undefined; readonly onAsked: () => void }) {
-  return (
-    <section className="health-section" aria-label="Processes" data-testid={IDS.processes}>
-      <div className="health-section-head">
-        <h2 className="health-heading">Heaviest processes</h2>
-        <About label="About this list" testId={IDS.processesAbout}>
-          {PROCESSES_ABOUT}
-        </About>
-      </div>
-      {reading.processes_note === null ? null : <p className="health-detail">{reading.processes_note}</p>}
-      {reading.processes.length === 0 ? null : (
-        <table className="health-table">
-          <thead>
-            <tr>
-              <th scope="col">Process</th>
-              <th scope="col">Owner</th>
-              <th scope="col" className="health-th-num">CPU</th>
-              <th scope="col" className="health-th-num">Memory</th>
-              <th scope="col" className="health-th-num">Age</th>
-              <th scope="col">
-                <span className="health-sr-only">Action</span>
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            {reading.processes.map((p) => (
-              <ProcessRow key={`${p.pid}-${p.started_at}`} api={api} p={p} home={home} onAsked={onAsked} />
-            ))}
-          </tbody>
-        </table>
-      )}
-    </section>
-  );
-}
-
 const TIME = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
 
 export interface HealthScreenProps {
@@ -479,6 +372,11 @@ export interface HealthScreenProps {
 export function HealthScreen({ api, pollMs }: HealthScreenProps) {
   const { reading, freshness, kills, holds, problem, busy, readAt, refetch } = useHealthRead(api, pollMs);
   const home = useHomeDir(api);
+  const [refreshed, setRefreshed] = useState(0);
+  const refresh = (): void => {
+    refetch();
+    setRefreshed((n) => n + 1);
+  };
   return (
     <div className="health" data-testid={IDS.screen}>
       <div className="health-tbar">
@@ -486,7 +384,7 @@ export function HealthScreen({ api, pollMs }: HealthScreenProps) {
           {reading === undefined ? "" : `${sourceText(reading)} ${freshnessText(freshness, TIME.format(new Date(reading.at)))}`}
         </p>
         <span className="health-spacer" />
-        <Button size="row" variant="secondary" loading={busy} onClick={refetch} data-testid={IDS.refresh}>
+        <Button size="row" variant="secondary" loading={busy} onClick={refresh} data-testid={IDS.refresh}>
           Refresh
         </Button>
       </div>
@@ -496,8 +394,8 @@ export function HealthScreen({ api, pollMs }: HealthScreenProps) {
       {reading === undefined ? null : (
         <div className="health-body">
           <Machine api={api} reading={reading} home={home} old={oldAge(freshness, problem !== undefined, problem === undefined ? 0 : (Date.now() - readAt) / 1000)} />
+          <Groups api={api} reading={reading} home={home} onAsked={refetch} refreshed={refreshed} />
           <PauseAndHold api={api} reading={reading} holds={holds} home={home} onDone={refetch} />
-          <Processes api={api} reading={reading} home={home} onAsked={refetch} />
           <RecentKills kills={kills} />
           <Optimise api={api} reading={reading} home={home} />
           <About label="About these numbers">{HONEST_LIMITS}</About>

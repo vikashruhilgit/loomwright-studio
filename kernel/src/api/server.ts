@@ -43,6 +43,7 @@ import { isWrightAccessWrite } from "../brain/access.js";
 import { isDiskActionWrite } from "../console/disk.js";
 import { isRequirementWrite } from "../console/requirements.js";
 import { isHealthActionWrite } from "../console/health.js";
+import { isKeepAwakeWrite } from "../health/keep-awake.js";
 import { isPowerAlertsWrite } from "../health/power-alerts.js";
 import { isMergeOverlapPolicyWrite } from "../loomwright/merge-overlap.js";
 import { isWaveModeWrite } from "../loomwright/wave-mode.js";
@@ -829,6 +830,12 @@ export async function startApiServer(options: ApiServerOptions, deps: ApiServerD
       // D222: when the owner hears of the battery is theirs to set.
       req.resume();
       send(res, 403, { error: "session_refused", message: "the battery alerts are the owner's setting: a session can't change them" });
+      return;
+    }
+    if (isKeepAwakeWrite(req.method, path) && seenClientOf(req.headers) === "session") {
+      // D222: only the owner keeps the Mac awake.
+      req.resume();
+      send(res, 403, { error: "session_refused", message: "keep awake is the owner's choice: a session can't change it" });
       return;
     }
     if (isWakeStopWrite(req.method, path) && seenClientOf(req.headers) === "session") {

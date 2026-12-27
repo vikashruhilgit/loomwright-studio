@@ -19,6 +19,14 @@ export const CHANNELS = Object.freeze({
   voicePlay: "studio:voice:play",
   /** Renderer -> main: end the sample. Carries no argument. */
   voiceStop: "studio:voice:stop",
+  /** Renderer -> main: open the System Settings page where macOS downloads voices. Carries no argument. */
+  voiceMore: "studio:voice:more",
+  /** Renderer -> main: what macOS says about the microphone (`microphone.ts`). Reads only; carries no argument. */
+  microphoneGet: "studio:microphone:get",
+  /** Renderer -> main: show macOS's microphone question, if it was never answered. Carries no argument. */
+  microphoneAsk: "studio:microphone:ask",
+  /** Renderer -> main: open the microphone page of System Settings. Carries no argument. */
+  microphoneSettings: "studio:microphone:settings",
   /** Renderer -> main: open the main process's own resolved data dir in Finder. Carries no argument. */
   revealDataDir: "studio:reveal-data-dir",
   /** Renderer -> main: reveal the kernel service's own log in Finder. Carries no argument. */
@@ -48,6 +56,10 @@ export const INVOKE_CHANNELS: readonly string[] = [
   CHANNELS.voiceSet,
   CHANNELS.voicePlay,
   CHANNELS.voiceStop,
+  CHANNELS.voiceMore,
+  CHANNELS.microphoneGet,
+  CHANNELS.microphoneAsk,
+  CHANNELS.microphoneSettings,
   CHANNELS.revealDataDir,
   CHANNELS.revealKernelLog,
   CHANNELS.homeDir,

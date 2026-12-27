@@ -1,25 +1,26 @@
 // Copy and paste in the built app against the fixture kernel:
 //  - the selection guard: on every main screen, no visible body text is unselectable outside a real control or a
 //    decorative gutter (the body once carried `user-select: none`, so almost nothing could be copied);
-//  - the native right-click menu (`electron/context-menu.ts`): select a process's command in System health,
-//    right-click → Copy, then right-click the palette's field → Paste, and the field holds the full command; and
+//  - the native right-click menu (`electron/context-menu.ts`): select a storage folder's path in System health,
+//    right-click → Copy, then right-click the palette's field → Paste, and the field holds the full path; and
 //    right-click a web link → Copy Link Address puts its address on the clipboard through the real main process;
 //  - the app menu's Edit menu carries the copy and paste roles (⌘C, ⌘V, ⌘X, ⌘A, ⌘Z).
 // The menus are built by the real main process; only `Menu.prototype.popup` is replaced, so the spec reads the menu
 // it would show and clicks its items instead of opening a native menu over a hidden window. The owner's clipboard is
-// saved first and put back after. Writes light and dark screenshots of System health's process table to the test's
+// saved first and put back after. Writes light and dark screenshots of System health's storage table to the test's
 // output dir, or to `SELECTION_SHOTS=<dir>`. Run `npm run build` first.
 import { mkdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 import type { ElectronApplication, Page, TestInfo } from "@playwright/test";
-import type { HealthProcess, HealthReading, HealthSummaryResponse } from "../src/api/contract";
+import type { HealthProcess, HealthReading, HealthStorageResponse, HealthSummaryResponse } from "../src/api/contract";
 import { launchApp } from "./electron-harness";
 import { cannedStatus, startFixtureKernel } from "./fixture-kernel";
 import type { FixtureKernel } from "./fixture-kernel";
 
 const CHECKOUT = "/Users/owner/code/studio";
-const COMMAND = `/usr/local/bin/node ${CHECKOUT}/node_modules/vitest/dist/workers/forks.js --pool forks --reporter verbose --run src electron scripts --no-file-parallelism`;
+/** A path longer than its cell, so what shows is cut and what is copied must not be. */
+const FOLDER = `${CHECKOUT}/.claude/worktrees/a-worktree-with-a-long-name-that-does-not-fit-the-cell/node_modules/.cache/vitest/results`;
 
 let app: ElectronApplication | undefined;
 let fixture: FixtureKernel | undefined;
@@ -45,7 +46,7 @@ const proc = (over: Partial<HealthProcess>): HealthProcess => ({
   age_s: 75_600,
   cpu_pct: 98.4,
   rss_mb: 512,
-  command: COMMAND,
+  command: "node server.js",
   cmd_hash: "0123456789abcdef",
   cwd: `${CHECKOUT}/.claude/worktrees/lane-inbox-e26c25`,
   owner: { kind: "checkout", checkout: CHECKOUT, worktree: `${CHECKOUT}/.claude/worktrees/lane-inbox-e26c25` },
@@ -71,6 +72,12 @@ const READING: HealthReading = {
 };
 
 const SUMMARY: HealthSummaryResponse = { summary: { at: READING.at, load1: 4.1, cpus: 12, swap_used_mb: 0, pressure: "normal", warnings: [] } };
+const STORAGE: HealthStorageResponse = {
+  storage: { at: READING.at, total_mb: 18_470, rows: [
+    { id: "worktrees", what: "Claude Code worktrees of studio", path: FOLDER, size_mb: 18_432, action: "report", why: "Claude Code's, not Studio's.", workspace_id: 1 },
+    { id: "plugin", what: "Loomwright 18.13.1 in Claude Code's plugin cache", path: "/Users/owner/.claude/plugins/cache/loomwright", size_mb: 38, action: "report", why: "The active install: never removable.", workspace_id: null },
+  ] },
+};
 const ok = (body: unknown) => ({ status: 200, body });
 
 async function open(): Promise<Page> {
@@ -79,6 +86,7 @@ async function open(): Promise<Page> {
       "GET /status": ok(cannedStatus()),
       "GET /health": ok({ health: READING }),
       "GET /health/summary": ok(SUMMARY),
+      "GET /health/storage": ok(STORAGE),
     } as never,
   });
   app = await launchApp(fixture.env);
@@ -218,7 +226,7 @@ async function screenshots(page: Page, testInfo: TestInfo): Promise<void> {
   }
 }
 
-test("right-click → Copy on a process's full command copies it; right-click → Paste puts it in a field; the Copy control copies the full value", async ({}, testInfo) => {
+test("right-click → Copy on a folder's full path copies it; right-click → Paste puts it in a field; the Copy control copies the full value", async ({}, testInfo) => {
   const page = await open();
   await captureMenus(app as ElectronApplication);
   const electronApp = app as ElectronApplication;
@@ -231,46 +239,43 @@ test("right-click → Copy on a process's full command copies it; right-click �
   expect(editRoles).toEqual(expect.arrayContaining(["undo", "redo", "cut", "copy", "paste", "selectall"]));
 
   await page.getByRole("button", { name: "System health" }).click();
-  // A process row leads with its short name, the full command on hover; its details show the whole command.
-  const row = page.getByTestId("health-process").first();
-  await expect(row.getByTestId("health-process-toggle")).toHaveAttribute("title", COMMAND);
-  await row.getByTestId("health-process-toggle").click();
-  const command = page.getByTestId("health-process-command-text").first();
-  await expect(command).toBeVisible();
-  await expect(command).toHaveAttribute("title", COMMAND);
+  await page.getByTestId("health-measure").click();
+  const row = page.getByTestId("health-storage-row").first();
+  const folder = row.getByTitle(FOLDER);
+  await expect(folder).toBeVisible();
+  expect(await folder.evaluate((e) => e.scrollWidth > e.clientWidth), "the path is cut on screen").toBe(true);
 
-  // Select the whole command as the owner would (a triple-click), then right-click it.
-  await command.click({ clickCount: 3 });
-  expect((await page.evaluate(() => window.getSelection()?.toString() ?? "")).trim()).toBe(COMMAND);
-  await command.click({ button: "right" });
+  // Select the whole path as the owner would (a triple-click), then right-click it.
+  await folder.click({ clickCount: 3 });
+  expect((await page.evaluate(() => window.getSelection()?.toString() ?? "")).trim()).toBe(FOLDER);
+  await folder.click({ button: "right" });
   expect(await lastMenu(electronApp, 1)).toEqual(["copy:on", "-", "selectAll:on"]);
   await electronApp.evaluate(({ clipboard }) => clipboard.writeText(""));
   await clickItem(electronApp, "copy");
-  await expect.poll(() => electronApp.evaluate(async ({ clipboard }) => (await clipboard.readText()).trim())).toBe(COMMAND);
+  await expect.poll(() => electronApp.evaluate(async ({ clipboard }) => (await clipboard.readText()).trim())).toBe(FOLDER);
 
   // Right-click → Paste into a field: the command palette's.
   await page.keyboard.press("Meta+k");
   const field = page.getByTestId("command-palette").locator("input");
   await expect(field).toBeVisible();
   await field.click({ button: "right" });
-  // An empty field: only Paste is on (the clipboard holds the command; there is nothing to cut, copy or select).
+  // An empty field: only Paste is on (the clipboard holds the path; there is nothing to cut, copy or select).
   expect(await lastMenu(electronApp, 2)).toEqual(["undo:off", "redo:off", "-", "cut:off", "copy:off", "paste:on", "-", "selectAll:off"]);
   await clickItem(electronApp, "paste");
-  await expect(field).toHaveValue(COMMAND);
+  await expect(field).toHaveValue(FOLDER);
   // The first Esc clears the palette's query, the second closes it.
   await page.keyboard.press("Escape");
   await page.keyboard.press("Escape");
   await expect(page.getByTestId("command-palette")).toHaveCount(0);
 
-  // The Copy control beside the command copies the full command, not its visible part.
+  // The Copy control beside the path copies the full path, not its visible part.
   await electronApp.evaluate(({ clipboard }) => clipboard.writeText(""));
-  const commandFact = page.getByTestId("health-process-command").first();
-  await commandFact.hover();
-  const copy = commandFact.getByRole("button", { name: "Copy command" });
+  await row.hover();
+  const copy = row.getByRole("button", { name: "Copy path" });
   await expect(copy).toBeVisible();
   await copy.click();
-  await expect(commandFact.getByRole("button", { name: "Copied" })).toBeVisible();
-  await expect.poll(() => electronApp.evaluate(async ({ clipboard }) => clipboard.readText())).toBe(COMMAND);
+  await expect(row.getByRole("button", { name: "Copied" })).toBeVisible();
+  await expect.poll(() => electronApp.evaluate(async ({ clipboard }) => clipboard.readText())).toBe(FOLDER);
 
   // Right-click a web link → Copy Link Address: the item runs main.ts's own `copyLink`, which awaits the clipboard.
   const LINK = "https://github.com/vikashruhilgit/loomwright-studio/pull/1";

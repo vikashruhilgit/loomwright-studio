@@ -1,12 +1,13 @@
-// D222, part 4: the warnings to plug in the Mac, in the built app against the fixture kernel: the strip on Lanes, Runs
-// and System health, the Power card, and the battery alerts row in Settings. Every power figure is a stand-in. It
-// writes light and dark screenshots at two widths: to the test's output dir, or to `POWER_SHOTS=<dir>`. Run
+// D222, parts 4 and 5: the warnings to plug in the Mac and keep awake, in the built app against the fixture kernel: the
+// strip on Lanes, Runs and System health, the Power card, and the Power rows in Settings. Every power figure is a
+// stand-in, and nothing keeps this Mac awake. It writes light and dark screenshots at two widths: to the test's output
+// dir, or to `POWER_SHOTS=<dir>` and, for keep awake, `KEEP_AWAKE_SHOTS=<dir>`. Run
 // `npm run build` first.
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 import type { ElectronApplication, Page, TestInfo } from "@playwright/test";
-import type { HealthReading, PowerAlertsSetting, PowerReading, PowerView } from "../src/api/contract";
+import type { HealthReading, KeepAwakeBody, KeepAwakeView, PowerAlertsSetting, PowerReading, PowerView } from "../src/api/contract";
 import { launchApp } from "./electron-harness";
 import { startFixtureKernel } from "./fixture-kernel";
 import type { FixtureKernel } from "./fixture-kernel";
@@ -23,7 +24,8 @@ const viewOf = (over: Partial<PowerView>): PowerView => ({ read_at: at(10, 47), 
 const UNPLUGGED = viewOf({ warnings: [{ kind: "unplugged", key: "unplugged:1", slept: null }] });
 const LOW = viewOf({ power: { ...BATTERY, battery_percent: 11, minutes_left: 14 }, warnings: [{ kind: "low", key: "low:1", slept: null }] });
 const AFTER_SLEEP = viewOf({ power: { ...BATTERY, battery_percent: 24, minutes_left: 33 }, warnings: [{ kind: "slept", key: "slept:1", slept: SLEPT }], sleep: NIGHT });
-const PLUGGED_IN = viewOf({ power: CHARGER, run_working: null });
+const KEEP: KeepAwakeView = { choice: "off", on_battery: "pause", state: "off", holding: false, ends_at: null, offer: false };
+const PLUGGED_IN = viewOf({ power: CHARGER, run_working: false });
 
 const READING: HealthReading = {
   schema_version: 1,
@@ -55,8 +57,9 @@ test.afterEach(async () => {
 
 const go = (page: Page, hash: string): Promise<void> => page.evaluate((h) => void (window.location.hash = h), hash);
 
-async function open(hash: string, first: PowerView): Promise<{ readonly page: Page; readonly set: (v: PowerView) => void; readonly puts: unknown[] }> {
+async function open(hash: string, first: PowerView, keep: KeepAwakeView = KEEP): Promise<{ readonly page: Page; readonly set: (v: PowerView) => void; readonly puts: unknown[] }> {
   let power = first;
+  let keep_awake = keep;
   let alerts: PowerAlertsSetting = { state: "unset", low_percent: 20, alerts: "all" };
   const puts: unknown[] = [];
   const routes = {
@@ -64,11 +67,20 @@ async function open(hash: string, first: PowerView): Promise<{ readonly page: Pa
     ...runsRoutes(liveScene()),
     "GET /health": { status: 200, body: { health: READING, freshness: { age_s: 1, refreshing: false, note: null }, kills: [], holds: [] } },
     "GET /loomwright/workspaces/:id/lanes": { status: 200, body: { workspace_id: 1, runs: [] } },
-    "GET /power": () => ({ status: 200, body: { power, alerts } }),
+    "GET /power": () => ({ status: 200, body: { power, alerts, keep_awake } }),
     "PUT /power/alerts": (r: { readonly body?: unknown }) => {
       puts.push(r.body);
       alerts = { state: "set", ...(r.body as Omit<PowerAlertsSetting, "state">) };
       return { status: 200, body: { alerts } };
+    },
+    "PUT /power/keep-awake": (r: { readonly body?: unknown }) => {
+      puts.push(r.body);
+      const body = r.body as KeepAwakeBody;
+      const paused = power.power?.plugged_in === false;
+      if ("choice" in body) keep_awake = { ...keep_awake, choice: body.choice, state: body.choice === "off" ? "off" : paused ? "paused" : "on", holding: body.choice !== "off" && !paused };
+      if ("on_battery" in body) keep_awake = { ...keep_awake, on_battery: body.on_battery };
+      keep_awake = { ...keep_awake, offer: false };
+      return { status: 200, body: { keep_awake } };
     },
   };
   fixture = await startFixtureKernel({ routes: routes as never });
@@ -82,8 +94,7 @@ async function open(hash: string, first: PowerView): Promise<{ readonly page: Pa
 }
 
 /** Both widths and themes; at each, nothing is wider than the element it is in. */
-async function shots(page: Page, name: string, fits: string, testInfo: TestInfo): Promise<void> {
-  const dir = process.env.POWER_SHOTS;
+async function shots(page: Page, name: string, fits: string, testInfo: TestInfo, dir = process.env.POWER_SHOTS): Promise<void> {
   if (dir !== undefined) mkdirSync(dir, { recursive: true });
   await page.emulateMedia({ reducedMotion: "reduce" });
   for (const [width, size] of [[1280, "wide"], [820, "narrow"]] as const) {
@@ -137,4 +148,32 @@ test("Settings, This Mac: the battery alerts row saves the percent and the choic
   await expect.poll(() => puts.length).toBe(2);
   await expect(page.getByTestId("settings-power-caption")).toContainText("No alerts.");
   expect(puts).toEqual([{ low_percent: 30, alerts: "all" }, { low_percent: 30, alerts: "off" }]);
+});
+
+test("Settings, This Mac: keep awake, one choice and what it does on battery", async ({}, testInfo) => {
+  const dir = process.env.KEEP_AWAKE_SHOTS;
+  const { page, set, puts } = await open("#/settings/mac", PLUGGED_IN);
+  const caption = page.getByTestId("settings-keep-awake-caption");
+  await expect(caption).toHaveText("Off now. Closing the lid still puts it to sleep.");
+  await shots(page, "settings-off", "settings-power", testInfo, dir);
+  await page.getByRole("button", { name: "While a run is working" }).click();
+  await expect(caption).toHaveText("On now, until the run ends. Closing the lid still puts it to sleep.");
+  await shots(page, "settings-on", "settings-power", testInfo, dir);
+  await page.getByRole("button", { name: "Keep going until low" }).click();
+  await expect(page.getByRole("button", { name: "Keep going until low" })).toHaveAttribute("aria-pressed", "true");
+  set(viewOf({}));
+  await page.getByRole("button", { name: "Until I turn it off" }).click();
+  await expect(caption).toHaveText("Paused until you plug in the Mac. Closing the lid still puts it to sleep.");
+  expect(puts).toEqual([{ choice: "run" }, { on_battery: "low" }, { choice: "until" }]);
+});
+
+test("the offer while a run is working: Keep it awake picks the choice and the offer goes", async ({}, testInfo) => {
+  const { page, puts } = await open("#/loomwright/1/runs", viewOf({ power: CHARGER }), { ...KEEP, offer: true });
+  const offer = page.getByTestId("keep-awake-offer");
+  await expect(offer).toContainText("Keep this Mac awake while a run is working?");
+  await expect(page.getByTestId("loomwright-run-card").first()).toBeVisible();
+  await shots(page, "offer", "keep-awake-offer", testInfo, process.env.KEEP_AWAKE_SHOTS);
+  await offer.getByRole("button", { name: "Keep it awake" }).click();
+  await expect(offer).toHaveCount(0);
+  expect(puts).toEqual([{ choice: "run" }]);
 });

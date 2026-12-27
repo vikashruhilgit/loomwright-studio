@@ -1,6 +1,6 @@
 # The better reading (D227, part 2)
 
-The kernel groups the processes, says what started each group, adds up its CPU and memory, and reads the memory in use itself. Only the Memory dial changes on the page: the grouped list is part 3, so nothing in the app asks for `GET /health/groups` yet.
+The kernel groups the processes, says what started each group, adds up its CPU and memory, and reads the memory in use itself. Only the Memory dial changes on the page: the grouped list came with [part 3](../list/README.md).
 
 ## What it costs
 

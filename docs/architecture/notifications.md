@@ -27,14 +27,27 @@ Callers that record one include a held approval (`kernel:approval`), the power w
 While a run works, the kernel tells the owner to plug in the Mac (`kernel/src/health/power-watch.ts`). It reads the lid, the charger and the battery every 15 seconds with `ioreg` and `pmset -g batt`, off the loop's thread, and changes no power setting. A Mac that gives no reading, or has no battery, gets no battery warning.
 
 - **Which run works.** An open run with a lane or a kernel step running; for a run without lanes, its own session, unless an approval card holds it. A parallel run's coordinator does not count by itself (`power-runs.ts`).
-- **Unplugged:** the charger has been out for one minute, awake, while a run works. This opens a stretch (`power_stretch_started`). A charger that goes out and back within the minute leaves no trace.
+- **Unplugged:** the charger has been out for one minute, awake, while a run works, or while the owner keeps the Mac awake for a time ([below](#keep-awake-d222)). This opens a stretch (`power_stretch_started`). A charger that goes out and back within the minute leaves no trace.
 - **Low:** the battery is at the owner's mark within a stretch. When it is low from the start, this is the only alert.
 - **After sleep:** the Mac slept 10 minutes or more, and a quarter of the time or more, while a run that works now was at it (`slowedOf`, as the slowed line).
-- **Once each.** Every alert is a `power_alert` event, so neither the next reading nor a kernel restart repeats it. A stretch ends (`power_stretch_ended`) when the charger has been back for 10 minutes, or every run it was for is over. A run that only waits for a while keeps its stretch and is quiet. After sleep there is one alert until the Mac has been awake for 30 minutes.
+- **Once each.** Every alert is a `power_alert` event, so neither the next reading nor a kernel restart repeats it. A stretch ends (`power_stretch_ended`) when the charger has been back for 10 minutes, or every run it was for is over and keep awake has ended. A run that only waits for a while keeps its stretch and is quiet. After sleep there is one alert until the Mac has been awake for 30 minutes.
 - **Really awake.** For two minutes after a recorded sleep, while the lid is closed or macOS says its graphics are off, alerts wait. Nobody would see one, and its numbers would be old by the time the lid opens. The alert after sleep is therefore written once, with the whole night in it, and never updated. Its title names only what still needs doing (the lid, the charger).
 - **The owner's setting** is `config/power-alerts.json`, `{low_percent: 5..50, alerts: all|low|off}`, written by `PUT /power/alerts` (refused to a kernel-started session). Unset, low is 20% and all alerts come. `low` leaves out the unplugged and the after-sleep alert.
 - **`GET /power`** gives the last reading, the last day's sleep and `warnings`, what the strip in the app says now. The strip does not follow the alerts setting.
 - **A click** opens the run: the source is `kernel:power:<lanes|runs>:<workspace>:<run id>`, or `kernel:power` alone (System health) when the checkout is not a saved workspace.
+
+## Keep awake (D222)
+
+The owner can have Studio keep the Mac awake (`kernel/src/health/keep-awake.ts`). The kernel holds one saved choice, `config/keep-awake.json`, and every place that shows or changes it uses the same two routes. It ships Off. A kernel-started session can't change it.
+
+- **The hold** is `caffeinate -i -w <kernel pid>`, macOS's "no idle sleep" request. It needs no administrator and changes no power setting. It ends when the kernel's process ends, however it dies. The screen may still go dark, and closing the lid still puts the Mac to sleep.
+- **The choices** are `off`, `run` (While a run is working, by the same reading as the power watch), `hour` and `until`. `hour` is saved as the time of day it ends, so a kernel restart or a sleep never makes it longer.
+- **Endings.** `run` stays chosen and only lets go. `hour` and `until` end at the low mark, on the kill switch, and when the Studio app's process is gone or another one beats (D112's heartbeat). After a kernel start with no beat for a minute, they end too. The choice then goes back to `run` or `off`, whichever was there before.
+- **On battery** every choice pauses until the Mac is plugged in (`on_battery: pause`). With `low` it goes on until the low mark of the battery alerts, and then waits for the charger, even if the percent steps up again.
+- **`GET /power`** carries `keep_awake`: `choice`, `on_battery`, `ends_at`, `state` and `holding`. The states are `off`, `ready` (chosen, no run works), `on`, `paused` (on battery) and `low`. `holding` is false while `state` is `on` only when macOS did not take the request; it is asked again every 15 seconds.
+- **`PUT /power/keep-awake`** takes one change: `{choice}`, `{on_battery}` or `{offer: "declined"}`. `hour` and `until` answer 409 while everything is stopped or the battery is at the low mark.
+- **The offer.** `keep_awake.offer` is true while the choice is Off and a run the owner was not asked about works, unless the hold would only pause. Any choice, or No thanks, settles it for the runs at work.
+- **The log** keeps `keep_awake_set`, `keep_awake_ended` (with why), `keep_awake_held` and `keep_awake_released`.
 
 ## The deep-link scheme
 
