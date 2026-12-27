@@ -2,7 +2,48 @@
 
 The owner talked to Wright with a 4-month-old baby near the Mac. Studio took the baby's sounds for words, and Wright waited for them ([D234](../../../decisions/D234.md)). Measured on the owner's Mac on 2026-12-27, in memory: no microphone, nothing played, nobody recorded.
 
-**The sounds.** The baby is made up by the test: crying, "ba ba ba", cooing. macOS's classifier scores its cry 0.9 as a baby's. Chewing is made up too. The cough and the two pieces of music are real recordings that came with Apple's music apps. The people are the Mac's own voices. The baby is as loud as the person beside it.
+**The sounds.** No real baby was tested: the owner chose not to download recordings of any. The baby is made up by the test: crying, "ba ba ba", cooing. macOS's classifier scores its cry 0.9 as a baby's. The people are the Mac's own voices. Each sound is as loud as the person beside it, but the fan, which is 10 dB quieter.
+
+## Every kind of background sound
+
+There is no list of sounds to ignore. The rule is that only somebody speaking counts, so a sound nobody thought of is ignored too.
+
+- **Answer:** Wright has something to say 2.5 s into the sound. How long until it begins; "never" is not within 3 s.
+- **Question:** somebody asks "Which one is more important?" beside the sound, which goes on. How long after the last word it is sent. The test ends the sound after 10 s.
+- Bold: something went wrong.
+
+| Sound | Made up or real | Answer, before | Answer, after | Question, before | Question, after |
+|---|---|---|---|---|---|
+| Baby crying | made up | **never** | 0.1 s | **not sent** | sent |
+| Baby babble | made up | **never** | 0.1 s | **not sent** | sent |
+| Baby cooing | made up | **never** | 0.1 s | **not sent** | sent |
+| Sneezing | made up | **1.3 s, and "oh, oh, oh" as words** | 0.1 s | **only once it ended** | 1.4 s |
+| A cough | real | **never** | 0.1 s | **only once it ended** | 1.2 s |
+| Laughter | made up | **never, and "oh, oh, oh" sent** | **never**, nothing sent | 3.1 s | **1.2 s, or 9.1 s with "ha ha" in it** |
+| Chewing | made up | **never** | 0.1 s | **only once it ended** | 3.1 s |
+| Music, also with singing | real | **never** | 0.1 s | not measured | 1.1 s |
+| A fan or air conditioning | made up | **never** | 0.1 s | **only once it ended** | 1.3 s |
+| Kitchen: plates and a tap | made up | **never** | 0.1 s | **only once it ended** | 1.3 s |
+| Typing | made up | **never** | 0.1 s | **only once it ended** | 1.3 s |
+| Knocking | made up | **never** | 0.2 s | **6.9 s** | 1.4 s |
+| A doorbell | Apple's ringtone | 1.0 s | 0.1 s | 3.9 s | 1.4 s |
+| A phone | Apple's ringtone | **3.0 s** | 0.1 s | 1.9 s | 1.3 s; 4.8 s in another run |
+| A dog | Apple's ringtone | **never** | 0.1 s | **only once it ended** | 1.3 s |
+| Traffic: a motorcycle | Apple's ringtone | **never, and "Yeah" as words** | 0.1 s | **lost** | 1.3 s |
+| Traffic: a car horn | Apple's ringtone | **never, and "Yeah" sent** | 0.1 s | **sent with the words twice** | 1.4 s |
+| **Speech from a TV or somebody else** | the Mac's voices | sent | **sent** | | |
+
+Over Wright's own voice, all of them but laughter leave it even, as before. Laughter ends it, as before.
+
+A look at 575 more sounds that Apple puts on this Mac (ringtones, alerts, instruments, singing, nature), each scaled to a person's loudness: the classifier took 1 for somebody speaking, a singer's "ta, ta, ta".
+
+## Speech from other people: all of it is left
+
+| How loud, against somebody at the Mac | Somebody in the room | A TV with music |
+|---|---|---|
+| The same, −10, −16, −22 and −28 dB | sent, 5 of 5 | sent, 5 of 5 |
+
+**Loudness doesn't help.** A quiet "stop" from the owner has to work at −22 dB, and does. A limit that lets it through lets the far TV through as well. Apple's echo removal also evens out the loudness of what it hears unless told not to, so a far voice arrives louder than it is; how much was not measured. Only knowing the owner's voice, or Wright judging the words, can help here.
 
 ## Before and after
 
@@ -52,18 +93,21 @@ Four things went wrong while this was built, and were fixed before these runs:
 
 ## Not proven
 
-- **A real baby.** Real babble may sound more like speech than the made-up one. After a real talk, the log says how many sounds were taken for nobody: `log show --last 1h --predicate 'subsystem == "wright-listener"'`. Recordings that could be used: the 40 clips of crying in [ESC-10](https://github.com/karolpiczak/ESC-50) (CC BY, 18 MB). They need the owner's yes, and hold no babble.
+- **A real baby.** Real babble may sound more like speech than the made-up one. After a real talk, the log says how many sounds were taken for nobody: `log show --last 1h --predicate 'subsystem == "wright-listener"'`. The owner said no to downloading recordings of babies.
 - **The microphone,** and what echo removal does to a baby's sounds.
-- **Laughing words.** A voice that laughs while it says "please stop" is still somebody speaking.
+- **Real laughter, doors, kitchens and traffic.** Those here are made up, or ringtones.
 
 ## What it doesn't do
 
 - **A question in a quiet room can still wait 4.7 s,** when the check isn't sure that the sentence is finished. That was so before: 1 of 30 then.
 - **It doesn't know who speaks.** Other people and a TV count as before.
+- **Laughter can still pass for speech.** The classifier scores the made-up laughter up to 0.76 as speech, and no rule was found that drops it and keeps the owner's words beside it. So Wright waits for it or falls silent, but "ha ha" alone is never sent.
+- **A steady fan as loud as the owner hides the question.** At the same loudness no word was read; 10 dB quieter it was sent, with one word misheard.
 - **Beside a baby Wright often answers later.** The check for a finished sentence hears the baby too, and 4 of the 11 turns that arrived waited the full 4.7 s, in other runs up to half. The rule stays ([D231](../../../decisions/D231.md)): a shorter wait would cut the owner off.
 - **A "yes" beside babble may have to be said again.** If there is a yes in the words, everything that was heard goes on, and "yes, blah blah" is no plain yes to the kernel.
+- **Beside a loud sound a word can be misheard,** also one that matters: beside sneezing "more important" was once read as "not important". A change is read back before it runs (D232).
 - **A single word beside a loud baby can be misheard or lost.** The speech reader wrote no word at all for "Yes." beside babble. Wright then gets nothing.
 
 ## How
 
-`npm run test:listener`, then `listener-tests <model>` with `others1`, `others2`, `beside1`, `beside2` and `beside3`, and the parts from before ([app.md](../../../architecture/app.md)). The rules are also in the part that needs no speech files, so CI runs them.
+`npm run test:listener`, then `listener-tests <model>` with `others1` to `others5` and `beside1` to `beside4`, and the parts from before ([app.md](../../../architecture/app.md)). The rules are also in the part that needs no speech files, so CI runs them.

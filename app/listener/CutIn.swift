@@ -18,8 +18,8 @@ enum CutIn {
     guard words.contains("stop"), words.allSatisfy(around.contains) else { return false }
     return !zip(words, words.dropFirst()).contains { ["dont", "not", "do"].contains($0) && $1 == "stop" }
   }
-  /// Sounds people make while they think. "Mm-hm" and "uh-huh" are answers.
-  private static let fillers = Set("um umm uh uhh er erm hm hmm mm mmm ah ahh oh ooh eh huh".split(separator: " ").map(String.init))
+  /// Sounds people make while they think or laugh. "Mm-hm" and "uh-huh" are answers.
+  private static let fillers = Set("um umm uh uhh er erm hm hmm mm mmm ah ahh oh ooh eh huh ha hah haha hahaha heh hehe".split(separator: " ").map(String.init))
   /// Words somebody means when they say them again and again.
   private static let meant = Set("stop yes yeah yep no nope wait ok okay go please hey hello hi thanks sorry right sure wright zero one two three four five six seven eight nine ten".split(separator: " ").map(String.init))
   /// Whether it is only one sound again and again, or only sounds of thinking: a baby as the speech reader writes it ("yum yum

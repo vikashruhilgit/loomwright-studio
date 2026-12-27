@@ -578,7 +578,7 @@ Found on the way: four things Wright can do in typed chat file no card, though t
 - **Checked 2026-12-27:** the browser alone, in a throwaway Electron 44 window with local pages, no Claude and no sign-in. [D230](decisions/D230.md) has the results.
 - [ ] A real task: quality, tokens and time, and how often a trap page fools it. The owner's trial settles both.
 - [ ] Moving the page between windows inside the real app, seen by a person, and Studio's window closing in the middle of a task.
-- [ ] A refused download. The careful test refused 12 of 12; three earlier runs recorded no refusal, and the cause is not proven. The build needs its own test.
+- [x] **A refused download: the build has its own test (2026-12-27).** `app/e2e/studio-browser.spec.ts`, "gives a page no permission, window, download, …", covers a download by a page's own click and one opened by its address. The careful probe refused 12 of 12. Why three earlier probe runs recorded no refusal was never found.
 - [ ] Whether the CLI scans the results of Studio's own tools for planted instructions. Assume it doesn't.
 - [ ] Whether a browsing session's own file can be deleted when the task ends.
 - [ ] Telling a press from a page's own background traffic on a signed-in site. It must be answered before any signed-in site.
