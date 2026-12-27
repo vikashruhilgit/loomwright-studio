@@ -6,6 +6,7 @@ import type { ChildProcess, SpawnOptions } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import Database from "better-sqlite3";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 interface Started {
@@ -105,6 +106,8 @@ let tmp: string;
 let kernel: Kernel | undefined;
 
 beforeAll(() => {
+  // SQLite picks its binary by platform, once: let it pick the real one first.
+  new Database(":memory:").close();
   Object.defineProperty(process, "platform", { ...realPlatform, value: "darwin" });
   tmp = mkdtempSync(join(tmpdir(), "host-mac-programs-"));
   mac.dir = tmp;
