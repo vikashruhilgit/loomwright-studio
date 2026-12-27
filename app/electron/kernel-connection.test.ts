@@ -6,7 +6,7 @@
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { API_HOST, LONG_REQUEST_ROUTES, LONG_REQUEST_TIMEOUT_MS, SLOW_READ_ROUTES, SLOW_READ_TIMEOUT_MS, createKernelConnection } from "./kernel-connection";
 import type { RoutePath } from "../src/api/contract";
@@ -422,9 +422,9 @@ describe("the fixture seam lives only in the main process's environment", () => 
   });
 
   it("resolves the data dir exactly as the kernel does", () => {
-    expect(resolveDataDir({}, "/Users/o")).toBe("/Users/o/.loomwright-studio");
-    expect(resolveDataDir({ STUDIO_DATA_DIR: "/tmp/x" }, "/Users/o")).toBe("/tmp/x");
-    expect(resolveDataDir({ STUDIO_DATA_DIR: "" }, "/Users/o")).toBe("/Users/o/.loomwright-studio");
+    expect(resolveDataDir({}, "/Users/o")).toBe(join("/Users/o", ".loomwright-studio"));
+    expect(resolveDataDir({ STUDIO_DATA_DIR: "/tmp/x" }, "/Users/o")).toBe(resolve("/tmp/x"));
+    expect(resolveDataDir({ STUDIO_DATA_DIR: "" }, "/Users/o")).toBe(join("/Users/o", ".loomwright-studio"));
   });
 });
 
