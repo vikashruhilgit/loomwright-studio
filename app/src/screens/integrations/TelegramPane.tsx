@@ -24,6 +24,7 @@ import { type Reply, type RowDot, CANT_CHECK, INTEGRATIONS_TEST_IDS as IDS, repl
 import { CheckGlyph, ChevronGlyph, LockGlyph, ClockGlyph, ServiceTile, WarnGlyph } from "./parts";
 import "./integrations.css";
 import { Bar, Loading } from "../../components/Loader/Loader";
+import { WORDS } from "../../platform/words";
 
 const BOTFATHER = "https://t.me/BotFather";
 /** While a pairing code is live, the pane asks the kernel again this often, so a pairing from the phone shows. */
@@ -94,7 +95,7 @@ function pollLine(t: TelegramChannelView): string | undefined {
     case "conflict":
       return "Another program is already using this bot. Disconnect, then set Telegram up again with a bot made only for Studio.";
     case "keychain_failed":
-      return "Studio couldn't read the bot's token from this Mac's Keychain. It tries again in a minute.";
+      return `Studio couldn't read the bot's token from this ${WORDS.computer}'s ${WORDS.keyStore}. It tries again in a minute.`;
     default:
       return undefined;
   }
@@ -223,7 +224,7 @@ export function TelegramPane({ api, read, offline, refetch, replace }: TelegramP
             <span>Only your own account can answer it.</span>
           </li>
         </ul>
-        {t.token_stored === null ? <p className="integrations-notice" data-tone="danger">Studio couldn&apos;t read this Mac&apos;s Keychain, so it can&apos;t tell whether Telegram is already set up.</p> : null}
+        {t.token_stored === null ? <p className="integrations-notice" data-tone="danger">Studio couldn&apos;t read this {WORDS.computer}&apos;s {WORDS.keyStore}, so it can&apos;t tell whether Telegram is already set up.</p> : null}
         <Button variant="primary" disabled={disabled} title={offline ? "Needs the kernel" : undefined} onClick={() => setSettingUp(true)} data-testid={IDS.telegramStart}>
           Set up Telegram
         </Button>
@@ -241,7 +242,7 @@ export function TelegramPane({ api, read, offline, refetch, replace }: TelegramP
               Open BotFather
             </Button>
           </li>
-          <li>Copy the token BotFather sends back (it looks like 123456789:AAE…) and paste it here. Studio keeps it in this Mac&apos;s Keychain and never shows it.</li>
+          <li>Copy the token BotFather sends back (it looks like 123456789:AAE…) and paste it here. Studio keeps it in this {WORDS.computer}&apos;s {WORDS.keyStore} and never shows it.</li>
           <li>Pair your phone with the bot, in one tap.</li>
         </ol>
         <form
@@ -315,7 +316,7 @@ export function TelegramPane({ api, read, offline, refetch, replace }: TelegramP
                 <WarnGlyph />
                 {t.paired ? "Pair another phone" : "One step left: pair your phone"}
               </h3>
-              <p>{pairing === undefined ? `Studio makes a one-time code, good for 10 minutes, that tells ${bot} the phone is yours.` : `Before ${timeOf(pairing.expires_at)}, open the link on the phone or Mac where your Telegram is, and press Start. Or send the code to ${bot} in a private chat.`}</p>
+              <p>{pairing === undefined ? `Studio makes a one-time code, good for 10 minutes, that tells ${bot} the phone is yours.` : `Before ${timeOf(pairing.expires_at)}, open the link on the phone or ${WORDS.computer} where your Telegram is, and press Start. Or send the code to ${bot} in a private chat.`}</p>
             </div>
             {pairing === undefined ? null : (
               <div className="integrations-sec" data-testid={IDS.telegramPairing}>
@@ -351,7 +352,7 @@ export function TelegramPane({ api, read, offline, refetch, replace }: TelegramP
             <dt>Bot</dt>
             <dd className={t.bot_username === null ? undefined : "integrations-mono"}>{t.bot_username === null ? "Telegram hasn't said its name yet" : bot}</dd>
             <dt>Sign-in</dt>
-            <dd>Kept in this Mac&apos;s Keychain and never shown.</dd>
+            <dd>Kept in this {WORDS.computer}&apos;s {WORDS.keyStore} and never shown.</dd>
             <dt>What it sends</dt>
             <dd>
               <fieldset className="integrations-choices">
@@ -368,7 +369,7 @@ export function TelegramPane({ api, read, offline, refetch, replace }: TelegramP
             </dd>
           </dl>
           <div className="integrations-names">
-            <p>What it sends leaves this Mac and passes through Telegram&apos;s servers. Turn on two-step verification in Telegram to keep the chat yours.</p>
+            <p>What it sends leaves this {WORDS.computer} and passes through Telegram&apos;s servers. Turn on two-step verification in Telegram to keep the chat yours.</p>
             {t.paired && pairing === undefined ? (
               <div className="integrations-links" data-layout="row">
                 <Button size="row" variant="secondary" disabled={disabled} onClick={pair} data-testid={IDS.telegramPair}>

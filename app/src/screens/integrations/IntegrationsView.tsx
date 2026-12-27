@@ -96,6 +96,7 @@ import { AppsPageLink, ConnectFacts, ExternalLink, type ServiceId, ServiceTile }
 import "./integrations.css";
 import { Bar, Loading } from "../../components/Loader/Loader";
 import { useKept } from "../../shell/navigation";
+import { WORDS } from "../../platform/words";
 
 // ---- Data ------------------------------------------------------------------------------------------
 
@@ -857,7 +858,7 @@ export function IntegrationsView({ api, registry = commandRegistry }: Integratio
           onCancel={() => setConfirming(false)}
         >
           <p className="integrations-flush" data-testid={IDS.appConfirm}>
-            {`This removes the App's key from this Mac. ${slugOf(row?.app_slug) ?? "The App"} stays on GitHub, and Connect can use it again later. To remove it from GitHub too:`}
+            {`This removes the App's key from this ${WORDS.computer}. ${slugOf(row?.app_slug) ?? "The App"} stays on GitHub, and Connect can use it again later. To remove it from GitHub too:`}
           </p>
           <ul className="integrations-steps">
             <li>
@@ -885,7 +886,7 @@ export function IntegrationsView({ api, registry = commandRegistry }: Integratio
           cancelLabel="Cancel"
           onCancel={() => setConfirming(false)}
         >
-          <p className="integrations-flush">This removes the token from this Mac. The token stays on GitHub until you delete it there.</p>
+          <p className="integrations-flush">This removes the token from this {WORDS.computer}. The token stays on GitHub until you delete it there.</p>
         </Dialog>
       ) : null}
     </div>

@@ -23,6 +23,7 @@ import { formatEstimate } from "../formatEstimate";
 import "./StreamingLog.css";
 import { countText } from "../format";
 import { CopyButton } from "../CopyValue/CopyValue";
+import { ariaKeys, commandHeld, showKeys } from "../../platform/keys";
 
 /** The README's line kinds. Mapping kernel `SessionOutputKind` rows onto these is the Sessions screen's job. */
 export type StreamingLogLineKind = "tool" | "output" | "prose" | "error" | "ok";
@@ -170,7 +171,7 @@ export function StreamingLog({
   // `⌘.` stops the session while focus is inside this component; the global keymap is the shell's.
   const onKeyDown = useCallback(
     (event: KeyboardEvent<HTMLElement>) => {
-      if (event.metaKey && event.key === ".") {
+      if (commandHeld(event) && event.key === ".") {
         event.preventDefault();
         stop();
       }
@@ -221,11 +222,11 @@ export function StreamingLog({
             className="streaming-log__btn"
             onClick={stop}
             aria-disabled={live ? undefined : true}
-            aria-keyshortcuts="Meta+Period"
+            aria-keyshortcuts={ariaKeys("Meta+Period")}
           >
             Stop{" "}
             <kbd className="streaming-log__kbd" aria-hidden="true">
-              ⌘.
+              {showKeys("⌘.")}
             </kbd>
           </button>
           <button

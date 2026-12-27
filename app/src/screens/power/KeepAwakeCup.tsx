@@ -10,6 +10,7 @@ import { powerChanged } from "./power-changed";
 import { useCupPower } from "./useCupPower";
 import { useKeepAwake } from "./useKeepAwake";
 import "./power.css";
+import { WORDS } from "../../platform/words";
 
 const BODY = "M4 10h12v6a4 4 0 0 1-4 4H8a4 4 0 0 1-4-4z";
 const STEAM = <path d="M8 7c-1-1.5 1-2.5 0-4M12.5 7c-1-1.5 1-2.5 0-4" />;
@@ -165,7 +166,7 @@ export function KeepAwakeCup({ api, live, eventId, beat }: KeepAwakeCupProps) {
           <p className="cup-now" role="status">
             {now.text.heading}
           </p>
-          <div ref={menu} role="menu" aria-label="Keep this Mac awake" aria-describedby={`${id}-lid`} aria-busy={busy ? "true" : undefined}>
+          <div ref={menu} role="menu" aria-label={`Keep this ${WORDS.computer} awake`} aria-describedby={`${id}-lid`} aria-busy={busy ? "true" : undefined}>
             {KEEP_AWAKE_CHOICES.map((c) => item(c.value, c.label))}
           </div>
           {problem === null ? null : (

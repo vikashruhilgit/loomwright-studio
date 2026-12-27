@@ -2,6 +2,7 @@
 import type { KeepAwakeBody, PowerView } from "../../api/contract";
 import { KEEP_AWAKE_CHOICES, ON_BATTERY_CHOICES, hasNoBattery, keepAwakeCaption } from "./model";
 import type { KeepAwakeControl } from "./useKeepAwake";
+import { WORDS } from "../../platform/words";
 
 interface ChipsProps<V extends string> {
   readonly labelledBy: string;
@@ -32,7 +33,7 @@ export function KeepAwakeRows({ control, view, offline }: { readonly control: Ke
     <>
       <li className="power-row" data-testid="settings-keep-awake">
         <span className="settings-ttext">
-          <b id="settings-keep-awake-label">Keep this Mac awake</b>
+          <b id="settings-keep-awake-label">Keep this {WORDS.computer} awake</b>
           <span className="settings-cap" role="status" data-tone={refused && !offline ? "attention" : undefined} data-testid="settings-keep-awake-caption">
             {keepAwakeCaption(offline ? null : keep, view?.power ?? null)}
           </span>

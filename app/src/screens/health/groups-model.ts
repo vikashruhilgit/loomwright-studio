@@ -2,6 +2,8 @@
 // is said as the kernel proved it; what it could not prove is said to be not known, never guessed.
 import type { HealthGroup, HealthGroupMember, HealthGroupsResponse, HealthProcess } from "../../api/contract";
 import { formatHomePath } from "../../shell/home-path";
+import { lastPart } from "../../platform/paths";
+import { WORDS } from "../../platform/words";
 
 /** The most lines, unless tests and leftovers alone need more: those always have one. */
 export const LINES_MAX = 8;
@@ -104,8 +106,8 @@ export function starterText(g: HealthGroup, home: string | undefined): string {
 function startedByFact(g: HealthGroup, home: string | undefined): string {
   const s = g.started_by;
   if (s.kind === "ended") return "Not known. What started it has ended.";
-  if (s.kind === "unknown") return "Not known. macOS may have started it, or what started it has ended.";
-  if (s.kind === "app" && g.kind === "app") return "You, or the Mac at login";
+  if (s.kind === "unknown") return `Not known. ${WORDS.system} may have started it, or what started it has ended.`;
+  if (s.kind === "app" && g.kind === "app") return `You, or the ${WORDS.computer} at login`;
   if (s.kind === "claude_session" && s.lane !== null) return `Lane ${s.lane.lane} of the Loomwright run ${s.lane.run_id}${s.title === null ? "" : `, in the Claude session “${s.title}”`}`;
   const who = starterText(g, home);
   return s.kind === "studio" ? who : `${who}, which is still open`;
@@ -156,5 +158,5 @@ export function membersOf(line: Line): { readonly member: HealthGroupMember; rea
 export function programOf(command: string): string {
   const app = /^\/(?:(?! [/-])[^:])*?\/([^/:]+)\.app\/Contents\//.exec(command)?.[1];
   const first = command.trim().split(/\s+/)[0] ?? "";
-  return app ?? (first.split("/").filter((p) => p !== "").pop() || "unnamed");
+  return app ?? lastPart(first) ?? "unnamed";
 }

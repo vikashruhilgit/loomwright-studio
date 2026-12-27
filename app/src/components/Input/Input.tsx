@@ -15,6 +15,7 @@
 // Glyphs (search, chevron) are inline `currentColor` SVGs: no icon library ships here.
 import { type ComponentPropsWithRef, type KeyboardEvent, type ReactNode, useId, useState } from "react";
 import { Button } from "../Button/Button";
+import { showKeys } from "../../platform/keys";
 import "./Input.css";
 
 interface FieldTextProps {
@@ -137,7 +138,7 @@ export function TextField({
       />
       {search && kbd ? (
         <kbd className="field-kbd" aria-hidden="true">
-          {kbd}
+          {showKeys(kbd)}
         </kbd>
       ) : null}
     </FieldFrame>

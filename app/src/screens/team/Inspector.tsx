@@ -61,6 +61,7 @@ import {
   tokensLimitWords,
   UNKNOWN,
 } from "./model";
+import { lastPart } from "../../platform/paths";
 import { Loading, SkeletonLines } from "../../components/Loader/Loader";
 
 /** A crew member's `GET /agents/:id`, as the screen holds it. */
@@ -131,7 +132,7 @@ export const REACH_HEADING = "Works outside its charter";
 /** A served project's name: its repo's, else its folder's. */
 function projectName(path: string, repo: string | null): string {
   const from = repo !== null && repo !== "" ? repo : path;
-  return from.split("/").filter((s) => s !== "").pop() ?? from;
+  return lastPart(from) ?? from;
 }
 
 /**

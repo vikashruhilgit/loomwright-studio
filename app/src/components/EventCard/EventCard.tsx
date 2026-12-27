@@ -5,6 +5,7 @@
 // Always `⇧A`, Deny `D`, Full payload). An approval requested by another agent
 // renders nothing in this thread. Every kernel string is a React text child.
 import type { KeyboardEvent, ReactElement } from "react";
+import { showKeys } from "../../platform/keys";
 import "./EventCard.css";
 
 /** The README's six event kinds; each has its own icon. */
@@ -161,7 +162,7 @@ function InlineApprovalView(props: EventCardApprovalProps) {
           <button type="button" className="eventcard-btn eventcard-btn-secondary" aria-keyshortcuts="Shift+A" onClick={() => onAlways(approval.id)}>
             Always
             <kbd className="eventcard-kbd" aria-hidden="true">
-              ⇧A
+              {showKeys("⇧A")}
             </kbd>
           </button>
         ) : null}

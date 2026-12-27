@@ -10,6 +10,8 @@
 // Mechanism only: two currently enabled commands sharing a shortcut are a
 // collision. The key runs neither and the pair is reported, never silently
 // resolved, as the registry refuses two owners of one id.
+import { belongsToField } from "../platform/keys";
+import { platform } from "../platform/platform";
 import { keyIsHeld } from "./hands-off";
 import type { CommandRegistry, RegisteredCommand } from "./registry";
 
@@ -48,6 +50,7 @@ export const RESERVED_SHORTCUTS: readonly string[] = ["⌘K", "⌘⇧K"];
 const OPEN_PALETTE = "⌘K";
 const KILL_SWITCH = "⌘⇧K";
 
+/** The Mac's signs. On Windows `⌘` stands for Ctrl (`platform/keys.ts`). */
 const MODIFIER_GLYPHS: Readonly<Record<string, "meta" | "shift" | "alt" | "ctrl">> = {
   "⌘": "meta",
   "⇧": "shift",
@@ -71,7 +74,7 @@ const NAMED_KEYS: Readonly<Record<string, string>> = {
 
 /**
  * Parses a display shortcut such as `⌘3`, `⇧A`, `⌘⇧K` or `⌘.`: modifier
- * glyphs (`⌘` meta, `⇧` shift, `⌥` alt, `⌃` ctrl) followed by exactly one key.
+ * glyphs (`⌘` meta, or ctrl on Windows, `⇧` shift, `⌥` alt, `⌃` ctrl) followed by exactly one key.
  * Returns `undefined` for anything else, so an unparseable shortcut stays
  * display-only and binds nothing.
  */
@@ -80,8 +83,9 @@ export function parseShortcut(shortcut: string): ParsedShortcut | undefined {
   const chars = Array.from(shortcut.trim());
   let i = 0;
   for (; i < chars.length; i += 1) {
-    const mod = MODIFIER_GLYPHS[chars[i] as string];
-    if (mod === undefined) break;
+    const sign = MODIFIER_GLYPHS[chars[i] as string];
+    if (sign === undefined) break;
+    const mod = sign === "meta" && platform() === "windows" ? "ctrl" : sign;
     if (mods[mod]) return undefined;
     mods[mod] = true;
   }
@@ -109,7 +113,8 @@ export function matchesShortcut(parsed: ParsedShortcut, event: KeyLike): boolean
   );
 }
 
-function matches(shortcut: string, event: KeyLike): boolean {
+/** True when the event is exactly `shortcut`, as this computer types it. */
+export function matches(shortcut: string, event: KeyLike): boolean {
   const parsed = parseShortcut(shortcut);
   return parsed !== undefined && matchesShortcut(parsed, event);
 }
@@ -262,6 +267,9 @@ export function installKeyboardMap(options: KeyboardMapOptions): () => void {
       else if (reserved === KILL_SWITCH) void pressKillSwitch();
       return;
     }
+
+    // Windows: Ctrl+C, Ctrl+V, Ctrl+A and the like in a text field are the field's.
+    if (belongsToField(event) && isEditableTarget(event.target)) return;
 
     // While the confirm is pending, no registry command runs behind it (`A` would
     // approve, `⌘3` would navigate). The key is left alone, not prevented, so the

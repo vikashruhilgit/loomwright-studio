@@ -46,6 +46,7 @@ import { SavedToast } from "./saves";
 import { TickBoxes, type Ticks, useTicks } from "./ticks";
 import "./integrations.css";
 import { Bar, Loading } from "../../components/Loader/Loader";
+import { WORDS } from "../../platform/words";
 
 // ---- The connect, kept by the screen ----------------------------------------------------------------
 
@@ -457,7 +458,7 @@ function Connected({ api, kind, row, expired, offline, controller, roster, roste
             <dd>{gmail ? (row.account_address ?? "unknown") : `You, through ${name}'s own sign-in page`}</dd>
             <dt>Sign-in</dt>
             <dd>
-              {expired ? "Ended. " : "Renews by itself. "}Kept in this Mac&apos;s Keychain as <span className="integrations-mono">{mcpKeychainItem(kind)}</span> and never shown.
+              {expired ? "Ended. " : "Renews by itself. "}Kept in this {WORDS.computer}&apos;s {WORDS.keyStore} as <span className="integrations-mono">{mcpKeychainItem(kind)}</span> and never shown.
             </dd>
             {gmail ? (
               <>
@@ -599,7 +600,7 @@ function Wait({ kind, phase, more, mailbox, controller }: { readonly kind: McpCo
         </li>
         <li>
           <span className="integrations-dot" data-state="idle" aria-hidden="true" />
-          <span>Studio keeps the sign-in on this Mac</span>
+          <span>Studio keeps the sign-in on this {WORDS.computer}</span>
           <span className="integrations-badge">next</span>
         </li>
       </ul>
@@ -878,8 +879,8 @@ export function McpConnect({ api, kind, row, hasData, phase, offline, controller
         >
           <p className="integrations-flush" data-testid={IDS.mcpDisconnectConfirm}>
             {kind === "gmail"
-              ? "Studio deletes the sign-in and the key from this Mac and tells Google to end it. Drafts already in your mailbox stay there. Emails waiting for your approval are not sent. To connect again you repeat the setup."
-              : `This removes Studio's sign-in from this Mac. To remove Studio at ${vendor} too:`}
+              ? `Studio deletes the sign-in and the key from this ${WORDS.computer} and tells Google to end it. Drafts already in your mailbox stay there. Emails waiting for your approval are not sent. To connect again you repeat the setup.`
+              : `This removes Studio's sign-in from this ${WORDS.computer}. To remove Studio at ${vendor} too:`}
           </p>
           {kind === "gmail" ? null : (
             <ul className="integrations-steps">

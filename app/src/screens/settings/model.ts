@@ -20,6 +20,7 @@ import { printable } from "../approvals/printable";
 import type { Reply } from "../schedules/model";
 import { countText } from "../../components/format";
 import { WRIGHT_TOOLS_TEST_IDS, type WrightToolsView, isRecord, wrightToolsOf } from "./tool-policy";
+import { WORDS } from "../../platform/words";
 
 /** The ids the unit tests and the e2e spec target. */
 export const SETTINGS_TEST_IDS = {
@@ -216,7 +217,7 @@ export function providerName(id: string): string {
   if (id === API_KEY_PROVIDER) return "Anthropic API key";
   if (id === SUBSCRIPTION_PROVIDER) return "Claude subscription token";
   // Invariant 7: never "Claude Code" in Studio's own UI.
-  if (id === CLI_LOGIN_PROVIDER) return "Claude login on this Mac";
+  if (id === CLI_LOGIN_PROVIDER) return `Claude login on this ${WORDS.computer}`;
   return id;
 }
 
@@ -316,11 +317,11 @@ export function healthView(health: HealthState): HealthView {
     case "ok":
       return { label: "ok", tone: "ok", note: undefined };
     case "missing":
-      return { label: "missing", tone: "danger", note: "no token in the Keychain item" };
+      return { label: "missing", tone: "danger", note: `no token in the ${WORDS.keyStore} item` };
     case "expiring":
       return { label: "expiring", tone: "attention", note: daysLeftText(health.days) };
     case "invalid_shape":
-      return { label: "invalid_shape", tone: "danger", note: "the Keychain item does not hold a whole token" };
+      return { label: "invalid_shape", tone: "danger", note: `the ${WORDS.keyStore} item does not hold a whole token` };
     case "rejected":
       return { label: "rejected", tone: "danger", note: "the server refused this credential" };
     case "error":
@@ -398,14 +399,14 @@ export function bandOf(view: SettingsView, now: Date): BandView | undefined {
     const when = health.days < 0 ? "has expired" : `expires in ${health.days} ${health.days === 1 ? "day" : "days"}${ends === undefined ? "" : `, on ${ends}`}`;
     return { tone: "attention", role: "status", text: `The subscription token ${when}. Create a new one with the commands below, or sessions stop with failed:auth.` };
   }
-  if (health.status === "missing") return { tone: "danger", role: "alert", text: "There is no token in the Keychain. Without one the crew can't start sessions." };
+  if (health.status === "missing") return { tone: "danger", role: "alert", text: `There is no token in the ${WORDS.keyStore}. Without one the crew can't start sessions.` };
   if (health.status === "rejected") {
     const what = view.provider.id === API_KEY_PROVIDER ? "API key" : "subscription token";
     const when = health.at === null ? undefined : dateTimeLabel(health.at);
     const how = view.provider.id === API_KEY_PROVIDER ? "Save a new key below." : "Create a new one with the commands below.";
     return { tone: "danger", role: "alert", text: `Anthropic refused the ${what}${when === undefined ? "" : ` on ${when}`}, so sessions on it end with failed:auth. ${how}` };
   }
-  if (health.status === "invalid_shape") return { tone: "danger", role: "alert", text: "The Keychain item does not hold a whole token. Without one the crew can't start sessions. Replace it with the commands below." };
+  if (health.status === "invalid_shape") return { tone: "danger", role: "alert", text: `The ${WORDS.keyStore} item does not hold a whole token. Without one the crew can't start sessions. Replace it with the commands below.` };
   return undefined;
 }
 
@@ -427,21 +428,21 @@ export function hasToken(health: HealthState): boolean {
  * was asked to change and the OS read-back says it did not). `undefined` when there is nothing to add.
  */
 export function loginNote(launchAtLogin: AppPreferences["launchAtLogin"], refused: boolean): string | undefined {
-  if (launchAtLogin.status === "requires-approval") return "Needs your approval: allow Loomwright Studio in System Settings, General, Login Items.";
-  if (launchAtLogin.status === "not-found") return "macOS can't find this app's login item. An app that moved or was not installed can cause this.";
-  if (refused) return "macOS did not change it. Check System Settings, General, Login Items.";
+  if (launchAtLogin.status === "requires-approval") return `Needs your approval: allow Loomwright Studio in ${WORDS.settingsApp}, ${WORDS.loginItems}.`;
+  if (launchAtLogin.status === "not-found") return `${WORDS.system} can't find this app's login item. An app that moved or was not installed can cause this.`;
+  if (refused) return `${WORDS.system} did not change it. Check ${WORDS.settingsApp}, ${WORDS.loginItems}.`;
   return undefined;
 }
 
-export const LOGIN_DESCRIPTION = "Open Studio when you log in to this Mac.";
+export const LOGIN_DESCRIPTION = `Open Studio when you log in to this ${WORDS.computer}.`;
 /** Says only what the switch does: it is the app's own preference, which the kernel's notifier does not read (a departure from the mockup's caption, recorded in the evidence README). */
-export const NOTIFICATIONS_DESCRIPTION = "Kept as this app's own preference. The kernel's macOS notifications don't follow it yet.";
+export const NOTIFICATIONS_DESCRIPTION = `Kept as this app's own preference. The kernel's ${WORDS.system} notifications don't follow it yet.`;
 
 /** What the Theme row says under its title for the theme in force. */
 const THEME_DESCRIPTIONS: Readonly<Record<AppPreferences["theme"], string>> = {
-  system: "System follows your Mac.",
-  light: "Always light, whatever your Mac uses.",
-  dark: "Always dark, whatever your Mac uses.",
+  system: `System follows your ${WORDS.computer}.`,
+  light: `Always light, whatever your ${WORDS.computer} uses.`,
+  dark: `Always dark, whatever your ${WORDS.computer} uses.`,
 };
 
 /** The Theme row's help text for the pressed theme; the System text while the preferences have not answered. */

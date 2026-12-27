@@ -14,6 +14,7 @@
 // - `disabled` is the native attribute; the label never changes to explain it.
 import type { ComponentPropsWithRef, MouseEvent, ReactNode } from "react";
 import { Loader } from "../Loader/Loader";
+import { showKeys } from "../../platform/keys";
 import "./Button.css";
 
 export type ButtonVariant = "primary" | "secondary" | "ghost" | "danger";
@@ -71,7 +72,7 @@ export function Button({
       <span className="btn-label">{children}</span>
       {kbd ? (
         <kbd className="btn-kbd" aria-hidden="true">
-          {kbd}
+          {showKeys(kbd)}
         </kbd>
       ) : null}
     </button>

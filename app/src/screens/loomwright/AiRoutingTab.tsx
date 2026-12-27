@@ -45,6 +45,7 @@ import {
 import type { Cell, ProviderLine, RoutingDraft, StageDef } from "./ai-routing-model";
 import { Loading, SkeletonLines } from "../../components/Loader/Loader";
 import { useDraft } from "../../shell/navigation";
+import { WORDS } from "../../platform/words";
 
 /** What the tab is doing with the owner's last click. */
 interface Busy {
@@ -116,14 +117,14 @@ function Providers({ status, detect, mac, acts }: { readonly status: RoutingStat
   const shown = lines.filter((l) => l.installed !== false || l.allowed !== "none" || l.requested);
   const absent = lines.filter((l) => !shown.includes(l));
   return (
-    <SettingPanel title="AI on this Mac" note="and what this repo may send to it" testId="loomwright-routing-providers">
+    <SettingPanel title={`AI on this ${WORDS.computer}`} note="and what this repo may send to it" testId="loomwright-routing-providers">
       <ul className="loomwright-routing-providers" aria-label="Providers">
         {shown.map((l) => (
           <ProviderRow key={l.id} line={l} acts={acts} />
         ))}
       </ul>
-      {absent.length === 0 ? null : <Note testId="loomwright-routing-providers-absent">{`Not on this Mac: ${absent.map((l) => l.name).join(", ")}.`}</Note>}
-      {detect === undefined ? <Unread testId="loomwright-routing-detect-problem" polled={mac} reading="Looking for AIs on this Mac…" failed="Can't tell which AIs are on this Mac." route="GET /detect" /> : <OldRead testId="loomwright-routing-detect-old" polled={mac} verb="Looked" />}
+      {absent.length === 0 ? null : <Note testId="loomwright-routing-providers-absent">{`Not on this ${WORDS.computer}: ${absent.map((l) => l.name).join(", ")}.`}</Note>}
+      {detect === undefined ? <Unread testId="loomwright-routing-detect-problem" polled={mac} reading={`Looking for AIs on this ${WORDS.computer}…`} failed={`Can't tell which AIs are on this ${WORDS.computer}.`} route="GET /detect" /> : <OldRead testId="loomwright-routing-detect-old" polled={mac} verb="Looked" />}
     </SettingPanel>
   );
 }

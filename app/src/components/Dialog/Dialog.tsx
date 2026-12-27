@@ -37,6 +37,7 @@ import { createPortal } from "react-dom";
 import { Button } from "../Button/Button";
 import "./Dialog.css";
 import { useModalFocus } from "./useModalFocus";
+import { ariaKeys } from "../../platform/keys";
 
 export type DialogKind = "confirm" | "decision";
 
@@ -195,7 +196,7 @@ export function Dialog({
         <Button
           variant={kind === "confirm" ? "danger" : "primary"}
           kbd={action.kbd}
-          aria-keyshortcuts={action.keyshortcuts}
+          aria-keyshortcuts={action.keyshortcuts === undefined ? undefined : ariaKeys(action.keyshortcuts)}
           onClick={action.onAction}
         >
           {action.label}

@@ -8,6 +8,8 @@ import "../../components/Input/Input.css";
 import { useTalking } from "../../shell/TalkView";
 import { SETTINGS_TEST_IDS as IDS } from "./model";
 import { Skeleton } from "./parts";
+import { showKeys } from "../../platform/keys";
+import { WORDS } from "../../platform/words";
 
 const REGIONS: Readonly<Record<string, string>> = { AU: "Australia", GB: "UK", IE: "Ireland", IN: "India", US: "US", ZA: "South Africa" };
 const regionName = (region: string): string => REGIONS[region] ?? region;
@@ -95,15 +97,15 @@ export function TalkSection({ api, active }: { readonly api: StudioBridge; reado
   const groups = useMemo(() => voiceGroups(state?.voices ?? []), [state?.voices]);
   const problem =
     bridge === undefined
-      ? "This window can't reach this Mac's voices."
+      ? `This window can't reach this ${WORDS.computer}'s voices.`
       : failed === "read" || (state !== undefined && state.voice === null)
-        ? "Studio couldn't find an English voice on this Mac. You can download one in System Settings, under Accessibility, Read & Speak."
+        ? `Studio couldn't find an English voice on this ${WORDS.computer}. You can download one in ${WORDS.settingsApp}, under Accessibility, Read & Speak.`
         : failed === "save"
           ? "That change wasn't saved. Try again."
           : failed === "play"
             ? "The sample didn't play. Try again, or pick another voice."
             : failed === "more"
-              ? "Studio couldn't open System Settings. Open it yourself, then go to Accessibility, Read & Speak."
+              ? `Studio couldn't open ${WORDS.settingsApp}. Open it yourself, then go to Accessibility, Read & Speak.`
               : undefined;
   const ready = state !== undefined && state.voice !== null;
 
@@ -111,7 +113,7 @@ export function TalkSection({ api, active }: { readonly api: StudioBridge; reado
     <li>
       <span className="settings-ttext">
         <b>More voices</b>
-        <span className="settings-cap">Download them from Apple in System Settings, under Accessibility, Read & Speak. Then come back here.</span>
+        <span className="settings-cap">Download them from Apple in {WORDS.settingsApp}, under Accessibility, Read & Speak. Then come back here.</span>
       </span>
       <Button size="row" variant="secondary" onClick={() => void getMore()}>
         Get more voices
@@ -127,14 +129,14 @@ export function TalkSection({ api, active }: { readonly api: StudioBridge; reado
         </h2>
       </div>
       <p className="settings-notice" data-tone="neutral">
-        Press Start talk at the top of any screen, or ⌘J, and talk. Wright answers aloud in this voice, and in Chat. A change counts from the next answer.
+        Press Start talk at the top of any screen, or {showKeys("⌘J")}, and talk. Wright answers aloud in this voice, and in Chat. A change counts from the next answer.
       </p>
       {problem === undefined ? null : (
         <p className="settings-notice" data-tone="danger" role="alert" data-testid={IDS.talkNote}>
           {problem}
         </p>
       )}
-      {bridge !== undefined && state === undefined && failed === undefined ? <Skeleton testId={IDS.talkLoading} what="this Mac's voices" rows={3} /> : null}
+      {bridge !== undefined && state === undefined && failed === undefined ? <Skeleton testId={IDS.talkLoading} what={`this ${WORDS.computer}'s voices`} rows={3} /> : null}
       {ready || bridge === undefined || (state === undefined && failed === undefined) ? null : (
         <ul className="settings-box" aria-label="More voices">
           {moreVoices}
@@ -146,7 +148,7 @@ export function TalkSection({ api, active }: { readonly api: StudioBridge; reado
             <span className="settings-ttext">
               <b id="settings-talk-voice">Voice</b>
               <span className="settings-cap" data-tone={state.gone === null ? undefined : "attention"}>
-                {state.gone === null ? "The English voices on this Mac." : `${shortName(state.gone)} is no longer on this Mac, so Wright uses ${shortName(state.voice ?? "")}.`}
+                {state.gone === null ? `The English voices on this ${WORDS.computer}.` : `${shortName(state.gone)} is no longer on this ${WORDS.computer}, so Wright uses ${shortName(state.voice ?? "")}.`}
               </span>
             </span>
             <span className="field settings-select">

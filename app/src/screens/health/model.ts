@@ -2,6 +2,7 @@
 // nothing here judges a number by a level of Studio's: the CPU card's words come from the core count and
 // Loomwright's own levels, memory's from the OS's own pressure word, and Loomwright's admission state is its behaviour.
 import type { HealthFreshness, HealthReading, HealthSummary, HealthKillRecord } from "../../api/contract";
+import { WORDS } from "../../platform/words";
 
 export const HEALTH_TEST_IDS = {
   screen: "health-screen",
@@ -297,7 +298,7 @@ export function memoryView(reading: HealthReading, old: string | null = null): M
   const value = m.pressure === null ? "The system gave no answer" : `The system ${old === null ? "says" : "said"}: ${PRESSURE_WORDS[m.pressure]}`;
   const detail = m.pressure === null || old !== null ? null : reading.admission === null ? "Go by this answer, not by the GB used." : "Loomwright goes by this answer, not by the GB used.";
   const about = [m.pressure === null ? "The system did not report its memory pressure level, its own measure of how tight memory is." : `Memory pressure is the system's own measure of how tight memory is. Now: ${m.pressure}.`];
-  if (use === null) return { value, detail, means: `The Mac has ${formatMb(m.total_mb)}. How much is in use was not reported.`, about, used_mb: null };
+  if (use === null) return { value, detail, means: `The ${WORDS.computer} has ${formatMb(m.total_mb)}. How much is in use was not reported.`, about, used_mb: null };
   about.push(`Apps ${formatMb(use.app_mb)}, wired (locked by the system) ${formatMb(use.wired_mb)}, compressed ${formatMb(use.compressed_mb)}. Activity Monitor lists the same three parts under Memory Used.`);
   about.push("Files kept in memory only for speed are not counted: the system drops them when it needs the room.");
   return { value, detail, means: USED_MEANS, about, used_mb: Math.min(m.total_mb, Math.max(0, use.used_mb)) };
@@ -334,7 +335,7 @@ export function holdText(reading: HealthReading): string {
 }
 
 export const HONEST_LIMITS =
-  "Load is a one-minute average and lags a burst. What started a process is read from what started what; once that has ended, nothing says who it was. Leftovers are looked for only among the heaviest processes, by the folder they work in. On macOS, free memory is misleading: the OS's pressure level is the measure.";
+  `Load is a one-minute average and lags a burst. What started a process is read from what started what; once that has ended, nothing says who it was. Leftovers are looked for only among the heaviest processes, by the folder they work in.${WORDS.memoryNote}`;
 
 /** What became of a kill card: the kernel's own words once settled, else where it stands. */
 export function killOutcomeText(k: HealthKillRecord): string {

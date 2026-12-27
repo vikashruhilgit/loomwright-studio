@@ -3,6 +3,7 @@
 import type { KeepAwakeChoice, KeepAwakeView, OnBatteryChoice, PowerAlertChoice, PowerReading, PowerView, PowerWarning } from "../../api/contract";
 import { asleepText } from "../loomwright/slowed";
 import type { Reply } from "../schedules/model";
+import { WORDS } from "../../platform/words";
 
 export const LOW_PERCENT_MIN = 5;
 export const LOW_PERCENT_MAX = 50;
@@ -35,22 +36,22 @@ export function stripText(w: PowerWarning, p: PowerReading, kept: KeptOnly | nul
   const at = p.battery_percent === null ? "" : ` at ${p.battery_percent}%`;
   if (w.kind === "low") {
     return {
-      title: `Plug in the Mac now. The battery is${at}${left === null ? "" : `, ${left} left`}.`,
-      text: kept === null ? "When it runs out, the Mac sleeps and the run stops until you plug in. Finished work is kept." : "When it runs out, the Mac sleeps. Keep awake has stopped.",
+      title: `Plug in the ${WORDS.computer} now. The battery is${at}${left === null ? "" : `, ${left} left`}.`,
+      text: kept === null ? `When it runs out, the ${WORDS.computer} sleeps and the run stops until you plug in. Finished work is kept.` : `When it runs out, the ${WORDS.computer} sleeps. Keep awake has stopped.`,
       close: null,
     };
   }
   if (w.kind === "unplugged" && kept !== null) {
     return {
-      title: "Plug in the Mac.",
+      title: `Plug in the ${WORDS.computer}.`,
       text: `It is on battery${at}${left === null ? "" : `, ${left}`}. Keep awake ${kept.on_battery === "pause" ? "is paused until you do" : `stops at ${kept.low_percent}%`}.`,
       close: "Hide",
     };
   }
   if (w.kind === "unplugged") {
     return {
-      title: "Plug in the Mac.",
-      text: `It is on battery${at}${left === null ? "" : `, ${left},`} and a run is working. Keep the lid open too: closing it puts the Mac to sleep and the run stops moving.`,
+      title: `Plug in the ${WORDS.computer}.`,
+      text: `It is on battery${at}${left === null ? "" : `, ${left},`} and a run is working. Keep the lid open too: closing it puts the ${WORDS.computer} to sleep and the run stops moving.`,
       close: "Hide",
     };
   }
@@ -60,8 +61,8 @@ export function stripText(w: PowerWarning, p: PowerReading, kept: KeptOnly | nul
   // Under half the time asleep, the run did more than barely move.
   const effect = slept !== null && slept.asleep_ms * 2 >= slept.of_ms ? "this run barely moved" : "this run was slowed";
   return {
-    title: onBattery ? `Plug in the Mac and ${lid}.` : `${sentence(lid)}.`,
-    text: `${slept === null ? "The Mac was asleep" : `${onBattery ? "It" : "The Mac"} was asleep for ${asleepText(slept.asleep_ms)} of the last ${asleepText(slept.of_ms)}`}, so ${effect}. The run is working again now.${onBattery && at !== "" ? ` The battery is${at}.` : ""}`,
+    title: onBattery ? `Plug in the ${WORDS.computer} and ${lid}.` : `${sentence(lid)}.`,
+    text: `${slept === null ? `The ${WORDS.computer} was asleep` : `${onBattery ? "It" : `The ${WORDS.computer}`} was asleep for ${asleepText(slept.asleep_ms)} of the last ${asleepText(slept.of_ms)}`}, so ${effect}. The run is working again now.${onBattery && at !== "" ? ` The battery is${at}.` : ""}`,
     close: "Close",
   };
 }
@@ -77,15 +78,15 @@ export interface CardText {
 /** The Power card in System health. */
 export function cardText(view: PowerView | null): CardText {
   const p = view?.power ?? null;
-  if (view === null || p === null) return { value: "No reading", detail: "This Mac didn't say how it is powered.", quiet: null };
+  if (view === null || p === null) return { value: "No reading", detail: `This ${WORDS.computer} didn't say how it is powered.`, quiet: null };
   const percent = p.battery_percent === null ? "" : `, ${p.battery_percent}%`;
   const value = p.plugged_in === false ? `On battery${percent}` : p.plugged_in === null ? "No reading" : p.charging ? `Charging${percent}` : `Plugged in${percent}`;
   const left = minutesText(p.minutes_left);
   const detail =
     p.plugged_in === false
-      ? [left === null ? null : `${sentence(left)} left.`, view.run_working === true ? "A run is working, so plug in the Mac." : null].filter((s) => s !== null).join(" ")
+      ? [left === null ? null : `${sentence(left)} left.`, view.run_working === true ? `A run is working, so plug in the ${WORDS.computer}.` : null].filter((s) => s !== null).join(" ")
       : p.plugged_in === true && p.battery_percent === null
-        ? "This Mac has no battery."
+        ? `This ${WORDS.computer} has no battery.`
         : "";
   const lid = p.lid_closed === null ? null : `Lid ${p.lid_closed ? "closed" : "open"}.`;
   const slept = view.sleep === null || view.sleep.asleep_ms < 60_000 ? null : `Asleep for ${asleepText(view.sleep.asleep_ms)}, from ${CLOCK.format(new Date(view.sleep.from))} to ${CLOCK.format(new Date(view.sleep.to))}.`;
@@ -104,10 +105,10 @@ export const ALERT_CHOICES: readonly { readonly value: PowerAlertChoice; readonl
 
 /** The Battery alerts row's line: when they come, and the battery now. */
 export function alertsCaption(view: PowerView | null, choice: PowerAlertChoice): string {
-  const when = choice === "off" ? "No alerts. Studio still shows it on the page." : choice === "low" ? "While a run works or keep awake is on." : "While a run works or keep awake is on, and once after the Mac slept through a run.";
+  const when = choice === "off" ? "No alerts. Studio still shows it on the page." : choice === "low" ? "While a run works or keep awake is on." : `While a run works or keep awake is on, and once after the ${WORDS.computer} slept through a run.`;
   const p = view?.power ?? null;
   const at = p?.battery_percent ?? null;
-  const now = p === null || p.plugged_in === null ? "" : hasNoBattery(p) ? " This Mac has no battery." : ` ${p.plugged_in === false ? "On battery" : p.charging ? "Charging" : "Plugged in"} now${at === null ? "" : `, ${at}%`}.`;
+  const now = p === null || p.plugged_in === null ? "" : hasNoBattery(p) ? ` This ${WORDS.computer} has no battery.` : ` ${p.plugged_in === false ? "On battery" : p.charging ? "Charging" : "Plugged in"} now${at === null ? "" : `, ${at}%`}.`;
   return `${when}${now}`;
 }
 
@@ -128,9 +129,9 @@ function keepAwakeNow(k: KeepAwakeView, p: PowerReading | null): string {
   const end = k.ends_at === null ? null : CLOCK.format(new Date(k.ends_at));
   if (k.state === "off") return "Off now.";
   if (k.state === "ready") return "Ready. No run is working.";
-  if (k.state === "paused") return `Paused until you plug in the Mac.${end === null ? "" : ` It ends at ${end}.`}`;
-  if (k.state === "low") return `Stopped${p?.battery_percent == null ? "" : `: the battery is at ${p.battery_percent}%`}. Plug in the Mac.`;
-  if (!k.holding) return "Not on yet: macOS did not take the request. Studio tries again.";
+  if (k.state === "paused") return `Paused until you plug in the ${WORDS.computer}.${end === null ? "" : ` It ends at ${end}.`}`;
+  if (k.state === "low") return `Stopped${p?.battery_percent == null ? "" : `: the battery is at ${p.battery_percent}%`}. Plug in the ${WORDS.computer}.`;
+  if (!k.holding) return `Not on yet: ${WORDS.system} did not take the request. Studio tries again.`;
   return `On now, until ${k.choice === "run" ? "the run ends" : (end ?? "you turn it off")}.`;
 }
 
@@ -151,7 +152,7 @@ export interface CupText {
 export function cupText(k: KeepAwakeView, view: PowerView | null): CupText {
   const end = k.ends_at === null ? null : CLOCK.format(new Date(k.ends_at));
   const until = k.choice === "run" ? "until the run ends" : `until ${end ?? "you turn it off"}`;
-  if (k.state === "off") return { look: "off", tip: "Keep awake · off", heading: "Not keeping this Mac awake", badge: null };
+  if (k.state === "off") return { look: "off", tip: "Keep awake · off", heading: `Not keeping this ${WORDS.computer} awake`, badge: null };
   if (k.state === "ready") {
     // Chosen, with a run at work, and still not on: the kill switch.
     const why = view?.run_working === true ? "everything is stopped" : "no run is working";
@@ -163,11 +164,11 @@ export function cupText(k: KeepAwakeView, view: PowerView | null): CupText {
   if (k.state === "low") {
     const percent = view?.power?.battery_percent ?? null;
     const at = percent === null ? "low" : `at ${percent}%`;
-    return { look: "low", tip: `Keep awake stopped · battery ${at}, plug in the Mac`, heading: `Stopped: the battery is ${at}`, badge: percent === null ? null : `${percent}%` };
+    return { look: "low", tip: `Keep awake stopped · battery ${at}, plug in the ${WORDS.computer}`, heading: `Stopped: the battery is ${at}`, badge: percent === null ? null : `${percent}%` };
   }
   // macOS has not taken the request, so the Mac is not kept awake: never the look of "on".
-  if (!k.holding) return { look: "ready", tip: "Keep awake not on yet · macOS did not take the request, Studio tries again", heading: "Not on yet: macOS did not take the request", badge: null };
-  return { look: "on", tip: `Keeping this Mac awake · ${until}`, heading: `Keeping this Mac awake ${until}`, badge: null };
+  if (!k.holding) return { look: "ready", tip: `Keep awake not on yet · ${WORDS.system} did not take the request, Studio tries again`, heading: `Not on yet: ${WORDS.system} did not take the request`, badge: null };
+  return { look: "on", tip: `Keeping this ${WORDS.computer} awake · ${until}`, heading: `Keeping this ${WORDS.computer} awake ${until}`, badge: null };
 }
 
 /** The disabled cup's words. It claims nothing about the Mac. */

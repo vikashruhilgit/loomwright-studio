@@ -5233,7 +5233,12 @@ export interface ApiRequest {
 export type FeedRelayFrame = FeedServerFrame | { readonly type: "closed"; readonly code: number; readonly reason: string };
 
 /** `window.api`: the ONE key the preload exposes. Every call crosses to the main process; the token never crosses back. */
+/** The computer Studio's window runs on. */
+export type StudioPlatform = "mac" | "windows";
+
 export interface StudioBridge {
+  /** The computer's name, for its words and keys (`src/platform/`). Optional: a bridge without it reads as the Mac. */
+  readonly platform?: StudioPlatform;
   /** Where the kernel is (re-checked on every call). */
   connection(): Promise<KernelConnectionState>;
   /** One API call, made by the main process with the bearer token. */

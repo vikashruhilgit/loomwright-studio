@@ -12,6 +12,7 @@
 // sentence carries a dollar figure (D24).
 import { placeHash, placeText } from "../../shell/place";
 import { safe } from "../schedules/model";
+import { WORDS } from "../../platform/words";
 
 /** What a sentence may need beyond its payload: the event's own refs and the screen's name lookups. */
 export interface SentenceRefs {
@@ -446,7 +447,7 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
   event_parked: (p, r) => {
     const g = reader(p);
     // D223: one row however long the wait, so no retry time.
-    if (g("reason") === "mac_short_wake") return `The queued ${g("kind") ?? "event"}${withText(g("queue_id"), " #")} waits until the Mac is fully awake: it was only in a short background wake.`;
+    if (g("reason") === "mac_short_wake") return `The queued ${g("kind") ?? "event"}${withText(g("queue_id"), " #")} waits until the ${WORDS.computer} is fully awake: it was only in a short background wake.`;
     return `The queued ${g("kind") ?? "event"}${withText(g("queue_id"), " #")} is parked${withText(words(g("reason")), ": ")}${withText(timeOf(fields(p).retry_at, r), ". Retry ")}.`;
   },
   event_unhandled: (p) => {
@@ -552,8 +553,8 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     const g = reader(p);
     return `The card text for ${g("channel") ?? "a messaging channel"} was set to ${words(g("text_mode")) ?? "unknown"}.`;
   },
-  gateway_token_deleted: (p) => `The bot token for ${reader(p)("channel") ?? "a messaging channel"} was deleted from the Keychain.`,
-  gateway_token_set: (p) => `A bot token for ${reader(p)("channel") ?? "a messaging channel"} was checked and kept in the Keychain.`,
+  gateway_token_deleted: (p) => `The bot token for ${reader(p)("channel") ?? "a messaging channel"} was deleted from the ${WORDS.keyStore}.`,
+  gateway_token_set: (p) => `A bot token for ${reader(p)("channel") ?? "a messaging channel"} was checked and kept in the ${WORDS.keyStore}.`,
   gateway_owner_text: (p) => {
     const f = fields(p);
     const chars = amount(f.chars);
@@ -764,7 +765,7 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     const g = reader(p);
     const who = typeof f.session === "number" && Number.isFinite(f.session) ? `Session ${f.session}` : "A run session";
     const card = typeof f.approval_id === "number" && Number.isFinite(f.approval_id) ? ` (#${f.approval_id})` : "";
-    const head = `${who}${withText(g("run_id"), " of run ")} couldn't sign in with this Mac's Claude login`;
+    const head = `${who}${withText(g("run_id"), " of run ")} couldn't sign in with this ${WORDS.computer}'s Claude login`;
     if (f.card === "raised") return `${head}, so the kernel held Loomwright runs on it and asked you in Approvals to sign in again${card}.`;
     if (f.card === "pending") return `${head}; you were already asked to sign in again${card}.`;
     return `${head}, but a later session of its run has run since, so nothing was asked.`;
@@ -775,7 +776,7 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     const runs = Array.isArray(f.runs) ? f.runs.filter((r) => typeof r === "object" && r !== null && (r as { outcome?: unknown }).outcome === "woke").length : 0;
     const woke = runs === 0 ? "nothing needed resuming" : `the kernel queued a resume of ${runs === 1 ? "1 held run" : `${runs} held runs`}`;
     if (f.outcome === "retried") return `On your Retry of ${card}, ${woke}.`;
-    if (f.outcome === "login_works") return `A run on this Mac's Claude login worked again, so ${card} was withdrawn and ${woke}.`;
+    if (f.outcome === "login_works") return `A run on this ${WORDS.computer}'s Claude login worked again, so ${card} was withdrawn and ${woke}.`;
     return `You left the runs of ${card} as they were.`;
   },
   run_step_loop_settled: (p) => {
@@ -1269,38 +1270,38 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
   // `{percent, runs, keep_awake}`; that ended, `{stretch, why: "plugged_in" | "run_ended" | "keep_awake_ended"}`; the owner was alerted, `{alert, percent, asleep_ms}`; the owner's setting.
   power_stretch_started: (p) => {
     const { percent: n, runs } = fields(p);
-    return `The Mac was unplugged while ${Array.isArray(runs) && runs.length === 0 ? "keep awake was on" : "a run was working"}${typeof n === "number" ? `, with the battery at ${n}%` : ""}.`;
+    return `The ${WORDS.computer} was unplugged while ${Array.isArray(runs) && runs.length === 0 ? "keep awake was on" : "a run was working"}${typeof n === "number" ? `, with the battery at ${n}%` : ""}.`;
   },
   power_stretch_ended: (p) => {
     const why = fields(p).why;
-    return why === "plugged_in" ? "The Mac was plugged in again for 10 minutes." : why === "keep_awake_ended" ? "Keep awake ended while the Mac was on battery." : "The run that worked on battery ended.";
+    return why === "plugged_in" ? `The ${WORDS.computer} was plugged in again for 10 minutes.` : why === "keep_awake_ended" ? `Keep awake ended while the ${WORDS.computer} was on battery.` : "The run that worked on battery ended.";
   },
   power_alert: (p) => {
     const f = fields(p);
-    if (f.alert === "slept") return "You were told that the Mac's sleep slowed a run.";
-    return `You were told to plug in the Mac${typeof f.percent === "number" ? `, with the battery at ${f.percent}%` : ""}.`;
+    if (f.alert === "slept") return `You were told that the ${WORDS.computer}'s sleep slowed a run.`;
+    return `You were told to plug in the ${WORDS.computer}${typeof f.percent === "number" ? `, with the battery at ${f.percent}%` : ""}.`;
   },
   power_alerts_set: (p) => {
     const f = fields(p);
     if (typeof f.low_percent !== "number") return "You set the battery alerts back to their default.";
-    return f.alerts === "off" ? "You turned the battery alerts off." : `You set the battery alerts to come at ${f.low_percent}%${f.alerts === "all" ? ", and when the Mac is unplugged" : " only"}.`;
+    return f.alerts === "off" ? "You turned the battery alerts off." : `You set the battery alerts to come at ${f.low_percent}%${f.alerts === "all" ? `, and when the ${WORDS.computer} is unplugged` : " only"}.`;
   },
   // D222 (`kernel/src/health/keep-awake.ts`): the owner's change, `{choice}`, `{on_battery}` or `{offer: "declined"}`; a
   // choice that ended by itself, `{choice, why, back_to}`; and macOS's request made and dropped, `{choice, state}`.
   keep_awake_set: (p) => {
     const f = fields(p);
-    if (f.offer === "declined") return "You said no to keeping the Mac awake for a run.";
+    if (f.offer === "declined") return `You said no to keeping the ${WORDS.computer} awake for a run.`;
     if (typeof f.on_battery === "string") return f.on_battery === "low" ? "You set keep awake to keep going on battery until it is low." : "You set keep awake to pause on battery.";
     if (f.choice === "off") return "You turned keep awake off.";
-    return `You set the Mac to stay awake ${f.choice === "run" ? "while a run is working" : f.choice === "hour" ? "for 1 hour" : "until you turn it off"}.`;
+    return `You set the ${WORDS.computer} to stay awake ${f.choice === "run" ? "while a run is working" : f.choice === "hour" ? "for 1 hour" : "until you turn it off"}.`;
   },
   keep_awake_ended: (p) => {
     const f = fields(p);
     const why = { hour_over: "the hour was over", low_battery: "the battery was low", app_gone: "Studio was closed", kill_switch: "you stopped everything" }[String(f.why)];
     return `Keep awake ended${why === undefined ? "" : `: ${why}`}.${f.back_to === "run" ? " It is back to while a run is working." : ""}`;
   },
-  keep_awake_held: () => "Studio started to keep the Mac awake.",
-  keep_awake_released: () => "Studio stopped keeping the Mac awake.",
+  keep_awake_held: () => `Studio started to keep the ${WORDS.computer} awake.`,
+  keep_awake_released: () => `Studio stopped keeping the ${WORDS.computer} awake.`,
   run_stall_started: (p) => `Run${withText(reader(p)("parent_run_id"), " ")} went still: no lane working, nothing starting or running for it, and no card pending.`,
   run_stall_ended: (p) => {
     const g = reader(p);
@@ -1540,7 +1541,7 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     const g = reader(p);
     return `You chose ${g("to") ?? "an auth provider"} for every session${withText(g("from"), " (was ")}${g("from") === undefined ? "" : ")"}.`;
   },
-  auth_api_key_set: () => "You stored an API key in the Keychain.",
+  auth_api_key_set: () => `You stored an API key in the ${WORDS.keyStore}.`,
   auth_provider_switch_withdrawn: (p) => {
     const g = reader(p);
     return `You kept ${g("kept") ?? "the auth provider in use"}: the pending switch${withText(g("withdrawn"), " to ")} was withdrawn.`;

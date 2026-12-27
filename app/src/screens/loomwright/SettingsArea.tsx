@@ -16,6 +16,7 @@ import { setupFailure } from "./upkeep-model";
 import { readJanitor, reportFailed, reportNamed, setupCount } from "./model";
 import { SETTINGS_TABS, workspaceLink } from "./route";
 import type { LoomwrightTab, SettingsTabId } from "./route";
+import { WORDS } from "../../platform/words";
 
 export interface SettingsSection {
   readonly id: SettingsTabId;
@@ -32,7 +33,7 @@ const SECTIONS: Readonly<Record<SettingsTabId, Omit<SettingsSection, "id">>> = {
   manager: { label: "Manager and questions", about: "Who runs this project's automation, and who answers when a run asks something.", group: "Settings", Component: ManagerQuestionsTab, noSearch: true },
   "ai-routing": { label: "AI for each step", about: "Which AI runs each step of this project's runs, and why, and what this repo may send to it.", group: "Settings", Component: AiRoutingTab, noSearch: true },
   setup: { label: "Setup checks", about: "What this project needs before runs work well.", group: "Upkeep", Component: SetupTab },
-  cleanup: { label: "Cleanup", about: "What earlier runs left behind on this Mac.", group: "Upkeep", Component: CleanupTab },
+  cleanup: { label: "Cleanup", about: `What earlier runs left behind on this ${WORDS.computer}.`, group: "Upkeep", Component: CleanupTab },
 };
 
 export const SETTINGS_SECTIONS: readonly SettingsSection[] = Object.freeze(SETTINGS_TABS.map((id) => ({ id, ...SECTIONS[id] })));
