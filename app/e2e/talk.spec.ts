@@ -1,0 +1,226 @@
+// Wright hears you (D216, D221), in the real window: a talk from the first press to the last, "stop", each way a talk can't
+// be, and what closes the microphone. The microphone, macOS and the speech reader are stand-ins (`STUDIO_APP_FAKE_OS`):
+// a test writes the lines the listener would say. Nothing here opens the microphone or asks macOS.
+//
+// `STUDIO_EVIDENCE=1` also writes the pictures to `docs/design/evidence/wright-hears-you/`.
+import { expect, test } from "@playwright/test";
+import type { ElectronApplication, Page } from "@playwright/test";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import type { AskBody, AskResponse, BrainMessage, ThreadResponse } from "../src/api/contract";
+import { card } from "./back-navigation-fixture";
+import { launchApp } from "./electron-harness";
+import { startFixtureKernel } from "./fixture-kernel";
+import type { FixtureKernel, FixtureRequest, FixtureRoute } from "./fixture-kernel";
+import { chatThreadsFixture } from "./fixtures/chat-threads";
+
+const EVIDENCE = fileURLToPath(new URL("../../docs/design/evidence/wright-hears-you/", import.meta.url));
+
+let app: ElectronApplication | undefined;
+let kernel: FixtureKernel | undefined;
+let dir = "";
+let asks: AskBody[] = [];
+let stopped: string[] = [];
+let answers = new Map<number, Partial<BrainMessage>>();
+let last = 0;
+
+test.describe.configure({ timeout: 120_000 });
+test.beforeEach(async () => {
+  dir = mkdtempSync(join(tmpdir(), "studio-app-prefs-"));
+  [asks, stopped, answers, last] = [[], [], new Map(), 0];
+  const chat = chatThreadsFixture();
+  const routes = chat.options.routes ?? {};
+  const call = (key: "POST /ask" | "GET /threads/:agent", req: FixtureRequest) => (routes[key] as Exclude<FixtureRoute, { status: number }>)(req);
+  kernel = await startFixtureKernel({
+    ...chat.options,
+    routes: {
+      ...routes,
+      "GET /approvals": () => ({ status: 200, body: { approvals: [card(130, "L31", "Save the plan for lane L31 and go on?"), card(131, "L33", "Allow one more file in lane L33?")] } }),
+      "POST /ask": async (req) => {
+        const answer = await call("POST /ask", req);
+        const body = req.body as AskBody;
+        asks.push(body);
+        last = (answer.body as AskResponse).message_id;
+        answers.set(last, { status: "running", session_id: 900 + last, ...(body.spoken === true ? { spoken: true } : {}) });
+        return answer;
+      },
+      "GET /messages/:id": (req) => ({ status: 200, body: { id: Number(req.params.id), reply_text: null, ...answers.get(Number(req.params.id)) } }),
+      "GET /threads/:agent": async (req) => {
+        const answer = await call("GET /threads/:agent", req);
+        const body = answer.body as ThreadResponse;
+        return { ...answer, body: { ...body, items: body.items.map((i) => (i.type === "message" ? { ...i, ...answers.get(i.id) } : i)) } };
+      },
+      "POST /sessions/:id/stop": (req) => (stopped.push(req.params.id ?? ""), { status: 200, body: { id: Number(req.params.id), status: "stopped", reason: "owner_stop" } }),
+    },
+  });
+});
+test.afterEach(async () => {
+  await app?.close();
+  app = undefined;
+  await kernel?.close();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+const macSays = (says: { status?: string; answer?: string; microphone?: boolean }): void => writeFileSync(join(dir, "microphone-fake.json"), JSON.stringify(says));
+/** What the listener says next. */
+const hears = (...lines: unknown[]): void => appendFileSync(join(dir, "talk-fake.jsonl"), lines.map((l) => `${typeof l === "string" ? l : JSON.stringify(l)}\n`).join(""));
+/** Wright's reply to the newest message, told on the feed as the kernel does. */
+function replies(text: string): void {
+  answers.set(last, { ...answers.get(last), status: "replied", reply_text: text });
+  kernel?.appendEvent({ type: "event", id: 90_000 + last, at: new Date().toISOString(), kind: "event_done", session_id: null, task_id: null, payload: {} });
+}
+/** Each time the microphone was opened and closed. */
+const mic = (): unknown => (existsSync(join(dir, "talk-calls.json")) ? JSON.parse(readFileSync(join(dir, "talk-calls.json"), "utf8") || "[]") : []);
+const go = (page: Page, hash: string): Promise<void> => page.evaluate((h) => void (window.location.hash = h), hash);
+const strip = (page: Page) => page.getByTestId("talk-strip");
+const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
+
+async function open(): Promise<Page> {
+  app = await launchApp({ ...(kernel as FixtureKernel).env, STUDIO_APP_PREFS_DIR: dir, STUDIO_APP_FAKE_OS: "1" });
+  const page = await app.firstWindow();
+  await page.setViewportSize({ width: 1280, height: 820 });
+  await expect(page.getByTestId("sidebar")).toBeVisible();
+  await go(page, "#/approvals/130");
+  await expect(page.getByTestId("approval-action")).toBeVisible();
+  return page;
+}
+
+async function shots(page: Page, outputDir: string, name: string): Promise<void> {
+  const evidence = process.env.STUDIO_EVIDENCE === "1";
+  if (evidence) mkdirSync(EVIDENCE, { recursive: true });
+  for (const [width, size] of [[1280, "wide"], [900, "narrow"]] as const) {
+    await page.setViewportSize({ width, height: 820 });
+    for (const theme of ["light", "dark"] as const) {
+      await page.evaluate((t) => void (document.documentElement.dataset.theme = t), theme);
+      await page.waitForTimeout(200);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth && document.documentElement.scrollHeight <= window.innerHeight)).toBe(true);
+      const control = await page.getByTestId("talk-control").boundingBox();
+      expect((control?.x ?? 0) + (control?.width ?? 0)).toBeLessThanOrEqual(width);
+      await page.screenshot({ path: `${evidence ? EVIDENCE : `${outputDir}/`}${name}-${size}-${theme}.png` });
+    }
+  }
+  await page.setViewportSize({ width: 1280, height: 820 });
+  await page.evaluate(() => void (document.documentElement.dataset.theme = "light"));
+}
+
+test("a talk: asked once, heard, answered in writing, stopped by voice and ended", async ({}, info) => {
+  macSays({ status: "not-determined", answer: "granted" });
+  const page = await open();
+  await expect(page.getByTestId("talk-mic")).toHaveText("Off: microphone off");
+  await shots(page, info.outputDir, "no-talk");
+  await button(page, "Start talk").click();
+  await expect(page.getByRole("dialog", { name: "Talk to Wright" })).toBeVisible();
+  expect(mic()).toEqual([]);
+  await shots(page, info.outputDir, "first-use");
+  await button(page, "Continue").click();
+  await expect(strip(page)).toContainText("Listening");
+  await expect(page.getByTestId("talk-mic")).toHaveText("Talking: microphone on");
+  expect(mic()).toEqual(["open"]);
+
+  hears({ t: "level", n: 4 }, { t: "live", text: "Explain this card, because" }, { t: "thinking" });
+  await expect(strip(page)).toContainText("Take your time");
+  await shots(page, info.outputDir, "listening");
+  expect(asks).toEqual([]);
+  hears({ t: "level", n: 0 }, { t: "turn", text: "Explain this card, because I lost track." });
+  await expect(strip(page)).toContainText("You: Explain this card, because I lost track.");
+  await expect.poll(() => asks).toEqual([{ text: "Explain this card, because I lost track.", agent: "wright", place: { screen: "approvals", item: { kind: "approval", id: "130" } }, spoken: true }]);
+  await shots(page, info.outputDir, "working");
+
+  // The talk goes on through another screen, and the answer is the thread's.
+  const first = last;
+  await go(page, "#/chat");
+  await expect(page.getByLabel(/^You, Spoken, /).last()).toBeVisible();
+  replies("It asks whether lane L31 may go on with the plan it wrote.");
+  await expect(strip(page)).toContainText("Wright answered in Chat");
+  await shots(page, info.outputDir, "answered");
+  // At rest nothing of the talk moves, once the theme's own fade is over.
+  await expect.poll(() => page.evaluate(() => document.getAnimations().filter((a) => a.playState === "running" && (a.effect as KeyframeEffect).target?.closest(".talk-strip, .talk-control") != null).length)).toBe(0);
+
+  // "Stop": the answer ends as it is heard, and the word goes nowhere.
+  hears({ t: "turn", text: "And the other one?" });
+  await expect.poll(() => asks.length).toBe(2);
+  expect(asks[1]).toMatchObject({ continues: first, spoken: true });
+  hears({ t: "live", text: "Stop" });
+  await expect(strip(page)).toContainText("Studio does nothing until you speak again.");
+  await expect.poll(() => stopped).toEqual([String(900 + last)]);
+  hears({ t: "turn", text: "Stop." });
+  await page.waitForTimeout(600);
+  expect(asks).toHaveLength(2);
+  await shots(page, info.outputDir, "stopped");
+
+  hears({ t: "turn", text: "Do you want tea?" });
+  await expect.poll(() => asks.length).toBe(3);
+  replies("[not for me]");
+  await expect(strip(page)).toContainText("“Do you want tea?” didn't sound meant for Wright, so it stayed quiet.");
+  await expect(page.getByText("This didn't sound meant for Wright, so it stayed quiet.")).toBeVisible();
+  await expect(page.getByText("[not for me]")).toHaveCount(0);
+  await shots(page, info.outputDir, "not-for-wright");
+
+  await page.keyboard.press("Meta+j");
+  await expect(strip(page)).toHaveCount(0);
+  await expect(page.getByTestId("talk-mic")).toHaveText("Off: microphone off");
+  expect(mic()).toEqual(["open", "close"]);
+  // A line that arrives late is nothing.
+  hears({ t: "turn", text: "Hello?" });
+  await page.waitForTimeout(300);
+  expect(asks).toHaveLength(3);
+});
+
+test("each way there is no talk has its own line, and typing is one press away", async ({}, info) => {
+  hears("older");
+  macSays({ status: "denied" });
+  const page = await open();
+  const panel = page.getByTestId("talk-problem");
+  await button(page, "Start talk").click();
+  await expect(panel).toContainText("macOS 26 or later");
+  writeFileSync(join(dir, "talk-fake.jsonl"), "");
+  await button(page, "Start talk").click();
+  await expect(panel).toContainText("It's turned off for Studio in macOS.");
+  await expect(button(page, "Open System Settings")).toBeVisible();
+  await shots(page, info.outputDir, "refused");
+  await button(page, "Type instead").click();
+  await expect(page.getByRole("textbox", { name: "Message Wright" })).toBeFocused();
+  await expect(panel).toHaveCount(0);
+  expect(mic()).toEqual([]);
+
+  // Allowed in System Settings since: macOS lets this Studio have it only after a restart.
+  macSays({ status: "granted" });
+  await button(page, "Start talk").click();
+  await expect(panel).toContainText("Restart Studio first");
+});
+
+test("missing speech files, a lost listener, a lock, a reload and closing the window each close the microphone", async ({}, info) => {
+  macSays({ status: "granted" });
+  const page = await open();
+  const panel = page.getByTestId("talk-problem");
+  let opened = 0;
+  const talk = async (): Promise<void> => {
+    await button(page, "Start talk").click();
+    await expect(strip(page)).toContainText("Listening");
+    opened += 1;
+  };
+  const closed = () => expect.poll(mic).toEqual(Array.from({ length: opened }, () => ["open", "close"]).flat());
+
+  await talk();
+  hears({ t: "failed", why: "files" });
+  await expect(panel).toContainText("hasn't got the speech files for English");
+  await closed();
+  await shots(page, info.outputDir, "no-speech-files");
+  await talk();
+  hears("gone");
+  await expect(panel).toContainText("The part of Studio that listens stopped working.");
+  await closed();
+  await talk();
+  await app?.evaluate(({ powerMonitor }) => void powerMonitor.emit("lock-screen"));
+  await expect(panel).toContainText("Your Mac was locked");
+  await closed();
+  await talk();
+  await page.reload();
+  await expect(page.getByTestId("talk-mic")).toHaveText("Off: microphone off");
+  await closed();
+  await talk();
+  await app?.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.close());
+  await closed();
+});

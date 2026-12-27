@@ -19,6 +19,7 @@ import { ScreensContext } from "./shell/ScreensContext";
 import { Dock } from "./shell/Dock";
 import { Sidebar } from "./shell/Sidebar";
 import { Titlebar } from "./shell/Titlebar";
+import { TalkControl, TalkProblemPanel, TalkStrip } from "./shell/TalkView";
 import { WrightOpens } from "./shell/WrightOpens";
 import { useKernelConnection } from "./store/connection";
 import { useLiveStore } from "./store/react";
@@ -124,7 +125,7 @@ export function App({ api, registry = commandRegistry }: AppProps) {
       <div className={folded ? "window folded" : "window"}>
         <Sidebar api={bridge} screens={SCREENS} currentId={current.id} onGo={go} folded={folded} onToggleFold={toggleFold} />
         <main className="main">
-          <Titlebar screen={current} />
+          <Titlebar screen={current} talk={bridge.talk === undefined ? undefined : <TalkControl api={bridge} registry={registry} />} />
           <NavStatus />
           <div className="content" data-starting={starting.on ? "" : undefined}>
             {starting.on ? <LargeLoader text="Connecting to the kernel…" testId="studio-starting" onStop={starting.stop} /> : null}
@@ -133,6 +134,12 @@ export function App({ api, registry = commandRegistry }: AppProps) {
             <WrightOpens api={bridge} />
             {connection.state === "not_installed" ? <NotInstalledState dataDir={connection.dataDir} /> : <Screen />}
           </div>
+          {bridge.talk === undefined ? null : (
+            <>
+              <TalkStrip api={bridge} />
+              <TalkProblemPanel api={bridge} />
+            </>
+          )}
         </main>
         <Dock api={bridge} onGo={go} />
       </div>

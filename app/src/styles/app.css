@@ -304,8 +304,10 @@ input[type="range"],
 }
 
 .main {
+  position: relative;
   display: grid;
-  grid-template-rows: var(--titlebar-height) 1fr;
+  /* The last row is the talk's strip, and nothing while no talk is on. */
+  grid-template-rows: var(--titlebar-height) minmax(0, 1fr) auto;
   min-width: 0;
   background: var(--ground);
 }

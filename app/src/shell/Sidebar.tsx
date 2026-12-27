@@ -9,6 +9,7 @@ import { openerScreen } from "../screens/keymap/opener";
 import type { ScreenDefinition } from "../screens/types";
 import type { LiveConnection } from "../store/store";
 import { KEYMAP_SCREEN } from "./KeyboardHost";
+import { WrightHome } from "./TalkView";
 
 /** The divider sits after this entry, as the mockup's `NAV_ORDER` has it (Chat … Integrations, then Tasks … Settings). */
 export const NAV_GROUP_END = "integrations";
@@ -103,7 +104,7 @@ export interface SidebarProps {
   readonly onToggleFold?: () => void;
 }
 
-export function Sidebar({ screens, currentId, onGo, folded = false, onToggleFold }: SidebarProps) {
+export function Sidebar({ api, screens, currentId, onGo, folded = false, onToggleFold }: SidebarProps) {
   const entries = screens.filter((s) => s.nav !== undefined);
   const dividerAfter = entries.findIndex((s) => s.id === NAV_GROUP_END);
   // The Keyboard map has no entry of its own: while it is open the entry of the screen it was opened from is marked,
@@ -118,6 +119,7 @@ export function Sidebar({ screens, currentId, onGo, folded = false, onToggleFold
         ))}
       </nav>
       {screens.map((s) => (s.SidebarSection === undefined ? null : <s.SidebarSection key={s.id} />))}
+      {api.talk === undefined ? null : <WrightHome api={api} />}
       <button type="button" className="nav-item sidebar-fold" aria-expanded={folded ? "false" : "true"} aria-label={folded ? "Expand sidebar" : "Collapse sidebar"} data-tip={folded ? "Expand sidebar" : "Collapse sidebar"} onClick={onToggleFold}>
         <Glyph className="nav-glyph">
           <rect x="3" y="3" width="18" height="18" rx="2" />

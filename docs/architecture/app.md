@@ -174,6 +174,16 @@ A known limit: the step-2 signal is any non-refusal `connector_status` after the
 - **By hand:** `wright-listener check <model>` says whether this Mac could listen, and never touches the microphone. `app/node_modules/.cache/listener-tests <model> talk` (or `edges`) plays a computer voice from memory through the whole path; it needs the speech files.
 - **Test seam:** under `STUDIO_APP_FAKE_OS=1`, unpackaged only, the lines added to `talk-fake.jsonl` are what the helper says, and `talk-calls.json` records each open and close.
 
+## The talk (Start talk, ⌘J)
+
+`app/src/shell/talk.ts` holds the rules of a talk ([D216](../decisions/D216.md), [D221](../decisions/D221.md)) and `TalkView.tsx` draws it: the title bar's control, the strip under every screen, Wright at the foot of the sidebar, and the panel for each reason there is no talk. There is one talk per window, and it outlives every screen.
+
+- **What is sent:** each turn is `POST /ask` to Wright with `spoken: true`, `place` (what is open), and `continues` with the talk's last answered message, so a talk is one conversation in Chat. The kernel gives a spoken message only tools that look or open a screen ([brain.md](brain.md)).
+- **One question at a time:** what is said while Wright works is joined, and goes when the answer is in.
+- **"Stop"** is matched here, never by Wright. Live words that are only "stop" (with words such as "please" or "okay") end the answer at once through `POST /sessions/:id/stop` and drop what waited. In a finished turn, everything up to the last "stop" is dropped and only what follows is sent.
+- **When the window ends a talk:** 2 minutes without speech (time while Wright works doesn't count), the kill switch, a limit that parks the message, and a message that failed three times. Its words then wait in Chat's message box.
+- **Not for Wright:** the kernel tells Wright to answer exactly `[not for me]` to words that weren't meant for it. Studio shows a line of its own instead, in the strip and in Chat.
+
 ## The app's own preferences (Settings)
 
 The Settings screen's "This app" section sets three things that belong to the app, not the kernel: launch at login, notifications and the theme. They live in the main process (`app/electron/settings.ts`; `main.ts` only wires it), reached as the optional `window.api.prefs` member of `StudioBridge` (`AppPreferencesBridge` in `app/src/api/contract.ts`; a caller treats a missing member as "preferences unavailable"). The preload still exposes exactly one key, `api`, and nothing on it is named `token`, `ipc`, `require` or `process`.

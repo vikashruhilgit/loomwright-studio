@@ -630,6 +630,8 @@ export interface AskBody {
   readonly continues?: number;
   readonly references?: readonly AskReference[];
   readonly place?: AskPlace;
+  /** D216: the owner said it out loud, so the answer may only look and open screens. Only for a message to Wright. */
+  readonly spoken?: true;
 }
 
 /**
@@ -1641,6 +1643,8 @@ export interface ThreadMessageFields {
   readonly session_title?: string | null;
   /** D216: what the owner had open when they sent it; null for any other message. */
   readonly place?: AskPlace | null;
+  /** D216: the owner said it out loud. */
+  readonly spoken?: true;
 }
 
 /** Phase 8 item 17: one thread's figures, in tokens only (D24). */

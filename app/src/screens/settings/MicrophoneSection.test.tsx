@@ -43,7 +43,7 @@ describe("Settings, Talk, the microphone", () => {
     const { api, microphone } = bridge("ask");
     render(<MicrophoneSection api={api} active />);
     fireEvent.click(await allow());
-    expect(screen.getByRole("dialog", { name: "Talk to Wright" }).textContent).toMatch(/You can't talk to Wright yet.*No sound is saved or sent.*Next, macOS asks/);
+    expect(screen.getByRole("dialog", { name: "Talk to Wright" }).textContent).toMatch(/The microphone is on only during a talk.*No sound is saved or sent.*Next, macOS asks/);
     press(/Not now/);
     fireEvent.click(await allow());
     fireEvent.keyDown(document, { key: "Escape" });

@@ -1,0 +1,313 @@
+// The talk with Wright, on every screen (D216, D221; the approved mockup is `docs/design/mockups/voice-mode.html`): the one
+// control in the title bar with the microphone's state beside it (⌘J), the strip under the screen while a talk is on,
+// Wright at the foot of the sidebar while none is, and a panel when a talk can't start. The rules are `talk.ts`'s.
+//
+// The strip has no buttons during a talk: Start and End are one control in one place. Each part reads only what it draws,
+// so the level, which changes several times a second, redraws five small bars and nothing else.
+import { useEffect, useState, useSyncExternalStore } from "react";
+import type { ReactNode } from "react";
+import type { StudioBridge } from "../api/contract";
+import type { CommandRegistry } from "../commands/registry";
+import { Button } from "../components/Button/Button";
+import { Dialog } from "../components/Dialog/Dialog";
+import { Glyph } from "../components/Glyph";
+import { Loader } from "../components/Loader/Loader";
+import { WRIGHT } from "../screens/chat/model";
+import { useLiveStore } from "../store/react";
+import { navigation, readDraft, writeDraft } from "./navigation";
+import { Talk } from "./talk";
+import type { TalkProblem, TalkState } from "./talk";
+import { WrightFigure } from "./WrightFigure";
+import type { WrightPose } from "./WrightFigure";
+import "./talk.css";
+
+const DRAFT = `chat:${WRIGHT}`;
+const talks = new WeakMap<StudioBridge, Talk>();
+
+/** The one talk of this window: it outlives every screen. */
+export function talkOf(api: StudioBridge): Talk {
+  let talk = talks.get(api);
+  if (talk === undefined) {
+    talk = new Talk({
+      api,
+      place: () => navigation.openNow()?.place,
+      keep: (words) => {
+        const draft = readDraft<string>(DRAFT) ?? "";
+        writeDraft(DRAFT, draft === "" ? words : `${draft}\n${words}`);
+      },
+    });
+    talks.set(api, talk);
+  }
+  return talk;
+}
+
+function useTalk<T>(talk: Talk, read: (state: TalkState) => T): T {
+  return useSyncExternalStore(talk.subscribe, () => read(talk.snapshot()));
+}
+
+function MicIcon({ off = false }: { readonly off?: boolean }) {
+  return (
+    <Glyph className="talk-glyph">
+      <rect x="9" y="2" width="6" height="12" rx="3" />
+      <path d="M5 11a7 7 0 0 0 14 0M12 18v4" />
+      {off ? <path d="m3 3 18 18" /> : null}
+    </Glyph>
+  );
+}
+
+// ---- before macOS's question ----------------------------------------------------------------------
+
+/** What a talk does with the microphone, before macOS's one question. Settings shows the same panel. */
+export function TalkFirstUse({ onContinue, onCancel }: { readonly onContinue: () => void; readonly onCancel: () => void }) {
+  return (
+    <Dialog
+      kind="decision"
+      title="Talk to Wright"
+      description={
+        <ul className="talk-first-use">
+          <li>
+            <b>The microphone is on only during a talk.</b> You start it and you end it, and macOS shows its own light.
+          </li>
+          <li>Just talk. Say “stop” to stop an answer. Wright answers in writing for now.</li>
+          <li>
+            Your Mac turns speech into words. The words go to Claude, <b>and so can other people's nearby.</b> No sound is saved or sent.
+          </li>
+          <li>Wright can see which screen is open, explain it and open another.</li>
+          <li>Merging, sending, deleting, spending and giving access always need your own press.</li>
+          <li>Next, macOS asks for the microphone.</li>
+        </ul>
+      }
+      action={{ label: "Continue", onAction: onContinue }}
+      cancelLabel="Not now"
+      onCancel={onCancel}
+    />
+  );
+}
+
+// ---- the title bar's control ----------------------------------------------------------------------
+
+export function TalkControl({ api, registry }: { readonly api: StudioBridge; readonly registry: CommandRegistry }) {
+  const talk = talkOf(api);
+  const phase = useTalk(talk, (s) => s.phase);
+  const asking = useTalk(talk, (s) => s.asking);
+  const killed = useLiveStore(api).status?.kill_switch.engaged === true;
+
+  useEffect(
+    () =>
+      registry.register("talk", [
+        { id: "talk.toggle", title: phase === "off" ? "Start talk with Wright" : "End talk with Wright", group: "Wright", shortcut: "⌘J", keywords: ["voice", "speak", "microphone"], run: () => talk.toggle() },
+      ]),
+    [registry, talk, phase],
+  );
+  // The kill switch stops everything, this too.
+  useEffect(() => {
+    if (killed && phase !== "off") talk.end("killed");
+  }, [killed, phase, talk]);
+
+  const on = phase !== "off";
+  return (
+    <div className="talk-control" data-testid="talk-control">
+      <span className="talk-mic" data-on={on ? "" : undefined} data-testid="talk-mic">
+        {on ? "Talking: microphone on" : "Off: microphone off"}
+      </span>
+      <Button size="row" variant="secondary" icon={on ? <span className="talk-square" /> : <MicIcon />} kbd="⌘J" aria-keyshortcuts="Meta+J" onClick={() => talk.toggle()}>
+        {on ? "End talk" : "Start talk"}
+      </Button>
+      {asking ? <TalkFirstUse onContinue={() => void talk.allow()} onCancel={() => talk.dismiss()} /> : null}
+    </div>
+  );
+}
+
+// ---- why there is no talk -------------------------------------------------------------------------
+
+type Offer = "system" | "type";
+interface Line {
+  readonly title: string;
+  readonly text: string;
+  readonly offers: readonly Offer[];
+}
+const TYPE = ["type"] as const;
+const REFUSED: Line = {
+  title: "Studio can't use the microphone",
+  text: "It's turned off for Studio in macOS. Turn it on under Privacy & Security, Microphone, then restart Studio. Running work carries on.",
+  offers: ["system", "type"],
+};
+
+export const TALK_LINES: Readonly<Record<TalkProblem, Line>> = {
+  // It couldn't start.
+  refused: REFUSED,
+  permission: REFUSED,
+  blocked: { title: "Studio can't use the microphone", text: "This Mac's settings block it, and Studio can't ask for it. If someone else manages this Mac, ask them.", offers: TYPE },
+  restart: { title: "Restart Studio first", text: "macOS allows the microphone now, but Studio can use it only after you quit it and open it again. Running work carries on.", offers: TYPE },
+  none: { title: "No microphone found", text: "Connect one, then press Start talk again.", offers: TYPE },
+  unknown: { title: "The talk didn't start", text: "Studio couldn't check the microphone. Press Start talk to try again.", offers: TYPE },
+  older: { title: "Talking isn't available", text: "It needs a Mac with Apple silicon and macOS 26 or later, which turn speech into words on the Mac itself.", offers: TYPE },
+  missing: { title: "Talking isn't available", text: "This copy of Studio is missing the part that listens. Installing Studio again puts it back.", offers: TYPE },
+  files: { title: "Talking isn't available", text: "Your Mac hasn't got the speech files for English yet, and Studio can't download them itself.", offers: TYPE },
+  // It ended by itself.
+  sound: { title: "The talk ended", text: "The sound from the microphone stopped. Check that it's connected, then press Start talk.", offers: TYPE },
+  broken: { title: "The talk ended", text: "The part of Studio that listens stopped working. Press Start talk to try again.", offers: TYPE },
+  locked: { title: "The talk ended", text: "Your Mac was locked, so Studio turned the microphone off.", offers: [] },
+  asleep: { title: "The talk ended", text: "Your Mac went to sleep, so Studio turned the microphone off.", offers: [] },
+  longest: { title: "The talk ended", text: "A talk lasts 30 minutes at most. Press Start talk to go on.", offers: [] },
+  quiet: { title: "The talk ended", text: "Nobody spoke for 2 minutes, so Studio turned the microphone off.", offers: [] },
+  killed: { title: "The talk ended", text: "The kill switch is on, so Wright can't work. Release it, then start again.", offers: [] },
+  unsent: { title: "That didn't reach Wright", text: "Studio tried three times and ended the talk. Your words wait in the message box.", offers: TYPE },
+  waits: { title: "Wright can't talk now", text: "A limit is reached. Your message waits its turn in Chat. Typing works, and it waits too.", offers: TYPE },
+};
+
+/** Opens Chat with the cursor in Wright's message box. */
+function typeInstead(): void {
+  window.location.hash = "#/chat";
+  let frames = 30;
+  const focus = (): void => {
+    const box = document.querySelector<HTMLTextAreaElement>(".chat-composer textarea");
+    if (box !== null) box.focus();
+    else if ((frames -= 1) > 0) requestAnimationFrame(focus);
+  };
+  requestAnimationFrame(focus);
+}
+
+export function TalkProblemPanel({ api }: { readonly api: StudioBridge }) {
+  const talk = talkOf(api);
+  const problem = useTalk(talk, (s) => s.problem);
+  const [unopened, setUnopened] = useState(false);
+  useEffect(() => setUnopened(false), [problem]);
+  if (problem === null) return null;
+  const { title, text, offers } = TALK_LINES[problem];
+  const openSystem = async (): Promise<void> => {
+    const opened = await api.microphone?.openSettings().catch(() => false);
+    if (opened === true) talk.dismiss();
+    else setUnopened(true);
+  };
+  return (
+    <section className="talk-problem" aria-label="Talk" data-testid="talk-problem" data-problem={problem}>
+      <div role="alert">
+        <h2>{title}</h2>
+        <p>{text}</p>
+        {unopened ? <p>Studio couldn't open System Settings. Open it yourself, then go to Privacy & Security, Microphone.</p> : null}
+      </div>
+      <div className="talk-problem-acts">
+        {offers.includes("system") ? (
+          <Button size="row" variant="secondary" onClick={() => void openSystem()}>
+            Open System Settings
+          </Button>
+        ) : null}
+        {offers.includes("type") ? (
+          <Button
+            size="row"
+            variant="ghost"
+            onClick={() => {
+              talk.dismiss();
+              typeInstead();
+            }}
+          >
+            Type instead
+          </Button>
+        ) : null}
+        <Button size="row" variant="ghost" onClick={() => talk.dismiss()}>
+          Close
+        </Button>
+      </div>
+    </section>
+  );
+}
+
+// ---- the strip ------------------------------------------------------------------------------------
+
+/** Five bars that follow the sound: the owner sees that Studio hears them. */
+function Level({ talk }: { readonly talk: Talk }) {
+  const level = useTalk(talk, (s) => s.level);
+  return (
+    <span className="talk-level" data-level={level} aria-hidden="true">
+      <i />
+      <i />
+      <i />
+      <i />
+      <i />
+    </span>
+  );
+}
+
+interface Shown {
+  readonly pose: WrightPose;
+  readonly icon: ReactNode;
+  readonly state: string;
+  readonly hint?: string;
+  readonly words: ReactNode;
+  readonly tone?: "danger";
+}
+
+function shownOf(s: TalkState, level: ReactNode): Shown {
+  const busy = <Loader />;
+  if (s.phase === "starting") return { pose: "idle", icon: busy, state: "Getting ready", words: "Wait a moment before you speak." };
+  const listening = { pose: "listen", icon: level, state: "Listening" } as const;
+  if (s.live !== "") return { ...listening, hint: s.thinking ? "Take your time" : "Say “stop” to stop an answer", words: s.live };
+  if (s.working !== null) {
+    const you = <span className="talk-quiet">You: {s.working.text}</span>;
+    if (s.retrying) return { pose: "work", icon: busy, state: "That didn't reach Wright", hint: "Trying again", words: you, tone: "danger" };
+    return { pose: "work", icon: busy, state: "Working", hint: s.waiting === "" ? "Say “stop” to stop it" : `Next: ${s.waiting}`, words: you };
+  }
+  switch (s.last?.kind) {
+    case "answer":
+      return { ...listening, hint: "Wright answered in Chat", words: s.last.text };
+    case "not-for-wright":
+      return { ...listening, words: <span className="talk-quiet">“{s.last.text}” didn't sound meant for Wright, so it stayed quiet.</span> };
+    case "failed":
+      return { ...listening, words: <span className="talk-quiet">Wright couldn't answer that. Chat says why.</span> };
+    case "stopped":
+      return { ...listening, hint: "Stopped", words: <span className="talk-quiet">Studio does nothing until you speak again.</span> };
+    default:
+      return { ...listening, words: <span className="talk-quiet">Go ahead. Ask about what's on your screen.</span> };
+  }
+}
+
+const withoutLevel = new WeakMap<TalkState, TalkState>();
+let steady: TalkState | undefined;
+/** The state without the level, the same object while nothing else changed: the strip isn't redrawn for each sound. */
+function steadyOf(state: TalkState): TalkState {
+  const known = withoutLevel.get(state);
+  if (known !== undefined) return known;
+  const last = steady;
+  const same = last !== undefined && (Object.keys(state) as (keyof TalkState)[]).every((k) => k === "level" || Object.is(state[k], last[k]));
+  steady = same ? last : { ...state, level: 0 };
+  withoutLevel.set(state, steady);
+  return steady;
+}
+
+export function TalkStrip({ api }: { readonly api: StudioBridge }) {
+  const talk = talkOf(api);
+  const state = useTalk(talk, steadyOf);
+  if (state.phase === "off") return null;
+  const { pose, icon, state: says, hint, words, tone } = shownOf(state, <Level talk={talk} />);
+  return (
+    <section className="talk-strip" aria-label="Talk with Wright" data-testid="talk-strip" data-tone={tone}>
+      <WrightFigure pose={pose} />
+      <div>
+        {/* Only the state is announced: reading the owner's own words back over them would get in their way. */}
+        <p className="talk-state">
+          {icon}
+          <b role="status">{says}</b>
+          {hint === undefined ? null : <span className="talk-hint">{hint}</span>}
+        </p>
+        <p className="talk-words">{words}</p>
+      </div>
+    </section>
+  );
+}
+
+// ---- Wright at the foot of the sidebar ------------------------------------------------------------
+
+export function WrightHome({ api }: { readonly api: StudioBridge }) {
+  const talk = talkOf(api);
+  const off = useTalk(talk, (s) => s.phase === "off");
+  if (!off) return null;
+  return (
+    <button type="button" className="wright-home" aria-label="Talk to Wright" onClick={() => talk.toggle()}>
+      <WrightFigure pose="idle" />
+      <span className="wright-home-name">
+        <b>Wright</b> press to talk
+      </span>
+    </button>
+  );
+}
