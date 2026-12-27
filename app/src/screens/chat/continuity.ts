@@ -8,7 +8,7 @@
 //
 // Every kernel string (titles, summaries, refusal messages, file paths) is
 // untrusted data (invariant 3): nothing here builds markup or an `href` from one.
-import type { AskBody, AskPlace, AskReference, StudioBridge, ThreadFigures, ThreadItem } from "../../api/contract";
+import type { AskAround, AskBody, AskPlace, AskReference, StudioBridge, ThreadFigures, ThreadItem } from "../../api/contract";
 import { hintValue } from "../settings/model";
 import { countText } from "../../components/format";
 
@@ -36,6 +36,8 @@ export interface AskInput {
   readonly spoken?: true;
   /** They had heard the whole answer it continues (D232). Only with `spoken`. */
   readonly heard?: true;
+  /** What the Mac noticed about how it was said (D236). Only with `spoken`. */
+  readonly around?: AskAround;
 }
 
 /**
@@ -53,6 +55,7 @@ export function askBodyOf(input: AskInput): AskBody {
     ...(input.place === undefined ? {} : { place: input.place }),
     ...(input.spoken === undefined ? {} : { spoken: input.spoken }),
     ...(input.heard === undefined ? {} : { heard: input.heard }),
+    ...(input.around === undefined ? {} : { around: input.around }),
   };
 }
 

@@ -142,6 +142,7 @@ export function parseLine(line: string): TalkEvent | null {
   }
   if (o.t === "ready" || o.t === "thinking" || o.t === "noise") return { t: o.t };
   if (o.t === "level" && typeof o.n === "number" && Number.isInteger(o.n) && o.n >= 0 && o.n <= 5) return { t: "level", n: o.n };
+  if (o.t === "about" && typeof o.faint === "boolean" && typeof o.noise === "boolean") return { t: "about", faint: o.faint, noise: o.noise };
   if ((o.t === "live" || o.t === "turn") && typeof o.text === "string" && o.text.length <= LINE_LIMIT) return { t: o.t, text: o.text };
   if (o.t === "voice" && isCount(o.n)) {
     if (o.s === "on" && isCount(o.i)) return { t: "voice", s: "on", n: o.n, i: o.i };

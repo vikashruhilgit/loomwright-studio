@@ -171,6 +171,8 @@ describe("speaking", () => {
 it("passes on only lines it knows", () => {
   expect(parseLine('{"t":"live","text":"what is"}')).toEqual({ t: "live", text: "what is" });
   expect(parseLine('{"t":"level","n":3,"sound":"AAAA"}')).toEqual({ t: "level", n: 3 });
+  expect(parseLine('{"t":"about","faint":true,"noise":false,"db":-40}')).toEqual({ t: "about", faint: true, noise: false });
+  expect(parseLine('{"t":"about","faint":"very"}')).toBeNull();
   expect(parseLine('{"t":"voice","s":"on","n":2,"i":0,"x":1}')).toEqual({ t: "voice", s: "on", n: 2, i: 0 });
   expect(parseLine('{"t":"voice","s":"cut","n":2}')).toEqual({ t: "voice", s: "cut", n: 2 });
   for (const line of ['{"t":"voice","s":"on","n":2}', '{"t":"voice","s":"loud","n":2}', "", "null", "[]", "not json", '{"t":"level","n":9}', '{"t":"turn"}', '{"t":"ended","why":"stopped"}', JSON.stringify({ t: "turn", text: "x".repeat(20_001) })]) {

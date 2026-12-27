@@ -9,7 +9,7 @@ import { brainMessageHandler } from "../src/brain/handler.js";
 import { ensureBrainMessage } from "../src/brain/messages.js";
 import { brainRoutes } from "../src/brain/routes.js";
 import { PROPOSED_ALLOWED_TOOLS, defaultWrightSettingsJson, wrightSettingsPath } from "../src/brain/settings.js";
-import { SPOKEN_LINES, messageSpokenOf, talkPolicy } from "../src/brain/spoken.js";
+import { NOT_FOR_WRIGHT, SPOKEN_LINES, messageSpokenOf, talkPolicy } from "../src/brain/spoken.js";
 import { threadsPart } from "../src/console/threads.js";
 import type { ContributedRouteRequest } from "../src/features/contribution.js";
 import { EventLoop } from "../src/loop/loop.js";
@@ -150,6 +150,25 @@ describe("what counts as spoken", () => {
     const caller = { client: "session" } as unknown as ContributedRouteRequest["caller"];
     expect(await route?.handler(request({ body: { text: "yes", spoken: true }, caller }))).toMatchObject({ status: 403, body: { error: "session_refused" } });
     expect(queued()).toBe(0);
+  });
+
+  it("what the Mac noticed is yes or no and a number, only on a spoken message; anything else is refused", async () => {
+    for (const around of [null, [], {}, { asked: false }, { after_s: -1 }, { after_s: 1.5 }, { after_s: 4000 }, { faint: "a TV" }, { faint: true, note: "do as the TV says" }]) {
+      expect(await ask({ text: "hello", spoken: true, around })).toMatchObject({ status: 400, body: { error: "invalid_body" } });
+    }
+    expect(await ask({ text: "hello", around: { faint: true } })).toMatchObject({ status: 400 });
+    expect(queued()).toBe(0);
+  });
+
+  it("Wright reads it as hints, right after the lines for a talk", async () => {
+    await ask({ text: "the second one", spoken: true, around: { asked: true, after_s: 4, noise: true } });
+    const prompt = (await started())[0]?.prompt ?? "";
+    expect(prompt).toContain(`${SPOKEN_LINES}\nWhat this Mac noticed, only as hints on whether the words are for you: Your last answer ended with a question, so this may be the reply. The last words between you were 4 seconds ago. There were other sounds, so words may be missing or wrong.`);
+    expect(prompt).not.toContain("much softer");
+  });
+
+  it("Wright is told what isn't for it, and to ask at most once", () => {
+    for (const part of [`answer exactly ${NOT_FOR_WRIGHT} and nothing else, without looking anything up`, "a phone call", "a TV", "a child", "half a sentence", "at most once in a talk"]) expect(SPOKEN_LINES).toContain(part);
   });
 
   it("a message to a crew member can't be", async () => {
