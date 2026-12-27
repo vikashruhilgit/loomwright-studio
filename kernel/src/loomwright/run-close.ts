@@ -42,8 +42,8 @@
 // other session that long.
 import { execFile } from "node:child_process";
 import { existsSync, lstatSync, readFileSync } from "node:fs";
-import { hostname } from "node:os";
 import { isAbsolute, join } from "node:path";
+import { host } from "../host/current.js";
 import { CLAIM_HOLDER_ENV, CLAIM_OWNERS_ENV, isClaimHolder, studioClaimHolder } from "../sessions/kernel-env.js";
 import { oneReason } from "./attempt-branch.js";
 
@@ -318,7 +318,7 @@ export async function closeRunForLoomwright(
 
   // 28h: the run's own holder, else the repo's (what a run without one records at PICK); with neither, none is set.
   // A queue-checkoff never touches `## Run Config`, so the holder read before the checkoffs is the one after them.
-  const holder = recordedClaimHolder(before) ?? (repo === null ? undefined : studioClaimHolder(repo, hostname()));
+  const holder = recordedClaimHolder(before) ?? (repo === null ? undefined : studioClaimHolder(repo, host().computerName()));
   const holderEnv: Readonly<Record<string, string>> = {
     ...(holder === undefined ? {} : { [CLAIM_HOLDER_ENV]: holder }),
     ...(claimOwners === undefined ? {} : { [CLAIM_OWNERS_ENV]: claimOwners }),

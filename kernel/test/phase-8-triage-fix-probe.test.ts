@@ -39,14 +39,6 @@ import type { ToolEnv } from "./fixtures/loomwright-run-files/harness.js";
 import { probeEnv, probeInstall, writeGhStub, writeGhTable } from "./fixtures/loomwright-probe.js";
 import type { GhRow } from "./fixtures/loomwright-probe.js";
 
-// The default GitHub client reads the real Keychain; every case injects one, so it must never get that far.
-vi.mock("../src/auth/keychain.js", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../src/auth/keychain.js")>()),
-  securityCliKeychain: () => {
-    throw new Error("the real Keychain must not be read in a test");
-  },
-}));
-
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const EVIDENCE = join(REPO_ROOT, "docs", "evidence", "phase-8-25e-triage-fix-probe.md");
 const REPO = "o/r";

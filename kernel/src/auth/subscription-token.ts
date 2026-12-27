@@ -3,7 +3,7 @@
 // build (tsconfig.distribution.json) can leave it out of dist/ entirely.
 import { stripCredentialEnv } from "./credential-env.js";
 import { credentialFingerprint } from "./fingerprint.js";
-import { securityCliKeychain } from "./keychain.js";
+import { host } from "../host/current.js";
 import { parseTokenCreatedAt, readProviderMetadata } from "./metadata.js";
 import { rejectionHealth } from "./rejection.js";
 import { isWholeToken } from "./token-shape.js";
@@ -47,7 +47,7 @@ export function tokenDaysLeft(createdAtIso: string, now: Date): number {
  * (`token_created_at_unreadable`), never `ok` and never a throw.
  */
 export function createSubscriptionTokenProvider(deps: AuthProviderDeps = {}): AuthProvider {
-  const keychain = deps.keychain ?? securityCliKeychain();
+  const keychain = deps.keychain ?? host().secrets;
   const store = deps.store;
   const now = deps.now ?? (() => new Date());
   const id = SUBSCRIPTION_TOKEN_PROVIDER_ID;

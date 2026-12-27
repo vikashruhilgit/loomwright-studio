@@ -15,6 +15,7 @@
 //
 // Everything runs on a temp store and checkouts with `FakeGitHubClient`: no
 // network, no real Keychain, never the SDK or a model.
+import { host, useHost } from "../src/host/current.js";
 import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -29,14 +30,17 @@ import type { ToolEnv } from "./fixtures/loomwright-run-files/harness.js";
 import { events } from "./loop-helpers.js";
 
 // The default client is built from the real Keychain reader; a test that injects a client must never get that far.
-const keychainReads = vi.hoisted(() => ({ count: 0 }));
-vi.mock("../src/auth/keychain.js", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../src/auth/keychain.js")>()),
-  securityCliKeychain: () => {
-    keychainReads.count += 1;
-    throw new Error("the real Keychain must not be read in a test");
+const keychainReads = { count: 0 };
+useHost({
+  ...host(),
+  secrets: {
+    ...host().secrets,
+    read: () => {
+      keychainReads.count += 1;
+      throw new Error("the real Keychain must not be read in a test");
+    },
   },
-}));
+});
 
 const B = "b".repeat(40);
 const RUN_ID = "2026-11-09-100000-tracker";

@@ -20,7 +20,7 @@
 // network, no real Keychain, never the SDK or a model.
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { AUTOMATE_RUN_KEY } from "../src/automate/launch.js";
 import { FIX_COMMENT_OUTCOMES } from "../src/automate/owner-comment.js";
 import { PR_ROUTES, PR_ROUTE_REASONS, createRoutingTools, identityOf, ownerOf, routingPart } from "../src/automate/routing.js";
@@ -32,14 +32,6 @@ import { FakeGitHubClient } from "./fixtures/github-fake.js";
 import { HEAD, PARKED_RUN_ID, PR, installRunFiles, toolEnv } from "./fixtures/loomwright-run-files/harness.js";
 import type { ToolEnv } from "./fixtures/loomwright-run-files/harness.js";
 import type { GitHubPrComment, GitHubPull } from "../src/integrations/types.js";
-
-// The default client is built from the real Keychain reader; a test that injects a client must never get that far.
-vi.mock("../src/auth/keychain.js", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../src/auth/keychain.js")>()),
-  securityCliKeychain: () => {
-    throw new Error("the real Keychain must not be read in a test");
-  },
-}));
 
 const AUTOMATE_SRC = new URL("../src/automate/", import.meta.url);
 const URL7 = `https://github.com/o/r/pull/${PR}`;
