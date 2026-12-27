@@ -4,7 +4,7 @@
 
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
-import { resolveLoomwrightInstall } from "./active-install.js";
+import { activeInstallMark, resolveLoomwrightInstall } from "./active-install.js";
 import { isOptoutGate } from "./gate-optout-env.js";
 import { looseLabel } from "./lane-mirror.js";
 
@@ -69,24 +69,30 @@ export function ownerOnlyPick(kind: string | null | undefined, row: CatalogRow |
   return isOptoutGate(kind) || ownerOnlyOption(row, answer);
 }
 
-let cached: { readonly key: string; readonly at: number; readonly read: CatalogRead } | undefined;
+let cached: { readonly key: string; readonly installPath: string; mark: string; readonly at: number; readonly read: CatalogRead } | undefined;
 const CATALOG_TTL_MS = 60_000;
 
 /**
  * The active install's gate catalog: `bash <install>/scripts/lane-policy.sh catalog`, by exact path, cwd the install,
  * no stdin, read-only (it prints the catalog and writes nothing; run 2026-12-05 and 2026-12-06 from a checkout and
- * from the install). Cached for a minute per install path. Never throws.
+ * from the install). Cached for a minute per install path; the install itself is resolved again only when one of the
+ * files that name it changed (`activeInstallMark`), as this is read on every tick. Never throws.
  */
 export function readGateCatalog(): CatalogRead {
   try {
+    const fresh = cached !== undefined && Date.now() - cached.at < CATALOG_TTL_MS;
+    if (cached !== undefined && fresh && cached.mark === activeInstallMark(cached.installPath)) return cached.read;
     const install = resolveLoomwrightInstall();
     const script = join(install.installPath, "scripts", "lane-policy.sh");
     const key = `${install.installPath}\0${install.contract.plugin_version}`;
-    if (cached !== undefined && cached.key === key && Date.now() - cached.at < CATALOG_TTL_MS) return cached.read;
+    if (cached !== undefined && fresh && cached.key === key) {
+      cached.mark = activeInstallMark(install.installPath);
+      return cached.read;
+    }
     const out = execFileSync("/bin/bash", [script, "catalog"], { cwd: install.installPath, stdio: ["ignore", "pipe", "ignore"], timeout: 10_000, maxBuffer: 1_048_576, encoding: "utf8" });
     const rows = parseCatalog(out);
     const read: CatalogRead = rows.length === 0 ? { ok: false, reason: "the catalog printed no rows" } : { ok: true, version: install.contract.plugin_version, rows };
-    cached = { key, at: Date.now(), read };
+    cached = { key, installPath: install.installPath, mark: activeInstallMark(install.installPath), at: Date.now(), read };
     return read;
   } catch (err) {
     return { ok: false, reason: err instanceof Error ? err.message.split("\n")[0] ?? "unreadable" : "unreadable" };

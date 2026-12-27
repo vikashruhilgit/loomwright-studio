@@ -2794,3 +2794,23 @@ describe("migration 41: standing_answers (D120)", () => {
     inspect(tmp, (db) => expect(() => checkAfterMigrating(db, tmp, migrations)).not.toThrow());
   });
 });
+
+it("D241: the change mark moves with every row written, by this connection or another, and never on a read", () => {
+  const dir = mkdtempSync(join(tmpdir(), "studio-mark-"));
+  const store = new Store({ dataDir: dir });
+  try {
+    const at = store.changeMark();
+    store.prepare("SELECT count(*) FROM events").pluck().get();
+    expect(store.changeMark()).toBe(at);
+    store.prepare("INSERT INTO events (kind, actor, payload_json) VALUES ('note', 'kernel', '{}')").run();
+    const written = store.changeMark();
+    expect(written).not.toBe(at);
+    const other = new Database(join(dir, DB_FILENAME));
+    other.prepare("INSERT INTO events (kind, actor, payload_json) VALUES ('note', 'kernel', '{}')").run();
+    other.close();
+    expect(store.changeMark()).not.toBe(written);
+  } finally {
+    store.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
