@@ -39,7 +39,17 @@ export interface EmailApproval {
   readonly url: string | undefined;
   /** Gmail's own question. */
   readonly question: { readonly title: string; readonly message: string } | undefined;
+  /** Stage `unknown`: what is known about how the send ended, in one sentence. */
+  readonly unknownWhy: string;
 }
+
+/** The kernel's `EmailUnknownWhy`. A card filed before it was recorded claims nothing. */
+const UNKNOWN_WHY: Readonly<Record<string, string>> = {
+  dropped: "The connection dropped while sending.",
+  timeout: "Gmail took too long to answer.",
+  answer: "Gmail's answer didn't say whether it was sent.",
+  stopped: "Studio stopped before it saw how the sending ended.",
+};
 
 const record = (value: unknown): Readonly<Record<string, unknown>> | undefined => (typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined);
 const text = (value: unknown): string => (typeof value === "string" ? value : "");
@@ -64,6 +74,7 @@ export function emailApprovalOf(a: Pick<Approval, "payload">): EmailApproval | u
     formatted: text(email.html) !== "",
     url: text(email.url) === "" ? undefined : text(email.url),
     question: question === undefined ? undefined : { title: text(question.title), message: text(question.message) },
+    unknownWhy: (Object.hasOwn(UNKNOWN_WHY, text(payload.unknown_why)) ? UNKNOWN_WHY[text(payload.unknown_why)] : undefined) ?? "Studio didn't get a clear answer from Gmail.",
   };
 }
 
@@ -134,7 +145,7 @@ export function EmailCard({ approval, email }: EmailCardProps) {
           <Band tone={ended.outcome === "sent" || ended.outcome === "owner_says_sent" || ended.outcome === "denied" ? "ok" : ended.outcome === "unknown" ? "danger" : "attention"} title={printable(ended.text)} />
         )
       ) : email.stage === "unknown" ? (
-        <Band tone="danger" title="The connection dropped while sending.">
+        <Band tone="danger" title={email.unknownWhy}>
           Look in your Gmail Sent folder. Studio won&apos;t send it again unless you say so.
         </Band>
       ) : email.stage === "service" ? (

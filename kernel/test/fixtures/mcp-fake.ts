@@ -307,6 +307,10 @@ export async function startFakeMcp(options: FakeMcpOptions = {}): Promise<FakeMc
       const token = authorization?.startsWith("Bearer ") === true ? authorization.slice(7) : "";
       if (!validAccess.has(token)) return send(res, 401, "unauthorized", { "www-authenticate": `Bearer resource_metadata="${origin}/.well-known/oauth-protected-resource/mcp"` });
       if (message.id === undefined) return send(res, 202, "");
+      // As Google's server answers (probed 2026-12-28): this protocol's calls name their method and tool in headers too.
+      if (req.headers["mcp-protocol-version"] === "2026-07-28" && (req.headers["mcp-method"] !== message.method || (message.method === "tools/call" && req.headers["mcp-name"] !== message.params?.name))) {
+        return send(res, 400, { jsonrpc: "2.0", id: message.id, error: { code: -32020, message: "Header mismatch" } });
+      }
       const reply = (result: unknown): void => send(res, 200, { jsonrpc: "2.0", id: message.id, result });
       if (message.method === "initialize") {
         return reply({ protocolVersion: message.params?.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: "fake-mcp", version: "1" } });
