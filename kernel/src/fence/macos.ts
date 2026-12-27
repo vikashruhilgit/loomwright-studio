@@ -90,7 +90,8 @@ function noteProfile(scope: FenceScope): string {
     .split("\n")
     .map((l) => (l.startsWith("(deny ") ? l.replace("(deny ", "(allow ").replace(" (with no-report)", "").replace("(with message ", "(with report) (with message ") : l));
   const out = (filter: string): string => `(allow process-exec* ${filter} (with no-sandbox) (with report) (with message ${sbString(scope.tag)}))`;
-  return [...noted, out("(file-mode #o4000)"), out("(file-mode #o2000)"), out(literal(SANDBOX_EXEC)), out(regex("\\.app/Contents/")), out(regex("/(chrome-headless-shell|headless_shell)$")), `(allow process-exec* ${regex("/Python\\.app/Contents/")})`, ""].join("\n");
+  // The last rule is on purpose: Python and Apple's git start from inside an `.app` too, and this keeps them in the notes.
+  return [...noted, out("(file-mode #o4000)"), out("(file-mode #o2000)"), out(literal(SANDBOX_EXEC)), out(regex("\\.app/Contents/")), out(regex("/(chrome-headless-shell|headless_shell)$")), `(allow process-exec* ${regex("/(Python\\.app/Contents/|Contents/Developer/(usr/(bin|libexec/git-core)/(git|python)|Library/Frameworks/Python3?\\.framework/))")})`, ""].join("\n");
 }
 
 /** The rules for one session. A later rule wins over an earlier one. */

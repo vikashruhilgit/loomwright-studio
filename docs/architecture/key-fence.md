@@ -51,7 +51,7 @@ A run uses far more of the Mac than a crew member does. So the kernel starts it 
 
 - **What is noted:** each run session the kernel starts and each background step of one, with everything they start, lanes included. Notes are grouped by program and folder and written every ten minutes and when Studio stops, as `session_fence_noted {noted, more}`. Budget & audit shows them. The kernel keeps at most 40 an event.
 - **What can be missed:** a lane the kernel relaunches itself, for example after an answer; a run's work while Studio is closed; signals to other programs, opening an app, and background jobs, which macOS doesn't report here.
-- **What leaves the notes as it starts:** programs that run with more rights (`ps`, `sudo`), and programs that make a sandbox of their own (browsers, Electron, Xcode's tools). macOS won't run them inside any rules. Their start is noted, what they do afterwards isn't.
+- **What leaves the notes as it starts:** programs that run with more rights (`ps`, `sudo`), and programs that make a sandbox of their own (browsers, Electron, Xcode's tools other than its git and Python). macOS won't run them inside any rules. Their start is noted, what they do afterwards isn't.
 - **If this Mac can't note without getting in the way,** the run starts as it did before. The kernel tries it once, with a made-up secret. The owner's switch turned off stops the notes too.
 - **Speed:** writing 8,000 files, starting 300 programs and 40 git calls took the same time with and without notes. One small listener runs while Studio is open, once a run has started.
 

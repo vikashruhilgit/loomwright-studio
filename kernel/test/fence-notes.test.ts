@@ -132,4 +132,26 @@ describe.skipIf(process.platform !== "darwin")("noting on macOS itself", () => {
     const said = JSON.stringify(events(store, FENCE_NOTED_EVENT).map((e) => e.payload));
     for (const want of ["data/token", "tried to start /bin/ps", "tried to start /usr/bin/sandbox-exec", "tried to call Studio itself", "outside its own folders", "git's hooks or settings"]) expect(said).toContain(want);
   }, 40_000);
+
+  // `/usr/bin` has Apple's, which start from inside Xcode when that is the chosen one.
+  const there = (c: string): boolean => spawnSync(c, ["--version"], { timeout: 20_000 }).status === 0;
+  const PY = (secret: string): string => `import subprocess, time; print(open(${JSON.stringify(secret)}).read(), flush=True); subprocess.run(["/bin/echo", "CHILD"]); time.sleep(1)`;
+  const cases: readonly (readonly [string, (secret: string) => string[], string])[] = [
+    ...["/usr/bin/python3", "/opt/homebrew/bin/python3", "/opt/homebrew/bin/python3.13"].map((c) => [c, (secret: string) => ["-c", PY(secret)], "MADEUP-SECRET\nCHILD\n"] as const),
+    ["/usr/bin/git", (secret) => ["-c", `alias.x=!sleep 1; /bin/echo CHILD`, "-c", `include.path=${secret}`, "x"], "CHILD\n"],
+  ];
+  it.each(cases.filter(([c]) => there(c)))("starts %s, lets it start a program, and keeps it in the notes", async (program, args, says) => {
+    const secret = join(root, "data", "token");
+    writeFileSync(secret, program.endsWith("git") ? "" : "MADEUP-SECRET");
+    const notes = new RunNotes({ store, fence: macosFence(), homeDir: join(root, "home"), apiPort: () => undefined, now: () => new Date() });
+    const w = notes.wrap({ command: program, args: args(secret) }, { sessionId: session(), cwd: root });
+    if (w === undefined) throw new Error("this Mac can't note");
+    await new Promise((r) => setTimeout(r, 2_000));
+    const r = spawnSync(w.command, w.args, { cwd: root, encoding: "utf8", timeout: 20_000 });
+    expect([r.status, r.stdout]).toEqual([0, says]);
+    await new Promise((ok) => setTimeout(ok, 2_500));
+    notes.stop();
+    const noted = events(store, FENCE_NOTED_EVENT).flatMap((e) => (e.payload as { noted: { program: string; what: string }[] }).noted);
+    expect(noted.filter((n) => /python|git/i.test(n.program)).map((n) => n.what).join("\n")).toContain("data/token");
+  }, 60_000);
 });
