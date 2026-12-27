@@ -552,3 +552,15 @@ Checked with stand-ins and recorded sound only ([what was not checked](design/ev
 - **Not verified:** the installed kernel reading this Mac's real setup. The installed Loomwright (19.3.0) has no `review`, so today every row should read `not_supported`. The measured times come from Loomwright's script run by hand inside a Claude session, where it prints names only; the same read with lines has not been timed on the real setup.
 - **How to settle it:** after updating both, send `POST /loomwright/setup-review/read` from the app and check that `GET /loomwright/setup-review` shows a state, a `review_id` and `took_ms` for this Mac and each project.
 - **To look at before the first approval:** this repository's review listed 2,055 repo instruction files on 2026-12-27. The likely cause, not checked, is the copies in `.claude/worktrees/`.
+
+### D230: tasks in Studio's own browser (NEEDS VERIFICATION as it is built)
+
+- **Checked 2026-12-27:** the browser alone, in a throwaway Electron 44 window with local pages, no Claude and no sign-in. [D230](decisions/D230.md) has the results.
+- [ ] A real task: quality, tokens and time, and how often a trap page fools it. The owner's trial settles both.
+- [ ] Moving the page between windows inside the real app, seen by a person, and Studio's window closing in the middle of a task.
+- [ ] A refused download. The careful test refused 12 of 12; three earlier runs recorded no refusal, and the cause is not proven. The build needs its own test.
+- [ ] Whether the CLI scans the results of Studio's own tools for planted instructions. Assume it doesn't.
+- [ ] Whether a browsing session's own file can be deleted when the task ends.
+- [ ] Telling a press from a page's own background traffic on a signed-in site. It must be answered before any signed-in site.
+- [ ] A task across a real sleep, a locked screen and an app update.
+- [ ] **The owner's test, not run:** whether Google accepts a sign-in by hand in a separate Chrome that Studio controls. Studio's Chrome is not built unless it does. A refusal is final.
