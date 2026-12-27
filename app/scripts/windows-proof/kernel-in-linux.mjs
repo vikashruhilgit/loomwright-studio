@@ -60,7 +60,7 @@ function expect(what, got, wanted) {
 const dir = mkdtempSync(join(tmpdir(), "studio-check-"));
 const seen = `/mnt/${dir[0].toLowerCase()}${dir.slice(2).replaceAll("\\", "/")}`;
 await Promise.all(FILES.map((file) => download(file, dir)));
-execFileSync("git", ["archive", "-o", join(dir, "source.tar"), "HEAD", "kernel"]);
+execFileSync("git", ["archive", "-o", join(dir, "source.tar"), "HEAD", "kernel", "scripts"]);
 
 run("bring in Linux", ["--import", LINUX, join(dir, "disk"), join(dir, "base.tar.gz"), "--version", "2"]);
 inLinux("copy the source in", "root", `tar xzf '${seen}/node.tar.gz' -C /usr/local --strip-components=1; useradd -m studio; mkdir /opt/studio; tar xf '${seen}/source.tar' -C /opt/studio; chown -R studio /opt/studio`);

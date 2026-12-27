@@ -61,7 +61,7 @@ describe("the preload bridge", () => {
   });
 
   it("gives the computer's name and nothing more", async () => {
-    expect(bridge()["platform"]).toBe("mac");
+    expect(bridge()["platform"]).toBe(process.platform === "win32" ? "windows" : "mac");
     const real = Object.getOwnPropertyDescriptor(process, "platform") as PropertyDescriptor;
     try {
       for (const [os, name] of [["win32", "windows"], ["linux", "mac"], ["darwin", "mac"]] as const) {
