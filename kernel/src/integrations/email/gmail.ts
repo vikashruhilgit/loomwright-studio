@@ -21,7 +21,7 @@
 // send to someone else (its elicitation guide, read 2026-12-26), and says it
 // must be shown to the person: `sendDraft` hands it back, and never answers it.
 import { McpClientError, callMcpToolAsking, callMcpToolData } from "../mcp/client.js";
-import type { McpAskingResult, McpHttpOptions, McpQuestionAnswer } from "../mcp/client.js";
+import type { McpAnswerFacts, McpAskingResult, McpHttpOptions, McpQuestionAnswer } from "../mcp/client.js";
 
 /** A message or a draft in Google's id shape. */
 export const EMAIL_ID = /^[A-Za-z0-9_-]{1,128}$/;
@@ -88,10 +88,21 @@ export interface EmailSendQuestion {
 }
 
 /**
+ * Why a send did not end as `sent`, safe to record: which case, with the answer's numbers and field names (`McpAnswerFacts`).
+ * Not sent: `turned_down` (before it ran), `said_no` (it ran and Gmail refused), `question_unknown` (a question without the
+ * two answers Studio offers), `sign_in`, `not_called`. Unknown: `dropped` and `timeout` (no answer), `unreadable`,
+ * `server_error` (a JSON-RPC error that doesn't say the call never ran), `no_message_id` (a success without the id Google
+ * documents), and a failure without a clear reason after which the draft is `draft_gone` or `draft_unread`.
+ */
+export interface EmailSendReason extends McpAnswerFacts {
+  readonly case: "turned_down" | "said_no" | "question_unknown" | "sign_in" | "not_called" | "dropped" | "timeout" | "unreadable" | "server_error" | "no_message_id" | "draft_gone" | "draft_unread";
+}
+
+/**
  * How a send ended. `sent`: the service confirmed it. `asks`: nothing was sent, and the service wants the owner's answer.
  * `refused`: nothing was sent. `unknown`: it may or may not have been sent, so it must never be tried again by itself.
  */
-export type EmailSendResult = { readonly kind: "sent"; readonly url?: string } | { readonly kind: "asks"; readonly question: EmailSendQuestion } | { readonly kind: "refused" } | { readonly kind: "unauthorized" } | { readonly kind: "unknown" };
+export type EmailSendResult = { readonly kind: "sent"; readonly url?: string } | { readonly kind: "asks"; readonly question: EmailSendQuestion } | { readonly kind: "refused" | "unauthorized" | "unknown"; readonly reason: EmailSendReason };
 
 /**
  * Why an email call failed. `refused`: Gmail ran the call and said no.
@@ -219,27 +230,30 @@ export function gmailService(serverUrl: string, accessToken: string, http?: McpH
       try {
         result = await callMcpToolAsking(serverUrl, accessToken, "send_message", { draftId }, answer satisfies McpQuestionAnswer | undefined, http);
       } catch (err) {
-        return { kind: err instanceof McpClientError && (err.code === "unauthorized" || err.code === "refused_url") ? "unauthorized" : "unknown" };
+        const { code, facts } = err instanceof McpClientError ? err : new McpClientError("protocol");
+        if (code === "unauthorized" || code === "refused_url") return { kind: "unauthorized", reason: { case: code === "unauthorized" ? "sign_in" : "not_called", ...facts } };
+        const why = code === "unreachable" ? "dropped" : code === "timeout" ? "timeout" : facts.rpc_code === undefined ? "unreadable" : "server_error";
+        return { kind: "unknown", reason: { case: why, ...facts } };
       }
-      if (result.kind === "refused") return result;
+      if (result.kind === "refused") return { kind: "refused", reason: { case: "turned_down", ...result.facts } };
       if (result.kind === "asks") {
         const { key, field, state, title, message, options } = result.question;
         const [allow, deny] = [ALLOW, DENY].map((value) => options.find((o) => o.value === value)?.label);
         // A question without these two answers is not one the owner's yes or no fits.
-        if (allow === undefined || deny === undefined) return { kind: "refused" };
+        if (allow === undefined || deny === undefined) return { kind: "refused", reason: { case: "question_unknown" } };
         return { kind: "asks", question: { title, message, allow, deny, state: { key, field, value: ALLOW, state } } };
       }
       if (!result.is_error) {
         const sent = asObj(result.data);
-        return sent !== undefined && EMAIL_ID.test(text(sent["id"])) ? { kind: "sent", ...pageOf(sent) } : { kind: "unknown" };
+        return sent !== undefined && EMAIL_ID.test(text(sent["id"])) ? { kind: "sent", ...pageOf(sent) } : { kind: "unknown", reason: { case: "no_message_id", ...result.facts } };
       }
-      if (result.error_code !== undefined && result.error_code >= 400 && result.error_code < 500 && result.error_code !== 408 && result.error_code !== 499) return { kind: "refused" };
+      if (result.error_code !== undefined && result.error_code >= 400 && result.error_code < 500 && result.error_code !== 408 && result.error_code !== 499) return { kind: "refused", reason: { case: "said_no", ...result.facts } };
       // A failure that doesn't say why: an email that went out is a draft no longer.
       try {
         await call("get_draft", { draftId, messageFormat: "MINIMAL" });
-        return { kind: "refused" };
-      } catch {
-        return { kind: "unknown" };
+        return { kind: "refused", reason: { case: "said_no", ...result.facts } };
+      } catch (err) {
+        return { kind: "unknown", reason: { case: err instanceof EmailServiceError && err.code === "refused" ? "draft_gone" : "draft_unread", ...result.facts } };
       }
     },
   };

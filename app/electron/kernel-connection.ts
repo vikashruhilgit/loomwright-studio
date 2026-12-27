@@ -1,47 +1,17 @@
-// The main process's connection to the kernel's loopback API, mirroring the
-// `studio` CLI (docs/ARCHITECTURE.md §Loopback API):
+// The main process's connection to the kernel's loopback API. It asks a `KernelPlace` (`kernel-place.ts`) where the
+// kernel is and for its token, in that order, and connects only to 127.0.0.1 (a constant, never a setting). The kernel
+// is alive when it answers with that token, on any place.
 //
-//   1. read `<dataDir>/api.json` (pid + port, never a token);
-//   2. check that pid is alive (`kill(pid, 0)`) before the token is read or sent;
-//   3. read the bearer token from the Keychain item `loomwright-studio-api`
-//      through `/usr/bin/security` (an argument array, never a shell);
-//   4. connect only to 127.0.0.1 (a constant, never a setting).
-//
-// The token never leaves this module: it is never logged, never put in an
-// error, and never in anything returned to the bridge. The renderer asks
-// through `window.api`; the main process makes every call (D10, invariant 3).
-//
-// Seams, for the fixture kernel only, read from the MAIN process's
-// environment (Playwright's `electron.launch({ env })` sets it; the renderer
-// can never reach it): `STUDIO_DATA_DIR` (the kernel's own override, so the
-// app and the CLI always agree on the data dir) and, in an unpackaged run
-// only, `STUDIO_APP_FIXTURE_TOKEN` in place of the Keychain read.
-import { execFile } from "node:child_process";
-import { readFile } from "node:fs/promises";
-import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+// The place hands the token to this module and it goes no further: never logged, never put in an error, and never in
+// anything returned to the bridge. The renderer asks through `window.api`; the main process makes every call (D10,
+// invariant 3).
 import WebSocket from "ws";
 import { contractPath } from "../src/api/contract-path";
 import type { ApiRequest, ApiResult, FeedRelayFrame, FeedServerFrame, KernelConnectionState, KernelUnreachableReason } from "../src/api/contract";
+import type { KernelPlace, KernelWhere, NoKernel } from "./kernel-place";
 
 /** The only address the app ever connects to. Not configurable. */
 export const API_HOST = "127.0.0.1";
-
-/** The Keychain item (service name) the kernel keeps its API token in. */
-export const API_TOKEN_KEYCHAIN_SERVICE = "loomwright-studio-api";
-
-/** The kernel's data dir override (`DATA_DIR_ENV` in `kernel/src/store/store.ts`). */
-export const DATA_DIR_ENV = "STUDIO_DATA_DIR";
-export const DEFAULT_DATA_DIR_NAME = ".loomwright-studio";
-export const API_INFO_FILENAME = "api.json";
-
-/** The fixture kernel's token, honoured only in an unpackaged run (`app.isPackaged` false). */
-export const FIXTURE_TOKEN_ENV = "STUDIO_APP_FIXTURE_TOKEN";
-
-export const SECURITY_BIN = "/usr/bin/security";
-/** `security find-generic-password` exits 44 when the item does not exist. */
-const SECURITY_ITEM_NOT_FOUND_STATUS = 44;
-const KEYCHAIN_READ_TIMEOUT_MS = 10_000;
 
 /** One API call's deadline. */
 export const REQUEST_TIMEOUT_MS = 10_000;
@@ -86,64 +56,8 @@ export const SLOW_READ_ROUTES: ReadonlySet<string> = new Set(["GET /loomwright/w
 
 const TOKEN_SHAPE = /^[0-9a-f]{64}$/;
 
-/** The data dir: `STUDIO_DATA_DIR` when set and non-empty, else `~/.loomwright-studio` (the kernel's `resolveDataDir`). */
-export function resolveDataDir(env: Readonly<Record<string, string | undefined>>, homeDir: string = homedir()): string {
-  const override = env[DATA_DIR_ENV];
-  if (override !== undefined && override !== "") return resolve(override);
-  return join(homeDir, DEFAULT_DATA_DIR_NAME);
-}
-
-/** Reads the token: the value, `undefined` when the item does not exist; throws (with no secret in it) when the read fails. */
-export type TokenReader = () => Promise<string | undefined>;
-
-/** The real reader: `/usr/bin/security find-generic-password -s loomwright-studio-api -w`. */
-export function keychainTokenReader(): TokenReader {
-  return () =>
-    new Promise((done, fail) => {
-      execFile(
-        SECURITY_BIN,
-        ["find-generic-password", "-s", API_TOKEN_KEYCHAIN_SERVICE, "-w"],
-        { encoding: "utf8", timeout: KEYCHAIN_READ_TIMEOUT_MS },
-        (err, stdout) => {
-          if (err !== null) {
-            const code = (err as { code?: unknown }).code;
-            // Deliberately drop `err` and its output: only the fact of failure crosses.
-            if (code === SECURITY_ITEM_NOT_FOUND_STATUS) done(undefined);
-            else fail(new Error("the Keychain read failed"));
-            return;
-          }
-          // `-w` prints the secret and one newline: exactly that newline is removed.
-          done(stdout.endsWith("\n") ? stdout.slice(0, -1) : stdout);
-        },
-      );
-    });
-}
-
-/** The token reader for this run: the fixture's (unpackaged runs only) or the Keychain's. */
-export function tokenReaderFor(
-  env: Readonly<Record<string, string | undefined>>,
-  isPackaged: boolean,
-  keychain: () => TokenReader = keychainTokenReader,
-): TokenReader {
-  const fixture = env[FIXTURE_TOKEN_ENV];
-  if (!isPackaged && fixture !== undefined && fixture !== "") return async () => fixture;
-  return keychain();
-}
-
-function defaultIsPidAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    // ESRCH: no such process. EPERM: another user's, never this user's kernel.
-    return false;
-  }
-}
-
 export interface KernelConnectionDeps {
-  readonly dataDir: string;
-  readonly readToken: TokenReader;
-  readonly isPidAlive?: (pid: number) => boolean;
+  readonly place: KernelPlace;
   readonly fetch?: typeof fetch;
   readonly timeoutMs?: number;
   /** The deadline of a `LONG_REQUEST_ROUTES` call. Defaults to `LONG_REQUEST_TIMEOUT_MS`. */
@@ -171,7 +85,7 @@ export interface FeedHandle {
 }
 
 export interface KernelConnection {
-  /** Where the kernel is, checked fresh (api.json, pid, token, then `GET /status`). */
+  /** Where the kernel is, checked fresh (the place, its token, then `GET /status`). */
   connection(): Promise<KernelConnectionState>;
   /** One call through the contract. Never returns the token. */
   request(req: ApiRequest): Promise<ApiResult<unknown>>;
@@ -179,11 +93,8 @@ export interface KernelConnection {
   openFeed(after: number, onFrame: (frame: FeedRelayFrame) => void): Promise<{ readonly state: KernelConnectionState; readonly handle?: FeedHandle }>;
 }
 
-type Unreachable = Exclude<KernelConnectionState, { readonly state: "connected" }>;
-
-/** Start a connection over `deps`. Holds no state between calls: every call re-reads api.json and the token. */
+/** Start a connection over `deps`. Holds no state between calls: every call asks the place again. */
 export function createKernelConnection(deps: KernelConnectionDeps): KernelConnection {
-  const isPidAlive = deps.isPidAlive ?? defaultIsPidAlive;
   const doFetch = deps.fetch ?? fetch;
   const timeoutMs = deps.timeoutMs ?? REQUEST_TIMEOUT_MS;
   const longTimeoutMs = deps.longTimeoutMs ?? LONG_REQUEST_TIMEOUT_MS;
@@ -194,41 +105,32 @@ export function createKernelConnection(deps: KernelConnectionDeps): KernelConnec
   const openSocket =
     deps.openSocket ?? ((url: string, headers: Readonly<Record<string, string>>): FeedSocket => new WebSocket(url, { headers: { ...headers } }) as unknown as FeedSocket);
 
-  const unreachable = (reason: KernelUnreachableReason): Unreachable => {
+  const unreachable = (reason: KernelUnreachableReason): NoKernel => {
     log(`kernel unreachable: ${reason}`);
     return { state: "unreachable", reason };
   };
 
-  /** api.json, the pid check, then the token: the port and the token, or why not. */
-  const locate = async (): Promise<{ readonly port: number; readonly token: string } | Unreachable> => {
-    const path = join(deps.dataDir, API_INFO_FILENAME);
-    let raw: string;
+  /** The place, then its token: the port and the token, or why not. */
+  const locate = async (): Promise<{ readonly port: number; readonly token: string } | NoKernel> => {
+    const { place } = deps;
+    let found: KernelWhere;
     try {
-      raw = await readFile(path, "utf8");
-    } catch (err) {
-      if ((err as { code?: unknown }).code === "ENOENT") return { state: "not_installed", dataDir: deps.dataDir };
-      return unreachable("api_info_unreadable");
-    }
-    let info: unknown;
-    try {
-      info = JSON.parse(raw);
+      found = await place.where();
     } catch {
+      // The error is dropped: it would otherwise cross the bridge as it is.
       return unreachable("api_info_unreadable");
     }
-    const { port, pid } = (typeof info === "object" && info !== null ? info : {}) as { port?: unknown; pid?: unknown };
-    if (typeof port !== "number" || !Number.isInteger(port) || port < 1 || port > 65_535 || typeof pid !== "number" || !Number.isInteger(pid) || pid < 1) {
-      return unreachable("api_info_unreadable");
-    }
-    // Before the token is read or sent: a stale api.json (left by a kill -9) names a dead pid.
-    if (!isPidAlive(pid)) return unreachable("daemon_not_running");
+    // Rebuilt field by field: whatever else a place put in its answer never reaches the bridge.
+    if (found.state === "not_installed") return { state: "not_installed", dataDir: found.dataDir };
+    if (found.state === "unreachable") return unreachable(found.reason);
     let token: string | undefined;
     try {
-      token = await deps.readToken();
+      token = await place.token();
     } catch {
       return unreachable("token_unavailable");
     }
     if (token === undefined || !TOKEN_SHAPE.test(token)) return unreachable("token_unavailable");
-    return { port, token };
+    return { port: found.port, token };
   };
 
   const send = async (

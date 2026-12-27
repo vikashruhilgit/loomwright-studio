@@ -53,7 +53,7 @@
 // Keychain module, the store helpers and its siblings: never the Agent SDK, the
 // session manager or `kernel.ts` (`kernel/test/feature-seams.test.ts` pins the
 // registry's module graph).
-import { securityCliKeychain, securityCliKeychainDeleter, securityCliKeychainWriter } from "../../auth/keychain.js";
+import { host } from "../../host/current.js";
 import type { KeychainDeleter, KeychainReader, KeychainWriter } from "../../auth/keychain.js";
 import type { DueWorkFn } from "../../features/contribution.js";
 import { NO_REF, appendEvent } from "../../loop/internal.js";
@@ -219,11 +219,11 @@ export interface McpConnector {
 
 /** What the connector reads, writes and calls. Every default resolves only when a call needs it, so building the shipped part touches nothing. */
 export interface McpConnectorDeps extends McpHttpOptions {
-  /** Default: `securityCliKeychain()`. */
+  /** Default: `host().secrets`. */
   readonly keychain?: KeychainReader;
-  /** Default: `securityCliKeychainWriter()`. */
+  /** Default: `host().secrets`. */
   readonly writer?: KeychainWriter;
-  /** Default: `securityCliKeychainDeleter()`. */
+  /** Default: `host().secrets`. */
   readonly deleter?: KeychainDeleter;
   /** Which server a kind means. Default: `MCP_SERVERS`, else the row's own `server_url`. */
   readonly serverFor?: (kind: McpKind, store: Store) => McpServerDefinition | undefined;
@@ -383,7 +383,7 @@ export function createMcpConnector(deps: McpConnectorDeps = {}): McpConnector {
   let reader: KeychainReader | undefined = deps.keychain;
   let writer: KeychainWriter | undefined = deps.writer;
   let deleter: KeychainDeleter | undefined = deps.deleter;
-  const keychain = (): KeychainReader => (reader ??= securityCliKeychain());
+  const keychain = (): KeychainReader => (reader ??= host().secrets);
   const http: McpHttpOptions = {
     ...(deps.allowLoopbackHttp === undefined ? {} : { allowLoopbackHttp: deps.allowLoopbackHttp }),
     ...(deps.timeoutMs === undefined ? {} : { timeoutMs: deps.timeoutMs }),
@@ -431,12 +431,12 @@ export function createMcpConnector(deps: McpConnectorDeps = {}): McpConnector {
     };
     const put = (secret: string): boolean => {
       try {
-        (deleter ??= securityCliKeychainDeleter()).delete(service);
+        (deleter ??= host().secrets).delete(service);
       } catch {
         return false;
       }
       try {
-        (writer ??= securityCliKeychainWriter()).add(service, MCP_KEYCHAIN_ACCOUNT, secret);
+        (writer ??= host().secrets).add(service, MCP_KEYCHAIN_ACCOUNT, secret);
       } catch {
         // The read-back below decides.
       }
@@ -525,7 +525,7 @@ export function createMcpConnector(deps: McpConnectorDeps = {}): McpConnector {
     } catch {
       // The row could not be written: no sign-in is left in the Keychain without one.
       try {
-        (deleter ??= securityCliKeychainDeleter()).delete(mcpKeychainService(kind));
+        (deleter ??= host().secrets).delete(mcpKeychainService(kind));
       } catch {
         // Nothing more to do: the item is replaced by the next connect.
       }
@@ -658,7 +658,7 @@ export function createMcpConnector(deps: McpConnectorDeps = {}): McpConnector {
           }
         }
         try {
-          deleter ??= securityCliKeychainDeleter();
+          deleter ??= host().secrets;
           if (def?.ownerClient !== undefined) deleter.delete(mcpClientKeychainService(kind));
           deleter.delete(mcpKeychainService(kind));
         } catch {
@@ -707,7 +707,7 @@ export function createMcpConnector(deps: McpConnectorDeps = {}): McpConnector {
       return await exclusive(async () => {
         if (signedIn(store, kind)) return failure("setup_in_use");
         try {
-          deleter ??= securityCliKeychainDeleter();
+          deleter ??= host().secrets;
           deleter.delete(mcpClientKeychainService(kind));
           deleter.delete(mcpKeychainService(kind));
         } catch {

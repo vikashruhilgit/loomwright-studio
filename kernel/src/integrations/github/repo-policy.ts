@@ -33,7 +33,7 @@
 // The `studio` CLI loads it, so it imports only types, the store type, the
 // Keychain module and the GitHub client modules: never the Agent SDK, the
 // session manager or `kernel.ts` (`kernel/test/feature-seams.test.ts`).
-import { securityCliKeychain } from "../../auth/keychain.js";
+import { host } from "../../host/current.js";
 import { parseMergeRequirement } from "../../playbooks/store.js";
 import type { Store } from "../../store/store.js";
 import type { GitHubClient, GitHubMergedPullReads, GitHubPullMergeState, GitHubRepoPolicyReads } from "../types.js";
@@ -156,7 +156,7 @@ export interface RepoPolicyInput {
  * it cannot hand out these reads). Nothing runs until a read is called.
  */
 export function createRepoPolicyClient(): GitHubClient & GitHubRepoPolicyReads & GitHubMergedPullReads {
-  const keychain = securityCliKeychain();
+  const keychain = host().secrets;
   return createGitHubClient({ keychain, tokenProvider: resolveGitHubTokenProvider(keychain, githubAppTokens) });
 }
 
