@@ -344,8 +344,9 @@ export async function readGroupLeaderAsync(pgid: number): Promise<GroupLeader> {
 /**
  * D123: the parent pid of process `pid`, read with `ps -o ppid= -p <pid>`, or `undefined` ONLY when `ps` positively
  * reports no such process (exit status 1 with nothing printed). Throws `LeaderProbeError` for anything else, as
- * `readGroupLeader` does. A dead kernel's orphaned CLI has been re-parented to launchd (pid 1); a CLI whose parent still
- * runs belongs to a live kernel, perhaps another one over a copied data dir, and is never this kernel's to reap.
+ * `readGroupLeader` does. A CLI that is still the child of the kernel that started it belongs to that live kernel, perhaps
+ * one over a copied data dir, and is never another kernel's to reap. A dead kernel's CLI has been given another parent:
+ * launchd (pid 1) on a Mac, a process that stays alive in WSL2.
  */
 export function readParentPid(pid: number): number | undefined {
   assertValidPgid(pid);
