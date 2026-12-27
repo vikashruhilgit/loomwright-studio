@@ -58,6 +58,7 @@ import { isAiRoutingWrite } from "../loomwright/ai-routing-write.js";
 import { isLaneLimitWrite } from "../automate/lane-slots.js";
 import { isStandingAnswerWrite } from "../approvals/standing-answers.js";
 import { isApprovalDecideWrite } from "../approvals/routes.js";
+import { isFenceWrite } from "../fence/setting.js";
 import { isGatewayWrite } from "../gateway/routes.js";
 import type { AwayState } from "../console/away.js";
 import { isPaused, pauseOrigin, releasePause } from "../console/pause.js";
@@ -957,6 +958,12 @@ export async function startApiServer(options: ApiServerOptions, deps: ApiServerD
       // D175: changing a live run's lanes at once is the owner's; a kernel-started session may only propose a count.
       req.resume();
       send(res, 403, { error: "session_refused", message: "changing a run's lanes at once is the owner's: a session can only propose a count" });
+      return;
+    }
+    if (isFenceWrite(req.method, path) && seenClientOf(req.headers) === "session") {
+      // D235: the fence around the owner's keys is the owner's alone.
+      req.resume();
+      send(res, 403, { error: "session_refused", message: "the fence is the owner's to turn on or off: a session can't" });
       return;
     }
     if (isLaneLimitWrite(req.method, path) && seenClientOf(req.headers) === "session") {

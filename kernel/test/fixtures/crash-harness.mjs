@@ -299,10 +299,12 @@ async function main() {
     deps.selectAuthProvider = async () => ({
       id: "stub-provider",
       account: "exit-test@example.test",
-      buildEnv: () => ({ PATH: "/usr/bin:/bin" }),
+      buildEnv: () => ({ PATH: "/usr/bin:/bin", ANTHROPIC_API_KEY: "made-up" }),
       health: () => ({ status: "ok" }),
     });
     deps.sessionDeps = {
+      // D235: this is about crashes, on any system; the fence has its own tests, on a Mac.
+      fence: { check: () => ({ ok: true }), wrap: (c) => ({ command: c.command, args: [...c.args] }), listen: () => ({ stop: async () => [] }) },
       query: standInQuery({
         leader: args.leader,
         sleepMs: args.sleepMs,

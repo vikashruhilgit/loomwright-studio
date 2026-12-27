@@ -103,6 +103,33 @@ jobs:
             exit 1
           fi
 
+  # The fence around Studio's saved keys (D235) is macOS's own, so only a Mac can say whether it holds: every way in,
+  # tried with made-up secrets, and one session on the real CLI with a stand-in for the model. No token, no owner
+  # Keychain: STUDIO_LIVE lets the Keychain try use a throwaway Keychain file of its own.
+  fence-macos:
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: kernel/package-lock.json
+
+      - name: Install (kernel)
+        working-directory: kernel
+        run: npm ci
+
+      - name: Try every way in, and an ordinary session
+        working-directory: kernel
+        env:
+          STUDIO_LIVE: "1"
+        run: npx vitest run test/fence-attacks.test.ts test/fence-cli.test.ts
+
   # The desktop app (app/): install, typecheck, unit tests, build, then the
   # Playwright Electron smoke under xvfb. A sibling of `ci`, not a step in it,
   # so the required check keeps its name. Most specs use the fixture kernel;

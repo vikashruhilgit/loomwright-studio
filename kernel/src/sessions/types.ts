@@ -1,3 +1,4 @@
+import type { Fence } from "../fence/types.js";
 import type { CardRelay } from "../loomwright/lane-card.js";
 import type { HeldScope } from "../automate/lane-twin.js";
 import type {
@@ -551,7 +552,9 @@ export type SessionErrorCode =
    * no spawn, nothing installed (a resume's row unchanged), one
    * `session_refused` event `{reason}`.
    */
-  | "stopped_while_starting";
+  | "stopped_while_starting"
+  /** The key fence (D235) can't be put around a session that can run commands: it does not start, and never runs without it. */
+  | "fence_unavailable";
 
 /** A session request the kernel refused. `code` is stable; the message is for humans. */
 export class SessionError extends Error {
@@ -743,6 +746,8 @@ export interface SpawnHooks {
   readonly onSpawn?: (pgid: number) => void;
   /** Receives everything the child writes to stderr. The spawner drains stderr either way. */
   readonly stderrTail?: StderrSink;
+  /** The session's sign-in key, handed over on its own pipe and never in the environment (`credential-pipe.ts`, D235). */
+  readonly credential?: string;
 }
 
 /** Where the spawner copies the child's stderr. */
@@ -820,6 +825,11 @@ export interface SessionManagerDeps {
   /** The home dir `PROTECTED_LOCATIONS` are under (D31, the `protected_cwd` refusal). Defaults to `os.homedir()`. */
   readonly homeDir?: string;
   /**
+   * The key fence (D235) around a session that can run commands. Defaults to this platform's own whenever `spawn` is the
+   * real one, so no composition can forget it; with an injected `spawn` nothing real starts, and there is none.
+   */
+  readonly fence?: Fence;
+  /**
    * D88: the pids that still carry a session's `GH_CONFIG_DIR` (`<dir>/gh`),
    * so an ended session's GitHub token stays while a detached helper uses it.
    * Rejects when it cannot tell. Defaults to `pidsHoldingEnv("GH_CONFIG_DIR", …)`,
@@ -849,6 +859,8 @@ export interface SessionManagerOptions {
   readonly installedPluginsPath?: string;
   /** The environment the auth provider builds the child's from. Defaults to `process.env`. */
   readonly baseEnv?: BaseEnv;
+  /** D235: the port of the kernel's own API, which the fence closes to every session. Read at each start: the API opens after this manager is built. */
+  readonly apiPort?: () => number | undefined;
   /** How long `stopSession` waits after closing the input before killing the group. Default `DEFAULT_STOP_GRACE_MS` (2 000 ms). */
   readonly stopGraceMs?: number;
   /** After the first auth-failure signal, the group is killed within this long. Default 30 000 ms. */

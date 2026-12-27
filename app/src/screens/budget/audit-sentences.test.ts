@@ -756,3 +756,10 @@ describe("D197's effort sentence", () => {
     expect(unused(null)).toBe(`${lead}the reason was not recorded.`);
   });
 });
+
+it("D235: the fence's switch, a session without it, and what it stopped, read as what happened", () => {
+  const say = (kind: string, payload: unknown): string => auditSentence(kind, payload, refs({ sessionId: 7 }));
+  expect(say("fence_set", { sessions: "off" })).toBe("The fence around Studio's saved keys was turned off.");
+  expect(say("session_unfenced", { reason: "loomwright_run" })).toContain("Loomwright runs are not fenced yet");
+  expect(say("session_fence_refused", { refused: [{ program: "cat", what: "tried to read a file" }, {}] })).toMatch(/^The fence stopped .*: cat tried to read a file, and 1 more\.$/);
+});

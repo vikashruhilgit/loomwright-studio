@@ -47,6 +47,7 @@ import { diskPart } from "./disk.js";
 import { healthPart } from "./health.js";
 import { loomwrightPart } from "./loomwright.js";
 import { outputPart } from "./output.js";
+import { fencePart } from "./fence.js";
 import { pausePart } from "./pause.js";
 import { powerPart } from "./power.js";
 import { requirementsPart } from "./requirements.js";
@@ -60,7 +61,7 @@ import { workspacesPart } from "./workspaces.js";
 export const CONSOLE_NAME = "console";
 
 /** Every part, in merge order: tools, routes, subcommands and due work keep this order. */
-export const CONSOLE_PARTS: readonly ConsolePart[] = Object.freeze([eventsPart, outputPart, controlPart, pausePart, threadsPart, workspacesPart, awayPart, loomwrightPart, usagePart, healthPart, diskPart, appWatchPart, requirementsPart, powerPart, setupReviewPart]);
+export const CONSOLE_PARTS: readonly ConsolePart[] = Object.freeze([eventsPart, outputPart, controlPart, pausePart, threadsPart, workspacesPart, awayPart, loomwrightPart, usagePart, healthPart, diskPart, appWatchPart, requirementsPart, powerPart, setupReviewPart, fencePart]);
 
 /** The parts joined: tools, routes, subcommands and due work in part order, and the handlers. */
 export interface MergedConsoleParts {
