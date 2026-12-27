@@ -12,7 +12,7 @@ A session that can run commands runs inside a fence held by macOS. It covers the
 |---|---|
 | Wright or a crew member that can run commands | fenced |
 | One that can't run commands | no fence |
-| A Loomwright run, or any other Loomwright command the owner starts in Studio, reading ones too | only noted, nothing refused; a `session_unfenced` event with `loomwright_run`, and `noted` true or false |
+| A Loomwright run, or a session for any other Loomwright command, reading ones too | only noted, nothing refused; a `session_unfenced` event with `loomwright_run`, and `noted` true or false |
 | The owner turned the fence off | no fence; a `session_unfenced` event with `owner_off` |
 | The fence can't hold, or the session would sign in from the Keychain | it does not start: `fence_unavailable`, and a notification |
 
@@ -50,7 +50,7 @@ A workspace that is the home folder, holds it, or is one of its hidden folders o
 A run uses far more of the Mac than a crew member does. So the kernel starts it inside the same rules turned into notes: macOS allows everything and reports what the fence would have refused. **A run can still reach the saved keys and this fence's own switch.** Nothing about it changes: not its environment, its temporary folder or its sign-in.
 
 - **What is noted:** each run session the kernel starts and each background step of one, with everything they start, lanes included. Notes are grouped by program and folder and written every ten minutes and when Studio stops, as `session_fence_noted {noted, more}`. Budget & audit shows them. The kernel keeps at most 40 an event.
-- **What can be missed:** a lane the kernel relaunches itself, for example after an answer; a run's work while Studio is closed; signals to other programs, opening an app, and background jobs, which macOS doesn't report here.
+- **What is not noted:** Loomwright scripts that Studio runs itself, with no session, such as reading or stopping a lane and updating Loomwright; a lane started again that way, for example after an answer; a run's work while Studio is closed; signals to other programs, opening an app, and background jobs, which macOS doesn't report here.
 - **What leaves the notes as it starts:** programs that run with more rights (`ps`, `sudo`), and programs that make a sandbox of their own (browsers, Electron, Xcode's tools other than its git and Python). macOS won't run them inside any rules. Their start is noted, what they do afterwards isn't.
 - **If this Mac can't note without getting in the way,** the run starts as it did before. The kernel tries it once, with a made-up secret. The owner's switch turned off stops the notes too.
 - **Speed:** writing 8,000 files, starting 300 programs and 40 git calls took the same time with and without notes. One small listener runs while Studio is open, once a run has started.
