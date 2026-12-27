@@ -1,6 +1,6 @@
 // The deep-link pin (item 17, AC4b): a `loomwright-studio://` link reaches the
 // renderer only as `notification/<id>` or `invalid-link`; a link from before
-// ready waits for ready and for `main.ts`'s own window (exactly one window);
+// the window waits for `main.ts`'s own window (exactly one window);
 // a cold window gets the route again after it loads; a loaded window gets it
 // once.
 import { readFileSync } from "node:fs";
@@ -11,8 +11,6 @@ type Listener = (...args: unknown[]) => void;
 
 const electron = vi.hoisted(() => ({
   listeners: new Map<string, Listener[]>(),
-  ready: Promise.resolve() as Promise<void>,
-  resolveReady: (() => undefined) as () => void,
   /** Every window constructed (`BrowserWindow.getAllWindows()`). */
   windows: [] as unknown[],
 }));
@@ -47,7 +45,6 @@ vi.mock("electron", () => {
       on: (event: string, listener: Listener) => {
         electron.listeners.set(event, [...(electron.listeners.get(event) ?? []), listener]);
       },
-      whenReady: () => electron.ready,
     },
   };
 });
@@ -74,7 +71,7 @@ function finishLoad(window: FakeWindow | undefined): void {
   for (const listener of listeners) listener();
 }
 
-/** `main.ts`, simulated: one window, created on ready or by `showWindow`; `navigate` shows the window then sends at once. */
+/** `main.ts`, simulated: one window, created by itself or by `showWindow`; `navigate` shows the window then sends at once. */
 function mainProcess() {
   let window: FakeWindow | undefined;
   const createWindow = (): FakeWindow => {
@@ -94,7 +91,7 @@ function openUrl(url: string): { preventDefault: ReturnType<typeof vi.fn> } {
   return event;
 }
 
-/** The turn after ready: the deferred flush runs. */
+/** Time for anything deferred to run. */
 async function nextTurn(): Promise<void> {
   for (let i = 0; i < 3; i += 1) await new Promise((done) => setImmediate(done));
 }
@@ -102,9 +99,6 @@ async function nextTurn(): Promise<void> {
 beforeEach(() => {
   electron.listeners.clear();
   electron.windows.splice(0);
-  electron.ready = new Promise<void>((done) => {
-    electron.resolveReady = done;
-  });
 });
 
 describe("the link grammar at the boundary", () => {
@@ -116,9 +110,7 @@ describe("the link grammar at the boundary", () => {
 
   it("sends only notification/<id> or invalid-link, never the raw URL, and prevents the default", async () => {
     const main = mainProcess();
-    registerDeepLinks({ navigate: main.navigate });
-    electron.resolveReady();
-    await nextTurn();
+    registerDeepLinks({ navigate: main.navigate }).start();
     main.createWindow();
     finishLoad(windows()[0]);
     const links = [
@@ -146,35 +138,31 @@ describe("a link among Windows' arguments", () => {
 
   it("goes through the same grammar and the same wait as a link macOS sends, and no link does nothing", async () => {
     const main = mainProcess();
-    const openLink = registerDeepLinks({ navigate: main.navigate });
-    openLink("loomwright-studio://notifications/7");
-    openLink(undefined);
+    const links = registerDeepLinks({ navigate: main.navigate });
+    links.open("loomwright-studio://notifications/7");
+    links.open(undefined);
     expect(main.navigate).not.toHaveBeenCalled();
-    electron.resolveReady();
-    await nextTurn();
     main.createWindow();
+    links.start();
     finishLoad(windows()[0]);
-    await nextTurn();
-    expect(main.navigate.mock.calls.at(-1)?.[0]).toBe("notification/7");
-    openLink("loomwright-studio://approve/7");
+    expect(main.navigate.mock.calls).toEqual([["notification/7"]]);
+    links.open("loomwright-studio://approve/7");
     expect(main.navigate.mock.calls.at(-1)?.[0]).toBe("invalid-link");
   });
 });
 
 describe("delivery order (AC4b)", () => {
-  it("(i) a pre-ready link waits for ready and main.ts's window, leaves exactly one window, and arrives after did-finish-load", async () => {
+  it("(i) a link from before the window waits for it, however long that takes, leaves exactly one window, and arrives after did-finish-load", async () => {
     const main = mainProcess();
-    registerDeepLinks({ navigate: main.navigate });
+    const links = registerDeepLinks({ navigate: main.navigate });
     openUrl("loomwright-studio://notifications/7");
-    // main.ts's order: its code after `await app.whenReady()` is registered after registerDeepLinks.
-    void electron.ready.then(() => main.createWindow());
+    // Ready came long ago; `main.ts` still reads the preferences.
     await nextTurn();
     expect(main.navigate).not.toHaveBeenCalled();
     expect(windows()).toHaveLength(0);
 
-    electron.resolveReady();
-    await nextTurn();
-    expect(windows()).toHaveLength(1);
+    main.createWindow();
+    links.start();
     // The window is still loading: nothing is sent until it has loaded.
     expect(main.navigate).not.toHaveBeenCalled();
 
@@ -184,23 +172,20 @@ describe("delivery order (AC4b)", () => {
     expect(windows()[0]?.sent).toEqual(["notification/7"]);
   });
 
-  it("only the latest pre-ready link is delivered", async () => {
+  it("only the latest link from before the window is delivered", () => {
     const main = mainProcess();
-    registerDeepLinks({ navigate: main.navigate });
+    const links = registerDeepLinks({ navigate: main.navigate });
     openUrl("loomwright-studio://notifications/7");
     openUrl("loomwright-studio://notifications/8");
-    void electron.ready.then(() => main.createWindow());
-    electron.resolveReady();
-    await nextTurn();
+    main.createWindow();
+    links.start();
     finishLoad(windows()[0]);
     expect(main.navigate.mock.calls).toEqual([["notification/8"]]);
   });
 
   it("(ii) with no window, navigate is called, then again after the new window's did-finish-load", async () => {
     const main = mainProcess();
-    registerDeepLinks({ navigate: main.navigate });
-    electron.resolveReady();
-    await nextTurn();
+    registerDeepLinks({ navigate: main.navigate }).start();
     expect(windows()).toHaveLength(0);
 
     openUrl("loomwright-studio://notifications/7");
@@ -214,9 +199,7 @@ describe("delivery order (AC4b)", () => {
 
   it("(ii) a closed window counts as no window", async () => {
     const main = mainProcess();
-    registerDeepLinks({ navigate: main.navigate });
-    electron.resolveReady();
-    await nextTurn();
+    registerDeepLinks({ navigate: main.navigate }).start();
     main.createWindow();
     finishLoad(windows()[0]);
     const closed = windows()[0];
@@ -231,9 +214,7 @@ describe("delivery order (AC4b)", () => {
 
   it("(iii) with a loaded window, navigate is called exactly once", async () => {
     const main = mainProcess();
-    registerDeepLinks({ navigate: main.navigate });
-    electron.resolveReady();
-    await nextTurn();
+    registerDeepLinks({ navigate: main.navigate }).start();
     main.createWindow();
     finishLoad(windows()[0]);
 
@@ -245,9 +226,7 @@ describe("delivery order (AC4b)", () => {
 
   it("a window still loading gets the route once, after did-finish-load", async () => {
     const main = mainProcess();
-    registerDeepLinks({ navigate: main.navigate });
-    electron.resolveReady();
-    await nextTurn();
+    registerDeepLinks({ navigate: main.navigate }).start();
     main.createWindow();
 
     openUrl("loomwright-studio://notifications/7");
@@ -258,9 +237,7 @@ describe("delivery order (AC4b)", () => {
 
   it("a window whose page has not started loading (no URL) counts as loading", async () => {
     const main = mainProcess();
-    registerDeepLinks({ navigate: main.navigate });
-    electron.resolveReady();
-    await nextTurn();
+    registerDeepLinks({ navigate: main.navigate }).start();
     const window = main.createWindow();
     window.loading = false;
 

@@ -342,17 +342,17 @@ async function main(): Promise<void> {
   };
 
   handleBridge(kernel, prefs, voice, microphone, talk, talkLimits, dataDir, () => window?.webContents);
-  const openLink = registerDeepLinks({
+  const links = registerDeepLinks({
     navigate: (route) => {
       showWindow();
       window?.webContents.send(CHANNELS.navigate, route);
     },
   });
   if (WINDOWS) {
-    openLink(linkIn(process.argv));
+    links.open(linkIn(process.argv));
     app.on("second-instance", (_event, argv) => {
       showWindow();
-      openLink(linkIn(argv));
+      links.open(linkIn(argv));
     });
   }
 
@@ -378,7 +378,9 @@ async function main(): Promise<void> {
     talk.stop("stopped");
     void heartbeat.closing();
   });
-  createWindow();
+  // A second start on Windows may have opened it while the preferences were read.
+  if (window === undefined) createWindow();
+  links.start();
   // Closing the window keeps the app and its tray running. On Windows only while the tray is there: without it nothing
   // would be left to open Studio with, or to quit it.
   app.on("activate", showWindow);

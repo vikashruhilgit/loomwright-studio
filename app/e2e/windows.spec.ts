@@ -68,6 +68,8 @@ test.describe("on Windows", () => {
     const { launched, page } = await launch();
     for (const [theme, ground] of [["light", "rgb(245, 245, 248)"], ["dark", "rgb(22, 22, 28)"]] as const) {
       await launched.evaluate(({ nativeTheme }, source) => void (nativeTheme.themeSource = source), theme);
+      // Playwright holds a page in light until told otherwise.
+      await page.emulateMedia({ colorScheme: null });
       await expect.poll(() => page.getByTestId("sidebar").evaluate((el) => getComputedStyle(el).backgroundColor)).toBe(ground);
     }
     const bar = await page.evaluate(() => {
@@ -102,8 +104,9 @@ test.describe("on Windows", () => {
   });
 
   test("the first start opens its own link", async () => {
-    const { page } = await launch({ args: [LINK] });
+    const { launched, page } = await launch({ args: [LINK] });
     await expect(page.getByTestId("screen-approvals")).toBeVisible();
+    expect(await windowCount(launched)).toBe(1);
   });
 
   test("closing the window keeps the tray, which opens it again and quits the app", async () => {

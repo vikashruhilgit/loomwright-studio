@@ -15,7 +15,7 @@ vi.mock("electron", async () => {
       shouldUseDarkColors: { get: () => theme.dark },
       shouldUseHighContrastColors: { get: () => theme.contrast },
     }),
-    systemPreferences: Object.assign(theme.colours, { getColor: (name: string) => ({ window: "#000000", "window-text": "#ffff00" })[name] }),
+    systemPreferences: Object.assign(theme.colours, { getColor: (name: string) => ({ window: "#000000ff", "window-text": "#ffff00ff" })[name] }),
   };
 });
 

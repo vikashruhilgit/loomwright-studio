@@ -12,11 +12,10 @@
 // does, and a link is navigation only, never an action.
 //
 // Delivery order:
-// - A link that arrives before `app.whenReady()` is held, and delivered on the
-//   turn after ready (`setImmediate`), so `main.ts`'s own code after its
-//   `await app.whenReady()` (which creates the window) has run first: a flush
-//   inside `.then` would find no window, create one through `navigate`, and
-//   `main.ts` would then create a second.
+// - A link that arrives before `start()` is held. `main.ts` calls that once its
+//   window exists. Any earlier, `navigate` would create a window and `main.ts`
+//   a second one (it did until 2026-12-28, when ready was the moment and the
+//   preferences were still being read).
 // - `navigate` sends straight after showing the window, so a window that is
 //   still loading, or that `navigate` itself just created, may drop it. This
 //   module waits for that window's `did-finish-load` and delivers then. Only
@@ -51,13 +50,17 @@ export function linkIn(argv: readonly string[]): string | undefined {
   return argv.findLast((arg) => arg.toLowerCase().startsWith(`${DEEP_LINK_SCHEME}:`));
 }
 
-/**
- * Listens for deep links. Call before `app.whenReady()`: macOS sends the launch link before ready. Answers a function
- * that takes a link which arrived another way (Windows gives it as an argument); nothing happens for `undefined`.
- */
-export function registerDeepLinks(deps: DeepLinkDeps): (url: string | undefined) => void {
-  let ready = false;
-  /** The latest link from before ready: the one the user clicked last. */
+export interface DeepLinks {
+  /** Takes a link that arrived another way (Windows gives it as an argument). Nothing happens for `undefined`. */
+  readonly open: (url: string | undefined) => void;
+  /** `main.ts`'s own window exists: delivers the link that waited, and every later one at once. */
+  readonly start: () => void;
+}
+
+/** Listens for deep links. Call before `app.whenReady()`: macOS sends the launch link before ready. */
+export function registerDeepLinks(deps: DeepLinkDeps): DeepLinks {
+  let started = false;
+  /** The latest link from before the start: the one the user clicked last. */
   let held: string | undefined;
 
   const deliver = (route: string): void => {
@@ -76,10 +79,10 @@ export function registerDeepLinks(deps: DeepLinkDeps): (url: string | undefined)
     window.webContents.once("did-finish-load", () => deps.navigate(route));
   };
 
-  const receive = (url: string | undefined): void => {
+  const open = (url: string | undefined): void => {
     if (url === undefined) return;
     const route = navigateRouteFor(parseDeepLink(url));
-    if (!ready) {
+    if (!started) {
       held = route;
       return;
     }
@@ -87,16 +90,14 @@ export function registerDeepLinks(deps: DeepLinkDeps): (url: string | undefined)
   };
   app.on("open-url", (event, url) => {
     event.preventDefault();
-    receive(url);
+    open(url);
   });
 
-  const flush = (): void => {
-    ready = true;
+  const start = (): void => {
+    started = true;
     const route = held;
     held = undefined;
     if (route !== undefined) deliver(route);
   };
-  // Never a flush inside `.then`: `main.ts`'s code after its await must run first.
-  void app.whenReady().then(() => setImmediate(flush));
-  return receive;
+  return { open, start };
 }

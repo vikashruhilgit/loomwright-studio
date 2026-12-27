@@ -27,9 +27,12 @@ interface WindowsLook {
   readonly overlay: TitleBarOverlayOptions;
 }
 
+/** Windows' own colour as `#RRGGBB`. It comes with its alpha at the end, where a window reads the first pair as alpha. */
+const systemColour = (name: "window" | "window-text"): string => systemPreferences.getColor(name).slice(0, 7);
+
 function windowsLook(): WindowsLook {
   const { ground, ink } = nativeTheme.shouldUseHighContrastColors
-    ? { ground: systemPreferences.getColor("window"), ink: systemPreferences.getColor("window-text") }
+    ? { ground: systemColour("window"), ink: systemColour("window-text") }
     : FRAME_COLOURS[nativeTheme.shouldUseDarkColors ? "dark" : "light"];
   // The buttons have no ground of their own, so they take the title bar's, also under a dialog's shade.
   return { ground, overlay: { color: "#00000000", symbolColor: ink, height: TITLE_BAR_HEIGHT } };
