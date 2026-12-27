@@ -17,7 +17,7 @@
 // wake pass, instead of waiting for their throttles. A false gap costs one early re-read and nothing else.
 
 import { execFileSync } from "node:child_process";
-import { readAsleepSinceBoot, readPower } from "../health/power.js";
+import { host } from "../host/current.js";
 import type { PowerReading } from "../health/power.js";
 import { appendEvent } from "./internal.js";
 import type { Store } from "../store/store.js";
@@ -69,7 +69,7 @@ export interface SystemWakeReaders {
   readonly power?: () => PowerReading | undefined;
 }
 
-const REAL_READERS: SystemWakeReaders = Object.freeze({ os: readOsSleep, asleepSinceBoot: readAsleepSinceBoot, power: readPower });
+const HOST_READERS: SystemWakeReaders = Object.freeze({ os: () => host().power.lastSleep(), asleepSinceBoot: () => host().power.asleepSinceBoot(), power: () => host().power.now() });
 
 const lastTick = new WeakMap<Store, { readonly at: number; readonly asleep: number | undefined }>();
 
@@ -77,7 +77,7 @@ const lastTick = new WeakMap<Store, { readonly at: number; readonly asleep: numb
  * Called once per due-work tick: answers the gap when the wall clock moved `SYSTEM_WAKE_GAP_MS` or more since the last
  * tick (and records it), else `undefined`. The first tick of a process only sets the mark. Never throws.
  */
-export function detectSystemWake(store: Store, now: Date, readers: SystemWakeReaders = REAL_READERS): SystemWake | undefined {
+export function detectSystemWake(store: Store, now: Date, readers: SystemWakeReaders = HOST_READERS): SystemWake | undefined {
   const t = now.getTime();
   const last = lastTick.get(store);
   const gap = last === undefined ? 0 : t - last.at;

@@ -38,7 +38,7 @@ import { pathToFileURL } from "node:url";
 import type { StatusBody } from "../api/server.js";
 import { API_TOKEN_KEYCHAIN_SERVICE } from "../api/token.js";
 import { shown } from "../approvals/cli.js";
-import { securityCliKeychain } from "../auth/keychain.js";
+import { startHost } from "../host/index.js";
 import { sessionMarkerHeaders } from "../console/away.js";
 import { PHASE1_RESERVED, PHASE1_SUBCOMMANDS, mergeContributions } from "../features/contribution.js";
 import type { CliApiClient, ContributedSubcommand, FeatureContribution, RouteMethod } from "../features/contribution.js";
@@ -91,7 +91,7 @@ export interface CliOutput {
 export interface CliDeps {
   /** Defaults to `resolveDataDir(process.env)`. */
   readonly dataDir?: string;
-  /** Defaults to the real `/usr/bin/security` reader. */
+  /** Defaults to the saved keys of this computer's host. */
   readonly keychain?: KeychainReader;
   readonly fetch?: typeof fetch;
   /** Defaults to `process.kill(pid, 0)`; `ESRCH` or `EPERM` (another user's process) ⇒ not alive. */
@@ -525,7 +525,7 @@ export async function runCli(argv: readonly string[], deps: CliDeps = {}): Promi
         const r = installService(options, serviceDeps);
         const check = await verifyServiceStart(
           { dataDir: r.dataDir, errLogOffset: r.errLogOffset, previous: r.previous },
-          { keychain: deps.keychain ?? securityCliKeychain(), fetch: deps.fetch ?? fetch, isPidAlive: deps.isPidAlive ?? defaultIsPidAlive },
+          { keychain: deps.keychain ?? startHost().secrets, fetch: deps.fetch ?? fetch, isPidAlive: deps.isPidAlive ?? defaultIsPidAlive },
           serviceDeps,
         );
         if (!check.ok) {
@@ -568,7 +568,7 @@ export async function runCli(argv: readonly string[], deps: CliDeps = {}): Promi
     const readToken = (): string => {
       let token: string | undefined;
       try {
-        token = (deps.keychain ?? securityCliKeychain()).read(API_TOKEN_KEYCHAIN_SERVICE);
+        token = (deps.keychain ?? startHost().secrets).read(API_TOKEN_KEYCHAIN_SERVICE);
       } catch (err) {
         // KeychainError carries the service and exit status only.
         throw new CliFailure(`studio: ${err instanceof Error ? err.message : "Keychain read failed"}`);

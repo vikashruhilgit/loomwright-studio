@@ -17,7 +17,7 @@
 // - **Failure:** a poll that fails backs off (1 s doubling to 60 s); a revoked token (401) or another poller holding
 //   the bot (409) waits longer and shows on Integrations (`state`). That is a connection retrying, never a decision
 //   re-sent (D17).
-import { securityCliKeychain, securityCliKeychainDeleter, securityCliKeychainWriter } from "../../auth/keychain.js";
+import { host } from "../../host/current.js";
 import { EditRefusedError } from "../types.js";
 import type { GatewayAdapter, InboundSender, InboundUpdate, RenderedMessage } from "../types.js";
 import { MAX_CALLBACK_DATA_BYTES, TelegramApiError, TelegramBotApi } from "./bot-api.js";
@@ -125,7 +125,7 @@ export class TelegramAdapter implements GatewayAdapter {
   #failures = 0;
 
   constructor(deps: TelegramAdapterDeps = {}) {
-    this.#keychain = deps.keychain ?? { reader: securityCliKeychain(), writer: securityCliKeychainWriter(), deleter: securityCliKeychainDeleter() };
+    this.#keychain = deps.keychain ?? { reader: host().secrets, writer: host().secrets, deleter: host().secrets };
     const fetchImpl = deps.fetch ?? (globalThis.fetch as unknown as TelegramFetch);
     this.#api = new TelegramBotApi(() => this.#currentToken(), fetchImpl);
     this.#sleep = deps.sleep ?? defaultSleep;

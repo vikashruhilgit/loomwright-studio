@@ -242,6 +242,9 @@ async function main() {
   const args = parseArgs(process.argv.slice(2));
   const dist = (p) => pathToFileURL(join(args.outDir, p)).href;
   const { startKernel } = await import(dist("kernel.js"));
+  // On any system: this is about crashes. The keys below are the harness's own.
+  const { macHost, useHost } = await import(dist("host/index.js"));
+  useHost(macHost());
   const { Store } = await import(dist("store/store.js"));
   const { enqueueMessage } = await import(dist("loop/queue.js"));
   const { API_TOKEN_KEYCHAIN_SERVICE } = await import(dist("api/token.js"));

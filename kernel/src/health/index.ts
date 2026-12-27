@@ -21,7 +21,7 @@ export type { AdmissionReading, DiskReading, HealthReading, HealthSource, Health
 export type { LiveStudioSession } from "./attribute.js";
 export type { ExecFn, ExecResult, HealthContext, HealthDeps, OsView } from "./sample.js";
 export { attributeProcesses, commandHash, studioPartOf, isHostSessionCommand, isHostSessionProgram, ownerOfCwd, topPids } from "./attribute.js";
-export { MACHINE_HEALTH_TIMEOUT_MS, PROCESS_TOP_N, REAL_DEPS, loomwrightCapability, readHealth, realExec } from "./sample.js";
+export { HOST_DEPS, MACHINE_HEALTH_TIMEOUT_MS, PROCESS_TOP_N, REAL_DEPS, loomwrightCapability, readHealth, realExec } from "./sample.js";
 export { GroupReader } from "./groups.js";
 export type { GroupMember, GroupStarter, GroupsReading, ProcessGroup } from "./groups.js";
 export { SingleFlight } from "./single-flight.js";

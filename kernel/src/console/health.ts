@@ -29,7 +29,7 @@
 // The `studio` CLI loads this part through the feature registry, so it imports only CLI-safe leaves (`node:*`, the
 // health module, `./types.js`): never the Agent SDK.
 import type { ContributedRoute, ContributedRouteRequest, ContributedRouteResponse } from "../features/contribution.js";
-import { GroupReader, HEALTH_MAX_BACKOFF_MS, HealthSampler, REAL_DEPS, SingleFlight, healthContextOf, summaryOf } from "../health/index.js";
+import { GroupReader, HEALTH_MAX_BACKOFF_MS, HealthSampler, HOST_DEPS, SingleFlight, healthContextOf, summaryOf } from "../health/index.js";
 import type { GroupsReading, HealthDeps } from "../health/index.js";
 import { REAL_SIGNALLER, isKillTarget, recentKills, requestKill, settleKills } from "../health/kill.js";
 import type { KillSignaller } from "../health/kill.js";
@@ -62,7 +62,7 @@ export interface HealthPartOptions {
 export const STORAGE_MIN_INTERVAL_MS = 5 * 60_000;
 
 export function makeHealthPart(options: HealthPartOptions = {}): ConsolePart {
-  const deps = options.deps ?? REAL_DEPS;
+  const deps = options.deps ?? HOST_DEPS;
   const sampler = options.sampler ?? new HealthSampler(options.minIntervalMs ?? HEALTH_MIN_INTERVAL_MS, deps);
   const lwOf = (req: ContributedRouteRequest): LoomwrightAdapterStatus | undefined => {
     try {

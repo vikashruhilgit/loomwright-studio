@@ -1,6 +1,6 @@
 import { stripCredentialEnv } from "./credential-env.js";
 import { credentialFingerprint } from "./fingerprint.js";
-import { securityCliKeychain } from "./keychain.js";
+import { host } from "../host/current.js";
 import { readProviderMetadata } from "./metadata.js";
 import { rejectionHealth } from "./rejection.js";
 import { isPlausibleApiKey } from "./token-shape.js";
@@ -26,7 +26,7 @@ export const API_KEY_ENV_VAR = "ANTHROPIC_API_KEY";
  * `error` (`keychain_unreadable`), never a throw.
  */
 export function createApiKeyProvider(deps: AuthProviderDeps = {}): AuthProvider {
-  const keychain = deps.keychain ?? securityCliKeychain();
+  const keychain = deps.keychain ?? host().secrets;
   const store = deps.store;
   const id = API_KEY_PROVIDER_ID;
 

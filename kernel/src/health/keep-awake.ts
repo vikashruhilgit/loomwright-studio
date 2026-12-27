@@ -17,6 +17,7 @@ import { isKillSwitchEngaged } from "../api/kill-switch.js";
 import { NO_REF, appendEvent } from "../loop/internal.js";
 import type { Store } from "../store/store.js";
 import { writeFileAtomic } from "../tools/handoff.js";
+import { host } from "../host/current.js";
 import { readPowerAlerts } from "./power-alerts.js";
 
 export const KEEP_AWAKE_FILE = join("config", "keep-awake.json");
@@ -167,7 +168,9 @@ export interface KeepAwake {
 const isTimed = (c: KeepAwakeChoice): boolean => c === "hour" || c === "until";
 
 export function createKeepAwake(deps: KeepAwakeDeps): KeepAwake {
-  const hold = deps.hold ?? caffeinateHold();
+  // Asked for on first use: the shipped part is built before the kernel picks its host.
+  let made = deps.hold;
+  const hold = (): AwakeHold => (made ??= host().awake());
   let startedAt: number | undefined;
   /** The low mark the battery reached, until the charger is back or the owner moves it: the percent can step up again by itself. */
   let lowAt: number | undefined;
@@ -229,17 +232,17 @@ export function createKeepAwake(deps: KeepAwakeDeps): KeepAwake {
     const why = endOf(store, s, nowMs);
     if (why !== undefined) {
       // First, so a disk that can't be written never keeps the Mac awake.
-      hold.stop();
+      hold().stop();
       const ended = s.choice;
       s = { ...s, choice: s.back_to, back_to: "off", set_at: null, ends_at: null, app_pid: null };
       save(store, s);
       appendEvent(store, KEEP_AWAKE_ENDED_EVENT, NO_REF, { choice: ended, why, back_to: s.choice }, now.toISOString());
     }
     const state = stateOf(store, s);
-    if (state === "on") hold.start(nowMs);
-    else hold.stop();
-    if (hold.held() !== logged) {
-      logged = hold.held();
+    if (state === "on") hold().start(nowMs);
+    else hold().stop();
+    if (hold().held() !== logged) {
+      logged = hold().held();
       if (logged) appendEvent(store, KEEP_AWAKE_HELD_EVENT, NO_REF, { choice: s.choice, state }, now.toISOString());
       else appendEvent(store, KEEP_AWAKE_RELEASED_EVENT, NO_REF, { choice: s.choice, state }, now.toISOString());
     }
@@ -251,7 +254,7 @@ export function createKeepAwake(deps: KeepAwakeDeps): KeepAwake {
     // On battery it would only pause.
     const useful = !(plugged_in === false && (s.on_battery === "pause" || atLowMark(store)));
     const offer = s.choice === "off" && useful && working.some((r) => !r.endsWith("|") && !s.answered.includes(r)) && !isKillSwitchEngaged(store);
-    return { choice: s.choice, on_battery: s.on_battery, state: stateOf(store, s), holding: hold.held(), ends_at: s.ends_at, offer };
+    return { choice: s.choice, on_battery: s.on_battery, state: stateOf(store, s), holding: hold().held(), ends_at: s.ends_at, offer };
   };
 
   const write = (store: Store, body: KeepAwakeWrite, now: Date): KeepAwakeWriteResult => {

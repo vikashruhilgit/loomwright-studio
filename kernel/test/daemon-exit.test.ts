@@ -7,9 +7,10 @@
 // argument: none gets as far as a Keychain read.
 import Database from "better-sqlite3";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiTokenError } from "../src/api/token.js";
 import { KeychainError } from "../src/auth/keychain.js";
@@ -20,6 +21,7 @@ import { LAUNCHD_ARGUMENT, THROTTLE_INTERVAL_SECONDS } from "../src/service/inde
 import { DB_FILENAME, Store, StoreIntegrityError, StoreLockedError, StoreSchemaTooNewError } from "../src/store/index.js";
 import { buildKernel } from "./crash-helpers.js";
 
+const PRELOAD = fileURLToPath(new URL("./fixtures/daemon-preload.mjs", import.meta.url));
 const locked = new StoreLockedError("/data", 4242);
 const integrity = new StoreIntegrityError("/data/studio.db", ["trigger events_no_update is missing"]);
 const tooNew = new StoreSchemaTooNewError("/data/studio.db", [99], 8);
@@ -197,11 +199,11 @@ describe("the built daemon (end to end, no Keychain)", () => {
    * whose contract warns would add stderr lines, and these tests pin exactly one). Without `HOME`, `os.homedir()`
    * falls back to the account's real home.
    */
-  function daemon(args: readonly string[]): { status: number | null; stderr: string } {
+  function daemon(args: readonly string[], testHost = "mac"): { status: number | null; stderr: string } {
     const home = join(tmp, "home");
     mkdirSync(home, { recursive: true });
-    const r = spawnSync(process.execPath, [join(build.outDir, "daemon.js"), ...args], {
-      env: { STUDIO_DATA_DIR: dataDir, HOME: home, PATH: process.env.PATH ?? "/usr/bin:/bin" },
+    const r = spawnSync(process.execPath, ["--import", PRELOAD, join(build.outDir, "daemon.js"), ...args], {
+      env: { TEST_HOST: testHost, STUDIO_DATA_DIR: dataDir, HOME: home, PATH: process.env.PATH ?? "/usr/bin:/bin" },
       encoding: "utf8",
       timeout: DAEMON_TIMEOUT_MS,
     });
@@ -254,6 +256,15 @@ describe("the built daemon (end to end, no Keychain)", () => {
     expect(byHand.stderr.startsWith(`${DAEMON_NAME}: failed to start: `)).toBe(true);
     expect(byHand.stderr).toMatch(cause);
     expect(byHand.stderr.split("\n")).toHaveLength(2);
+  }, daemonTestTimeout(2));
+
+  it.each(["linux", "win32"])("no host for this kind of computer (%s): one plain line, nothing written, and launchd does not retry", (platform) => {
+    const why = `Studio can't run on this kind of computer yet (${platform}): it has no safe place to keep your keys here\n`;
+    expect(daemon([], `none:${platform}`)).toEqual({ status: 1, stderr: `${DAEMON_NAME}: failed to start: ${why}` });
+    expect(daemon([LAUNCHD_ARGUMENT], `none:${platform}`)).toEqual({ status: 0, stderr: `${DAEMON_NAME}: failed to start (not restarting: no host for this kind of computer): ${why}` });
+    // No data folder, so no database, no api.json and no key in a file.
+    expect(existsSync(dataDir)).toBe(false);
+    expect(readdirSync(join(tmp, "home"))).toEqual([]);
   }, daemonTestTimeout(2));
 
   it("a bad argument with --launchd: exit 0 and one stderr line", () => {

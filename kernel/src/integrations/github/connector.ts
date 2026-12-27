@@ -64,7 +64,8 @@
 // Keychain module, the client, the credential lock, the store helpers and its
 // CLI verb: never the Agent SDK, the session manager or `kernel.ts`
 // (`kernel/test/feature-seams.test.ts` pins the registry's module graph).
-import { WRITE_ARG, securityCliKeychain, securityCliKeychainDeleter, securityCliKeychainWriter } from "../../auth/keychain.js";
+import { WRITE_ARG } from "../../auth/keychain.js";
+import { host } from "../../host/current.js";
 import type { KeychainDeleter, KeychainReader, KeychainWriter } from "../../auth/keychain.js";
 import type { ContributedRoute, ContributedRouteRequest, DueWorkFn } from "../../features/contribution.js";
 import { appendEvent } from "../../loop/internal.js";
@@ -229,11 +230,11 @@ export type ConnectorOutcome = ConnectorSuccess | ConnectorFailure;
 
 /** What the connector reads, writes and calls. Every default resolves only when a call needs it, so building the shipped part touches nothing. */
 export interface GitHubConnectorDeps {
-  /** Default: `securityCliKeychain()`. */
+  /** Default: `host().secrets`. */
   readonly keychain?: KeychainReader;
-  /** Default: `securityCliKeychainWriter()`. */
+  /** Default: `host().secrets`. */
   readonly writer?: KeychainWriter;
-  /** Default: `securityCliKeychainDeleter()`. */
+  /** Default: `host().secrets`. */
   readonly deleter?: KeychainDeleter;
   /** The App's installation-token holder. Default: `githubAppTokens`, the process-wide one; with `keychain` given, a holder over that reader. */
   readonly tokens?: GitHubAppTokens;
@@ -414,7 +415,7 @@ export function setStatus(store: Store, status: ConnectorStatus, at: string): Co
  */
 export function createResolvingGitHubClient(deps: GitHubClientDeps = {}, tokens?: GitHubAppTokens): GitHubClient {
   if (deps.readToken !== undefined || deps.tokenProvider !== undefined) return createGitHubClient(deps);
-  const keychain = deps.keychain ?? securityCliKeychain();
+  const keychain = deps.keychain ?? host().secrets;
   return createGitHubClient({ ...deps, keychain, tokenProvider: resolveGitHubTokenProvider(keychain, holderFor(deps, keychain, tokens)) });
 }
 
@@ -434,7 +435,7 @@ export function createScopedGitHubClient(
   deps: Omit<GitHubClientDeps, "readToken" | "tokenProvider"> = {},
   tokens?: GitHubAppTokens,
 ): GitHubClient {
-  const keychain = deps.keychain ?? securityCliKeychain();
+  const keychain = deps.keychain ?? host().secrets;
   const holder = holderFor(deps, keychain, tokens);
   const scoped: GitHubAppTokenSource = {
     configured: () => holder.configured(),
@@ -494,7 +495,7 @@ export function createGitHubConnector(deps: GitHubConnectorDeps = {}): GitHubCon
   // An injected Keychain gets its own holder (as `createResolvingGitHubClient` does): the
   // process-wide one reads the real Keychain, which a caller that injected one never meant.
   const tokens = deps.tokens ?? (deps.keychain !== undefined ? createGitHubAppTokens({ keychain: deps.keychain }) : githubAppTokens);
-  const keychain = (): KeychainReader => (reader ??= securityCliKeychain());
+  const keychain = (): KeychainReader => (reader ??= host().secrets);
   const clientFor = (readToken: (() => string | undefined) | undefined): GitHubClient =>
     deps.clientFor !== undefined
       ? deps.clientFor(readToken, keychain())
@@ -587,12 +588,12 @@ export function createGitHubConnector(deps: GitHubConnectorDeps = {}): GitHubCon
     // 2. Swap: delete the old item (none is fine), add the new one (never an
     // overwrite), and trust only the read-back (`security -i` can exit 0 on failure).
     try {
-      (deleter ??= securityCliKeychainDeleter()).delete(GITHUB_KEYCHAIN_SERVICE);
+      (deleter ??= host().secrets).delete(GITHUB_KEYCHAIN_SERVICE);
     } catch {
       return failure("keychain_failed", MESSAGES.keychain_failed, githubConnectorRow(store));
     }
     try {
-      (writer ??= securityCliKeychainWriter()).add(GITHUB_KEYCHAIN_SERVICE, GITHUB_KEYCHAIN_ACCOUNT, token);
+      (writer ??= host().secrets).add(GITHUB_KEYCHAIN_SERVICE, GITHUB_KEYCHAIN_ACCOUNT, token);
     } catch {
       // The read-back below decides.
     }
@@ -618,7 +619,7 @@ export function createGitHubConnector(deps: GitHubConnectorDeps = {}): GitHubCon
     for (const service of GITHUB_APP_SERVICES) {
       try {
         // `false` (exit status 44) is "already gone": the same outcome.
-        (deleter ??= securityCliKeychainDeleter()).delete(service);
+        (deleter ??= host().secrets).delete(service);
       } catch {
         appDropped = false;
       }
@@ -676,7 +677,7 @@ export function createGitHubConnector(deps: GitHubConnectorDeps = {}): GitHubCon
     for (const service of GITHUB_CREDENTIAL_SERVICES) {
       try {
         // `false` (exit status 44) is "already gone": the same outcome.
-        (deleter ??= securityCliKeychainDeleter()).delete(service);
+        (deleter ??= host().secrets).delete(service);
       } catch {
         failed = true;
       }
@@ -746,8 +747,8 @@ export function createGitHubConnector(deps: GitHubConnectorDeps = {}): GitHubCon
       if (identity === undefined || row === undefined || row.method !== "app") return;
       await refreshAppPublic(store, row, identity.slug, at);
       if (row.app_slug === identity.slug) return;
-      (deleter ??= securityCliKeychainDeleter()).delete(GITHUB_APP_SLUG_SERVICE);
-      (writer ??= securityCliKeychainWriter()).add(GITHUB_APP_SLUG_SERVICE, GITHUB_KEYCHAIN_ACCOUNT, identity.slug);
+      (deleter ??= host().secrets).delete(GITHUB_APP_SLUG_SERVICE);
+      (writer ??= host().secrets).add(GITHUB_APP_SLUG_SERVICE, GITHUB_KEYCHAIN_ACCOUNT, identity.slug);
       store.transaction(() => {
         store.prepare("UPDATE connectors SET app_slug = ?, updated_at = ? WHERE id = ?").run(identity.slug, at, row.id);
         statusEvent(store, githubConnectorRow(store) as ConnectorRow, at);

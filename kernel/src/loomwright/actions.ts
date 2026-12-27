@@ -74,13 +74,14 @@
 // Mechanism only (invariant 1): every mode is the owner's; this module ships none. It imports no Agent SDK and no
 // session manager (the start function is injected, `deps.sessions`), so the CLI-safe console part may import it.
 import { lstatSync, readFileSync } from "node:fs";
-import { homedir, hostname } from "node:os";
+import { homedir } from "node:os";
 import { basename, isAbsolute, join, resolve } from "node:path";
 import { KERNEL_HELD_CARD_SOURCE, requestApproval, getApproval } from "../approvals/store.js";
 import { readActiveRunState } from "../automate/retired-runs.js";
 import { isProfileListInput } from "./path-lists.js";
 import { MAX_RUN_FILE_BYTES, summarizeRuns } from "../automate/run-state.js";
 import { runLaunchOf } from "../automate/run-sessions.js";
+import { host } from "../host/current.js";
 import { COORDINATOR_WAKE_UNLAUNCHED_EVENT, HOST_LAUNCHER, wakeBlock } from "./coordinator-wake.js";
 import { openLaneRuns } from "./lane-watch.js";
 import { requestWake } from "./wake-supervisor.js";
@@ -1867,7 +1868,7 @@ async function runCommand(deps: CockpitActionDeps, target: CockpitTarget, action
       authUse: "run",
       // 28p: a run-policy command carries the repo's claim holder, as 28g's playbook run does, so a later session of
       // either kind can continue the run (Loomwright refuses `claim_holder_not_in_session` otherwise).
-      ...(runsUnderRunPolicy(effectOfStart(action, envelope.args)) && typeof target.workspace.repo === "string" ? { claimHolder: studioClaimHolder(target.workspace.repo, hostname()) } : {}),
+      ...(runsUnderRunPolicy(effectOfStart(action, envelope.args)) && typeof target.workspace.repo === "string" ? { claimHolder: studioClaimHolder(target.workspace.repo, host().computerName()) } : {}),
       // D160: a cockpit command the owner ran (or its continuation) is run work.
       startReason: { kind: "run_work", detail: { via: "cockpit_command", command: action.name, ...(cont === undefined ? {} : { continues: cont.continueFrom }) } },
     });
