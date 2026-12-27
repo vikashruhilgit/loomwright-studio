@@ -2286,7 +2286,7 @@ export class SessionManager {
     if (run) {
       if (this.#fence === undefined || !canRunCommands(live.policy)) return { options, credential: undefined, fenced: undefined };
       const gh = options.env["GH_CONFIG_DIR"];
-      const noted = this.#runNotes?.wrap(options, { sessionId: live.id, cwd: options.cwd ?? process.cwd(), own: [this.#makeLoomwrightStateDir(live.id), ...(gh === undefined ? [] : [dirname(gh)])] });
+      const noted = this.#runNotes?.wrap(options, { sessionId: live.id, conversation: live.sdkSessionId, cwd: options.cwd ?? process.cwd(), own: [this.#makeLoomwrightStateDir(live.id), ...(gh === undefined ? [] : [dirname(gh)])] });
       this.#recordSafely(SESSION_UNFENCED_EVENT, live.id, { reason: "loomwright_run", noted: noted !== undefined });
       return { options: noted === undefined ? options : { ...options, command: noted.command, args: noted.args }, credential: undefined, fenced: undefined };
     }
@@ -2297,6 +2297,7 @@ export class SessionManager {
       store: this.#store,
       fence: this.#fence,
       sessionId: live.id,
+      conversation: live.sdkSessionId,
       agent: this.getSession(live.id)?.agent ?? "A session",
       command: options.command,
       args: options.args,

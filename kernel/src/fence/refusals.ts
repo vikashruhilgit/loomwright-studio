@@ -6,7 +6,7 @@ const MAX_REFUSALS = 20;
 const MAX_WHAT = 160;
 
 /** `Sandbox: cat(123) deny(1) file-read-data /path` with the tag on the next line. */
-const LINE = /^Sandbox: (.+?)\(\d+\) (?:deny\(\d+\)|allow) (\S+)(?: (.*))?$/;
+const LINE = /^Sandbox: (.+?)\(\d+\) (deny\(\d+\)|allow) (\S+)(?: (.*))?$/;
 
 /** What the CLI and every program do at their start and do without: not worth telling anyone. */
 const ROUTINE: readonly RegExp[] = [
@@ -53,12 +53,13 @@ function lineOf(row: string, tagged: (line: string) => boolean, noting: boolean)
     return undefined;
   }
   if (typeof message !== "string") return undefined;
-  const [first = "", ...rest] = message.split("\n");
-  const tag = rest.map((l) => l.trim()).find(tagged);
-  const m = LINE.exec(first);
-  if (tag === undefined || m === null) return undefined;
+  // The tag is the last line: a name can hold a line break, so nothing before that is trusted to be one.
+  const lines = message.trimEnd().split("\n");
+  const tag = (lines.pop() ?? "").trim();
+  const m = LINE.exec(lines.join("?"));
+  if (!tagged(tag) || m === null || (m[2] === "allow") !== noting) return undefined;
   const program = (m[1] as string).replace(/[^\x20-\x7e]/g, "?").slice(0, 40);
-  const said = plain(program, m[2] as string, (m[3] ?? "").replace(/[^\x20-\x7e]/g, "?"), noting);
+  const said = plain(program, m[3] as string, (m[4] ?? "").replace(/[^\x20-\x7e]/g, "?"), noting);
   return said === undefined ? undefined : { tag, program, what: said.what.slice(0, MAX_WHAT), serious: said.serious };
 }
 

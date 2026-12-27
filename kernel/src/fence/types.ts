@@ -8,6 +8,8 @@
 export interface FenceScope {
   /** Marks this session's refusals, so they can be told from any other program's. Letters, digits and `-`. */
   readonly tag: string;
+  /** The id Claude keeps this conversation under: its own files there may be written, no other session's. */
+  readonly conversation?: string;
   /** Where the session works. */
   readonly cwd: string;
   readonly homeDir: string;

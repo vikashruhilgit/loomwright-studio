@@ -45,12 +45,13 @@ export class RunNotes {
   }
 
   /** `command` as a run is started: inside the notes, or as it is when the owner's switch is off or this computer can't note. */
-  wrap(command: { readonly command: string; readonly args: readonly string[] }, at: { readonly sessionId: number; readonly cwd: string; readonly own?: readonly string[] }): FencedCommand | undefined {
+  wrap(command: { readonly command: string; readonly args: readonly string[] }, at: { readonly sessionId: number; readonly cwd: string; readonly conversation?: string; readonly own?: readonly string[] }): FencedCommand | undefined {
     const { store, fence } = this.#deps;
     if (fence.note === undefined || fence.follow === undefined || readFenceSetting(store.dataDir) === "off") return undefined;
     try {
       const noted = fence.note(command, {
         tag: `${this.#prefix}${at.sessionId}`,
+        ...(at.conversation === undefined ? {} : { conversation: at.conversation }),
         cwd: at.cwd,
         homeDir: this.#deps.homeDir,
         dataDir: store.dataDir,

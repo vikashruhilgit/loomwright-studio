@@ -84,7 +84,7 @@ describe("the owner's switch", () => {
     const verb = fencePart.subcommands?.[0];
     if (verb === undefined) throw new Error("no verb");
     expect(await verb.run([], client, io as never)).toBe(0);
-    expect(said.out).toMatch(/^on: .*Loomwright runs are not fenced yet/);
+    expect(said.out).toMatch(/^on: .*Loomwright runs and other Loomwright commands still can/);
     expect(await verb.run(["off"], client, io as never)).toBe(0);
     expect(said.out).toContain("off: ");
     expect(await verb.run(["sideways"], client, io as never)).toBe(2);

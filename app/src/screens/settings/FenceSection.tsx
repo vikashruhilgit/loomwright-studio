@@ -12,7 +12,7 @@ export const FENCE_TEST_IDS = { section: "settings-fence", loading: "settings-fe
 const IDS = FENCE_TEST_IDS;
 
 const HELP = {
-  on: "Wright and crew members that run commands can't reach your saved keys. Loomwright runs still can.",
+  on: "Wright and crew members that run commands can't reach your saved keys. Loomwright runs and other Loomwright commands still can.",
   off: "Sessions that run commands can read your saved keys. Turn this on to stop that.",
 } as const;
 

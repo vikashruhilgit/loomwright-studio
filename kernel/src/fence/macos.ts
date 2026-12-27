@@ -38,13 +38,21 @@ const SERVICES: readonly string[] = [
   "com.apple.trustd.agent",
 ];
 
-/** Where the Claude CLI keeps this conversation (a resume reads it back) and its own per-session files. */
-function cliFolders(homeDir: string, cwd: string): { readonly folders: string[]; readonly prefix: string | undefined } {
+/**
+ * Where the Claude CLI keeps this conversation (a resume reads it back), as rules. Only this session's own:
+ * what is kept there for another session is that session's.
+ */
+function cliRules(home: string, cwd: string, conversation: string | undefined): string[] {
+  const claude = join(home, ".claude");
+  const [projects, envs] = [join(claude, "projects"), join(claude, "session-env")];
   const slug = cwd.replace(/[^a-zA-Z0-9]/g, "-");
-  const projects = join(homeDir, ".claude", "projects");
-  const own = [join(homeDir, ".claude", "session-env"), join(homeDir, ".claude", "sessions")];
   // The CLI cuts a long name at 200 characters and adds a hash.
-  return slug.length <= 200 ? { folders: [join(projects, slug), ...own], prefix: undefined } : { folders: own, prefix: join(projects, slug.slice(0, 200)) };
+  const folder = `^${sbRegexText(join(projects, slug.slice(0, 200)))}${slug.length <= 200 ? "" : "[^/]*"}`;
+  const names = ["memory", ...(conversation === undefined ? [] : [`${sbRegexText(conversation)}(\\.jsonl)?`])].join("|");
+  return [
+    `(allow file-write-create ${[claude, projects, envs].map(literal).join(" ")} ${regex(`${folder}$`)})`,
+    `(allow file-write* ${regex(`${folder}/(${names})(/|$)`)}${conversation === undefined ? "" : ` ${subpath(join(envs, conversation))}`})`,
+  ];
 }
 
 /**
@@ -95,7 +103,6 @@ export function macosProfile(scope: FenceScope): string {
   const work = [...new Set(wanted)].filter((d) => mayWriteIn(d, home, data));
   const cwdInData = isInsideResolved(cwd, data) && mayWriteIn(cwd, home, data);
   const inData = [...own, ...readOnly, ...(cwdInData ? [cwd] : [])];
-  const cli = cliFolders(home, cwd);
   const say = `(with message ${sbString(scope.tag)})`;
   const common = git === undefined ? "" : sbRegexText(git.common);
   const secret = [data, join(home, "Library", "Keychains"), join(home, "Library", "Application Support", "Loomwright Studio")];
@@ -117,9 +124,8 @@ export function macosProfile(scope: FenceScope): string {
     ...(scope.apiPort === undefined ? [] : [`(deny network-outbound (remote ip "*:${scope.apiPort}") ${say})`]),
 
     "(allow file-read*)",
-    `(allow file-write* ${[tmp, ...work, ...cli.folders].map(subpath).join(" ")} ${["/dev/null", "/dev/zero", "/dev/tty", "/dev/dtracehelper"].map(literal).join(" ")} ${regex("^/dev/fd/")})`,
-    `(allow file-write-create ${[join(home, ".claude"), join(home, ".claude", "projects")].map(literal).join(" ")})`,
-    ...(cli.prefix === undefined ? [] : [`(allow file-write* ${regex(`^${sbRegexText(cli.prefix)}`)})`]),
+    `(allow file-write* ${[tmp, ...work].map(subpath).join(" ")} ${["/dev/null", "/dev/zero", "/dev/tty", "/dev/dtracehelper"].map(literal).join(" ")} ${regex("^/dev/fd/")})`,
+    ...cliRules(home, cwd, scope.conversation),
 
     `(deny file-read* file-write* ${secret.map(subpath).join(" ")} ${say})`,
     ...(inData.length === 0 ? [] : [`(allow file-read* ${inData.map(subpath).join(" ")})`, `(allow file-read-metadata ${[...new Set(inData.flatMap((d) => between(data, d)))].map(literal).join(" ")})`]),
@@ -131,6 +137,9 @@ export function macosProfile(scope: FenceScope): string {
       ? []
       : [
           `(deny file-write* ${literal(join(git.top, ".git"))} ${["hooks", "modules"].map((d) => subpath(join(git.common, d))).join(" ")} ${literal(join(git.common, "commondir"))} ${regex(`^${common}/(worktrees/[^/]+/)?config(\\.worktree)?(\\.lock)?$`)} ${say})`,
+          // Rules git obeys and no commit shows, and another folder whose contents it would take as its own.
+          `(deny file-write* ${regex(`^${common}/(info/attributes|objects/info/(http-)?alternates)(\\.lock)?$`)} ${say})`,
+          `(deny file-write-unlink ${["info", "objects", join("objects", "info")].map((d) => literal(join(git.common, d))).join(" ")} ${say})`,
           // `git worktree add` makes these two; changing the ones of a worktree that is already there would point it at other settings.
           `(deny file-write-data file-write-unlink ${regex(`^${common}/worktrees/[^/]+/(commondir|gitdir)$`)} ${say})`,
           `(deny file-write-unlink ${regex(`^${common}/worktrees(/[^/]+)?$`)} ${say})`,
@@ -193,7 +202,7 @@ function follow(prefix: string, onNote: (tag: string, note: FenceNote) => void):
   const kill = (): void => void child?.kill("SIGKILL");
   const start = (): void => {
     let rest = "";
-    child = spawn("/usr/bin/log", ["stream", "--style", "ndjson", "--timeout", LISTEN_LIMIT, "--predicate", `sender == "Sandbox" AND eventMessage CONTAINS "${prefix}"`], { stdio: ["ignore", "pipe", "ignore"] });
+    child = spawn("/usr/bin/log", ["stream", "--style", "ndjson", "--timeout", LISTEN_LIMIT, "--predicate", `processID == 0 AND sender == "Sandbox" AND eventMessage CONTAINS "${prefix}"`], { stdio: ["ignore", "pipe", "ignore"] });
     child.on("error", () => undefined);
     child.stdout?.on("data", (d: Buffer) => {
       const rows = (rest + d.toString("utf8")).split("\n");
@@ -225,7 +234,7 @@ function listen(tag: string): FenceListener {
   let child: ReturnType<typeof spawn> | undefined;
   const kill = (): void => void child?.kill("SIGKILL");
   try {
-    child = spawn("/usr/bin/log", ["stream", "--style", "ndjson", "--timeout", LISTEN_LIMIT, "--predicate", `sender == "Sandbox" AND eventMessage CONTAINS "${tag}"`], { stdio: ["ignore", "pipe", "ignore"] });
+    child = spawn("/usr/bin/log", ["stream", "--style", "ndjson", "--timeout", LISTEN_LIMIT, "--predicate", `processID == 0 AND sender == "Sandbox" AND eventMessage CONTAINS "${tag}"`], { stdio: ["ignore", "pipe", "ignore"] });
     child.on("error", () => undefined);
     child.stdout?.on("data", (d: Buffer) => {
       if (heard.length < MAX_HEARD_BYTES) heard += d.toString("utf8");

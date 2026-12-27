@@ -34,6 +34,8 @@ export interface FenceRequest {
   readonly store: Store;
   readonly fence: Fence;
   readonly sessionId: number;
+  /** The id Claude keeps this conversation under. */
+  readonly conversation: string;
   readonly agent: string;
   readonly command: string;
   readonly args: readonly string[];
@@ -84,6 +86,7 @@ export function fenceLaunch(req: FenceRequest): FencedLaunch | undefined {
     { command: req.command, args: req.args },
     {
       tag,
+      conversation: req.conversation,
       cwd: req.cwd,
       homeDir: req.homeDir,
       dataDir: req.store.dataDir,

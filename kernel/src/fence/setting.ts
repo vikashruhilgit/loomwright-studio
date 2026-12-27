@@ -23,7 +23,8 @@ export function readFenceSetting(dataDir: string): FenceSetting {
   }
 }
 
-/** Set it, record it, and tell the owner when it goes off, so nobody can turn it off without the owner seeing it. */
+/** Set it, record it, and tell the owner when it goes off, so a change through Studio is always seen.
+ *  Loomwright runs are only noted yet, and this doesn't hold for them (docs/architecture/key-fence.md). */
 export function writeFenceSetting(store: Store, setting: FenceSetting, at: Date): FenceSetting {
   const path = join(store.dataDir, FENCE_FILE);
   const before = readFenceSetting(store.dataDir);
