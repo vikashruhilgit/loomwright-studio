@@ -607,6 +607,56 @@ describe("the commands", () => {
     expect(screen.queryByTestId("menubar-failure")).toBeNull();
   });
 
+  it("a kill switch that is on but left something running says what, until it is released (D240)", async () => {
+    const m = await mount();
+    const killed = statusBody({ kill_switch: { engaged: true, since: null } });
+    const lanes = [{ parent_run_id: "automate-1", lanes: [{ lane: "L1", outcome: "removed", detail: "" }, { lane: "L2", outcome: "term_sent", detail: "still runs in /Users/someone/x" }] }];
+    m.fake.route("POST /stop-all", () => (Object.assign(m.kernel, { status: killed }), ok({ engaged: true, sessions: [{ id: 4, status: "stopped" }, { id: 5, status: "stop_failed", error: "kill_incomplete" }], lanes })));
+    fireEvent.click(screen.getByRole("button", { name: "Kill switch…" }));
+    fireEvent.click(within(screen.getByRole("alertdialog", { name: KILL_CONFIRM.title })).getByRole("button", { name: KILL_CONFIRM.action }));
+    await waitFor(() => expect(panelState()).toBe("killed"));
+    // The status reads "on", which clears a kill switch that didn't go through; this one stands.
+    await settle();
+    expect(screen.getByTestId("menubar-failure").textContent).toBe("The kill switch is on, but something may still be running. Studio couldn't confirm that session #5 and lane L2 of run automate-1 stopped. Look at Sessions and Lanes.");
+    expect(m.actions.getSnapshot().lastFailure?.report.more).toEqual([["Not stopped", "session #5: kill_incomplete"], ["Not stopped", "lane L2 of run automate-1: still runs in [path]"]]);
+    expect(toasts()).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: "Resume" }));
+    await waitFor(() => expect(screen.queryByTestId("menubar-failure")).toBeNull());
+  });
+
+  it.each(["another window releases", "Resume here releases"])("a kill switch answer that comes after %s the switch is said, but leaves no line that it is on", async (how) => {
+    const m = createMenubarActions();
+    const fake = fakeBridge();
+    let answer: ((result: ApiResult<unknown>) => void) | undefined;
+    fake.route("POST /stop-all", () => new Promise<ApiResult<unknown>>((resolve) => (answer = resolve)));
+    fake.route("POST /resume", () => ok({ engaged: false }));
+    m.askKill();
+    const done = m.confirmKill(fake.bridge);
+    await vi.waitFor(() => expect(answer).toBeDefined());
+    m.observeStatus(statusBody({ kill_switch: { engaged: true, since: null } }));
+    if (how.startsWith("another")) m.observeStatus(statusBody());
+    else await m.run(fake.bridge, "resume");
+    answer?.(ok({ engaged: true, sessions: [{ id: 5, status: "stop_failed" }], lanes: [] }));
+    await done;
+    expect(m.getSnapshot().lastFailure).toBeUndefined();
+    expect(m.getSnapshot().toasts.map((t) => t.title)).toEqual(["Something may not have been stopped."]);
+  });
+
+  it("a kill switch line for what was left running clears when another window releases the switch", () => {
+    const m = createMenubarActions();
+    const fake = fakeBridge();
+    fake.route("POST /stop-all", () => ok({ engaged: true, sessions: [], lanes: { error: "x" } }));
+    const on = statusBody({ kill_switch: { engaged: true, since: null } });
+    m.askKill();
+    return act(async () => m.confirmKill(fake.bridge)).then(() => {
+      m.observeStatus(statusBody());
+      m.observeStatus(on);
+      expect(m.getSnapshot().lastFailure?.text).toContain("the lanes of the running runs");
+      m.observeStatus(statusBody());
+      expect(m.getSnapshot().lastFailure).toBeUndefined();
+    });
+  });
+
   it("a failed action's line clears when a GET /status answer shows its goal reached, and only then", async () => {
     const m = await mount({ applies: false }, { panel: false });
     m.fake.route("POST /pause", () => ({ ok: false, status: 409, body: { error: "conflict" } }));

@@ -61,6 +61,7 @@ export const SETTINGS_TEST_IDS = {
   prefsError: "settings-prefs-error",
   login: "settings-login",
   loginNote: "settings-login-note",
+  notSaved: "settings-not-saved",
   notifications: "settings-notifications",
   themeGroup: "settings-theme",
   themeSystem: "settings-theme-system",

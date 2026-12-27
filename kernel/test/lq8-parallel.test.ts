@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { AUTOMATE_PARALLEL_RUN_POLICY, AUTOMATE_RUN_KEY, AUTOMATE_RUN_POLICY, automateRunPrompt, parallelResumePrompt } from "../src/automate/launch.js";
 import { EMPTY_PENDING, laneUsageOf, pendingOf, readStream, recordShares } from "../src/automate/lane-usage.js";
-import { LANE_AUTH_EVENT, LANE_STOP_EVENT, linkLaneRuns, nonCliLoginSessions, openLaneRuns, parallelOwnerCommand, scanLaneRun, stopRunLanes, watchLanes } from "../src/loomwright/lane-watch.js";
+import { LANE_AUTH_EVENT, LANE_STOP_EVENT, linkLaneRuns, nonCliLoginSessions, openLaneRuns, parallelOwnerCommand, scanLaneRun, stopAllLanes, stopRunLanes, watchLanes } from "../src/loomwright/lane-watch.js";
 import { isLaneAnswerWrite, laneAnswerInputOf } from "../src/loomwright/lane-view.js";
 import { PARALLEL_MAX, isParallel, parseRunFlagArgs, runFileParallel, runFlagWords, runFlagsOf } from "../src/automate/run-flags.js";
 import { enqueueEvent } from "../src/loop/index.js";
@@ -415,7 +415,9 @@ describe("the lane watch (D60)", () => {
     // The coordinator's install must read: point the session at a fake install whose contract is not checked here.
     store.prepare("UPDATE sessions SET loomwright_path = NULL WHERE id = 53").run();
     const out = await stopRunLanes(store, sessions(), run as never, "stop", "owner_stop", deps);
-    expect(out).toEqual([]);
+    // The caller is told too: the kill switch must not read an unread run as stopped (D240).
+    expect(out).toEqual({ lanes: [], error: expect.stringContaining("not recorded") });
+    expect(await stopAllLanes(store, sessions(), deps)).toEqual([{ parent_run_id: RUN, lanes: [], error: expect.stringContaining("not recorded") }]);
     const ev = store.prepare<[string], string>("SELECT payload_json FROM events WHERE kind = ?").pluck().get(LANE_STOP_EVENT);
     expect(JSON.parse(ev as string)).toMatchObject({ why: "owner_stop", error: expect.stringContaining("not recorded") });
     expect(scripts).toEqual([]);
