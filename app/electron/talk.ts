@@ -4,8 +4,8 @@
 // to its input, so killing it silences the voice too.
 //
 // - The microphone is open only while the helper runs, and the helper runs only during a talk. It is killed (SIGKILL,
-//   nothing to wait for) on End talk, the window closing, reloading or crashing, quitting, sleep, a locked screen, the longest time
-//   and any error. The helper also ends itself when its input closes, so it can't outlive a Studio that was killed.
+//   nothing to wait for) on hold, End talk, the window closing, reloading or crashing, quitting, sleep, a dark or locked screen, the
+//   longest time and any error. The helper also ends itself when its input closes, so it can't outlive a Studio that was killed.
 // - No sound reaches this process, and no words are written or logged here.
 // - The helper's lines are checked like any other input: an unknown or oversized one is dropped.
 // - It never asks macOS. Start answers the permission's state, and the window shows what to do.
@@ -21,8 +21,8 @@ import type { MicrophoneState, TalkEnd, TalkEvent, TalkSpeak, TalkStart } from "
 export const TALK_FAKE_FILENAME = "talk-fake.jsonl";
 export const TALK_CALLS_FILENAME = "talk-calls.json";
 export const TALK_SPOKEN_FILENAME = "talk-spoken.jsonl";
-/** The longest talk (D216). */
-export const LONGEST_MS = 30 * 60_000;
+/** How long before the longest time the window is told. */
+export const NOTICE_MS = 60_000;
 /** Loading the model and trying every way to open the sound takes under 12 s. */
 export const READY_LIMIT_MS = 20_000;
 const LINE_LIMIT = 20_000;
@@ -156,29 +156,42 @@ export interface Talk {
   start(): Promise<TalkStart>;
   /** Closes the microphone before it returns. Does nothing when no talk is on. */
   stop(why: TalkEnd): void;
+  /** Closes the microphone before it returns, and the next `start` goes on with the same talk. */
+  hold(): void;
   /** A sentence for Wright's voice, or its end (`TalkSpeak`, untrusted). Does nothing when no talk is on. */
   speak(part: unknown): void;
   /** Whether the microphone is open, or about to be. */
   on(): boolean;
 }
 
-export function createTalk(parts: { readonly ears: Ears; readonly microphone: () => Promise<MicrophoneState>; readonly voice: () => Promise<{ readonly name: string; readonly wordsPerMinute: number } | null>; readonly tell: (event: TalkEvent) => void }): Talk {
+/** What puts a talk on hold instead of ending it (D221). */
+const HOLDS: ReadonlySet<string> = new Set(["locked", "asleep", "dark"] satisfies TalkEnd[]);
+
+export function createTalk(parts: { readonly ears: Ears; readonly microphone: () => Promise<MicrophoneState>; readonly voice: () => Promise<{ readonly name: string; readonly wordsPerMinute: number } | null>; /** The longest talk, `null` for no limit. */ readonly longest: () => Promise<number | null>; readonly tell: (event: TalkEvent) => void }): Talk {
   let now: { readonly close: () => void; readonly speak: (part: TalkSpeak) => void } | undefined;
   /** Bumped by every stop, so a Start still reading the permission doesn't open the microphone after it. */
   let stops = 0;
+  /** How long this talk had the microphone before its last hold. Time on hold doesn't count towards the longest. */
+  let used = 0;
+  let longest: number | null = null;
+  let held = false;
 
-  const stop = (why: TalkEnd): void => {
+  const stop = (why: TalkEnd | "hold"): void => {
     stops += 1;
     const ending = now;
     now = undefined;
+    // Sleep and a lock come together, so the second finds a talk that is on hold already.
+    held = why === "hold" || HOLDS.has(why) ? held || ending !== undefined : false;
     if (ending === undefined) return;
     ending.close();
+    if (why === "hold") return;
     // The window ended this one itself, or is gone. Told late, it would end the owner's next talk.
     if (why !== "stopped") parts.tell({ t: "ended", why });
   };
 
   return {
     stop,
+    hold: () => stop("hold"),
     on: () => now !== undefined,
     speak(part) {
       const checked = parseSpeak(part);
@@ -191,10 +204,17 @@ export function createTalk(parts: { readonly ears: Ears; readonly microphone: ()
       const mine = stops;
       const allowed = await parts.microphone();
       if (allowed !== "allowed") return allowed;
+      // A talk that goes on keeps the limit it began with.
+      const limit = held ? longest : await parts.longest();
       if (now !== undefined) return "started";
       // Ended before it began: by the owner, whose window no longer waits for this, or by a lock, which must not read as a talk.
       if (mine !== stops) return "unknown";
-      const longest = setTimeout(() => stop("longest"), LONGEST_MS);
+      if (!held) [used, longest] = [0, limit];
+      held = false;
+      const opened = performance.now();
+      const left = limit === null ? null : Math.max(0, limit - used);
+      const ends = left === null ? undefined : setTimeout(() => stop("longest"), left);
+      const notice = left === null ? undefined : setTimeout(() => parts.tell({ t: "last-minute" }), Math.max(0, left - NOTICE_MS));
       const ready = setTimeout(() => stop("sound"), READY_LIMIT_MS);
       let ended = false;
       let ears: Helper | undefined;
@@ -210,7 +230,9 @@ export function createTalk(parts: { readonly ears: Ears; readonly microphone: ()
       const talk = {
         close() {
           ended = true;
-          clearTimeout(longest);
+          used += performance.now() - opened;
+          clearTimeout(ends);
+          clearTimeout(notice);
           clearTimeout(ready);
           ears?.close();
         },
