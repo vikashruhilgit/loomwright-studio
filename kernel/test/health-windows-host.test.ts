@@ -14,6 +14,7 @@ import type { DiskFs } from "../src/health/disk/fs.js";
 import { machineSampleOf, readHealth } from "../src/health/index.js";
 import type { HealthDeps } from "../src/health/index.js";
 import { macStateLine } from "../src/health/mac-state.js";
+import { parseLsofCwd } from "../src/health/parse.js";
 import { lsofPath } from "../src/health/sample.js";
 import { asleepMsBetween, detectSystemWake, wakeUnread } from "../src/loop/system-wake.js";
 import { Store } from "../src/store/index.js";
@@ -106,6 +107,10 @@ describe("the whole PC beside Studio's Linux", () => {
     expect(logged).toEqual(wrong.map((m) => `host pipe: dropped a "${String(m.type)}" message of the wrong shape`));
     expect(host.machine.computer?.()?.cpu_percent).toBe(22.5);
     expect(host.power.now()?.battery_percent).toBe(41);
+  });
+
+  it("a folder Linux may not read is no folder", () => {
+    expect([...parseLsofCwd("p6\nfcwd\nn/proc/6/cwd (readlink: Permission denied)\np320\nfcwd\nn/tmp\n")]).toEqual([[320, "/tmp"]]);
   });
 
   it("lsof is found where Ubuntu has it, and where the Mac has it", () => {
