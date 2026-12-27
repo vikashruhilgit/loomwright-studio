@@ -106,6 +106,7 @@ import { ensureBrainMessage, getBrainMessage } from "../brain/messages.js";
 import type { BrainMessageRow } from "../brain/messages.js";
 import { messagePlaceOf } from "../brain/place.js";
 import type { MessagePlace } from "../brain/place.js";
+import { messageSpokenOf } from "../brain/spoken.js";
 import { ASK_AGENT, askTextProblem, continuationWorkspace, continuationWorkspaces } from "../brain/routes.js";
 import { ownerTitle, renameThread, renameTitleOf, sessionTitle, threadTitle } from "../brain/titles.js";
 import {
@@ -196,6 +197,8 @@ export interface ThreadMessageFields {
   readonly session_title: string | null;
   /** What the owner had open when they sent it (`../brain/place.ts`, D216); null for any other message. */
   readonly place: MessagePlace | null;
+  /** The owner said it out loud (`../brain/spoken.ts`, D216); absent for any other message. */
+  readonly spoken?: true;
 }
 
 /** A message item: the row, marked, then its thread fields. */
@@ -448,6 +451,7 @@ function messageItemOf(store: Store, row: BrainMessageRow): ThreadMessageItem {
     continuation: thread?.continuation ?? null,
     session_title: row.session_id === null ? null : sessionTitle(store, row.session_id),
     place: messagePlaceOf(store, row),
+    ...(messageSpokenOf(store, row) ? { spoken: true as const } : {}),
   };
 }
 

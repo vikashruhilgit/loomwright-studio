@@ -1,16 +1,15 @@
 // Settings, Talk (D216, D221): whether Studio may use the microphone. Before macOS's one question, the first-use panel says
-// what a talk will do with it. Every way it can be off has its own line, and a button only where one helps. Talking isn't
-// built yet, so "Allowed" says that Studio doesn't use it. The main process asks macOS (`electron/microphone.ts`).
+// what a talk will do with it. Every way it can be off has its own line, and a button only where one helps. The main process asks macOS (`electron/microphone.ts`).
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { MicrophoneState, StudioBridge } from "../../api/contract";
 import { Button } from "../../components/Button/Button";
-import { Dialog } from "../../components/Dialog/Dialog";
+import { TalkFirstUse } from "../../shell/TalkView";
 import { SETTINGS_TEST_IDS as IDS } from "./model";
 
 /** The line for each state. `off` is why it can't be used, in the attention colour; `then` is what the owner can do. */
 export const MICROPHONE_LINES: Readonly<Record<MicrophoneState, { readonly off?: string; readonly then: string }>> = {
   ask: { then: "Not allowed yet. macOS asks you once." },
-  allowed: { then: "Allowed in macOS. Studio doesn't use it until you can talk to Wright." },
+  allowed: { then: "Allowed in macOS. Studio uses it only during a talk you start." },
   refused: { off: "Off: macOS doesn't let Studio use the microphone.", then: "Allow it in System Settings, then quit Studio and open it again." },
   blocked: { off: "Off: this Mac's settings block the microphone.", then: "Studio can't ask for it. If someone else manages this Mac, ask them." },
   none: { off: "Studio found no microphone on this Mac.", then: "Connect one, then come back here." },
@@ -108,26 +107,7 @@ export function MicrophoneSection({ api, active }: { readonly api: StudioBridge;
         </li>
       </ul>
       {explaining ? (
-        <Dialog
-          kind="decision"
-          title="Talk to Wright"
-          description={
-            <ul className="settings-first-use">
-              <li>
-                <b>You can't talk to Wright yet.</b> This only settles the permission, and Studio doesn't listen after it.
-              </li>
-              <li>When you can, the microphone is on only during a talk, and macOS shows its own light.</li>
-              <li>
-                Your Mac turns speech into words. The words go to Claude, <b>and so can other people's nearby.</b> No sound is saved or sent.
-              </li>
-              <li>Merging, sending, deleting, spending and giving access always need your own press.</li>
-              <li>Next, macOS asks for the microphone.</li>
-            </ul>
-          }
-          action={{ label: "Continue", onAction: () => void ask() }}
-          cancelLabel="Not now"
-          onCancel={() => setExplaining(false)}
-        />
+        <TalkFirstUse onContinue={() => void ask()} onCancel={() => setExplaining(false)} />
       ) : null}
     </section>
   );

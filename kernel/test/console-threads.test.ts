@@ -157,8 +157,12 @@ describe("the threads part against the app contract", () => {
     const body = await page(store, "/threads/wright");
     expect(Object.keys(body)).toEqual(["items", "next_before", "pending_approvals", "thread_summarize_hint_tokens", "threads"]);
     const [message, event] = body.items as [Item, Item];
-    expect(Object.keys(message)).toEqual(["type", ...contractInterfaceFields("BrainMessage"), ...contractInterfaceFields("ThreadMessageFields")]);
-    expect(contractInterfaceFields("ThreadMessageFields")).toEqual(["thread_id", "continuation", "session_title", "place"]);
+    const fields = ["type", ...contractInterfaceFields("BrainMessage"), ...contractInterfaceFields("ThreadMessageFields")];
+    expect(contractInterfaceFields("ThreadMessageFields")).toEqual(["thread_id", "continuation", "session_title", "place", "spoken"]);
+    // `spoken` is only on a message the owner said out loud (D216); every other field is always there.
+    expect(Object.keys(message)).toEqual(fields.filter((f) => f !== "spoken"));
+    store.prepare("UPDATE event_queue SET payload_json = '{\"spoken\":true}'").run();
+    expect(Object.keys((await page(store, "/threads/wright")).items[0] ?? {})).toEqual(fields);
     const [figures] = (body as unknown as { threads: object[] }).threads;
     expect(Object.keys(figures ?? {})).toEqual(contractInterfaceFields("ThreadFigures"));
     expect(Object.keys(event)).toEqual(["type", "id", "at", "kind", "summary", "ref"]);

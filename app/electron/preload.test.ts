@@ -48,13 +48,14 @@ describe("the preload bridge", () => {
 
   it("holds only the bridge's methods: nothing that is ipcRenderer, a Node API or a secret", () => {
     const api = bridge();
-    expect(Object.keys(api).sort()).toEqual(["chooseFolder", "connection", "feed", "homeDir", "microphone", "onHistorySwipe", "onNavigate", "openExternal", "prefs", "request", "revealKernelLog", "voice"]);
+    expect(Object.keys(api).sort()).toEqual(["chooseFolder", "connection", "feed", "homeDir", "microphone", "onHistorySwipe", "onNavigate", "openExternal", "prefs", "request", "revealKernelLog", "talk", "voice"]);
     expect(Object.keys(api.voice as object).sort()).toEqual(["get", "more", "play", "set", "stop"]);
     expect(Object.keys(api.microphone as object).sort()).toEqual(["ask", "get", "openSettings"]);
+    expect(Object.keys(api.talk as object).sort()).toEqual(["onEvent", "start", "stop"]);
     expect(Object.keys(api.feed as object).sort()).toEqual(["onFrame", "subscribe", "unsubscribe"]);
     expect(Object.keys(api.prefs as object).sort()).toEqual(["get", "revealDataDir", "set"]);
-    for (const value of [...Object.values(api), ...Object.values(api.feed as object), ...Object.values(api.prefs as object), ...Object.values(api.voice as object), ...Object.values(api.microphone as object)]) {
-      if (value !== api.feed && value !== api.prefs && value !== api.voice && value !== api.microphone) expect(typeof value).toBe("function");
+    for (const value of [...Object.values(api), ...Object.values(api.feed as object), ...Object.values(api.prefs as object), ...Object.values(api.voice as object), ...Object.values(api.microphone as object), ...Object.values(api.talk as object)]) {
+      if (value !== api.feed && value !== api.prefs && value !== api.voice && value !== api.microphone && value !== api.talk) expect(typeof value).toBe("function");
     }
     expect(JSON.stringify(Object.keys(api))).not.toMatch(/token|ipc|require|process/i);
   });
@@ -71,6 +72,7 @@ describe("the preload bridge", () => {
       prefs: { get(): Promise<unknown>; set(patch: unknown): Promise<unknown>; revealDataDir(...args: unknown[]): Promise<unknown> };
       voice: { get(): Promise<unknown>; set(patch: unknown): Promise<unknown>; play(...args: unknown[]): Promise<unknown>; stop(...args: unknown[]): Promise<unknown>; more(...args: unknown[]): Promise<unknown> };
       microphone: { get(...args: unknown[]): Promise<unknown>; ask(...args: unknown[]): Promise<unknown>; openSettings(...args: unknown[]): Promise<unknown> };
+      talk: { start(...args: unknown[]): Promise<unknown>; stop(...args: unknown[]): Promise<unknown> };
     };
     const request = { method: "GET", path: "/status" };
     await api.connection();
@@ -92,6 +94,8 @@ describe("the preload bridge", () => {
     await api.microphone.get("camera");
     await api.microphone.ask("camera");
     await api.microphone.openSettings("x-apple.systempreferences:other");
+    await api.talk.start("/bin/sh");
+    await api.talk.stop("x");
     expect(electron.invoked).toEqual([
       { channel: "studio:connection", args: [] },
       { channel: "studio:request", args: [request] },
@@ -118,6 +122,8 @@ describe("the preload bridge", () => {
       { channel: "studio:microphone:get", args: [] },
       { channel: "studio:microphone:ask", args: [] },
       { channel: "studio:microphone:settings", args: [] },
+      { channel: "studio:talk:start", args: [] },
+      { channel: "studio:talk:stop", args: [] },
     ]);
   });
 

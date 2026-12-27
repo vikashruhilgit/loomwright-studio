@@ -32,6 +32,8 @@ export interface AskInput {
   readonly references?: readonly AskReference[];
   /** What the owner had open (D216), for a message to Wright. */
   readonly place?: AskPlace;
+  /** The owner said it out loud (D216), for a message to Wright. */
+  readonly spoken?: true;
 }
 
 /**
@@ -47,6 +49,7 @@ export function askBodyOf(input: AskInput): AskBody {
     ...(input.continues === undefined ? {} : { continues: input.continues }),
     ...(input.references === undefined || input.references.length === 0 ? {} : { references: input.references.map((r) => ({ thread: r.thread, use: r.use })) }),
     ...(input.place === undefined ? {} : { place: input.place }),
+    ...(input.spoken === undefined ? {} : { spoken: input.spoken }),
   };
 }
 

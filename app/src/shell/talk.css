@@ -1,0 +1,288 @@
+/* The talk with Wright (`TalkView.tsx`), from the approved mockup (docs/design/mockups/voice-mode.html). */
+.talk-control {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-3);
+  margin-left: auto;
+  -webkit-app-region: no-drag;
+}
+.talk-mic {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-secondary);
+  white-space: nowrap;
+}
+.talk-mic[data-on] {
+  color: var(--ink);
+}
+.talk-mic[data-on]::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.talk-glyph {
+  width: 14px;
+  height: 14px;
+}
+.talk-square {
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  background: currentColor;
+}
+.talk-first-use {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding-left: var(--space-4);
+}
+.talk-first-use b {
+  color: var(--ink);
+}
+
+/* Why there is no talk: under the control, over the screen, and never in the way of the keyboard. */
+.talk-problem {
+  position: absolute;
+  z-index: 30;
+  top: calc(var(--titlebar-height) + var(--space-2));
+  right: var(--space-5);
+  display: grid;
+  gap: var(--space-3);
+  width: 392px;
+  max-width: calc(100% - 2 * var(--space-5));
+  padding: var(--space-5);
+  border-radius: var(--radius-lg);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-3);
+}
+.talk-problem h2 {
+  margin: 0 0 var(--space-2);
+  font-size: var(--type-title-2-size);
+  line-height: var(--type-title-2-line);
+  font-weight: var(--type-title-2-weight);
+}
+.talk-problem p {
+  margin: 0;
+  color: var(--ink-secondary);
+}
+.talk-problem p + p {
+  margin-top: var(--space-2);
+  color: var(--ink);
+}
+.talk-problem-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+/* The strip */
+.talk-strip {
+  display: grid;
+  grid-template-columns: 84px minmax(0, 1fr);
+  gap: var(--space-3);
+  align-items: center;
+  min-height: 104px;
+  padding: var(--space-3) var(--space-5);
+  border-top: 1px solid var(--hairline);
+  background: var(--surface);
+}
+.talk-strip[data-tone="danger"] {
+  background: var(--danger-soft);
+}
+.talk-state {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  margin: 0;
+  color: var(--ink-secondary);
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-line);
+}
+.talk-state b {
+  flex: none;
+  color: var(--ink);
+  font-weight: 600;
+}
+.talk-strip[data-tone="danger"] .talk-state b {
+  color: var(--danger);
+}
+.talk-hint {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* Two lines: a long answer is read in Chat, and the screen above keeps its room. */
+.talk-words {
+  display: -webkit-box;
+  overflow: hidden;
+  max-width: 68ch;
+  margin: 2px 0 0;
+  font-size: 14px;
+  line-height: 20px;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.talk-quiet {
+  color: var(--ink-secondary);
+}
+.talk-level {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  height: 16px;
+  color: var(--accent);
+}
+.talk-level i {
+  width: 3px;
+  height: 4px;
+  border-radius: 2px;
+  background: currentColor;
+}
+.talk-level[data-level="1"] i:nth-child(3),
+.talk-level[data-level="2"] i:nth-child(2),
+.talk-level[data-level="2"] i:nth-child(4),
+.talk-level[data-level="3"] i:nth-child(1),
+.talk-level[data-level="3"] i:nth-child(5) {
+  height: 7px;
+}
+.talk-level[data-level="2"] i:nth-child(3),
+.talk-level[data-level="3"] i:nth-child(2),
+.talk-level[data-level="3"] i:nth-child(4),
+.talk-level[data-level="4"] i:nth-child(1),
+.talk-level[data-level="4"] i:nth-child(5),
+.talk-level[data-level="5"] i:nth-child(1),
+.talk-level[data-level="5"] i:nth-child(5) {
+  height: 10px;
+}
+.talk-level[data-level="3"] i:nth-child(3),
+.talk-level[data-level="4"] i:nth-child(2),
+.talk-level[data-level="4"] i:nth-child(4),
+.talk-level[data-level="5"] i:nth-child(2),
+.talk-level[data-level="5"] i:nth-child(4) {
+  height: 13px;
+}
+.talk-level[data-level="4"] i:nth-child(3),
+.talk-level[data-level="5"] i:nth-child(3) {
+  height: 16px;
+}
+
+/* Wright, large. Still, with one short gesture when the state changes. */
+.wright-figure {
+  display: inline-block;
+  flex: none;
+  width: 84px;
+  color: var(--accent);
+}
+.wright-figure svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+.wright-figure-fill {
+  fill: currentColor;
+  opacity: 0.22;
+}
+.wright-figure-outline,
+.wright-figure-lines,
+.wright-figure-thread {
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.wright-figure-outline {
+  stroke-width: 2.6;
+  stroke-dasharray: 5 3;
+}
+.wright-figure-lines {
+  stroke-width: 2;
+  stroke-dasharray: 3.5 2.8;
+  opacity: 0.85;
+}
+.wright-figure-enlarged .wright-figure-outline {
+  stroke-width: 0.93;
+  stroke-dasharray: 1.8 1.1;
+}
+.wright-figure-enlarged .wright-figure-lines {
+  stroke-width: 0.72;
+  stroke-dasharray: 1.25 1;
+}
+.wright-figure-thread {
+  stroke-width: 3;
+}
+.wright-figure-eye {
+  fill: currentColor;
+}
+.wright-figure-crown {
+  fill: currentColor;
+  stroke: var(--ground);
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+}
+.wright-figure-body {
+  transform-origin: 46px 80px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .wright-figure[data-pose="listen"] .wright-figure-body {
+    animation: wright-tilt 500ms var(--ease-standard) 1;
+  }
+  .wright-figure[data-pose="work"] .wright-figure-body {
+    animation: wright-lean 1200ms ease 1;
+  }
+}
+@keyframes wright-tilt {
+  50% {
+    transform: rotate(-5deg);
+  }
+}
+@keyframes wright-lean {
+  50% {
+    transform: rotate(4deg);
+  }
+}
+
+/* Wright's place while no talk is on: gone when the sidebar is folded or has no room to spare. */
+.wright-home {
+  display: grid;
+  flex: none;
+  justify-items: start;
+  gap: 2px;
+  margin-top: auto;
+  padding: var(--space-2);
+  border: 0;
+  border-radius: var(--radius-md);
+  background: none;
+  color: var(--ink-secondary);
+  font: inherit;
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-line);
+  text-align: left;
+}
+.wright-home:hover {
+  background: var(--surface-sunken);
+}
+.wright-home b {
+  color: var(--ink);
+}
+.wright-home + .sidebar-fold {
+  margin-top: 0;
+}
+.window.folded .wright-home {
+  display: none;
+}
+@media (max-height: 759px) {
+  .wright-home {
+    display: none;
+  }
+}

@@ -1,6 +1,5 @@
 // Settings, Talk (D221): Wright's voice, how fast it speaks, and a sample of both. The first of the voice work the
-// owner can see, so it says plainly that talking isn't ready and that Studio doesn't listen. A setting that would do
-// nothing yet is not here. The microphone permission is its own section below (`MicrophoneSection.tsx`). The main process keeps the choice and makes the sound (`electron/voice.ts`).
+// owner can see. Wright doesn't answer aloud yet, and the page says so. A setting that would do nothing yet is not here. The microphone permission is its own section below (`MicrophoneSection.tsx`). The main process keeps the choice and makes the sound (`electron/voice.ts`).
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { VOICE_SAMPLE, VOICE_SPEED } from "../../api/contract";
 import type { StudioBridge, VoiceOption, VoicePatch, VoiceSettings } from "../../api/contract";
@@ -126,7 +125,7 @@ export function TalkSection({ api, active }: { readonly api: StudioBridge; reado
         </h2>
       </div>
       <p className="settings-notice" data-tone="neutral">
-        You can't talk to Wright yet, and Studio doesn't use your microphone. You can pick its voice and allow the microphone now, for when you can.
+        Press Start talk at the top of any screen, or ⌘J, and talk. Wright answers in writing for now, so this voice is used only for the sample here.
       </p>
       {problem === undefined ? null : (
         <p className="settings-notice" data-tone="danger" role="alert" data-testid={IDS.talkNote}>
