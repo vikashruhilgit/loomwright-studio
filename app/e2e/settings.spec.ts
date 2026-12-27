@@ -415,7 +415,8 @@ test("AC5: the theme re-themes at once through the main process with no reload, 
 
   await byId(page, IDS.themeDark).click();
   await expect.poll(() => prefersDark(page)).toBe(true);
-  expect(storedPrefs()).toEqual({ notifications: true, theme: "dark" });
+  // The theme takes effect before the file is written.
+  await expect.poll(() => storedPrefs()).toEqual({ notifications: true, theme: "dark" });
 
   // Relaunch over the same prefs dir: the first read of the media query, before any click, is dark.
   const again = await relaunch();
@@ -425,7 +426,7 @@ test("AC5: the theme re-themes at once through the main process with no reload, 
   await expect(byId(again, IDS.themeDark)).toHaveAttribute("aria-pressed", "true");
   await byId(again, IDS.themeLight).click();
   await expect.poll(() => prefersDark(again)).toBe(false);
-  expect(storedPrefs()?.theme).toBe("light");
+  await expect.poll(() => storedPrefs()?.theme).toBe("light");
   const third = await relaunch();
   await third.emulateMedia({ colorScheme: null });
   await showPane(third, "This Mac");

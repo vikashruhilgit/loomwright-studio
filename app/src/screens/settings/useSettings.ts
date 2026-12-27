@@ -124,6 +124,7 @@ export function usePreferences(api: StudioBridge): Preferences {
   const [loginRefused, setLoginRefused] = useState(false);
   const [busy, setBusy] = useState<ReadonlySet<PrefKey>>(new Set());
   const inFlight = useRef(new Set<PrefKey>());
+  const waitingTheme = useRef<AppPreferencesPatch | undefined>(undefined);
 
   useEffect(() => {
     if (bridge === undefined) return;
@@ -143,17 +144,30 @@ export function usePreferences(api: StudioBridge): Preferences {
 
   const change = useCallback(
     async (key: PrefKey, patch: AppPreferencesPatch): Promise<void> => {
-      if (bridge === undefined || inFlight.current.has(key)) return;
+      if (bridge === undefined) return;
+      if (inFlight.current.has(key)) {
+        // A switch pressed twice would send the same value again. A theme is a new choice: the last one goes next.
+        if (key === "theme") waitingTheme.current = patch;
+        return;
+      }
       inFlight.current.add(key);
       setBusy(new Set(inFlight.current));
       try {
-        const next = await bridge.set(patch);
+        let next = await bridge.set(patch);
+        while (key === "theme" && waitingTheme.current !== undefined) {
+          const waiting = waitingTheme.current;
+          waitingTheme.current = undefined;
+          // Shown even if the next one fails: this one is saved.
+          setPrefs(next);
+          next = await bridge.set(waiting);
+        }
         setPrefs(next);
         setFailed(false);
         if (patch.launchAtLogin !== undefined) setLoginRefused(next.launchAtLogin.enabled !== patch.launchAtLogin);
       } catch {
         setFailed(true);
       } finally {
+        if (key === "theme") waitingTheme.current = undefined;
         inFlight.current.delete(key);
         setBusy(new Set(inFlight.current));
       }
