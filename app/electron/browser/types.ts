@@ -13,6 +13,7 @@ export const REASONS = Object.freeze({
   busy: "Studio's browser is still opening another page.",
   "no-page": "No page is open.",
   "link-gone": "That link is not on the page any more. Read the page again.",
+  "page-changed": "The page changed while it was being read. Read it again.",
   "could-not-load": "The page could not be loaded.",
   "bad-certificate": "The site could not prove who it is, so the page was not opened.",
   "too-slow": "The page took too long to load, so it was closed.",
@@ -99,7 +100,7 @@ export interface BrowserEvent {
 export interface BrowserLimits {
   /** From asking for a page to its text being there. */
   readonly loadMs: number;
-  /** How long after its text is there a page may keep loading before it counts as open. */
+  /** How long after its text is there a page may keep loading. Then the rest is stopped, and it counts as open. */
   readonly settleMs: number;
   /** How long a page may take to answer a read or a scroll. */
   readonly answerMs: number;

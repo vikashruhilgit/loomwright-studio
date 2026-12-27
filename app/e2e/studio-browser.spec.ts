@@ -347,8 +347,107 @@ test("closes a page that is too slow, too big or holds too much memory, and says
     expect(await call("state")).toEqual({ open: false, shown: false });
   }
   expect(await call("open", "http://site.test/late")).toMatchObject({ ok: true });
+  expect(await call("read")).toMatchObject({ ok: true, value: { text: "text first" } });
   expect(await call("open", "http://site.test/hungry")).toMatchObject({ ok: true });
   await expect.poll(async () => (await events()).at(-1), { timeout: 15_000 }).toMatchObject({ kind: "ended", reason: "too-much-memory" });
+});
+
+/** Holds back Electron's word that the page has moved, as a busy Mac does, so everything else gets there first. */
+const reportMovesLate = (ms: number): Promise<void> =>
+  (app as ElectronApplication).evaluate(({ webContents }, delay) => {
+    const contents = webContents.getAllWebContents().find((c) => c.getURL().startsWith("http"));
+    if (contents === undefined) throw new Error("no page");
+    const emit = contents.emit.bind(contents) as (...args: unknown[]) => boolean;
+    contents.emit = ((...args: unknown[]) => (args[0] === "did-navigate" ? (setTimeout(() => emit(...args), delay), true) : emit(...args))) as typeof contents.emit;
+  }, ms);
+
+test("counts all of a page's data, also what comes before the move is reported, and none of the page before it", async () => {
+  const send = (bytes: number) => (_req: IncomingMessage, res: ServerResponse) => void res.writeHead(200, { "Content-Type": "text/html" }).end(`<title>x</title>${"x".repeat(bytes)}`);
+  PAGES["site.test/"] = html("small");
+  PAGES["site.test/big"] = send(3_000_000);
+  PAGES["site.test/most"] = send(1_500_000);
+  PAGES["other.test/most"] = send(1_500_000);
+  PAGES["site.test/to-big"] = redirect("http://other.test/big");
+  PAGES["other.test/big"] = send(3_000_000);
+  // Half before the move is reported and half after it: neither half is over the limit.
+  PAGES["site.test/halves"] = (_req, res) => {
+    res.writeHead(200, { "Content-Type": "text/html" }).write("x".repeat(1_500_000));
+    setTimeout(() => res.end("x".repeat(1_500_000)), 900);
+  };
+  PAGES["site.test/none"] = (_req, res) => void res.writeHead(204).end();
+  const limits = { pageBytes: 2_000_000, settleMs: 300 };
+  await start({ limits });
+  for (const path of ["halves", "big", "to-big"]) {
+    await call("open", "http://site.test/");
+    await reportMovesLate(400);
+    expect(await call("open", `http://site.test/${path}`), path).toMatchObject({ ok: false, reason: "too-big" });
+  }
+  // What came early still counts once the page is open.
+  await call("open", "http://site.test/");
+  await reportMovesLate(400);
+  expect(await call("open", "http://site.test/most")).toMatchObject({ ok: true, value: { address: "http://site.test/most" } });
+  await inPage("void fetch('/most').then((r) => r.text()).catch(() => 0); 1");
+  await expect.poll(async () => (await events()).at(-1)).toMatchObject({ kind: "ended", reason: "too-big" });
+  // Three pages of three quarters of the limit each, one opened and one the page's own move: none pays for another.
+  for (const address of ["http://site.test/most", "http://other.test/most", "http://site.test/most"]) expect(await call("open", address)).toMatchObject({ ok: true });
+  await inPage("setTimeout(() => { location = 'http://other.test/most' }, 0); 1");
+  await expect.poll(async () => (await events()).at(-1)).toMatchObject({ kind: "moved", address: "http://other.test/most" });
+  // Moves that lead nowhere don't start the count again.
+  const wander = "(async () => { for (let i = 0; i < 3; i += 1) { location = 'http://site.test/none'; await new Promise((r) => setTimeout(r, 200)); await fetch('/most').then((r) => r.text()).catch(() => 0); } })()";
+  await inPage(`void ${wander}; 1`);
+  await expect.poll(async () => (await events()).at(-1), { timeout: 15_000 }).toMatchObject({ kind: "ended", reason: "too-big" });
+  // A move that is given up doesn't leave the page unable to load anything.
+  PAGES["site.test/never"] = () => undefined;
+  await call("open", "http://site.test/");
+  await inPage("location = 'http://site.test/never'; setTimeout(() => stop(), 500); 1");
+  await expect.poll(() => requests.includes("site.test/never")).toBe(true);
+  await expect.poll(() => inPage("fetch('/').then((r) => r.status, () => 0)")).toBe(200);
+});
+
+test("a page still sending when the next one opens adds nothing to it, and is not taken for it", async () => {
+  // About 2 MB a second for as long as anyone listens: three seconds to the limit. Cut off, the page asks again.
+  PAGES["site.test/stream"] = (_req, res) => {
+    res.writeHead(200, { "Content-Type": "application/octet-stream", "Access-Control-Allow-Origin": "*" });
+    const timer = setInterval(() => res.write("x".repeat(40_000)), 20);
+    res.on("close", () => clearInterval(timer));
+  };
+  PAGES["site.test/"] = html("<script>(async () => { for (;;) { await fetch('/stream').then((r) => r.text()).catch(() => 0); await new Promise((r) => setTimeout(r, 50)); } })()</script>first");
+  let release = (): void => undefined;
+  PAGES["other.test/"] = (_req, res) => void (release = () => res.writeHead(200, { "Content-Type": "text/html" }).end("<title>x</title>second"));
+  await start({ limits: { pageBytes: 6_000_000, settleMs: 100 } });
+  await call("open", "http://site.test/");
+  const next = call("open", "http://other.test/");
+  // Long enough for the first page to pass the limit, were it still sending.
+  await expect.poll(() => requests.includes("other.test/")).toBe(true);
+  await new Promise((done) => setTimeout(done, 3_500));
+  release();
+  expect(await next).toMatchObject({ ok: true, value: { address: "http://other.test/" } });
+  expect(await call("read")).toMatchObject({ ok: true, value: { address: "http://other.test/", text: "second" } });
+});
+
+test("a page that changes while it is read is not mixed up with the next one", async () => {
+  PAGES["site.test/"] = html("<a href='/old'>Old</a>");
+  PAGES["site.test/next"] = html("<a href='/new'>New</a>");
+  await start();
+  await call("open", "http://site.test/");
+  // The answer is held back until the page has moved.
+  await (app as ElectronApplication).evaluate(({ webContents }) => {
+    const contents = webContents.getAllWebContents().find((c) => c.getURL().startsWith("http"));
+    if (contents === undefined) throw new Error("no page");
+    const run = contents.executeJavaScriptInIsolatedWorld.bind(contents);
+    contents.executeJavaScriptInIsolatedWorld = async (...args) => {
+      const answer = (await run(...args)) as unknown;
+      await new Promise<void>((done) => {
+        contents.once("did-navigate", () => setTimeout(done, 50));
+        void contents.executeJavaScript("location = '/next'; 1");
+      });
+      contents.executeJavaScriptInIsolatedWorld = run;
+      return answer;
+    };
+  });
+  expect(await call("read")).toMatchObject({ ok: false, reason: "page-changed" });
+  expect(await call("follow", "link-1")).toMatchObject({ ok: false, reason: "link-gone" });
+  expect(await call("read")).toMatchObject({ ok: true, value: { address: "http://site.test/next", links: [{ text: "New" }] } });
 });
 
 test("keeps what sites store in its own profile, apart from Studio's, writes no page anywhere, and can be cleared", async () => {

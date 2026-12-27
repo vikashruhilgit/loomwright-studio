@@ -21,6 +21,7 @@ const links = all("a[href]").filter((a) => /^https?:$/.test(a.protocol) && seen(
 const fields = all("input:not([type=hidden]), textarea, select").filter(seen);
 const named = (el) => line(el.getAttribute("aria-label") || [...(el.labels ?? [])].map((l) => l.innerText).join(" ") || el.getAttribute("placeholder") || el.getAttribute("name"));
 return {
+  address: from("URL"),
   title: line(from("title")),
   text: text.slice(0, caps.text),
   links: links.slice(0, caps.links).map((a) => ({ text: line(a.innerText || a.getAttribute("aria-label") || a.title), address: a.href })),
@@ -44,6 +45,8 @@ const text = (value: unknown, cap: number): string => (typeof value === "string"
 const records = (value: unknown, cap: number): Record<string, unknown>[] => (Array.isArray(value) ? value.slice(0, cap).filter(isRecord) : []);
 
 export interface CleanReading {
+  /** Where the text came from, by the page's own word: only to compare with what the browser says. */
+  readonly address: string;
   readonly title: string;
   readonly text: string;
   readonly links: readonly PageLink[];
@@ -57,6 +60,7 @@ export function cleanReading(raw: unknown): CleanReading | undefined {
     .filter((link) => typeof link.address === "string" && link.address.length <= CAPS.address && /^https?:\/\//.test(link.address))
     .map((link, index) => ({ id: `link-${index + 1}`, text: text(link.text, CAPS.label), address: text(link.address, CAPS.address) }));
   return {
+    address: typeof raw.address === "string" ? raw.address : "",
     title: text(raw.title, CAPS.label),
     text: text(raw.text, CAPS.text),
     links,

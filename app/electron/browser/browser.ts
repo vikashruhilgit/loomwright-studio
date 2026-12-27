@@ -30,6 +30,9 @@ const CSP = "content-security-policy";
 /** Chromium's code for a navigation that was given up, not failed: a download, or the page moving on. */
 const ABORTED = -3;
 const DOWNLOAD_WORD_MS = 250;
+/** How often, and how far apart, the page being left is cut off: at most a second in all. */
+const CUT_TRIES = 50;
+const CUT_WAIT_MS = 20;
 
 export interface StudioBrowser {
   /** Opens an address in the one page, replacing what was there. */
@@ -57,6 +60,16 @@ export interface StudioBrowserOptions {
   readonly limits?: BrowserLimits;
 }
 
+/** The page on its way in: from its main request until Chromium says that it has replaced the one before. */
+interface Move {
+  /** Chromium's number for the request, the same through every redirect. */
+  readonly id: number;
+  address: string;
+  bytes: number;
+  /** The site has begun to answer. Before that the new page can't ask for anything, so whatever is asked for is the old one's. */
+  answered: boolean;
+}
+
 interface Page {
   readonly view: WebContentsView;
   readonly contents: WebContents;
@@ -68,7 +81,13 @@ interface Page {
   /** The page's text is there and can be read. */
   ready: boolean;
   status: number;
+  /** What this page has brought in. While a `move` is on, what arrives is the move's. */
   bytes: number;
+  move: Move | undefined;
+  /** The requests this page has made that are not finished, by Chromium's numbers. */
+  readonly asked: Set<number>;
+  /** Goes up whenever the page changes, so an answer about the page before can be told apart. */
+  version: number;
   links: ReadonlyMap<string, string>;
   /** The address the gate has just passed for `open`, so the same request is not judged twice. */
   passed: string | undefined;
@@ -167,6 +186,26 @@ export function createStudioBrowser({ siteCheck, lookup = systemLookup, testPort
     }
   }
 
+  /**
+   * Starts the count of a new page at its main request. Chromium's word that the page has changed comes too late for that:
+   * by then much of the page may be in. The page before is cut off first, or its last bytes would count as the new one's.
+   */
+  async function beginMove(ses: Session, from: Page, id: number, address: string): Promise<void> {
+    // A move that led nowhere (a download, an empty answer) leaves its bytes with the page that made it.
+    from.bytes += from.move?.bytes ?? 0;
+    from.move = { id, address, bytes: 0, answered: false };
+    if (!opening && from.bytes > limits.pageBytes) return end("too-big");
+    from.told.clear();
+    // More than once when needed: a request that has no connection yet is not cut, and opens one a moment later.
+    for (let tries = 0; tries < CUT_TRIES && page === from; tries += 1) {
+      await ses.closeAllConnections();
+      from.proxy.cut();
+      if (from.asked.size === 0) break;
+      await new Promise((done) => setTimeout(done, CUT_WAIT_MS));
+    }
+    from.asked.clear();
+  }
+
   /** The profile's locks. Set once; they read `page`, so with no page open everything is refused. */
   function lockProfile(): Session {
     // No disk cache: what the profile keeps is what sites store on purpose, not the pages that were read.
@@ -187,16 +226,27 @@ export function createStudioBrowser({ siteCheck, lookup = systemLookup, testPort
       const current = page;
       if (current === undefined) return answer({ cancel: true });
       if (details.resourceType !== "mainFrame") {
+        // The page is being left: see `Move.answered`.
+        if (current.move?.answered === false) return answer({ cancel: true });
         // Sound and video are not needed to read a page, and one clip would use up its data.
         const reason = /^(data|blob):/.test(details.url) ? undefined : refuseAddress(details.url);
         if (reason !== undefined) refused(reason);
-        return answer({ cancel: reason !== undefined || details.resourceType === "media" });
+        const cancel = reason !== undefined || details.resourceType === "media";
+        if (!cancel) current.asked.add(details.id);
+        return answer({ cancel });
       }
       current.heading = undefined;
+      const redirected = current.move?.id === details.id;
+      // The last move's refusal says nothing about this one.
+      if (!redirected) current.refusal = undefined;
       const address = withoutFragment(details.url);
       const passed = current.passed === address;
       current.passed = undefined;
-      void (passed ? Promise.resolve(undefined) : gate(address)).then((refusal) => {
+      void (passed ? Promise.resolve(undefined) : gate(address)).then(async (refusal) => {
+        if (refusal === undefined && page === current) {
+          if (redirected && current.move !== undefined) current.move.address = address;
+          else await beginMove(ses, current, details.id, address);
+        }
         if (page !== current) return answer({ cancel: true });
         if (refusal !== undefined) {
           current.refusal = refusal;
@@ -211,7 +261,16 @@ export function createStudioBrowser({ siteCheck, lookup = systemLookup, testPort
       if (worker) refused("background-worker");
       answer({ cancel: worker });
     });
+    ses.webRequest.onCompleted((details) => void page?.asked.delete(details.id));
+    ses.webRequest.onErrorOccurred((details) => {
+      page?.asked.delete(details.id);
+      // A move that was given up. The page that made it stays, and pays for what came in.
+      if (page?.move === undefined || page.move.id !== details.id) return;
+      page.bytes += page.move.bytes;
+      page.move = undefined;
+    });
     ses.webRequest.onHeadersReceived((details, answer) => {
+      if (page?.move?.id === details.id && (details.statusCode < 300 || details.statusCode > 399)) page.move.answered = true;
       if (details.resourceType !== "mainFrame" && details.resourceType !== "subFrame") return answer({});
       // Electron would open a PDF in Chromium's own viewer, whose text can't be read here.
       if (headerValues(details.responseHeaders, "content-type").some((type) => /^application\/pdf/i.test(type))) {
@@ -266,8 +325,9 @@ export function createStudioBrowser({ siteCheck, lookup = systemLookup, testPort
       vet,
       onBytes: (count) => {
         if (page?.proxy !== proxy) return;
-        page.bytes += count;
-        if (page.bytes > limits.pageBytes) end("too-big");
+        const tally = page.move ?? page;
+        tally.bytes += count;
+        if (tally.bytes > limits.pageBytes) end("too-big");
       },
       onRefused: (host, reason) => {
         if (page?.proxy !== proxy) return;
@@ -308,17 +368,23 @@ export function createStudioBrowser({ siteCheck, lookup = systemLookup, testPort
     view.setBounds({ x: 0, y: 0, ...START_SIZE });
     const contents = view.webContents;
     lockContents(contents, proxy);
-    const made: Page = { view, contents, home, proxy, timer: undefined, shownIn: undefined, ready: false, status: 0, bytes: 0, links: new Map(), passed: undefined, heading: undefined, refusal: undefined, told: new Set() };
+    const made: Page = { view, contents, home, proxy, timer: undefined, shownIn: undefined, ready: false, status: 0, bytes: 0, move: undefined, asked: new Set(), version: 0, links: new Map(), passed: undefined, heading: undefined, refusal: undefined, told: new Set() };
     const live = (): boolean => page === made;
-    contents.on("did-navigate", (_event, address, status) => {
+    const changed = (): void => {
+      made.version += 1;
       made.links = new Map();
-      made.bytes = 0;
+    };
+    contents.on("did-navigate", (_event, address, status) => {
+      changed();
+      // Only its own move settles here. A page that was already being replaced leaves the newer move's count alone.
+      const own = made.move !== undefined && made.move.address === withoutFragment(address);
+      made.bytes = own ? (made.move?.bytes ?? 0) : 0;
+      if (own) made.move = undefined;
       made.status = Math.max(0, status);
-      made.told.clear();
       if (live() && !opening) emit("moved", { address });
     });
     contents.on("did-navigate-in-page", (_event, _address, isMainFrame) => {
-      if (isMainFrame) made.links = new Map();
+      if (isMainFrame) changed();
     });
     // The page moved itself to somewhere that failed or was refused: what is on screen now is an error page.
     contents.on("did-fail-load", (_event, code, _text, _address, isMainFrame) => {
@@ -342,18 +408,29 @@ export function createStudioBrowser({ siteCheck, lookup = systemLookup, testPort
     return made;
   }
 
-  /** Settles when the page's text is there and it has finished loading, or has had `settleMs` more to do so. */
+  /** Settles when the page's text is there and it has finished loading, or has had `settleMs` more to do so and is stopped there. */
   function loaded(target: Page, address: string): Promise<void> {
     const { contents } = target;
     return new Promise((resolve, reject) => {
       let arrived = false;
+      const samePage = address.includes("#") && withoutFragment(address) === withoutFragment(contents.getURL());
       let settling: NodeJS.Timeout | undefined;
       const onNavigate = (): void => {
+        // The page before can still report a move of its own; ours has not been asked for yet, or is still on its way.
+        if (target.passed !== undefined || target.move !== undefined) return;
         arrived = true;
         clearTimeout(settling);
         settling = undefined;
+        if (!contents.isLoading()) finish();
       };
-      const onText = (): void => void (arrived && (settling ??= setTimeout(finish, limits.settleMs)));
+      const onText = (): void => {
+        if (!arrived) return;
+        settling ??= setTimeout(() => {
+          // Electron runs no script in a page that is still loading, so one that never finishes could never be read.
+          contents.stop();
+          finish();
+        }, limits.settleMs);
+      };
       const onFinish = (): void => void (arrived && finish());
       const onFail = (_event: unknown, code: number, _text: string, _address: string, isMainFrame: boolean): void => {
         if (!isMainFrame || code === ABORTED) return;
@@ -377,7 +454,9 @@ export function createStudioBrowser({ siteCheck, lookup = systemLookup, testPort
       contents.on("did-fail-load", onFail);
       contents.on("destroyed", onGone);
       contents.loadURL(address).then(
-        () => finish(),
+        // Electron settles this for whichever page finishes first, which can be the one before. A step within the same
+        // page (`#part`) reports no move, so there its word is all there is.
+        () => void ((arrived || samePage) && finish()),
         (err: unknown) => {
           // Aborted with nothing refused: the page moved itself on while it loaded, so its next page is the one to wait for.
           if ((err as { code?: unknown } | null)?.code === "ERR_ABORTED" && target.refusal === undefined) return;
@@ -435,8 +514,10 @@ export function createStudioBrowser({ siteCheck, lookup = systemLookup, testPort
     if (opening) return failure("busy");
     const from = page;
     if (from === undefined || !from.ready) return failure("no-page");
+    const version = from.version;
     const raw = await within(limits.answerMs, "not-answering", from.contents.executeJavaScriptInIsolatedWorld(READER_WORLD, [{ code: script }]) as Promise<unknown>, "not-answering");
     if (!raw.ok) return raw;
+    if (page === from && from.version !== version) return failure("page-changed");
     const answer = clean(raw.value);
     return page === from && answer !== undefined ? { ok: true, value: { from, answer } } : failure("not-answering");
   }
@@ -458,8 +539,10 @@ export function createStudioBrowser({ siteCheck, lookup = systemLookup, testPort
       const result = await ask(READ_SCRIPT, cleanReading);
       if (!result.ok) return result;
       const { from, answer } = result.value;
-      from.links = new Map(answer.links.map((link) => [link.id, link.address]));
       const address = from.contents.getURL();
+      // The text can be the next page's before Chromium has said that the page changed.
+      if (withoutFragment(answer.address) !== withoutFragment(address)) return failure("page-changed");
+      from.links = new Map(answer.links.map((link) => [link.id, link.address]));
       emit("read", { address });
       return { ok: true, value: { ...answer, address, status: from.status } };
     },

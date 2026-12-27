@@ -21,6 +21,8 @@ Later steps call `StudioBrowser` (`browser.ts`) from the main process:
 | `clearProfile()` | Ends the page and removes everything sites have stored |
 | `onEvent(listener)`, `state()` | What happened, and whether a page is open and shown |
 
+If the page changes while it is being read, `read` answers `page-changed` instead of mixing two pages.
+
 Pressing anything other than a link is not offered. A refusal is `{ ok: false, reason, message }`; the reasons and their sentences are in `types.ts`.
 
 ## What it refuses
@@ -41,7 +43,7 @@ Two consequences: the browser doesn't use a proxy set in macOS, and a site that 
 
 ## Limits
 
-In `LIMITS` (`types.ts`): 30 seconds to load, 50 MB over the network for one page, 1 GB of memory for the page's processes (checked each second, so a page can pass it for a moment). Reaching one closes the page and says which. A page that stops answering is reported after 10 seconds and stays open until `stop()`.
+In `LIMITS` (`types.ts`): 30 seconds to load (once its text is there a page gets 5 seconds more, then what is still loading is stopped), 50 MB over the network for one page, 1 GB of memory for the page's processes (checked each second, so a page can pass it for a moment). Reaching one closes the page and says which. A page's data is counted from its main request, not from Chromium's word that the page has changed, which can come after much of it is in. The page before is cut off at that moment and can load nothing more until the new site begins to answer, so its bytes are not the new page's. That also holds when a page only asks for a download. What its scripts ask for in the moment between the answer and the change does count as the new page's. A page that stops answering is reported after 10 seconds and stays open until `stop()`.
 
 ## What is kept, and what never is
 

@@ -23,7 +23,9 @@ export interface GuardProxy {
   readonly port: number;
   readonly username: string;
   readonly password: string;
-  /** Cuts every connection at once. */
+  /** Cuts every connection there is, so nothing more arrives on them. New ones are welcome. */
+  cut(): void;
+  /** Cuts every connection and lets no new one in. */
   close(): void;
 }
 
@@ -108,14 +110,18 @@ export async function startGuardProxy({ vet, onBytes, onRefused }: GuardProxyOpt
     server.once("error", fail);
     server.listen(0, HOST, done);
   });
+  const cut = (): void => {
+    for (const socket of sockets) socket.destroy();
+  };
   return {
     port: (server.address() as AddressInfo).port,
     username: USER,
     password,
+    cut,
     close: () => {
       closed = true;
       server.close();
-      for (const socket of sockets) socket.destroy();
+      cut();
     },
   };
 }

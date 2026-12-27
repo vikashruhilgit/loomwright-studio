@@ -48,7 +48,7 @@ describe("an unpackaged run", () => {
 describe("what the page's process answers", () => {
   it("is kept only where it has the right shape, and cut to size", () => {
     const read = cleanReading({ title: 5, text: "x".repeat(CAPS.text + 5), links: [{ address: "javascript:1" }, null, { address: "https://a.example/", text: "y".repeat(999), id: "mine" }], fields: "no", extra: 1 });
-    expect(read).toEqual({ title: "", text: "x".repeat(CAPS.text), links: [{ id: "link-1", text: "y".repeat(CAPS.label), address: "https://a.example/" }], fields: [], cut: false });
+    expect(read).toEqual({ address: "", title: "", text: "x".repeat(CAPS.text), links: [{ id: "link-1", text: "y".repeat(CAPS.label), address: "https://a.example/" }], fields: [], cut: false });
     for (const odd of [undefined, null, "text", []]) expect([cleanReading(odd), cleanPlace(odd)]).toEqual([undefined, undefined]);
   });
 });
