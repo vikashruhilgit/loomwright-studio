@@ -6,7 +6,7 @@
 //
 //   node crash-harness.mjs --out-dir <dist> --data-dir <dir> --cwd <dir>
 //        [--plugin-dir <dir>] [--leader <claude> --sleep-ms <n>]
-//        [--enqueue] [--fault task-create] [--live]
+//        [--enqueue] [--fault task-create] [--live] [--host-pipe]
 //
 // It plays the part of a playbook: its `message` handler starts ONE session
 // for the event, and on a redelivery after a crash resumes that session
@@ -18,7 +18,9 @@
 // real Keychain READ path; the API token is kept in memory, never written.
 //
 // stdout carries exactly one line, `{"ready":true,"pid":<pid>}`, once the
-// kernel is up. SIGTERM stops the kernel gracefully and exits 0.
+// kernel is up; with --host-pipe the host's pipe is there instead (`host/pipe.ts`),
+// its end stops the kernel as SIGTERM does, and --enqueue starts the session (without
+// it, session 1 is resumed). SIGTERM stops the kernel gracefully and exits 0.
 import { pathToFileURL } from "node:url";
 import { join } from "node:path";
 
@@ -42,7 +44,7 @@ const EXIT_TEST_PROMPT =
   "Then run the Bash command `sleep 20`. Then reply DONE.";
 
 function parseArgs(argv) {
-  const out = { enqueue: false, live: false, fault: undefined, sleepMs: 30_000 };
+  const out = { enqueue: false, live: false, hostPipe: false, fault: undefined, sleepMs: 30_000 };
   const value = (i) => {
     const v = argv[i + 1];
     if (v === undefined || v === "") throw new Error(`${argv[i]} needs a value`);
@@ -52,6 +54,7 @@ function parseArgs(argv) {
     const a = argv[i];
     if (a === "--enqueue") out.enqueue = true;
     else if (a === "--live") out.live = true;
+    else if (a === "--host-pipe") out.hostPipe = true;
     else if (a === "--out-dir") out.outDir = value(i++);
     else if (a === "--data-dir") out.dataDir = value(i++);
     else if (a === "--cwd") out.cwd = value(i++);
@@ -244,7 +247,12 @@ async function main() {
   const { startKernel } = await import(dist("kernel.js"));
   // On any system: this is about crashes. The keys below are the harness's own.
   const { macHost, useHost } = await import(dist("host/index.js"));
-  useHost(macHost());
+  let pipe;
+  if (args.hostPipe) {
+    const { openHostPipe } = await import(dist("host/pipe.js"));
+    pipe = openHostPipe({ input: process.stdin, output: process.stdout, log: (line) => process.stderr.write(`${line}\n`) });
+    useHost(await pipe.host);
+  } else useHost(macHost());
   const { Store } = await import(dist("store/store.js"));
   const { enqueueMessage } = await import(dist("loop/queue.js"));
   const { API_TOKEN_KEYCHAIN_SERVICE } = await import(dist("api/token.js"));
@@ -327,7 +335,7 @@ async function main() {
   deps.openStore = (dir) => {
     store = new Store({ dataDir: dir });
     // Before startKernel starts the loop.
-    if (args.enqueue) enqueueMessage(store, { text: "exit test" });
+    if (args.enqueue && !args.hostPipe) enqueueMessage(store, { text: "exit test" });
     return args.fault === "task-create" ? withTaskCreateFault(store) : store;
   };
 
@@ -344,7 +352,7 @@ async function main() {
     deps,
   );
   kernelReady.resolve(kernel);
-  process.once("SIGTERM", () => {
+  const stop = () => {
     kernel.stop().then(
       () => process.exit(0),
       (err) => {
@@ -352,8 +360,17 @@ async function main() {
         process.exit(1);
       },
     );
-  });
-  process.stdout.write(`${JSON.stringify({ ready: true, pid: process.pid })}\n`);
+  };
+  process.once("SIGTERM", stop);
+  if (pipe === undefined) process.stdout.write(`${JSON.stringify({ ready: true, pid: process.pid })}\n`);
+  else {
+    // Not from an event's handler: `kernel.stop()` waits for the event in hand, and this is about the session.
+    startStepCommitted.resolve();
+    if (args.enqueue) await kernel.sessions.startSession(startParams("exit-test:host-pipe"));
+    else await kernel.sessions.resumeSession(1, { permissionMode: "default", cwd: args.cwd, policy: EXIT_TEST_POLICY });
+    pipe.ready(kernel.api.port, process.pid);
+    void pipe.closed.then(stop);
+  }
 }
 
 main().catch((err) => {

@@ -441,7 +441,7 @@ describe("a tool whose shape the SDK cannot serialise", () => {
     expect((err as InvalidContributionError).contributor).toBe("kernel_probe_record");
     expect(openStore).not.toHaveBeenCalled();
 
-    const exit = startFailureExit(err, true);
+    const exit = startFailureExit(err, "launchd");
     expect(exit.status).toBe(0);
     expect(exit.line).not.toContain("\n");
     expect(exit.line).toContain("kernel_probe_record");
