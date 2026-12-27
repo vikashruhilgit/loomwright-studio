@@ -14,8 +14,11 @@
 //   else once Wright has begun to look something up, so never to somebody else's chat. It is no part of the answer: not shown,
 //   saved or counted as heard, and it has a number of its own for the voice.
 // - Words Wright finds weren't for it leave no trace: an answer they cut off goes on.
+// - On hold (D221) the microphone is off, and nothing is heard, said or sent. An answer being written goes on being written, and what was
+//   not said of it yet is said when the owner carries on. "Hold on", a quiet minute, a click, a lock and sleep all hold a talk.
 // - Words that couldn't be sent wait in Chat's message box. Nothing heard is written to disk here.
-import type { AskAround, AskPlace, AskResponse, BrainMessage, StudioBridge, TalkEnd, TalkEvent, TalkSpeak, TalkStart } from "../api/contract";
+import { TALK_LIMITS } from "../api/contract";
+import type { AskAround, AskPlace, AskResponse, BrainMessage, StudioBridge, TalkEnd, TalkEvent, TalkLimits, TalkSpeak, TalkStart } from "../api/contract";
 import { askBodyOf } from "../screens/chat/continuity";
 import { WRIGHT, write } from "../screens/chat/model";
 import { CHECKING, STILL_CHECKING, isNicety, plainlyAsks } from "./meant";
@@ -23,8 +26,10 @@ import { ASKS_YES, NOT_FOR_WRIGHT, sentencesOf } from "./spoken";
 
 export { NOT_FOR_WRIGHT };
 
-/** A talk nobody speaks in ends after this long. Time while Wright works or speaks doesn't count. */
-export const QUIET_MS = 2 * 60_000;
+/** A quiet talk says that it goes on hold this long before it does. */
+export const SOON_MS = 10_000;
+/** How often a talk on hold looks at the clock: a timer stands still while the Mac sleeps. */
+const HELD_LOOK_MS = 30_000;
 const RETRY_MS = [2_000, 5_000] as const;
 /** How often a message's row is read: the kernel is on this Mac. */
 const POLL_MS = 250;
@@ -58,12 +63,37 @@ export function afterStop(text: string): string {
   return wordsOf(rest).every((w) => AROUND.has(w)) ? "" : rest;
 }
 
+// ---- "hold on" and "end the talk" ------------------------------------------------------------------
+
+/** What counts until the owner can choose their own (D221). The Mac often writes "end the talk" as "and the talk". */
+const HOLD_PHRASES: ReadonlySet<string> = new Set(["hold on", "one moment"]);
+const END_PHRASES: ReadonlySet<string> = new Set(["end the talk", "and the talk", "finish the talk"]);
+/** What can stand before or after a phrase. */
+const BESIDE: ReadonlySet<string> = new Set(["ok", "okay", "please", "wait", "wright"]);
+
+/** Whether `text` is one of these phrases and nothing more, also said twice. */
+function isOnly(phrases: ReadonlySet<string>, text: string): boolean {
+  const parts = text.split(/[.!?,;:…]+/u).map((part) => {
+    const words = wordsOf(part);
+    while (BESIDE.has(words[0] ?? "")) words.shift();
+    while (BESIDE.has(words.at(-1) ?? "")) words.pop();
+    return words.join(" ");
+  }).filter((part) => part !== "");
+  return parts.length > 0 && parts.every((part) => phrases.has(part));
+}
+export const isHold = (text: string): boolean => isOnly(HOLD_PHRASES, text);
+export const isEnd = (text: string): boolean => isOnly(END_PHRASES, text);
+
 // ---- the talk -------------------------------------------------------------------------------------
 
 export const isNotForWright = (reply: string | null): boolean => reply?.trim() === NOT_FOR_WRIGHT;
 
+type HeldByMac = "locked" | "asleep" | "dark";
+/** Why a talk is on hold: the owner's words or click, nobody spoke, or the Mac. `again`: carrying on didn't work, so it still is. */
+export type HeldWhy = "asked" | "quiet" | "again" | HeldByMac;
+
 /** Why there is no talk: it couldn't start, or it ended without the owner's press. */
-export type TalkProblem = Exclude<TalkStart, "started" | "ask"> | Exclude<TalkEnd, "stopped"> | "quiet" | "killed" | "unsent" | "waits";
+export type TalkProblem = Exclude<TalkStart, "started" | "ask"> | Exclude<TalkEnd, "stopped" | HeldByMac> | "held" | "killed" | "unsent" | "waits";
 
 /** The newest answer as it is said aloud. */
 export interface TalkAnswer {
@@ -76,7 +106,12 @@ export interface TalkAnswer {
 }
 
 export interface TalkState {
-  readonly phase: "off" | "starting" | "on";
+  readonly phase: "off" | "starting" | "on" | "hold";
+  readonly held: HeldWhy | null;
+  /** When a quiet talk goes on hold, once that is near. */
+  readonly holdsAt: number | null;
+  /** The longest talk is less than a minute away. */
+  readonly lastMinute: boolean;
   /** How loud it is, 0 to 5. */
   readonly level: number;
   /** The words of this turn so far. */
@@ -91,13 +126,13 @@ export interface TalkState {
   /** Sending failed, and Studio is trying again. */
   readonly retrying: boolean;
   /** What the last turn came to. */
-  readonly last: { readonly kind: "answer" | "failed"; readonly text: string } | { readonly kind: "not-for-wright"; readonly text: string; /** A change waited for the owner's yes, and the kernel let it go. */ readonly dropped: boolean } | { readonly kind: "stopped" } | null;
+  readonly last: { readonly kind: "answer" | "failed"; readonly text: string } | { readonly kind: "not-for-wright"; readonly text: string; /** A change waited for the owner's yes, and the kernel let it go. */ readonly dropped: boolean } | { readonly kind: "stopped" | "dropped" } | null;
   readonly problem: TalkProblem | null;
   /** The first-use panel is up: macOS hasn't been asked yet. */
   readonly asking: boolean;
 }
 
-const OFF: TalkState = Object.freeze({ phase: "off", level: 0, live: "", thinking: false, working: null, answer: null, waiting: "", retrying: false, last: null, problem: null, asking: false });
+const OFF: TalkState = Object.freeze({ phase: "off", held: null, holdsAt: null, lastMinute: false, level: 0, live: "", thinking: false, working: null, answer: null, waiting: "", retrying: false, last: null, problem: null, asking: false });
 
 export interface TalkParts {
   readonly api: StudioBridge;
@@ -154,6 +189,17 @@ export class Talk {
   /** When Wright or the owner last spoke. */
   #spokeAt: number | undefined;
   #quiet: ReturnType<typeof setTimeout> | undefined;
+  /** Read as a talk starts, and kept until it ends. */
+  #limits: TalkLimits = TALK_LIMITS;
+  /** The talk's clock on hold, and when that began. */
+  #holding: ReturnType<typeof setInterval> | undefined;
+  #heldAt = 0;
+  /** Bumped by every press that opens the microphone, and by hold: an earlier opening's answer changes nothing. */
+  #opening = 0;
+  /** The owner's own "hold on" put it on hold, so that is what cut its answer off. */
+  #heldByWords = false;
+  /** The next `ready` goes on with a talk that was on hold. */
+  #carriesOn = false;
   #off: (() => void) | undefined;
 
   constructor(parts: TalkParts) {
@@ -173,6 +219,8 @@ export class Talk {
     const mine = (this.#talk += 1);
     this.#set({ ...OFF, phase: "starting" });
     this.#off ??= bridge.onEvent((event) => this.#heard(event));
+    this.#limits = await bridge.limits().catch(() => TALK_LIMITS);
+    if (mine !== this.#talk) return;
     const answer = await bridge.start().catch(() => "unknown" as const);
     if (mine !== this.#talk || answer === "started") return;
     this.#talk += 1;
@@ -187,10 +235,71 @@ export class Talk {
     if (answer !== "ask") await this.start();
   }
 
-  /** ⌘J, the title bar's button and Wright: one press starts, the next ends. */
+  /** ⌘J and the title bar's button: one press starts, the next ends, and on hold it carries on. */
   toggle(): void {
     if (this.#state.phase === "off") void this.start();
+    else if (this.#state.phase === "hold") void this.carryOn();
     else this.stop();
+  }
+
+  /** The owner's click on Wright, "hold on", or a quiet minute: the microphone and the voice go off at once, and the talk keeps its place. */
+  hold(why: HeldWhy = "asked"): void {
+    if (this.#state.phase !== "on" && this.#state.phase !== "starting") return;
+    void this.#parts.api.talk?.hold().catch(() => undefined);
+    this.#opening += 1;
+    this.#dropLine();
+    clearTimeout(this.#quiet);
+    this.#stoppedThisTurn = false;
+    this.#about = { faint: false, noise: false };
+    if (why !== "again") this.#heldByWords = why === "asked";
+    this.#heldAt = Date.now();
+    clearInterval(this.#holding);
+    this.#holding = setInterval(() => this.#heldTooLong(), HELD_LOOK_MS);
+    this.#change({ phase: "hold", held: why, holdsAt: null, lastMinute: false, level: 0, live: "", thinking: false });
+  }
+
+  /** Ends a talk that has been on hold for its longest, and says whether it did. */
+  #heldTooLong(): boolean {
+    const { held } = this.#limits;
+    if (this.#state.phase !== "hold" || held === null || Date.now() - this.#heldAt < held * 60_000) return false;
+    this.#end("held");
+    return true;
+  }
+
+  /** The owner's press on a talk that is on hold: the microphone opens again, and Wright goes on where it was. */
+  async carryOn(): Promise<void> {
+    const bridge = this.#parts.api.talk;
+    if (this.#state.phase !== "hold" || bridge === undefined) return;
+    // Too long ago, though no timer has noticed yet (the Mac slept): this press starts a new talk.
+    if (this.#heldTooLong()) return this.start();
+    const mine = (this.#opening += 1);
+    clearInterval(this.#holding);
+    this.#carriesOn = true;
+    this.#change({ phase: "starting" });
+    const answer = await bridge.start().catch(() => "unknown" as const);
+    if (mine !== this.#opening || answer === "started") return;
+    // Nothing is wrong that another press can't settle: the Mac was locked in between, or couldn't say.
+    if (answer === "unknown") return this.hold("again");
+    this.#end(answer === "ask" ? null : answer);
+    if (answer === "ask") this.#change({ asking: true });
+  }
+
+  /** Listening again after a hold: what was not said yet of the newest answer is said, from the start of its sentence. */
+  #goOn(): void {
+    const { answer, working, waiting } = this.#state;
+    this.#carriesOn = false;
+    this.#change({ held: null });
+    // What the owner said after it goes first, as it does without a hold.
+    if (answer === null || answer.says.length === 0 || waiting !== "") return;
+    // Other people may have been there meanwhile, so no yes counts for what was read out before.
+    if (working === null && answer.says.at(-1) === ASKS_YES) return this.#change({ answer: null, last: { kind: "dropped" } });
+    // The owner's "hold on" is what cut it off. One they cut off before that stays cut off.
+    if (answer.over !== null && !(answer.over === "cut" && this.#heldByWords)) return;
+    const from = Math.max(0, this.#reached);
+    this.#n += 1;
+    this.#change({ answer: { ...answer, at: null, over: null } });
+    answer.says.slice(from).forEach((text, k) => this.#voice({ t: "say", n: this.#n, i: from + k, text }));
+    if (working === null) this.#voice({ t: "end", n: this.#n });
   }
 
   /** The owner pressed End talk. The microphone closes at once; an answer being written goes on in Chat. */
@@ -215,6 +324,9 @@ export class Talk {
     const unsent = [working !== null && working.id === null && !this.#sending ? working.text : "", waiting].filter((w) => w !== "").join(" ");
     this.#talk += 1;
     this.#question += 1;
+    this.#opening += 1;
+    this.#carriesOn = false;
+    clearInterval(this.#holding);
     this.#continues = undefined;
     this.#heardAll = undefined;
     this.#stoppedThisTurn = false;
@@ -239,7 +351,13 @@ export class Talk {
 
   #waitQuiet(): void {
     clearTimeout(this.#quiet);
-    if (this.#state.phase === "on" && this.#state.working === null && !this.#speaking()) this.#quiet = setTimeout(() => this.end("quiet"), QUIET_MS);
+    if (this.#state.holdsAt !== null) this.#change({ holdsAt: null });
+    const { quiet } = this.#limits;
+    if (quiet === null || this.#state.phase !== "on" || this.#state.working !== null || this.#speaking()) return;
+    this.#quiet = setTimeout(() => {
+      this.#change({ holdsAt: Date.now() + SOON_MS });
+      this.#quiet = setTimeout(() => this.hold("quiet"), SOON_MS);
+    }, quiet * 1000 - SOON_MS);
   }
 
   #speaking(): boolean {
@@ -248,6 +366,8 @@ export class Talk {
   }
 
   #voice(part: TalkSpeak): void {
+    // On hold nothing is said. `#goOn` says it.
+    if (this.#state.phase === "hold" || this.#carriesOn) return;
     if (part.t === "hush") this.#dropLine();
     else if (this.#line !== undefined) {
       // It hasn't been heard yet, and the answer is here.
@@ -271,7 +391,8 @@ export class Talk {
 
   /** Says that Wright is looking, when it is time to. `session`: the one that answers. */
   #saysChecking(text: string, session: number | null): void {
-    const { answer, waiting, live } = this.#state;
+    const { answer, waiting, live, phase } = this.#state;
+    if (phase !== "on") return;
     // Somebody is talking, or the answer has begun.
     if (answer !== null || waiting !== "" || live !== "" || this.#line !== undefined) return;
     const { said, at } = this.#lines;
@@ -302,11 +423,17 @@ export class Talk {
   }
 
   #heard(event: TalkEvent): void {
-    if (this.#state.phase === "off") return;
+    // A line that was on its way when the microphone closed is nothing.
+    if (this.#state.phase === "off" || this.#state.phase === "hold") return;
     switch (event.t) {
       case "ready":
         this.#change({ phase: "on" });
+        if (this.#carriesOn) this.#goOn();
+        this.#next();
         break;
+      case "last-minute":
+        this.#change({ lastMinute: true });
+        return;
       case "level":
         this.#change({ level: event.n });
         return;
@@ -329,6 +456,8 @@ export class Talk {
         this.#about = event;
         return;
       case "turn": {
+        if (isEnd(event.text)) return this.stop();
+        if (isHold(afterStop(event.text))) return this.hold();
         const { faint, noise } = this.#about;
         this.#about = { faint: false, noise: false };
         const said = afterStop(event.text);
@@ -370,6 +499,7 @@ export class Talk {
       }
       case "ended":
         // The main process has closed the microphone already.
+        if (event.why === "locked" || event.why === "asleep" || event.why === "dark") return this.hold(event.why);
         this.#end(event.why === "stopped" ? null : event.why);
         return;
     }

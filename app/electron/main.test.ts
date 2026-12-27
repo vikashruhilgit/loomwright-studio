@@ -181,6 +181,7 @@ vi.mock("electron", () => {
     clipboard: { writeText: async (text: string) => void electron.menus.clipboard.push(text) },
     nativeImage: { createFromBitmap: () => ({ setTemplateImage: (): void => undefined }) },
     systemPreferences: {
+      subscribeWorkspaceNotification: (event: string, listener: unknown) => electron.on(`mac ${event}`, listener),
       getAnimationSettings: () => ({ prefersReducedMotion: false }),
       getMediaAccessStatus: () => electron.mic.status,
       askForMediaAccess: async (kind: string) => {
@@ -298,6 +299,9 @@ describe("the main window", () => {
       "studio:request",
       "studio:reveal-data-dir",
       "studio:reveal-kernel-log",
+      "studio:talk:hold",
+      "studio:talk:limits:get",
+      "studio:talk:limits:set",
       "studio:talk:speak",
       "studio:talk:start",
       "studio:talk:stop",
@@ -731,11 +735,14 @@ describe("a talk's microphone", () => {
 
   // `why`: what the window is told, when it didn't end the talk itself. Closing comes last: no window is left after it.
   it.each([
+    ["hold", null, () => electron.handlers.get("studio:talk:hold")?.(own())],
     ["End talk", null, () => electron.handlers.get("studio:talk:stop")?.(own())],
     ["a reload", null, () => fire("page did-start-navigation", { isMainFrame: true, isSameDocument: false })],
     ["a crashed page", null, () => fire("page render-process-gone", {}, { reason: "crashed" })],
     ["sleep", "asleep", () => fire("mac suspend")],
     ["a locked screen", "locked", () => fire("mac lock-screen")],
+    // The screen's own sleep is a macOS notice.
+    ...(process.platform === "darwin" ? [["a dark screen", "dark", () => fire("mac NSWorkspaceScreensDidSleepNotification")] as const] : []),
     ["quitting", null, () => fire("app before-quit")],
     ["closing the window", null, () => fire("window closed")],
   ] as const)("%s closes it at once", async (_name, why, end) => {

@@ -566,6 +566,15 @@ Checked with a stand-in for the model, the microphone and every service. To chec
 
 Found on the way: four things Wright can do in typed chat file no card, though they delete, start work or spend. They are `kernel_trigger_remove`, `kernel_loomwright_action` in Auto mode, `kernel_agent_message` and `kernel_playbook_dry_run`. A talk can't use them. Typed chat is unchanged.
 
+### D239: a talk on hold (NEEDS VERIFICATION on the owner's next talk)
+
+Checked with stand-ins for the microphone, macOS and the model. To check then:
+
+- [ ] macOS's orange dot goes when a talk goes on hold, and comes back on Carry on.
+- [ ] “Hold on” and “end the talk” in the owner's own voice, also while Wright speaks.
+- [ ] A locked screen, a dark screen and sleep each hold the talk.
+- [ ] After more than 30 minutes of sleep, ⌘J starts a new talk.
+
 ### D225: the setup review's read (NEEDS VERIFICATION once a Loomwright with `review` is installed)
 
 - **Built and tested with stubs:** the read, its three routes and their refusals to a session. The parser also reads a real document that Loomwright's own branch printed for a throwaway home.

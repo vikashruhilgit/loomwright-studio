@@ -84,7 +84,7 @@
 /* The strip */
 .talk-strip {
   display: grid;
-  grid-template-columns: 84px minmax(0, 1fr);
+  grid-template-columns: 84px minmax(0, 1fr) auto;
   gap: var(--space-3);
   align-items: center;
   min-height: 104px;
@@ -94,6 +94,26 @@
 }
 .talk-strip[data-tone="danger"] {
   background: var(--danger-soft);
+}
+.talk-strip[data-tone="held"] {
+  background: var(--surface-sunken);
+}
+.talk-wright {
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: none;
+}
+.talk-count,
+.talk-last {
+  font-variant-numeric: tabular-nums;
+}
+.talk-count {
+  font-weight: 600;
+}
+.talk-last {
+  color: var(--ink-secondary);
+  font-size: var(--type-caption-size);
 }
 .talk-state {
   display: flex;
@@ -229,6 +249,9 @@
   stroke: var(--ground);
   stroke-width: 1.5;
   stroke-linejoin: round;
+}
+.wright-figure[data-pose="muted"] {
+  opacity: 0.7;
 }
 .wright-figure-body {
   transform-origin: 46px 80px;
