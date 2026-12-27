@@ -534,3 +534,10 @@ The sign-in and the email tools (D214) are tested only against the fake server. 
 - **If it is disproved:** nothing false is said and the 45-second wakes are still held, because the time since the last sleep decides too. The bit should then be dropped.
 - **The plug-in warnings (D222, part 4) wait for the same night:** they were checked with stand-ins only. Not verified: a real alert on this Mac after a real unplug, at the low mark and after a real sleep; a click on one opening the run; and macOS's own estimate of the time left in the first minutes on battery. In that night's log, look for one `power_alert` per event.
 - Also check in that night's audit log that a held Manager start reads "waits until the Mac is fully awake", and that no Manager session started between the lid closing and opening.
+
+### D225: the setup review's read (NEEDS VERIFICATION once a Loomwright with `review` is installed)
+
+- **Built and tested with stubs:** the read, its three routes and their refusals to a session. The parser also reads a real document that Loomwright's own branch printed for a throwaway home.
+- **Not verified:** the installed kernel reading this Mac's real setup. The installed Loomwright (19.3.0) has no `review`, so today every row should read `not_supported`. The measured times come from Loomwright's script run by hand inside a Claude session, where it prints names only; the same read with lines has not been timed on the real setup.
+- **How to settle it:** after updating both, send `POST /loomwright/setup-review/read` from the app and check that `GET /loomwright/setup-review` shows a state, a `review_id` and `took_ms` for this Mac and each project.
+- **To look at before the first approval:** this repository's review listed 2,055 repo instruction files on 2026-12-27. The likely cause, not checked, is the copies in `.claude/worktrees/`.

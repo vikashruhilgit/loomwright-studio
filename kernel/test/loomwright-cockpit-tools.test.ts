@@ -357,8 +357,8 @@ describe("AC3: kernel_loomwright_action starts in the owner's mode, as Wright, a
     register();
     expect(await call(actionTool, { workspace: wsId, action: "nope" })).toMatchObject({ error: "action_unknown", run: null });
     expect(await call(actionTool, { workspace: 999, action: "backlog" })).toMatchObject({ error: "workspace_unknown" });
-    // The fixture's lane-remove is manual_only: Manual whatever is stored.
-    expect(await call(actionTool, { workspace: wsId, action: "lane-remove", input: { reason: "done", ids: "a" } })).toMatchObject({ mode: "manual", run: null, forced_manual: "manual_only" });
+    // The fixture's lane-remove is manual_only and never_from_host: Manual whatever is stored, for the stricter reason (D225).
+    expect(await call(actionTool, { workspace: wsId, action: "lane-remove", input: { reason: "done", ids: "a" } })).toMatchObject({ mode: "manual", run: null, forced_manual: "never_from_host" });
     expect(runRows()).toEqual([]);
   });
 });

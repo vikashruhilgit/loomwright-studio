@@ -83,7 +83,8 @@ A guarded action: a script under the install that acts on rows of a report.
 | `args` | string[] (default `[]`) | A template: `<ids>` stands for the picked row ids, and any other `<name>` for the `needs_input` field of that name. |
 | `effect` | `"read"` \| `"local-write"` \| `"outward"` \| absent (`null`) | What it changes. `null` means unknown, and a caller treats it as the strongest. |
 | `manual_only` | boolean (default `false`) | Only the owner may start it. |
-| `never_from_host` | boolean (default `false`) | It must not run with the host switch on. |
+| `never_from_host` | boolean (default `false`) | It must not run with the host switch on. It wins over `manual_only`: Studio's action runner never starts it, for the owner, Wright, a signal or a session, in any mode (D225). |
+| `owner_tap_only` | `true` \| absent | D225: only a card's own press may start it, so the action runner refuses it exactly as it refuses `never_from_host`. An older contract has no such field. A value of the wrong type counts as `true`, with a warning, since reading it as "off" would let the action run. |
 | `needs_input` | string[] (default `[]`) | The input fields the owner must fill. |
 | `refuses` | string \| absent (`null`) | One line: what it refuses to do. |
 

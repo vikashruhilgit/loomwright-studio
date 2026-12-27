@@ -109,6 +109,7 @@ export type RouteOrigin =
   | "d193"
   | "d217"
   | "d222"
+  | "d225"
   | "d195"
   | "d201";
 
@@ -372,6 +373,9 @@ export const CONTRACT_ROUTES = Object.freeze([
   { method: "GET", path: "/loomwright/workspaces/:id/ai-routing", origin: "d147" },
   { method: "PUT", path: "/loomwright/workspaces/:id/ai-routing", origin: "d148" },
   { method: "POST", path: "/loomwright/workspaces/:id/ai-routing/grants", origin: "d148" },
+  { method: "GET", path: "/loomwright/setup-review", origin: "d225" },
+  { method: "POST", path: "/loomwright/setup-review/read", origin: "d225" },
+  { method: "POST", path: "/loomwright/setup-review/lines", origin: "d225" },
   { method: "GET", path: "/health", origin: "d70" },
   { method: "GET", path: "/health/summary", origin: "d70" },
   { method: "POST", path: "/health/kill", origin: "d70" },
@@ -2947,6 +2951,9 @@ export interface ContractRouteMap {
   "GET /loomwright/workspaces/:id/ai-routing": Route<{ readonly fresh?: "1" }, undefined, AiRoutingResponse>;
   "PUT /loomwright/workspaces/:id/ai-routing": Route<NoQuery, AiRoutingSaveBody, AiRoutingWriteResponse>;
   "POST /loomwright/workspaces/:id/ai-routing/grants": Route<NoQuery, AiRoutingGrantBody, AiRoutingWriteResponse>;
+  "GET /loomwright/setup-review": Route<NoQuery, undefined, SetupReviewResponse>;
+  "POST /loomwright/setup-review/read": Route<NoQuery, undefined, SetupReviewReadResponse>;
+  "POST /loomwright/setup-review/lines": Route<NoQuery, SetupReviewLinesBody, SetupReviewLinesResponse>;
 }
 
 /** lq8 (D60): one lane of a kernel-started parallel run, as Loomwright's `lane-status` and the kernel's usage count report it. */
@@ -5908,6 +5915,79 @@ export interface MergeOverlapPolicyBody {
 export interface MergeOverlapPolicySaveResponse {
   readonly ok: true;
   readonly line: string;
+}
+
+/**
+ * D225: what Loomwright says changed in the setup and instruction files since the owner approved them
+ * (`kernel/src/loomwright/setup-review-parse.ts`). `not_supported`: the installed Loomwright has no review. Neither it
+ * nor `unreadable` means nothing changed.
+ */
+export type SetupReviewState = "none" | "changes" | "unreadable" | "not_supported";
+
+/** Why a review is `unreadable`. `loomwright`: it said so itself, and `unreadable` lists its reasons. */
+export type SetupReviewProblem = "timeout" | "too_large" | "failed" | "bad_answer" | "in_session" | "no_loomwright" | "no_folder" | "loomwright";
+
+export interface SetupReviewSummary {
+  readonly state: SetupReviewState;
+  readonly reason: SetupReviewProblem | null;
+  /** The fingerprint an approval names. Null unless everything was read. */
+  readonly review_id: string | null;
+  readonly can_approve: boolean;
+  /** `absent`: nothing was ever approved, so the check is off and runs work as before. */
+  readonly approved_file: string | null;
+  readonly counts: { readonly changes: number; readonly cannot_approve: number; readonly first_approval: number };
+  readonly unreadable: readonly { readonly kind: string; readonly name: string; readonly why: string }[];
+  readonly read_at: string;
+  readonly took_ms: number;
+}
+
+/** One changed item. `name` and `label` come from the owner's files: show them as text. */
+export interface SetupReviewChange {
+  readonly kind: string;
+  readonly scope: string;
+  readonly name: string;
+  readonly label: string;
+  readonly change: "new" | "changed" | "removed";
+  readonly refuses_run: boolean;
+  readonly cannot_approve: string | null;
+  readonly not_shown: string | null;
+  readonly lines_added: number;
+  readonly lines_removed: number;
+  readonly lines_omitted: number;
+}
+
+/** Untrusted text. `masked`: `[start, end)` counted in `Array.from(text)`, not in string units; a hint, never a promise. */
+export interface SetupReviewLine {
+  readonly text: string;
+  readonly masked: readonly (readonly [number, number])[];
+  readonly cut: boolean;
+}
+
+export interface SetupReviewTarget {
+  /** Null: this Mac. */
+  readonly workspace_id: number | null;
+  readonly path: string;
+}
+
+/** `GET /loomwright/setup-review`, to the owner. `review` null: not read since the kernel started. */
+export interface SetupReviewResponse {
+  readonly reading: boolean;
+  readonly targets: readonly (SetupReviewTarget & { readonly review: SetupReviewSummary | null })[];
+}
+
+/** `POST /loomwright/setup-review/read` (202). `started` false: a read was already running. */
+export interface SetupReviewReadResponse extends SetupReviewResponse {
+  readonly started: boolean;
+}
+
+export interface SetupReviewLinesBody {
+  readonly workspace_id: number | null;
+}
+
+/** `POST /loomwright/setup-review/lines`, as slow as the read itself. `lines[i]` belongs to `review.changes[i]`. Never save it. */
+export interface SetupReviewLinesResponse extends SetupReviewTarget {
+  readonly review: SetupReviewSummary & { readonly changes: readonly SetupReviewChange[] };
+  readonly lines: readonly { readonly added: readonly SetupReviewLine[] | null; readonly removed: readonly SetupReviewLine[] | null }[];
 }
 
 /** D222: one reading of the Mac's power (`kernel/src/health/power.ts`). Null: the Mac did not say. */

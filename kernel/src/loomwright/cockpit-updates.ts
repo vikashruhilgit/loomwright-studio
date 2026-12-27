@@ -64,7 +64,7 @@ export type CockpitSourceSection = (typeof COCKPIT_SOURCE_SECTIONS)[number];
 /** The fields compared per entry list (everything an entry carries but its key and its `source`). */
 const ENTRY_FIELDS: Readonly<Record<CockpitEntrySection, readonly string[]>> = Object.freeze({
   report: ["script", "args", "schema_version", "typical_seconds", "host_mode_safe", "scope"],
-  action: ["report", "script", "args", "effect", "manual_only", "never_from_host", "needs_input", "refuses"],
+  action: ["report", "script", "args", "effect", "manual_only", "never_from_host", "owner_tap_only", "needs_input", "refuses"],
   setup_module: ["fix", "needs_owner_input", "input_is_secret"],
   signal: ["report", "field", "op", "value", "severity", "resolve", "explain"],
 });
