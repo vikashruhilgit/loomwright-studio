@@ -23,7 +23,7 @@
 // Feed frames are throttled: at most one re-read per `TRAY_FEED_THROTTLE_MS`
 // (the first frame reads at once, later ones fold into one trailing read), and
 // a heartbeat that does not advance the cursor reads nothing.
-import { Menu, Tray, app, clipboard, dialog, nativeImage, nativeTheme } from "electron";
+import { Menu, Tray, app, clipboard, dialog, nativeImage } from "electron";
 import type { MenuItemConstructorOptions, NativeImage } from "electron";
 import type { ApiResult, FeedRelayFrame, StatusBody } from "../src/api/contract";
 import { MENUBAR_DOTS, MENUBAR_WORDS, TRAY_SEAM_ENV, TRAY_SEAM_GLOBAL, menubarState } from "../src/screens/menubar/state";
@@ -34,6 +34,7 @@ import { createFailureLog } from "../src/components/Failure/failure-log";
 import { type Failure, failureOf, reportText } from "../src/components/Failure/failure-model";
 import { GLYPH_SCALE, glyphBitmap } from "./tray-glyph";
 import type { GlyphState } from "./tray-glyph";
+import { onThemeChange, taskbarIsDark } from "./window-frame";
 
 export interface TrayDeps {
   /** The main process's kernel connection (the tray's calls go through it, like every call). */
@@ -154,7 +155,7 @@ export const trayShown = (): boolean => tray !== undefined;
  */
 export function createTray(deps: TrayDeps): () => void {
   const { kernel, windows = false } = deps;
-  const imageOf = (state: GlyphState): NativeImage => (windows ? windowsGlyphImage(state, nativeTheme.shouldUseDarkColorsForSystemIntegratedUI) : glyphImage(state));
+  const imageOf = (state: GlyphState): NativeImage => (windows ? windowsGlyphImage(state, taskbarIsDark()) : glyphImage(state));
   // Reasons only: never a token, never a response body. A repeated reason is logged once.
   const lastLogged = new Map<string, string>();
   const log = (key: string, line: string): void => {
@@ -500,10 +501,10 @@ export function createTray(deps: TrayDeps): () => void {
     glyph = undefined;
     if (shown !== undefined) showGlyph(shown);
   };
-  if (windows) nativeTheme.on("updated", repaint);
+  const unfollow = windows ? onThemeChange(repaint) : undefined;
 
   return () => {
-    if (windows) nativeTheme.off("updated", repaint);
+    unfollow?.();
     // A read still in flight renders nothing after this.
     stopped = true;
     if (feedWindow !== undefined) clearTimeout(feedWindow);

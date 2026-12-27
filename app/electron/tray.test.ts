@@ -76,6 +76,7 @@ vi.mock("electron", () => {
     app: electron.app,
     clipboard: { writeText: () => undefined },
     dialog: electron.dialog,
+    systemPreferences: { on: () => undefined, off: () => undefined },
   };
 });
 

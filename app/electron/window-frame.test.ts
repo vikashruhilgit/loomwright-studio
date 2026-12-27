@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { BrowserWindow } from "electron";
 
-const theme = vi.hoisted(() => ({ dark: false, contrast: false, on: undefined as unknown as EventEmitter, colours: undefined as unknown as EventEmitter }));
+const theme = vi.hoisted(() => ({ dark: false, contrast: false, taskbar: false, window: "#000000ff", on: undefined as unknown as EventEmitter, colours: undefined as unknown as EventEmitter }));
 vi.mock("electron", async () => {
   const { EventEmitter } = await import("node:events");
   theme.on = new EventEmitter();
@@ -13,16 +13,17 @@ vi.mock("electron", async () => {
   return {
     nativeTheme: Object.defineProperties(theme.on, {
       shouldUseDarkColors: { get: () => theme.dark },
+      shouldUseDarkColorsForSystemIntegratedUI: { get: () => theme.taskbar },
       shouldUseHighContrastColors: { get: () => theme.contrast },
     }),
-    systemPreferences: Object.assign(theme.colours, { getColor: (name: string) => ({ window: "#000000ff", "window-text": "#ffff00ff" })[name] }),
+    systemPreferences: Object.assign(theme.colours, { getColor: (name: string) => ({ window: theme.window, "window-text": "#ffff00ff" })[name] }),
   };
 });
 
-const { FRAME_COLOURS, MAC_FRAME, TITLE_BAR_HEIGHT, followTheme, windowsFrame } = await import("./window-frame");
+const { FRAME_COLOURS, MAC_FRAME, TITLE_BAR_HEIGHT, followTheme, taskbarIsDark, windowsFrame } = await import("./window-frame");
 const css = readFileSync(new URL("../src/styles/tokens.css", import.meta.url), "utf8");
 
-beforeEach(() => Object.assign(theme, { dark: false, contrast: false }));
+beforeEach(() => Object.assign(theme, { dark: false, contrast: false, taskbar: false, window: "#000000ff" }));
 
 describe("the window's frame", () => {
   it("is the approved one on the Mac", () => {
@@ -42,6 +43,17 @@ describe("the window's frame", () => {
     expect(windowsFrame()).toMatchObject({ titleBarOverlay: { symbolColor: "#ececf2" }, backgroundColor: "#16161c" });
     theme.contrast = true;
     expect(windowsFrame()).toMatchObject({ titleBarOverlay: { symbolColor: "#ffff00" }, backgroundColor: "#000000" });
+  });
+
+  it("knows a dark taskbar from a light one, by the contrast theme's own ground when one is on", () => {
+    expect(taskbarIsDark()).toBe(false);
+    theme.taskbar = true;
+    expect(taskbarIsDark()).toBe(true);
+    // Windows' light contrast theme, over a dark one: it still answers "dark".
+    Object.assign(theme, { contrast: true, window: "#fffaefff" });
+    expect(taskbarIsDark()).toBe(false);
+    Object.assign(theme, { taskbar: false, window: "#202020ff" });
+    expect(taskbarIsDark()).toBe(true);
   });
 
   it("follows the theme while the window is open, and lets go of it after", () => {
