@@ -7,7 +7,8 @@
 // policy: `KeepAlive {SuccessfulExit: false}` restarts on any non-zero exit,
 // at most once every `ThrottleInterval` seconds, and never after exit 0. So a
 // start failure a retry can't fix exits 0, everything else exits 1. Started by
-// hand (no flag), every failure exits 1, as before. Every exit writes one
+// hand (no flag), every failure exits 1, as before. The host of `--host-pipe`
+// reads the same two answers. Every exit writes one
 // stderr line naming the cause and, under launchd, whether it restarts.
 import { AuthProviderError } from "./auth/types.js";
 import { ContributionConflictError, InvalidContributionError, UnknownEventKindError } from "./features/contribution.js";
@@ -35,7 +36,13 @@ export function oneLine(err: unknown): string {
   return message.split("\n", 1)[0] ?? "";
 }
 
-/** `[--auth-provider <id>] [--launchd]`; anything else throws `DaemonArgumentError`. */
+/** The host at the other end of stdin and stdout starts the kernel, and starts it again by its exit status. */
+export const HOST_PIPE_ARGUMENT = "--host-pipe";
+
+/** What started the daemon and reads its exit status as launchd does; `undefined` by hand. */
+export type Keeper = "launchd" | "host";
+
+/** `[--auth-provider <id>] [--launchd | --host-pipe]`; anything else throws `DaemonArgumentError`. */
 export function parseArgs(args: readonly string[]): { authProviderId?: string } {
   let authProviderId: string | undefined;
   for (let i = 0; i < args.length; i++) {
@@ -45,16 +52,18 @@ export function parseArgs(args: readonly string[]): { authProviderId?: string } 
       if (value === undefined || value === "") throw new DaemonArgumentError("--auth-provider needs a value");
       authProviderId = value;
       i++;
-    } else if (arg !== LAUNCHD_ARGUMENT) {
+    } else if (arg !== LAUNCHD_ARGUMENT && arg !== HOST_PIPE_ARGUMENT) {
       throw new DaemonArgumentError(`unknown argument: ${String(arg)}`);
     }
   }
+  if (args.includes(LAUNCHD_ARGUMENT) && args.includes(HOST_PIPE_ARGUMENT)) throw new DaemonArgumentError(`${LAUNCHD_ARGUMENT} and ${HOST_PIPE_ARGUMENT} do not go together`);
   return authProviderId === undefined ? {} : { authProviderId };
 }
 
-/** Whether the daemon runs under launchd; read before parsing, so a bad argument still exits the launchd way. */
-export function underLaunchd(args: readonly string[]): boolean {
-  return args.includes(LAUNCHD_ARGUMENT);
+/** What keeps the daemon; read before parsing, so a bad argument still exits that keeper's way. */
+export function keeperOf(args: readonly string[]): Keeper | undefined {
+  if (args.includes(LAUNCHD_ARGUMENT)) return "launchd";
+  return args.includes(HOST_PIPE_ARGUMENT) ? "host" : undefined;
 }
 
 export type StartFailureKind = "permanent" | "transient";
@@ -88,14 +97,14 @@ export interface DaemonExit {
   readonly line: string;
 }
 
-/** A failed start. Under launchd: permanent ⇒ 0 (not restarted), transient ⇒ 1 (restarted, throttled); otherwise 1. */
-export function startFailureExit(err: unknown, launchd: boolean): DaemonExit {
-  if (!launchd) return { status: 1, line: `${DAEMON_NAME}: failed to start: ${oneLine(err)}` };
+/** A failed start. With a keeper: permanent ⇒ 0 (not restarted), transient ⇒ 1 (restarted, throttled); otherwise 1. */
+export function startFailureExit(err: unknown, keeper: Keeper | undefined): DaemonExit {
+  if (keeper === undefined) return { status: 1, line: `${DAEMON_NAME}: failed to start: ${oneLine(err)}` };
   const reason = permanentReason(err);
   if (reason !== undefined) return { status: 0, line: `${DAEMON_NAME}: failed to start (not restarting: ${reason}): ${oneLine(err)}` };
   return {
     status: 1,
-    line: `${DAEMON_NAME}: failed to start (launchd restarts it at most once every ${THROTTLE_INTERVAL_SECONDS} s): ${oneLine(err)}`,
+    line: `${DAEMON_NAME}: failed to start (${keeper === "host" ? "the host may start it again" : `launchd restarts it at most once every ${THROTTLE_INTERVAL_SECONDS} s`}): ${oneLine(err)}`,
   };
 }
 
@@ -105,27 +114,28 @@ export function startFailureExit(err: unknown, launchd: boolean): DaemonExit {
  * exits non-zero too: unlike a requested SIGTERM stop, the owner asked for the kernel to come back,
  * and the next start reaps whatever the failed teardown left (`reapOrphans`).
  */
-export function restartExit(stopError?: unknown): DaemonExit {
-  if (stopError === undefined) return { status: RESTART_EXIT_STATUS, line: `${DAEMON_NAME}: stopped to switch the auth provider; launchd starts it again` };
+export function restartExit(stopError?: unknown, keeper: Keeper = "launchd"): DaemonExit {
+  const who = keeper === "host" ? "the host" : keeper;
+  if (stopError === undefined) return { status: RESTART_EXIT_STATUS, line: `${DAEMON_NAME}: stopped to switch the auth provider; ${who} starts it again` };
   return {
     status: RESTART_EXIT_STATUS,
-    line: `${DAEMON_NAME}: error while stopping to switch the auth provider (launchd starts it again; the next start reaps what was left): ${oneLine(stopError)}`,
+    line: `${DAEMON_NAME}: error while stopping to switch the auth provider (${who} starts it again; the next start reaps what was left): ${oneLine(stopError)}`,
   };
 }
 
-/** Stop the kernel once, then exit with `restartExit`'s answer: the D42 restart, as `daemon.ts` wires it under launchd. */
-export async function restartAfterStop(stop: () => Promise<void>, exit: (exit: DaemonExit) => void): Promise<void> {
+/** Stop the kernel once, then exit with `restartExit`'s answer: the D42 restart, as `daemon.ts` wires it with a keeper. */
+export async function restartAfterStop(stop: () => Promise<void>, exit: (exit: DaemonExit) => void, keeper: Keeper = "launchd"): Promise<void> {
   try {
     await stop();
   } catch (err) {
-    exit(restartExit(err));
+    exit(restartExit(err, keeper));
     return;
   }
-  exit(restartExit());
+  exit(restartExit(undefined, keeper));
 }
 
 /**
- * The kernel's start options from the daemon's arguments, with D42's restart wired: under launchd,
+ * The kernel's start options from the daemon's arguments, with D42's restart wired: with a keeper,
  * `onRestartRequested` stops the kernel (`stoppable()`, the started kernel) once and exits
  * `restartExit`'s answer, a second request being a no-op. Started by hand, nothing would restart it,
  * so no restart is wired and a switch applies at the next start. Here, not in daemon.ts, so the
@@ -137,18 +147,19 @@ export function daemonStartOptions(
   exit: (exit: DaemonExit) => void,
 ): { authProviderId?: string; onRestartRequested?: () => void } {
   const parsed = parseArgs(args);
-  if (!underLaunchd(args)) return parsed;
+  const keeper = keeperOf(args);
+  if (keeper === undefined) return parsed;
   let requested = false;
   const onRestartRequested = (): void => {
     if (requested) return;
     requested = true;
-    void restartAfterStop(() => stoppable().stop(), exit);
+    void restartAfterStop(() => stoppable().stop(), exit, keeper);
   };
   return { ...parsed, onRestartRequested };
 }
 
-/** A graceful stop on `signal` whose teardown threw: 1 by hand, 0 under launchd (a requested stop never restarts). */
-export function stopFailureExit(err: unknown, signal: string, launchd: boolean): DaemonExit {
-  if (!launchd) return { status: 1, line: `${DAEMON_NAME}: error while stopping on ${signal}: ${oneLine(err)}` };
+/** A graceful stop on `signal` whose teardown threw: 1 by hand, 0 with a keeper (a requested stop never restarts). */
+export function stopFailureExit(err: unknown, signal: string, keeper: Keeper | undefined): DaemonExit {
+  if (keeper === undefined) return { status: 1, line: `${DAEMON_NAME}: error while stopping on ${signal}: ${oneLine(err)}` };
   return { status: 0, line: `${DAEMON_NAME}: error while stopping on ${signal} (not restarting): ${oneLine(err)}` };
 }

@@ -1,6 +1,7 @@
 // `node --import daemon-preload.mjs <outDir>/daemon.js …`, for tests that run the built daemon as its own process.
 // First the Keychain program is refused here, so no test process can reach the owner's. Then, by `TEST_HOST`:
 //   mac       the Mac's host is in use on any system, so the daemon gets past the host check on Linux too
+//   own       the daemon gets its host itself, as shipped
 //   none:<p>  the daemon believes it runs on platform <p>, and picks its host itself
 // Plain JS: it runs without vitest (tsconfig has no allowJs). Nothing in kernel/src/ knows about it.
 import childProcess from "node:child_process";
@@ -23,4 +24,4 @@ if (mode === "mac") {
   useHost(macHost());
 } else if (mode.startsWith("none:")) {
   Object.defineProperty(process, "platform", { value: mode.slice("none:".length) });
-} else throw new Error("daemon-preload.mjs needs TEST_HOST");
+} else if (mode !== "own") throw new Error("daemon-preload.mjs needs TEST_HOST");
