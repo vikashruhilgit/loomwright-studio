@@ -1,5 +1,5 @@
 // Wright's voice (D221): which of this Mac's voices it speaks with, how fast, and a sample of both. It only
-// plays sound. Nothing here opens the microphone, and nothing is recorded or written to a sound file.
+// plays sound. In a talk the listening helper speaks (`talk.ts`), with the voice and speed chosen here. Nothing here opens the microphone, and nothing is recorded or written to a sound file.
 //
 // - The voices are the ones macOS's own `say` lists, English only, without its joke voices. `say` speaks in some
 //   other voice, and reports success, when it is given a name it doesn't have, so a name is used only if it is
@@ -114,6 +114,8 @@ export interface Voice {
   /** Speaks the sample; answers once it has ended. */
   play(): Promise<VoicePlayed>;
   stop(): void;
+  /** The voice and speed Wright speaks with now, for a talk. `null` when this Mac has no English voice. */
+  chosen(): Promise<{ readonly name: string; readonly wordsPerMinute: number } | null>;
 }
 
 export function createVoice(options: { readonly dir: () => string; readonly speaker: Speaker }): Voice {
@@ -187,6 +189,10 @@ export function createVoice(options: { readonly dir: () => string; readonly spea
       return spoken ? "played" : "failed";
     },
     stop,
+    async chosen() {
+      const { voice, wordsPerMinute } = settings(await read(), known.length > 0 ? known : await voices());
+      return voice === null ? null : { name: voice, wordsPerMinute };
+    },
   };
 }
 

@@ -760,7 +760,10 @@ describe("a reply being written (D216)", () => {
     const sent = pieces(a).length;
     writeLiveReply(store, 9, "wright", " Still looking.", false);
     await until(() => expect(held(a)).toBe("Let me look 🐳. Still looking."));
-    expect(pieces(a).slice(sent).every((f) => f.from !== 0)).toBe(true);
+    expect(pieces(a).slice(sent).every((f) => f.from !== 0 && f.whole === false)).toBe(true);
+    writeLiveReply(store, 9, "wright", "", false, true);
+    await until(() => expect(pieces(a).at(-1)).toMatchObject({ text: "", whole: true }));
+    expect(held(a)).toBe("Let me look 🐳. Still looking.");
     writeLiveReply(store, 9, "wright", "Three lanes.", true);
     await until(() => expect([held(a), held(b)]).toEqual(["Three lanes.", "Three lanes."]));
     endLiveReply(store, 9);

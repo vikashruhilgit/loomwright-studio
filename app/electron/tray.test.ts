@@ -555,7 +555,7 @@ describe("the feed", () => {
     await settle();
     expect(calls).toEqual([]);
     // A reply being written (many a second) is not a reason to read.
-    feeds[0]?.onFrame({ type: "reply_text", message_id: 9, agent: "wright", from: 0, text: "Three" });
+    feeds[0]?.onFrame({ type: "reply_text", message_id: 9, agent: "wright", from: 0, text: "Three", whole: false });
     await settle();
     expect(calls).toEqual([]);
 

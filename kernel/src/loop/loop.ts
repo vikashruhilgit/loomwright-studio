@@ -158,6 +158,17 @@ export class EventLoop {
     this.#cancel = this.#schedule(() => this.#loop(generation), 0);
   }
 
+  /**
+   * Something the owner is waiting for was queued: tick now, not at the next tick. Nothing while a tick runs (it takes a
+   * row queued before it ends, and the next one comes `tickMs` after), or while the loop is stopped.
+   */
+  nudge(): void {
+    if (!this.#started || this.#cancel === undefined) return;
+    this.#cancel();
+    const generation = this.#generation;
+    this.#cancel = this.#schedule(() => this.#loop(generation), 0);
+  }
+
   /** Cancel the next tick and wait for a running one to finish its current event. Idempotent. */
   async stop(): Promise<void> {
     this.#started = false;

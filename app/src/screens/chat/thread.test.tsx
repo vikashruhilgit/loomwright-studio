@@ -1566,7 +1566,7 @@ describe("the charter card's Ask or change: Go to the reply, then Wright answere
 });
 
 describe("an answer as it is written (D216)", () => {
-  const piece = (from: number, text: string) => ({ type: "reply_text", message_id: 1, agent: "wright", from, text }) as const;
+  const piece = (from: number, text: string) => ({ type: "reply_text", message_id: 1, agent: "wright", from, text, whole: false }) as const;
 
   it("grows in Wright's bubble under the message, then the finished reply takes its place", async () => {
     const row = message(1, { status: "running", text: "How many lanes?" });

@@ -15,6 +15,8 @@ export interface LiveReply {
   /** Moves when the text starts again (after a tool call, or a retried call): what a window was sent before is dropped. */
   readonly block: number;
   readonly text: string;
+  /** This block is finished: its last words are a whole sentence. A new block may still follow a tool call. */
+  readonly whole: boolean;
 }
 
 interface Hub {
@@ -33,17 +35,19 @@ function hubOf(store: Store): Hub {
   return hub;
 }
 
-/** Add `text` to message `messageId`'s reply; `fresh` starts it again with `text`. */
-export function writeLiveReply(store: Store, messageId: number, agent: string, text: string, fresh: boolean): void {
+/** Add `text` to message `messageId`'s reply; `fresh` starts it again with `text`, `whole` says the block is finished. */
+export function writeLiveReply(store: Store, messageId: number, agent: string, text: string, fresh: boolean, whole = false): void {
   const hub = hubOf(store);
   const before = hub.replies.get(messageId);
+  if (before === undefined && whole) return;
   const start = fresh || before === undefined;
-  if (!start && before.text.length >= LIVE_REPLY_MAX_CHARS) return;
+  if (!start && !whole && before.text.length >= LIVE_REPLY_MAX_CHARS) return;
   hub.replies.set(messageId, {
     messageId,
     agent,
     block: start ? (before?.block ?? 0) + 1 : before.block,
     text: `${start ? "" : before.text}${text}`.slice(0, LIVE_REPLY_MAX_CHARS),
+    whole,
   });
   hub.listener?.();
 }

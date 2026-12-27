@@ -1,6 +1,6 @@
 # Wright hears you: what was checked
 
-The part of [talking to Wright](../voice-mode/README.md) where Studio listens ([D216](../../../decisions/D216.md), [D221](../../../decisions/D221.md), [D229](../../../decisions/D229.md)). Start talk, or ⌘J, opens the microphone; what the owner says goes to Wright as a message; Wright answers in writing. End talk closes the microphone.
+The part of [talking to Wright](../voice-mode/README.md) where Studio listens ([D216](../../../decisions/D216.md), [D221](../../../decisions/D221.md), [D229](../../../decisions/D229.md)). Start talk, or ⌘J, opens the microphone; what the owner says goes to Wright as a message; Wright answers in writing. End talk closes the microphone. Since then Wright [answers aloud](../wright-answers-aloud/README.md).
 
 | Checked, with stand-ins for the microphone, macOS and the kernel | How |
 |---|---|

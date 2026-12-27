@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MicrophoneState, TalkEvent } from "../src/api/contract";
-import { LONGEST_MS, READY_LIMIT_MS, createTalk, helperDir, macEars, parseLine } from "./talk";
+import { LONGEST_MS, READY_LIMIT_MS, createTalk, helperDir, macEars, parseLine, parseSpeak } from "./talk";
 import type { Ears } from "./talk";
 
 let dir = "";
@@ -17,6 +17,8 @@ afterEach(() => {
 
 function setup(state: MicrophoneState = "allowed", problem: "older" | "missing" | null = null) {
   const told: TalkEvent[] = [];
+  const tells: unknown[] = [];
+  const chosen: { voice: { name: string; wordsPerMinute: number } | null } = { voice: { name: "Tessa", wordsPerMinute: 225 } };
   const mic = { open: 0, opened: 0, state };
   let on: Parameters<Ears["open"]>[0] | undefined;
   const ears: Ears = {
@@ -25,12 +27,12 @@ function setup(state: MicrophoneState = "allowed", problem: "older" | "missing" 
       on = given;
       mic.open += 1;
       mic.opened += 1;
-      return { close: () => void (mic.open -= 1) };
+      return { close: () => void (mic.open -= 1), tell: (line) => void tells.push(JSON.parse(line)) };
     },
   };
   const microphone = vi.fn(async () => mic.state);
-  const talk = createTalk({ ears, microphone, tell: (e) => void told.push(e) });
-  return { talk, told, mic, microphone, line: (o: unknown) => on?.line(JSON.stringify(o)), gone: () => on?.gone() };
+  const talk = createTalk({ ears, microphone, voice: async () => chosen.voice, tell: (e) => void told.push(e) });
+  return { talk, told, tells, chosen, mic, microphone, line: (o: unknown) => on?.line(JSON.stringify(o)), gone: () => on?.gone() };
 }
 
 describe("starting", () => {
@@ -110,10 +112,68 @@ describe("ending", () => {
   });
 });
 
+describe("speaking", () => {
+  const settle = (): Promise<void> => new Promise((r) => setTimeout(r, 0));
+
+  it("gives the voice first, and again as each answer begins; a hush waits for nothing", async () => {
+    const t = setup();
+    t.talk.speak({ t: "say", n: 1, i: 0, text: "Before the talk." });
+    await t.talk.start();
+    await settle();
+    t.talk.speak({ t: "say", n: 1, i: 0, text: "Two lanes." });
+    t.talk.speak({ t: "say", n: 1, i: 1, text: "One waits." });
+    await settle();
+    t.chosen.voice = { name: "Rishi", wordsPerMinute: 250 };
+    t.talk.speak({ t: "say", n: 2, i: 0, text: "Half." });
+    t.talk.speak({ t: "hush", n: 1 });
+    await settle();
+    expect(t.tells).toEqual([
+      { t: "voice", name: "Tessa", speed: 225 },
+      { t: "voice", name: "Tessa", speed: 225 },
+      { t: "say", n: 1, i: 0, text: "Two lanes." },
+      { t: "say", n: 1, i: 1, text: "One waits." },
+      { t: "hush", n: 1 },
+      { t: "voice", name: "Rishi", speed: 250 },
+      { t: "say", n: 2, i: 0, text: "Half." },
+    ]);
+  });
+
+  it("the end of a talk leaves nothing to be said", async () => {
+    const t = setup();
+    await t.talk.start();
+    await settle();
+    t.tells.length = 0;
+    t.talk.speak({ t: "say", n: 1, i: 0, text: "Two lanes." });
+    t.talk.stop("locked");
+    t.talk.speak({ t: "say", n: 1, i: 1, text: "One waits." });
+    await settle();
+    expect([t.tells, t.talk.on()]).toEqual([[], false]);
+  });
+
+  it("a Mac with no English voice says so", async () => {
+    const t = setup();
+    t.chosen.voice = null;
+    await t.talk.start();
+    t.talk.speak({ t: "say", n: 1, i: 0, text: "Two lanes." });
+    await settle();
+    expect(t.told).toEqual([{ t: "voice", s: "failed", n: 1 }]);
+  });
+
+  it("takes only the three things it can do", () => {
+    expect(parseSpeak({ t: "say", n: 1, i: 0, text: "Hi.", file: "/x" })).toEqual({ t: "say", n: 1, i: 0, text: "Hi." });
+    expect(parseSpeak({ t: "hush", n: 1 })).toEqual({ t: "hush", n: 1 });
+    for (const bad of [null, "say", { t: "say", n: 1, i: 0 }, { t: "say", n: 1, i: 0, text: " " }, { t: "say", n: 1, i: 0, text: "x".repeat(20_001) }, { t: "hush", n: -1 }, { t: "voice", n: 1, name: "Tessa" }, { t: "end", n: 1.5 }]) {
+      expect(parseSpeak(bad)).toBeNull();
+    }
+  });
+});
+
 it("passes on only lines it knows", () => {
   expect(parseLine('{"t":"live","text":"what is"}')).toEqual({ t: "live", text: "what is" });
   expect(parseLine('{"t":"level","n":3,"sound":"AAAA"}')).toEqual({ t: "level", n: 3 });
-  for (const line of ["", "null", "[]", "not json", '{"t":"level","n":9}', '{"t":"turn"}', '{"t":"ended","why":"stopped"}', JSON.stringify({ t: "turn", text: "x".repeat(20_001) })]) {
+  expect(parseLine('{"t":"voice","s":"on","n":2,"i":0,"x":1}')).toEqual({ t: "voice", s: "on", n: 2, i: 0 });
+  expect(parseLine('{"t":"voice","s":"cut","n":2}')).toEqual({ t: "voice", s: "cut", n: 2 });
+  for (const line of ['{"t":"voice","s":"on","n":2}', '{"t":"voice","s":"loud","n":2}', "", "null", "[]", "not json", '{"t":"level","n":9}', '{"t":"turn"}', '{"t":"ended","why":"stopped"}', JSON.stringify({ t: "turn", text: "x".repeat(20_001) })]) {
     expect(parseLine(line)).toBeNull();
   }
 });

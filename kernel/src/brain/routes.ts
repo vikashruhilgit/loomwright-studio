@@ -183,6 +183,7 @@ async function ask(req: ContributedRouteRequest): Promise<ContributedRouteRespon
     }
     return { messageId: row.id, queueId: queued.id };
   });
+  req.nudge?.();
   return { status: 202, body: { message_id: messageId, queue_id: queueId } };
 }
 

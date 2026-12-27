@@ -31,6 +31,8 @@ export const CHANNELS = Object.freeze({
   talkStart: "studio:talk:start",
   /** Renderer -> main: end the talk and close the microphone. Carries no argument. */
   talkStop: "studio:talk:stop",
+  /** Renderer -> main: a sentence of Wright's answer for the voice, or its end; the main process validates it. */
+  talkSpeak: "studio:talk:speak",
   /** Renderer -> main: open the main process's own resolved data dir in Finder. Carries no argument. */
   revealDataDir: "studio:reveal-data-dir",
   /** Renderer -> main: reveal the kernel service's own log in Finder. Carries no argument. */

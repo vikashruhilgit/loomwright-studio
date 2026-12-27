@@ -1,6 +1,7 @@
 // A talk with Wright (D216, D221): opens the microphone when the owner presses Start talk, and closes it when the talk
 // ends. The listening helper (`listener/`) holds the microphone and turns sound into words on this Mac; this file starts
-// it, passes its words to the window, and kills it.
+// it, passes its words to the window, and kills it. The same helper speaks Wright's answers: sentences come from the window and go
+// to its input, so killing it silences the voice too.
 //
 // - The microphone is open only while the helper runs, and the helper runs only during a talk. It is killed (SIGKILL,
 //   nothing to wait for) on End talk, the window closing, reloading or crashing, quitting, sleep, a locked screen, the longest time
@@ -10,26 +11,34 @@
 // - It never asks macOS. Start answers the permission's state, and the window shows what to do.
 //
 // Test seam, the same as `microphone.ts`: under `STUDIO_APP_FAKE_OS=1`, in an unpackaged run only, there is no helper and no
-// microphone. `talk-fake.jsonl` holds the lines it would say, read as they are added; `talk-calls.json` records each start and stop.
+// microphone. `talk-fake.jsonl` holds the lines it would say, read as they are added; `talk-calls.json` records each start and stop, and
+// `talk-spoken.jsonl` what it was told to say.
 import { spawn } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { MicrophoneState, TalkEnd, TalkEvent, TalkStart } from "../src/api/contract";
+import type { MicrophoneState, TalkEnd, TalkEvent, TalkSpeak, TalkStart } from "../src/api/contract";
 
 export const TALK_FAKE_FILENAME = "talk-fake.jsonl";
 export const TALK_CALLS_FILENAME = "talk-calls.json";
+export const TALK_SPOKEN_FILENAME = "talk-spoken.jsonl";
 /** The longest talk (D216). */
 export const LONGEST_MS = 30 * 60_000;
 /** Loading the model and trying every way to open the sound takes under 12 s. */
 export const READY_LIMIT_MS = 20_000;
 const LINE_LIMIT = 20_000;
 
-/** The part that hears. */
+/** One talk's helper. `tell` writes a line to it; `close` ends it, its ears and its voice, at once. */
+interface Helper {
+  readonly close: () => void;
+  readonly tell: (line: string) => void;
+}
+
+/** The part that hears, and speaks. */
 export interface Ears {
   /** Why this Mac or this build can't listen at all. */
   problem(): "older" | "missing" | null;
   /** Starts listening. `close` ends it at once, and nothing is heard after it. */
-  open(on: { readonly line: (line: string) => void; readonly gone: () => void }): { readonly close: () => void };
+  open(on: { readonly line: (line: string) => void; readonly gone: () => void }): Helper;
 }
 
 export function helperDir(isPackaged: boolean, resources: string, appPath: string): string {
@@ -44,7 +53,7 @@ export function macEars(mac: { readonly platform: NodeJS.Platform; readonly arch
       return existsSync(helper) ? null : "missing";
     },
     open(on) {
-      // Its input stays open and unused: it closes with this process, and the helper ends when it does.
+      // Its input takes what Wright says. It closes with this process, and the helper ends when it does.
       const child = spawn(helper, ["listen", join(mac.dir, "smart-turn-v3.2.onnx")], { stdio: ["pipe", "pipe", "ignore"], env: {} });
       let open = true;
       const gone = (): void => {
@@ -66,6 +75,7 @@ export function macEars(mac: { readonly platform: NodeJS.Platform; readonly arch
           open = false;
           child.kill("SIGKILL");
         },
+        tell: (line) => void (open && child.stdin.write(`${line}\n`)),
       };
     },
   };
@@ -101,12 +111,24 @@ export function fakeEars(dir: () => string): Ears {
           clearInterval(timer);
           record("close");
         },
+        tell: (line) => appendFileSync(join(dir(), TALK_SPOKEN_FILENAME), `${line}\n`),
       };
     },
   };
 }
 
 const FAILURES: ReadonlySet<string> = new Set(["files", "permission", "sound"]);
+
+const isCount = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+
+/** What the window asked the voice for, or `null` for anything else. */
+export function parseSpeak(part: unknown): TalkSpeak | null {
+  if (typeof part !== "object" || part === null) return null;
+  const { t, n, i, text } = part as Record<string, unknown>;
+  if (!isCount(n)) return null;
+  if (t === "end" || t === "hush") return { t, n };
+  return t === "say" && isCount(i) && typeof text === "string" && text.trim() !== "" && text.length <= LINE_LIMIT ? { t, n, i, text } : null;
+}
 
 /** One of the helper's lines, or `null` for anything it doesn't say. */
 export function parseLine(line: string): TalkEvent | null {
@@ -121,6 +143,10 @@ export function parseLine(line: string): TalkEvent | null {
   if (o.t === "ready" || o.t === "thinking" || o.t === "noise") return { t: o.t };
   if (o.t === "level" && typeof o.n === "number" && Number.isInteger(o.n) && o.n >= 0 && o.n <= 5) return { t: "level", n: o.n };
   if ((o.t === "live" || o.t === "turn") && typeof o.text === "string" && o.text.length <= LINE_LIMIT) return { t: o.t, text: o.text };
+  if (o.t === "voice" && isCount(o.n)) {
+    if (o.s === "on" && isCount(o.i)) return { t: "voice", s: "on", n: o.n, i: o.i };
+    if (o.s === "done" || o.s === "cut" || o.s === "failed") return { t: "voice", s: o.s, n: o.n };
+  }
   if (o.t === "failed") return { t: "ended", why: typeof o.why === "string" && FAILURES.has(o.why) ? (o.why as TalkEnd) : "broken" };
   return null;
 }
@@ -129,10 +155,14 @@ export interface Talk {
   start(): Promise<TalkStart>;
   /** Closes the microphone before it returns. Does nothing when no talk is on. */
   stop(why: TalkEnd): void;
+  /** A sentence for Wright's voice, or its end (`TalkSpeak`, untrusted). Does nothing when no talk is on. */
+  speak(part: unknown): void;
+  /** Whether the microphone is open, or about to be. */
+  on(): boolean;
 }
 
-export function createTalk(parts: { readonly ears: Ears; readonly microphone: () => Promise<MicrophoneState>; readonly tell: (event: TalkEvent) => void }): Talk {
-  let now: { readonly close: () => void } | undefined;
+export function createTalk(parts: { readonly ears: Ears; readonly microphone: () => Promise<MicrophoneState>; readonly voice: () => Promise<{ readonly name: string; readonly wordsPerMinute: number } | null>; readonly tell: (event: TalkEvent) => void }): Talk {
+  let now: { readonly close: () => void; readonly speak: (part: TalkSpeak) => void } | undefined;
   /** Bumped by every stop, so a Start still reading the permission doesn't open the microphone after it. */
   let stops = 0;
 
@@ -148,6 +178,11 @@ export function createTalk(parts: { readonly ears: Ears; readonly microphone: ()
 
   return {
     stop,
+    on: () => now !== undefined,
+    speak(part) {
+      const checked = parseSpeak(part);
+      if (checked !== null) now?.speak(checked);
+    },
     async start() {
       if (now !== undefined) return "started";
       const problem = parts.ears.problem();
@@ -161,13 +196,29 @@ export function createTalk(parts: { readonly ears: Ears; readonly microphone: ()
       const longest = setTimeout(() => stop("longest"), LONGEST_MS);
       const ready = setTimeout(() => stop("sound"), READY_LIMIT_MS);
       let ended = false;
-      let ears: { readonly close: () => void } | undefined;
+      let ears: Helper | undefined;
+      // The voice is read as each answer begins, so a change in Settings counts from the next one. In order, except `hush`.
+      let spoken = Promise.resolve();
+      let answer = -1;
+      const readVoice = async (n?: number): Promise<void> => {
+        const chosen = await parts.voice().catch(() => null);
+        if (ended) return;
+        if (chosen !== null) ears?.tell(JSON.stringify({ t: "voice", name: chosen.name, speed: chosen.wordsPerMinute }));
+        else if (n !== undefined) parts.tell({ t: "voice", s: "failed", n });
+      };
       const talk = {
         close() {
           ended = true;
           clearTimeout(longest);
           clearTimeout(ready);
           ears?.close();
+        },
+        speak(part: TalkSpeak) {
+          if (part.t === "hush") return ears?.tell(JSON.stringify(part));
+          spoken = spoken.then(async () => {
+            if (part.n !== answer) await readVoice((answer = part.n));
+            if (!ended) ears?.tell(JSON.stringify(part));
+          });
         },
       };
       now = talk;
@@ -185,6 +236,8 @@ export function createTalk(parts: { readonly ears: Ears; readonly microphone: ()
       });
       // It can fail inside `open`, before there was anything to close.
       if (ended) ears.close();
+      // Loading a voice takes a moment, so it is done before there is anything to say.
+      else spoken = readVoice();
       return "started";
     },
   };

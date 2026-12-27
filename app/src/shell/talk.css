@@ -240,6 +240,16 @@
   .wright-figure[data-pose="work"] .wright-figure-body {
     animation: wright-lean 1200ms ease 1;
   }
+  .wright-figure-mouth {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: wright-say 400ms ease 3 alternate;
+  }
+}
+@keyframes wright-say {
+  to {
+    transform: scaleY(0.4);
+  }
 }
 @keyframes wright-tilt {
   50% {

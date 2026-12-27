@@ -4,7 +4,7 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App";
-import type { MicrophoneState, StudioBridge, TalkEvent, TalkStart } from "../api/contract";
+import type { MicrophoneState, StudioBridge, TalkEvent, TalkSpeak, TalkStart } from "../api/contract";
 import { createCommandRegistry } from "../commands/registry";
 import { fakeBridge, ok } from "../store/fake-bridge";
 import { TALK_LINES, talkOf } from "./TalkView";
@@ -20,6 +20,7 @@ afterEach(() => {
 async function show(answers: TalkStart[] = ["started"], asked: MicrophoneState = "allowed") {
   const fake = fakeBridge();
   const seen: string[] = [];
+  const spoken: TalkSpeak[] = [];
   let hear: (event: TalkEvent) => void = () => undefined;
   fake.route("POST /ask", () => (seen.push("ask"), ok({ message_id: 1, queue_id: 1 })));
   let row: unknown = { id: 1, status: "running", session_id: 9, reply_text: null };
@@ -27,7 +28,7 @@ async function show(answers: TalkStart[] = ["started"], asked: MicrophoneState =
   const api: StudioBridge = {
     ...fake.bridge,
     microphone: { get: async () => "ask", ask: async () => (seen.push("macOS"), asked), openSettings: async () => (seen.push("system"), false) },
-    talk: { start: async () => (seen.push("open"), answers.shift() ?? "started"), stop: async () => void seen.push("close"), onEvent: (l) => ((hear = l), () => undefined) },
+    talk: { start: async () => (seen.push("open"), answers.shift() ?? "started"), stop: async () => void seen.push("close"), speak: async (part) => void spoken.push(part), onEvent: (l) => ((hear = l), () => undefined) },
   };
   render(<App api={api} registry={createCommandRegistry()} />);
   const settle = (): Promise<void> => act(async () => void (await new Promise((r) => setTimeout(r, 0))));
@@ -36,6 +37,7 @@ async function show(answers: TalkStart[] = ["started"], asked: MicrophoneState =
     api,
     fake,
     seen,
+    spoken,
     settle,
     replied: (text: string) => (row = { id: 1, status: "replied", session_id: 9, reply_text: text }),
     hear: async (event: TalkEvent) => (act(() => hear(event)), settle()),
@@ -86,6 +88,26 @@ describe("a talk", () => {
     t.replied("Lane 35 is newer.");
     await vi.waitFor(() => expect(strip()?.textContent).toContain("Lane 35 is newer."), { timeout: 3_000 });
     expect(strip()?.textContent).toContain("Wright answered in Chat");
+  });
+
+  it("shows the sentence being said, that it was cut off, and a voice that failed; the answer stays", async () => {
+    const t = await show();
+    await t.press("Start talk");
+    await t.hear({ t: "ready" });
+    await t.hear({ t: "turn", text: "What is running?" });
+    act(() => t.fake.emit({ type: "reply_text", message_id: 1, agent: "wright", from: 0, text: "Two lanes are running. One waits for you. ", whole: false }));
+    expect(strip()?.textContent).toMatch(/Answering.*Two lanes are running\. One waits for you\./);
+    expect(t.spoken.map((s) => (s.t === "say" ? s.text : s.t))).toEqual(["hush", "Two lanes are running.", "One waits for you."]);
+    await t.hear({ t: "voice", s: "on", n: 1, i: 1 });
+    expect(within(strip() as HTMLElement).getByRole("status").textContent).toBe("Speaking");
+    expect(strip()?.querySelector(".talk-words")?.textContent).toBe("One waits for you. ");
+    expect(strip()?.querySelector(".wright-figure")?.getAttribute("data-pose")).toBe("speak");
+    await t.hear({ t: "voice", s: "cut", n: 1 });
+    expect(strip()?.textContent).toMatch(/Answering.*The rest is in Chat.*Two lanes are running/);
+    t.replied("Two lanes are running. One waits for you.");
+    await vi.waitFor(() => expect(strip()?.textContent).toContain("You spoke, so Wright stopped. The rest is in Chat"), { timeout: 3_000 });
+    await t.hear({ t: "voice", s: "failed", n: 1 });
+    expect(strip()?.textContent).toMatch(/This Mac's voice didn't work\. The answer is in Chat.*Two lanes are running/);
   });
 
   it("the sound redraws the bars alone, and nothing is announced but the state", async () => {

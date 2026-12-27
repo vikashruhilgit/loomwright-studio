@@ -1474,6 +1474,8 @@ export interface ReplyTextFrame {
   readonly agent: string;
   readonly from: number;
   readonly text: string;
+  /** This block of text is finished. The session ends a moment later, or goes on after a tool call. */
+  readonly whole: boolean;
 }
 
 /** The client's first (and only) frame: every event with id > `after` (0 for all), oldest first, then each new one. */
@@ -5382,13 +5384,29 @@ export type TalkEvent =
   | { readonly t: "ready" | "thinking" | "noise" }
   | { readonly t: "level"; readonly n: number }
   | { readonly t: "live" | "turn"; readonly text: string }
+  | TalkVoice
   | { readonly t: "ended"; readonly why: TalkEnd };
+
+/**
+ * How Wright's voice is getting on with answer `n`: `on` as sentence `i` begins, `done` when all of it was said, `cut` when
+ * it was ended first (the owner spoke, or `hush`), `failed` when this Mac couldn't make the sound.
+ */
+export type TalkVoice =
+  | { readonly t: "voice"; readonly s: "on"; readonly n: number; readonly i: number }
+  | { readonly t: "voice"; readonly s: "done" | "cut" | "failed"; readonly n: number };
+
+/** What the window gives the voice: sentence `i` of answer `n`, that no more of `n` is coming, or to end `n` and all before it at once. */
+export type TalkSpeak =
+  | { readonly t: "say"; readonly n: number; readonly i: number; readonly text: string }
+  | { readonly t: "end" | "hush"; readonly n: number };
 
 export interface TalkBridge {
   /** Opens the microphone. Only the owner's press calls it. */
   start(): Promise<TalkStart>;
-  /** Closes the microphone at once. */
+  /** Closes the microphone, and ends Wright's voice, at once. */
   stop(): Promise<void>;
+  /** Wright's voice, only during a talk. Outside one it does nothing. */
+  speak(part: TalkSpeak): Promise<void>;
   onEvent(listener: (event: TalkEvent) => void): () => void;
 }
 
