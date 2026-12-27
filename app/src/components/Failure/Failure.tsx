@@ -34,8 +34,9 @@ export function FailureInfo({ report }: { readonly report: FailureReport }) {
           }}
         >
           <dl>
-            {reportLines(report).map(([label, value]) => (
-              <div key={label}>
+            {reportLines(report).map(([label, value], i) => (
+              // By place: a label can come twice, and the lines never move.
+              <div key={i}>
                 <dt>{label}</dt>
                 <dd>{value}</dd>
               </div>

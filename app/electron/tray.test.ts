@@ -399,6 +399,19 @@ describe("a tray action that fails (D240)", () => {
     expect(recorded({ request })).toEqual([{ method: "POST", path: "/app/failures", body: expect.objectContaining({ action: "The kill switch", happened: "unknown", code: "timeout" }) }]);
   });
 
+  it("a kill switch that is on but left something running is said in a box, and kept (D240)", async () => {
+    const boxes: Record<string, unknown>[] = [];
+    electron.dialog.showMessageBox = vi.fn(async (options: Record<string, unknown>) => (boxes.push(options), { response: boxes.length === 1 ? 1 : 0 }));
+    const body = { engaged: true, sessions: [], lanes: [{ parent_run_id: "automate-1", lanes: [], error: "the lane table cannot be read" }] };
+    const { kernel } = fakeKernel({}, { override: (method, path) => (method === "POST" && path === "/stop-all" ? { ok: true, status: 200, body } : undefined) });
+    const request = vi.spyOn(kernel, "request");
+    await start(kernel);
+    await seam().click("kill-switch");
+    await vi.waitFor(() => expect(boxes).toHaveLength(2));
+    expect(boxes[1]).toMatchObject({ message: "The kill switch is on, but something may still be running.", detail: "Studio couldn't confirm that the lanes of run automate-1 stopped. Look at Sessions and Lanes." });
+    expect(recorded({ request })).toEqual([{ method: "POST", path: "/app/failures", body: expect.objectContaining({ code: "not_all_stopped" }) }]);
+  });
+
   it("an action that goes through opens no box", async () => {
     const { kernel } = fakeKernel();
     await start(kernel);

@@ -37,6 +37,9 @@ import { Button } from "../../components/Button/Button";
 import { useHomeDir } from "../../shell/useHomeDir";
 import { useLiveStore } from "../../store/react";
 import { failureDetail } from "../schedules/model";
+import { FailureLine } from "../../components/Failure/Failure";
+import type { Failure } from "../../components/Failure/failure-model";
+import { menubarActions } from "../menubar/MenubarHost";
 import { useFeedRefetch } from "../schedules/useSchedule";
 import { AiProvidersPane } from "./AiProviders";
 import { KernelSection } from "./AuthSection";
@@ -61,6 +64,7 @@ import { TalkNotYet, TalkSection } from "./TalkSection";
 import { ThreadsSection } from "./ThreadsSection";
 import { WrightAccessSection } from "./WrightAccessSection";
 import { MISSING_TOOLS_HEADING, WRIGHT_SETTINGS_FILE, type WrightToolsView, missingToolWords, toolPolicyStatusText, wrightToolsSummary } from "./tool-policy";
+import { prefFailureToast } from "./prefs-failure";
 import { useSettingsRead, usePreferences } from "./useSettings";
 import { WorkspacesSection } from "./WorkspacesSection";
 import "./settings.css";
@@ -112,6 +116,23 @@ export interface SettingsScreenProps {
   readonly registry?: CommandRegistry;
 }
 
+/** A change of this row that didn't stick. */
+function NotSaved({ failure }: { readonly failure: Failure | undefined }) {
+  return failure === undefined ? null : (
+    <FailureLine report={failure.report}>
+      <span className="settings-cap" data-tone="danger" role="alert" data-testid={IDS.notSaved}>
+        {failure.text}
+      </span>
+    </FailureLine>
+  );
+}
+
+/** A change made from the palette, where the row may not be in sight. */
+async function said(change: Promise<Failure | undefined>): Promise<void> {
+  const failure = await change;
+  if (failure !== undefined) menubarActions.toast(prefFailureToast(failure));
+}
+
 export function SettingsScreen({ api, registry = commandRegistry }: SettingsScreenProps) {
   const { connection, eventLog } = useLiveStore(api);
   const { read, refetch } = useSettingsRead(api);
@@ -155,10 +176,10 @@ export function SettingsScreen({ api, registry = commandRegistry }: SettingsScre
         settingsCommands(
           () => ({ offline: state.current.offline, prefsReady: state.current.prefsReady }),
           () => ({
-            setTheme: (theme) => state.current.change("theme", { theme }),
+            setTheme: (theme) => said(state.current.change("theme", { theme })),
             reveal: () => state.current.reveal(),
-            toggleLogin: () => state.current.change("login", { launchAtLogin: state.current.prefs?.launchAtLogin.enabled !== true }),
-            toggleNotifications: () => state.current.change("notifications", { notifications: state.current.prefs?.notifications !== true }),
+            toggleLogin: () => said(state.current.change("login", { launchAtLogin: state.current.prefs?.launchAtLogin.enabled !== true })),
+            toggleNotifications: () => said(state.current.change("notifications", { notifications: state.current.prefs?.notifications !== true })),
           }),
           { launchAtLogin: loginOn, notifications: notificationsOn },
         ),
@@ -267,9 +288,12 @@ export function SettingsScreen({ api, registry = commandRegistry }: SettingsScre
             <li>
               <span className="settings-ttext">
                 <b>Launch at login</b>
-                <span className="settings-cap" data-tone={note === undefined ? undefined : "attention"} data-testid={IDS.loginNote}>
-                  {note ?? LOGIN_DESCRIPTION}
-                </span>
+                <FailureLine report={preferences.loginRefused ? preferences.failures.login?.report : undefined}>
+                  <span className="settings-cap" data-tone={note === undefined ? undefined : "attention"} data-testid={IDS.loginNote}>
+                    {note ?? LOGIN_DESCRIPTION}
+                  </span>
+                </FailureLine>
+                {preferences.loginRefused ? null : <NotSaved failure={preferences.failures.login} />}
               </span>
               <Switch
                 checked={login?.enabled === true}
@@ -284,6 +308,7 @@ export function SettingsScreen({ api, registry = commandRegistry }: SettingsScre
               <span className="settings-ttext">
                 <b>Notifications</b>
                 <span className="settings-cap">{NOTIFICATIONS_DESCRIPTION}</span>
+                <NotSaved failure={preferences.failures.notifications} />
               </span>
               <Switch
                 checked={prefs?.notifications === true}
@@ -298,6 +323,7 @@ export function SettingsScreen({ api, registry = commandRegistry }: SettingsScre
               <span className="settings-ttext">
                 <b id="settings-theme-label">Theme</b>
                 <span className="settings-cap">{themeDescription(prefs?.theme)}</span>
+                <NotSaved failure={preferences.failures.theme} />
               </span>
               <span className="settings-chips" role="group" aria-labelledby="settings-theme-label" data-testid={IDS.themeGroup}>
                 {THEMES.map(({ theme, label, testId }) => (

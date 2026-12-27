@@ -15,6 +15,7 @@ import { Glyph } from "../components/Glyph";
 import { actionEnabled, menubarActions } from "../screens/menubar/MenubarHost";
 import { daySeries, newestUsageEventId, unusualBadge, utilizationPercent } from "../screens/budget/model";
 import { isStale, splitAccounts } from "../screens/budget/cap";
+import { prefFailureToast } from "../screens/settings/prefs-failure";
 import { usePreferences } from "../screens/settings/useSettings";
 import { useFeedRefetch, useUsageRead } from "../screens/budget/useUsage";
 import { useLiveStore, useResource } from "../store/react";
@@ -184,7 +185,9 @@ export function Dock({ api, onGo }: DockProps) {
     if (preferences.prefs === undefined) return;
     const index = THEME_ORDER.indexOf(preferences.prefs.theme);
     const next = THEME_ORDER[(index < 0 ? 0 : index + 1) % THEME_ORDER.length] ?? "system";
-    void preferences.change("theme", { theme: next });
+    void preferences.change("theme", { theme: next }).then((failure) => {
+      if (failure !== undefined) menubarActions.toast(prefFailureToast(failure));
+    });
   };
 
   return (

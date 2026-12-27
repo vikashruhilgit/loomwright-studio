@@ -158,6 +158,8 @@ export function createPreferences(options: PreferencesOptions): Preferences {
   const dir = (): string => prefsDirFor(options.env, options.isPackaged, () => app.getPath("userData"));
   let stored: StoredPreferences = DEFAULT_PREFERENCES;
   let loaded: Promise<void> | undefined;
+  /** The file does not hold `stored`: the last write failed, so the same choice made again is written again. */
+  let unsaved = false;
   // Every change runs after the one before it, so two quick changes never interleave their file writes.
   let tail: Promise<unknown> = Promise.resolve();
   const serially = <T>(work: () => Promise<T>): Promise<T> => {
@@ -180,13 +182,17 @@ export function createPreferences(options: PreferencesOptions): Preferences {
     return loaded;
   };
 
-  const persist = async (next: StoredPreferences): Promise<void> => {
+  /** Answers why it could not be written, as the system's code; `undefined` once it is. */
+  const persist = async (next: StoredPreferences): Promise<string | undefined> => {
     try {
       await mkdir(dir(), { recursive: true });
       await writeAtomically(join(dir(), PREFS_FILENAME), `${JSON.stringify(next)}\n`);
-    } catch {
+      return undefined;
+    } catch (err) {
       // Reasons only: no path, no content. The change holds for this run and is retried by the next one.
       console.warn("loomwright-studio: could not save preferences");
+      const code = (err as { readonly code?: unknown } | null)?.code;
+      return typeof code === "string" && /^[A-Z][A-Z0-9_]{1,30}$/.test(code) ? code : "unknown";
     }
   };
 
@@ -251,13 +257,16 @@ export function createPreferences(options: PreferencesOptions): Preferences {
         if (valid === undefined) return snapshot();
         if (valid.launchAtLogin !== undefined) await setLoginItem(valid.launchAtLogin);
         const next: StoredPreferences = { notifications: valid.notifications ?? stored.notifications, theme: valid.theme ?? stored.theme };
-        if (next.notifications !== stored.notifications || next.theme !== stored.theme) {
+        let why: string | undefined;
+        const chosen = valid.notifications !== undefined || valid.theme !== undefined;
+        if (next.notifications !== stored.notifications || next.theme !== stored.theme || (unsaved && chosen)) {
           // The theme first: it takes effect at once, before the file is written.
           nativeTheme.themeSource = next.theme;
           stored = next;
-          await persist(next);
+          why = await persist(next);
+          unsaved = why !== undefined;
         }
-        return snapshot();
+        return { ...(await snapshot()), ...(why === undefined ? {} : { unsaved: why }) };
       });
     },
     revealDataDir() {

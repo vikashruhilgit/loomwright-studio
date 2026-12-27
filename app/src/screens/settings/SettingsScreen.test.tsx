@@ -12,6 +12,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ApiRequest, ApiResult, AppPreferences, AuthHealth } from "../../api/contract";
+import { installFailureLog } from "../../components/Failure/failure-log";
 import { createCommandRegistry } from "../../commands/registry";
 import type { CommandRegistry } from "../../commands/registry";
 import { SETUP_STEPS } from "../../shell/KernelStates";
@@ -470,6 +471,8 @@ describe("This app", () => {
     expect(text(IDS.loginNote)).toBe("Open Studio when you log in to this Mac.");
     fireEvent.click(screen.getByRole("switch", { name: "Launch at login is off" }));
     await waitFor(() => expect(text(IDS.loginNote)).toContain("macOS did not change it"));
+    expect(screen.getByRole("button", { name: "Show the actual error" })).toBeTruthy();
+    expect(screen.queryByTestId(IDS.notSaved)).toBeNull();
     expect(screen.getByRole("switch", { name: "Launch at login is off" }).getAttribute("aria-checked")).toBe("false");
   });
 
@@ -548,6 +551,36 @@ describe("This app", () => {
     showPane("Kernel");
     fireEvent.click(screen.getByRole("button", { name: "Reveal in Finder" }));
     await waitFor(() => expect(screen.getByTestId(IDS.revealNote)).toBeTruthy());
+  });
+
+  it("a change that can't be saved says so under its row, with the actual error a press away and kept, until one is saved (D240)", async () => {
+    const keep = vi.fn();
+    installFailureLog({ keep, flush: async () => undefined });
+    const kernel = createKernel();
+    const now = await (kernel.fake.bridge.prefs as NonNullable<typeof kernel.fake.bridge.prefs>).get();
+    const set = vi
+      .fn()
+      .mockResolvedValueOnce({ ...now, theme: "dark", unsaved: "ENOSPC" })
+      .mockRejectedValueOnce(new Error("ipc"))
+      .mockResolvedValueOnce({ ...now, theme: "dark" });
+    kernel.fake.bridge.prefs = { ...(kernel.fake.bridge.prefs as object), set } as never;
+    await mount(kernel);
+    showPane("This Mac");
+    fireEvent.click(button(IDS.themeDark));
+    expect((await screen.findByTestId(IDS.notSaved)).textContent).toBe("The theme changed, but Studio couldn't save it. It may go back when Studio starts again.");
+    expect(button(IDS.themeDark).getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(screen.getByRole("button", { name: "Show the actual error" }));
+    expect(screen.getByTestId("failure-details").textContent).toContain("ENOSPC");
+    expect(screen.getByTestId("failure-details").textContent).not.toContain("Nothing was done");
+    expect(keep).toHaveBeenCalledWith(expect.objectContaining({ action: "Save the theme", happened: "no", code: "not_saved" }));
+
+    fireEvent.click(screen.getByRole("switch", { name: "Notifications is on" }));
+    await waitFor(() => expect(screen.getAllByTestId(IDS.notSaved)).toHaveLength(2));
+    expect(screen.getAllByTestId(IDS.notSaved)[0]?.textContent).toBe("Studio can't tell if that was saved. Open Settings again to see how it stands.");
+
+    fireEvent.click(button(IDS.themeDark));
+    await waitFor(() => expect(screen.getAllByTestId(IDS.notSaved)).toHaveLength(1));
+    installFailureLog(undefined);
   });
 
   it("a theme pressed while the last one is still being saved is not lost: the last press is sent when that is done", async () => {
