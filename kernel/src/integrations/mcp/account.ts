@@ -18,6 +18,12 @@ const ADDRESS_MAX = 254;
 /** One plain address: no space, control character, bracket or quote, one `@`. */
 const ADDRESS = /^[^\s@<>"',;\\\p{C}]+@[^\s@<>"',;\\\p{C}]+$/u;
 
+/** The one address in what the owner typed, or `undefined` when it is not one (never echoed). */
+export function typedAddress(value: string): string | undefined {
+  const address = value.trim();
+  return address.length <= ADDRESS_MAX && ADDRESS.test(address) ? address : undefined;
+}
+
 /** `value` as an issuer to compare: with a scheme (Google also writes its own without one) and no trailing slash. */
 function issuerOf(value: string): string {
   return (/^https?:\/\//.test(value) ? value : `https://${value}`).replace(/\/+$/, "");
@@ -45,4 +51,17 @@ export function accountAddressOf(idToken: string | undefined, clientId: string, 
 /** Whether two recorded addresses are the same mailbox: letter case never makes a different one. */
 export function sameAccount(a: string, b: string): boolean {
   return a.toLowerCase() === b.toLowerCase();
+}
+
+/**
+ * Whether the address the owner typed is the mailbox `actual` names. Google ignores dots in a gmail.com name and answers
+ * its own spelling, and googlemail.com is the same service, so neither difference is another account.
+ */
+export function sameMailbox(typed: string, actual: string): boolean {
+  return mailboxKey(typed) === mailboxKey(actual);
+}
+
+function mailboxKey(address: string): string {
+  const [name = "", domain = ""] = address.toLowerCase().split("@");
+  return domain === "gmail.com" || domain === "googlemail.com" ? `${name.replaceAll(".", "")}@gmail.com` : `${name}@${domain}`;
 }

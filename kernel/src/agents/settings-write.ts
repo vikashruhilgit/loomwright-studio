@@ -52,7 +52,7 @@ export function replaceTogether(store: Store, unchanged: readonly Omit<FileWrite
   // A temporary sibling, then a rename over the file (atomic on one file system): a reader
   // sees the old file or the new one, never half of it. The rename runs inside the
   // transaction, just before its COMMIT, but a rename is not part of it: a kill -9 between
-  // the two keeps the new file with no event (docs/architecture/agents.md, Honest limits).
+  // the two keeps the new file with no event (docs/architecture/crew-agents.md, Honest limits).
   const temps = writes.map((w) => join(dirname(w.file), `.${basename(w.file)}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`));
   const renamed: FileWrite[] = [];
   try {

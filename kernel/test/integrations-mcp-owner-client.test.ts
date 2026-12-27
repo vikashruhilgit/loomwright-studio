@@ -4,7 +4,7 @@
 // its own Keychain item and used again; the account's address is read, recorded and compared; and no secret reaches a
 // row, an event, an answer or a log. Never the real network, the Keychain or an account.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { accountAddressOf, sameAccount } from "../src/integrations/mcp/account.js";
+import { accountAddressOf, sameAccount, sameMailbox, typedAddress } from "../src/integrations/mcp/account.js";
 import { createMcpConnector } from "../src/integrations/mcp/connector.js";
 import type { McpConnector, McpServerDefinition } from "../src/integrations/mcp/connector.js";
 import { mcpClientKeychainService, mcpKeychainService, readMcpCredential, readOwnerClient } from "../src/integrations/mcp/credential.js";
@@ -62,8 +62,8 @@ async function rig(options: FakeMcpOptions = {}, def: Partial<McpServerDefinitio
 }
 
 /** Connect as the owner does: open the window, sign in, come back. */
-async function connect(r: Rig, client?: McpOwnerClient): Promise<{ ok: boolean; reason?: string; status: number; text: string; url: string }> {
-  const opened = await r.connector.connect(env.store, "jira", env.now, client);
+async function connect(r: Rig, client?: McpOwnerClient, address?: string): Promise<{ ok: boolean; reason?: string; status: number; text: string; url: string }> {
+  const opened = await r.connector.connect(env.store, "jira", env.now, client, [], address);
   if (!opened.ok) throw new Error(`connect refused: ${opened.error}`);
   const page = await r.f.browse(opened.authorize_url);
   const outcome = await opened.done;
@@ -252,6 +252,134 @@ describe("which account signed in (D212)", () => {
     for (const text of [undefined, "", "a.b", "a.%%%.c", "a.b.c.d"]) expect(accountAddressOf(text, "me", "https://accounts.example.test")).toBeUndefined();
     expect(sameAccount("A@x.test", "a@X.test")).toBe(true);
     expect(sameAccount("a@x.test", "b@x.test")).toBe(false);
+  });
+});
+
+/** Open a window and leave it, as an owner who stops at the service's page does. */
+async function leave(r: Rig, client?: McpOwnerClient, address?: string): Promise<string> {
+  const opened = await r.connector.connect(env.store, "jira", env.now, client, [], address);
+  if (!opened.ok) throw new Error(opened.error);
+  r.connector.cancel("jira");
+  await opened.done;
+  return opened.authorize_url;
+}
+
+const setup = (r: Rig) => {
+  const read = r.connector.setup(env.store, "jira");
+  return read.ok ? read.setup : read.error;
+};
+const hintOf = (url: string) => new URL(url).searchParams.get("login_hint");
+
+describe("a setup that is not finished (D226)", () => {
+  it("keeps the typed account with the client, names it to the service, and is over once signed in", async () => {
+    const r = await rig();
+    expect(setup(r)).toBeNull();
+    expect(hintOf(await leave(r, CLIENT, ` ${ADDRESS} `))).toBe(ADDRESS);
+    expect(setup(r)).toEqual({ account_address: ADDRESS, signed_in_as: null });
+    // Continuing needs nothing typed again, and still names the account.
+    const c = await connect(r);
+    expect(c.ok).toBe(true);
+    expect(hintOf(c.url)).toBe(ADDRESS);
+    expect(setup(r)).toBeNull();
+  });
+
+  it("a client kept before Studio asked names no account until the owner says one", async () => {
+    const r = await rig();
+    expect(hintOf(await leave(r, CLIENT))).toBeNull();
+    expect(setup(r)).toEqual({ account_address: null, signed_in_as: null });
+    await leave(r, undefined, ADDRESS);
+    expect(setup(r)).toEqual({ account_address: ADDRESS, signed_in_as: null });
+    expect(readOwnerClient(r.kc.reader, "jira")).toEqual({ ...CLIENT, account_address: ADDRESS });
+  });
+
+  it("a sign-in as another account connects nothing and is named, until the owner says it is that one", async () => {
+    const r = await rig();
+    r.f.idClaims = { email: "someone.else@example.test" };
+    const c = await connect(r, CLIENT, ADDRESS);
+    expect(c).toMatchObject({ ok: false, reason: "account_not_expected" });
+    expect(c.text).not.toContain("someone.else");
+    expect(row()).toBeUndefined();
+    expect(setup(r)).toEqual({ account_address: ADDRESS, signed_in_as: "someone.else@example.test" });
+    expect(JSON.stringify(env.store.prepare("SELECT * FROM events").all())).not.toMatch(/@example\.test/);
+    expect((await connect(r, undefined, "someone.else@example.test")).ok).toBe(true);
+    expect(row()?.account_address).toBe("someone.else@example.test");
+  });
+
+  it("an address that is not one is refused before anything is opened or kept", async () => {
+    const r = await rig();
+    for (const bad of ["", "someone", "a b@example.test", "a@b, c@d"]) {
+      expect(await r.connector.connect(env.store, "jira", env.now, CLIENT, [], bad)).toMatchObject({ ok: false, error: "account_address_invalid" });
+    }
+    expect(r.f.paths).toEqual([]);
+    expect(r.kc.items.size).toBe(0);
+  });
+
+  it("Remove deletes the kept client, ends an open window, and the next setup starts from nothing", async () => {
+    const r = await rig();
+    const opened = await r.connector.connect(env.store, "jira", env.now, CLIENT, [], ADDRESS);
+    if (!opened.ok) throw new Error(opened.error);
+    expect(await r.connector.removeSetup(env.store, "jira", env.now)).toEqual({ ok: true });
+    expect(await opened.done).toMatchObject({ ok: false, reason: "cancelled" });
+    expect(r.kc.items.size).toBe(0);
+    expect(setup(r)).toBeNull();
+    expect(row()).toBeUndefined();
+    expect(await r.connector.connect(env.store, "jira", env.now)).toMatchObject({ ok: false, error: "client_required" });
+    // Nothing left to remove is not a failure.
+    expect(await r.connector.removeSetup(env.store, "jira", env.now)).toEqual({ ok: true });
+  });
+
+  it("Remove never touches a connection, also one whose sign-in ended", async () => {
+    const r = await rig();
+    await connect(r, CLIENT, ADDRESS);
+    const items = new Map(r.kc.items);
+    expect(await r.connector.removeSetup(env.store, "jira", env.now)).toMatchObject({ ok: false, error: "setup_in_use" });
+    r.f.refreshMode = "invalid_grant";
+    env.advance(3600 * 1000);
+    await r.connector.refreshDue(env.store, env.now());
+    expect(row()?.status).toBe("expired");
+    expect(await r.connector.removeSetup(env.store, "jira", env.now)).toMatchObject({ ok: false, error: "setup_in_use" });
+    expect(setup(r)).toBeNull();
+    expect(r.kc.items).toEqual(items);
+  });
+
+  it("Remove also forgets the account of a sign-in the Keychain lost, so another one can be set up", async () => {
+    const r = await rig();
+    await connect(r, CLIENT, ADDRESS);
+    r.kc.failWrites = true;
+    expect(await connect(r)).toMatchObject({ reason: "credential_failed" });
+    r.kc.failWrites = false;
+    expect(await r.connector.removeSetup(env.store, "jira", env.now)).toEqual({ ok: true });
+    expect(row()).toMatchObject({ status: "disconnected", account_address: null });
+    r.f.idClaims = { email: "someone.else@example.test" };
+    expect((await connect(r, CLIENT, "someone.else@example.test")).ok).toBe(true);
+  });
+
+  it("compares what was typed as Google does", () => {
+    expect(typedAddress(" a@b.test ")).toBe("a@b.test");
+    expect(sameMailbox("First.Last@gmail.com", "firstlast@gmail.com")).toBe(true);
+    expect(sameMailbox("first@googlemail.com", "first@gmail.com")).toBe(true);
+    expect(sameMailbox("first.last@example.test", "firstlast@example.test")).toBe(false);
+    expect(sameMailbox("a@gmail.com", "b@gmail.com")).toBe(false);
+  });
+
+  it("the routes answer the account and never the client", async () => {
+    const r = await rig();
+    const call = async (method: string, end: string, body?: unknown) => {
+      const route = mcpRoutes(r.connector).find((x) => x.method === method && x.path.endsWith(end));
+      return await route?.handler({ store: env.store, params: { kind: "jira" }, query: new URLSearchParams(), body, now: env.now, dataDir: env.dataDir } as never);
+    };
+    expect(await call("GET", "/setup")).toEqual({ status: 200, body: { setup: null } });
+    expect(await call("POST", "/connect", { ...CLIENT, account_address: 7 })).toMatchObject({ status: 400 });
+    expect(await call("POST", "/connect", { ...CLIENT, account_address: "nobody" })).toMatchObject({ status: 422, body: { error: "account_address_invalid" } });
+    expect(await call("POST", "/connect", { ...CLIENT, account_address: ADDRESS })).toMatchObject({ status: 200 });
+    expect(await call("GET", "/setup")).toEqual({ status: 200, body: { setup: { account_address: ADDRESS, signed_in_as: null } } });
+    expect(await call("POST", "/setup/remove")).toEqual({ status: 200, body: { setup: null } });
+  });
+
+  it("a Keychain that can't be read is said, never shown as no setup", async () => {
+    const r = await rig();
+    const locked = createMcpConnector({ keychain: { read: () => { throw new Error("locked"); } }, serverFor: () => ({ url: r.f.mcpUrl, ownerClient: { idPattern: ID_PATTERN } }) });
+    expect(locked.setup(env.store, "jira")).toMatchObject({ ok: false, error: "keychain_failed" });
   });
 });
 

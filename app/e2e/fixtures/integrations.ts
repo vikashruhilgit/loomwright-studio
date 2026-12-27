@@ -54,6 +54,7 @@
 //   GET  /repos/policy                          records the read; answers the repos given as `policies`
 //   POST /repos/policy/:owner/:repo             records the repo and body; answers the repo with that policy set
 //   POST /repos/policy/:owner/:repo/detect      records the repo; answers the repo with a fresh `read_at`
+//   GET  /connectors/mcp/:kind/setup            the key no sign-in finished, for Gmail (`gmailKey`); `/setup/remove` deletes it
 //   GET  /agents/:id                            Mason's detail only, carrying `settings.content.connectors[<kind>]`
 // `changeMcp(kind, state)` is the kernel changing an MCP row (state, then a `connector_status` event, which is how the
 // screen learns); `refuseMcpEvent` is a connect refused as the `refused` field of a `connector_status` payload. An MCP
@@ -75,6 +76,7 @@ import type {
   McpCapability,
   McpConnection,
   McpConnectResponse,
+  McpSetupResponse,
   RepoPoliciesResponse,
   RepoPolicy,
   RepoPolicySetBody,
@@ -216,6 +218,8 @@ export interface IntegrationsFixtureOptions {
   readonly connector?: ConnectorState;
   /** Each MCP kind's row from the start (default: no row, "not connected"). */
   readonly mcp?: Readonly<Partial<Record<AnyMcpKind, McpRowState>>>;
+  /** Gmail: the kernel keeps a key no sign-in finished (D226), and the account it is for; `null` for one kept before Studio asked. */
+  readonly gmailKey?: string | null;
   /** What `GET /repos/policy` answers (default: no repos reached). */
   readonly policies?: readonly RepoPolicy[];
   /** What `GET /connectors/github/app/upgrade` answers (default: `UPGRADE_URL`; `null`: the install needs nothing). */
@@ -261,6 +265,8 @@ export interface IntegrationsFixture {
   readonly mcpCancels: AnyMcpKind[];
   /** The kind of every `POST /connectors/mcp/:kind/disconnect`, in order. */
   readonly mcpDisconnects: AnyMcpKind[];
+  /** One entry per `POST /connectors/mcp/gmail/setup/remove`. */
+  readonly gmailRemovals: unknown[];
   /** The `authorize_url` each accepted connect answered, in order (the address the pane must open through the channel). */
   readonly mcpUrls: string[];
   /** The `expires_at` each accepted connect answered, in order. */
@@ -308,6 +314,8 @@ export interface IntegrationsFixture {
   refuseMcpConnect(refusal: McpConnectRefusal | undefined): void;
   /** The kernel refusing a waiting connect: a `connector_status` event of `kind` whose payload carries `refused: code` and `MCP_REFUSAL_MESSAGE`. The row does not change. */
   refuseMcpEvent(kind: AnyMcpKind, code: string, extra?: Readonly<Record<string, unknown>>): void;
+  /** Gmail: the owner signed in as another account than the one typed (D226). */
+  signInAsOther(address: string): void;
   /** What `GET /connectors/github/app/upgrade` answers next. */
   setUpgradeUrl(url: string | null): void;
   /** An event with the next id. */
@@ -450,7 +458,11 @@ export function integrationsFixture(options: IntegrationsFixtureOptions = {}): I
   const policyDetects: string[] = [];
   const mcp: Record<AnyMcpKind, McpRowState> = { jira: options.mcp?.jira ?? "none", clickup: options.mcp?.clickup ?? "none", slack: options.mcp?.slack ?? "none", gmail: options.mcp?.gmail ?? "none" };
   /** Gmail: the kernel has the owner's key (D212), which it keeps once a window opened with it. */
-  let gmailKey = options.mcp?.gmail !== undefined && options.mcp.gmail !== "none" && options.mcp.gmail !== "disconnected";
+  let gmailKey = options.gmailKey !== undefined || (options.mcp?.gmail !== undefined && options.mcp.gmail !== "none" && options.mcp.gmail !== "disconnected");
+  /** Gmail: the account the owner said the key is for, and the other one the last sign-in was made with (D226). */
+  let gmailFor: string | null = options.gmailKey ?? null;
+  let gmailSignedInAs: string | null = null;
+  const gmailRemovals: unknown[] = [];
   /** Gmail: Google was asked to allow sending, and did (D220). */
   let gmailSends = false;
   let gmailAskedToSend = false;
@@ -524,8 +536,13 @@ export function integrationsFixture(options: IntegrationsFixtureOptions = {}): I
     mcpConnectBodies.push(req.body);
     if (mcpRefusal !== undefined) return { status: mcpRefusal.status, body: { error: mcpRefusal.error, ...(mcpRefusal.message === undefined ? {} : { message: mcpRefusal.message }), connector: kind } };
     if (kind === "gmail") {
-      const asked = (req.body ?? {}) as { client_id?: unknown; permissions?: readonly string[] };
-      if (asked.client_id !== undefined) gmailKey = true;
+      const asked = (req.body ?? {}) as { client_id?: unknown; account_address?: string; permissions?: readonly string[] };
+      if (asked.client_id !== undefined) {
+        gmailKey = true;
+        gmailFor = null;
+      }
+      gmailFor = asked.account_address ?? gmailFor;
+      gmailSignedInAs = null;
       gmailAskedToSend = asked.permissions?.includes("send") === true;
       if (!gmailKey) return { status: 409, body: { error: "client_required", message: "this service needs a client of the owner's own", connector: kind } };
     }
@@ -577,6 +594,7 @@ export function integrationsFixture(options: IntegrationsFixtureOptions = {}): I
     mcpConnectBodies,
     mcpCancels,
     mcpDisconnects,
+    gmailRemovals,
     mcpUrls,
     mcpExpiries,
     upgradeReads,
@@ -629,6 +647,10 @@ export function integrationsFixture(options: IntegrationsFixtureOptions = {}): I
     refuseMcpEvent(kind, code, extra = {}) {
       kernel?.appendEvent(event("connector_status", { connector_id: connectorIdOf(kind), kind, status: mcp[kind], refused: code, message: MCP_REFUSAL_MESSAGE, ...extra }));
     },
+    signInAsOther(address) {
+      gmailSignedInAs = address;
+      kernel?.appendEvent(event("connector_status", { connector_id: null, kind: "gmail", status: null, refused: "account_not_expected" }));
+    },
     setUpgradeUrl(next) {
       upgradeUrl = next;
     },
@@ -661,6 +683,17 @@ export function integrationsFixture(options: IntegrationsFixtureOptions = {}): I
           if (kind === undefined) return unknownKind;
           mcpCancels.push(kind);
           return { status: 200, body: { cancelled: true } satisfies GitHubAppSetupCancelResponse };
+        },
+        "GET /connectors/mcp/:kind/setup": (req) => {
+          const kind = mcpKindOf(req);
+          if (kind === undefined) return unknownKind;
+          const waits = kind === "gmail" && gmailKey && (mcp.gmail === "none" || mcp.gmail === "disconnected");
+          return { status: 200, body: { setup: waits ? { account_address: gmailFor, signed_in_as: gmailSignedInAs } : null } satisfies McpSetupResponse };
+        },
+        "POST /connectors/mcp/:kind/setup/remove": (req) => {
+          gmailRemovals.push(req.body ?? null);
+          gmailKey = false;
+          return { status: 200, body: { setup: null } satisfies McpSetupResponse };
         },
         "POST /connectors/mcp/:kind/disconnect": (req) => {
           const kind = mcpKindOf(req);

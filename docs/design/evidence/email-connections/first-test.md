@@ -6,16 +6,16 @@ The words on Google's pages come from its published guide; nobody here has seen 
 
 ## Connect
 
-1. In Studio, open **Integrations**, choose **Gmail** and press **Connect Gmail**. You see three steps.
-2. Press **Open Google's page**. Your browser opens. Check the round picture at the top right: it must be your personal Gmail. Switch there if it isn't.
-3. On that page:
+1. In Studio, open **Integrations**, choose **Gmail** and press **Connect Gmail**. You see four steps. If it says **Setup not finished** instead, you saved a key earlier: type the account you made it with and press **Continue**, then go to step 6. Or press **Remove this setup** and start again.
+2. Type the Gmail address you want Studio to use and press **Continue**.
+3. Press **Open Google's page**. Your browser opens. Check the round picture at the top right: it must be that same Gmail. Switch there if it isn't.
+4. On that page:
    - Give the key a name, such as **LW Studio**.
    - Leave **Use this client for an AI-powered agent** ticked.
    - Accept Google's terms, then press **Continue**.
    - Leave the page open. It shows a **client ID** and a **client secret**. Google shows the secret only once.
-4. Back in Studio, press **I have both values**. Paste the client ID and the client secret into their fields, and nowhere else: not in a chat, a note or an email.
-5. Press **Continue to Google**. Choose the same Gmail, leave both permissions ticked, and allow.
-6. Come back to Studio. Gmail should read **Connected**, with your address under its name and nothing ticked.
+5. Back in Studio, press **I have both values**. Paste the client ID and the client secret into their fields, and nowhere else: not in a chat, a note or an email. Press **Continue to Google**.
+6. Choose the Gmail Studio names, leave both permissions ticked, and allow. Come back to Studio. Gmail should read **Connected**, with your address under its name and nothing ticked.
 
 Google keeps the key in a small private project in your account. You don't need to open it.
 
@@ -47,7 +47,8 @@ If a card says **Studio can't tell if this was sent**, look in Sent first, then 
 
 | What you see | What to do |
 |---|---|
-| Google says the app or account isn't allowed | Check you chose the account you made the key with |
+| Google says `client_user_mismatch`, or that the account isn't allowed | One account made the key and you chose another. In Studio, open **Google shows “client_user_mismatch”?** and pick the line that fits |
+| Studio says **That was a different account** | Nothing was connected. Set up the account you signed in as, or make a new key |
 | "Google didn't accept the client secret" | Paste it again. If Google's page is closed, make a new secret there |
 | "… wasn't allowed" | Try again and leave every box ticked |
 | Anything else | Say the exact words on the screen, never the client secret |

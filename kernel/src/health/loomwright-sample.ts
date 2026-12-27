@@ -58,7 +58,7 @@ function readPressure(v: string | null): MemoryPressure | null {
   return null;
 }
 
-function readMemory(j: Obj, fallbackTotalMb: number): MemoryReading {
+function readMemory(j: Obj, fallbackTotalMb: number): Omit<MemoryReading, "use"> {
   const m = isObj(j.memory) ? j.memory : {};
   return {
     total_mb: num(m, "total_mb") ?? fallbackTotalMb,
@@ -209,7 +209,7 @@ function readWarnings(j: Obj): string[] {
 }
 
 export type LoomwrightMachine =
-  | { readonly ok: true; readonly reading: Omit<HealthReading, "schema_version" | "at" | "source" | "fallback_reason" | "loomwright"> }
+  | { readonly ok: true; readonly reading: Omit<HealthReading, "schema_version" | "at" | "source" | "fallback_reason" | "loomwright" | "memory"> & { readonly memory: Omit<MemoryReading, "use"> } }
   | { readonly ok: false; readonly reason: string };
 
 /** Parse one `machine-health.sh --json` answer. Exported for the tests. */

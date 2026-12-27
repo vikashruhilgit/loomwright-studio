@@ -24,6 +24,7 @@ import type {
   ConnectorsResponse,
   DraftsResponse,
   EventFrame,
+  ReplyTextFrame,
   GatewayResponse,
   GitHubAppUpgradeResponse,
   MemoryFileResponse,
@@ -96,6 +97,8 @@ export interface FixtureKernel {
   readonly heartbeats: readonly unknown[];
   /** Append an event: subscribed feed clients receive it at once. */
   appendEvent(event: EventFrame): void;
+  /** Send subscribed feed clients a piece of a reply being written. Not kept: a later client never gets it. */
+  sendReplyText(frame: ReplyTextFrame): void;
   /**
    * The kernel going away under an open window while the fixture stays in the test: the listener closes, every
    * socket and feed client is destroyed, and nothing answers. `routes`, `events`, `requests`, `dataDir` and `api.json`
@@ -398,6 +401,9 @@ export async function startFixtureKernel(options: FixtureKernelOptions = {}): Pr
     appendEvent(event) {
       events.push(event);
       for (const client of subscribers.keys()) client.send(JSON.stringify(event));
+    },
+    sendReplyText(frame) {
+      for (const client of subscribers.keys()) client.send(JSON.stringify(frame));
     },
     async stop() {
       if (!listening) return;

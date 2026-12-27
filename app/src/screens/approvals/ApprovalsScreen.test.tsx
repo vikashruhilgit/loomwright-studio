@@ -13,6 +13,7 @@ import { createCommandRegistry } from "../../commands/registry";
 import type { CommandRegistry } from "../../commands/registry";
 import { fakeBridge, ok } from "../../store/fake-bridge";
 import type { FakeBridge } from "../../store/fake-bridge";
+import { actUntil } from "../../test-support/act-until";
 import { APPROVAL_COMMANDS, ApprovalsScreen, EMPTY_TITLE, MERGE_ALWAYS_REFUSED } from "./ApprovalsScreen";
 import { screen as approvalsScreen } from "./index";
 import { alwaysRefusalFor } from "./kernel-mirror";
@@ -881,20 +882,20 @@ describe("show decided", () => {
 
     // CI flake 2026-12-18 (#522, run 50224616764): the list can re-render after the click and leave another row selected,
     // so the click is retried on the current row until the detail shows it.
-    await waitFor(() => {
-      fireEvent.click(row(5));
-      expect(screen.getByTestId("approval-detail").dataset.approvalId).toBe("5");
-    });
+    await actUntil(
+      () => fireEvent.click(row(5)),
+      () => expect(screen.getByTestId("approval-detail").dataset.approvalId).toBe("5"),
+    );
     const outcome = screen.getByTestId("approval-outcome");
     expect(outcome.textContent).toContain("withdrawn");
     expect(outcome.textContent).toContain("Withdrawn: its attempt was discarded");
     expect(outcome.textContent).not.toContain("Denied");
     expect(outcome.textContent).not.toContain("denied");
 
-    await waitFor(() => {
-      fireEvent.click(row(6));
-      expect(screen.getByTestId("approval-detail").dataset.approvalId).toBe("6");
-    });
+    await actUntil(
+      () => fireEvent.click(row(6)),
+      () => expect(screen.getByTestId("approval-detail").dataset.approvalId).toBe("6"),
+    );
     expect(screen.getByTestId("approval-outcome").textContent).toContain("Denied by owner");
     expect(screen.getByTestId("approval-outcome").textContent).not.toContain("Withdrawn");
   });

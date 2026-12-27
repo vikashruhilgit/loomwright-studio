@@ -6,6 +6,8 @@
 //           GET /health/summary   {summary: HealthSummary}: the Dock's numbers only, from the same sample
 //           Both also answer `freshness` {age_s, refreshing, note}: the reading is the last good one, served at once
 //           while a newer one is read (`HealthSampler`), so neither waits on a slow machine once one reading exists.
+//           GET /health/groups    {groups: GroupsReading, freshness}: the processes in groups, with what started each
+//                                  (D227); its own read, so it neither waits for machine-health.sh nor runs unasked
 //           POST /health/kill     body {pid, started_at, cmd_hash}: the owner asks to kill a leftover; the kernel
 //                                  re-checks it and holds one approval card (`../health/kill.ts`), and answers
 //                                  {approval_id, deduped}, or 409 {error: gone|changed|not_offered, message}; the
@@ -27,8 +29,8 @@
 // The `studio` CLI loads this part through the feature registry, so it imports only CLI-safe leaves (`node:*`, the
 // health module, `./types.js`): never the Agent SDK.
 import type { ContributedRoute, ContributedRouteRequest, ContributedRouteResponse } from "../features/contribution.js";
-import { HEALTH_MAX_BACKOFF_MS, HealthSampler, REAL_DEPS, SingleFlight, healthContextOf, summaryOf } from "../health/index.js";
-import type { HealthDeps } from "../health/index.js";
+import { GroupReader, HEALTH_MAX_BACKOFF_MS, HealthSampler, REAL_DEPS, SingleFlight, healthContextOf, summaryOf } from "../health/index.js";
+import type { GroupsReading, HealthDeps } from "../health/index.js";
 import { REAL_SIGNALLER, isKillTarget, recentKills, requestKill, settleKills } from "../health/kill.js";
 import type { KillSignaller } from "../health/kill.js";
 import type { LoomwrightAdapterStatus } from "../loomwright/active-install.js";
@@ -72,6 +74,8 @@ export function makeHealthPart(options: HealthPartOptions = {}): ConsolePart {
   const snapshot = (req: ContributedRouteRequest) => sampler.snapshot(healthContextOf(req.store, lwOf(req)));
   // Each live run's hold costs one automate-hold.sh: read once for every reader, like the machine, never per request.
   const holdsFlight = new SingleFlight<HoldRun[]>({ minIntervalMs: options.minIntervalMs ?? HEALTH_MIN_INTERVAL_MS, maxBackoffMs: HEALTH_MAX_BACKOFF_MS });
+  const groupReader = new GroupReader(deps);
+  const groupsFlight = new SingleFlight<GroupsReading>({ minIntervalMs: options.minIntervalMs ?? HEALTH_MIN_INTERVAL_MS, maxBackoffMs: HEALTH_MAX_BACKOFF_MS });
   const holdsOf = async (req: ContributedRouteRequest, install: string | null): Promise<HoldRun[]> =>
     install === null ? [] : (await holdsFlight.get(install, async () => ({ value: await readHolds(req.store, install, deps.exec), ok: true }))).value;
   let storageCache: { atMs: number; reading: Promise<StorageReading> } | undefined;
@@ -99,6 +103,17 @@ export function makeHealthPart(options: HealthPartOptions = {}): ConsolePart {
       async handler(req): Promise<ContributedRouteResponse> {
         const snap = await snapshot(req);
         return { status: 200, body: { summary: summaryOf(snap.reading), freshness: snap.freshness } };
+      },
+    },
+    {
+      method: "GET",
+      path: "/health/groups",
+      async handler(req): Promise<ContributedRouteResponse> {
+        const served = await groupsFlight.get("", async () => {
+          const value = await groupReader.read(healthContextOf(req.store, lwOf(req)));
+          return { value, ok: value.note === null, note: value.note };
+        });
+        return { status: 200, body: { groups: served.value, freshness: { age_s: Math.round(served.ageMs / 1000), refreshing: served.refreshing, note: served.note } } };
       },
     },
     {

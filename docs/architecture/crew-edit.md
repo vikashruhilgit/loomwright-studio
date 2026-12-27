@@ -1,6 +1,6 @@
 # Edit a crew member
 
-The Team page's **Edit** (D198): one form, one save, for an existing crew member and for Wright. It replaces the inspector's Rename and Set a field. The kernel half is `kernel/src/agents/edit.ts`; the form is `app/src/screens/team/EditCrewMember.tsx`, with its model in `app/src/screens/team/edit.ts` and the fields it shares with New crew member in `app/src/screens/team/charter-fields.tsx`. The charter and every field's rule are on [agents](agents.md).
+The Team page's **Edit** (D198): one form, one save, for an existing crew member and for Wright. It replaces the inspector's Rename and Set a field. The kernel half is `kernel/src/agents/edit.ts`; the form is `app/src/screens/team/EditCrewMember.tsx`, with its model in `app/src/screens/team/edit.ts` and the fields it shares with New crew member in `app/src/screens/team/charter-fields.tsx`. The charter and every field's rule are on [agents](crew-agents.md).
 
 ## The two routes
 
@@ -50,7 +50,7 @@ The next session uses it. A running one keeps what it started with, and the form
 
 ## Honest limits
 
-- A `kill -9` between the renames and the commit can leave the files ahead of the row and the event, the same window [`set` has](agents.md#honest-limits). `role.md` may then read as the owner's own text, and the settings file, the last one renamed, may be live without its event.
+- A `kill -9` between the renames and the commit can leave the files ahead of the row and the event, the same window [`set` has](crew-agents.md#honest-limits). `role.md` may then read as the owner's own text, and the settings file, the last one renamed, may be live without its event.
 - Two hand edits to `role.md` can't be told from Studio's own text, and a later wording or name save (or the first edit after a rename) replaces them: changing only the connector names in "What the kernel enforces", and adding or removing exactly the two sections older files end with.
 - A symlinked settings file or `role.md` becomes a regular file on a save, as it does with `set`.
 - `studio agents set` and `studio agents rename` stay. They are the owner's own commands in a terminal, change one field, and ask no second question.

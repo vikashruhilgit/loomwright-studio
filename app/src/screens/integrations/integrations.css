@@ -1138,7 +1138,7 @@
   }
 }
 
-/* Gmail's setup (D212): three numbered steps on one line, the open one in full, a done one folded to its tick. */
+/* Gmail's setup (D212): four numbered steps on one line, the open one in full, a done one folded to its tick. */
 .integrations-gmail-setup {
   display: flex;
   flex-direction: column;
@@ -1239,4 +1239,37 @@
   font-weight: 400;
   letter-spacing: normal;
   overflow-wrap: anywhere;
+}
+
+/* D226: the account a setup is for, in view on every step, and the ways out of Google's own error. */
+.integrations-gmail-for {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: 36px;
+  padding: var(--space-1) var(--space-3);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-sm);
+  color: var(--ink-secondary);
+}
+.integrations-gmail-for > .btn {
+  margin-left: auto;
+}
+.integrations-address {
+  color: var(--ink);
+  font-weight: var(--type-body-strong-weight);
+  overflow-wrap: anywhere;
+}
+.integrations-mismatch {
+  display: grid;
+  gap: var(--space-4);
+  padding: 0 0 var(--space-3) var(--space-6);
+}
+.integrations-mismatch > div {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-1);
+}
+.integrations-mismatch b {
+  font-weight: var(--type-body-strong-weight);
 }

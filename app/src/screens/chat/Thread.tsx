@@ -21,7 +21,7 @@ import { ChatBubble } from "../../components/ChatBubble/ChatBubble";
 import { EventCard } from "../../components/EventCard/EventCard";
 import { StatusDot } from "../../components/StatusDot/StatusDot";
 import { isEditableTarget, listMove } from "../../commands/keyboard";
-import { liveStoreFor, useResource } from "../../store/react";
+import { liveStoreFor, useReplyText, useResource } from "../../store/react";
 import { threadResource } from "../../store/resources";
 import { printable } from "../approvals/printable";
 import { isCharterApproval } from "../approvals/subject";
@@ -84,7 +84,27 @@ function AgentAvatar({ agent, roster, size = 24 }: { readonly agent: string; rea
   return <Avatar agent={{ id: agent, name: nameOf(roster, agent), shape: entry?.avatar.shape, hue: entry?.avatar.hue }} state="idle" size={size} />;
 }
 
+/** The reply as it is written (D216): the text so far, in the bubble the finished reply will take. Nothing until the first words. */
+function LiveReply({ api, item, roster, onGrow }: { readonly api: StudioBridge; readonly item: MessageItem; readonly roster: readonly RosterEntry[] | undefined; readonly onGrow: () => void }) {
+  const text = useReplyText(item.id, api);
+  useLayoutEffect(onGrow, [text, onGrow]);
+  if (text === undefined || text.trim() === "") return null;
+  return (
+    <ChatBubble
+      speaker={nameOf(roster, item.agent)}
+      from={item.agent === WRIGHT ? "wright" : "specialist"}
+      time=""
+      body={text}
+      streaming
+      avatar={<AgentAvatar agent={item.agent} roster={roster} />}
+    />
+  );
+}
+
 interface MessageViewProps {
+  readonly api: StudioBridge;
+  /** Called when the reply being written grows: keeps the end in view. */
+  readonly onGrow: () => void;
   readonly item: MessageItem;
   readonly agent: string;
   readonly roster: readonly RosterEntry[] | undefined;
@@ -99,7 +119,7 @@ interface MessageViewProps {
 }
 
 /** One message row: the owner's turn (or a quoted delegation), then the agent's reply or the row's state. */
-function MessageView({ item, agent, roster, replyLabel, note, actions, lit }: MessageViewProps) {
+function MessageView({ api, onGrow, item, agent, roster, replyLabel, note, actions, lit }: MessageViewProps) {
   const name = nameOf(roster, item.agent);
   let outcome: ReactNode = null;
   if (item.status === "replied") {
@@ -116,9 +136,12 @@ function MessageView({ item, agent, roster, replyLabel, note, actions, lit }: Me
     // "{name} is working on it", "Failed: <detail>", "Paused: retries at <time>": `RowStateText` holds the words
     // (the charter card's Reply line reads the same row state through it).
     outcome = (
-      <p className="chat-state pending" role="status">
-        <RowStateText item={item} name={name} />
-      </p>
+      <>
+        {item.status === "running" ? <LiveReply api={api} item={item} roster={roster} onGrow={onGrow} /> : null}
+        <p className="chat-state pending" role="status">
+          <RowStateText item={item} name={name} />
+        </p>
+      </>
     );
   } else if (item.status === "failed") {
     outcome = (
@@ -639,6 +662,8 @@ function AgentThread({ api, agent, roster, approvals }: AgentThreadProps) {
         <>
           {continuity.header(row, firstRows.has(row.id))}
           <MessageView
+            api={api}
+            onGrow={toEnd}
             item={row}
             agent={agent}
             roster={roster}

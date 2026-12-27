@@ -62,6 +62,12 @@ export function useResource<N extends ResourceName>(name: N, api: StudioBridge =
   return useSyncExternalStore(store.subscribe, () => store.resource(name));
 }
 
+/** What the agent has written so far of its reply to message `messageId`, as it is written (D216); `undefined` before the first words. */
+export function useReplyText(messageId: number, api: StudioBridge = getBridge()): string | undefined {
+  const store = useHeldStore(api);
+  return useSyncExternalStore(store.subscribeReplies, () => store.replyText(messageId));
+}
+
 /** The id of the newest roster event in `snapshot`'s feed (`agent_*`, not `agent_message_*`), 0 when none. */
 export function rosterEventIdOf(snapshot: LiveSnapshot): number {
   const { eventLog } = snapshot;

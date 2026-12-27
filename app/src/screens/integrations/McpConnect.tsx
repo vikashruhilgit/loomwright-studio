@@ -11,19 +11,19 @@
 // `GET /connectors` re-read that shows the row `connected`; nothing here marks a connection locally. The kernel's window is
 // single (`connect_in_progress`), so one `useMcpConnect` lives in the screen and survives switching between the panes.
 //
-// Gmail (D212) differs in three places: its first connect is the numbered steps of `./GmailSetup.tsx`, its pane names the
+// Gmail (D212) differs in three places: its first connect is the numbered steps of `./GmailSetup.tsx` (and a setup not finished is shown there, D226), its pane names the
 // mailbox, and a sign-in as another mailbox stops and asks, because the ticks were given for the first one.
 //
 // Every string from the kernel or the vendor (the workspace address, tool names, a refusal's code and `message`) is untrusted
 // data: a React text child, never markup.
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
-import type { EventFrame, McpCapability, McpOwnerClient, McpConnection, McpConnectionKind, RosterEntry, StudioBridge, TruncatedEventFrame } from "../../api/contract";
+import type { EventFrame, McpCapability, McpConnectBody, McpConnection, McpConnectionKind, RosterEntry, StudioBridge, TruncatedEventFrame } from "../../api/contract";
 import { Button } from "../../components/Button/Button";
 import { Dialog } from "../../components/Dialog/Dialog";
 import { capabilityState } from "../team/Connectors";
 import { orderRoster } from "../team/model";
 import { cancelMcp, connectMcp, disconnectMcp, openExternalUrl } from "./actions";
-import { GmailStart, GmailSteps, useGmailSetup } from "./GmailSetup";
+import { type GmailKept, GmailOtherAccount, GmailStart, GmailSteps, GmailUnfinished, useGmailRemoval, useGmailSetup } from "./GmailSetup";
 import { MAX_TIMER_MS, closesAtText, msUntil } from "./app-setup";
 import {
   INTEGRATIONS_TEST_IDS as IDS,
@@ -73,9 +73,9 @@ export interface McpController {
   readonly attempt: McpAttempt | undefined;
   /**
    * Press Connect for `kind`: one connect call, then the vendor's page. Does nothing while an attempt runs or the kind is
-   * connected. `client` is the owner's own, just typed (D212); it is passed on and never kept here.
+   * connected. `client` is the owner's own, just typed (D212), and the account it is for (D226); it is passed on and never kept here.
    */
-  readonly connect: (kind: McpConnectionKind, client?: McpOwnerClient) => void;
+  readonly connect: (kind: McpConnectionKind, client?: McpConnectBody) => void;
   /** Ask the service to allow more of a connected kind: the same sign-in, for the tick the owner just made. */
   readonly askMore: (kind: McpConnectionKind, more: MoreAccess) => void;
   /** The service allowed it: the tick is saved by the pane, which then calls `taken`. */
@@ -151,7 +151,7 @@ export function useMcpConnect(api: StudioBridge, events: readonly (EventFrame | 
   const asked = useRef<McpController["allowed"]>(undefined);
 
   const start = useCallback(
-    (kind: McpConnectionKind, client?: McpOwnerClient) => {
+    (kind: McpConnectionKind, client?: McpConnectBody) => {
       if (inProgress(attemptRef.current)) return;
       const more = mcpStateOf(mcpRowOf(rowsRef.current, kind)) !== "connected" || asked.current?.kind !== kind ? undefined : asked.current.more;
       if (mcpStateOf(mcpRowOf(rowsRef.current, kind)) === "connected" && more === undefined) return;
@@ -570,18 +570,20 @@ export interface McpConnectProps {
   readonly controller: McpController;
   readonly roster: readonly RosterEntry[] | undefined;
   readonly rosterError: boolean;
+  /** Gmail's setup as the kernel keeps it (D226). */
+  readonly gmailKept: GmailKept;
   /** A write changed the connection: the screen re-reads `GET /connectors`. */
   readonly onChanged: () => void;
 }
 
-function Wait({ kind, phase, more, controller }: { readonly kind: McpConnectionKind; readonly more: boolean; readonly phase: Extract<McpPhase, { kind: "starting" | "waiting" }>; readonly controller: McpController }) {
+function Wait({ kind, phase, more, mailbox, controller }: { readonly kind: McpConnectionKind; readonly mailbox: string | undefined; readonly more: boolean; readonly phase: Extract<McpPhase, { kind: "starting" | "waiting" }>; readonly controller: McpController }) {
   const { vendor, app } = MCP_VENDORS[kind];
   const closes = phase.kind === "waiting" ? closesAtText(phase.expiresAt) : undefined;
   return (
     <section className="integrations-sec" data-testid={IDS.mcpWait} data-phase={phase.kind} data-expires-at={phase.kind === "waiting" ? phase.expiresAt : undefined}>
       <ServiceTile service={kind} size="big" />
       <h2 className="integrations-title">Finish in your browser</h2>
-      <p>{`${vendor}'s own page is open there. ${kind === "gmail" ? `Choose the same mailbox, leave every box ticked and allow Studio${more ? ". This time it also asks to send email" : ""}` : `Allow “${app}”`}, then come back. Studio never sees your password.`}</p>
+      <p>{`${vendor}'s own page is open there. ${kind === "gmail" ? `Choose ${mailbox ?? "the same mailbox"}, leave every box ticked and allow Studio${more ? ". This time it also asks to send email" : ""}` : `Allow “${app}”`}, then come back. Studio never sees your password.`}</p>
       <ul className="integrations-box" aria-label="Consent steps">
         <li>
           <span className="integrations-dot" data-state={phase.kind === "starting" ? "working" : "ok"} aria-hidden="true" />
@@ -654,7 +656,7 @@ function Refused({ kind, refusal, message, missing, more, controller, offline }:
   );
 }
 
-export function McpConnect({ api, kind, row, hasData, phase, offline, controller, roster, rosterError, onChanged }: McpConnectProps) {
+export function McpConnect({ api, kind, row, hasData, phase, offline, controller, roster, rosterError, gmailKept, onChanged }: McpConnectProps) {
   const { name, vendor, revoke, gives } = MCP_VENDORS[kind];
   const state = mcpStateOf(row);
   const attempt = controller.attempt?.kind === kind ? controller.attempt : undefined;
@@ -665,7 +667,8 @@ export function McpConnect({ api, kind, row, hasData, phase, offline, controller
   /** The service was not told to end the sign-in: the owner can do it on its page. */
   const [untold, setUntold] = useState(false);
   const disconnecting = useRef(false);
-  const setup = useGmailSetup(kind === "gmail" ? attempt : undefined);
+  const setup = useGmailSetup(kind === "gmail" ? attempt : undefined, kind === "gmail" ? gmailKept.setup : undefined);
+  const { question, ...removal } = useGmailRemoval({ api, setup, kept: gmailKept, controller, failed: setNotice });
   // The mailbox the ticks were given for. A row that lost its sign-in keeps it, so Disconnect stays possible then.
   const mailbox = row?.account_address ?? undefined;
   // Connected: the steps are over, so a later setup starts from the first one.
@@ -714,9 +717,16 @@ export function McpConnect({ api, kind, row, hasData, phase, offline, controller
   // Gmail's steps: always for a first connect, and for a reconnect only when the key itself is missing or wrong.
   const steps = kind === "gmail" && setup.steps.open && (state === "none" || !setup.steps.keyKept) && (state === "none" || setup.steps.pasting || refusedAs === "client_required");
 
+  // A setup the kernel keeps and no sign-in finished (D226): signed in as another account than the one typed, or left at Google's page.
+  const keyWaits = kind === "gmail" && state === "none" && mailbox === undefined && setup.steps.open && setup.steps.keyKept;
+  const idle = attempt === undefined || attempt.phase.kind === "refused";
+  const otherAccount = gmailKept.setup?.signed_in_as ?? undefined;
+  const signedInElsewhere = keyWaits && (refusedAs === "account_not_expected" || (attempt === undefined && otherAccount !== undefined));
+  const unfinished = keyWaits && (attempt === undefined || (idle && !setup.steps.said));
+
   let designed: string;
   let body: ReactNode;
-  if (!hasData && phase === "loading") {
+  if ((!hasData && phase === "loading") || (kind === "gmail" && gmailKept.pending && attempt === undefined && !setup.steps.open)) {
     designed = "loading";
     body = (
       <Loading text={`Reading ${name}…`} testId={IDS.loading} className="integrations-loading">
@@ -760,9 +770,15 @@ export function McpConnect({ api, kind, row, hasData, phase, offline, controller
         </div>
       </>
     );
+  } else if (signedInElsewhere) {
+    designed = "other";
+    body = <GmailOtherAccount setup={setup} controller={controller} blocked={connectBlocked} removal={removal} other={otherAccount} />;
+  } else if (unfinished) {
+    designed = "unfinished";
+    body = <GmailUnfinished setup={setup} attempt={attempt} controller={controller} blocked={connectBlocked} removal={removal} />;
   } else if (steps) {
     designed = attempt === undefined ? "setup" : attempt.phase.kind === "refused" ? "refused" : "connecting";
-    body = <GmailSteps api={api} setup={setup} attempt={attempt} controller={controller} blocked={connectBlocked} />;
+    body = <GmailSteps api={api} setup={setup} attempt={attempt} controller={controller} blocked={connectBlocked} mailbox={mailbox} removal={removal} />;
   } else if (kind === "gmail" && state === "none") {
     designed = "none";
     body = <GmailStart attempt={attempt} controller={controller} blocked={connectBlocked} />;
@@ -772,7 +788,7 @@ export function McpConnect({ api, kind, row, hasData, phase, offline, controller
       attempt.phase.kind === "refused" ? (
         <Refused kind={kind} refusal={attempt.phase.refusal} message={attempt.phase.message} missing={attempt.phase.missing} more={attempt.more !== undefined} controller={controller} offline={offline} />
       ) : (
-        <Wait kind={kind} phase={attempt.phase} more={attempt.more !== undefined} controller={controller} />
+        <Wait kind={kind} mailbox={mailbox} phase={attempt.phase} more={attempt.more !== undefined} controller={controller} />
       );
   } else if (state === "none") {
     designed = "none";
@@ -849,6 +865,7 @@ export function McpConnect({ api, kind, row, hasData, phase, offline, controller
         </div>
       ) : null}
       {body}
+      {kind === "gmail" ? question : null}
       {confirming ? (
         <Dialog
           kind="confirm"

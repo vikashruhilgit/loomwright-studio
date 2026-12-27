@@ -238,6 +238,8 @@ describe("the integrations feature (AC2)", () => {
       "integrations POST /connectors/mcp/:kind/connect",
       "integrations POST /connectors/mcp/:kind/connect/cancel",
       "integrations POST /connectors/mcp/:kind/disconnect",
+      "integrations GET /connectors/mcp/:kind/setup",
+      "integrations POST /connectors/mcp/:kind/setup/remove",
       // The `repo-policy` part's three owner routes (phase 8 item 08).
       "integrations GET /repos/policy",
       "integrations POST /repos/policy/:owner/:repo/detect",

@@ -39,7 +39,7 @@ import { stubProvider, unexpectedAbandon } from "./session-fakes.js";
 
 const T0 = "2026-10-18T10:00:00.000Z";
 const TOKEN = "0123456789abcdef".repeat(4);
-const DOC = new URL("../../docs/architecture/agents.md", import.meta.url);
+const DOC = new URL("../../docs/architecture/crew-agents.md", import.meta.url);
 
 let env: LoopEnv;
 let root: string;
@@ -267,7 +267,7 @@ function docBlock(name: string, fence: string): string {
   return `${block.slice(open + 1, close).join("\n")}\n`;
 }
 
-describe("docs/architecture/agents.md (AC9)", () => {
+describe("docs/architecture/crew-agents.md (AC9)", () => {
   it("shows the role.md and settings file rendered from its example charter verbatim (doc == renderers)", () => {
     const example = validateCharter(JSON.parse(docBlock("charter-example", "```json")), { dataDir: join(root, "data"), homeDir: "/Users/owner" });
     expect(example.ok).toBe(true);

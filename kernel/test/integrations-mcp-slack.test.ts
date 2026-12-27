@@ -300,8 +300,9 @@ describe("connecting Slack in one click with the build's app", () => {
     const refuse = mcpRoutes(none.connector).find((route) => route.method === "POST" && route.path.endsWith("/connect"));
     expect(await refuse?.handler(req("slack", undefined))).toMatchObject({ status: 409, body: { error: "client_unavailable" } });
     expect(await connect?.handler(req("teams", {}))).toMatchObject({ status: 404, body: { error: "unknown_kind" } });
-    // No setup route any more: the app is the build's, not the owner's to make.
-    expect(mcpRoutes(r.connector).some((route) => route.path.endsWith("/setup"))).toBe(false);
+    // No setup of the owner's for Slack: the app is the build's, not theirs to make.
+    expect(mcpRoutes(r.connector).some((route) => route.method === "POST" && route.path.endsWith("/setup"))).toBe(false);
+    expect(r.connector.setup(env.store, "slack")).toEqual({ ok: true, setup: null });
   });
 });
 

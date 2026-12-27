@@ -129,6 +129,8 @@ describe("the token never leaves kernel-connection.ts", () => {
     const result = await conn.openFeed(7, (frame) => frames.push(frame));
     on.open?.();
     on.message?.(JSON.stringify({ type: "event", id: 8, at: "2026-10-21T00:00:00.000Z", kind: "k", session_id: null, task_id: null, payload: {} }));
+    on.message?.(JSON.stringify({ type: "reply_text", message_id: 9, agent: "wright", from: 0, text: "Three" }));
+    on.message?.(JSON.stringify({ type: "something_new" }));
     on.message?.("not json");
     on.error?.(new Error(`socket error ${TOKEN}`));
     on.close?.(1013, Buffer.from("not yet"));
@@ -136,6 +138,7 @@ describe("the token never leaves kernel-connection.ts", () => {
     expect(sent).toEqual([JSON.stringify({ type: "subscribe", after: 7 })]);
     expect(frames).toEqual([
       { type: "event", id: 8, at: "2026-10-21T00:00:00.000Z", kind: "k", session_id: null, task_id: null, payload: {} },
+      { type: "reply_text", message_id: 9, agent: "wright", from: 0, text: "Three" },
       { type: "closed", code: 1013, reason: "not yet" },
     ]);
     expect(everythingSeen([result.state, ...frames])).not.toContain(TOKEN);

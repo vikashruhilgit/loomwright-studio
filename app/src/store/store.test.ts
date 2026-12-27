@@ -1051,3 +1051,47 @@ describe("dispose", () => {
     await flush();
   });
 });
+
+describe("a reply being written (D216)", () => {
+  const piece = (from: number, text: string, message_id = 9) => ({ type: "reply_text", message_id, agent: "wright", from, text }) as const;
+
+  it("is held as it grows, starts again at 0, and tells only the reply listeners", async () => {
+    vi.useFakeTimers();
+    const fake = fakeBridge();
+    const store = createLiveStore(fake.bridge);
+    store.start();
+    await advance(3_000);
+    let all = 0;
+    let replies = 0;
+    store.subscribe(() => (all += 1));
+    const off = store.subscribeReplies(() => (replies += 1));
+    fake.emit(piece(0, "Let me "));
+    fake.emit(piece(7, "look."));
+    expect(store.replyText(9)).toBe("Let me look.");
+    fake.emit(piece(3, "lost its place"));
+    expect(store.replyText(9), "a piece that does not follow is dropped").toBe("Let me look.");
+    fake.emit(piece(4, "never started", 10));
+    expect(store.replyText(10)).toBeUndefined();
+    fake.emit(piece(0, "Three lanes."));
+    expect(store.replyText(9)).toBe("Three lanes.");
+    expect([all, replies]).toEqual([0, 3]);
+    off();
+    for (let id = 11; id < 25; id += 1) fake.emit(piece(0, "x", id));
+    expect([store.replyText(9), store.replyText(24), replies]).toEqual([undefined, "x", 3]);
+    store.dispose();
+    vi.useRealTimers();
+  });
+
+  it("is dropped when the feed closes: the kernel sends it whole to the next one", async () => {
+    vi.useFakeTimers();
+    const fake = fakeBridge();
+    const store = createLiveStore(fake.bridge);
+    store.start();
+    await advance(3_000);
+    fake.emit(piece(0, "Let me"));
+    fake.emit({ type: "closed", code: 1006, reason: "" });
+    expect(store.replyText(9)).toBeUndefined();
+    store.dispose();
+    vi.useRealTimers();
+  });
+});

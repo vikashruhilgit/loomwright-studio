@@ -42,7 +42,9 @@
 // its ID and secret come in with the connect call, are kept in a Keychain item
 // of their own once the window is open, and are read back when a later connect
 // brings none. Which account signed in is recorded on the row, and a reconnect
-// that comes back as another account changes nothing.
+// that comes back as another account changes nothing. A client names no account,
+// so the owner says which one it is for before the first sign-in; that is kept
+// beside the client, and a first sign-in as another one connects nothing.
 //
 // Credential changes (a connect's write, a refresh, a disconnect) run one at a
 // time on this connector's queue, so two never interleave their Keychain steps.
@@ -60,7 +62,7 @@ import type { Store } from "../../store/store.js";
 import type { ConnectorStatus, IntegrationsPart } from "../types.js";
 import type { McpHttpOptions } from "./client.js";
 import { guardedFetch, listMcpTools } from "./client.js";
-import { accountAddressOf, sameAccount } from "./account.js";
+import { accountAddressOf, sameAccount, sameMailbox, typedAddress } from "./account.js";
 import { MCP_KEYCHAIN_ACCOUNT, encodeCredential, encodeOwnerClient, mcpClientKeychainService, mcpKeychainService, readMcpCredential, readOwnerClient } from "./credential.js";
 import type { McpCredential, McpOwnerClient } from "./credential.js";
 import { createMcpOAuth, refreshMcpTokens, McpRefreshError } from "./oauth.js";
@@ -156,7 +158,7 @@ export const MCP_SERVERS: Readonly<Partial<Record<McpKind, McpServerDefinition>>
 });
 
 /** Every code a connector call answers with when it does not succeed. */
-export type McpErrorCode = McpConnectRefusal | "no_connector" | "keychain_failed" | "connector_failed" | "client_unavailable" | "client_required" | "client_id_invalid" | "client_secret_invalid" | "client_not_accepted" | "permission_unknown";
+export type McpErrorCode = McpConnectRefusal | "no_connector" | "keychain_failed" | "connector_failed" | "client_unavailable" | "client_required" | "client_id_invalid" | "client_secret_invalid" | "client_not_accepted" | "account_address_invalid" | "setup_in_use" | "permission_unknown";
 
 /** A call that did not succeed: a closed code and one fixed sentence. */
 export interface McpFailure {
@@ -181,14 +183,23 @@ export interface McpConnectOpened {
   readonly done: Promise<McpWindowOutcome<McpConnectSummary>>;
 }
 
+/** A setup the owner has not finished: a client is kept, and no sign-in was made with it. */
+export interface McpSetupView {
+  /** The account the owner said it is for; `null` for a client kept before Studio asked. */
+  readonly account_address: string | null;
+  /** The other account the last sign-in was made with (`account_not_expected`); `null` when there was none. Memory only. */
+  readonly signed_in_as: string | null;
+}
+
 /** The connector's calls. Every one resolves; none throws. */
 export interface McpConnector {
   /**
    * Open the connect window for `kind`: where the owner goes, and when it closes. `client` is the owner's own
    * (D212), for a service that needs one; left out, the one kept from an earlier connect is used. `permissions` are the
-   * ids of optional permissions to ask for too; those the row already has are always asked for again.
+   * ids of optional permissions to ask for too; those the row already has are always asked for again. `address` is the
+   * account the client is for, as the owner typed it: kept with the client, new or kept from before.
    */
-  connect(store: Store, kind: McpKind, now: () => Date, client?: McpOwnerClient, permissions?: readonly string[]): Promise<McpConnectOpened | McpFailure>;
+  connect(store: Store, kind: McpKind, now: () => Date, client?: McpOwnerClient, permissions?: readonly string[], address?: string): Promise<McpConnectOpened | McpFailure>;
   /** Close the open window if it is for `kind`. */
   cancel(kind: McpKind): { readonly cancelled: boolean };
   /**
@@ -196,6 +207,10 @@ export interface McpConnector {
    * with a `revokeUrl` is then told to end the sign-in: `service_told` is whether it did (absent for any other service).
    */
   disconnect(store: Store, kind: McpKind, now: () => Date): Promise<{ readonly ok: true; readonly row: McpRow; readonly service_told?: boolean } | McpFailure>;
+  /** The setup of `kind` the owner has not finished, or `null`. Reads the Keychain only when the service needs the owner's client and is not connected. */
+  setup(store: Store, kind: McpKind): { readonly ok: true; readonly setup: McpSetupView | null } | McpFailure;
+  /** Undo a setup that was not finished: the kept client goes, and an open window ends. `setup_in_use` once a sign-in was made: that is `disconnect`'s. */
+  removeSetup(store: Store, kind: McpKind, now: () => Date): Promise<{ readonly ok: true } | McpFailure>;
   /** Renew every `connected` row's access token that is near expiry. */
   refreshDue(store: Store, now: Date): Promise<void>;
   /** The window, for a test to read its listener. */
@@ -310,6 +325,7 @@ const MESSAGES: Readonly<Record<McpErrorCode, string>> = Object.freeze({
   token_exchange_failed: "Studio could not complete the sign-in with the service",
   account_unknown: "the service did not say which account signed in, so nothing was kept",
   account_changed: "that is a different account from the one Studio is set up with; nothing changed. Disconnect first to use another account",
+  account_not_expected: "that is a different account from the one typed into Studio, so nothing was connected",
   permission_missing: "a permission Studio asked for was left out, so nothing was connected",
   tools_list_failed: "Studio signed in but could not read the service's tool list",
   credential_failed: "the sign-in could not be stored in the Keychain",
@@ -322,6 +338,8 @@ const MESSAGES: Readonly<Record<McpErrorCode, string>> = Object.freeze({
   client_id_invalid: "that does not look like this service's client ID",
   client_secret_invalid: "that does not look like a client secret",
   client_not_accepted: "this service takes no client ID or secret",
+  account_address_invalid: "that does not look like an email address",
+  setup_in_use: "this connector is set up; disconnect it instead",
   permission_unknown: "this service has no such permission to ask for",
 });
 
@@ -376,6 +394,9 @@ export function createMcpConnector(deps: McpConnectorDeps = {}): McpConnector {
   const retryMs = deps.retryMs ?? MCP_TRANSIENT_RETRY_MS;
   // Per kind: no renewal is tried before this instant (a transient failure's back-off). Memory only.
   const retryAt = new Map<McpKind, number>();
+
+  // Per kind: the account a first sign-in was made with when it was not the one the owner typed. Memory only: an address is in no event.
+  const signedInAs = new Map<McpKind, string>();
 
   // One credential change at a time.
   let tail: Promise<unknown> = Promise.resolve();
@@ -437,7 +458,7 @@ export function createMcpConnector(deps: McpConnectorDeps = {}): McpConnector {
   }
 
   /** What a connect does once the browser came back and the code was exchanged. Runs on the credential queue. */
-  async function complete(store: Store, kind: McpKind, def: McpServerDefinition, grant: McpGrant, now: () => Date, optional: readonly string[]): Promise<McpWindowOutcome<McpConnectSummary>> {
+  async function complete(store: Store, kind: McpKind, def: McpServerDefinition, grant: McpGrant, now: () => Date, optional: readonly string[], expected: string | undefined): Promise<McpWindowOutcome<McpConnectSummary>> {
     // 0. Which account this is. Another one than the row's would be used under ticks the owner gave for the first (D205), so it changes nothing.
     let account: string | undefined;
     if (def.account !== undefined) {
@@ -447,6 +468,10 @@ export function createMcpConnector(deps: McpConnectorDeps = {}): McpConnector {
       if (known !== null && !sameAccount(known, account)) {
         if (def.ownerClient !== undefined) restoreOwnerClient(kind);
         return { ok: false, reason: "account_changed" };
+      }
+      if (known === null && expected !== undefined && !sameMailbox(expected, account)) {
+        signedInAs.set(kind, account);
+        return { ok: false, reason: "account_not_expected" };
       }
     }
 
@@ -534,7 +559,7 @@ export function createMcpConnector(deps: McpConnectorDeps = {}): McpConnector {
     }
   }
 
-  async function connect(store: Store, kind: McpKind, now: () => Date, typed?: McpOwnerClient, permissions: readonly string[] = []): Promise<McpConnectOpened | McpFailure> {
+  async function connect(store: Store, kind: McpKind, now: () => Date, typed?: McpOwnerClient, permissions: readonly string[] = [], address?: string): Promise<McpConnectOpened | McpFailure> {
     try {
       const def = serverFor(kind, store);
       if (def === undefined) return failure("server_not_configured");
@@ -544,32 +569,40 @@ export function createMcpConnector(deps: McpConnectorDeps = {}): McpConnector {
       const optional = offered.filter((p) => permissions.includes(p.id) || has.has(p.tool));
       const scope = [...(def.scope === undefined ? [] : [def.scope]), ...optional.map((p) => p.scope)].join(" ");
       let client: { readonly client_id: string; readonly client_secret?: string } | undefined;
-      if (typed !== undefined && def.ownerClient === undefined) return failure("client_not_accepted");
+      let own: McpOwnerClient | undefined;
+      if ((typed !== undefined || address !== undefined) && def.ownerClient === undefined) return failure("client_not_accepted");
       if (def.builtInClient !== undefined) {
         const id = def.builtInClient();
         if (id === undefined) return failure("client_unavailable");
         client = { client_id: id };
       } else if (def.ownerClient !== undefined) {
-        const own = ownerClientFor(kind, def.ownerClient.idPattern, typed);
-        if ("ok" in own) return own;
-        client = own;
+        const said = address === undefined ? undefined : typedAddress(address);
+        if (address !== undefined && said === undefined) return failure("account_address_invalid");
+        const found = ownerClientFor(kind, def.ownerClient.idPattern, typed);
+        if ("ok" in found) return found;
+        own = said === undefined ? found : { ...found, account_address: said };
+        client = { client_id: own.client_id, client_secret: own.client_secret };
       }
+      const expected = own?.account_address;
+      const hint = def.account === undefined ? undefined : (mcpRow(store, kind)?.account_address ?? expected);
       const opened = await oauth.open<McpConnectSummary>({
         kind,
         serverUrl: def.url,
         ...(scope === "" ? {} : { scope }),
         ...(client === undefined ? {} : { client }),
+        ...(hint === undefined ? {} : { loginHint: hint }),
         ...(def.port === undefined ? {} : { port: def.port }),
         ...(def.redirectHost === undefined ? {} : { redirectHost: def.redirectHost }),
         ...(def.tokenTypes === undefined ? {} : { tokenTypes: def.tokenTypes }),
         now,
-        onReturn: (grant) => exclusive(() => complete(store, kind, def, grant, now, optional.map((p) => p.id))),
+        onReturn: (grant) => exclusive(() => complete(store, kind, def, grant, now, optional.map((p) => p.id), expected)),
       });
       if (!opened.ok) return failure(opened.error);
       // Kept only once the window is open (a refused connect changes nothing) and before the owner is sent anywhere: a sign-in they do not finish keeps it.
-      if (typed !== undefined && def.ownerClient !== undefined) {
-        const own = client as McpOwnerClient;
-        if (!(await exclusive(async () => keepOwnerClient(kind, own)))) {
+      signedInAs.delete(kind);
+      const keep = own;
+      if (keep !== undefined && (typed !== undefined || address !== undefined)) {
+        if (!(await exclusive(async () => keepOwnerClient(kind, keep)))) {
           oauth.cancel(kind);
           return failure("credential_failed");
         }
@@ -632,6 +665,7 @@ export function createMcpConnector(deps: McpConnectorDeps = {}): McpConnector {
           return failure("keychain_failed");
         }
         retryAt.delete(kind);
+        signedInAs.delete(kind);
         const before = mcpRow(store, kind);
         if (before === undefined) return failure("no_connector");
         return { ok: true as const, row: writeRow(store, kind, before.server_url, "disconnected", null, null, null, now().toISOString()) };
@@ -642,6 +676,52 @@ export function createMcpConnector(deps: McpConnectorDeps = {}): McpConnector {
     // Off the queue, once the sign-in is gone from this Mac: a service that does not answer holds nothing up.
     if (!outcome.ok || revokeUrl === undefined) return outcome;
     return { ...outcome, service_told: token !== undefined && (await endAtService(revokeUrl, token)) };
+  }
+
+  /** Whether `kind` was signed in to and not disconnected since: its client belongs to that sign-in. */
+  const signedIn = (store: Store, kind: McpKind): boolean => {
+    const status = mcpRow(store, kind)?.status;
+    return isUsableMcpStatus(status) || status === "expired";
+  };
+
+  function setup(store: Store, kind: McpKind): { readonly ok: true; readonly setup: McpSetupView | null } | McpFailure {
+    try {
+      if (serverFor(kind, store)?.ownerClient === undefined || signedIn(store, kind)) return { ok: true, setup: null };
+      let kept: McpOwnerClient | undefined;
+      try {
+        kept = readOwnerClient(keychain(), kind);
+      } catch {
+        return failure("keychain_failed");
+      }
+      return { ok: true, setup: kept === undefined ? null : { account_address: kept.account_address ?? null, signed_in_as: signedInAs.get(kind) ?? null } };
+    } catch {
+      return failure("connector_failed");
+    }
+  }
+
+  async function removeSetup(store: Store, kind: McpKind, now: () => Date): Promise<{ readonly ok: true } | McpFailure> {
+    try {
+      if (signedIn(store, kind)) return failure("setup_in_use");
+      // Before the queue: a sign-in already being stored can't be cancelled and is ahead in it, so the check inside sees it.
+      oauth.cancel(kind);
+      return await exclusive(async () => {
+        if (signedIn(store, kind)) return failure("setup_in_use");
+        try {
+          deleter ??= securityCliKeychainDeleter();
+          deleter.delete(mcpClientKeychainService(kind));
+          deleter.delete(mcpKeychainService(kind));
+        } catch {
+          return failure("keychain_failed");
+        }
+        signedInAs.delete(kind);
+        // A row that lost its sign-in still names its account, which would refuse the next setup for another one.
+        const row = mcpRow(store, kind);
+        if (row !== undefined && row.account_address !== null) writeRow(store, kind, row.server_url, "disconnected", null, null, null, now().toISOString());
+        return { ok: true as const };
+      });
+    } catch {
+      return failure("connector_failed");
+    }
   }
 
   /** The row's sign-in can no longer be renewed: `expired`, one event, one notification (only on this transition). */
@@ -764,6 +844,8 @@ export function createMcpConnector(deps: McpConnectorDeps = {}): McpConnector {
     connect,
     cancel: (kind) => ({ cancelled: oauth.cancel(kind) }),
     disconnect,
+    setup,
+    removeSetup,
     refreshDue,
     oauth,
   };
@@ -777,7 +859,7 @@ export const mcpConnector: McpConnector = createMcpConnector();
 /** The renewal as due work, on the loop's clock. */
 export const mcpRefreshDueWork: DueWorkFn = (ctx) => mcpConnector.refreshDue(ctx.store, ctx.now());
 
-/** The `mcp` part (phase 8 item 06): the three owner routes and the renewal. Its session tools are built per session (`tools.ts`), so it contributes none. */
+/** The `mcp` part (phase 8 item 06): the owner routes and the renewal. Its session tools are built per session (`tools.ts`), so it contributes none. */
 export const mcpPart: IntegrationsPart = Object.freeze({
   name: "mcp",
   tools: Object.freeze([]),

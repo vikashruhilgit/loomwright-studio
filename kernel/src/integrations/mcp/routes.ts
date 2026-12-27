@@ -1,14 +1,16 @@
-// The `mcp` part's three owner routes (phase 8 item 06, D38), on the loopback
+// The `mcp` part's owner routes (phase 8 item 06, D38), on the loopback
 // API (bearer token, like every route), over the connector in `connector.ts`:
 //
 //   POST /connectors/mcp/:kind/connect          open the one connect window: {authorize_url, expires_at}; the app opens `authorize_url` in the system browser
 //   POST /connectors/mcp/:kind/connect/cancel   close it: {cancelled}
 //   POST /connectors/mcp/:kind/disconnect       delete the Keychain item, the row reads `disconnected`, every agent's grant of the kind is removed (D205): {connector, grants, service_told}
 //                                               (`service_told`, only for a service Studio can ask to end the sign-in: whether it did, D218)
+//   GET  /connectors/mcp/:kind/setup            the setup the owner has not finished: {setup: {account_address, signed_in_as} | null}
+//   POST /connectors/mcp/:kind/setup/remove     undo it (the kept client is deleted): {setup: null}; `setup_in_use` once signed in
 //
 // `:kind` is `jira`, `clickup`, `slack` or `gmail`; anything else (GitHub has its own routes) is
 // 404 `unknown_kind`. Only connect takes a body, and only for a service the owner
-// brings their own client to (D212): `{client_id, client_secret}`, both or neither, and `{permissions}`, the optional permissions to ask for too (D220). No answer repeats them. The browser's return does not come
+// brings their own client to (D212): `{client_id, client_secret}`, both or neither, `{account_address}`, the account they are for, and `{permissions}`, the optional permissions to ask for too (D220). No answer repeats the client; the setup answer names the account. The browser's return does not come
 // through these routes: it lands on the connect's own loopback listener
 // (`oauth.ts`), so the kernel serves no unauthenticated route for it.
 //
@@ -49,6 +51,7 @@ export const MCP_ERROR_STATUS: Readonly<Record<McpErrorCode, number>> = Object.f
   token_exchange_failed: 502,
   account_unknown: 502,
   account_changed: 409,
+  account_not_expected: 409,
   permission_missing: 409,
   tools_list_failed: 502,
   credential_failed: 500,
@@ -61,12 +64,16 @@ export const MCP_ERROR_STATUS: Readonly<Record<McpErrorCode, number>> = Object.f
   client_id_invalid: 422,
   client_secret_invalid: 422,
   client_not_accepted: 422,
+  account_address_invalid: 422,
+  setup_in_use: 409,
   permission_unknown: 422,
 });
 
 const CONNECT_PATH = "/connectors/mcp/:kind/connect";
 const CANCEL_PATH = "/connectors/mcp/:kind/connect/cancel";
 const DISCONNECT_PATH = "/connectors/mcp/:kind/disconnect";
+const SETUP_PATH = "/connectors/mcp/:kind/setup";
+const SETUP_REMOVE_PATH = "/connectors/mcp/:kind/setup/remove";
 
 /** A failure as a route answer. */
 function failed(f: McpFailure): ContributedRouteResponse {
@@ -126,7 +133,7 @@ function connectorShape(row: McpRow, at: string): Record<string, unknown> {
   };
 }
 
-/** The three routes over `connector` (tests pass one built over fakes; the shipped part uses `mcpConnector`). */
+/** The routes over `connector` (tests pass one built over fakes; the shipped part uses `mcpConnector`). */
 export function mcpRoutes(connector: McpConnector): readonly ContributedRoute[] {
   return Object.freeze([
     {
@@ -140,7 +147,9 @@ export function mcpRoutes(connector: McpConnector): readonly ContributedRoute[] 
           if (client === null) return { status: 400, body: { error: "invalid_body", message: "connect takes no body, or client_id and client_secret together" } };
           const permissions = permissionsOf(req.body);
           if (permissions === null) return { status: 400, body: { error: "invalid_body", message: "permissions must be a list of ids" } };
-          const opened = await connector.connect(req.store, kind, req.now, client, permissions);
+          const { account_address: address } = (req.body ?? {}) as { account_address?: unknown };
+          if (address !== undefined && typeof address !== "string") return { status: 400, body: { error: "invalid_body", message: "account_address must be text" } };
+          const opened = await connector.connect(req.store, kind, req.now, client, permissions, address);
           if (!opened.ok) return failed(opened);
           return { status: 200, body: { authorize_url: opened.authorize_url, expires_at: opened.expires_at } };
         }),
@@ -169,6 +178,29 @@ export function mcpRoutes(connector: McpConnector): readonly ContributedRoute[] 
           const outcome = await connector.disconnect(req.store, kind, req.now);
           if (!outcome.ok) return failed(outcome);
           return { status: 200, body: { connector: connectorShape(outcome.row, req.now().toISOString()), ...(grants === undefined ? {} : { grants }), ...(outcome.service_told === undefined ? {} : { service_told: outcome.service_told }) } };
+        }),
+    },
+    {
+      method: "GET",
+      path: SETUP_PATH,
+      handler: (req: ContributedRouteRequest) =>
+        total(async () => {
+          const kind = kindOf(req);
+          if (typeof kind !== "string") return kind;
+          const read = connector.setup(req.store, kind);
+          return read.ok ? { status: 200, body: { setup: read.setup } } : failed(read);
+        }),
+    },
+    {
+      method: "POST",
+      path: SETUP_REMOVE_PATH,
+      handler: (req: ContributedRouteRequest) =>
+        total(async () => {
+          const kind = kindOf(req);
+          if (typeof kind !== "string") return kind;
+          if (!objectOrAbsent(req.body)) return { status: 400, body: { error: "invalid_body", message: "remove takes no body" } };
+          const removed = await connector.removeSetup(req.store, kind, req.now);
+          return removed.ok ? { status: 200, body: { setup: null } } : failed(removed);
         }),
     },
   ] satisfies ContributedRoute[]);

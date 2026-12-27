@@ -554,6 +554,10 @@ describe("the feed", () => {
     vi.advanceTimersByTime(TRAY_POLL_MS);
     await settle();
     expect(calls).toEqual([]);
+    // A reply being written (many a second) is not a reason to read.
+    feeds[0]?.onFrame({ type: "reply_text", message_id: 9, agent: "wright", from: 0, text: "Three" });
+    await settle();
+    expect(calls).toEqual([]);
 
     feeds[0]?.onFrame({ type: "event", id: 41, at: "2026-10-23T00:00:00Z", kind: "x", session_id: null, task_id: null, payload: null });
     await settle();

@@ -426,7 +426,7 @@ function bullets(items: readonly string[]): string {
  * settings file). The untrusted-text and memory rules come from the crew
  * guide (`crewGuide`, `../brain/guide.ts`), never from this file, so a crew
  * session reads each rule once. A `role.md` written before that keeps its own
- * two sections until the owner's Edit writes it again (D198). `docs/architecture/agents.md`
+ * two sections until the owner's Edit writes it again (D198). `docs/architecture/crew-agents.md`
  * shows one example verbatim (`kernel/test/agents-roster.test.ts` pins it).
  *
  * `connectors` is what the owner granted in the settings file (phase 6 item

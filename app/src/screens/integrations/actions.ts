@@ -24,6 +24,7 @@ import type {
   GitHubAppUpgradeResponse,
   McpConnectBody,
   McpConnectResponse,
+  McpSetupResponse,
   McpConnectionKind,
   RepoPoliciesResponse,
   RepoPolicy,
@@ -98,7 +99,7 @@ export function cancelAppSetup(api: StudioBridge): Promise<Reply<GitHubAppSetupC
  * `POST /connectors/mcp/:kind/connect`: opens the one setup window. The answer is the vendor's `authorize_url` to open
  * in the system browser, and when the window closes. The browser's return lands on the kernel's own loopback listener.
  * `body.client_id` and `body.client_secret` are the owner's own (D212, Gmail): they travel as a pasted token does, and only
- * when just typed. `body.permissions` asks the service for more than the connection has (D220).
+ * when just typed. `body.account_address` is the account they say it is for (D226). `body.permissions` asks the service for more than the connection has (D220).
  */
 export function connectMcp(api: StudioBridge, kind: McpConnectionKind, body?: McpConnectBody): Promise<Reply<McpConnectResponse>> {
   return send<McpConnectResponse>(api, { method: "POST", path: "/connectors/mcp/:kind/connect", params: { kind }, ...(body === undefined ? {} : { body }) });
@@ -112,6 +113,16 @@ export function cancelMcp(api: StudioBridge, kind: McpConnectionKind): Promise<R
 /** `POST /connectors/mcp/:kind/disconnect`: deletes the Keychain item and drops the grants; the row reads `disconnected`. */
 export function disconnectMcp(api: StudioBridge, kind: McpConnectionKind): Promise<Reply<ConnectorChangeResponse>> {
   return send<ConnectorChangeResponse>(api, { method: "POST", path: "/connectors/mcp/:kind/disconnect", params: { kind } });
+}
+
+/** `GET /connectors/mcp/:kind/setup` (D226): the setup the owner has not finished, or `null`. */
+export function readMcpSetup(api: StudioBridge, kind: McpConnectionKind): Promise<Reply<McpSetupResponse>> {
+  return send<McpSetupResponse>(api, { method: "GET", path: "/connectors/mcp/:kind/setup", params: { kind } });
+}
+
+/** `POST /connectors/mcp/:kind/setup/remove` (D226): deletes the kept client and ends an open window. */
+export function removeMcpSetup(api: StudioBridge, kind: McpConnectionKind): Promise<Reply<McpSetupResponse>> {
+  return send<McpSetupResponse>(api, { method: "POST", path: "/connectors/mcp/:kind/setup/remove", params: { kind } });
 }
 
 /** `GET /connectors/github/app/upgrade`: where the owner accepts the App's new permissions. The address is the kernel's, never built here. */

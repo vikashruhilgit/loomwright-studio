@@ -63,6 +63,11 @@ export interface McpCredential {
 export interface McpOwnerClient {
   readonly client_id: string;
   readonly client_secret: string;
+  /**
+   * The account the owner said it is for: a service's client does not name one. Only what was typed, so nothing trusts it
+   * beyond comparing it with the account that signs in. Absent for a client kept before Studio asked.
+   */
+  readonly account_address?: string;
 }
 
 const PREFIX = "v1.";
@@ -167,7 +172,7 @@ export function readMcpCredential(reader: KeychainReader, kind: McpKind): McpCre
 
 /** The owner's client as its Keychain value. Throws `RangeError` (no value in it) when it is too long. */
 export function encodeOwnerClient(client: McpOwnerClient): string {
-  return encode({ c: client.client_id, s: client.client_secret });
+  return encode({ c: client.client_id, s: client.client_secret, ...(client.account_address === undefined ? {} : { f: client.account_address }) });
 }
 
 /** The owner's stored client of `kind`, or `undefined` when there is none. A Keychain failure other than "not found" throws. */
@@ -176,5 +181,6 @@ export function readOwnerClient(reader: KeychainReader, kind: McpKind): McpOwner
   const o = value === undefined ? undefined : decode(value);
   const id = optionalString(o?.["c"]);
   const secret = optionalString(o?.["s"]);
-  return id === undefined || secret === undefined ? undefined : { client_id: id, client_secret: secret };
+  const address = optionalString(o?.["f"]);
+  return id === undefined || secret === undefined ? undefined : { client_id: id, client_secret: secret, ...(address === undefined ? {} : { account_address: address }) };
 }

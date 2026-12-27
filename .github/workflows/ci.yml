@@ -77,6 +77,13 @@ jobs:
         working-directory: kernel
         run: npm test
 
+      # A stuck or abandoned test run must end itself, workers included. Runs
+      # looping tests on purpose; each case has its own limit.
+      - name: Prove a stuck test run ends itself (kernel)
+        if: hashFiles('kernel/package.json') != ''
+        working-directory: kernel
+        run: node ../scripts/vitest-self-stop/prove.mjs
+
       # tsconfig.build.json (rootDir src, include src) is stricter than the
       # typecheck tsconfig, so typecheck + test can pass while the build fails
       # (e.g. src importing from test/). Build for real, then run the entry point.
@@ -139,6 +146,13 @@ jobs:
         if: hashFiles('app/package.json') != ''
         working-directory: app
         run: npm test
+
+      # A stuck or abandoned test run must end itself, workers included. Runs
+      # looping tests on purpose; each case has its own limit.
+      - name: Prove a stuck test run ends itself (app)
+        if: hashFiles('app/package.json') != ''
+        working-directory: app
+        run: node ../scripts/vitest-self-stop/prove.mjs
 
       - name: Build (app)
         if: hashFiles('app/package.json') != ''

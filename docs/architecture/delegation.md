@@ -1,6 +1,6 @@
 # Delegation
 
-One agent hands work to another through one kernel tool, `kernel_agent_message` (phase 4 item 06, D7, D8). Code: `kernel/src/agents/delegate.ts`, the `delegate` part of the [agents](agents.md) feature. Tests: `kernel/test/agents-delegation.test.ts`.
+One agent hands work to another through one kernel tool, `kernel_agent_message` (phase 4 item 06, D7, D8). Code: `kernel/src/agents/delegate.ts`, the `delegate` part of the [agents](crew-agents.md) feature. Tests: `kernel/test/agents-delegation.test.ts`.
 
 Delegation is a kernel mechanism, never a session the sender owns (invariant 2). The tool queues a message and returns. The target's own session runs later, under the target's own charter, model, policy and limits, and its reply comes back as a new message. It is not held for approval (owner decision): the target's own policy and the rail decide every action the target takes. The loop guard is a chain depth that the owner sets per agent. The kernel picks no limit (invariant 1).
 

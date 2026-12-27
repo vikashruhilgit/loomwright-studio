@@ -9,6 +9,7 @@ import type { ApiResult, StudioBridge } from "../../api/contract";
 import { createCommandRegistry } from "../../commands/registry";
 import { fakeBridge, ok } from "../../store/fake-bridge";
 import type { FakeBridge } from "../../store/fake-bridge";
+import { actUntil } from "../../test-support/act-until";
 import { getLastView, resetLastViews, setLastView, subscribeLastView } from "./lastKnown";
 import { SETTINGS_TEST_IDS as IDS, parseSettings } from "./model";
 import type { SettingsView } from "./model";
@@ -178,12 +179,10 @@ describe("Health marked last known", () => {
     await waitFor(() => expect(text(IDS.healthLastKnown)).toBe("last known"));
     kernel.answer = () => ok(settingsBody());
     // The screen reads again on a feed event of its own kinds; the feed's retry may take its backoff.
-    await waitFor(
-      () => {
-        act(() => kernel.fake.emit({ type: "event", id: Date.now(), at: new Date().toISOString(), kind: "auth_health_changed", session_id: null, task_id: null, payload: {} }));
-        expect(screen.queryByTestId(IDS.healthLastKnown)).toBeNull();
-      },
-      { timeout: 5000 },
+    await actUntil(
+      () => act(() => kernel.fake.emit({ type: "event", id: Date.now(), at: new Date().toISOString(), kind: "auth_health_changed", session_id: null, task_id: null, payload: {} })),
+      () => expect(screen.queryByTestId(IDS.healthLastKnown)).toBeNull(),
+      5_000,
     );
     expect(healthTones()).toEqual(["ok", "ok"]);
     expect(text(IDS.health)).toBe("ok");
@@ -210,12 +209,10 @@ describe("the title bar's subtitle", () => {
     await screen.findByTestId(IDS.auth);
     await feedLost(kernel.fake);
     await waitFor(() => expect(subtitle()).toBe("last known"));
-    await waitFor(
-      () => {
-        act(() => kernel.fake.emit({ type: "heartbeat", latest_id: 0 }));
-        expect(subtitle()).toBe("");
-      },
-      { timeout: 5000 },
+    await actUntil(
+      () => act(() => kernel.fake.emit({ type: "heartbeat", latest_id: 0 })),
+      () => expect(subtitle()).toBe(""),
+      5_000,
     );
   });
 

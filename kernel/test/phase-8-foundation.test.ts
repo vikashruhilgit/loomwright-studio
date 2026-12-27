@@ -624,6 +624,8 @@ describe("the integrations parts mcp and repo-policy (phase_8_foundation)", () =
       "POST /connectors/mcp/:kind/connect",
       "POST /connectors/mcp/:kind/connect/cancel",
       "POST /connectors/mcp/:kind/disconnect",
+      "GET /connectors/mcp/:kind/setup",
+      "POST /connectors/mcp/:kind/setup/remove",
     ]);
     expect(mcpPart.dueWork).toHaveLength(1);
   });

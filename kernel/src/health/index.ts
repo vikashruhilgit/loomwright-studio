@@ -4,6 +4,7 @@
 //   readHealth(ctx, deps?)        one fresh reading (never throws)
 //   healthContextOf(store, lw)    the context the kernel knows: saved checkouts, live Studio sessions, the active Loomwright
 //   HealthSampler                 one sample at a time, the last good one served with its age, to every reader
+//   GroupReader                   the processes in groups, with what started each (D227), read only when asked
 //   summaryOf(reading)            the Dock's numbers
 //
 // Mechanism only (invariant 1): numbers and facts, no threshold, no verdict. Nothing here signals a process.
@@ -16,11 +17,13 @@ import type { HealthContext, HealthDeps } from "./sample.js";
 import type { MachineHealthSource, MachineSample } from "../automate/machine-health-source.js";
 import type { HealthReading, HealthSummary, MemoryPressure, ProcessReading } from "./types.js";
 
-export type { AdmissionReading, DiskReading, HealthReading, HealthSource, HealthSummary, KillOffer, LoadReading, LoomwrightHealthCapability, MemoryPressure, MemoryReading, ProcessOwner, ProcessReading } from "./types.js";
+export type { AdmissionReading, DiskReading, HealthReading, HealthSource, HealthSummary, KillOffer, LoadReading, LoomwrightHealthCapability, MemoryPressure, MemoryReading, MemoryUse, ProcessOwner, ProcessReading } from "./types.js";
 export type { LiveStudioSession } from "./attribute.js";
 export type { ExecFn, ExecResult, HealthContext, HealthDeps, OsView } from "./sample.js";
 export { attributeProcesses, commandHash, studioPartOf, isHostSessionCommand, isHostSessionProgram, ownerOfCwd, topPids } from "./attribute.js";
 export { MACHINE_HEALTH_TIMEOUT_MS, PROCESS_TOP_N, REAL_DEPS, loomwrightCapability, readHealth, realExec } from "./sample.js";
+export { GroupReader } from "./groups.js";
+export type { GroupMember, GroupStarter, GroupsReading, ProcessGroup } from "./groups.js";
 export { SingleFlight } from "./single-flight.js";
 export type { ReadOutcome, Served, SingleFlightOptions } from "./single-flight.js";
 

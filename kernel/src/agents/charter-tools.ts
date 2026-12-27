@@ -1023,7 +1023,7 @@ function unchangedSince(file: string, bytes: Buffer): boolean {
  * row's display name and avatar when changed, one `agent_updated` event and,
  * last, the rename over the file. On any refusal or throw the sibling is
  * removed. The rename is the last statement of the applier's savepoint: the
- * decision's own writes and its COMMIT still follow (`agents.md`, Honest
+ * decision's own writes and its COMMIT still follow (`crew-agents.md`, Honest
  * limits). The readiness check runs on the merged result: what is still open
  * is named in the applied sentence, as the owner's choice to proceed.
  */

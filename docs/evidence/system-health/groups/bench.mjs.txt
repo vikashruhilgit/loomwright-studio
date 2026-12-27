@@ -1,0 +1,16 @@
+const [,, dist, mode, n] = process.argv;
+const { GroupReader, REAL_DEPS, readHealth } = await import(`${dist}/health/index.js`);
+const lw = { status: "ok", install_path: process.env.HOME + "/.claude/plugins/cache/atelier/loomwright/19.2.0", version: "19.2.0" };
+const base = { checkouts: [], sessions: [] };
+const deps = REAL_DEPS; let t = 0; const walls = [];
+const reader = GroupReader ? new GroupReader(deps) : null;
+for (let i = 0; i < Number(n); i++) {
+  const a = performance.now();
+  if (mode === "lw") await readHealth({ ...base, loomwright: lw });
+  if (mode === "kernel") await readHealth({ ...base, loomwright: { status: "absent", message: "" } });
+  if (mode === "groups") await reader.read({ ...base, loomwright: lw });
+  if (mode === "groups-top") await new GroupReader(deps).read({ ...base, loomwright: lw });
+  walls.push(performance.now() - a);
+}
+walls.sort((a, b) => a - b);
+console.log(mode, dist.split("/").pop(), "n", n, "wall median", walls[walls.length >> 1]?.toFixed(0), "max", walls.at(-1)?.toFixed(0));

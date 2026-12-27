@@ -11,6 +11,9 @@
 // heartbeat timer: both start on the first connect and stop when the last
 // client closes, so nothing runs while no client is connected.
 //
+// Beside the events, a reply being written goes out as `reply_text` frames (`live-replies.ts`): no id, never stored, never
+// replayed by `after`; a client that joins mid-reply is sent the text so far.
+//
 // Read-only, and mechanism only (invariant 1): it streams the `events` table
 // and writes nothing. A payload is untrusted data (invariant 3), passed on as
 // stored. The kill switch stops work, not reads: the feed keeps streaming.
@@ -20,6 +23,7 @@ import { EVENT_PAGE_SIZE, eventFrameOf, latestEventId, readEventsAfter } from ".
 import type { EventRow } from "../console/events.js";
 import type { Store } from "../store/store.js";
 import { setLiveClients } from "./live-clients.js";
+import { liveReplies, onLiveReply } from "./live-replies.js";
 
 /** The feed's path: the only path the API server upgrades. */
 export const EVENT_FEED_PATH = "/events/stream";
@@ -42,6 +46,9 @@ export const FEED_POLL_MS = 250;
 
 /** A heartbeat goes to every live client this often. */
 export const FEED_HEARTBEAT_MS = 15_000;
+
+/** Pieces of a reply being written are gathered for this long, then sent as one frame. */
+export const FEED_REPLY_TEXT_MS = 80;
 
 /** A serialized event frame over this many bytes (1 MiB) is sent in its truncated form. */
 export const FEED_MAX_FRAME_BYTES = 1_048_576;
@@ -89,6 +96,8 @@ interface FeedClient {
   live: boolean;
   /** The id of the last event it was sent (its `after` until then). */
   last: number;
+  /** What it was sent of each reply being written, by message id. */
+  readonly replies: Map<number, { readonly block: number; readonly length: number }>;
   /** Closed by the feed: nothing more is sent or read. */
   done: boolean;
 }
@@ -101,6 +110,8 @@ interface FeedHub {
   last: number;
   poll: ReturnType<typeof setInterval> | undefined;
   heartbeat: ReturnType<typeof setInterval> | undefined;
+  /** Set while a piece of a reply waits to be sent. */
+  replyText: ReturnType<typeof setTimeout> | undefined;
 }
 
 /** One hub per store, so two API servers in one process never share a cursor. Deleted when its last client closes. */
@@ -118,6 +129,7 @@ function startTimers(hub: FeedHub): void {
   // Never what keeps a process alive: the API server's socket does that.
   hub.poll.unref();
   hub.heartbeat.unref();
+  onLiveReply(hub.store, () => replyTextSoon(hub));
 }
 
 function stopTimers(hub: FeedHub): void {
@@ -125,6 +137,37 @@ function stopTimers(hub: FeedHub): void {
   hub.poll = undefined;
   if (hub.heartbeat !== undefined) clearInterval(hub.heartbeat);
   hub.heartbeat = undefined;
+  if (hub.replyText !== undefined) clearTimeout(hub.replyText);
+  hub.replyText = undefined;
+  // A stopped hub that a newer one has replaced leaves the newer one's listener alone.
+  const current = hubs.get(hub.store);
+  if (current === undefined || current === hub) onLiveReply(hub.store, undefined);
+}
+
+/** Send the replies being written once `FEED_REPLY_TEXT_MS` has gathered their pieces. */
+function replyTextSoon(hub: FeedHub): void {
+  if (hub.replyText !== undefined || hubs.get(hub.store) !== hub) return;
+  hub.replyText = setTimeout(() => {
+    hub.replyText = undefined;
+    sendReplyText(hub);
+  }, FEED_REPLY_TEXT_MS);
+  hub.replyText.unref();
+}
+
+/** Send each live client what it has not had of each reply being written: `from` 0 is the text from its start. */
+function sendReplyText(hub: FeedHub): void {
+  const replies = liveReplies(hub.store);
+  for (const client of [...hub.clients]) {
+    if (!client.live) continue;
+    for (const id of client.replies.keys()) if (!replies.some((r) => r.messageId === id)) client.replies.delete(id);
+    for (const { messageId, agent, block, text } of replies) {
+      const sent = client.replies.get(messageId);
+      const from = sent?.block === block ? sent.length : 0;
+      if (from === text.length) continue;
+      if (!sendTo(hub, client, JSON.stringify({ type: "reply_text", message_id: messageId, agent, from, text: text.slice(from) }))) break;
+      client.replies.set(messageId, { block, length: text.length });
+    }
+  }
 }
 
 /** `client` is gone (its socket closed, or the feed closed it): the last one out stops the timers and drops the hub. */
@@ -243,6 +286,7 @@ function catchUp(hub: FeedHub, client: FeedClient, after: number): void {
     return;
   }
   client.live = true;
+  if (liveReplies(hub.store).length > 0) replyTextSoon(hub);
 }
 
 /** The frame's text; a fragmented message arrives as a list of buffers. */
@@ -297,7 +341,7 @@ export function handleEventFeed(socket: WebSocket, req: IncomingMessage, ctx: Ev
       socket.close(FEED_GOING_AWAY_CODE, "feed stopped");
       return;
     }
-    hub = { store: ctx.store, clients: new Set(), last, poll: undefined, heartbeat: undefined };
+    hub = { store: ctx.store, clients: new Set(), last, poll: undefined, heartbeat: undefined, replyText: undefined };
     hubs.set(ctx.store, hub);
   }
   if (hub.clients.size >= FEED_MAX_CLIENTS) {
@@ -305,7 +349,7 @@ export function handleEventFeed(socket: WebSocket, req: IncomingMessage, ctx: Ev
     return;
   }
   const served = hub;
-  const client: FeedClient = { socket, subscribed: false, live: false, last: 0, done: false };
+  const client: FeedClient = { socket, subscribed: false, live: false, last: 0, replies: new Map(), done: false };
   served.clients.add(client);
   setLiveClients(ctx.store, served.clients.size);
   if (served.clients.size === 1) startTimers(served);
