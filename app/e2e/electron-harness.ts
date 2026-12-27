@@ -8,13 +8,15 @@
 // `electron.launch` or `new BrowserWindow` itself.
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { _electron as electron } from "@playwright/test";
 import type { ElectronApplication, Page } from "@playwright/test";
 import { HIDDEN_WINDOW_ENV, hidesAppWindow } from "../electron/hidden-window";
 
-export const APP_DIR = fileURLToPath(new URL("..", import.meta.url));
+// No slash at the end: on Windows Playwright starts Electron through a shell, where the last one of `"C:\\app\\"` escapes
+// the closing quote. Electron is then given a folder that isn't there, and no window ever comes.
+export const APP_DIR = resolve(fileURLToPath(new URL("..", import.meta.url)));
 
 /** This process's environment without its unset keys, the shape `electron.launch({ env })` takes. */
 export function processEnv(): Record<string, string> {
