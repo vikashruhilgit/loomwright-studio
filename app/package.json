@@ -72,7 +72,10 @@
       "identity": "-",
       "hardenedRuntime": false,
       "gatekeeperAssess": false,
-      "notarize": false
+      "notarize": false,
+      "extendInfo": {
+        "NSMicrophoneUsageDescription": "Studio listens only while you talk to Wright. Your voice is turned into words on this Mac, and no sound is saved."
+      }
     },
     "publish": null
   }

@@ -52,6 +52,7 @@ import {
   themeDescription,
 } from "./model";
 import { LookSection } from "./LookSection";
+import { MicrophoneSection } from "./MicrophoneSection";
 import { Skeleton, Switch, WarnGlyph } from "./parts";
 import { TalkSection } from "./TalkSection";
 import { ThreadsSection } from "./ThreadsSection";
@@ -314,6 +315,7 @@ export function SettingsScreen({ api, registry = commandRegistry }: SettingsScre
         </div>
         <div hidden={!show("talk")}>
           <TalkSection api={api} active={show("talk")} />
+          <MicrophoneSection api={api} active={show("talk")} />
           <LookSection api={api} />
         </div>
         {/* Last, so its rows landing after the reads above move nothing already shown. */}

@@ -5192,6 +5192,8 @@ export interface StudioBridge {
   prefs?: AppPreferencesBridge;
   /** Wright's voice (D221), kept by the main process. It plays sound and never listens. Optional, as `prefs`. */
   voice?: VoiceBridge;
+  /** The microphone permission (D221). It asks macOS and opens System Settings; it never listens. Optional, as `prefs`. */
+  microphone?: MicrophoneBridge;
 }
 
 /**
@@ -5269,6 +5271,23 @@ export interface VoiceBridge {
   /** Speaks `VOICE_SAMPLE` in the chosen voice and answers when it has ended. */
   play(): Promise<VoicePlayed>;
   stop(): Promise<void>;
+  /** Opens the System Settings page where macOS downloads voices. `false` when it couldn't. */
+  more(): Promise<boolean>;
+}
+
+/**
+ * Whether Studio may use the microphone: `ask` (macOS was never asked), `allowed`, `refused`, `blocked` (the Mac's own
+ * settings, so nobody can be asked), `none` (no microphone found), `restart` (allowed after a refusal in this run, which
+ * Studio picks up when it starts again) or `unknown` (macOS couldn't be read).
+ */
+export type MicrophoneState = "ask" | "allowed" | "refused" | "blocked" | "none" | "restart" | "unknown";
+
+export interface MicrophoneBridge {
+  get(): Promise<MicrophoneState>;
+  /** Shows macOS's question if it was never answered; answers the state after it. */
+  ask(): Promise<MicrophoneState>;
+  /** Opens the microphone page of System Settings. `false` when it couldn't. */
+  openSettings(): Promise<boolean>;
 }
 
 /** D143: what kind of AI tool a detected CLI is: runs Studio's sessions, a Loomwright routed step, listed only, or a plain tool. */

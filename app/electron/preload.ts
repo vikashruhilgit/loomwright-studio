@@ -13,6 +13,7 @@ import type {
   FeedRelayFrame,
   KernelConnectionState,
   KernelLogReveal,
+  MicrophoneState,
   StudioBridge,
   VoicePatch,
   VoicePlayed,
@@ -58,6 +59,14 @@ const api: StudioBridge = {
     // No argument: the main process speaks its own fixed sample, never words from here.
     play: () => ipcRenderer.invoke(CHANNELS.voicePlay) as Promise<VoicePlayed>,
     stop: () => ipcRenderer.invoke(CHANNELS.voiceStop) as Promise<void>,
+    // No argument: the main process opens a page of System Settings it names itself.
+    more: () => ipcRenderer.invoke(CHANNELS.voiceMore) as Promise<boolean>,
+  },
+  // No arguments: the window learns a state and can ask for macOS's question. It gets no sound and no web permission.
+  microphone: {
+    get: () => ipcRenderer.invoke(CHANNELS.microphoneGet) as Promise<MicrophoneState>,
+    ask: () => ipcRenderer.invoke(CHANNELS.microphoneAsk) as Promise<MicrophoneState>,
+    openSettings: () => ipcRenderer.invoke(CHANNELS.microphoneSettings) as Promise<boolean>,
   },
 };
 
