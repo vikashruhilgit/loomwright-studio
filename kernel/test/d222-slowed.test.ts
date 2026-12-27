@@ -4,7 +4,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { lanePage } from "../src/loomwright/lane-page.js";
+import { lanePage, stopOneLane } from "../src/loomwright/lane-page.js";
 import { lanesRootOf } from "../src/loomwright/lanes.js";
 import type { PsRead } from "../src/loomwright/lanes.js";
 import { laneAsleepOf, runSlowed, slowedOf } from "../src/loomwright/slowed.js";
@@ -114,6 +114,19 @@ describe("on the pages", () => {
 
   it("a lane whose process is gone is not slowed", async () => {
     expect((await page(NOW, gone))?.lanes.find((l) => l.lane === "L37")).toMatchObject({ kernel_state: "stopped", slowed: null, asleep: null });
+  });
+
+  it("a lane the owner is stopping does not say it, though it still runs", async () => {
+    // Stand-ins only: no process is signalled and no Loomwright script runs.
+    let alive = true;
+    let during: Awaited<ReturnType<typeof page>>;
+    const run = async () => {
+      during ??= await page(NOW);
+      return { code: 0, stdout: "", stderr: "" };
+    };
+    const stop = { run, ps: (p: number) => (alive ? ps(p) : undefined), signal: () => void (alive = false), sleep: async () => void (await run()) };
+    await stopOneLane(env.store, env.checkout, { parent_run_id: RUN, lane: "L37" }, { run, installOf: () => "/lw-install", now: () => new Date(NOW), stop });
+    expect(during?.lanes.find((l) => l.lane === "L37")).toMatchObject({ kernel_state: "running", owner_stop: { state: "stopping" }, slowed: null });
   });
 
   it("a run says it by its lane at work, else by its own live session, else not at all", () => {

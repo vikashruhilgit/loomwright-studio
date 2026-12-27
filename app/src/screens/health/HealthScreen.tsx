@@ -44,6 +44,8 @@ import {
 } from "./model";
 import { LargeLoader } from "../../components/Loader/Loader";
 import { useKept } from "../../shell/navigation";
+import { PowerCard } from "../power/PowerCard";
+import { PowerStrip } from "../power/PowerStrip";
 
 type Problem = { readonly kind: "unreachable" } | { readonly kind: "unsupported" } | { readonly kind: "failed"; readonly text: string };
 
@@ -309,7 +311,7 @@ function DiskStat({ reading, home }: { readonly reading: HealthReading; readonly
   );
 }
 
-function Machine({ reading, home, old }: { readonly reading: HealthReading; readonly home: string | undefined; readonly old: string | null }) {
+function Machine({ api, reading, home, old }: { readonly api: StudioBridge; readonly reading: HealthReading; readonly home: string | undefined; readonly old: string | null }) {
   const warnings = reading.warnings;
   const swap = swapView(reading);
   return (
@@ -332,6 +334,7 @@ function Machine({ reading, home, old }: { readonly reading: HealthReading; read
           </Stat>
           <DiskStat reading={reading} home={home} />
         </div>
+        <PowerCard api={api} />
       </div>
     </section>
   );
@@ -487,11 +490,12 @@ export function HealthScreen({ api, pollMs }: HealthScreenProps) {
           Refresh
         </Button>
       </div>
+      <PowerStrip api={api} />
       {problem === undefined ? null : <ProblemLine problem={problem} held={reading !== undefined} />}
       {reading === undefined && busy && problem === undefined ? <LargeLoader text="Reading the machine…" testId="health-loading" onRetry={refetch} /> : null}
       {reading === undefined ? null : (
         <div className="health-body">
-          <Machine reading={reading} home={home} old={oldAge(freshness, problem !== undefined, problem === undefined ? 0 : (Date.now() - readAt) / 1000)} />
+          <Machine api={api} reading={reading} home={home} old={oldAge(freshness, problem !== undefined, problem === undefined ? 0 : (Date.now() - readAt) / 1000)} />
           <PauseAndHold api={api} reading={reading} holds={holds} home={home} onDone={refetch} />
           <Processes api={api} reading={reading} home={home} onAsked={refetch} />
           <RecentKills kills={kills} />

@@ -51,6 +51,7 @@ import {
   newestSettingsEventId,
   themeDescription,
 } from "./model";
+import { PowerSection } from "../power/PowerSection";
 import { LookSection } from "./LookSection";
 import { Skeleton, Switch, WarnGlyph } from "./parts";
 import { TalkSection } from "./TalkSection";
@@ -311,6 +312,7 @@ export function SettingsScreen({ api, registry = commandRegistry }: SettingsScre
             </li>
           </ul>
         </section>
+        <PowerSection api={api} offline={offline} active={show("mac")} />
         </div>
         <div hidden={!show("talk")}>
           <TalkSection api={api} active={show("talk")} />

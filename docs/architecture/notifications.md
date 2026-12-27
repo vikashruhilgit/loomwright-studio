@@ -20,7 +20,21 @@ A title or body that breaks a rule throws `InvalidNotificationError` before anyt
 
 The refusal covers `recordNotification` and `kernel_notify`. Its callers refuse a NUL first, with their own error: an approval refuses a NUL in its action (or in the agent's name) as `invalid_approval` before writing anything, and `kernel_approval_request` refuses one in `action` at argument validation ([approvals](approvals.md)). A trigger refuses a NUL in its text or its agent's name at registration, as `invalid_input`, and its `notify` fire records through `recordNotification`; a stored trigger the record refuses anyway is parked ([triggers](triggers.md)). The Loomwright version note shows each version through its one-line collapse, which turns control characters (C0 and DEL, NUL among them) into a space, so a NUL in a contract's `plugin_version` never reaches the record ([Loomwright](loomwright.md)).
 
-Callers that record one include a held approval (`kernel:approval`), the project Manager's answers (`kernel:lw-manager`) and a parallel run's lane question (`kernel:lane-question`, once per run, lane and question id, recorded with a `lane_question_notified` event in the same transaction; see [parallel page runs](automate.md#parallel-page-runs-lq8-d60)).
+Callers that record one include a held approval (`kernel:approval`), the power watch (`kernel:power`, below), the project Manager's answers (`kernel:lw-manager`) and a parallel run's lane question (`kernel:lane-question`, once per run, lane and question id, recorded with a `lane_question_notified` event in the same transaction; see [parallel page runs](automate.md#parallel-page-runs-lq8-d60)).
+
+## The power watch (D222)
+
+While a run works, the kernel tells the owner to plug in the Mac (`kernel/src/health/power-watch.ts`). It reads the lid, the charger and the battery every 15 seconds with `ioreg` and `pmset -g batt`, off the loop's thread, and changes no power setting. A Mac that gives no reading, or has no battery, gets no battery warning.
+
+- **Which run works.** An open run with a lane or a kernel step running; for a run without lanes, its own session, unless an approval card holds it. A parallel run's coordinator does not count by itself (`power-runs.ts`).
+- **Unplugged:** the charger has been out for one minute, awake, while a run works. This opens a stretch (`power_stretch_started`). A charger that goes out and back within the minute leaves no trace.
+- **Low:** the battery is at the owner's mark within a stretch. When it is low from the start, this is the only alert.
+- **After sleep:** the Mac slept 10 minutes or more, and a quarter of the time or more, while a run that works now was at it (`slowedOf`, as the slowed line).
+- **Once each.** Every alert is a `power_alert` event, so neither the next reading nor a kernel restart repeats it. A stretch ends (`power_stretch_ended`) when the charger has been back for 10 minutes, or every run it was for is over. A run that only waits for a while keeps its stretch and is quiet. After sleep there is one alert until the Mac has been awake for 30 minutes.
+- **Really awake.** For two minutes after a recorded sleep, while the lid is closed or macOS says its graphics are off, alerts wait. Nobody would see one, and its numbers would be old by the time the lid opens. The alert after sleep is therefore written once, with the whole night in it, and never updated. Its title names only what still needs doing (the lid, the charger).
+- **The owner's setting** is `config/power-alerts.json`, `{low_percent: 5..50, alerts: all|low|off}`, written by `PUT /power/alerts` (refused to a kernel-started session). Unset, low is 20% and all alerts come. `low` leaves out the unplugged and the after-sleep alert.
+- **`GET /power`** gives the last reading, the last day's sleep and `warnings`, what the strip in the app says now. The strip does not follow the alerts setting.
+- **A click** opens the run: the source is `kernel:power:<lanes|runs>:<workspace>:<run id>`, or `kernel:power` alone (System health) when the checkout is not a saved workspace.
 
 ## The deep-link scheme
 
