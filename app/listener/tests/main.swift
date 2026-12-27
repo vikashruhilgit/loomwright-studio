@@ -7,7 +7,7 @@
 //   listener-tests <model> edges     a pause, "stop", noise and lost sound; needs them too
 //   listener-tests <model> stop1     Wright's voice, made up as well, in the same room: "stop" over it (stop2: other people),
 //                                    cutin: talking over it, a cough, typing; alone1, alone2: its own voice coming back,
-//                                    burst1, burst2, burst4: in bursts, burst3: "stop" among them, soft: "stop" said quietly.
+//                                    burst1, burst2, burst4: in bursts, burst3: "stop" among them, soft: "stop" said quietly, line: "Let me check." before an answer.
 //                                    Each takes about a minute and needs the speech files
 //   listener-tests <model> others1   a baby, chewing, a cough, music (others2: over Wright's voice): nobody's words.
 //                                    others3, others4: the same for a kitchen, a dog, a doorbell and other things.
@@ -105,6 +105,8 @@ do {  // One sound again and again is nobody's sentence. Short answers and what 
   let somebody = ["Stop.", "Stop stop stop", "Yes.", "No.", "No no no", "yes yes yes", "wait wait wait", "Okay.", "mm-hm", "uh-huh", "two two two", "34 34 34", "Mama", "Go ahead", "um, open lane 34", "very very very important", "What is it?", "Bananas", ""]
   let wrong = nobody.filter { !CutIn.isBabble(CutIn.tokens($0)) } + somebody.filter { CutIn.isBabble(CutIn.tokens($0)) }
   test("babble is told from short answers", wrong.isEmpty, "\(wrong)")
+  test("much softer than before is faint, and the first turn never is", Listener.isFaint(-45, before: [-20, -24, -22]) && !Listener.isFaint(-33, before: [-20, -24, -22]) && !Listener.isFaint(-60, before: []))
+  test("what goes with a turn, as a line", Said.about(faint: false, noise: true).line == #"{"faint":false,"noise":true,"t":"about"}"#, Said.about(faint: false, noise: true).line)
   test("babble is no turn, and no words over the voice", Listener.turn("Yum yum yum.", stopped: false) == .noise && Listener.turn("Yes.", stopped: false) == .turn("Yes.") && CutIn.meaning("yum yum yum", own: "Two lanes are running.") == .nothing)
 }
 do {  // When somebody spoke, from the classifier's looks: 0.1 s apart, at the last 0.5 s and the last second.
@@ -185,6 +187,8 @@ do {
   test("and nothing more of that answer is said", peak(draw(m, 2)) == 0 && told.withLock { $0 } == [.on(n: 2, i: 0), .cut(n: 2)], "\(told.withLock { $0 })")
   m.hold(true); m.say(n: 3, i: 0, "Next."); usleep(1_000_000); let waits = peak(draw(m, 0.5)); m.hold(false)
   test("it waits while the owner is talking, then begins", waits == 0 && peak(draw(m, 0.5)) > 0.05)
+  m.end(n: 3); _ = draw(m, 3); m.say(n: 4, i: 0, "The answer.")
+  test("what it said just before is still its own", m.words == "Next. The answer.", m.words)
   told.withLock { $0 = [] }
   m.use("Nobody", wordsPerMinute: 200); m.say(n: 4, i: 0, "Hello."); usleep(1_000_000)
   test("a voice that isn't here is said so, not replaced", told.withLock { $0 } == [.failed(n: 4)])
@@ -479,6 +483,30 @@ func aloud(_ part: String, _ room: Room, _ mouth: Mouth) async {
       test("\"stop\" at \(by) of the usual loudness: silent within 0.5 s", g.quietAfterEnd <= 0.5 && g.turns.allSatisfy { CutIn.isStop(CutIn.tokens($0)) }, "\(secs(g.quietAfterEnd)) after the word; turns \(g.turns)")
     }
   }
+  // "Let me check.", then the answer as soon as it is over, with a number of its own.
+  for leak in part == "line" ? [Float(0), 0.01, 0.03, 0.1] : [] {
+    n += 2
+    let from = room.said.count, line = n - 1, answer = n
+    room.leak = leak
+    mouth.say(n: line, i: 0, "Let me check."); mouth.end(n: line)
+    while !room.said.dropFirst(from).contains(where: { $0.1 == .voice(.done(n: line)) }) { await nap(0.01) }
+    for (i, text) in ANSWER.prefix(2).enumerated() { mouth.say(n: answer, i: i, text) }
+    mouth.end(n: answer)
+    await nap(13)
+    let said = room.said.dropFirst(from).map(\.1), turns = said.filter { if case .turn = $0 { true } else { false } }
+    test("\"Let me check.\", then the answer, \(leak) of the voice coming back: both are said, evenly, and nothing is a turn", said.contains(.voice(.done(n: answer))) && turns.isEmpty && !mouth.evenness.touched, "\(mouth.evenness) \(turns)")
+    mouth.hush(n: answer); await nap(1)
+  }
+  if part == "line" {
+    n += 1
+    room.leak = 0.01
+    let from = room.said.count, stop = await room.voice("Stop.", "Rishi")
+    mouth.say(n: n, i: 0, "Okay, let me look."); mouth.end(n: n)
+    await nap(0.6)
+    room.play(stop); await nap(3)
+    let said = room.said.dropFirst(from).map(\.1)
+    test("\"stop\" over that line is heard", said.contains(.live("Stop")) || said.contains { if case .turn(let s) = $0 { CutIn.isStop(CutIn.tokens(s)) } else { false } }, "\(said.filter { if case .level = $0 { false } else { true } })")
+  }
   // Nobody speaks: from echo removal that works to none at all.
   for leak in part == "alone1" ? [Float(0.003), 0.01, 0.03] : part == "alone2" ? [0.1, 0.3, 0.6] : [] {
     let g = await over([], leak: leak, wait: 13)
@@ -641,7 +669,7 @@ func speech(_ part: String) async {
 }
 
 Task {
-  if let part = CommandLine.arguments.last, ["talk", "edges", "stop1", "stop2", "cutin", "alone1", "alone2", "burst1", "burst2", "burst3", "burst4", "soft", "others1", "others2", "others3", "others4", "others5", "beside1", "beside2", "beside3", "beside4"].contains(part) { await speech(part) }
+  if let part = CommandLine.arguments.last, ["talk", "edges", "stop1", "stop2", "cutin", "alone1", "alone2", "burst1", "burst2", "burst3", "burst4", "soft", "line", "others1", "others2", "others3", "others4", "others5", "beside1", "beside2", "beside3", "beside4"].contains(part) { await speech(part) }
   print(bad == 0 ? "ALL OK" : "\(bad) FAILED")
   exit(bad == 0 ? 0 : 1)
 }

@@ -18,7 +18,9 @@ struct Hearing {
   private(set) var fed = 0.0, began = 0.0, lastLoud = 0.0, loudFor = 0.0, level = 0
   /// How much of Wright's own voice comes back through the microphone, in dB against how loud it is played: the last two
   /// seconds of it, sorted out in `leak`. It starts at a guess for echo removal that works.
-  private var leaks = [Float](repeating: -30, count: 100), leakAt = 0, leak: Float = -30, mostOver: Float = -90, softest: Float = 0, loudest: Float = -90
+  private var leaks = [Float](repeating: -30, count: 100), leakAt = 0, leak: Float = -30, mostOver: Float = -90, softest: Float = 0
+  /// The loudest 20 ms of this turn, in dB.
+  private(set) var loudest: Float = -90
   /// Enough of its own voice was heard to know how it sounds here, so what stands out from it is somebody.
   private(set) var knowsEcho = false
   /// This much louder than the voice's own echo is somebody else.

@@ -2,13 +2,14 @@ import AVFoundation
 
 /// What the helper tells Studio, one line of JSON each. Words go only to Studio, through its own pipe.
 enum Said: Equatable {
-  case ready, level(Int), live(String), thinking, turn(String), noise, failed(String), voice(Voiced)
+  case ready, level(Int), live(String), thinking, about(faint: Bool, noise: Bool), turn(String), noise, failed(String), voice(Voiced)
   var line: String {
     let o: [String: Any] = switch self {
     case .ready: ["t": "ready"]
     case .level(let n): ["t": "level", "n": n]
     case .live(let s): ["t": "live", "text": s]
     case .thinking: ["t": "thinking"]
+    case .about(let faint, let noise): ["t": "about", "faint": faint, "noise": noise]
     case .turn(let s): ["t": "turn", "text": s]
     case .noise: ["t": "noise"]
     case .failed(let why): ["t": "failed", "why": why]
@@ -97,11 +98,17 @@ final class Listener: @unchecked Sendable {
   /// Words from this long before somebody is known to speak may be theirs. Older ones are a baby's, or music's.
   static let mayBeTheirs = 1.5
 
+  /// This much softer than what was said before in this talk is faint: somebody far away, or turned away. Only a hint for Wright:
+  /// the owner can be quiet too, so nothing is dropped for it.
+  static let faint: Float = 12
+  static func isFaint(_ db: Float, before: [Float]) -> Bool { !before.isEmpty && db < before.sorted()[before.count / 2] - faint }
+
   /// Only the tests set it: why the voice was left alone or ended.
   var note: ((String) -> Void)?
 
   /// Runs until cancelled, or until sound or the speech reader stops.
   func run() async {
+    var loud: [Float] = []  // how loud each turn was
     var live = "", level = 0, tick = 0, asked = -1.0, sounding = false
     /// The turn began over Wright's voice, so its words may be Wright's own; what it has turned out to be so far.
     var over = false, begun = false, speech = false, meant = CutIn.Meaning.nothing
@@ -184,7 +191,14 @@ final class Listener: @unchecked Sendable {
       }
       // A "stop" counts sooner than anything else: one look is enough.
       guard over || somebody || (seen.looks > 0 && CutIn.isStop(CutIn.tokens(whole))) else { say(.noise); newTurn(); continue }
-      say(Self.turn(over ? CutIn.withoutEcho(whole, own: mouth.words) : whole, stopped: meant == .stop))
+      let turn = Self.turn(over ? CutIn.withoutEcho(whole, own: mouth.words) : whole, stopped: meant == .stop)
+      if case .turn = turn, meant != .stop {
+        // Beside other sound, how loud somebody was isn't known.
+        let faint = !others && !over && Self.isFaint(h.loudest, before: loud)
+        if faint || others { say(.about(faint: faint, noise: others)) }
+        if !others, !over { loud.append(h.loudest) }
+      }
+      say(turn)
       newTurn()
     }
   }
