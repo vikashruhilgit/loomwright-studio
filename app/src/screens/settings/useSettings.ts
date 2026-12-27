@@ -157,6 +157,8 @@ export function usePreferences(api: StudioBridge): Preferences {
         while (key === "theme" && waitingTheme.current !== undefined) {
           const waiting = waitingTheme.current;
           waitingTheme.current = undefined;
+          // Shown even if the next one fails: this one is saved.
+          setPrefs(next);
           next = await bridge.set(waiting);
         }
         setPrefs(next);
