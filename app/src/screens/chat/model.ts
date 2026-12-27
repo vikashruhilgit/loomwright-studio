@@ -357,11 +357,14 @@ export async function write<R = unknown>(
     return { ok: true, status: result.status, body: result.body };
   }
   const refused = result !== undefined && !result.ok && "body" in result ? result.body : undefined;
+  const message = (refused as { readonly message?: unknown } | undefined)?.message;
   const failure = failureOf(result, {
     action: WRITES[path] ?? "Change something in Studio",
     request: `POST ${path}`,
     undone: path === "/ask" ? "nothing was sent" : "nothing was changed",
     check: path === "/ask" ? "Look in the thread before you send it again." : "Look at where it stands before you try again.",
+    // A question, not a failure: the kernel's words alone, with no "Nothing was changed." after them.
+    refused: (code) => (NEXT_STEPS.has(code) && typeof message === "string" ? message : undefined),
   });
   if (!NEXT_STEPS.has(failure.report.code)) keepFailure(failure.report);
   return { ok: false, ...refusalOf(result), text: failure.text, ...(refused === undefined ? {} : { body: refused }), failure };

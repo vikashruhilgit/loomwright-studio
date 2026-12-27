@@ -456,6 +456,8 @@ describe("cards", () => {
     await press(card, "On");
     const ask = await within(card).findByRole("group", { name: "Confirm turning on trigger 5" });
     expect(ask.textContent).toContain("turning it on fires it now");
+    // A question, not a failure (D240).
+    expect(ask.textContent).not.toContain("Nothing was changed");
     // Cancel sends nothing more.
     await press(ask, "Cancel");
     expect(k.posted("POST /triggers/:id/on")).toHaveLength(1);
