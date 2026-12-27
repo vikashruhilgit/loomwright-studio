@@ -12,6 +12,7 @@ import { capStatusView, resetLabel, safe, utilizationPercent, windowLabel } from
 
 export { windowLabel };
 import type { CapStatusView } from "./model";
+import { WORDS } from "../../platform/words";
 
 /** One account's cap entry as `GET /budget/usage` answers it. */
 export type UsageCapEntry = BudgetUsageCapState[number];
@@ -88,7 +89,7 @@ export function capWindowView(window: UsageCapWindow, now: Date): CapWindowView 
 
 /** A provider's display name when the status resource labels it with nothing better (item 18's Settings rule; D143 adds the CLI login). */
 const PROVIDER_NAMES: Readonly<Record<string, string>> = {
-  "cli-login": "This Mac's Claude login",
+  "cli-login": `This ${WORDS.computer}'s Claude login`,
   "subscription-token": "Subscription token",
   "api-key": "Anthropic API key",
 };

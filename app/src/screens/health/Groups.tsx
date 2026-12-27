@@ -17,6 +17,7 @@ import { oldAge } from "./gauge-model";
 import { GROUPS_ABOUT, GROUPS_POLL_MS, GROUPS_REFRESHING_MS, MEMBERS_SHOWN, countText, formatCpu, groupFacts, groupTitle, linesOf, membersOf, processKey, programOf, starterText } from "./groups-model";
 import type { Line } from "./groups-model";
 import { HEALTH_TEST_IDS as IDS, formatAge, formatMb } from "./model";
+import { WORDS } from "../../platform/words";
 
 interface RowProps {
   readonly api: StudioBridge;
@@ -165,9 +166,9 @@ export function Groups({ api, reading, home, onAsked, refreshed }: RowProps & { 
   const { lines, loose, rest } = linesOf(groups, reading.processes);
   const unsupported = latest?.kind === "refused" && latest.status === 404;
   return (
-    <section className="health-section" aria-label="What is using this Mac" data-testid={IDS.processes}>
+    <section className="health-section" aria-label={`What is using this ${WORDS.computer}`} data-testid={IDS.processes}>
       <div className="health-section-head">
-        <h2 className="health-heading">What is using this Mac</h2>
+        <h2 className="health-heading">What is using this {WORDS.computer}</h2>
         <About label="About this list" testId={IDS.processesAbout}>
           {GROUPS_ABOUT}
         </About>

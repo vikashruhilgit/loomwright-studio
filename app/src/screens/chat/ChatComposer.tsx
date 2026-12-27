@@ -46,6 +46,7 @@ import type { ThreadRef } from "./continuity";
 import { WRIGHT, refusalOf, write } from "./model";
 import { CloseIcon, ReferenceChip } from "./ReferenceChip";
 import type { ChipState } from "./ReferenceChip";
+import { lastPart } from "../../platform/paths";
 import type { ReplyTarget } from "./ThreadControls";
 
 export const MAX_ASK_LENGTH = 8000;
@@ -106,7 +107,7 @@ function shownWorkspace(remembered: string | undefined, list: readonly string[])
 /** A served project's name as the owner knows it: its repo's name, else its folder's. */
 export function servedName(p: ServedProject): string {
   const from = p.repo !== null && p.repo !== "" ? p.repo : p.path;
-  return from.split("/").filter((s) => s !== "").pop() ?? from;
+  return lastPart(from) ?? from;
 }
 
 /** D115: the line beside the picker, or undefined when the member serves no project (or the kernel predates D115). */

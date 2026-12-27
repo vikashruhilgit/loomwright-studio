@@ -22,6 +22,7 @@ import { WrightFigure } from "./WrightFigure";
 import type { WrightPose } from "./WrightFigure";
 import { ariaKeys } from "../platform/keys";
 import "./talk.css";
+import { WORDS } from "../platform/words";
 
 const DRAFT = `chat:${WRIGHT}`;
 const talks = new WeakMap<StudioBridge, Talk>();
@@ -84,18 +85,18 @@ export function TalkFirstUse({ onContinue, onCancel }: { readonly onContinue: ()
       description={
         <ul className="talk-first-use">
           <li>
-            <b>The microphone is on only during a talk.</b> You start it and you end it, and macOS shows its own light.
+            <b>The microphone is on only during a talk.</b> You start it and you end it, and {WORDS.system} shows its own light.
           </li>
           <li>Just talk. Wright answers aloud and in Chat. Say “stop” to stop it, or talk over it.</li>
           <li>
-            Your Mac turns speech into words. The words go to Claude, <b>and so can other people's nearby.</b> No sound is saved or sent.
+            Your {WORDS.computer} turns speech into words. The words go to Claude, <b>and so can other people's nearby.</b> No sound is saved or sent.
           </li>
           <li>Wright has the same access as in Chat, and sees which screen is open. What it reads out, others nearby can hear.</li>
           <li>
             <b>It reads a change back first</b> and makes it only after your yes. Studio can't tell whose voice says it.
           </li>
           <li>Merging, sending, deleting, spending and giving access always need your own press.</li>
-          <li>Next, macOS asks for the microphone.</li>
+          <li>Next, {WORDS.system} asks for the microphone.</li>
         </ul>
       }
       action={{ label: "Continue", onAction: onContinue }}
@@ -150,7 +151,7 @@ interface Line {
 const TYPE = ["type"] as const;
 const REFUSED: Line = {
   title: "Studio can't use the microphone",
-  text: "It's turned off for Studio in macOS. Turn it on under Privacy & Security, Microphone, then restart Studio. Running work carries on.",
+  text: `It's turned off for Studio in ${WORDS.system}. Turn it on under Privacy & Security, Microphone, then restart Studio. Running work carries on.`,
   offers: ["system", "type"],
 };
 
@@ -158,18 +159,18 @@ export const TALK_LINES: Readonly<Record<TalkProblem, Line>> = {
   // It couldn't start.
   refused: REFUSED,
   permission: REFUSED,
-  blocked: { title: "Studio can't use the microphone", text: "This Mac's settings block it, and Studio can't ask for it. If someone else manages this Mac, ask them.", offers: TYPE },
-  restart: { title: "Restart Studio first", text: "macOS allows the microphone now, but Studio can use it only after you quit it and open it again. Running work carries on.", offers: TYPE },
+  blocked: { title: "Studio can't use the microphone", text: `This ${WORDS.computer}'s settings block it, and Studio can't ask for it. If someone else manages this ${WORDS.computer}, ask them.`, offers: TYPE },
+  restart: { title: "Restart Studio first", text: `${WORDS.system} allows the microphone now, but Studio can use it only after you quit it and open it again. Running work carries on.`, offers: TYPE },
   none: { title: "No microphone found", text: "Connect one, then press Start talk again.", offers: TYPE },
   unknown: { title: "The talk didn't start", text: "Studio couldn't check the microphone. Press Start talk to try again.", offers: TYPE },
-  older: { title: "Talking isn't available", text: "It needs a Mac with Apple silicon and macOS 26 or later, which turn speech into words on the Mac itself.", offers: TYPE },
+  older: { title: "Talking isn't available", text: WORDS.talkNeeds, offers: TYPE },
   missing: { title: "Talking isn't available", text: "This copy of Studio is missing the part that listens. Installing Studio again puts it back.", offers: TYPE },
-  files: { title: "Talking isn't available", text: "Your Mac hasn't got the speech files for English yet, and Studio can't download them itself.", offers: TYPE },
+  files: { title: "Talking isn't available", text: `Your ${WORDS.computer} hasn't got the speech files for English yet, and Studio can't download them itself.`, offers: TYPE },
   // It ended by itself.
   sound: { title: "The talk ended", text: "The sound from the microphone stopped. Check that it's connected, then press Start talk.", offers: TYPE },
   broken: { title: "The talk ended", text: "The part of Studio that listens stopped working. Press Start talk to try again.", offers: TYPE },
-  locked: { title: "The talk ended", text: "Your Mac was locked, so Studio turned the microphone off.", offers: [] },
-  asleep: { title: "The talk ended", text: "Your Mac went to sleep, so Studio turned the microphone off.", offers: [] },
+  locked: { title: "The talk ended", text: `Your ${WORDS.computer} was locked, so Studio turned the microphone off.`, offers: [] },
+  asleep: { title: "The talk ended", text: `Your ${WORDS.computer} went to sleep, so Studio turned the microphone off.`, offers: [] },
   longest: { title: "The talk ended", text: "A talk lasts 30 minutes at most. Press Start talk to go on.", offers: [] },
   quiet: { title: "The talk ended", text: "Nobody spoke for 2 minutes, so Studio turned the microphone off.", offers: [] },
   killed: { title: "The talk ended", text: "The kill switch is on, so Wright can't work. Release it, then start again.", offers: [] },
@@ -206,12 +207,12 @@ export function TalkProblemPanel({ api }: { readonly api: StudioBridge }) {
       <div role="alert">
         <h2>{title}</h2>
         <p>{text}</p>
-        {unopened ? <p>Studio couldn't open System Settings. Open it yourself, then go to Privacy & Security, Microphone.</p> : null}
+        {unopened ? <p>Studio couldn't open {WORDS.settingsApp}. Open it yourself, then go to Privacy & Security, Microphone.</p> : null}
       </div>
       <div className="talk-problem-acts">
         {offers.includes("system") ? (
           <Button size="row" variant="secondary" onClick={() => void openSystem()}>
-            Open System Settings
+            Open {WORDS.settingsApp}
           </Button>
         ) : null}
         {offers.includes("type") ? (
@@ -270,7 +271,7 @@ function shownOf(s: TalkState, level: ReactNode): Shown {
     const [now, ...rest] = answer.says.slice(answer.at);
     return { pose: "speak", icon: <VoiceIcon />, state: "Speaking", hint: s.waiting === "" ? "Say “stop”, or just talk" : `Next: ${s.waiting}`, words: <>{now} <span className="talk-quiet">{rest.join(" ")}</span></> };
   }
-  const mute = answer?.over === "failed" ? "This Mac's voice didn't work. The answer is in Chat" : undefined;
+  const mute = answer?.over === "failed" ? `This ${WORDS.computer}'s voice didn't work. The answer is in Chat` : undefined;
   if (s.working !== null && s.waiting === "" && answer !== null) return { pose: "work", icon: busy, state: "Answering", hint: mute ?? (answer.over === "cut" ? "The rest is in Chat" : "Say “stop” to stop it"), words: answer.says.join(" ") };
   if (s.working !== null) {
     const you = <span className="talk-quiet">You: {s.working.text}</span>;

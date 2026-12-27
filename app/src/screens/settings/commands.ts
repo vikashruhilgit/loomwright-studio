@@ -16,6 +16,7 @@
 //   Turn notifications on|off      the app's own notifications preference
 import type { Command } from "../../commands/registry";
 import type { ThemePreference } from "../../api/contract";
+import { WORDS } from "../../platform/words";
 
 /** The registry owner every Settings command is registered under. */
 export const SETTINGS_OWNER = "settings";
@@ -72,7 +73,7 @@ export function settingsCommands(flags: () => SettingsCommandFlags, handlers: ()
     ),
     {
       id: "settings.reveal-data",
-      title: "Reveal the data folder in Finder",
+      title: `Reveal the data folder in ${WORDS.files}`,
       group: SETTINGS_GROUP,
       keywords: ["data location", "folder", "directory", "finder", "open"],
       enabled: () => prefs() && !flags().offline,

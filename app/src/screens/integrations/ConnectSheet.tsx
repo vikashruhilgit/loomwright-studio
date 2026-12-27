@@ -50,6 +50,7 @@ import { appInstallUrl, appPageUrl } from "./app-setup";
 import { INTEGRATIONS_TEST_IDS as IDS, type Refusal, refusalOf, replyText } from "./model";
 import { ExternalLink } from "./parts";
 import "./integrations.css";
+import { WORDS } from "../../platform/words";
 
 type SheetStep = "choice" | "token" | "reconnect";
 
@@ -290,7 +291,7 @@ export function ConnectSheet({ api, mode, choice = false, offline = false, onCho
             <li>
               Open the App's page on GitHub. Under <b>Private keys</b>, choose <b>Generate a private key</b>. GitHub downloads a <span className="integrations-mono">.pem</span> file.
             </li>
-            <li>Choose that file below. Studio reads it once and hands it to the kernel, which keeps it in the macOS Keychain.</li>
+            <li>Choose that file below. Studio reads it once and hands it to the kernel, which keeps it in the {WORDS.system} {WORDS.keyStore}.</li>
             <li>Then delete the downloaded file. Studio doesn't need it again.</li>
           </ol>
           {pageUrl === undefined ? null : (
@@ -468,7 +469,7 @@ export function ConnectSheet({ api, mode, choice = false, offline = false, onCho
           <div className="field-hint" id={hintId}>
             {connecting
               ? "Sent to the kernel, and this field is already cleared. The kernel checks the account, the permissions, the expiry and the repos the token reaches."
-              : "Kept in the macOS Keychain. Studio never shows it again, and this field clears the moment you press Connect."}
+              : `Kept in the ${WORDS.system} ${WORDS.keyStore}. Studio never shows it again, and this field clears the moment you press Connect.`}
           </div>
           <p className="integrations-sr-only" role="status" data-testid={IDS.sheetStatus}>
             {connecting ? "Checking with GitHub…" : ""}

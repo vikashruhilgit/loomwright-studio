@@ -3,6 +3,7 @@
 // the sidebar's, the tab's, or the row's id. An address this file does not know is its screen's name.
 import { parseLoomwrightHash } from "../screens/loomwright/route";
 import type { LoomwrightTab } from "../screens/loomwright/route";
+import { WORDS } from "../platform/words";
 
 const SCREENS: Readonly<Record<string, string>> = {
   chat: "Chat",
@@ -35,7 +36,7 @@ export const TAB_NAMES: Readonly<Record<LoomwrightTab, string>> = {
   actions: "Actions",
 };
 
-const PANES: Readonly<Record<string, string>> = { "ai-providers": "AI providers", account: "AI providers", mac: "This Mac", kernel: "Kernel", threads: "Threads", workspaces: "Workspaces", away: "Away" };
+const PANES: Readonly<Record<string, string>> = { "ai-providers": "AI providers", account: "AI providers", mac: `This ${WORDS.computer}`, kernel: "Kernel", threads: "Threads", workspaces: "Workspaces", away: "Away" };
 
 /** A lane's id as Loomwright writes one; anything else in a hand-made link is not repeated on the control. */
 const LANE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,23}$/;

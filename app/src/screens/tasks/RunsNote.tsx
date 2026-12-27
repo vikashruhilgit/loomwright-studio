@@ -4,10 +4,11 @@ import { Button } from "../../components/Button/Button";
 import { timeText } from "../../components/format";
 import { LoadingLine } from "../../components/Loader/Loader";
 import { printable } from "../approvals/printable";
+import { lastPart } from "../../platform/paths";
 import type { RunsProblem, RunsRead, RunsReader } from "./runs-read";
 
 const shows = (read: RunsRead): boolean => read.runs.length + read.unclosed.length > 0;
-const folder = (path: string): string => printable(path.split("/").filter((p) => p !== "").at(-1) ?? path);
+const folder = (path: string): string => printable(lastPart(path) ?? path);
 
 function problemText(problem: RunsProblem): string {
   if (problem.kind === "no_answer") return "The kernel didn't answer when asked for the Loomwright runs.";

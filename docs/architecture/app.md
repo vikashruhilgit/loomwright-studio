@@ -80,6 +80,17 @@ Built by job 06 of Studio on Windows, in `app/src/platform/`. The preload gives 
 
 **Tests:** `app/src/platform/keys.test.tsx`, which also fails a screen that writes one of the signs into its words or checks the ⌘ key by itself. What was seen: [evidence](../design/evidence/keys-per-computer/README.md).
 
+## Words for each computer
+
+The same job's second part. `WORDS` (`app/src/platform/words.ts`) holds the few words that differ: the computer, the system, the place saved keys are kept, the file browser, the settings app and its login items, the status area, and two sentences that are true of one computer only. A screen writes its sentence once with these in it. The list is read once, when the window loads.
+
+- **The Mac's words are the ones it always had.** No screen's test changed.
+- **Windows:** "PC", "Windows", "key store", "File Explorer", "Windows Settings", "Tray". The key store has no name of its own there, because Studio keeps the keys encrypted for the owner's Windows user (D238).
+- **The last part of a path** comes from `lastPart` (`app/src/platform/paths.ts`): on Windows both `/` and `\` divide, since Windows and Studio's Linux write paths differently; on the Mac only `/` does.
+- **Not here:** sentences the kernel writes, and steps that only work in a Mac's terminal.
+
+**Tests:** `app/src/platform/words.test.ts`, which also fails a screen that says Keychain, Finder, macOS, System Settings or Mac by hand.
+
 ## The open-external channel
 
 The window can't open the system browser itself: `lockDown` (`app/electron/main.ts`) denies every new window and every navigation, and that stays. The one way out is the `studio:open-external` IPC channel, reached as `window.api.openExternal(url)` (an optional member of `StudioBridge`; a caller treats a missing method as `false`). It answers a boolean and nothing else: `true` once `shell.openExternal` accepted the address, `false` for everything else. The renderer is given no channel name, no `ipcRenderer` and no Node API. Three more invoke channels carry the app's own preferences (see "The app's own preferences" below); none of them opens an address.
