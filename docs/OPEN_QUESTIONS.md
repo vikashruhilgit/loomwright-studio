@@ -537,6 +537,22 @@ The sign-in and the email tools (D214) are tested only against the fake server. 
 - **The cup (D222, part 6):** checked in the built app against the fixture kernel only. Not verified: the cup in the installed Studio following a real run, a real unplug and a real low battery (within about 30 seconds: the kernel reads the power every 15 seconds, and the cup reads the kernel every 15 seconds while a choice is on), and VoiceOver reading the cup and its menu.
 - Also check in that night's audit log that a held Manager start reads "waits until the Mac is fully awake", and that no Manager session started between the lid closing and opening.
 
+### D229: the listener with a real microphone and voice (NEEDS VERIFICATION on the owner's first real talk)
+
+Checked with stand-ins and recorded sound only ([what was not checked](design/evidence/wright-hears-you/README.md)). The owner presses Start talk the first time. To check then:
+
+- [ ] macOS lets the listener use Studio's own microphone permission. If it asks again, names another app or refuses, D229's one-permission design has to change.
+- [ ] The microphone is open only during a talk: macOS's orange dot goes when the talk ends, on End talk, on a locked screen and when Studio quits.
+- [ ] A real voice is understood well enough, a pause in the middle doesn't end the sentence, and "stop" ends the answer.
+- [ ] Echo removal and other people in the room.
+
+### D225: the setup review's read (NEEDS VERIFICATION once a Loomwright with `review` is installed)
+
+- **Built and tested with stubs:** the read, its three routes and their refusals to a session. The parser also reads a real document that Loomwright's own branch printed for a throwaway home.
+- **Not verified:** the installed kernel reading this Mac's real setup. The installed Loomwright (19.3.0) has no `review`, so today every row should read `not_supported`. The measured times come from Loomwright's script run by hand inside a Claude session, where it prints names only; the same read with lines has not been timed on the real setup.
+- **How to settle it:** after updating both, send `POST /loomwright/setup-review/read` from the app and check that `GET /loomwright/setup-review` shows a state, a `review_id` and `took_ms` for this Mac and each project.
+- **To look at before the first approval:** this repository's review listed 2,055 repo instruction files on 2026-12-27. The likely cause, not checked, is the copies in `.claude/worktrees/`.
+
 ### D230: tasks in Studio's own browser (NEEDS VERIFICATION as it is built)
 
 - **Checked 2026-12-27:** the browser alone, in a throwaway Electron 44 window with local pages, no Claude and no sign-in. [D230](decisions/D230.md) has the results.

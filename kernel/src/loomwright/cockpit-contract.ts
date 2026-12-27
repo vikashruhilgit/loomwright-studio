@@ -102,6 +102,8 @@ export interface CockpitAction {
   readonly effect: CockpitEffect | null;
   readonly manual_only: boolean;
   readonly never_from_host: boolean;
+  /** D225: only the owner's press on the card Studio shows for it may start it. A key only when it is declared. */
+  readonly owner_tap_only?: true;
   /** The input fields the owner must fill. */
   readonly needs_input: readonly string[];
   /** One line: what it refuses to do. */
@@ -323,6 +325,8 @@ function parseAction(entry: Raw, where: string, installPath: string, drop: DropN
     effect: f.effect("effect"),
     manual_only: f.boolean("manual_only", false),
     never_from_host: f.boolean("never_from_host", false),
+    // Only a guard, so a wrong-typed value (noted) keeps it on rather than dropping it.
+    ...(f.boolean("owner_tap_only", entry.owner_tap_only !== undefined) ? { owner_tap_only: true as const } : {}),
     needs_input: f.strings("needs_input"),
     refuses: f.string("refuses"),
   };

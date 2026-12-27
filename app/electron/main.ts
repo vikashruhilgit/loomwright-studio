@@ -6,7 +6,7 @@
 // untrusted text (invariant 3).
 import { stat } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
-import { BrowserWindow, Menu, app, clipboard, dialog, ipcMain, session, shell, systemPreferences } from "electron";
+import { BrowserWindow, Menu, app, clipboard, dialog, ipcMain, powerMonitor, session, shell, systemPreferences } from "electron";
 import type { BrowserWindowConstructorOptions, IpcMainInvokeEvent, OpenDialogOptions, WebContents } from "electron";
 import type { ApiRequest, FeedRelayFrame, KernelLogReveal } from "../src/api/contract";
 import { startAppHeartbeat } from "./app-heartbeat";
@@ -22,6 +22,8 @@ import { NO_KERNEL_URLS, isAllowedExternal, rememberKernelUrl } from "./open-ext
 import type { KernelUrls } from "./open-external";
 import { createPreferences, prefsDirFor, usesFakeOs } from "./settings";
 import type { Preferences } from "./settings";
+import { createTalk, fakeEars, helperDir, macEars } from "./talk";
+import type { Talk } from "./talk";
 import { createTray } from "./tray";
 import { createVoice, fakeSpeaker, macSpeaker } from "./voice";
 import type { Voice } from "./voice";
@@ -59,7 +61,7 @@ export function windowOptions(preload: string): BrowserWindowConstructorOptions 
 const KERNEL_LOG_FILE = join("logs", "kernel.err.log");
 
 /** Wires the bridge's channels to `kernel`, answering only `owner`'s window. */
-function handleBridge(kernel: KernelConnection, prefs: Preferences, voice: Voice, microphone: Microphone, dataDir: string, owner: () => WebContents | undefined): void {
+function handleBridge(kernel: KernelConnection, prefs: Preferences, voice: Voice, microphone: Microphone, talk: Talk, dataDir: string, owner: () => WebContents | undefined): void {
   const fromOwner = (event: IpcMainInvokeEvent): boolean => event.sender === owner();
   let feed: FeedHandle | undefined;
   // The addresses the kernel itself answered (an MCP authorize URL, the App upgrade URL): the open-external
@@ -167,6 +169,15 @@ function handleBridge(kernel: KernelConnection, prefs: Preferences, voice: Voice
     if (!fromOwner(event)) throw new Error("refused");
     return microphone.openSettings("microphone");
   });
+  // A talk (`talk.ts`). Start and Stop take no argument; only the owner's window can open the microphone.
+  ipcMain.handle(CHANNELS.talkStart, async (event) => {
+    if (!fromOwner(event)) throw new Error("refused");
+    return talk.start();
+  });
+  ipcMain.handle(CHANNELS.talkStop, async (event) => {
+    if (!fromOwner(event)) throw new Error("refused");
+    talk.stop("stopped");
+  });
   ipcMain.handle(CHANNELS.revealDataDir, async (event) => {
     if (!fromOwner(event)) throw new Error("refused");
     return prefs.revealDataDir();
@@ -247,6 +258,15 @@ async function main(): Promise<void> {
         }),
   );
   let window: BrowserWindow | undefined;
+  const talk = createTalk({
+    ears: usesFakeOs(process.env, app.isPackaged)
+      ? fakeEars(voiceDir)
+      : macEars({ platform: process.platform, arch: process.arch, macos: process.getSystemVersion(), dir: helperDir(app.isPackaged, process.resourcesPath, app.getAppPath()) }),
+    microphone: () => microphone.get(),
+    tell: (event) => {
+      if (window !== undefined && !window.webContents.isDestroyed()) window.webContents.send(CHANNELS.talkEvent, event);
+    },
+  });
   const shows = showsWindow(process.env, app.isPackaged);
 
   const createWindow = (): BrowserWindow => {
@@ -264,7 +284,13 @@ async function main(): Promise<void> {
     created.on("closed", () => {
       if (window === created) window = undefined;
       voice.stop();
+      talk.stop("stopped");
     });
+    // A page that reloads or crashes has lost its End talk button, so the talk ends with it.
+    created.webContents.on("did-start-navigation", (details) => {
+      if (details.isMainFrame && !details.isSameDocument) talk.stop("stopped");
+    });
+    created.webContents.on("render-process-gone", () => talk.stop("stopped"));
     void created.loadFile(join(app.getAppPath(), "dist", "index.html"));
     window = created;
     return created;
@@ -274,7 +300,7 @@ async function main(): Promise<void> {
     else if (shows) window.show();
   };
 
-  handleBridge(kernel, prefs, voice, microphone, dataDir, () => window?.webContents);
+  handleBridge(kernel, prefs, voice, microphone, talk, dataDir, () => window?.webContents);
   registerDeepLinks({
     navigate: (route) => {
       showWindow();
@@ -283,19 +309,22 @@ async function main(): Promise<void> {
   });
 
   await app.whenReady();
-  // Every web permission stays refused, the microphone too: nothing in the window listens yet, so it needs none. macOS's
-  // own question is asked by this process alone (`microphone.ts`), after the owner's press.
+  // Every web permission stays refused, the microphone too: the listening helper hears a talk, never the window
+  // (`talk.ts`). macOS's own question is asked by this process alone (`microphone.ts`), after the owner's press.
   session.defaultSession.setPermissionRequestHandler((_contents, _permission, decide) => decide(false));
   // An explicit Edit menu, so ⌘C, ⌘V, ⌘X, ⌘A and ⌘Z work in every field and on every selection.
   Menu.setApplicationMenu(Menu.buildFromTemplate(appMenuTemplate(app.isPackaged, process.platform)));
   // The theme goes on before any window exists, so the first paint is already in the owner's theme.
   await prefs.load();
   void microphone.start();
+  powerMonitor.on("suspend", () => talk.stop("asleep"));
+  powerMonitor.on("lock-screen", () => talk.stop("locked"));
   createTray({ kernel, showWindow });
   // D112: the kernel notices if this thread stops answering (a timer here is silent exactly when the app is hung).
   const heartbeat = startAppHeartbeat({ kernel, pid: process.pid, log: (line) => console.warn(`loomwright-studio: ${line}`) });
   app.on("before-quit", () => {
     voice.stop();
+    talk.stop("stopped");
     void heartbeat.closing();
   });
   createWindow();

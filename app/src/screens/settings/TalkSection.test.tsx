@@ -31,9 +31,9 @@ const picker = () => screen.getByRole("combobox", { name: "Voice" }) as HTMLSele
 const slider = () => screen.getByRole("slider", { name: "Speed" }) as HTMLInputElement;
 
 describe("Settings, Talk", () => {
-  it("says talking isn't ready and the microphone isn't used, and shows only what works", async () => {
+  it("says where a talk starts and that Wright answers in writing, and shows only what works", async () => {
     await show(bridge().api);
-    expect(screen.getByText(/You can't talk to Wright yet, and Studio doesn't use your microphone/)).toBeTruthy();
+    expect(screen.getByText(/Press Start talk at the top of any screen/)).toBeTruthy();
     expect(picker().value).toBe("Rishi");
     expect(slider().value).toBe("200");
     expect(screen.getByText("200 words a minute, the normal speed")).toBeTruthy();

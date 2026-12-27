@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleIdentifier</key><string>dev.loomwright.studio.listener</string>
+  <key>CFBundleName</key><string>Loomwright Studio</string>
+  <key>NSMicrophoneUsageDescription</key><string>Studio listens only while you talk to Wright. Your voice is turned into words on this Mac, and no sound is saved.</string>
+  <key>NSSpeechRecognitionUsageDescription</key><string>Studio turns what you say to Wright into words on this Mac. No sound is saved or sent.</string>
+</dict>
+</plist>

@@ -109,6 +109,7 @@ export type RouteOrigin =
   | "d193"
   | "d217"
   | "d222"
+  | "d225"
   | "d227"
   | "d195"
   | "d201";
@@ -373,6 +374,9 @@ export const CONTRACT_ROUTES = Object.freeze([
   { method: "GET", path: "/loomwright/workspaces/:id/ai-routing", origin: "d147" },
   { method: "PUT", path: "/loomwright/workspaces/:id/ai-routing", origin: "d148" },
   { method: "POST", path: "/loomwright/workspaces/:id/ai-routing/grants", origin: "d148" },
+  { method: "GET", path: "/loomwright/setup-review", origin: "d225" },
+  { method: "POST", path: "/loomwright/setup-review/read", origin: "d225" },
+  { method: "POST", path: "/loomwright/setup-review/lines", origin: "d225" },
   { method: "GET", path: "/health", origin: "d70" },
   { method: "GET", path: "/health/summary", origin: "d70" },
   { method: "GET", path: "/health/groups", origin: "d227" },
@@ -630,6 +634,8 @@ export interface AskBody {
   readonly continues?: number;
   readonly references?: readonly AskReference[];
   readonly place?: AskPlace;
+  /** D216: the owner said it out loud, so the answer may only look and open screens. Only for a message to Wright. */
+  readonly spoken?: true;
 }
 
 /**
@@ -1641,6 +1647,8 @@ export interface ThreadMessageFields {
   readonly session_title?: string | null;
   /** D216: what the owner had open when they sent it; null for any other message. */
   readonly place?: AskPlace | null;
+  /** D216: the owner said it out loud. The one field sent only when it is so. */
+  readonly spoken?: true;
 }
 
 /** Phase 8 item 17: one thread's figures, in tokens only (D24). */
@@ -2952,6 +2960,9 @@ export interface ContractRouteMap {
   "GET /loomwright/workspaces/:id/ai-routing": Route<{ readonly fresh?: "1" }, undefined, AiRoutingResponse>;
   "PUT /loomwright/workspaces/:id/ai-routing": Route<NoQuery, AiRoutingSaveBody, AiRoutingWriteResponse>;
   "POST /loomwright/workspaces/:id/ai-routing/grants": Route<NoQuery, AiRoutingGrantBody, AiRoutingWriteResponse>;
+  "GET /loomwright/setup-review": Route<NoQuery, undefined, SetupReviewResponse>;
+  "POST /loomwright/setup-review/read": Route<NoQuery, undefined, SetupReviewReadResponse>;
+  "POST /loomwright/setup-review/lines": Route<NoQuery, SetupReviewLinesBody, SetupReviewLinesResponse>;
 }
 
 /** lq8 (D60): one lane of a kernel-started parallel run, as Loomwright's `lane-status` and the kernel's usage count report it. */
@@ -5256,6 +5267,8 @@ export interface StudioBridge {
   voice?: VoiceBridge;
   /** The microphone permission (D221). It asks macOS and opens System Settings; it never listens. Optional, as `prefs`. */
   microphone?: MicrophoneBridge;
+  /** A talk with Wright (D216). It carries words and states, never sound. Optional, as `prefs`. */
+  talk?: TalkBridge;
 }
 
 /**
@@ -5350,6 +5363,33 @@ export interface MicrophoneBridge {
   ask(): Promise<MicrophoneState>;
   /** Opens the microphone page of System Settings. `false` when it couldn't. */
   openSettings(): Promise<boolean>;
+}
+
+/**
+ * What pressing Start talk came to: `started`, or why not. A `MicrophoneState` means what it means there; `older` is a Mac
+ * without macOS 26 or Apple silicon, `missing` a Studio built without the listening helper.
+ */
+export type TalkStart = "started" | "older" | "missing" | Exclude<MicrophoneState, "allowed">;
+
+/**
+ * Why a talk ended. `stopped` is the owner's press or the window going away, and isn't told to the window; `locked`, `asleep` and `longest` are the main process; `files` (Apple's speech
+ * files are not on this Mac), `permission`, `sound` (no sound arrives) and `broken` are the listening helper.
+ */
+export type TalkEnd = "stopped" | "locked" | "asleep" | "longest" | "files" | "permission" | "sound" | "broken";
+
+/** What the main process tells the window during a talk. `live` is the turn so far; `turn` is a finished one. */
+export type TalkEvent =
+  | { readonly t: "ready" | "thinking" | "noise" }
+  | { readonly t: "level"; readonly n: number }
+  | { readonly t: "live" | "turn"; readonly text: string }
+  | { readonly t: "ended"; readonly why: TalkEnd };
+
+export interface TalkBridge {
+  /** Opens the microphone. Only the owner's press calls it. */
+  start(): Promise<TalkStart>;
+  /** Closes the microphone at once. */
+  stop(): Promise<void>;
+  onEvent(listener: (event: TalkEvent) => void): () => void;
 }
 
 /** D143: what kind of AI tool a detected CLI is: runs Studio's sessions, a Loomwright routed step, listed only, or a plain tool. */
@@ -5984,6 +6024,79 @@ export interface MergeOverlapPolicyBody {
 export interface MergeOverlapPolicySaveResponse {
   readonly ok: true;
   readonly line: string;
+}
+
+/**
+ * D225: what Loomwright says changed in the setup and instruction files since the owner approved them
+ * (`kernel/src/loomwright/setup-review-parse.ts`). `not_supported`: the installed Loomwright has no review. Neither it
+ * nor `unreadable` means nothing changed.
+ */
+export type SetupReviewState = "none" | "changes" | "unreadable" | "not_supported";
+
+/** Why a review is `unreadable`. `loomwright`: it said so itself, and `unreadable` lists its reasons. */
+export type SetupReviewProblem = "timeout" | "too_large" | "failed" | "bad_answer" | "in_session" | "no_loomwright" | "no_folder" | "loomwright";
+
+export interface SetupReviewSummary {
+  readonly state: SetupReviewState;
+  readonly reason: SetupReviewProblem | null;
+  /** The fingerprint an approval names. Null unless everything was read. */
+  readonly review_id: string | null;
+  readonly can_approve: boolean;
+  /** `absent`: nothing was ever approved, so the check is off and runs work as before. */
+  readonly approved_file: string | null;
+  readonly counts: { readonly changes: number; readonly cannot_approve: number; readonly first_approval: number };
+  readonly unreadable: readonly { readonly kind: string; readonly name: string; readonly why: string }[];
+  readonly read_at: string;
+  readonly took_ms: number;
+}
+
+/** One changed item. `name` and `label` come from the owner's files: show them as text. */
+export interface SetupReviewChange {
+  readonly kind: string;
+  readonly scope: string;
+  readonly name: string;
+  readonly label: string;
+  readonly change: "new" | "changed" | "removed";
+  readonly refuses_run: boolean;
+  readonly cannot_approve: string | null;
+  readonly not_shown: string | null;
+  readonly lines_added: number;
+  readonly lines_removed: number;
+  readonly lines_omitted: number;
+}
+
+/** Untrusted text. `masked`: `[start, end)` counted in `Array.from(text)`, not in string units; a hint, never a promise. */
+export interface SetupReviewLine {
+  readonly text: string;
+  readonly masked: readonly (readonly [number, number])[];
+  readonly cut: boolean;
+}
+
+export interface SetupReviewTarget {
+  /** Null: this Mac. */
+  readonly workspace_id: number | null;
+  readonly path: string;
+}
+
+/** `GET /loomwright/setup-review`, to the owner. `review` null: not read since the kernel started. */
+export interface SetupReviewResponse {
+  readonly reading: boolean;
+  readonly targets: readonly (SetupReviewTarget & { readonly review: SetupReviewSummary | null })[];
+}
+
+/** `POST /loomwright/setup-review/read` (202). `started` false: a read was already running. */
+export interface SetupReviewReadResponse extends SetupReviewResponse {
+  readonly started: boolean;
+}
+
+export interface SetupReviewLinesBody {
+  readonly workspace_id: number | null;
+}
+
+/** `POST /loomwright/setup-review/lines`, as slow as the read itself. `lines[i]` belongs to `review.changes[i]`. Never save it. */
+export interface SetupReviewLinesResponse extends SetupReviewTarget {
+  readonly review: SetupReviewSummary & { readonly changes: readonly SetupReviewChange[] };
+  readonly lines: readonly { readonly added: readonly SetupReviewLine[] | null; readonly removed: readonly SetupReviewLine[] | null }[];
 }
 
 /** D222: one reading of the Mac's power (`kernel/src/health/power.ts`). Null: the Mac did not say. */

@@ -112,6 +112,7 @@ import { cutChars, ensureMemoryFiles, wrightMemoryDir } from "./memory.js";
 import { FINAL_MESSAGE_STATUSES, ensureBrainMessage, messageFieldsOf, messageSourceOf, updateBrainMessage } from "./messages.js";
 import type { BrainMessageRow, BrainMessageStatus } from "./messages.js";
 import { messagePlaceOf, placeSection } from "./place.js";
+import { SPOKEN_LINES, messageSpokenOf, talkPolicy } from "./spoken.js";
 import { readWrightSettings } from "./settings.js";
 import { studioView, wrightSelf } from "./studio-view.js";
 import type { StudioSelf } from "./studio-view.js";
@@ -488,6 +489,9 @@ export function brainMessageHandler(deps: BrainHandlerDeps = {}): EventHandler {
     // guide below lists it with them.
     const access = agent === "wright" ? wrightAccessTools(store) : [];
     if (access.length > 0) session = { ...session, policy: { ...session.policy, allowedTools: [...new Set([...session.policy.allowedTools, ...access])] } };
+    // D216: a talk only looks and opens screens, whatever Wright's settings allow a typed message.
+    const spoken = agent === "wright" && messageSpokenOf(store, row);
+    if (spoken) session = { ...session, policy: talkPolicy(session.policy) };
     // The guide's tool list: the loop's catalogue (absent: the guide says the list is unavailable) and this session's allowed tools.
     const guideOf = { ...(ctx.catalogue === undefined ? {} : { catalogue: ctx.catalogue }), allowedTools: session.policy.allowedTools };
     // Studio right now: read once, at one instant, and given to every prompt below (a fresh start, a resume, a replay).
@@ -495,12 +499,13 @@ export function brainMessageHandler(deps: BrainHandlerDeps = {}): EventHandler {
     // What the owner had open when they wrote (D216), read from the row's own queued payload, so a replay keeps it.
     const place = messagePlaceOf(store, row);
     const placeOf = place === null ? {} : { place: placeSection(store, place) };
+    const spokenOf = spoken ? { spoken: SPOKEN_LINES } : {};
     // D78: a Manager wake is admitted beside the Manager's own run sessions (its coordinator), not queued behind them.
     const managerWake = isManagerWakeRef(event.sourceRef);
     // D222: read now, not when the wake was queued: it may have waited for hours.
     const wording = managerWake ? `${row.text}\n${macState(store, now())}` : row.text;
     const contextOf = (extra: Pick<ContextInput, "history" | "resumed">): string =>
-      buildContext({ dataDir, agent, source: row.source, text: wording, loomwright: loomwright(sessions, dataDir), now: now(), timeZone: timeZone(), ...guideOf, studio, ...placeOf, ...extra });
+      buildContext({ dataDir, agent, source: row.source, text: wording, loomwright: loomwright(sessions, dataDir), now: now(), timeZone: timeZone(), ...guideOf, studio, ...placeOf, ...spokenOf, ...extra });
     const refs = plan === undefined || plan.references.length === 0 ? {} : { history: plan.references };
     const continuing = plan !== undefined && plan.replay !== undefined;
     const prompt = continuing ? "" : contextOf(refs);
@@ -517,8 +522,8 @@ export function brainMessageHandler(deps: BrainHandlerDeps = {}): EventHandler {
     // D169: an advise wake reads and advises only: the charter's file reads plus the advise tool, no shell, on the
     // smallest model, and always a fresh session (never a resume of the agent's interrupted one, whose tools differ).
     const advise = managerWake && adviseCardOf(event.sourceRef) !== undefined;
-    // D205: what the owner ticked for this agent applies in its own chat and wakes, never in an advise wake.
-    const scoped = { ...session.policy, ...(readScope === undefined ? {} : { readScope }), ...(advise ? {} : { ownerGrants: true as const }) };
+    // D205: what the owner ticked for this agent applies in its own chat and wakes, never in an advise wake or a talk.
+    const scoped = { ...session.policy, ...(readScope === undefined ? {} : { readScope }), ...(advise || spoken ? {} : { ownerGrants: true as const }) };
     const policy = advise ? { ...scoped, allowedTools: advisePolicyTools(session.policy.allowedTools), allowedBashPrefixes: [] } : scoped;
     const wakeModel = advise ? ADVISE_MODEL : model;
     // D216: an answer in Wright's own chat shows as it is written. Never one to another agent, nor a Manager wake's.
@@ -547,7 +552,7 @@ export function brainMessageHandler(deps: BrainHandlerDeps = {}): EventHandler {
           handle = await sessions.startSession({ ...base, prompt: contextOf(refs) });
           return { session_id: handle.id };
         }
-        const resumeId = advise ? undefined : interruptedAgentSession(store, agent, event.taskId);
+        const resumeId = advise || spoken ? undefined : interruptedAgentSession(store, agent, event.taskId);
         handle =
           resumeId === undefined
             ? await sessions.startSession({ agent, ...(event.taskId === null ? {} : { task: event.taskId }), prompt, model: wakeModel, ...(advise ? {} : { effort }), permissionMode, cwd, policy, ...beside, startReason, ...written })

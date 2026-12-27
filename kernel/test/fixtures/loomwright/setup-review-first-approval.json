@@ -1,0 +1,150 @@
+{
+ "schema_version": 1,
+ "status": "changes",
+ "review_id": "b6fa2839e043389d26ca43504c23ae57700f4fe22e97f21130edf3e161f7cd3b",
+ "can_approve": true,
+ "lines": "shown",
+ "project": "/example/proj",
+ "repo_key": "example/demo",
+ "approved_file": "absent",
+ "cli": {
+  "approved": null,
+  "actual": "2.1.358"
+ },
+ "changes": [
+  {
+   "kind": "mcp_server",
+   "scope": "repo",
+   "name": "demo",
+   "label": "demo",
+   "change": "new",
+   "refuses_run": true,
+   "cannot_approve": "mcp_entry_unpinned",
+   "source": "project_mcp_json",
+   "not_shown": null,
+   "added": [
+    {
+     "text": "transport: stdio",
+     "masked": []
+    },
+    {
+     "text": "command: npx",
+     "masked": []
+    },
+    {
+     "text": "args: [\"demo-server\"]",
+     "masked": []
+    },
+    {
+     "text": "env_keys: [\"DEMO_KEY\"]",
+     "masked": [
+      [
+       10,
+       11
+      ]
+     ]
+    }
+   ],
+   "removed": [],
+   "lines_added": 4,
+   "lines_removed": 0,
+   "lines_omitted": 0
+  },
+  {
+   "kind": "hook",
+   "scope": "repo",
+   "name": "PreToolUse:echo:36be3e839816",
+   "label": "PreToolUse:echo:36be3e839816",
+   "change": "new",
+   "refuses_run": true,
+   "cannot_approve": null,
+   "source": "claude_project_settings",
+   "not_shown": null,
+   "added": [
+    {
+     "text": "event: PreToolUse",
+     "masked": []
+    },
+    {
+     "text": "matcher: Bash",
+     "masked": []
+    },
+    {
+     "text": "type: command",
+     "masked": []
+    },
+    {
+     "text": "command: echo API_TOKEN=abcd1234efgh5678 && date",
+     "masked": [
+      [
+       14,
+       48
+      ]
+     ]
+    }
+   ],
+   "removed": [],
+   "lines_added": 4,
+   "lines_removed": 0,
+   "lines_omitted": 0
+  },
+  {
+   "kind": "instruction",
+   "scope": "user:claude",
+   "name": "CLAUDE.md",
+   "label": "CLAUDE.md",
+   "change": "new",
+   "refuses_run": true,
+   "cannot_approve": null,
+   "source": null,
+   "entry": "file",
+   "not_shown": "first_approval",
+   "added": null,
+   "removed": null,
+   "lines_added": 2,
+   "lines_removed": 0,
+   "lines_omitted": 2
+  },
+  {
+   "kind": "instruction",
+   "scope": "repo:example/demo@checkout-01399af26f231251",
+   "name": ".claude/settings.json",
+   "label": ".claude/settings.json",
+   "change": "new",
+   "refuses_run": true,
+   "cannot_approve": null,
+   "source": null,
+   "entry": "file",
+   "not_shown": "first_approval",
+   "added": null,
+   "removed": null,
+   "lines_added": 1,
+   "lines_removed": 0,
+   "lines_omitted": 1
+  },
+  {
+   "kind": "instruction",
+   "scope": "repo:example/demo@checkout-01399af26f231251",
+   "name": ".mcp.json",
+   "label": ".mcp.json",
+   "change": "new",
+   "refuses_run": true,
+   "cannot_approve": null,
+   "source": null,
+   "entry": "file",
+   "not_shown": "first_approval",
+   "added": null,
+   "removed": null,
+   "lines_added": 1,
+   "lines_removed": 0,
+   "lines_omitted": 1
+  }
+ ],
+ "counts": {
+  "changes": 5,
+  "cannot_approve": 1,
+  "first_approval": 3,
+  "via_git": 0
+ },
+ "unreadable": []
+}

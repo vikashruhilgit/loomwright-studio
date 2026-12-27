@@ -1,0 +1,174 @@
+// @vitest-environment jsdom
+// What the owner sees of a talk, in the whole window: the control, the strip, Wright, the first-use panel and each way a
+// talk can't be. The microphone, macOS and the kernel are stand-ins; the rules themselves are in `talk.test.ts`.
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { App } from "../App";
+import type { MicrophoneState, StudioBridge, TalkEvent, TalkStart } from "../api/contract";
+import { createCommandRegistry } from "../commands/registry";
+import { fakeBridge, ok } from "../store/fake-bridge";
+import { TALK_LINES, talkOf } from "./TalkView";
+
+beforeEach(() => {
+  window.location.hash = "#/approvals";
+});
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
+
+async function show(answers: TalkStart[] = ["started"], asked: MicrophoneState = "allowed") {
+  const fake = fakeBridge();
+  const seen: string[] = [];
+  let hear: (event: TalkEvent) => void = () => undefined;
+  fake.route("POST /ask", () => (seen.push("ask"), ok({ message_id: 1, queue_id: 1 })));
+  let row: unknown = { id: 1, status: "running", session_id: 9, reply_text: null };
+  fake.route("GET /messages/:id", () => ok(row));
+  const api: StudioBridge = {
+    ...fake.bridge,
+    microphone: { get: async () => "ask", ask: async () => (seen.push("macOS"), asked), openSettings: async () => (seen.push("system"), false) },
+    talk: { start: async () => (seen.push("open"), answers.shift() ?? "started"), stop: async () => void seen.push("close"), onEvent: (l) => ((hear = l), () => undefined) },
+  };
+  render(<App api={api} registry={createCommandRegistry()} />);
+  const settle = (): Promise<void> => act(async () => void (await new Promise((r) => setTimeout(r, 0))));
+  await settle();
+  return {
+    api,
+    fake,
+    seen,
+    settle,
+    replied: (text: string) => (row = { id: 1, status: "replied", session_id: 9, reply_text: text }),
+    hear: async (event: TalkEvent) => (act(() => hear(event)), settle()),
+    press: async (name: string) => (fireEvent.click(screen.getByRole("button", { name })), settle()),
+  };
+}
+const strip = () => screen.queryByTestId("talk-strip");
+const cmdJ = () => fireEvent.keyDown(document.body, { key: "j", code: "KeyJ", metaKey: true });
+
+describe("a talk", () => {
+  it("the control starts and ends it, and always says whether the microphone is on", async () => {
+    const t = await show();
+    expect(screen.getByTestId("talk-mic").textContent).toBe("Off: microphone off");
+    expect(strip()).toBeNull();
+    await t.press("Start talk");
+    expect(screen.getByTestId("talk-mic").textContent).toBe("Talking: microphone on");
+    expect(strip()?.textContent).toContain("Getting ready");
+    await t.hear({ t: "ready" });
+    expect(strip()?.textContent).toContain("Listening");
+    expect(screen.queryByRole("button", { name: "Talk to Wright" })).toBeNull();
+    await t.press("End talk");
+    expect(t.seen).toEqual(["open", "close"]);
+    expect(strip()).toBeNull();
+    expect(screen.getByTestId("talk-mic").textContent).toBe("Off: microphone off");
+  });
+
+  it("⌘J and Wright at the foot of the sidebar are the same press", async () => {
+    const t = await show();
+    cmdJ();
+    await t.settle();
+    cmdJ();
+    await t.settle();
+    await t.press("Talk to Wright");
+    expect(t.seen).toEqual(["open", "close", "open"]);
+  });
+
+  it("shows the words, the pause, the work and the answer, on whatever screen is open", async () => {
+    const t = await show();
+    await t.press("Start talk");
+    await t.hear({ t: "ready" });
+    await t.hear({ t: "live", text: "Compare it with" });
+    await t.hear({ t: "thinking" });
+    expect(strip()?.textContent).toMatch(/Take your time.*Compare it with/);
+    await t.hear({ t: "turn", text: "Compare it with lane 35." });
+    expect(strip()?.textContent).toMatch(/Working.*You: Compare it with lane 35\./);
+    await act(async () => void (window.location.hash = "#/budget"));
+    expect(strip()?.textContent).toContain("Working");
+    t.replied("Lane 35 is newer.");
+    await vi.waitFor(() => expect(strip()?.textContent).toContain("Lane 35 is newer."), { timeout: 3_000 });
+    expect(strip()?.textContent).toContain("Wright answered in Chat");
+  });
+
+  it("the sound redraws the bars alone, and nothing is announced but the state", async () => {
+    const t = await show();
+    await t.press("Start talk");
+    await t.hear({ t: "ready" });
+    const words = strip()?.querySelector(".talk-words");
+    await t.hear({ t: "level", n: 4 });
+    expect(strip()?.querySelector(".talk-level")?.getAttribute("data-level")).toBe("4");
+    expect(strip()?.querySelector(".talk-words")).toBe(words);
+    expect(within(strip() as HTMLElement).getByRole("status").textContent).toBe("Listening");
+  });
+
+  it("the kill switch ends it", async () => {
+    const t = await show();
+    await t.press("Start talk");
+    await t.hear({ t: "ready" });
+    act(() => talkOf(t.api).end("killed"));
+    expect(screen.getByRole("alert").textContent).toContain("The kill switch is on");
+    expect(t.seen).toEqual(["open", "close"]);
+  });
+});
+
+describe("before and instead of a talk", () => {
+  it("the first press explains, then macOS asks, then the talk starts", async () => {
+    const t = await show(["ask", "started"]);
+    await t.press("Start talk");
+    const panel = screen.getByRole("dialog", { name: "Talk to Wright" });
+    expect(panel.textContent).toMatch(/only during a talk.*so can other people's nearby.*No sound is saved or sent.*always need your own press/);
+    expect(t.seen).toEqual(["open"]);
+    await t.press("Continue");
+    expect(t.seen).toEqual(["open", "macOS", "open"]);
+    expect(strip()).not.toBeNull();
+  });
+
+  it("Not now asks nothing", async () => {
+    const t = await show(["ask"]);
+    await t.press("Start talk");
+    await t.press("Not now");
+    expect(t.seen).toEqual(["open"]);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("no answer to macOS leaves everything as it was", async () => {
+    const t = await show(["ask"], "ask");
+    await t.press("Start talk");
+    await t.press("Continue");
+    expect(t.seen).toEqual(["open", "macOS"]);
+    expect([strip(), screen.queryByTestId("talk-problem")]).toEqual([null, null]);
+  });
+
+  it.each(["older", "missing", "refused", "blocked", "none", "restart", "unknown"] as const)("%s has its own line and leaves typing", async (why) => {
+    const t = await show([why]);
+    await t.press("Start talk");
+    expect(screen.getByRole("alert").textContent).toBe(TALK_LINES[why].title + TALK_LINES[why].text);
+    expect(strip()).toBeNull();
+    expect(screen.queryByRole("button", { name: "Open System Settings" }) !== null).toBe(why === "refused");
+    await t.press("Type instead");
+    expect(window.location.hash).toBe("#/chat");
+    expect(screen.queryByTestId("talk-problem")).toBeNull();
+  });
+
+  it("System Settings that didn't open says where to go", async () => {
+    const t = await show(["refused"]);
+    await t.press("Start talk");
+    await t.press("Open System Settings");
+    expect(screen.getByRole("alert").textContent).toContain("Studio couldn't open System Settings");
+  });
+
+  it("words that never arrived wait in Wright's message box, after what was there", async () => {
+    const t = await show();
+    t.fake.route("POST /ask", () => ({ ok: false, status: 409, body: { error: "kill_switch_engaged" } }));
+    window.location.hash = "#/chat";
+    await t.settle();
+    fireEvent.change(screen.getByRole("textbox", { name: "Message Wright" }), { target: { value: "Half a thought" } });
+    await t.press("Start talk");
+    await t.hear({ t: "ready" });
+    await t.hear({ t: "turn", text: "What is running?" });
+    expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message Wright" }).value).toBe("Half a thought\nWhat is running?");
+  });
+
+  it("a window that can't reach the microphone shows no control", () => {
+    render(<App api={fakeBridge().bridge} registry={createCommandRegistry()} />);
+    expect(screen.queryByTestId("talk-control")).toBeNull();
+  });
+});
