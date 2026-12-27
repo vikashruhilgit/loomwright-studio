@@ -351,7 +351,6 @@ describe("how a send can end", () => {
     ["headers the protocol wants", () => ({ status: 400, body: { error: { code: -32020, message: "Header mismatch" } } }), { case: "turned_down", http_status: 400, rpc_code: -32020 }],
     ["a protocol version it doesn't speak", () => ({ status: 400, body: { error: { code: -32022, message: "x" } } }), { case: "turned_down", http_status: 400, rpc_code: -32022 }],
     ["a tool error with a reason", () => refusal(403), { case: "said_no", http_status: 200, service_code: 403, fields: [...FIELDS, "_meta"] }],
-    ["a tool error, the draft still there", () => refusal(), { case: "said_no", http_status: 200, fields: FIELDS }],
     ["a question Studio can't show", () => result({ resultType: "input_required" }), { case: "turned_down", http_status: 200, fields: ["resultType", "content"] }],
   ];
   it.each(NOT_SENT)("%s: not sent, not tried again, and the reason kept", async (_n, how, reason) => {
@@ -375,6 +374,8 @@ describe("how a send can end", () => {
     ["HTTP 503", () => ({ status: 503 }), { case: "unreadable", http_status: 503 }, "answer", "Gmail's answer didn't say"],
     ["an internal error", () => ({ body: { error: { code: -32603, message: "SERVER-WORDS" } } }), { case: "server_error", http_status: 200, rpc_code: -32603 }, "answer", "Gmail's answer didn't say"],
     ["an answer with no email id", () => result({ structuredContent: { messageId: "SECRET-ID", "ana@example.test": 1, a1b2c3: 1 } }), { case: "no_message_id", http_status: 200, fields: ["resultType", "content", "structuredContent", "data.messageId", "data.?", "data.?"] }, "answer", "Gmail's answer didn't say"],
+    ["a tool error, the draft still there", () => refusal(), { case: "draft_there", http_status: 200, fields: FIELDS }, "answer", "Gmail's answer didn't say"],
+    ["a server's tool error, the draft still there", () => refusal(503), { case: "draft_there", http_status: 200, service_code: 503, fields: [...FIELDS, "_meta"] }, "answer", "Gmail's answer didn't say"],
     ["a tool error, the draft gone", () => ((draft = undefined), refusal()), { case: "draft_gone", http_status: 200, fields: FIELDS }, "answer", "Gmail's answer didn't say"],
   ];
   it.each(UNKNOWN)("%s: unknown, asked of the owner in true words, the reason kept, never tried again by itself", async (n, how, reason, why, words) => {

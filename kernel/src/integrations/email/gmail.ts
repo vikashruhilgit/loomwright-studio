@@ -92,12 +92,12 @@ export interface EmailSendQuestion {
  * Not sent: `turned_down` (before it ran), `said_no` (it ran and Gmail refused), `question_unknown` (a question without the
  * two answers Studio offers), `sign_in`, `not_called`. Unknown: `dropped` and `timeout` (no answer), `unreadable`,
  * `server_error` (a JSON-RPC error that doesn't say the call never ran), `no_message_id` (a success without the id Google
- * documents), and a failure without a clear reason after which the draft is `draft_gone` or `draft_unread`.
+ * documents), and a failure without a clear reason after which the draft is `draft_there`, `draft_gone` or `draft_unread`.
  * Before the sending (`step`): `keychain`, `sign_in_expired` and `not_connected` (no usable sign-in), `draft_refused` (Gmail
  * wouldn't give the draft) and `internal` (Studio's own failure).
  */
 export interface EmailSendReason extends McpAnswerFacts {
-  readonly case: "turned_down" | "said_no" | "question_unknown" | "sign_in" | "not_called" | "dropped" | "timeout" | "unreadable" | "server_error" | "no_message_id" | "draft_gone" | "draft_unread" | "keychain" | "sign_in_expired" | "not_connected" | "draft_refused" | "internal";
+  readonly case: "turned_down" | "said_no" | "question_unknown" | "sign_in" | "not_called" | "dropped" | "timeout" | "unreadable" | "server_error" | "no_message_id" | "draft_there" | "draft_gone" | "draft_unread" | "keychain" | "sign_in_expired" | "not_connected" | "draft_refused" | "internal";
   /** Which step failed; the sending when absent. */
   readonly step?: "sign_in" | "draft";
 }
@@ -259,10 +259,10 @@ export function gmailService(serverUrl: string, accessToken: string, http?: McpH
         return sent !== undefined && EMAIL_ID.test(text(sent["id"])) ? { kind: "sent", ...pageOf(sent) } : { kind: "unknown", reason: { case: "no_message_id", ...result.facts } };
       }
       if (result.error_code !== undefined && result.error_code >= 400 && result.error_code < 500 && result.error_code !== 408 && result.error_code !== 499) return { kind: "refused", reason: { case: "said_no", ...result.facts } };
-      // A failure that doesn't say why: an email that went out is a draft no longer.
+      // A failure that is no clear no: the email may still go out. A draft still there proves nothing, as Google doesn't say how soon a sent one goes.
       try {
         await call("get_draft", { draftId, messageFormat: "MINIMAL" });
-        return { kind: "refused", reason: { case: "said_no", ...result.facts } };
+        return { kind: "unknown", reason: { case: "draft_there", ...result.facts } };
       } catch (err) {
         return { kind: "unknown", reason: { case: err instanceof EmailServiceError && err.code === "refused" ? "draft_gone" : "draft_unread", ...result.facts } };
       }
