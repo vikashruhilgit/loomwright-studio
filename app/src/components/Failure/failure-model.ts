@@ -65,13 +65,14 @@ const MAX_WORDS = 300;
 const RUN_ID = /^automate-[\d-]+\.?$/;
 /**
  * Text from outside the app, fit for the screen, the details and a copy: inert, one line, short, and without what must not leave with it:
- * an email address, a home folder, or a long run of letters and digits that could be a key.
+ * an email address, a home folder, or a long run that could be a key: letters and digits mixed, or 20 or more
+ * of either without a break. Plain words joined by dashes, dots, slashes or underscores stay readable.
  */
 export function safeWords(text: string): string {
   const clean = printable(text.slice(0, MAX_WORDS * 4))
     .replace(/[^\s@<>"'(),;:]+@[^\s@<>"'(),;:]+/g, "[address]")
     .replace(/(?:~|\/Users\/[^\s/]+|\/home\/[^\s/]+)(?:\/[^\s"'(),;]*)?/g, "[path]")
-    .replace(/[A-Za-z0-9_+/=.-]{20,}/g, (run) => (/\d/.test(run) && /[A-Za-z]/.test(run) && !RUN_ID.test(run) ? "[hidden]" : run));
+    .replace(/[A-Za-z0-9_+/=.-]{20,}/g, (run) => (((/\d/.test(run) && /[A-Za-z]/.test(run)) || /[A-Za-z0-9]{20,}/.test(run)) && !RUN_ID.test(run) ? "[hidden]" : run));
   return clean.length > MAX_WORDS ? `${clean.slice(0, MAX_WORDS)}…` : clean;
 }
 

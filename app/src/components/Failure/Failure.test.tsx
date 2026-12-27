@@ -50,6 +50,11 @@ describe("the actual error", () => {
     // The kernel's words are the sentence too when the step has none of its own: cleaned the same way.
     expect(text).toBe("ask [address] about [path], [hidden]. Nothing was retired.");
     expect(safeWords("run automate-2026-12-09-005520 is live")).toBe("run automate-2026-12-09-005520 is live");
+    // A key of letters only or digits only is hidden too; words joined by separators are not.
+    expect(safeWords(`key ${"fake".repeat(6)} refused`)).toBe("key [hidden] refused");
+    expect(safeWords(`key ${"1234".repeat(6)} refused`)).toBe("key [hidden] refused");
+    expect(safeWords("see docs/architecture/app-overview.md")).toBe("see docs/architecture/app-overview.md");
+    expect(safeWords("needs_confirmation_before_running")).toBe("needs_confirmation_before_running");
     expect(safeWords("x".repeat(5000)).length).toBeLessThanOrEqual(301);
     expect(safeWords("a\u202eb\nc")).not.toContain("\u202e");
   });
