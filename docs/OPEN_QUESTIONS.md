@@ -537,6 +537,15 @@ The sign-in and the email tools (D214) are tested only against the fake server. 
 - **The cup (D222, part 6):** checked in the built app against the fixture kernel only. Not verified: the cup in the installed Studio following a real run, a real unplug and a real low battery (within about 30 seconds: the kernel reads the power every 15 seconds, and the cup reads the kernel every 15 seconds while a choice is on), and VoiceOver reading the cup and its menu.
 - Also check in that night's audit log that a held Manager start reads "waits until the Mac is fully awake", and that no Manager session started between the lid closing and opening.
 
+### D229: the listener with a real microphone and voice (NEEDS VERIFICATION on the owner's first real talk)
+
+Checked with stand-ins and recorded sound only ([what was not checked](design/evidence/wright-hears-you/README.md)). The owner presses Start talk the first time. To check then:
+
+- [ ] macOS lets the listener use Studio's own microphone permission. If it asks again, names another app or refuses, D229's one-permission design has to change.
+- [ ] The microphone is open only during a talk: macOS's orange dot goes when the talk ends, on End talk, on a locked screen and when Studio quits.
+- [ ] A real voice is understood well enough, a pause in the middle doesn't end the sentence, and "stop" ends the answer.
+- [ ] Echo removal and other people in the room.
+
 ### D225: the setup review's read (NEEDS VERIFICATION once a Loomwright with `review` is installed)
 
 - **Built and tested with stubs:** the read, its three routes and their refusals to a session. The parser also reads a real document that Loomwright's own branch printed for a throwaway home.
