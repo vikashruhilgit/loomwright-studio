@@ -1643,7 +1643,7 @@ export interface ThreadMessageFields {
   readonly session_title?: string | null;
   /** D216: what the owner had open when they sent it; null for any other message. */
   readonly place?: AskPlace | null;
-  /** D216: the owner said it out loud. */
+  /** D216: the owner said it out loud. The one field sent only when it is so. */
   readonly spoken?: true;
 }
 
