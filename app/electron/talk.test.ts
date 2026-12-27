@@ -5,11 +5,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MicrophoneState, TalkEvent } from "../src/api/contract";
-import { LONGEST_MS, READY_LIMIT_MS, createTalk, helperDir, macEars, parseLine, parseSpeak } from "./talk";
+import { NOTICE_MS, READY_LIMIT_MS, createTalk, helperDir, macEars, parseLine, parseSpeak } from "./talk";
 import type { Ears } from "./talk";
 
 let dir = "";
 beforeEach(() => void (dir = mkdtempSync(join(tmpdir(), "studio-talk-"))));
+const LONGEST_MS = 30 * 60_000;
 afterEach(() => {
   vi.useRealTimers();
   rmSync(dir, { recursive: true, force: true });
@@ -20,6 +21,7 @@ function setup(state: MicrophoneState = "allowed", problem: "older" | "missing" 
   const tells: unknown[] = [];
   const chosen: { voice: { name: string; wordsPerMinute: number } | null } = { voice: { name: "Tessa", wordsPerMinute: 225 } };
   const mic = { open: 0, opened: 0, state };
+  const limit: { ms: number | null } = { ms: LONGEST_MS };
   let on: Parameters<Ears["open"]>[0] | undefined;
   const ears: Ears = {
     problem: () => problem,
@@ -31,8 +33,8 @@ function setup(state: MicrophoneState = "allowed", problem: "older" | "missing" 
     },
   };
   const microphone = vi.fn(async () => mic.state);
-  const talk = createTalk({ ears, microphone, voice: async () => chosen.voice, tell: (e) => void told.push(e) });
-  return { talk, told, tells, chosen, mic, microphone, line: (o: unknown) => on?.line(JSON.stringify(o)), gone: () => on?.gone() };
+  const talk = createTalk({ ears, microphone, voice: async () => chosen.voice, longest: async () => limit.ms, tell: (e) => void told.push(e) });
+  return { talk, told, tells, chosen, limit, mic, microphone, line: (o: unknown) => on?.line(JSON.stringify(o)), gone: () => on?.gone() };
 }
 
 describe("starting", () => {
@@ -65,7 +67,7 @@ describe("starting", () => {
 });
 
 describe("ending", () => {
-  it.each(["stopped", "locked", "asleep"] as const)("%s closes the microphone before it returns, once", async (why) => {
+  it.each(["stopped", "locked", "asleep", "dark"] as const)("%s closes the microphone before it returns, once", async (why) => {
     const t = setup();
     await t.talk.start();
     t.talk.stop(why);
@@ -109,6 +111,44 @@ describe("ending", () => {
     expect(t.mic.open).toBe(1);
     vi.advanceTimersByTime(1);
     expect([t.mic.open, t.told.at(-1)]).toEqual([0, { t: "ended", why: "longest" }]);
+  });
+
+  it("a hold closes the microphone, tells nothing, and doesn't count towards the longest time", async () => {
+    vi.useFakeTimers();
+    const t = setup();
+    const go = async (): Promise<void> => (await t.talk.start(), t.line({ t: "ready" }));
+    await go();
+    vi.advanceTimersByTime(LONGEST_MS / 2);
+    t.talk.hold();
+    expect([t.mic.open, t.told.filter((e) => e.t !== "ready")]).toEqual([0, []]);
+    // The Mac locks while it is on hold, and stays locked for hours.
+    t.talk.stop("locked");
+    vi.advanceTimersByTime(LONGEST_MS * 4);
+    // A choice made meanwhile counts from the next talk.
+    t.limit.ms = null;
+    await go();
+    vi.advanceTimersByTime(LONGEST_MS / 2 - NOTICE_MS);
+    expect([t.mic.open, t.told.at(-1)]).toEqual([1, { t: "last-minute" }]);
+    vi.advanceTimersByTime(NOTICE_MS);
+    expect([t.mic.open, t.told.at(-1)]).toEqual([0, { t: "ended", why: "longest" }]);
+    // The next one is new, and has no limit.
+    await go();
+    vi.advanceTimersByTime(LONGEST_MS * 40);
+    expect(t.mic.open).toBe(1);
+  });
+
+  it.each(["locked", "asleep", "dark"] as const)("%s holds a talk, and End talk on hold forgets it", async (why) => {
+    vi.useFakeTimers();
+    const t = setup();
+    await t.talk.start();
+    t.line({ t: "ready" });
+    vi.advanceTimersByTime(LONGEST_MS - 1_000);
+    t.talk.stop(why);
+    t.talk.stop("stopped");
+    await t.talk.start();
+    t.line({ t: "ready" });
+    vi.advanceTimersByTime(LONGEST_MS - 1);
+    expect(t.mic.open).toBe(1);
   });
 });
 
@@ -198,11 +238,12 @@ describe("the helper's process", () => {
     expect(macEars({ ...mac, dir }).problem()).toBe("missing");
     writeFileSync(join(dir, "wright-listener"), "");
     expect(macEars({ ...mac, dir }).problem()).toBeNull();
-    expect(helperDir(true, "/App/Resources", "/x")).toBe("/App/Resources/listener");
-    expect(helperDir(false, "/App/Resources", "/x")).toBe("/x/dist-listener");
+    expect(helperDir(true, "/App/Resources", "/x")).toBe(join("/App/Resources", "listener"));
+    expect(helperDir(false, "/App/Resources", "/x")).toBe(join("/x", "dist-listener"));
   });
 
-  it("is given the model, no environment and an open input, and close kills it", async () => {
+  // The stand-in helper is a bash script, and the real one is a Mac program.
+  it.skipIf(process.platform === "win32")("is given the model, no environment and an open input, and close kills it", async () => {
     writeFileSync(join(dir, "wright-listener"), `#!/bin/bash\necho "$$ $# $1 $2 [$SECRET]" > "${dir}/seen"\nprintf '{"t":"rea'\nsleep 0.1\nprintf 'dy"}\\n'\nread -r nothing\necho closed > "${dir}/input-closed"\n`);
     chmodSync(join(dir, "wright-listener"), 0o755);
     process.env.SECRET = "from Studio";

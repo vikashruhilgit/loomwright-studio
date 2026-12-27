@@ -2,6 +2,7 @@
 // context-isolated, with no Node integration, sandboxed, and loads the
 // preload; the renderer can't open windows or navigate away; and the main
 // process answers the bridge's channels only for its own window.
+import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 const electron = vi.hoisted(() => {
@@ -71,8 +72,6 @@ const kernel = vi.hoisted(() => {
 
 vi.mock("./kernel-connection", () => ({
   API_HOST: "127.0.0.1",
-  resolveDataDir: () => electron.dataDir,
-  tokenReaderFor: () => async () => undefined,
   createKernelConnection: () => ({
     connection: async () => kernel.where.current,
     request: async () => kernel.answer.current,
@@ -87,6 +86,13 @@ vi.mock("./kernel-connection", () => ({
         kernel.feeds.push(feed);
       }),
   }),
+}));
+
+// The data dir is the test's own, and nothing reads a token.
+vi.mock("./kernel-place", async (original) => ({
+  ...(await original<typeof import("./kernel-place")>()),
+  resolveDataDir: () => electron.dataDir,
+  tokenReaderFor: () => async () => undefined,
 }));
 
 // The real rules of a talk, over a stand-in microphone that macOS allows.
@@ -181,6 +187,7 @@ vi.mock("electron", () => {
     clipboard: { writeText: async (text: string) => void electron.menus.clipboard.push(text) },
     nativeImage: { createFromBitmap: () => ({ setTemplateImage: (): void => undefined }) },
     systemPreferences: {
+      subscribeWorkspaceNotification: (event: string, listener: unknown) => electron.on(`mac ${event}`, listener),
       getAnimationSettings: () => ({ prefersReducedMotion: false }),
       getMediaAccessStatus: () => electron.mic.status,
       askForMediaAccess: async (kind: string) => {
@@ -246,8 +253,8 @@ describe("the main window", () => {
 
   it("loads the built preload and the built renderer from the app", () => {
     const prefs = electron.windows[0]?.options.webPreferences as Record<string, unknown>;
-    expect(prefs.preload).toBe("/the/app/dist-electron/preload.cjs");
-    expect(electron.windows[0]?.loaded).toBe("/the/app/dist/index.html");
+    expect(prefs.preload).toBe(join("/the/app", "dist-electron", "preload.cjs"));
+    expect(electron.windows[0]?.loaded).toBe(join("/the/app", "dist", "index.html"));
   });
 
   it("denies every new window, every navigation and every permission", () => {
@@ -298,6 +305,9 @@ describe("the main window", () => {
       "studio:request",
       "studio:reveal-data-dir",
       "studio:reveal-kernel-log",
+      "studio:talk:hold",
+      "studio:talk:limits:get",
+      "studio:talk:limits:set",
       "studio:talk:speak",
       "studio:talk:start",
       "studio:talk:stop",
@@ -731,11 +741,14 @@ describe("a talk's microphone", () => {
 
   // `why`: what the window is told, when it didn't end the talk itself. Closing comes last: no window is left after it.
   it.each([
+    ["hold", null, () => electron.handlers.get("studio:talk:hold")?.(own())],
     ["End talk", null, () => electron.handlers.get("studio:talk:stop")?.(own())],
     ["a reload", null, () => fire("page did-start-navigation", { isMainFrame: true, isSameDocument: false })],
     ["a crashed page", null, () => fire("page render-process-gone", {}, { reason: "crashed" })],
     ["sleep", "asleep", () => fire("mac suspend")],
     ["a locked screen", "locked", () => fire("mac lock-screen")],
+    // The screen's own sleep is a macOS notice.
+    ...(process.platform === "darwin" ? [["a dark screen", "dark", () => fire("mac NSWorkspaceScreensDidSleepNotification")] as const] : []),
     ["quitting", null, () => fire("app before-quit")],
     ["closing the window", null, () => fire("window closed")],
   ] as const)("%s closes it at once", async (_name, why, end) => {

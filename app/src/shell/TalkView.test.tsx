@@ -4,6 +4,7 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App";
+import { TALK_LIMITS } from "../api/contract";
 import type { MicrophoneState, StudioBridge, TalkEvent, TalkSpeak, TalkStart } from "../api/contract";
 import { createCommandRegistry } from "../commands/registry";
 import { fakeBridge, ok } from "../store/fake-bridge";
@@ -28,7 +29,7 @@ async function show(answers: TalkStart[] = ["started"], asked: MicrophoneState =
   const api: StudioBridge = {
     ...fake.bridge,
     microphone: { get: async () => "ask", ask: async () => (seen.push("macOS"), asked), openSettings: async () => (seen.push("system"), false) },
-    talk: { start: async () => (seen.push("open"), answers.shift() ?? "started"), stop: async () => void seen.push("close"), speak: async (part) => void spoken.push(part), onEvent: (l) => ((hear = l), () => undefined) },
+    talk: { start: async () => (seen.push("open"), answers.shift() ?? "started"), stop: async () => void seen.push("close"), hold: async () => void seen.push("hold"), limits: async () => TALK_LIMITS, setLimits: async () => TALK_LIMITS, speak: async (part) => void spoken.push(part), onEvent: (l) => ((hear = l), () => undefined) },
   };
   render(<App api={api} registry={createCommandRegistry()} />);
   const settle = (): Promise<void> => act(async () => void (await new Promise((r) => setTimeout(r, 0))));
@@ -134,6 +135,45 @@ describe("a talk", () => {
     expect(strip()?.querySelector(".talk-level")?.getAttribute("data-level")).toBe("4");
     expect(strip()?.querySelector(".talk-words")).toBe(words);
     expect(within(strip() as HTMLElement).getByRole("status").textContent).toBe("Listening");
+  });
+
+  it("on hold it says that the microphone is off, and Carry on, ⌘J and Wright go on", async () => {
+    const t = await show();
+    await t.press("Start talk");
+    expect(screen.queryByRole("button", { name: "Put on hold" })).toBeNull();
+    await t.hear({ t: "ready" });
+    await t.press("Put on hold");
+    expect(screen.getByTestId("talk-mic").textContent).toBe("On hold: microphone off");
+    expect(strip()?.textContent).toMatch(/On hold.*Microphone off.*Wright kept its place\. Nothing you say is heard\./);
+    expect(strip()?.querySelector(".wright-figure")?.getAttribute("data-pose")).toBe("muted");
+    expect(strip()?.querySelector(".talk-level")).toBeNull();
+    for (const carryOn of [() => fireEvent.click(within(strip() as HTMLElement).getByRole("button", { name: "Carry on" })), cmdJ, () => fireEvent.click(within(screen.getByTestId("talk-control")).getByRole("button"))]) {
+      carryOn();
+      await t.settle();
+      await t.hear({ t: "ready" });
+      expect(within(strip() as HTMLElement).getByRole("status").textContent).toBe("Listening");
+      await t.hear({ t: "turn", text: "Hold on." });
+    }
+    await t.press("End talk");
+    expect(strip()).toBeNull();
+    expect(t.seen).toEqual(["open", "hold", "open", "hold", "open", "hold", "open", "hold", "close"]);
+  });
+
+  it("says why it is on hold when the owner didn't ask, and counts down before a quiet one", async () => {
+    const t = await show();
+    await t.press("Start talk");
+    await t.hear({ t: "ready" });
+    await t.hear({ t: "last-minute" });
+    expect(strip()?.textContent).toContain("This talk ends in a minute");
+    await t.hear({ t: "ended", why: "locked" });
+    expect(strip()?.textContent).toContain("Your Mac was locked. Wright kept its place.");
+    cleanup();
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const quiet = await show();
+    await quiet.press("Start talk");
+    await quiet.hear({ t: "ready" });
+    await act(async () => void (await vi.advanceTimersByTimeAsync(53_000)));
+    expect(strip()?.textContent).toMatch(/Quiet.*Say anything to go on.*On hold in [67] s/);
   });
 
   it("the kill switch ends it", async () => {

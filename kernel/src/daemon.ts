@@ -7,6 +7,7 @@
 import { daemonKernelDeps } from "./daemon-deps.js";
 import { DAEMON_NAME, daemonStartOptions, startFailureExit, stopFailureExit, underLaunchd } from "./daemon-exit.js";
 import type { DaemonExit } from "./daemon-exit.js";
+import { startHost } from "./host/index.js";
 import { startKernel } from "./kernel.js";
 import type { Kernel } from "./kernel.js";
 import { kernelVersion } from "./version.js";
@@ -26,6 +27,8 @@ async function main(args: readonly string[]): Promise<void> {
   // `kernel` is assigned finds no kernel to stop: `restartAfterStop` then
   // exits 1 naming the error, and launchd still starts it again.
   try {
+    // Before the deps are built: they read the host.
+    startHost();
     kernel = await startKernel(daemonStartOptions(args, () => kernel, exitWith), daemonKernelDeps());
   } catch (err) {
     exitWith(startFailureExit(err, launchd));

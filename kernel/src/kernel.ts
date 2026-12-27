@@ -19,7 +19,7 @@ import { API_HOST, startApiServer } from "./api/server.js";
 import type { ApiServer, ApiServerDeps, ApiServerOptions } from "./api/server.js";
 import { API_KEY_PROVIDER_ID } from "./auth/api-key.js";
 import { AUTH_PROVIDER_ENV, authProviderFromEnv } from "./auth/provider-env.js";
-import { securityCliKeychain, securityCliKeychainDeleter, securityCliKeychainWriter } from "./auth/keychain.js";
+import { startHost } from "./host/index.js";
 import { readAuthChoice, readRunsAuthChoice } from "./auth/choice.js";
 import type { AuthControl, AuthProviderSource, RestartOutcome } from "./auth/choice.js";
 import type { KeychainDeleter, KeychainReader, KeychainWriter } from "./auth/keychain.js";
@@ -131,11 +131,11 @@ export interface KernelDeps {
   readonly selectAuthProvider?: (id: string, deps: AuthProviderDeps) => Promise<AuthProvider>;
   /** D143: the machine detector `GET /detect` reads; default one over this kernel's providers and the real probes. */
   readonly detector?: DetectorView;
-  /** Defaults to the real `/usr/bin/security` reader; used by the auth provider and the API token. */
+  /** Defaults to the host's saved keys; used by the auth provider and the API token. */
   readonly keychain?: KeychainReader;
-  /** Defaults to the real `security -i` writer (the API token's first start, and the owner's API key from Settings). */
+  /** Defaults to the host's saved keys (the API token's first start, and the owner's API key from Settings). */
   readonly keychainWriter?: KeychainWriter;
-  /** Defaults to the real `security delete-generic-password` deleter (replacing the owner's API key from Settings). */
+  /** Defaults to the host's saved keys (replacing the owner's API key from Settings). */
   readonly keychainDeleter?: KeychainDeleter;
   readonly randomBytes?: (size: number) => Buffer;
   readonly sessionDeps?: SessionManagerDeps;
@@ -442,6 +442,8 @@ export function agentLimitsFor(dataDir: string): (agent: string) => AgentLimitsL
  * store lock is released.
  */
 export async function startKernel(options: KernelOptions = {}, deps: KernelDeps = {}): Promise<Kernel> {
+  // First: on a computer with no host the start stops here, with nothing opened or written.
+  const computer = startHost();
   const env = options.env ?? process.env;
   const dataDir = options.dataDir ?? resolveDataDir(env);
   const now = deps.now ?? (() => new Date());
@@ -522,7 +524,7 @@ export async function startKernel(options: KernelOptions = {}, deps: KernelDeps 
   };
 
   try {
-    const keychain = deps.keychain ?? securityCliKeychain();
+    const keychain = deps.keychain ?? computer.secrets;
     // D42: the flag, then the env var, then the owner's recorded choice (when this build has it), then the build default.
     const listProviders = deps.availableProviderIds ?? availableProviderIds;
     const available = await listProviders();
@@ -694,7 +696,7 @@ export async function startKernel(options: KernelOptions = {}, deps: KernelDeps 
     stopLoopLagWatch = startLoopLagWatch({ timings: () => eventLoop.takeTimings() }, deps.loopLagDeps);
     if (!isKillSwitchEngaged(store)) eventLoop.start();
 
-    const keychainWriter = deps.keychainWriter ?? securityCliKeychainWriter();
+    const keychainWriter = deps.keychainWriter ?? computer.secrets;
     const token = ensureApiToken(keychain, keychainWriter, deps.randomBytes);
     const authControl: AuthControl = {
       inUse: authProvider.id,
@@ -704,7 +706,7 @@ export async function startKernel(options: KernelOptions = {}, deps: KernelDeps 
       dataDir,
       keychainReader: keychain,
       keychainWriter,
-      keychainDeleter: deps.keychainDeleter ?? securityCliKeychainDeleter(),
+      keychainDeleter: deps.keychainDeleter ?? computer.secrets,
       ...(onRestartRequested === undefined
         ? {}
         : {

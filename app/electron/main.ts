@@ -1,5 +1,5 @@
 // The Electron main process: thin on purpose (D10). It owns the window, the
-// kernel connection (api.json, the pid check, the Keychain token), the tray
+// kernel connection (through a `KernelPlace`: where it is and its token), the tray
 // and the `loomwright-studio://` scheme. The renderer reaches the kernel only
 // through the preload's `window.api`, and every API call is made here, so the
 // token never enters the renderer, which is the surface that renders
@@ -15,8 +15,9 @@ import { CHANNELS } from "./channels";
 import { appMenuTemplate, contextMenuTemplate } from "./context-menu";
 import { registerDeepLinks } from "./deeplink";
 import { showsWindow } from "./hidden-window";
-import { createKernelConnection, resolveDataDir, tokenReaderFor } from "./kernel-connection";
+import { createKernelConnection } from "./kernel-connection";
 import type { FeedHandle, KernelConnection } from "./kernel-connection";
+import { macKernelPlace, resolveDataDir, tokenReaderFor } from "./kernel-place";
 import { createMicrophone, fakeMicrophone, macMicrophone } from "./microphone";
 import type { Microphone } from "./microphone";
 import { NO_KERNEL_URLS, isAllowedExternal, rememberKernelUrl } from "./open-external";
@@ -24,6 +25,8 @@ import type { KernelUrls } from "./open-external";
 import { createPreferences, prefsDirFor, usesFakeOs } from "./settings";
 import type { Preferences } from "./settings";
 import { createTalk, fakeEars, helperDir, macEars } from "./talk";
+import { createTalkLimits } from "./talk-limits";
+import type { TalkLimitsStore } from "./talk-limits";
 import type { Talk } from "./talk";
 import { createTray } from "./tray";
 import { createVoice, fakeSpeaker, macSpeaker } from "./voice";
@@ -62,7 +65,7 @@ export function windowOptions(preload: string): BrowserWindowConstructorOptions 
 const KERNEL_LOG_FILE = join("logs", "kernel.err.log");
 
 /** Wires the bridge's channels to `kernel`, answering only `owner`'s window. */
-function handleBridge(kernel: KernelConnection, prefs: Preferences, voice: Voice, microphone: Microphone, talk: Talk, dataDir: string, owner: () => WebContents | undefined): void {
+function handleBridge(kernel: KernelConnection, prefs: Preferences, voice: Voice, microphone: Microphone, talk: Talk, talkLimits: TalkLimitsStore, dataDir: string, owner: () => WebContents | undefined): void {
   const fromOwner = (event: IpcMainInvokeEvent): boolean => event.sender === owner();
   let feed: FeedHandle | undefined;
   // The addresses the kernel itself answered (an MCP authorize URL, the App upgrade URL): the open-external
@@ -181,6 +184,18 @@ function handleBridge(kernel: KernelConnection, prefs: Preferences, voice: Voice
     if (!fromOwner(event)) throw new Error("refused");
     talk.stop("stopped");
   });
+  ipcMain.handle(CHANNELS.talkHold, async (event) => {
+    if (!fromOwner(event)) throw new Error("refused");
+    talk.hold();
+  });
+  ipcMain.handle(CHANNELS.talkLimitsGet, async (event) => {
+    if (!fromOwner(event)) throw new Error("refused");
+    return talkLimits.get();
+  });
+  ipcMain.handle(CHANNELS.talkLimitsSet, async (event, patch: unknown) => {
+    if (!fromOwner(event)) throw new Error("refused");
+    return talkLimits.set(patch);
+  });
   ipcMain.handle(CHANNELS.talkSpeak, async (event, part: unknown) => {
     if (!fromOwner(event)) throw new Error("refused");
     talk.speak(part);
@@ -246,8 +261,7 @@ function addContextMenu(window: BrowserWindow): void {
 async function main(): Promise<void> {
   const dataDir = resolveDataDir(process.env);
   const kernel = createKernelConnection({
-    dataDir,
-    readToken: tokenReaderFor(process.env, app.isPackaged),
+    place: macKernelPlace({ dataDir, readToken: tokenReaderFor(process.env, app.isPackaged) }),
     // Reasons only: never a token or a response body.
     log: (line) => console.warn(`loomwright-studio: ${line}`),
   });
@@ -267,12 +281,17 @@ async function main(): Promise<void> {
   // Studio's own browser (D230). Nothing starts until a page is opened, and nothing in the app opens one yet.
   const browser = setUpBrowser(process.env, app.isPackaged);
   let window: BrowserWindow | undefined;
+  const talkLimits = createTalkLimits(voiceDir);
   const talk = createTalk({
     ears: usesFakeOs(process.env, app.isPackaged)
       ? fakeEars(voiceDir)
       : macEars({ platform: process.platform, arch: process.arch, macos: process.getSystemVersion(), dir: helperDir(app.isPackaged, process.resourcesPath, app.getAppPath()) }),
     microphone: () => microphone.get(),
     voice: () => voice.chosen(),
+    longest: async () => {
+      const { longest } = await talkLimits.get();
+      return longest === null ? null : longest * 60_000;
+    },
     tell: (event) => {
       if (window !== undefined && !window.webContents.isDestroyed()) window.webContents.send(CHANNELS.talkEvent, event);
     },
@@ -310,7 +329,7 @@ async function main(): Promise<void> {
     else if (shows) window.show();
   };
 
-  handleBridge(kernel, prefs, voice, microphone, talk, dataDir, () => window?.webContents);
+  handleBridge(kernel, prefs, voice, microphone, talk, talkLimits, dataDir, () => window?.webContents);
   registerDeepLinks({
     navigate: (route) => {
       showWindow();
@@ -329,6 +348,8 @@ async function main(): Promise<void> {
   void microphone.start();
   powerMonitor.on("suspend", () => talk.stop("asleep"));
   powerMonitor.on("lock-screen", () => talk.stop("locked"));
+  // A screen that turns off without locking. Electron has no event of its own for it.
+  if (process.platform === "darwin") systemPreferences.subscribeWorkspaceNotification("NSWorkspaceScreensDidSleepNotification", () => talk.stop("dark"));
   createTray({ kernel, showWindow });
   // D112: the kernel notices if this thread stops answering (a timer here is silent exactly when the app is hung).
   const heartbeat = startAppHeartbeat({ kernel, pid: process.pid, log: (line) => console.warn(`loomwright-studio: ${line}`) });

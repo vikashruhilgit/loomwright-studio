@@ -11,6 +11,7 @@
 // stderr line naming the cause and, under launchd, whether it restarts.
 import { AuthProviderError } from "./auth/types.js";
 import { ContributionConflictError, InvalidContributionError, UnknownEventKindError } from "./features/contribution.js";
+import { NoHostError } from "./host/types.js";
 import { LAUNCHD_ARGUMENT, THROTTLE_INTERVAL_SECONDS } from "./service/launchd.js";
 import { StoreIntegrityError, StoreSchemaTooNewError } from "./store/integrity.js";
 import { StoreLockedError } from "./store/lock.js";
@@ -64,6 +65,7 @@ function permanentReason(err: unknown): string | undefined {
   if (err instanceof StoreIntegrityError) return "the store failed its integrity check";
   if (err instanceof StoreSchemaTooNewError) return "the store's schema is newer than this kernel";
   if (err instanceof DaemonArgumentError) return "bad argument";
+  if (err instanceof NoHostError) return "no host for this kind of computer";
   if (err instanceof AuthProviderError && err.code === "unavailable") return "auth provider not in this build";
   if (err instanceof ContributionConflictError) return "two owners register the same feature contribution name";
   if (err instanceof UnknownEventKindError) return "a feature contribution handles an unknown event kind";

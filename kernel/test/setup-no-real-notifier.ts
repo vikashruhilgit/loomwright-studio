@@ -5,8 +5,10 @@
 // (in teardown): the `afterAll` then fails the file.
 // See `docs/architecture/notifications.md#testing`.
 import { afterAll, afterEach } from "vitest";
-import { assertNoNotifierRefusals, installNotifierGuard } from "./notifier-guard.js";
+import { assertNoNotifierRefusals, installNotifierGuard, notifierGuardEnabled } from "./notifier-guard.js";
 
 installNotifierGuard();
+// A live run on a Mac is on the Mac's own host. Loaded here only: it brings much of the kernel with it.
+if (!notifierGuardEnabled() && process.platform === "darwin") (await import("../src/host/index.js")).startHost();
 afterEach(assertNoNotifierRefusals);
 afterAll(assertNoNotifierRefusals);
