@@ -2,6 +2,7 @@
 // context-isolated, with no Node integration, sandboxed, and loads the
 // preload; the renderer can't open windows or navigate away; and the main
 // process answers the bridge's channels only for its own window.
+import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 const electron = vi.hoisted(() => {
@@ -71,8 +72,6 @@ const kernel = vi.hoisted(() => {
 
 vi.mock("./kernel-connection", () => ({
   API_HOST: "127.0.0.1",
-  resolveDataDir: () => electron.dataDir,
-  tokenReaderFor: () => async () => undefined,
   createKernelConnection: () => ({
     connection: async () => kernel.where.current,
     request: async () => kernel.answer.current,
@@ -87,6 +86,13 @@ vi.mock("./kernel-connection", () => ({
         kernel.feeds.push(feed);
       }),
   }),
+}));
+
+// The data dir is the test's own, and nothing reads a token.
+vi.mock("./kernel-place", async (original) => ({
+  ...(await original<typeof import("./kernel-place")>()),
+  resolveDataDir: () => electron.dataDir,
+  tokenReaderFor: () => async () => undefined,
 }));
 
 // The real rules of a talk, over a stand-in microphone that macOS allows.
@@ -246,8 +252,8 @@ describe("the main window", () => {
 
   it("loads the built preload and the built renderer from the app", () => {
     const prefs = electron.windows[0]?.options.webPreferences as Record<string, unknown>;
-    expect(prefs.preload).toBe("/the/app/dist-electron/preload.cjs");
-    expect(electron.windows[0]?.loaded).toBe("/the/app/dist/index.html");
+    expect(prefs.preload).toBe(join("/the/app", "dist-electron", "preload.cjs"));
+    expect(electron.windows[0]?.loaded).toBe(join("/the/app", "dist", "index.html"));
   });
 
   it("denies every new window, every navigation and every permission", () => {

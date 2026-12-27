@@ -23,7 +23,7 @@ import { recordNotification } from "../notifications/record.js";
 import type { Store } from "../store/store.js";
 import { GRAPHICS_BIT, SHORT_WAKE_MS, duration } from "./mac-state.js";
 import type { KeepAwakeFacts, KeepAwakeView } from "./keep-awake.js";
-import { readBattery } from "./power.js";
+import { host } from "../host/current.js";
 import type { BatteryReading } from "./power.js";
 import { readPowerAlerts } from "./power-alerts.js";
 import { readOpenRuns } from "./power-runs.js";
@@ -131,7 +131,7 @@ function openStretch(store: Store): Stretch | undefined {
 
 /** A fresh watch: its pass, and what it last saw. In memory only: how long the charger has been out or back. */
 export function createPowerWatch(deps: PowerWatchDeps = {}): { readonly pass: DueWorkFn; readonly look: (store: Store, now: Date) => Promise<void>; readonly view: () => PowerView | null; readonly facts: () => KeepAwakeFacts } {
-  const power = deps.power ?? readBattery;
+  const power = deps.power ?? (() => host().power.battery());
   const runsOf = deps.runs ?? readOpenRuns;
   let view: PowerView | null = null;
   let facts: KeepAwakeFacts = { plugged_in: null, battery_percent: null, working: [] };

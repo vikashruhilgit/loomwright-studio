@@ -28,8 +28,8 @@
 // approved, so the session can run it once more. Both are the same session's own earlier call, shown whole to the owner
 // on the card before the decision, and that is the bytes the one-shot grant admits; the session gets nothing it did not
 // already have, and a changed command is held or refused again by the same rail. Imports no Agent SDK and no session manager (the start function is injected).
-import { hostname } from "node:os";
 import { isKillSwitchEngaged } from "../api/kill-switch.js";
+import { host } from "../host/current.js";
 import { errorMessage } from "../loop/internal.js";
 import { studioClaimHolder } from "../sessions/kernel-env.js";
 import { hasEnded } from "../sessions/types.js";
@@ -180,7 +180,7 @@ function startShape(deps: RequirementThreadDeps, workspaceId: number, brainstorm
       cwd: target.workspace.path,
       policy: publishHeld(cockpitStartPolicy(action.declaration, args).policy),
       authUse: "run" as const,
-      ...(outward && typeof target.workspace.repo === "string" ? { claimHolder: studioClaimHolder(target.workspace.repo, hostname()) } : {}),
+      ...(outward && typeof target.workspace.repo === "string" ? { claimHolder: studioClaimHolder(target.workspace.repo, host().computerName()) } : {}),
     },
   };
 }

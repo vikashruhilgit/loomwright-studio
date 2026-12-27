@@ -9,6 +9,7 @@ import { spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { cpus, freemem, homedir, loadavg, platform, tmpdir, totalmem } from "node:os";
 import { join, resolve } from "node:path";
+import { host } from "../host/current.js";
 import { type LiveStudioSession, type StudioSelf, attributeProcesses, topPids } from "./attribute.js";
 import { parseAdmission, readLoomwrightMachine } from "./loomwright-sample.js";
 import { PS_ARGS, parseDf, parseLsofCwd, parseMeminfo, parsePressureLevel, parsePs, parseSwapUsage, parseVmStat } from "./parse.js";
@@ -129,6 +130,7 @@ export interface HealthDeps {
   readonly selfPid: number;
 }
 
+/** This machine, read by the kernel itself. */
 export const REAL_DEPS: HealthDeps = {
   exec: realExec,
   os: REAL_OS,
@@ -142,6 +144,28 @@ export const REAL_DEPS: HealthDeps = {
   fileExists: existsSync,
   now: () => new Date(),
   selfPid: process.pid,
+};
+
+/** The host's deps, read at each use: the shipped parts are built before the kernel picks its host. */
+export const HOST_DEPS: HealthDeps = {
+  get exec() {
+    return host().machine.exec;
+  },
+  get os() {
+    return host().machine.os;
+  },
+  get readText() {
+    return host().machine.readText;
+  },
+  get fileExists() {
+    return host().machine.fileExists;
+  },
+  get now() {
+    return host().machine.now;
+  },
+  get selfPid() {
+    return host().machine.selfPid;
+  },
 };
 
 /** What the kernel knows that the machine doesn't: the owner's checkouts, Studio's live sessions, the active Loomwright. */
@@ -261,7 +285,7 @@ async function kernelProcesses(deps: HealthDeps, ctx: HealthContext): Promise<{ 
 }
 
 /** One reading. Never throws. */
-export async function readHealth(ctx: HealthContext, deps: HealthDeps = REAL_DEPS): Promise<HealthReading> {
+export async function readHealth(ctx: HealthContext, deps: HealthDeps = HOST_DEPS): Promise<HealthReading> {
   const at = deps.now().toISOString();
   const loomwright = loomwrightCapability(ctx.loomwright, deps.fileExists);
   const admissionP = readAdmission(deps, ctx);
