@@ -75,6 +75,11 @@ import type { LaneAnswerRelay } from "./lane-answer-relay.js";
 import { holdCode, holdText } from "../approvals/hold.js";
 import { storedStartReason } from "./start-reason.js";
 import { recordNotification } from "../notifications/record.js";
+import { platformFence } from "../fence/index.js";
+import type { Fence } from "../fence/index.js";
+import { credentialByPipe } from "./credential-pipe.js";
+import { SESSION_UNFENCED_EVENT, canRunCommands, fenceLaunch } from "./session-fence.js";
+import type { FencedLaunch } from "./session-fence.js";
 import {
   KILL_GROUP_DEADLINE_MS,
   LEADER_EXIT_WAIT_MS,
@@ -1068,7 +1073,13 @@ export class SessionManager {
   /** The orphan row `#reapAll` is examining or killing right now (reaps are sequential), for `abandonSession`. */
   #reapingRow: number | undefined;
 
+  /** D235: the key fence, or none when a test injects its own `spawn` (nothing real starts then). */
+  readonly #fence: Fence | undefined;
+  readonly #apiPort: (() => number | undefined) | undefined;
+
   constructor(options: SessionManagerOptions, deps: SessionManagerDeps = {}) {
+    this.#fence = deps.fence ?? (deps.spawn === undefined ? platformFence() : undefined);
+    this.#apiPort = options.apiPort;
     this.#store = options.store;
     this.#auth = options.authProvider;
     // lq8 (D60): a run provider with the session provider's own id is the session provider (no second provider).
@@ -2215,8 +2226,10 @@ export class SessionManager {
     // The session marker (D51), set last so an inherited value never wins: the `studio` CLI run from this
     // session's tools forwards it, and the API never counts that request as the owner being seen.
     const marked: SpawnOptions = { ...options, env: { ...options.env, [STUDIO_SESSION_ENV]: String(live.id) } };
-    const child = this.#spawn(marked, {
+    const { options: launch, credential, fenced } = this.#protect(live, marked);
+    const child = this.#spawn(launch, {
       stderrTail: attempt.stderrTail,
+      ...(credential === undefined ? {} : { credential }),
       onSpawn: (pgid) => {
         attempt.pgid = pgid;
         // Synchronous, inside query(): on disk before any message is awaited
@@ -2241,6 +2254,11 @@ export class SessionManager {
       },
     });
     attempt.child = child;
+    if (fenced !== undefined) {
+      child.once("exit", () => void fenced.end());
+      // A spawn that failed emits `error` and no `exit`.
+      child.once("error", () => void fenced.end());
+    }
     child.once("exit", () => {
       attempt.leaderExited = true;
       attempt.markExited();
@@ -2252,6 +2270,44 @@ export class SessionManager {
       attempt.markExited();
     }
     return child;
+  }
+
+  /**
+   * D235: what a session's CLI is started with, so that nothing it runs can reach what Studio keeps secret. Its key goes
+   * over a pipe, never in the environment; and a session that can run commands gets the fence around it, or does not
+   * start (`fence_unavailable`). A Loomwright run is not covered yet: its lanes read the key from the environment, and
+   * on the run provider its CLI reads the Mac's own login from the Keychain. That, and a fence the owner turned off,
+   * is recorded, never silent.
+   */
+  #protect(live: LiveSession, options: SpawnOptions): { readonly options: SpawnOptions; readonly credential: string | undefined; readonly fenced: FencedLaunch | undefined } {
+    const run = (live.policy.loomwrightScripts ?? []).length > 0 || (this.#runAuth !== undefined && live.auth.id === this.#runAuth.id);
+    if (run) {
+      if (this.#fence !== undefined && canRunCommands(live.policy)) this.#recordSafely(SESSION_UNFENCED_EVENT, live.id, { reason: "loomwright_run" });
+      return { options, credential: undefined, fenced: undefined };
+    }
+    const { env, credential } = credentialByPipe(options.env);
+    const handed: SpawnOptions = { ...options, env };
+    if (this.#fence === undefined || !canRunCommands(live.policy)) return { options: handed, credential, fenced: undefined };
+    const fenced = fenceLaunch({
+      store: this.#store,
+      fence: this.#fence,
+      sessionId: live.id,
+      agent: this.getSession(live.id)?.agent ?? "A session",
+      command: options.command,
+      args: options.args,
+      env,
+      cwd: options.cwd ?? process.cwd(),
+      homeDir: this.#homeDir,
+      stateDir: this.#makeLoomwrightStateDir(live.id),
+      apiPort: this.#apiPort === undefined ? undefined : (this.#apiPort() ?? "unknown"),
+      hasCredential: credential !== undefined,
+      now: this.#now,
+    });
+    if (fenced === undefined) {
+      this.#recordSafely(SESSION_UNFENCED_EVENT, live.id, { reason: "owner_off" });
+      return { options: handed, credential, fenced };
+    }
+    return { options: { ...handed, command: fenced.command, args: fenced.args, env: fenced.env }, credential, fenced };
   }
 
   /**

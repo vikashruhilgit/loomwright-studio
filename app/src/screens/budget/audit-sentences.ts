@@ -858,6 +858,16 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     return `${sessionNo(r)} wrote output (${from === to ? `entry ${from}` : `entries ${from}–${to}`}).`;
   },
   session_reap_deferred: (p, r) => `${sessionNo(r)} could not be reaped yet${withText(words(reader(p)("reason")), ": ")}.`,
+  fence_set: (p) => (reader(p)("sessions") === "off" ? "The fence around Studio's saved keys was turned off." : "The fence around Studio's saved keys was turned on."),
+  session_unfenced: (p, r) => {
+    const why = reader(p)("reason");
+    return `${sessionNo(r)} ran without the fence around Studio's saved keys${why === "loomwright_run" ? ": Loomwright runs are not fenced yet" : why === "owner_off" ? ": the fence was turned off" : ""}.`;
+  },
+  session_fence_refused: (p, r) => {
+    const all = Array.isArray(fields(p).refused) ? (fields(p).refused as unknown[]) : [];
+    const first = reader(all[0]);
+    return `The fence stopped ${sessionNo(r).toLowerCase()}${withText(first("program"), ": ")}${first("program") === undefined ? "" : withText(first("what"), " ")}${all.length > 1 ? `, and ${all.length - 1} more` : ""}.`;
+  },
   session_refused: (p, r) => `${sessionNo(r)} was refused${withText(words(reader(p)("reason")), ": ")}.`,
   session_resume_failed: (p, r) => {
     const g = reader(p);

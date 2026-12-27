@@ -22,6 +22,7 @@ import { readFileSync, readdirSync, statSync } from "node:fs";
 import { basename } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import type { SpawnOptions } from "@anthropic-ai/claude-agent-sdk";
+import { CREDENTIAL_FD } from "./credential-pipe.js";
 import type { GroupLeader, ProcessEntry, ProcessTable, SpawnHooks, StderrSink } from "./types.js";
 
 /** The stderr tail kept for failure records (the last 64 KiB). */
@@ -102,6 +103,8 @@ export class StderrTail implements StderrSink {
  *   post-session kill; this listener was never the only cleanup.
  * - stderr is always drained (a full pipe would block the CLI) into
  *   `stderrTail` when given.
+ * - `hooks.credential` is written to file descriptor `CREDENTIAL_FD` and closed (D235): the CLI reads it once, and it is
+ *   never in an environment, an argument or a file.
  * - The child is not `unref()`ed.
  */
 export function spawnInNewProcessGroup(
@@ -111,9 +114,15 @@ export function spawnInNewProcessGroup(
   const child = spawn(options.command, options.args, {
     cwd: options.cwd,
     env: options.env,
-    stdio: ["pipe", "pipe", "pipe"],
+    stdio: hooks.credential === undefined ? ["pipe", "pipe", "pipe"] : ["pipe", "pipe", "pipe", "pipe"],
     detached: true,
-  });
+  }) as ChildProcessByStdio<Writable, Readable, Readable>;
+  if (hooks.credential !== undefined) {
+    const pipe = child.stdio[CREDENTIAL_FD] as unknown as Writable;
+    // A CLI that died first: its exit is the failure to report, not this write.
+    pipe.on("error", () => undefined);
+    pipe.end(hooks.credential);
+  }
 
   child.stderr.on("data", (chunk: Buffer) => hooks.stderrTail?.append(chunk));
 
