@@ -584,3 +584,11 @@ Found on the way: four things Wright can do in typed chat file no card, though t
 - [ ] Telling a press from a page's own background traffic on a signed-in site. It must be answered before any signed-in site.
 - [ ] A task across a real sleep, a locked screen and an app update.
 - [ ] **The owner's test, not run:** whether Google accepts a sign-in by hand in a separate Chrome that Studio controls. Studio's Chrome is not built unless it does. A refusal is final.
+
+### D238: Studio on Windows (NEEDS VERIFICATION as it is built)
+
+- **Checked 2026-12-27:** on GitHub's Windows machine only. The [evidence](evidence/windows-wsl2-2026-12-27.md) has the results.
+- [ ] Whether Studio's Linux stays up for days on a real computer, through sleep, sign-out and a Windows update.
+- [ ] The kernel leaves its own leftover sessions running after a crash in WSL2. To fix before any real session runs there.
+- [ ] How the kernel, as one Linux user, stops the processes of another. Before sessions get their own user.
+- [ ] The terms for putting the Claude CLI inside Studio's Linux when someone other than the owner installs it.
