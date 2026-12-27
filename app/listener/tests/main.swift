@@ -5,8 +5,12 @@
 //   listener-tests <model> wait      waits a minute, unless its input closes: the build script closes it
 //   listener-tests <model> talk      real sentences after a long quiet, and the load; needs Apple's speech files
 //   listener-tests <model> edges     a pause, "stop", noise and lost sound; needs them too
+//   listener-tests <model> stop1     Wright's voice, made up as well, in the same room: "stop" over it (stop2: other people),
+//                                    cutin: talking over it, a cough, typing; alone1, alone2: its own voice coming back.
+//                                    Each takes about a minute and needs the speech files
 import AVFoundation
 import Foundation
+import os
 
 setvbuf(stdout, nil, _IOLBF, 0)
 nonisolated(unsafe) var bad = 0
@@ -42,6 +46,14 @@ var h = Hearing()
 h.hear(hum(1)); test("a quiet room is no turn", !h.hasTurn && h.level == 0)
 h.hear(loud(0.06)); h.hear(hum(0.5)); test("a click is no turn", !h.hasTurn)
 h.newTurn(); h.hear(hum(2)); h.hear(loud(1)); test("a turn begins with its sound", abs(h.began - 3.58) < 0.05, "\(h.began)"); test("sound is a turn, with a level", h.hasTurn && h.level > 0)
+do {
+  let rises = (0..<16000).map { (i: Int) -> Float in
+    let t = Double(i), tone: Double = sin(t * 0.3), size: Double = abs(sin(t / 2000))
+    return Float(0.2 * tone * size)
+  }
+  var v = Hearing(); v.hear(hum(1)); v.hear(rises)
+  test("a hum is steady, a voice isn't", h.steady && v.hasTurn && !v.steady)
+}
 h.hear(hum(0.7)); test("quiet is counted", abs(h.quiet - 0.7) < 0.03, "\(h.quiet)")
 test("the finish check gets 0.2 s of the last quiet", abs(h.forCheck.count - 51200) < 700, "\(h.forCheck.count)")
 h.newTurn(); test("a new turn forgets the sound", !h.hasTurn && h.forCheck.isEmpty)
@@ -65,11 +77,93 @@ test("a last word still open is not enough", !Transcriber.settledEnough(settled:
 test("a line of JSON for words with quotes", Said.live("say \"hi\"\n").line == #"{"t":"live","text":"say \"hi\"\n"}"#)
 test("an exception from Apple's code is a failure", (try? step { NSException(name: .genericException, reason: "raised").raise() }) == nil)
 
+let ANSWER = ["Two lanes are running in the garden project, and both of them started this morning.", "Lane thirty four is waiting on you, because its pull request changes the settings page.", "Lane thirty five is still writing its tests, and should be ready within the hour."]
+
+// "Stop", by the same cases as the window's own rule.
+let cases = (try? JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("stop-cases.json")))) as? [String: [String]] ?? [:]
+test("only \"stop\" is stop", cases["stop"]?.isEmpty == false && cases["stop"]!.allSatisfy { CutIn.isStop(CutIn.tokens($0)) }, "\(cases["stop"]?.filter { !CutIn.isStop(CutIn.tokens($0)) } ?? [])")
+test("anything else is not", cases["not"]?.isEmpty == false && !cases["not"]!.contains { CutIn.isStop(CutIn.tokens($0)) }, "\(cases["not"]?.filter { CutIn.isStop(CutIn.tokens($0)) } ?? [])")
+do {
+  let own = "Two lanes are running, and lane three waits for you."
+  let cases: [(String, String, CutIn.Meaning)] = [
+    ("", own, .nothing), ("lane three waits", own, .own), ("Yeah.", own, .listening), ("mm-hm, lanes", own, .listening), ("Stop.", own, .stop),
+    ("lanes are running stop", own, .stop), ("aren running and lane three. Yeah.", own, .listening), ("Which one is oldest?", own, .words), ("Wait", own, .words), ("Approvals", own, .word),
+    ("the lane stopped", "The lane stopped.", .own), ("lane stop", "The lane stopped.", .word), ("stop", "The lane stopped.", .stop), ("lanes are running in the glass so 64 is waiting", own + ANSWER[1], .own), ("shop stop", "The shop is open.", .word),
+  ]
+  for (heard, own, want) in cases { let got = CutIn.meaning(heard, own: own); test("words over the voice: \"\(heard)\" is \(want)", got == want, "\(got)") }
+  test("its own words before the owner's are left out", CutIn.withoutEcho("lanes are running. Wait, open lane 34.", own: own) == "Wait, open lane 34." && CutIn.withoutEcho("running. Wait.", own: own) == "Wait." && CutIn.withoutEcho("lane three, is it done?", own: own) == "lane three, is it done?" && CutIn.withoutEcho("", own: own) == "")
+  test("a \"stop\" spelt another way is still only stop", Listener.turn("Top.", stopped: true) == .turn("Stop") && Listener.turn("running stop. Thanks", stopped: true) == .turn("stop. Thanks") && Listener.turn("Top.", stopped: false) == .turn("Top."))
+}
+do {  // Wright's own voice in the room, and somebody over it.
+  let voice = { (n: Double, by: Float) in loud(n).map { $0 * by } }
+  var h = Hearing()
+  h.hear(hum(1)); h.hear(voice(3, 0.02), voice: -17); test("its own echo is quiet", !h.hasTurn)
+  h.hear(voice(0.5, 0.5), voice: -17); test("somebody over it is heard", h.hasTurn)
+  h = Hearing(); h.hear(hum(1)); h.hear(voice(1, 0.3), voice: -17); let first = h.hasTurn
+  test("until it is known, it can't be told from somebody", !h.knowsEcho)
+  h.wasEcho(); h.newTurn(); h.hear(voice(1, 0.3), voice: -17); test("a louder echo is learnt once it is known for one", first && !h.hasTurn)
+}
+
+/// The mouth, drawn in memory: nothing is played.
+let told = OSAllocatedUnfairLock(initialState: [Voiced]())
+func draw(_ m: Mouth, _ seconds: Double) -> [Float] {
+  var x = [Float](repeating: 0, count: Int(seconds * Mouth.rate))
+  x.withUnsafeMutableBufferPointer { p in _ = m.render(p.baseAddress!, p.count) }
+  usleep(20000)
+  return x
+}
+func peak(_ x: some Collection<Float>) -> Float { x.map(abs).max() ?? 0 }
+do {
+  let m = Mouth { v in told.withLock { $0.append(v) } }
+  m.use("Samantha", wordsPerMinute: 200)
+  m.say(n: 1, i: 0, "Two lanes are running, and one of them waits for you."); m.say(n: 1, i: 1, "Shall I open it?"); m.end(n: 1)
+  // A Mac that has just started takes seconds to load its first voice.
+  let from = now()
+  while peak(draw(m, 0.02)) == 0, now() - from < 30 { usleep(20000) }
+  usleep(1_000_000)
+  test("a sentence becomes sound", m.speaking && peak(draw(m, 1)) > 0.05)
+  test("it says which sentence it is in", told.withLock { $0 } == [.on(n: 1, i: 0)])
+  test("it knows how loud it is", (m.loudness ?? -90) > -40, "\(m.loudness ?? -90) dB")
+  m.low(true); _ = draw(m, 0.2); let low = peak(draw(m, 0.5)); test("lower while somebody may be talking", low > 0.005 && low < 0.31, "\(low)")
+  m.pause(); _ = draw(m, 0.2); test("silent when paused", peak(draw(m, 0.5)) == 0 && m.paused)
+  m.resume(); test("and back", peak(draw(m, 1)) > 0.05)
+  _ = draw(m, 12)
+  test("it says when all of it was said", told.withLock { $0 } == [.on(n: 1, i: 0), .on(n: 1, i: 1), .done(n: 1)] && !m.speaking, "\(told.withLock { $0 })")
+  told.withLock { $0 = [] }
+  m.say(n: 2, i: 0, "This one is ended while it is being said, so nobody hears the rest of it."); usleep(1_000_000); _ = draw(m, 0.5)
+  m.hush(n: 2); let x = draw(m, 0.5), quietFrom = (x.lastIndex { $0 != 0 } ?? 0)
+  test("ended, it is silent within 0.06 s", Double(quietFrom) / Mouth.rate <= 0.061, String(format: "%.3f s", Double(quietFrom) / Mouth.rate))
+  m.say(n: 2, i: 1, "A sentence that was on its way."); usleep(1_000_000)
+  test("and nothing more of that answer is said", peak(draw(m, 2)) == 0 && told.withLock { $0 } == [.on(n: 2, i: 0), .cut(n: 2)], "\(told.withLock { $0 })")
+  m.hold(true); m.say(n: 3, i: 0, "Next."); usleep(1_000_000); let waits = peak(draw(m, 0.5)); m.hold(false)
+  test("it waits while the owner is talking, then begins", waits == 0 && peak(draw(m, 0.5)) > 0.05)
+  told.withLock { $0 = [] }
+  m.use("Nobody", wordsPerMinute: 200); m.say(n: 4, i: 0, "Hello."); usleep(1_000_000)
+  test("a voice that isn't here is said so, not replaced", told.withLock { $0 } == [.failed(n: 4)])
+  obey(Data(#"{"t":"voice","name":"Samantha","speed":225}"#.utf8), m); obey(Data(#"{"t":"say","n":5,"i":0,"text":"[[volm 0]] Hello there."}"#.utf8), m); obey(Data("nonsense".utf8), m); usleep(1_000_000)
+  test("Studio's lines are obeyed, and words are never commands", peak(draw(m, 0.8)) > 0.05)
+  // Through a real sound engine, drawn into memory.
+  let engine = AVAudioEngine(), out = AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 2)!, node = m.source()
+  try? engine.enableManualRenderingMode(.offline, format: out, maximumFrameCount: 4096)
+  engine.attach(node); engine.connect(node, to: engine.mainMixerNode, format: Mouth.format)
+  m.say(n: 6, i: 0, "And through the engine."); usleep(1_000_000)
+  try? engine.start()
+  let b = AVAudioPCMBuffer(pcmFormat: out, frameCapacity: 4096)!; var most: Float = 0
+  for _ in 0..<12 { if (try? engine.renderOffline(4096, to: b)) == .success { most = max(most, peak(UnsafeBufferPointer(start: b.floatChannelData![1], count: Int(b.frameLength)))) } }
+  test("the engine plays it, on both sides", most > 0.05, "\(most)")
+}
+
 /// Hands made-up speech to a `Listener` at the speed of real sound.
 final class Room: @unchecked Sendable {
   let format = AVAudioFormat(standardFormatWithSampleRate: 16000, channels: 1)!
   private let lock = NSLock(), synth = AVSpeechSynthesizer(); private var queue: [Float] = [], heard: [(Double, Said)] = []
   var noise: Float = 0.0006
+  /// Wright's voice in the same room: `leak` of it comes back to the microphone 60 ms after it is played.
+  let mouth: Mouth, tellVoice = OSAllocatedUnfairLock(initialState: { (_: Voiced) in })
+  var leak: Float = 0; private var echo = [Float](repeating: 0, count: 960), voiced: [(at: Double, loud: Float)] = []
+  init() { let t = tellVoice; mouth = Mouth { v in t.withLock { $0 }(v) }; tellVoice.withLock { [weak self] in $0 = { v in self?.note(.voice(v)) } } }
+  /// How loud Wright was, 20 ms at a time, since `from`.
+  func voice(since from: Double) -> [(at: Double, loud: Float)] { lock.withLock { voiced.filter { $0.at >= from } } }
   func note(_ s: Said) { lock.withLock { heard.append((now(), s)) } }
   var said: [(Double, Said)] { lock.withLock { heard } }
   func play(_ x: [Float]) { lock.withLock { queue += x } }
@@ -83,16 +177,21 @@ final class Room: @unchecked Sendable {
       let b = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 320)!
       b.frameLength = 320
       let p = b.floatChannelData![0]
+      var v = [Float](repeating: 0, count: 441)
+      v.withUnsafeMutableBufferPointer { _ = mouth.render($0.baseAddress!, 441) }
       lock.withLock {
-        for k in 0..<320 { p[k] = Float.random(in: -noise...noise) + (k < queue.count ? queue[k] : 0) }
+        voiced.append((now(), peak(v)))
+        echo += (0..<320).map { v[$0 * 441 / 320] }
+        for k in 0..<320 { p[k] = Float.random(in: -noise...noise) + (k < queue.count ? queue[k] : 0) + echo[k] * leak }
+        echo.removeFirst(320)
         queue.removeFirst(min(320, queue.count))
       }
       l.hear(b)
     }
   }
-  func voice(_ text: String) async -> [Float] {
+  func voice(_ text: String, _ who: String? = nil) async -> [Float] {
     let u = AVSpeechUtterance(string: text)
-    u.voice = AVSpeechSynthesisVoice(language: "en-IN") ?? AVSpeechSynthesisVoice(language: "en-US")
+    u.voice = who.flatMap { w in AVSpeechSynthesisVoice.speechVoices().first { $0.name == w } } ?? AVSpeechSynthesisVoice(language: "en-IN") ?? AVSpeechSynthesisVoice(language: "en-US")
     let x: [Float] = await withCheckedContinuation { c in
       var out: [Float] = [], conv: AVAudioConverter?, ended = false
       synth.write(u) { [format] b in
@@ -111,9 +210,66 @@ final class Room: @unchecked Sendable {
 func plain(_ s: String) -> String { s.lowercased().filter { $0.isLetter || $0.isNumber || $0 == " " } }
 func processor() -> Double { var u = rusage(); getrusage(RUSAGE_SELF, &u); return Double(u.ru_utime.tv_sec + u.ru_stime.tv_sec) + Double(u.ru_utime.tv_usec + u.ru_stime.tv_usec) / 1e6 }
 
+
+/// Wright talks, made up and never played, and something happens 1.5 s into it.
+func aloud(_ part: String, _ room: Room, _ mouth: Mouth) async {
+  mouth.use("Tessa", wordsPerMinute: 225)
+  await nap(1)
+  var n = 0
+  /// What became of the voice, from the end of the sound put into the room.
+  struct Got { var quietAfterEnd = Double.infinity, quietAfterStart = Double.infinity, said: [Said] = [], turns: [String] = [], all = false, dipped = false }
+  func over(_ sound: [Float], leak: Float = 0.01, wait: Double = 2.5) async -> Got {
+    n += 1
+    let from = room.said.count, answer = n
+    room.leak = leak
+    for (i, line) in ANSWER.enumerated() { mouth.say(n: answer, i: i, line) }
+    mouth.end(n: answer)
+    await nap(1.5)
+    let start = now(), end = start + Double(sound.count) / 16000
+    room.play(sound)
+    await nap(end - start + wait)
+    let said = room.said.dropFirst(from).map(\.1), loud = room.voice(since: start)
+    var got = Got(said: said, turns: said.compactMap { if case .turn(let s) = $0 { s } else { nil } })
+    got.dipped = loud.contains { $0.loud < 0.001 && $0.at > start } 
+    // Silent for good: after the last 20 ms with any sound in them.
+    if let last = loud.last(where: { $0.loud > 0.001 })?.at, last < now() - 1 { got.quietAfterEnd = last - end; got.quietAfterStart = last - start }
+    mouth.hush(n: answer)
+    await nap(1.2)
+    return got
+  }
+  let secs = { (x: Double) in String(format: "%.2f s", x) }
+  for who in part == "stop1" ? ["Rishi", "Samantha"] : part == "stop2" ? ["Daniel", "Karen"] : [] {
+    for (leak, much) in [(Float(0), "none"), (0.01, "little"), (0.03, "more")] {
+      let g = await over(await room.voice("Stop.", who), leak: leak)
+      test("\"stop\" by \(who), \(much) of the voice coming back: silent within 0.5 s, nothing passed on", g.quietAfterEnd <= 0.5 && g.turns.allSatisfy { CutIn.isStop(CutIn.tokens($0)) }, "\(secs(g.quietAfterEnd)) after the word, \(secs(g.quietAfterStart)) after its start; turns \(g.turns)\(g.quietAfterEnd <= 0.5 ? "" : " \(g.said.filter { if case .level = $0 { false } else { true } })")")
+    }
+  }
+  if part == "cutin" {
+  for words in ["Which one is more important?", "Wait, open lane thirty four."] {
+    let g = await over(await room.voice(words, "Rishi"))
+    test("talking over it silences it, and is one turn", g.quietAfterStart < 1.5 && g.turns.count == 1 && plain(g.turns[0]).hasPrefix(plain(words).prefix(9)), "\(secs(g.quietAfterStart)) after the start; \(g.turns)")
+  }
+  // A cough: two bursts of noise. Typing: clicks. A fan: steady noise.
+  let burst = { (n: Double, by: Float) in (0..<Int(n * 16000)).map { k in Float.random(in: -by...by) * Float(exp(-Double(k) / (n * 5000))) } }
+  let gap = { (n: Double) in [Float](repeating: 0, count: Int(n * 16000)) }
+  for (what, x) in [("a cough", burst(0.25, 0.4) + gap(0.1) + burst(0.3, 0.3)), ("typing", (0..<8).flatMap { _ in burst(0.03, 0.2) + gap(0.15) }), ("a fan", (0..<48000).map { _ in Float.random(in: -0.03...0.03) })] {
+    let g = await over(x)
+    test("\(what) doesn't end it", g.quietAfterEnd == .infinity && g.turns.isEmpty, "turns \(g.turns)\(g.quietAfterEnd <= 0.5 ? "" : " \(g.said.filter { if case .level = $0 { false } else { true } })")")
+  }
+  let g = await over(await room.voice("Yeah.", "Rishi"), wait: 5)
+  test("\"yeah\" doesn't end it for good", g.quietAfterEnd == .infinity && g.turns.isEmpty, "turns \(g.turns)\(g.quietAfterEnd <= 0.5 ? "" : " \(g.said.filter { if case .level = $0 { false } else { true } })")")
+  }
+  // Nobody speaks: from echo removal that works to none at all.
+  for leak in part == "alone1" ? [Float(0.003), 0.01, 0.03] : part == "alone2" ? [0.1, 0.3, 0.6] : [] {
+    let g = await over([], leak: leak, wait: 13)
+    test("alone in the room, \(leak) of it coming back: it says all of it, and nothing is a turn", g.said.contains(.voice(.done(n: n))) && g.turns.isEmpty && !g.said.contains(.live("Stop")), "\(g.said.filter { if case .level = $0 { false } else { true } })")
+  }
+}
+
 func speech(_ part: String) async {
   guard let language = await Transcriber.language(), let words = try? await Transcriber(language) else { return test("speech files are on this Mac", false) }
-  let room = Room(), listener = Listener(words: words, check: check, say: room.note)
+  let room = Room(), mouth = room.mouth, listener = Listener(words: words, check: check, mouth: room.mouth, say: room.note)
+  listener.note = { print("    ", $0) }
   let sound = Task { await room.live(listener) }, run = Task { await listener.run() }
   await nap(1)
   /// Plays the parts (numbers are pauses) and gives back what the listener said until `quiet` seconds after them.
@@ -141,6 +297,8 @@ func speech(_ part: String) async {
   let busyLoad = (processor() - busy) / (now() - busyAt) * 100
   var u = rusage(); getrusage(RUSAGE_SELF, &u)
   print(String(format: "     load of this process: %.1f%% of one core in a quiet room, %.1f%% while someone talks; memory at most %d MB", calmLoad, busyLoad, u.ru_maxrss / 1_000_000))
+  } else if part != "edges" {
+    await aloud(part, room, mouth)
   } else {
   let p = await hear(["I would like to know what is", 1.6, "waiting for me today."], quiet: 5)
   test("a pause in the middle is waited for", p.turns.count == 1 && p.said.contains(.thinking), p.turns.joined(separator: " | "))
@@ -162,7 +320,7 @@ func speech(_ part: String) async {
 }
 
 Task {
-  if let part = CommandLine.arguments.last, ["talk", "edges"].contains(part) { await speech(part) }
+  if let part = CommandLine.arguments.last, ["talk", "edges", "stop1", "stop2", "cutin", "alone1", "alone2"].contains(part) { await speech(part) }
   print(bad == 0 ? "ALL OK" : "\(bad) FAILED")
   exit(bad == 0 ? 0 : 1)
 }

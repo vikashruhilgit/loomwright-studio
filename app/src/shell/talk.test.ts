@@ -3,8 +3,9 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ApiResult, AskBody, BrainMessage, StudioBridge, TalkEvent, TalkStart } from "../api/contract";
+import type { ApiResult, AskBody, BrainMessage, StudioBridge, TalkEvent, TalkSpeak, TalkStart } from "../api/contract";
 import { fakeBridge, ok } from "../store/fake-bridge";
+import CASES from "../../listener/tests/stop-cases.json";
 import { NOT_FOR_WRIGHT, QUIET_MS, Talk, afterStop, isStop } from "./talk";
 
 beforeEach(() => void vi.useFakeTimers());
@@ -17,11 +18,16 @@ function setup(answer: TalkStart = "started") {
   const rows = new Map<number, Partial<BrainMessage>>();
   const refusals: ApiResult<unknown>[] = [];
   const kept: string[] = [];
+  const spoken: TalkSpeak[] = [];
+  /** What Wright has written so far, as the live store holds it. */
+  const written = new Map<number, { text: string; whole: boolean }>();
+  const readers = new Set<() => void>();
   const bridge: StudioBridge = {
     ...fake.bridge,
     talk: {
       start: async () => ((mic.starts += 1), answer),
       stop: async () => void (mic.stops += 1),
+      speak: async (part) => void spoken.push(part),
       onEvent: (listener) => ((hear = listener), () => undefined),
     },
   };
@@ -34,7 +40,11 @@ function setup(answer: TalkStart = "started") {
   });
   fake.route("GET /messages/:id", (req) => ok(rows.get(Number(req.params?.id))));
   fake.route("POST /sessions/:id/stop", () => ok({ id: 1, status: "stopped", reason: "owner_stop" }));
-  const talk = new Talk({ api: bridge, place: () => ({ screen: "approvals" }), keep: (w) => void kept.push(w) });
+  const talk = new Talk({
+    api: bridge,
+    reply: { text: (id) => written.get(id)?.text, whole: (id) => written.get(id)?.whole === true, subscribe: (l) => (readers.add(l), () => void readers.delete(l)) },
+    place: () => ({ screen: "approvals" }), keep: (w) => void kept.push(w),
+  });
   const settle = (ms = 0): Promise<unknown> => vi.advanceTimersByTimeAsync(ms);
   return {
     talk,
@@ -42,6 +52,11 @@ function setup(answer: TalkStart = "started") {
     refusals,
     kept,
     settle,
+    spoken,
+    readers,
+    /** What the voice was given of each answer, in order. */
+    said: () => spoken.flatMap((s) => (s.t === "say" ? [`${s.n}.${s.i} ${s.text}`] : [])),
+    write: async (id: number, text: string, whole = false) => (written.set(id, { text, whole }), readers.forEach((l) => l()), settle()),
     hear: async (event: TalkEvent) => (hear(event), settle()),
     /** Words as the Mac hears them: live first, then the finished turn. */
     say: async (text: string) => (hear({ t: "live", text }), hear({ t: "turn", text }), settle()),
@@ -59,12 +74,13 @@ async function talking() {
 }
 
 describe("stop", () => {
-  it.each(["Stop.", "stop", "Stop stop stop", "Okay, stop.", "Please stop", "No, wait, stop.", "Stop talking", "Wright, stop", "Can you stop, please?"])("%j is only stop", (text) => {
+  // The listening helper decides by the same rule, and is tested with the same cases.
+  it.each(CASES.stop)("%j is only stop", (text) => {
     expect(isStop(text)).toBe(true);
     expect(afterStop(text)).toBe("");
   });
 
-  it.each(["Stop lane 34", "Did the Supervisor stop, or is it still working?", "Don't stop", "Do not stop", "What happens when I stop a run?", "wait", ""])("%j is not", (text) => {
+  it.each([...CASES.not, ""])("%j is not", (text) => {
     expect(isStop(text)).toBe(false);
     expect(afterStop(text)).toBe(text);
   });
@@ -161,6 +177,95 @@ describe("what is sent", () => {
     expect(t.talk.snapshot()).toMatchObject({ last: null, working: null });
     await t.say("Hello?");
     expect(t.asks()[1]).not.toHaveProperty("continues");
+  });
+});
+
+describe("the voice", () => {
+  it("is given each sentence as soon as it is whole, before the session has ended", async () => {
+    const t = await talking();
+    await t.say("What is running?");
+    await t.write(1, "Two lanes are");
+    expect(t.said()).toEqual([]);
+    await t.write(1, "Two lanes are running. One");
+    expect(t.said()).toEqual(["1.0 Two lanes are running."]);
+    expect(t.talk.snapshot()).toMatchObject({ working: { id: 1 }, answer: { says: ["Two lanes are running."] } });
+    await t.write(1, "Two lanes are running. One waits for you.", true);
+    expect(t.said()).toEqual(["1.0 Two lanes are running.", "1.1 One waits for you."]);
+    await t.reply(1, { status: "replied", reply_text: "Two lanes are running. One waits for you." });
+    expect(t.said()).toHaveLength(2);
+    expect(t.spoken.at(-1)).toEqual({ t: "end", n: 1 });
+    expect(t.readers.size).toBe(0);
+  });
+
+  it("says a text written before a tool call, then the one after it", async () => {
+    const t = await talking();
+    await t.say("What is running?");
+    await t.write(1, "Let me look.", true);
+    await t.write(1, "Two lanes.", true);
+    await t.reply(1, { status: "replied", reply_text: "Two lanes." });
+    expect(t.said()).toEqual(["1.0 Let me look.", "1.1 Two lanes."]);
+  });
+
+  it("says all of an answer the feed didn't bring, and nothing of one that wasn't for it", async () => {
+    const t = await talking();
+    await t.say("What is running?");
+    await t.reply(1, { status: "replied", reply_text: "Two lanes. No more." });
+    expect(t.said()).toEqual(["1.0 Two lanes.", "1.1 No more."]);
+    await t.say("Do you want tea?");
+    await t.write(2, "[not for");
+    await t.write(2, NOT_FOR_WRIGHT, true);
+    await t.reply(2, { status: "replied", reply_text: NOT_FOR_WRIGHT });
+    expect(t.said()).toHaveLength(2);
+  });
+
+  it("\"stop\" ends it before anything is asked of the kernel, and nothing more of that answer is said", async () => {
+    const t = await talking();
+    await t.say("What is running?");
+    await t.write(1, "Two lanes. ");
+    await t.hear({ t: "voice", s: "on", n: 1, i: 0 });
+    await t.hear({ t: "live", text: "Stop" });
+    expect(t.spoken.at(-1)).toEqual({ t: "hush", n: 1 });
+    const given = t.spoken.length;
+    await t.write(1, "Two lanes. One waits.", true);
+    await t.hear({ t: "turn", text: "Stop" });
+    await t.reply(1, { status: "replied", reply_text: "Two lanes. One waits." });
+    expect(t.spoken).toHaveLength(given);
+    expect([t.asks().length, t.talk.snapshot().answer]).toEqual([1, null]);
+  });
+
+  it("a word first heard as \"stop\" that settles as another is still not sent; a question after it is", async () => {
+    const t = await talking();
+    await t.hear({ t: "live", text: "Stop" });
+    await t.hear({ t: "turn", text: "Top." });
+    expect(t.asks()).toEqual([]);
+    await t.hear({ t: "live", text: "Stop" });
+    await t.hear({ t: "turn", text: "Stop. What is waiting?" });
+    expect(t.asks().map((a) => a.text)).toEqual(["What is waiting?"]);
+  });
+
+  it("a new question ends what is still being said, and the next answer is its own", async () => {
+    const t = await talking();
+    await t.say("What is running?");
+    await t.reply(1, { status: "replied", reply_text: "Two lanes." });
+    await t.hear({ t: "voice", s: "on", n: 1, i: 0 });
+    await t.say("And the budget?");
+    expect(t.spoken.at(-1)).toEqual({ t: "hush", n: 1 });
+    await t.hear({ t: "voice", s: "cut", n: 1 });
+    expect(t.talk.snapshot().answer).toBeNull();
+    await t.write(2, "Half is left.", true);
+    expect(t.said().at(-1)).toBe("2.0 Half is left.");
+  });
+
+  it("the quiet minutes start when it has finished", async () => {
+    const t = await talking();
+    await t.say("What is running?");
+    await t.reply(1, { status: "replied", reply_text: "Two lanes." });
+    await t.hear({ t: "voice", s: "on", n: 1, i: 0 });
+    await t.settle(QUIET_MS * 2);
+    expect(t.talk.snapshot().phase).toBe("on");
+    await t.hear({ t: "voice", s: "done", n: 1 });
+    await t.settle(QUIET_MS);
+    expect(t.talk.snapshot()).toMatchObject({ phase: "off", problem: "quiet" });
   });
 });
 

@@ -16,6 +16,7 @@ import type {
   MicrophoneState,
   StudioBridge,
   TalkEvent,
+  TalkSpeak,
   TalkStart,
   VoicePatch,
   VoicePlayed,
@@ -74,6 +75,8 @@ const api: StudioBridge = {
   talk: {
     start: () => ipcRenderer.invoke(CHANNELS.talkStart) as Promise<TalkStart>,
     stop: () => ipcRenderer.invoke(CHANNELS.talkStop) as Promise<void>,
+    // Wright's own sentences: the main process checks them, and speaks them only during a talk.
+    speak: (part: TalkSpeak) => ipcRenderer.invoke(CHANNELS.talkSpeak, part) as Promise<void>,
     onEvent: (listener: (event: TalkEvent) => void) => listen(CHANNELS.talkEvent, listener),
   },
 };

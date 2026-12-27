@@ -13,7 +13,7 @@ import { Dialog } from "../components/Dialog/Dialog";
 import { Glyph } from "../components/Glyph";
 import { Loader } from "../components/Loader/Loader";
 import { WRIGHT } from "../screens/chat/model";
-import { useLiveStore } from "../store/react";
+import { liveStoreFor, useLiveStore } from "../store/react";
 import { navigation, readDraft, writeDraft } from "./navigation";
 import { Talk } from "./talk";
 import type { TalkProblem, TalkState } from "./talk";
@@ -28,8 +28,10 @@ const talks = new WeakMap<StudioBridge, Talk>();
 export function talkOf(api: StudioBridge): Talk {
   let talk = talks.get(api);
   if (talk === undefined) {
+    const store = liveStoreFor(api);
     talk = new Talk({
       api,
+      reply: { text: (id) => store.replyText(id), whole: (id) => store.replyWhole(id), subscribe: (listener) => store.subscribeReplies(listener) },
       place: () => navigation.openNow()?.place,
       keep: (words) => {
         const draft = readDraft<string>(DRAFT) ?? "";
@@ -43,6 +45,19 @@ export function talkOf(api: StudioBridge): Talk {
 
 function useTalk<T>(talk: Talk, read: (state: TalkState) => T): T {
   return useSyncExternalStore(talk.subscribe, () => read(talk.snapshot()));
+}
+
+/** Whether a talk is on, for a page that must not make a sound over it. */
+export function useTalking(api: StudioBridge): boolean {
+  return useTalk(talkOf(api), (s) => s.phase !== "off");
+}
+
+function VoiceIcon() {
+  return (
+    <Glyph className="talk-glyph">
+      <path d="M4 10v4h3l5 4V6L7 10zM16 9a4 4 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11" />
+    </Glyph>
+  );
 }
 
 function MicIcon({ off = false }: { readonly off?: boolean }) {
@@ -68,7 +83,7 @@ export function TalkFirstUse({ onContinue, onCancel }: { readonly onContinue: ()
           <li>
             <b>The microphone is on only during a talk.</b> You start it and you end it, and macOS shows its own light.
           </li>
-          <li>Just talk. Say “stop” to stop an answer. Wright answers in writing for now.</li>
+          <li>Just talk. Wright answers aloud and in Chat. Say “stop” to stop it, or talk over it.</li>
           <li>
             Your Mac turns speech into words. The words go to Claude, <b>and so can other people's nearby.</b> No sound is saved or sent.
           </li>
@@ -243,6 +258,14 @@ function shownOf(s: TalkState, level: ReactNode): Shown {
   if (s.phase === "starting") return { pose: "idle", icon: busy, state: "Getting ready", words: "Wait a moment before you speak." };
   const listening = { pose: "listen", icon: level, state: "Listening" } as const;
   if (s.live !== "") return { ...listening, hint: s.thinking ? "Take your time" : "Say “stop” to stop an answer", words: s.live };
+  const { answer } = s;
+  if (answer !== null && answer.at !== null && answer.over === null) {
+    // The sentence being said is brighter than the ones still to come.
+    const [now, ...rest] = answer.says.slice(answer.at);
+    return { pose: "speak", icon: <VoiceIcon />, state: "Speaking", hint: s.waiting === "" ? "Say “stop”, or just talk" : `Next: ${s.waiting}`, words: <>{now} <span className="talk-quiet">{rest.join(" ")}</span></> };
+  }
+  const mute = answer?.over === "failed" ? "This Mac's voice didn't work. The answer is in Chat" : undefined;
+  if (s.working !== null && s.waiting === "" && answer !== null) return { pose: "work", icon: busy, state: "Answering", hint: mute ?? (answer.over === "cut" ? "The rest is in Chat" : "Say “stop” to stop it"), words: answer.says.join(" ") };
   if (s.working !== null) {
     const you = <span className="talk-quiet">You: {s.working.text}</span>;
     if (s.retrying) return { pose: "work", icon: busy, state: "That didn't reach Wright", hint: "Trying again", words: you, tone: "danger" };
@@ -250,7 +273,7 @@ function shownOf(s: TalkState, level: ReactNode): Shown {
   }
   switch (s.last?.kind) {
     case "answer":
-      return { ...listening, hint: "Wright answered in Chat", words: s.last.text };
+      return { ...listening, hint: mute ?? (answer?.over === "cut" ? "You spoke, so Wright stopped. The rest is in Chat" : "Wright answered in Chat"), words: answer?.says.join(" ") ?? s.last.text };
     case "not-for-wright":
       return { ...listening, words: <span className="talk-quiet">“{s.last.text}” didn't sound meant for Wright, so it stayed quiet.</span> };
     case "failed":

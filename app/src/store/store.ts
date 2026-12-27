@@ -148,6 +148,8 @@ export interface LiveStore {
   subscribe(listener: () => void): () => void;
   /** What an agent has written so far of its reply to message `messageId`; `undefined` when nothing has arrived. */
   replyText(messageId: number): string | undefined;
+  /** Whether the block of text `replyText` holds is finished: the session itself ends a moment later. */
+  replyWhole(messageId: number): boolean;
   /** Called after each piece of a reply. Apart from `subscribe`, so only the bubble that shows it renders. */
   subscribeReplies(listener: () => void): () => void;
 }
@@ -200,7 +202,7 @@ export function createLiveStore(bridge: StudioBridge, options: LiveStoreOptions 
   const eventLogLimit = options.eventLogLimit ?? EVENT_LOG_LIMIT;
 
   const listeners = new Set<() => void>();
-  const replies = new Map<number, string>();
+  const replies = new Map<number, { readonly text: string; readonly whole: boolean }>();
   const replyListeners = new Set<() => void>();
   const slots = new Map<ResourceName, Slot>();
   const timers = new Set<unknown>();
@@ -458,10 +460,10 @@ export function createLiveStore(bridge: StudioBridge, options: LiveStoreOptions 
   };
 
   const onReplyText = (frame: ReplyTextFrame): void => {
-    const before = frame.from === 0 ? "" : replies.get(frame.message_id);
+    const before = frame.from === 0 ? "" : replies.get(frame.message_id)?.text;
     // A piece that does not follow what is held cannot be placed.
     if (before === undefined || before.length !== frame.from) return;
-    replies.set(frame.message_id, before + frame.text);
+    replies.set(frame.message_id, { text: before + frame.text, whole: frame.whole === true });
     for (const id of replies.keys()) {
       if (replies.size <= LIVE_REPLY_LIMIT) break;
       replies.delete(id);
@@ -732,7 +734,11 @@ export function createLiveStore(bridge: StudioBridge, options: LiveStoreOptions 
     },
 
     replyText(messageId) {
-      return replies.get(messageId);
+      return replies.get(messageId)?.text;
+    },
+
+    replyWhole(messageId) {
+      return replies.get(messageId)?.whole === true;
     },
 
     subscribeReplies(listener) {

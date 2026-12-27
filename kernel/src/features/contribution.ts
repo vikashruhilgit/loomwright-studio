@@ -312,6 +312,8 @@ export interface ContributedRouteRequest {
    * Optional in the type for the same reason as `sessions`.
    */
   readonly serialized?: <T>(fn: () => Promise<T>) => Promise<T>;
+  /** Asks the event loop to look at the queue now (`EventLoop.nudge`): for a message the owner is waiting on. Optional as `sessions`. */
+  readonly nudge?: () => void;
   /**
    * The kernel-applied actions' applier (`approvalApplierOf` over the merged
    * tools), when the composition built one. Only the approvals decision reads it.

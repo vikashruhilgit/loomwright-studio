@@ -1386,7 +1386,9 @@ describe("Wright's answer as it is written (D216)", () => {
     const row = getBrainMessageByQueueId(store, id) as BrainMessageRow;
     sessions.starts[0]?.onText?.("Three ", true);
     sessions.starts[0]?.onText?.("lanes.", false);
-    expect(liveReplies(store)).toEqual([{ messageId: row.id, agent: "wright", block: 1, text: "Three lanes." }]);
+    expect(liveReplies(store)).toEqual([{ messageId: row.id, agent: "wright", block: 1, text: "Three lanes.", whole: false }]);
+    sessions.starts[0]?.onText?.("", false, true);
+    expect(liveReplies(store)).toMatchObject([{ block: 1, text: "Three lanes.", whole: true }]);
     expect(getBrainMessageByQueueId(store, id)?.reply_text, "nothing is stored early").toBeNull();
     settle("completed", "Three lanes.");
     await vi.waitFor(() => expect(getBrainMessageByQueueId(store, id)).toMatchObject({ status: "replied", reply_text: "Three lanes." }));

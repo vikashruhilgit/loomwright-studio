@@ -1,10 +1,11 @@
-// Settings, Talk (D221): Wright's voice, how fast it speaks, and a sample of both. The first of the voice work the
-// owner can see. Wright doesn't answer aloud yet, and the page says so. A setting that would do nothing yet is not here. The microphone permission is its own section below (`MicrophoneSection.tsx`). The main process keeps the choice and makes the sound (`electron/voice.ts`).
+// Settings, Talk (D221): Wright's voice, how fast it speaks, and a sample of both. In a talk Wright answers
+// with this voice, and the sample waits until the talk is over, because the microphone would hear it. A setting that would do nothing yet is not here. The microphone permission is its own section below (`MicrophoneSection.tsx`). The main process keeps the choice and makes the sound (`electron/voice.ts`).
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { VOICE_SAMPLE, VOICE_SPEED } from "../../api/contract";
 import type { StudioBridge, VoiceOption, VoicePatch, VoiceSettings } from "../../api/contract";
 import { Button } from "../../components/Button/Button";
 import "../../components/Input/Input.css";
+import { useTalking } from "../../shell/TalkView";
 import { SETTINGS_TEST_IDS as IDS } from "./model";
 import { Skeleton } from "./parts";
 
@@ -23,6 +24,7 @@ export function voiceGroups(voices: readonly VoiceOption[]): (readonly [string, 
 
 export function TalkSection({ api, active }: { readonly api: StudioBridge; readonly active: boolean }) {
   const bridge = api.voice;
+  const talking = useTalking(api);
   const [state, setState] = useState<VoiceSettings | undefined>(undefined);
   const [failed, setFailed] = useState<"read" | "save" | "play" | "more" | undefined>(undefined);
   const [speed, setSpeed] = useState<number>(VOICE_SPEED.normal);
@@ -125,7 +127,7 @@ export function TalkSection({ api, active }: { readonly api: StudioBridge; reado
         </h2>
       </div>
       <p className="settings-notice" data-tone="neutral">
-        Press Start talk at the top of any screen, or ⌘J, and talk. Wright answers in writing for now, so this voice is used only for the sample here.
+        Press Start talk at the top of any screen, or ⌘J, and talk. Wright answers aloud in this voice, and in Chat. A change counts from the next answer.
       </p>
       {problem === undefined ? null : (
         <p className="settings-notice" data-tone="danger" role="alert" data-testid={IDS.talkNote}>
@@ -185,9 +187,9 @@ export function TalkSection({ api, active }: { readonly api: StudioBridge; reado
           <li>
             <span className="settings-ttext">
               <b>Sample</b>
-              <span className="settings-cap">{`“${VOICE_SAMPLE}”`}</span>
+              <span className="settings-cap">{talking ? "End the talk to play it: the microphone would hear it." : `“${VOICE_SAMPLE}”`}</span>
             </span>
-            <Button size="row" variant="secondary" onClick={() => (playing ? stop() : void play())}>
+            <Button size="row" variant="secondary" disabled={talking} onClick={() => (playing ? stop() : void play())}>
               {playing ? "Stop" : "Play sample"}
             </Button>
           </li>

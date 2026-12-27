@@ -166,7 +166,7 @@ export interface ApiServerOptions {
   readonly store: Store;
   /** With `loomwrightStatus` (the real manager has it), `/status` reports the Loomwright adapter's state. */
   readonly sessions: Pick<SessionManager, "stopAll" | "abandonSession"> & Partial<Pick<SessionManager, "loomwrightStatus">>;
-  readonly loop: Pick<EventLoop, "start" | "stop">;
+  readonly loop: Pick<EventLoop, "start" | "stop"> & Partial<Pick<EventLoop, "nudge">>;
   /** Reported in `/status` (id, account, health); never their secrets. */
   readonly authProviders: readonly AuthProvider[];
   /** The bearer token every request must present. */
@@ -1180,6 +1180,7 @@ export async function startApiServer(options: ApiServerOptions, deps: ApiServerD
         killSwitch,
         status: statusView,
         serialized,
+        nudge: () => loop.nudge?.(),
         ...origin,
         ...managed,
         ...applier,

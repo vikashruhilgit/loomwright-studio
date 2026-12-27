@@ -1053,7 +1053,7 @@ describe("dispose", () => {
 });
 
 describe("a reply being written (D216)", () => {
-  const piece = (from: number, text: string, message_id = 9) => ({ type: "reply_text", message_id, agent: "wright", from, text }) as const;
+  const piece = (from: number, text: string, message_id = 9, whole = false) => ({ type: "reply_text", message_id, agent: "wright", from, text, whole }) as const;
 
   it("is held as it grows, starts again at 0, and tells only the reply listeners", async () => {
     vi.useFakeTimers();
@@ -1075,9 +1075,12 @@ describe("a reply being written (D216)", () => {
     fake.emit(piece(0, "Three lanes."));
     expect(store.replyText(9)).toBe("Three lanes.");
     expect([all, replies]).toEqual([0, 3]);
+    expect(store.replyWhole(9)).toBe(false);
+    fake.emit(piece(12, "", 9, true));
+    expect([store.replyText(9), store.replyWhole(9), replies]).toEqual(["Three lanes.", true, 4]);
     off();
     for (let id = 11; id < 25; id += 1) fake.emit(piece(0, "x", id));
-    expect([store.replyText(9), store.replyText(24), replies]).toEqual([undefined, "x", 3]);
+    expect([store.replyText(9), store.replyText(24), replies]).toEqual([undefined, "x", 4]);
     store.dispose();
     vi.useRealTimers();
   });
