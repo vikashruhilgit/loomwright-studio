@@ -18,6 +18,7 @@ function bridge(start: VoiceSettings = START) {
     set: vi.fn(async (patch: VoicePatch) => (state = { ...state, ...patch })),
     play: vi.fn(() => new Promise<VoicePlayed>((resolve) => (end = resolve))),
     stop: vi.fn(async () => end("stopped")),
+    more: vi.fn(async () => true),
   };
   return { voice, api: { voice } as unknown as StudioBridge, end: (how: VoicePlayed) => end(how) };
 }
@@ -36,7 +37,7 @@ describe("Settings, Talk", () => {
     expect(picker().value).toBe("Rishi");
     expect(slider().value).toBe("200");
     expect(screen.getByText("200 words a minute, the normal speed")).toBeTruthy();
-    expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual(["Play sample"]);
+    expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual(["Play sample", "Get more voices"]);
     expect(screen.queryByRole("switch")).toBeNull();
   });
 
@@ -90,6 +91,21 @@ describe("Settings, Talk", () => {
     cleanup();
     render(<TalkSection api={bridge({ voices: [], voice: null, wordsPerMinute: 200, gone: null }).api} active />);
     expect((await screen.findByRole("alert")).textContent).toMatch(/couldn't find an English voice/);
-    expect(screen.queryByRole("button")).toBeNull();
+    expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual(["Get more voices"]);
+  });
+
+  it("opens System Settings for more voices, says when it can't, and shows a new voice on coming back", async () => {
+    const { api, voice } = bridge();
+    await show(api);
+    fireEvent.focus(window);
+    expect(voice.get).toHaveBeenCalledTimes(1);
+    voice.more.mockResolvedValueOnce(false);
+    fireEvent.click(screen.getByRole("button", { name: "Get more voices" }));
+    expect((await screen.findByRole("alert")).textContent).toMatch(/couldn't open System Settings.*Accessibility, Read & Speak/);
+    fireEvent.click(screen.getByRole("button", { name: "Get more voices" }));
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+    voice.get.mockResolvedValueOnce({ ...START, voices: [...START.voices, { name: "Isha (Enhanced)", region: "IN" }] });
+    fireEvent.focus(window);
+    expect(await screen.findByRole("option", { name: "Isha (Enhanced)" })).toBeTruthy();
   });
 });
