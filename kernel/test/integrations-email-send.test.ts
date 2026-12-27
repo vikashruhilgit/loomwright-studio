@@ -32,6 +32,8 @@ let connector: McpConnector;
 let sender: EmailSender;
 /** The draft in the fake mailbox, `undefined` once it is gone or holds a file; and how a send is answered, in turn. */
 let draft: Record<string, unknown> | undefined;
+/** The code Google gives when it won't open the draft. */
+let draftFails: number | undefined;
 let sends: ((params: Record<string, unknown>) => Raw)[];
 let sentWith: Record<string, unknown>[];
 let session: number;
@@ -60,6 +62,7 @@ const asks = (): Raw => ({ stream: GOOGLE_ASKS });
 beforeEach(async () => {
   env = loopEnv("2026-12-26T10:00:00.000Z");
   draft = { ...DRAFT };
+  draftFails = undefined;
   sends = [];
   sentWith = [];
   logged = [];
@@ -74,6 +77,7 @@ beforeEach(async () => {
     },
     callResult: (name) => {
       if (name === "create_draft") return { content: [], structuredContent: { id: "d1" } };
+      if (name === "get_draft" && draftFails !== undefined) return { content: [{ type: "text", text: "SERVER-WORDS" }], isError: true, _meta: { "google.com/error": { code: draftFails } } } as never;
       if (name === "get_draft" && draft !== undefined) return { content: [], structuredContent: draft };
       return { content: [{ type: "text", text: "SERVER-WORDS" }], isError: true };
     },
@@ -262,15 +266,41 @@ describe("after the owner's answer", () => {
   it("a draft with a file added, or gone, is not sent", async () => {
     const card = await asked();
     draft = undefined;
-    expect(await answer(card, true)).toMatchObject({ outcome: "refused" });
+    const ended = await answer(card, true);
+    // Google names no cause, so the card names none as the cause.
+    expect(ended).toMatchObject({ outcome: "refused", text: expect.stringContaining("Gmail wouldn't open the draft, and didn't say why."), reason: { case: "draft_refused", step: "draft" } });
     expect(sentWith).toEqual([]);
     expect(listApprovals(env.store)).toEqual([]);
+  });
+
+  it("a limit at Google while the draft is read is never told as a sent or changed draft: the card asks again and says why", async () => {
+    const card = await asked();
+    draftFails = 429;
+    const reason = { case: "draft_refused", step: "draft", service_code: 429 };
+    expect(await answer(card, true)).toMatchObject({ outcome: "not_reached", text: "Nothing was sent. Google refused to open the draft just then. A new card asks you again.", reason });
+    expect(stage(waiting())).toMatchObject({ note: "not_reached", why: "Google refused to open the draft just then.", reason });
+    expect(JSON.stringify(env.store.prepare("SELECT payload_json FROM events").all())).not.toContain("SERVER-WORDS");
+    draftFails = undefined;
+    // What stopped the first try is not carried on to the next card.
+    draft = { ...DRAFT, subject: "SUBJ-2" };
+    expect(await answer(waiting(), true)).toMatchObject({ outcome: "changed" });
+    expect(stage(waiting())).not.toHaveProperty("why");
+    expect(stage(waiting())).not.toHaveProperty("reason");
+  });
+
+  it("an unknown send whose draft can't be opened is not called sent", async () => {
+    sends = [() => ({ drop: true })];
+    await answer(await asked(), true);
+    draft = undefined;
+    const ended = await answer(waiting(), false);
+    expect(ended).toMatchObject({ outcome: "refused", text: expect.stringContaining("didn't say why") });
+    expect(sentWith).toHaveLength(1);
   });
 
   it("a sign-in that lapsed before sending asks again, and Disconnect withdraws the waiting card", async () => {
     const card = await asked();
     env.store.prepare("UPDATE mcp_connections SET status = 'expired' WHERE kind = 'gmail'").run();
-    expect(await answer(card, true)).toMatchObject({ outcome: "not_reached" });
+    expect(await answer(card, true)).toMatchObject({ outcome: "not_reached", text: "Nothing was sent. Gmail wasn't connected. A new card asks you again.", reason: { case: "not_connected", step: "sign_in" } });
     const next = waiting();
     await connector.disconnect(env.store, "gmail", env.now);
     await pass();
@@ -315,18 +345,22 @@ describe("how a send can end", () => {
   const FIELDS = ["resultType", "content", "isError"];
   const NOT_SENT: [string, () => Raw, object][] = [
     ["HTTP 403", () => ({ status: 403 }), { case: "sign_in", http_status: 403 }],
+    ["HTTP 401", () => ({ status: 401 }), { case: "sign_in", http_status: 401 }],
     ["HTTP 400", () => ({ status: 400 }), { case: "turned_down", http_status: 400 }],
     ["a refused argument", () => ({ body: { error: { code: -32602, message: "x" } } }), { case: "turned_down", http_status: 200, rpc_code: -32602 }],
     ["headers the protocol wants", () => ({ status: 400, body: { error: { code: -32020, message: "Header mismatch" } } }), { case: "turned_down", http_status: 400, rpc_code: -32020 }],
     ["a protocol version it doesn't speak", () => ({ status: 400, body: { error: { code: -32022, message: "x" } } }), { case: "turned_down", http_status: 400, rpc_code: -32022 }],
     ["a tool error with a reason", () => refusal(403), { case: "said_no", http_status: 200, service_code: 403, fields: [...FIELDS, "_meta"] }],
-    ["a tool error, the draft still there", () => refusal(), { case: "said_no", http_status: 200, fields: FIELDS }],
     ["a question Studio can't show", () => result({ resultType: "input_required" }), { case: "turned_down", http_status: 200, fields: ["resultType", "content"] }],
   ];
   it.each(NOT_SENT)("%s: not sent, not tried again, and the reason kept", async (_n, how, reason) => {
     sends = [how];
     const card = await asked();
-    expect(await answer(card, true)).toMatchObject({ outcome: "refused" });
+    const ended = await answer(card, true);
+    expect(ended).toMatchObject({ outcome: "refused", reason });
+    // Only a 401 says the sign-in is what Google minded.
+    expect(ended?.text.includes("did not accept Studio's sign-in")).toBe((reason as { http_status?: number }).http_status === 401);
+    if ((reason as { http_status?: number }).http_status === 403) expect(ended?.text).toContain("Studio doesn't know why.");
     expect(reasonOf(card.id)).toEqual(reason);
     expect(logged).toEqual([`studio: email card ${card.id}: ${(reason as { case: string }).case === "sign_in" ? "unauthorized" : "refused"}, ${JSON.stringify(reason)}`]);
     await pass();
@@ -340,6 +374,8 @@ describe("how a send can end", () => {
     ["HTTP 503", () => ({ status: 503 }), { case: "unreadable", http_status: 503 }, "answer", "Gmail's answer didn't say"],
     ["an internal error", () => ({ body: { error: { code: -32603, message: "SERVER-WORDS" } } }), { case: "server_error", http_status: 200, rpc_code: -32603 }, "answer", "Gmail's answer didn't say"],
     ["an answer with no email id", () => result({ structuredContent: { messageId: "SECRET-ID", "ana@example.test": 1, a1b2c3: 1 } }), { case: "no_message_id", http_status: 200, fields: ["resultType", "content", "structuredContent", "data.messageId", "data.?", "data.?"] }, "answer", "Gmail's answer didn't say"],
+    ["a tool error, the draft still there", () => refusal(), { case: "draft_there", http_status: 200, fields: FIELDS }, "answer", "Gmail's answer didn't say"],
+    ["a server's tool error, the draft still there", () => refusal(503), { case: "draft_there", http_status: 200, service_code: 503, fields: [...FIELDS, "_meta"] }, "answer", "Gmail's answer didn't say"],
     ["a tool error, the draft gone", () => ((draft = undefined), refusal()), { case: "draft_gone", http_status: 200, fields: FIELDS }, "answer", "Gmail's answer didn't say"],
   ];
   it.each(UNKNOWN)("%s: unknown, asked of the owner in true words, the reason kept, never tried again by itself", async (n, how, reason, why, words) => {
@@ -351,7 +387,7 @@ describe("how a send can end", () => {
     expect(reasonOf(card.id)).toEqual(reason);
     expect(logged).toEqual([`studio: email card ${card.id}: unknown, ${JSON.stringify(reason)}`]);
     const next = waiting();
-    expect(stage(next)).toMatchObject({ stage: "unknown", unknown_why: why });
+    expect(stage(next)).toMatchObject({ stage: "unknown", unknown_why: why, reason });
     expect(next.choices?.map((c) => c.label)).toEqual(["It was sent", "It wasn't. Ask me again"]);
     expect(await tool("email_send", { draft_id: "d1" }).catch(String)).not.toMatch(/^held/);
     await pass();

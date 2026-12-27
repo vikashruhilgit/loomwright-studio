@@ -45,7 +45,7 @@ export type McpClientErrorCode = "unauthorized" | "unreachable" | "timeout" | "p
 /** A failed remote call. `code` is closed; the message is a fixed sentence per code. */
 export class McpClientError extends Error {
   readonly code: McpClientErrorCode;
-  /** From `callMcpToolAsking` alone: what is safe to record about the answer. */
+  /** What is safe to record about the answer; `callMcpToolAsking` knows the most. */
   readonly facts: McpAnswerFacts;
   constructor(code: McpClientErrorCode, facts: McpAnswerFacts = {}) {
     super(`the MCP server call failed: ${code}`);
@@ -172,7 +172,7 @@ function transportFetch(options: McpHttpOptions): FetchLike {
 /** A thrown value as one of the client's codes. The thrown message is dropped: it can quote the server. */
 function classify(err: unknown): McpClientError {
   if (err instanceof McpClientError) return err;
-  if (err instanceof StreamableHTTPError) return new McpClientError(err.code === 401 || err.code === 403 ? "unauthorized" : "protocol");
+  if (err instanceof StreamableHTTPError) return new McpClientError(err.code === 401 || err.code === 403 ? "unauthorized" : "protocol", err.code !== undefined && err.code >= 100 && err.code <= 599 ? { http_status: err.code } : {});
   const name = typeof err === "object" && err !== null && "name" in err ? String((err as { name: unknown }).name) : "";
   const code = typeof err === "object" && err !== null && "code" in err ? (err as { code: unknown }).code : undefined;
   if (name === "TimeoutError" || name === "AbortError" || code === -32001) return new McpClientError("timeout");
@@ -222,7 +222,7 @@ export async function listMcpTools(serverUrl: string, accessToken: string, optio
 }
 
 // A loose `tools/call` answer.
-const CallAnswer = z.object({ content: z.array(z.unknown()).optional(), structuredContent: z.unknown().optional(), isError: z.boolean().optional() });
+const CallAnswer = z.object({ content: z.array(z.unknown()).optional(), structuredContent: z.unknown().optional(), isError: z.boolean().optional(), _meta: z.unknown().optional() });
 
 /** What a tool call gave back, as text. */
 export interface McpCallText {
@@ -271,9 +271,10 @@ function requestTool(serverUrl: string, accessToken: string, name: string, args:
  * answer's structured content, else its text parsed as JSON, else `undefined`.
  * Untrusted and unchecked: the caller picks out what it knows.
  */
-export async function callMcpToolData(serverUrl: string, accessToken: string, name: string, args: Record<string, unknown>, options: McpHttpOptions = {}): Promise<{ readonly data: unknown; readonly is_error: boolean }> {
+export async function callMcpToolData(serverUrl: string, accessToken: string, name: string, args: Record<string, unknown>, options: McpHttpOptions = {}): Promise<{ readonly data: unknown; readonly is_error: boolean; readonly facts: McpAnswerFacts }> {
   const res = await requestTool(serverUrl, accessToken, name, args, options);
-  return { data: answerData(res), is_error: res.isError === true };
+  const service = serviceCodeOf(res._meta);
+  return { data: answerData(res), is_error: res.isError === true, facts: service === undefined ? {} : { service_code: service } };
 }
 
 /** An answer's structured content, else its text parsed as JSON, else `undefined`. */
@@ -332,6 +333,8 @@ const NEVER_RAN: readonly number[] = Object.freeze([-32600, -32601, -32602, -327
 const MAX_FACT_FIELDS = 40;
 /** A code as a small whole number, or nothing. */
 const codeOf = (value: unknown): number | undefined => (typeof value === "number" && Number.isInteger(value) && Math.abs(value) < 100_000 ? value : undefined);
+/** The service's own error code in an answer's `_meta`. */
+const serviceCodeOf = (meta: unknown): number | undefined => codeOf(asRecord(asRecord(meta)?.["google.com/error"])?.["code"]);
 /** Field names of letters and `_` alone: a key that could be an id, an address or a token reads `?`. */
 const namesOf = (value: unknown, prefix = ""): string[] => Object.keys(asRecord(value) ?? {}).map((key) => prefix + (/^[A-Za-z_]{1,32}$/.test(key) ? key : "?"));
 
@@ -427,7 +430,7 @@ export async function callMcpToolAsking(serverUrl: string, accessToken: string, 
     throw new McpClientError("protocol", http);
   }
   const data = answerData(result as z.infer<typeof CallAnswer>);
-  const service = codeOf(asRecord(asRecord(result["_meta"])?.["google.com/error"])?.["code"]);
+  const service = serviceCodeOf(result["_meta"]);
   const facts = { ...http, ...(service === undefined ? {} : { service_code: service }), fields: [...namesOf(result), ...namesOf(data, "data.")].slice(0, MAX_FACT_FIELDS) };
   if (result["resultType"] === "input_required") {
     const question = questionOf(result);

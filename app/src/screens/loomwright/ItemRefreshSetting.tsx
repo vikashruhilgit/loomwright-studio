@@ -8,13 +8,14 @@ import { SelectField } from "../../components/Input/Input";
 import { readItemRefresh, replyProblem, setItemRefresh, usePolledRead } from "./cockpit-api";
 import { OldRead, SettingRow, Unread } from "./parts";
 import { useOwnerDraft } from "./ProjectSettings";
+import { WORDS } from "../../platform/words";
 
 type Choice = "on" | "off";
 const TITLE = "Keep item states fresh";
 const ABOUT = (
   <>
     <p>Finished items leave To do straight away either way: Studio also reads the run files and each item's own file. The item list adds what only Loomwright can tell, such as a PR that merged outside a run.</p>
-    <p>It reads the item list and nothing else, after a run file or requirement file changed, at most once an hour. It waits while Loomwright says the Mac is busy, and stops under the kill switch.</p>
+    <p>It reads the item list and nothing else, after a run file or requirement file changed, at most once an hour. It waits while Loomwright says the {WORDS.computer} is busy, and stops under the kill switch.</p>
   </>
 );
 
@@ -46,7 +47,7 @@ export function ItemRefreshSetting({ api, workspace, pollMs }: { readonly api: S
       data={{ "data-value": stored }}
       status={
         <p className="loomwright-setting-now" data-testid="loomwright-settings-item-refresh-now">
-          {shown === "on" ? "Studio reads the item list again after a change, at most once an hour and only when the Mac isn't busy." : "The item list is read only when you ask."}
+          {shown === "on" ? `Studio reads the item list again after a change, at most once an hour and only when the ${WORDS.computer} isn't busy.` : "The item list is read only when you ask."}
           {dirty ? <span role="status">{" Not saved yet."}</span> : null}
         </p>
       }

@@ -11,6 +11,7 @@ import type { CommandRegistry } from "../commands/registry";
 import { Button } from "../components/Button/Button";
 import { Icon } from "../components/icons";
 import { navigation, useNavigationView } from "./navigation";
+import { ariaKeys, showKeys } from "../platform/keys";
 
 export const BACK_COMMAND_ID = "shell.back";
 export const FORWARD_COMMAND_ID = "shell.forward";
@@ -25,8 +26,8 @@ export function NavBack() {
       variant="ghost"
       className="nav-back"
       icon={<Icon name="back" className="nav-back-glyph" />}
-      aria-keyshortcuts="Meta+["
-      title={`Back to ${back} (⌘[)`}
+      aria-keyshortcuts={ariaKeys("Meta+[")}
+      title={`Back to ${back} (${showKeys("⌘[")})`}
       data-testid="nav-back"
       onClick={() => navigation.back()}
     >

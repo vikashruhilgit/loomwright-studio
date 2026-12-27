@@ -5,15 +5,16 @@ import type { MicrophoneState, StudioBridge } from "../../api/contract";
 import { Button } from "../../components/Button/Button";
 import { TalkFirstUse } from "../../shell/TalkView";
 import { SETTINGS_TEST_IDS as IDS } from "./model";
+import { WORDS } from "../../platform/words";
 
 /** The line for each state. `off` is why it can't be used, in the attention colour; `then` is what the owner can do. */
 export const MICROPHONE_LINES: Readonly<Record<MicrophoneState, { readonly off?: string; readonly then: string }>> = {
-  ask: { then: "Not allowed yet. macOS asks you once." },
-  allowed: { then: "Allowed in macOS. Studio uses it only during a talk you start." },
-  refused: { off: "Off: macOS doesn't let Studio use the microphone.", then: "Allow it in System Settings, then quit Studio and open it again." },
-  blocked: { off: "Off: this Mac's settings block the microphone.", then: "Studio can't ask for it. If someone else manages this Mac, ask them." },
-  none: { off: "Studio found no microphone on this Mac.", then: "Connect one, then come back here." },
-  restart: { off: "Allowed in macOS, but not in Studio yet.", then: "Quit Studio and open it again." },
+  ask: { then: `Not allowed yet. ${WORDS.system} asks you once.` },
+  allowed: { then: `Allowed in ${WORDS.system}. Studio uses it only during a talk you start.` },
+  refused: { off: `Off: ${WORDS.system} doesn't let Studio use the microphone.`, then: `Allow it in ${WORDS.settingsApp}, then quit Studio and open it again.` },
+  blocked: { off: `Off: this ${WORDS.computer}'s settings block the microphone.`, then: `Studio can't ask for it. If someone else manages this ${WORDS.computer}, ask them.` },
+  none: { off: `Studio found no microphone on this ${WORDS.computer}.`, then: "Connect one, then come back here." },
+  restart: { off: `Allowed in ${WORDS.system}, but not in Studio yet.`, then: "Quit Studio and open it again." },
   unknown: { off: "Studio couldn't check the microphone.", then: "Come back to this page to check again." },
 };
 
@@ -73,7 +74,7 @@ export function MicrophoneSection({ api, active }: { readonly api: StudioBridge;
       </div>
       {note === undefined ? null : (
         <p className="settings-notice" data-tone="danger" role="alert" data-testid={IDS.microphoneNote}>
-          {note === "unanswered" ? "macOS didn't give an answer. Try again." : "Studio couldn't open System Settings. Open it yourself, then go to Privacy & Security, Microphone."}
+          {note === "unanswered" ? `${WORDS.system} didn't give an answer. Try again.` : `Studio couldn't open ${WORDS.settingsApp}. Open it yourself, then go to Privacy & Security, Microphone.`}
         </p>
       )}
       <ul className="settings-box" aria-label="Microphone">
@@ -81,7 +82,7 @@ export function MicrophoneSection({ api, active }: { readonly api: StudioBridge;
           <span className="settings-ttext" role="status">
             <b>Use the microphone</b>
             {asking ? (
-              <span className="settings-cap">Waiting for your answer to macOS.</span>
+              <span className="settings-cap">Waiting for your answer to {WORDS.system}.</span>
             ) : line === undefined ? (
               <span className="settings-cap">Checking…</span>
             ) : (
@@ -101,7 +102,7 @@ export function MicrophoneSection({ api, active }: { readonly api: StudioBridge;
             </Button>
           ) : shown === "refused" ? (
             <Button size="row" variant="secondary" onClick={() => void openSettings()}>
-              Open System Settings
+              Open {WORDS.settingsApp}
             </Button>
           ) : null}
         </li>

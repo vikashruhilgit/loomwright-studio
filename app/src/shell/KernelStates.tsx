@@ -11,12 +11,13 @@ import { WarnGlyph } from "../components/Glyph";
 // The shared Band's action style (`.toast-band-action`), imported here so the band does not rely on another screen's import.
 import "../components/Toast/Toast.css";
 import { CopyButton } from "../components/CopyValue/CopyValue";
+import { WORDS } from "../platform/words";
 
 /** The setup steps, in order: each is a command the owner runs in his own terminal. */
 export const SETUP_STEPS: readonly { readonly what: string; readonly command: string }[] = [
   { what: "Create your long-lived subscription token", command: "claude setup-token" },
   {
-    what: "Save it in the Keychain (paste the token at the prompt)",
+    what: `Save it in the ${WORDS.keyStore} (paste the token at the prompt)`,
     command: "security add-generic-password -a loomwright-studio -s loomwright-studio-oauth -w",
   },
   { what: "Install and start the kernel service", command: "studio service install" },

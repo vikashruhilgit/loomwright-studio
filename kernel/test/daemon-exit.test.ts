@@ -16,7 +16,7 @@ import { ApiTokenError } from "../src/api/token.js";
 import { KeychainError } from "../src/auth/keychain.js";
 import { AuthProviderError } from "../src/auth/types.js";
 import { ContributionConflictError, InvalidContributionError, UnknownEventKindError } from "../src/features/contribution.js";
-import { DAEMON_NAME, DaemonArgumentError, RESTART_EXIT_STATUS, daemonStartOptions, parseArgs, restartAfterStop, restartExit, startFailureExit, startFailureKind, stopFailureExit, underLaunchd } from "../src/daemon-exit.js";
+import { DAEMON_NAME, DaemonArgumentError, RESTART_EXIT_STATUS, daemonStartOptions, parseArgs, restartAfterStop, restartExit, startFailureExit, startFailureKind, stopFailureExit, keeperOf } from "../src/daemon-exit.js";
 import { LAUNCHD_ARGUMENT, THROTTLE_INTERVAL_SECONDS } from "../src/service/index.js";
 import { DB_FILENAME, Store, StoreIntegrityError, StoreLockedError, StoreSchemaTooNewError } from "../src/store/index.js";
 import { buildKernel } from "./crash-helpers.js";
@@ -64,9 +64,14 @@ describe("parseArgs", () => {
     }
   });
 
-  it("underLaunchd reads the flag whether or not the arguments parse", () => {
-    expect(underLaunchd(["--launchd", "--bogus"])).toBe(true);
-    expect(underLaunchd(["--auth-provider", "api-key"])).toBe(false);
+  it("keeperOf reads the flag whether or not the arguments parse", () => {
+    expect(keeperOf(["--launchd", "--bogus"])).toBe("launchd");
+    expect(keeperOf(["--host-pipe", "--bogus"])).toBe("host");
+    expect(keeperOf(["--auth-provider", "api-key"])).toBeUndefined();
+  });
+
+  it("--launchd and --host-pipe do not go together", () => {
+    expect((argumentError(["--launchd", "--host-pipe"]) as Error).message).toBe("--launchd and --host-pipe do not go together");
   });
 });
 
@@ -95,50 +100,50 @@ describe("startFailureKind", () => {
 describe("startFailureExit", () => {
   it("by hand: every start failure exits 1 with today's line", () => {
     for (const err of [locked, integrity, tooNew, keychain, unavailable, argumentError(["--bogus"])]) {
-      expect(startFailureExit(err, false)).toEqual({ status: 1, line: `${DAEMON_NAME}: failed to start: ${(err as Error).message}` });
+      expect(startFailureExit(err, undefined)).toEqual({ status: 1, line: `${DAEMON_NAME}: failed to start: ${(err as Error).message}` });
     }
   });
 
   it("under launchd: a permanent failure exits 0 (not restarted) with one line naming the cause", () => {
-    expect(startFailureExit(locked, true)).toEqual({
+    expect(startFailureExit(locked, "launchd")).toEqual({
       status: 0,
       line: `${DAEMON_NAME}: failed to start (not restarting: another kernel holds the store lock): Studio data dir /data is locked: held by pid 4242 (as last recorded; may be stale)`,
     });
-    expect(startFailureExit(integrity, true)).toEqual({
+    expect(startFailureExit(integrity, "launchd")).toEqual({
       status: 0,
       line: `${DAEMON_NAME}: failed to start (not restarting: the store failed its integrity check): Studio database /data/studio.db failed its integrity check: trigger events_no_update is missing`,
     });
-    expect(startFailureExit(tooNew, true)).toEqual({
+    expect(startFailureExit(tooNew, "launchd")).toEqual({
       status: 0,
       line: `${DAEMON_NAME}: failed to start (not restarting: the store's schema is newer than this kernel): Studio database /data/studio.db records schema version 99, newer than this kernel knows (up to 8); refusing to open it`,
     });
-    expect(startFailureExit(argumentError(["--bogus"]), true)).toEqual({
+    expect(startFailureExit(argumentError(["--bogus"]), "launchd")).toEqual({
       status: 0,
       line: `${DAEMON_NAME}: failed to start (not restarting: bad argument): unknown argument: --bogus`,
     });
-    expect(startFailureExit(unavailable, true)).toEqual({
+    expect(startFailureExit(unavailable, "launchd")).toEqual({
       status: 0,
       line: `${DAEMON_NAME}: failed to start (not restarting: auth provider not in this build): auth provider "subscription-token" is not available in this build`,
     });
-    expect(startFailureExit(contributionConflict, true)).toEqual({
+    expect(startFailureExit(contributionConflict, "launchd")).toEqual({
       status: 0,
       line: `${DAEMON_NAME}: failed to start (not restarting: two owners register the same feature contribution name): tool "kernel_probe" is registered by both alpha and beta; refusing to start`,
     });
-    expect(startFailureExit(unknownKind, true)).toEqual({
+    expect(startFailureExit(unknownKind, "launchd")).toEqual({
       status: 0,
       line: `${DAEMON_NAME}: failed to start (not restarting: a feature contribution handles an unknown event kind): contribution probe registers a handler for unknown event kind "webhook" (known: wakeup, message)`,
     });
-    expect(startFailureExit(invalidContribution, true).status).toBe(0);
+    expect(startFailureExit(invalidContribution, "launchd").status).toBe(0);
   });
 
   it("under launchd: a transient failure exits 1 (restarted, throttled) with one line naming the cause and the rate", () => {
-    expect(startFailureExit(keychain, true)).toEqual({
+    expect(startFailureExit(keychain, "launchd")).toEqual({
       status: 1,
       line: `${DAEMON_NAME}: failed to start (launchd restarts it at most once every 60 s): ${keychain.message}`,
     });
     expect(THROTTLE_INTERVAL_SECONDS).toBe(60);
     for (const err of [missing, invalidShape, new ApiTokenError("bad token"), new Error("first\nsecond")]) {
-      const exit = startFailureExit(err, true);
+      const exit = startFailureExit(err, "launchd");
       expect(exit.status).toBe(1);
       expect(exit.line).not.toContain("\n");
     }
@@ -149,15 +154,15 @@ describe("stopFailureExit (a graceful stop whose teardown threw)", () => {
   const err = new Error("store close failed\nstack");
 
   it("by hand: exit 1 with today's line", () => {
-    expect(stopFailureExit(err, "SIGTERM", false)).toEqual({ status: 1, line: `${DAEMON_NAME}: error while stopping on SIGTERM: store close failed` });
+    expect(stopFailureExit(err, "SIGTERM", undefined)).toEqual({ status: 1, line: `${DAEMON_NAME}: error while stopping on SIGTERM: store close failed` });
   });
 
   it("under launchd: exit 0, so the requested stop never starts a restart loop, and the error is logged", () => {
-    expect(stopFailureExit(err, "SIGTERM", true)).toEqual({
+    expect(stopFailureExit(err, "SIGTERM", "launchd")).toEqual({
       status: 0,
       line: `${DAEMON_NAME}: error while stopping on SIGTERM (not restarting): store close failed`,
     });
-    expect(stopFailureExit(err, "SIGINT", true).status).toBe(0);
+    expect(stopFailureExit(err, "SIGINT", "launchd").status).toBe(0);
   });
 });
 
@@ -335,7 +340,7 @@ describe("the auth-switch restart (D42)", () => {
   });
 
   it("a requested SIGTERM stop that fails under launchd still exits 0: only the switch restarts", () => {
-    expect(stopFailureExit(new Error("x"), "SIGTERM", true).status).toBe(0);
+    expect(stopFailureExit(new Error("x"), "SIGTERM", "launchd").status).toBe(0);
     expect(restartExit(new Error("x")).status).toBe(1);
   });
 });

@@ -30,6 +30,8 @@ import type { ApiRequest, ApiResult, StatusBody, StudioBridge } from "../../api/
 import { commandRegistry } from "../../commands/registry";
 import type { Command, CommandRegistry } from "../../commands/registry";
 import { Dialog } from "../../components/Dialog/Dialog";
+import type { Failure } from "../../components/Failure/failure-model";
+import { failed } from "../../components/Failure/failure-log";
 import { ToastStack } from "../../components/Toast/Toast";
 import type { ToastItem } from "../../components/Toast/Toast";
 import { liveStoreFor, useResource } from "../../store/react";
@@ -148,7 +150,7 @@ export interface MenubarActionsSnapshot {
    * goes through or a `GET /status` answer shows its goal reached. The toast closes
    * on its own; this does not, so a kill switch that did not engage stays said.
    */
-  readonly lastFailure: { readonly action: KernelAction; readonly text: string } | undefined;
+  readonly lastFailure: ({ readonly action: KernelAction } & Failure) | undefined;
 }
 
 /** Whether `status` already shows what `action` asked for (so its earlier failure no longer applies). */
@@ -182,15 +184,6 @@ export interface MenubarActions {
   dismiss(id: string): void;
   /** A new `GET /status` answer: clears `lastFailure` when the answer shows its action's goal reached. */
   observeStatus(status: StatusBody | undefined): void;
-}
-
-/** A refusal's words, escaped: the kernel's `message` when it gave one, else its code. Never a body otherwise. */
-function failureText(result: ApiResult<unknown> | undefined): string {
-  if (result === undefined) return "The request failed before it reached the kernel; nothing changed.";
-  if (result.ok) return "";
-  if ("connection" in result) return "Couldn't reach the kernel; nothing changed.";
-  const message = typeof result.body.message === "string" ? printable(result.body.message) : undefined;
-  return message ?? `The kernel refused (${printable(String(result.body.error))}); nothing changed.`;
 }
 
 async function request(api: StudioBridge, req: ApiRequest): Promise<ApiResult<unknown> | undefined> {
@@ -241,8 +234,8 @@ export function createMenubarActions(): MenubarActions {
       if (snapshot.toasts.some((t) => t.id === id)) set({ toasts: snapshot.toasts.filter((t) => t.id !== id) });
     },
     observeStatus(status) {
-      const failed = snapshot.lastFailure;
-      if (failed !== undefined && status !== undefined && actionReached(status, failed.action)) set({ lastFailure: undefined });
+      const last = snapshot.lastFailure;
+      if (last !== undefined && status !== undefined && actionReached(status, last.action)) set({ lastFailure: undefined });
     },
   };
 
@@ -255,9 +248,11 @@ export function createMenubarActions(): MenubarActions {
     busy.delete(action);
     set({ busy });
     if (result?.ok !== true) {
-      const text = failureText(result);
-      set({ lastFailure: { action, text: `${ACTION_NAMES[action]} didn't go through. ${text}` } });
-      actions.toast({ status: { state: "failed", label: "not done" }, title: `${ACTION_NAMES[action]} didn't go through.`, body: text });
+      const { text, report } = failed(result, { action: ACTION_NAMES[action], request: `POST ${ACTION_PATHS[action]}`, undone: "nothing changed", check: "The status here shows where it stands once the kernel answers." });
+      // Nobody can tell whether an unanswered one went through, so nothing here says it didn't.
+      const title = report.happened === "no" ? `${ACTION_NAMES[action]} didn't go through.` : `${ACTION_NAMES[action]} may not have gone through.`;
+      set({ lastFailure: { action, text: `${title} ${text}`, report } });
+      actions.toast({ status: { state: "failed", label: report.happened === "no" ? "not done" : "not known" }, title, body: text, report });
     } else if (snapshot.lastFailure?.action === action) {
       // Only this action's own failure: another action's (a refused kill switch while Pause goes through) still
       // stands, and an older answer landing late must not clear a newer failure. Every other clear is a status read's.

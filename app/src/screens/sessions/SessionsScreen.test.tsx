@@ -471,7 +471,7 @@ describe("stop", () => {
     fake.route("POST /sessions/:id/stop", () => ({ ok: false, status: 409, body: { error: "not_running", status: "completed" } }));
     press(".", { metaKey: true });
     await waitFor(() => expect(statusOf(31)).toBe("completed"));
-    expect(screen.getByTestId("session-notice").textContent).toBe("The kernel refused (409 not_running).");
+    expect(screen.getByTestId("session-notice").textContent).toBe("The kernel isn't running this session now, so nothing was stopped.");
   });
 
   it("with the global keyboard map installed, ⌘. sends exactly one stop, from the body or inside the log", async () => {
@@ -576,18 +576,18 @@ describe("abandon", () => {
 
 describe("a refused control", () => {
   it.each([
-    ["a 404 with no status", () => ({ ok: false, status: 404, body: { error: "not_found" } }), "The kernel refused (404 not_found)."],
+    ["a 404 with no status", () => ({ ok: false, status: 404, body: { error: "not_found" } }), "The kernel refused, so nothing was stopped."],
     [
       "a connection failure",
       () => ({ ok: false, status: 0, connection: { state: "unreachable", reason: "daemon_not_running" } }),
-      "Couldn't reach the kernel; nothing was stopped.",
+      "Couldn't reach the kernel, so nothing was stopped.",
     ],
     [
       "a request that throws",
       () => {
         throw new Error("ipc");
       },
-      "The request failed before it reached the kernel; nothing was stopped.",
+      "Studio couldn't ask the kernel, so nothing was stopped.",
     ],
   ] as const)("%s: the notice says so and the row keeps the kernel's status", async (_why, responder, notice) => {
     const { fake } = await mount({ sessions: [running(31)] });
@@ -647,15 +647,15 @@ describe("a starting session (no system/init yet)", () => {
   });
 
   it.each([
-    ["an ended row (409 with its terminal status)", () => ({ ok: false, status: 409, body: { error: "not_running", status: "completed" } }), "The kernel refused (409 not_running).", "completed"],
-    ["a row this kernel does not run (409 not_live, still starting)", () => ({ ok: false, status: 409, body: { error: "not_running", status: "starting" } }), "The kernel refused (409 not_running).", "starting"],
-    ["a 500", () => ({ ok: false, status: 500, body: { error: "internal_error" } }), "The kernel refused (500 internal_error).", "starting"],
+    ["an ended row (409 with its terminal status)", () => ({ ok: false, status: 409, body: { error: "not_running", status: "completed" } }), "The kernel isn't running this session now, so nothing was stopped.", "completed"],
+    ["a row this kernel does not run (409 not_live, still starting)", () => ({ ok: false, status: 409, body: { error: "not_running", status: "starting" } }), "The kernel isn't running this session now, so nothing was stopped.", "starting"],
+    ["a 500", () => ({ ok: false, status: 500, body: { error: "internal_error" } }), "Something failed inside the kernel, so Studio can't tell if that worked. Look at the session's status before you press it again.", "starting"],
     [
       "a bridge failure",
       () => {
         throw new Error("ipc");
       },
-      "The request failed before it reached the kernel; nothing was stopped.",
+      "Studio couldn't ask the kernel, so nothing was stopped.",
       "starting",
     ],
   ] as const)("a Stop refused with %s shows the refusal as text in the header, never nothing", async (_why, responder, notice, status) => {

@@ -9,7 +9,7 @@ import { createCommandRegistry } from "../../commands/registry";
 import { fakeBridge, ok } from "../../store/fake-bridge";
 import { ApprovalCard } from "../chat/cards";
 import { ApprovalsScreen } from "./ApprovalsScreen";
-import { GMAIL_SENT_URL } from "./EmailCard";
+import { GMAIL_SENT_URL, emailApprovalOf, emailTitle } from "./EmailCard";
 import { EMAIL, QUESTION, decidedEmail, emailApproval } from "./email-fixture";
 import { HELD_ALWAYS_REFUSED } from "./subject";
 
@@ -62,6 +62,39 @@ describe("on the Approvals screen", () => {
     await waitFor(() => expect(screen.getByTestId("email-band").textContent).toContain("Gmail confirmed it."));
     expect(screen.getByTestId("approval-action").textContent).toBe("Email sent");
     expect(posts).toEqual([["approve", { decision: "once" }]]);
+  });
+
+  it("an email that wasn't sent says so, and the info icon opens what was recorded and nothing else (D240)", async () => {
+    const reason = { case: "sign_in", http_status: 403, service_code: 403, fields: ["code", "message"] };
+    mount(emailApproval(), decidedEmail("refused", "Nothing was sent: Google refused access. Studio doesn't know why.", { email_send: { outcome: "refused", text: "Nothing was sent: Google refused access. Studio doesn't know why.", at: "2026-12-26T09:14:02.000Z", reason } }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Send/ }));
+    await waitFor(() => expect(screen.getByTestId("approval-action").textContent).toBe("Not sent"));
+    expect(screen.getByTestId("email-band").textContent).not.toContain("403");
+    fireEvent.click(screen.getByRole("button", { name: "Show the actual error" }));
+    const details = screen.getByTestId("failure-details").textContent;
+    for (const part of ["Send the email through Gmail", "Nothing was done", "sign_in (status 403)", "error 403", "code, message"]) expect(details).toContain(part);
+    for (const secret of ["example.test", "example.org", "Invoice", "r-812"]) expect(details).not.toContain(secret);
+  });
+
+  it("a card nobody can tell about, and one that never got as far as sending, open their error too", async () => {
+    mount(emailApproval(415, { stage: "unknown", unknown_why: "internal", reason: { case: "internal" } }));
+    expect((await screen.findByTestId("email-band")).textContent).toContain("Something failed inside Studio while it was sending.");
+    fireEvent.click(screen.getByTestId("failure-info"));
+    expect(screen.getByTestId("failure-details").textContent).toContain("Studio can't tell if it was done");
+    cleanup();
+    mount(emailApproval(416, { note: "not_reached", why: "Studio's sign-in at Google had run out.", reason: { case: "sign_in_expired", step: "sign_in" } }));
+    expect((await screen.findByTestId("email-band")).textContent).toContain("Nothing was sent. Studio's sign-in at Google had run out.");
+    fireEvent.click(screen.getByTestId("failure-info"));
+    expect(screen.getByTestId("failure-details").textContent).toContain("Read the Gmail sign-in");
+  });
+
+  it("a card filed before a reason was kept has no icon, and a refusal after a doubtful send never reads as \"Not sent\"", async () => {
+    mount(emailApproval(417, { stage: "unknown", unknown_why: "dropped" }));
+    await screen.findByTestId("email-band");
+    expect(screen.queryByTestId("failure-info")).toBeNull();
+    const email = emailApprovalOf(emailApproval(418, { stage: "unknown" }));
+    if (email === undefined) throw new Error("no email card");
+    expect(emailTitle({ status: "approved", email_send: { outcome: "refused", text: "x", at: "2026-12-26T09:14:02.000Z" } }, email)).toBe("Not sent again");
   });
 
   it("text that tries to be markup, reorder itself or hide is shown as inert text", async () => {

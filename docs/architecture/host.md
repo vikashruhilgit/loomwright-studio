@@ -1,8 +1,8 @@
 # The host
 
-Part of [the architecture](../ARCHITECTURE.md). Code: `kernel/src/host/`. Tests: `kernel/test/host.test.ts`, `kernel/test/host-mac-programs.test.ts`.
+Part of [the architecture](../ARCHITECTURE.md). Code: `kernel/src/host/`. Tests: `kernel/test/host.test.ts`, `kernel/test/host-mac-programs.test.ts`, `kernel/test/host-pipe.test.ts`.
 
-The host is the one place the kernel asks for what only the computer can do. Today there is one, the Mac's.
+The host is the one place the kernel asks for what only the computer can do. There are two: the Mac's, and one at the other end of a pipe (below).
 
 | Part of `Host` | What it does | On the Mac |
 |---|---|---|
@@ -21,10 +21,39 @@ The host is the one place the kernel asks for what only the computer can do. Tod
 - A host set with `useHost()` before the start is used as it is, on any system.
 - **A computer with no host stops the start** (`NoHostError`) with one line, and nothing is written. Under launchd it is not tried again. There is no fallback, and never a plain file for keys.
 
+## The host at the other end of a pipe
+
+`daemon.js --host-pipe` (`host/pipe.ts`). The program that started the kernel is its host, over the kernel's own stdin and stdout. It is for Windows ([D238](../decisions/D238.md)), where the kernel runs in Studio's Linux. The Windows program itself is not built yet.
+
+One JSON object a line, UTF-8, at most 1 MiB. The kernel opens no port for this.
+
+| From the kernel | Meaning |
+|---|---|
+| `{type:"hello", version:1}` | send the keys now |
+| `{type:"key-add", id, service, account, value}` | save this key |
+| `{type:"key-delete", id, service}` | remove this key |
+| `{type:"notice", id, title, body, link}` | show this |
+| `{type:"awake", id, on}` | keep the computer awake, or let it sleep |
+| `{type:"ready", port, pid}` | the kernel answers on `port` |
+
+| From the host | Meaning |
+|---|---|
+| `{type:"keys", keys:{service: value}}` | every saved key, once, within 30 seconds of the start |
+| `{type:"done", id, ok}` | the answer to the message with that `id` |
+
+- **Keys are in the kernel's memory only.** They are never in a file, an argument, an environment or a log. A session still gets the one key it runs on, as on the Mac.
+- **A key change counts at once and is answered later.** The caller does not wait for `done`. If the host says no, the kernel goes back to the key the host holds and logs the key's name. So the owner can be told "saved" just before the host fails to save.
+- **When the pipe closes, the kernel stops** as on SIGTERM: running sessions end `interrupted` and can resume. This holds during the start too.
+- **The exit status** means what it means to launchd: 0, starting again can't help or a stop was asked for; 1, it may help. An auth switch in Settings exits 1.
+- A line that is too long, unknown or of the wrong shape is dropped. The log says which, never what was in it.
+- Anything the kernel prints goes to stderr, so stdout carries only these lines.
+- Power and battery read as "not known", and `machine` reads the Linux the kernel runs in, not the whole computer.
+
 ## What it does not cover
 
 - Process groups, `ps` for a session's tree and `bash`: Linux and the Mac share that code.
 - The fence ([the key fence](key-fence.md)) and the launchd service, which pick by system themselves.
+- The `studio` command, which can't reach a host at the end of the kernel's pipe. In Linux it says there is no host.
 - The app, which reads the API token from the Keychain itself.
 - `machine` still hands out a way to run programs, and `health/` chooses which by `os.platform`. A host that sends finished figures needs its own shape there.
 

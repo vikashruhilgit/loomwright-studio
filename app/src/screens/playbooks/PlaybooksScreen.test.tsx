@@ -479,7 +479,7 @@ describe("AC5: a field edit is one /set, and nothing changes until the kernel an
     fireEvent.change(input, { target: { value: "-5" } });
     fireEvent.click(screen.getByRole("button", { name: "Set token limit per day" }));
     const refusal = await within(field("token_limit")).findByTestId(IDS.fieldRefusal);
-    expect(refusal.textContent).toBe("token_limit must be a whole number above 0 (invalid_token_limit)");
+    expect(refusal.textContent).toBe("token_limit must be a whole number above 0. Nothing was changed.");
     expect(refusal.getAttribute("role")).toBe("alert");
     // The editor is still open with the owner's text; no other field shows it; the version and value are unchanged.
     expect((screen.getByLabelText("New token limit per day") as HTMLInputElement).value).toBe("-5");
@@ -718,7 +718,7 @@ describe("AC5b: Set live asks first, and sends once", () => {
     await pickLive();
     fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Set live" }));
     const refusal = await within(field("mode")).findByTestId(IDS.fieldRefusal);
-    expect(refusal.textContent).toBe(`${message} (live_needs_enable)`);
+    expect(refusal.textContent).toBe(`${message}. Nothing was changed.`);
     expect(refusal.getAttribute("role")).toBe("alert");
     expect((screen.getByLabelText("New mode") as HTMLSelectElement).value).toBe("live");
     expect(screen.getByText("v3 now")).toBeTruthy();
@@ -837,7 +837,7 @@ describe("phase 8 item 20e: the card's Mode control and the truthful Mode row", 
     fireEvent.click(radio("Live"));
     fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Set live" }));
     const refusal = await screen.findByTestId(IDS.modeNote);
-    expect(refusal.textContent).toBe(`${message} (live_needs_enable)`);
+    expect(refusal.textContent).toBe(`${message}. Nothing was changed.`);
     expect(refusal.getAttribute("role")).toBe("alert");
     expect(screen.queryByTestId(IDS.askDryRunEnable)).toBeNull();
     expect(posts(fake, "POST /playbooks/:id/set")).toHaveLength(1);
@@ -1099,7 +1099,7 @@ describe("AC6: the switch never turns a playbook on", () => {
     expect(posts(fake, "POST /playbooks/:id/off")[0]?.params).toEqual({ id: 1 });
     await act(async () => gate.release({ ok: false, status: 409, body: { error: "kill_switch_engaged", message: "The kill switch is engaged" } }));
     const notice = await screen.findByTestId(IDS.notice);
-    expect(notice.textContent).toBe("Turn off: The kill switch is engaged (kill_switch_engaged)");
+    expect(notice.textContent).toBe("Turn off: The kill switch is engaged. Nothing was changed.");
     expect(allPosts(fake).map((r) => r.path)).toEqual(["/playbooks/:id/off"]);
   });
 
@@ -1157,7 +1157,7 @@ describe("AC8: Run now", () => {
     kernel.posts["POST /playbooks/:id/run"] = () => ({ ok: false, status: 409, body: { error: code, message } });
     await openDetail("Review PRs");
     fireEvent.click(screen.getByTestId(IDS.runNow));
-    await waitFor(() => expect(screen.getByTestId(IDS.runNowStatus).textContent).toBe(`Run now: ${message} (${code})`));
+    await waitFor(() => expect(screen.getByTestId(IDS.runNowStatus).textContent).toBe(`Run now: ${message}. Nothing was changed.`));
     expect(screen.getByTestId(IDS.runNowStatus).getAttribute("data-tone")).toBe("danger");
   });
 

@@ -20,6 +20,7 @@ import { SETUP_STEPS } from "../../shell/KernelStates";
 import { LAST_KNOWN } from "../../shell/last-known";
 import { API_KEY_KEYCHAIN_ITEM, API_KEY_PROVIDER, KEYCHAIN_ITEM, NOTIFIER_CAPTION, SETTINGS_TEST_IDS as IDS, type SettingsView, accountLabel, commandsHeading, hasToken, healthViewOf, tokenLife } from "./model";
 import { Dot } from "./parts";
+import { WORDS } from "../../platform/words";
 
 function Row({ term, children, testId }: { readonly term: string; readonly children: ReactNode; readonly testId?: string }) {
   return (
@@ -91,7 +92,7 @@ export function AuthFacts({ view, now, offline }: { readonly view: SettingsView;
       ) : null}
       <Row term="Token" testId={IDS.token}>
         <span>
-          {provider.health.status === "missing" ? "Expected in" : "Kept in"} the Keychain as <code className="settings-mono">{provider.id === API_KEY_PROVIDER ? API_KEY_KEYCHAIN_ITEM : KEYCHAIN_ITEM}</code>. The value is never shown{provider.id === API_KEY_PROVIDER ? "." : ", and this app has no field for it."}
+          {provider.health.status === "missing" ? "Expected in" : "Kept in"} the {WORDS.keyStore} as <code className="settings-mono">{provider.id === API_KEY_PROVIDER ? API_KEY_KEYCHAIN_ITEM : KEYCHAIN_ITEM}</code>. The value is never shown{provider.id === API_KEY_PROVIDER ? "." : ", and this app has no field for it."}
         </span>
       </Row>
     </dl>
@@ -210,7 +211,7 @@ export function KernelSection({ view, home, offline, canReveal, onReveal, reveal
         <Row term="Data location" testId={IDS.dataDir}>
           <code className="settings-mono">{formatHomePath(view.dataDir, home)}</code>
           <Button size="row" variant="ghost" disabled={offline || !canReveal} title={offline ? "Needs the kernel" : undefined} data-testid={IDS.reveal} onClick={onReveal}>
-            Reveal in Finder
+            Reveal in {WORDS.files}
           </Button>
           {revealFailed ? (
             <span className="settings-cap" data-tone="danger" role="status" data-testid={IDS.revealNote}>

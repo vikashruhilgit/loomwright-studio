@@ -70,6 +70,39 @@ An attempt is `connection()` (the main process asks its `KernelPlace` where the 
 
 **Tests:** `app/src/store/store.test.ts` (routing and throttling, dedupe, resume and the id-space check, connection states and backoff, honest data, failure paths, dispose) and `app/src/store/connection.test.tsx` (the shell's states and the hooks) run on the scriptable bridge in `app/src/store/fake-bridge.ts`. `app/e2e/store.spec.ts` runs the store against the fixture kernel through the real kernel connection (refetch and throttle, resume across a restart) and launches the app to see the shared red band come and go (`npm run build` first). `app/src/shell/KernelBand.test.tsx` pins that the band never renders request text for any connection state and the `useKernelReach` / `withLastKnown` contract; `app/src/shell/frame.test.tsx` pins the title bar's optional subtitle, the sidebar's glyphs, accessible names, divider and status row (each connection state through the real `App`), and the frame's text contrast in both themes; `app/e2e/shell.spec.ts` stops and restarts the fixture's listener under Integrations and Chat, checks the frame in the built app, and writes the polish-gate screenshots (`SHELL_EVIDENCE=1`, see `docs/evidence/phase-7-polish/shell/README.md`).
 
+## Keys for each computer
+
+Built by job 06 of Studio on Windows, in `app/src/platform/`. The preload gives the computer's name (`window.api.platform`, `mac` or `windows`) and nothing more; anything but Windows, and a bridge without it, reads as the Mac.
+
+- **Written once.** A shortcut is written in the Mac's signs (`⌘K`, `⌘⇧K`, `⇧A`) wherever it is registered or shown. `showKeys` gives what the computer shows: the same signs on the Mac, `Ctrl+K` on Windows. `Button`, `Kbd`, `List`, `TextField` and the palette call it themselves, so a `kbd` prop stays in the Mac's signs. `ariaKeys` does the same for `aria-keyshortcuts`.
+- **Typed the same way.** On Windows Ctrl stands for ⌘: `parseShortcut` in `app/src/commands/keyboard.ts` reads `⌘` as Ctrl, so every registered shortcut follows. A screen with a key of its own asks `matches("⌘F", event)` or `commandHeld(event)`, never `metaKey`.
+- **A text field keeps its keys.** On Windows, Ctrl+A, C, V, X, Y and Z in a text field are never taken by a command, whatever registers them (`belongsToField`). The kill switch is Ctrl+Shift+K there and asks first, as on the Mac.
+
+**Tests:** `app/src/platform/keys.test.tsx`, which also fails a screen that writes one of the signs into its words or checks the ⌘ key by itself. What was seen: [evidence](../design/evidence/keys-per-computer/README.md).
+
+## Words for each computer
+
+The same job's second part. `WORDS` (`app/src/platform/words.ts`) holds the few words that differ: the computer, the system, the place saved keys are kept, the file browser, the settings app and its login items, the status area, and two sentences that are true of one computer only. A screen writes its sentence once with these in it. The list is read once, when the window loads.
+
+- **The Mac's words are the ones it always had.** No screen's test changed.
+- **Windows:** "PC", "Windows", "key store", "File Explorer", "Windows Settings", "Tray". The key store has no name of its own there, because Studio keeps the keys encrypted for the owner's Windows user (D238).
+- **The last part of a path** comes from `lastPart` (`app/src/platform/paths.ts`): on Windows both `/` and `\` divide, since Windows and Studio's Linux write paths differently; on the Mac only `/` does.
+- **Not here:** sentences the kernel writes, and steps that only work in a Mac's terminal.
+
+**Tests:** `app/src/platform/words.test.ts`, which also fails a screen that says Keychain, Finder, macOS, System Settings or Mac by hand.
+
+## Failures (D240)
+
+Decision: [D240](../decisions/D240.md). Code: `app/src/components/Failure/`.
+
+- **`failure-model.ts`** words a failed call. `failureOf(result, step)` gives the sentence and a report. `mayHaveHappened` decides which: the reasons that come before anything is sent (`daemon_not_running`, `token_unavailable` and so on), a rejected token and every 4xx mean that nothing was done. `timeout`, `connection_failed`, a 5xx and an unreadable answer mean that nobody can tell. A step may word the refusals it knows by code. `safeWords` strips addresses, home paths and key-like runs from what the kernel answered, in the sentence as well as in the details.
+- **`Failure.tsx`** draws it. `FailureLine` wraps the screen's own line, which stays the only thing announced, and puts the info icon at its end. The details open under it.
+- **`failure-log.ts`** keeps it. `failed()` is `failureOf` plus the record, and is called once, where the call failed. Records go to `POST /app/failures` and wait (at most 50) while the kernel doesn't answer. `main.tsx` installs the log and sends what waits when the store goes live. The tray has a log of its own and shows its failures in a message box.
+- **The route** (`kernel/src/console/app-failures.ts`) writes an `app_failure` event, which Budget & audit words. It takes closed shapes only: the app's own words for the step, a code, a status, a declared route pattern and a time. A session and the CLI are refused it, and it doesn't count as the owner being there.
+- **Retire and "Try closing again"** wait as long as the kernel may take (`LONG_REQUEST_ROUTES`).
+
+Chat's `write()` words and keeps a failure itself, except the two refusals that only ask for a next step (`needs_confirmation`, `summary_exists`). A read that fails is not kept. The screens that still use their own words are listed in the pull request of D240.
+
 ## The open-external channel
 
 The window can't open the system browser itself: `lockDown` (`app/electron/main.ts`) denies every new window and every navigation, and that stays. The one way out is the `studio:open-external` IPC channel, reached as `window.api.openExternal(url)` (an optional member of `StudioBridge`; a caller treats a missing method as `false`). It answers a boolean and nothing else: `true` once `shell.openExternal` accepted the address, `false` for everything else. The renderer is given no channel name, no `ipcRenderer` and no Node API. Three more invoke channels carry the app's own preferences (see "The app's own preferences" below); none of them opens an address.

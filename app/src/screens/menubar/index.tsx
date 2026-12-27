@@ -8,10 +8,11 @@
 import type { ScreenDefinition } from "../types";
 import { MenubarHost } from "./MenubarHost";
 import { MenubarPanel } from "./MenubarPanel";
+import { WORDS } from "../../platform/words";
 
 export const screen: ScreenDefinition = {
   id: "menubar",
-  title: "Menu bar",
+  title: WORDS.statusArea,
   Component: MenubarPanel,
   SidebarSection: MenubarHost,
 };

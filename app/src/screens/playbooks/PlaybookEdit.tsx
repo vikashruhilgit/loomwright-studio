@@ -14,6 +14,8 @@
 // Mode is the one field whose Set can ask first: `live` sends outward calls through the approval gate,
 // so a Set of `live` opens the shared Dialog and only its primary action sends (one `/set`);
 // Cancel closes it and sends nothing. `draft` sends at once, as every other field does.
+import { FailureLine } from "../../components/Failure/Failure";
+import type { FailureReport } from "../../components/Failure/failure-model";
 import { Fragment, useLayoutEffect, useRef, useState } from "react";
 import type { PlaybookChangeResponse, PlaybookListing } from "../../api/contract";
 import { Badge } from "../../components/Badge/Badge";
@@ -82,6 +84,7 @@ interface FieldNote {
   readonly field: KernelPolicyField;
   readonly tone: "danger" | "ok";
   readonly text: string;
+  readonly report?: FailureReport;
 }
 
 /** The kernel's answer to a changed Set, in words: the version it answered with, and a draft again when it says so. */
@@ -130,7 +133,7 @@ export function PlaybookEdit({ playbook, actions, onSet, onBack }: PlaybookEditP
     if (outcome === undefined) return;
     if (!outcome.ok) {
       // The editor stays open with the owner's text, under the kernel's words.
-      setNote({ field: row.field, tone: "danger", text: outcome.text });
+      setNote({ field: row.field, tone: "danger", text: outcome.text, report: outcome.failure.report });
       return;
     }
     setNote({ field: row.field, tone: "ok", text: savedText(row.label, outcome.body, on) });
@@ -224,13 +227,15 @@ export function PlaybookEdit({ playbook, actions, onSet, onBack }: PlaybookEditP
                     </span>
                   )}
                   {fieldNote === null ? null : (
-                    <p
-                      className={fieldNote.tone === "danger" ? "pb-field-refusal" : "pb-hint"}
-                      role={fieldNote.tone === "danger" ? "alert" : "status"}
-                      data-testid={fieldNote.tone === "danger" ? IDS.fieldRefusal : IDS.fieldStatus}
-                    >
-                      {fieldNote.text}
-                    </p>
+                    <FailureLine report={fieldNote.report}>
+                      <p
+                        className={fieldNote.tone === "danger" ? "pb-field-refusal" : "pb-hint"}
+                        role={fieldNote.tone === "danger" ? "alert" : "status"}
+                        data-testid={fieldNote.tone === "danger" ? IDS.fieldRefusal : IDS.fieldStatus}
+                      >
+                        {fieldNote.text}
+                      </p>
+                    </FailureLine>
                   )}
                 </dd>
               </div>

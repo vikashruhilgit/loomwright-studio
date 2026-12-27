@@ -10,6 +10,7 @@ import type { ScreenDefinition } from "../screens/types";
 import type { LiveConnection } from "../store/store";
 import { KEYMAP_SCREEN } from "./KeyboardHost";
 import { WrightHome } from "./TalkView";
+import { showKeys } from "../platform/keys";
 
 /** The divider sits after this entry, as the mockup's `NAV_ORDER` has it (Chat … Integrations, then Tasks … Settings). */
 export const NAV_GROUP_END = "integrations";
@@ -147,7 +148,7 @@ function NavEntry({ screen, selected, divider, onGo }: { readonly screen: Screen
         {/* A hint for the eye: the entry's accessible name is its label alone (the glyph and the key are aria-hidden). */}
         {nav.shortcut === undefined ? null : (
           <span className="nav-key" aria-hidden="true">
-            {nav.shortcut}
+            {showKeys(nav.shortcut)}
           </span>
         )}
       </button>

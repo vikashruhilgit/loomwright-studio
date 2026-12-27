@@ -16,6 +16,7 @@ import { cancelUpdateHold, readPluginUpdate, replyProblem, setUnattendedUpdate, 
 import { cockpitText } from "./cockpit-text";
 import { About } from "./parts";
 import { workspaceLink } from "./route";
+import { WORDS } from "../../platform/words";
 
 export { cockpitText } from "./cockpit-text";
 
@@ -289,12 +290,12 @@ export function UpdateLoomwright({ api, pollMs, onUpdated }: UpdateLoomwrightPro
       </div>
       {noBinary ? (
         <p className="loomwright-problem" data-testid="loomwright-update-nobinary">
-          No claude command was found on this Mac, so Studio can't run the update.
+          No claude command was found on this {WORDS.computer}, so Studio can't run the update.
         </p>
       ) : null}
       {confirming ? (
         <div className="loomwright-update-confirm" data-testid="loomwright-update-confirm">
-          <p>This runs, in order, and changes the Loomwright install every session on this Mac uses:</p>
+          <p>This runs, in order, and changes the Loomwright install every session on this {WORDS.computer} uses:</p>
           <ol>
             {body.commands.map((c, i) => (
               <li key={c}>

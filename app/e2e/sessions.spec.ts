@@ -381,7 +381,7 @@ test("AC4: ⌘. sends exactly one stop; the row says stopping… while the kerne
   await selectById(page, 32);
   await page.keyboard.press("Meta+.");
   await expect(statusOf(page, 32)).toHaveText("completed");
-  await expect(page.getByTestId("session-notice")).toHaveText("The kernel refused (409 not_running).");
+  await expect(page.getByTestId("session-notice")).toHaveText("The kernel isn't running this session now, so nothing was stopped.");
 });
 
 test("a starting session: Stop, ⌘. and Kill are enabled and each sends exactly one request; a 409 or a 500 shows as text in its header", async () => {
@@ -420,13 +420,13 @@ test("a starting session: Stop, ⌘. and Kill are enabled and each sends exactly
   // ⌘. on #35, refused 409 (it had ended): one request, the refusal shows as text.
   await selectById(page, 35);
   await page.keyboard.press("Meta+.");
-  await expect(page.getByTestId("session-notice")).toHaveText("The kernel refused (409 not_running).");
+  await expect(page.getByTestId("session-notice")).toHaveText("The kernel isn't running this session now, so nothing was stopped.");
   await expect(statusOf(page, 35)).toHaveText("completed");
 
   // Stop on #36, answered 500: one request, the failure shows as text; the row keeps the kernel's word.
   await selectById(page, 36);
   await stop.click();
-  await expect(page.getByTestId("session-notice")).toHaveText("The kernel refused (500 internal_error).");
+  await expect(page.getByTestId("session-notice")).toHaveText("Something failed inside the kernel, so Studio can't tell if that worked. Look at the session's status before you press it again.");
   await expect(statusOf(page, 36)).toHaveText("starting");
   expect(postsTo(kernel, "/stop").map((p) => p.path)).toEqual(["/sessions/33/stop", "/sessions/35/stop", "/sessions/36/stop"]);
 });

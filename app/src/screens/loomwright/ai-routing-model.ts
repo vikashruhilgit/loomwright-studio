@@ -4,6 +4,7 @@
 // file doesn't know is still shown, under "Other steps" or in Loomwright's own word, never dropped.
 import type { DetectResponse, RoutingSeat, RoutingStatus } from "../../api/contract";
 import { countText } from "../../components/format";
+import { WORDS } from "../../platform/words";
 
 export interface StageDef {
   readonly id: string;
@@ -281,7 +282,7 @@ export function choicesFor(current: Cell, detect: DetectResponse | undefined): r
     const [p, m] = [providerOfCell(current), current.includes(":") ? current.slice(current.indexOf(":") + 1) : null];
     // Only a provider this Mac lacks is marked; an installed one's model that /detect doesn't list is still real.
     const absent = p !== "claude" && detect !== undefined && detect.ai.find((a) => a.id === (PROVIDERS[p]?.detect ?? p))?.found !== true;
-    out.push({ value: current, label: `${providerName(p)}${m === null ? "" : ` · ${m}`}${absent ? " (not on this Mac)" : ""}` });
+    out.push({ value: current, label: `${providerName(p)}${m === null ? "" : ` · ${m}`}${absent ? ` (not on this ${WORDS.computer})` : ""}` });
   }
   return out;
 }

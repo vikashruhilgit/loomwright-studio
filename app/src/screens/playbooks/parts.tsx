@@ -2,6 +2,7 @@
 // status beside its dot, the On switch, and the note a switch in the off position
 // reveals. Every kernel string arrives already passed through `safe` (model.ts)
 // and is rendered as a React text child, never as markup.
+import type { FailureReport } from "../../components/Failure/failure-model";
 import type { ReactNode } from "react";
 import type { Approval, PlaybookListing } from "../../api/contract";
 import { Badge } from "../../components/Badge/Badge";
@@ -15,6 +16,8 @@ import { Loading } from "../../components/Loader/Loader";
 export interface Notice {
   readonly tone: "danger" | "ok";
   readonly text: string;
+  /** The actual error, when a call failed. */
+  readonly report?: FailureReport;
 }
 
 /** What the views call; the screen owns every write, its in-flight guard and the navigation. */

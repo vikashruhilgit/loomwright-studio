@@ -49,13 +49,13 @@ import {
 import { Chevron, NoMatch, Note, ReportLine, SignalList } from "./parts";
 import { actionLink, automateRunLink, laneLink, lanesLink, workspaceLink } from "./route";
 import { Loading, LoadingSpot, SkeletonLines } from "../../components/Loader/Loader";
+import { lastPart } from "../../platform/paths";
 import { useKept } from "../../shell/navigation";
 
 /** A workspace's name: its repo, else the last folder of its path. */
 export function workspaceName(row: Pick<LoomwrightWorkspaceOverview, "repo" | "path">): string {
   if (row.repo !== null) return safe(row.repo);
-  const parts = row.path.split("/").filter((p) => p !== "");
-  return safe(parts[parts.length - 1] ?? row.path);
+  return safe(lastPart(row.path) ?? row.path);
 }
 
 /** "Refreshed 09:40, 3 Dec (5 min ago)", or "Never refreshed". */

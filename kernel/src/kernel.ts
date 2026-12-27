@@ -114,8 +114,8 @@ export interface KernelOptions {
   /**
    * Called (after the answer is sent) when the owner switches the auth provider
    * in Settings (D42): it must stop the kernel gracefully and have it start
-   * again, so the new choice applies. The daemon wires it only under launchd,
-   * whose KeepAlive starts the kernel again. Absent: the choice is recorded and
+   * again, so the new choice applies. The daemon wires it only under launchd
+   * or `--host-pipe`, which start the kernel again. Absent: the choice is recorded and
    * applies at the next start.
    */
   readonly onRestartRequested?: () => void;

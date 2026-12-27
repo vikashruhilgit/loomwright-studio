@@ -42,10 +42,12 @@ import { navigation, useDraft } from "../../shell/navigation";
 import { placeText } from "../../shell/place";
 import { useConnectionState, useRosterEventId } from "../../store/react";
 import { askBodyOf, parseReference, refusalWords } from "./continuity";
+import { type CardRefusal, Refusal } from "./cardActions";
 import type { ThreadRef } from "./continuity";
 import { WRIGHT, refusalOf, write } from "./model";
 import { CloseIcon, ReferenceChip } from "./ReferenceChip";
 import type { ChipState } from "./ReferenceChip";
+import { lastPart } from "../../platform/paths";
 import type { ReplyTarget } from "./ThreadControls";
 
 export const MAX_ASK_LENGTH = 8000;
@@ -106,7 +108,7 @@ function shownWorkspace(remembered: string | undefined, list: readonly string[])
 /** A served project's name as the owner knows it: its repo's name, else its folder's. */
 export function servedName(p: ServedProject): string {
   const from = p.repo !== null && p.repo !== "" ? p.repo : p.path;
-  return from.split("/").filter((s) => s !== "").pop() ?? from;
+  return lastPart(from) ?? from;
 }
 
 /** D115: the line beside the picker, or undefined when the member serves no project (or the kernel predates D115). */
@@ -283,7 +285,7 @@ export function ChatComposer({
   const [removedPlace, setRemovedPlace] = useDraft("chat:place-removed", "");
   const from = isWright ? navigation.cameFrom() : undefined;
   const open = from === undefined || from.key === removedPlace ? undefined : from;
-  const [refusal, setRefusal] = useState("");
+  const [refusal, setRefusal] = useState<CardRefusal>("");
   // A ref, not state: two Enters in one tick must not both pass the guard.
   const inFlight = useRef(false);
   const [sending, setSending] = useState(false);
@@ -319,7 +321,7 @@ export function ChatComposer({
       onSent?.(sentContext);
     } else {
       // The text, the strip and the chip all stay: the owner fixes what the words say and sends again.
-      setRefusal(refusalWords(outcome, "send"));
+      setRefusal({ text: refusalWords(outcome, "send"), report: outcome.failure.report });
     }
   };
 
@@ -420,11 +422,7 @@ export function ChatComposer({
           Send
         </Button>
       </div>
-      {refusal === "" ? null : (
-        <p className="chat-card-refusal" role="alert">
-          {refusal}
-        </p>
-      )}
+      <Refusal refusal={refusal} />
     </div>
   );
 }

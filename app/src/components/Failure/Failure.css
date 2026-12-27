@@ -1,0 +1,54 @@
+/* A failure's line, its info icon and what the icon opens (D240). Every value is a token. */
+.failure-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--space-1) var(--space-2);
+  min-width: 0;
+  max-width: 100%;
+}
+.failure-line > :first-child {
+  flex: 1;
+  min-width: 0;
+}
+/* As small as a copy button, so the line keeps its height. */
+.iconbtn.failure-info {
+  width: var(--space-5);
+  height: var(--space-5);
+}
+.failure-details {
+  box-sizing: border-box;
+  display: flex;
+  flex: 1 0 100%;
+  align-items: flex-start;
+  gap: var(--space-2);
+  min-width: 0;
+  max-width: 100%;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-sm);
+  background: var(--surface-sunken);
+  color: var(--ink-secondary);
+  font: var(--type-caption-weight) var(--type-caption-size) / var(--type-caption-line) var(--type-caption-family);
+  user-select: text;
+}
+.failure-details dl {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+}
+.failure-details dl > div {
+  display: flex;
+  gap: var(--space-2);
+}
+.failure-details dt {
+  flex: 0 0 var(--space-12);
+  color: var(--ink-tertiary);
+}
+.failure-details dd {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
