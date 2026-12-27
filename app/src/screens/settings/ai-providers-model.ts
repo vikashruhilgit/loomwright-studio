@@ -7,6 +7,8 @@ import type { AiRoutingView, DetectResponse, RoutingStatus, SavedWorkspace, Sign
 import { countText, dateText } from "../../components/format";
 import { routingSummary } from "../loomwright/ai-routing-model";
 import { API_KEY_PROVIDER, CLI_LOGIN_PROVIDER, type SettingsView, providerName, safe } from "./model";
+import { lastPart } from "../../platform/paths";
+import { WORDS } from "../../platform/words";
 
 export const GROK_INSTALL = "curl -fsSL https://x.ai/cli/install.sh | bash";
 export const GROK_LOGIN = "grok login";
@@ -95,7 +97,7 @@ export function otherAis(detect: DetectResponse | undefined): { readonly here: r
     version: a.found && a.version !== null ? safe(a.version) : null,
     text:
       a.kind === "listed"
-        ? "Runs models on your own Mac. Studio only lists it, because Loomwright can't use it."
+        ? `Runs models on your own ${WORDS.computer}. Studio only lists it, because Loomwright can't use it.`
         : a.found
           ? "Studio can't check its sign-in, and nobody has tested whether that sign-in reaches a Loomwright run."
           : "No need to install it yet: nobody has tested whether its sign-in reaches a Loomwright run.",
@@ -111,14 +113,13 @@ export interface ProjectRouting {
   readonly view: AiRoutingView | undefined;
 }
 
-const lastPart = (path: string): string => path.split("/").filter((p) => p !== "").at(-1) ?? path;
 
 /** Each project's short name; two with the same repo are told apart by their folder. */
 export function projectNames(rows: readonly SavedWorkspace[]): ReadonlyMap<number, string> {
-  const short = (w: SavedWorkspace): string => lastPart(w.repo ?? w.path);
+  const short = (w: SavedWorkspace): string => lastPart(w.repo ?? w.path) ?? w.path;
   const seen = new Map<string, number>();
   for (const w of rows) seen.set(short(w), (seen.get(short(w)) ?? 0) + 1);
-  return new Map(rows.map((w) => [w.id, safe((seen.get(short(w)) ?? 0) > 1 ? `${short(w)} (${lastPart(w.path)})` : short(w))]));
+  return new Map(rows.map((w) => [w.id, safe((seen.get(short(w)) ?? 0) > 1 ? `${short(w)} (${lastPart(w.path) ?? w.path})` : short(w))]));
 }
 
 export const statusOf = (p: ProjectRouting): RoutingStatus | undefined => (p.view?.state === "available" ? p.view.status : undefined);

@@ -38,7 +38,7 @@ import { approvalSubject, charterDisplayParts } from "../approvals/subject";
 import { CharterAsk, WorkspaceQuestion } from "./CharterAsk";
 import { CapabilityList } from "../team/Connectors";
 import { MCP_KIND_LABELS } from "../team/model";
-import { Refusal, approvalChanges, useCardAction } from "./cardActions";
+import { type CardRefusal, Refusal, approvalChanges, useCardAction } from "./cardActions";
 import { navigate, write } from "./model";
 import "./chat.css";
 import { LoadingLine } from "../../components/Loader/Loader";
@@ -325,7 +325,7 @@ export interface CharterCardProps {
 
 /** A pending charter create or update, with its older versions collapsed above it. */
 export function CharterCard({ api, approval, agent, items, threads }: CharterCardProps) {
-  const [refusal, setRefusal] = useState("");
+  const [refusal, setRefusal] = useState<CardRefusal>("");
   const { busy, act } = useCardAction();
   const [question, setQuestion] = useState(false);
   /** The tracker whose capability panel is open, and what the owner ticked (sent as `owner_grant` on Create or Approve). */
@@ -338,7 +338,7 @@ export function CharterCard({ api, approval, agent, items, threads }: CharterCar
   const decide = (key: "create" | "deny", path: RoutePath, body: unknown): void =>
     act(key, async () => {
       const outcome = await write(api, path, params, body, changes);
-      setRefusal(outcome.ok ? "" : outcome.text);
+      setRefusal(outcome.ok ? "" : outcome.failure);
     });
   const display = approval.display ?? "";
   const parts = charterDisplayParts(display);
@@ -416,7 +416,7 @@ export function CharterCard({ api, approval, agent, items, threads }: CharterCar
             Deny
           </Button>
         </div>
-        <Refusal text={refusal} />
+        <Refusal refusal={refusal} />
       </section>
     </>
   );

@@ -77,6 +77,7 @@ import type { LaneOverlap } from "./MergeOverlap";
 import { LaneNotes } from "./LaneNotes";
 import { Loading, LoadingLine, SkeletonLines } from "../../components/Loader/Loader";
 import { navigation, useDraft, useGoneAfterReturn, useKept } from "../../shell/navigation";
+import { WORDS } from "../../platform/words";
 
 /** Where a lane stands, in the owner's words, and its badge tone. */
 const KERNEL_STATE: Readonly<Record<string, { readonly words: string; readonly tone: BadgeTone }>> = Object.freeze({
@@ -128,7 +129,7 @@ function LaneMore({ children }: { readonly children: ReactNode }) {
 function continueSaid(lane: string, reply: Reply<LaneContinueResponse>): { readonly text: string; readonly problem: boolean } {
   if (reply.kind === "ok") {
     if (reply.body.outcome === "started") return { text: `${safe(lane)} is running again.`, problem: false };
-    if (reply.body.outcome === "waiting") return { text: `${safe(lane)} starts by itself once this Mac has room for it.`, problem: false };
+    if (reply.body.outcome === "waiting") return { text: `${safe(lane)} starts by itself once this ${WORDS.computer} has room for it.`, problem: false };
     return reply.body.outcome === "queued"
       ? { text: `Continuing ${safe(lane)}: the run's coordinator was woken and picks it up.`, problem: false }
       : { text: `A resume of this run was already on its way; it picks ${safe(lane)} up.`, problem: false };
@@ -1004,7 +1005,7 @@ function LaneBlock({
           </div>
           {lane.asleep == null || lane.asleep.total_ms < 60_000 ? null : (
             <div>
-              <dt>Mac asleep</dt>
+              <dt>{WORDS.computer} asleep</dt>
               <dd data-testid="lanes-asleep">{asleepText(lane.asleep.total_ms)}</dd>
             </div>
           )}

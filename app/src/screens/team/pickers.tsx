@@ -6,6 +6,7 @@
 import { type ReactNode, type TextareaHTMLAttributes, useEffect, useId, useRef, useState } from "react";
 import type { DetectedModel, DetectResponse, SavedWorkspace, SavedWorkspacesResponse, StudioBridge } from "../../api/contract";
 import { SelectField, TextField } from "../../components/Input/Input";
+import { WORDS } from "../../platform/words";
 
 /** The select's value for "Other…": not a value any list offers (a model id, an effort or a folder never starts with a NUL). */
 export const OTHER = "\u0000other";
@@ -57,7 +58,7 @@ export function effortNote(models: readonly DetectedModel[], model: string | nul
   if (!EFFORT_LEVELS.includes(effort)) return `not used: the levels are ${EFFORT_LEVELS.join(", ")}`;
   if (models.length === 0 || model === null) return undefined;
   const own = listedModel(models, model);
-  if (own === undefined) return `can't check it: ${model} isn't in this Mac's model list`;
+  if (own === undefined) return `can't check it: ${model} isn't in this ${WORDS.computer}'s model list`;
   if (own.effort.includes(effort)) return undefined;
   const name = own.display_name === "" ? own.value : own.display_name;
   return own.effort.length === 0 ? `not used: ${name} takes no effort level` : `not used: ${name} takes ${own.effort.join(", ")}`;

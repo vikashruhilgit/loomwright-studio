@@ -58,6 +58,7 @@ import { SummaryDialog } from "./SummaryDialog";
 import type { SummaryPreview } from "./SummaryDialog";
 import "./threads.css";
 import { useDraft } from "../../shell/navigation";
+import { showKeys } from "../../platform/keys";
 
 /** The agent message a Reply continues. */
 export interface ReplyTarget {
@@ -499,7 +500,7 @@ export function useThreadContinuity({ api, agent, nameOf, data, items, focusComp
       const link = referenceLink({ agent, thread });
       const copied = await copyText(link);
       if (!alive.current) return;
-      setNotice(copied ? `Copied a reference to “${titleOf(thread)}”. Paste it into any composer with ⌘V.` : `The clipboard refused the reference. Copy this link by hand: ${link}`);
+      setNotice(copied ? `Copied a reference to “${titleOf(thread)}”. Paste it into any composer with ${showKeys("⌘V")}.` : `The clipboard refused the reference. Copy this link by hand: ${link}`);
     },
     [agent, titleOf],
   );

@@ -8,8 +8,10 @@ import { useState } from "react";
 import type { ApiResult, LoomwrightBacklogPlan, PausedRunView } from "../../api/contract";
 import { Badge } from "../../components/Badge/Badge";
 import { Button } from "../../components/Button/Button";
+import { FailureLine } from "../../components/Failure/Failure";
+import type { Failure } from "../../components/Failure/failure-model";
 import { safe } from "../settings/model";
-import { blockText, laneFraming, ParkedRunCard, parkedLanesText, resumeErrorText, RunReply, SessionReport, sessionReportHead } from "../tasks/ParkedRunCard";
+import { blockText, laneFraming, ParkedRunCard, parkedLanesText, resumeFailure, RunReply, SessionReport, sessionReportHead } from "../tasks/ParkedRunCard";
 import type { AvatarAgent } from "../../components/Avatar/Avatar";
 import { laneTallyText, waveProgressText } from "./planRun";
 import type { PlanRunState } from "./planRun";
@@ -53,14 +55,14 @@ export function PlanRunHead({ state, plan, start, calls }: { readonly state: Pla
 
 function ResumeButton({ run, onResume }: { readonly run: PausedRunView; readonly onResume: PlanRunCalls["onResume"] }) {
   const [pending, setPending] = useState(false);
-  const [error, setError] = useState<string | undefined>();
+  const [error, setError] = useState<Failure | undefined>();
   const resume = async (): Promise<void> => {
     if (run.blocked !== null || pending) return;
     setPending(true);
     setError(undefined);
     const result = await onResume(run);
     setPending(false);
-    if (!result.ok) setError(resumeErrorText(result));
+    if (!result.ok) setError(resumeFailure(result));
   };
   return (
     <span className="loomwright-start-actions">
@@ -73,9 +75,11 @@ function ResumeButton({ run, onResume }: { readonly run: PausedRunView; readonly
         </span>
       )}
       {error === undefined ? null : (
-        <span className="loomwright-problem" role="status" data-testid="loomwright-plan-run-error">
-          {error}
-        </span>
+        <FailureLine report={error.report}>
+          <span className="loomwright-problem" role="status" data-testid="loomwright-plan-run-error">
+            {error.text}
+          </span>
+        </FailureLine>
       )}
     </span>
   );

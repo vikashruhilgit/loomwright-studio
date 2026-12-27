@@ -268,7 +268,7 @@ describe("the inbox", () => {
     act(() => fake.emit(event("approval_requested")));
     await waitFor(() => expect(rowIds()).toEqual([2]));
     expect(screen.getByTestId("approval-gone").dataset.approvalId).toBe("1");
-    expect(screen.getByTestId("approval-notice").textContent).toBe("approval 1 is not pending");
+    expect(screen.getByTestId("approval-notice").textContent).toBe("approval 1 is not pending. This answer changed nothing.");
     press("a");
     expect(fake.requests.filter((r) => r.req.method === "POST" && r.req.path === "/approvals/:id/approve")).toHaveLength(0);
   });
@@ -291,7 +291,7 @@ describe("the inbox", () => {
     expect(screen.getByTestId("approval-detail").dataset.approvalId).toBe("1");
     await act(async () => release?.());
     await waitFor(() => expect(screen.getByTestId("screen-approvals").dataset.state).toBe("empty"));
-    expect(screen.getByTestId("approval-notice").textContent).toBe("approval 1 is not pending");
+    expect(screen.getByTestId("approval-notice").textContent).toBe("approval 1 is not pending. This answer changed nothing.");
   });
 
   it("the empty state, with its words, when nothing waits", async () => {
@@ -566,7 +566,7 @@ describe("decisions", () => {
     press("A", { shiftKey: true });
     await waitFor(() =>
       expect(screen.getByTestId("approval-notice").textContent).toBe(
-        "always never covers mcp__github__comment\\u202e: the owner decides every call to it; approve it once",
+        "always never covers mcp__github__comment\\u202e: the owner decides every call to it; approve it once. This answer changed nothing.",
       ),
     );
     const sent = posts(fake, "POST /approvals/:id/approve");

@@ -44,6 +44,7 @@ import { Skeleton, WarnGlyph } from "./parts";
 import { ProviderChoice } from "./ProviderChoice";
 import { RunsProviderChoice } from "./RunsProviderChoice";
 import { type AiProviders, useAiProviders } from "./useAiProviders";
+import { WORDS } from "../../platform/words";
 
 type Tone = "ok" | "attention" | "neutral";
 
@@ -220,7 +221,7 @@ function GrokPath({ id, done, ai, offline }: { readonly id: string; readonly don
     })
     .sort((a, b) => Number(b.allowed) - Number(a.allowed));
   const steps: readonly { readonly title: string; readonly body: ReactNode }[] = [
-    { title: "Install Grok", body: paste("Open Terminal, an app already on your Mac. Paste this line and press Return. It downloads xAI's own installer and runs it.", GROK_INSTALL) },
+    { title: "Install Grok", body: paste(`Open Terminal, an app already on your ${WORDS.computer}. Paste this line and press Return. It downloads xAI's own installer and runs it.`, GROK_INSTALL) },
     { title: "Sign in with your own Grok account", body: paste("Open Terminal, paste this line and press Return. Terminal shows where to sign in, in your browser. Studio never asks for your password and never sees it.", GROK_LOGIN) },
     {
       title: "Choose a step for it",
@@ -366,7 +367,7 @@ function Absent({ rows }: { readonly rows: readonly OtherAi[] }) {
     <li className="settings-ai" data-testid={IDS.aiAbsent}>
       <details>
         <summary>
-          <b>Not on this Mac</b>
+          <b>Not on this {WORDS.computer}</b>
           <span className="settings-text">{rows.map((r) => r.name).join(", ")}</span>
         </summary>
         <p className="settings-text">Each would use its own account, never your Claude one.</p>
@@ -464,13 +465,13 @@ export function AiProvidersPane({ api, view, placeholder, now, offline, active, 
   };
   const cursor = toolRow(answer, "cursor-agent");
   const cursorAbsent: readonly OtherAi[] = readable && toolState(cursor) === "absent" ? [{ id: "cursor-agent", name: "Cursor", version: null, text: "No need to install it yet: whether its sign-in reaches a Loomwright run isn't known." }] : [];
-  const when = ai.looking ? "Looking for AIs on this Mac…" : failed ? (readable ? `Last look failed. ${lookedText(answer?.checked_at, now)}` : "Last look failed") : lookedText(answer?.checked_at, now);
+  const when = ai.looking ? `Looking for AIs on this ${WORDS.computer}…` : failed ? (readable ? `Last look failed. ${lookedText(answer?.checked_at, now)}` : "Last look failed") : lookedText(answer?.checked_at, now);
   return (
     <>
       <section className="settings-blk" aria-labelledby="settings-h-ai" data-testid={IDS.ai}>
         <div className="settings-ai-title">
           <h2 className="settings-title" id="settings-h-ai">
-            AIs on this Mac
+            AIs on this {WORDS.computer}
           </h2>
           <span className="settings-cap" role="status" data-testid={IDS.aiChecked}>
             {offline && answer !== undefined ? `${when} (${LAST_KNOWN})` : when}
@@ -492,7 +493,7 @@ export function AiProvidersPane({ api, view, placeholder, now, offline, active, 
                 <WarnGlyph />
                 <div className="settings-ai-text">
                   <b>Can't tell whether Grok and Cursor are signed in</b>
-                  <p className="settings-text">Your Mac gave no answer Studio could use. This doesn't mean they are missing. Runs and crew go on as before.</p>
+                  <p className="settings-text">Your {WORDS.computer} gave no answer Studio could use. This doesn't mean they are missing. Runs and crew go on as before.</p>
                 </div>
               </div>
             </li>

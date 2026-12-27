@@ -146,7 +146,7 @@ describe("status", () => {
     expect(effectiveStatus("stopped", answered)).toEqual({ status: "stopped", reason: "owner_stop", pending: false });
     expect(effectiveStatus("completed", answered)).toEqual({ status: "completed", reason: null, pending: false });
     // A refusal with no status leaves the list's.
-    expect(effectiveStatus("running", { phase: "refused", verb: "stop", notice: "x" }).status).toBe("running");
+    expect(effectiveStatus("running", { phase: "refused", verb: "stop", notice: { text: "x", report: { action: "Stop a session", happened: "no", at: "2026-12-28T09:00:00.000Z", code: "refused" } } }).status).toBe("running");
     // An abandon answered while the list still says orphaned.
     expect(effectiveStatus("orphaned", { phase: "answered", verb: "abandon", status: "abandoned", reason: null }).status).toBe("abandoned");
   });

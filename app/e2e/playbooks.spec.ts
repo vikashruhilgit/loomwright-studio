@@ -300,7 +300,7 @@ test("AC5: a field edit is one /set, nothing changes until the kernel answers, a
   await expect(page.getByTestId("playbook-version").first()).toContainText("v4");
 });
 
-test("AC5: a refusal shows under its field in the kernel's words and code, the editor keeps its text, and nothing changed", async () => {
+test("AC5: a refusal shows under its field in the kernel's words, the editor keeps its text, and nothing changed", async () => {
   const { page, fx } = await openLoaded();
   await openEdit(page, REVIEW.name);
   await fieldOf(page, "dedupe_key").getByRole("button", { name: "Edit dedupe key" }).click();
@@ -308,7 +308,7 @@ test("AC5: a refusal shows under its field in the kernel's words and code, the e
   await page.getByRole("button", { name: "Set dedupe key" }).click();
   const refusal = fieldOf(page, "dedupe_key").getByTestId("playbook-field-refusal");
   await expect(refusal).toContainText('dedupe_key: unknown field "{repo}#{pr}" (the fields are playbook.id, playbook.version');
-  await expect(refusal).toContainText("(invalid_input)");
+  await expect(refusal).toContainText("Nothing was changed.");
   await expect(page.getByLabel("New dedupe key")).toHaveValue("{repo}#{pr}");
   await expect(page.getByText("v3 now")).toBeVisible();
   expect(fx.kernel.playbooks.find((p) => p.id === REVIEW.id)?.version).toBe(3);
@@ -400,7 +400,7 @@ test("AC8: Run now sends POST /playbooks/:id/run once, and the kernel's refusal 
 
   fx.kernel.runRefusal = { error: "kill_switch_engaged", message: "the kill switch is engaged" };
   await runNow.click();
-  await expect(page.getByTestId("playbook-run-now-status")).toHaveText("Run now: the kill switch is engaged (kill_switch_engaged)");
+  await expect(page.getByTestId("playbook-run-now-status")).toHaveText("Run now: the kill switch is engaged. Nothing was changed.");
   expect(postsTo(fx, "/playbooks/:id/run")).toHaveLength(2);
 
   // A playbook that is off: Run now is not offered.
@@ -934,7 +934,7 @@ test("every designed state is screenshot in light and dark", async ({}, testInfo
     await fieldOf(page, "dedupe_key").getByRole("button", { name: "Edit dedupe key" }).click();
     await page.getByLabel("New dedupe key").fill("{repo}#{pr}");
     await page.getByRole("button", { name: "Set dedupe key" }).click();
-    await expect(page.getByTestId("playbook-field-refusal")).toContainText("(invalid_input)");
+    await expect(page.getByTestId("playbook-field-refusal")).toContainText("Nothing was changed.");
     await shoot(page, "edit-refused", dir, async () => expect(page.getByTestId("playbook-field-refusal")).toBeVisible());
 
     // Unreachable: the kernel goes away; the last-known list stays under the shared band.
@@ -1029,7 +1029,7 @@ test("AC1: the kernel's live_needs_enable refusal shows under the Mode field in 
   await page.getByRole("dialog").getByRole("button", { name: "Set live" }).click();
   const refusal = fieldOf(page, "mode").getByTestId("playbook-field-refusal");
   await expect(refusal).toContainText("live_needs_enable: mode live needs playbook");
-  await expect(refusal).toContainText("(live_needs_enable)");
+  await expect(refusal).toContainText("Nothing was changed.");
   // The editor stays open on the owner's pick, and exactly one request was sent.
   await expect(page.getByLabel("New mode")).toHaveValue("live");
   expect(postsTo(fx, "/playbooks/:id/set")).toHaveLength(1);
@@ -1086,7 +1086,7 @@ test("the phase 8 mode states are screenshot in light and dark", async ({}, test
     await pickLive(page);
     await page.getByRole("button", { name: "Set mode" }).click();
     await page.getByRole("dialog").getByRole("button", { name: "Set live" }).click();
-    await expect(page.getByTestId("playbook-field-refusal")).toContainText("(live_needs_enable)");
+    await expect(page.getByTestId("playbook-field-refusal")).toContainText("Nothing was changed.");
     await shoot8(page, "mode-refused", dir, async () => expect(page.getByTestId("playbook-field-refusal")).toBeVisible());
   }
 

@@ -338,7 +338,7 @@ describe("Chat's charter card", () => {
     expect(k.posted("POST /approvals/:id/approve")[0]).toMatchObject({ params: { id: 9 }, body: { decision: "once" } });
     k.state.posts["POST /approvals/:id/deny"] = () => ({ ok: false, status: 409, body: { error: "already_decided", message: "approval 9 was already decided" } });
     await press(c, "Deny");
-    await waitFor(() => expect(within(c).getByRole("alert").textContent).toBe("approval 9 was already decided (already_decided)"));
+    await waitFor(() => expect(within(c).getByRole("alert").textContent).toBe("approval 9 was already decided. Nothing was changed."));
     expect(k.posted("POST /approvals/:id/deny")).toHaveLength(1);
   });
 });
@@ -516,7 +516,7 @@ describe("item 21b: a ticket duty's tracker on the held card", () => {
       fireEvent.click(within(panel).getByRole("checkbox", { name: /Read tickets/ }));
     });
     await press(c, "Create");
-    await waitFor(() => expect(within(c).getByRole("alert").textContent).toBe("clickup_get_task is not in ClickUp's tool list (invalid_approval)"));
+    await waitFor(() => expect(within(c).getByRole("alert").textContent).toBe("clickup_get_task is not in ClickUp's tool list. Nothing was changed."));
     expect(within(panel).getByTestId("charter-tracker-clickup-read-state").textContent).toBe("granted");
   });
 

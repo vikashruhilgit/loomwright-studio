@@ -15,6 +15,7 @@ import { Button } from "../../components/Button/Button";
 import { NO_ANSWER_TEXT, timedOutResult } from "../schedules/model";
 import { API_KEY_KEYCHAIN_ITEM, API_KEY_PROVIDER, SETTINGS_TEST_IDS as IDS, type SettingsView, healthViewOf, isRecord, providerName, providerReady, safe } from "./model";
 import { Dot } from "./parts";
+import { WORDS } from "../../platform/words";
 
 /** A note under the list or the field: what happened, in the owner's words. */
 interface Note {
@@ -56,14 +57,14 @@ export function choiceNote(status: number, body: unknown, provider: string, time
 export function keyNote(status: number, body: unknown, timedOut = false): Note {
   if (status === 0 && timedOut) return { tone: "danger", text: "The kernel took too long to answer, so the key may or may not be stored. Check the API key's status here before entering it again." };
   if (status === 0) return { tone: "danger", text: "The kernel did not answer, so the key was not stored. Enter it again." };
-  if (status === 200) return { tone: "ok", text: `Stored in the Keychain as ${API_KEY_KEYCHAIN_ITEM}. Studio never shows it again.` };
+  if (status === 200) return { tone: "ok", text: `Stored in the ${WORDS.keyStore} as ${API_KEY_KEYCHAIN_ITEM}. Studio never shows it again.` };
   if (refusalCode(body) === "invalid_key") return { tone: "danger", text: "That isn't a whole API key: it starts sk-ant-, is longer than 80 characters, and has no spaces. A subscription token (sk-ant-oat…) can't go here. Nothing was stored." };
   if (refusalCode(body) === "keychain_write_failed") {
     // 23u: the kernel deletes the old item before the add, and says whether it could put the old key back.
     const previous = isRecord(body) ? body.previous_key : undefined;
-    if (previous === "removed") return { tone: "danger", text: "The Keychain refused the new key, and the old one could not be put back: there is no API key now. Enter the key again." };
-    if (previous === "none") return { tone: "danger", text: "The Keychain refused the write. No key was stored." };
-    return { tone: "danger", text: "The Keychain refused the write. Your previous key is still in place." };
+    if (previous === "removed") return { tone: "danger", text: `The ${WORDS.keyStore} refused the new key, and the old one could not be put back: there is no API key now. Enter the key again.` };
+    if (previous === "none") return { tone: "danger", text: `The ${WORDS.keyStore} refused the write. No key was stored.` };
+    return { tone: "danger", text: `The ${WORDS.keyStore} refused the write. Your previous key is still in place.` };
   }
   return { tone: "danger", text: `The kernel refused the key (${status}). Nothing was stored.` };
 }
@@ -230,7 +231,7 @@ export function ProviderChoice({ api, view, offline, onChanged }: ProviderChoice
             </Button>
           </div>
           <div className="field-hint" id={hintId}>
-            Kept in the macOS Keychain as {API_KEY_KEYCHAIN_ITEM}. Studio never shows it again, and this field clears the moment you press Save. Sessions on the API key are billed to your Anthropic account.
+            Kept in the {WORDS.system} {WORDS.keyStore} as {API_KEY_KEYCHAIN_ITEM}. Studio never shows it again, and this field clears the moment you press Save. Sessions on the API key are billed to your Anthropic account.
           </div>
           {saved === undefined ? null : (
             <p className="settings-cap" data-tone={saved.tone} role="status" data-testid={IDS.apiKeyNote}>

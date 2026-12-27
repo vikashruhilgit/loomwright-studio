@@ -27,6 +27,7 @@ import type {
 import { dateText } from "../../components/format";
 import { printable } from "../approvals/printable";
 import { isRecord, safe } from "../settings/model";
+import { WORDS } from "../../platform/words";
 
 // ---- Effects, modes and why an action is unavailable ------------------------------------------------------------
 
@@ -987,7 +988,7 @@ export function insightBrief(report: string): InsightBrief {
       };
     case "machine-load":
       return {
-        title: "This Mac",
+        title: `This ${WORDS.computer}`,
         about: "How busy this computer is, from its load average and the system's own memory reading.",
       };
     default:
@@ -1574,7 +1575,7 @@ export function readMachineLoad(body: unknown): MachineLoadView | { readonly kin
 
 /** The state word for the headline strip. */
 export function machineFigures(view: MachineLoadView): DashFigure[] {
-  return [{ id: "mac", value: view.headline, label: "this Mac" }];
+  return [{ id: "mac", value: view.headline, label: `this ${WORDS.computer}` }];
 }
 
 function loopFunnel(

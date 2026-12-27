@@ -3,6 +3,7 @@
 // decides what stands together. A check or an action it doesn't know keeps its own words, never dropped or guessed at.
 import type { LoomwrightReadiness, LoomwrightReadinessCheck } from "../../api/contract";
 import { type JanitorRow, type JanitorView, checkStateWords, janitorRowRun } from "./model";
+import { WORDS } from "../../platform/words";
 
 // ---- Setup checks ---------------------------------------------------------------------------------------------------
 
@@ -18,7 +19,7 @@ export interface SetupWords {
 
 const SETUP_TITLES: Readonly<Record<string, Readonly<Record<State, string>>>> = Object.freeze({
   install: { ok: "Loomwright is installed", missing: "Loomwright isn't installed for this project", partial: "Loomwright is only partly installed", unknown: "Loomwright's install couldn't be checked" },
-  not_protected: { ok: "The project folder is one Studio can read", missing: "The project is in a folder macOS protects", partial: "The project is in a folder macOS protects", unknown: "The project folder couldn't be checked" },
+  not_protected: { ok: "The project folder is one Studio can read", missing: `The project is in a folder ${WORDS.system} protects`, partial: `The project is in a folder ${WORDS.system} protects`, unknown: "The project folder couldn't be checked" },
   github_remote: { ok: "GitHub can be reached", missing: "No GitHub repository is connected", partial: "GitHub is connected but can't be read", unknown: "GitHub couldn't be checked" },
   base_branch: { ok: "A main branch is chosen", missing: "No main branch chosen", partial: "The main branch chosen isn't a branch name", unknown: "The main branch setting couldn't be read" },
   required_checks: { ok: "GitHub asks for checks before a merge", missing: "GitHub asks for no checks before a merge", partial: "GitHub's required checks are only partly read", unknown: "GitHub's required checks haven't been read" },

@@ -13,7 +13,7 @@ import { useState } from "react";
 import type { ComponentPropsWithRef, KeyboardEvent, ReactNode } from "react";
 import "./IconButton.css";
 
-export type IconName = "copy" | "copied" | "expand" | "collapse" | "more" | "less" | "folder" | "download";
+export type IconName = "copy" | "copied" | "expand" | "collapse" | "more" | "less" | "folder" | "download" | "info";
 
 const PATHS: Readonly<Record<IconName, ReactNode>> = Object.freeze({
   copy: (
@@ -34,6 +34,12 @@ const PATHS: Readonly<Record<IconName, ReactNode>> = Object.freeze({
   ),
   less: <path d="m18 15-6-6-6 6" />,
   folder: <path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.7-.9L9.6 3.9A2 2 0 0 0 7.9 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z" />,
+  info: (
+    <>
+      <circle cx="12" cy="12" r="10" />
+      <path d="M12 16v-4M12 8h.01" />
+    </>
+  ),
   download: (
     <>
       <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />

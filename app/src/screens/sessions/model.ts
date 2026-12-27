@@ -12,6 +12,7 @@
 // escaping, imported read-only from the Approvals screen) before it is shown.
 import type { SessionOutputRow, SessionStatus, SessionSummary } from "../../api/contract";
 import type { StreamingLogLine } from "../../components/StreamingLog/StreamingLog";
+import type { Failure } from "../../components/Failure/failure-model";
 import { payloadText, printable } from "../approvals/printable";
 import { countText, timeText } from "../../components/format";
 
@@ -143,9 +144,9 @@ export type ControlVerb = "stop" | "kill" | "abandon";
 export type ControlState =
   | { readonly phase: "pending"; readonly verb: ControlVerb }
   /** The kernel answered a status: a 200, or a 409 `not_running` that carries the current one (`notice` then says so). */
-  | { readonly phase: "answered"; readonly verb: ControlVerb; readonly status: SessionStatus; readonly reason: string | null; readonly notice?: string }
+  | { readonly phase: "answered"; readonly verb: ControlVerb; readonly status: SessionStatus; readonly reason: string | null; readonly notice?: Failure }
   /** The kernel (or the bridge) refused with no status: the row keeps the kernel's list status. */
-  | { readonly phase: "refused"; readonly verb: ControlVerb; readonly notice: string };
+  | { readonly phase: "refused"; readonly verb: ControlVerb; readonly notice: Failure };
 
 const PENDING_WORD: Readonly<Record<ControlVerb, string>> = { stop: "stopping…", kill: "killing…", abandon: "abandoning…" };
 

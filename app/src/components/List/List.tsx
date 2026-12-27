@@ -50,6 +50,7 @@ import { CountPill } from "../Badge/Badge";
 import { type StatusState, StatusDot } from "../StatusDot/StatusDot";
 import "./List.css";
 import { Bar, Loading } from "../Loader/Loader";
+import { showKeys } from "../../platform/keys";
 
 /** The empty Crew group's words (List README). */
 export const CREW_EMPTY_TEXT = "No specialists yet. Wright proposes one when a duty needs it.";
@@ -413,7 +414,7 @@ function rowContent(item: ListItem, id: string) {
               </span>
             ) : item.kbd ? (
               <span className="list-end list-kbd" id={`${id}-kbd`}>
-                {item.kbd}
+                {showKeys(item.kbd)}
               </span>
             ) : null}
           </>

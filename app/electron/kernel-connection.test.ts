@@ -441,15 +441,18 @@ describe("the per-call deadline", () => {
         });
       })) as typeof fetch;
     const conn = createKernelConnection(deps({ fetch: slow, timeoutMs: 10, longTimeoutMs: 5_000 }));
-    expect(await conn.request({ method: "POST", path: "/automate/paused-runs/:run_id/retire", params: { run_id: "r1" }, body: {} })).toEqual({
+    expect(await conn.request({ method: "POST", path: "/automate/paused-runs/:run_id/resume", params: { run_id: "r1" }, body: {} })).toEqual({
       ok: false,
       status: 0,
       connection: { state: "unreachable", reason: "timeout" },
     });
     expect(await conn.request({ method: "POST", path: "/automate/paused-runs/:run_id/discard", params: { run_id: "r1" }, body: {} })).toEqual({ ok: true, status: 200, body: { steps: [] } });
+    // D240: a close may take 300 s; at the short deadline the card said nothing was retired while the kernel retired it.
+    for (const path of ["/automate/paused-runs/:run_id/retire", "/automate/paused-runs/:run_id/close"] as const) expect((await conn.request({ method: "POST", path, params: { run_id: "r1" }, body: {} })).ok).toBe(true);
+    expect(LONG_REQUEST_TIMEOUT_MS).toBeGreaterThan(300_000 + 60_000);
     expect(await conn.request({ method: "GET", path: "/automate/paused-runs/:run_id/discard-plan", params: { run_id: "r1" }, query: { agent: "a", checkout: "/c" } })).toEqual({ ok: true, status: 200, body: { steps: [] } });
     expect(await conn.request({ method: "POST", path: "/loomwright/workspaces/:id/lanes/tell", params: { id: 3 }, body: { parent_run_id: "automate-2026-12-09-005520", lane: "L19", note: "n" } })).toEqual({ ok: true, status: 200, body: { steps: [] } });
-    expect(LONG_REQUEST_ROUTES).toEqual(new Set(["GET /automate/paused-runs/:run_id/discard-plan", "POST /automate/paused-runs/:run_id/discard", "POST /loomwright/workspaces/:id/lanes/tell", "POST /loomwright/workspaces/:id/lanes/stop", "POST /loomwright/workspaces/:id/lanes/continue", "POST /loomwright/workspaces/:id/lanes/guard-off-relaunch", "POST /loomwright/workspaces/:id/lanes/network-retry", "POST /loomwright/setup-review/lines"]));
+    expect(LONG_REQUEST_ROUTES).toEqual(new Set(["GET /automate/paused-runs/:run_id/discard-plan", "POST /automate/paused-runs/:run_id/discard", "POST /automate/paused-runs/:run_id/retire", "POST /automate/paused-runs/:run_id/close", "POST /loomwright/workspaces/:id/lanes/tell", "POST /loomwright/workspaces/:id/lanes/stop", "POST /loomwright/workspaces/:id/lanes/continue", "POST /loomwright/workspaces/:id/lanes/guard-off-relaunch", "POST /loomwright/workspaces/:id/lanes/network-retry", "POST /loomwright/setup-review/lines"]));
     // D116: above the kernel's 180 s lane-launch timeout for a note (plus its lane-state reads).
     expect(LONG_REQUEST_TIMEOUT_MS).toBeGreaterThan(180_000 + 60_000);
     // Above the kernel's own worst case for a Discard: a plan (janitor 120 s, ls-remote 30 s, git reads), act and a re-read (120 s each), the deletes.

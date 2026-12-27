@@ -8,6 +8,7 @@ import { stripText } from "./model";
 import { type KeepAwakeControl, useKeepAwake } from "./useKeepAwake";
 import { usePower } from "./usePower";
 import "./power.css";
+import { WORDS } from "../../platform/words";
 
 /** What the owner closed, on every page, until Studio is opened again. Each key is one event, so the next one shows. */
 const closed = new Set<string>();
@@ -36,7 +37,7 @@ function Offer({ control }: { readonly control: KeepAwakeControl }) {
       <Glyph kind="slept" />
       <div>
         <p>
-          <strong>Keep this Mac awake while a run is working?</strong>
+          <strong>Keep this {WORDS.computer} awake while a run is working?</strong>
         </p>
         <p>If you step away, it may go to sleep and the run stops moving. The lid must stay open.</p>
         {control.problem === null ? null : (

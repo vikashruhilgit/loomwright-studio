@@ -80,5 +80,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v7
 
+      # Each part has its own shorter limit and says its name when it reaches it.
       - name: Start the kernel in Linux and ask it from Windows
+        timeout-minutes: 12
         run: node app/scripts/windows-proof/kernel-in-linux.mjs

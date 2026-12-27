@@ -23,12 +23,14 @@
 // Feed frames are throttled: at most one re-read per `TRAY_FEED_THROTTLE_MS`
 // (the first frame reads at once, later ones fold into one trailing read), and
 // a heartbeat that does not advance the cursor reads nothing.
-import { Menu, Tray, app, dialog, nativeImage } from "electron";
+import { Menu, Tray, app, clipboard, dialog, nativeImage } from "electron";
 import type { MenuItemConstructorOptions, NativeImage } from "electron";
 import type { ApiResult, FeedRelayFrame, StatusBody } from "../src/api/contract";
 import { MENUBAR_DOTS, MENUBAR_WORDS, TRAY_SEAM_ENV, TRAY_SEAM_GLOBAL, menubarState } from "../src/screens/menubar/state";
 import type { MenubarDotState, TrayItemId, TrayModel, TrayModelItem, TrayModelState, TraySeam } from "../src/screens/menubar/state";
 import type { FeedHandle, KernelConnection } from "./kernel-connection";
+import { createFailureLog } from "../src/components/Failure/failure-log";
+import { type Failure, failureOf, reportText } from "../src/components/Failure/failure-model";
 import { GLYPH_SCALE, glyphBitmap } from "./tray-glyph";
 import type { GlyphState } from "./tray-glyph";
 
@@ -45,10 +47,17 @@ export const TRAY_POLL_MS = 10_000;
 /** At most one re-read per this many ms from feed frames (the window store's `REFETCH_THROTTLE_MS`). */
 export const TRAY_FEED_THROTTLE_MS = 250;
 
+/** The tray's writes, as the owner knows them. */
+const ACTIONS = Object.freeze({ "/pause": "Pause all", "/unpause": "Unpause", "/stop-all": "The kill switch", "/resume": "Resume" } as const);
+
 /** The kill confirm's buttons: Cancel is the default and the cancel answer. */
 export const KILL_CONFIRM_BUTTONS = Object.freeze(["Cancel", "Engage kill switch"] as const);
 const KILL_CONFIRM_CANCEL = 0;
 const KILL_CONFIRM_ENGAGE = 1;
+
+/** The failure box's buttons: OK closes it, the other shows the actual error (D240). */
+export const FAILURE_BUTTONS = Object.freeze(["OK", "Show the actual error"] as const);
+const FAILURE_SHOW = 1;
 
 const STATE_WORD_UNKNOWN = "kernel not reached";
 
@@ -312,6 +321,7 @@ export function createTray(deps: TrayDeps): () => void {
         }
         logged("feed");
         feed = opened.handle;
+        void failures.flush();
       },
       (err: unknown) => {
         feedOpening = false;
@@ -329,8 +339,10 @@ export function createTray(deps: TrayDeps): () => void {
 
   // ---- actions ----
 
+  const failures = createFailureLog(kernel);
+
   /** An action's call. Its answer only triggers a re-read: it never sets the state. */
-  const act = async (path: "/pause" | "/unpause" | "/stop-all" | "/resume"): Promise<void> => {
+  const act = async (path: keyof typeof ACTIONS): Promise<void> => {
     let result: ApiResult<unknown> | undefined;
     try {
       result = await kernel.request({ method: "POST", path });
@@ -339,7 +351,26 @@ export function createTray(deps: TrayDeps): () => void {
     }
     if (result !== undefined && !result.ok) log(`POST ${path}`, `POST ${path} failed: ${failure(result)}`);
     else if (result !== undefined) logged(`POST ${path}`);
+    if (result?.ok !== true) {
+      const failure = failureOf(result, { action: ACTIONS[path], request: `POST ${path}`, undone: "nothing changed", check: "The menu shows where it stands once the kernel answers." });
+      failures.keep(failure.report);
+      // Not awaited: the menu goes on working while the box is open.
+      void tell(failure);
+    }
     await refresh();
+  };
+
+  /** Says what failed, in a box of its own: the tray has no other place, and a kill switch that didn't work must be seen. */
+  const tell = async ({ text, report }: Failure): Promise<void> => {
+    const message = report.happened === "no" ? `${report.action} didn't go through.` : `${report.action} may not have gone through.`;
+    try {
+      const { response } = await dialog.showMessageBox({ type: "warning", message, detail: text, buttons: [...FAILURE_BUTTONS], defaultId: 0, cancelId: 0, noLink: true });
+      if (response !== FAILURE_SHOW) return;
+      const shown = await dialog.showMessageBox({ type: "info", message: "The actual error", detail: reportText(report), buttons: ["OK", "Copy"], defaultId: 0, cancelId: 0, noLink: true });
+      if (shown.response === 1) clipboard.writeText(reportText(report));
+    } catch (err) {
+      log("failure", `the failure box could not open (${err instanceof Error ? err.name : "error"})`);
+    }
   };
 
   const killSwitch = async (): Promise<void> => {

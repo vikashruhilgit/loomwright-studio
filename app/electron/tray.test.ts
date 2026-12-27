@@ -61,6 +61,7 @@ vi.mock("electron", () => {
       },
     },
     app: electron.app,
+    clipboard: { writeText: () => undefined },
     dialog: electron.dialog,
   };
 });
@@ -363,6 +364,33 @@ describe("Pause all and Unpause (AC2)", () => {
     const lines = warn.mock.calls.map((c) => String(c[0]));
     expect(lines).toContain("loomwright-studio: tray: POST /pause failed: HTTP 409");
     expect(lines.join("\n")).not.toContain("secret-body-text");
+  });
+});
+
+describe("a tray action that fails (D240)", () => {
+  const recorded = (kernel: { request: unknown }) => vi.mocked(kernel.request as (req: { path: string; body?: unknown }) => unknown).mock.calls.map(([req]) => req).filter((req) => req.path === "/app/failures");
+
+  it("a kill switch nobody can tell about is said in a box, with the actual error behind its second button, and kept", async () => {
+    const boxes: Record<string, unknown>[] = [];
+    electron.dialog.showMessageBox = vi.fn(async (options: Record<string, unknown>) => {
+      boxes.push(options);
+      return { response: boxes.length <= 2 ? 1 : 0 };
+    });
+    const { kernel } = fakeKernel({}, { override: (method, path) => (method === "POST" && path === "/stop-all" ? { ok: false, status: 0, connection: { state: "unreachable", reason: "timeout" } } : undefined) });
+    const request = vi.spyOn(kernel, "request");
+    await start(kernel);
+    await seam().click("kill-switch");
+    await vi.waitFor(() => expect(boxes).toHaveLength(3));
+    expect(boxes[1]).toMatchObject({ message: "The kill switch may not have gone through.", detail: expect.stringContaining("Studio can't tell if that worked"), buttons: ["OK", "Show the actual error"] });
+    expect(boxes[2]?.detail).toContain("Error: timeout");
+    expect(recorded({ request })).toEqual([{ method: "POST", path: "/app/failures", body: expect.objectContaining({ action: "The kill switch", happened: "unknown", code: "timeout" }) }]);
+  });
+
+  it("an action that goes through opens no box", async () => {
+    const { kernel } = fakeKernel();
+    await start(kernel);
+    await seam().click("pause-all");
+    expect(electron.dialog.showMessageBox).not.toHaveBeenCalled();
   });
 });
 

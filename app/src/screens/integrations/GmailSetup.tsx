@@ -23,6 +23,7 @@ import type { McpAttempt, McpController } from "./McpConnect";
 import { INTEGRATIONS_TEST_IDS as IDS, mcpRefusalCopy, replyText } from "./model";
 import { BoxGlyph, CheckGlyph, ChevronGlyph, ConnectFact, ExternalGlyph, LockGlyph, ServiceTile, WarnGlyph } from "./parts";
 import "./integrations.css";
+import { WORDS } from "../../platform/words";
 
 /**
  * Google's page that makes a key for one person's own use ("Personal mode", its Gmail server guide): a desktop client for an
@@ -294,7 +295,7 @@ function PasteKey({ setup, attempt, controller, blocked, address }: Pick<GmailSe
         ref={secret}
         type="password"
         label="Client secret"
-        hint="Google shows it once. Studio keeps it in this Mac's Keychain."
+        hint={`Google shows it once. Studio keeps it in this ${WORDS.computer}'s ${WORDS.keyStore}.`}
         error={secretError}
         disabled={busy}
         autoComplete="off"
@@ -458,7 +459,7 @@ export function GmailUnfinished({ setup, attempt, controller, blocked, removal }
           <WarnGlyph />
           One step left: allow Studio at Google
         </h3>
-        <p>Your key is saved on this Mac, so you don&apos;t need to paste it again. Nobody can read any email yet.</p>
+        <p>Your key is saved on this {WORDS.computer}, so you don&apos;t need to paste it again. Nobody can read any email yet.</p>
       </div>
       <div className="integrations-actions" data-align="start">
         <Button variant="primary" disabled={blocked !== undefined} title={blocked} onClick={() => controller.connect("gmail")} data-testid={IDS.gmailContinue}>
@@ -470,7 +471,7 @@ export function GmailUnfinished({ setup, attempt, controller, blocked, removal }
         <dt>Account</dt>
         <dd>{`You said this is for ${address}. Google hasn't confirmed it.`}</dd>
         <dt>Key</dt>
-        <dd>Saved in this Mac&apos;s Keychain. Never shown.</dd>
+        <dd>Saved in this {WORDS.computer}&apos;s {WORDS.keyStore}. Never shown.</dd>
       </dl>
     </div>
   );
@@ -509,7 +510,7 @@ export function GmailOtherAccount({ setup, controller, blocked, removal, other }
         </Button>
         <RemoveButton removal={removal} />
       </div>
-      <p className="integrations-cap">Making a new key removes the one saved on this Mac.</p>
+      <p className="integrations-cap">Making a new key removes the one saved on this {WORDS.computer}.</p>
     </div>
   );
 }
@@ -544,7 +545,7 @@ export function useGmailRemoval({ api, setup, kept, controller, failed }: { read
         kind="confirm"
         wide
         title={setup.steps.said ? `Remove the setup for ${address}?` : "Remove this setup?"}
-        description="Studio deletes the saved key from this Mac. Gmail is not connected, so nobody loses anything they could use."
+        description={`Studio deletes the saved key from this ${WORDS.computer}. Gmail is not connected, so nobody loses anything they could use.`}
         action={{ label: "Remove this setup", onAction: () => void remove(setup.reset) }}
         cancelLabel="Cancel"
         onCancel={() => setAsking(false)}
@@ -622,7 +623,7 @@ export function GmailSteps({ api, setup, attempt, controller, blocked, mailbox, 
         <Step number={2} current={current} title="Make its key at Google" done="Done on Google's page.">
           <OpenPage api={api} setup={setup} address={address} />
         </Step>
-        <Step number={3} current={current} title="Paste its two values here" done="Kept in this Mac's Keychain.">
+        <Step number={3} current={current} title="Paste its two values here" done={`Kept in this ${WORDS.computer}'s ${WORDS.keyStore}.`}>
           <PasteKey setup={setup} attempt={attempt} controller={controller} blocked={blocked} address={address} />
         </Step>
         <Step number={4} current={current} title="Allow Studio at Google" done="">

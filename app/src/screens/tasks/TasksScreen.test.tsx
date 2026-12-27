@@ -44,7 +44,7 @@ import type { FakeBridge } from "../../store/fake-bridge";
 import { screen as tasksScreen } from "./index";
 import { resetLastBoards } from "./lastKnown";
 import { EMPTY_TITLE } from "./TasksViews";
-import { dismissErrorText } from "./DismissSession";
+import { dismissFailure } from "./DismissSession";
 import { PAUSED_RUNS_POLL_MS, QUIET_RUNS_POLL_MS } from "./runs-read";
 import { TASKS_COMMANDS, TASKS_OWNER, TasksScreen } from "./TasksScreen";
 
@@ -945,7 +945,7 @@ describe("Stop and Kill", () => {
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: /^Stop/ }));
     });
-    await waitFor(() => expect(screen.getByTestId("task-notice").textContent).toContain("The kernel refused (409 not_running)"));
+    await waitFor(() => expect(screen.getByTestId("task-notice").textContent).toBe("The kernel isn't running this session now, so nothing was stopped."));
     expect(screen.getByTestId("task-log-status").textContent).toBe("completed");
   });
 
@@ -1885,11 +1885,11 @@ describe("Dismiss on an interrupted session card (D128)", () => {
     expect(cardEl("session:38").textContent).toContain("Dismissed by you.");
   });
 
-  it("words an unknown refusal code by its own word, escaped, and a bridge that did not answer", async () => {
-    const odd = dismissErrorText({ ok: false, status: 409, body: { error: `odd${ESC}` } });
-    expect(odd).toBe(`Not dismissed: the kernel refused it (odd${String.raw`\x1b`}).`);
-    expect(odd).not.toContain(ESC);
-    expect(dismissErrorText({ ok: false, status: 0, connection: { state: "unreachable", reason: "connection_failed" } })).toBe("The kernel did not answer. Nothing changed; try again.");
+  it("keeps an unknown refusal code for the actual error, escaped, and never claims a request without an answer changed nothing", async () => {
+    const odd = dismissFailure({ ok: false, status: 409, body: { error: `odd${ESC}` } });
+    expect(odd.text).toBe("Not dismissed: the kernel refused it.");
+    expect(odd.report.code).toBe(String.raw`odd\x1b`);
+    expect(dismissFailure({ ok: false, status: 0, connection: { state: "unreachable", reason: "connection_failed" } }).text).toBe("The kernel didn't answer, so Studio can't tell if that worked. Look at the board before you try again.");
   });
 
   it("shows a refusal in words and keeps the card", async () => {

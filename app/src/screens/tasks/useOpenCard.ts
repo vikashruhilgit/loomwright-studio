@@ -12,6 +12,8 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { ApiRequest, ApiResult, EventFrame, SessionControlResponse, SessionSummary, StudioBridge, TaskBoardItem, TaskHistoryResponse, TruncatedEventFrame } from "../../api/contract";
 import type { StreamingLogLine } from "../../components/StreamingLog/StreamingLog";
+import type { Failure } from "../../components/Failure/failure-model";
+import { failed } from "../../components/Failure/failure-log";
 import { printable } from "../approvals/printable";
 import { type ControlState, effectiveStatus, isLive, rowToLine } from "../sessions/model";
 import { SessionOutputReader } from "../sessions/output";
@@ -39,14 +41,11 @@ async function send<R>(api: StudioBridge, req: ApiRequest): Promise<ApiResult<R>
 
 const VERB_DONE: Readonly<Record<ControlVerb, string>> = { stop: "stopped", kill: "killed" };
 
-/** A refusal's words, escaped: the kernel's `error` and, when it gave one, its `message`. */
-function refusalText(result: ApiResult<unknown> | undefined, verb: ControlVerb): string {
-  if (result === undefined) return `The request failed before it reached the kernel; nothing was ${VERB_DONE[verb]}.`;
-  if (result.ok) return "";
-  if ("connection" in result) return `Couldn't reach the kernel; nothing was ${VERB_DONE[verb]}.`;
-  const code = printable(String(result.body.error));
-  const message = typeof result.body.message === "string" ? `: ${printable(result.body.message)}` : "";
-  return `The kernel refused (${result.status} ${code})${message}.`;
+const VERB_NAMES: Readonly<Record<ControlVerb, string>> = { stop: "Stop a session", kill: "Kill a session" };
+
+/** A refused or unanswered Stop, Kill as the owner is told it. */
+function controlFailure(result: ApiResult<unknown> | undefined, verb: ControlVerb): Failure {
+  return failed(result, { action: VERB_NAMES[verb], request: `POST /sessions/:id/${verb}`, undone: `nothing was ${VERB_DONE[verb]}`, check: "Look at the session's status before you press it again.", refused: (code) => (code === "not_running" ? `The kernel isn't running this session now, so nothing was ${VERB_DONE[verb]}.` : undefined) });
 }
 
 function historyFailure(result: ApiResult<unknown> | undefined): string {
@@ -88,7 +87,7 @@ export interface OpenCard {
   readonly reason: string | null;
   readonly pending: boolean;
   /** A refusal, or the note that the session had already ended, in words. */
-  readonly notice: string | undefined;
+  readonly notice: Failure | undefined;
   stop(): void;
   kill(): void;
   readAgain(): void;
@@ -213,9 +212,9 @@ export function useOpenCard(
           setControl({ sessionId: target, state: { phase: "answered", verb, status: String(result.body.status), reason } });
         } else if (result !== undefined && !result.ok && "body" in result && typeof result.body.status === "string") {
           // A 409 `not_running` names the session's current status: it is shown.
-          setControl({ sessionId: target, state: { phase: "answered", verb, status: result.body.status, reason: null, notice: refusalText(result, verb) } });
+          setControl({ sessionId: target, state: { phase: "answered", verb, status: result.body.status, reason: null, notice: controlFailure(result, verb) } });
         } else {
-          setControl({ sessionId: target, state: { phase: "refused", verb, notice: refusalText(result, verb) } });
+          setControl({ sessionId: target, state: { phase: "refused", verb, notice: controlFailure(result, verb) } });
         }
         // The feed's `session_*` events refetch these too; asking now shows the kernel's answer sooner.
         void refetchHistory();

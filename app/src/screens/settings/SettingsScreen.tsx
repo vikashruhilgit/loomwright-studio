@@ -64,10 +64,11 @@ import { MISSING_TOOLS_HEADING, WRIGHT_SETTINGS_FILE, type WrightToolsView, miss
 import { useSettingsRead, usePreferences } from "./useSettings";
 import { WorkspacesSection } from "./WorkspacesSection";
 import "./settings.css";
+import { WORDS } from "../../platform/words";
 
 const SETTINGS_PANES = [
   ["ai-providers", "AI providers"],
-  ["mac", "This Mac"],
+  ["mac", `This ${WORDS.computer}`],
   ["talk", "Talk"],
   ["kernel", "Kernel"],
   ["threads", "Threads"],

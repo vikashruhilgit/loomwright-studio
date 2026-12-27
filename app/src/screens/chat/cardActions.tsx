@@ -3,15 +3,23 @@
 // invalidates. `cards.tsx` (approval, playbook, trigger cards), `CharterCard.tsx`
 // and `CharterAsk.tsx` all import these, so the cards cannot drift apart.
 import { useState } from "react";
+import { FailureLine } from "../../components/Failure/Failure";
+import type { Failure } from "../../components/Failure/failure-model";
 import type { ResourceName } from "../../store/resources";
 import { inFlightGuard } from "./model";
 
-/** The kernel's refusal, as text; nothing when there is none. */
-export function Refusal({ text }: { readonly text: string }) {
-  return text === "" ? null : (
-    <p className="chat-card-refusal" role="alert">
-      {text}
-    </p>
+/** What a card says under its buttons: "" for nothing, the card's own words, or a failed write with its actual error. */
+export type CardRefusal = string | Failure;
+
+export function Refusal({ refusal }: { readonly refusal: CardRefusal }) {
+  if (refusal === "") return null;
+  const { text, report } = typeof refusal === "string" ? { text: refusal, report: undefined } : refusal;
+  return (
+    <FailureLine report={report}>
+      <p className="chat-card-refusal" role="alert">
+        {text}
+      </p>
+    </FailureLine>
   );
 }
 

@@ -4,6 +4,7 @@
 // `LaneQuestion.held_answer`); these are only its words. Labels and names are untrusted and go through `printable`.
 import type { AnsweredBy, Approval, LaneDelivery } from "../../api/contract";
 import { printable } from "./printable";
+import { WORDS } from "../../platform/words";
 
 /** "You answered", "Your Manager answered", …: who chose the kept answer, as the subject of a sentence. */
 export function whoAnswered(by: AnsweredBy | undefined): string {
@@ -23,7 +24,7 @@ export function whoAnswered(by: AnsweredBy | undefined): string {
 
 /** A kept answer still on its way: who answered, what, and when the lane gets it. */
 export function waitingSentence(lane: string, answer: Pick<LaneDelivery, "label" | "answered_by">): string {
-  return `${whoAnswered(answer.answered_by)}: ${printable(answer.label)}. It reaches lane ${printable(lane)} when Loomwright can start the lane again, usually once the Mac is less busy.`;
+  return `${whoAnswered(answer.answered_by)}: ${printable(answer.label)}. It reaches lane ${printable(lane)} when Loomwright can start the lane again, usually once the ${WORDS.computer} is less busy.`;
 }
 
 /** Where the kept answer of a lane question's card stands, or `undefined` for a card without one. */

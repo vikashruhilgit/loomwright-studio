@@ -48,6 +48,9 @@ import { Avatar } from "../../components/Avatar/Avatar";
 import type { AvatarAgent } from "../../components/Avatar/Avatar";
 import { Badge } from "../../components/Badge/Badge";
 import { Button } from "../../components/Button/Button";
+import { FailureLine } from "../../components/Failure/Failure";
+import type { Failure } from "../../components/Failure/failure-model";
+import { failed } from "../../components/Failure/failure-log";
 import { Icon } from "../../components/icons";
 import { printable } from "../approvals/printable";
 import { lanesLink } from "../loomwright/route";
@@ -166,14 +169,14 @@ export function blockText(block: string): string {
 }
 
 /** What a refused or failed Resume says in the card. */
-export function resumeErrorText(result: ApiResult<unknown>): string {
-  if (result.ok) return "";
-  if ("connection" in result) return "Couldn't reach the kernel; nothing was resumed.";
-  const code = String(result.body.error);
-  if (result.status === 409) return `Couldn't resume: ${blockText(code)}.`;
-  if (result.status === 404) return "Couldn't resume: this run is no longer paused here.";
-  const message = typeof result.body.message === "string" ? `: ${printable(result.body.message)}` : "";
-  return `The kernel refused (${result.status} ${printable(code)})${message}.`;
+export function resumeFailure(result: ApiResult<unknown>): Failure {
+  return failed(result, {
+    action: "Resume a run",
+    request: "POST /automate/paused-runs/:run_id/resume",
+    undone: "nothing was resumed",
+    check: "Look at where the run stands before you try again.",
+    refused: (code, status) => (status === 409 ? `Couldn't resume: ${blockText(code)}.` : status === 404 ? "Couldn't resume: this run is no longer paused here." : undefined),
+  });
 }
 
 /** The blocks that also stop a Retire: the run is live, a launch of it is queued, or a Discard or Retire is acting on its workspace (28c). */
@@ -190,25 +193,26 @@ const RETIRE_WORDS = table<string>({
 });
 
 /** What a refused or failed Retire says in the card. */
-export function retireErrorText(result: ApiResult<unknown>): string {
-  if (result.ok) return "";
-  if ("connection" in result) return "Couldn't reach the kernel; nothing was retired.";
-  const code = String(result.body.error);
-  if (result.status === 409) return `Couldn't retire: ${RETIRE_WORDS[code] ?? blockText(code)}.`;
-  if (result.status === 404) return "Couldn't retire: this run is no longer listed here.";
-  const message = typeof result.body.message === "string" ? `: ${printable(result.body.message)}` : "";
-  return `The kernel refused (${result.status} ${printable(code)})${message}.`;
+export function retireFailure(result: ApiResult<unknown>): Failure {
+  return failed(result, {
+    action: "Retire a run",
+    request: "POST /automate/paused-runs/:run_id/retire",
+    undone: "nothing was retired",
+    check: "Look at where the run stands before you try again.",
+    refused: (code, status) => (status === 409 ? `Couldn't retire: ${RETIRE_WORDS[code] ?? blockText(code)}.` : status === 404 ? "Couldn't retire: this run is no longer listed here." : undefined),
+  });
 }
 
 /** What a refused or failed reply says in the card. */
-export function replyErrorText(result: ApiResult<unknown>): string {
-  if (result.ok) return "";
-  if ("connection" in result) return "Couldn't reach the kernel; the reply was not sent.";
-  const code = String(result.body.error);
-  if (code === "no_run_session") return "Couldn't send: Studio started no session for this run to reply to.";
-  if (result.status === 409) return `Couldn't send: ${blockText(code)}.`;
-  if (result.status === 404) return "Couldn't send: this run is no longer paused here.";
-  return `The kernel refused the reply (${result.status} ${printable(code)}).`;
+export function replyFailure(result: ApiResult<unknown>): Failure {
+  return failed(result, {
+    action: "Reply to a run",
+    request: "POST /automate/paused-runs/:run_id/reply",
+    undone: "the reply was not sent",
+    check: "Look at the run's session before you send it again.",
+    refused: (code, status) =>
+      code === "no_run_session" ? "Couldn't send: Studio started no session for this run to reply to." : status === 409 ? `Couldn't send: ${blockText(code)}.` : status === 404 ? "Couldn't send: this run is no longer paused here." : undefined,
+  });
 }
 
 /**
@@ -398,10 +402,10 @@ export interface ParkedRunCardProps {
  */
 export function ParkedRunCard({ run, agent, offline, onResume, onReply, onRetire, onDiscard, onFocusLost }: ParkedRunCardProps) {
   const [pending, setPending] = useState(false);
-  const [error, setError] = useState<string | undefined>();
+  const [error, setError] = useState<Failure | undefined>();
   const [confirmRetire, setConfirmRetire] = useState(false);
   const [retiring, setRetiring] = useState(false);
-  const [retireError, setRetireError] = useState<string | undefined>();
+  const [retireError, setRetireError] = useState<Failure | undefined>();
   const footRef = useRef<HTMLDivElement>(null);
   const retireRef = useRef<HTMLButtonElement>(null);
   const confirmYesRef = useRef<HTMLButtonElement>(null);
@@ -445,7 +449,7 @@ export function ParkedRunCard({ run, agent, offline, onResume, onReply, onRetire
     setError(undefined);
     const result = await onResume(run);
     setPending(false);
-    if (!result.ok) setError(resumeErrorText(result));
+    if (!result.ok) setError(resumeFailure(result));
   };
 
   const retireOff = offline || retireBlocked(run);
@@ -456,7 +460,7 @@ export function ParkedRunCard({ run, agent, offline, onResume, onReply, onRetire
     const result = await onRetire(run);
     setRetiring(false);
     setConfirmRetire(false);
-    if (!result.ok) setRetireError(retireErrorText(result));
+    if (!result.ok) setRetireError(retireFailure(result));
   };
 
   return (
@@ -560,9 +564,11 @@ export function ParkedRunCard({ run, agent, offline, onResume, onReply, onRetire
               </Button>
             )}
             {error === undefined ? null : (
-              <span className="ticket-foot-note ticket-foot-full" role="status" data-testid="parked-run-error">
-                {error}
-              </span>
+              <FailureLine report={error.report}>
+                <span className="ticket-foot-note ticket-foot-full" role="status" data-testid="parked-run-error">
+                  {error.text}
+                </span>
+              </FailureLine>
             )}
             {onRetire === undefined || !confirmRetire ? null : (
               <>
@@ -578,9 +584,11 @@ export function ParkedRunCard({ run, agent, offline, onResume, onReply, onRetire
               </>
             )}
             {retireError === undefined ? null : (
-              <span className="ticket-foot-note ticket-foot-full" role="status" data-tone="danger" data-testid="parked-run-retire-error">
-                {retireError}
-              </span>
+              <FailureLine report={retireError.report}>
+                <span className="ticket-foot-note ticket-foot-full" role="status" data-tone="danger" data-testid="parked-run-retire-error">
+                  {retireError.text}
+                </span>
+              </FailureLine>
             )}
             {onDiscard === undefined ? null : <DiscardAttempt run={run} calls={onDiscard} off={retireOff || blocked === "discard_running"} />}
           </>
@@ -600,7 +608,7 @@ export function ParkedRunCard({ run, agent, offline, onResume, onReply, onRetire
 export function RunReply({ run, offline, onReply }: { readonly run: PausedRunView; readonly offline: boolean; readonly onReply: (run: PausedRunView, text: string) => Promise<ApiResult<unknown>> }) {
   const [draft, setDraft] = useDraft(`run-reply:${run.run_id}`, "");
   const [sending, setSending] = useState(false);
-  const [replyNote, setReplyNote] = useState<{ readonly tone: "ok" | "attention" | "danger"; readonly text: string } | undefined>();
+  const [replyNote, setReplyNote] = useState<{ readonly tone: "ok" | "attention" | "danger"; readonly text: string; readonly report?: Failure["report"] } | undefined>();
   const replyId = useId();
   const replyable = canReply(run);
   const framing = laneFraming(run);
@@ -617,7 +625,7 @@ export function RunReply({ run, offline, onReply }: { readonly run: PausedRunVie
       setDraft((now) => (now.trim() === text ? "" : now));
       // S9: a laned run's reply reaches its coordinator only; Loomwright can't pass a message on to a lane.
       setReplyNote(laned ? { tone: "attention", text: "Sent to the coordinator. Not delivered to any lane: the coordinator can't pass it on." } : { tone: "ok", text: "Sent. The run carries on from where it stopped." });
-    } else setReplyNote({ tone: "danger", text: replyErrorText(result) });
+    } else setReplyNote({ tone: "danger", ...replyFailure(result) });
   };
   return (
     <>
@@ -662,9 +670,11 @@ export function RunReply({ run, offline, onReply }: { readonly run: PausedRunVie
         </form>
       )}
       {replyNote === undefined ? null : (
-        <span className="ticket-foot-note ticket-foot-full" role="status" data-tone={replyNote.tone} data-testid="parked-run-reply-note">
-          {replyNote.text}
-        </span>
+        <FailureLine report={replyNote.report}>
+          <span className="ticket-foot-note ticket-foot-full" role="status" data-tone={replyNote.tone} data-testid="parked-run-reply-note">
+            {replyNote.text}
+          </span>
+        </FailureLine>
       )}
     </>
   );
@@ -687,14 +697,14 @@ export function unclosedText(run: Pick<UnclosedRunView, "outcome" | "reason" | "
 }
 
 /** What a refused or failed "Try closing again" says in the card. */
-export function closeAgainErrorText(result: ApiResult<unknown>): string {
-  if (result.ok) return "";
-  if ("connection" in result) return "Couldn't reach the kernel; nothing was run.";
-  const code = String(result.body.error);
-  if (result.status === 409) return `Couldn't try again now: ${RETIRE_WORDS[code] ?? blockText(code)}.`;
-  if (result.status === 404) return "Loomwright has closed this run already.";
-  const message = typeof result.body.message === "string" ? `: ${printable(result.body.message)}` : "";
-  return `The kernel refused (${result.status} ${printable(code)})${message}.`;
+export function closeAgainFailure(result: ApiResult<unknown>): Failure {
+  return failed(result, {
+    action: "Close a retired run",
+    request: "POST /automate/paused-runs/:run_id/close",
+    undone: "nothing was run",
+    check: "Look at where the run stands before you try again.",
+    refused: (code, status) => (status === 409 ? `Couldn't try again now: ${RETIRE_WORDS[code] ?? blockText(code)}.` : status === 404 ? "This run isn't listed as unfinished any more." : undefined),
+  });
 }
 
 export interface UnclosedRunCardProps {
@@ -710,7 +720,7 @@ export interface UnclosedRunCardProps {
  */
 export function UnclosedRunCard({ run, offline, onCloseAgain }: UnclosedRunCardProps) {
   const [pending, setPending] = useState(false);
-  const [note, setNote] = useState<string | undefined>();
+  const [note, setNote] = useState<{ readonly text: string; readonly report?: Failure["report"] } | undefined>();
   const title = printable(run.title).trim() === "" ? printable(run.run_id) : printable(run.title);
   const tryAgain = async (): Promise<void> => {
     if (offline || pending) return;
@@ -718,8 +728,8 @@ export function UnclosedRunCard({ run, offline, onCloseAgain }: UnclosedRunCardP
     setNote(undefined);
     const result = await onCloseAgain(run);
     setPending(false);
-    if (!result.ok) setNote(closeAgainErrorText(result));
-    else if (!result.body.loomwright_closed) setNote(typeof result.body.note === "string" && result.body.note !== "" ? printable(result.body.note) : "Loomwright still did not close it.");
+    if (!result.ok) setNote(closeAgainFailure(result));
+    else if (!result.body.loomwright_closed) setNote({ text: typeof result.body.note === "string" && result.body.note !== "" ? printable(result.body.note) : "Loomwright still did not close it." });
   };
   return (
     <li className="ticket-card" data-testid={`unclosed-run-${run.run_id}`}>
@@ -743,9 +753,11 @@ export function UnclosedRunCard({ run, offline, onCloseAgain }: UnclosedRunCardP
       </div>
       <div className="ticket-foot" data-testid="unclosed-run-foot">
         {note === undefined ? null : (
-          <span className="ticket-foot-note" role="status" data-testid="unclosed-run-note">
-            {note}
-          </span>
+          <FailureLine report={note.report}>
+            <span className="ticket-foot-note" role="status" data-testid="unclosed-run-note">
+              {note.text}
+            </span>
+          </FailureLine>
         )}
         <Button variant="primary" size="row" loading={pending} aria-disabled={offline ? true : undefined} data-testid="unclosed-run-close" onClick={() => void tryAgain()}>
           Try closing again

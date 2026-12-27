@@ -46,15 +46,63 @@ export const EMAIL_SEND_STARTED = "email_send_started";
 /** Why a card asks about an email the owner already answered once. */
 export type EmailCardNote = "changed" | "not_reached" | "asked_again";
 
-/** Why nobody knows how a send ended. `answer`: Gmail answered, but not with a yes or a no. `stopped`: Studio did not see the end. */
-export type EmailUnknownWhy = "dropped" | "timeout" | "answer" | "stopped";
+/** Why nobody knows how a send ended. `answer`: Gmail answered, but not with a yes or a no. `stopped`: Studio did not see the end. `internal`: Studio failed after it asked Gmail. */
+export type EmailUnknownWhy = "dropped" | "timeout" | "answer" | "stopped" | "internal";
 
 const UNKNOWN_WORDS: Readonly<Record<EmailUnknownWhy, string>> = Object.freeze({
   dropped: "The connection dropped while sending.",
   timeout: "Gmail took too long to answer.",
   answer: "Gmail's answer didn't say whether it was sent.",
   stopped: "Studio stopped before it saw how the sending ended.",
+  internal: "Something failed inside Studio while it was sending.",
 });
+
+/** Why Studio couldn't get as far as sending: only what is known, and that it isn't when it isn't. */
+function notReachedWords({ case: why, http_status: status }: EmailSendReason): string {
+  switch (why) {
+    case "dropped":
+      return "The connection to Gmail failed.";
+    case "timeout":
+      return "Gmail took too long to answer.";
+    case "sign_in":
+      return status === 403 ? "Google refused access. Studio doesn't know why." : "Google didn't accept Studio's sign-in.";
+    case "sign_in_expired":
+      return "Studio's sign-in at Google had run out.";
+    case "keychain":
+      return "Studio couldn't read its Gmail sign-in from this Mac's Keychain.";
+    case "not_connected":
+      return "Gmail wasn't connected.";
+    case "draft_refused":
+      return "Google refused to open the draft just then.";
+    case "unreadable":
+      return "Studio couldn't read Gmail's answer.";
+    default:
+      return "Something failed inside Studio.";
+  }
+}
+
+/** Why nothing was sent after Gmail was asked to. */
+function refusedWords({ case: why, http_status: status }: EmailSendReason): string {
+  const drafts = "The draft is still in your Drafts folder.";
+  if (why === "question_unknown") return `Nothing was sent: Gmail asked something Studio can't show. ${drafts}`;
+  if (why === "not_called") return "Nothing was sent: the address saved for Gmail is not one Studio will call. Connect Gmail again in Integrations, then ask again.";
+  if (why !== "sign_in") return `Nothing was sent: Gmail refused to send it. ${drafts}`;
+  if (status === 403) return `Nothing was sent: Google refused access. Studio doesn't know why. ${drafts} If it happens again, connect Gmail again in Integrations.`;
+  return "Nothing was sent: Gmail did not accept Studio's sign-in for sending. Connect Gmail again in Integrations, then ask again.";
+}
+
+/** A failed reading of the draft, as a reason. */
+function draftReason(err: unknown): EmailSendReason {
+  if (!(err instanceof EmailServiceError)) return { case: "internal", step: "draft" };
+  const cases: Readonly<Partial<Record<typeof err.code, EmailSendReason["case"]>>> = { unreachable: "dropped", timeout: "timeout", unauthorized: "sign_in", refused_url: "not_called", refused: "draft_refused", not_plain: "draft_refused" };
+  return { case: cases[err.code] ?? "unreadable", step: "draft", ...err.facts };
+}
+
+/** Why there is no usable sign-in (`signInOf`'s refusal, by its code). */
+function signInReason(err: unknown): EmailSendReason {
+  const code = err instanceof Error ? err.message.split(":", 1)[0] : "";
+  return { case: code === "keychain_failed" ? "keychain" : code === "connector_expired" ? "sign_in_expired" : code === "connector_missing" ? "not_connected" : "internal", step: "sign_in" };
+}
 
 /** A card's payload. The email is untrusted text, shown only. */
 export interface EmailCard {
@@ -69,6 +117,10 @@ export interface EmailCard {
   readonly question?: Pick<EmailSendQuestion, "title" | "message" | "allow" | "deny">;
   /** Stage `unknown`; absent on a card filed before it was recorded. */
   readonly unknown_why?: EmailUnknownWhy;
+  /** Note `not_reached`: why, in the kernel's words. */
+  readonly why?: string;
+  /** What is recorded about the failure this card follows. */
+  readonly reason?: EmailSendReason;
 }
 
 interface CardRow {
@@ -180,7 +232,7 @@ export interface EmailSenderDeps {
   readonly warn?: (line: string) => void;
 }
 
-type Opened = { readonly ok: true; readonly mail: EmailService } | { readonly ok: false; readonly gone: boolean };
+type Opened = { readonly ok: true; readonly mail: EmailService } | { readonly ok: false; readonly gone: boolean; readonly reason?: EmailSendReason };
 
 /**
  * Moves each email card one step on. The service is never awaited on the
@@ -241,30 +293,31 @@ export class EmailSender {
   }
 
   #unknown(store: Store, row: CardRow, card: EmailCard, now: Date, reason?: EmailSendReason): void {
-    const { question: _q, note: _n, source: _s, ...rest } = card;
-    const why: EmailUnknownWhy = reason === undefined ? "stopped" : reason.case === "dropped" || reason.case === "timeout" ? reason.case : "answer";
-    settle(store, row, "unknown", `${UNKNOWN_WORDS[why]} Studio can't tell whether it was sent, and doesn't try again by itself.`, now, { next: { ...rest, stage: "unknown", unknown_why: why }, reason });
+    const { question: _q, note: _n, source: _s, why: _w, reason: _r, ...rest } = card;
+    const why: EmailUnknownWhy = reason === undefined ? "stopped" : reason.case === "dropped" || reason.case === "timeout" || reason.case === "internal" ? reason.case : "answer";
+    settle(store, row, "unknown", `${UNKNOWN_WORDS[why]} Studio can't tell whether it was sent, and doesn't try again by itself.`, now, { next: { ...rest, stage: "unknown", unknown_why: why, ...(reason === undefined ? {} : { reason }) }, reason });
   }
 
   /** A step that broke off: before the service was called nothing was sent, after it nobody knows. */
   #failed(store: Store, row: CardRow, card: EmailCard, now: Date): void {
     try {
       if (eventOf(store, EMAIL_SEND_SETTLED, "approval_id", row.id) !== undefined) return;
-      if (eventOf(store, EMAIL_SEND_STARTED, "approval_id", row.id) !== undefined) this.#unknown(store, row, card, now);
-      else this.#again(store, row, card, card.email, "not_reached", now);
+      if (eventOf(store, EMAIL_SEND_STARTED, "approval_id", row.id) !== undefined) this.#unknown(store, row, card, now, { case: "internal" });
+      else this.#again(store, row, card, card.email, "not_reached", now, { case: "internal" });
     } catch {
       // The store is closing: the next start reads the same events and takes the same step.
     }
   }
 
   /** Nothing was sent: a new card with the email as `email`. */
-  #again(store: Store, row: CardRow, card: EmailCard, email: EmailDraft, note: EmailCardNote, now: Date): void {
+  #again(store: Store, row: CardRow, card: EmailCard, email: EmailDraft, note: EmailCardNote, now: Date, reason: EmailSendReason = { case: "internal" }): void {
+    const cause = note === "not_reached" ? { why: notReachedWords(reason), reason } : {};
     const why: Record<EmailCardNote, string> = {
       changed: "Nothing was sent: the draft is not what this card shows any more. A new card shows it as it is now.",
-      not_reached: "Nothing was sent: Studio could not use Gmail just then. A new card asks you again.",
+      not_reached: `Nothing was sent. ${notReachedWords(reason)} A new card asks you again.`,
       asked_again: "You said it wasn't sent. A new card asks you again.",
     };
-    settle(store, row, note, why[note], now, { next: { stage: "send", mailbox: card.mailbox, draft_id: card.draft_id, asked_session: card.asked_session, email, note } });
+    settle(store, row, note, why[note], now, { next: { stage: "send", mailbox: card.mailbox, draft_id: card.draft_id, asked_session: card.asked_session, email, note, ...cause }, reason: note === "not_reached" ? reason : undefined });
   }
 
   #open(store: Store, card: EmailCard, now: Date): Opened {
@@ -273,25 +326,28 @@ export class EmailSender {
     try {
       const { url, accessToken } = signInOf(store, "gmail", () => (this.#reader ??= host().secrets), now);
       return { ok: true, mail: gmailService(url, accessToken, this.#deps.http) };
-    } catch {
-      return { ok: false, gone: false };
+    } catch (err) {
+      return { ok: false, gone: false, reason: signInReason(err) };
     }
   }
 
   async #step(store: Store, row: CardRow, card: EmailCard, now: () => Date): Promise<void> {
     const refused = (text: string, reason?: EmailSendReason): void => settle(store, row, "refused", text, now(), { reason });
     const opened = this.#open(store, card, now());
-    if (!opened.ok) return opened.gone ? refused("Nothing was sent: that mailbox is not connected any more.") : this.#again(store, row, card, card.email, "not_reached", now());
+    if (!opened.ok) return opened.gone ? refused("Nothing was sent: that mailbox is not connected any more.") : this.#again(store, row, card, card.email, "not_reached", now(), opened.reason);
 
     let current: EmailDraft;
     try {
       current = await opened.mail.readDraft(card.draft_id);
     } catch (err) {
-      if (!(err instanceof EmailServiceError) || err.code !== "not_plain") return this.#again(store, row, card, card.email, "not_reached", now());
+      const reason = draftReason(err);
+      if (!(err instanceof EmailServiceError) || err.code !== "not_plain") return this.#again(store, row, card, card.email, "not_reached", now(), reason);
+      // Gmail doesn't say why, so neither does Studio: what is known is that the draft can't be opened and nothing was sent now.
       return refused(
         card.stage === "unknown"
-          ? "The draft is not in your Drafts folder any more, which is what happens when an email is sent. Studio did not send it again."
-          : "Nothing was sent: a file was added to the draft, or it was sent or deleted in Gmail.",
+          ? "Studio did not send it again: Gmail wouldn't open the draft, and didn't say why. That also happens once an email is sent, so look in your Sent folder."
+          : "Nothing was sent: Gmail wouldn't open the draft, and didn't say why. That happens when a file was added to it, or when it was sent or deleted in Gmail.",
+        reason,
       );
     }
     const why = unsendable(current);
@@ -311,13 +367,12 @@ export class EmailSender {
         return settle(store, row, "sent", "Gmail confirmed it. It is in your Sent folder.", now(), { url: result.url });
       case "asks": {
         const { state, ...question } = result.question;
-        const { note: _note, source: _source, ...rest } = card;
+        const { note: _note, source: _source, why: _why, reason: _reason, ...rest } = card;
         return settle(store, row, "service_asks", "Nothing was sent yet: Gmail wants your answer too, on a card of its own.", now(), { next: { ...rest, stage: "service", question }, service_state: state });
       }
       case "refused":
-        return refused("Nothing was sent: Gmail refused to send it. The draft is still in your Drafts folder.", result.reason);
       case "unauthorized":
-        return refused("Nothing was sent: Gmail did not accept Studio's sign-in for sending. Connect Gmail again in Integrations, then ask again.", result.reason);
+        return refused(refusedWords(result.reason), result.reason);
       case "unknown":
         return this.#unknown(store, row, card, now(), result.reason);
     }

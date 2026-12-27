@@ -15,6 +15,7 @@ import { readLaneDefault, replyProblem, setLaneDefault, usePolledRead } from "./
 import { Note, OldRead, ROW_READING, ROW_UNREAD, SettingRow, Unread } from "./parts";
 import { repoLine } from "./WaveSetting";
 import { useOwnerDraft } from "./ProjectSettings";
+import { WORDS } from "../../platform/words";
 
 /** Loomwright's bounds for a set default; 0 is "not set". */
 export const LANE_DEFAULT_MIN = 2;
@@ -32,7 +33,7 @@ const WHEN = "It counts from the next run.";
 export function laneDefaultHelp(n: number, wave: WaveModeView | undefined): string {
   if (wave?.state === "available" && wave.value === "on") return "Off, because lanes share one PR. Choose one PR for each lane to use this.";
   if (n === 0) return "A run works on one item at a time, unless you choose more when you start it.";
-  return `A new run works on up to ${n} items side by side. Your limit on lanes for this Mac still applies.`;
+  return `A new run works on up to ${n} items side by side. Your limit on lanes for this ${WORDS.computer} still applies.`;
 }
 
 /** Where the stored value came from. */

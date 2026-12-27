@@ -110,6 +110,7 @@ export type RouteOrigin =
   | "d217"
   | "d222"
   | "d225"
+  | "d240"
   | "d235"
   | "d227"
   | "d195"
@@ -390,6 +391,7 @@ export const CONTRACT_ROUTES = Object.freeze([
   { method: "POST", path: "/health/disk/measure", origin: "d133" },
   { method: "POST", path: "/health/disk/clean", origin: "d133" },
   { method: "POST", path: "/app/heartbeat", origin: "d112" },
+  { method: "POST", path: "/app/failures", origin: "d240" },
   { method: "GET", path: "/power", origin: "d222" },
   { method: "PUT", path: "/power/alerts", origin: "d222" },
   { method: "PUT", path: "/power/keep-awake", origin: "d222" },
@@ -766,6 +768,18 @@ export interface EmailSendView {
   readonly next?: number;
   /** The sent email's page in Gmail. */
   readonly url?: string;
+  /** Why it wasn't confirmed: a case, codes and field names, never a word of Gmail's (`EmailSendReason` in `kernel/src/integrations/email/gmail.ts`). */
+  readonly reason?: EmailFailureReason;
+}
+
+export interface EmailFailureReason {
+  readonly case: string;
+  /** The step it failed at; the sending when absent. */
+  readonly step?: "sign_in" | "draft";
+  readonly http_status?: number;
+  readonly rpc_code?: number;
+  readonly service_code?: number;
+  readonly fields?: readonly string[];
 }
 
 export interface Approval {
@@ -2943,6 +2957,7 @@ export interface ContractRouteMap {
   "PUT /power/alerts": Route<NoQuery, PowerAlertsBody, PowerAlertsResponse>;
   "PUT /power/keep-awake": Route<NoQuery, KeepAwakeBody, KeepAwakeResponse>;
   "POST /app/heartbeat": Route<NoQuery, AppHeartbeatBody, AppHeartbeatResponse>;
+  "POST /app/failures": Route<NoQuery, AppFailureBody, AppHeartbeatResponse>;
   "GET /standing-answers": Route<StandingAnswersQuery, undefined, StandingAnswersResponse>;
   "POST /standing-answers/:id/revoke": Route<NoQuery, undefined, StandingAnswerResponse>;
   "GET /approvals/:id/standing-answer": Route<NoQuery, undefined, CardStandingResponse>;
@@ -5243,7 +5258,12 @@ export interface ApiRequest {
 export type FeedRelayFrame = FeedServerFrame | { readonly type: "closed"; readonly code: number; readonly reason: string };
 
 /** `window.api`: the ONE key the preload exposes. Every call crosses to the main process; the token never crosses back. */
+/** The computer Studio's window runs on. */
+export type StudioPlatform = "mac" | "windows";
+
 export interface StudioBridge {
+  /** The computer's name, for its words and keys (`src/platform/`). Optional: a bridge without it reads as the Mac. */
+  readonly platform?: StudioPlatform;
   /** Where the kernel is (re-checked on every call). */
   connection(): Promise<KernelConnectionState>;
   /** One API call, made by the main process with the bearer token. */
@@ -6254,6 +6274,23 @@ export interface AppHeartbeatBody {
 
 export interface AppHeartbeatResponse {
   readonly ok: true;
+}
+
+/**
+ * D240: `POST /app/failures`, one failure the owner was shown, kept as an `app_failure` event (`kernel/src/console/app-failures.ts`).
+ * Closed shapes only: a body with anything else is a 400 `bad_request`. 403 to a kernel session and the CLI.
+ */
+export interface AppFailureBody {
+  /** Studio's own words for the step ("Approve a card"): letters and spaces. */
+  readonly action: string;
+  /** `no`: nothing was done. `unknown`: the kernel may have done it. */
+  readonly happened: "no" | "unknown";
+  readonly code: string;
+  /** When it failed: the record may be written later. */
+  readonly at: IsoTime;
+  /** The route's declared pattern, never a filled one. */
+  readonly request?: string;
+  readonly status?: number;
 }
 
 // ---- D120: the owner's standing answers, and the run's tier figure --------------------------------------------

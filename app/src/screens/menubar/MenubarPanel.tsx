@@ -33,6 +33,7 @@ import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "re
 import type { NotificationRow, StatusBody, StudioBridge } from "../../api/contract";
 import { CountPill } from "../../components/Badge/Badge";
 import { Button } from "../../components/Button/Button";
+import { FailureLine } from "../../components/Failure/Failure";
 import { List } from "../../components/List/List";
 import type { ListDataItem } from "../../components/List/List";
 import { StatusDot } from "../../components/StatusDot/StatusDot";
@@ -452,9 +453,11 @@ function Panel({ api, actions, queue }: { readonly api: StudioBridge; readonly a
           </Button>
         </div>
         {snapshot.lastFailure === undefined ? null : (
-          <p className="menubar-failure" role="alert" data-testid="menubar-failure">
-            {snapshot.lastFailure.text}
-          </p>
+          <FailureLine report={snapshot.lastFailure.report}>
+            <p className="menubar-failure" role="alert" data-testid="menubar-failure">
+              {snapshot.lastFailure.text}
+            </p>
+          </FailureLine>
         )}
         <hr className="menubar-rule" />
         <Recent api={api} queue={queue} />

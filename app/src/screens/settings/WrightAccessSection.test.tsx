@@ -59,11 +59,11 @@ describe("WrightAccessSection", () => {
     expect((await screen.findByTestId(IDS.note)).textContent).toBe("Wright has asked for this: the card is in Approvals.");
   });
 
-  it("a refused write says nothing was changed and leaves the switch where the kernel had it", async () => {
+  it("a write that fails inside the kernel never claims nothing was changed, and leaves the switch where the kernel had it", async () => {
     const fake = mount(answer(state()));
     fake.route("PUT /wright/access", () => ({ ok: false, status: 503, error: { error: "store_busy" } }) as unknown as ApiResult<unknown>);
     fireEvent.click(await screen.findByTestId(IDS.toggle));
-    expect((await screen.findByTestId(IDS.error)).textContent).toMatch(/^Nothing was changed: /);
+    expect((await screen.findByTestId(IDS.error)).textContent).toBe("Something failed inside the kernel, so Studio can't tell if that worked. Leave this page and come back to see the switch as it is.");
     expect(screen.getByTestId(IDS.toggle).getAttribute("aria-checked")).toBe("false");
   });
 

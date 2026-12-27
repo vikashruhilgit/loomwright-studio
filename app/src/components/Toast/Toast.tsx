@@ -48,6 +48,8 @@ import {
   type ReactNode,
 } from "react";
 import { StatusDot, type StatusDotProps } from "../StatusDot/StatusDot";
+import { FailureInfo } from "../Failure/Failure";
+import type { FailureReport } from "../Failure/failure-model";
 import "./Toast.css";
 
 export const MAX_VISIBLE_TOASTS = 3;
@@ -67,6 +69,8 @@ export interface ToastProps {
   readonly body?: string;
   /** At most one action, in accent. */
   readonly action?: ToastAction;
+  /** A failed action's actual error, behind the info icon (D240). */
+  readonly report?: FailureReport;
   readonly onDismiss: () => void;
   readonly dismissLabel?: string;
   /** Auto-dismiss delay in ms; `null` turns auto-dismiss off. */
@@ -155,6 +159,7 @@ function ToastView({
   title,
   body,
   action,
+  report,
   onDismiss,
   dismissLabel = "Dismiss",
   duration = TOAST_DURATION_MS,
@@ -293,6 +298,7 @@ function ToastView({
           {action.label}
         </button>
       ) : null}
+      {report === undefined ? null : <FailureInfo report={report} />}
       <button type="button" className="toast-dismiss" aria-label={dismissLabel} onClick={leave}>
         <span aria-hidden="true">×</span>
       </button>

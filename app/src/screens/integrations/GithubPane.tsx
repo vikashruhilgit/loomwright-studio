@@ -32,6 +32,7 @@ import { CheckGlyph, ChevronGlyph, ExternalLink, ServiceTile, WarnGlyph } from "
 import { RepoRules, UnreachedRepos } from "./RepoPolicyCard";
 import { SavedToast } from "./saves";
 import "./integrations.css";
+import { WORDS } from "../../platform/words";
 
 export interface RepoList {
   readonly repos: readonly string[];
@@ -300,7 +301,7 @@ function Details({ api, view, row, app, revoked, offline, now, onInstallOpened, 
         ) : null}
         <dt>Sign-in</dt>
         <dd data-testid={app ? IDS.appKey : undefined}>
-          Kept in this Mac&apos;s Keychain{app ? "" : " as "}
+          Kept in this {WORDS.computer}&apos;s {WORDS.keyStore}{app ? "" : " as "}
           {app ? null : <span className="integrations-mono">loomwright-studio-github</span>} and never shown.
           {/* No date for an App: the kernel mints a token when it needs one, so any date shown here would soon be past. */}
           {app && !revoked ? <span data-testid={IDS.appAccess}> Renews by itself.</span> : null}

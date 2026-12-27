@@ -9,6 +9,9 @@
 import { useState } from "react";
 import type { AbandonResponse, ApiResult, StudioBridge } from "../../api/contract";
 import { Button } from "../../components/Button/Button";
+import { FailureLine } from "../../components/Failure/Failure";
+import type { Failure } from "../../components/Failure/failure-model";
+import { failed } from "../../components/Failure/failure-log";
 import { printable } from "../approvals/printable";
 
 const NO_ANSWER = { ok: false, status: 0, connection: { state: "unreachable", reason: "connection_failed" } } as const;
@@ -28,13 +31,15 @@ const REFUSALS: Readonly<Record<string, string>> = {
   not_found: "the kernel has no such session.",
 };
 
-/** The words for a refused Dismiss: the kernel's code in words (an unknown one by its own word, escaped), or that it did not answer. */
-export function dismissErrorText(result: ApiResult<unknown>): string {
-  if (result.ok) return "";
-  if (!("body" in result)) return "The kernel did not answer. Nothing changed; try again.";
-  const code = typeof result.body.error === "string" ? result.body.error : "";
-  const words = Object.hasOwn(REFUSALS, code) ? REFUSALS[code] : code === "" ? "the kernel refused it." : `the kernel refused it (${printable(code)}).`;
-  return `Not dismissed: ${words}`;
+/** A refused or unanswered Dismiss, as the owner is told it. */
+export function dismissFailure(result: ApiResult<unknown>): Failure {
+  return failed(result, {
+    action: "Dismiss a session",
+    request: "POST /sessions/:id/abandon",
+    undone: "nothing was dismissed",
+    check: "Look at the board before you try again.",
+    refused: (code) => `Not dismissed: ${Object.hasOwn(REFUSALS, code) ? REFUSALS[code] : "the kernel refused it."}`,
+  });
 }
 
 export interface DismissSessionProps {
@@ -47,7 +52,7 @@ export interface DismissSessionProps {
 export function DismissSession({ id, offline, onDismiss }: DismissSessionProps) {
   const [asking, setAsking] = useState(false);
   const [sending, setSending] = useState(false);
-  const [error, setError] = useState<string | undefined>();
+  const [error, setError] = useState<Failure | undefined>();
   const dismiss = async (): Promise<void> => {
     if (offline || sending) return;
     setSending(true);
@@ -58,7 +63,7 @@ export function DismissSession({ id, offline, onDismiss }: DismissSessionProps) 
       setAsking(false);
       return;
     }
-    setError(dismissErrorText(result));
+    setError(dismissFailure(result));
   };
   return (
     <div className="tasks-card-dismiss" data-testid={`session-dismiss-${id}`}>
@@ -89,9 +94,11 @@ export function DismissSession({ id, offline, onDismiss }: DismissSessionProps) 
         </Button>
       )}
       {error === undefined ? null : (
-        <span className="tasks-card-dismiss-note" role="status" data-tone="danger" data-testid="session-dismiss-error">
-          {error}
-        </span>
+        <FailureLine report={error.report}>
+          <span className="tasks-card-dismiss-note" role="status" data-tone="danger" data-testid="session-dismiss-error">
+            {error.text}
+          </span>
+        </FailureLine>
       )}
     </div>
   );

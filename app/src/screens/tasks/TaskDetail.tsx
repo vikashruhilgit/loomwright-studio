@@ -19,6 +19,7 @@ import { Avatar } from "../../components/Avatar/Avatar";
 import type { AvatarAgent, AvatarState } from "../../components/Avatar/Avatar";
 import { Badge } from "../../components/Badge/Badge";
 import { Button } from "../../components/Button/Button";
+import { FailureLine } from "../../components/Failure/Failure";
 import { StreamingLog } from "../../components/StreamingLog/StreamingLog";
 import { Crumb } from "../../shell/Crumb";
 import { printable } from "../approvals/printable";
@@ -176,9 +177,11 @@ export function TaskDetail({ item, card, now, offline, avatar, avatarState, appr
         </p>
       )}
       {card.notice === undefined ? null : (
-        <p className="tasks-note" role="status" data-testid="task-notice">
-          {card.notice}
-        </p>
+        <FailureLine report={card.notice.report}>
+          <p className="tasks-note" role="status" data-testid="task-notice">
+            {card.notice.text}
+          </p>
+        </FailureLine>
       )}
 
       <div className="tasks-split">
