@@ -219,6 +219,7 @@ describe("the console contribution", () => {
       ...REQUIREMENTS_ROUTES.map((r) => `${r.method} ${r.path}`),
       "GET /power",
       "PUT /power/alerts",
+      "PUT /power/keep-awake",
     ]);
     expect(merged.subcommands.filter((s) => consoleContribution.subcommands?.includes(s)).map((s) => s.name)).toEqual(["sessions", "pause", "unpause", "away", "usage-window"]);
     expect(merged.dueWork.filter((d) => d.owner === "console")).toEqual([

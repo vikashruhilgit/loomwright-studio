@@ -72,12 +72,14 @@ export function pidAlive(pid: number): boolean {
 const isPid = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value > 1;
 
 /** A fresh watch: its route, its due work, and its state (in memory: a kernel restart re-arms on the next beat). */
-export function createAppWatch(deps: AppWatchDeps = {}): { readonly routes: readonly ContributedRoute[]; readonly pass: DueWorkFn } {
+export function createAppWatch(deps: AppWatchDeps = {}): { readonly routes: readonly ContributedRoute[]; readonly pass: DueWorkFn; readonly lastPid: () => number | undefined } {
   const monotonic = deps.monotonic ?? (() => performance.now());
   const isAlive = deps.isAlive ?? pidAlive;
   const hangAfterMs = deps.hangAfterMs ?? APP_HANG_AFTER_MS;
   /** The latest beat: armed. */
   let beat: { readonly pid: number; at: number; window: number } | undefined;
+  /** Who beat last, kept after it closed: D222's keep awake ends with the app. */
+  let lastPid: number | undefined;
   /** The current episode, when the app is silent past the window. */
   let hungSince: number | undefined;
   let lastTick: number | undefined;
@@ -100,6 +102,7 @@ export function createAppWatch(deps: AppWatchDeps = {}): { readonly routes: read
       appendEvent(req.store, APP_RESPONSIVE_EVENT, NO_REF, { pid: beat.pid, silent_s: silentSeconds(t) }, req.now().toISOString());
     }
     hungSince = undefined;
+    lastPid = body.pid;
     beat = body.closing === true ? undefined : { pid: body.pid, at: t, window: hangAfterMs };
     return { status: 200, body: { ok: true } };
   };
@@ -154,10 +157,13 @@ export function createAppWatch(deps: AppWatchDeps = {}): { readonly routes: read
     });
   };
 
-  return { routes: Object.freeze([{ method: "POST", path: APP_HEARTBEAT_PATH, handler: heartbeat }]), pass };
+  return { routes: Object.freeze([{ method: "POST", path: APP_HEARTBEAT_PATH, handler: heartbeat }]), pass, lastPid: () => lastPid };
 }
 
 const SHIPPED = createAppWatch();
+
+/** The pid of the Studio app that beat last in this kernel's life. */
+export const lastAppPid = SHIPPED.lastPid;
 
 /** The shipped part: one watch for the kernel's lifetime. */
 export const appWatchPart: ConsolePart = Object.freeze({

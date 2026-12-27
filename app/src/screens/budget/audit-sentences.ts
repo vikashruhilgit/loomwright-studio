@@ -1255,13 +1255,16 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
       ? `The computer slept${min}; on waking the kernel re-checked every live run.`
       : `The kernel's clock stalled${min} with no sleep the computer reports; it then re-checked every live run.`;
   },
-  // D222 (`kernel/src/health/power-watch.ts`): the charger was out while a run worked, `{percent, runs}`; that ended,
-  // `{stretch, why: "plugged_in" | "run_ended"}`; the owner was alerted, `{alert, percent, asleep_ms}`; the owner's setting.
+  // D222 (`kernel/src/health/power-watch.ts`): the charger was out while a run worked or keep awake was on,
+  // `{percent, runs, keep_awake}`; that ended, `{stretch, why: "plugged_in" | "run_ended" | "keep_awake_ended"}`; the owner was alerted, `{alert, percent, asleep_ms}`; the owner's setting.
   power_stretch_started: (p) => {
-    const n = fields(p).percent;
-    return `The Mac was unplugged while a run was working${typeof n === "number" ? `, with the battery at ${n}%` : ""}.`;
+    const { percent: n, runs } = fields(p);
+    return `The Mac was unplugged while ${Array.isArray(runs) && runs.length === 0 ? "keep awake was on" : "a run was working"}${typeof n === "number" ? `, with the battery at ${n}%` : ""}.`;
   },
-  power_stretch_ended: (p) => (fields(p).why === "plugged_in" ? "The Mac was plugged in again for 10 minutes." : "The run that worked on battery ended."),
+  power_stretch_ended: (p) => {
+    const why = fields(p).why;
+    return why === "plugged_in" ? "The Mac was plugged in again for 10 minutes." : why === "keep_awake_ended" ? "Keep awake ended while the Mac was on battery." : "The run that worked on battery ended.";
+  },
   power_alert: (p) => {
     const f = fields(p);
     if (f.alert === "slept") return "You were told that the Mac's sleep slowed a run.";
@@ -1272,6 +1275,22 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     if (typeof f.low_percent !== "number") return "You set the battery alerts back to their default.";
     return f.alerts === "off" ? "You turned the battery alerts off." : `You set the battery alerts to come at ${f.low_percent}%${f.alerts === "all" ? ", and when the Mac is unplugged" : " only"}.`;
   },
+  // D222 (`kernel/src/health/keep-awake.ts`): the owner's change, `{choice}`, `{on_battery}` or `{offer: "declined"}`; a
+  // choice that ended by itself, `{choice, why, back_to}`; and macOS's request made and dropped, `{choice, state}`.
+  keep_awake_set: (p) => {
+    const f = fields(p);
+    if (f.offer === "declined") return "You said no to keeping the Mac awake for a run.";
+    if (typeof f.on_battery === "string") return f.on_battery === "low" ? "You set keep awake to keep going on battery until it is low." : "You set keep awake to pause on battery.";
+    if (f.choice === "off") return "You turned keep awake off.";
+    return `You set the Mac to stay awake ${f.choice === "run" ? "while a run is working" : f.choice === "hour" ? "for 1 hour" : "until you turn it off"}.`;
+  },
+  keep_awake_ended: (p) => {
+    const f = fields(p);
+    const why = { hour_over: "the hour was over", low_battery: "the battery was low", app_gone: "Studio was closed", kill_switch: "you stopped everything" }[String(f.why)];
+    return `Keep awake ended${why === undefined ? "" : `: ${why}`}.${f.back_to === "run" ? " It is back to while a run is working." : ""}`;
+  },
+  keep_awake_held: () => "Studio started to keep the Mac awake.",
+  keep_awake_released: () => "Studio stopped keeping the Mac awake.",
   run_stall_started: (p) => `Run${withText(reader(p)("parent_run_id"), " ")} went still: no lane working, nothing starting or running for it, and no card pending.`,
   run_stall_ended: (p) => {
     const g = reader(p);

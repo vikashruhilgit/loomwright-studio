@@ -21,8 +21,8 @@
 // `GET /health/storage`, `POST /health/hold`, and its one due work, which
 // settles approved kill cards) and app-watch (D112's `POST /app/heartbeat`
 // and its one due work, which notices an app that stopped answering) and
-// power (D222's `GET /power`, `PUT /power/alerts` and its one due work, the
-// warnings to plug in the Mac),
+// power (D222's `GET /power`, `PUT /power/alerts`, `PUT /power/keep-awake` and
+// its two due works, the warnings to plug in the Mac and keep awake),
 // so the contribution is its name, those routes, those subcommands and those
 // due works: no tools or handlers (the app's live feed
 // socket is

@@ -727,6 +727,14 @@ describe("D161's usage-check sentences", () => {
   });
 });
 
+it("D222: says what the owner chose for keep awake, and why it ended", () => {
+  const say = (kind: string, payload: unknown): string | undefined => AUDIT_SENTENCES[kind]?.(payload as never, undefined as never);
+  expect(say("keep_awake_set", { choice: "hour" })).toBe("You set the Mac to stay awake for 1 hour.");
+  expect(say("keep_awake_set", { on_battery: "low" })).toBe("You set keep awake to keep going on battery until it is low.");
+  expect(say("keep_awake_ended", { choice: "until", why: "app_gone", back_to: "run" })).toBe("Keep awake ended: Studio was closed. It is back to while a run is working.");
+  expect(say("power_stretch_started", { percent: 35, runs: [], keep_awake: true })).toBe("The Mac was unplugged while keep awake was on, with the battery at 35%.");
+});
+
 describe("D197's effort sentence", () => {
   const at = (payload: unknown): string => auditSentence("session_effort", payload, refs({ sessionId: 7 }));
 
