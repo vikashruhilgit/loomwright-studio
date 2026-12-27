@@ -18,6 +18,7 @@ import { host } from "../host/current.js";
 import { SYSTEM_WAKE_EVENT, asleepMsBetween } from "../loop/system-wake.js";
 import type { SystemWake } from "../loop/system-wake.js";
 import type { PowerReading } from "./power.js";
+import { words } from "../host/words.js";
 
 /** `kIOPMSystemCapabilityGraphics` (`IOPM.h`): set on a Mac that is fully awake, clear in a background wake. */
 export const GRAPHICS_BIT = 2;
@@ -122,26 +123,27 @@ function recentSleep(store: Store, now: Date): string | undefined {
 
 /** The one line every Manager wake carries: the Mac's real state, in the kernel's words. Reads only. */
 export function macStateLine(store: Store, now: Date, readers: MacReaders = HOST_READERS): string {
+  const pc = words().computer;
   const power = readers.power();
   const { wake, upMs } = macWake(store, now, power, readers);
   const awake = wake === "awake";
   const state = {
-    awake: "This Mac is fully awake.",
-    background: "This Mac is in a background wake. It is not fully awake, and it can go back to sleep at any moment.",
+    awake: `This ${pc} is fully awake.`,
+    background: `This ${pc} is in a background wake. It is not fully awake, and it can go back to sleep at any moment.`,
     unconfirmed:
       upMs === undefined
-        ? "Studio could not confirm that this Mac is fully awake: it could not read when the Mac last slept."
-        : `This Mac woke ${Math.round(upMs / 1000)} s ago. This may be only a short wake, and it can go back to sleep at any moment.`,
-    unknown: "Studio could not read whether this Mac is fully awake.",
+        ? `Studio could not confirm that this ${pc} is fully awake: it could not read when the ${pc} last slept.`
+        : `This ${pc} woke ${Math.round(upMs / 1000)} s ago. This may be only a short wake, and it can go back to sleep at any moment.`,
+    unknown: `Studio could not read whether this ${pc} is fully awake.`,
   }[wake];
   const slept = recentSleep(store, now);
   return [
-    `The Mac, read by the kernel as you were started (${now.toISOString()}):`,
+    `The ${pc}, read by the kernel as you were started (${now.toISOString()}):`,
     state,
     power === undefined ? undefined : lidAndPower(power),
     slept,
     awake ? undefined : "That you are running does not mean it is awake: never say that it is.",
-    awake && slept === undefined ? undefined : "Only the owner can keep it awake. Never stop, restart or drop a lane for being slow while the Mac slept.",
+    awake && slept === undefined ? undefined : `Only the owner can keep it awake. Never stop, restart or drop a lane for being slow while the ${pc} slept.`,
   ]
     .filter((s) => s !== undefined)
     .join(" ");

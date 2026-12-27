@@ -9,6 +9,7 @@ import { rejectionHealth } from "./rejection.js";
 import { isWholeToken } from "./token-shape.js";
 import { AuthProviderError } from "./types.js";
 import type { AuthHealth, AuthProvider, AuthProviderDeps, BaseEnv, ChildEnv } from "./types.js";
+import { words } from "../host/words.js";
 
 export const SUBSCRIPTION_TOKEN_PROVIDER_ID = "subscription-token";
 
@@ -58,14 +59,14 @@ export function createSubscriptionTokenProvider(deps: AuthProviderDeps = {}): Au
       throw new AuthProviderError(
         "missing",
         id,
-        `auth provider "${id}": Keychain item "${SUBSCRIPTION_KEYCHAIN_SERVICE}" not found`,
+        `auth provider "${id}": ${words().keyStore} item "${SUBSCRIPTION_KEYCHAIN_SERVICE}" not found`,
       );
     }
     if (!isWholeToken(value)) {
       throw new AuthProviderError(
         "invalid_shape",
         id,
-        `auth provider "${id}": Keychain item "${SUBSCRIPTION_KEYCHAIN_SERVICE}" does not hold a whole token`,
+        `auth provider "${id}": ${words().keyStore} item "${SUBSCRIPTION_KEYCHAIN_SERVICE}" does not hold a whole token`,
       );
     }
     return value;

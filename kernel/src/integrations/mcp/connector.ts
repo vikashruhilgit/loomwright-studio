@@ -76,6 +76,7 @@ import type { McpDropCounts } from "./tools.js";
 import { SLACK_CALLBACK_PORT, SLACK_MCP_URL, SLACK_SCOPE, slackBuildClientId } from "./slack.js";
 import { MCP_TRACKERS, MCP_TRACKER_CAPABILITIES, trackerCapabilities } from "./trackers.js";
 import type { McpCapabilityView } from "./trackers.js";
+import { words } from "../../host/words.js";
 
 /** How long before the access token expires the connector renews it: the safety kernel's, fixed. */
 export const MCP_REFRESH_AHEAD_MS = 5 * 60 * 1000;
@@ -328,10 +329,14 @@ const MESSAGES: Readonly<Record<McpErrorCode, string>> = Object.freeze({
   account_not_expected: "that is a different account from the one typed into Studio, so nothing was connected",
   permission_missing: "a permission Studio asked for was left out, so nothing was connected",
   tools_list_failed: "Studio signed in but could not read the service's tool list",
-  credential_failed: "the sign-in could not be stored in the Keychain",
+  get credential_failed() {
+    return `the sign-in could not be stored in the ${words().keyStore}`;
+  },
   connect_failed: "the connect could not finish",
   no_connector: "this connector has no row: it was never connected",
-  keychain_failed: "the connector's Keychain item could not be changed; nothing else changed",
+  get keychain_failed() {
+    return `the connector's ${words().keyStore} item could not be changed; nothing else changed`;
+  },
   connector_failed: "the connector could not finish; nothing was kept",
   client_unavailable: "this build of Studio carries no app for this service, so it cannot connect",
   client_required: "this service needs a client ID and secret made at the service; Studio has none yet",

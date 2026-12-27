@@ -64,6 +64,7 @@ import {
   isCredentialInUse,
   statusEvent,
 } from "./connector.js";
+import { words } from "../../host/words.js";
 
 /** What the port reads, writes and calls. Every default resolves only when a call needs it, so building the shipped port touches nothing. */
 export interface GitHubAppPortDeps {
@@ -90,17 +91,25 @@ const MAX_SLUG_LENGTH = 100;
 const MESSAGES = {
   bad_conversion: "GitHub's conversion did not give a usable App id and slug; nothing was stored",
   bad_key: "the App's private key is not a PEM (-----BEGIN ...); nothing was stored",
-  store_keychain: "the Keychain could not hold the GitHub App's credentials; they were removed",
+  get store_keychain() {
+    return `the ${words().keyStore} could not hold the GitHub App's credentials; they were removed`;
+  },
   bad_installation: "the installation id is not a positive whole number",
   no_app: "no GitHub App is stored: create the App first",
-  install_keychain: "the Keychain could not hold the installation id; it was removed",
+  get install_keychain() {
+    return `the ${words().keyStore} could not hold the installation id; it was removed`;
+  },
   mint_credentials: "the stored GitHub App credentials are missing or unreadable, so no installation token could be minted",
   mint_rejected: "GitHub did not accept the App's key, or does not know this installation, so no installation token could be minted",
   mint_unreachable: "GitHub could not be reached, or answered something unreadable, so no installation token could be minted",
   no_permissions: "GitHub reported no permissions for the installation token, so Studio cannot tell which ones the App holds",
   reach_failed: "GitHub did not list the installation's repositories",
-  pat_kept: "the token connection could not be replaced: its Keychain item is still there, so the token stays in use",
-  remove_keychain: "the GitHub App's Keychain items could not all be deleted",
+  get pat_kept() {
+    return `the token connection could not be replaced: its ${words().keyStore} item is still there, so the token stays in use`;
+  },
+  get remove_keychain() {
+    return `the GitHub App's ${words().keyStore} items could not all be deleted`;
+  },
   failed_store: "the GitHub App could not be stored",
   failed_install: "the GitHub App's installation could not be recorded",
   failed_remove: "the GitHub App could not be removed",

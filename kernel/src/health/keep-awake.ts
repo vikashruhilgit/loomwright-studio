@@ -19,6 +19,7 @@ import type { Store } from "../store/store.js";
 import { writeFileAtomic } from "../tools/handoff.js";
 import { host } from "../host/current.js";
 import { readPowerAlerts } from "./power-alerts.js";
+import { words } from "../host/words.js";
 
 export const KEEP_AWAKE_FILE = join("config", "keep-awake.json");
 export const KEEP_AWAKE_PATH = "/power/keep-awake";
@@ -262,7 +263,7 @@ export function createKeepAwake(deps: KeepAwakeDeps): KeepAwake {
     if ("choice" in body && isTimed(body.choice)) {
       if (isKillSwitchEngaged(store)) return { ok: false, error: "kill_switch", message: "Everything is stopped. Turn the stop off first." };
       const percent = deps.facts().battery_percent;
-      if (atLowMark(store)) return { ok: false, error: "battery_low", message: `The battery is ${percent === null ? "low" : `at ${percent}%`}. Plug in the Mac first.` };
+      if (atLowMark(store)) return { ok: false, error: "battery_low", message: `The battery is ${percent === null ? "low" : `at ${percent}%`}. Plug in the ${words().computer} first.` };
     }
     const answered = [...new Set([...s.answered, ...deps.facts().working])].slice(-ANSWERED_KEPT);
     if ("on_battery" in body) save(store, { ...s, on_battery: body.on_battery });

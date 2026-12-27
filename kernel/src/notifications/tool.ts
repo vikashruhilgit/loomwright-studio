@@ -6,6 +6,7 @@ import { z } from "zod";
 import { defineTool } from "../features/contribution.js";
 import { runStep } from "../loop/steps.js";
 import { MAX_NOTIFICATION_BODY, MAX_NOTIFICATION_TITLE, recordNotification } from "./record.js";
+import { words } from "../host/words.js";
 
 /** What `kernel_notify` returns (the same value on a repeat with the same key). */
 export interface KernelNotifyResult {
@@ -41,10 +42,13 @@ export function ownerCommandIn(text: string): string | undefined {
 export const notifyTool = defineTool({
   name: "kernel_notify",
   job: "notify_owner",
-  description:
-    "Send the owner a notification: a native macOS notification plus an entry in studio notifications. Plain text, shown as given. " +
-    "Repeating a call with the same idempotency_key in this session returns the first result, even if other arguments differ. " +
-      "Never give the owner a command to run (a slash command, a script, a CLI): a notification that names one is refused. Point to Studio's controls instead.",
+  get description() {
+    return (
+      `Send the owner a notification: a native ${words().system} notification plus an entry in studio notifications. Plain text, shown as given. ` +
+        "Repeating a call with the same idempotency_key in this session returns the first result, even if other arguments differ. " +
+        "Never give the owner a command to run (a slash command, a script, a CLI): a notification that names one is refused. Point to Studio's controls instead."
+    );
+  },
   shape: {
     title: z.string().min(1).max(MAX_NOTIFICATION_TITLE).refine(noNul, NO_NUL),
     body: z.string().max(MAX_NOTIFICATION_BODY).refine(noNul, NO_NUL),

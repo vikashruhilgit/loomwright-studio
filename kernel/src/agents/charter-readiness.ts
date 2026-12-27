@@ -49,7 +49,7 @@ import { jobNeedsGaps, resolveJobNeeds } from "../features/job-needs.js";
 import type { NeedsGap } from "../features/job-needs.js";
 import type { ConnectorKind } from "../integrations/types.js";
 import type { TrackerKind } from "../integrations/mcp/rows.js";
-import { PROTECTED_FOLDER_WHY, isInsidePath, isProtectedPath, protectedLocationsText } from "../protected-paths.js";
+import { PROTECTED_FOLDER_WHY, isInsidePath, isProtectedPath, protectedLocationsText, protectsFolders } from "../protected-paths.js";
 import type { Charter, DutyEntry, TicketSource } from "./charter-files.js";
 import { charterSurplus } from "./charter-surplus.js";
 import { parseConnectorsGrant } from "./settings.js";
@@ -822,7 +822,7 @@ function noteText(p: NoteParts): string {
   }
   if (p.noRepo) {
     sentences.push(
-      `Ask the owner where their copy of the repo is (a git checkout with a GitHub remote, outside ${protectedLocationsText()} and the kernel's data dir), to list it in workspaces.`,
+      `Ask the owner where their copy of the repo is (a git checkout with a GitHub remote, outside ${protectsFolders() ? `${protectedLocationsText()} and ` : ""}the kernel's data dir), to list it in workspaces.`,
     );
   }
   if (p.unreadableRepo) sentences.push("Ask the owner to check that the kernel can read the workspace named above.");

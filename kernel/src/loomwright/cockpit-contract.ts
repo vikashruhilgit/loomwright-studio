@@ -19,6 +19,7 @@
 // loads, may import it.
 import { isAbsolute, resolve } from "node:path";
 import { isInsideResolved } from "../protected-paths.js";
+import { words } from "../host/words.js";
 
 /** Where a resolved cockpit entry came from. */
 export type CockpitSource = "contract" | "pinned";
@@ -424,7 +425,9 @@ function scriptBasename(value: unknown): string | undefined {
 const APPROVAL_WHY_WORDS: Readonly<Record<string, string>> = Object.freeze({
   user_settings: "it writes your user-scope Claude settings",
   memory_branch: "it writes to the project's memory branch",
-  egress: "it sends data off this Mac",
+  get egress() {
+    return `it sends data off this ${words().computer}`;
+  },
   file_borne_commands: "it runs command lines read from a file",
 });
 

@@ -101,6 +101,7 @@ import { GITHUB_KEYCHAIN_SERVICE, createGitHubClient, resolveGitHubTokenProvider
 import type { GitHubAppTokenSource, GitHubClientDeps, InstallationTokenScope } from "./client.js";
 import { githubCredentialLock } from "./credential-lock.js";
 import type { GitHubCredentialLock } from "./credential-lock.js";
+import { words } from "../../host/words.js";
 
 /** The connector kind this file owns. */
 export const GITHUB_KIND: ConnectorKind = "github";
@@ -477,9 +478,15 @@ const MESSAGES = {
   token_permissions_unknown:
     "GitHub did not report this token's permissions (it publishes none for a fine-grained token), so Studio cannot check that they are all read-only. If every permission you gave this token is Read, declare it: tick the confirmation in the Connect sheet, answer yes at the studio connectors github set prompt, or send declared_read_only: true",
   github_unreachable: "GitHub could not be reached, or answered something unreadable; nothing changed",
-  keychain_failed: `a GitHub credential in the Keychain (the item "${GITHUB_KEYCHAIN_SERVICE}" or the GitHub App's) could not be changed; nothing else changed`,
-  keychain_lost: `the Keychain item "${GITHUB_KEYCHAIN_SERVICE}" did not hold the new token after it was added, and the old one was already deleted: the connector is disconnected; set the token again`,
-  keychain_missing: `the Keychain item "${GITHUB_KEYCHAIN_SERVICE}" (or the GitHub App's) is missing or unreadable: set the token again`,
+  get keychain_failed() {
+    return `a GitHub credential in the ${words().keyStore} (the item "${GITHUB_KEYCHAIN_SERVICE}" or the GitHub App's) could not be changed; nothing else changed`;
+  },
+  get keychain_lost() {
+    return `the ${words().keyStore} item "${GITHUB_KEYCHAIN_SERVICE}" did not hold the new token after it was added, and the old one was already deleted: the connector is disconnected; set the token again`;
+  },
+  get keychain_missing() {
+    return `the ${words().keyStore} item "${GITHUB_KEYCHAIN_SERVICE}" (or the GitHub App's) is missing or unreadable: set the token again`;
+  },
   connector_failed: "the connector could not finish; check what is in use with studio connectors github status",
   no_connector: "GitHub is not connected: studio connectors github set connects it",
   not_connected: "no GitHub token is in use: studio connectors github set connects one",
@@ -849,7 +856,7 @@ export function checkGitHubExpiry(store: Store, now: Date): void {
       {
         source: githubExpiryNoticeSource(nearest),
         title: `GitHub token expires in ${days} ${days === 1 ? "day" : "days"}`,
-        body: `The GitHub token in the Keychain item ${GITHUB_KEYCHAIN_SERVICE} expires soon ${expiryMark(expiresAt)}. Create a new fine-grained, read-only token and replace it in Integrations, or with studio connectors github set.`,
+        body: `The GitHub token in the ${words().keyStore} item ${GITHUB_KEYCHAIN_SERVICE} expires soon ${expiryMark(expiresAt)}. Create a new fine-grained, read-only token and replace it in Integrations, or with studio connectors github set.`,
       },
       now,
     );

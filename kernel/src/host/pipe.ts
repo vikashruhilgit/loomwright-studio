@@ -223,6 +223,8 @@ export function openHostPipe(options: HostPipeOptions): HostPipe {
     };
 
     return {
+      // The program at the other end runs on Windows (D238): there is no other yet.
+      computer: "windows",
       secrets: {
         read: (service) => keys.get(service),
         add: (service, account, secret) => {

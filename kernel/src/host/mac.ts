@@ -10,6 +10,7 @@ import type { Host } from "./types.js";
 
 export function macHost(): Host {
   return {
+    computer: "mac",
     secrets: { ...securityCliKeychain(), ...securityCliKeychainWriter(), ...securityCliKeychainDeleter() },
     notices: { choice: () => chooseNotifier(), post: (n) => postNotification(n, "") },
     awake: () => caffeinateHold(),

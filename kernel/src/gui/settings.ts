@@ -57,6 +57,7 @@ import { slackBuildClientId } from "../integrations/mcp/slack.js";
 import { host } from "../host/current.js";
 import type { NotifierChoice } from "../notifications/notifier.js";
 import type { GuiPart } from "./types.js";
+import { words } from "../host/words.js";
 
 /** `app/src/api/contract.ts` `NotifierKind`. */
 export type SettingsNotifierKind = "terminal-notifier" | "osascript" | "none";
@@ -300,7 +301,7 @@ async function setApiKey(req: ContributedRouteRequest): Promise<ContributedRoute
   const key = bodyField(req.body, "key");
   if (key === undefined) return { status: 400, body: { error: "invalid_body", message: "the body is {key}, the API key" } };
   if (!isWholeApiKey(key) || !WRITE_ARG.test(key)) {
-    return { status: 400, body: { error: "invalid_key", message: "not a whole API key: it starts sk-ant- (not a sk-ant-oat subscription token), is longer than 80 characters, and has no whitespace or character the Keychain cannot take" } };
+    return { status: 400, body: { error: "invalid_key", message: `not a whole API key: it starts sk-ant- (not a sk-ant-oat subscription token), is longer than 80 characters, and has no whitespace or character the ${words().keyStore} cannot take` } };
   }
   // The Keychain has no replace: the old item is deleted before the add. So the old key is read first and put back if
   // the new one does not read back (23u: a failed add used to leave no key at all, while the app said nothing changed).
