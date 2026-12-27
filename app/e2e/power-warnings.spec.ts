@@ -33,7 +33,7 @@ const READING: HealthReading = {
   loomwright: { status: "ok", version: "19.2.0", machine_health: false, hold: false, message: null },
   load: { one: 5.1, five: 4.6, fifteen: 4.2 },
   cpus: 12,
-  memory: { total_mb: 24576, free_mb: 4230, pressure: "normal", swap_used_mb: 512, swap_total_mb: 2048 },
+  memory: { total_mb: 24576, use: { used_mb: 11469, app_mb: 7782, wired_mb: 2458, compressed_mb: 1229 }, free_mb: 4230, pressure: "normal", swap_used_mb: 512, swap_total_mb: 2048 },
   disks: [{ mount: "/", holds: ["root", "home"], free_mb: 41984, total_mb: 471482 }],
   processes: [],
   processes_note: null,

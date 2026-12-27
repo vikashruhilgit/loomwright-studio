@@ -133,6 +133,21 @@ describe("Settings, This Mac, Power", () => {
     expect(low.value).toBe("30");
   });
 
+  it("a late save of the percent doesn't undo the choice just made", async () => {
+    const { api, puts } = bridge(viewOf({ power: CHARGER }));
+    render(<PowerSection api={api} offline={false} active />);
+    const low = await screen.findByTestId<HTMLInputElement>("settings-power-low");
+    fireEvent.change(low, { target: { value: "35" } });
+    fireEvent.change(screen.getByTestId("settings-power-alerts"), { target: { value: "off" } });
+    fireEvent.blur(low);
+    for (let i = 0; i < 20; i += 1) await Promise.resolve();
+    fireEvent.blur(low);
+    await waitFor(() => expect(low.disabled).toBe(false));
+    fireEvent.blur(low);
+    expect(puts).toEqual([{ low_percent: 35, alerts: "off" }]);
+    expect(screen.getByTestId<HTMLSelectElement>("settings-power-alerts").value).toBe("off");
+  });
+
   it("a Mac without a battery has no percent to set", async () => {
     render(<PowerSection api={bridge(viewOf({ power: { ...CHARGER, battery_percent: null, charging: false } })).api} offline={false} active />);
     expect((await screen.findByTestId("settings-power-caption")).textContent).toContain("This Mac has no battery.");

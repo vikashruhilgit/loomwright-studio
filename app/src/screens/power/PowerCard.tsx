@@ -1,4 +1,4 @@
-// D222, part 4: the Power card in System health, beside CPU and memory.
+// D222, part 4: the Power card in System health, in a row of its own under the dials.
 import type { StudioBridge } from "../../api/contract";
 import { cardText } from "./model";
 import { usePower } from "./usePower";
@@ -11,10 +11,16 @@ export function PowerCard({ api }: { readonly api: StudioBridge }) {
   const { value, detail, quiet } = cardText(body.power);
   return (
     <div className="health-stat power-card" data-testid="health-power">
-      <p className="health-label">Power</p>
-      <p className="health-value">{value}</p>
-      {detail === null ? null : <p className="health-detail power-card-now">{detail}</p>}
-      {quiet === null ? null : <p className="health-detail">{quiet}</p>}
+      <div>
+        <p className="health-label">Power</p>
+        <p className="health-value">{value}</p>
+      </div>
+      {detail === null && quiet === null ? null : (
+        <div>
+          {detail === null ? null : <p className="health-detail power-card-now">{detail}</p>}
+          {quiet === null ? null : <p className="health-detail">{quiet}</p>}
+        </div>
+      )}
     </div>
   );
 }

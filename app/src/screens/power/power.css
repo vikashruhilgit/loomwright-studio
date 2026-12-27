@@ -31,6 +31,14 @@
 .lw-runs > .power-strip {
   margin-bottom: 0;
 }
+/* One row across the cards: the answer, then the facts beside it, or under it where there is no room. */
+.health-stats > .power-card {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-6);
+}
 .power-card .power-card-now {
   color: var(--ink);
 }
