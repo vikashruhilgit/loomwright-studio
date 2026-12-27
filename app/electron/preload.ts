@@ -34,6 +34,8 @@ function listen<T>(channel: string, listener: (value: T) => void): () => void {
 }
 
 const api: StudioBridge = {
+  // The computer's name and nothing more. Anything but Windows reads as the Mac, so a Linux test run shows the Mac's screens.
+  platform: process.platform === "win32" ? "windows" : "mac",
   connection: () => ipcRenderer.invoke(CHANNELS.connection) as Promise<KernelConnectionState>,
   request: <R>(request: ApiRequest) => ipcRenderer.invoke(CHANNELS.request, request) as Promise<ApiResult<R>>,
   feed: {

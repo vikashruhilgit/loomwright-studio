@@ -70,6 +70,16 @@ An attempt is `connection()` (the main process's `api.json`, pid, token and `GET
 
 **Tests:** `app/src/store/store.test.ts` (routing and throttling, dedupe, resume and the id-space check, connection states and backoff, honest data, failure paths, dispose) and `app/src/store/connection.test.tsx` (the shell's states and the hooks) run on the scriptable bridge in `app/src/store/fake-bridge.ts`. `app/e2e/store.spec.ts` runs the store against the fixture kernel through the real kernel connection (refetch and throttle, resume across a restart) and launches the app to see the shared red band come and go (`npm run build` first). `app/src/shell/KernelBand.test.tsx` pins that the band never renders request text for any connection state and the `useKernelReach` / `withLastKnown` contract; `app/src/shell/frame.test.tsx` pins the title bar's optional subtitle, the sidebar's glyphs, accessible names, divider and status row (each connection state through the real `App`), and the frame's text contrast in both themes; `app/e2e/shell.spec.ts` stops and restarts the fixture's listener under Integrations and Chat, checks the frame in the built app, and writes the polish-gate screenshots (`SHELL_EVIDENCE=1`, see `docs/evidence/phase-7-polish/shell/README.md`).
 
+## Keys for each computer
+
+Built by job 06 of Studio on Windows, in `app/src/platform/`. The preload gives the computer's name (`window.api.platform`, `mac` or `windows`) and nothing more; anything but Windows, and a bridge without it, reads as the Mac.
+
+- **Written once.** A shortcut is written in the Mac's signs (`⌘K`, `⌘⇧K`, `⇧A`) wherever it is registered or shown. `showKeys` gives what the computer shows: the same signs on the Mac, `Ctrl+K` on Windows. `Button`, `Kbd`, `List`, `TextField` and the palette call it themselves, so a `kbd` prop stays in the Mac's signs. `ariaKeys` does the same for `aria-keyshortcuts`.
+- **Typed the same way.** On Windows Ctrl stands for ⌘: `parseShortcut` in `app/src/commands/keyboard.ts` reads `⌘` as Ctrl, so every registered shortcut follows. A screen with a key of its own asks `matches("⌘F", event)` or `commandHeld(event)`, never `metaKey`.
+- **A text field keeps its keys.** On Windows, Ctrl+A, C, V, X, Y and Z in a text field are never taken by a command, whatever registers them (`belongsToField`). The kill switch is Ctrl+Shift+K there and asks first, as on the Mac.
+
+**Tests:** `app/src/platform/keys.test.tsx`, which also fails a screen that writes one of the signs into its words or checks the ⌘ key by itself. What was seen: [evidence](../design/evidence/keys-per-computer/README.md).
+
 ## The open-external channel
 
 The window can't open the system browser itself: `lockDown` (`app/electron/main.ts`) denies every new window and every navigation, and that stays. The one way out is the `studio:open-external` IPC channel, reached as `window.api.openExternal(url)` (an optional member of `StudioBridge`; a caller treats a missing method as `false`). It answers a boolean and nothing else: `true` once `shell.openExternal` accepted the address, `false` for everything else. The renderer is given no channel name, no `ipcRenderer` and no Node API. Three more invoke channels carry the app's own preferences (see "The app's own preferences" below); none of them opens an address.

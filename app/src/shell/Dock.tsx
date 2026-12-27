@@ -26,6 +26,7 @@ import { requestPalette } from "./palette-event";
 import { kernelWord } from "./Sidebar";
 import type { KernelWord } from "./Sidebar";
 import { reportMachineLoad } from "../components/Loader/motion";
+import { showKeys } from "../platform/keys";
 
 const THEME_ORDER: readonly ThemePreference[] = ["system", "light", "dark"];
 const TOKEN_FORMAT = new Intl.NumberFormat("en-US");
@@ -206,7 +207,7 @@ export function Dock({ api, onGo }: DockProps) {
           icon={<path d="M8 5v14M16 5v14" />}
         />
         <KeepAwakeCup api={api} live={live} eventId={newestKeepAwakeEventId(eventLog)} beat={health} />
-        <DockButton tip="Command palette  ⌘K" label="Command palette" onClick={requestPalette} icon={<><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></>} />
+        <DockButton tip={`Command palette  ${showKeys("⌘K")}`} label="Command palette" onClick={requestPalette} icon={<><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></>} />
       </div>
       <div className="dock-group" role="group" aria-label="Budget">
         <DockButton tip={tokenCount === undefined ? "Tokens today" : `Tokens today · ${TOKEN_FORMAT.format(tokenCount)}`} label="Tokens today" onClick={goBudget("tokens")} icon={<><path d="M12 2 2 7l10 5 10-5-10-5Z" /><path d="m2 12 10 5 10-5" /><path d="m2 17 10 5 10-5" /></>} />

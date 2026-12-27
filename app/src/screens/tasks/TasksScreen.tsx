@@ -42,7 +42,7 @@
 // `index.tsx` hands this screen the bridge, so no store hook runs without one.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ApiResult, PausedRunRetireResponse, PausedRunView, StudioBridge, TasksResponse, UnclosedRunView } from "../../api/contract";
-import { isComposingKey, isEditableTarget } from "../../commands/keyboard";
+import { isComposingKey, isEditableTarget, matches } from "../../commands/keyboard";
 import { commandRegistry } from "../../commands/registry";
 import type { CommandRegistry } from "../../commands/registry";
 import { Dialog } from "../../components/Dialog/Dialog";
@@ -394,7 +394,7 @@ export function TasksScreen({ api, registry = commandRegistry }: TasksScreenProp
       // Nothing runs behind an open dialog (the kill confirm, the kill switch: both `aria-modal`) or the ⌘K palette.
       const blocked = (): boolean => document.querySelector('[aria-modal="true"], [data-testid="command-palette"]') !== null;
       // ⌘F: the board's search box, from anywhere on the board (never from an open card, which has none).
-      if (event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "f") {
+      if (matches("⌘F", event)) {
         const search = searchRef.current;
         if (open$.current !== null || search === null || blocked()) return;
         event.preventDefault();

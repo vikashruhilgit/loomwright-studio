@@ -20,6 +20,7 @@ import { Talk } from "./talk";
 import type { TalkProblem, TalkState } from "./talk";
 import { WrightFigure } from "./WrightFigure";
 import type { WrightPose } from "./WrightFigure";
+import { ariaKeys } from "../platform/keys";
 import "./talk.css";
 
 const DRAFT = `chat:${WRIGHT}`;
@@ -130,7 +131,7 @@ export function TalkControl({ api, registry }: { readonly api: StudioBridge; rea
       <span className="talk-mic" data-on={on ? "" : undefined} data-testid="talk-mic">
         {on ? "Talking: microphone on" : "Off: microphone off"}
       </span>
-      <Button size="row" variant="secondary" icon={on ? <span className="talk-square" /> : <MicIcon />} kbd="⌘J" aria-keyshortcuts="Meta+J" onClick={() => talk.toggle()}>
+      <Button size="row" variant="secondary" icon={on ? <span className="talk-square" /> : <MicIcon />} kbd="⌘J" aria-keyshortcuts={ariaKeys("Meta+J")} onClick={() => talk.toggle()}>
         {on ? "End talk" : "Start talk"}
       </Button>
       {asking ? <TalkFirstUse onContinue={() => void talk.allow()} onCancel={() => talk.dismiss()} /> : null}

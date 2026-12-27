@@ -36,7 +36,7 @@ import type {
   StudioBridge,
   TruncatedEventFrame,
 } from "../../api/contract";
-import { isComposingKey, isEditableTarget } from "../../commands/keyboard";
+import { isComposingKey, isEditableTarget, matches } from "../../commands/keyboard";
 import { commandRegistry } from "../../commands/registry";
 import type { CommandRegistry } from "../../commands/registry";
 import { Avatar } from "../../components/Avatar/Avatar";
@@ -594,7 +594,7 @@ function SessionsView({ api, registry }: { readonly api: StudioBridge; readonly 
       if (isComposingKey(event) || isEditableTarget(event.target)) return;
       // Nothing runs behind an open dialog (this screen's confirm, the kill switch: both `aria-modal`) or the ⌘K palette.
       if (document.querySelector('[aria-modal="true"], [data-testid="command-palette"]') !== null) return;
-      if (event.key === "." && event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey) {
+      if (matches("⌘.", event)) {
         if (latest.current.selected === undefined) return;
         event.preventDefault();
         if (event.repeat) return;

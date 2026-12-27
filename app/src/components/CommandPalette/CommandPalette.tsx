@@ -11,6 +11,7 @@ import type { KeyboardMapOptions, KillSwitch } from "../../commands/keyboard";
 import { commandRegistry } from "../../commands/registry";
 import type { CommandRegistry, RegisteredCommand } from "../../commands/registry";
 import { GROUP_ROW_CAP, groupCommands } from "./fuzzy";
+import { commandHeld, showKeys } from "../../platform/keys";
 import "./CommandPalette.css";
 
 export interface CommandPaletteProps {
@@ -165,7 +166,7 @@ function PaletteBody({ registry, closing, onClose, onClosed, onOpenInInspector, 
         return;
       case "Enter":
         event.preventDefault();
-        if (event.metaKey && onOpenInInspector !== undefined && active?.kind === "command") {
+        if (commandHeld(event) && onOpenInInspector !== undefined && active?.kind === "command") {
           const { command } = active;
           onClose();
           queueMicrotask(() => onOpenInInspector(command));
@@ -295,7 +296,7 @@ function PaletteBody({ registry, closing, onClose, onClosed, onOpenInInspector, 
                     <span className="cp-label">{command.title}</span>
                     {command.shortcut === undefined ? null : (
                       <span className="cp-right">
-                        <kbd className="cp-kbd">{command.shortcut}</kbd>
+                        <kbd className="cp-kbd">{showKeys(command.shortcut)}</kbd>
                       </span>
                     )}
                   </div>
@@ -318,7 +319,7 @@ function PaletteBody({ registry, closing, onClose, onClosed, onOpenInInspector, 
           </span>
           {onOpenInInspector === undefined ? null : (
             <span>
-              <kbd className="cp-kbd">⌘⏎</kbd> open in inspector
+              <kbd className="cp-kbd">{showKeys("⌘⏎")}</kbd> open in inspector
             </span>
           )}
           <span className="cp-attribution">Wright, powered by Claude</span>

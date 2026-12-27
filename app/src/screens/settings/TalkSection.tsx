@@ -8,6 +8,7 @@ import "../../components/Input/Input.css";
 import { useTalking } from "../../shell/TalkView";
 import { SETTINGS_TEST_IDS as IDS } from "./model";
 import { Skeleton } from "./parts";
+import { showKeys } from "../../platform/keys";
 
 const REGIONS: Readonly<Record<string, string>> = { AU: "Australia", GB: "UK", IE: "Ireland", IN: "India", US: "US", ZA: "South Africa" };
 const regionName = (region: string): string => REGIONS[region] ?? region;
@@ -127,7 +128,7 @@ export function TalkSection({ api, active }: { readonly api: StudioBridge; reado
         </h2>
       </div>
       <p className="settings-notice" data-tone="neutral">
-        Press Start talk at the top of any screen, or ⌘J, and talk. Wright answers aloud in this voice, and in Chat. A change counts from the next answer.
+        Press Start talk at the top of any screen, or {showKeys("⌘J")}, and talk. Wright answers aloud in this voice, and in Chat. A change counts from the next answer.
       </p>
       {problem === undefined ? null : (
         <p className="settings-notice" data-tone="danger" role="alert" data-testid={IDS.talkNote}>

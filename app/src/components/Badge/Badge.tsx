@@ -12,6 +12,7 @@
 // - `Kbd`: a shortcut chip. `Mono`: an inline dedupe key or path.
 // None of these is a button.
 import type { ReactNode } from "react";
+import { showKeys } from "../../platform/keys";
 import "./Badge.css";
 
 export type BadgeTone = "ok" | "attention" | "danger" | "parked" | "accent" | "neutral";
@@ -65,7 +66,7 @@ export function Chip({ avatar, children }: ChipProps) {
 }
 
 export function Kbd({ children }: { readonly children: ReactNode }) {
-  return <kbd className="kbd">{children}</kbd>;
+  return <kbd className="kbd">{typeof children === "string" ? showKeys(children) : children}</kbd>;
 }
 
 export function Mono({ children }: { readonly children: ReactNode }) {

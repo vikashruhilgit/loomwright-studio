@@ -48,16 +48,31 @@ describe("the preload bridge", () => {
 
   it("holds only the bridge's methods: nothing that is ipcRenderer, a Node API or a secret", () => {
     const api = bridge();
-    expect(Object.keys(api).sort()).toEqual(["chooseFolder", "connection", "feed", "homeDir", "microphone", "onHistorySwipe", "onNavigate", "openExternal", "prefs", "request", "revealKernelLog", "talk", "voice"]);
+    expect(Object.keys(api).sort()).toEqual(["chooseFolder", "connection", "feed", "homeDir", "microphone", "onHistorySwipe", "onNavigate", "openExternal", "platform", "prefs", "request", "revealKernelLog", "talk", "voice"]);
     expect(Object.keys(api.voice as object).sort()).toEqual(["get", "more", "play", "set", "stop"]);
     expect(Object.keys(api.microphone as object).sort()).toEqual(["ask", "get", "openSettings"]);
     expect(Object.keys(api.talk as object).sort()).toEqual(["onEvent", "speak", "start", "stop"]);
     expect(Object.keys(api.feed as object).sort()).toEqual(["onFrame", "subscribe", "unsubscribe"]);
     expect(Object.keys(api.prefs as object).sort()).toEqual(["get", "revealDataDir", "set"]);
     for (const value of [...Object.values(api), ...Object.values(api.feed as object), ...Object.values(api.prefs as object), ...Object.values(api.voice as object), ...Object.values(api.microphone as object), ...Object.values(api.talk as object)]) {
-      if (value !== api.feed && value !== api.prefs && value !== api.voice && value !== api.microphone && value !== api.talk) expect(typeof value).toBe("function");
+      if (value !== api.feed && value !== api.prefs && value !== api.voice && value !== api.microphone && value !== api.talk && value !== api.platform) expect(typeof value).toBe("function");
     }
     expect(JSON.stringify(Object.keys(api))).not.toMatch(/token|ipc|require|process/i);
+  });
+
+  it("gives the computer's name and nothing more", async () => {
+    expect(bridge()["platform"]).toBe("mac");
+    const real = Object.getOwnPropertyDescriptor(process, "platform") as PropertyDescriptor;
+    try {
+      for (const [os, name] of [["win32", "windows"], ["linux", "mac"], ["darwin", "mac"]] as const) {
+        Object.defineProperty(process, "platform", { ...real, value: os });
+        vi.resetModules();
+        await import("./preload");
+        expect((electron.exposed.pop()?.value as { platform: string }).platform).toBe(name);
+      }
+    } finally {
+      Object.defineProperty(process, "platform", real);
+    }
   });
 
   it("forwards each call to the main process over its channel", async () => {
