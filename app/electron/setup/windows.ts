@@ -7,7 +7,7 @@ import { homedir, release, totalmem, uptime } from "node:os";
 import { join, parse } from "node:path";
 import { pipeline } from "node:stream/promises";
 import type { WindowsPc } from "../../src/api/contract";
-import { STUDIO_LINUX, WSL_ENV, studiosLinux, system, wslExe } from "../keeper/windows";
+import { STUDIO_LINUX, WSL_ENV, inStudiosFolder, studiosLinux, system, wslExe } from "../keeper/windows";
 import { writeAtomically } from "../write-atomically";
 import { SetupError } from "./setup";
 import type { FoundLinux, PcReading, SavedSetup, SetupPc, TurnedOn } from "./setup";
@@ -214,8 +214,7 @@ export function windowsPc(deps: WindowsPcDeps): SetupPc {
 
     async linux(): Promise<FoundLinux> {
       const listed = await studiosLinux();
-      // By the end of the folder: `reg.exe` may not print the owner's name as it is written.
-      if (listed.state === "half") return /\\LoomwrightStudio\\linux\\?$/i.test(listed.folder) ? "half" : "name_taken";
+      if (listed.state === "half") return inStudiosFolder(listed.folder) ? "half" : "name_taken";
       if (listed.state !== "none") return listed.state;
       try {
         await stat(join(linuxFolder(), "ext4.vhdx"));

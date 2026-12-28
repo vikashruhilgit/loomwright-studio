@@ -23,6 +23,9 @@ const LINUXES = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Lxss";
  */
 export type ListedLinux = { readonly state: "none" | "whole" | "unknown" } | { readonly state: "half"; readonly folder: string };
 
+/** Whether this is the folder Studio puts its own Linux in. By its end: `reg.exe` may not print the owner's name as it is written. */
+export const inStudiosFolder = (folder: string): boolean => /\\LoomwrightStudio\\linux\\?$/i.test(folder);
+
 /** `text` is `reg.exe query`'s answer about every Linux of this user: a line for each one's key, then its values. */
 export function linuxIn(text: string): ListedLinux {
   for (const one of text.split(/^(?=HKEY_)/m)) {
