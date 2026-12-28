@@ -277,6 +277,37 @@ function readable(store: Store, row: ApprovalRow, now: Date): Readable {
   return kind === "email_send" ? emailWords(store, row.id, view.payload as EmailCard, now) : wakeWords(kind, view.payload as Record<string, unknown>);
 }
 
+/** What a card is about, as Studio says it beside the card's number. Never a word that somebody else wrote on it. */
+const CALLED: Readonly<Record<CardKind, string>> = Object.freeze({
+  email_send: "an email",
+  lane_watchdog: "a stuck lane",
+  run_stall: "a run that stands still",
+  run_step_loop: "a run that keeps repeating a step",
+  rail_call: "an action that needs your yes",
+  agent_request: "an agent's request",
+  playbook_enable: "a playbook to turn on",
+  crew_grant: "a crew member's access",
+  owner_question: "a question for you",
+  lane_question: "a question from a run",
+  scope_hold: "a change outside a run's own files",
+  health_kill: "a program to end",
+  disk_clean: "files to clean up",
+  cockpit_action: "a Loomwright command",
+  run_login: "a run that needs you to sign in",
+  manager_escalation: "a question from the Manager",
+  unknown: "a request",
+});
+
+/** The card's number and what it is for: "Card 7, your email to ana at example dot org". */
+function nameOf(store: Store, row: ApprovalRow): string {
+  const view = approvalView(store, row);
+  const kind = cardKindOf(view, undefined);
+  const to = kind === "email_send" ? (view.payload as Partial<EmailCard> | null)?.email?.to : undefined;
+  const first = addressOf(String(to?.[0] ?? ""));
+  const about = to === undefined || first === undefined ? CALLED[kind] : `your email to ${aloud(first)}${to.length === 1 ? "" : ` and ${to.length - 1} more`}`;
+  return `Card ${row.id}, ${about}`;
+}
+
 /** What was read: the card, and whether the address it goes from was said, which another account connected or gone changes. */
 const fingerprintOf = (store: Store, row: ApprovalRow): string => createHash("sha256").update(JSON.stringify([row.id, row.action, row.requesting_agent, row.payload_json, cardKindOf(approvalView(store, row), undefined) === "email_send" && saysFrom(store)])).digest("hex");
 
@@ -291,24 +322,23 @@ function open(store: Store, id: number, killed: boolean, now: Date): { readonly 
   if (row === undefined) throw new VoiceError("no_such_card", `no card ${id}`);
   if (row.status !== "pending") throw new VoiceError("not_waiting", "this card doesn't wait any more");
   const found = readable(store, row, now);
-  if ("press" in found) throw new VoiceError("needs_press", found.press);
+  if ("press" in found) throw new VoiceError("needs_press", `${nameOf(store, row)}. ${found.press}`);
   return { row, words: found.words };
 }
 
-function checkCard(store: Store, id: number): void {
-  if (wrongTries(store, "id", id) >= TRIES_PER_CARD) throw new VoiceError("too_many_tries", "This card had two wrong tries, so it needs your press.");
+function checkCard(store: Store, row: ApprovalRow): void {
+  if (wrongTries(store, "id", row.id) >= TRIES_PER_CARD) throw new VoiceError("too_many_tries", `${nameOf(store, row)}. This card had two wrong tries, so it needs your press.`);
 }
 
-function checkTries(store: Store, id: number, talk: string): void {
-  checkCard(store, id);
+function checkTries(store: Store, row: ApprovalRow, talk: string): void {
+  checkCard(store, row);
   if (wrongTries(store, "talk", talk) >= TRIES_PER_TALK) throw new VoiceError("too_many_tries", "There were three wrong tries in this talk, so cards need your press until the next one.");
 }
 
 /** Whether card `id` could be approved by voice now, or why not. Changes nothing. */
 export function voiceCheck(store: Store, id: number, killed: boolean, now: Date): { readonly id: number; readonly voice: true } | { readonly id: number; readonly voice: false; readonly reason: VoiceRefusal; readonly message: string } {
   try {
-    open(store, id, killed, now);
-    checkCard(store, id);
+    checkCard(store, open(store, id, killed, now).row);
     return { id, voice: true };
   } catch (err) {
     if (!(err instanceof VoiceError)) throw err;
@@ -316,11 +346,19 @@ export function voiceCheck(store: Store, id: number, killed: boolean, now: Date)
   }
 }
 
+/** The waiting cards `ids` by number and what each is for, whether or not voice may answer them. */
+export function cardNames(store: Store, ids: readonly number[]): readonly string[] {
+  return ids.flatMap((id) => {
+    const row = getApproval(store, id);
+    return row === undefined ? [] : [nameOf(store, row)];
+  });
+}
+
 /** Begin with card `id`: its words, and a pass that takes the place of any other. */
 export function readCard(store: Store, id: number, talk: string, killed: boolean, now: Date): CardWords & { readonly pass: string } {
   passes.delete(store);
   const { row, words: say } = open(store, id, killed, now);
-  checkTries(store, id, talk);
+  checkTries(store, row, talk);
   const token = randomUUID();
   passes.set(store, { token, card: id, fingerprint: fingerprintOf(store, row), talk, step: "reading", since: now.getTime() });
   return { ...say, pass: token };

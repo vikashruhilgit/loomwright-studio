@@ -210,7 +210,7 @@ describe("what can't answer it", () => {
     void t.approval.cards({ message: 3 });
     await t.settle();
     expect([t.states(), t.calls.at(-1)]).toEqual([["over press"], "stop"]);
-    expect(t.lines()).toEqual(["Studio can't take a spoken answer for this one, so it needs your press."]);
+    expect(t.lines()).toEqual(["Card 7.", "Studio can't take a spoken answer for this one, so it needs your press."]);
   });
 });
 
@@ -256,6 +256,68 @@ describe("stopping it", () => {
   });
 });
 
+describe("a card's name in Studio's own answer", () => {
+  it("with the phrase in it, only its number is said", async () => {
+    const t = await setup();
+    expect(t.approval.aloud(`Card 7, your email to ${PHRASE} at example dot org.`)).toBe("Card 7.");
+    for (const text of ["Card 7, your email to ana at example dot org.", "Two lanes run."]) expect(t.approval.aloud(text)).toBe(text);
+  });
+});
+
+describe("a plain no outside the question (D262)", () => {
+  it.each(["No.", "No, don't send it.", "Okay, no."])("%j while the card is read ends the reading; the card stays", async (no) => {
+    const t = await setup();
+    void t.approval.cards({ message: 3 });
+    await t.settle();
+    await t.cut(1);
+    await t.say(no);
+    expect([t.states().at(-1), t.lines().at(-1), t.calls.at(-1)]).toEqual(["over no", "OK. The card stays in Approvals.", "stop"]);
+    expect(t.told.filter((e) => e.t === "turn")).toEqual([]);
+    expect(t.calls).not.toContain("finish");
+  });
+
+  it("other words while it is read don't end it", async () => {
+    const t = await setup();
+    void t.approval.cards({ message: 3 });
+    await t.settle();
+    await t.cut(1);
+    await t.say("No idea who that is");
+    expect(t.states().at(-1)).toBe("reading");
+  });
+
+  const sending = async (outcome: { outcome: string | null; next: number | null }) => {
+    const t = await setup({ 7: { voice: true, email: true }, 8: { voice: true, email: true } });
+    t.set({ outcome: null, next: null });
+    void t.approval.cards({ card: 7 });
+    await t.settle();
+    await t.said();
+    await t.settle(HUSH_MS);
+    await t.say(PHRASE);
+    await t.settle(STOP_MS + AFTER_MS + 200);
+    expect(t.states().at(-1)).toBe("sending");
+    await t.say("No.");
+    // It reaches nobody, and Studio goes on waiting for what became of the email.
+    expect([t.told.some((e) => e.t === "turn"), t.states().at(-1)]).toEqual([false, "sending"]);
+    t.set(outcome);
+    await t.settle(1_000);
+    return t;
+  };
+
+  it("while Gmail is asked: its question isn't read, and its card stays", async () => {
+    const t = await sending({ outcome: "service_asks", next: 8 });
+    expect(t.told.at(-1)).toEqual({ t: "card", s: "over", id: 8, how: "no" });
+    expect([t.lines().at(-1), t.calls.filter((c) => c === "read").length, t.calls.filter((c) => c === "finish").length]).toEqual(["OK. The card stays in Approvals.", 1, 1]);
+  });
+
+  it("but it never says that an email stayed that was approved already", async () => {
+    const sent = await sending({ outcome: "sent", next: null });
+    expect([sent.states().at(-1), sent.lines().at(-1)]).toEqual(["over sent", "It was approved already, and it's sent."]);
+    const slow = await sending({ outcome: null, next: null });
+    await slow.settle(SENT_MS);
+    expect([slow.states().at(-1), slow.lines().at(-1)]).toEqual(["over approved", "You had approved it already, so I can't stop it. Look at the card."]);
+  });
+});
+
 describe("which cards", () => {
   it("none while it is off, without a phrase, or when the owner spoke meanwhile", async () => {
     const off = await setup({ 7: { voice: false, reason: "off" } });
@@ -278,6 +340,18 @@ describe("which cards", () => {
     expect(t.lines()).toEqual(["This is your first email to this address, so it needs your press."]);
     await t.approval.cards({ all: true });
     expect(t.states().at(-1)).toBe("over none");
+  });
+
+  it("names the card and why, a sentence at a time, and never an address with the phrase in it", async () => {
+    const t = await setup({ 7: { voice: false, reason: "needs_press", message: "Card 7, your email to ana at example dot org. Gmail's question can't be read out loud, so it needs your press." } });
+    await t.approval.cards({ message: 3 });
+    await t.settle();
+    expect(t.lines()).toEqual(["Card 7, your email to ana at example dot org.", "Gmail's question can't be read out loud, so it needs your press."]);
+    const own = await setup({ 7: { voice: false, reason: "needs_press", message: `Card 7, your email to ${PHRASE} at example dot org. It needs your press.` } });
+    await own.approval.cards({ message: 3 });
+    await own.settle();
+    expect(own.lines()).toEqual(["Card 7.", "It needs your press."]);
+    expect(JSON.stringify(own.told)).not.toContain("kettle");
   });
 
   it("goes on to the next after a no, and stops after a stop", async () => {

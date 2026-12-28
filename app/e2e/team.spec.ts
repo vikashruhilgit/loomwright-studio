@@ -205,7 +205,7 @@ test("AC1: Wright and two crew members are three cards, Wright first as the whal
 test("waiting on you: a crew member's pending approval is its task line", async ({}, testInfo) => {
   const page = await openTeam(teamFixture({ waiting: true }));
   const mason = card(page, "Mason");
-  await expect(mason.getByTestId("team-card-task")).toHaveText(`Waiting on you · ${MASON_APPROVAL.display ?? ""}`);
+  await expect(mason.getByTestId("team-card-task")).toHaveText(`Waiting on you · Card ${MASON_APPROVAL.id} · ${MASON_APPROVAL.display ?? ""}`);
   await expect(mason.locator(".card-task-dot .status-dot")).toHaveAttribute("data-state", "waiting");
   // The others are unchanged.
   await expect(card(page, "Wright").getByTestId("team-card-task")).toHaveText(WRIGHT_RUNNING.text);

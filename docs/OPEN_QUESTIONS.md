@@ -522,6 +522,18 @@ The sign-in and the email tools (D214) are tested only against the fake server. 
 - **2026-12-28:** the next real send reached Gmail's tool, which reported an error. Its words weren't kept; they are from now on (D250). The likely cause is the permission `gmail.send`, not proven ([finding 13](design/evidence/email-connections/README.md#findings-a-builder-needs)).
 - [ ] Google says its server keeps no `initialize` sessions, while Studio's search, read and draft calls start one through the MCP SDK (1.31.0). If those calls fail in the first check, move them to `callMcpToolAsking`'s protocol.
 
+### D265: Google's side of the calendar (NEEDS VERIFICATION on the owner's own calendar)
+
+Read from Google's pages on 2026-12-28 and tested only against the fake server. The owner's first sign-in and read settle these, once the screen exists:
+
+- [ ] The key made for Gmail already has Calendar switched on. Google's setup link is the same for both. If not, Google answers 403 and the owner switches on the Google Calendar API and the Calendar MCP API.
+- [ ] Gmail's sign-in still works after the calendar's, with the same key.
+- [ ] `list_events` gives a repeating event once for each time it happens (`recurringEventId`), not once with its rule.
+- [ ] Times come with an offset, and an all-day event as `date` with the day after as its end.
+- [ ] An empty span answers with `timeZone` or `accessRole` and no `events`. Studio calls nothing else empty.
+- [ ] Without `calendarId`, the main calendar is read.
+- [ ] The owner's own line among the guests is marked `self`, or has the address they signed in with.
+
 ### D213: a note to a working lane (NEEDS VERIFICATION on a real run)
 
 - **Checked 2026-12-25:** Studio's own send and read against Loomwright's real script at 8db68a65, on an invented lane with a live stand-in process: queued, listed as waiting and holding the merge, refused for a home-folder path, refused for a lane an older Loomwright started, and null when the notes can't be read. The page was checked in the built app against a fixture kernel ([pictures](design/evidence/lane-note-while-working/README.md)).
@@ -647,4 +659,7 @@ Checked with stand-ins for the microphone, the voice, the Keychain and Gmail. To
 - [ ] Whether Studio's Linux is as closed on Windows 11 as on GitHub's Windows Server ([D245](decisions/D245.md)). `windows/linux/ways-out.py` can be run there.
 - [ ] On a real PC, with Studio installed: a notification's look, its name and a press on it; a link opened from another app; the tray's picture on a screen above 100%. The [evidence](design/evidence/windows-window/README.md) says what was tried.
 - [ ] On a real PC, [the keeper](architecture/keeper.md): that Windows starts it after a real sign-in and how soon, whether Windows tells it of every sleep, the battery's figures, and that it keeps the PC awake.
+- [ ] On a real PC, [the first start](architecture/windows-setup.md), because GitHub's machine has no administrator's question, can't be restarted, and always has virtualization on: that question and a no to it, also from an ordinary user who types an administrator's password; the restart, and Studio opening by itself after it; a PC with virtualization off; Windows 11 itself, and one with an ARM processor.
 - [x] A second, ordinary user of the PC can neither read the keeper's `door.json` nor get anything from [its pipe](architecture/keeper.md). Tried 2026-12-28 on GitHub's Windows Server 2025, and tried again by each run of `keeper.mjs`. An administrator of the PC can read everything there, as on any PC.
+- [ ] On a real Windows 11 PC, [the installer](architecture/windows-installer.md): what Windows says about a file that isn't signed, whether Smart App Control refuses it, and the ARM half.
+- [ ] How the owner's own PC gets the Claude tool. The installer that CI keeps has none inside, because anyone can download it there.

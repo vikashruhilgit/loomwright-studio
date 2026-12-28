@@ -16,6 +16,7 @@ The kernel provides the mechanism and the owner sets the policy (invariant 1). *
 | `routes.ts` | The three owner routes |
 | `slack.ts` | Slack's definition (D75, D76): the address, the fixed redirect port, the user scopes, the app manifest, the build's client ID and the pinned write list |
 | `gmail.ts` | Gmail's definition and the plan of the kernel's email actions (D214); the tools are in `../email/`. See [Email](#email-d214) |
+| `google-calendar.ts` | Google Calendar's definition and the plan of the kernel's calendar actions (D265); the tools are in `../calendar/`. See [Calendar](#calendar-d265) |
 | `tools.ts` | The proxy-name plan (at connect) and `mcpProxyTools` (per session) |
 | `rows.ts`, `credential.ts` | The row's read side and the Keychain item's codec. Two small files so `tools.ts` and `connector.ts` read a row and an item without importing each other |
 
@@ -314,6 +315,26 @@ Gmail's server is Google's, but no agent is offered Google's tools. Code: `kerne
 **Who may answer.** The card is kernel-held, like the other cards in `approvals/store.ts`: `always` is refused, and no session, Manager or standing answer can decide it. `GET /approvals`, `GET /threads/:agent` and `kernel_approval_list` give a session the card without the email (`withoutEmail`). The phone shows From, To, Cc, Bcc and Subject, with no buttons. Events hold no recipient, subject or text; the card itself keeps the email as the record of what was approved.
 
 **The app.** `app/src/screens/approvals/EmailCard.tsx`, on Approvals and in the thread ([pictures](../evidence/approvals-email/README.md)). It may open `https://mail.google.com/mail/` pages, and `https://studio.workspace.google.com/settings`, where the owner takes back a lasting answer.
+
+## Calendar (D265)
+
+Built like email: Google's server, the kernel's own tools. Code: `kernel/src/integrations/calendar/` (`tools.ts`: what a session calls; `google.ts`: the one file that knows Google's names and answers; `time.ts`: spans, clock changes, all-day events) and `mcp/google-calendar.ts`.
+
+**Not offered yet.** `google_calendar` is in `KINDS_WITHOUT_A_SCREEN` (`integrations/types.ts`), not in `CONNECTOR_KINDS`: its routes are 404 `unknown_kind`, and settings and charters refuse it. The change that adds the screen moves it across and deletes `kernel/test/integrations-calendar-hidden.test.ts`.
+
+| Action | Tool | Google's tool | Rail |
+|---|---|---|---|
+| `calendar_list` | `mcp__kernel__kernel_calendar_list` `{from, to}` | `list_events` | Ordinary |
+| `calendar_read` | `mcp__kernel__kernel_calendar_read` `{event_id}` | `get_event` | Ordinary |
+
+- **At connect**, `planCalendarActions` stores these two. Permissions asked: `openid email` and `calendar.events.readonly`, all or nothing (D218). Any other `kernel_calendar_` name is a held `mcp_write`.
+- **The key.** `clientFrom` names the kinds whose kept client also works. `POST /connectors/mcp/google_calendar/connect` with `{"client_from": "gmail", "account_address": "…"}` copies the one of that connected account; `client_required` when there is none.
+- **Disconnect.** `revokesAll` gives what one revocation ends at the service: for Google, the project, which is the number a client ID starts with. While another usable connection of the same mailbox has the same one, or its Keychain item can't be read, the service is not told and the answer has `still_used_by` in place of `service_told`.
+- **The tools stay while the connection needs the owner**, unlike every other connector's. `calendarTools` looks only at the tick; each call checks the connection and refuses with `calendar_not_connected`, `calendar_sign_in_needed` or `connector_expired`. Every refusal says the calendar was not read.
+- **A span** is local dates or times in the machine's zone, at most 62 days. Google is asked for a day more on each side, and the kernel keeps what overlaps. A time without an offset is never guessed: the event is counted as unreadable.
+- **An answer** starts with the kernel's own line: how many events, from when to when, in which zone, and what is missing (more pages, events that can't be read, repeating events listed only as a rule). The events are JSON in one `<untrusted-data source="calendar:…">` wrapper, at most 48,000 bytes. The session log keeps `calendar text not kept`.
+
+Tests: `kernel/test/integrations-calendar.test.ts`, over the fake server.
 
 ## The proxy tools
 

@@ -24,7 +24,7 @@ import { GMAIL_OPTIONAL_PERMISSIONS } from "./gmail.js";
 export type McpKind = Exclude<ConnectorKind, "github">;
 
 /** Every `McpKind`, in `CONNECTOR_KINDS`' order. */
-export const MCP_KINDS: readonly McpKind[] = Object.freeze(CONNECTOR_KINDS.filter((kind): kind is McpKind => kind !== "github"));
+export const MCP_KINDS: readonly McpKind[] = Object.freeze((CONNECTOR_KINDS as readonly ConnectorKind[]).filter((kind): kind is McpKind => kind !== "github"));
 
 /**
  * One connection of a service (D226). `slot` is empty for a service's first account, and 8 random hex digits for a later

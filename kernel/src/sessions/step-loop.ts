@@ -429,8 +429,8 @@ export function holdLoopedStep(store: Store, run: LaneRunRow, loop: StepLoop, no
         source: RUN_STEP_LOOP_SOURCE,
         title: `Run ${run.parent_run_id} needs you: ${loop.kind} ${loop.chain === "failed" ? "keeps failing" : "keeps waking its coordinator for nothing"}`.slice(0, 200),
         body: (loop.chain === "failed"
-          ? `The kernel ran ${loop.kind} ${loop.links.length} times in a row for the run's coordinator and it failed each time (last: ${oneLine(last.last_line ?? "no output", 600)}). It stopped waking the coordinator. The card in Approvals resumes it on your yes.`
-          : `The kernel woke the run's coordinator ${loop.links.length} times in a row for ${loop.kind}, and each time it re-armed the step with nothing in the run moving (last report: ${oneLine(last.last_line ?? "no output", 600)}). It stopped waking the coordinator. The card in Approvals resumes it on your yes.`
+          ? `The kernel ran ${loop.kind} ${loop.links.length} times in a row for the run's coordinator and it failed each time (last: ${oneLine(last.last_line ?? "no output", 600)}). It stopped waking the coordinator. Card ${card.id} in Approvals resumes it on your yes.`
+          : `The kernel woke the run's coordinator ${loop.links.length} times in a row for ${loop.kind}, and each time it re-armed the step with nothing in the run moving (last report: ${oneLine(last.last_line ?? "no output", 600)}). It stopped waking the coordinator. Card ${card.id} in Approvals resumes it on your yes.`
         ).slice(0, 2_000),
         sessionId: last.session,
       },

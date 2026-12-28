@@ -63,6 +63,12 @@ export const CHANNELS = Object.freeze({
   homeDir: "studio:home-dir",
   /** Renderer -> main: the owner's folder picker (phase 8 item 18c); answers the chosen absolute path or `null`. Carries no argument. */
   chooseFolder: "studio:choose-folder",
+  /** Renderer -> main: where the first start on Windows is (`setup/`). Carries no argument. */
+  setupGet: "studio:setup:get",
+  /** Renderer -> main: one of `SETUP_ACTIONS`; the main process validates it. */
+  setupPress: "studio:setup:press",
+  /** Main -> renderer: one `SetupState`. */
+  setupState: "studio:setup:state",
   /** Main -> renderer: one `FeedRelayFrame`. */
   feedFrame: "studio:feed:frame",
   /** Main -> renderer: an app route a deep link asked for (item 17). */
@@ -109,4 +115,9 @@ export const INVOKE_CHANNELS: readonly string[] = [
   CHANNELS.revealKernelLog,
   CHANNELS.homeDir,
   CHANNELS.chooseFolder,
+  CHANNELS.setupGet,
+  CHANNELS.setupPress,
 ];
+
+/** A word the main process gives its own window in a test, so that the preload shows a Windows PC on any computer. */
+export const PLAYS_WINDOWS = "--studio-plays-windows";

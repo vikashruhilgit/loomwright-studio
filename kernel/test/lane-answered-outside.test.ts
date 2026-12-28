@@ -97,8 +97,8 @@ describe("a lane question answered outside Studio closes its card as answered, n
       answers: { [TEXT]: "Save and exit" },
       notes: { [TEXT]: "fix the LOW in the build" },
     });
-    expect(threadLines()).toContain(`Approval ${id} answered outside Studio: Save and exit (Lane L5 asks: LP-SAVE-NOTE)`);
-    expect(threadLines().some((l) => l.startsWith(`Approval ${id} denied`))).toBe(false);
+    expect(threadLines()).toContain(`Card ${id} answered outside Studio: Save and exit (Lane L5 asks: LP-SAVE-NOTE)`);
+    expect(threadLines().some((l) => l.startsWith(`Card ${id} denied`))).toBe(false);
   });
 
   it("a policy answer is said to be Loomwright's policy", async () => {
@@ -107,7 +107,7 @@ describe("a lane question answered outside Studio closes its card as answered, n
     inbox = [];
     await notifyLaneQuestions(store, deps());
     expect(getApprovalView(store, cardId())?.answered_elsewhere).toEqual({ label: "Save and exit", source: "policy", via: "policy", studio_by: null });
-    expect(threadLines()).toContain(`Approval ${cardId()} answered by Loomwright's policy: Save and exit (Lane L5 asks: LP-SAVE-NOTE)`);
+    expect(threadLines()).toContain(`Card ${cardId()} answered by Loomwright's policy: Save and exit (Lane L5 asks: LP-SAVE-NOTE)`);
   });
 
   it("an answer Studio itself sent (the Lanes tab, the Manager) says who answered it in Studio", async () => {
@@ -116,7 +116,7 @@ describe("a lane question answered outside Studio closes its card as answered, n
     answerFile({ answers: { [TEXT]: "Save and exit" }, note: null, source: "human", via: "app", at: "2026-12-10T13:06:00Z" });
     await notifyLaneQuestions(store, deps());
     expect(getApprovalView(store, cardId())).toMatchObject({ status: "approved", decision: "once", decided_by: "owner", answered_elsewhere: { label: "Save and exit", source: "human", via: "app", studio_by: "owner" } });
-    expect(threadLines()).toContain(`Approval ${cardId()} answered in Studio by owner: Save and exit (Lane L5 asks: LP-SAVE-NOTE)`);
+    expect(threadLines()).toContain(`Card ${cardId()} answered in Studio by owner: Save and exit (Lane L5 asks: LP-SAVE-NOTE)`);
   });
 
   it("an answer Loomwright kept for later and then delivered still counts as Studio's (kept, not only ok)", async () => {
