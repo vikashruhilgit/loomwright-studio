@@ -50,6 +50,7 @@ import { MCP_RESULT_MAX_CHARS, McpClientError, callMcpTool } from "./client.js";
 import type { McpHttpOptions } from "./client.js";
 import { readMcpCredential } from "./credential.js";
 import { planEmailActions } from "./gmail.js";
+import { planCalendarActions } from "./google-calendar.js";
 import { MCP_KINDS, isUsableMcpStatus, mcpAccount, mcpRow, storedToolsOf } from "./rows.js";
 import type { McpKind, McpRow, McpStoredTool, McpTarget } from "./rows.js";
 import type { MailboxGrants } from "../types.js";
@@ -146,12 +147,13 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
  * Plan the proxy tools of `kind` from a server's raw `tools/list` entries
  * (`unknown`: untrusted). Pure: no store, no network. See the file header for
  * the naming rule; the checks run in this order per tool (unnamed, bad schema,
- * too long) and then collisions are found among the survivors. Gmail's tools
- * are never proxied: the kernel's own email actions are planned instead (D214),
+ * too long) and then collisions are found among the survivors. Gmail's and
+ * Google Calendar's tools are never proxied: the kernel's own actions are planned instead (D214, D265),
  * and `optional` names the optional permissions the sign-in has.
  */
 export function planProxyTools(kind: McpKind, raw: readonly unknown[], optional: readonly string[] = []): McpPlan {
   if (kind === "gmail") return planEmailActions(raw, optional);
+  if (kind === "google_calendar") return planCalendarActions(raw);
   const counts = { unnamed: 0, too_long: 0, collision: 0, bad_schema: 0 };
   const droppedNames: string[] = [];
   const drop = (reason: keyof McpDropCounts, name: unknown): void => {
@@ -319,8 +321,8 @@ export function mcpProxyTools(store: Store, grants: McpToolGrants, deps: McpTool
   const keychain = (): KeychainReader => (reader ??= host().secrets);
 
   for (const kind of MCP_KINDS) {
-    // Email has the kernel's own tools (`../email/tools.ts`), never a server's (D214).
-    if (kind === "gmail") continue;
+    // Email and the calendar have the kernel's own tools (`../email/tools.ts`, `../calendar/tools.ts`), never a server's (D214, D265).
+    if (kind === "gmail" || kind === "google_calendar") continue;
     const granted = grants[kind];
     if (granted === undefined || granted.length === 0) continue;
     const row = mcpRow(store, kind);

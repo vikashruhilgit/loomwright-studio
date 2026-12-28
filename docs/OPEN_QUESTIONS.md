@@ -522,6 +522,18 @@ The sign-in and the email tools (D214) are tested only against the fake server. 
 - **2026-12-28:** the next real send reached Gmail's tool, which reported an error. Its words weren't kept; they are from now on (D250). The likely cause is the permission `gmail.send`, not proven ([finding 13](design/evidence/email-connections/README.md#findings-a-builder-needs)).
 - [ ] Google says its server keeps no `initialize` sessions, while Studio's search, read and draft calls start one through the MCP SDK (1.31.0). If those calls fail in the first check, move them to `callMcpToolAsking`'s protocol.
 
+### D265: Google's side of the calendar (NEEDS VERIFICATION on the owner's own calendar)
+
+Read from Google's pages on 2026-12-28 and tested only against the fake server. The owner's first sign-in and read settle these, once the screen exists:
+
+- [ ] The key made for Gmail already has Calendar switched on. Google's setup link is the same for both. If not, Google answers 403 and the owner switches on the Google Calendar API and the Calendar MCP API.
+- [ ] Gmail's sign-in still works after the calendar's, with the same key.
+- [ ] `list_events` gives a repeating event once for each time it happens (`recurringEventId`), not once with its rule.
+- [ ] Times come with an offset, and an all-day event as `date` with the day after as its end.
+- [ ] An empty span answers with `timeZone` or `accessRole` and no `events`. Studio calls nothing else empty.
+- [ ] Without `calendarId`, the main calendar is read.
+- [ ] The owner's own line among the guests is marked `self`, or has the address they signed in with.
+
 ### D213: a note to a working lane (NEEDS VERIFICATION on a real run)
 
 - **Checked 2026-12-25:** Studio's own send and read against Loomwright's real script at 8db68a65, on an invented lane with a live stand-in process: queued, listed as waiting and holding the merge, refused for a home-folder path, refused for a lane an older Loomwright started, and null when the notes can't be read. The page was checked in the built app against a fixture kernel ([pictures](design/evidence/lane-note-while-working/README.md)).
