@@ -244,6 +244,17 @@ A known limit: the step-2 signal is any non-refusal `connector_status` after the
 - **`around`** goes with the words: whether Wright's last answer ended with a question, the seconds since either spoke, and, from the helper's `about` line, whether they were much softer than earlier turns or had other sounds with them.
 - **Not sent:** words that ask and answer nothing ("okay, thank you"), unless Wright's last answer ended with a question.
 
+### Approving a card by voice
+
+With the switch in Settings, Talk on, Studio reads a card of the owner's own request aloud after Wright's answer, and the owner's phrase approves it ([D243](../decisions/D243.md)). The kernel decides which card and when ([approvals.md](approvals.md#by-voice)). The app's part is in the main process:
+
+- **`electron/voice-approval.ts`** stands between the helper and the window. While a card is on, no word reaches the window: it is told only how far the card is (`card` events). At any other time a turn that holds the phrase, or something close to it, is dropped (`kept-back`), and the live words show "•••" from where it begins.
+- **What counts:** the phrase alone, begun after Studio's own last word. Words begun earlier are asked for again. A card with the phrase in its text isn't read out. "Stop", "no", "hold on", Esc, Cancel and the end of the talk leave the card waiting.
+- **`electron/approval-phrase.ts`** keeps the phrase in `approval-phrase.json` in the app's own folder, encrypted with a key in the Mac's Keychain (Electron's `safeStorage`). The match is exact for approving, with up to three spellings as the Mac wrote them, and loose for keeping it back. No route, event or log line has it.
+- **`electron/voice-approval-setup.ts`** is picking one: typed or said, then said three times. The microphone is on only then, never during a talk, and the title bar says so. The window sees the words while they are tried, and never again after Save.
+- **The window** (`talk.ts`) asks for the cards of an answer once it was said to its end, and for "go through my cards" and "read the card again". It opens the card and sends nothing until it is over.
+- **Tests:** `e2e/voice-approval.spec.ts` goes through all of it with stand-ins; the pictures are in `docs/design/evidence/voice-approval/`.
+
 ## The app's own preferences (Settings)
 
 The Settings screen's "This app" section sets three things that belong to the app, not the kernel: launch at login, notifications and the theme. They live in the main process (`app/electron/settings.ts`; `main.ts` only wires it), reached as the optional `window.api.prefs` member of `StudioBridge` (`AppPreferencesBridge` in `app/src/api/contract.ts`; a caller treats a missing member as "preferences unavailable"). The preload still exposes exactly one key, `api`, and nothing on it is named `token`, `ipc`, `require` or `process`.

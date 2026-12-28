@@ -5,7 +5,7 @@ import { VOICE_TRIES } from "../../api/contract";
 import type { PhraseHeard, PhraseTry, PhraseWeakness, StudioBridge, VoiceApprovalState } from "../../api/contract";
 import { Button } from "../../components/Button/Button";
 import { TextField } from "../../components/Input/Input";
-import { useTalking } from "../../shell/TalkView";
+import { talkOf, useTalking } from "../../shell/TalkView";
 import { WORDS } from "../../platform/words";
 import { SETTINGS_TEST_IDS as IDS } from "./model";
 import { Skeleton, Switch } from "./parts";
@@ -82,13 +82,20 @@ export function VoiceApprovalSection({ api, active }: { readonly api: StudioBrid
     // A phrase that can't be read any more is picked again.
     if (!(await change(bridge.set(true), "Studio couldn't turn it on. Try again, or pick a new phrase."))) setPanel({ step: "pick", hearing: false });
   };
+  /** Opens the microphone, and the title bar says so for as long as it is on. */
+  const listen = async (what: string | null): Promise<PhraseHeard> => {
+    talkOf(api).trying(true);
+    const ended = await bridge.listen(what).catch(() => "unknown" as const);
+    talkOf(api).trying(false);
+    return ended;
+  };
   const speak = async (): Promise<void> => {
     const mine = (asked.current += 1);
     setNote(undefined);
     setWeak(undefined);
     setTries([]);
     setPanel({ step: "pick", hearing: true });
-    const ended = await bridge.listen(null).catch(() => "unknown" as const);
+    const ended = await listen(null);
     if (mine !== asked.current) return;
     setPanel({ step: "pick", hearing: false });
     if (ended !== "heard") return setNote(ENDED[ended] ?? NOT_HEARD);
@@ -103,7 +110,7 @@ export function VoiceApprovalSection({ api, active }: { readonly api: StudioBrid
     if (found !== null) return;
     setTries([]);
     setPanel({ step: "say", ended: undefined });
-    const ended = await bridge.listen(text).catch(() => "unknown" as const);
+    const ended = await listen(text);
     if (mine === asked.current) setPanel({ step: "say", ended });
   };
   const again = (): void => {

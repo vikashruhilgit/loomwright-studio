@@ -90,6 +90,8 @@ export interface TalkState {
   readonly waiting: string;
   /** Sending failed, and Studio is trying again. */
   readonly retrying: boolean;
+  /** Settings has the microphone open, to try an approval phrase (D243). */
+  readonly trying: boolean;
   /** The card that is read to the owner, or waits for their phrase. */
   readonly card: Exclude<TalkCard, { readonly s: "over" }> | null;
   /** What the last turn came to. */
@@ -101,7 +103,7 @@ export interface TalkState {
   readonly asking: boolean;
 }
 
-const OFF: TalkState = Object.freeze({ phase: "off", held: null, holdsAt: null, lastMinute: false, level: 0, live: "", thinking: false, working: null, answer: null, waiting: "", retrying: false, card: null, last: null, problem: null, failure: null, asking: false });
+const OFF: TalkState = Object.freeze({ phase: "off", held: null, holdsAt: null, lastMinute: false, level: 0, live: "", thinking: false, working: null, answer: null, waiting: "", retrying: false, trying: false, card: null, last: null, problem: null, failure: null, asking: false });
 
 export interface TalkParts {
   readonly api: StudioBridge;
@@ -514,6 +516,11 @@ export class Talk {
     this.#stoppedThisTurn = false;
     this.#change({ live: "", thinking: false, waiting: [this.#state.waiting, rest].filter((w) => w !== "").join(" ") });
     this.#next();
+  }
+
+  /** Settings opened the microphone to try a phrase, or closed it. */
+  trying(on: boolean): void {
+    this.#change({ trying: on });
   }
 
   /** How far the card is that the main process reads to the owner (D243). */

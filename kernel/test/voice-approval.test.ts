@@ -336,6 +336,8 @@ describe("over the API", () => {
     const pressed = wake();
     decideApproval(env.store, { id: pressed, decision: "once", by: OWNER, client: "app" }, env.now());
     expect(await result(pressed)).toMatchObject({ status: 404 });
+  });
+
   it("a card read to an empty room is no sign of the owner; their yes and their switch are", () => {
     for (const step of ["read", "listen", "heard", "stop"]) expect(countsAsOwnerSeen("POST", `/voice-approval/7/${step}`, "app")).toBe(false);
     expect([countsAsOwnerSeen("POST", "/voice-approval/7/finish", "app"), countsAsOwnerSeen("PUT", "/voice-approval", "app")]).toEqual([true, true]);

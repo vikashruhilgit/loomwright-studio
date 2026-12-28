@@ -124,6 +124,7 @@ export function TalkControl({ api, registry }: { readonly api: StudioBridge; rea
   // Carrying on opens the microphone again: the talk is on hold until then.
   const held = phase === "hold";
   const asking = useTalk(talk, (s) => s.asking);
+  const trying = useTalk(talk, (s) => s.trying);
   const killed = useLiveStore(api).status?.kill_switch.engaged === true;
 
   useEffect(
@@ -143,8 +144,8 @@ export function TalkControl({ api, registry }: { readonly api: StudioBridge; rea
   const on = phase === "starting" || phase === "on";
   return (
     <div className="talk-control" data-testid="talk-control">
-      <span className="talk-mic" data-on={on ? "" : undefined} data-testid="talk-mic">
-        {on ? "Talking: microphone on" : held ? "On hold: microphone off" : "Off: microphone off"}
+      <span className="talk-mic" data-on={on || trying ? "" : undefined} data-testid="talk-mic">
+        {on ? "Talking: microphone on" : trying ? "Trying your phrase: microphone on" : held ? "On hold: microphone off" : "Off: microphone off"}
       </span>
       <Button size="row" variant={held ? "primary" : "secondary"} icon={on ? <span className="talk-square" /> : <MicIcon />} kbd="⌘J" aria-keyshortcuts={ariaKeys("Meta+J")} onClick={() => talk.toggle()}>
         {on ? "End talk" : held ? "Carry on" : "Start talk"}

@@ -203,7 +203,7 @@ function decisionWord(a: Approval): string {
 
 function decisionSentence(a: Approval): string {
   const by = a.decided_by === null ? "" : ` by ${printable(a.decided_by)}${a.by_voice === true ? ", by voice" : ""}`;
-  const at = a.decided_at === null ? "" : ` at ${clock(a.decided_at)}`;
+  const at = a.decided_at === null ? "" : `${a.by_voice === true ? "," : ""} at ${clock(a.decided_at)}`;
   if (a.status !== "pending" && a.withdrawn_for_discard !== undefined) return `Withdrawn: its attempt was discarded${at}.`;
   // D190: a lane question whose answer Loomwright kept says where that answer stands.
   const delivery = a.status === "pending" ? undefined : deliverySentence(a);

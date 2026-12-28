@@ -184,7 +184,7 @@ export function createVoiceApproval(parts: VoiceApprovalParts): VoiceApproval {
       const next = await ask<{ next: "stopping"; stop_ms: number } | { next: "again" | "waiting" }>("POST", `/voice-approval/${id}/heard`, { pass: card.pass, heard });
       if (next.next === "stopping") {
         const until = Date.now() + next.stop_ms + 100;
-        parts.tell({ t: "card", s: "stopping", id, until });
+        parts.tell({ t: "card", s: "stopping", id, until: until - 100 });
         const n = parts.say(["Got it. Five seconds."]);
         try {
           for (;;) {

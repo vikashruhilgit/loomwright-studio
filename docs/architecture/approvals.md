@@ -196,9 +196,12 @@ The list shows every control character in an action, agent name, playbook slug o
 The owner can approve four kinds of card by saying a phrase of their own ([D243](../decisions/D243.md)): an email, and a stuck lane's, a stalled run's and a repeating run's card. The kernel's part is `kernel/src/approvals/voice.ts`, with the routes in `kernel/src/console/voice-approval.ts`. It is off until `config/voice-approval.json` says on. The kernel never has the phrase: the app compares it on the computer and reports only whether it matched.
 
 - **The list is code** (`VOICE_CARDS`, one entry for each card kind the gateway knows). A new kind doesn't compile until it is placed.
-- **An email** also needs every address on it to have had an email from this mailbox through Studio, no more than 150 words, and nothing a voice would skip or mangle: no link, no other script, and no formatting beyond plain paragraphs.
+- **An email** also needs every address on it to have had an email from this mailbox through Studio, no more than 150 words, and nothing a voice would skip or mangle: no link or address in the text, only letters and signs measured to be spoken, and no formatting beyond plain paragraphs. A card that asks about an email again says why first.
+- **A stuck lane** also needs a reason that undoes no choice of the owner's (`WAKE_REASONS`): a run they stopped, or run by hand, needs a press.
 - **One pass at a time.** `read` answers the words to say aloud and a pass, `listen` starts the 10 seconds, `heard` takes the app's answer, and `finish` decides the card after the 5 seconds to stop it. Each step checks the switch, the kill switch, the times and the card again, against a fingerprint of the card that was read. Any failure voids the pass, and so does a restart.
 - **Nothing happens by itself.** An app that goes quiet approves nothing.
+- **What became of it:** `GET /voice-approval/:id/result` tells the app how a card approved by voice ended, and the card that carries on from it, which is Gmail's own question.
+- **Wright's part:** while it is on, a spoken message tells Wright to file the card and not to read it out (`spokenLines`). The app's part is in [app.md](app.md#approving-a-card-by-voice).
 - **Sessions get `403 session_refused`** on every route, and the `studio` command `403 app_only`.
 
 The decision is the owner's `once` with `via: "voice"` on `approval_decided`, and `by_voice: true` on the listing. The owner is also notified. A wrong try is an event with the card and the talk, never the words.
