@@ -516,6 +516,7 @@ The sign-in and the email tools (D214) are tested only against the fake server. 
 - [ ] An email to someone else brings Gmail's own question, in the shape its guide shows; the owner's answer sends it. The guide was read on 2026-12-26; no real answer has been seen.
 - [ ] After a send the draft is gone, so asking to send it again is refused. Google's tool pages don't say so.
 - **2026-12-28:** the first real send ended as unknown, because Studio's call lacked two headers and Google turned it down ([finding 12](design/evidence/email-connections/README.md#findings-a-builder-needs)). Fixed; the send itself is still unproven.
+- **2026-12-28:** the next real send reached Gmail's tool, which reported an error. Its words weren't kept; they are from now on (D250). The likely cause is the permission `gmail.send`, not proven ([finding 13](design/evidence/email-connections/README.md#findings-a-builder-needs)).
 - [ ] Google says its server keeps no `initialize` sessions, while Studio's search, read and draft calls start one through the MCP SDK (1.31.0). If those calls fail in the first check, move them to `callMcpToolAsking`'s protocol.
 
 ### D213: a note to a working lane (NEEDS VERIFICATION on a real run)

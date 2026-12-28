@@ -374,7 +374,7 @@ describe("how a send can end", () => {
     ["HTTP 503", () => ({ status: 503 }), { case: "unreadable", http_status: 503 }, "answer", "Gmail's answer didn't say"],
     ["an internal error", () => ({ body: { error: { code: -32603, message: "SERVER-WORDS" } } }), { case: "server_error", http_status: 200, rpc_code: -32603 }, "answer", "Gmail's answer didn't say"],
     ["an answer with no email id", () => result({ structuredContent: { messageId: "SECRET-ID", "ana@example.test": 1, a1b2c3: 1 } }), { case: "no_message_id", http_status: 200, fields: ["resultType", "content", "structuredContent", "data.messageId", "data.?", "data.?"] }, "answer", "Gmail's answer didn't say"],
-    ["a tool error, the draft still there", () => refusal(), { case: "draft_there", http_status: 200, fields: FIELDS }, "answer", "Gmail's answer didn't say"],
+    ["a tool error, the draft still there", () => refusal(), { case: "draft_there", http_status: 200, fields: FIELDS }, "error", "the draft is still in your Drafts folder, so the email was probably not sent."],
     ["a server's tool error, the draft still there", () => refusal(503), { case: "draft_there", http_status: 200, service_code: 503, fields: [...FIELDS, "_meta"] }, "answer", "Gmail's answer didn't say"],
     ["a tool error, the draft gone", () => ((draft = undefined), refusal()), { case: "draft_gone", http_status: 200, fields: FIELDS }, "answer", "Gmail's answer didn't say"],
   ];
@@ -393,6 +393,37 @@ describe("how a send can end", () => {
     await pass();
     expect(sentWith).toHaveLength(1);
     expect(JSON.stringify([logged, env.store.prepare("SELECT payload_json FROM events").all()])).not.toMatch(/SERVER-WORDS|SECRET-ID|a1b2c3|ana@example/);
+  });
+
+  const SAYS = "Request had insufficient scopes for owner@example.test, draft d1: \u202eBODY-1 zq8Kd03mfPq7LxT2vRb9";
+  const toolSays = (code?: number): Raw => ({ body: { result: { resultType: "complete", isError: true, content: [{ type: "text", text: SAYS }], ...(code === undefined ? {} : { _meta: { "google.com/error": { code } } }) } } });
+  const SAFE = "Request had insufficient scopes for [address], draft [hidden]: [email text] [hidden]";
+  it.each<[string, () => Raw, "refused" | "unknown"]>([
+    ["a tool error", () => toolSays(), "unknown"],
+    ["a tool error with a reason", () => toolSays(403), "refused"],
+    ["a refused call", () => ({ body: { error: { code: -32602, message: SAYS } } }), "refused"],
+    ["access refused", () => ({ status: 403, body: { error: { code: 403, message: SAYS, status: "PERMISSION_DENIED" } } }), "refused"],
+    ["a failing server", () => ({ status: 503, body: { error: { code: 503, message: SAYS } } }), "unknown"],
+    ["a server's error", () => ({ body: { error: { code: -32603, message: SAYS } } }), "unknown"],
+  ])("%s: Gmail's own words, made safe, are kept on the card for the owner and go nowhere else (D240)", async (_n, how, outcome) => {
+    sends = [how];
+    const card = await asked();
+    expect(await answer(card, true)).toMatchObject({ outcome });
+    const views = listApprovals(env.store, { all: true });
+    const holding = outcome === "unknown" ? [waiting().id, card.id] : [card.id];
+    expect(views.filter((v) => stage(v)["gmail_said"] !== undefined).map((v) => [v.id, stage(v)["gmail_said"]])).toEqual(holding.map((id) => [id, SAFE]));
+    // Not in the log, an event, the queue to agents, a notice, a session's view of a card, or the phone's.
+    const texts = (sql: string): unknown => env.store.prepare(sql).all();
+    const elsewhere = [logged, texts("SELECT payload_json FROM events"), texts("SELECT payload_json FROM event_queue"), texts("SELECT * FROM notifications"), views.map(withoutEmail), await tool("email_send", { draft_id: "d1" }).catch(String), holding.map((id) => approvalCard(env.store, id))];
+    expect(JSON.stringify(elsewhere)).not.toMatch(/insufficient|scopes|gmail_said/);
+  });
+
+  it("asking again after such an error drops Gmail's words from the new card", async () => {
+    sends = [() => toolSays()];
+    await answer(await asked(), true);
+    await answer(waiting(), false);
+    expect(stage(waiting())).toMatchObject({ stage: "send", note: "asked_again" });
+    expect(stage(waiting())).not.toHaveProperty("gmail_said");
   });
 
   it("the owner settles an unknown one: it was sent, or a new card asks again", async () => {

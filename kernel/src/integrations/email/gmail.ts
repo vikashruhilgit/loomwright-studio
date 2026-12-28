@@ -106,7 +106,15 @@ export interface EmailSendReason extends McpAnswerFacts {
  * How a send ended. `sent`: the service confirmed it. `asks`: nothing was sent, and the service wants the owner's answer.
  * `refused`: nothing was sent. `unknown`: it may or may not have been sent, so it must never be tried again by itself.
  */
-export type EmailSendResult = { readonly kind: "sent"; readonly url?: string } | { readonly kind: "asks"; readonly question: EmailSendQuestion } | { readonly kind: "refused" | "unauthorized" | "unknown"; readonly reason: EmailSendReason };
+export type EmailSendResult =
+  | { readonly kind: "sent"; readonly url?: string }
+  | { readonly kind: "asks"; readonly question: EmailSendQuestion }
+  | {
+      readonly kind: "refused" | "unauthorized" | "unknown";
+      readonly reason: EmailSendReason;
+      /** Gmail's own words, as it sent them: untrusted. Only `failureWords` (`./failure-words.ts`) makes them fit to keep. */
+      readonly said?: string;
+    };
 
 /**
  * Why an email call failed. `refused`: Gmail ran the call and said no.
@@ -242,11 +250,13 @@ export function gmailService(serverUrl: string, accessToken: string, http?: McpH
         result = await callMcpToolAsking(serverUrl, accessToken, "send_message", { draftId }, answer satisfies McpQuestionAnswer | undefined, http);
       } catch (err) {
         const { code, facts } = err instanceof McpClientError ? err : new McpClientError("protocol");
-        if (code === "unauthorized" || code === "refused_url") return { kind: "unauthorized", reason: { case: code === "unauthorized" ? "sign_in" : "not_called", ...facts } };
-        const why = code === "unreachable" ? "dropped" : code === "timeout" ? "timeout" : facts.rpc_code === undefined ? "unreadable" : "server_error";
-        return { kind: "unknown", reason: { case: why, ...facts } };
+        if (code === "refused_url") return { kind: "unauthorized", reason: { case: "not_called", ...facts } };
+        return { kind: "unknown", reason: { case: code === "unreachable" ? "dropped" : code === "timeout" ? "timeout" : "unreadable", ...facts } };
       }
-      if (result.kind === "refused") return { kind: "refused", reason: { case: "turned_down", ...result.facts } };
+      const said = !("said" in result) || result.said === undefined ? {} : { said: result.said };
+      if (result.kind === "unauthorized") return { kind: "unauthorized", reason: { case: "sign_in", ...result.facts }, ...said };
+      if (result.kind === "failed") return { kind: "unknown", reason: { case: result.facts.rpc_code === undefined ? "unreadable" : "server_error", ...result.facts }, ...said };
+      if (result.kind === "refused") return { kind: "refused", reason: { case: "turned_down", ...result.facts }, ...said };
       if (result.kind === "asks") {
         const { key, field, state, title, message, options } = result.question;
         const [allow, deny] = [ALLOW, DENY].map((value) => options.find((o) => o.value === value)?.label);
@@ -258,13 +268,13 @@ export function gmailService(serverUrl: string, accessToken: string, http?: McpH
         const sent = asObj(result.data);
         return sent !== undefined && EMAIL_ID.test(text(sent["id"])) ? { kind: "sent", ...pageOf(sent) } : { kind: "unknown", reason: { case: "no_message_id", ...result.facts } };
       }
-      if (result.error_code !== undefined && result.error_code >= 400 && result.error_code < 500 && result.error_code !== 408 && result.error_code !== 499) return { kind: "refused", reason: { case: "said_no", ...result.facts } };
+      if (result.error_code !== undefined && result.error_code >= 400 && result.error_code < 500 && result.error_code !== 408 && result.error_code !== 499) return { kind: "refused", reason: { case: "said_no", ...result.facts }, ...said };
       // A failure that is no clear no: the email may still go out. A draft still there proves nothing, as Google doesn't say how soon a sent one goes.
       try {
         await call("get_draft", { draftId, messageFormat: "MINIMAL" });
-        return { kind: "unknown", reason: { case: "draft_there", ...result.facts } };
+        return { kind: "unknown", reason: { case: "draft_there", ...result.facts }, ...said };
       } catch (err) {
-        return { kind: "unknown", reason: { case: err instanceof EmailServiceError && err.code === "refused" ? "draft_gone" : "draft_unread", ...result.facts } };
+        return { kind: "unknown", reason: { case: err instanceof EmailServiceError && err.code === "refused" ? "draft_gone" : "draft_unread", ...result.facts }, ...said };
       }
     },
   };

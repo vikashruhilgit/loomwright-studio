@@ -775,7 +775,7 @@ export interface EmailSendView {
   readonly next?: number;
   /** The sent email's page in Gmail. */
   readonly url?: string;
-  /** Why it wasn't confirmed: a case, codes and field names, never a word of Gmail's (`EmailSendReason` in `kernel/src/integrations/email/gmail.ts`). */
+  /** Why it wasn't confirmed: a case, codes and field names, never a word of Gmail's, which only the card itself keeps (`EmailSendReason` in `kernel/src/integrations/email/gmail.ts`). */
   readonly reason?: EmailFailureReason;
 }
 

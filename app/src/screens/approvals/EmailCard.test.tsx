@@ -9,7 +9,7 @@ import { createCommandRegistry } from "../../commands/registry";
 import { fakeBridge, ok } from "../../store/fake-bridge";
 import { ApprovalCard } from "../chat/cards";
 import { ApprovalsScreen } from "./ApprovalsScreen";
-import { GMAIL_SENT_URL, emailApprovalOf, emailTitle } from "./EmailCard";
+import { GMAIL_SENT_URL, emailApprovalOf, emailReport, emailTitle } from "./EmailCard";
 import { EMAIL, QUESTION, decidedEmail, emailApproval } from "./email-fixture";
 import { HELD_ALWAYS_REFUSED } from "./subject";
 
@@ -86,6 +86,24 @@ describe("on the Approvals screen", () => {
     expect((await screen.findByTestId("email-band")).textContent).toContain("Nothing was sent. Studio's sign-in at Google had run out.");
     fireEvent.click(screen.getByTestId("failure-info"));
     expect(screen.getByTestId("failure-details").textContent).toContain("Read the Gmail sign-in");
+  });
+
+  it("Gmail's own words are a quote in the details, as inert text, and never on the card itself", async () => {
+    const said = "Insufficient scopes <img src=x onerror=1> \u202eana@example.test";
+    mount(emailApproval(419, { stage: "unknown", unknown_why: "error", gmail_said: said, reason: { case: "draft_there", http_status: 200 } }));
+    const band = (await screen.findByTestId("email-band")).textContent;
+    expect(band).toContain("Gmail reported an error, and the draft is still in your Drafts folder, so the email was probably not sent.");
+    expect(band).not.toContain("scopes");
+    fireEvent.click(screen.getByTestId("failure-info"));
+    const details = screen.getByTestId("failure-details");
+    expect(details.textContent).toContain("“Insufficient scopes <img src=x onerror=1>");
+    expect(details.textContent).not.toMatch(/ana@|\u202e/);
+    expect(details.querySelector("img")).toBeNull();
+  });
+
+  it("Gmail's words about a send aren't shown beside a later step that failed", () => {
+    const more = emailReport({ case: "draft_refused", step: "draft" }, "no", "2026-12-26T09:14:02.000Z", "Insufficient scopes")?.more ?? [];
+    expect(JSON.stringify(more)).not.toContain("scopes");
   });
 
   it("a card filed before a reason was kept has no icon, and a refusal after a doubtful send never reads as \"Not sent\"", async () => {

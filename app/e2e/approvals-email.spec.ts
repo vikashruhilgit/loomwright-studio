@@ -115,12 +115,12 @@ test("send, changed, Gmail's own question, unknown, and how each ends", async ({
   await shoot(page, "unknown", testInfo);
 
   // D240: the sentence alone, then the actual error behind its icon, opened by keyboard.
-  await show(emailApproval(416, { stage: "unknown", unknown_why: "answer", reason: { case: "server_error", http_status: 502, fields: ["error"] } }));
+  await show(emailApproval(416, { stage: "unknown", unknown_why: "error", gmail_said: "Request had insufficient authentication scopes.", reason: { case: "draft_there", http_status: 200, fields: ["resultType", "content", "isError"] } }));
   await expect(page.getByTestId("failure-details")).toHaveCount(0);
   await shoot(page, "error-closed", testInfo);
   await page.getByRole("button", { name: "Show the actual error" }).focus();
   await page.keyboard.press("Enter");
-  await expect(page.getByTestId("failure-details")).toContainText("status 502");
+  await expect(page.getByTestId("failure-details")).toContainText("Gmail said“Request had insufficient authentication scopes.”");
   await shoot(page, "error-open", testInfo);
   expect(kernel.posts).toEqual([]);
 
