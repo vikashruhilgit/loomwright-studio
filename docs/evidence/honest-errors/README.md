@@ -13,3 +13,6 @@ Written by `STUDIO_EVIDENCE=1 npx playwright test e2e/honest-errors.spec.ts` in 
 | `runs-not-read-light.png`, `runs-not-read-dark.png` | A project's runs that couldn't be read, in the kernel's own words. The update line above it failed too |
 | `project-settings-not-read-light.png`, `project-settings-not-read-dark.png` | A project's settings that couldn't be read: each says what is not known |
 | `machine-settings-not-read-light.png`, `machine-settings-not-read-dark.png` | The machine's Loomwright settings that couldn't be read, with the details closed |
+| `tasks-not-read-light.png`, `tasks-not-read-dark.png` | Tasks when the kernel failed inside. The other screens' cards say it the same way |
+| `health-not-read-light.png`, `health-not-read-dark.png` | System health on the Mac, refused in the kernel's own words |
+| `thread-not-read-light.png`, `thread-not-read-dark.png` | A chat thread that couldn't be read |

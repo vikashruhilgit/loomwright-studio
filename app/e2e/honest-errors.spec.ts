@@ -1,6 +1,6 @@
 // Failures that used to be silent, or said something untrue (D240), in the real window: a kill switch that went on without
 // stopping everything, an app setting and a voice that could not be written to disk, words Wright's kernel refused in a
-// talk, a connect whose answer never came, and Loomwright pages that could not be read. `STUDIO_EVIDENCE=1` also writes the pictures to
+// talk, a connect whose answer never came, and pages that could not be read. `STUDIO_EVIDENCE=1` also writes the pictures to
 // `docs/evidence/honest-errors/`.
 import { expect, test } from "@playwright/test";
 import type { ElectronApplication, Page } from "@playwright/test";
@@ -235,4 +235,47 @@ test("Loomwright pages that can't be read say why in plain words, with the actua
   await expect(page.getByTestId("loomwright-lane-limit-state")).toHaveText("The lane limit can't be read: something failed inside the kernel.");
   await page.getByTestId("loomwright-lane-limit-state").scrollIntoViewIfNeeded();
   await shots(page, "machine-settings-not-read", testInfo.outputDir);
+});
+
+test("every screen that can't be read says why in plain words, with the actual error a press away", async ({}, testInfo) => {
+  test.setTimeout(180_000);
+  const inside = { status: 500, body: { error: "store_unreadable", message: "the kernel could not read its store" } };
+  const refused = { status: 409, body: { error: "health_busy", message: "Another check is still running." } };
+  const kept: { request?: string }[] = [];
+  // Each page, the read it stands on, the part that says so, and its picture.
+  const screens = [
+    ["#/tasks", "GET /tasks", "tasks-error", "tasks-not-read"],
+    ["#/sessions", "GET /sessions", "sessions-error", undefined],
+    ["#/approvals", "GET /approvals", "approvals-error", undefined],
+    ["#/team", "GET /agents", "team-error", undefined],
+    ["#/playbooks", "GET /playbooks", "playbooks-error", undefined],
+    ["#/schedules", "GET /schedule", "schedules-error", undefined],
+    ["#/budget", "GET /budget/usage", "budget-error", undefined],
+    ["#/memory", "GET /memory", "memory-error", undefined],
+    ["#/health", "GET /health", "health-problem", "health-not-read"],
+    ["#/chat", "GET /threads/:agent", "chat-error", "thread-not-read"],
+  ] as const;
+  kernel = await startFixtureKernel({
+    routes: {
+      ...Object.fromEntries(screens.map(([, route]) => [route, route === "GET /health" ? refused : inside])),
+      "POST /app/failures": (req: { body: { request?: string } }) => (kept.push(req.body), { status: 200, body: { ok: true } }),
+    },
+  } as unknown as Parameters<typeof startFixtureKernel>[0]);
+  app = await launchApp(kernel.env);
+  const page = await app.firstWindow();
+  await expect(page.getByTestId("sidebar")).toBeVisible();
+  await page.setViewportSize({ width: 1280, height: 1000 });
+
+  for (const [hash, route, testId, picture] of screens) {
+    await page.evaluate((h) => void (window.location.hash = h), hash);
+    const part = page.getByTestId(testId).first();
+    await expect(part, hash).toContainText(route === "GET /health" ? "Another check is still running." : "Something failed inside the kernel.");
+    await expect(part, hash).not.toContainText(/GET \/|\b(500|409)\b|store_unreadable|health_busy/);
+    const line = page.locator(".failure-line").filter({ hasText: route === "GET /health" ? "Another check" : "omething failed inside the kernel" }).first();
+    await line.getByRole("button", { name: "Show the actual error" }).first().click();
+    await expect(line.getByTestId("failure-details"), hash).toContainText(route);
+    await expect(line.getByTestId("failure-details"), hash).toContainText("Nothing was read");
+    if (picture !== undefined) await shots(page, picture, testInfo.outputDir);
+  }
+  for (const [, route] of screens) expect(kept.filter((k) => k.request === route), route).toHaveLength(1);
 });
