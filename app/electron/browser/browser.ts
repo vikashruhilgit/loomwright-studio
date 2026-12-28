@@ -34,6 +34,9 @@ const DOWNLOAD_WORD_MS = 250;
 const CUT_TRIES = 50;
 const CUT_WAIT_MS = 20;
 const CLEAR_TRIES = 20;
+/** A new network process answered within 40 ms on a Mac. Five seconds in all, less than a turn at the signed-in store takes. */
+const CONNECTION_TRIES = 50;
+const CONNECTION_WAIT_MS = 100;
 
 export interface StudioBrowser {
   /** Opens an address in the one page, replacing what was there. */
@@ -624,7 +627,7 @@ export function createStudioBrowser({ siteCheck, lookup = systemLookup, testPort
     async clearProfile() {
       end("stopped");
       profile ??= lockProfile();
-      await profile.closeAllConnections();
+      await closeConnections(profile);
       await profile.clearData();
       await profile.clearAuthCache();
       // A cookie from an answer that was already in can still be written after the clearing.
@@ -640,6 +643,28 @@ export function createStudioBrowser({ siteCheck, lookup = systemLookup, testPort
     },
     state: () => ({ open: page !== undefined, shown: page?.shownIn !== undefined }),
   };
+}
+
+/**
+ * Right after Chromium's network process has ended, a call can still go to the one that is gone, and is then never answered.
+ * So it is asked again until one is: the new process is there within a moment.
+ */
+async function closeConnections(profile: Session): Promise<void> {
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    await new Promise<void>((done, failed) => {
+      let tries = 0;
+      const ask = (): void => {
+        if (tries === CONNECTION_TRIES) return failed(new Error("no answer"));
+        tries += 1;
+        timer = setTimeout(ask, CONNECTION_WAIT_MS);
+        profile.closeAllConnections().then(done, failed);
+      };
+      ask();
+    });
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /** A header's values, whichever way the site spelled its name. */

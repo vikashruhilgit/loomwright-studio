@@ -176,13 +176,16 @@ test("Chromium losing the store locks it, and the saved sign-in is still good", 
   await open(`${SITE}sign-in`);
   await call("lock");
   await call("unlock");
-  await studio().evaluate(({ app: electron }) => {
-    const network = electron.getAppMetrics().find((metric) => metric.serviceName === "network.mojom.NetworkService");
-    process.kill(network?.pid ?? Number.NaN, "SIGKILL");
-  });
-  await expect.poll(() => call("locked")).toBe(true);
-  await call("unlock");
-  expect(await held()).toEqual(["lasting"]);
+  // More than once: most times, but not every time, the first call after it goes to the process that is gone.
+  for (let i = 0; i < 4; i += 1) {
+    await studio().evaluate(({ app: electron }) => {
+      const network = electron.getAppMetrics().find((metric) => metric.serviceName === "network.mojom.NetworkService");
+      process.kill(network?.pid ?? Number.NaN, "SIGKILL");
+    });
+    await expect.poll(() => call("locked")).toBe(true);
+    expect(await call("unlock")).toEqual({ ok: true });
+    expect(await held()).toEqual(["lasting"]);
+  }
 });
 
 test("what the public browser stored is off the disk after signing out and one restart", async () => {

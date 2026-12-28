@@ -42,7 +42,7 @@ Decision: [D252](../decisions/D252.md). Code: `app/electron/browser/signed-in.ts
 
 `main.ts` calls `lock` when the screen locks, the Mac sleeps, another account comes to the front, and on quit. Quitting doesn't wait for the file: a change of the last five seconds can be lost.
 
-One locked file, `signed-in`, holds every lasting cookie. If it can't be written, the older one stays, and the next change or the lock tries again. If it would be over 4 MiB, the largest sites are left out. If Chromium's network process ends, its store is gone, so Studio locks without saving. A cookie with odd characters in its path or value may not come back the same. If a lock can't empty the store, it stays locked and every unlock empties it first or fails.
+One locked file, `signed-in`, holds every lasting cookie. If it can't be written, the older one stays, and the next change or the lock tries again. If it would be over 4 MiB, the largest sites are left out. If Chromium's network process ends, its store is gone, so Studio locks without saving. The first call after that can go to the process that is gone and get no answer, so Studio asks again until the new one answers. A cookie with odd characters in its path or value may not come back the same. If a lock can't empty the store, it stays locked and every unlock empties it first or fails.
 
 ## For the next steps
 
