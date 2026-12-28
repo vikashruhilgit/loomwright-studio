@@ -105,12 +105,25 @@ async function views() {
   await root(["bash", "-c", `rm -rf ${w} ${d}/check-token /home/studio/own`]);
 }
 
-/** The box around a session (`kernel/src/fence/linux.ts`), against what a session could try. */
-async function box() {
-  await root(["tee", "/opt/box.mjs"], { input: readFileSync(fileURLToPath(new URL("box.mjs", import.meta.url))) });
-  const said = await asKernel(["bash", "-c", "node /opt/box.mjs 2>&1; true"]);
+const bring = (from, to) => root(["tee", to], { input: readFileSync(fileURLToPath(new URL(from, import.meta.url))) });
+/** Runs a program from this folder as the kernel, shows what it says and expects its last line to be good. */
+async function program(what, name, ...args) {
+  await bring(name, `/opt/${name}`);
+  const said = await asKernel(["bash", "-c", `node /opt/${name} ${args.join(" ")} 2>&1; true`]);
   console.log(report(said));
-  expect("the box holds, and a session can work in it", said.trim().split("\n").at(-1), "all as it should be");
+  expect(what, said.trim().split("\n").at(-1), "all as it should be");
+}
+
+/** The box around a session (`kernel/src/fence/linux.ts`), against what a session could try. */
+const box = () => program("the box holds, and a session can work in it", "box.mjs");
+
+/** A conversation in the box, and a kernel killed in the middle of one: only in a build that has the Claude tool. */
+async function talk() {
+  if ((await root(["bash", "-c", "ls /usr/local/bin/claude 2>/dev/null || true"])) === "") return console.log("  not here: this build has no Claude tool");
+  await root(["bash", "-c", "mkdir -p /opt/check-plugin/.claude-plugin /opt/check-plugin/scripts; echo '{\"name\":\"loomwright\"}' > /opt/check-plugin/.claude-plugin/plugin.json"]);
+  await bring("../../kernel/test/fixtures/loomwright/capabilities.json", "/opt/check-plugin/capabilities.json");
+  await program("a session talks in its box, and a killed kernel's session is ended", "talk.mjs");
+  await root(["find", "/home/studio/.loomwright-studio", "-maxdepth", "1", "-type", "f", "-delete"]);
 }
 
 async function users() {
@@ -136,6 +149,12 @@ async function kernel() {
   expect("this side holds the access token", /^[0-9a-f]{64}$/.test(token), true);
   expect("the kernel gives its status", await firstAnswer(port, token), 200);
   expect("a wrong token is refused", await ask(port, "0".repeat(64)), 401);
+  await step("every call without the token, from a session's box", 110, () => program("only GitHub's setup answers, with a fixed page", "no-token.mjs", port));
+  // The same while the owner sets GitHub up. A session's tries must not end that setup either.
+  const api = (method, path) => fetch(path.startsWith("http") ? path : `http://127.0.0.1:${port}${path}`, { method, headers: method === "GET" ? {} : { authorization: `Bearer ${token}` } });
+  const { setup_url: link } = await (await api("POST", "/connectors/github/app/setup")).json();
+  await step("the same while GitHub is set up", 110, () => program("only GitHub's setup answers, with a fixed page", "no-token.mjs", port));
+  expect("the owner's own link still works", (await api("GET", link)).status, 200);
   running.close();
   expect("the kernel stops cleanly", await step("the kernel stops", 30, () => running.ended), 0);
 }
@@ -209,6 +228,7 @@ async function check() {
   await step("the starter", 90, starter);
   await step("the two views of the files", 90, views);
   await step("the box around a session", 180, box);
+  await step("a conversation in the box", 180, talk);
   await kernel();
   if (!WINDOWS) return filter();
   await closedToWindows();
