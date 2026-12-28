@@ -64,10 +64,14 @@ function line(one: Unsaved, all: readonly Unsaved[]): string {
   return `•  ${name}: ${what.filter(Boolean).join(", ")}`;
 }
 
-/** The text of the last question, before everything is deleted. `linux` is false when Studio's Linux was never set up. */
-export function deleteDetail(linux: boolean, work: Work | undefined): string {
+/** Studio's Linux on this PC. `half`: a first start that broke off left it unfinished. */
+export type LinuxHere = "none" | "half" | "whole";
+
+/** The text of the last question, before everything is deleted. */
+export function deleteDetail(linux: LinuxHere, work: Work | undefined): string {
   const end = "This can't be undone.";
-  if (!linux) return `This deletes your settings and saved keys. There are no projects on this PC yet.\n\n${end}`;
+  if (linux === "none") return `This deletes your settings and saved keys. There are no projects on this PC yet.\n\n${end}`;
+  if (linux === "half") return `This deletes Studio's Linux, which isn't complete, with anything in it. Studio can't look inside. It also deletes your settings and saved keys.\n\n${end}`;
   const inside = work === undefined ? "all projects" : work.projects === 0 ? "no projects" : count(work.projects, "project");
   const all = `This deletes Studio's Linux with everything in it: ${inside}, Wright's memory and all history. It also deletes your settings and saved keys.`;
   const pushed = `What you already pushed, for example to GitHub, stays there. ${end}`;
