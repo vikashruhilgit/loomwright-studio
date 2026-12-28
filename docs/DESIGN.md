@@ -494,6 +494,8 @@ The owner couldn't copy text in most of the app (System health's "Heaviest proce
 - Pictures, light and dark, wide and narrow: [the dials](evidence/system-health/dials/README.md) and [the list](evidence/system-health/list/README.md) (fixture kernel).
 - **On Windows** (approved 2026-12-28; no new token) the same dials and cards stand in two parts, "This PC" and "Studio's Linux". The PC's dials have no coloured zones, because no limit there is Loomwright's or Windows'. Pictures: [Windows](evidence/system-health/windows/README.md).
 
+**The first start on Windows (D256, 2026-12-28).** Approved as [`docs/design/mockups/windows-first-start.html`](design/mockups/windows-first-start.html); no new token. One column in place of the whole window, one thing to do on each page, and a page of its own for each reason that a PC can't run Studio yet. Pictures: [evidence](design/evidence/windows-first-start/README.md).
+
 **Ticking requirements to start them (D194, 2026-12-24).** From the same approved mockup; no new token.
 
 - **A tick** is the native checkbox in the accent color, first in the row. A folder's tick stands in its heading, is partly set when only some items are ticked, and leaves out what looks already built. A row that can't start has no tick, only its reason.

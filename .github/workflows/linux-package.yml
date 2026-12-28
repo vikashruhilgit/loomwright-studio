@@ -13,6 +13,8 @@ on:
       - kernel/scripts/build.mjs
       - kernel/src/host/**
       - app/electron/keeper/**
+      - app/electron/setup/**
+      - app/e2e/windows-first-start.spec.ts
       - app/electron/uninstall/**
       - app/build/installer.nsh
       - app/electron/kernel-place.ts
@@ -26,6 +28,11 @@ on:
       - .github/workflows/linux-package.yml
   # For the owner, on any branch.
   workflow_dispatch:
+    inputs:
+      without_wsl:
+        description: Take WSL off the machine before the first start. Windows then downloads it from Microsoft.
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -202,3 +209,45 @@ jobs:
           path: pictures/
           if-no-files-found: ignore
           retention-days: 7
+
+  first-start:
+    name: the first start on Windows
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 20
+    env:
+      WSL_UTF8: "1"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      - name: Get the Intel file
+        uses: actions/download-artifact@v4
+        with:
+          name: studio-linux-amd64
+
+      - name: Build the app
+        working-directory: app
+        run: |
+          npm ci
+          npm run build
+
+      - name: From the yes to the running kernel
+        timeout-minutes: 15
+        working-directory: app
+        env:
+          STUDIO_LINUX_FILE: ${{ github.workspace }}\studio-linux-amd64.tar.gz
+          STUDIO_WITHOUT_WSL: ${{ inputs.without_wsl && '1' || '0' }}
+        run: npx playwright test e2e/windows-first-start.spec.ts --workers=1
+
+      - name: The kernel's log
+        if: always()
+        shell: bash
+        run: tail -c 4000 ~/.loomwright-studio/logs/kernel.err.log || true
