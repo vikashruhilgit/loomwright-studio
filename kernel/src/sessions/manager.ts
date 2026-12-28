@@ -218,6 +218,8 @@ const DRY_RUN_EVENT = "session_dry_run";
 export const DISMISSED_REASON = "dismissed_by_owner";
 /** The bundled CLI's executable name; the reaper kills only groups led by it (or leaderless). */
 const CLI_BASENAME = "claude";
+/** What leads a session's group: its CLI, or in Studio's Linux the box around it (`fence/`, D235). */
+const LEADER_BASENAMES: readonly string[] = [CLI_BASENAME, "bwrap"];
 /**
  * The reaper treats a live leader as the session's own CLI only when its start
  * time is within this of the recorded one. `ps` prints whole seconds, so the
@@ -2037,7 +2039,7 @@ export class SessionManager {
   /**
    * Whether a recorded group may still be the session's and alive. Throws when
    * `ps` failed (never read as "the leader exited"). `ours` means alive and
-   * either led by the session's CLI (basename `claude` with the recorded start
+   * either led by the session's CLI or its box (`LEADER_BASENAMES`, with the recorded start
    * time) or leaderless (a pid is never reused while its group exists).
    */
   #checkGroup(pgid: number | null, recordedStart: string | null, ownerPid: number | null): GroupCheck {
@@ -2045,7 +2047,7 @@ export class SessionManager {
     if (!this.#isGroupAlive(pgid)) return "group_gone";
     const leader = this.#readLeader(pgid);
     if (leader.status === "present") {
-      if (leaderBasename(leader.command) !== CLI_BASENAME) return "pgid_reused";
+      if (!LEADER_BASENAMES.includes(leaderBasename(leader.command))) return "pgid_reused";
       const recordedMs = recordedStart === null ? Number.NaN : Date.parse(recordedStart);
       if (!Number.isFinite(recordedMs)) return "leader_unverified";
       if (Math.abs(leader.startedAtMs - recordedMs) > LEADER_START_TOLERANCE_MS) return "pgid_reused";
@@ -3184,7 +3186,7 @@ export class SessionManager {
     }
     const leader = table.find((p) => p.pid === pgid);
     const recordedMs = recordedStart === null ? Number.NaN : Date.parse(recordedStart);
-    if (leader === undefined || leaderBasename(leader.command) !== CLI_BASENAME || !Number.isFinite(recordedMs)) return;
+    if (leader === undefined || !LEADER_BASENAMES.includes(leaderBasename(leader.command)) || !Number.isFinite(recordedMs)) return;
     if (Math.abs(leader.startedAtMs - recordedMs) > LEADER_START_TOLERANCE_MS) return;
     this.#recordGroups(sessionId, descendantGroups(table, pgid));
   }
