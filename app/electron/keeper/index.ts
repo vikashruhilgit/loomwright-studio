@@ -1,0 +1,150 @@
+// The keeper (D238): on Windows, a second start of Studio with no window. It holds the kernel in Studio's Linux open and
+// is its host, as launchd and the Mac are on the Mac (docs/architecture/keeper.md). It begins when the owner signs in to
+// Windows or opens Studio, and goes on when Studio is quit.
+import { spawn } from "node:child_process";
+import { dirname, join } from "node:path";
+import { BrowserWindow, Notification, app, powerMonitor, powerSaveBlocker, safeStorage } from "electron";
+import { parseDeepLink } from "../../src/screens/menubar/state";
+import { API_TOKEN_KEYCHAIN_SERVICE, resolveDataDir } from "../kernel-place";
+import { APP_USER_MODEL_ID, postNotice } from "../notices";
+import { openDoor } from "./door";
+import type { KeeperAnswer } from "./door";
+import { openSavedKeys } from "./keys";
+import type { SavedKeys } from "./keys";
+import { openLog } from "./log";
+import { createComputerReader, createPowerReader, saysNothing } from "./readings";
+import type { PageBattery } from "./readings";
+import { createKernelRun } from "./run";
+import { KERNEL_ARGS, STUDIO_LINUX, WSL_ENV, hasLinux, kernelAnswers, wslExe } from "./windows";
+
+/** What Studio is started with to be the keeper. A plain word and no option: the packaged app refuses those (D244). */
+export const KEEPER_WORD = "keeper";
+/** The keeper's name in Windows' list of what starts at sign-in. The app's own entry has another. */
+const SIGN_IN_NAME = "dev.loomwright.studio.keeper";
+
+export const isKeeperStart = (argv: readonly string[]): boolean => argv.slice(1).includes(KEEPER_WORD);
+export const keeperDir = (): string => join(app.getPath("userData"), "keeper");
+const keeperArgs = (): string[] => (app.isPackaged ? [KEEPER_WORD] : [app.getAppPath(), KEEPER_WORD]);
+
+/** Called by the app on Windows. A keeper that already runs takes it as "start the kernel if it ended", and the new one ends. */
+export function startKeeper(log: (line: string) => void): void {
+  // An unpackaged run may use a profile of its own, and its keeper then has to as well.
+  const args = app.isPackaged ? keeperArgs() : [`--user-data-dir=${app.getPath("userData")}`, ...keeperArgs()];
+  const child = spawn(process.execPath, args, { detached: true, stdio: "ignore", windowsHide: true, cwd: dirname(process.execPath) });
+  child.once("error", () => log("the keeper could not be started"));
+  child.unref();
+}
+
+/** The keeper starts with the owner's sign-in, for this user only. A choice the owner made in Windows' own list stays. */
+function startAtSignIn(): void {
+  if (!app.isPackaged) return;
+  const { launchItems } = app.getLoginItemSettings();
+  const now = launchItems.find((item) => item.name === SIGN_IN_NAME);
+  if (now !== undefined && now.path.toLowerCase() === process.execPath.toLowerCase()) return;
+  app.setLoginItemSettings({ openAtLogin: true, name: SIGN_IN_NAME, path: process.execPath, args: keeperArgs(), enabled: now?.enabled ?? true });
+}
+
+/** Reads the battery through a hidden page, which is there only while the PC has a battery to speak of. */
+function createBattery(): { read(): Promise<PageBattery | undefined>; askAgain(): void } {
+  let page: BrowserWindow | undefined;
+  let ask = true;
+  const read = async (): Promise<PageBattery | undefined> => {
+    if (!ask) return undefined;
+    try {
+      if (page === undefined) {
+        page = new BrowserWindow({ show: false, width: 1, height: 1, skipTaskbar: true, webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false } });
+        await page.loadFile(join(app.getAppPath(), "dist", "battery.html"));
+      }
+      const battery = (await page.webContents.executeJavaScript("navigator.getBattery().then(({ level, charging, dischargingTime }) => ({ level, charging, dischargingTime }))")) as PageBattery;
+      if (!saysNothing(battery)) return battery;
+    } catch {
+      // Not known this time.
+    }
+    ask = false;
+    page?.destroy();
+    page = undefined;
+    return undefined;
+  };
+  return { read, askAgain: () => void (ask = true) };
+}
+
+/** The whole life of the keeper. Call before Electron is ready. */
+export async function runKeeper(): Promise<void> {
+  const dir = keeperDir();
+  // Its own profile: the lock below is one for each profile, and so is the key that the saved keys are encrypted with.
+  app.setPath("userData", dir);
+  app.setPath("sessionData", dir);
+  if (!app.requestSingleInstanceLock()) return app.exit(0);
+  app.setAppUserModelId(APP_USER_MODEL_ID);
+  app.disableHardwareAcceleration();
+  // The battery's page comes and goes.
+  app.on("window-all-closed", () => undefined);
+
+  const write = openLog(join(resolveDataDir(process.env), "logs", "kernel.err.log"));
+  const log = (line: string): void => write(`${new Date().toISOString()} keeper: ${line}\n`);
+  // Without this Electron shows a box of its own about it, and goes on half working.
+  process.on("uncaughtException", (err) => {
+    log(`the keeper failed (${err.name}) and ends. Opening Studio starts it again`);
+    app.exit(1);
+  });
+  await app.whenReady();
+
+  if (!(await hasLinux())) {
+    log("Studio's Linux isn't set up on this PC, so there is no kernel to start");
+    return app.exit(0);
+  }
+  startAtSignIn();
+
+  let keys: SavedKeys;
+  try {
+    keys = await openSavedKeys(dir, { encrypt: (v) => safeStorage.encryptString(v), decrypt: (v) => safeStorage.decryptString(v) }, log);
+  } catch {
+    log("the saved keys can't be read, so the kernel is not started. Opening Studio tries once more");
+    return app.exit(1);
+  }
+
+  const powerReader = createPowerReader();
+  const battery = createBattery();
+  let blocker: number | undefined;
+  const run = createKernelRun({
+    start: () => spawn(wslExe(), ["-d", STUDIO_LINUX, ...KERNEL_ARGS], { stdio: "pipe", windowsHide: true, env: { ...process.env, ...WSL_ENV } }),
+    keys,
+    answers: (port) => kernelAnswers(port),
+    notice: async ({ title, body, link }) => {
+      const to = parseDeepLink(link);
+      return to.kind === "notification" && postNotice({ id: to.id, title, body }, Notification);
+    },
+    awake: (on) => {
+      if (on) blocker ??= powerSaveBlocker.start("prevent-app-suspension");
+      else if (blocker !== undefined) {
+        powerSaveBlocker.stop(blocker);
+        blocker = undefined;
+      }
+      return true;
+    },
+    power: async () => powerReader.read(powerMonitor.onBatteryPower, await battery.read()),
+    computer: createComputerReader(process.env.SystemDrive ?? "C:"),
+    output: write,
+    log,
+  });
+  const changed = (): void => {
+    battery.askAgain();
+    run.powerChanged();
+  };
+  powerMonitor.on("suspend", () => powerReader.slept());
+  powerMonitor.on("resume", () => {
+    powerReader.woke();
+    changed();
+  });
+  powerMonitor.on("on-battery", changed);
+  powerMonitor.on("on-ac", changed);
+
+  await openDoor(dir, (): KeeperAnswer => {
+    const now = run.state();
+    if (now.state !== "running") return now;
+    const token = keys.get(API_TOKEN_KEYCHAIN_SERVICE);
+    return token === undefined ? { state: "starting" } : { ...now, token };
+  });
+  app.on("second-instance", () => run.begin());
+  run.begin();
+}
