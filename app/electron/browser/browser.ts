@@ -1,5 +1,5 @@
-// Studio's browser (D230): one page, in the app's own process tree, with a profile apart from Studio's. No AI, no kernel
-// link and no channel to the renderer: later steps call `StudioBrowser` from the main process.
+// Studio's browser (D230): one page, in the app's own process tree, with a profile apart from Studio's. No AI and no channel
+// to the renderer. The main process calls `StudioBrowser`, for the kernel through `kernel-link.ts`.
 //
 // - The page always lives in a window: a hidden one, or Studio's while it is shown. It is moved, never recreated.
 // - Nothing exists until the first `open`, and `stop` takes all of it away again: page, hidden window, proxy, timer.
@@ -12,7 +12,7 @@ import { createVet, refuseAddress, systemLookup } from "./addresses";
 import type { Lookup, Vet } from "./addresses";
 import { startGuardProxy } from "./guard-proxy";
 import type { GuardProxy } from "./guard-proxy";
-import { READER_WORLD, READ_SCRIPT, cleanPlace, cleanReading, scrollScript } from "./page-reader";
+import { READER_WORLD, READ_SCRIPT, cleanPlace, cleanReading, cleanSearch, scrollScript, searchScript } from "./page-reader";
 import { LIMITS, failure } from "./types";
 import type { BrowserEvent, BrowserFailure, BrowserLimits, BrowserReason, BrowserResult, PageInfo, PageReading, ScrollPlace, ScrollStep, SiteCheck, SiteRefusal } from "./types";
 
@@ -41,6 +41,8 @@ export interface StudioBrowser {
   scroll(step: ScrollStep): Promise<BrowserResult<ScrollPlace>>;
   /** Opens a link of the last `read`, by its address: the page's own click code never runs. */
   follow(linkId: string): Promise<BrowserResult<PageInfo>>;
+  /** Asks the page's own search box for `words`, by the address its form leads to: nothing is typed, and the page's code never runs. */
+  search(words: string): Promise<BrowserResult<PageInfo>>;
   /** Moves the live page into `window`, at `bounds`. Call again to move or resize it. It goes back by itself when the window closes. */
   show(window: BaseWindow, bounds: Rectangle): BrowserResult<undefined>;
   hide(): BrowserResult<undefined>;
@@ -565,6 +567,11 @@ export function createStudioBrowser({ siteCheck, lookup = systemLookup, testPort
       if (page === undefined) return failure("no-page");
       const address = page.links.get(linkId);
       return address === undefined ? failure("link-gone") : open(address);
+    },
+    async search(words) {
+      const result = await ask(searchScript(words), (raw) => cleanSearch(raw, page?.contents.getURL() ?? ""));
+      if (!result.ok) return result;
+      return result.value.answer === "" ? failure("no-search-box") : open(result.value.answer);
     },
     show(window, bounds) {
       const target = page;

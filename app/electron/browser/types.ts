@@ -12,6 +12,7 @@ export const REASONS = Object.freeze({
   "site-not-allowed": "Studio has no permission to open this site.",
   busy: "Studio's browser is still opening another page.",
   "no-page": "No page is open.",
+  "no-search-box": "The page has no search box that Studio can use.",
   "link-gone": "That link is not on the page any more. Read the page again.",
   "page-changed": "The page changed while it was being read. Read it again.",
   "could-not-load": "The page could not be loaded.",

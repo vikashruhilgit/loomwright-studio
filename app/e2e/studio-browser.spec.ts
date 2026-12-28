@@ -82,7 +82,7 @@ async function start(setup: Partial<BrowserTestSetup> = {}): Promise<ElectronApp
   return app;
 }
 
-type Method = "open" | "read" | "scroll" | "follow" | "hide" | "stop" | "clearProfile" | "state";
+type Method = "open" | "read" | "scroll" | "follow" | "search" | "hide" | "stop" | "clearProfile" | "state";
 type Answer<M extends Method> = Awaited<ReturnType<StudioBrowser[M]>>;
 const call = <M extends Method>(method: M, ...args: string[]): Promise<Answer<M>> =>
   (app as ElectronApplication).evaluate((_electron, [handle, name, rest]) => ((globalThis as unknown as Record<string, Record<string, (...a: string[]) => unknown>>)[handle]?.[name]?.(...rest) ?? null) as never, [BROWSER_TEST_HANDLE, method, args] as const);
@@ -632,4 +632,72 @@ test("keeps what sites store in its own profile, apart from Studio's, writes no 
   PAGES["site.test/"] = html("now without a cookie");
   await call("open", "http://site.test/");
   expect(await inPage("[document.cookie, localStorage.kept ?? null]")).toEqual(["", null]);
+});
+
+test("uses a site's own search box by its address: nothing typed, no page code run, and only a form that asks for a page", async () => {
+  const caught = "<script>addEventListener('submit', () => { document.title = 'code ran'; }); addEventListener('input', () => { document.title = 'typed'; });</script>";
+  const boxes: Record<string, string> = {
+    good: `<form action="/found?old=1"><input type="hidden" name="lang" value="en"><input type="checkbox" name="off" value="1"><input name="q"><button name="b" value="1">Go</button></form>${caught}`,
+    marked: `<form role="search" action="/found"><input name="odd" aria-label="Search"></form>`,
+    post: `<form method="post" action="/found"><input type="search" name="q"></form>`,
+    login: `<form action="/found"><input name="q"><input type="password" name="p"></form>`,
+    elsewhere: `<form action="http://other.test/found"><input type="search" name="q"></form>`,
+    plain: `<form action="/found"><input name="email"></form>`,
+    script: `<input type="search" name="q">`,
+    hidden: `<form action="/found"><input type="search" name="q" style="display:none"></form>`,
+  };
+  let asked: string[] = [];
+  for (const [name, body] of Object.entries(boxes)) PAGES[`site.test/box-${name}`] = html(body);
+  PAGES["site.test/found"] = (req, res) => {
+    asked.push(`${req.method ?? ""} ${req.url ?? ""}`);
+    html("results")(req, res);
+  };
+  await start();
+  await call("open", "http://site.test/box-good");
+  expect(await call("search", 'ice & "snow"')).toMatchObject({ ok: true, value: { status: 200 } });
+  expect(asked).toEqual(["GET /found?lang=en&q=ice+%26+%22snow%22"]);
+  expect((await events()).filter((e) => e.kind === "opened").at(-1)?.address).toBe("http://site.test/found");
+  await call("open", "http://site.test/box-marked");
+  expect(await call("search", "x")).toMatchObject({ ok: true });
+  asked = [];
+  for (const name of ["post", "login", "elsewhere", "plain", "script", "hidden"]) {
+    await call("open", `http://site.test/box-${name}`);
+    expect(await call("search", "x"), name).toMatchObject({ ok: false, reason: "no-search-box" });
+  }
+  expect(asked).toEqual([]);
+});
+
+test("does what the kernel asks while a browser task is on, and ends at once when it is over", async () => {
+  PAGES["site.test/slow"] = () => undefined;
+  let on = true;
+  const todo: object[] = [{ do: "open", address: "http://site.test/" }, { do: "read" }, { do: "open", address: "http://forbidden.test/" }, { do: "open", address: "http://site.test/slow" }];
+  const answers: { ok: boolean; reason?: string; value?: { text?: string } }[] = [];
+  PAGES["site.test/"] = html(`<p>${MARKER}</p>`);
+  let id = 0;
+  let waiting = false;
+  kernel = await startFixtureKernel({
+    browserTask: () => on,
+    routes: {
+      "GET /browser/asks": async () => {
+        const next = waiting ? undefined : todo.shift();
+        if (next === undefined) await new Promise((done) => setTimeout(done, 50));
+        else waiting = true;
+        return { status: 200, body: { on, ...(next === undefined ? {} : { ask: { id: (id += 1), action: next } }) } };
+      },
+      "POST /browser/asks/:id": ({ body }) => {
+        answers.push((body as { result: (typeof answers)[number] }).result);
+        waiting = false;
+        return { status: 200, body: { ok: true } };
+      },
+    },
+  });
+  await start();
+  await expect.poll(() => requests.includes("site.test/slow")).toBe(true);
+  expect(answers.map((a) => a.reason ?? a.ok)).toEqual([true, true, "site-not-allowed"]);
+  expect(answers[1]?.value?.text).toContain(MARKER);
+  on = false;
+  const from = Date.now();
+  await expect.poll(async () => (await call("state")).open).toBe(false);
+  expect(Date.now() - from).toBeLessThan(2_000);
+  expect(output).not.toContain(MARKER);
 });

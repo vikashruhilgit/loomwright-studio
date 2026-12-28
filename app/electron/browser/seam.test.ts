@@ -3,7 +3,7 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanPlace, cleanReading, CAPS } from "./page-reader";
+import { cleanPlace, cleanReading, cleanSearch, CAPS } from "./page-reader";
 import type { BrowserEvent } from "./types";
 import { BROWSER_TEST_ENV, BROWSER_TEST_HANDLE, browserTestSeam } from "./test-seam";
 
@@ -65,4 +65,11 @@ it("no file of the browser writes a log line", () => {
   const files = readdirSync(dir).filter((name) => name.endsWith(".ts") && !name.endsWith(".test.ts"));
   expect(files.length).toBeGreaterThan(5);
   for (const name of files) expect(readFileSync(`${dir}/${name}`, "utf8"), name).not.toMatch(/console\.|process\.std/);
+});
+
+it("can't send a search to another site or another kind of address", () => {
+  const from = (address: unknown): string | undefined => cleanSearch({ address }, "https://a.example/x");
+  expect(from("https://a.example/find?q=1")).toBe("https://a.example/find?q=1");
+  for (const bad of ["https://b.example/", "https://a.example.b.example/", "javascript:1", "", `https://a.example/${"x".repeat(CAPS.address)}`]) expect(from(bad)).toBe("");
+  expect(from(5)).toBeUndefined();
 });

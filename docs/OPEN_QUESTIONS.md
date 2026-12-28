@@ -591,7 +591,8 @@ Checked with stand-ins for the microphone, macOS and the model. To check then:
 - [ ] Moving the page between windows inside the real app, seen by a person, and Studio's window closing in the middle of a task.
 - [x] **A refused download: the build has its own test (2026-12-27).** `app/e2e/studio-browser.spec.ts`, "gives a page no permission, window, download, …", covers a download by a page's own click and one opened by its address. The careful probe refused 12 of 12. Why three earlier probe runs recorded no refusal was never found.
 - [ ] Whether the CLI scans the results of Studio's own tools for planted instructions. Assume it doesn't.
-- [ ] Whether a browsing session's own file can be deleted when the task ends.
+- [x] **Claude keeps no file of a browsing session (2026-12-28).** It doesn't need deleting: with the SDK's `persistSession: false`, Agent SDK 0.3.284 wrote no transcript, and nothing in its config folder held the prompt or the answer. The same run with it on wrote one that held both. Run against a stand-in API on this Mac with a made-up key.
+- [ ] The starting limits and the model of a browsing session: the owner's choice, in the form of a later step. The kernel starts none without them.
 - [ ] Telling a press from a page's own background traffic on a signed-in site. It must be answered before any signed-in site.
 - [ ] A task across a real sleep, a locked screen and an app update.
 - [ ] Whether to obey `Content-Signal: ai-input=no` in a `robots.txt`. It isn't part of the standard, and [the site rules](architecture/browser.md#site-rules) don't read it.

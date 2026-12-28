@@ -1,14 +1,14 @@
 # Studio's browser
 
-D230, steps 2 and 3: the browser itself, and the site rules it asks before it opens anything. It has no AI, no kernel link, no channel to the window and nothing for the owner to press. The code is in `app/electron/browser/`, and `main.ts` has two lines of it: make it, and stop it on quit.
+D230, steps 2 to 4: the browser itself, the site rules it asks before it opens anything, and the [looking session](#the-looking-session) that reads pages with it. It has no channel to the window and nothing for the owner to press. The browser is in `app/electron/browser/`, the session in `kernel/src/browser/`.
 
-**Nothing uses it yet.** No screen, crew member or kernel call can reach the browser until step 4.
+**Nothing starts it yet.** Who may use the browser is the owner's tick, which is step 5. Until then no screen, crew member or route can start a browser task.
 
 ## What it is
 
 One page at a time, in a `WebContentsView` with its own saved profile. The page always sits in a window: a hidden one, or Studio's while it is shown. It is moved between them, never loaded again. When Studio's window closes, the page goes back to the hidden one and carries on. When Studio quits, it ends.
 
-Later steps call `StudioBrowser` (`browser.ts`) from the main process:
+The main process calls `StudioBrowser` (`browser.ts`):
 
 | Call | What it does |
 |---|---|
@@ -16,10 +16,13 @@ Later steps call `StudioBrowser` (`browser.ts`) from the main process:
 | `read()` | The page's visible text, its links and its fields (what each is, never what is typed in it) |
 | `scroll(step)` | `down`, `up`, `top` or `bottom` |
 | `follow(linkId)` | Opens a link of the last `read` by its address. The page's own click code doesn't run |
+| `search(words)` | Uses the page's own search box, by its address: see below |
 | `show(window, bounds)`, `hide()` | Moves the live page into a window and back |
 | `stop()` | Ends the page at once |
 | `clearProfile()` | Ends the page and removes everything sites have stored |
 | `onEvent(listener)`, `state()` | What happened, and whether a page is open and shown |
+
+**The search box.** Studio finds a visible search field in a form that asks for a page (`GET`), builds the address that form would ask for, and opens it like any other, site rules included. Nothing is typed into the page and none of its code runs. A form that sends (`POST`), leads to another site, or holds a password or file field is not used, and neither is a box that works only by the page's own code. The answer is then `no-search-box`.
 
 If the page changes while it is being read, `read` answers `page-changed` instead of mixing two pages.
 
@@ -71,6 +74,41 @@ A refusal is `site-not-allowed`, with the sentence in `message` and the rest in 
 
 In `LIMITS` (`types.ts`): 30 seconds to load (once its text is there a page gets 5 seconds more, then what is still loading is stopped), 50 MB over the network for one page, 1 GB of memory for the page's processes (checked each second, so a page can pass it for a moment). Reaching one closes the page and says which. A page's data is counted from its main request, not from Chromium's word that the page has changed, which can come after much of it is in. The page before is cut off at that moment and can load nothing more until the new site begins to answer, so its bytes are not the new page's. That also holds when a page only asks for a download. What its scripts ask for in the moment between the answer and the change does count as the new page's. A page that stops answering is reported after 10 seconds and stays open until `stop()`.
 
+## The looking session
+
+One short session that reads public pages for one task and reports (`kernel/src/browser/looking.ts`). It holds six tools: open, read, scroll, follow, search and report. It has no email, Slack, GitHub, memory, files, commands or web search, no connector of the crew member it works for, and no Loomwright plugin. Its policy is a constant in the code (`LOOKING_POLICY`), and no other session is offered these tools.
+
+**The kernel asks and the app does.** Every other call goes from the app to the kernel, so the app fetches the asks (`kernel/src/browser/link.ts`, `app/electron/browser/kernel-link.ts`):
+
+1. While a task is on, the heartbeat's answer has `browser: true`. With no task there is no extra request.
+2. The app then asks `GET /browser/asks`, which the kernel holds for up to 8 seconds, does what it says, and answers with `POST /browser/asks/:id`.
+3. `on: false` ends the browser. So do three failed requests in a row, and quitting Studio.
+
+A session and the CLI are refused on both routes. The kernel never tells the app that an address was checked: the browser asks its site rules itself.
+
+**Limits.** The caller must give the pages, the tokens, the pause between two pages of one site, and the model. The kernel has no default for any of them: they are the owner's (D24).
+
+| Limit | What happens at it |
+|---|---|
+| Pages | Each open, follow and search counts, also one that was refused. After the last, only reading and the report are left |
+| Tokens | Counted as they are used: input, output and cache writes. The look tools are refused; after two more answers without a report the session is stopped |
+| 30 minutes | A bound of the kernel's. The task ends |
+
+One task at a time. None starts while Studio is paused or killed, while the app is closed, or while the machine is over the hold rule the owner set (D70).
+
+**Ending.** The browser goes first and the session second, for a Stop, Pause all, the kill switch and a limit, also in the middle of a page. A task cut off by a kernel stop is closed as `lost` and never resumed.
+
+**The record** is `browser_tasks` and `browser_steps`: the task sentence, the model, the limits, the pages and tokens used, how it ended, the report, and for each step its time, what was done, the site and the address without its query, with the reason when it was refused. It never holds page text, typed words, screenshots or passwords. The session log says which tools ran and keeps no text, not even of a command that was refused, and Claude writes no file of the session.
+
+**What a page says is data.** Each result is cleaned of control and hiding characters, cut to 48,000 bytes and wrapped as untrusted. So is the report: `browserReport` is the only way to hand it on, because a page may have shaped it.
+
+**Honest limits.**
+
+- An address and a search are themselves messages to a site, so the task sentence must hold nothing private.
+- The path of an address is recorded, and a site can put what was searched for there.
+- An answer's output tokens are reported in full only with the next one, so the count can be low by the last answer.
+- The API token is shared by everything on this Mac that may read it, as for the heartbeat: a program that holds it could answer an ask. The answer is untrusted anyway.
+
 ## What is kept, and what never is
 
 - The profile is `Partitions/studio-browser` in Studio's user data folder: cookies and what sites store themselves, such as sign-ins. There is no disk cache, so the pages that were read are not in it. `clearProfile()` empties it.
@@ -88,4 +126,4 @@ Real pages will hold more; the design round saw 119 to 259 MB on four public one
 
 ## Tests
 
-`e2e/studio-browser.spec.ts` runs the real app on throwaway local pages. As local addresses are refused, made-up `.test` names lead to the test's own server through `test-seam.ts`. A packaged app ignores that seam, whatever its environment says (`seam.test.ts`). The site rules are tested on their own with stand-ins, and once through the real app. No test reads a real site.
+`e2e/studio-browser.spec.ts` runs the real app on throwaway local pages. As local addresses are refused, made-up `.test` names lead to the test's own server through `test-seam.ts`. A packaged app ignores that seam, whatever its environment says (`seam.test.ts`). The site rules are tested on their own with stand-ins, and once through the real app. `kernel/test/browser-looking.test.ts` runs the looking session in a real kernel with a stand-in for Claude and for the app; one test in the browser spec runs the app's half against a stand-in kernel. No test reads a real site.
