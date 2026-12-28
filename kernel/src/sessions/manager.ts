@@ -56,7 +56,7 @@ import type { Store } from "../store/store.js";
 import { LoomwrightSessionError, loomwrightSessionErrorCode, readSessionLoomwright, resolveSessionLoomwright } from "./loomwright-path.js";
 import { admittedScriptForm, LANE_SAMPLER, LOOMWRIGHT_DRIVER_PROFILES, LOOMWRIGHT_RUN_ID, loomwrightScriptPaths } from "./loomwright-scripts.js";
 import { MCP_PROXY_SESSION_PREFIX, TOOL_SEARCH, builtInTools, listsOnlyAllowed, loadsOnDemand } from "./tool-list.js";
-import { CLAIM_HOLDER_ENV, CLAIM_OWNERS_ENV, STUDIO_SESSION_ENV, TOOL_DEFERRAL_OFF, TOOL_DEFERRAL_ON, claimOwnersFor, isClaimHolder, isClaimOwnersValue } from "./kernel-env.js";
+import { CLAIM_HOLDER_ENV, CLAIM_OWNERS_ENV, POWERSHELL_OFF, STUDIO_SESSION_ENV, TOOL_DEFERRAL_OFF, TOOL_DEFERRAL_ON, claimOwnersFor, isClaimHolder, isClaimOwnersValue } from "./kernel-env.js";
 import { runLaunchOf } from "../automate/run-sessions.js";
 import { isKillSwitchEngaged } from "../api/kill-switch.js";
 import { GithubSessionAuth, GithubTokenUnavailableError } from "./github-session-auth.js";
@@ -79,6 +79,7 @@ import { recordNotification } from "../notifications/record.js";
 import { platformFence } from "../fence/index.js";
 import type { Fence } from "../fence/index.js";
 import { credentialByPipe } from "./credential-pipe.js";
+import { POWERSHELL_TOOL, unreadableFolder } from "./windows-names.js";
 import { SESSION_UNFENCED_EVENT, canRunCommands, fenceLaunch } from "./session-fence.js";
 import type { FencedLaunch } from "./session-fence.js";
 import {
@@ -1291,6 +1292,7 @@ export class SessionManager {
     if (!isNonEmptyString(params.cwd)) throw new SessionError("invalid_params", "cwd is required");
     const claimHolder = checkClaimHolder(params.claimHolder);
     const claimOwners = checkClaimOwners(params.claimOwners, claimHolder);
+    this.#refuseUnreadableFolders(params.cwd, null);
     this.#refuseProtectedCwd(params.cwd, null);
     if (!isNonEmptyString(params.prompt)) throw new SessionError("invalid_params", "prompt is required");
     if (params.task !== undefined && !Number.isInteger(params.task)) throw new SessionError("invalid_params", "task must be an integer id");
@@ -1617,6 +1619,7 @@ export class SessionManager {
     const claimHolder = checkClaimHolder(params.claimHolder);
     const claimOwners = checkClaimOwners(params.claimOwners, claimHolder);
     // Before admission and the group check: the row is not touched, only the refusal is logged.
+    this.#refuseUnreadableFolders(params.cwd, this.getSession(id) === undefined ? null : id);
     this.#refuseProtectedCwd(params.cwd, this.getSession(id) === undefined ? null : id);
     if (params.prompt !== undefined && !isNonEmptyString(params.prompt)) throw new SessionError("invalid_params", "prompt must be non-empty");
     this.#checkPlaybookParams(params);
@@ -2158,7 +2161,7 @@ export class SessionManager {
     const streamEnded = new Promise<void>((resolve) => {
       markStreamEnded = resolve;
     });
-    const launchEnv: ChildEnv = { ...config.env, ...(loadsOnDemand(live.policy) ? TOOL_DEFERRAL_ON : TOOL_DEFERRAL_OFF) };
+    const launchEnv: ChildEnv = { ...config.env, ...(loadsOnDemand(live.policy) ? TOOL_DEFERRAL_ON : TOOL_DEFERRAL_OFF), ...POWERSHELL_OFF };
     // An inherited override would win over the owner's saved level, or over the model's default when that level isn't
     // sent (probe 25). With nothing saved it stays as it was.
     if (config.effort !== undefined) delete launchEnv[EFFORT_ENV];
@@ -2217,6 +2220,8 @@ export class SessionManager {
       // D96: the CLI lists Glob and Grep only when the launch names them (probed on 2.1.284, `read-scope.ts`): pass the
       // policy's own, so a session granted them has them. The gate below still decides every call.
       ...(searchToolOptIn(live.policy.allowedTools).length === 0 ? {} : { allowedTools: searchToolOptIn(live.policy.allowedTools) }),
+      // D238: PowerShell is never a session's tool. The gate refuses it by name too.
+      disallowedTools: [POWERSHELL_TOOL],
       // D199, D248: a session lists only the built-in tools its policy could allow (p24). A Loomwright run passes nothing
       // here and lists the CLI's own set.
       ...(builtIn === undefined ? {} : { tools: builtIn }),
@@ -3319,6 +3324,20 @@ export class SessionManager {
       });
     } catch {
       // The store is gone; nothing more can be done.
+    }
+  }
+
+  /**
+   * D238: the gate reads plain `/…` paths, so a session whose folder, Studio's data folder or home folder is written any
+   * other way, or is on a Windows drive (`/mnt/c`, through a link too), is refused before admission, auth or any spawn.
+   * One `session_refused` event, then `SessionError("folder_unreadable")`. A fixed safety check, never a setting.
+   */
+  #refuseUnreadableFolders(cwd: string, sessionId: number | null): void {
+    for (const [what, folder] of [["The session's folder", cwd], ["Studio's data folder", this.#store.dataDir], ["The home folder", this.#homeDir]] as const) {
+      const why = unreadableFolder(folder) ?? unreadableFolder(resolvedPath(folder));
+      if (why === undefined) continue;
+      this.#recordSafely("session_refused", sessionId, { reason: "folder_unreadable", cwd, folder });
+      throw new SessionError("folder_unreadable", `${what}, ${folder}, can't be used: ${why} (D238)`);
     }
   }
 

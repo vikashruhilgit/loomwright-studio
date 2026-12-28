@@ -634,6 +634,8 @@ Checked with stand-ins for the microphone, the voice, the Keychain and Gmail. To
 ### D238: Studio on Windows (NEEDS VERIFICATION as it is built)
 
 - **Checked 2026-12-27:** on GitHub's Windows machine only. The [evidence](evidence/windows-wsl2-2026-12-27.md) has the results.
+- [x] **Whether a launch really turns the PowerShell tool off.** On a Mac, yes: `CLAUDE_CODE_USE_POWERSHELL_TOOL=0` and `disallowedTools` each remove it from what the bundled CLI offers the model ([evidence](evidence/powershell-tool-off-probe.md)).
+- [ ] The same on a Windows PC, where that tool may be on by default. The gate refuses it by name either way, which is tested.
 - [ ] Whether Studio's Linux stays up for days on a real computer, through sleep, sign-out and a Windows update.
 - [ ] The kernel leaves its own leftover sessions running after a crash in WSL2. To fix before any real session runs there.
 - [ ] How the kernel, as one Linux user, stops the processes of another. Before sessions get their own user.

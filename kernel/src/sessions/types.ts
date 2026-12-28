@@ -538,6 +538,8 @@ export type SessionErrorCode =
   | "admission_refused"
   /** `cwd` is inside a macOS-protected folder (D31, `PROTECTED_LOCATIONS`): refused before anything starts. */
   | "protected_cwd"
+  /** The session's folder, Studio's data folder or the home folder is not a plain `/…` path, or is on a Windows drive (D238): refused before anything starts, one `session_refused` event. */
+  | "folder_unreadable"
   /**
    * A resume's `cwd` resolves (`resolvedPath`) to another folder than the one
    * recorded on the session's row (`sessions.cwd`, migration 15): refused

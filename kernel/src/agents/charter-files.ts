@@ -32,7 +32,8 @@ import type { ConnectorKind } from "../integrations/types.js";
 import { NO_REF, appendEvent, errorMessage } from "../loop/internal.js";
 import { isInsidePath, isProtectedPath, protectedFolderRefusal } from "../protected-paths.js";
 import { EFFORT_LEVELS, isEffortLevel } from "../sessions/effort.js";
-import { NEVER_CATEGORIES } from "../sessions/policy.js";
+import { NEVER_CATEGORIES, isWindowsShellPrefix } from "../sessions/policy.js";
+import { isPowerShellTool } from "../sessions/windows-names.js";
 import type { NeverCategory } from "../sessions/policy.js";
 import type { AllowedPermissionMode } from "../sessions/types.js";
 import type { Store } from "../store/store.js";
@@ -169,6 +170,10 @@ export interface ValidateCharterOptions {
   readonly dataDir: string;
   /** The home dir the protected folders are under (default `os.homedir()`); a seam for tests. */
   readonly homeDir?: string;
+  /** The charter is one already stored: a rule added since it was saved (D238's Windows shells) doesn't stop it loading. */
+  readonly stored?: true;
+  /** What the member may already use, for an edit: a Windows shell in it doesn't stop a change to something else (D238). Its calls stay refused. */
+  readonly before?: { readonly allowedTools: readonly string[]; readonly allowedBashPrefixes: readonly string[] };
 }
 
 // C0 and C1 controls and DEL, then the bidi controls and the line and paragraph separators.
@@ -400,6 +405,15 @@ export function validateCharter(input: unknown, options: ValidateCharterOptions)
   const leadOnly = charter.tool_policy.allowedTools.findIndex((t) => t.startsWith(KERNEL_TOOL_PREFIX) && WRIGHT_ONLY_TOOLS.has(t.slice(KERNEL_TOOL_PREFIX.length)));
   if (leadOnly >= 0) {
     return invalid(`tool_policy.allowedTools.${leadOnly}`, `${quotedClip(charter.tool_policy.allowedTools[leadOnly])} is a tool only Wright, the lead, may call: no crew member can be granted it`);
+  }
+  // D238: PowerShell and other Windows shells are never a member's. A charter saved before this rule still loads; its calls are refused.
+  if (options.stored !== true) {
+    const tool = charter.tool_policy.allowedTools.findIndex((t) => isPowerShellTool(t) && !(options.before?.allowedTools.includes(t) ?? false));
+    if (tool >= 0) return invalid(`tool_policy.allowedTools.${tool}`, "PowerShell is never a crew member's tool: Studio can't check its commands. Take it out of the list");
+    const shell = charter.tool_policy.allowedBashPrefixes.findIndex((b) => isWindowsShellPrefix(b) && !(options.before?.allowedBashPrefixes.includes(b) ?? false));
+    if (shell >= 0) {
+      return invalid(`tool_policy.allowedBashPrefixes.${shell}`, `${quotedClip(charter.tool_policy.allowedBashPrefixes[shell])} starts a Windows shell, and Studio can't check what runs inside one. Take it out of the list`);
+    }
   }
   const homeDir = options.homeDir ?? homedir();
   for (const [i, workspace] of charter.workspaces.entries()) {
@@ -759,7 +773,7 @@ export function ensureAgentFiles(store: Store, dataDir: string, id: string, opti
   } catch {
     return { ok: false, error: "charter_invalid", field: "charter_json", message: `charter_json of ${id}: not JSON` };
   }
-  const checked = validateCharter(withoutUnknownEffort(json), { dataDir, ...(options.homeDir === undefined ? {} : { homeDir: options.homeDir }) });
+  const checked = validateCharter(withoutUnknownEffort(json), { dataDir, stored: true, ...(options.homeDir === undefined ? {} : { homeDir: options.homeDir }) });
   if (!checked.ok) return { ok: false, error: "charter_invalid", field: checked.field, message: `charter_json of ${id}: ${checked.message}` };
   if (checked.charter.id !== id) return { ok: false, error: "charter_invalid", field: "id", message: `charter_json of ${id}: its id is ${JSON.stringify(checked.charter.id)}` };
   return { ok: true, created: writeCharterFiles(dataDir, checked.charter, options.homeDir, recordedConnectors(store, id)) };
