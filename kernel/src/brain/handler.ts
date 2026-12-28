@@ -28,7 +28,8 @@
 //      workspace, else the agent's memory folder; the row becomes `running`
 //      with its `session_id`;
 //   e. a listener on `handle.result` (not awaited) writes the reply
-//      (`replied`), or `failed` with the session's ending.
+//      (`replied`), or `failed` with the session's ending, also when it ended
+//      without words or its answer was cut short (D266).
 // An admission refusal parks the row (`parked`, the reason and retry time)
 // and is rethrown, so the loop parks the event (phase 1 park rules). Any
 // other refusal fails the row and is rethrown (the loop fails the event, with
@@ -99,6 +100,7 @@ import { messageOf } from "../loop/internal.js";
 import { enqueueEvent } from "../loop/queue.js";
 import { runStep } from "../loop/steps.js";
 import type { EventContext, EventHandler, EventSessions } from "../loop/types.js";
+import { cutShortWords, isSilent } from "../sessions/ending.js";
 import type { AllowedPermissionMode, SessionHandle, SessionStatus, ToolPolicy } from "../sessions/types.js";
 import { handlePlaybookMessage } from "../playbooks/runs.js";
 import type { Store } from "../store/store.js";
@@ -193,10 +195,13 @@ export function interruptedAgentSession(store: Store, agent: string, taskId: num
   return latest?.status === "interrupted" ? latest.id : undefined;
 }
 
-/** What a session's ending means for its message: the reply, or why there is none. */
-function endingOf(status: SessionStatus, reply: string | null): { status: "replied"; replyText: string } | { status: "failed"; detail: string } {
-  if (reply !== null) return { status: "replied", replyText: reply };
+/** What session `id`'s ending means for its message: the reply, or why there is none. A reply with no words is none (D266). */
+function endingOf(store: Store, id: number, status: SessionStatus, reply: string | null): { status: "replied"; replyText: string } | { status: "failed"; detail: string } {
+  if (reply !== null && !isSilent(reply)) return { status: "replied", replyText: reply };
+  if (reply !== null) return { status: "failed", detail: "session_completed_without_reply: the session ended without saying anything" };
   if (status === "completed") return { status: "failed", detail: "session_completed_without_reply: the session ended without a successful result" };
+  const cut = cutShortWords(store, id);
+  if (cut !== undefined) return { status: "failed", detail: `session_cut_short: ${cut}; what it wrote is in session #${id}` };
   return { status: "failed", detail: `session_${status}: the session ended ${status} without a reply` };
 }
 
@@ -206,13 +211,13 @@ type FinalWrite = { readonly status: "replied"; readonly replyText: string; read
 /**
  * Queue the one answer to delegation `row` for its sender: a `message` event
  * `{agent: from_agent, text, from_agent: agent, depth, reply_to: id}`, the
- * text the reply (`(empty reply)` for an empty one) or `Delegation to <agent>
+ * text the reply or `Delegation to <agent>
  * failed: <detail>`, cut to `MAX_MESSAGE_CHARS`. `enqueueEvent`, not
  * `enqueueMessage`, which refuses blank text. One work step keyed on the row,
  * so a redelivery or a repeated refusal never queues a second one.
  */
 function replyBack(store: Store, row: BrainMessageRow, outcome: FinalWrite, sessionId: number | null, at: Date): void {
-  const text = outcome.status === "replied" ? (outcome.replyText === "" ? "(empty reply)" : outcome.replyText) : `Delegation to ${row.agent} failed: ${outcome.detail}`;
+  const text = outcome.status === "replied" ? outcome.replyText : `Delegation to ${row.agent} failed: ${outcome.detail}`;
   runStep(
     store,
     `brain:reply-back:${row.id}`,
@@ -247,7 +252,7 @@ function attachReply(store: Store, row: BrainMessageRow, handle: SessionHandle, 
     .then(([status, reply]) => {
       // A resumed thread whose SDK conversation was gone: replayed once (`queueReplay`), never failed for it.
       if (resumed && status === "failed" && endedConversationGone(store, handle.id) && queueReplay(store, row, handle.id, now())) return;
-      const ending = endingOf(status, reply);
+      const ending = endingOf(store, handle.id, status, reply);
       // A summary request's reply is also its thread's summary file (never overwriting one); the reply stays on the row.
       const summarizes = ending.status === "replied" ? summaryRequestOf(store, row.id) : undefined;
       const detail = summarizes === undefined || ending.status !== "replied" ? null : writeSummaryReply(store, row.agent, summarizes, ending.replyText);

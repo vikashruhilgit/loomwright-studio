@@ -872,7 +872,7 @@ describe("a ticket poll's items run once per revision, and reach the prompt as d
             .run(params.agent, params.model, params.playbook ?? null, params.playbookVersion ?? null).lastInsertRowid,
         );
         const done = Promise.resolve("completed" as const);
-        return { id, sdkSessionId: `sdk-${id}`, pgid: undefined, done, result: done.then(() => null) };
+        return { id, sdkSessionId: `sdk-${id}`, pgid: undefined, done, result: done.then((s) => (s === "completed" ? "All done." : null)) };
       },
       resumeSession: async () => {
         throw new Error("a playbook run never resumes");
