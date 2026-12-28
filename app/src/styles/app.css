@@ -319,6 +319,8 @@ input[type="range"],
   background: var(--ground);
 }
 .titlebar {
+  /* Never wider than the window: what is in it gives way instead. */
+  min-width: 0;
   display: flex;
   align-items: center;
   gap: var(--space-2);
@@ -328,7 +330,8 @@ input[type="range"],
 }
 /* The one Back control (D191), first in the bar on every screen; its name gives way before the title does. */
 .nav-back {
-  flex: 0 1 auto;
+  /* It and the count line give way long before the talk's line does (`talk.css`). */
+  flex: 0 100 auto;
   min-width: 0;
   max-width: 45%;
   margin-left: calc(var(--space-2) * -1);
@@ -365,6 +368,7 @@ input[type="range"],
   letter-spacing: var(--type-title-1-tracking);
 }
 .titlebar-subtitle {
+  flex: 0 100 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;

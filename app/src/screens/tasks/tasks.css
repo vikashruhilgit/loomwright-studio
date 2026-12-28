@@ -63,7 +63,7 @@
   padding: var(--space-2) var(--space-5);
 }
 
-/* The board: four columns, always, in the mockup's order; the Other group follows them only while a card is in it. */
+/* The board: the open columns, in the mockup's order (`columns.ts`). Each one's share and widest are set in line. */
 .tasks-scroll {
   flex: 1;
   min-height: 0;
@@ -73,20 +73,22 @@
   scrollbar-gutter: stable;
 }
 .tasks-board {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  display: flex;
   gap: var(--space-4);
-  align-items: start;
-  padding: var(--space-5);
+  align-items: flex-start;
+  padding: var(--space-2) var(--space-5) var(--space-5);
 }
 .tasks-col {
   display: flex;
+  flex: 1 1 0;
   flex-direction: column;
   gap: var(--space-2);
   min-width: 0;
 }
 .tasks-col-head {
+  position: relative;
   display: flex;
+  container-type: inline-size;
   align-items: center;
   gap: var(--space-2);
   height: var(--row-height);
@@ -104,6 +106,64 @@
 .tasks-col-wait .tasks-col-label,
 .tasks-col-wait .tasks-col-head {
   color: var(--attention);
+}
+/* A heading with cards is a button; the whole heading takes the press, and draws the pressed look and the focus. */
+.tasks-head-press {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.tasks-head-press:focus-visible {
+  outline: none;
+}
+.tasks-head-press::after {
+  position: absolute;
+  inset: 0;
+  border-radius: var(--radius-sm);
+  content: "";
+}
+.tasks-head-press:focus-visible::after {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+.tasks-head-press[aria-pressed="true"] {
+  color: var(--accent);
+}
+.tasks-col-head:has(.tasks-head-press[aria-pressed="true"]) {
+  container-type: normal;
+  align-self: flex-start;
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-sm);
+  background: var(--accent-soft);
+}
+.tasks-col-head[data-pressable]:hover .tasks-head-sign {
+  color: var(--ink);
+}
+.tasks-head-count {
+  flex: none;
+}
+.tasks-head-sign {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  color: var(--ink-tertiary);
+}
+/* A narrow column: the name and its count, nothing else. */
+@container (max-width: 180px) {
+  .tasks-head-sign {
+    display: none;
+  }
+  .tasks-head-count .badge {
+    padding: 0;
+    background: none;
+  }
 }
 .tasks-dot {
   flex: none;
@@ -152,13 +212,21 @@
   font-size: var(--type-caption-size);
   line-height: var(--type-caption-line);
 }
+/* The cards stand side by side where the column has the room, newest first from left to right. */
 .tasks-cards {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(216px, 100%), 1fr));
   gap: var(--space-2);
   margin: 0;
   padding: 0;
   list-style: none;
+}
+.tasks-cards > li {
+  min-width: 0;
+}
+.tasks-cards > li:not(.ticket-card) {
+  display: grid;
+  grid-template-rows: 1fr auto;
 }
 
 /* A card: one button, so Enter and Space open it. */
@@ -516,30 +584,183 @@
   text-align: center;
 }
 
-/* D126: the search box and the quick filter chips, above the board. Every chip shows its edge at rest (the border
-   token, at least 3:1), darkens it on hover, and a pressed chip fills with the accent's soft tone. */
-/* D126, refined: one grid. The label column names each row (Search tasks, State, Kind); the control column holds the
- * search box and the two chip rows on one left edge, and the box runs to the board's right edge. */
-.tasks-filter {
-  display: grid;
+/* The field and the closed columns' headings (D126, D264): one row over the board. */
+.tasks-find {
+  position: relative;
+  display: flex;
   flex: none;
-  grid-template-columns: max-content minmax(0, 1fr);
   align-items: center;
-  gap: var(--space-2) var(--space-4);
-  padding: var(--space-4) var(--space-5) 0;
-  /* The board below keeps its scrollbar's room (`.tasks-scroll`); the bar keeps the same room, so where scrollbars take
-     width (Linux, or macOS set to always show them) the search box still ends on the last column's edge. The gutter
-     needs a non-visible overflow; nothing here ever overflows (the chip rows wrap). */
+  gap: 0 var(--space-5);
+  padding: var(--space-3) var(--space-5) 0;
+}
+.tasks-field {
+  position: relative;
+  flex: none;
+  width: 320px;
+}
+.tasks-field .field {
+  height: var(--row-height);
+  cursor: text;
+}
+/* The narrowest window: the field gives its room to the headings. Its words stay whole and ⌘F, which still works, goes. */
+@media (max-width: 1000px) {
+  .tasks-find {
+    gap: 0 var(--space-3);
+  }
+  .tasks-field {
+    width: 204px;
+  }
+  .tasks-field .field-kbd,
+  .tasks-head-closed .tasks-head-sign {
+    display: none;
+  }
+}
+.tasks-field:has(.tasks-tag) .field-kbd {
+  display: none;
+}
+/* What is picked, inside the field. A long name gives way before the place to type does. */
+.tasks-tag {
+  display: inline-flex;
+  flex: 0 1 auto;
+  align-items: center;
+  min-width: 0;
+  max-width: 70%;
+  height: 20px;
+  padding: 0 0 0 6px;
+  border-radius: var(--radius-xs);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: var(--type-caption-size);
+}
+.tasks-tag-text {
   overflow: hidden;
-  scrollbar-gutter: stable;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-/* The field's own label and box become the grid's two cells. */
-.tasks-filter .field-group {
-  display: contents;
+.tasks-tag button {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
 }
-.tasks-filter .field-label {
-  margin: 0;
+.tasks-tag button:focus-visible,
+.tasks-failed:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
 }
+/* The short list: the menu surface with the palette's rows. */
+.tasks-picks {
+  position: absolute;
+  z-index: 40;
+  top: calc(100% + 6px);
+  left: 0;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 248px;
+  padding: var(--space-1);
+  border-radius: var(--radius-md);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-2);
+  color: var(--ink);
+}
+.tasks-picks-head {
+  padding: var(--space-2) 10px var(--space-1);
+  color: var(--ink-tertiary);
+  font-family: var(--type-label-family);
+  font-size: var(--type-label-size);
+  line-height: var(--type-label-line);
+  font-weight: var(--type-label-weight);
+  letter-spacing: var(--type-label-tracking);
+  text-transform: uppercase;
+}
+.tasks-pick {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: var(--radius-sm);
+  cursor: default;
+}
+.tasks-pick[aria-selected="true"] {
+  font-weight: 500;
+}
+.tasks-pick[data-active] {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.tasks-pick-count {
+  color: var(--ink-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.tasks-pick[data-active] .tasks-pick-count {
+  color: inherit;
+}
+.tasks-heads {
+  display: flex;
+  flex: 1 1 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--space-4);
+  min-width: 0;
+}
+.tasks-head-closed {
+  container-type: normal;
+}
+.tasks-head-closed[data-wait],
+.tasks-head-closed[data-wait] .tasks-col-label {
+  color: var(--attention);
+}
+.tasks-failed {
+  flex: none;
+  height: 22px;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--danger);
+  border-radius: var(--radius-full);
+  background: none;
+  color: var(--danger);
+  font: inherit;
+  font-size: var(--type-caption-size);
+  white-space: nowrap;
+  cursor: pointer;
+}
+/* What the board knows of the Loomwright runs (D196): a line of its own, only while there is something to say. */
+.tasks-runs-line {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--space-2);
+  padding: var(--space-1) var(--space-5) 0;
+  color: var(--ink-secondary);
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-line);
+}
+.tasks-runs-line:empty {
+  display: none;
+}
+/* The title bar's count, with Clear beside it while something narrows the board: the count gives way, never Clear. */
+.titlebar-subtitle:has(> [data-testid="tasks-clear"]) {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 56px;
+}
+.titlebar-subtitle:has(> [data-testid="tasks-clear"]) .tasks-subtitle {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.titlebar-subtitle > [data-testid="tasks-clear"] {
+  flex: none;
+  -webkit-app-region: no-drag;
+}
+/* The filter chips of the Loomwright screen's Runs and Requirements tabs (`FilterChip`). */
 .tasks-chips {
   display: flex;
   flex-wrap: wrap;
@@ -609,26 +830,6 @@
 }
 .tasks-dot[data-column="failed"] {
   background: var(--danger);
-}
-.tasks-filter-status {
-  grid-column: 2;
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  min-height: var(--row-height);
-  color: var(--ink-secondary);
-  font-size: var(--type-caption-size);
-  line-height: var(--type-caption-line);
-}
-
-/* A narrow window: the labels sit above their controls. */
-@media (max-width: 720px) {
-  .tasks-filter {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .tasks-filter-status {
-    grid-column: 1;
-  }
 }
 
 /* D128: the Dismiss row under an interrupted session card (the card itself is one button, so the row is its sibling). */

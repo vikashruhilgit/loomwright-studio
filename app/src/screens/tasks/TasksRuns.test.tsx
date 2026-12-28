@@ -71,14 +71,22 @@ const pass = (ms: number): Promise<void> =>
 /** The mount's reads: the first render's, then the one when the feed has settled as connected (2 s). None comes after. */
 const settle = (): Promise<void> => pass(5_000);
 const text = (id: string): string => screen.getByTestId(id).textContent ?? "";
-const boardDrawn = (): Promise<unknown> => waitFor(() => expect(screen.getByTestId("tasks-col-work")).toBeTruthy());
+const boardDrawn = (): Promise<unknown> => waitFor(() => expect(screen.getByTestId("tasks-board")).toBeTruthy());
+
+/** The field's short list, as read. */
+function offers(): (string | null)[] {
+  fireEvent.click(screen.getByTestId("tasks-search-input"));
+  return screen.queryAllByRole("option").map((o) => o.textContent);
+}
 
 /** Nothing on the board states zero runs as a fact. */
 function claimsNoZero(): void {
-  expect(text("tasks-col-work")).not.toContain("Nothing is running.");
-  expect(text("tasks-col-park")).not.toContain("Nothing is parked.");
+  expect(document.body.textContent).not.toContain("Nothing is running.");
+  expect(document.body.textContent).not.toContain("Nothing is parked.");
+  expect(document.body.textContent).not.toContain("Nothing waits on you.");
   expect(text("tasks-subtitle")).not.toContain("0 working");
-  for (const chip of ["state-wait", "state-work", "state-park", "kind-loomwright_run"]) expect(text(`tasks-chip-${chip}`)).not.toMatch(/\b0$/);
+  for (const count of document.querySelectorAll(".tasks-head-count")) expect(count.textContent).not.toMatch(/^0/);
+  expect(offers()).toContain("Loomwright runs – not known yet");
 }
 
 let eventId = 0;
@@ -98,7 +106,7 @@ describe("the runs before they are known", () => {
     const fake = kernel((req) => answer(req));
     const first = show(fake);
     await boardDrawn();
-    await waitFor(() => expect(text("tasks-col-work")).toContain("Nothing is running."));
+    await waitFor(() => expect(text("tasks-head-work")).toContain("Nothing is running."));
     first.unmount();
     answer = never;
     show(fake);
@@ -164,7 +172,7 @@ describe("a run that was missed comes back by itself", () => {
     show(kernel(() => answer));
     await boardDrawn();
     await settle();
-    expect(text("tasks-col-work")).toContain("Nothing is running.");
+    expect(text("tasks-head-work")).toContain("Nothing is running.");
     answer = listed();
     await pass(31_000);
     expect(screen.getByTestId(RUN_CARD)).toBeTruthy();
@@ -192,9 +200,11 @@ describe("what the board says while the runs are unknown", () => {
     await pass(500);
     expect(within(screen.getByTestId("tasks-col-work")).getByTestId("tasks-runs-reading").textContent).toContain("Reading the Loomwright runs");
     expect(text("tasks-subtitle")).toBe("1+ cards · runs not known yet");
-    expect(text("tasks-chip-kind-loomwright_run")).toBe("Loomwright runs – not known yet");
-    expect(text("tasks-chip-state-done")).toBe("Done today 1");
-    act(() => fireEvent.click(screen.getByTestId("tasks-chip-kind-loomwright_run")));
+    // The columns a run could be in stay open and say so; their counts are not zeros.
+    for (const id of ["wait", "work", "park"]) expect(within(screen.getByTestId(`tasks-col-${id}`)).getByText("–").textContent).toBe("– not known yet");
+    expect(offers()).toEqual(["Tasks 1", "Loomwright runs – not known yet"]);
+    act(() => fireEvent.click(screen.getByTestId("tasks-pick-loomwright_run")));
+    expect(text("tasks-subtitle")).toBe("none yet of 1+ cards");
     expect(screen.queryByTestId("tasks-no-match")).toBeNull();
     expect(screen.getByTestId("tasks-runs-reading")).toBeTruthy();
   });
@@ -210,7 +220,7 @@ describe("what the board says while the runs are unknown", () => {
     await pass(10);
     expect(screen.queryByTestId("tasks-runs-failed")).toBeNull();
     expect(text("tasks-subtitle")).toBe("1 card · 0 working");
-    expect(text("tasks-col-work")).toContain("Nothing is running.");
+    expect(text("tasks-head-work")).toContain("Nothing is running.");
   });
 
   it("coming back shows the runs as last read, with when, until the new answer", async () => {
@@ -237,7 +247,9 @@ describe("what the board says while the runs are unknown", () => {
     show(fake);
     await boardDrawn();
     expect(within(screen.getByTestId("tasks-col-park")).getByTestId(RUN_CARD)).toBeTruthy();
-    expect(text("tasks-col-work")).toContain("Not known until the Loomwright runs are read.");
+    // Working held nothing at the earlier reading: its heading stays beside the field and claims nothing.
+    expect(text("tasks-head-work")).toContain("– not known yet");
+    expect(text("tasks-head-work")).toContain("Not known until the Loomwright runs are read.");
   });
 
   it("names the project the kernel could not read", async () => {
@@ -251,7 +263,7 @@ describe("what the board says while the runs are unknown", () => {
     await boardDrawn();
     const card = await waitFor(() => within(screen.getByTestId("tasks-col-work")).getByTestId(RUN_CARD));
     for (const dead of ["parked-run-resume", "parked-run-retire", "discard-attempt-open", "parked-run-reply-send"]) expect(within(card).queryByTestId(dead)).toBeNull();
-    expect(text("tasks-chip-kind-loomwright_run")).toBe("Loomwright runs 1");
+    expect(offers()).toContain("Loomwright runs 1");
   });
 });
 
