@@ -51,7 +51,7 @@ describe("Settings, Talk", () => {
     await waitFor(() => expect(picker().value).toBe(AMAN));
   });
 
-  it("moves with the slider at once, and goes back with a word when a change isn't saved", async () => {
+  it("moves with the slider at once, and says that it can't tell when a change gets no answer", async () => {
     const { api, voice } = bridge();
     await show(api);
     fireEvent.change(slider(), { target: { value: "225" } });
@@ -59,8 +59,10 @@ describe("Settings, Talk", () => {
     await waitFor(() => expect(voice.set).toHaveBeenCalledWith({ wordsPerMinute: 225 }));
     voice.set.mockRejectedValueOnce(new Error("ipc"));
     fireEvent.change(slider(), { target: { value: "300" } });
-    expect((await screen.findByRole("alert")).textContent).toBe("That change wasn't saved. Try again.");
+    expect((await screen.findByRole("alert")).textContent).toBe("Studio can't tell if that change was saved. Open this page again to see.");
     expect(slider().value).toBe("225");
+    fireEvent.click(screen.getByTestId("failure-info"));
+    expect(screen.getByTestId("failure-details").textContent).toMatch(/Studio can't tell if it was done.*no_answer/);
   });
 
   it("shows the voice that is kept, not the one that couldn't be saved, with the actual error", async () => {

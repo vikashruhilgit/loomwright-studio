@@ -27,9 +27,18 @@ export function voiceGroups(voices: readonly VoiceOption[]): (readonly [string, 
   return [...groups].map(([region, list]) => [regionName(region), list] as const);
 }
 
-/** The report of a voice setting that couldn't be read or saved (D240), kept as well. `why` is the system's code. */
-function told(what: "read" | "save", why: string): FailureReport {
-  const report: FailureReport = { action: what === "read" ? "Read the voices" : "Save the voice", happened: "no", at: new Date().toISOString(), code: what === "read" ? "not_read" : "not_saved", more: [["Reason", why]] };
+/**
+ * The report of a voice setting that couldn't be read or saved (D240), kept as well. `why` is the system's code, absent when
+ * the app's main process gave no answer: a save (`unsure`) may then have been made.
+ */
+function told(what: "read" | "save" | "unsure", why?: string): FailureReport {
+  const report: FailureReport = {
+    action: what === "read" ? "Read the voices" : "Save the voice",
+    happened: what === "unsure" ? "unknown" : "no",
+    at: new Date().toISOString(),
+    code: why === undefined ? "no_answer" : what === "read" ? "not_read" : "not_saved",
+    ...(why === undefined ? {} : { more: [["Reason", why]] }),
+  };
   keepFailure(report);
   return report;
 }
@@ -59,8 +68,8 @@ export function TalkSection({ api, active }: { readonly api: StudioBridge; reado
   const bridge = api.voice;
   const talking = useTalking(api);
   const [state, setState] = useState<VoiceSettings | undefined>(undefined);
-  const [failed, setFailed] = useState<"read" | "save" | "play" | "more" | undefined>(undefined);
-  /** The actual error behind a failed "read" or "save". */
+  const [failed, setFailed] = useState<"read" | "save" | "unsure" | "play" | "more" | undefined>(undefined);
+  /** The actual error behind a "read", "save" or "unsure". */
   const [report, setReport] = useState<FailureReport | undefined>(undefined);
   const [speed, setSpeed] = useState<number>(VOICE_SPEED.normal);
   const [playing, setPlaying] = useState(false);
@@ -85,8 +94,8 @@ export function TalkSection({ api, active }: { readonly api: StudioBridge; reado
         setReport(why === undefined ? undefined : told(next.unsaved === undefined ? "read" : "save", why));
       } catch {
         if (mine !== asked.current) return;
-        setFailed(what);
-        setReport(told(what, "no_answer"));
+        setFailed(what === "save" ? "unsure" : what);
+        setReport(told(what === "save" ? "unsure" : what));
         setSpeed(saved.current);
       }
     },
@@ -136,15 +145,17 @@ export function TalkSection({ api, active }: { readonly api: StudioBridge; reado
       ? `This window can't reach this ${WORDS.computer}'s voices.`
       : failed === "read"
         ? `Studio couldn't read the list of voices on this ${WORDS.computer}. Open this page again to try once more.`
-        : failed !== "save" && state !== undefined && state.voice === null
+        : failed !== "save" && failed !== "unsure" && state !== undefined && state.voice === null
           ? `Studio couldn't find an English voice on this ${WORDS.computer}. You can download one in ${WORDS.settingsApp}, under Accessibility, Read & Speak.`
           : failed === "save"
             ? "That change wasn't saved. Try again."
-            : failed === "play"
-              ? "The sample didn't play. Try again, or pick another voice."
-              : failed === "more"
-                ? `Studio couldn't open ${WORDS.settingsApp}. Open it yourself, then go to Accessibility, Read & Speak.`
-                : undefined;
+            : failed === "unsure"
+              ? "Studio can't tell if that change was saved. Open this page again to see."
+              : failed === "play"
+                ? "The sample didn't play. Try again, or pick another voice."
+                : failed === "more"
+                  ? `Studio couldn't open ${WORDS.settingsApp}. Open it yourself, then go to Accessibility, Read & Speak.`
+                  : undefined;
   const ready = state !== undefined && state.voice !== null;
 
   const moreVoices = (
@@ -170,7 +181,7 @@ export function TalkSection({ api, active }: { readonly api: StudioBridge; reado
         Press Start talk at the top of any screen, or {showKeys("⌘J")}, and talk. Wright answers aloud in this voice, and in Chat. A change counts from the next answer.
       </p>
       {problem === undefined ? null : (
-        <FailureLine report={failed === "read" || failed === "save" ? report : undefined}>
+        <FailureLine report={failed === "read" || failed === "save" || failed === "unsure" ? report : undefined}>
           <p className="settings-notice" data-tone="danger" role="alert" data-testid={IDS.talkNote}>
             {problem}
           </p>
