@@ -91,7 +91,7 @@ Not chosen: the Kokoro voice (its fallback uses GPL code, a problem for a produc
 
 Wright's whale drawn larger is the default; the owner can change it (below). The state is in the thread's shape first, so it reads without colour or motion. One gesture of at most 1.2 s on a state change, then nothing; none under reduced motion. In the mockup, `document.getAnimations()` reports 0 running after 3 s. That says nothing about a real window.
 
-**Inside Studio (first):** the free foot of the sidebar, hidden when the sidebar is too short, and the strip during a talk. No new window or permission.
+**Inside Studio (first):** an icon in the bottom bar, and the strip during a talk. (Until 2026-12-28 the free foot of the sidebar instead of the icon: [D258](../../../decisions/D258.md).) No new window or permission.
 
 **Floating (last, opt-in):** a second, small window that hugs the drawing. What Electron offers, from its [docs](https://www.electronjs.org/docs/latest/api/browser-window) and from [Orca's public source](https://github.com/stablyai/orca/blob/main/src/main/window/pet/pet-window.ts), read as prior art, not to be copied: always on top at the `floating` level, `type: 'panel'` and `focusable: false` so it never takes the keyboard, `setVisibleOnAllWorkspaces` with `visibleOnFullScreen` left off by default. No macOS permission was found to be needed: NEEDS VERIFICATION on Studio's build. Also unverified: following Do Not Disturb, and keeping it out of screen sharing. Save the spot per display and clamp it into view when displays change; Orca [had to fix this](https://github.com/stablyai/orca/pull/79489). It hides while Studio is in front, and never shows Allow or Deny.
 

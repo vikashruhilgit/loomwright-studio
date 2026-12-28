@@ -466,6 +466,12 @@ The owner couldn't copy text in most of the app (System health's "Heaviest proce
 - **Below 40rem of box width** a row's facts go under its text.
 - Before and after, light and dark: [evidence](evidence/requirements-runs-shared/README.md) (fixture kernel).
 
+**The start of the bottom bar (D258, 2026-12-28).** The sidebar's fold button, Wright, a divider, then the icons as before; the sidebar's foot is empty. No new token.
+
+- **Wright's icon** is the owner's pick in the bar's 24px line style, 20px in a 22px button: grey at rest like the others, `accent` on `accent-soft` during a talk. It has no motion.
+- **The words** of both open to the right on hover and on keyboard focus, so the window's edge never cuts them.
+- Before and after, light and dark: [evidence](design/evidence/wright-bottom-bar/README.md) (fixture kernel).
+
 **The Mac's sleep and battery during a run (D222, 2026-12-26).** Approved as [`docs/design/mockups/mac-sleep.html`](design/mockups/mac-sleep.html); no new token.
 
 - **One difference from the approved page (D223):** the page says to record a real short wake before anything relies on how the Mac describes itself. Part 2, what LW Manager is told, was built first. It never relies on that alone: the Mac is called awake only when it has also been up for two minutes since it last slept. The record is still owed ([OPEN_QUESTIONS](OPEN_QUESTIONS.md)).
