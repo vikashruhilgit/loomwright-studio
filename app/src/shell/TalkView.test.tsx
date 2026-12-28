@@ -256,6 +256,18 @@ describe("before and instead of a talk", () => {
     expect(screen.getByTestId("failure-details").textContent).toContain("settings_invalid");
   });
 
+  it("words that may have arrived are never called not sent", async () => {
+    const t = await show();
+    t.fake.route("POST /ask", () => ({ ok: false, status: 500, body: { error: "internal" } }));
+    await t.press("Start talk");
+    await t.hear({ t: "ready" });
+    await t.hear({ t: "turn", text: "What is running?" });
+    const said = screen.getByRole("alert").textContent;
+    expect(said).toContain("That may not have reached Wright");
+    expect(said).toContain("Look in the thread before you send it again.");
+    expect(said).not.toContain("didn't reach");
+  });
+
   it("a window that can't reach the microphone shows no control", () => {
     render(<App api={fakeBridge().bridge} registry={createCommandRegistry()} />);
     expect(screen.queryByTestId("talk-control")).toBeNull();
