@@ -94,7 +94,10 @@ const withUndone = (said: string, undone: string): string => (/\bnothing\b|^not 
 
 /** Why nobody can tell, in the words of what is known. */
 function unsureWhy(result: ApiResult<unknown>): string {
-  if ("connection" in result) return unansweredOf(result) === "timeout" ? "The kernel took too long to answer" : "The kernel didn't answer";
+  if ("connection" in result) {
+    const reason = unansweredOf(result);
+    return reason === "timeout" ? "The kernel took too long to answer" : reason === "connection_dropped" ? "The connection to the kernel broke off" : "The kernel didn't answer";
+  }
   return result.status >= 500 ? "Something failed inside the kernel" : "Studio couldn't read the kernel's answer";
 }
 

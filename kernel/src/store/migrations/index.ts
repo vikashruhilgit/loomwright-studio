@@ -54,6 +54,7 @@ import { emailDrafts } from "./053_email_drafts.js";
 import { wrightAccess } from "./054_wright_access.js";
 import { sessionOwnerPid } from "./055_session_owner_pid.js";
 import { mcpConnectionSlot } from "./056_mcp_connection_slot.js";
+import { browserTasks } from "./057_browser_tasks.js";
 import type { Migration } from "./types.js";
 
 export type { Migration } from "./types.js";
@@ -116,4 +117,5 @@ export const migrations: readonly Migration[] = [
   wrightAccess,
   sessionOwnerPid,
   mcpConnectionSlot,
+  browserTasks,
 ];

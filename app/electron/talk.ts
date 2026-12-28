@@ -81,7 +81,7 @@ export function macEars(mac: { readonly platform: NodeJS.Platform; readonly arch
   };
 }
 
-/** Never touches the microphone. A test adds lines to the file while Studio runs. */
+/** Never touches the microphone. A test adds lines to the file while Studio runs. It hears everything until a line says `deaf`. */
 export function fakeEars(dir: () => string): Ears {
   const calls: string[] = [];
   const record = (call: string): void => {
@@ -97,12 +97,14 @@ export function fakeEars(dir: () => string): Ears {
     open(on) {
       record("open");
       let next = read().length;
+      let deaf = false;
       on.line('{"t":"ready"}');
       const timer = setInterval(() => {
         const lines = read();
         while (next < lines.length) {
           const line = lines[next++] ?? "";
           if (line === "gone") on.gone();
+          else if (line === "deaf") deaf = true;
           else on.line(line);
         }
       }, 25);
@@ -111,7 +113,12 @@ export function fakeEars(dir: () => string): Ears {
           clearInterval(timer);
           record("close");
         },
-        tell: (line) => appendFileSync(join(dir(), TALK_SPOKEN_FILENAME), `${line}\n`),
+        tell(line) {
+          const { t, n } = JSON.parse(line) as { t: string; n: number };
+          if (t === "ring") setTimeout(() => on.line(JSON.stringify({ t: "voice", s: "done", n })), 0);
+          if (t === "watched" && !deaf) setTimeout(() => on.line(JSON.stringify({ t, n, ok: true })), 0);
+          if (t !== "watch" && t !== "watched" && t !== "ring") appendFileSync(join(dir(), TALK_SPOKEN_FILENAME), `${line}\n`);
+        },
       };
     },
   };
@@ -128,6 +135,16 @@ export function parseSpeak(part: unknown): TalkSpeak | null {
   if (!isCount(n)) return null;
   if (t === "end" || t === "hush") return { t, n };
   return t === "say" && isCount(i) && typeof text === "string" && text.trim() !== "" && text.length <= LINE_LIMIT ? { t, n, i, text } : null;
+}
+
+/** The helper's answer whether it heard everything since `watch` (D243). */
+export function parseWatched(line: string): { readonly n: number; readonly ok: boolean } | null {
+  try {
+    const o = JSON.parse(line) as Record<string, unknown> | null;
+    return o?.t === "watched" && isCount(o.n) && typeof o.ok === "boolean" ? { n: o.n, ok: o.ok } : null;
+  } catch {
+    return null;
+  }
 }
 
 /** One of the helper's lines, or `null` for anything it doesn't say. */
@@ -160,30 +177,65 @@ export interface Talk {
   hold(): void;
   /** A sentence for Wright's voice, or its end (`TalkSpeak`, untrusted). Does nothing when no talk is on. */
   speak(part: unknown): void;
+  /** Studio's own lines, in the same voice; `own` tells how they are getting on, by the number answered here. `undefined` when no talk is on. */
+  say(lines: readonly string[]): number | undefined;
+  /** The tone that says the phrase was heard, answered like `say`. */
+  ring(): number | undefined;
+  /** Ends them. */
+  hush(n: number): void;
+  /** `watch`: from now on, the helper notices whether it hears everything. `watched`: it answers that, by `gate.watched`. */
+  watch(t: "watch" | "watched", n: number): void;
   /** Whether the microphone is open, or about to be. */
   on(): boolean;
 }
 
+/** What stands between the helper and the window (D243, `voice-approval.ts`). */
+export interface TalkGate {
+  /** Before the microphone opens: for a new talk, or one that was on hold. Answers why it may not open, or `null`. */
+  begin(fresh: boolean): Promise<TalkStart | null>;
+  /** What the window is told of `event`, or `null` for nothing. */
+  hears(event: TalkEvent): TalkEvent | null;
+  /** How Studio's own lines are getting on. */
+  voiced(event: { readonly s: "on"; readonly n: number; readonly i: number } | { readonly s: "done" | "cut" | "failed"; readonly n: number }): void;
+  /** Whether everything since `watch` was heard. */
+  watched(answer: { readonly n: number; readonly ok: boolean }): void;
+  /** The microphone closed. */
+  end(): void;
+  /** The window's voice waits. */
+  busy(): boolean;
+}
+const OPEN: TalkGate = { begin: async () => null, hears: (event) => event, voiced: () => undefined, watched: () => undefined, end: () => undefined, busy: () => false };
+
 /** What puts a talk on hold instead of ending it (D221). */
 const HOLDS: ReadonlySet<string> = new Set(["locked", "asleep", "dark"] satisfies TalkEnd[]);
 
-export function createTalk(parts: { readonly ears: Ears; readonly microphone: () => Promise<MicrophoneState>; readonly voice: () => Promise<{ readonly name: string; readonly wordsPerMinute: number } | null>; /** The longest talk, `null` for no limit. */ readonly longest: () => Promise<number | null>; readonly tell: (event: TalkEvent) => void }): Talk {
-  let now: { readonly close: () => void; readonly speak: (part: TalkSpeak) => void } | undefined;
+export function createTalk(parts: { readonly ears: Ears; readonly microphone: () => Promise<MicrophoneState>; readonly voice: () => Promise<{ readonly name: string; readonly wordsPerMinute: number } | null>; /** The longest talk, `null` for no limit. */ readonly longest: () => Promise<number | null>; readonly tell: (event: TalkEvent) => void; readonly gate?: TalkGate }): Talk {
+  const gate = parts.gate ?? OPEN;
+  let now: { readonly close: () => void; readonly speak: (part: TalkSpeak | { readonly t: "ring"; readonly n: number }) => void; readonly watch: (t: "watch" | "watched", n: number) => void } | undefined;
+  // The voice takes one row of rising numbers. The window's are moved up by one for each of Studio's own between them.
+  let top = 0;
+  let shift = 0;
+  /** The window's number for each of those, `null` for Studio's own. */
+  const whose = new Map<number, number | null>();
   /** Bumped by every stop, so a Start still reading the permission doesn't open the microphone after it. */
   let stops = 0;
   /** How long this talk had the microphone before its last hold. Time on hold doesn't count towards the longest. */
   let used = 0;
   let longest: number | null = null;
   let held = false;
+  /** Starts that haven't opened the microphone yet, and what lets them go when a stop comes first. */
+  const starting = new Set<() => void>();
 
   const stop = (why: TalkEnd | "hold"): void => {
     stops += 1;
+    for (const release of starting) release();
     const ending = now;
     now = undefined;
     // Sleep and a lock come together, so the second finds a talk that is on hold already.
     held = why === "hold" || HOLDS.has(why) ? held || ending !== undefined : false;
     if (ending === undefined) return;
     ending.close();
+    gate.end();
     if (why === "hold") return;
     // The window ended this one itself, or is gone. Told late, it would end the owner's next talk.
     if (why !== "stopped") parts.tell({ t: "ended", why });
@@ -192,24 +244,64 @@ export function createTalk(parts: { readonly ears: Ears; readonly microphone: ()
   return {
     stop,
     hold: () => stop("hold"),
-    on: () => now !== undefined,
+    on: () => now !== undefined || starting.size > 0,
     speak(part) {
       const checked = parseSpeak(part);
-      if (checked !== null) now?.speak(checked);
+      if (checked === null || now === undefined || gate.busy()) return;
+      const n = checked.n + shift;
+      top = Math.max(top, n);
+      whose.set(n, checked.n);
+      now.speak({ ...checked, n });
     },
+    say(lines) {
+      if (now === undefined) return undefined;
+      const n = (top += 1);
+      shift += 1;
+      whose.set(n, null);
+      lines.forEach((text, i) => now?.speak({ t: "say", n, i, text }));
+      now.speak({ t: "end", n });
+      return n;
+    },
+    ring() {
+      if (now === undefined) return undefined;
+      const n = (top += 1);
+      shift += 1;
+      whose.set(n, null);
+      now.speak({ t: "ring", n });
+      return n;
+    },
+    hush: (n) => now?.speak({ t: "hush", n }),
+    watch: (t, n) => now?.watch(t, n),
     async start() {
       if (now !== undefined) return "started";
       const problem = parts.ears.problem();
       if (problem !== null) return problem;
-      const mine = stops;
-      const allowed = await parts.microphone();
-      if (allowed !== "allowed") return allowed;
-      // A talk that goes on keeps the limit it began with.
-      const limit = held ? longest : await parts.longest();
+      const before = stops;
+      let release = (): void => undefined;
+      const stopped = new Promise<null>((done) => (release = () => done(null)));
+      starting.add(release);
+      let limit: number | null;
+      let refusal: TalkStart | null;
+      try {
+        const allowed = await parts.microphone();
+        if (allowed !== "allowed") return allowed;
+        // A talk that goes on keeps the limit it began with.
+        limit = held ? longest : await parts.longest();
+        // It may wait for macOS, which asks the owner something. A stop doesn't wait with it.
+        refusal = before !== stops ? null : await Promise.race([gate.begin(!held), stopped]);
+      } finally {
+        starting.delete(release);
+      }
       if (now !== undefined) return "started";
       // Ended before it began: by the owner, whose window no longer waits for this, or by a lock, which must not read as a talk.
-      if (mine !== stops) return "unknown";
-      if (!held) [used, longest] = [0, limit];
+      if (before !== stops) return "unknown";
+      if (refusal !== null) return refusal;
+      if (!held) {
+        [used, longest] = [0, limit];
+        // A new helper, and it may be a new window that counts from one again.
+        [top, shift] = [0, 0];
+        whose.clear();
+      }
       held = false;
       const opened = performance.now();
       const left = limit === null ? null : Math.max(0, limit - used);
@@ -225,7 +317,12 @@ export function createTalk(parts: { readonly ears: Ears; readonly microphone: ()
         const chosen = await parts.voice().catch(() => null);
         if (ended) return;
         if (chosen !== null) ears?.tell(JSON.stringify({ t: "voice", name: chosen.name, speed: chosen.wordsPerMinute }));
-        else if (n !== undefined) parts.tell({ t: "voice", s: "failed", n });
+        else if (n !== undefined) voiced({ t: "voice", s: "failed", n });
+      };
+      const voiced = (event: Extract<TalkEvent, { t: "voice" }>): void => {
+        const n = whose.get(event.n);
+        if (n === null) gate.voiced(event);
+        else if (n !== undefined) parts.tell({ ...event, n });
       };
       const talk = {
         close() {
@@ -236,8 +333,9 @@ export function createTalk(parts: { readonly ears: Ears; readonly microphone: ()
           clearTimeout(ready);
           ears?.close();
         },
-        speak(part: TalkSpeak) {
-          if (part.t === "hush") return ears?.tell(JSON.stringify(part));
+        watch: (t: "watch" | "watched", n: number) => ears?.tell(JSON.stringify({ t, n })),
+        speak(part: TalkSpeak | { readonly t: "ring"; readonly n: number }) {
+          if (part.t === "hush" || part.t === "ring") return ears?.tell(JSON.stringify(part));
           spoken = spoken.then(async () => {
             if (part.n !== answer) await readVoice((answer = part.n));
             if (!ended) ears?.tell(JSON.stringify(part));
@@ -247,11 +345,15 @@ export function createTalk(parts: { readonly ears: Ears; readonly microphone: ()
       now = talk;
       ears = parts.ears.open({
         line(line) {
+          const watched = ended ? null : parseWatched(line);
+          if (watched !== null) return gate.watched(watched);
           const event = ended ? null : parseLine(line);
           if (event === null) return;
           if (event.t === "ready") clearTimeout(ready);
-          if (event.t === "ended") stop(event.why);
-          else parts.tell(event);
+          if (event.t === "ended") return stop(event.why);
+          if (event.t === "voice") return voiced(event);
+          const told = gate.hears(event);
+          if (told !== null) parts.tell(told);
         },
         gone: () => {
           if (!ended) stop("broken");

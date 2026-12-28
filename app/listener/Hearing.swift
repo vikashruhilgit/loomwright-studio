@@ -57,6 +57,40 @@ struct Hearing {
   /// much, its own long bursts score 0.47 and more, and a "stop" among bursts 0.22 at most.
   var isOwn: Bool { likeOwn.map { $0(Array(recent.suffix(Int(0.3 * Double(Self.rate))))) > 0.35 } ?? false }
 
+  /// How loud a sound has to be now to count, in dB.
+  var needed: Float { max(floor + 12, -52) }
+
+  /// While Studio waits for a "no" (D243) all sound is measured, whatever turn it is in, since the reader may write nothing for a
+  /// word. One sound as long as a short word is enough, also one that nobody spoke. It starts again only after a gap.
+  private var watching = false, sounded = 0.0, silent = 0.0
+  /// There was such a sound since `watch`.
+  private(set) var somethingSounded = false
+  static let likeAWord = 0.1, gap = 0.06
+  mutating func watch() { (watching, sounded, silent, somethingSounded) = (true, 0, 0, false) }
+  mutating func watched() { (watching, somethingSounded) = (false, false) }
+  private mutating func measure(_ db: Float) {
+    if db > needed { sounded += 0.02; silent = 0 } else { silent += 0.02; if silent > Self.gap { sounded = 0 } }
+    if sounded > Self.likeAWord { somethingSounded = true }
+  }
+  /// Everything that the two notes of Studio's own tone can be in 20 ms, also while they grow or fade: each part at right angles
+  /// to the others, and as long as one.
+  private static let ofTone: [[Float]] = {
+    let count = rate / 50
+    var parts: [[Double]] = []
+    for power in 0..<2 { for hz in Mouth.notes { for turn in [0, Double.pi / 2] {
+      var x = (0..<count).map { k in pow(2 * Double(k) / Double(count) - 1, Double(power)) * sin(2 * Double.pi * hz * Double(k) / Double(rate) + turn) }
+      for _ in 0..<2 { for p in parts { let much = vDSP.dot(x, p); for k in x.indices { x[k] -= much * p[k] } } }
+      let long = vDSP.sumOfSquares(x).squareRoot()
+      parts.append(x.map { $0 / long })
+    } } }
+    return parts.map { $0.map(Float.init) }
+  }()
+  /// How loud 20 ms are without that tone, in dB. What somebody says beside it is left.
+  private static func withoutTone(_ part: ArraySlice<Float>) -> Float {
+    let x = Array(part), all = vDSP.sumOfSquares(x), tone = ofTone.reduce(Float(0)) { let much = vDSP.dot(x, $1); return $0 + much * much }
+    return 10 * log10(max((all - tone) / Float(x.count), 1e-9))
+  }
+
   mutating func newTurn() { recent.removeAll(keepingCapacity: true); loudFor = 0; clearFor = 0; mostOver = -90 }
   /// A fan or a machine: this turn's sound has hardly changed. Somebody's voice rises and falls.
   var steady: Bool { loudest - softest < 4 }
@@ -65,7 +99,7 @@ struct Hearing {
 
   /// `voice` is how loud Wright's own voice may be in the room now (`Mouth.loudness`), nil when it is silent. Sound that its
   /// echo explains counts as quiet.
-  mutating func hear(_ sound: [Float], voice: Float? = nil) {
+  mutating func hear(_ sound: [Float], voice: Float? = nil, ringing: Bool = false) {
     recent += sound
     if recent.count > 8 * Self.rate { recent.removeFirst(recent.count - 8 * Self.rate) }
     rest += sound
@@ -77,7 +111,7 @@ struct Hearing {
       fed += 0.02
       let db = 10 * log10(max(part.reduce(0) { $0 + $1 * $1 } / Float(step), 1e-9))
       floor = db < floor ? db : min(floor + 0.02, -35)  // follows the room: down at once, up 1 dB a second
-      var least = max(floor + 12, -52), clearly = least
+      var least = needed, clearly = least
       if let voice {
         least = max(least, voice + leak + Self.overEcho)
         clearly = max(least, voice + Self.burstLeak + Self.overEcho)
@@ -88,6 +122,7 @@ struct Hearing {
           if leakAt == 0 { knowsEcho = true }
         }
       }
+      if watching { measure(ringing ? Self.withoutTone(part) : db) }
       if db > least {
         let counted = hasTurn
         if quiet > 0.3 { since = fed }

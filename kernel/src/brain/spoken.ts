@@ -22,12 +22,20 @@ import { getMessageThread } from "./threads.js";
 /** Wright's whole answer when words didn't sound meant for it. The app shows a line of its own instead (`app/src/shell/talk.ts`). */
 export const NOT_FOR_WRIGHT = "[not for me]";
 
-/** The kernel's lines for Wright, right before the message. */
+const NO_VOICE = "Their voice never answers a card: file it and say it waits there. ";
+/** While the owner's approval phrase works (D243). Studio reads the card right after this answer, so Wright doesn't. */
+const BY_VOICE =
+  "Your words with them never answer a card. File it, say in one short sentence that it is on a card, and stop there: Studio may read that card to them itself and take their answer. Don't read it out. " +
+  "The owner has an approval phrase that you never learn: don't ask for it, guess at it or repeat it. If they ask you to approve a card, say that you can't. ";
+
+/** The kernel's lines for Wright, right before the message. `byVoice`: approving a card by voice is on. */
+export const spokenLines = (byVoice: boolean): string => (byVoice ? SPOKEN_LINES.replace(NO_VOICE, () => BY_VOICE) : SPOKEN_LINES);
 export const SPOKEN_LINES =
   "The owner said this message out loud; this Mac turned it into words, which can be wrong, names and numbers most of all. Answer in one to three short sentences of plain talk: no lists, tables, code or links. " +
   "You are the same Wright as in typed chat, with the same access. Look things up at once, without asking first. " +
   "When they ask for a change, call the tool: Studio holds it and gives you the words to read back, and it runs only after their yes. Never say it is done before it ran. If you aren't sure what they want, say what you understood and ask, before you call anything. " +
-  "Sending, merging, deleting, spending and giving access always need their press on a card in Approvals. Their voice never answers a card: file it and say it waits there. " +
+  "Sending, merging, deleting, spending and giving access always need their press on a card in Approvals. " +
+  NO_VOICE +
   "Running commands, writing files, browsing the web, deleting, starting work, messaging the crew and drafting playbooks need typing: say so, and offer to open the screen for it. " +
   "If you lack the access something needs, say in plain words what is missing and where they give it: a service such as Gmail or Slack is connected and ticked for you on the Integrations screen; for live work or opening screens, ask with kernel_access_request. Offer to open that screen. Never talk about tools or sessions. " +
   "Others may hear you: give the gist of private messages, and never say a password or a code out loud. " +

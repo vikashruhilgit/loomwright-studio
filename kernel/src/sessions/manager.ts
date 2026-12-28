@@ -56,7 +56,7 @@ import type { Store } from "../store/store.js";
 import { LoomwrightSessionError, loomwrightSessionErrorCode, readSessionLoomwright, resolveSessionLoomwright } from "./loomwright-path.js";
 import { admittedScriptForm, LANE_SAMPLER, LOOMWRIGHT_DRIVER_PROFILES, LOOMWRIGHT_RUN_ID, loomwrightScriptPaths } from "./loomwright-scripts.js";
 import { MCP_PROXY_SESSION_PREFIX, TOOL_SEARCH, builtInTools, listsOnlyAllowed, loadsOnDemand } from "./tool-list.js";
-import { CLAIM_HOLDER_ENV, CLAIM_OWNERS_ENV, STUDIO_SESSION_ENV, TOOL_DEFERRAL_OFF, TOOL_DEFERRAL_ON, claimOwnersFor, isClaimHolder, isClaimOwnersValue } from "./kernel-env.js";
+import { CLAIM_HOLDER_ENV, CLAIM_OWNERS_ENV, POWERSHELL_OFF, STUDIO_SESSION_ENV, TOOL_DEFERRAL_OFF, TOOL_DEFERRAL_ON, claimOwnersFor, isClaimHolder, isClaimOwnersValue } from "./kernel-env.js";
 import { runLaunchOf } from "../automate/run-sessions.js";
 import { isKillSwitchEngaged } from "../api/kill-switch.js";
 import { GithubSessionAuth, GithubTokenUnavailableError } from "./github-session-auth.js";
@@ -79,6 +79,7 @@ import { recordNotification } from "../notifications/record.js";
 import { platformFence } from "../fence/index.js";
 import type { Fence } from "../fence/index.js";
 import { credentialByPipe } from "./credential-pipe.js";
+import { POWERSHELL_TOOL, unreadableFolder } from "./windows-names.js";
 import { SESSION_UNFENCED_EVENT, canRunCommands, fenceLaunch } from "./session-fence.js";
 import type { FencedLaunch } from "./session-fence.js";
 import {
@@ -754,7 +755,27 @@ function checkPolicy(policy: unknown): ToolPolicy {
   // D232: kernel-only, set by the brain handler for a spoken message.
   if (p.talk !== undefined && (typeof p.talk !== "object" || p.talk === null)) throw new SessionError("invalid_params", "policy talk must be an object or absent");
   if (p.onlyAllowedTools !== undefined && p.onlyAllowedTools !== true) throw new SessionError("invalid_params", "policy onlyAllowedTools must be true or absent");
+  if (p.looking !== undefined && (p.looking !== true || p.onlyAllowedTools !== true)) throw new SessionError("invalid_params", "policy looking must be true, with onlyAllowedTools, or absent");
   return freezePolicy(p as ToolPolicy);
+}
+
+/** What a log row keeps in place of anything a browsing session read, wrote or typed (D230). */
+export const BROWSING_TEXT_NOT_KEPT = "browsing text not kept";
+
+/** `message` with every text, tool input and tool result in it replaced: which tools ran, and nothing they carried. */
+function withoutText(message: SDKMessage): SDKMessage {
+  if (message.type !== "assistant" && message.type !== "user") return message;
+  const inner = message.message as { readonly content?: unknown };
+  const kept = (Array.isArray(inner.content) ? inner.content : []).flatMap((block: { readonly type?: unknown }): object[] =>
+    block.type === "text"
+      ? [{ ...block, text: BROWSING_TEXT_NOT_KEPT }]
+      : block.type === "tool_use"
+        ? [{ ...block, input: { note: BROWSING_TEXT_NOT_KEPT } }]
+        : block.type === "tool_result"
+          ? [{ ...block, content: BROWSING_TEXT_NOT_KEPT }]
+          : [],
+  );
+  return { ...message, message: { ...inner, content: kept } } as unknown as SDKMessage;
 }
 
 /**
@@ -1271,6 +1292,7 @@ export class SessionManager {
     if (!isNonEmptyString(params.cwd)) throw new SessionError("invalid_params", "cwd is required");
     const claimHolder = checkClaimHolder(params.claimHolder);
     const claimOwners = checkClaimOwners(params.claimOwners, claimHolder);
+    this.#refuseUnreadableFolders(params.cwd, null);
     this.#refuseProtectedCwd(params.cwd, null);
     if (!isNonEmptyString(params.prompt)) throw new SessionError("invalid_params", "prompt is required");
     if (params.task !== undefined && !Number.isInteger(params.task)) throw new SessionError("invalid_params", "task must be an integer id");
@@ -1597,6 +1619,7 @@ export class SessionManager {
     const claimHolder = checkClaimHolder(params.claimHolder);
     const claimOwners = checkClaimOwners(params.claimOwners, claimHolder);
     // Before admission and the group check: the row is not touched, only the refusal is logged.
+    this.#refuseUnreadableFolders(params.cwd, this.getSession(id) === undefined ? null : id);
     this.#refuseProtectedCwd(params.cwd, this.getSession(id) === undefined ? null : id);
     if (params.prompt !== undefined && !isNonEmptyString(params.prompt)) throw new SessionError("invalid_params", "prompt must be non-empty");
     this.#checkPlaybookParams(params);
@@ -2138,7 +2161,7 @@ export class SessionManager {
     const streamEnded = new Promise<void>((resolve) => {
       markStreamEnded = resolve;
     });
-    const launchEnv: ChildEnv = { ...config.env, ...(loadsOnDemand(live.policy) ? TOOL_DEFERRAL_ON : TOOL_DEFERRAL_OFF) };
+    const launchEnv: ChildEnv = { ...config.env, ...(loadsOnDemand(live.policy) ? TOOL_DEFERRAL_ON : TOOL_DEFERRAL_OFF), ...POWERSHELL_OFF };
     // An inherited override would win over the owner's saved level, or over the model's default when that level isn't
     // sent (probe 25). With nothing saved it stays as it was.
     if (config.effort !== undefined) delete launchEnv[EFFORT_ENV];
@@ -2197,10 +2220,14 @@ export class SessionManager {
       // D96: the CLI lists Glob and Grep only when the launch names them (probed on 2.1.284, `read-scope.ts`): pass the
       // policy's own, so a session granted them has them. The gate below still decides every call.
       ...(searchToolOptIn(live.policy.allowedTools).length === 0 ? {} : { allowedTools: searchToolOptIn(live.policy.allowedTools) }),
+      // D238: PowerShell is never a session's tool. The gate refuses it by name too.
+      disallowedTools: [POWERSHELL_TOOL],
       // D199, D248: a session lists only the built-in tools its policy could allow (p24). A Loomwright run passes nothing
       // here and lists the CLI's own set.
       ...(builtIn === undefined ? {} : { tools: builtIn }),
-      plugins: [{ type: "local", path: config.loomwrightPath }],
+      // D230: a session that reads web pages gets no plugin, whose hooks and skills would join it, and leaves no transcript.
+      plugins: live.policy.looking === true ? [] : [{ type: "local", path: config.loomwrightPath }],
+      ...(live.policy.looking === true ? { persistSession: false } : {}),
       // Start and resume share this line, so they cannot diverge; the kernel's value wins.
       env: launchEnv,
       includeHookEvents: true,
@@ -2761,10 +2788,10 @@ export class SessionManager {
     }
   }
 
-  /** Both observers, each guarded on its own: one's throw never skips the other. `output: false` skips `onOutput` only. */
+  /** Both observers (a browsing session's output without its text, D230), each guarded on its own: one's throw never skips the other. `output: false` skips `onOutput` only. */
   #observe(live: LiveSession, message: SDKMessage, output: boolean): void {
     if (this.#onMessage !== undefined) this.#observeWith(live, message, this.#onMessage, {});
-    if (output && this.#onOutput !== undefined) this.#observeWith(live, message, this.#onOutput, { observer: "onOutput" });
+    if (output && this.#onOutput !== undefined) this.#observeWith(live, live.policy.looking === true ? withoutText(message) : message, this.#onOutput, { observer: "onOutput" });
   }
 
   #observeWith(
@@ -3301,6 +3328,20 @@ export class SessionManager {
   }
 
   /**
+   * D238: the gate reads plain `/…` paths, so a session whose folder, Studio's data folder or home folder is written any
+   * other way, or is on a Windows drive (`/mnt/c`, through a link too), is refused before admission, auth or any spawn.
+   * One `session_refused` event, then `SessionError("folder_unreadable")`. A fixed safety check, never a setting.
+   */
+  #refuseUnreadableFolders(cwd: string, sessionId: number | null): void {
+    for (const [what, folder] of [["The session's folder", cwd], ["Studio's data folder", this.#store.dataDir], ["The home folder", this.#homeDir]] as const) {
+      const why = unreadableFolder(folder) ?? unreadableFolder(resolvedPath(folder));
+      if (why === undefined) continue;
+      this.#recordSafely("session_refused", sessionId, { reason: "folder_unreadable", cwd, folder });
+      throw new SessionError("folder_unreadable", `${what}, ${folder}, can't be used: ${why} (D238)`);
+    }
+  }
+
+  /**
    * D31: a `cwd` inside a protected folder (`isProtectedPath`, after symlink
    * resolution) is refused before admission, auth or any spawn. Appends one
    * `session_refused` event (`session_id` null for a start, the session's id
@@ -3753,7 +3794,8 @@ export class SessionManager {
           "tool_decision",
           live.id,
           {
-            ...toolDecisionPayload(tool, decision, reason, command, undefined, toolUseId),
+            // D230: a page may have written the command that a browsing session was refused.
+            ...toolDecisionPayload(tool, decision, reason, live.policy.looking === true ? undefined : command, undefined, toolUseId),
             ...(category === undefined ? {} : { category }),
             ...(runFile === undefined || (reason !== "loomwright_run_state" && reason !== "loomwright_run_file_created") ? {} : { run_file: runFile }),
           },
@@ -4325,6 +4367,8 @@ export class SessionManager {
    * nothing here reads the disk or refuses; absent when it is empty.
    */
   #sessionPolicy(policy: ToolPolicy, agent: string | null, playbook: number | null, forceDraft = false, githubToken = false, scriptPaths: readonly string[] = []): ToolPolicy {
+    // D230: nothing of the agent it works for.
+    if (policy.looking === true) return Object.freeze({ ...policy, connectors: Object.freeze([]) });
     // D96: a Manager wake's read scope names its projects' repos: it reads them through the kernel's GitHub read tools,
     // whatever its charter's connectors (a page run's charter may hold none, D56), and only those repos (the gate).
     const scopedRepos = (policy.readScope?.repos.length ?? 0) > 0;

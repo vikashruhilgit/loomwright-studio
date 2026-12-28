@@ -64,8 +64,8 @@ test("against the fixture kernel, the window shows the sidebar's twelve entries,
     process: typeof (window as unknown as { process?: unknown }).process,
   }));
   // Windows has no talk yet.
-  const api = ["chooseFolder", "connection", "feed", "homeDir", "microphone", "onHistorySwipe", "onNavigate", "openExternal", "platform", "prefs", "request", "revealKernelLog", "talk", "voice"];
-  expect(exposed).toEqual({ api: WINDOWS ? api.filter((part) => !["microphone", "talk", "voice"].includes(part)) : api, require: "undefined", process: "undefined" });
+  const api = ["chooseFolder", "connection", "feed", "homeDir", "microphone", "onHistorySwipe", "onNavigate", "openExternal", "platform", "prefs", "request", "revealKernelLog", "talk", "voice", "voiceApproval"];
+  expect(exposed).toEqual({ api: WINDOWS ? api.filter((part) => !["microphone", "talk", "voice", "voiceApproval"].includes(part)) : api, require: "undefined", process: "undefined" });
 });
 
 test("with no kernel answering, the window shows the kernel unreachable band", async () => {

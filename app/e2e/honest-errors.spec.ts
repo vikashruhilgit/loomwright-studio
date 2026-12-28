@@ -333,3 +333,64 @@ test("every screen that can't be read says why in plain words, with the actual e
   }
   for (const [, route] of screens) expect(kept.filter((k) => k.request === route), route).toHaveLength(1);
 });
+
+test("a kernel that answers its check with an error: the band says so with the actual error, not that it was out of reach", async ({}, testInfo) => {
+  const kept: { request?: string }[] = [];
+  let fails = true;
+  const status = menubarRoutes(menubarKernel())["GET /status"];
+  kernel = await startFixtureKernel({
+    routes: {
+      "GET /status": (req: never) => (fails ? { status: 500, body: { error: "store_unreadable", message: "the kernel could not read its store" } } : typeof status === "function" ? (status as (r: never) => unknown)(req) : status),
+      "POST /app/failures": (req: { body: { request?: string } }) => (kept.push(req.body), { status: 200, body: { recorded: true } }),
+    },
+  } as unknown as Parameters<typeof startFixtureKernel>[0]);
+  app = await launchApp(kernel.env);
+  const page = await app.firstWindow();
+  await page.evaluate(() => void (window.location.hash = "#/settings/shortcuts"));
+  const band = page.getByTestId("kernel-unreachable-band");
+  await expect(band).toContainText("Something failed inside the kernel. This window tries again on its own.");
+  await expect(band).not.toContainText("reach");
+  await expect(page.getByRole("status", { name: "Kernel: kernel error" })).toBeVisible();
+  for (const [width, height] of [[900, 560], [1280, 800]] as const) {
+    await page.setViewportSize({ width, height });
+    expect(await iconAfterLastWord(band.locator(".failure-line"))).toEqual([]);
+  }
+  await band.getByRole("button", { name: "Show the actual error" }).focus();
+  await page.keyboard.press("Enter");
+  await band.getByRole("button", { name: "Hide the actual error" }).blur();
+  await expect(band.getByTestId("failure-details")).toContainText("store_unreadable (status 500)");
+  await shots(page, "band-kernel-error", testInfo.outputDir);
+  // Asked again and again, it is one failure.
+  await page.waitForTimeout(4_000);
+  await expect(band.getByTestId("failure-details")).toBeVisible();
+  expect(kept.filter((k) => k.request === "GET /status")).toHaveLength(1);
+  fails = false;
+  await expect(band).toHaveCount(0, { timeout: 30_000 });
+});
+
+test("one read's connection breaks off while the kernel is there: its actual error opens and is kept; with the kernel gone the band alone speaks", async ({}, testInfo) => {
+  const kept: { request?: string; code?: string }[] = [];
+  kernel = await startFixtureKernel({
+    routes: {
+      "GET /tasks": { status: 0, body: null },
+      "POST /app/failures": (req: { body: { request?: string } }) => (kept.push(req.body), { status: 200, body: { recorded: true } }),
+    },
+  } as unknown as Parameters<typeof startFixtureKernel>[0]);
+  app = await launchApp(kernel.env);
+  const page = await app.firstWindow();
+  await expect(page.getByTestId("sidebar")).toBeVisible();
+  await page.evaluate(() => void (window.location.hash = "#/tasks"));
+  const part = page.getByTestId("tasks-error");
+  await expect(part).toContainText(/the connection to the kernel broke off/i);
+  await expect(page.getByTestId("kernel-unreachable-band")).toHaveCount(0);
+  await part.getByRole("button", { name: "Show the actual error" }).click();
+  await page.mouse.move(0, 0);
+  await expect(part.getByTestId("failure-details")).toContainText("connection_dropped");
+  await shots(page, "one-connection-dropped", testInfo.outputDir);
+  await expect.poll(() => kept.filter((k) => k.request === "GET /tasks")).toEqual([expect.objectContaining({ code: "connection_dropped" })]);
+
+  await kernel.stop();
+  await expect(page.getByTestId("kernel-unreachable-band")).toContainText("Couldn't reach the kernel.");
+  await expect(page.getByTestId("kernel-unreachable-band").getByTestId("failure-info")).toHaveCount(0);
+  await expect(part.getByTestId("failure-info")).toHaveCount(0);
+});
