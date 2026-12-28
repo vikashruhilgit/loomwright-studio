@@ -65,31 +65,51 @@ async function press(button, picture) {
   writeFileSync(
     script,
     `\ufeff$ErrorActionPreference = 'Stop'
+    [Console]::OutputEncoding = [Text.Encoding]::UTF8
     Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Drawing, System.Windows.Forms
-    $A = [Windows.Automation.AutomationElement]
-    function Is($what, $value) { New-Object Windows.Automation.PropertyCondition($what, $value) }
-    $wanted = New-Object Windows.Automation.AndCondition((Is $A::ControlTypeProperty ([Windows.Automation.ControlType]::Button)), (Is $A::NameProperty '${button}'))
-    $until = (Get-Date).AddSeconds(100)
+    Add-Type @'
+    using System; using System.Collections.Generic; using System.Runtime.InteropServices; using System.Text;
+    public static class Win {
+      delegate bool Each(IntPtr w, IntPtr l);
+      [DllImport("user32.dll")] static extern bool EnumWindows(Each e, IntPtr l);
+      [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr p, Each e, IntPtr l);
+      [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr w);
+      [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowTextW(IntPtr w, StringBuilder s, int n);
+      [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassNameW(IntPtr w, StringBuilder s, int n);
+      [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr w, uint m, IntPtr a, IntPtr b);
+      public static string Text(IntPtr w) { var s = new StringBuilder(4000); GetWindowTextW(w, s, 4000); return s.ToString(); }
+      public static string Kind(IntPtr w) { var s = new StringBuilder(300); GetClassNameW(w, s, 300); return s.ToString(); }
+      public static List<IntPtr> Boxes() { var l = new List<IntPtr>(); EnumWindows((w, x) => { if (IsWindowVisible(w) && Kind(w) == "#32770") l.Add(w); return true; }, IntPtr.Zero); return l; }
+      public static List<IntPtr> Inside(IntPtr p) { var l = new List<IntPtr>(); EnumChildWindows(p, (w, x) => { l.Add(w); return true; }, IntPtr.Zero); return l; }
+    }
+'@
+    $seen = ''
+    $until = (Get-Date).AddSeconds(90)
     while ((Get-Date) -lt $until) {
-      foreach ($w in $A::RootElement.FindAll('Children', [Windows.Automation.Condition]::TrueCondition)) {
-        try {
-          if ($w.Current.Name -notlike '*Loomwright Studio*') { continue }
-          $b = $w.FindFirst('Descendants', $wanted)
-          if ($b -eq $null) { continue }
-          Start-Sleep -Milliseconds 700
-          $s = [Windows.Forms.Screen]::PrimaryScreen.Bounds
-          $p = New-Object Drawing.Bitmap $s.Width, $s.Height
-          [Drawing.Graphics]::FromImage($p).CopyFromScreen(0, 0, 0, 0, $p.Size)
-          $p.Save('${file}')
-          $t = ($w.FindAll('Descendants', (Is $A::ControlTypeProperty ([Windows.Automation.ControlType]::Text))) | ForEach-Object { $_.Current.Name }) -join "\`n"
-          $b.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
-          [Console]::OutputEncoding = [Text.Encoding]::UTF8
-          Write-Output $t
-          exit 0
-        } catch [Windows.Automation.ElementNotAvailableException] {}
+      foreach ($w in [Win]::Boxes()) {
+        if ([Win]::Text($w) -notlike 'Loomwright Studio*') { continue }
+        $parts = [Win]::Inside($w)
+        $texts = @($parts | ForEach-Object { [Win]::Text($_) })
+        # A box with buttons of its own draws its text itself: only the way for screen readers gives that.
+        try { $texts += [Windows.Automation.AutomationElement]::FromHandle($w).FindAll('Descendants', [Windows.Automation.Condition]::TrueCondition) | ForEach-Object { $_.Current.Name } } catch {}
+        $texts = @($texts | Where-Object { $_ } | Select-Object -Unique)
+        $seen = $texts -join "\`n"
+        $b = $parts | Where-Object { [Win]::Kind($_) -eq 'Button' -and [Win]::Text($_).Replace('&', '') -eq '${button}' } | Select-Object -First 1
+        if ($b -eq $null) { continue }
+        Start-Sleep -Milliseconds 700
+        $s = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+        $p = New-Object Drawing.Bitmap $s.Width, $s.Height
+        [Drawing.Graphics]::FromImage($p).CopyFromScreen(0, 0, 0, 0, $p.Size)
+        $p.Save('${file}')
+        $null = [Win]::PostMessageW($b, 0xF5, [IntPtr]::Zero, [IntPtr]::Zero)
+        # Gone before the next one is looked for: two boxes can have a button of the same name.
+        while (([Win]::Boxes() -contains $w) -and (Get-Date) -lt $until) { Start-Sleep -Milliseconds 100 }
+        Write-Output $seen
+        exit 0
       }
       Start-Sleep -Milliseconds 300
     }
+    Write-Output "seen: $seen"
     exit 1`,
   );
   const { PSModulePath: _newer, ...env } = process.env;
@@ -98,7 +118,7 @@ async function press(button, picture) {
       const child = spawn("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script], { env, stdio: ["ignore", "pipe", "inherit"] });
       let said = "";
       child.stdout.setEncoding("utf8").on("data", (part) => (said += part));
-      child.once("close", (status) => (status === 0 ? done(said.trim()) : fail(new Error(`no window has the button "${button}"`))));
+      child.once("close", (status) => (status === 0 ? done(said.trim()) : fail(new Error(`no window has the button "${button}"; ${said}`))));
     }),
   );
   console.log(text.split(/\r?\n/).map((l) => `  | ${l}`).join("\n"));
