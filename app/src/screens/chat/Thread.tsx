@@ -19,6 +19,7 @@ import type { Approval, DraftOutput, RosterEntry, StudioBridge, ThreadItem, Thre
 import { Avatar } from "../../components/Avatar/Avatar";
 import { Button } from "../../components/Button/Button";
 import { ChatBubble } from "../../components/ChatBubble/ChatBubble";
+import { cardName, cardTitle } from "../../components/EventCard/CardHeader";
 import { EventCard } from "../../components/EventCard/EventCard";
 import { StatusDot } from "../../components/StatusDot/StatusDot";
 import { isEditableTarget, listMove } from "../../commands/keyboard";
@@ -170,9 +171,9 @@ function MessageView({ api, onGrow, item, agent, roster, replyLabel, note, actio
   return (
     <div className="chat-message" data-message={item.id} data-status={item.status} data-highlight={lit}>
       {decision !== null ? (
-        <section className="chat-kernel" aria-label={`Kernel decision, approval ${decision}`} data-source={item.source}>
+        <section className="chat-kernel" aria-label={cardTitle(decision, "Kernel decision")} data-source={item.source}>
           <p className="chat-kernel-label">
-            Kernel · approval {decision} · <time dateTime={item.created_at}>{clock(item.created_at)}</time>
+            Kernel · {cardName(decision)} · <time dateTime={item.created_at}>{clock(item.created_at)}</time>
           </p>
           <p className="chat-kernel-text">{item.text}</p>
         </section>

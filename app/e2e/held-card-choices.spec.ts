@@ -71,7 +71,7 @@ async function open(posted: Posted[], hash: string): Promise<Page> {
       }),
       "GET /threads/:agent": (req: FixtureRequest) =>
         req.params.agent === "lw-manager"
-          ? { status: 200, body: { items: [{ type: "event", id: 202, at: AT, kind: "approval_requested", summary: `Approval 202 requested: ${card202.action}`, ref: { approval_id: 202 } }], next_before: null, pending_approvals: [card202], threads: [] } }
+          ? { status: 200, body: { items: [{ type: "event", id: 202, at: AT, kind: "approval_requested", summary: `Card 202 requested: ${card202.action}`, ref: { approval_id: 202 } }], next_before: null, pending_approvals: [card202], threads: [] } }
           : { status: 200, body: { items: [], next_before: null, pending_approvals: [], threads: [] } },
       "GET /approvals": () => ({ status: 200, body: { approvals: [card202] } }),
       "GET /approvals/grants": () => ({ status: 200, body: { grants: [] } }),

@@ -23,6 +23,7 @@ import type {
   SessionSummary,
 } from "../../api/contract";
 import { isLive } from "../sessions/model";
+import { cardTitle } from "../../components/EventCard/CardHeader";
 import type { Failure } from "../../components/Failure/failure-model";
 
 /** The lead agent's id: listed first, never a crew member (`GET /agents/wright` answers `409 reserved`). */
@@ -104,7 +105,7 @@ export const TASK_UNAVAILABLE = "status unavailable";
 
 /**
  * The card's current-task line, in the mockup's `renderTeam` order: a pending
- * approval the agent requested ("Waiting on you · <display or action>"), else,
+ * approval the agent requested ("Waiting on you · Card <id> · <display or action>"), else,
  * when the agent has a live session (`isLive`: starting or running), the text
  * of its running brain message on one of those sessions ("Session <id>
  * running" when none names one), else "idle". The newest of each wins.
@@ -137,7 +138,7 @@ export function taskLineFor(
     const approval = pending.reduce<Approval | undefined>((newest, a) => (newest === undefined || a.id > newest.id ? a : newest), undefined);
     if (approval !== undefined) {
       const what = typeof approval.display === "string" && approval.display.trim() !== "" ? approval.display : approval.action;
-      return { state: "waiting", text: `Waiting on you · ${what}` };
+      return { state: "waiting", text: `Waiting on you · ${cardTitle(approval.id, what)}` };
     }
   }
   if (approvals === undefined || messages === undefined || sessions === undefined) return { state: "unknown", text: unread };

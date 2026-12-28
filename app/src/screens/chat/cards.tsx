@@ -7,6 +7,7 @@
 import { Fragment, useLayoutEffect, useRef, useState } from "react";
 import type { Approval, PlaybookListing, RoutePath, StudioBridge, Trigger } from "../../api/contract";
 import { Button } from "../../components/Button/Button";
+import { CardHeader, cardTitle } from "../../components/EventCard/CardHeader";
 import { EventCard } from "../../components/EventCard/EventCard";
 import { POLICY_FIELDS, PolicyEditor, modePolicyRow, policyRows, provenance } from "../../components/PlaybookPolicy/PlaybookPolicy";
 import type { PolicyField } from "../../components/PlaybookPolicy/PlaybookPolicy";
@@ -91,10 +92,8 @@ function QuestionApprovalCard({ api, approval, agent, questions }: ApprovalCardP
     });
   return (
     <div className="chat-approval" data-approval={approval.id}>
-      <div className="eventcard-approval" role="group" aria-label={`Question: ${approval.action}`}>
-        <div className="eventcard-approval-header">
-          <span>{`Waiting on you · ${approval.action}`}</span>
-        </div>
+      <div className="eventcard-approval" role="group" aria-label={cardTitle(approval.id, /^Question:/.test(approval.action) ? approval.action : `Question: ${approval.action}`)}>
+        <CardHeader id={approval.id} title={approval.action} />
         <div className="eventcard-approval-body">
           <CardAdvicePanel approval={approval} questions={questions} onSend={(d, recommended) => submit({ draft: d, recommended })} draft={draft} onDraft={setDraft} busy={busy === "once"} disabled={busy !== null} help={help}>
             <QuestionCard approval={approval} questions={questions} draft={draft} onChange={setDraft} disabled={busy !== null} verb="Submit" />
@@ -133,10 +132,8 @@ function EmailApprovalCard({ api, approval, agent, email }: ApprovalCardProps & 
   const title = emailTitle(approval, email);
   return (
     <div className="chat-approval" data-approval={approval.id}>
-      <div className="eventcard-approval" role="group" aria-label={title}>
-        <div className="eventcard-approval-header">
-          <span>{`Waiting on you · ${title}`}</span>
-        </div>
+      <div className="eventcard-approval" role="group" aria-label={cardTitle(approval.id, title)}>
+        <CardHeader id={approval.id} title={title} />
         <div className="eventcard-approval-body">
           <EmailCard api={api} approval={approval} email={email} />
         </div>
