@@ -24,6 +24,6 @@ jobs:
       - run: |
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           sudo apt-get update && sudo apt-get install -y xvfb xdotool openbox
-          app/node_modules/.bin/esbuild trial/main.ts --bundle --platform=node --format=cjs --external:electron --outfile=trial/out/main.js
+          app/node_modules/.bin/rolldown trial/main.ts --platform node --format cjs --external electron --file trial/out/main.js
           echo '{"name":"trial","main":"main.js"}' > trial/out/package.json
           xvfb-run --auto-servernum --server-args="-screen 0 1280x900x24" bash -c 'openbox & sleep 1; timeout 240 app/node_modules/.bin/electron trial/out'
