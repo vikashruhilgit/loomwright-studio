@@ -1,0 +1,141 @@
+// The first start on a Windows PC, in the built app, against a PC played from a file (`electron/setup/stand-in.ts`): each
+// page light, dark and in a contrast theme, and one whole way from the yes to Studio's window. It runs on any computer.
+// The real Windows is tried by `windows-first-start.spec.ts`. Run `npm run build` first.
+import { mkdtempSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expect, test } from "@playwright/test";
+import type { ElectronApplication, Page } from "@playwright/test";
+import { PLAYED_PC_ENV } from "../electron/setup/stand-in";
+import type { PlayedPc } from "../electron/setup/stand-in";
+import type { WindowsPc } from "../src/api/contract";
+import { contrastRows } from "./contrast";
+import { launchApp } from "./electron-harness";
+import { startFixtureKernel } from "./fixture-kernel";
+import type { FixtureKernel } from "./fixture-kernel";
+
+const PC: WindowsPc = { build: 26_100, chip_fits: true, memory_gb: 16, drive: "C:", free_gb: 212, virtualization: "on", linux: "off" };
+const pc = (change: Partial<WindowsPc> = {}): PlayedPc => ({ reading: { pc: { ...PC, ...change }, started: change.linux === "on" } });
+const ON = pc({ linux: "on" });
+
+let app: ElectronApplication | undefined;
+let fixture: FixtureKernel | undefined;
+test.afterEach(async () => {
+  await app?.close().catch(() => undefined);
+  app = undefined;
+  await fixture?.close();
+  fixture = undefined;
+});
+
+interface Played {
+  readonly page: Page;
+  /** Changes the PC while the app looks at it. */
+  set(next: PlayedPc): void;
+  asked(): string[];
+}
+
+async function start(first: PlayedPc): Promise<Played> {
+  const dir = mkdtempSync(join(tmpdir(), "studio-e2e-setup-"));
+  const file = join(dir, "pc.json");
+  const set = (next: PlayedPc): void => {
+    writeFileSync(`${file}.new`, JSON.stringify(next));
+    renameSync(`${file}.new`, file);
+  };
+  set(first);
+  writeFileSync(`${file}.asked`, "");
+  fixture = await startFixtureKernel();
+  app = await launchApp({ ...fixture.env, STUDIO_APP_PREFS_DIR: dir, STUDIO_APP_FAKE_OS: "1", [PLAYED_PC_ENV]: file });
+  const page = await app.firstWindow();
+  await page.emulateMedia({ reducedMotion: "reduce", colorScheme: "light" });
+  return { page, set, asked: () => readFileSync(`${file}.asked`, "utf8").split("\n").filter(Boolean) };
+}
+
+const heading = (page: Page, name: string) => page.getByRole("heading", { level: 1, name });
+const YES = "Set up this PC";
+
+/** Each page, how to get to it, and its title. */
+const PAGES: readonly (readonly [name: string, title: string, first: PlayedPc, on?: (played: Played) => Promise<void>])[] = [
+  ["check", "Set up Studio on this PC", pc()],
+  ["ready", "Set up Studio on this PC", ON],
+  ["asking", "Waiting for your yes in Windows", pc(), ({ page }) => page.getByRole("button", { name: YES }).click()],
+  ["turning-on", "Windows is turning the part on", { ...pc(), turned: "answered" }, ({ page }) => page.getByRole("button", { name: YES }).click()],
+  ["said-no", "Set up Studio on this PC", { ...pc(), turned: { end: "refused" } }, async ({ page }) => {
+    await page.getByRole("button", { name: YES }).click();
+    await expect(page.getByRole("button", { name: "Ask again" })).toBeVisible();
+  }],
+  ["restart", "Restart the PC to go on", { ...pc(), turned: { end: "ended", code: 0 } }, ({ page }) => page.getByRole("button", { name: YES }).click()],
+  ["linux", "Putting in Studio's Linux", { ...ON, copy: 62 }, async ({ page }) => {
+    await page.getByRole("button", { name: YES }).click();
+    await expect(page.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "62");
+  }],
+  ["kernel", "Starting Wright's kernel", { ...ON, copy: 100 }, ({ page }) => page.getByRole("button", { name: YES }).click()],
+  ["failed", "Studio's Linux isn't in yet", { ...ON, copy: { why: "space", code: "Wsl/Service/RegisterDistro/ERROR_DISK_FULL", said: "There is not enough space on the disk." } }, ({ page }) => page.getByRole("button", { name: YES }).click()],
+  ["virtualization", "One setting of the PC is off", pc({ virtualization: "off" })],
+  ["windows-old", "This Windows is too old", pc({ build: 19_045 })],
+  ["not-allowed", "Your company has turned Linux off", pc({ linux: "not_allowed" })],
+  ["no-space", "Not enough free space", pc({ free_gb: 4 })],
+  ["no-answer", "Studio couldn't look at this PC", { reading: null }],
+];
+
+for (const [name, title, first, on] of PAGES) {
+  test(`the page "${name}" fits its window and can be read, light, dark and in a contrast theme`, async ({}, info) => {
+    const played = await start(first);
+    const { page } = played;
+    await expect(page.getByTestId("windows-setup")).toBeVisible();
+    await on?.(played);
+    await expect(heading(page, title)).toBeVisible();
+    await expect(page.getByTestId("sidebar")).toHaveCount(0);
+    // As Windows draws it: the pointer isn't over anything.
+    await page.mouse.move(2, 200);
+    for (const scheme of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme: scheme, reducedMotion: "reduce" });
+      await page.screenshot({ path: info.outputPath(`${name}-${scheme}.png`) });
+      const low = (await contrastRows(page, ".wset h1, .wset h2, .wset p, .wset li, .wset small, .wset strong, .wset .btn, .wset-value, .wset-note, .wset-mark")).filter((row) => row.ratio < 4.5);
+      expect(low, `${name}, ${scheme}`).toEqual([]);
+    }
+    await page.emulateMedia({ forcedColors: "active", colorScheme: "dark", reducedMotion: "reduce" });
+    await page.screenshot({ path: info.outputPath(`${name}-contrast.png`) });
+    const wide = await page.locator(".wset-page").evaluate((el) => el.scrollWidth - el.clientWidth);
+    expect(wide).toBe(0);
+  });
+}
+
+test("one yes, a no in Windows, a copy that breaks off, and at the end Studio's own window", async () => {
+  const { page, set, asked } = await start(pc());
+  await page.getByRole("button", { name: YES }).click();
+  await expect(heading(page, "Waiting for your yes in Windows")).toBeFocused();
+  set({ ...pc(), turned: { end: "refused" } });
+  await expect(page.getByText("so nothing has changed")).toBeVisible();
+  expect(asked()).toEqual(["install"]);
+
+  // The administrator says yes, and this PC needs no restart.
+  set({ ...ON, turned: { end: "ended", code: 0 }, copy: { why: "windows", code: "wsl_1", said: "The pipe broke." } });
+  await page.getByRole("button", { name: "Ask again" }).click();
+  await expect(heading(page, "Studio's Linux isn't in yet")).toBeVisible();
+  await page.getByRole("button", { name: "Show the actual error" }).click();
+  await expect(page.getByTestId("failure-details")).toContainText("The pipe broke.");
+
+  set({ ...ON, copy: 100 });
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect(heading(page, "Starting Wright's kernel")).toBeVisible();
+  set({ ...ON, linux: "whole", copy: 100, kernel: true });
+  await expect(page.getByTestId("sidebar")).toBeVisible();
+  await expect(page.getByTestId("windows-setup")).toHaveCount(0);
+  expect(asked()).toEqual(["install", "install", "save", "bring in", "save", "bring in", "kernel", "forget", "don't open again"]);
+});
+
+test("after the restart it goes on by itself, and a PC that was put right goes on with Check again", async () => {
+  const { page, set, asked } = await start({ ...pc({ virtualization: "off" }), saved: { yes: true, turned_on_at: 1 }, restarted: true });
+  await page.getByRole("button", { name: "Open Recovery settings" }).click();
+  await expect.poll(asked).toEqual(["settings recovery"]);
+  set({ ...ON, saved: { yes: true }, copy: 30 });
+  await page.getByRole("button", { name: "Check again" }).click();
+  await expect(page.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "30");
+});
+
+test("with Studio's Linux there no setup page is ever drawn", async () => {
+  const { page, asked } = await start({ ...ON, linux: "whole", kernel: true });
+  await expect(page.getByTestId("sidebar")).toBeVisible();
+  await expect(page.getByTestId("windows-setup")).toHaveCount(0);
+  expect(asked()).toEqual(["kernel"]);
+});

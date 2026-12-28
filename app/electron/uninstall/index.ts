@@ -5,11 +5,13 @@ import { execFile } from "node:child_process";
 import { mkdtemp, rm, rmdir } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { BrowserWindow, app, dialog } from "electron";
 import { DEFAULT_DATA_DIR_NAME } from "../kernel-place";
-import { STUDIO_LINUX, WSL_ENV, hasLinux, wslExe } from "../keeper/windows";
+import type { ListedLinux } from "../keeper/windows";
+import { STUDIO_LINUX, WSL_ENV, inStudiosFolder, studiosLinux, wslExe } from "../keeper/windows";
 import { LINUX_USERS, deleteDetail, readWork, together, unsavedArgs } from "./work";
-import type { Work } from "./work";
+import type { LinuxHere, Work } from "./work";
 
 export const UNINSTALL_WORD = "uninstall";
 export const isUninstallStart = (argv: readonly string[]): boolean => argv[1] === UNINSTALL_WORD;
@@ -21,10 +23,12 @@ export const STAY_INSTALLED = 11;
 /** Linux may have to start first, and a project can be large. */
 const CHECK_WITHIN_MS = 120_000;
 const DELETE_WITHIN_MS = 120_000;
+/** WSL may still be busy with a copy that broke off a moment ago. */
+const DELETE_TRIES = 20;
 
 /** What the uninstall needs from Windows. */
 export interface UninstallDeps {
-  readonly hasLinux: () => Promise<boolean>;
+  readonly linux: () => Promise<LinuxHere>;
   readonly work: () => Promise<Work | undefined>;
   /** Rejects unless Studio's Linux is gone. */
   readonly deleteLinux: () => Promise<void>;
@@ -35,9 +39,9 @@ export interface UninstallDeps {
 }
 
 export async function uninstall(deps: UninstallDeps): Promise<typeof GO_ON | typeof STAY_INSTALLED> {
-  const linux = await deps.hasLinux();
-  // Asked now, because it takes a while. Only the second box needs it.
-  const work = linux ? deps.work() : Promise.resolve(undefined);
+  const linux = await deps.linux();
+  // Asked now, because it takes a while. Only the second box needs it. An unfinished Linux can't be asked.
+  const work = linux === "whole" ? deps.work() : Promise.resolve(undefined);
   const first = await deps.ask({
     message: "Keep your projects and data?",
     detail:
@@ -62,7 +66,7 @@ export async function uninstall(deps: UninstallDeps): Promise<typeof GO_ON | typ
   // Closing a window never removes anything, the app included.
   if (second !== 1) return STAY_INSTALLED;
 
-  if (linux) {
+  if (linux !== "none") {
     try {
       await deps.deleteLinux();
     } catch {
@@ -93,10 +97,21 @@ function wsl(args: readonly string[], timeout: number): Promise<string> {
 const askLinux = async (): Promise<Work | undefined> =>
   together(await Promise.all(LINUX_USERS.map((user) => wsl(["-d", STUDIO_LINUX, ...unsavedArgs(user)], CHECK_WITHIN_MS).then(readWork, () => undefined))));
 
-async function deleteLinux(): Promise<void> {
-  await wsl(["--unregister", STUDIO_LINUX], DELETE_WITHIN_MS).catch(() => undefined);
-  // WSL's own word isn't enough: what counts is whether it is gone.
-  if (await hasLinux()) throw new Error("Studio's Linux is still there");
+/** What there is to delete. An unfinished one in another folder isn't Studio's. No answer from Windows is never "nothing". */
+export function linuxHere(listed: ListedLinux): LinuxHere {
+  if (listed.state === "half") return inStudiosFolder(listed.folder) ? "half" : "none";
+  return listed.state === "none" ? "none" : "whole";
+}
+
+/** WSL's own word isn't enough: what counts is that Windows lists none, not even an unfinished one. */
+export async function deleteLinux(look: () => Promise<ListedLinux>, unregister: () => Promise<unknown>, wait: () => Promise<unknown>): Promise<void> {
+  const until = Date.now() + DELETE_WITHIN_MS;
+  for (let tries = 1; ; tries++) {
+    await unregister().catch(() => undefined);
+    if ((await look()).state === "none") return;
+    if (tries >= DELETE_TRIES || Date.now() >= until) throw new Error("Studio's Linux is still there");
+    await wait();
+  }
 }
 
 /** Only folders that nobody but Studio writes to. */
@@ -124,9 +139,9 @@ export async function runUninstall(): Promise<void> {
   // The boxes belong to this window, which nobody sees. Without one, Windows puts the second box behind other programs.
   const front = new BrowserWindow({ width: 1, height: 1, center: true, frame: false, closable: false, opacity: 0, alwaysOnTop: true, skipTaskbar: true, title: "Loomwright Studio" });
   const status = await uninstall({
-    hasLinux,
+    linux: async () => linuxHere(await studiosLinux()),
     work: askLinux,
-    deleteLinux,
+    deleteLinux: () => deleteLinux(studiosLinux, () => wsl(["--unregister", STUDIO_LINUX], DELETE_WITHIN_MS), () => sleep(1000)),
     deleteFiles: () => deleteFiles(profile),
     ask: async ({ message, detail, buttons, enter, escape, warning }) => {
       const { response } = await dialog.showMessageBox(front, { type: warning === true ? "warning" : "question", title: "Loomwright Studio", message, detail, buttons: [...buttons], defaultId: enter, cancelId: escape, noLink: true });

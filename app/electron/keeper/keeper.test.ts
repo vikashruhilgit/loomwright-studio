@@ -11,13 +11,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { windowsKernelPlace } from "../kernel-place";
 import { DOOR_FILENAME, askKeeper, openDoor } from "./door";
 import type { KeeperAnswer } from "./door";
-import { KEYS_FILENAME, openSavedKeys } from "./keys";
+import { KEYS_FILENAME, lockSaved, openSavedKeys } from "./keys";
 import type { Cipher } from "./keys";
 import { openLog } from "./log";
 import { createComputerReader, createPowerReader } from "./readings";
 import { READY_WITHIN_MS, START_EVERY_MS, createKernelRun } from "./run";
 import type { KernelProcess, RunDeps } from "./run";
-import { kernelAnswers, listsLinux } from "./windows";
+import { kernelAnswers, linuxIn } from "./windows";
 
 let dir: string;
 let logged: string[];
@@ -71,6 +71,41 @@ describe("the saved keys", () => {
   it("a file that can't be read is an error, never an empty list", async () => {
     await import("node:fs").then((fs) => fs.mkdirSync(file()));
     await expect(openSavedKeys(dir, cipher, log)).rejects.toThrow("can't be read");
+  });
+
+  it("waits for the lock as long as it takes, says so once, and goes on when it is there", async () => {
+    const state = join(dir, "Local State");
+    const texts = ["{ half", "null", "{}", '{"os_crypt":{}}', '{"os_crypt":{"encrypted_key":""}}'];
+    const late = vi.fn();
+    let waits = 0;
+    await lockSaved(dir, false, late, async () => {
+      waits += 1;
+      const text = texts[waits];
+      if (text !== undefined) writeFileSync(state, text);
+      if (waits === 149) expect(late).not.toHaveBeenCalled();
+      if (waits === 1000) writeFileSync(state, '{"os_crypt":{"encrypted_key":"made-up"}}');
+    });
+    expect(waits).toBe(1000);
+    expect(late).toHaveBeenCalledTimes(1);
+    // Later starts find it there.
+    await lockSaved(dir, false, late, () => Promise.reject(new Error("waited")));
+  });
+
+  it("when no saved key opens, it gives a new lock time to be written, and leaves the file as it is", async () => {
+    const text = JSON.stringify({ keys: { one: Buffer.from("broken").toString("base64"), two: Buffer.from("broken").toString("base64") } });
+    writeFileSync(file(), text);
+    writeFileSync(join(dir, "Local State"), '{"os_crypt":{"encrypted_key":"the old one"}}');
+    const keys = await openSavedKeys(dir, cipher, log);
+    expect(keys.lost).toBe(true);
+    const waited: number[] = [];
+    await lockSaved(dir, keys.lost, () => undefined, async (ms) => waited.push(ms));
+    expect(waited).toEqual([15_000]);
+    expect(readFileSync(file(), "utf8")).toBe(text);
+    // What is saved then doesn't touch the others.
+    await keys.set("three", "made-up");
+    const after = (JSON.parse(readFileSync(file(), "utf8")) as { keys: Record<string, string> }).keys;
+    expect(after).toMatchObject((JSON.parse(text) as { keys: Record<string, string> }).keys);
+    expect((await openSavedKeys(dir, cipher, log)).lost).toBe(false);
   });
 
   it("says no when a key can't be saved, and goes on without it", async () => {
@@ -130,6 +165,7 @@ describe("the kernel's life", () => {
         return kernel;
       },
       keys: {
+        lost: false,
         all: () => Object.fromEntries(saved),
         get: (service) => saved.get(service),
         set: async (service, value) => {
@@ -287,9 +323,10 @@ describe("the app's way to the keeper", () => {
     let answer: KeeperAnswer = { state: "running", port: 4321, token: "a".repeat(64) };
     const door = await openDoor(dir, () => answer);
     expect(await askKeeper(dir)).toEqual(answer);
-    const text = readFileSync(join(dir, DOOR_FILENAME), "utf8");
-    expect(text).not.toContain("4321");
-    expect(text).not.toContain(answer.state === "running" ? answer.token : "");
+    // Only the pipe's name and the code. Both are random, so looking for the port's digits in the text would fail by chance.
+    const told = JSON.parse(readFileSync(join(dir, DOOR_FILENAME), "utf8")) as Record<string, string>;
+    expect(told).toEqual({ name: expect.stringMatching(process.platform === "win32" ? /^\\\\\.\\pipe\\loomwright-studio-[0-9a-f]{32}$/ : /[/\\][0-9a-f]{8}\.sock$/), code: expect.stringMatching(/^[0-9a-f]{64}$/) });
+    expect(Object.values(told)).not.toContain("a".repeat(64));
     expect(await connectionStateOf(dir)).toEqual({ where: { state: "found", port: 4321 }, token: "a".repeat(64) });
     answer = { state: "starting" };
     expect(await connectionStateOf(dir)).toEqual({ where: { state: "unreachable", reason: "daemon_not_running" }, token: undefined });
@@ -357,11 +394,13 @@ describe("the log", () => {
 });
 
 describe("Windows", () => {
-  it("finds Studio's Linux by its whole name", () => {
-    const listed = (name: string): string => `\r\nHKEY_CURRENT_USER\\Software\\...\\{1}\r\n    DistributionName    REG_SZ    Ubuntu\r\n\r\nHKEY_CURRENT_USER\\Software\\...\\{2}\r\n    DistributionName    REG_SZ    ${name}\r\n\r\nEnd of search: 2 match(es) found.\r\n`;
-    expect(listsLinux(listed("LoomwrightStudio"))).toBe(true);
-    expect(listsLinux(listed("LoomwrightStudio-old"))).toBe(false);
-    expect(listsLinux("")).toBe(false);
+  it("finds Studio's Linux by its whole name, and knows a half-made one by WSL's own state", () => {
+    const listed = (name: string, state: string): string =>
+      `\r\nHKEY_CURRENT_USER\\Software\\...\\Lxss\r\n    DefaultDistribution    REG_SZ    {1}\r\n\r\nHKEY_CURRENT_USER\\Software\\...\\Lxss\\{1}\r\n    State    REG_DWORD    0x1\r\n    DistributionName    REG_SZ    Ubuntu\r\n    BasePath    REG_SZ    C:\\ubuntu\r\n\r\nHKEY_CURRENT_USER\\Software\\...\\Lxss\\{2}\r\n    State    REG_DWORD    ${state}\r\n    DistributionName    REG_SZ    ${name}\r\n    BasePath    REG_SZ    \\\\?\\C:\\Users\\An Owner\\linux\r\n`;
+    expect(linuxIn(listed("LoomwrightStudio", "0x1"))).toEqual({ state: "whole" });
+    expect(linuxIn(listed("LoomwrightStudio", "0x3"))).toEqual({ state: "half", folder: "C:\\Users\\An Owner\\linux" });
+    expect(linuxIn(listed("LoomwrightStudio-old", "0x1"))).toEqual({ state: "none" });
+    expect(linuxIn("")).toEqual({ state: "none" });
   });
 
   it("knows the kernel by its refusal, and sends it no token", async () => {
