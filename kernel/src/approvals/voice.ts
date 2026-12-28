@@ -139,20 +139,26 @@ const SIGNS: Readonly<Record<string, string>> = { "@": " at ", ".": " dot ", "-"
 const aloud = (address: string): string => address.replace(/[@.\-_+%]/g, (c) => SIGNS[c] ?? c);
 
 /**
- * Whether all of `text` can be heard. A voice skips or mangles what isn't here (other scripts, pictures, hidden
- * characters, commands to the voice itself), and nobody can judge a link by ear.
+ * What the Mac's voice speaks, each sign measured with `say` (2026-12-28). It drops the rest without a word: other scripts,
+ * pictures, hidden characters, most Latin letters past U+017E, the twelve before it that are left out here, and `*`, `#` and `_`.
  */
+const SPOKEN = /^[A-Za-z\u00c0-\u00d6\u00d8-\u00f6\u00f8-\u0113\u0116-\u012b\u012e-\u0131\u0134-\u013e\u0141-\u0148\u014a-\u014d\u0150-\u017e0-9 \n\r\t\u00a0\u202f.,;:!?'"()&/%+=@€$£₹‘’“”•–—…[\]-]*$/u;
+/** A link or an address, with or without its "https://": nobody can judge one by ear. */
+const LINK = /:\/\/|www\.|[\p{L}\p{N}-]\.\p{L}{2,}|\d\.\d+\.\d+\.\d/iu;
+
+/** Whether all of `text` can be heard. `[[` begins a command to the voice itself. */
 function hearable(text: string): boolean {
-  return /^[\p{Script=Latin}0-9 \n\r\t\u00a0.,;:!?'"()&/%+=#@*€$£₹‘’“”•–—…[\]_-]*$/u.test(text.normalize("NFC")) && !/\[\[|\]\]|:\/\/|www\./i.test(text) && !/\S{41}/u.test(text);
+  return SPOKEN.test(text) && !LINK.test(text) && !/\[\[|\]\]/.test(text) && !/\S{41}/u.test(text);
 }
 
 const words = (text: string): number => text.split(/\s+/).filter((w) => w !== "").length;
 const squeezed = (text: string): string => text.replace(/[\s\u00a0]+/g, " ").trim();
 
-/** The text of formatting that can hide nothing: bare paragraphs and line breaks. Anything more is `undefined`. */
+/** The text of formatting that can hide nothing: bare paragraphs, line breaks, and spans, which part no words. Anything more is `undefined`. */
 function plainHtml(html: string): string | undefined {
   const text = html
-    .replace(/<\/?(?:html|body|div|p|br|span)(?: dir="(?:ltr|auto)")?\s*\/?>/gi, " ")
+    .replace(/<\/?span(?: dir="(?:ltr|auto)")?>/gi, "")
+    .replace(/<\/?(?:html|body|div|p|br)(?: dir="(?:ltr|auto)")?\s*\/?>/gi, " ")
     .replace(/&(nbsp|lt|gt|quot|#39);/g, (_m, name: string) => ({ nbsp: " ", lt: "<", gt: ">", quot: '"', "#39": "'" })[name] ?? "")
     .replace(/&amp;/g, "&");
   return /<\/?[a-z!]/i.test(text) ? undefined : squeezed(text);
@@ -181,9 +187,17 @@ function justHeard(store: Store, id: number, now: Date): boolean {
   return ago >= 0 && ago <= JUST_HEARD_MS;
 }
 
+/** Said first on a card that asks about an email again: it isn't the one the owner just answered. */
+const NOTES: Readonly<Record<NonNullable<EmailCard["note"]>, string>> = {
+  changed: "Nothing was sent, because the email was changed after you last saw it. This is the email as it is now.",
+  not_reached: "Nothing was sent, because Studio couldn't use Gmail. Here is the email again.",
+  asked_again: "You said this one wasn't sent. Here is the email again.",
+};
+
 function emailWords(store: Store, id: number, card: EmailCard, now: Date): Readable {
   if (card.stage !== "send" && card.stage !== "service") return press("You have to look in Gmail for this one, so it needs your press.");
-  const { email } = card;
+  // As it is spoken: a letter and its accent are one sign.
+  const email = { ...card.email, subject: card.email.subject.normalize("NFC"), body: card.email.body.normalize("NFC"), html: card.email.html.normalize("NFC") };
   const groups = (["to", "cc", "bcc"] as const).map((k) => ({ k, all: email[k].map(addressOf) }));
   const addresses = groups.flatMap((g) => g.all);
   if (addresses.includes(undefined) || (email.from !== "" && addressOf(email.from) !== card.mailbox)) return press("Studio can't read every address on it out loud, so it needs your press.");
@@ -191,25 +205,32 @@ function emailWords(store: Store, id: number, card: EmailCard, now: Date): Reada
   const known = knownAddresses(store, card.mailbox);
   if (!addresses.every((a) => a !== undefined && known.has(a))) return press(`This is your first email to ${addresses.length === 1 ? "this address" : "one of these addresses"}, so it needs your press.`);
   if (words(email.subject) + words(email.body) > MAX_WORDS || email.subject.length + email.body.length > MAX_CHARS) return press("It's too long to read out, so it needs your press.");
+  if (/^\s*>/m.test(email.body)) return press("It has the earlier email below it, so it needs your press.");
   if (!hearable(email.subject) || !hearable(email.body) || !sameText(email)) return press("Not all of it can be read out loud, so it needs your press.");
   const heads = { to: "An email to", cc: "With a copy to", bcc: "With a hidden copy to" };
   const read = groups.flatMap(({ k, all }) => (all.length === 0 ? [] : [`${heads[k]} ${all.map((a) => aloud(a as string)).join(", and ")}.`]));
+  if (card.note !== undefined) read.unshift(NOTES[card.note]);
   if (card.stage === "send" || !justHeard(store, id, now)) {
     read.push(squeezed(email.subject) === "" ? "It has no subject." : `The subject is: ${squeezed(email.subject)}.`);
     read.push(...(squeezed(email.body) === "" ? ["It has no text."] : ["It says:", email.body.trim()]));
   }
   if (card.stage === "send") return { words: { read, ask: "To send it, say your approval phrase." } };
   // Gmail's own question, in its own words. Its marks for bold and around an address aren't for the ear.
-  const asked = `${card.question?.title ?? ""} ${card.question?.message ?? ""}`.replace(/[*<>]/g, " ");
-  if (squeezed(asked) === "" || !hearable(asked) || words(asked) > MAX_WORDS) return press("Gmail's question can't be read out loud, so it needs your press.");
-  const question = squeezed(asked.replace(/[a-z0-9._%+-]+@[a-z0-9.-]*[a-z0-9]/gi, aloud));
-  const yes = card.question?.allow ?? "";
+  const question = squeezed(`${card.question?.title ?? ""} ${card.question?.message ?? ""}`.normalize("NFC").replace(/[*<>]/g, " ").replace(/[a-z0-9._%+-]+@[a-z0-9.-]*[a-z0-9]/gi, aloud));
+  if (question === "" || !hearable(question) || words(question) > MAX_WORDS) return press("Gmail's question can't be read out loud, so it needs your press.");
+  const yes = squeezed(card.question?.allow ?? "") === "" ? "Allow once" : squeezed(card.question?.allow ?? "");
   if (!hearable(yes)) return press("Gmail's question can't be read out loud, so it needs your press.");
   return { words: { read: [...read, `Before it goes out, Gmail asks: ${question}`], ask: `To answer "${yes}", say your approval phrase again.` } };
 }
 
 /** Whether the formatted version, if there is one, says just what the plain one says. */
 const sameText = (email: EmailDraft): boolean => email.html === "" || plainHtml(email.html) === squeezed(email.body);
+
+/**
+ * Why nothing wakes a stuck lane, when a yes undoes no choice of the owner's. Any other reason needs a press, because the
+ * card says something the owner has to know first: they stopped the run, or run it by hand.
+ */
+const WAKE_REASONS: ReadonlySet<unknown> = new Set(["the watchdog is set to ask, not wake", "a wake was already tried for this wait", "coordinator_failed", "coordinator_abandoned"]);
 
 /** A stuck lane's or run's card. What a session wrote on it isn't read out, only that it is there: the yes does the same whatever it says. */
 function wakeWords(kind: CardKind, p: Readonly<Record<string, unknown>>): Readable {
@@ -219,15 +240,18 @@ function wakeWords(kind: CardKind, p: Readonly<Record<string, unknown>>): Readab
   const minutes = typeof p["quiet_minutes"] === "number" ? ` for ${p["quiet_minutes"]} minutes` : "";
   const lane = name(p["lane"]);
   if (kind === "lane_watchdog" && lane === "") return press("Studio can't tell which lane this is, so it needs your press.");
+  if (kind === "lane_watchdog" && !WAKE_REASONS.has(p["no_wake"])) return press("The card says why nothing wakes this run. Read that first: it needs your press.");
   const read =
     kind === "lane_watchdog"
-      ? [`Lane ${lane}${where} has been stuck${minutes}, and nothing is coming to wake it.`]
+      ? [`Lane ${lane}${where} has been stuck${minutes}, and nothing is coming to wake its run.`]
       : kind === "run_stall"
         ? [`A run${where} has stood still${minutes}, and nothing is coming to wake it.`]
-        : [`A run${where} kept repeating the same step, so Studio stopped waking it.`];
-  if (kind === "run_step_loop" || (p["message"] ?? p["coordinator_message"] ?? null) !== null) read.push("The card also has the run's own report, which I haven't read to you.");
-  if (!read.every(hearable)) return press("Not all of it can be read out loud, so it needs your press.");
-  return { words: { read, ask: kind === "run_step_loop" ? "To let it go on, say your approval phrase." : "To wake it, say your approval phrase." } };
+        : p["chain"] === "failed"
+          ? [`A step of a run${where} keeps failing, so Studio stopped waking it.`]
+          : [`A run${where} kept repeating the same step, so Studio stopped waking it.`];
+  if (kind === "run_step_loop" || (p["message"] ?? p["coordinator_message"] ?? null) !== null) read.push(`The card also has the run's own report, which I haven't read to you.${kind === "run_step_loop" ? " It may name something to do first." : ""}`);
+  if (words(read.join(" ")) > MAX_WORDS || !read.every(hearable)) return press("Not all of it can be read out loud, so it needs your press.");
+  return { words: { read, ask: kind === "run_step_loop" ? "To let it go on, say your approval phrase." : "To wake the whole run, say your approval phrase." } };
 }
 
 function readable(store: Store, row: ApprovalRow, now: Date): Readable {
@@ -255,8 +279,12 @@ function open(store: Store, id: number, killed: boolean, now: Date): { readonly 
   return { row, words: found.words };
 }
 
-function checkTries(store: Store, id: number, talk: string): void {
+function checkCard(store: Store, id: number): void {
   if (wrongTries(store, "id", id) >= TRIES_PER_CARD) throw new VoiceError("too_many_tries", "This card had two wrong tries, so it needs your press.");
+}
+
+function checkTries(store: Store, id: number, talk: string): void {
+  checkCard(store, id);
   if (wrongTries(store, "talk", talk) >= TRIES_PER_TALK) throw new VoiceError("too_many_tries", "There were three wrong tries in this talk, so cards need your press until the next one.");
 }
 
@@ -264,6 +292,7 @@ function checkTries(store: Store, id: number, talk: string): void {
 export function voiceCheck(store: Store, id: number, killed: boolean, now: Date): { readonly id: number; readonly voice: true } | { readonly id: number; readonly voice: false; readonly reason: VoiceRefusal; readonly message: string } {
   try {
     open(store, id, killed, now);
+    checkCard(store, id);
     return { id, voice: true };
   } catch (err) {
     if (!(err instanceof VoiceError)) throw err;
