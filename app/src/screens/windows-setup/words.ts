@@ -15,7 +15,7 @@ export interface Row {
 const UNKNOWN = "Windows didn't say";
 /** Windows 11 begins at build 22000 and still calls itself 10 inside. */
 const windowsName = (build: number): string => (build >= 22_000 ? "Windows 11" : "Windows 10 or older");
-const LINUX_VALUE: Readonly<Record<WindowsPc["linux"], string>> = { on: "On", off: "Off", old: "Too old", not_allowed: "Not allowed", unknown: UNKNOWN };
+const LINUX_VALUE: Readonly<Record<WindowsPc["linux"], string>> = { on: "On", off: "Off", old: "Too old", not_allowed: "Not allowed" };
 
 /** The PC, row by row, with what stands in the way (`why`) marked. */
 export function pcRows(pc: WindowsPc, why?: SetupBlock): readonly Row[] {
@@ -32,7 +32,7 @@ export function pcRows(pc: WindowsPc, why?: SetupBlock): readonly Row[] {
       value: pc.free_gb === null ? UNKNOWN : `${pc.free_gb} GB on ${pc.drive}`,
     },
     // What isn't known to matter yet is left out while something else stands in the way.
-    ...(why === undefined || why === "not_allowed" || why === "unknown"
+    ...(why === undefined || why === "not_allowed"
       ? [{ mark: why === "not_allowed" ? "bad" : linuxFits ? "ok" : "attention", title: "Linux on Windows", note: "A part of Windows itself, from Microsoft. Also called WSL.", value: LINUX_VALUE[pc.linux] } as const]
       : []),
   ];

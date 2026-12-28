@@ -1,6 +1,6 @@
 # Studio's own Linux
 
-On a Windows PC the kernel, the sessions and the projects live in a small Linux of Studio's own, which WSL2 runs ([D238](../decisions/D238.md)). `windows/linux/` builds it: one file for each kind of chip. Nothing is published yet, and no installer uses it yet. [The first start](windows-setup.md) brings it into WSL.
+On a Windows PC the kernel, the sessions and the projects live in a small Linux of Studio's own, which WSL2 runs ([D238](../decisions/D238.md)). `windows/linux/` builds it: one file for each kind of chip. Nothing is published. The installer is to carry the file ([D256](../decisions/D256.md)) and doesn't yet; [the first start](windows-setup.md) brings it into WSL.
 
 ## What is inside
 

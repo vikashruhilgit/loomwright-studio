@@ -91,8 +91,7 @@ export function blockOf(pc: WindowsPc): SetupBlock | undefined {
   if (pc.memory_gb !== null && pc.memory_gb < PC_NEEDS.memory_gb) return "memory";
   if (pc.linux === "not_allowed") return "not_allowed";
   if (pc.virtualization === "off") return "virtualization";
-  if (pc.free_gb !== null && pc.free_gb < PC_NEEDS.free_gb) return "space";
-  return pc.linux === "unknown" ? "unknown" : undefined;
+  return pc.free_gb !== null && pc.free_gb < PC_NEEDS.free_gb ? "space" : undefined;
 }
 
 export function createSetup({ pc, tell, quit, log, sleep, now }: SetupDeps): Setup {

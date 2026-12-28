@@ -255,7 +255,6 @@ describe("a PC that can't run it", () => {
     [{ free_gb: 4 }, "space", "storage"],
     [{ virtualization: "off" }, "virtualization", "recovery"],
     [{ linux: "not_allowed" }, "not_allowed", undefined],
-    [{ linux: "unknown" }, "unknown", undefined],
   ] as const)("%j says %s, changes nothing, and goes on once it is put right", async (pc, why, page) => {
     const { setup, world, asked, state } = play({ reading: reading(pc) });
     await setup.begin();

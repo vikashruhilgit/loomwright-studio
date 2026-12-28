@@ -5397,7 +5397,7 @@ export interface WindowsPc {
   readonly free_gb: number | null;
   readonly virtualization: "on" | "off" | "unknown";
   /** Linux on Windows (WSL). `off` also while Windows waits for a restart. */
-  readonly linux: "on" | "off" | "old" | "not_allowed" | "unknown";
+  readonly linux: "on" | "off" | "old" | "not_allowed";
 }
 
 /** Why this PC can't run Studio yet. `unknown`: Windows didn't answer. */
