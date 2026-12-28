@@ -224,9 +224,30 @@ A known limit: the step-2 signal is any non-refusal `connector_status` after the
 - **Words** are handed to the window and not logged or written. Sound never leaves the helper.
 - **Speech files:** it uses English already on the Mac (Indian English first, then the Mac's own, US, UK) and never downloads. macOS lends files only to an app that reserves them, so the helper reserves that one language; the reservation stays.
 - **Build:** `npm run build` compiles it into `app/dist-listener/` on a Mac with Xcode 26 and skips it elsewhere, with a line that says so. `npm run test:listener` builds it and runs its tests, and fails instead of skipping. The Linux jobs can't build it, so `.github/workflows/listener.yml` does when it changes.
-- **Packaging:** `extraResources` puts it in `Resources/listener`, and electron-builder signs it with the app (ad hoc). A hardened runtime would need the entitlement `com.apple.security.device.audio-input`.
+- **Packaging:** `extraResources` puts it in `Resources/listener`, and `build-listener.mjs` signs it (ad hoc) with a right to the microphone and nothing else ([the packaged app](#the-packaged-apps-locks-d244)).
 - **By hand:** `wright-listener check <model>` says whether this Mac could listen, and never touches the microphone. `app/node_modules/.cache/listener-tests <model> talk` (or `edges`) plays a computer voice from memory through the whole path; it needs the speech files. `stop1`, `stop2`, `cutin`, `alone1`, `alone2`, `burst1` to `burst4`, `soft` and `line` do the same while Wright speaks. `others1` to `others4` play a made-up baby, music, a kitchen, a dog and more, `others5` other people and a TV, and `beside1` to `beside4` the owner's words with such a sound beside them, also over an answer. Run them in `app/listener`; none makes a sound.
 - **Test seam:** under `STUDIO_APP_FAKE_OS=1`, unpackaged only, the lines added to `talk-fake.jsonl` are what the helper says, `talk-calls.json` records each open and close, and `talk-spoken.jsonl` what the voice was told.
+
+## The packaged app's locks (D244)
+
+[D244](../decisions/D244.md) says why. `npm run package` ends with `app/scripts/check-package.mjs`, which reads the built app and fails if any of this is missing; CI's `package-macos` job does the same and also starts the app.
+
+- **Electron's switches** (`build.electronFuses` in `app/package.json`): the installed app can't be run as plain Node, and takes neither Node's settings from its environment nor Node's debug options.
+- **No start options** (`app/electron/start-options.ts`): the packaged app started with any option says so in a box and ends before anything of Studio's is loaded. "Packaged" is read from where Electron loaded Studio, which no option or environment variable changes. `npm start` and the e2e tests run from a folder and keep every option, so Playwright can drive only those.
+- **The hardened runtime:** macOS refuses to let another program attach to Studio or load a library into it through the environment.
+- **Rights**, as few as an ad hoc signature allows:
+
+| Program | JIT | Libraries signed by others | Microphone |
+|---|---|---|---|
+| Studio (`build/entitlements.mac.plist`) | yes, JavaScript needs it | yes, see below | yes, or macOS never asks the owner |
+| Electron's helpers (`build/entitlements.mac.inherit.plist`) | yes | yes | no |
+| The listener (`listener/entitlements.plist`) | no | no | yes |
+
+Without Apple's paid certificate macOS can't tell that Electron's framework belongs to Studio, so the app doesn't start unless it may load libraries signed by others.
+
+**To try a packaged build beside the installed one,** package it with another `appId` and `productName` (also under `extraMetadata`), so it has its own profile, link scheme and permissions. `--user-data-dir` no longer works on a packaged build.
+
+**Tests:** `app/electron/start-options.test.ts`, and the `package-macos` job.
 
 ## The talk (Start talk, ⌘J)
 

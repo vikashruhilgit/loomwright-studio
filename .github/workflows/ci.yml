@@ -130,6 +130,35 @@ jobs:
           STUDIO_LIVE: "1"
         run: npx vitest run test/fence-attacks.test.ts test/fence-cli.test.ts test/fence-notes.test.ts
 
+  # The packaged app keeps its side doors shut (D244): Electron's switches, the signature, the hardened runtime and each
+  # program's rights are read from a real build, which is then started once plainly and once with an option it must
+  # refuse. Only a Mac can build and sign it.
+  package-macos:
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      - name: Install (app)
+        working-directory: app
+        run: npm ci
+
+      - name: Build and package, which ends by reading the switches, the signature and the rights
+        working-directory: app
+        run: npm run package
+
+      - name: Start it, plainly and with a debug option
+        working-directory: app
+        run: node scripts/check-package.mjs --start
+
   # The desktop app (app/): install, typecheck, unit tests, build, then the
   # Playwright Electron smoke under xvfb. A sibling of `ci`, not a step in it,
   # so the required check keeps its name. Most specs use the fixture kernel;
