@@ -192,6 +192,7 @@ async function check() {
 
   start(entry().usual);
   await press("OK", "1-windows-asks");
+  await press("OK", "1-windows-asks-running");
   const question = await press("Cancel", "2-keep");
   expect("the first question says what is removed", question.includes("Uninstalling removes the app, its shortcuts and its start with Windows."), true);
   await step("after Cancel the keeper is back", 150, () => until(async () => (await keeper())?.state === "running"));
@@ -199,6 +200,7 @@ async function check() {
 
   start(entry().usual);
   await press("OK", "3-windows-asks-again");
+  await press("OK", "3-windows-asks-again-running");
   await press("Delete them…", "4-delete");
   await press("Cancel", "5-for-good-closed", true);
   await step("after that window is closed the keeper is back too", 150, () => until(async () => (await keeper())?.state === "running"));
@@ -206,6 +208,7 @@ async function check() {
 
   start(entry().usual);
   await press("OK", "5-windows-asks");
+  await press("OK", "5-windows-asks-running");
   await press("Delete them…", "5-delete");
   const last = await press("Keep everything", "5-for-good");
   expect("it counts the projects", last.includes("2 projects"), true);

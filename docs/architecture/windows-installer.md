@@ -13,7 +13,7 @@ Part of [the architecture](../ARCHITECTURE.md). One file installs Studio on a Wi
 
 ## Updating
 
-Running a newer file replaces the app's folder and nothing else. Projects, settings, saved keys and the start at sign-in stay. The keeper is stopped first, and with it the kernel and what it runs; Studio opens again at the end.
+Running a newer file replaces the app's folder and nothing else. Projects, settings, saved keys and the start at sign-in stay. The standard box asks to close Studio, also when only the keeper runs. The keeper is stopped then, and with it the kernel and what it runs; Studio opens again at the end.
 
 **Known limit:** when the Windows user's folder has an apostrophe in its name, the build tool's own step can't find the running keeper. The update may then stop because files are in use. Nothing is lost.
 
@@ -21,7 +21,7 @@ Running a newer file replaces the app's folder and nothing else. Projects, setti
 
 ## Uninstalling
 
-After Windows' own "Are you sure?", Studio asks whether the projects and data stay.
+First come the two standard boxes: "Are you sure?", and "Studio is running. Click OK to close it", because the keeper always runs. Then Studio asks whether the projects and data stay.
 
 | | Always removed | Kept, unless the owner chooses "Delete for good" |
 |---|---|---|
