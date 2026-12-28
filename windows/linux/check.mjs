@@ -105,6 +105,14 @@ async function views() {
   await root(["bash", "-c", `rm -rf ${w} ${d}/check-token /home/studio/own`]);
 }
 
+/** The box around a session (`kernel/src/fence/linux.ts`), against what a session could try. */
+async function box() {
+  await root(["tee", "/opt/box.mjs"], { input: readFileSync(fileURLToPath(new URL("box.mjs", import.meta.url))) });
+  const said = await asKernel(["bash", "-c", "node /opt/box.mjs 2>&1; true"]);
+  console.log(report(said));
+  expect("the box holds, and a session can work in it", said.trim().split("\n").at(-1), "all as it should be");
+}
+
 async function users() {
   expect("the kernel's user", (await closed("studio", ["id"])), "uid=1000(studio) gid=1000(studio) groups=1000(studio)");
   expect("the sessions' user", (await closed("studio-work", ["id"])), "uid=1001(studio-work) gid=1001(studio-work) groups=1001(studio-work)");
@@ -200,6 +208,7 @@ async function check() {
   await step("the two users", 90, users);
   await step("the starter", 90, starter);
   await step("the two views of the files", 90, views);
+  await step("the box around a session", 180, box);
   await kernel();
   if (!WINDOWS) return filter();
   await closedToWindows();

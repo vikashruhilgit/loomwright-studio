@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { ChildEnv } from "../auth/types.js";
 import { FENCE_SOURCE, readFenceSetting } from "../fence/setting.js";
-import type { Fence, FenceRefusal } from "../fence/types.js";
+import type { Fence, FenceRefusal, FenceScope, FencedCommand } from "../fence/types.js";
 import { appendEvent } from "../loop/internal.js";
 import { recordNotification } from "../notifications/record.js";
 import type { Store } from "../store/store.js";
@@ -82,20 +82,24 @@ export function fenceLaunch(req: FenceRequest): FencedLaunch | undefined {
   const tmp = mkdtempSync(join(sharedTmp(req.store.dataDir), `studio-${req.sessionId}-`));
   const tag = `studio-fence-${req.sessionId}-${tmp.slice(-6)}`;
   const gh = req.env["GH_CONFIG_DIR"];
-  const wrapped = req.fence.wrap(
-    { command: req.command, args: req.args },
-    {
-      tag,
-      conversation: req.conversation,
-      cwd: req.cwd,
-      homeDir: req.homeDir,
-      dataDir: req.store.dataDir,
-      tmpDir: tmp,
-      apiPort,
-      readOnly: gh === undefined ? [] : [dirname(gh)],
-      readWrite: [req.stateDir],
-    },
-  );
+  const scope: FenceScope = {
+    tag,
+    conversation: req.conversation,
+    cwd: req.cwd,
+    homeDir: req.homeDir,
+    dataDir: req.store.dataDir,
+    tmpDir: tmp,
+    apiPort,
+    readOnly: gh === undefined ? [] : [dirname(gh)],
+    readWrite: [req.stateDir],
+  };
+  let wrapped: FencedCommand;
+  try {
+    wrapped = req.fence.wrap({ command: req.command, args: req.args }, scope);
+  } catch (err) {
+    rmSync(tmp, { recursive: true, force: true });
+    refuse(req, err instanceof Error ? err.message : String(err));
+  }
   const listener = req.fence.listen(tag);
   let ended = false;
   return {
@@ -105,6 +109,7 @@ export function fenceLaunch(req: FenceRequest): FencedLaunch | undefined {
     async end() {
       if (ended) return;
       ended = true;
+      req.fence.after?.(scope);
       try {
         tell(req, await listener.stop());
       } catch {

@@ -50,7 +50,10 @@ export type FenceNote = Omit<FenceRefusal, "count">;
 export interface Fence {
   /** Whether the fence really holds on this computer right now: tried with a made-up secret, not assumed. */
   check(): FenceCheck;
+  /** Throws when what the session works in can't be closed as it should be; the session then does not start. */
   wrap(command: { readonly command: string; readonly args: readonly string[] }, scope: FenceScope): FencedCommand;
+  /** Once, after the session ended: takes away what it could leave for a later one and the fence can't close. Never throws. */
+  after?(scope: FenceScope): void;
   /** Hears what macOS reports, which isn't everything it refuses. */
   listen(tag: string): FenceListener;
   /**
