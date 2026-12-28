@@ -22,6 +22,7 @@ if (!existsSync(asked)) {
 const app = realpathSync(asked);
 const main = join("Contents", "MacOS", basename(app, ".app"));
 const listener = join("Contents", "Resources", "listener", "wright-listener");
+const wallet = join("Contents", "Resources", "wallet", "wright-wallet");
 const problems = [];
 
 // Electron's fuse wire: this mark, a version byte, a length byte, then one character for each switch.
@@ -41,7 +42,7 @@ const JIT = "com.apple.security.cs.allow-jit";
 const LIBRARIES = "com.apple.security.cs.disable-library-validation";
 const MICROPHONE = "com.apple.security.device.audio-input";
 /** What a program inside may have. One that nobody listed gets what Electron's helpers have. */
-const RIGHTS = { [main]: [JIT, LIBRARIES, MICROPHONE], [listener]: [MICROPHONE] };
+const RIGHTS = { [main]: [JIT, LIBRARIES, MICROPHONE], [listener]: [MICROPHONE], [wallet]: [] };
 
 /** A Mach-O program (not a library), for one kind of processor, as Studio is built. */
 function isProgram(file) {

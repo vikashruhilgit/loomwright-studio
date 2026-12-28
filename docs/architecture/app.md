@@ -248,6 +248,7 @@ A known limit: the step-2 signal is any non-refusal `connector_status` after the
 | Studio (`build/entitlements.mac.plist`) | yes, JavaScript needs it | yes, see below | yes, or macOS never asks the owner |
 | Electron's helpers (`build/entitlements.mac.inherit.plist`) | yes | yes | no |
 | The listener (`listener/entitlements.plist`) | no | no | yes |
+| The wallet's helper ([D247](../decisions/D247.md)) | no | no | no |
 
 Without Apple's paid certificate macOS can't tell that Electron's framework belongs to Studio, so the app doesn't start unless it may load libraries signed by others.
 
