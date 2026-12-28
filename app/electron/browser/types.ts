@@ -38,19 +38,31 @@ export interface BrowserFailure {
   readonly reason: BrowserReason;
   /** A plain sentence for the owner. Never page content, and never an address. */
   readonly message: string;
+  /** With `site-not-allowed`: what the site rules found, for the owner to see beside the message. */
+  readonly site?: SiteRefusal;
+}
+
+/** Why the site rules (`site-rules.ts`) said no, and what the owner can do instead. */
+export interface SiteRefusal {
+  /** `not-known`: the site's rules could not be read, so Studio stays out. */
+  readonly verdict: "forbidden" | "not-known";
+  /** Studio's own list of sites, or the site's rules file. */
+  readonly by?: "list" | "robots.txt";
+  /** Where the rule was read. For `robots.txt` its host is whatever address was asked for, so untrusted like any address. */
+  readonly source?: string;
+  /** The day it was read, `YYYY-MM-DD`. */
+  readonly readOn?: string;
+  readonly ways: readonly string[];
 }
 export type BrowserResult<T> = { readonly ok: true; readonly value: T } | BrowserFailure;
 
-export const failure = (reason: BrowserReason, message: string = REASONS[reason]): BrowserFailure => ({ ok: false, reason, message });
+export const failure = (reason: BrowserReason, message: string = REASONS[reason], site?: SiteRefusal): BrowserFailure => ({ ok: false, reason, message, ...(site === undefined ? {} : { site }) });
 
 /**
- * Asked before a site is opened: for each address opened, each redirect, and each time the page moves itself. Step 3's site
- * rules go here. `message` is shown to the owner, so it must be Studio's own words, never a page's.
+ * Asked before a site is opened: for each address opened, each redirect, and each time the page moves itself. The
+ * real one is `site-rules.ts`. `message` is shown to the owner, so it must be Studio's own words, never a page's.
  */
-export type SiteCheck = (address: string) => Promise<{ readonly allowed: true } | { readonly allowed: false; readonly message: string }>;
-
-/** What stands in until the site rules are wired: no site may be opened. */
-export const refuseEverySite: SiteCheck = async () => ({ allowed: false, message: REASONS["site-not-allowed"] });
+export type SiteCheck = (address: string) => Promise<{ readonly allowed: true } | { readonly allowed: false; readonly message: string; readonly site?: SiteRefusal }>;
 
 /** Untrusted, all but `status`. */
 export interface PageInfo {
@@ -95,6 +107,8 @@ export interface BrowserEvent {
   readonly kind: "opened" | "moved" | "read" | "scrolled" | "shown" | "hidden" | "refused" | "ended";
   readonly address?: string;
   readonly reason?: BrowserReason;
+  /** With a refusal by the site rules. */
+  readonly site?: SiteRefusal;
 }
 
 export interface BrowserLimits {

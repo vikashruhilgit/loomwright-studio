@@ -5,6 +5,7 @@
 // (`guard-proxy.ts`), so a name can't answer "public" to the check and "private" to the connection.
 import { lookup as dnsLookup } from "node:dns/promises";
 import { BlockList, isIP } from "node:net";
+import type { LookupFunction } from "node:net";
 import { networkInterfaces } from "node:os";
 import type { BrowserReason } from "./types";
 
@@ -15,6 +16,9 @@ export interface Address {
 export type Lookup = (host: string) => Promise<readonly Address[]>;
 
 export const systemLookup: Lookup = (host) => dnsLookup(host, { all: true });
+
+/** Hands a connection the judged addresses, so nothing is looked up a second time. */
+export const only = (addresses: readonly Address[]): LookupFunction => (_host, _options, done) => done(null, addresses.map((a) => ({ ...a })));
 
 const REFUSED_V4 = new BlockList();
 for (const [net, prefix] of [

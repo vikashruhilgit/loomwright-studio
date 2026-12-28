@@ -593,6 +593,8 @@ Checked with stand-ins for the microphone, macOS and the model. To check then:
 - [ ] Whether a browsing session's own file can be deleted when the task ends.
 - [ ] Telling a press from a page's own background traffic on a signed-in site. It must be answered before any signed-in site.
 - [ ] A task across a real sleep, a locked screen and an app update.
+- [ ] Whether to obey `Content-Signal: ai-input=no` in a `robots.txt`. It isn't part of the standard, and [the site rules](architecture/browser.md#site-rules) don't read it.
+- [ ] Who reads the listed sites' terms again, and how often. Each entry in `site-list.ts` has the date it was read.
 - [ ] **The owner's test, not run:** whether Google accepts a sign-in by hand in a separate Chrome that Studio controls. Studio's Chrome is not built unless it does. A refusal is final.
 - [ ] **A page may have been ended too early on Linux, not proven.** In [CI run 52173640383](https://github.com/vikashruhilgit/loomwright-studio/actions/runs/52173640383), attempt 1 (2026-12-27), the test "counts all of a page's data" in `app/e2e/studio-browser.spec.ts` waited 30 s for a script's answer.
   - Known: Electron never answers a script whose page is ended (tried on purpose). The log suggests that Studio ended the page about 25 s before the test gave up.
