@@ -132,7 +132,7 @@ say((await marks(3111)) === 1, "the try works without the box: a child that left
 open("pkill -9 -f 'sleep 3111$'", home);
 // What the kernel asks before it lets a box and unboxed work into one project: each only as what it is.
 const marked = (id, command) => ({ command: "/usr/bin/env", args: [`HOST_STATE=${DATA}/loomwright-state/session-${id}`, command.command, ...command.args] });
-const lane = await up(marked(900041, leave(3333)), work);
+const lane = await up(marked("900041/lane-r1", leave(3333)), work);
 await killGroupUntilGone(lane.pid);
 const crew = await up(marked(900042, fence.wrap(leave(3444), scope(work))), work);
 const seen = runningPrograms().filter((p) => p.root > 900000).map((p) => `${p.root} ${p.kind}`).sort().join(", ");

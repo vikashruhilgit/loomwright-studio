@@ -282,6 +282,7 @@ export interface LoomwrightCockpitDeps {
   readonly loomwright?: LoomwrightInstallSettings;
   /** The session manager's start and read (type only). */
   readonly sessions: Pick<EventSessions, "startSession" | "getSession">;
+  readonly runWaits?: CockpitActionDeps["runWaits"];
   /** Wright's model and permission mode, read at each command start; `undefined` starts nothing. */
   readonly wrightSettings: CockpitActionDeps["wrightSettings"];
   /** The environment report, setup and `gh` subprocesses are built from (credentials stripped); default `process.env`. */
@@ -384,6 +385,7 @@ export function registerLoomwrightCockpit(store: Store, deps: LoomwrightCockpitD
     now: deps.now,
     targetOf,
     sessions: deps.sessions,
+    ...(deps.runWaits === undefined ? {} : { runWaits: deps.runWaits }),
     wrightSettings: deps.wrightSettings,
     killSwitchEngaged,
     ...(deps.runAuthProviderId === undefined ? {} : { runAuthProviderId: deps.runAuthProviderId }),

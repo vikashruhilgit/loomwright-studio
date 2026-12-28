@@ -3,12 +3,14 @@
 // beside it without one. So the later one waits for the first.
 //
 // Nothing waits on a Mac (`Fence.alone`).
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import { retiredRunIds } from "../automate/retired-runs.js";
 import { gitDirsOf } from "../fence/git-dirs.js";
-import { liveLanesOf } from "../loomwright/lanes.js";
 import { openLaneRuns } from "../loomwright/lane-watch.js";
 import { isInsideResolved, resolvedPath } from "../protected-paths.js";
 import type { Store } from "../store/store.js";
-import { AdmissionRefusedError, PROJECT_BUSY, projectBusyWords } from "./types.js";
+import { AdmissionRefusedError, PROJECT_BUSY } from "./types.js";
 import { execWorkSync } from "./work-user.js";
 
 /** How long until a held start is tried again. */
@@ -24,6 +26,8 @@ export interface ProjectWork {
   readonly folders: readonly string[];
   /** Who it is, as the owner reads it. */
   readonly who: string;
+  /** What else ends it, for the owner. */
+  readonly or?: string;
 }
 
 export function projectFolders(cwd: string): string[] {
@@ -39,8 +43,15 @@ export function inTheWay(mine: Pick<ProjectWork, "kind" | "folders">, others: It
   return undefined;
 }
 
+const WHY = "On a PC, a session in a closed box and work without one, such as a Loomwright run, take turns in a project for now.";
+
+export const UNSEEN = "work that Studio can't see right now";
+
+/** For what the owner starts by hand and nothing starts again. */
+export const notNow = (other: ProjectWork): string => `Not now: ${other.who} is still at work in this project. Try again when that has finished. ${WHY}`;
+
 export function projectBusy(other: ProjectWork, now: Date): AdmissionRefusedError {
-  const words = `Waits for ${other.who} to finish in this project, then starts by itself. On a PC, a crew member and a Loomwright run don't work in one project at the same time, for now.`;
+  const words = `Waits for ${other.who} to finish in this project, then starts by itself.${other.or === undefined ? "" : ` ${other.or}`} ${WHY}`;
   return new AdmissionRefusedError(PROJECT_BUSY, new Date(now.getTime() + PROJECT_BUSY_RETRY_MS).toISOString(), `${PROJECT_BUSY}: ${words}`);
 }
 
@@ -50,13 +61,14 @@ export interface RunningFor {
   readonly kind: WorkKind;
 }
 
-// Every program a session starts carries the session's folder in its environment, also one that outlives the session:
-// a lane, a long step, a server somebody forgot. One in a box has its own numbering of programs, and the box itself
-// stands outside with the same environment.
+// Every program a session starts carries the session's folder in its environment (a lane: one inside it), also one that
+// outlives the session: a lane, a long step, a server somebody forgot. One in a box has its own numbering of programs,
+// and the box itself stands outside with the same environment.
 const LOOK = `mine=$(readlink /proc/self/ns/pid)
-grep -zoaHE 'loomwright-state/session-[0-9]+$' /proc/[0-9]*/environ 2>/dev/null | tr '\\0' '\\n' | while IFS=: read -r file is; do
+grep -zoaHE 'loomwright-state/session-[0-9]+(/[^/]*)?$' /proc/[0-9]*/environ 2>/dev/null | tr '\\0' '\\n' | while IFS=: read -r file is; do
+  is=\${is#*/session-}; is=\${is%%/*}
   its=$(readlink "\${file%environ}ns/pid") || continue
-  if [ "$its" = "$mine" ] && [ "$(readlink "\${file%environ}exe")" != /usr/bin/bwrap ]; then echo "open \${is##*-}"; else echo "box \${is##*-}"; fi
+  if [ "$its" = "$mine" ] && [ "$(readlink "\${file%environ}exe")" != /usr/bin/bwrap ]; then echo "open $is"; else echo "box $is"; fi
 done
 echo looked`;
 
@@ -70,27 +82,12 @@ export function runningPrograms(exec: typeof execWorkSync = execWorkSync): Runni
   });
 }
 
-/** The lanes of `store`'s runs that wait for an answer: nothing runs for them, but the answer starts them again. */
-export function waitingLanes(store: Store): ProjectWork[] {
-  return openLaneRuns(store).flatMap((r) =>
-    (liveLanesOf(r.checkout, r.parent_run_id) ?? []).some((l) => l.state !== "running") ? [{ kind: "open" as const, folders: projectFolders(r.checkout), who: `Loomwright run ${r.parent_run_id}, which waits for an answer,` }] : [],
-  );
-}
-
 /**
- * `start`, tried again until its project is free, for a start with no queue behind it. `onWait` gets the words for the
- * owner and answers whether it is still wanted. Any other refusal ends it.
+ * The parallel runs that are not finished. One holds its project also while nothing of it runs: an answer, a button or
+ * Loomwright itself can start its lanes again at any moment. The owner's Retire ends that.
  */
-export async function startWhenFree<T>(start: () => Promise<T>, onWait: (words: string) => boolean, retryMs = PROJECT_BUSY_RETRY_MS): Promise<T> {
-  for (;;) {
-    try {
-      return await start();
-    } catch (err) {
-      const words = err instanceof AdmissionRefusedError ? projectBusyWords(err.message) : undefined;
-      if (words === undefined || !onWait(words)) throw err;
-      await new Promise((done) => setTimeout(done, retryMs).unref());
-      // Asked again right before the next try: the owner may have stopped it meanwhile.
-      if (!onWait(words)) throw err;
-    }
-  }
+export function openRuns(store: Store): ProjectWork[] {
+  return openLaneRuns(store)
+    .filter((r) => existsSync(join(r.checkout, ".supervisor", "automate", `${r.parent_run_id}.md`)) && !retiredRunIds(store, r.checkout).has(r.parent_run_id))
+    .map((r) => ({ kind: "open", folders: projectFolders(r.checkout), who: `Loomwright run ${r.parent_run_id}`, or: "If you don't need that run any more, retire it." }));
 }

@@ -80,7 +80,7 @@ In [Studio's Linux](studios-linux.md#how-sessions-are-kept-apart) the fence is a
 
 - **Another Linux user runs every session,** with or without the box. So Studio's folder is closed to a run too, and to sessions while the switch is off.
 - **A run without a box can reach other sessions' projects and their shared folders, with a GitHub token and the crew's memory among them.** Settings says so. Nothing is noted for a run there.
-- **A session in a box and work without one wait for each other** when they are in the same project (`kernel/src/sessions/project-hold.ts`, [D259](../decisions/D259.md)). The start is refused as `project_busy` with the words for the owner, and tried again every half minute. A crew member in its own memory folder, such as a Manager that answers a run's question, never waits.
+- **A session in a box and work without one wait for each other** when they are in the same project (`kernel/src/sessions/project-hold.ts`, [D259](../decisions/D259.md)). The start is refused as `project_busy` with the words for the owner, and tried again every half minute. What the owner starts by hand is refused instead, with the reason. A crew member in its own memory folder, such as a Manager that answers a run's question, never waits.
 - **What isn't the session's own is not there,** instead of refused. `ps` works, and shows only the box's own processes.
 - **Studio's API port can be reached.** Every call there needs the token, but for the three that GitHub's setup in the browser uses.
 - **Linux doesn't report what was refused,** so there is no `session_fence_refused` and no notification.

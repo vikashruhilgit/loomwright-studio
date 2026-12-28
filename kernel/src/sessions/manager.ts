@@ -82,7 +82,7 @@ import { POWERSHELL_TOOL, unreadableFolder } from "./windows-names.js";
 import { SESSION_UNFENCED_EVENT, canRunCommands, fenceLaunch } from "./session-fence.js";
 import type { FencedLaunch } from "./session-fence.js";
 import { readFenceSetting } from "../fence/setting.js";
-import { inTheWay, projectBusy, projectFolders, runningPrograms, waitingLanes } from "./project-hold.js";
+import { UNSEEN, inTheWay, notNow, openRuns, projectBusy, projectFolders, runningPrograms } from "./project-hold.js";
 import type { ProjectWork, RunningFor, WorkKind } from "./project-hold.js";
 import {
   KILL_GROUP_DEADLINE_MS,
@@ -1214,6 +1214,17 @@ export class SessionManager {
   }
 
   /**
+   * D259: why Loomwright's work can't start in `cwd` now, for the owner, or `undefined` when nothing with a box is there.
+   * `look` also asks Linux for boxes that a session left.
+   */
+  runWaits(cwd: string, look = false): string | undefined {
+    if (this.#fence?.alone !== true) return undefined;
+    const mine = { kind: "open" as const, folders: projectFolders(cwd) };
+    const other = inTheWay(mine, this.#liveWork()) ?? (look ? inTheWay(mine, this.#leftWork(undefined) ?? [{ kind: "box", folders: mine.folders, who: UNSEEN }]) : undefined);
+    return other && notNow(other);
+  }
+
+  /**
    * lq8 (D60): the environment for a Loomwright lane command the kernel runs on behalf of kernel run session `id`
    * (`lane-answer`, which resumes a lane's `claude -p`): the env of the provider that session ran on (`#providerOfRow`;
    * for a run on `cli-login`, no credential at all, so the resumed lane uses the CLI's own login, never Studio's key),
@@ -1229,7 +1240,8 @@ export class SessionManager {
     if (row === undefined) throw new SessionError("not_found", `no session ${id}`);
     if (row.loomwright_path === null) throw new SessionError("not_found", `session ${id} ran with no Loomwright`);
     // D259: every command that starts a lane again asks here first.
-    if (this.#fence?.alone === true && row.cwd != null) this.#refuseBusy({ kind: "open", folders: projectFolders(row.cwd) }, [...this.#live.values()].flatMap((l) => l.work ?? []));
+    const busy = row.cwd == null ? undefined : this.runWaits(row.cwd);
+    if (busy !== undefined) throw new SessionError("project_busy", busy);
     const loomwright = readSessionLoomwright(row.loomwright_path);
     // The provider that session ran on (D60: a run on the CLI login gives its lanes no key either).
     const env = this.#providerOfRow(row).buildEnv(withoutHostSwitch(this.#baseEnv, loomwright.hostSwitch));
@@ -2327,6 +2339,8 @@ export class SessionManager {
    * is recorded, never silent.
    */
   #protect(live: LiveSession, options: SpawnOptions): { readonly options: SpawnOptions; readonly credential: string | undefined; readonly fenced: FencedLaunch | undefined } {
+    // D259: a later attempt of the same start is what the project was held for, whatever the owner's switch says by now.
+    if (live.work !== undefined && live.work.kind !== this.#workKind(live.policy, live.auth)) throw new SessionError("fence_unavailable", "the switch for the box was turned while this session started again");
     if (this.#isRun(live.policy, live.auth)) {
       if (this.#fence === undefined || !canRunCommands(live.policy)) return { options, credential: undefined, fenced: undefined };
       const gh = options.env["GH_CONFIG_DIR"];
@@ -2781,33 +2795,45 @@ export class SessionManager {
     return (policy.loomwrightScripts ?? []).length > 0 || (this.#runAuth !== undefined && auth.id === this.#runAuth.id);
   }
 
+  #workKind(policy: ToolPolicy, auth: AuthProvider): WorkKind {
+    return this.#isRun(policy, auth) || readFenceSetting(this.#store.dataDir) === "off" ? "open" : "box";
+  }
+
   /**
    * D259: what a session is to others in its project, or a refusal (`project_busy`, asked again soon) while work of the
    * other kind is there. `same`: a session of its own conversation, whose programs are its own.
    */
   #holdProject(policy: ToolPolicy, auth: AuthProvider, cwd: string, agent: string | null, same: number | undefined): ProjectWork | undefined {
     if (this.#fence?.alone !== true || !canRunCommands(policy)) return undefined;
-    const isRun = this.#isRun(policy, auth);
-    const kind: WorkKind = isRun || readFenceSetting(this.#store.dataDir) === "off" ? "open" : "box";
-    const mine: ProjectWork = { kind, folders: projectFolders(cwd), who: isRun ? "a Loomwright run or command" : (agent ?? "a session") };
-    this.#refuseBusy(mine, [...this.#live.values()].flatMap((l) => l.work ?? []));
+    const kind = this.#workKind(policy, auth);
+    const mine: ProjectWork = { kind, folders: projectFolders(cwd), who: this.#isRun(policy, auth) ? "a Loomwright run or command" : (agent ?? "a session") };
+    this.#refuseBusy(mine, this.#liveWork());
     // In Studio's own folder, such as a crew member's memory, there is no project to share.
     if (isInsideResolved(resolvedPath(cwd), resolvedPath(this.#store.dataDir))) return mine;
-    const own = same === undefined ? undefined : this.#conversationRootOf(same);
-    let running: readonly RunningFor[];
-    try {
-      running = this.#runningPrograms();
-    } catch {
-      throw projectBusy({ kind, folders: [], who: "work that Studio can't see right now" }, this.#now());
-    }
-    this.#refuseBusy(mine, [
-      ...waitingLanes(this.#store),
-      ...running.flatMap((p): ProjectWork[] => {
-        const at = p.root === own ? undefined : this.getSession(p.root);
-        return at?.cwd == null ? [] : [{ kind: p.kind, folders: projectFolders(at.cwd), who: `a program that session ${p.root} started` }];
-      }),
-    ]);
+    this.#refuseBusy(mine, openRuns(this.#store));
+    const left = this.#leftWork(same === undefined ? undefined : this.#conversationRootOf(same));
+    if (left === undefined) throw projectBusy({ kind, folders: [], who: UNSEEN }, this.#now());
+    this.#refuseBusy(mine, left);
     return mine;
+  }
+
+  #liveWork(): ProjectWork[] {
+    return [...this.#live.values()].flatMap((l) => l.work ?? []);
+  }
+
+  /** What sessions other than conversation `own` left running, or `undefined` when Linux doesn't say. */
+  #leftWork(own: number | undefined): ProjectWork[] | undefined {
+    try {
+      return this.#runningPrograms().flatMap((p): ProjectWork[] => {
+        const at = p.root === own ? undefined : this.getSession(p.root);
+        if (at?.cwd == null) return [];
+        // What a session without a box started stays without one, also in a box of its own making.
+        const unfenced = this.#store.prepare("SELECT 1 FROM events WHERE session_id = ? AND kind = ? LIMIT 1").get(p.root, SESSION_UNFENCED_EVENT) !== undefined;
+        return [{ kind: unfenced ? "open" : p.kind, folders: projectFolders(at.cwd), who: `a program that session ${p.root} started` }];
+      });
+    } catch {
+      return undefined;
+    }
   }
 
   #refuseBusy(mine: Pick<ProjectWork, "kind" | "folders">, others: readonly ProjectWork[]): void {

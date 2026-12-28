@@ -1,20 +1,20 @@
 // D259: on a PC a boxed session and unboxed work never share a project. Through the real session manager, with a
 // stand-in for the box and for what Linux says is running (`windows/linux/box.mjs` asks the real one).
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { stripCredentialEnv } from "../src/auth/credential-env.js";
+import { recordRunRetired } from "../src/automate/retired-runs.js";
 import { linuxFence } from "../src/fence/linux.js";
 import { macosFence } from "../src/fence/macos.js";
 import { writeFenceSetting } from "../src/fence/setting.js";
 import type { Fence } from "../src/fence/types.js";
 import { SessionManager } from "../src/sessions/index.js";
 import type { ToolPolicy } from "../src/sessions/index.js";
-import { runningPrograms, startWhenFree } from "../src/sessions/project-hold.js";
+import { runningPrograms } from "../src/sessions/project-hold.js";
 import type { RunningFor } from "../src/sessions/project-hold.js";
-import { AdmissionRefusedError } from "../src/sessions/types.js";
 import { Store } from "../src/store/index.js";
 import { fakeSessions, makePluginDir, startParams, stubProvider } from "./session-fakes.js";
 
@@ -111,24 +111,54 @@ describe("a box and a run in one project", () => {
     await t.manager.stopSession(id);
     running = [{ root: id, kind: "open" }];
     await expect(t.crew("lane")).rejects.toMatchObject(busy(/a program that session 1 started/));
-    await t.crew("two");
+    const crew = await t.crew("two");
     await t.run("one");
-    running = [{ root: id, kind: "box" }];
-    await expect(t.run("one")).rejects.toMatchObject(busy(/a program that session 1 started/));
+    await t.manager.stopSession(crew.id);
+    running = [{ root: crew.id, kind: "box" }];
+    await expect(t.run("two")).rejects.toMatchObject(busy(/a program that session \d started/));
     running = "unknown";
     await expect(t.run("one")).rejects.toMatchObject(busy(/can't see/));
     await t.manager.stopAll();
   });
 
-  it("holds a crew member while one of a run's lanes waits for an answer", async () => {
+  it("holds a crew member until a parallel run is finished or retired, whatever its lanes say", async () => {
     const t = setup();
     const { id } = await t.run("one");
     await t.manager.stopSession(id);
-    vi.spyOn(await import("../src/loomwright/lanes.js"), "liveLanesOf").mockReturnValue([{ lane: "L1", state: "awaiting_input" }]);
-    store.prepare("INSERT INTO lane_runs (checkout, parent_run_id, coordinator_session, agent, owner_command, linked_at) VALUES (?, 'r1', ?, 'lw-manager', '/automate', '2026-12-28T00:00:00Z')").run(join(tmp, "one"), id);
-    await expect(t.crew("one")).rejects.toMatchObject(busy(/Loomwright run r1, which waits for an answer,/));
-    vi.restoreAllMocks();
+    const one = join(tmp, "one");
+    store.prepare("INSERT INTO lane_runs (checkout, parent_run_id, coordinator_session, agent, owner_command, linked_at) VALUES (?, 'r1', ?, 'lw-manager', '/automate', '2026-12-28T00:00:00Z')").run(one, id);
+    await t.manager.stopSession((await t.crew("one")).id);
+    mkdirSync(join(one, ".supervisor", "automate"), { recursive: true });
+    writeFileSync(join(one, ".supervisor", "automate", "r1.md"), "# Automate Run: r1\n");
+    await expect(t.crew("lane")).rejects.toMatchObject(busy(/Waits for Loomwright run r1 to finish .* retire it\./));
+    recordRunRetired(store, { checkout: one, run_id: "r1", items: [] }, "2026-12-28T00:00:00Z");
+    await t.crew("one");
     await t.manager.stopAll();
+  });
+
+  it("keeps what a run left going a run's, also in a box of its own making", async () => {
+    const t = setup();
+    const { id } = await t.run("one");
+    await t.manager.stopSession(id);
+    running = [{ root: id, kind: "box" }];
+    await expect(t.crew("one")).rejects.toMatchObject(busy(/a program that session 1 started/));
+    await t.run("one");
+    await t.manager.stopAll();
+  });
+
+  it("says why nothing can start by hand now, also for a box that a session left", async () => {
+    const t = setup();
+    const one = join(tmp, "one");
+    expect(t.manager.runWaits(one, true)).toBeUndefined();
+    const { id } = await t.crew("one");
+    expect(t.manager.runWaits(join(tmp, "lane"))).toMatch(/^Not now: maya \(session 1\) is still at work in this project\. Try again/);
+    expect(t.manager.runWaits(join(tmp, "two"), true)).toBeUndefined();
+    await t.manager.stopSession(id);
+    running = [{ root: id, kind: "box" }];
+    expect(t.manager.runWaits(one)).toBeUndefined();
+    expect(t.manager.runWaits(one, true)).toMatch(/a program that session 1 started/);
+    running = "unknown";
+    expect(t.manager.runWaits(one, true)).toMatch(/can't see/);
   });
 
   it("starts no lane again beside a box", async () => {
@@ -137,7 +167,7 @@ describe("a box and a run in one project", () => {
     expect(t.manager.laneCommandEnv(id)).toMatchObject({ PATH: "/usr/bin" });
     await t.manager.stopSession(id);
     await t.crew("lane");
-    expect(() => t.manager.laneCommandEnv(id)).toThrow(/Waits for maya/);
+    expect(() => t.manager.laneCommandEnv(id)).toThrow(/Not now: maya/);
     await t.manager.stopAll();
   });
 
@@ -153,30 +183,19 @@ describe("a box and a run in one project", () => {
 });
 
 describe("what Linux says is running", () => {
+  it("is asked for a session's own folder and a lane's inside it, and nothing longer", () => {
+    let script = "";
+    runningPrograms(((_: string, args: string[]) => ((script = args[1] ?? ""), "looked\n")) as never);
+    const pattern = new RegExp(/-zoaHE '([^']+)'/.exec(script)?.[1] ?? "none");
+    for (const v of ["session-5", "session-5/lane-r1"]) expect(pattern.test(`/d/loomwright-state/${v}`)).toBe(true);
+    for (const v of ["session-x", "session-5x", "session-5/a/b"]) expect(pattern.test(`/d/loomwright-state/${v}`)).toBe(false);
+  });
+
   const says = (out: string) => () => runningPrograms((() => out) as never);
   it("is read line by line, once each, and never guessed", () => {
     expect(says("open 12\nbox 7\nopen 12\nlooked\n")()).toEqual([{ kind: "open", root: 12 }, { kind: "box", root: 7 }]);
     expect(says("looked\n")()).toEqual([]);
     expect(says("open 12\n")).toThrow(/didn't say/);
     expect(says("")).toThrow(/didn't say/);
-  });
-});
-
-describe("a start with no queue behind it", () => {
-  const wait = new AdmissionRefusedError("project_busy", null, "project_busy: Waits for maya.");
-  it("is tried again until the project is free, and tells what it waits for", async () => {
-    const start = vi.fn<() => Promise<string>>().mockRejectedValueOnce(wait).mockRejectedValueOnce(wait).mockResolvedValue("up");
-    const told: string[] = [];
-    expect(await startWhenFree(start, (w) => told.push(w) > 0, 1)).toBe("up");
-    expect(new Set(told)).toEqual(new Set(["Waits for maya."]));
-  });
-  it("ends when nobody wants it any more, also if that changed while it waited, and on any other refusal", async () => {
-    let asked = 0;
-    const start = vi.fn(() => Promise.reject(wait));
-    await expect(startWhenFree(start, () => ++asked === 1, 1)).rejects.toBe(wait);
-    expect(start).toHaveBeenCalledTimes(1);
-    await expect(startWhenFree(() => Promise.reject(wait), () => false, 1)).rejects.toBe(wait);
-    const paused = new AdmissionRefusedError("paused", null, "paused");
-    await expect(startWhenFree(() => Promise.reject(paused), () => true, 1)).rejects.toBe(paused);
   });
 });

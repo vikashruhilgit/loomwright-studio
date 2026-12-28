@@ -566,7 +566,9 @@ export type SessionErrorCode =
    */
   | "stopped_while_starting"
   /** The key fence (D235) can't be put around a session that can run commands: it does not start, and never runs without it. */
-  | "fence_unavailable";
+  | "fence_unavailable"
+  /** D259: a lane can't start beside a boxed session. */
+  | typeof PROJECT_BUSY;
 
 /** A session request the kernel refused. `code` is stable; the message is for humans. */
 export class SessionError extends Error {
@@ -664,10 +666,6 @@ export type AdmissionRefusalReason =
   | typeof PROJECT_BUSY;
 
 export const PROJECT_BUSY = "project_busy";
-/** The words of a start that waits for its project, or `undefined` for any other error or text. */
-export function projectBusyWords(message: string): string | undefined {
-  return message.startsWith(`${PROJECT_BUSY}: `) ? message.slice(PROJECT_BUSY.length + 2) : undefined;
-}
 
 /**
  * The admission verdict. A refusal carries when to try again (ISO-8601), or

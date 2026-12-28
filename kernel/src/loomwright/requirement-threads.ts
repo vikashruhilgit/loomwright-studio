@@ -32,8 +32,7 @@ import { isKillSwitchEngaged } from "../api/kill-switch.js";
 import { host } from "../host/current.js";
 import { errorMessage } from "../loop/internal.js";
 import { studioClaimHolder } from "../sessions/kernel-env.js";
-import { startWhenFree } from "../sessions/project-hold.js";
-import { AdmissionRefusedError, hasEnded, projectBusyWords } from "../sessions/types.js";
+import { hasEnded } from "../sessions/types.js";
 import type { HeldLoomwrightStep, SessionHandle, SessionStatus, ToolPolicy } from "../sessions/types.js";
 import type { Store } from "../store/store.js";
 import { cockpitStartPolicy, startEffect } from "./action-policy.js";
@@ -101,6 +100,7 @@ export type ThreadRefusal =
   | "action_unknown"
   | "policy_blocked"
   | "kill_switch"
+  | "project_busy"
   | "invalid_input"
   | "thread_unknown"
   | "thread_closed"
@@ -166,6 +166,8 @@ function startShape(deps: RequirementThreadDeps, workspaceId: number, brainstorm
   if (action === undefined || action.declaration === null) return refuse("action_unknown", `the installed Loomwright declares no ${PRODUCT_OWNER_COMMAND} command`);
   if (action.blocked_scripts.length > 0) return refuse("policy_blocked", `${PRODUCT_OWNER_COMMAND} needs scripts Studio never admits: ${action.blocked_scripts.join(", ")}`);
   if ((deps.actions.killSwitchEngaged ?? (() => isKillSwitchEngaged(deps.actions.store)))()) return refuse("kill_switch", "the kill switch is engaged, so no session starts");
+  const waits = deps.actions.runWaits?.(target.workspace.path);
+  if (waits !== undefined) return refuse("project_busy", waits);
   const settings = deps.actions.wrightSettings();
   if (settings === undefined) return refuse("wright_settings_unreadable", "Wright's model and permission mode can't be read, so no session started");
   const args = threadArgs(brainstorm);
@@ -235,38 +237,16 @@ async function runTurn(deps: RequirementThreadDeps, thread: RequirementThreadRow
     closeTurn(store, turnId, "failed", `${shape.error}: ${shape.message}`, null, at());
     return shape;
   }
-  const start = (): Promise<SessionHandle> =>
-    deps.actions.sessions.startSession({ ...shape.params, prompt, ...(continueFrom === null ? {} : { continueFrom }), startReason: { kind: "owner_chat", detail: { via: "requirements" } } });
-  const failed = (err: unknown): string => {
+  let handle: SessionHandle;
+  try {
+    handle = await deps.actions.sessions.startSession({ ...shape.params, prompt, ...(continueFrom === null ? {} : { continueFrom }), startReason: { kind: "owner_chat", detail: { via: "requirements" } } });
+  } catch (err) {
     const code = typeof (err as { code?: unknown }).code === "string" ? `${(err as { code: string }).code}: ` : "";
     const message = `${code}${errorMessage(err)}`;
     closeTurn(store, turnId, "failed", `session_not_started: ${message}`, null, at());
-    return message;
-  };
-  const answer = (): ThreadAnswer => ({ ok: true, thread: getThread(store, thread.id) as RequirementThreadRow, turn: getTurn(store, turnId) });
-  // D259: the project is busy, so the turn stays open, says what it waits for, and starts by itself.
-  const waits = (words: string): boolean => deps.actions.killSwitchEngaged?.() !== true && store.prepare("UPDATE requirement_turns SET outcome = ? WHERE id = ? AND status = 'running'").run(words, turnId).changes > 0;
-  try {
-    watchTurn(deps, thread, turnId, await start());
-  } catch (err) {
-    const words = err instanceof AdmissionRefusedError ? projectBusyWords(err.message) : undefined;
-    if (words === undefined || !waits(words)) return refuse("session_not_started", failed(err));
-    liveHandles(store).add(turnId);
-    void startWhenFree(start, waits, deps.actions.projectRetryMs)
-      .then((handle) => watchTurn(deps, thread, turnId, handle))
-      .catch((e: unknown) => {
-        liveHandles(store).delete(turnId);
-        failed(e);
-      });
+    return refuse("session_not_started", message);
   }
-  return answer();
-}
-
-/** Record turn `turnId`'s session, and its end when it comes. */
-function watchTurn(deps: RequirementThreadDeps, thread: RequirementThreadRow, turnId: number, handle: SessionHandle): void {
-  const store = deps.actions.store;
-  const at = (): string => deps.actions.now().toISOString();
-  store.prepare<[number, number]>("UPDATE requirement_turns SET session_id = ?, outcome = NULL WHERE id = ?").run(handle.id, turnId);
+  store.prepare<[number, number]>("UPDATE requirement_turns SET session_id = ? WHERE id = ?").run(handle.id, turnId);
   liveHandles(store).add(turnId);
   void handle.done
     .then(async (status) => {
@@ -280,6 +260,7 @@ function watchTurn(deps: RequirementThreadDeps, thread: RequirementThreadRow, tu
       // D135: a decision that came in while this turn ran is the conversation's next turn.
       void drainRequirementRelays(deps, thread.id).catch(() => undefined);
     });
+  return { ok: true, thread: getThread(store, thread.id) as RequirementThreadRow, turn: getTurn(store, turnId) };
 }
 
 /** The owner starts a conversation in workspace `workspaceId`. */
@@ -486,7 +467,7 @@ export function reconcileRequirementTurns(deps: RequirementThreadDeps): void {
   const now = deps.actions.now();
   for (const t of store.prepare<[], RequirementTurnRow>("SELECT * FROM requirement_turns WHERE status = 'running'").all()) {
     if (t.session_id === null) {
-      if (!liveHandles(store).has(t.id) && now.getTime() - Date.parse(t.started_at) > STARTING_GRACE_MS) closeTurn(store, t.id, "lost", "no session was recorded for this turn (Studio stopped while starting it)", null, now.toISOString());
+      if (now.getTime() - Date.parse(t.started_at) > STARTING_GRACE_MS) closeTurn(store, t.id, "lost", "no session was recorded for this turn (Studio stopped while starting it)", null, now.toISOString());
       continue;
     }
     const s = deps.actions.sessions.getSession(t.session_id);

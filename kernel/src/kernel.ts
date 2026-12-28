@@ -665,6 +665,7 @@ export async function startKernel(options: KernelOptions = {}, deps: KernelDeps 
       now,
       loomwright: loomwrightSettings,
       sessions: manager,
+      runWaits: (checkout) => manager.runWaits(checkout, true),
       baseEnv: env,
       // lq8 (D60): a page start's `--parallel` needs the api-key provider; the lane watch and the owner's lane answer
       // use the manager's lane command env and stop.

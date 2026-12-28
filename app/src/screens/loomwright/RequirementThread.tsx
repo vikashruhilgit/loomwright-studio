@@ -74,8 +74,7 @@ function Turn({ turn }: { readonly turn: RequirementTurn }) {
       {turn.status === "running" ? (
         <p className="lw-req-working" role="status" data-testid="lw-req-working">
           <span className="lw-req-pulse" aria-hidden="true" />
-          {/* While it waits for its project (D259), the kernel's words for that. */}
-          {turn.outcome ?? "The product owner is working on it."}
+          The product owner is working on it.
         </p>
       ) : null}
       {turn.status === "done" && turn.reply !== null && turn.reply.trim() !== "" ? <ReplyBubble turn={turn} /> : null}
