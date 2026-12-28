@@ -1,0 +1,53 @@
+// What the keeper asks of Windows and WSL.
+import { execFile } from "node:child_process";
+import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+
+/** The name Studio's Linux has in WSL. */
+export const STUDIO_LINUX = "LoomwrightStudio";
+/** As root and through this one program, which closes Linux to Windows first (D245). */
+export const KERNEL_ARGS = ["-u", "root", "--cd", "/", "--exec", "/opt/studio/start"] as const;
+/** WSL's own messages in UTF-8 instead of UTF-16, so the log can be read. */
+export const WSL_ENV = { WSL_UTF8: "1" } as const;
+
+/** By its full path: a program of the same name in another folder is never taken for Windows' own. */
+const system = (name: string): string => join(process.env.SystemRoot ?? "C:\\Windows", "System32", name);
+export const wslExe = (): string => system("wsl.exe");
+
+const LINUXES = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Lxss";
+
+/** `text` is `reg.exe query`'s answer about every Linux of this user. */
+export const listsLinux = (text: string): boolean => text.split(/\r?\n/).some((line) => new RegExp(`^\\s*DistributionName\\s+REG_SZ\\s+${STUDIO_LINUX}\\s*$`, "i").test(line));
+
+/**
+ * Whether this user has Studio's Linux. From Windows' registry, because `wsl.exe` on a PC without WSL offers to install
+ * it. When Windows doesn't answer it says yes: the start then fails with its own reason, and is tried again.
+ */
+export function hasLinux(): Promise<boolean> {
+  return new Promise((done) => {
+    execFile(system("reg.exe"), ["query", LINUXES, "/s", "/v", "DistributionName"], { encoding: "utf8", timeout: 10_000, windowsHide: true }, (err, stdout) => {
+      // 1 is reg.exe's "not there".
+      if (err !== null && err.code !== 1) return done(true);
+      done(listsLinux(stdout));
+    });
+  });
+}
+
+const REACHED_WITHIN_MS = 30_000;
+
+/**
+ * Whether Studio's kernel answers on `port` from Windows. The way into Linux opens a moment after the kernel is ready,
+ * and another program may have the port already: the token must not go to that one, so this asks without it and knows the
+ * kernel by its refusal.
+ */
+export async function kernelAnswers(port: number, within = REACHED_WITHIN_MS, every = 500): Promise<boolean> {
+  for (const until = Date.now() + within; ; await sleep(every)) {
+    try {
+      const answer = await fetch(`http://127.0.0.1:${port}/status`, { redirect: "error", signal: AbortSignal.timeout(5000) });
+      if (answer.status === 401 && answer.headers.get("www-authenticate") === "Bearer" && (await answer.text()) === '{"error":"unauthorized"}') return true;
+    } catch {
+      // Not yet.
+    }
+    if (Date.now() >= until) return false;
+  }
+}
