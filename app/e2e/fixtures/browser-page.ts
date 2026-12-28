@@ -1,5 +1,5 @@
 // What the Browser screen's pictures and its window test show. Every name and address is made up; no site is opened.
-import type { AgentEditResponse, BrainMessage, BrowserStep, BrowserTask, BrowserTaskResponse, BrowserTasksResponse, RosterEntry } from "../../src/api/contract";
+import type { AgentEditResponse, BrowserStep, BrowserTask, BrowserTaskResponse, BrowserTasksResponse, RosterEntry } from "../../src/api/contract";
 
 export type BrowserScene = "off" | "idle" | "working" | "done" | "stopped" | "lost";
 export const SCENES: readonly BrowserScene[] = ["off", "idle", "working", "done", "stopped", "lost"];
@@ -30,13 +30,12 @@ const agent = (id: string, display_name: string, hue: string): RosterEntry =>
   ({ id, display_name, role: id === "wright" ? "lead" : "Reads the news for you", status: "on", avatar: { shape: id === "wright" ? "whale" : "jellyfish", hue } }) as unknown as RosterEntry;
 
 /** The bodies of the reads this screen makes, for one scene. */
-export function browserScene(scene: BrowserScene): { readonly tasks: BrowserTasksResponse; readonly task: BrowserTaskResponse | undefined; readonly agents: { readonly agents: readonly RosterEntry[] }; readonly messages: { readonly messages: readonly BrainMessage[] }; edit(id: string): AgentEditResponse } {
+export function browserScene(scene: BrowserScene): { readonly tasks: BrowserTasksResponse; readonly task: BrowserTaskResponse | undefined; readonly agents: { readonly agents: readonly RosterEntry[] }; edit(id: string): AgentEditResponse } {
   const task = taskOf(scene);
   return {
     tasks: { running: task?.status === "running" ? task.id : null, tasks: task === undefined ? [] : [task] },
-    task: task === undefined ? undefined : { task: { ...task, report: null }, steps: STEPS },
+    task: task === undefined ? undefined : { task: { ...task, report: null }, steps: STEPS, asked: { text: "When do the winter boats to Little Skerry run?", typed: true, continues: null, workspace: null } },
     agents: { agents: [agent("wright", "Wright", "accent"), agent("scout", "Scout", "teal")] },
-    messages: { messages: [{ id: 41, queue_id: 41, agent: "wright", source: "ask", text: "When do the winter boats to Little Skerry run?", status: "replied", session_id: 51, reply_text: "I'll look that up.", detail: null, created_at: minute(1), updated_at: minute(1), from_agent: null, depth: 0, reply_to: null, workspace: null } as BrainMessage] },
     edit: (id) => ({ id, version: "1", values: { model: "claude-sonnet-5-6", effort: null, limits: { tokens_per_day: null, sessions_at_once: null, delegation_depth: null }, browser: id === "wright" && scene !== "off" ? { access: "public" } : null }, role: null, manages: [] }),
   };
 }

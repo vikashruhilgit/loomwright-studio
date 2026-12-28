@@ -10,6 +10,7 @@ The built page (D230, D263), light and dark. Every name and address is made up; 
 | `done` | Finished: the answer is in Chat |
 | `stopped` | Stopped by the owner |
 | `lost` | Cut off when Studio stopped |
+| `again` | After one press of "Start again": the owner's message was sent once more |
 | `folded`, `narrow` | At work with the sidebar folded, and in the smallest window (900 × 560) |
 
 These are the app's own build in a headless browser with stand-in answers from `app/e2e/fixtures/browser-page.ts`, so no window opened. The Mac's window buttons, which sit over the empty top left corner, are missing for that reason. `app/e2e/browser-page.spec.ts` drives the same scenes in the real window on GitHub.

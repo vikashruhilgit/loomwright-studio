@@ -6509,10 +6509,21 @@ export interface BrowserTasksResponse {
   readonly tasks: readonly BrowserTask[];
 }
 
+/** The owner's message a task came from. `continues` and `workspace` go with it when it is sent again. */
+export interface BrowserTaskAsked {
+  readonly text: string;
+  /** Typed in this window. Only such a message may be sent again by a press: what the window sends counts as typed (D255). */
+  readonly typed: boolean;
+  readonly continues: number | null;
+  readonly workspace: string | null;
+}
+
 /** D230: `GET /browser/tasks/:id`. The report and the addresses come from web pages: shown as plain text only. */
 export interface BrowserTaskResponse {
   readonly task: BrowserTask & { readonly report: string | null };
   readonly steps: readonly BrowserStep[];
+  /** The owner's message it came from; null when there is none to show. */
+  readonly asked: BrowserTaskAsked | null;
 }
 
 /**

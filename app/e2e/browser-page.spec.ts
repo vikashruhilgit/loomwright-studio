@@ -18,16 +18,21 @@ let app: ElectronApplication | undefined;
 let fixture: FixtureKernel | undefined;
 let scene: BrowserScene = "working";
 let stopped: string[] = [];
+let asked: unknown[] = [];
 
 test.beforeEach(async () => {
   stopped = [];
+  asked = [];
   fixture = await startFixtureKernel({
     routes: {
       "GET /browser/tasks": () => ({ status: 200, body: browserScene(scene).tasks }),
       "GET /browser/tasks/:id": () => ({ status: 200, body: browserScene(scene).task }),
       "GET /agents": () => ({ status: 200, body: browserScene(scene).agents }),
       "GET /agents/:id/edit": ({ params }) => ({ status: 200, body: browserScene(scene).edit(params.id ?? "") }),
-      "GET /messages": () => ({ status: 200, body: browserScene(scene).messages }),
+      "POST /ask": ({ body }) => {
+        asked.push(body);
+        return { status: 202, body: { message_id: 60, queue_id: 60 } };
+      },
       "POST /browser/tasks/:id/stop": ({ params }) => {
         stopped.push(params.id ?? "");
         scene = "stopped";
@@ -84,6 +89,11 @@ test("at work: one row of 40 points, the page to the window's edges, and Stop en
   expect(stopped).toEqual(["7"]);
   await page.evaluate(() => void (window.location.hash = "#/browser"));
   await expect(page.getByRole("heading", { name: /^You stopped this at/ })).toBeVisible();
+
+  // One press sends the owner's own message again.
+  await page.getByRole("button", { name: "Start again" }).dblclick();
+  await expect(page.getByText("Your message was sent to Wright again. The answer comes in Chat.")).toBeVisible();
+  expect(asked).toEqual([{ text: "When do the winter boats to Little Skerry run?", agent: "wright" }]);
 });
 
 test("the menu bar's Show it opens the Browser screen, and its Stop ends the task", async () => {

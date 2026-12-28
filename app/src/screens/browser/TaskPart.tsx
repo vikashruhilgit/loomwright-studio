@@ -10,11 +10,10 @@ import { Loading, SkeletonLines } from "../../components/Loader/Loader";
 import { countText } from "../../components/format";
 import { readDraft, writeDraft } from "../../shell/navigation";
 import { WrightMark } from "../../shell/WrightFigure";
-import { useResource } from "../../store/react";
 import { clock, requestComposerFocus, threadHash as chatHash } from "../chat/model";
 import { memberBrowserHash } from "../team/model";
 import type { BrowserPart } from "./part";
-import { endedText, pageNow, pagesText, stepText, stopTask, useAnyoneMay, useBrowserNow, useSteps, useStopping } from "./task";
+import { endedText, pageNow, pagesText, startAgain, stepText, stopTask, useAgain, useAnyoneMay, useBrowserNow, useSteps, useStopping } from "./task";
 
 const go = (hash: string): void => {
   window.location.hash = hash;
@@ -61,8 +60,8 @@ function Steps({ steps, task }: { readonly steps: readonly BrowserStep[]; readon
   );
 }
 
-/** Puts the owner's own words back in the message box. Sending them is the owner's press: a task starts from nothing else. */
-function startAgain(agent: string, words: string): void {
+/** For a message the window may not send by itself: its words go back in the message box, and the owner reads and sends them. */
+function backInTheBox(agent: string, words: string): void {
   const key = `chat:${agent}`;
   const held = readDraft<string>(key) ?? "";
   if (!held.includes(words)) writeDraft(key, held === "" ? words : `${held}\n${words}`);
@@ -72,8 +71,8 @@ function startAgain(agent: string, words: string): void {
 
 function Task({ api, task, name }: { readonly api: StudioBridge; readonly task: BrowserTask; readonly name: string }) {
   const { seen, failure } = useSteps(api, task);
-  const messages = useResource("messages", api)?.data?.messages;
-  const asked = task.status === "running" || task.status === "done" ? undefined : messages?.find((m) => m.id === task.asked_message && m.from_agent === null)?.text;
+  const asked = task.status === "running" || task.status === "done" ? null : (seen?.asked ?? null);
+  const again = useAgain(task.id);
   // The list knows first that it ended; the counts of a running one are in the newer read.
   const shown = seen !== undefined && task.status === "running" ? { ...task, pages: seen.task.pages, tokens: seen.task.tokens } : task;
   return (
@@ -81,10 +80,13 @@ function Task({ api, task, name }: { readonly api: StudioBridge; readonly task: 
       <h2>{task.status === "running" ? `${name} is working on this` : `${endedText(task)} at ${clock(task.ended_at)}`}</h2>
       <p className="browser-task-words">{task.task}</p>
       {task.status === "done" ? <p className="browser-quiet">The answer is in Chat.</p> : null}
+      <p className={again === "sent" ? "browser-quiet" : "vh"} role="status">
+        {again === "sent" ? `Your message was sent to ${name} again. The answer comes in Chat.` : ""}
+      </p>
       <div className="browser-acts">
-        {asked === undefined ? null : (
-          <Button size="row" variant="primary" onClick={() => startAgain(task.agent, asked)}>
-            Start again
+        {asked === null || again === "sent" ? null : (
+          <Button size="row" variant="primary" aria-disabled={again === "sending" ? true : undefined} onClick={() => (asked.typed ? void startAgain(api, task, asked) : backInTheBox(task.agent, asked.text))}>
+            {again === "sending" ? "Sending…" : "Start again"}
           </Button>
         )}
         <Button size="row" onClick={() => go(chatHash(task.agent))}>

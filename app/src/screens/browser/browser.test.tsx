@@ -3,7 +3,7 @@
 import { act, cleanup, fireEvent, render, screen as page, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { SCREENS, screenForHash } from "../../App";
-import type { BrowserStep, BrowserTask } from "../../api/contract";
+import type { BrowserStep, BrowserTask, BrowserTaskAsked } from "../../api/contract";
 import { readDraft, writeDraft } from "../../shell/navigation";
 import { NAV_GLYPHS, Sidebar } from "../../shell/Sidebar";
 import { placeName } from "../../shell/place-name";
@@ -27,14 +27,14 @@ const step = (did: BrowserStep["did"], address: string | null, refused: string |
 const STEPS = [step("opened", "https://www.tidewater.example/"), step("scrolled", null), step("opened", "https://tidewater.example/news/winter-sailings")];
 
 /** A kernel with these tasks. `access` is what each member may do with the browser. */
-function kernel(tasks: BrowserTask[], access: Record<string, "off" | "public"> = { wright: "public" }, steps = STEPS): FakeBridge & { tasks: BrowserTask[] } {
-  const fake = Object.assign(fakeBridge(), { tasks });
+const ASKED: BrowserTaskAsked = { text: "When do the winter boats run?", typed: true, continues: null, workspace: null };
+function kernel(tasks: BrowserTask[], access: Record<string, "off" | "public"> = { wright: "public" }, steps = STEPS): FakeBridge & { tasks: BrowserTask[]; asked: BrowserTaskAsked | null } {
+  const fake = Object.assign(fakeBridge(), { tasks, asked: ASKED as BrowserTaskAsked | null });
   const running = () => fake.tasks.find((t) => t.status === "running")?.id ?? null;
   fake.route("GET /browser/tasks", () => ok({ running: running(), tasks: fake.tasks }));
-  fake.route("GET /browser/tasks/:id", () => ok({ task: { ...fake.tasks[0], report: null }, steps }));
+  fake.route("GET /browser/tasks/:id", () => ok({ task: { ...fake.tasks[0], report: null }, steps, asked: fake.asked }));
   fake.route("GET /agents", () => ok({ agents: Object.keys(access).map((id) => ({ id, display_name: id === "wright" ? "Wright" : "Scout" })) }));
   fake.route("GET /agents/:id/edit", (req) => ok({ id: req.params?.id, version: "1", values: { browser: { access: access[String(req.params?.id)] } }, role: null, manages: [] }));
-  fake.route("GET /messages", () => ok({ messages: [{ id: 41, from_agent: null, text: "When do the winter boats run?" }] }));
   return fake;
 }
 
@@ -140,8 +140,56 @@ describe("the four states", () => {
     expect(page.queryByRole("button", { name: /Stop|Start again/ })).toBeNull();
   });
 
-  it("cut off: Start again puts the owner's words in the message box and sends nothing", async () => {
+  it("cut off: one press of Start again sends the owner's message once more, and only once", async () => {
+    const fake = kernel([task({ id: 11, status: "lost", outcome: "studio_stopped", ended_at: at })]);
+    let answer: () => void = () => undefined;
+    fake.route("POST /ask", () => new Promise((done) => (answer = () => done(ok({ message_id: 60, queue_id: 60 })))));
+    const { unmount } = render(<TaskBody api={fake.bridge} />);
+    fireEvent.click(await page.findByRole("button", { name: "Start again" }));
+    fireEvent.click(await page.findByRole("button", { name: "Sending…" }));
+    await act(async () => answer());
+    expect(await page.findByText("Your message was sent to Wright again. The answer comes in Chat.")).toBeTruthy();
+    expect(fake.requestsTo("POST /ask").map(({ req }) => req.body)).toEqual([{ text: "When do the winter boats run?", agent: "wright" }]);
+    expect(window.location.hash).toBe("#/browser");
+    // Leaving the screen and coming back doesn't offer it a second time.
+    unmount();
+    render(<TaskBody api={fake.bridge} />);
+    await page.findByRole("region", { name: "What it did" });
+    expect(page.queryByRole("button", { name: "Start again" })).toBeNull();
+  });
+
+  it("Start again keeps to the conversation or the project the message had", async () => {
+    const fake = kernel([task({ id: 12, status: "stopped", outcome: "owner", ended_at: at })]);
+    fake.route("POST /ask", () => ok({ message_id: 60, queue_id: 60 }));
+    fake.asked = { ...ASKED, continues: 41, workspace: "/work/boats" };
+    const first = render(<TaskBody api={fake.bridge} />);
+    fireEvent.click(await page.findByRole("button", { name: "Start again" }));
+    await page.findByText(/^Your message was sent/);
+    first.unmount();
+    const other = kernel([task({ id: 13, agent: "scout", status: "stopped", outcome: "owner", ended_at: at })]);
+    other.route("POST /ask", () => ok({ message_id: 61, queue_id: 61 }));
+    other.asked = { ...ASKED, workspace: "/work/boats" };
+    render(<TaskBody api={other.bridge} />);
+    fireEvent.click(await page.findByRole("button", { name: "Start again" }));
+    await page.findByText(/^Your message was sent/);
+    expect([...fake.requestsTo("POST /ask"), ...other.requestsTo("POST /ask")].map(({ req }) => req.body)).toEqual([
+      { text: ASKED.text, agent: "wright", continues: 41 },
+      { text: ASKED.text, agent: "scout", workspace: "/work/boats" },
+    ]);
+  });
+
+  it("Start again that fails says so and can be pressed again", async () => {
+    const fake = kernel([task({ id: 14, status: "stopped", outcome: "owner", ended_at: at })]);
+    fake.route("POST /ask", () => ({ ok: false, status: 409, body: { error: "agent_off" } }));
+    render(<TaskBody api={fake.bridge} />);
+    fireEvent.click(await page.findByRole("button", { name: "Start again" }));
+    await waitFor(() => expect(menubarActions.getSnapshot().toasts.at(-1)?.title).toBe("Your message wasn't sent again."));
+    expect(page.getByRole("button", { name: "Start again" })).toBeTruthy();
+  });
+
+  it("a message that wasn't typed here is never sent by the press: its words go in the message box", async () => {
     const fake = kernel([task({ status: "lost", outcome: "studio_stopped", ended_at: at })]);
+    fake.asked = { ...ASKED, typed: false };
     writeDraft("chat:wright", "Also:");
     render(<TaskBody api={fake.bridge} />);
     fireEvent.click(await page.findByRole("button", { name: "Start again" }));

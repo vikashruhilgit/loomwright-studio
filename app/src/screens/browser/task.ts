@@ -1,13 +1,15 @@
 // The browser task as the window knows it (D230): which one runs, what it did, and the one way to stop it. The page, the sidebar,
 // and the bottom bar all read it here, so they can't disagree.
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import type { ApiResult, BrowserStep, BrowserTask, BrowserTaskResponse, StudioBridge } from "../../api/contract";
+import type { ApiResult, AskResponse, BrowserStep, BrowserTask, BrowserTaskAsked, BrowserTaskResponse, StudioBridge } from "../../api/contract";
 import { WORDS } from "../../platform/words";
 import { failed } from "../../components/Failure/failure-log";
 import { liveStoreFor, useResource, useRosterEventId } from "../../store/react";
 import type { ResourceError } from "../../store/store";
 import { send } from "../budget/useUsage";
 import type { Reply } from "../budget/model";
+import { askBodyOf } from "../chat/continuity";
+import { write } from "../chat/model";
 import { menubarActions } from "../menubar/MenubarHost";
 import { fetchAgentEdit } from "../team/actions";
 
@@ -114,6 +116,35 @@ export async function stopTask(api: StudioBridge, id: number): Promise<void> {
   }
   liveStoreFor(api).refetch("browserTasks");
   if (stopping === id) setStopping(undefined);
+}
+
+// ---- Start again ---------------------------------------------------------------------------------------------------
+
+/** The tasks whose message was sent again: `sending` until the kernel answers, then `sent`. Kept while the window is open. */
+const again = new Map<number, "sending" | "sent">();
+export const useAgain = (id: number): "sending" | "sent" | undefined => useSyncExternalStore(subscribe, () => again.get(id));
+
+const setAgain = (id: number, state: "sending" | "sent" | undefined): void => {
+  if (state === undefined) again.delete(id);
+  else again.set(id, state);
+  for (const listener of [...listeners]) listener();
+};
+
+/**
+ * Sends the owner's own message once more, as the message box would. It is an ordinary message of the owner's, so whether a
+ * task comes of it goes the usual way (D263). Once for each task, unless it failed. Only for a message that was typed.
+ */
+export async function startAgain(api: StudioBridge, task: BrowserTask, asked: BrowserTaskAsked): Promise<void> {
+  if (!asked.typed || again.has(task.id)) return;
+  setAgain(task.id, "sending");
+  // The kernel takes the project of a message that continues another from there.
+  const more = asked.continues !== null ? { continues: asked.continues } : asked.workspace !== null ? { workspace: asked.workspace } : {};
+  const sent = await write<AskResponse>(api, "/ask", undefined, askBodyOf({ text: asked.text, agent: task.agent, ...more }), [`thread:${task.agent}`, "messages"]);
+  setAgain(task.id, sent.ok ? "sent" : undefined);
+  if (sent.ok) return;
+  const { report, text } = sent.failure;
+  const no = report.happened === "no";
+  menubarActions.toast({ status: { state: "failed", label: no ? "not sent" : "not known" }, title: no ? "Your message wasn't sent again." : "Your message may not have been sent again.", body: text, report });
 }
 
 // ---- Words ---------------------------------------------------------------------------------------------------------
