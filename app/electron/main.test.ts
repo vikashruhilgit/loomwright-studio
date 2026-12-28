@@ -90,6 +90,9 @@ vi.mock("./kernel-connection", () => ({
 }));
 
 // The data dir is the test's own, and nothing reads a token.
+/** Tests never start a keeper: on Windows it would be a program of its own that outlives them. */
+vi.mock("./keeper", () => ({ isKeeperStart: () => false, keeperDir: () => "", runKeeper: async () => undefined, startKeeper: () => undefined }));
+
 vi.mock("./kernel-place", async (original) => ({
   ...(await original<typeof import("./kernel-place")>()),
   resolveDataDir: () => electron.dataDir,

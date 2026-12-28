@@ -8,7 +8,7 @@
 import { mkdir, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import type { PhraseWeakness } from "../src/api/contract";
-import { writeAtomically } from "./settings";
+import { writeAtomically } from "./write-atomically";
 
 export const PHRASE_FILENAME = "approval-phrase.json";
 /** How many ways the Mac may write it down. */

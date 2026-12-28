@@ -130,7 +130,7 @@ export function createKernelConnection(deps: KernelConnectionDeps): KernelConnec
     if (found.state === "unreachable") return unreachable(found.reason);
     let token: string | undefined;
     try {
-      token = await place.token();
+      token = await place.token(found);
     } catch {
       return unreachable("token_unavailable");
     }

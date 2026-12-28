@@ -21,7 +21,8 @@ import { DEEP_LINK_SCHEME, linkIn, registerDeepLinks } from "./deeplink";
 import { showsWindow } from "./hidden-window";
 import { createKernelConnection } from "./kernel-connection";
 import type { FeedHandle, KernelConnection } from "./kernel-connection";
-import { macKernelPlace, resolveDataDir, tokenReaderFor } from "./kernel-place";
+import { isKeeperStart, keeperDir, runKeeper, startKeeper } from "./keeper";
+import { macKernelPlace, resolveDataDir, tokenReaderFor, usesFixtureKernel, windowsKernelPlace } from "./kernel-place";
 import { createMicrophone, fakeMicrophone, macMicrophone } from "./microphone";
 import type { Microphone } from "./microphone";
 import { NO_KERNEL_URLS, isAllowedExternal, rememberKernelUrl } from "./open-external";
@@ -326,10 +327,14 @@ async function main(): Promise<void> {
     if (app.isPackaged) app.setAsDefaultProtocolClient(DEEP_LINK_SCHEME);
   }
   const dataDir = resolveDataDir(process.env);
+  // Reasons only: never a token or a response body.
+  const log = (line: string): void => console.warn(`loomwright-studio: ${line}`);
+  const kept = WINDOWS && !usesFixtureKernel(process.env, app.isPackaged);
+  // The keeper goes on when Studio is quit, and with it the kernel.
+  if (kept) startKeeper(log);
   const kernel = createKernelConnection({
-    place: macKernelPlace({ dataDir, readToken: tokenReaderFor(process.env, app.isPackaged) }),
-    // Reasons only: never a token or a response body.
-    log: (line) => console.warn(`loomwright-studio: ${line}`),
+    place: kept ? windowsKernelPlace(keeperDir()) : macKernelPlace({ dataDir, readToken: tokenReaderFor(process.env, app.isPackaged) }),
+    log,
   });
   const prefs = createPreferences({ env: process.env, isPackaged: app.isPackaged, dataDir });
   const voiceDir = (): string => prefsDirFor(process.env, app.isPackaged, () => app.getPath("userData"));
@@ -475,7 +480,7 @@ async function main(): Promise<void> {
   });
 }
 
-main().catch((err: unknown) => {
+(WINDOWS && isKeeperStart(process.argv) ? runKeeper() : main()).catch((err: unknown) => {
   console.error(`loomwright-studio: could not start (${err instanceof Error ? err.name : "error"})`);
   app.quit();
 });
