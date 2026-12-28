@@ -12,43 +12,41 @@ export type FailedReply = Exclude<Reply<unknown>, { readonly kind: "ok" }>;
 /** The same failure of the same read within this long is still the one already told, also after a change of page. */
 export const SAME_FAILURE_MS = 60_000;
 
-interface Spell {
-  readonly like: string;
-  readonly failure: Why;
-  seen: number;
-}
-/** Whose page this is (a project's id), so the same read of another one is a failure of its own. Never shown or recorded. */
+/** Whose page this is (a project's id): a refusal about another one is a failure of its own. Never shown or recorded. */
 export const ReadOf = createContext("");
 
-/** The newest failure of each read, by its route and what it was a read of. */
-const spells = new Map<string, Spell>();
+/** Each failure told lately, and when it was last met. */
+const spells = new Map<string, { readonly failure: Why; seen: number }>();
 
-const likeOf = ({ why, report }: Why): string => [report.request, report.code, report.status, why].join("\n");
-
-function told(reply: FailedReply, step: ReadStep, key: string, held: Why | undefined): Why {
-  const now = readFailureOf(resultOf(reply), step);
-  if (held !== undefined && likeOf(held) === likeOf(now)) return held;
-  const spell = spells.get(key);
-  return spell !== undefined && spell.like === likeOf(now) && Date.now() - spell.seen < SAME_FAILURE_MS ? spell.failure : now;
+/**
+ * What makes two failures the same one: the read, the code and the reason. An outage (no answer, or a failure inside the
+ * kernel) is one failure whatever was being read. A refusal is about one thing, so the thing counts too.
+ */
+function keyOf({ why, report }: Why, of: string): string {
+  const refusal = report.status !== undefined && report.status < 500;
+  return JSON.stringify([report.request, report.code, report.status, why, refusal ? of : ""]);
 }
+
+const recent = (key: string): Why | undefined => {
+  const spell = spells.get(key);
+  return spell !== undefined && Date.now() - spell.seen < SAME_FAILURE_MS ? spell.failure : undefined;
+};
 
 /**
  * `children` draws the line from the reason (a clause without a full stop); the icon stands at its end. `of` names what was
- * read (a run, a card) where the route is read for several: each has its own failure. It is never shown or recorded.
+ * read (a run, a card) where the route is read for several. It is never shown or recorded.
  */
 export function ReadFailure({ latest, step, of = "", more, children }: { readonly latest: FailedReply; readonly step: ReadStep; readonly of?: string | number; readonly more?: FailureReport["more"]; readonly children: (why: string) => ReactNode }) {
-  const key = [step.request, useContext(ReadOf), of].join("\n");
-  const held = useRef<Why | undefined>(undefined);
-  const failure = told(latest, step, key, held.current);
-  held.current = failure;
+  const now = readFailureOf(resultOf(latest), step);
+  const key = keyOf(now, [useContext(ReadOf), of].join("\n"));
+  const held = useRef<{ readonly key: string; readonly failure: Why } | undefined>(undefined);
+  if (held.current?.key !== key) held.current = { key, failure: recent(key) ?? now };
+  const { failure } = held.current;
   useEffect(() => {
-    const like = likeOf(failure);
-    const spell = spells.get(key);
-    if (spell === undefined || spell.like !== like || Date.now() - spell.seen >= SAME_FAILURE_MS) {
-      // A page that kept one failure on show for longer than the limit has told it already.
-      if (spell?.failure !== failure) keepFailure(failure.report);
-      spells.set(key, { like, failure, seen: Date.now() });
-    } else spell.seen = Date.now();
+    // One that stayed on show for longer than the limit has been told already.
+    if (recent(key) === undefined && spells.get(key)?.failure !== failure) keepFailure(failure.report);
+    for (const [old, { seen }] of spells) if (Date.now() - seen >= SAME_FAILURE_MS) spells.delete(old);
+    spells.set(key, { failure: spells.get(key)?.failure ?? failure, seen: Date.now() });
   }, [latest, failure, key]);
   return <FailureLine report={more === undefined ? failure.report : { ...failure.report, more }}>{children(failure.why)}</FailureLine>;
 }

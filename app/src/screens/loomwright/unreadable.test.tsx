@@ -103,20 +103,21 @@ describe.each(PAGES)("%s", (_name, route, testId, page) => {
 it("keeps one record of a read that fails again and again", async () => {
   const kept: FailureReport[] = [];
   installFailureLog({ keep: (r) => void kept.push(r), flush: async () => undefined });
-  const fake = kernel(BROKEN, "GET /automate/lane-limit");
+  const fake = kernel({ ok: false, status: 500, body: { error: "again_and_again" } }, "GET /automate/lane-limit");
   render(<LaneLimit api={fake.bridge} pollMs={5} />);
   await waitFor(() => expect(fake.requestsTo("GET /automate/lane-limit").length).toBeGreaterThan(3));
   cleanup();
   render(<LaneLimit api={fake.bridge} pollMs={5} />);
   await screen.findByTestId("loomwright-lane-limit-state");
-  await waitFor(() => expect(kept).toEqual([expect.objectContaining({ code: "boom_code", request: "GET /automate/lane-limit" })]));
+  await waitFor(() => expect(kept).toEqual([expect.objectContaining({ code: "again_and_again", request: "GET /automate/lane-limit" })]));
 });
 
-it("keeps one record for each run and each project whose read fails the same way at once", async () => {
+const METRICS = "GET /loomwright/workspaces/:id/automate-runs/:run_id/metrics";
+/** Two runs of one project and a run of another, whose reads all fail the same way at once. */
+function siblings(answer: ApiResult<never>): FailureReport[] {
   const kept: FailureReport[] = [];
   installFailureLog({ keep: (r) => void kept.push(r), flush: async () => undefined });
-  const metrics = "GET /loomwright/workspaces/:id/automate-runs/:run_id/metrics";
-  const fake = kernel(NO, metrics);
+  const fake = kernel(answer, METRICS);
   render(
     <>
       <RunMetrics api={fake.bridge} workspace={5} runId="automate-7" />
@@ -126,9 +127,35 @@ it("keeps one record for each run and each project whose read fails the same way
       </ReadOf.Provider>
     </>,
   );
+  return kept;
+}
+const allSaid = (): Promise<void> => waitFor(() => expect(screen.getAllByTestId("failure-info")).toHaveLength(3));
+
+it("keeps a refusal about each run and each project", async () => {
+  const kept = siblings({ ok: false, status: 409, body: { error: "run_busy", message: "This run is busy." } });
+  await allSaid();
   await waitFor(() => expect(kept).toHaveLength(3));
   // What was read tells them apart, and is never in the record.
   expect(JSON.stringify(kept)).not.toContain("automate-8");
+});
+
+it.each([
+  ["no answer", { ok: false, status: 0, connection: { state: "unreachable", reason: "token_unavailable" } } as ApiResult<never>, "token_unavailable"],
+  ["a failure inside the kernel", { ok: false, status: 503, body: { error: "starting_up" } } as ApiResult<never>, "starting_up"],
+])("keeps an outage once, however many runs it hits: %s", async (_how, answer, code) => {
+  const kept = siblings(answer);
+  await allSaid();
+  expect(kept).toEqual([expect.objectContaining({ code, request: METRICS })]);
+});
+
+it("a page that moves to another run tells that run's refusal as a new one", async () => {
+  const kept: FailureReport[] = [];
+  installFailureLog({ keep: (r) => void kept.push(r), flush: async () => undefined });
+  const fake = kernel({ ok: false, status: 409, body: { error: "run_moved" } }, METRICS);
+  const { rerender } = render(<RunMetrics api={fake.bridge} workspace={5} runId="automate-7" />);
+  await waitFor(() => expect(kept).toHaveLength(1));
+  rerender(<RunMetrics api={fake.bridge} workspace={5} runId="automate-8" />);
+  await waitFor(() => expect(kept).toHaveLength(2));
 });
 
 it("an overview shown from an earlier read says why the last one failed", async () => {

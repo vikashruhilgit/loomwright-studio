@@ -3,6 +3,7 @@
 import type { Approval, LaneDetail, LanePageView } from "../src/api/contract";
 import { cannedStatus } from "./fixture-kernel";
 import type { FixtureRequest } from "./fixture-kernel";
+import { quietReads } from "./fixtures/loomwright-reads";
 
 export const CHECKOUT = "/Users/owner/code/studio-sandbox";
 export const RUN = "automate-2026-12-09-005520";
@@ -111,6 +112,7 @@ export function routes(s: State) {
     return ok({});
   };
   return {
+    ...quietReads,
     "GET /status": ok(cannedStatus()),
     "GET /agents": ok({ agents: [{ id: "wright", display_name: "Wright", avatar: { shape: "whale", hue: "accent" }, status: "active" }, { id: "lw-manager", display_name: "LW Manager", avatar: { shape: "octopus", hue: "crew-teal" }, status: "active" }] }),
     "GET /loomwright/overview": ok({ workspaces: [workspace] }),

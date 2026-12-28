@@ -11,6 +11,7 @@ import { launchApp } from "./electron-harness";
 import { startFixtureKernel } from "./fixture-kernel";
 import type { FixtureKernel, FixtureRequest } from "./fixture-kernel";
 import { chatThreadsFixture } from "./fixtures/chat-threads";
+import { quietReads } from "./fixtures/loomwright-reads";
 import { settingsFixture } from "./fixtures/settings";
 
 const EVIDENCE = fileURLToPath(new URL("../../docs/design/evidence/wright-opens-screens/", import.meta.url));
@@ -179,6 +180,7 @@ async function open(posted: unknown[] = []): Promise<Page> {
     ...chat.options,
     routes: {
       ...chat.options.routes,
+      ...quietReads,
       "GET /approvals": ok({ approvals: [CARD] }),
       "GET /approvals/grants": ok({ grants: [] }),
       "GET /threads/:agent": async (req: FixtureRequest) => {
@@ -212,9 +214,7 @@ test("the card, then the lane Wright was asked to show, then Back", async ({}, i
   await expect(card.getByRole("button", { name: /^Always/ })).toHaveCount(0);
   await card.scrollIntoViewIfNeeded();
   await shots(page, info.outputDir, "card");
-  // `/app/failures`: a page this fixture has no answer for is recorded as not read (D240). It is no act of the owner.
-  const sent = () => (kernel as FixtureKernel).requests.filter((r) => r.method !== "GET" && r.path !== "/app/failures");
-  const before = sent().length;
+  const before = (kernel as FixtureKernel).requests.filter((r) => r.method !== "GET").length;
   ask(LANE);
   await expect.poll(hash(page)).toBe(LANE_HASH);
   await expect(page.getByTestId("nav-back")).toHaveText("Back to Chat");
@@ -235,7 +235,7 @@ test("the card, then the lane Wright was asked to show, then Back", async ({}, i
   await page.getByTestId("nav-back").click();
   await expect.poll(hash(page)).toBe("#/chat");
   // Looking sent nothing.
-  expect(sent()).toHaveLength(before);
+  expect((kernel as FixtureKernel).requests.filter((r) => r.method !== "GET")).toHaveLength(before);
 });
 
 test("while the owner is typing the window stays, and a line offers the place", async ({}, info) => {
