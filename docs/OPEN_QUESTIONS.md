@@ -509,6 +509,7 @@ The sign-in and the email tools (D214) are tested only against the fake server. 
 - [ ] Changing a draft works, and is refused after a file is attached to it in Gmail. That rests on `get_draft` refusing the `RAW` form of such a draft.
 - [ ] The largest read (48,000 bytes) reaches the agent whole, not as a file.
 - [ ] With two mailboxes, Wright asks which one a new email goes from when the owner didn't say, and keeps a reply where the email came in. Studio refuses a call that names none, but can't see a wrong pick. To check in real chats before the last part of D226 lands.
+- [ ] "Open the draft in Gmail" and "Open Sent in Gmail" open the account named on the card, in a browser signed in to two. Google doesn't document `authuser` for Gmail's pages.
 
 **Sending (D220)**, settled by the second check in the same steps:
 
@@ -585,7 +586,7 @@ Checked with stand-ins for the microphone, macOS and the model. To check then:
 Checked with stand-ins for the microphone, the voice, the Keychain and Gmail. To check then:
 
 - [ ] The Mac writes the owner's phrase the same way in a talk as in the three tries. If not, picking another phrase helps.
-- [ ] 10 seconds are enough, the tone is heard and understood, and a "no" after it stops the email. The real listening part was tried with computer voices in memory, never with a microphone.
+- [ ] 10 seconds are enough, the tone is heard and understood, and a "no" after it stops the email. When the 5 seconds ran to their end, the log says what was heard: `log show --last 1h --predicate 'subsystem == "wright-listener"' | grep "time to stop"` (D260). The real listening part was tried with computer voices in memory, never with a microphone.
 - [ ] A quiet room isn't refused. If the Mac's echo removal gives exact zeros while nobody speaks, every card ends with "Studio couldn't hear well enough", and the limit in `Watch` has to change.
 - [ ] An address read out sign by sign can be followed.
 - [ ] Studio's own voice is never taken for the owner, on the Mac's speakers.

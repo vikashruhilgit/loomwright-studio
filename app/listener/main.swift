@@ -39,6 +39,10 @@ Task {
   if args[1] == "check" { tell(.ready); exit(0) }
   guard AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else { fail("permission") }
   let listener = Listener(words: words, check: check, mouth: mouth, watch: watch, say: tell)
+  listener.stretch = { ok, why, sounded, loudest, needed in
+    let because = ok ? "nothing" : why.isEmpty ? "another wait" : why.joined(separator: ", ")
+    numbers.notice("time to stop: heard all \(ok), in the way: \(because, privacy: .public); most sound together \(sounded, format: .fixed(precision: 2)) s, loudest while waiting \(loudest, format: .fixed(precision: 0)) dB, counted from \(needed, format: .fixed(precision: 0)) dB")
+  }
   guard let microphone = await Microphone.open(listener, mouth, lost: { fail("sound") }) else { fail("sound") }
   talk = (listener, microphone)
   numbers.notice("talk: setup \(Setup.allCases.firstIndex(of: microphone.setup) ?? -1) of 0 to 2")

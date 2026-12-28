@@ -919,6 +919,19 @@
 .approvals-email p {
   margin: 0;
 }
+.approvals-email-from {
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-sm);
+  background: var(--accent-soft);
+  color: var(--ink-secondary);
+}
+.approvals-email-from > b {
+  display: block;
+  color: var(--accent);
+  font-size: 1.15em;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
 .approvals-email-band {
   display: flex;
   flex-wrap: wrap;
