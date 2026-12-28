@@ -53,7 +53,7 @@ const PLAYBOOK_MODEL = "claude-sonnet-4-5";
 const COMMENT = "gh pr comment 12 --body looks-good";
 const WED_10Z = "2026-10-14T10:00:00.000Z";
 /** Wright's own session may call the playbook tools (the enable is still always held). */
-const WRIGHT_POLICY: ToolPolicy = { allowedTools: [ENABLE, DRY_RUN], allowedBashPrefixes: ["gh"] };
+const WRIGHT_POLICY: ToolPolicy = { allowedTools: [ENABLE, DRY_RUN, "mcp__kernel__kernel_playbook_create", "mcp__kernel__kernel_playbook_update", "mcp__kernel__kernel_playbook_disable"], allowedBashPrefixes: ["gh"] };
 const USAGE = {
   [PLAYBOOK_MODEL]: { inputTokens: 1200, outputTokens: 300, cacheCreationInputTokens: 40, cacheReadInputTokens: 60, thinkingTokens: 10, costUSD: 0.01 },
 };
