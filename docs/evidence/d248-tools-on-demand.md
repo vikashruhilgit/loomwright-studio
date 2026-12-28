@@ -1,6 +1,6 @@
 # Evidence: what a session's tool descriptions weigh, and loading them on demand (D248)
 
-Measured on the owner's Mac on 2026-12-28, `@anthropic-ai/claude-agent-sdk` 0.3.284 (CLI 2.1.284). No model was called and nothing was spent. The installed Studio and its database were only read: the runs used a private copy of the database and of the agents' settings, a stand-in for the model on this Mac, a made-up key, and a fixed made-up answer for every connection tool, so no connection was called.
+Measured on the owner's Mac on 2026-12-28, `@anthropic-ai/claude-agent-sdk` 0.3.284 (CLI 2.1.284). Sections 1 to 3 called no model and spent nothing; section 4 is the real-model test. The installed Studio and its database were only read: the runs used a private copy of the database and of the agents' settings, a stand-in for the model on this Mac, a made-up key, and a fixed made-up answer for every connection tool, so no connection was called.
 
 ## 1. How it was measured
 
@@ -27,7 +27,7 @@ Slack's 29 tools are 51,819 characters and the four email tools 4,059. The GitHu
 
 **Real first calls today**, from the transcripts: talks 47,496 to 47,713 tokens; Manager wakes on `claude-sonnet-5-5` 66,562 to 69,155; typed messages to Wright about 66,400 on 2026-12-18 and 19, before Slack and email were ticked.
 
-**The estimates in D248.** Talk: the net 48,536 characters at 2.5 a token, off 47,500. Typed before: 66,400 plus the connections and email; after: the talk's figure plus the 15,252 more characters of Studio's tools. Manager: probe p24 measured 50,189 tokens for the CLI's default list and 3,412 for a narrowed one on the same model, which is 46,800 of the 67,300, and the kernel tools that go are about 11,000 more. No new real session has been measured.
+**The estimate left in D248.** Manager: probe p24 measured 50,189 tokens for the CLI's default list and 3,412 for a narrowed one on the same model, which is 46,800 of the 67,300, and the kernel tools that go are about 11,000 more. (The first estimates for a talk, about 28,000, and a typed message, about 89,000 to 34,000, were a little high: section 4 has the real figures.)
 
 ## 3. The search, end to end
 
@@ -39,8 +39,35 @@ The stand-in played a model that searches. Seen for a typed message and for a ta
 - With Slack taken away between two messages, the chat went on: the CLI took the old search results out of the history, and no search was listed.
 - `claude-haiku-4-5` gets the search too.
 
-## 4. Not proven
+## 4. The real model
 
-- That a real model searches when it should, and picks the right tool.
-- The seconds the extra step adds to a talk.
-- The real first-call tokens after the change.
+On 2026-12-28 the owner allowed up to $4 on their API key for 12 short sessions. They cost **$1.62** (the CLI's own figure). Each ran once, one after another, on `claude-opus-5-5`, through the real message handler, `SessionManager`, gate and CLI. "Old" is `main` at `a24c24c5`, "new" is this change.
+
+Nothing of the owner's was sent: a new, empty data folder, the default Wright settings, invented Slack people and messages, and Slack's own tool descriptions with the owner's user id replaced. The rehearsal's requests were searched for private text first. The key was read only by Studio's own API-key provider.
+
+| Question | | First call, tokens | Seconds | Cost | Tools called |
+|---|---|---|---|---|---|
+| Talk: latest in the launch room on Slack | old | 44,484 | 5.24 | $0.249 (nothing cached) | search channels, read channel |
+| | new | 25,521 | 6.82 | $0.165 (nothing cached) | **search**, search channels, read channel |
+| Talk: did anyone say yes to moving the standup | old | 44,483 | 5.69 | $0.064 | search messages, search email |
+| | new | 25,519 | 6.22 | $0.072 | **search**, search email, search messages |
+| Talk: who is in the design team channel | old | 44,478 | 4.73 | $0.070 | search channels, list members |
+| | new | 25,513 | 6.84 | $0.081 | **search**, search channels, list members |
+| Talk: my tasks in Studio (needs no Slack) | old | 44,482 | 3.02 | $0.055 | list tasks |
+| | new | 25,518 | 3.04 | $0.052 | list tasks |
+| Typed: launch date in the Launch plan canvas | old | 80,336 | 6.57 | $0.445 (nothing cached) | search messages, read canvas |
+| | new | 31,574 | 7.55 | $0.200 (nothing cached) | **search**, search messages, read canvas |
+| Typed: what was decided about the standup | new | 31,575 | 7.89 | $0.084 | **search**, search email, search messages |
+| Typed: post in the launch room | new | 31,576 | 7.29 | $0.086 | **search**, search channels, send message (held) |
+
+- **Finding the tool:** 6 of 6 chats that needed Slack loaded the right tools with one search each. Two of the six questions, both about the standup, didn't mention Slack or a channel. The chat that needed no Slack did not search.
+- **Time:** 1.6, 0.5, 2.1 and 1.0 seconds more in the four Slack questions asked of both; no difference in the other.
+- **Cost:** a third to a half less with nothing cached. With the start cached, the two Slack talks cost 0.8 and 1.1 cents more and the other talk 0.3 cents less.
+- **The gate:** every search was `tool_search`, every read was allowed by its exact name, and the post was held (`approval_required`).
+
+Each request also carried one line with the test's own spending limit, in both versions.
+
+## 5. Not proven
+
+- More than one try of a question, other connections than Slack, and a long chat that needs a tool late.
+- Crew members and Manager wakes on a real model after the change, so the Manager's figure stays an estimate.
