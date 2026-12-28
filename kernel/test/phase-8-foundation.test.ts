@@ -741,6 +741,6 @@ describe("the app contract declares phase 8's routes and shapes (p8-item-NN)", (
     }
     expect(contract).toContain('export type RepoPolicyKind = "solo" | "studio_approval" | "reviews";');
     expect(contract).toContain('export type PrOwnerKind = "automate_live" | "automate_parked" | "owner" | "other";');
-    expect(contract).toContain('export type ConnectorKind = "github" | "jira" | "clickup" | "slack" | "gmail";');
+    expect(contract).toContain('export type ConnectorKind = "github" | "jira" | "clickup" | "slack" | "gmail" | "google_calendar";');
   });
 });
