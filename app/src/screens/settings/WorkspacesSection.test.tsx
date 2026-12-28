@@ -335,10 +335,11 @@ describe("Add folder…", () => {
     kernel.save = () => UNREACHABLE;
     fireEvent.click(screen.getByTestId(IDS.add));
     await waitFor(() => expect(notice()).toBe("Couldn't reach the kernel, so nothing was changed."));
+    expect(screen.getByTestId(IDS.notice).dataset.tone).toBe("danger");
     kernel.save = () => refused(500, { error: "store_unreadable" });
     fireEvent.click(screen.getByTestId(IDS.add));
     await waitFor(() => expect(notice()).toBe("Something failed inside the kernel, so Studio can't tell if that worked. Look at the list before you try again."));
-    expect(screen.getByTestId(IDS.notice).dataset.tone).toBe("danger");
+    expect(screen.getByTestId(IDS.notice).dataset.tone).toBe("attention");
   });
 
   it("a bridge with no folder picker offers no Add folder", async () => {

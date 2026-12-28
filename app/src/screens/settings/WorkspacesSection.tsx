@@ -150,7 +150,8 @@ async function send<R>(api: StudioBridge, request: ApiRequest): Promise<Reply<R>
 function writeFailure(action: string, request: string, reply: Exclude<Reply<unknown>, { readonly kind: "ok" }>, paths: readonly string[], home: string | undefined): Notice {
   const known = reply.kind === "refused" && reply.status === 400 && reply.message !== undefined ? plainSentence(reply.message, paths, home) : undefined;
   const failure = replyFailed(reply, { action, request, undone: "nothing was changed", check: "Look at the list before you try again.", refused: () => known });
-  return { tone: known === undefined ? "danger" : "attention", ...failure };
+  // The strong colour only for a plain "it failed": not for a refusal in the kernel's words, nor for one that may have worked.
+  return { tone: known === undefined && failure.report.happened === "no" ? "danger" : "attention", ...failure };
 }
 
 const ICON = { width: 16, height: 16, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 1.5, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": true } as const;
