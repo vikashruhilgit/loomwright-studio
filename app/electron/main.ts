@@ -5,6 +5,7 @@
 // token never enters the renderer, which is the surface that renders
 // untrusted text (invariant 3).
 import "./start-options"; // First: it ends a packaged start that was given a debug option.
+import "./closed-output"; // Before anything else that logs.
 import { stat } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { BrowserWindow, Menu, app, clipboard, dialog, ipcMain, powerMonitor, session, shell, systemPreferences } from "electron";

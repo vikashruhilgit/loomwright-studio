@@ -257,6 +257,13 @@ Without Apple's paid certificate macOS can't tell that Electron's framework belo
 
 **Tests:** `app/electron/start-options.test.ts`, and the `package-macos` job.
 
+## When nobody reads its output, and test windows
+
+- **Output that is gone** (`app/electron/closed-output.ts`): started from a terminal that is closed later, or by a program that has ended, the app can't write its few log lines any more. It drops them. Without this Electron showed a box for each one, or the app hung on its first line. Every other uncaught error still shows.
+- **Test windows end with their runner** (`app/e2e/electron-harness.ts`): a small process beside the test runner ends every test app that is left when the runner is gone, killed or crashed, also one that is stuck.
+
+**Tests:** `app/electron/closed-output.test.ts` and `app/e2e/left-over.spec.ts`, which kills a runner.
+
 ## The talk (Start talk, ⌘J)
 
 `app/src/shell/talk.ts` holds the rules of a talk ([D216](../decisions/D216.md), [D221](../decisions/D221.md)) and `TalkView.tsx` draws it: the title bar's control, the strip under every screen, Wright at the foot of the sidebar, and the panel for each reason there is no talk. There is one talk per window, and it outlives every screen.
