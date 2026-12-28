@@ -658,6 +658,8 @@ export type AdmissionRefusalReason =
   | "mac_short_wake"
   /** 28m: the launch's playbook is a draft waiting for the owner's review; the enable wakes it (`playbooks/store.ts`). */
   | "playbook_draft"
+  /** D268: the message's chat has a session at work, and a chat an answer came back to has one at a time (`brain/answers.ts`). */
+  | "chat_busy"
   /** lq1 (D55): the run launch waits in the kernel's run queue (its checkout busy, or not its turn); `automate/run-queue.ts`. */
   | "run_queued";
 

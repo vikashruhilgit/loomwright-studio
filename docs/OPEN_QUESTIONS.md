@@ -670,3 +670,10 @@ Built and tested on a fake CLI only ([evidence](evidence/failed-turn-audit.md));
 
 - [ ] **The CLI ends a cut-short answer as `success` with `stop_reason` `max_tokens` or `refusal`.** The Agent SDK's docs imply it. If it ends such an answer as an error, the session was `failed` already and nothing changes. Look for a session whose last `session_status` event has reason `result_cut_short`, and check that its own output does break off. The probe is one small paid call with a low output limit, if the owner wants it sooner.
 - [ ] **No session that did its work is failed by this.** For any run, command or turn that failed as silent or cut short, read the session's output. One that did what was asked means the rule is wrong for that reader.
+
+### D268: an answer from another agent, in the chat that asked (NEEDS VERIFICATION on a real session)
+
+Built and tested with a stand-in for Claude only; no paid call was made.
+
+- [ ] **A real Wright uses the answer.** Ask Wright something it passes to a crew member. The answer should show in the same chat, and Wright's next words should connect it to the question.
+- [ ] **A real answer that arrives while Wright still writes** waits and is then read in the same conversation: its message shows "continued", not "Continuing from the saved conversation".

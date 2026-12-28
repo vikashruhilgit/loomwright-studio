@@ -375,6 +375,9 @@ describe("GET /threads/:agent", () => {
     addEvent(store, "poll_item_queued", 19, { playbook_id: playbook, item_ref: "github:o/r#8\u001b" });
     addEvent(store, "draft_output_recorded", 20, { tool: 9 }, session);
     addEvent(store, "poll_item_queued", 21, { playbook_id: playbook });
+    // D268: an answer to a delegation that no conversation could take.
+    addEvent(store, "answer_new_conversation", 21, { from: "ivy\u001b", message_id: 4, why: "chat_not_continued" }, session);
+    addEvent(store, "answer_new_conversation", 21, { from: 3 }, session);
     addEvent(store, "connector_status", 22, { connector_id: 1, kind: "github", status: "connected" });
     addEvent(store, "connector_status", 23, { kind: ["github"] });
 
@@ -402,9 +405,11 @@ describe("GET /threads/:agent", () => {
       ["poll_item_queued", "Playbook triage queued item github:o/r#8\\x1b", { playbook_id: playbook }],
       ["draft_output_recorded", `Session ${session} recorded a draft`, { session_id: session, draft_output_id: null }],
       ["poll_item_queued", "Playbook triage queued an item", { playbook_id: playbook }],
+      ["answer_new_conversation", "ivy\\x1b's answer started a new conversation: the chat that asked is too long to read again", { session_id: session }],
+      ["answer_new_conversation", "An answer started a new conversation: it was not asked in a chat", { session_id: session }],
     ]);
     // The non-JSON payload has no `to`, so it is neither a start nor an end: not a card.
-    expect(eventsOf(body)).toHaveLength(22);
+    expect(eventsOf(body)).toHaveLength(24);
     // The owner's kind is in Wright's thread, never a crew member's.
     const wright = await page(store, "/threads/wright");
     expect(eventsOf(wright).map((e) => [e.kind, e.summary, e.ref])).toEqual([
