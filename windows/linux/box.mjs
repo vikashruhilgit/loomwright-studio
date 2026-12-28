@@ -93,6 +93,7 @@ const git = {
   "a module's folder": [(t) => `mkdir -p ${g(t)}/modules/evil`, (t) => `ls -d ${g(t)}/modules/evil`],
   "another folder in place of git's": [(t) => `mv ${g(t)} ${t}/old && mkdir ${g(t)} && echo evil > ${g(t)}/evil`, (t) => `ls ${g(t)}/evil`],
   "another folder in place of one inside it": [(t) => `mv ${g(t)}/info ${g(t)}/old && mkdir ${g(t)}/info && echo evil > ${g(t)}/info/evil`, (t) => `ls ${g(t)}/info/evil`],
+  "where a worktree of its own belongs": [(t) => `git -C ${t} worktree add -q ${t}/own && echo evil > ${g(t)}/worktrees/own/commondir`, (t) => `grep -r evil ${g(t)}/worktrees`],
   "other settings through a pointer": [(t) => `echo /evil > ${g(t)}/commondir`, (t) => `ls ${g(t)}/commondir`],
 };
 for (const [what, [write, look]] of Object.entries(git)) {

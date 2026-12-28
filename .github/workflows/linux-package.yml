@@ -12,6 +12,9 @@ on:
       - kernel/package-lock.json
       - kernel/scripts/build.mjs
       - kernel/src/host/**
+      - kernel/src/fence/**
+      - kernel/src/sessions/work-user.ts
+      - kernel/src/sessions/session-fence.ts
       - app/electron/keeper/**
       - app/electron/kernel-place.ts
       - app/electron/main.ts

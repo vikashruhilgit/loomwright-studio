@@ -638,8 +638,10 @@ Checked with stand-ins for the microphone, the voice, the Keychain and Gmail. To
 - [x] **Whether a launch really turns the PowerShell tool off.** On a Mac, yes: `CLAUDE_CODE_USE_POWERSHELL_TOOL=0` and `disallowedTools` each remove it from what the bundled CLI offers the model ([evidence](evidence/powershell-tool-off-probe.md)).
 - [ ] The same on a Windows PC, where that tool may be on by default. The gate refuses it by name either way, which is tested.
 - [ ] Whether Studio's Linux stays up for days on a real computer, through sleep, sign-out and a Windows update.
-- [ ] The kernel leaves its own leftover sessions running after a crash in WSL2. To fix before any real session runs there.
-- [ ] How the kernel, as one Linux user, stops the processes of another. Before sessions get their own user.
+- [x] The kernel ends its own leftover sessions after a crash, and stops the processes of another Linux user ([D259](decisions/D259.md)). Tried by each run of the `Studio's Linux` workflow; the crash with a real session on Linux only, not in WSL2.
+- [ ] **Before anyone else gets Studio on Windows** ([D259](decisions/D259.md)): a box for Loomwright runs, and the kernel's port closed to sessions.
+- [ ] In Studio's Linux, how Loomwright gets installed and updated, and the settings that a run's own sessions read: they now look in `/home/studio-work`, and Loomwright is in the kernel's home.
+- [ ] In Studio's Linux, System health's storage list doesn't count the temporary files of the sessions' user.
 - [ ] The terms for putting the Claude CLI inside Studio's Linux when someone other than the owner installs it. The build leaves it out unless it is run with `--own-use`.
 - [ ] Whether Studio's Linux is as closed on Windows 11 as on GitHub's Windows Server ([D245](decisions/D245.md)). `windows/linux/ways-out.py` can be run there.
 - [ ] On a real PC, with Studio installed: a notification's look, its name and a press on it; a link opened from another app; the tray's picture on a screen above 100%. The [evidence](design/evidence/windows-window/README.md) says what was tried.

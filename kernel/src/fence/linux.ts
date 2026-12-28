@@ -4,7 +4,7 @@
 //
 // Everything is there to read except the homes, which hold only what is this session's. Writing is closed except there.
 import { spawnSync } from "node:child_process";
-import { closeSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { isInsideResolved, resolvedPath } from "../protected-paths.js";
@@ -90,17 +90,40 @@ export function linuxBox(scope: FenceScope): string[] {
 
 function wrap(command: { readonly command: string; readonly args: readonly string[] }, scope: FenceScope): FencedCommand {
   after(scope); // A session that ended with its kernel had no end of its own.
+  knownWorktrees.set(scope.tag, new Set(gitOf(scope)?.worktrees ?? []));
   return { command: BOX, args: [...linuxBox(scope), "--", command.command, ...command.args] };
 }
 
+/** The worktrees that were there when a session started, by its tag: `gitParts` closed theirs. */
+const knownWorktrees = new Map<string, ReadonlySet<string>>();
+
+/** The project's git folder and its worktrees, when the session could write there. */
+function gitOf(scope: FenceScope): { readonly common: string; readonly worktrees: string[] } | undefined {
+  const git = gitDirsOf(scope.cwd);
+  if (git === undefined || !mayWriteIn(git.common, resolvedPath(scope.homeDir), resolvedPath(scope.dataDir))) return undefined;
+  const all = join(git.common, "worktrees");
+  return { common: git.common, worktrees: kindOf(all) === "folder" ? readdirSync(all).filter((n) => kindOf(join(all, n)) === "folder") : [] };
+}
+
 /**
- * A `commondir` in a main `.git` sends git to another folder's settings. Git never makes one there, and a box can't
- * close a file that isn't there: an empty one would break git. So one that a session left is removed.
+ * What a box can't close, because it wasn't there yet: a `commondir` in a main `.git` (git never makes one, and an empty
+ * one would break it), and what a worktree that the session added says about where it belongs. Put right here.
  */
 function after(scope: FenceScope): void {
+  const known = knownWorktrees.get(scope.tag);
+  knownWorktrees.delete(scope.tag);
   try {
-    const git = gitDirsOf(scope.cwd);
-    if (git !== undefined && basename(git.common) === ".git" && mayWriteIn(git.common, resolvedPath(scope.homeDir), resolvedPath(scope.dataDir))) rmSync(join(git.common, "commondir"), { force: true });
+    const git = gitOf(scope);
+    if (git === undefined) return;
+    if (basename(git.common) === ".git") rmSync(join(git.common, "commondir"), { force: true });
+    if (known === undefined) return;
+    for (const name of git.worktrees.filter((n) => !known.has(n))) {
+      const own = join(git.common, "worktrees", name);
+      rmSync(join(own, "config.worktree"), { recursive: true, force: true });
+      // Git writes exactly this. Anything else leads out of the project: without the file, git no longer takes it for a worktree.
+      const says = join(own, "commondir");
+      if (kindOf(says) !== "file" || readFileSync(says, "utf8").trim() !== "../..") rmSync(says, { recursive: true, force: true });
+    }
   } catch {
     // Gone with its folder.
   }

@@ -78,6 +78,24 @@ describe("linuxBox", () => {
     expect(lstatSync(p("home/.claude/boxed/x")).mode & 0o777).toBe(0o700);
   });
 
+  it("puts right what a worktree that the session added says, and leaves the others alone", () => {
+    const g = (...a: string[]): string => execFileSync("git", ["-C", p("home/work"), "-c", "user.name=a", "-c", "user.email=a@b", ...a], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+    g("commit", "-q", "--allow-empty", "-m", "one");
+    g("worktree", "add", "-q", p("home/old"));
+    const own = (n: string, f: string): string => p("home/work/.git/worktrees", n, f);
+    writeFileSync(own("old", "config.worktree"), "[a]\n\tb = c\n");
+    const fence = linuxFence();
+    fence.wrap({ command: "x", args: [] }, scope);
+    g("worktree", "add", "-q", p("home/good"));
+    g("worktree", "add", "-q", p("home/bad"));
+    writeFileSync(own("good", "config.worktree"), "[a]\n\tb = c\n");
+    writeFileSync(own("bad", "commondir"), `${p("elsewhere")}\n`);
+    fence.after?.(scope);
+    expect(["old", "good"].map((n) => existsSync(own(n, "config.worktree")))).toEqual([true, false]);
+    expect(["old", "good", "bad"].map((n) => existsSync(own(n, "commondir")))).toEqual([true, true, false]);
+    expect(execFileSync("git", ["-C", p("home/good"), "status", "--porcelain"], { encoding: "utf8" })).toBe("");
+  });
+
   it("removes what would send a later git to other settings", () => {
     writeFileSync(p("home/work/.git/commondir"), "/elsewhere\n");
     linuxFence().after?.(scope);

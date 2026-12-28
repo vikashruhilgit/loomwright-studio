@@ -1,6 +1,6 @@
 # The key fence
 
-Part of [the architecture](../ARCHITECTURE.md). Decisions: [D235](../decisions/D235.md), [D237](../decisions/D237.md). Code: `kernel/src/fence/`, `kernel/src/sessions/session-fence.ts`, `kernel/src/sessions/credential-pipe.ts`, `kernel/src/console/fence.ts`.
+Part of [the architecture](../ARCHITECTURE.md). Decisions: [D235](../decisions/D235.md), [D237](../decisions/D237.md), [D259](../decisions/D259.md). Code: `kernel/src/fence/`, `kernel/src/sessions/session-fence.ts`, `kernel/src/sessions/credential-pipe.ts`, `kernel/src/console/fence.ts`.
 
 A session that can run commands runs inside a fence held by macOS. It covers the CLI, its hooks, every command and everything those start.
 
@@ -74,6 +74,18 @@ The owner decides, from the notes. What is needed first:
 
 Then refusing comes as a change of its own, with its own switch in Settings. Until then Settings says that Loomwright runs can still reach the keys.
 
+## On a PC
+
+In [Studio's Linux](studios-linux.md#how-sessions-are-kept-apart) the fence is a closed box (`kernel/src/fence/linux.ts`). The same sessions get it as on the Mac, and none starts without it unless the owner turned it off. What differs:
+
+- **Another Linux user runs every session,** with or without the box. So Studio's folder is closed to a run too, and to sessions while the switch is off.
+- **A run without a box can reach other sessions' projects and their shared folders, a GitHub token among them.** Settings says so. Nothing is noted for a run there.
+- **What isn't the session's own is not there,** instead of refused. `ps` works, and shows only the box's own processes.
+- **Studio's API port can be reached.** Every call there needs the token, but for the three that GitHub's setup in the browser uses.
+- **Linux doesn't report what was refused,** so there is no `session_fence_refused` and no notification.
+- **Each conversation keeps its own records,** so one started with the box can't go on without it, nor the other way round.
+- **Files that git looks for are made, empty, when they are missing,** because only a file that is there can be closed. Git reads an empty one as nothing. What a session adds to git itself, such as a new worktree, is checked when it ends.
+
 ## What the review found
 
 An attack-style review tried the finished fence with made-up secrets. macOS's part held. Fixed after it, each with a test: a session now writes only its own records in Claude's folders, more of git's own files are closed, and a file name can't pass for a line in the notes. Left open, and why:
@@ -85,7 +97,7 @@ An attack-style review tried the finished fence with made-up secrets. macOS's pa
 
 ## The interface
 
-`Fence` (`types.ts`) has three parts: `check` tries the fence on a made-up secret, `wrap` puts it around a command, `listen` reports refusals. Two more are optional: `note` and `follow`, the same for a run that is only noted (`run-notes.ts`). `platformFence()` picks one. Only macOS has one; elsewhere `check` fails, and the table above says what follows.
+`Fence` (`types.ts`) has three parts: `check` tries the fence on a made-up secret, `wrap` puts it around a command, `listen` reports refusals. Two more are optional: `note` and `follow`, the same for a run that is only noted (`run-notes.ts`). `platformFence()` picks one: the Mac's, or the box in Studio's Linux. Elsewhere `check` fails, and the table above says what follows.
 
 ## Tests
 
