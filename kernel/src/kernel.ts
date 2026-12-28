@@ -10,6 +10,7 @@ import { readFileSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { LOOKING_TOOLS, countLooking, recoverLooking, stopLooking } from "./browser/looking.js";
+import { browserTaskTool } from "./browser/task-tool.js";
 import { CARD_CHECK_TOOLS, recoverCardChecks } from "./loomwright/card-check.js";
 import { registerProposedToolsAudit } from "./agents/past-tool-lists.js";
 import { WRIGHT_ID, readAgentSettings } from "./agents/settings.js";
@@ -575,6 +576,8 @@ export async function startKernel(options: KernelOptions = {}, deps: KernelDeps 
     // The session token minter, built over the open store; absent stays absent (no minter ⇒ a live, write-granted session is refused `no_minter`).
     const mintOf = deps.sessionTokenMintFor === undefined ? {} : { sessionTokenMint: deps.sessionTokenMintFor(store) };
     const mcpGrantsOf = mcpToolGrantsFor(dataDir);
+    // D230: the models a browser task may be given. A list that can't be read is an empty one: the owner's saved choice still holds.
+    const browseTool = browserTaskTool(async () => detector.modelsOf?.(authProvider.id) ?? (await detector.read().catch(() => undefined))?.models[authProvider.id]?.rows ?? []);
     // D235: Loomwright runs are only noted yet. Not with a stand-in for the CLI, whose tests start nothing real.
     if (deps.sessionDeps?.spawn === undefined) runNotes = new RunNotes({ store, fence: deps.sessionDeps?.fence ?? platformFence(), homeDir: deps.sessionDeps?.homeDir ?? homedir(), apiPort: () => api?.port, now });
     const manager = new SessionManager(
@@ -620,8 +623,8 @@ export async function startKernel(options: KernelOptions = {}, deps: KernelDeps 
           return {
             [KERNEL_MCP_SERVER_NAME]: createKernelMcpServer(
               { store, sessions: manager, sessionId, now, ...githubOf },
-              // D199: a card's check records through two tools no contribution holds, so no other session is ever offered them. D230: a browsing session's tools likewise.
-              toolsForConnectors([...contributions.tools, ...proxyToolsOf(store, grants), ...(only === undefined ? [] : [...CARD_CHECK_TOOLS, ...LOOKING_TOOLS])], connectors, writeGrantOf(dataDir, agent), grants),
+              // D199: a card's check records through two tools no contribution holds, so no other session is ever offered them. D230: a browsing session's tools likewise, and the one that starts it only to a turn the message handler allows it.
+              toolsForConnectors([...contributions.tools, ...proxyToolsOf(store, grants), ...(only === undefined ? [] : [...CARD_CHECK_TOOLS, ...LOOKING_TOOLS, browseTool])], connectors, writeGrantOf(dataDir, agent), grants),
               toolCatalogue,
               only,
             ),
