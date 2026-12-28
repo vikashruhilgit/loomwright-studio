@@ -48,6 +48,8 @@ test("a kill switch that is on but could not stop a lane says which, and why a p
   kernel = await startFixtureKernel({
     routes: {
       ...routes,
+      // Chat opens first: its thread is read, so the only failure is the switch's.
+      "GET /threads/:agent": () => ({ status: 200, body: { items: [], next_before: null, pending_approvals: [] } }),
       "POST /stop-all": (req: never) => (engage(req), { status: 200, body: { engaged: true, sessions: [{ id: 41, status: "stopped" }], lanes } }),
       "POST /app/failures": (req: { body: unknown }) => (kept.push(req.body), { status: 200, body: { recorded: true } }),
     },
