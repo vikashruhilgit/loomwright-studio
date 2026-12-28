@@ -25,7 +25,7 @@ First come the two standard boxes: "Are you sure?", and "Studio is running. Clic
 
 | | Always removed | Kept, unless the owner chooses "Delete for good" |
 |---|---|---|
-| **What** | The app, its shortcuts, its links, its start at sign-in | Studio's Linux with the projects and Wright's memory; settings, saved keys and the log |
+| **What** | The app, its shortcuts, its links, its start at sign-in, and a first start that still waits for a restart | Studio's Linux with the projects and Wright's memory; settings, saved keys and the log |
 
 - **Two deliberate clicks delete.** Enter never does. Cancel, Escape and closing either box leave Studio installed.
 - **The second box names each project with work that is only on this PC:** changed files, commits on no remote, stashes, tags that may not be pushed, and files that git was told not to watch. A remote that is a folder on the same PC doesn't count. If Studio can't check, the box says so.
