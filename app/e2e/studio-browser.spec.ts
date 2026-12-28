@@ -541,7 +541,7 @@ test("counts all of a page's data, also what comes before the move is reported, 
   // Moves that lead nowhere don't start the count again: it takes all three parts to pass the limit. While a move waits for
   // its answer the page can load nothing, so each part is asked for until it comes, however slow the machine is.
   PAGES["site.test/part"] = send(700_000);
-  await call("open", "http://site.test/");
+  expect(await call("open", "http://site.test/")).toMatchObject({ ok: true });
   const part = "(async () => { while ((await fetch('/part').then((r) => r.text()).catch(() => '')) === '') await new Promise((r) => setTimeout(r, 20)); return 1; })()";
   for (const turn of [1, 2, 3]) {
     const before = requests.filter((r) => r === "site.test/none").length;
@@ -561,6 +561,50 @@ test("counts all of a page's data, also what comes before the move is reported, 
   await inPage("location = 'http://site.test/never'; setTimeout(() => stop(), 500); 1");
   await expect.poll(() => requests.includes("site.test/never")).toBe(true);
   await expect.poll(() => inPage("fetch('/').then((r) => r.status, () => 0)")).toBe(200);
+});
+
+test("a page that is left while it still loads doesn't fail the one after it, and a page that does fail still counts", async () => {
+  /** A page that never comes to its end, with or without its length told: Chromium reports the two differently when cut. */
+  const unending = (headers: Record<string, string>, script = "") => (_req: IncomingMessage, res: ServerResponse) =>
+    void res.writeHead(200, { "Content-Type": "text/html", ...headers }).write(`<title>x</title>${script}${"x".repeat(50_000)}`);
+  const leave = "<script>setTimeout(() => { location = 'http://site.test/late' }, 100)</script>";
+  const told = { "Content-Length": "4000000" };
+  PAGES["site.test/"] = html("small");
+  PAGES["site.test/late"] = (req, res) => void setTimeout(() => html("late")(req, res), 300);
+  PAGES["site.test/file"] = (_req, res) => void setTimeout(() => res.writeHead(200, { "Content-Type": "application/zip" }).end("zip"), 300);
+  PAGES["site.test/dead"] = (_req, res) => void setTimeout(() => res.destroy(), 300);
+  PAGES["other.test/told"] = unending(told);
+  PAGES["other.test/untold"] = unending({});
+  PAGES["other.test/told-leaves"] = unending(told, leave);
+  PAGES["other.test/untold-leaves"] = unending({}, leave);
+  PAGES["site.test/breaks"] = (_req, res) => void (unending(told)(_req, res), setTimeout(() => res.destroy(), 300));
+  await start({ limits: { settleMs: 5_000 } });
+  const last = async (): Promise<BrowserEvent | undefined> => (await events()).at(-1);
+  /** Leaves the browser on a page that is still loading. */
+  const goTo = async (path: string): Promise<void> => {
+    expect(await call("open", "http://site.test/")).toMatchObject({ ok: true });
+    await inPage(`setTimeout(() => { location = 'http://other.test/${path}' }, 0); 1`);
+    await expect.poll(last).toMatchObject({ kind: "moved", address: `http://other.test/${path}` });
+  };
+  for (const path of ["told", "untold"]) {
+    await goTo(path);
+    expect(await call("open", "http://site.test/late"), path).toMatchObject({ ok: true, value: { address: "http://site.test/late" } });
+    await goTo(`${path}-leaves`);
+    await expect.poll(last, path).toMatchObject({ kind: "moved", address: "http://site.test/late" });
+    // The next page's own fate is still told, for what it is.
+    await goTo(path);
+    expect(await call("open", "http://site.test/file"), path).toMatchObject({ ok: false, reason: "download" });
+    await goTo(path);
+    expect(await call("open", "http://site.test/dead"), path).toMatchObject({ ok: false, reason: "could-not-load" });
+    expect(await call("state")).toMatchObject({ open: false });
+  }
+  // The page's own move to a site that doesn't answer, and a page that breaks off halfway by itself.
+  expect(await call("open", "http://site.test/")).toMatchObject({ ok: true });
+  await inPage("setTimeout(() => { location = '/dead' }, 0); 1");
+  await expect.poll(last).toMatchObject({ kind: "ended", reason: "could-not-load" });
+  expect(await call("open", "http://site.test/")).toMatchObject({ ok: true });
+  await inPage("setTimeout(() => { location = '/breaks' }, 0); 1");
+  await expect.poll(last).toMatchObject({ kind: "ended", reason: "could-not-load" });
 });
 
 test("a page still sending when the next one opens adds nothing to it, and is not taken for it", async () => {
