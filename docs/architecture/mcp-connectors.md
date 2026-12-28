@@ -248,7 +248,7 @@ Parts 2 and 3 of five: the kernel has room for several, with ticks and email too
 - `GET /agents` answers `connector_grants.gmail` with everything ticked in any mailbox, and `mailboxes` with the address form when the file has it.
 - Disconnect clears only that mailbox's ticks (`dropMailboxGrant`).
 
-**The tools** keep their four names and take an optional `mailbox`, one of the addresses ticked for that agent and action. Any other is refused (`email_mailbox_not_ticked`), and so is a call that has to name one and doesn't (`email_mailbox_needed`). With one Gmail connected nothing needs naming and no answer changes.
+**The tools** keep their four names and take an optional `mailbox`, one of the addresses ticked for that agent and action. Any other is refused (`email_mailbox_not_ticked`), and so is a call that has to name one and doesn't (`email_mailbox_needed`). With one Gmail connected nothing needs naming and no answer changes. A ticked mailbox that can't be used now (its sign-in ended, or sending needs one more, D251) is listed as waiting for the owner's sign-in, and using it is refused by its address. It stays in the list so that a search says it left it out and no other mailbox stands in.
 
 | Call | Mailbox |
 |---|---|

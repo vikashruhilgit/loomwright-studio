@@ -32,7 +32,7 @@ import type { ContributedToolContext } from "../../features/contribution.js";
 import type { Store } from "../../store/store.js";
 import { EMAIL_ACTIONS } from "../mcp/gmail.js";
 import type { EmailAction } from "../mcp/gmail.js";
-import { isUsableMcpStatus, mcpRows, storedToolsOf } from "../mcp/rows.js";
+import { isUsableMcpStatus, lapsedToolsOf, mcpRow, mcpRows, storedToolsOf } from "../mcp/rows.js";
 import type { McpRow } from "../mcp/rows.js";
 import { signInOf } from "../mcp/tools.js";
 import type { McpProxyTool, McpToolGrants, McpToolsDeps } from "../mcp/tools.js";
@@ -159,6 +159,8 @@ const people = (line: string) =>
 interface Box {
   readonly slot: string;
   readonly address: string | null;
+  /** It can be used now. One that can't, until the owner signs in again, is kept: a search says it left it out, and no other stands in for it. */
+  readonly ready: boolean;
 }
 
 /** The mailboxes one agent may use for one action, and the way into each. Every connection is checked afresh. */
@@ -173,7 +175,13 @@ type Build = (m: Mailboxes) => ReturnType<typeof defineTool>;
 const accounts = (store: Store): readonly McpRow[] => mcpRows(store).filter((r) => r.kind === EMAIL_KIND && r.status !== "disconnected");
 /** Whether an answer has to say which mailbox it is about. */
 const several = (store: Store): boolean => accounts(store).length > 1;
-const named = (m: Mailboxes): string => m.boxes.map((b) => b.address).filter((a) => a !== null).join(", ");
+const OWNER_SIGNS_IN = "until the owner signs in again in Integrations";
+/** The mailboxes to choose from, and which can't be used now. */
+function named(m: Mailboxes): string {
+  const list = (ready: boolean): string => m.boxes.flatMap((b) => (b.ready === ready && b.address !== null ? [b.address] : [])).join(", ");
+  const waiting = list(false);
+  return `${list(true)}${waiting === "" ? "" : ` (not ${waiting} ${OWNER_SIGNS_IN})`}`;
+}
 
 /** The box called `address`, or a refusal: an agent never gets a mailbox the owner did not tick for this. */
 function boxOf(m: Mailboxes, address: string): Box {
@@ -352,15 +360,17 @@ const send: Build = (m) =>
 
 const BUILDS: Readonly<Record<string, Build>> = Object.freeze({ email_search: search, email_read: read, email_draft: draft, email_send: send });
 
+const offers = (row: McpRow, action: string): boolean => storedToolsOf(row.granted_tools).some((t) => t.name === action);
+
 /**
- * The mailboxes `grants` ticks `action` in, first account first. The plain list is the first account's only (slot `""`):
+ * The mailboxes `grants` ticks `action` in, those that need the owner's sign-in once more (D251) included, first account first. The plain list is the first account's only (slot `""`):
  * an account added later counts for nobody until the owner ticks its address.
  */
 function tickedIn(store: Store, grants: McpToolGrants, action: string): readonly McpRow[] {
   return accounts(store).filter((row) => {
     const address = row.account_address?.toLowerCase();
     const ticked = grants.mailboxes === undefined ? (row.slot === "" ? grants[EMAIL_KIND] : undefined) : address === undefined ? undefined : grants.mailboxes[address];
-    return ticked?.includes(action) === true && storedToolsOf(row.granted_tools).some((t) => t.name === action);
+    return ticked?.includes(action) === true && (offers(row, action) || lapsedToolsOf(row.granted_tools).includes(action));
   });
 }
 
@@ -374,8 +384,12 @@ export function emailTools(store: Store, grants: McpToolGrants, deps: McpToolsDe
   const openFor =
     (action: EmailAction): Mailboxes["open"] =>
     (ctx, box) => {
+      const address = box.address ?? "that mailbox";
+      const status = mcpRow(ctx.store, { kind: EMAIL_KIND, slot: box.slot })?.status;
+      if (status !== undefined && status !== "disconnected" && !isUsableMcpStatus(status)) throw refusal("connector_missing", `${address} can't be used ${OWNER_SIGNS_IN}`);
       const { url, accessToken, row: current } = signInOf(ctx.store, { kind: EMAIL_KIND, slot: box.slot }, () => (reader ??= host().secrets), ctx.now());
-      if (!storedToolsOf(current.granted_tools).some((t) => t.name === action.action)) throw refusal("tool_unavailable", "the mailbox's connection no longer offers this; the owner can connect it again in Integrations");
+      if (lapsedToolsOf(current.granted_tools).includes(action.action)) throw refusal("tool_unavailable", `${address} can't be used for this ${OWNER_SIGNS_IN}`);
+      if (!offers(current, action.action)) throw refusal("tool_unavailable", "the mailbox's connection no longer offers this; the owner can connect it again in Integrations");
       // Ownership of a draft hangs on the mailbox, so a row that names none can't be used.
       if (current.account_address === null) throw refusal("connector_missing", "the connection names no mailbox; the owner can connect it again in Integrations");
       const mailbox = current.account_address.toLowerCase();
@@ -385,8 +399,8 @@ export function emailTools(store: Store, grants: McpToolGrants, deps: McpToolsDe
     };
   return EMAIL_ACTIONS.flatMap((a) => {
     const rows = tickedIn(store, grants, a.action);
-    if (!rows.some((row) => isUsableMcpStatus(row.status))) return [];
-    const boxes = rows.map((row) => ({ slot: row.slot, address: row.account_address?.toLowerCase() ?? null }));
+    const boxes = rows.map((row) => ({ slot: row.slot, address: row.account_address?.toLowerCase() ?? null, ready: isUsableMcpStatus(row.status) && offers(row, a.action) }));
+    if (!boxes.some((box) => box.ready)) return [];
     return [{ ...(BUILDS[a.action] as Build)({ boxes, open: openFor(a) }), mcpKind: EMAIL_KIND, serverTool: a.action, readOnly: a.read_only }];
   });
 }

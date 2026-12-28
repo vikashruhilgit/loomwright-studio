@@ -185,6 +185,19 @@ describe("with two mailboxes connected", () => {
     expect(await call("email_search", { query: "x" })).toMatch(/^1 conversation found\. first@example\.test was not searched/);
   });
 
+  it.each(["expired", "rejected"])("a mailbox that is %s is not named as one to use, and using it says which one needs the owner", async (status) => {
+    env.store.prepare("UPDATE mcp_connections SET status = ? WHERE slot = ''").run(status);
+    const how = /second@example\.test \(not first@example\.test until the owner signs in again in Integrations\)/;
+    for (const tool of emailTools(env.store, BOTH)) expect((tool.shape["mailbox"] as { description?: string }).description, tool.name).toMatch(how);
+    await expect(call("email_draft", { body: "x" })).rejects.toThrow(how);
+    // Still not guessed: the email may be in the one that can't be read now.
+    await expect(call("email_read", { thread_id: "b1" })).rejects.toThrow(/^email_mailbox_needed/);
+    for (const [action, args] of [["email_read", { thread_id: "a1" }], ["email_draft", { body: "x" }], ["email_search", { query: "x" }]] as const)
+      await expect(call(action, { ...args, mailbox: FIRST }), action).rejects.toThrow(/^connector_missing: first@example\.test can't be used until the owner signs in again in Integrations/);
+    nothingCalled();
+    expect(await call("email_draft", { body: "x", mailbox: SECOND })).toMatch(/^saved draft/);
+  });
+
   it("reading needs the mailbox the email is in, and says it back", async () => {
     await expect(call("email_read", { thread_id: "b1" })).rejects.toThrow(/^email_mailbox_needed: .*first@example\.test, second@example\.test/);
     nothingCalled();
@@ -302,7 +315,8 @@ describe("with two mailboxes connected", () => {
     row(LATER.slot, "granted_tools = (SELECT json_group_array(json_remove(value, '$.permission')) FROM json_each(granted_tools))");
     const needs = () => Object.fromEntries(listApprovals(env.store).map((c) => [c.id, c.email_needs]));
     expect(needs()).toEqual({ [a]: undefined, [b]: "permission_changed" });
-    await expect(call("email_send", { draft_id: "d1", mailbox: SECOND })).rejects.toThrow();
+    // It is ticked, so it is never called "not allowed": it needs the owner's sign-in.
+    await expect(call("email_send", { draft_id: "d1", mailbox: SECOND })).rejects.toThrow(/^tool_unavailable: second@example\.test can't be used for this until the owner signs in again in Integrations/);
     expect(await call("email_search", { query: "x", mailbox: SECOND })).toContain("b1");
     yes(b);
     const ended = await pass(b);
