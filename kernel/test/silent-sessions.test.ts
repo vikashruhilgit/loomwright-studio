@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { readCredentialRejection, recordCredentialRejected } from "../src/auth/metadata.js";
 import { brainMessageHandler, defaultWrightSettingsJson, wrightSettingsPath } from "../src/brain/index.js";
 import type { BrainMessageRow } from "../src/brain/messages.js";
 import { getCockpitRun, reconcileCockpitRuns, setCockpitMode, startCockpitAction } from "../src/loomwright/actions.js";
@@ -68,6 +69,9 @@ afterEach(() => {
   rmSync(tmp, { recursive: true, force: true });
 });
 
+/** What the fake provider's credential is known by: a refusal is recorded against it. */
+const FINGERPRINT = "00000000000000aa";
+
 /** The real session manager over a fake CLI: each session does `before` through its gate, then ends as `messages` say. */
 function manager(messages: readonly SDKMessage[], before?: (call: FakeCall) => Promise<unknown>) {
   const failures: unknown[] = [];
@@ -82,7 +86,7 @@ function manager(messages: readonly SDKMessage[], before?: (call: FakeCall) => P
       })().catch((err: unknown) => failures.push(err));
     },
   });
-  const sessions = new SessionManager({ store, authProvider: stubProvider(), loomwrightPath: makePluginDir(tmp), stopGraceMs: 10, baseEnv: { PATH: "/usr/bin" } }, { ...fakes.deps, homeDir: tmp });
+  const sessions = new SessionManager({ store, authProvider: stubProvider({ credentialFingerprintOf: () => FINGERPRINT }), loomwrightPath: makePluginDir(tmp), stopGraceMs: 10, baseEnv: { PATH: "/usr/bin" } }, { ...fakes.deps, homeDir: tmp });
   return { sessions, fakes, failures };
 }
 
@@ -144,13 +148,15 @@ describe("the session manager", () => {
     expect(await run([ENDS.silent])).toMatchObject({ status: "completed", text: "" });
   });
 
-  it.each(CUT)("AC-4: a resume whose first result is cut short (%s) is not tried again", async (end) => {
+  it.each(CUT)("AC-4: a resume whose first result is cut short (%s) is not tried again, and its credential counts as accepted", async (end) => {
     const m = manager([ENDS[end]]);
+    recordCredentialRejected(store, "stub-provider", "owner@example.test", FINGERPRINT, "2026-12-28T00:00:00.000Z");
     const id = Number(store.prepare("INSERT INTO sessions (agent, status, model, sdk_session_id, cwd, auth_account, auth_provider, loomwright_path) VALUES ('wright', 'interrupted', ?, '00000000-0000-4000-8000-0000000000aa', ?, 'owner@example.test', 'stub-provider', ?)").run(MODEL, tmp, makePluginDir(tmp)).lastInsertRowid);
     const h = await m.sessions.resumeSession(id, { permissionMode: "default", cwd: tmp, policy: { allowedTools: [], allowedBashPrefixes: [] } });
     expect(await h.done).toBe("failed");
     expect(m.fakes.calls).toHaveLength(1);
     expect(endedReason(id)).toMatchObject({ reason: "result_cut_short", stop_reason: end });
+    expect(readCredentialRejection(store, "stub-provider")).toBeUndefined();
   });
 });
 
