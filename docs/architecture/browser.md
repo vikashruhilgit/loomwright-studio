@@ -49,7 +49,7 @@ Two consequences: the browser doesn't use a proxy set in macOS, and a site that 
 |---|---|---|
 | Allowed | The site isn't on the list, and its `robots.txt` doesn't forbid the address or doesn't exist (404 or 410) | The page opens |
 | Forbidden | The site is on the list, or its `robots.txt` forbids the address | The page isn't opened. Studio says why, where that was read and when, and what else they can do |
-| Not known | Studio couldn't read the site's `robots.txt` | The page isn't opened. Studio says so, and the owner can try again later or look for themselves |
+| Not known | Studio couldn't read the site's `robots.txt`, or not check it within its limits | The page isn't opened ([D249](../decisions/D249.md)). Studio says so, and the owner can try again later or look for themselves |
 
 A refusal is `site-not-allowed`, with the sentence in `message` and the rest in `site` (`SiteRefusal` in `types.ts`). The `refused` event carries `site` too, for when a page moves itself.
 
