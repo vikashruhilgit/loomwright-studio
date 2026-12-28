@@ -81,7 +81,7 @@
       "gatekeeperAssess": false,
       "notarize": false,
       "extendInfo": {
-        "NSMicrophoneUsageDescription": "Studio listens only while you talk to Wright. Your voice is turned into words on this Mac, and no sound is saved.",
+        "NSMicrophoneUsageDescription": "Studio listens only while you talk to Wright or try your approval phrase. Your voice is turned into words on this Mac, and no sound is saved.",
         "NSSpeechRecognitionUsageDescription": "Studio turns what you say to Wright into words on this Mac. No sound is saved or sent."
       }
     },

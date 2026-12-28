@@ -52,7 +52,8 @@ function apart(a: string, b: string, most: number): number {
   }
   return Math.min(row[b.length] ?? 0, most + 1);
 }
-const near = (a: string, b: string): boolean => a === b || (Math.min(a.length, b.length) >= 4 && apart(a, b, 2) <= (Math.max(a.length, b.length) >= 7 ? 2 : 1));
+/** One word, or that word misheard. */
+export const near = (a: string, b: string): boolean => a === b || (Math.min(a.length, b.length) >= 4 && apart(a, b, 2) <= (Math.max(a.length, b.length) >= 7 ? 2 : 1));
 
 /** Exactly the phrase, in one of its spellings, and nothing else. */
 export function isPhrase(text: string, spellings: readonly string[]): boolean {
@@ -88,11 +89,17 @@ export function hasPhrase(text: string, spellings: readonly string[]): boolean {
   });
 }
 
+/** Whether `text` is nothing but words of the phrase: a piece of it, when a pause cut it in two. */
+export function isPiece(text: string, spellings: readonly string[]): boolean {
+  const words = phraseWords(text);
+  return unusual(words).length > 0 && spellings.some((s) => words.every((w) => phraseWords(s).some((o) => near(w, o))));
+}
+
 /** `text` as the window may show it while it is still being heard: from the first word that is the phrase's on, only dots. */
 export function maskPhrase(text: string, spellings: readonly string[]): string {
   const own = spellings.flatMap((s) => unusual(phraseWords(s)));
   const parts = text.split(/(\s+)/);
-  const at = parts.findIndex((part) => phraseWords(part).some((w) => own.some((o) => near(w, o) || (w.length >= 3 && (o.startsWith(w) || w.startsWith(o))))));
+  const at = parts.findIndex((part) => phraseWords(part).some((w) => own.some((o) => near(w, o) || (w.length >= 3 && !COMMON.has(w) && (o.startsWith(w) || w.startsWith(o))))));
   return at < 0 ? text : `${parts.slice(0, at).join("")}•••`;
 }
 
@@ -114,15 +121,30 @@ export const fakeVault: Vault = {
   },
 };
 
+/** The same, and macOS's question about the Keychain is open for as long as `asks` says so. */
+export const fakeVaultThatAsks = (asks: () => boolean): Vault => ({
+  ...fakeVault,
+  decrypt: async (secret) => {
+    while (asks()) await new Promise((done) => setTimeout(done, 100));
+    return fakeVault.decrypt(secret);
+  },
+});
+
 export interface PhraseStore {
   /** When it was set, or `null` for none. Never touches the Keychain. */
   since(): Promise<string | null>;
-  /** The spellings; `null` when there is none, or it can't be read any more. The Mac may ask the owner for the Keychain. */
-  read(): Promise<readonly string[] | null>;
-  /** Rejects when it can't be saved, and then nothing changed. */
-  save(spellings: readonly string[], now: Date): Promise<void>;
-  forget(): Promise<void>;
+  /** Whether one is kept that is known not to be readable. Never touches the Keychain. */
+  broken(): Promise<boolean>;
+  /**
+   * The spellings, or why there are none. The Mac may ask the owner for the Keychain, and this waits for their answer. A no
+   * is remembered until Studio starts again, so it isn't asked at every talk.
+   */
+  read(): Promise<PhraseRead>;
+  /** Rejects when it can't be saved, and then nothing changed. Answers how to put back what was there. */
+  save(spellings: readonly string[], now: Date): Promise<() => Promise<void>>;
 }
+/** `unreadable`: one is kept, but the Keychain said no, its key is gone, or the file is damaged. */
+export type PhraseRead = readonly string[] | "none" | "unreadable";
 
 interface Kept {
   readonly since: string;
@@ -131,41 +153,58 @@ interface Kept {
 
 export function createPhraseStore(dir: () => string, vault: Vault): PhraseStore {
   /** What was read or saved last in this run, so the Keychain is asked once. */
-  let known: readonly string[] | undefined;
+  let known: readonly string[] | "unreadable" | undefined;
+  let asking: Promise<PhraseRead> | undefined;
   const file = (): string => join(dir(), PHRASE_FILENAME);
-  const kept = async (): Promise<Kept | null> => {
+  /** The file as it is: `null` for no file, `undefined` for one that can't be read. */
+  const raw = async (): Promise<string | null | undefined> => readFile(file(), "utf8").catch((err: NodeJS.ErrnoException) => (err.code === "ENOENT" ? null : undefined));
+  const kept = async (): Promise<Kept | "none" | "unreadable"> => {
+    const text = await raw();
+    if (text === null) return "none";
     try {
-      const { since, secret } = JSON.parse(await readFile(file(), "utf8")) as Partial<Kept>;
-      return typeof since === "string" && !Number.isNaN(Date.parse(since)) && typeof secret === "string" ? { since, secret } : null;
+      const { since, secret } = JSON.parse(text ?? "") as Partial<Kept>;
+      return typeof since === "string" && !Number.isNaN(Date.parse(since)) && typeof secret === "string" ? { since, secret } : "unreadable";
     } catch {
-      return null;
+      return "unreadable";
+    }
+  };
+  const open = async (): Promise<PhraseRead> => {
+    const found = await kept();
+    if (typeof found === "string") return found;
+    try {
+      const spellings: unknown = JSON.parse(await vault.decrypt(Buffer.from(found.secret, "base64")));
+      const good = Array.isArray(spellings) && spellings.length > 0 && spellings.length <= MAX_SPELLINGS && spellings.every((s) => typeof s === "string" && phraseWeakness(s) === null);
+      return good ? (spellings as string[]) : "unreadable";
+    } catch {
+      return "unreadable";
     }
   };
   return {
-    since: async () => (await kept())?.since ?? null,
-    async read() {
-      if (known !== undefined) return known;
+    async since() {
       const found = await kept();
-      if (found === null) return null;
-      try {
-        const spellings: unknown = JSON.parse(await vault.decrypt(Buffer.from(found.secret, "base64")));
-        const good = Array.isArray(spellings) && spellings.length > 0 && spellings.length <= MAX_SPELLINGS && spellings.every((s) => typeof s === "string" && phraseWeakness(s) === null);
-        if (!good) return null;
-        return (known = spellings as string[]);
-      } catch {
-        return null;
-      }
+      return typeof found === "string" ? null : found.since;
     },
+    broken: async () => known === "unreadable" || (await kept()) === "unreadable",
+    read: async () =>
+      known ??
+      (asking ??= open()
+        .then((found) => {
+          // One saved meanwhile is the newer one.
+          if (found !== "none") known ??= found;
+          return known ?? found;
+        })
+        .finally(() => (asking = undefined))),
     async save(spellings, now) {
       if (!(await vault.available())) throw new Error("no_keychain");
       const secret = (await vault.encrypt(JSON.stringify(spellings))).toString("base64");
       await mkdir(dir(), { recursive: true });
+      const [before, knew] = [await raw(), known];
       await writeAtomically(file(), `${JSON.stringify({ since: now.toISOString(), secret } satisfies Kept)}\n`);
       known = [...spellings];
-    },
-    async forget() {
-      await rm(file(), { force: true });
-      known = undefined;
+      return async () => {
+        known = knew;
+        await (typeof before === "string" ? writeAtomically(file(), before) : rm(file(), { force: true }));
+      };
     },
   };
 }

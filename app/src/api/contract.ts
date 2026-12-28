@@ -5435,9 +5435,10 @@ export interface MicrophoneBridge {
 
 /**
  * What pressing Start talk came to: `started`, or why not. A `MicrophoneState` means what it means there; `older` is a Mac
- * without macOS 26 or Apple silicon, `missing` a Studio built without the listening helper.
+ * without macOS 26 or Apple silicon, `missing` a Studio built without the listening helper; `phrase`: approving by voice is on,
+ * and the owner's phrase can't be read, so it couldn't be kept from Wright (D243).
  */
-export type TalkStart = "started" | "older" | "missing" | Exclude<MicrophoneState, "allowed">;
+export type TalkStart = "started" | "older" | "missing" | "phrase" | Exclude<MicrophoneState, "allowed">;
 
 /**
  * Why the microphone closed. `stopped` is the owner's press or the window going away, and isn't told to the window; `locked`, `asleep`, `dark` (the screen turned
@@ -5457,12 +5458,14 @@ export type TalkEvent =
   | TalkVoice
   /** D243: what was said had the owner's approval phrase in it, or something close, so it goes nowhere. */
   | { readonly t: "kept-back" }
+  /** D243: the talk waits to start: macOS asks the owner about the Keychain, where the phrase's key is. */
+  | { readonly t: "keychain" }
   | TalkCard
   | { readonly t: "ended"; readonly why: TalkEnd };
 
 /**
  * D243: a card being approved by voice. It never holds what the owner said. `until` is a time as `Date.now()` gives it.
- * `over`: `sent`, `approved` (or `unsent`: approved, and Gmail didn't confirm it), or why the card still waits. `text` is the
+ * `over`: `sent`, `approved` (or `unsent`: approved, and Gmail didn't confirm it), `unclear` (the kernel stopped answering), or why the card still waits. `text` is the
  * sentence that says why it needs a press.
  */
 export type TalkCard = { readonly t: "card" } & (
@@ -5474,7 +5477,7 @@ export type TalkCard = { readonly t: "card" } & (
   | {
       readonly s: "over";
       readonly id: number | null;
-      readonly how: "approved" | "sent" | "unsent" | "kept" | "no" | "quiet" | "wrong" | "press" | "pressed" | "changed" | "noise" | "voice" | "failed" | "off" | "none" | "hold" | "end-talk" | "ended";
+      readonly how: "approved" | "sent" | "unsent" | "unclear" | "kept" | "no" | "quiet" | "wrong" | "press" | "pressed" | "changed" | "noise" | "voice" | "failed" | "off" | "none" | "hold" | "end-talk" | "ended";
       readonly text?: string;
     }
 );
@@ -5491,6 +5494,8 @@ export interface VoiceApprovalState {
   readonly on: boolean | null;
   /** When the phrase was set, or `null` for none. */
   readonly since: IsoTime | null;
+  /** Studio has no phrase it can read although one is needed: the Keychain said no, or the file is damaged or gone. */
+  readonly unreadable: boolean;
 }
 
 /** How often the owner says a phrase before it is kept. */
@@ -5502,7 +5507,7 @@ export interface PhraseTry {
   readonly same: boolean;
 }
 /** How listening for a phrase ended. `works`: it can be saved. */
-export type PhraseHeard = "works" | "differs" | "heard" | "quiet" | "talking" | "stopped" | Exclude<TalkStart, "started"> | TalkEnd;
+export type PhraseHeard = "works" | "differs" | "heard" | "quiet" | "talking" | "stopped" | Exclude<TalkStart, "started" | "phrase"> | TalkEnd;
 
 export interface VoiceApprovalBridge {
   get(): Promise<VoiceApprovalState>;

@@ -170,8 +170,8 @@ export interface Talk {
 
 /** What stands between the helper and the window (D243, `voice-approval.ts`). */
 export interface TalkGate {
-  /** Before the microphone opens: for a new talk, or one that was on hold. */
-  begin(fresh: boolean): Promise<void>;
+  /** Before the microphone opens: for a new talk, or one that was on hold. Answers why it may not open, or `null`. */
+  begin(fresh: boolean): Promise<TalkStart | null>;
   /** What the window is told of `event`, or `null` for nothing. */
   hears(event: TalkEvent): TalkEvent | null;
   /** How Studio's own lines are getting on. */
@@ -181,7 +181,7 @@ export interface TalkGate {
   /** The window's voice waits. */
   busy(): boolean;
 }
-const OPEN: TalkGate = { begin: async () => undefined, hears: (event) => event, voiced: () => undefined, end: () => undefined, busy: () => false };
+const OPEN: TalkGate = { begin: async () => null, hears: (event) => event, voiced: () => undefined, end: () => undefined, busy: () => false };
 
 /** What puts a talk on hold instead of ending it (D221). */
 const HOLDS: ReadonlySet<string> = new Set(["locked", "asleep", "dark"] satisfies TalkEnd[]);
@@ -200,9 +200,12 @@ export function createTalk(parts: { readonly ears: Ears; readonly microphone: ()
   let used = 0;
   let longest: number | null = null;
   let held = false;
+  /** Starts that haven't opened the microphone yet, and what lets them go when a stop comes first. */
+  const starting = new Set<() => void>();
 
   const stop = (why: TalkEnd | "hold"): void => {
     stops += 1;
+    for (const release of starting) release();
     const ending = now;
     now = undefined;
     // Sleep and a lock come together, so the second finds a talk that is on hold already.
@@ -218,7 +221,7 @@ export function createTalk(parts: { readonly ears: Ears; readonly microphone: ()
   return {
     stop,
     hold: () => stop("hold"),
-    on: () => now !== undefined,
+    on: () => now !== undefined || starting.size > 0,
     speak(part) {
       const checked = parseSpeak(part);
       if (checked === null || now === undefined || gate.busy()) return;
@@ -242,15 +245,31 @@ export function createTalk(parts: { readonly ears: Ears; readonly microphone: ()
       const problem = parts.ears.problem();
       if (problem !== null) return problem;
       const before = stops;
-      const allowed = await parts.microphone();
-      if (allowed !== "allowed") return allowed;
-      // A talk that goes on keeps the limit it began with.
-      const limit = held ? longest : await parts.longest();
-      await gate.begin(!held);
+      let release = (): void => undefined;
+      const stopped = new Promise<null>((done) => (release = () => done(null)));
+      starting.add(release);
+      let limit: number | null;
+      let refusal: TalkStart | null;
+      try {
+        const allowed = await parts.microphone();
+        if (allowed !== "allowed") return allowed;
+        // A talk that goes on keeps the limit it began with.
+        limit = held ? longest : await parts.longest();
+        // It may wait for macOS, which asks the owner something. A stop doesn't wait with it.
+        refusal = before !== stops ? null : await Promise.race([gate.begin(!held), stopped]);
+      } finally {
+        starting.delete(release);
+      }
       if (now !== undefined) return "started";
       // Ended before it began: by the owner, whose window no longer waits for this, or by a lock, which must not read as a talk.
       if (before !== stops) return "unknown";
-      if (!held) [used, longest] = [0, limit];
+      if (refusal !== null) return refusal;
+      if (!held) {
+        [used, longest] = [0, limit];
+        // A new helper, and it may be a new window that counts from one again.
+        [top, shift] = [0, 0];
+        whose.clear();
+      }
       held = false;
       const opened = performance.now();
       const left = limit === null ? null : Math.max(0, limit - used);

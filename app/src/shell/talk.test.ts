@@ -977,6 +977,33 @@ describe("a card in a talk (D243)", () => {
     expect(other.cards).toEqual([]);
   });
 
+  it("an answer cut off by a thank you or by the phrase still has its cards read, and words for Wright go first", async () => {
+    const cut = async () => {
+      const t = await answered();
+      const n = t.spoken.find((s) => s.t === "say")?.n ?? 0;
+      await t.hear({ t: "voice", s: "on", n, i: 0 });
+      await t.hear({ t: "voice", s: "cut", n });
+      expect(t.cards).toEqual([]);
+      return t;
+    };
+    const thanks = await cut();
+    await thanks.say("Okay, thank you.");
+    expect(thanks.cards).toEqual([{ message: 1 }]);
+    const phrase = await cut();
+    await phrase.hear({ t: "kept-back" });
+    expect(phrase.cards).toEqual([{ message: 1 }]);
+    const words = await cut();
+    await words.say("And what else is waiting?");
+    expect(words.cards).toEqual([]);
+  });
+
+  it("a phrase that is tried while a talk ends leaves the microphone said to be on", async () => {
+    const t = await talking();
+    t.talk.trying(true);
+    t.talk.stop();
+    expect(t.talk.snapshot()).toMatchObject({ phase: "off", trying: true });
+  });
+
   it("opens the card, sends nothing and never rests while it is on, and goes on after it", async () => {
     const t = await answered();
     await t.hear(reading);

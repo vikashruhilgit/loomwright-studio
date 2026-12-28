@@ -90,6 +90,8 @@ export interface TalkState {
   readonly waiting: string;
   /** Sending failed, and Studio is trying again. */
   readonly retrying: boolean;
+  /** The talk waits to start: macOS asks the owner about the Keychain (D243). */
+  readonly keychain: boolean;
   /** Settings has the microphone open, to try an approval phrase (D243). */
   readonly trying: boolean;
   /** The card that is read to the owner, or waits for their phrase. */
@@ -103,7 +105,7 @@ export interface TalkState {
   readonly asking: boolean;
 }
 
-const OFF: TalkState = Object.freeze({ phase: "off", held: null, holdsAt: null, lastMinute: false, level: 0, live: "", thinking: false, working: null, answer: null, waiting: "", retrying: false, trying: false, card: null, last: null, problem: null, failure: null, asking: false });
+const OFF: TalkState = Object.freeze({ phase: "off", held: null, holdsAt: null, lastMinute: false, level: 0, live: "", thinking: false, working: null, answer: null, waiting: "", retrying: false, keychain: false, trying: false, card: null, last: null, problem: null, failure: null, asking: false });
 
 export interface TalkParts {
   readonly api: StudioBridge;
@@ -231,7 +233,7 @@ export class Talk {
     this.#heldAt = Date.now();
     clearInterval(this.#holding);
     this.#holding = setInterval(() => this.#heldTooLong(), HELD_LOOK_MS);
-    this.#change({ phase: "hold", held: why, holdsAt: null, lastMinute: false, level: 0, live: "", thinking: false, card: null });
+    this.#change({ phase: "hold", held: why, holdsAt: null, lastMinute: false, level: 0, live: "", thinking: false, keychain: false, card: null });
   }
 
   /** Ends a talk that has been on hold for its longest, and says whether it did. */
@@ -320,7 +322,7 @@ export class Talk {
     this.#again = this.#readBack = false;
     this.#around = this.#spokeAt = undefined;
     clearTimeout(this.#quiet);
-    this.#set({ ...OFF, problem });
+    this.#set({ ...OFF, trying: this.#state.trying, problem });
     if (unsent !== "") this.#parts.keep(unsent);
   }
 
@@ -409,8 +411,11 @@ export class Talk {
     // A line that was on its way when the microphone closed is nothing.
     if (this.#state.phase === "off" || this.#state.phase === "hold") return;
     switch (event.t) {
+      case "keychain":
+        if (this.#state.phase === "starting") this.#change({ keychain: true });
+        return;
       case "ready":
-        this.#change({ phase: "on" });
+        this.#change({ phase: "on", keychain: false });
         if (this.#carriesOn) this.#goOn();
         this.#next();
         break;
@@ -434,6 +439,7 @@ export class Talk {
       case "noise":
         this.#stoppedThisTurn = false;
         this.#change({ live: "", thinking: false });
+        this.#readCards(true);
         return;
       case "about":
         this.#about = event;
@@ -486,7 +492,7 @@ export class Talk {
         this.#end(event.why === "stopped" ? null : event.why);
         return;
     }
-    this.#readCards();
+    this.#readCards(event.t === "turn" || event.t === "kept-back");
     this.#waitQuiet();
   }
 
@@ -538,12 +544,15 @@ export class Talk {
     this.#next();
   }
 
-  /** The answer is over: the cards it made are read out. Nobody is talking, and nothing waits to be sent. */
-  #readCards(): void {
+  /**
+   * The answer is over: the cards it made are read out. Nobody is talking, and nothing waits to be sent. `settled`: what the owner
+   * said is over too, so an answer that they cut off with a thank you, or with their phrase, counts as well.
+   */
+  #readCards(settled = false): void {
     const { answer, working, waiting, live, last, phase, card } = this.#state;
     const id = this.#continues;
     if (phase !== "on" || card !== null || working !== null || waiting !== "" || live !== "" || id === undefined || this.#cardsOf === id) return;
-    if (last?.kind !== "answer" || this.#again || (answer?.over !== "done" && answer?.over !== "failed")) return;
+    if ((last?.kind !== "answer" && last?.kind !== "kept-back") || this.#again || answer === null || answer.over === null || (answer.over === "cut" && !settled)) return;
     this.#cardsOf = id;
     void this.#parts.api.talk?.cards({ message: id }).catch(() => undefined);
   }

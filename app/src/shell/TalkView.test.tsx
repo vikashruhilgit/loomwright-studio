@@ -288,13 +288,27 @@ describe("a card in a talk (D243)", () => {
     await t.hear({ t: "card", s: "again", id: 7, why: "yes" });
     expect(strip()?.textContent).toContain("“Yes” isn't enough");
     await t.hear({ t: "card", s: "stopping", id: 7, until: Date.now() + 5_000 });
-    expect(strip()?.textContent).toContain("Say “stop” to keep it back");
+    expect(strip()?.textContent).toContain("Say anything to keep it back");
     await t.press("Cancel");
     expect(t.seen.filter((s) => s === "stop card")).toHaveLength(2);
     await t.hear({ t: "card", s: "sending", id: 7 });
     expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
     await t.hear(over("sent"));
     expect(strip()?.textContent).toContain("You approved it by voice.");
+  });
+
+  it("while macOS asks about the Keychain it says why the talk doesn't start, and End talk works", async () => {
+    const t = await show();
+    await t.press("Start talk");
+    await t.hear({ t: "keychain" });
+    expect(strip()?.textContent).toMatch(/is asking.*Microphone off.*Keychain/);
+    expect(screen.getByTestId("talk-mic").textContent).toBe("Waiting for your answer: microphone off");
+    await t.press("End talk");
+    expect([strip(), t.seen.at(-1)]).toEqual([null, "close"]);
+    await t.press("Start talk");
+    await t.hear({ t: "keychain" });
+    await t.hear({ t: "ready" });
+    expect(screen.getByTestId("talk-mic").textContent).toBe("Talking: microphone on");
   });
 
   it("says how it ended, and that the phrase alone was dropped", async () => {

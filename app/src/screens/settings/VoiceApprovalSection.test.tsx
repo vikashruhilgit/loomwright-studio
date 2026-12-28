@@ -7,9 +7,9 @@ import { fakeBridge } from "../../store/fake-bridge";
 import { VoiceApprovalSection } from "./VoiceApprovalSection";
 
 afterEach(cleanup);
-const SET: VoiceApprovalState = { on: false, since: "2026-12-28T10:00:00.000Z" };
+const SET: VoiceApprovalState = { on: false, since: "2026-12-28T10:00:00.000Z", unreadable: false };
 
-async function show(first: VoiceApprovalState = { on: false, since: null }) {
+async function show(first: VoiceApprovalState = { on: false, since: null, unreadable: false }) {
   let state = first;
   let tell: (t: PhraseTry) => void = () => undefined;
   let end: (how: PhraseHeard) => void = () => undefined;
@@ -19,7 +19,7 @@ async function show(first: VoiceApprovalState = { on: false, since: null }) {
     weakness: vi.fn(async (): Promise<PhraseWeakness | null> => null),
     listen: vi.fn((_text: string | null) => new Promise<PhraseHeard>((done) => void (end = done))),
     cancel: vi.fn(async () => undefined),
-    save: vi.fn(async () => (state = { on: true, since: "2026-12-28T10:00:00.000Z" })),
+    save: vi.fn(async () => (state = { on: true, since: "2026-12-28T10:00:00.000Z", unreadable: false })),
     onTry: (l: (t: PhraseTry) => void) => ((tell = l), () => undefined),
   };
   const api: StudioBridge = { ...fakeBridge().bridge, voiceApproval: bridge };
@@ -55,6 +55,16 @@ it("the switch asks for a phrase first, tries it three times, and only then turn
   // Nothing of it is left to read.
   expect(document.body.innerHTML).not.toMatch(/kettle|cattle/);
   expect(document.body.textContent).toContain("Set on 28 December. It's hidden, and only this Mac has it.");
+});
+
+it("says when the phrase can't be read, what that stops, and lets the owner pick another or turn it off", async () => {
+  const t = await show({ on: true, since: null, unreadable: true });
+  expect(document.body.textContent).toContain("Studio can't read it, so don't say it. Until you pick a new one or turn this off, no talk starts.");
+  fireEvent.click(t.toggle);
+  await waitFor(() => expect(t.bridge.set).toHaveBeenCalledWith(false));
+  await waitFor(() => expect(document.body.textContent).not.toContain("no talk starts"));
+  press("Pick a new phrase");
+  expect(screen.getByRole("textbox", { name: "Your approval phrase" })).toBeTruthy();
 });
 
 it("a weak phrase is refused with a reason, and never listened for", async () => {
@@ -118,7 +128,7 @@ it("leaving the page closes the microphone", async () => {
 });
 
 it("a kernel that doesn't answer leaves the switch unusable, and says why", async () => {
-  const t = await show({ on: null, since: null });
+  const t = await show({ on: null, since: null, unreadable: false });
   expect((t.toggle as HTMLButtonElement).disabled).toBe(true);
   expect(document.body.textContent).toContain("Studio can't tell if this is on");
 });

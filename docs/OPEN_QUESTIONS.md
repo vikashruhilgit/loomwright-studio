@@ -581,11 +581,11 @@ Checked with stand-ins for the microphone, macOS and the model. To check then:
 Checked with stand-ins for the microphone, the voice, the Keychain and Gmail. To check then:
 
 - [ ] The Mac writes the owner's phrase the same way in a talk as in the three tries. If not, picking another phrase helps.
-- [ ] 10 seconds are enough, and "Got it. Five seconds." leaves time to say "stop".
+- [ ] 10 seconds are enough, and "Got it. Five seconds." leaves time to say "stop". A fresh reviewer ran the real listening part on computer voices in memory: 16 of 16 objections stopped the email. A real voice and room weren't tried.
 - [ ] An address read out sign by sign can be followed.
 - [ ] Studio's own voice is never taken for the owner, on the Mac's speakers.
 - [ ] An email takes the phrase twice, because Gmail asks too. Its real question must be one that can be read out.
-- [ ] macOS may ask once for the Keychain after an update of Studio, as it is not signed by Apple. Without a yes, approving by voice does nothing.
+- [ ] macOS may ask once for the Keychain after an update of Studio, as it is not signed by Apple. Without a yes no talk starts while approving by voice is on. Check that the talk says so, and that End talk works while macOS asks.
 
 ### D225: the setup review's read (NEEDS VERIFICATION once a Loomwright with `review` is installed)
 

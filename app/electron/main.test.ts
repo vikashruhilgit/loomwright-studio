@@ -75,6 +75,7 @@ vi.mock("./kernel-connection", () => ({
   createKernelConnection: () => ({
     connection: async () => kernel.where.current,
     request: async () => kernel.answer.current,
+    voiceApproval: async () => ({ ok: true, status: 200, body: { on: false } }),
     openFeed: (after: number, onFrame: (f: unknown) => void) =>
       new Promise((done) => {
         const feed = {

@@ -26,6 +26,7 @@ let dir = "";
 let on = false;
 let press = false;
 let approved = false;
+let lost = false;
 let wrong = 0;
 let calls: string[] = [];
 let asks: string[] = [];
@@ -33,11 +34,12 @@ let asks: string[] = [];
 test.describe.configure({ timeout: 120_000 });
 test.beforeEach(async () => {
   dir = mkdtempSync(join(tmpdir(), "studio-app-prefs-"));
+  lost = false;
   [on, press, approved, wrong, calls, asks] = [false, false, false, 0, [], []];
   const step = (name: string, body: (heard: unknown) => unknown): FixtureRoute => (req) => {
     const heard = (req.body as { heard?: string } | undefined)?.heard;
     calls.push(heard === undefined ? name : `${name} ${heard}`);
-    return { status: 200, body: body(heard) };
+    return lost && name === "finish" ? { status: 500, body: { error: "internal" } } : { status: 200, body: body(heard) };
   };
   const card = () => emailApproval(412, { email: EMAIL }, approved ? { status: "approved", decision: "once", decided_by: "owner", decided_at: new Date().toISOString(), by_voice: true, email_send: { outcome: "sent", text: "Sent.", at: new Date().toISOString() } } : {});
   const routes = {
@@ -52,7 +54,7 @@ test.beforeEach(async () => {
     "POST /voice-approval/:id/heard": step("heard", (heard) => (heard === "matched" ? { next: "stopping", stop_ms: 5_000 } : { next: heard === "none" || (wrong += 1) > 1 ? "waiting" : "again" })),
     "POST /voice-approval/:id/finish": step("finish", () => ((approved = true), kernel?.appendEvent({ type: "event", id: 90_001, at: new Date().toISOString(), kind: "approval_decided", session_id: null, task_id: null, payload: { approval_id: 412 } }), {})),
     "POST /voice-approval/:id/stop": step("stop", () => ({ stopped: true })),
-    "GET /voice-approval/:id/result": () => ({ status: 200, body: { email: true, outcome: "sent", next: null } }),
+    "GET /voice-approval/:id/result": () => lost ? { status: 500, body: { error: "internal" } } : ({ status: 200, body: { email: true, outcome: "sent", next: null } }),
   };
   kernel = await startFixtureKernel({ routes: routes as unknown as NonNullable<FixtureKernelOptions["routes"]> });
   writeFileSync(join(dir, "microphone-fake.json"), JSON.stringify({ status: "granted" }));
@@ -180,6 +182,65 @@ test("a phrase is picked in Settings, a card is read out, and the phrase sends i
   expect(calls).toEqual(["read", "listen", "heard not_matched", "listen", "heard matched", "finish"]);
   // Nothing the owner said to a card went to Wright, and the log of the window holds no phrase.
   expect(asks).toEqual([]);
+});
+
+test("while the phrase can't be read no talk starts, and the owner sees why and what to do", async ({}, info) => {
+  let page = await open();
+  await pick(page);
+  const again = async (): Promise<void> => {
+    await app?.close();
+    page = await open();
+  };
+  // macOS asks about the Keychain: the microphone stays off, and End talk doesn't wait for the answer.
+  writeFileSync(join(dir, "keychain-asks"), "");
+  await again();
+  const opened = mic().filter((c) => c === "open").length;
+  await button(page, "Start talk").click();
+  await expect(strip(page)).toContainText("is asking");
+  await expect(page.getByTestId("talk-mic")).toHaveText("Waiting for your answer: microphone off");
+  await shots(page, info.outputDir, "keychain");
+  await button(page, "End talk").click();
+  await expect(strip(page)).toHaveCount(0);
+  await button(page, "Start talk").click();
+  await expect(strip(page)).toContainText("is asking");
+  expect(mic().filter((c) => c === "open")).toHaveLength(opened);
+  rmSync(join(dir, "keychain-asks"));
+  await expect(strip(page)).toContainText("Listening");
+  await button(page, "End talk").click();
+
+  // Its file is damaged.
+
+  writeFileSync(join(dir, "approval-phrase.json"), "{");
+  await again();
+  const before = mic().filter((c) => c === "open").length;
+  await button(page, "Start talk").click();
+  const panel = page.getByTestId("talk-problem");
+  await expect(panel).toContainText("Don't say your approval phrase now");
+  await shots(page, info.outputDir, "unreadable");
+  expect(mic().filter((c) => c === "open")).toHaveLength(before);
+  await button(page, "Open Settings, Talk").click();
+  const section = page.getByTestId("settings-voice-approval");
+  await expect(section).toContainText("Studio can't read it, so don't say it.");
+  await section.scrollIntoViewIfNeeded();
+  await shots(page, info.outputDir, "settings-unreadable");
+  // Turned off, a talk starts again.
+  await section.getByRole("switch").click();
+  await expect(section.getByRole("switch")).toHaveAttribute("aria-checked", "false");
+  await button(page, "Start talk").click();
+  await expect(strip(page)).toContainText("Listening");
+});
+
+test("a kernel that stops answering after the phrase: Studio never says that nothing was done", async ({}, info) => {
+  lost = true;
+  const page = await open();
+  await pick(page);
+  await button(page, "Start talk").click();
+  await expect(strip(page)).toContainText("Listening");
+  await listening(page);
+  hears({ t: "turn", text: PHRASE });
+  await expect(strip(page)).toContainText("Studio can't tell", { timeout: 40_000 });
+  await shots(page, info.outputDir, "unclear");
+  expect(said().at(-1)?.text).toBe("I can't tell if it was approved. Look at the card.");
 });
 
 test("stop, Esc, a wrong phrase and silence each leave the card waiting", async ({}, info) => {

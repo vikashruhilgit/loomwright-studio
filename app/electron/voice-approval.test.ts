@@ -4,7 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ApiResult, TalkCard, TalkEvent } from "../src/api/contract";
 import { createTalk } from "./talk";
 import type { Ears } from "./talk";
-import { HUSH_MS, SENT_MS, createVoiceApproval, linesOf } from "./voice-approval";
+import type { PhraseRead } from "./approval-phrase";
+import { AFTER_MS, HUSH_MS, KEYCHAIN_MS, KEYCHAIN_SAY_MS, SENT_MS, STILL_MS, createVoiceApproval, linesOf } from "./voice-approval";
 
 const PHRASE = "purple kettle dancing";
 const LISTEN_MS = 10_000;
@@ -15,7 +16,7 @@ afterEach(() => void vi.useRealTimers());
 type Card = { voice: boolean; reason?: string; message?: string; read?: string[]; email?: boolean };
 
 /** The real talk and the real voice approval over a stand-in helper and kernel. The kernel keeps its own two tries. */
-async function setup(cards: Record<number, Card> = { 7: { voice: true, email: true } }, phrase: string[] | null = [PHRASE]) {
+async function setup(cards: Record<number, Card> = { 7: { voice: true, email: true } }, phrase: PhraseRead | (() => Promise<PhraseRead>) = [PHRASE], on_: boolean | null = true) {
   const told: TalkEvent[] = [];
   const voice: { t: string; n: number; i?: number; text?: string }[] = [];
   const calls: string[] = [];
@@ -29,6 +30,7 @@ async function setup(cards: Record<number, Card> = { 7: { voice: true, email: tr
   };
   const ok = (body: unknown): ApiResult<unknown> => ({ ok: true, status: 200, body });
   const kernel = async (method: string, path: string, body?: Readonly<Record<string, string>>): Promise<ApiResult<unknown>> => {
+    if (path === "/voice-approval") return on_ === null ? { ok: false, status: 500, body: { error: "x" } } : ok({ on: on_ });
     const [, , id, step] = path.split("/");
     calls.push(step === "heard" ? `heard ${body?.heard}` : (step ?? `${method} ${path.replace("/voice-approval/", "")}`));
     const given = answers.get(step ?? "cards");
@@ -40,16 +42,20 @@ async function setup(cards: Record<number, Card> = { 7: { voice: true, email: tr
     if (step === "result") return ok({ email: cards[Number(id)]?.email === true, ...result });
     return ok({});
   };
-  const approval = createVoiceApproval({ kernel, phrase: async () => phrase, say: (l) => talk.say(l), hush: (n) => talk.hush(n), tell: (e) => void told.push(e) });
+  const approval = createVoiceApproval({ kernel, phrase: async () => (typeof phrase === "function" ? phrase() : phrase), say: (l) => talk.say(l), hush: (n) => talk.hush(n), tell: (e) => void told.push(e) });
   const talk = createTalk({ ears, gate: approval, microphone: async () => "allowed", voice: async () => ({ name: "Tessa", wordsPerMinute: 200 }), longest: async () => null, tell: (e) => void told.push(e) });
   const settle = (ms = 0): Promise<unknown> => vi.advanceTimersByTimeAsync(ms);
   const line = async (o: unknown): Promise<unknown> => (on?.line(JSON.stringify(o)), settle());
-  await talk.start();
-  await line({ t: "ready" });
-  told.length = 0;
+  const started = typeof phrase === "function" ? undefined : await talk.start();
+  if (typeof phrase !== "function") {
+    await line({ t: "ready" });
+    told.length = 0;
+  }
   const last = () => voice.filter((v) => v.t === "say").at(-1)?.n ?? -1;
   return {
     talk,
+    started,
+    mic: () => on !== undefined,
     approval,
     told,
     calls,
@@ -84,7 +90,7 @@ describe("one card", () => {
     expect(t.calls.slice(3)).toEqual(["heard matched"]);
     await t.settle(STOP_MS - 1);
     expect(t.calls).not.toContain("finish");
-    await t.settle(200);
+    await t.settle(AFTER_MS + 200);
     expect(t.calls.slice(4)).toEqual(["finish", "result"]);
     expect(t.states()).toEqual(["reading", "listening", "stopping", "sending", "over sent"]);
     // Nothing of it reached the window: not the phrase, and no turn.
@@ -100,14 +106,14 @@ describe("one card", () => {
     await t.said();
     await t.settle(HUSH_MS);
     await t.say(PHRASE);
-    await t.settle(STOP_MS + 200);
+    await t.settle(STOP_MS + AFTER_MS + 200);
     expect(t.lines().slice(-2)).toEqual(["Before it goes out, Gmail asks: Send this?", "To send it, say your approval phrase."]);
     t.set({ outcome: "sent", next: null });
     await t.said();
     await t.settle(HUSH_MS);
     expect(t.calls.filter((c) => c === "finish")).toHaveLength(1);
     await t.say(PHRASE);
-    await t.settle(STOP_MS + 200);
+    await t.settle(STOP_MS + AFTER_MS + 200);
     expect(t.states().at(-1)).toBe("over sent");
   });
 
@@ -195,7 +201,7 @@ describe("what can't answer it", () => {
     void t.approval.cards({ message: 3 });
     await t.settle();
     expect([t.states(), t.calls.at(-1)]).toEqual([["over press"], "stop"]);
-    expect(t.lines()).toEqual(["Your phrase is in its text, so it needs your press."]);
+    expect(t.lines()).toEqual(["Studio can't take a spoken answer for this one, so it needs your press."]);
   });
 });
 
@@ -205,7 +211,9 @@ describe("stopping it", () => {
     ["no", (t) => t.say("No!"), "over kept"],
     ["Esc", (t) => (t.approval.cancel(), t.settle()), "over kept"],
     ["hold on", (t) => t.say("Hold on."), "over hold"],
+    ["a word nobody listed, still being said", (t) => t.line({ t: "live", text: "Um" }), "over kept"],
     ["End talk", (t) => (t.talk.stop("stopped"), t.settle()), "over ended"],
+    ["the talk said to end", (t) => t.line({ t: "turn", text: "End the talk." }), "over end-talk"],
     ["a locked screen", (t) => (t.talk.stop("locked"), t.settle()), "over ended"],
   ] as [string, (t: Awaited<ReturnType<typeof setup>>) => Promise<unknown>, string][])("%s in the 5 seconds", async (_, act, end) => {
     const t = await setup();
@@ -234,7 +242,7 @@ describe("stopping it", () => {
     t.answers.set("finish", () => ({ ok: false, status: 409, body: { error, message: "x" } }));
     await t.listening();
     await t.say(PHRASE);
-    await t.settle(STOP_MS + 200);
+    await t.settle(STOP_MS + AFTER_MS + 200);
     expect(t.states().at(-1)).toBe(end);
   });
 });
@@ -243,7 +251,7 @@ describe("which cards", () => {
   it("none while it is off, without a phrase, or when the owner spoke meanwhile", async () => {
     const off = await setup({ 7: { voice: false, reason: "off" } });
     expect(await off.approval.cards({ all: true })).toBe(false);
-    const none = await setup(undefined, null);
+    const none = await setup(undefined, "none", false);
     expect(await none.approval.cards({ all: true })).toBe(false);
     expect([off.told, none.told, none.calls]).toEqual([[], [], []]);
     const busy = await setup();
@@ -310,9 +318,290 @@ describe("between cards", () => {
     t.set({ outcome: null, next: null });
     await t.listening();
     await t.say(PHRASE);
-    await t.settle(STOP_MS + SENT_MS + 1_000);
+    await t.settle(STOP_MS + AFTER_MS + SENT_MS + 1_000);
     expect([t.states().at(-1), t.approval.busy()]).toEqual(["over approved", false]);
   });
+});
+
+// The Mac writes a word down while it is said, and settles the sentence seconds later.
+describe("the 5 seconds, as the Mac really hears them", () => {
+  const matched = async () => {
+    const t = await setup();
+    await t.listening();
+    await t.say(PHRASE);
+    return t;
+  };
+
+  it.each(["No", "Oh no, stop", "Actually no", "Please don't send it", "Hey, don't", "Um, no", "Hold on a second", "Hang on", "Nah", "Not that one", "Abort", "That's the wrong address", "Five seconds. Stop", "Five seconds. No, don't send it", "and now the weather, stop, it will rain"])("%j stops it, though the sentence is settled too late", async (text) => {
+    const t = await matched();
+    await t.settle(4_800);
+    await t.line({ t: "live", text });
+    await t.settle(4_700);
+    await t.line({ t: "turn", text });
+    await t.settle(5_000);
+    expect([t.states().at(-1), t.calls.includes("finish")]).toEqual(["over kept", false]);
+  });
+
+  it("a no begun in the last moment is written down after it, and still counts", async () => {
+    const t = await matched();
+    await t.settle(STOP_MS + 1_000);
+    await t.line({ t: "live", text: "No" });
+    await t.settle(5_000);
+    expect(t.calls).not.toContain("finish");
+  });
+
+  it.each(["Got it. Five seconds.", "Five seconds", "got it 5 seconds", "Purple kettle dancing", "Five seconds. Purple kettle dancing."])("%j is Studio itself or the phrase again, and stops nothing", async (text) => {
+    const t = await matched();
+    await t.line({ t: "live", text });
+    await t.settle(1_000);
+    await t.line({ t: "turn", text });
+    await t.settle(STOP_MS + AFTER_MS);
+    expect(t.states().at(-1)).toBe("over sent");
+  });
+
+  it("somebody who speaks after Studio's line stops it, though the Mac wrote only that line again", async () => {
+    const t = await matched();
+    await t.settle(1_700);
+    await t.said();
+    await t.settle(1_100);
+    await t.line({ t: "live", text: "Five seconds" });
+    await t.settle(10_000);
+    expect(t.states().at(-1)).toBe("over kept");
+    const echo = await matched();
+    await echo.settle(1_300);
+    await echo.line({ t: "live", text: "Got it" });
+    await echo.settle(400);
+    await echo.said();
+    await echo.settle(1_000);
+    await echo.line({ t: "live", text: "Got it five seconds" });
+    await echo.line({ t: "turn", text: "Got it. Five seconds." });
+    await echo.settle(10_000);
+    expect(echo.states().at(-1)).toBe("over sent");
+  });
+
+  it("the end reaches the kernel before its own time is up, whatever is still being said", async () => {
+    const t = await matched();
+    await t.line({ t: "live", text: "five seconds" });
+    await t.settle(STOP_MS + 4_300);
+    expect(t.calls).toContain("finish");
+  });
+
+  it("a noise that was no word stops nothing", async () => {
+    const t = await matched();
+    await t.line({ t: "live", text: "hm" });
+    await t.line({ t: "noise" });
+    await t.settle(STOP_MS + AFTER_MS + 200);
+    expect(t.states().at(-1)).toBe("over sent");
+  });
+});
+
+describe("the phrase while it is still being said", () => {
+  it("counts once it hasn't changed for a second", async () => {
+    const t = await setup();
+    await t.listening();
+    await t.settle(7_000);
+    await t.line({ t: "live", text: "Purple kettle" });
+    await t.settle(1_500);
+    await t.line({ t: "live", text: "Purple kettle dancing" });
+    await t.settle(STILL_MS - 200);
+    expect(t.calls.at(-1)).toBe("listen");
+    await t.settle(500);
+    expect(t.calls.at(-1)).toBe("heard matched");
+    await t.line({ t: "turn", text: "Purple kettle dancing." });
+    await t.settle(STOP_MS + AFTER_MS + 200);
+    expect(t.states().at(-1)).toBe("over sent");
+  });
+
+  it("doesn't when it goes on, or began before Studio listened", async () => {
+    const t = await setup();
+    await t.listening();
+    await t.line({ t: "live", text: PHRASE });
+    await t.settle(500);
+    await t.say(`${PHRASE} is what I say`);
+    expect(t.calls.at(-1)).toBe("heard not_matched");
+    const early = await setup();
+    void early.approval.cards({ message: 3 });
+    await early.settle();
+    await early.line({ t: "live", text: PHRASE });
+    await early.said();
+    await early.settle(HUSH_MS + STILL_MS + 1_000);
+    expect(early.calls.filter((c) => c.startsWith("heard"))).toEqual([]);
+  });
+});
+
+describe("after the yes is with the kernel", () => {
+  const approved = async (cards?: Record<number, Card>) => {
+    const t = await setup(cards);
+    await t.listening();
+    await t.say(PHRASE);
+    return t;
+  };
+  const none: ApiResult<unknown> = { ok: false, status: 0, connection: { state: "unreachable" } as never };
+
+  it("one lost answer about it changes nothing: it is asked again", async () => {
+    const t = await approved();
+    let asked = 0;
+    const sent: ApiResult<unknown> = { ok: true, status: 200, body: { email: true, outcome: "sent", next: null } };
+    t.answers.set("result", () => ((asked += 1) === 1 ? none : sent));
+    await t.settle(STOP_MS + AFTER_MS + 1_000);
+    expect([t.states().at(-1), t.lines().at(-1)]).toEqual(["over sent", "Sent."]);
+  });
+
+  it("without the kernel's word for it, Studio says that it can't tell, never that nothing was done", async () => {
+    const t = await approved();
+    t.answers.set("finish", () => none);
+    t.answers.set("result", () => none);
+    await t.settle(STOP_MS + AFTER_MS + SENT_MS + 1_000);
+    expect([t.states().at(-1), t.lines().at(-1)]).toEqual(["over unclear", "I can't tell if it was approved. Look at the card."]);
+  });
+
+  it("a yes that never arrived is taken back, and then nothing was done", async () => {
+    const t = await approved();
+    t.answers.set("finish", () => none);
+    t.answers.set("result", () => ({ ok: false, status: 404, body: { error: "no_such_card" } }));
+    await t.settle(STOP_MS + AFTER_MS + 200);
+    expect([t.states().at(-1), t.calls.at(-1)]).toEqual(["over failed", "stop"]);
+  });
+
+  it("a slow send and a run that is woken are said, too", async () => {
+    const slow = await approved();
+    slow.set({ outcome: null, next: null });
+    await slow.settle(STOP_MS + AFTER_MS + SENT_MS + 1_000);
+    expect(slow.lines().at(-1)).toBe("Approved, but it isn't sent yet. Look at the card.");
+    const wake = await approved({ 7: { voice: true } });
+    await wake.settle(STOP_MS + AFTER_MS + 200);
+    expect([wake.states().at(-1), wake.lines().at(-1)]).toEqual(["over approved", "Approved."]);
+  });
+
+  it("what the owner says meanwhile goes to Wright, but not their phrase", async () => {
+    const t = await approved();
+    t.set({ outcome: null, next: null });
+    await t.settle(STOP_MS + AFTER_MS + 1_000);
+    await t.line({ t: "turn", text: "And what's next?" });
+    expect(t.told.filter((e) => e.t === "turn")).toEqual([{ t: "turn", text: "And what's next?" }]);
+    await t.settle(1_000);
+    expect([t.states().at(-1), t.approval.busy()]).toEqual(["over approved", false]);
+  });
+
+  it("End talk while the kernel hangs: the next talk is its own", async () => {
+    const t = await setup();
+    let answer: ((a: ApiResult<unknown>) => void) | undefined;
+    t.answers.set("listen", () => new Promise<ApiResult<unknown>>((done) => (answer = done)) as unknown as ApiResult<unknown>);
+    await t.listening();
+    t.talk.stop("stopped");
+    expect([t.states().at(-1), t.approval.busy()]).toEqual(["over ended", false]);
+    await t.talk.start();
+    const [states, lines] = [t.states().length, t.lines().length];
+    await t.line({ t: "turn", text: "Hello again" });
+    answer?.({ ok: true, status: 200, body: { listen_ms: LISTEN_MS } });
+    await t.settle(1_000);
+    expect([t.told.at(-1), t.states().length, t.lines().length]).toEqual([{ t: "turn", text: "Hello again" }, states, lines]);
+  });
+});
+
+describe("a phrase that can't be read", () => {
+  it.each([
+    ["unreadable", true, "phrase"],
+    ["unreadable", null, "phrase"],
+    ["none", true, "phrase"],
+    ["none", null, "started"],
+    ["none", false, "started"],
+    ["unreadable", false, "started"],
+    [[PHRASE], null, "started"],
+  ] as [PhraseRead, boolean | null, string][])("%j, with the switch %j: %s", async (phrase, on, start) => {
+    const t = await setup(undefined, phrase, on);
+    expect([t.started, t.mic()]).toEqual([start, start === "started"]);
+  });
+
+  it("nor carries a talk on that was on hold", async () => {
+    let phrase: PhraseRead = [PHRASE];
+    const t = await setup(undefined, async () => phrase);
+    expect(await t.talk.start()).toBe("started");
+    t.talk.hold();
+    phrase = "unreadable";
+    expect([await t.talk.start(), t.mic()]).toEqual(["phrase", false]);
+  });
+
+  it("while macOS asks about the Keychain the window is told, nothing is heard, and a stop doesn't wait", async () => {
+    let answer: ((p: PhraseRead) => void) | undefined;
+    const t = await setup(undefined, () => new Promise((done) => (answer = done)));
+    const first = t.talk.start();
+    await t.settle(KEYCHAIN_SAY_MS - 100);
+    expect(t.told).toEqual([]);
+    await t.settle(200);
+    expect([t.told, t.mic(), t.talk.on()]).toEqual([[{ t: "keychain" }], false, true]);
+    t.talk.stop("stopped");
+    expect([await first, t.mic(), t.talk.on()]).toEqual(["unknown", false, false]);
+    // The next Start waits for the same question, and its answer opens the microphone once.
+    const second = t.talk.start();
+    await t.settle();
+    answer?.([PHRASE]);
+    expect([await second, t.mic()]).toEqual(["started", true]);
+    await t.line({ t: "turn", text: PHRASE });
+    expect(t.told.at(-1)).toEqual({ t: "kept-back" });
+  });
+
+  it("a question that nobody answers ends the wait", async () => {
+    const t = await setup(undefined, () => new Promise(() => undefined));
+    const start = t.talk.start();
+    await t.settle(KEYCHAIN_MS);
+    expect([await start, t.mic()]).toEqual(["phrase", false]);
+  });
+});
+
+describe("a phrase cut in two", () => {
+  it.each([[["Purple kettle.", "Dancing."]], [["Purple.", "Kettle dancing."]], [["Purple", "kettle", "dancing"]]])("%j goes nowhere", async (turns) => {
+    const t = await setup();
+    for (const text of turns) await t.line({ t: "turn", text });
+    expect(t.told).toEqual(turns.map(() => ({ t: "kept-back" })));
+  });
+
+  it("nor the end of one that began in other words, and what follows is heard again", async () => {
+    const t = await setup();
+    for (const text of ["I said purple", "and kettle dancing", "What waits for me?"]) await t.line({ t: "turn", text });
+    expect(t.told.map((e) => e.t)).toEqual(["turn", "kept-back", "turn"]);
+  });
+
+  it("a phrase picked during the talk counts from then on", async () => {
+    const t = await setup();
+    t.approval.use(["silver otters juggling"]);
+    await t.line({ t: "turn", text: "Silver otters juggling" });
+    expect(t.told).toEqual([{ t: "kept-back" }]);
+  });
+});
+
+it("a window that opened again counts from one, and is told about its own answers", async () => {
+  const t = await setup();
+  await t.listening();
+  await t.say("No.");
+  t.talk.stop("stopped");
+  await t.talk.start();
+  await t.line({ t: "ready" });
+  t.told.length = 0;
+  t.talk.speak({ t: "say", n: 1, i: 0, text: "Hello." });
+  await t.settle();
+  expect(t.voice.at(-1)).toMatchObject({ n: 1 });
+  await t.line({ t: "voice", s: "done", n: 1 });
+  expect(t.told).toEqual([{ t: "voice", s: "done", n: 1 }]);
+});
+
+it("Studio's own second question, coming back, uses up no try", async () => {
+  const t = await setup();
+  await t.listening();
+  await t.say("Orange curtains");
+  await t.said();
+  await t.settle(HUSH_MS);
+  await t.say("That wasn't your phrase. One more try.");
+  expect(t.calls.at(-1)).toBe("listen");
+});
+
+it("a cough while the cards are fetched doesn't lose them", async () => {
+  const t = await setup();
+  void t.approval.cards({ message: 3 });
+  await t.line({ t: "live", text: "hm" });
+  await t.line({ t: "noise" });
+  await t.settle(200);
+  expect(t.calls).toContain("read");
 });
 
 it("a text keeps every word when it is cut into sentences", () => {

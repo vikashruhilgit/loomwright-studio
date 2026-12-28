@@ -60,13 +60,16 @@ describe("where it is kept", () => {
 
   it("only encrypted, and read by the next run", async () => {
     const store = createPhraseStore(() => dir, fakeVault);
-    expect([await store.since(), await store.read()]).toEqual([null, null]);
-    await store.save(KETTLE, NOW);
+    expect([await store.since(), await store.read()]).toEqual([null, "none"]);
+    const undo = await store.save(KETTLE, NOW);
     expect(readFileSync(file(), "utf8")).not.toMatch(/kettle|cattle/i);
     const next = createPhraseStore(() => dir, fakeVault);
     expect([await next.since(), await next.read()]).toEqual([NOW.toISOString(), KETTLE]);
-    await next.forget();
-    expect([await next.since(), await next.read()]).toEqual([null, null]);
+    // A save that can't be finished is taken back: to no file, or to the phrase before it.
+    await (await next.save(["silver otters juggling"], new Date(0)))();
+    expect([await next.since(), await next.read()]).toEqual([NOW.toISOString(), KETTLE]);
+    await undo();
+    expect([await store.since(), await store.read()]).toEqual([null, "none"]);
   });
 
   it("asks the Keychain once, and never to say when it was set", async () => {
@@ -80,15 +83,30 @@ describe("where it is kept", () => {
     expect(decrypt).toHaveBeenCalledTimes(1);
   });
 
-  it("a key that is gone, a changed file or a weak phrase in it is no phrase", async () => {
+  it("a key that is gone, a changed file or a weak phrase in it can't be read, which is not the same as none", async () => {
     await createPhraseStore(() => dir, fakeVault).save(["go ahead"], NOW);
-    expect(await createPhraseStore(() => dir, fakeVault).read()).toBeNull();
+    expect(await createPhraseStore(() => dir, fakeVault).read()).toBe("unreadable");
     await createPhraseStore(() => dir, fakeVault).save(KETTLE, NOW);
-    expect(await createPhraseStore(() => dir, { ...fakeVault, decrypt: async () => Promise.reject(new Error("no key")) }).read()).toBeNull();
+    expect(await createPhraseStore(() => dir, { ...fakeVault, decrypt: async () => Promise.reject(new Error("no key")) }).read()).toBe("unreadable");
     for (const text of ["", "{", "null", '{"since":"x","secret":"x"}', '{"since":"2026-12-28T10:00:00.000Z","secret":"eHh4"}']) {
       writeFileSync(file(), text);
-      expect(await createPhraseStore(() => dir, fakeVault).read()).toBeNull();
+      expect(await createPhraseStore(() => dir, fakeVault).read()).toBe("unreadable");
     }
+  });
+
+  it("asks one question at a time, and doesn't repeat it after a no", async () => {
+    await createPhraseStore(() => dir, fakeVault).save(KETTLE, NOW);
+    let no = (): void => undefined;
+    const decrypt = vi.fn(() => new Promise<string>((_, reject) => (no = () => reject(new Error("refused")))));
+    const store = createPhraseStore(() => dir, { ...fakeVault, decrypt });
+    expect(await store.broken()).toBe(false);
+    const both = [store.read(), store.read()];
+    await vi.waitFor(() => expect(decrypt).toHaveBeenCalled());
+    no();
+    expect(await Promise.all(both)).toEqual(["unreadable", "unreadable"]);
+    expect([await store.read(), await store.broken(), decrypt.mock.calls.length]).toEqual(["unreadable", true, 1]);
+    await store.save(KETTLE, NOW);
+    expect([await store.read(), await store.broken()]).toEqual([KETTLE, false]);
   });
 
   it("without a Keychain nothing is written", async () => {

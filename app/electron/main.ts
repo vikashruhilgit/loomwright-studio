@@ -4,12 +4,13 @@
 // through the preload's `window.api`, and every API call is made here, so the
 // token never enters the renderer, which is the surface that renders
 // untrusted text (invariant 3).
+import { existsSync } from "node:fs";
 import { stat } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { BrowserWindow, Menu, app, clipboard, dialog, ipcMain, powerMonitor, safeStorage, session, shell, systemPreferences } from "electron";
 import type { BrowserWindowConstructorOptions, IpcMainInvokeEvent, OpenDialogOptions, WebContents } from "electron";
 import type { ApiRequest, FeedRelayFrame, KernelLogReveal, PhraseTry, TalkCards, TalkEnd, TalkEvent } from "../src/api/contract";
-import { createPhraseStore, fakeVault } from "./approval-phrase";
+import { createPhraseStore, fakeVaultThatAsks } from "./approval-phrase";
 import type { Vault } from "./approval-phrase";
 import { startAppHeartbeat } from "./app-heartbeat";
 import { setUpBrowser } from "./browser";
@@ -352,7 +353,7 @@ async function main(): Promise<void> {
   const send = (channel: string, value: TalkEvent | PhraseTry): void => {
     if (window !== undefined && !window.webContents.isDestroyed()) window.webContents.send(channel, value);
   };
-  const phrases = createPhraseStore(voiceDir, usesFakeOs(process.env, app.isPackaged) ? fakeVault : keychainVault);
+  const phrases = createPhraseStore(voiceDir, usesFakeOs(process.env, app.isPackaged) ? fakeVaultThatAsks(() => existsSync(join(voiceDir(), "keychain-asks"))) : keychainVault);
   const approval = createVoiceApproval({
     kernel: (method, path, body) => kernel.voiceApproval(method, path, body),
     phrase: () => phrases.read(),
@@ -377,6 +378,7 @@ async function main(): Promise<void> {
     microphone: () => microphone.get(),
     talking: () => talk.on(),
     kernel: (method, body) => kernel.voiceApproval(method, "/voice-approval", body),
+    use: (spellings) => approval.use(spellings),
     tell: (heard) => send(CHANNELS.phraseTry, heard),
   });
   /** Closes the microphone, whoever has it. */

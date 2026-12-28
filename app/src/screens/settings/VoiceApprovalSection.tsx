@@ -54,7 +54,7 @@ export function VoiceApprovalSection({ api, active }: { readonly api: StudioBrid
   const read = useCallback(async (): Promise<void> => {
     if (bridge === undefined) return;
     const mine = (asked.current += 1);
-    const next = await bridge.get().catch(() => ({ on: null, since: null }));
+    const next = await bridge.get().catch(() => ({ on: null, since: null, unreadable: false }));
     if (mine === asked.current) setState(next);
   }, [bridge]);
   // Leaving the page closes the microphone and forgets what was tried.
@@ -78,7 +78,7 @@ export function VoiceApprovalSection({ api, active }: { readonly api: StudioBrid
   };
   const toggle = async (): Promise<void> => {
     if (state?.on === true) return void change(bridge.set(false), "Studio couldn't turn it off. Try again.");
-    if (state?.since == null) return setPanel({ step: "pick", hearing: false });
+    if (state?.since == null || state.unreadable) return setPanel({ step: "pick", hearing: false });
     // A phrase that can't be read any more is picked again.
     if (!(await change(bridge.set(true), "Studio couldn't turn it on. Try again, or pick a new phrase."))) setPanel({ step: "pick", hearing: false });
   };
@@ -146,14 +146,18 @@ export function VoiceApprovalSection({ api, active }: { readonly api: StudioBrid
             </span>
             <Switch checked={on} label={`Approve cards by voice is ${on ? "on" : "off"}`} busy={busy} disabled={busy || state.on === null || panel !== undefined} testId={IDS.voiceApprovalToggle} onToggle={() => void toggle()} />
           </li>
-          {state.since === null || panel !== undefined ? null : (
+          {(state.since === null && !state.unreadable) || panel !== undefined ? null : (
             <li>
               <span className="settings-ttext">
                 <b>Approval phrase</b>
-                <span className="settings-cap">{`Set on ${new Date(state.since).toLocaleDateString("en-GB", { day: "numeric", month: "long" })}. It's hidden, and only this ${WORDS.computer} has it.`}</span>
+                <span className="settings-cap" data-tone={state.unreadable ? "attention" : undefined}>
+                  {state.unreadable || state.since === null
+                    ? `Studio can't read it, so don't say it.${on ? " Until you pick a new one or turn this off, no talk starts." : ""} If you said no to ${WORDS.system}'s question about the Keychain, starting Studio again asks once more.`
+                    : `Set on ${new Date(state.since).toLocaleDateString("en-GB", { day: "numeric", month: "long" })}. It's hidden, and only this ${WORDS.computer} has it.`}
+                </span>
               </span>
               <Button size="row" variant="secondary" disabled={talking} onClick={() => setPanel({ step: "pick", hearing: false })}>
-                Change
+                {state.unreadable ? "Pick a new phrase" : "Change"}
               </Button>
             </li>
           )}
