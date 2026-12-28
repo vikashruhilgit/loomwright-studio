@@ -136,6 +136,16 @@ describe("System health on Windows", () => {
     expect(screen.queryByTestId("failure-info")).toBeNull();
   });
 
+  it("many failed reads in a row leave one record, and a different error leaves a second", async () => {
+    let answer: unknown = { ok: false, status: 0, connection: { state: "unreachable", reason: "timeout" } };
+    await open("windows", () => answer);
+    await settle(5000);
+    expect(kept).toEqual(["Read System health: timeout"]);
+    answer = { ok: false, status: 500, body: { error: "health_failed" } };
+    await settle(5000);
+    expect(kept).toEqual(["Read System health: timeout", "Read System health: health_failed"]);
+  });
+
   it("the list that can't be read says it the same way", async () => {
     await open("windows", () => READING, FRESH, () => ({ ok: false, status: 500, body: { error: "groups_failed" } }));
     expect(screen.getByTestId(IDS.processesProblem).textContent).toBe("The kernel gave no usable answer, so nothing new was read. Studio will try again in a few seconds.");
