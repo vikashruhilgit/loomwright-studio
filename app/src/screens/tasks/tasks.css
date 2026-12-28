@@ -185,9 +185,11 @@
 }
 .tasks-card-kind {
   display: flex;
+  /* In a narrow column the state goes under the kind: its word never breaks, so beside it it left the card. */
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: var(--space-2);
+  gap: var(--space-1) var(--space-2);
   color: var(--ink-tertiary);
   font-size: var(--type-caption-size);
   line-height: var(--type-caption-line);

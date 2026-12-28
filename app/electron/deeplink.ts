@@ -4,18 +4,18 @@
 //
 // The scheme itself is registered by the packaged app's Info.plist
 // (`CFBundleURLTypes`, from `build.protocols` in app/package.json), so
-// LaunchServices routes it to `Loomwright Studio.app`. A deep link is
+// LaunchServices routes it to `Loomwright Studio.app`. On Windows Studio
+// registers it for its user, and the link comes as an argument. A deep link is
 // untrusted input (invariant 3): it is mapped to an app route through a closed
 // list (`parseDeepLink`) and never passed anywhere else. Only
 // `notification/<id>` or `invalid-link` reaches the renderer; the raw URL never
 // does, and a link is navigation only, never an action.
 //
 // Delivery order:
-// - A link that arrives before `app.whenReady()` is held, and delivered on the
-//   turn after ready (`setImmediate`), so `main.ts`'s own code after its
-//   `await app.whenReady()` (which creates the window) has run first: a flush
-//   inside `.then` would find no window, create one through `navigate`, and
-//   `main.ts` would then create a second.
+// - A link that arrives before `start()` is held. `main.ts` calls that once its
+//   window exists. Any earlier, `navigate` would create a window and `main.ts`
+//   a second one (it did until 2026-12-28, when ready was the moment and the
+//   preferences were still being read).
 // - `navigate` sends straight after showing the window, so a window that is
 //   still loading, or that `navigate` itself just created, may drop it. This
 //   module waits for that window's `did-finish-load` and delivers then. Only
@@ -42,10 +42,25 @@ function liveWindow(): BrowserWindow | undefined {
   return BrowserWindow.getAllWindows().find((w) => !w.isDestroyed());
 }
 
+/**
+ * The link Studio was started with on Windows, which puts it among the arguments, or `undefined`. Chromium may add
+ * arguments and change their order, so it is known by its scheme alone; the closed grammar still judges it.
+ */
+export function linkIn(argv: readonly string[]): string | undefined {
+  return argv.findLast((arg) => arg.toLowerCase().startsWith(`${DEEP_LINK_SCHEME}:`));
+}
+
+export interface DeepLinks {
+  /** Takes a link that arrived another way (Windows gives it as an argument). Nothing happens for `undefined`. */
+  readonly open: (url: string | undefined) => void;
+  /** `main.ts`'s own window exists: delivers the link that waited, and every later one at once. */
+  readonly start: () => void;
+}
+
 /** Listens for deep links. Call before `app.whenReady()`: macOS sends the launch link before ready. */
-export function registerDeepLinks(deps: DeepLinkDeps): void {
-  let ready = false;
-  /** The latest link from before ready: the one the user clicked last. */
+export function registerDeepLinks(deps: DeepLinkDeps): DeepLinks {
+  let started = false;
+  /** The latest link from before the start: the one the user clicked last. */
   let held: string | undefined;
 
   const deliver = (route: string): void => {
@@ -64,22 +79,25 @@ export function registerDeepLinks(deps: DeepLinkDeps): void {
     window.webContents.once("did-finish-load", () => deps.navigate(route));
   };
 
-  app.on("open-url", (event, url) => {
-    event.preventDefault();
+  const open = (url: string | undefined): void => {
+    if (url === undefined) return;
     const route = navigateRouteFor(parseDeepLink(url));
-    if (!ready) {
+    if (!started) {
       held = route;
       return;
     }
     deliver(route);
+  };
+  app.on("open-url", (event, url) => {
+    event.preventDefault();
+    open(url);
   });
 
-  const flush = (): void => {
-    ready = true;
+  const start = (): void => {
+    started = true;
     const route = held;
     held = undefined;
     if (route !== undefined) deliver(route);
   };
-  // Never a flush inside `.then`: `main.ts`'s code after its await must run first.
-  void app.whenReady().then(() => setImmediate(flush));
+  return { open, start };
 }

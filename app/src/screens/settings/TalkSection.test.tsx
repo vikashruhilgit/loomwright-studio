@@ -3,7 +3,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { StudioBridge, VoicePatch, VoicePlayed, VoiceSettings } from "../../api/contract";
-import { TalkSection, voiceGroups } from "./TalkSection";
+import { TalkNotYet, TalkSection, voiceGroups } from "./TalkSection";
 
 afterEach(cleanup);
 
@@ -83,6 +83,13 @@ describe("Settings, Talk", () => {
     await screen.findByRole("combobox", { name: "Voice" });
     view.rerender(<TalkSection api={api} active={false} />);
     expect(voice.stop).toHaveBeenCalledTimes(1);
+  });
+
+  it("says in one line that a computer can't talk yet, with no control", () => {
+    render(<TalkNotYet />);
+    expect(screen.getByRole("listitem").textContent).toMatch(/^Not available yet/);
+    expect(screen.queryByRole("button")).toBeNull();
+    expect(screen.queryByRole("combobox")).toBeNull();
   });
 
   it("names a chosen voice that has gone, and says so when there is none at all", async () => {

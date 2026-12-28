@@ -101,6 +101,14 @@ describe("an away pause (D51)", () => {
 });
 
 describe("parseDeepLink", () => {
+  it("takes the scheme in any case, as every scheme is, and nothing else", () => {
+    expect(parseDeepLink("LOOMWRIGHT-STUDIO://notifications/7")).toEqual({ kind: "notification", id: 7 });
+    expect(parseDeepLink("Loomwright-Studio://notifications/7")).toEqual({ kind: "notification", id: 7 });
+    for (const url of ["loomwright-studio://NOTIFICATIONS/7", "LOOMWRIGHT-STUDIO://Notifications/7", "LOOMWRIGHT-STUDIO://notifications/7/", "LOOMWRIGHT-STUDIO://notifications/07", " LOOMWRIGHT-STUDIO://notifications/7", "HTTPS://notifications/7"]) {
+      expect(parseDeepLink(url), url).toEqual({ kind: "invalid" });
+    }
+  });
+
   it("accepts exactly the kernel's notification link", () => {
     expect(DEEP_LINK_PREFIX).toBe("loomwright-studio://notifications/");
     expect(parseDeepLink("loomwright-studio://notifications/7")).toEqual({ kind: "notification", id: 7 });
@@ -127,7 +135,6 @@ describe("parseDeepLink", () => {
     "loomwright-studio://user:pw@notifications/7",
     "loomwright-studio://notifications:80/7",
     "loomwright-studio://Notifications/7",
-    "LOOMWRIGHT-STUDIO://notifications/7",
     "loomwright-studio:notifications/7",
     "loomwright-studio:///notifications/7",
     "https://notifications/7",

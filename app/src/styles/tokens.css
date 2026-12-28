@@ -40,8 +40,8 @@
   --shadow-1: 0 1px 2px #0f0f1a14;
   --shadow-2: 0 4px 16px #0f0f1a1f, 0 0 0 1px #0f0f1a0f;
   --shadow-3: 0 16px 48px #0f0f1a33, 0 0 0 1px #0f0f1a14;
-  --font-sans: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Helvetica Neue', Helvetica, Arial, sans-serif;
-  --font-mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  --font-sans: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI Variable Text', 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif;
+  --font-mono: ui-monospace, 'SF Mono', Menlo, 'Cascadia Mono', Consolas, monospace;
   --type-display-family: var(--font-sans);
   --type-display-size: 26px;
   --type-display-line: 32px;

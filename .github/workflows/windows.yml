@@ -1,6 +1,6 @@
 name: Windows
 
-# What Windows needs from Studio: the app builds and passes its unit tests there, and a kernel running in Linux on the
+# What Windows needs from Studio: the app builds, passes its unit tests and shows its window there, and a kernel running in Linux on the
 # same computer (WSL2) answers the Windows side. Only for changes that can break it, and not a required check.
 on:
   pull_request:
@@ -9,6 +9,9 @@ on:
       - app/**
       - "!app/listener/**"
       - "!app/e2e/**"
+      - app/e2e/windows.spec.ts
+      - app/e2e/smoke.spec.ts
+      - app/e2e/electron-harness.ts
       - kernel/src/**
       - kernel/scripts/**
       - kernel/package.json
@@ -66,6 +69,11 @@ jobs:
       - name: Build
         working-directory: app
         run: npm run build
+
+      # The window, the tray, links and keys. The other screen tests press the Mac's keys.
+      - name: Screen tests
+        working-directory: app
+        run: npx playwright test e2e/smoke.spec.ts e2e/windows.spec.ts --workers=1
 
   linux-kernel:
     name: kernel in Linux on Windows
