@@ -43,9 +43,9 @@ export const READS = {
 export type ReadRoute = keyof typeof READS;
 
 /** One of Loomwright's reads that failed: `children` draws the line from the reason, and the info icon stands at its end. */
-export function Unreadable({ latest, route, more, children }: { readonly latest: FailedReply; readonly route: ReadRoute; readonly more?: FailureReport["more"]; readonly children: (why: string) => ReactNode }) {
+export function Unreadable({ latest, route, of, more, children }: { readonly latest: FailedReply; readonly route: ReadRoute; readonly of?: string | number; readonly more?: FailureReport["more"]; readonly children: (why: string) => ReactNode }) {
   return (
-    <ReadFailure latest={latest} step={{ action: READS[route], request: route }} more={more}>
+    <ReadFailure latest={latest} step={{ action: READS[route], request: route }} of={of} more={more}>
       {children}
     </ReadFailure>
   );

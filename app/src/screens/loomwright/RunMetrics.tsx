@@ -56,7 +56,7 @@ export function RunMetrics({ api, workspace, runId }: { readonly api: TabProps["
     <>
       <h4 className="loomwright-label">How fast this run goes</h4>
       {body === undefined ? (
-        <ReadNote testId="loomwright-run-metrics-state" latest={read.latest} reading="Reading this run's figures…" failed="This run's figures can't be read" route="GET /loomwright/workspaces/:id/automate-runs/:run_id/metrics" />
+        <ReadNote testId="loomwright-run-metrics-state" latest={read.latest} reading="Reading this run's figures…" failed="This run's figures can't be read" route="GET /loomwright/workspaces/:id/automate-runs/:run_id/metrics" of={runId} />
       ) : (
         <ul className="loomwright-items" aria-label={`How fast ${safe(runId)} goes`} data-testid="loomwright-run-metrics">
           {body.metrics.map((m) => (

@@ -1804,7 +1804,7 @@ function RunLanesPage({ api, workspace, runId, focusLane, focusWorking, pollMs }
           </Loading>
         )}
         {failed === undefined ? null : (
-          <Unreadable latest={failed} route={RUN_LANES_ROUTE}>
+          <Unreadable latest={failed} route={RUN_LANES_ROUTE} of={runId}>
             {/* A run the kernel doesn't know: its own sentence says it all. */}
             {(why) => <Note testId="lanes-state">{failed.kind === "refused" && failed.status === 404 && failed.message !== undefined ? asSentence(why) : `The lanes can't be read: ${why}.`}</Note>}
           </Unreadable>
@@ -1885,7 +1885,7 @@ function RunLanesPage({ api, workspace, runId, focusLane, focusWorking, pollMs }
         )}
         <ReadControl reading={reading} lastOkAt={lastOkAt} onRefresh={reload} label="Read the lanes again" testId="lanes-read" />
       </header>
-      {failed === undefined || staleAt === null ? null : <Unreadable latest={failed} route={RUN_LANES_ROUTE}>{(why) => <Note testId="lanes-stale">{staleLanesText(failed, staleAt, why)}</Note>}</Unreadable>}
+      {failed === undefined || staleAt === null ? null : <Unreadable latest={failed} route={RUN_LANES_ROUTE} of={runId}>{(why) => <Note testId="lanes-stale">{staleLanesText(failed, staleAt, why)}</Note>}</Unreadable>}
       {run.read_error === null ? null : <Note testId="lanes-read-error">{`Loomwright's lane state can't be read now (${safe(run.read_error)}); the kernel's own reads still show.`}</Note>}
       <NeedsYou lanes={needs} onShow={show} />
       {/* Between lanes the card's Lanes link still opens here: say it, rather than leave "0 running" to be read as a fault. */}
@@ -1977,7 +1977,7 @@ function RunningRun({ api, workspace, runId, pollMs }: { readonly api: TabProps[
         <a className="loomwright-link loomwright-mono" href={lanesLink(workspace, runId)}>
           {safe(runId)}
         </a>
-        {read.latest === undefined || read.latest.kind === "ok" ? <LoadingLine text="Reading its lanes…" className="loomwright-quiet" onRetry={reload} /> : <Unreadable latest={read.latest} route={RUN_LANES_ROUTE}>{(why) => <span className="loomwright-quiet">{` Its lanes can't be read: ${why}.`}</span>}</Unreadable>}
+        {read.latest === undefined || read.latest.kind === "ok" ? <LoadingLine text="Reading its lanes…" className="loomwright-quiet" onRetry={reload} /> : <Unreadable latest={read.latest} route={RUN_LANES_ROUTE} of={runId}>{(why) => <span className="loomwright-quiet">{` Its lanes can't be read: ${why}.`}</span>}</Unreadable>}
       </li>
     );
   }

@@ -29,7 +29,7 @@ export function RequirementPreview({ api, workspace, file }: { readonly api: Stu
       live = false;
     };
   }, [api, workspace, file.path, file.place]);
-  if (problem !== null) return <Unreadable latest={problem} route="GET /loomwright/workspaces/:id/requirements/file">{(why) => <p className="loomwright-problem" data-testid="lw-req-preview-unread">{`This file can't be read: ${why}.`}</p>}</Unreadable>;
+  if (problem !== null) return <Unreadable latest={problem} route="GET /loomwright/workspaces/:id/requirements/file" of={`${file.place}:${file.path}`}>{(why) => <p className="loomwright-problem" data-testid="lw-req-preview-unread">{`This file can't be read: ${why}.`}</p>}</Unreadable>;
   if (text === null) return (
       <Loading text="Reading the file…">
         <SkeletonLines shape="text" />

@@ -27,6 +27,7 @@ import { EarlierReading, LastReadsProvider } from "./last-reads";
 import { navigation, useGoneAfterReturn, usePlaceName } from "../../shell/navigation";
 import { FailureLine } from "../../components/Failure/Failure";
 import type { Told } from "../../components/Failure/failure-model";
+import { ReadOf } from "../../components/Failure/ReadFailure";
 
 /** `window.location.hash`, kept current. */
 function useHash(): string {
@@ -213,7 +214,9 @@ function Cockpit({ api, registry = commandRegistry, pollMs = POLL_MS }: Loomwrig
   return (
     <section ref={root} className="loomwright" data-testid="screen-loomwright" data-route={route.kind} aria-label="Loomwright">
       <EarlierReading />
-      <div className="loomwright-pad">{content}</div>
+      <ReadOf.Provider value={workspace === null ? "" : String(workspace)}>
+        <div className="loomwright-pad">{content}</div>
+      </ReadOf.Provider>
     </section>
   );
 }

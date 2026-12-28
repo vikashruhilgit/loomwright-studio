@@ -287,6 +287,8 @@ export interface ReadNoteProps {
   /** What a failure says, before its reason: "The run queue can't be read". */
   readonly failed: string;
   readonly route: ReadRoute;
+  /** What was read, where the route is read for several (a run). */
+  readonly of?: string | number;
   /** A section's skeleton. Without it the note is one line. */
   readonly shape?: SkeletonShape;
   readonly count?: number;
@@ -294,8 +296,8 @@ export interface ReadNoteProps {
 }
 
 /** Where a read's content will land while there is none: loading until an answer, then why there is nothing. */
-export function ReadNote({ testId, latest, reading, failed, route, shape, count, onRetry }: ReadNoteProps) {
-  if (latest !== undefined && latest.kind !== "ok") return <Unreadable latest={latest} route={route}>{(why) => <Note testId={testId}>{`${failed}: ${why}.`}</Note>}</Unreadable>;
+export function ReadNote({ testId, latest, reading, failed, route, of, shape, count, onRetry }: ReadNoteProps) {
+  if (latest !== undefined && latest.kind !== "ok") return <Unreadable latest={latest} route={route} of={of}>{(why) => <Note testId={testId}>{`${failed}: ${why}.`}</Note>}</Unreadable>;
   if (shape === undefined) return <LoadingLine text={reading} testId={testId} onRetry={onRetry} className="loomwright-note" />;
   return (
     <Loading text={reading} testId={testId} onRetry={onRetry}>

@@ -82,7 +82,7 @@ function RunDetails({ api, workspace, run, pollMs }: { readonly api: TabProps["a
   if (detail === undefined) {
     const latest = read.latest;
     return (
-      <ReadNote testId="loomwright-run-details-state" latest={latest} reading="Reading this run's details…" failed="This run's details can't be read" route="GET /loomwright/workspaces/:id/automate-runs/:run_id" shape="text" count={3} />
+      <ReadNote testId="loomwright-run-details-state" latest={latest} reading="Reading this run's details…" failed="This run's details can't be read" route="GET /loomwright/workspaces/:id/automate-runs/:run_id" of={run.run_id} shape="text" count={3} />
     );
   }
   return (

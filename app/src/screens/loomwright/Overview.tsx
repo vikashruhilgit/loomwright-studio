@@ -139,7 +139,7 @@ export function RunLanesLink({ api, workspace, runId, pollMs }: { readonly api: 
     // Not read yet and can't be read are said (2026-12-24, owner): an empty end means only that this run has no lanes.
     if (read.latest !== undefined && read.latest.kind !== "ok") {
       return (
-        <Unreadable latest={read.latest} route="GET /loomwright/workspaces/:id/lanes">
+        <Unreadable latest={read.latest} route="GET /loomwright/workspaces/:id/lanes" of={workspace}>
           {() => (
             <span className="loomwright-quiet loomwright-ws-lanes-link" data-testid="loomwright-running-lanes-failed">
               Lanes can't be read

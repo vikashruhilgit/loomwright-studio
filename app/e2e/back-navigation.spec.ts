@@ -58,7 +58,8 @@ async function openCard(page: Page, lane: string, id: number): Promise<number> {
 /** Going back must never answer, approve, decline, start or cancel anything. */
 function expectNothingChanged(state: State): void {
   expect(state.writes).toEqual([]);
-  const acts = (kernel?.requests ?? []).filter((r) => r.method !== "GET" && !/seen|read|heartbeat/.test(r.path));
+  // `/app/failures`: a page this fixture has no answer for is recorded as not read (D240). It is no act of the owner.
+  const acts = (kernel?.requests ?? []).filter((r) => r.method !== "GET" && !/seen|read|heartbeat|^\/app\/failures$/.test(r.path));
   expect(acts).toEqual([]);
 }
 

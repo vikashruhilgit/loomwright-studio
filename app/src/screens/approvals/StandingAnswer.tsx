@@ -52,7 +52,7 @@ export function StandingAnswerPanel({ api, approval: a, questions, draft }: Stan
   useEffect(() => {
     void reload();
   }, [reload]);
-  if (readProblem !== null) return <Unreadable latest={readProblem} route="GET /approvals/:id/standing-answer">{(why) => <p className="approvals-well-note" data-testid="standing-read-problem">{`Standing answers can't be read: ${why}.`}</p>}</Unreadable>;
+  if (readProblem !== null) return <Unreadable latest={readProblem} route="GET /approvals/:id/standing-answer" of={a.id}>{(why) => <p className="approvals-well-note" data-testid="standing-read-problem">{`Standing answers can't be read: ${why}.`}</p>}</Unreadable>;
   // A card of no saved project (a chat question, a playbook outside Loomwright) has no project to answer for.
   if (card === undefined || card.workspace_id === null) return null;
   return (

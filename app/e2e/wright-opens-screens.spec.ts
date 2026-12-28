@@ -212,7 +212,9 @@ test("the card, then the lane Wright was asked to show, then Back", async ({}, i
   await expect(card.getByRole("button", { name: /^Always/ })).toHaveCount(0);
   await card.scrollIntoViewIfNeeded();
   await shots(page, info.outputDir, "card");
-  const before = (kernel as FixtureKernel).requests.filter((r) => r.method !== "GET").length;
+  // `/app/failures`: a page this fixture has no answer for is recorded as not read (D240). It is no act of the owner.
+  const sent = () => (kernel as FixtureKernel).requests.filter((r) => r.method !== "GET" && r.path !== "/app/failures");
+  const before = sent().length;
   ask(LANE);
   await expect.poll(hash(page)).toBe(LANE_HASH);
   await expect(page.getByTestId("nav-back")).toHaveText("Back to Chat");
@@ -233,7 +235,7 @@ test("the card, then the lane Wright was asked to show, then Back", async ({}, i
   await page.getByTestId("nav-back").click();
   await expect.poll(hash(page)).toBe("#/chat");
   // Looking sent nothing.
-  expect((kernel as FixtureKernel).requests.filter((r) => r.method !== "GET")).toHaveLength(before);
+  expect(sent()).toHaveLength(before);
 });
 
 test("while the owner is typing the window stays, and a line offers the place", async ({}, info) => {

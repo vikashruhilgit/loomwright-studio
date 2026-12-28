@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { ApiResult, StudioBridge } from "../../api/contract";
 import { createCommandRegistry } from "../../commands/registry";
 import { installFailureLog } from "../../components/Failure/failure-log";
+import { ReadOf } from "../../components/Failure/ReadFailure";
 import type { FailureReport } from "../../components/Failure/failure-model";
 import { type FakeBridge, fakeBridge } from "../../store/fake-bridge";
 import { LaneLimit } from "./LaneLimit";
@@ -109,6 +110,25 @@ it("keeps one record of a read that fails again and again", async () => {
   render(<LaneLimit api={fake.bridge} pollMs={5} />);
   await screen.findByTestId("loomwright-lane-limit-state");
   await waitFor(() => expect(kept).toEqual([expect.objectContaining({ code: "boom_code", request: "GET /automate/lane-limit" })]));
+});
+
+it("keeps one record for each run and each project whose read fails the same way at once", async () => {
+  const kept: FailureReport[] = [];
+  installFailureLog({ keep: (r) => void kept.push(r), flush: async () => undefined });
+  const metrics = "GET /loomwright/workspaces/:id/automate-runs/:run_id/metrics";
+  const fake = kernel(NO, metrics);
+  render(
+    <>
+      <RunMetrics api={fake.bridge} workspace={5} runId="automate-7" />
+      <RunMetrics api={fake.bridge} workspace={5} runId="automate-8" />
+      <ReadOf.Provider value="6">
+        <RunMetrics api={fake.bridge} workspace={6} runId="automate-8" />
+      </ReadOf.Provider>
+    </>,
+  );
+  await waitFor(() => expect(kept).toHaveLength(3));
+  // What was read tells them apart, and is never in the record.
+  expect(JSON.stringify(kept)).not.toContain("automate-8");
 });
 
 it("an overview shown from an earlier read says why the last one failed", async () => {
