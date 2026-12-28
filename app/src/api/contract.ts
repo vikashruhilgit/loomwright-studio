@@ -5265,9 +5265,19 @@ export type KernelConnectionState =
   /** No `api.json`: the kernel was never started here (the "kernel not installed" state, with the setup commands). */
   | { readonly state: "not_installed"; readonly dataDir: string }
   /** `api.json` exists but its pid is gone, the Keychain token is unreadable, or the API did not answer. */
-  | { readonly state: "unreachable"; readonly reason: KernelUnreachableReason };
+  | { readonly state: "unreachable"; readonly reason: KernelUnreachableReason; readonly answer?: KernelErrorAnswer };
 
-export type KernelUnreachableReason = "api_info_unreadable" | "daemon_not_running" | "token_unavailable" | "token_rejected" | "connection_failed" | "timeout";
+/** What a kernel that did answer its status check said instead of a status (D240): the HTTP status, the code and the kernel's own words. */
+export interface KernelErrorAnswer {
+  readonly status: number;
+  readonly body: ApiError;
+}
+
+/**
+ * `connection_failed`: no connection, and none right after it either, so the kernel is down. `connection_dropped`: one call lost
+ * its connection while nothing says the kernel is down. `answered_error`: the kernel answered its status check with an error.
+ */
+export type KernelUnreachableReason = "api_info_unreadable" | "daemon_not_running" | "token_unavailable" | "token_rejected" | "connection_failed" | "connection_dropped" | "answered_error" | "timeout";
 
 /** One API call's outcome, as the main process hands it to the renderer. */
 export type ApiResult<R> =

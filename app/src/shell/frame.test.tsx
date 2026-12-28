@@ -255,6 +255,10 @@ describe("the sidebar's bottom row", () => {
     expect(kernelWord({ state: "live" }, { ...STATUS, paused: true, sessions: [SESSION] })).toBe("paused");
     expect(kernelWord({ state: "reconnecting", lastUpdated: 1 }, STATUS)).toBe("kernel unreachable");
     expect(kernelWord({ state: "unreachable", reason: "daemon_not_running" }, STATUS)).toBe("kernel unreachable");
+    // It answered, with an error: not out of reach.
+    const answer = { status: 500, body: { error: "internal" } };
+    expect(kernelWord({ state: "reconnecting", lastUpdated: 1, answer }, STATUS)).toBe("kernel error");
+    expect(kernelWord({ state: "unreachable", reason: "answered_error", answer }, undefined)).toBe("kernel error");
     expect(kernelWord({ state: "not_installed", dataDir: "/Users/o/.loomwright-studio" }, undefined)).toBe("kernel unreachable");
   });
 });

@@ -57,6 +57,8 @@ export const SLOW_READ_TIMEOUT_MS = 60_000;
  */
 export const SLOW_READ_ROUTES: ReadonlySet<string> = new Set(["GET /loomwright/workspaces/:id/lanes", "GET /loomwright/workspaces/:id/lanes/:run_id", "GET /health", "GET /health/summary", "GET /detect/sign-ins", "POST /detect/sign-ins/refresh"]);
 
+/** How long the kernel gets to answer whether it is still there, after a call lost its connection. */
+const STILL_THERE_TIMEOUT_MS = 2_000;
 const TOKEN_SHAPE = /^[0-9a-f]{64}$/;
 
 export interface KernelConnectionDeps {
@@ -108,7 +110,7 @@ export function createKernelConnection(deps: KernelConnectionDeps): KernelConnec
   const openSocket =
     deps.openSocket ?? ((url: string, headers: Readonly<Record<string, string>>): FeedSocket => new WebSocket(url, { headers: { ...headers } }) as unknown as FeedSocket);
 
-  const unreachable = (reason: KernelUnreachableReason): NoKernel => {
+  const unreachable = (reason: KernelUnreachableReason): Extract<NoKernel, { readonly state: "unreachable" }> => {
     log(`kernel unreachable: ${reason}`);
     return { state: "unreachable", reason };
   };
@@ -134,6 +136,18 @@ export function createKernelConnection(deps: KernelConnectionDeps): KernelConnec
     }
     if (token === undefined || !TOKEN_SHAPE.test(token)) return unreachable("token_unavailable");
     return { port: found.port, token };
+  };
+
+  /**
+   * Whether the kernel is down, asked right after a call lost its connection: the call alone can't tell a dropped connection
+   * from a kernel that is gone. Only no connection (or no kernel to ask) says down. Any answer, and also none within the
+   * deadline, doesn't: the call is then told as a dropped connection, which is true either way.
+   */
+  const isGone = async (): Promise<boolean> => {
+    const where = await locate();
+    if ("state" in where) return true;
+    const again = await send(where, "GET", "/status", undefined, undefined, Math.min(timeoutMs, STILL_THERE_TIMEOUT_MS));
+    return "connection" in again && !(again.connection.state === "unreachable" && again.connection.reason === "timeout");
   };
 
   const send = async (
@@ -191,7 +205,10 @@ export function createKernelConnection(deps: KernelConnectionDeps): KernelConnec
       const result = await send(where, "GET", "/status", undefined, undefined);
       if (result.ok) return { state: "connected", port: where.port };
       if ("connection" in result) return result.connection;
-      return unreachable(result.status === 401 ? "token_rejected" : "connection_failed");
+      // It answered, so it isn't out of reach: what it said goes with the state, field by field.
+      const { error, message } = result.body;
+      const answer = { status: result.status, body: { error, ...(typeof message === "string" ? { message } : {}) } };
+      return { ...unreachable(result.status === 401 ? "token_rejected" : "answered_error"), answer };
     },
 
     async request(req) {
@@ -200,7 +217,10 @@ export function createKernelConnection(deps: KernelConnectionDeps): KernelConnec
       const where = await locate();
       if ("state" in where) return { ok: false, status: 0, connection: where };
       // `contractPath` matched `req.path` to the route segment by segment, so it is the route's own template here.
-      return send(where, req.method, path, req.query, req.body, deadlineOf(`${req.method} ${req.path}`));
+      const result = await send(where, req.method, path, req.query, req.body, deadlineOf(`${req.method} ${req.path}`));
+      const failed = "connection" in result && result.connection.state === "unreachable" && result.connection.reason === "connection_failed";
+      // The call itself is never sent again: the kernel may have done it.
+      return failed && !(await isGone()) ? { ok: false, status: 0, connection: unreachable("connection_dropped") } : result;
     },
 
     async openFeed(after, onFrame) {
