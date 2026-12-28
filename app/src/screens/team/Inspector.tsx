@@ -63,6 +63,8 @@ import {
 } from "./model";
 import { lastPart } from "../../platform/paths";
 import { Loading, SkeletonLines } from "../../components/Loader/Loader";
+import { FailureLine } from "../../components/Failure/Failure";
+import type { Told } from "../../components/Failure/failure-model";
 
 /** A crew member's `GET /agents/:id`, as the screen holds it. */
 export type DetailState =
@@ -97,7 +99,7 @@ export interface InspectorProps {
   readonly onArchived?: (text: string) => void;
 }
 
-type Notice = { readonly kind: "ok" | "error"; readonly text: string } | undefined;
+type Notice = (Told & { readonly kind: "ok" | "error" }) | undefined;
 
 /** A charter section that does not parse: not read, never "None stated". */
 const CHARTER_UNREAD = "Not read: the charter does not parse.";
@@ -359,7 +361,7 @@ export function Inspector({ api, agent, avatar, detail, connectors, onEdit, onCl
     setNotice(undefined);
     try {
       const outcome = await turnAgent(api, agent.id, to);
-      if (!outcome.ok) setNotice({ kind: "error", text: outcome.message });
+      if (!outcome.ok) setNotice({ kind: "error", text: outcome.message, ...(outcome.failure === undefined ? {} : { report: outcome.failure.report }) });
       else setNotice({ kind: "ok", text: outcome.body.changed ? `Turned ${to}.` : `Already ${to}.` });
     } finally {
       setBusy(false);
@@ -373,7 +375,7 @@ export function Inspector({ api, agent, avatar, detail, connectors, onEdit, onCl
     setNotice(undefined);
     try {
       const outcome = await archiveAgent(api, agent.id, to);
-      if (!outcome.ok) setNotice({ kind: "error", text: outcome.message });
+      if (!outcome.ok) setNotice({ kind: "error", text: outcome.message, ...(outcome.failure === undefined ? {} : { report: outcome.failure.report }) });
       else if (!outcome.body.changed) setNotice({ kind: "ok", text: to === "archive" ? "Already archived." : "Not archived." });
       else onArchived?.(to === "archive" ? `${agent.display_name} was archived: turned off, its history kept.` : `${agent.display_name} was restored. It is still off.`);
     } finally {
@@ -387,7 +389,7 @@ export function Inspector({ api, agent, avatar, detail, connectors, onEdit, onCl
     setNotice(undefined);
     try {
       const outcome = await changeGithubGrant(api, agent, level);
-      setNotice({ kind: outcome.ok ? "ok" : "error", text: outcome.text });
+      setNotice({ kind: outcome.ok ? "ok" : "error", ...outcome });
     } finally {
       setBusy(false);
     }
@@ -399,7 +401,7 @@ export function Inspector({ api, agent, avatar, detail, connectors, onEdit, onCl
     setNotice(undefined);
     try {
       const outcome = await changeMcpGrant(api, agent, kind, tools);
-      setNotice({ kind: outcome.ok ? "ok" : "error", text: outcome.text });
+      setNotice({ kind: outcome.ok ? "ok" : "error", ...outcome });
     } finally {
       setBusy(false);
     }
@@ -411,7 +413,7 @@ export function Inspector({ api, agent, avatar, detail, connectors, onEdit, onCl
     setNotice(undefined);
     try {
       const outcome = await changeCapabilityGrant(api, agent, kind, capability, mcpToolsHeld(mcpSettings, kind), on);
-      setNotice({ kind: outcome.ok ? "ok" : "error", text: outcome.text });
+      setNotice({ kind: outcome.ok ? "ok" : "error", ...outcome });
     } finally {
       setBusy(false);
     }
@@ -422,7 +424,7 @@ export function Inspector({ api, agent, avatar, detail, connectors, onEdit, onCl
     setNotice(undefined);
     try {
       const outcome = await addAgentWorkspace(api, agent.id, path);
-      setNotice(outcome.ok ? { kind: "ok", text: `Added ${path} to ${agent.display_name}'s workspaces.` } : { kind: "error", text: outcome.message });
+      setNotice(outcome.ok ? { kind: "ok", text: `Added ${path} to ${agent.display_name}'s workspaces.` } : { kind: "error", text: outcome.message, ...(outcome.failure === undefined ? {} : { report: outcome.failure.report }) });
     } finally {
       setBusy(false);
     }
@@ -468,9 +470,11 @@ export function Inspector({ api, agent, avatar, detail, connectors, onEdit, onCl
       </div>
 
       {notice === undefined ? null : (
-        <p className={notice.kind === "error" ? "team-insp-error" : "team-insp-ok"} role={notice.kind === "error" ? "alert" : "status"} data-testid="team-insp-notice">
-          {notice.text}
+        <FailureLine report={notice.report}>
+          <p className={notice.kind === "error" ? "team-insp-error" : "team-insp-ok"} role={notice.kind === "error" ? "alert" : "status"} data-testid="team-insp-notice">
+            {notice.text}
         </p>
+        </FailureLine>
       )}
 
       {lead ? null : detail === undefined || detail.status === "loading" ? (

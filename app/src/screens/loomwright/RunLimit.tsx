@@ -8,10 +8,12 @@ import { useState } from "react";
 import type { RunQueueResponse, StudioBridge } from "../../api/contract";
 import { Button } from "../../components/Button/Button";
 import { TextField } from "../../components/Input/Input";
-import { safe } from "../settings/model";
-import { readRunQueue, replyProblem, setRunLimit, usePolledRead } from "./cockpit-api";
+import { readRunQueue, setRunLimit, usePolledRead } from "./cockpit-api";
 import { ReadNote, SettingRow } from "./parts";
 import { useOwnerDraft, wholeOrEmpty } from "./ProjectSettings";
+import { FailureText } from "../../components/Failure/Failure";
+import type { Failure } from "../../components/Failure/failure-model";
+import { replyFailed } from "../schedules/model";
 
 /** The run limit's bounds (`PUT /automate/run-queue/limit`). */
 export const RUN_LIMIT_MAX = 32;
@@ -48,7 +50,7 @@ export function RunLimit({ api, pollMs }: { readonly api: StudioBridge; readonly
   // The owner's typing over the stored limit (`useOwnerDraft`): no read overwrites it (#402, #436).
   const box = useOwnerDraft<string>(polled);
   const [busy, setBusy] = useState(false);
-  const [problem, setProblem] = useState<string | null>(null);
+  const [problem, setProblem] = useState<Failure | null>(null);
   const about = (
     <>
       <p data-testid="loomwright-run-limit-help">{RUN_LIMIT_HELP}</p>
@@ -73,8 +75,7 @@ export function RunLimit({ api, pollMs }: { readonly api: StudioBridge; readonly
     setProblem(null);
     const reply = await setRunLimit(api, value);
     setBusy(false);
-    if (reply.kind === "refused") setProblem(safe(reply.message ?? reply.error));
-    else if (reply.kind !== "ok") setProblem(replyProblem("PUT /automate/run-queue/limit", reply));
+    if (reply.kind !== "ok") setProblem(replyFailed(reply, { action: "Save the run limit", request: "PUT /automate/run-queue/limit", undone: "nothing was changed", check: "Look at the setting before you change it again." }));
     else box.saved();
     reload();
   };
@@ -102,11 +103,7 @@ export function RunLimit({ api, pollMs }: { readonly api: StudioBridge; readonly
       }
       about={about}
     >
-      {problem === null ? null : (
-        <p className="loomwright-problem" role="alert" data-testid="loomwright-run-limit-problem">
-          {problem}
-        </p>
-      )}
+      <FailureText failure={problem} className="loomwright-problem" testId="loomwright-run-limit-problem" />
     </SettingRow>
   );
 }

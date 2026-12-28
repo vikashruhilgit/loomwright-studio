@@ -7,6 +7,7 @@ import { basename, dirname, join } from "node:path";
 import type { ExecFn } from "../sample.js";
 import type { DiskAction, DiskRow, DiskSafety, DiskSection } from "./types.js";
 import { SECTION_TITLES, bySize, totalOf } from "./types.js";
+import { computer } from "../../host/current.js";
 import type { DiskFs } from "./fs.js";
 import { bounded, duMb, findTool } from "./fs.js";
 
@@ -37,6 +38,8 @@ export interface CacheDef {
   readonly kind: "cache" | "system_temp";
   readonly why: string;
   readonly clean: (CacheExec | CacheTrash) | null;
+  /** The folder in Linux, where Studio's kernel runs on Windows; null: not there. Left out: the same. */
+  readonly linux?: string | null;
   readonly title?: string;
   readonly costs?: string;
   readonly safety?: DiskSafety;
@@ -50,16 +53,26 @@ export interface CacheDef {
 /** The fixed list (`docs/proposals/2026-12-17-disk-detail-page.md` §2). Commands are fixed here; nothing from a scan goes in one. */
 export const CACHE_DEFS: readonly CacheDef[] = Object.freeze([
   { id: "npm", what: "npm cache", folder: ".npm/_cacache", kind: "cache", why: "Regenerable: npm downloads packages again as installs need them.", clean: { kind: "exec", tool: "npm", args: ["cache", "clean", "--force"] }, title: "Clear the npm cache", costs: "Slower next installs: packages are downloaded again.", safety: "safe", undo: "Can't be undone, but nothing is lost: npm refills it.", users: ["npm", "npx"] },
-  { id: "pnpm", what: "pnpm store", folder: "Library/pnpm/store", kind: "cache", why: "Regenerable. Its packages are hard-linked into projects' node_modules, so the size here can overlap theirs.", clean: { kind: "exec", tool: "pnpm", args: ["store", "prune"] }, title: "Prune the pnpm store", costs: "Removes only packages no project on this machine references; the rest stay.", safety: "safe", undo: "Can't be undone; pnpm downloads a pruned package again when a project needs it.", users: ["pnpm"] },
-  { id: "yarn", what: "Yarn cache", folder: "Library/Caches/Yarn", kind: "cache", why: "Regenerable: Yarn downloads packages again as installs need them.", clean: { kind: "exec", tool: "yarn", args: ["cache", "clean"] }, title: "Clear the Yarn cache", costs: "Slower next installs.", safety: "safe", undo: "Can't be undone, but nothing is lost.", users: ["yarn"] },
-  { id: "homebrew", what: "Homebrew downloads", folder: "Library/Caches/Homebrew", kind: "cache", why: "Regenerable: downloaded bottles and source archives.", clean: { kind: "exec", tool: "brew", args: ["cleanup", "--prune=all"] }, title: "Run brew cleanup", costs: "Also removes old installed versions of your formulae (Homebrew's own cleanup), not only this cache.", safety: "caution", undo: "Can't be undone: an old version would have to be installed again.", users: ["brew"] },
-  { id: "pip", what: "pip cache", folder: "Library/Caches/pip", kind: "cache", why: "Regenerable: pip downloads wheels again as installs need them.", clean: { kind: "exec", tool: "pip3", args: ["cache", "purge"] }, title: "Purge the pip cache", costs: "Slower next installs.", safety: "safe", undo: "Can't be undone, but nothing is lost.", users: ["pip", "pip3"] },
-  { id: "derived-data", what: "Xcode DerivedData", folder: "Library/Developer/Xcode/DerivedData", kind: "cache", why: "Regenerable: Xcode's build products and indexes, rebuilt on the next build. Quit Xcode first.", clean: { kind: "trash" }, title: "Move DerivedData to the Trash", costs: "The next Xcode build of each project is a full one, and indexing runs again.", safety: "safe", undo: "Reversible until you empty the Trash.", users: ["Xcode", "xcodebuild"] },
-  { id: "simulators", what: "iOS simulators", folder: "Library/Developer/CoreSimulator/Devices", kind: "cache", why: "Mixed: each simulator holds its installed apps and their data. Only simulators whose iOS runtime is gone are removed.", clean: { kind: "exec", tool: "xcrun", args: ["simctl", "delete", "unavailable"] }, title: "Delete unavailable simulators", costs: "Simulators whose runtime is no longer installed, and the app data in them.", safety: "caution", undo: "Can't be undone.", reportOnly: "Report only (D71): a simulator holds its apps' data, and no check here can prove that is saved. Run it yourself once you have checked." },
+  { id: "pnpm", what: "pnpm store", folder: "Library/pnpm/store", linux: ".local/share/pnpm/store", kind: "cache", why: "Regenerable. Its packages are hard-linked into projects' node_modules, so the size here can overlap theirs.", clean: { kind: "exec", tool: "pnpm", args: ["store", "prune"] }, title: "Prune the pnpm store", costs: "Removes only packages no project on this machine references; the rest stay.", safety: "safe", undo: "Can't be undone; pnpm downloads a pruned package again when a project needs it.", users: ["pnpm"] },
+  { id: "yarn", what: "Yarn cache", folder: "Library/Caches/Yarn", linux: ".cache/yarn", kind: "cache", why: "Regenerable: Yarn downloads packages again as installs need them.", clean: { kind: "exec", tool: "yarn", args: ["cache", "clean"] }, title: "Clear the Yarn cache", costs: "Slower next installs.", safety: "safe", undo: "Can't be undone, but nothing is lost.", users: ["yarn"] },
+  { id: "homebrew", what: "Homebrew downloads", folder: "Library/Caches/Homebrew", linux: null, kind: "cache", why: "Regenerable: downloaded bottles and source archives.", clean: { kind: "exec", tool: "brew", args: ["cleanup", "--prune=all"] }, title: "Run brew cleanup", costs: "Also removes old installed versions of your formulae (Homebrew's own cleanup), not only this cache.", safety: "caution", undo: "Can't be undone: an old version would have to be installed again.", users: ["brew"] },
+  { id: "pip", what: "pip cache", folder: "Library/Caches/pip", linux: ".cache/pip", kind: "cache", why: "Regenerable: pip downloads wheels again as installs need them.", clean: { kind: "exec", tool: "pip3", args: ["cache", "purge"] }, title: "Purge the pip cache", costs: "Slower next installs.", safety: "safe", undo: "Can't be undone, but nothing is lost.", users: ["pip", "pip3"] },
+  { id: "derived-data", what: "Xcode DerivedData", folder: "Library/Developer/Xcode/DerivedData", linux: null, kind: "cache", why: "Regenerable: Xcode's build products and indexes, rebuilt on the next build. Quit Xcode first.", clean: { kind: "trash" }, title: "Move DerivedData to the Trash", costs: "The next Xcode build of each project is a full one, and indexing runs again.", safety: "safe", undo: "Reversible until you empty the Trash.", users: ["Xcode", "xcodebuild"] },
+  { id: "simulators", what: "iOS simulators", folder: "Library/Developer/CoreSimulator/Devices", linux: null, kind: "cache", why: "Mixed: each simulator holds its installed apps and their data. Only simulators whose iOS runtime is gone are removed.", clean: { kind: "exec", tool: "xcrun", args: ["simctl", "delete", "unavailable"] }, title: "Delete unavailable simulators", costs: "Simulators whose runtime is no longer installed, and the app data in them.", safety: "caution", undo: "Can't be undone.", reportOnly: "Report only (D71): a simulator holds its apps' data, and no check here can prove that is saved. Run it yourself once you have checked." },
   { id: "pub-cache", what: "Flutter and Dart pub cache", folder: ".pub-cache", kind: "cache", why: "Regenerable, but report only: there is no clean that is safe without your projects (run `flutter pub cache clean` yourself).", clean: null },
   { id: "gradle", what: "Gradle caches", folder: ".gradle/caches", kind: "cache", why: "Regenerable, but report only: stop the Gradle daemons first, then clear it yourself.", clean: null },
   { id: "tmpdir", what: "Temporary files", folder: "$TMPDIR", kind: "system_temp", why: "The OS's and every app's temp folder (/var/folders/…/T/): macOS clears it itself. Report only.", clean: null },
 ] satisfies readonly CacheDef[]);
+
+/** The list for this computer. */
+export function cacheDefs(): readonly CacheDef[] {
+  if (computer() === "mac") return CACHE_DEFS;
+  return CACHE_DEFS.flatMap((d): CacheDef[] => {
+    if (d.linux === null) return [];
+    if (d.id === "tmpdir") return [{ ...d, why: "Linux's temp folder, which every program there uses. Report only." }];
+    return [{ ...d, folder: d.linux ?? d.folder }];
+  });
+}
 
 export interface CacheScanDeps {
   readonly exec: ExecFn;
@@ -95,7 +108,7 @@ export function cacheAction(def: CacheDef, size_mb: number | null, deps: Pick<Ca
 
 export async function scanCaches(deps: CacheScanDeps): Promise<DiskSection> {
   const startMs = deps.now().getTime();
-  const present = CACHE_DEFS.filter((d) => deps.fs.isDir(cacheFolder(d, deps.home, deps.tmpdir)));
+  const present = cacheDefs().filter((d) => deps.fs.isDir(cacheFolder(d, deps.home, deps.tmpdir)));
   const sizes = await bounded(present, 2, startMs + SECTION_DEADLINE_MS, () => deps.now().getTime(), (d) => duMb(deps.exec, cacheFolder(d, deps.home, deps.tmpdir)));
   const rows: DiskRow[] = [];
   const actions: DiskAction[] = [];
@@ -147,6 +160,9 @@ export async function scanDownloads(deps: DownloadsScanDeps): Promise<DiskSectio
   const startMs = deps.now().getTime();
   const folder = deps.downloads ?? join(deps.home, "Downloads");
   const base = { id: "downloads" as const, title: SECTION_TITLES.downloads };
+  if (computer() !== "mac") {
+    return { ...base, state: "unavailable", at: deps.now().toISOString(), took_ms: 0, note: "Your downloads are in Windows. Studio's kernel looks only in its own Linux, so it can't measure or move them.", rows: [], actions: [], total_mb: 0 };
+  }
   const names = deps.fs.listDir(folder);
   if (names === null) {
     return { ...base, state: "unavailable", at: deps.now().toISOString(), took_ms: deps.now().getTime() - startMs, note: `Studio's kernel can't read ${folder}: it is missing, or macOS privacy settings don't let the kernel's service read it.`, rows: [], actions: [], total_mb: 0 };

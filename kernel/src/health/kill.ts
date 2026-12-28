@@ -19,7 +19,7 @@ import { attributeProcesses, commandHash } from "./attribute.js";
 import type { PsRow } from "./parse.js";
 import { parseLsofCwd } from "./parse.js";
 import type { HealthContext, HealthDeps } from "./sample.js";
-import { readProcessTable } from "./sample.js";
+import { lsofPath, readProcessTable } from "./sample.js";
 import type { ProcessReading } from "./types.js";
 
 /** How long after TERM the kernel sends KILL to the same process. */
@@ -72,7 +72,7 @@ export async function recheck(target: KillTarget, ctx: HealthContext, deps: Heal
   if (new Date(row.startedAtMs).toISOString() !== target.started_at || commandHash(row.args) !== target.cmd_hash) {
     return { ok: false, outcome: "changed", text: `Process ${target.pid} is not the one on the card: its start time or command changed, so the pid was reused. Nothing was signalled.` };
   }
-  const lsof = await deps.exec("/usr/sbin/lsof", ["-a", "-d", "cwd", "-Fn", "-p", String(target.pid)]);
+  const lsof = await deps.exec(lsofPath(deps.fileExists), ["-a", "-d", "cwd", "-Fn", "-p", String(target.pid)]);
   const [process] = attributeProcesses({ table, pids: [target.pid], cwds: parseLsofCwd(lsof.stdout), checkouts: ctx.checkouts, sessions: ctx.sessions, nowMs: deps.now().getTime(), ...(ctx.studio === undefined ? {} : { studio: ctx.studio }) });
   if (process === undefined) return { ok: false, outcome: "gone", text: `Process ${target.pid} is no longer running.` };
   if (!process.kill.offered) return { ok: false, outcome: "not_offered", text: `Process ${target.pid} is no longer a leftover: ${process.kill.why}` };

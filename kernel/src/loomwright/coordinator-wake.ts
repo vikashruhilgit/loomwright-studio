@@ -1063,22 +1063,27 @@ function mergeTargetOf(doc: WakeDoc, seen: ReadonlySet<string>, ever: ReadonlySe
   return lane?.pr == null ? undefined : { pr: lane.pr, key: `state ${lane.lane} merged`, lanes: [lane.lane] };
 }
 
-/** One pass: read every open linked run's `lane-status --json` and wake its coordinator where an event needs it. Never throws. */
-export async function wakeCoordinators(store: Store, deps: CoordinatorWakeDeps): Promise<WakeOutcome[]> {
-  const run = deps.run ?? runScript;
-  const out: WakeOutcome[] = [];
+/** Act on the run cards the owner has decided. Judges no elapsed time. Never throws. */
+export function settleRunCards(store: Store, now: Date): void {
   try {
     // D87: a watchdog card the owner decided queues its wake (or leaves the lane) before this pass reads the waits.
-    settleWatchdogCards(store, deps.now());
+    settleWatchdogCards(store, now);
   } catch {
     // Tried again on a later pass.
   }
   try {
     // D91: likewise a stall card the owner decided.
-    settleStallCards(store, deps.now());
+    settleStallCards(store, now);
   } catch {
     // Tried again on a later pass.
   }
+}
+
+/** One pass: read every open linked run's `lane-status --json` and wake its coordinator where an event needs it. Never throws. */
+export async function wakeCoordinators(store: Store, deps: CoordinatorWakeDeps): Promise<WakeOutcome[]> {
+  const run = deps.run ?? runScript;
+  const out: WakeOutcome[] = [];
+  settleRunCards(store, deps.now());
   try {
     // D103: each pending kernel card of a run re-checked against its own premise (a wake queued since makes a watchdog
     // or stall card moot).

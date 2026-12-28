@@ -153,6 +153,6 @@ describe("MachineWatch", () => {
     await waitFor(() => expect((screen.getByTestId("loomwright-watch-name") as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(screen.getByTestId("loomwright-watch-name"));
     fireEvent.click(screen.getByTestId("loomwright-watch-confirm-go"));
-    expect((await screen.findByTestId("loomwright-watch-problem")).textContent).toBe("no crew member lw-manager");
+    expect((await screen.findByTestId("loomwright-watch-problem")).textContent).toBe("no crew member lw-manager. Nothing was changed.");
   });
 });

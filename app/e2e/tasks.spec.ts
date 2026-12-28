@@ -1396,6 +1396,26 @@ test("a card from an earlier day shows its date with the time, so it never reads
   await expect(card(page, "task:7").locator(".tasks-card-meta")).toHaveText(/ · \d\d:\d\d$/);
 });
 
+test("in the narrowest window nothing on a card reaches past its edge: a state word that has no room beside the kind goes under it", async ({}, testInfo) => {
+  const { fixture: started } = await startKernel({ items: populatedItems(), sessions: runningSessions() });
+  const page = await openWith(started);
+  for (const width of [900, 940, 1180]) {
+    await app?.evaluate(({ BrowserWindow }, w) => BrowserWindow.getAllWindows()[0]?.setContentSize(w, 760), width);
+    await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(width);
+    const { cards, past } = await page.evaluate(() => {
+      const all = [...document.querySelectorAll<HTMLElement>(".tasks-card")];
+      const past = all.flatMap((face) => {
+        const end = face.getBoundingClientRect().right - Number.parseFloat(getComputedStyle(face).paddingRight);
+        return [...face.querySelectorAll("*")].filter((el) => el.getBoundingClientRect().right > end + 0.5).map((el) => `${el.className} ${el.textContent}`);
+      });
+      return { cards: all.length, past };
+    });
+    expect(cards).toBeGreaterThan(5);
+    expect(past, `at ${width} px`).toEqual([]);
+    await testInfo.attach(`board-${width}`, { body: await page.screenshot({ path: testInfo.outputPath(`board-${width}.png`) }), contentType: "image/png" });
+  }
+});
+
 // ---- D126: search and quick filters ---------------------------------------------------------------------------------
 //
 // The search box and the chips in the built app: typing narrows the board, a chip narrows it to a state or a kind,

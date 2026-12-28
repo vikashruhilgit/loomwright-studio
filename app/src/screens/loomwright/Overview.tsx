@@ -51,6 +51,8 @@ import { actionLink, automateRunLink, laneLink, lanesLink, workspaceLink } from 
 import { Loading, LoadingSpot, SkeletonLines } from "../../components/Loader/Loader";
 import { lastPart } from "../../platform/paths";
 import { useKept } from "../../shell/navigation";
+import { FailureLine } from "../../components/Failure/Failure";
+import type { Told } from "../../components/Failure/failure-model";
 
 /** A workspace's name: its repo, else the last folder of its path. */
 export function workspaceName(row: Pick<LoomwrightWorkspaceOverview, "repo" | "path">): string {
@@ -495,7 +497,7 @@ export interface OverviewProps {
   readonly onCatchUp: (workspace: number) => void;
   readonly onRefreshAll: () => void;
   /** A refresh that failed, or the catch-up result, in words. */
-  readonly notice?: string;
+  readonly notice?: Told;
   /** `note` for a catch-up that landed; `problem` for a refusal. */
   readonly noticeTone?: "problem" | "note";
   /** 2026-12-23: reads each running parallel run's lanes for its card's Lanes link. */
@@ -586,9 +588,11 @@ export function Overview({ read, refreshing, catching, offline, onRefresh, onCat
       )}
       {stale ? <Note testId="loomwright-overview-stale">The kernel did not answer the last read; what is shown is the one before it.</Note> : null}
       {notice === undefined ? null : (
-        <p className={noticeTone === "note" ? "loomwright-note" : "loomwright-problem"} role="alert" data-testid="loomwright-notice">
-          {notice}
-        </p>
+        <FailureLine report={notice.report}>
+          <p className={noticeTone === "note" ? "loomwright-note" : "loomwright-problem"} role="alert" data-testid="loomwright-notice">
+            {notice.text}
+          </p>
+        </FailureLine>
       )}
       {content}
     </div>

@@ -18,6 +18,9 @@ import { useHomeDir } from "../../shell/useHomeDir";
 import { DISK_LIMITS, DISK_POLL_MS, DISK_TEST_IDS as IDS, KIND_WORDS, SAFETY_WORDS, UNMEASURED_TEXT, cleanOutcomeText, safetyTone, stampText } from "./disk-model";
 import { formatMb } from "./model";
 import { Loading, SkeletonLines } from "../../components/Loader/Loader";
+import { FailureText } from "../../components/Failure/Failure";
+import type { Failure } from "../../components/Failure/failure-model";
+import { failed } from "../../components/Failure/failure-log";
 
 async function ask<T>(api: StudioBridge, req: Parameters<StudioBridge["request"]>[0]): Promise<ApiResult<T> | undefined> {
   try {
@@ -78,7 +81,7 @@ export function useDiskRead(api: StudioBridge, pollMs: number = DISK_POLL_MS): D
   return { data, problem, refetch };
 }
 
-type ConfirmState = { readonly kind: "closed" } | { readonly kind: "open" } | { readonly kind: "asking" } | { readonly kind: "card"; readonly id: number; readonly deduped: boolean } | { readonly kind: "refused"; readonly text: string };
+type ConfirmState = { readonly kind: "closed" } | { readonly kind: "open" } | { readonly kind: "asking" } | { readonly kind: "card"; readonly id: number; readonly deduped: boolean } | { readonly kind: "refused"; readonly failure: Failure };
 
 /** One cleanup: its facts, and "Clean…" that opens the confirmation in place. */
 function ActionItem({ api, action, home, onAsked }: { readonly api: StudioBridge; readonly action: DiskAction; readonly home: string | undefined; readonly onAsked: () => void }) {
@@ -88,7 +91,7 @@ function ActionItem({ api, action, home, onAsked }: { readonly api: StudioBridge
     void (async () => {
       const result = await ask<DiskCleanResponse>(api, { method: "POST", path: "/health/disk/clean", body: { action: action.id } });
       if (result?.ok === true && typeof result.body?.approval_id === "number") setState({ kind: "card", id: result.body.approval_id, deduped: result.body.deduped });
-      else setState({ kind: "refused", text: messageOf(result, "The kernel gave no card.") });
+      else setState({ kind: "refused", failure: failed(result, { action: "Ask for a disk cleanup", request: "POST /health/disk/clean", undone: "nothing was asked", check: "Look in Approvals for its card before you press it again." }) });
       onAsked();
     })();
   };
@@ -176,11 +179,7 @@ function ActionItem({ api, action, home, onAsked }: { readonly api: StudioBridge
           {state.deduped ? " was already waiting in Approvals. Nothing is removed until you approve it." : " is waiting in Approvals. Nothing is removed until you approve it."}
         </p>
       ) : null}
-      {state.kind === "refused" ? (
-        <p className="disk-refused" role="alert" data-testid={IDS.refused}>
-          {state.text}
-        </p>
-      ) : null}
+      {state.kind === "refused" ? <FailureText failure={state.failure} className="disk-refused" testId={IDS.refused} /> : null}
     </li>
   );
 }
@@ -357,11 +356,11 @@ export function DiskScreen({ api, pollMs, now = Date.now }: DiskScreenProps) {
   const { data, problem, refetch } = useDiskRead(api, pollMs);
   const home = useHomeDir(api);
   const disk = useHomeVolume(api);
-  const [measureProblem, setMeasureProblem] = useState<string | undefined>(undefined);
+  const [measureProblem, setMeasureProblem] = useState<Failure | undefined>(undefined);
   const measure = (section: DiskSection["id"]): void => {
     void (async () => {
       const r = await ask(api, { method: "POST", path: "/health/disk/measure", body: { section } });
-      setMeasureProblem(r?.ok === true ? undefined : messageOf(r, "The kernel did not start the measurement."));
+      setMeasureProblem(r?.ok === true ? undefined : failed(r, { action: "Measure the disk", request: "POST /health/disk/measure", undone: "nothing was measured", check: "Look at when it was last measured before you press it again." }));
       refetch();
     })();
   };
@@ -380,11 +379,7 @@ export function DiskScreen({ api, pollMs, now = Date.now }: DiskScreenProps) {
           {data === undefined ? problem : `${problem} The sections below are the last ones read.`}
         </p>
       )}
-      {measureProblem === undefined ? null : (
-        <p className="health-problem" role="alert">
-          {measureProblem}
-        </p>
-      )}
+      <FailureText failure={measureProblem} className="health-problem" />
       <div className="health-body">
         <Composition disk={disk} sections={data?.sections ?? []} />
         {data === undefined && problem === undefined ? (

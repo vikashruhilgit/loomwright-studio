@@ -947,7 +947,7 @@ describe("a crew member's inspector", () => {
     inspector = await openInspector("Pim");
     expect(within(inspector).queryByRole("button", { name: "Turn off" })).toBeNull();
     fireEvent.click(within(inspector).getByRole("button", { name: "Turn on" }));
-    await waitFor(() => expect(within(inspector).getByRole("alert").textContent).toBe("settings_invalid: the settings file does not read ok"));
+    await waitFor(() => expect(within(inspector).getByRole("alert").textContent).toBe("the settings file does not read ok. Nothing was changed."));
   });
 });
 
@@ -1188,7 +1188,7 @@ describe("New crew member", () => {
     const form = await openNewForm();
     fireEvent.click(within(form).getByRole("button", { name: "Create" }));
     const error = await within(form).findByTestId("team-create-error");
-    expect(error.textContent).toBe("duties · charter_invalid: duties: Array must contain at least 1 element(s)");
+    expect(error.textContent).toBe("duties · duties: Array must contain at least 1 element(s). Nobody was created.");
     expect(screen.getByTestId("team-new")).toBeTruthy();
     expect(requests(kernel, "POST /agents")).toHaveLength(1);
   });

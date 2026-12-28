@@ -17,11 +17,11 @@ import type { HealthContext, HealthDeps } from "./sample.js";
 import type { MachineHealthSource, MachineSample } from "../automate/machine-health-source.js";
 import type { HealthReading, HealthSummary, MemoryPressure, ProcessReading } from "./types.js";
 
-export type { AdmissionReading, DiskReading, HealthReading, HealthSource, HealthSummary, KillOffer, LoadReading, LoomwrightHealthCapability, MemoryPressure, MemoryReading, MemoryUse, ProcessOwner, ProcessReading } from "./types.js";
+export type { AdmissionReading, ComputerReading, DiskReading, HealthReading, HealthSource, HealthSummary, KillOffer, LoadReading, LoomwrightHealthCapability, MemoryPressure, MemoryReading, MemoryUse, ProcessOwner, ProcessReading } from "./types.js";
 export type { LiveStudioSession } from "./attribute.js";
 export type { ExecFn, ExecResult, HealthContext, HealthDeps, OsView } from "./sample.js";
 export { attributeProcesses, commandHash, studioPartOf, isHostSessionCommand, isHostSessionProgram, ownerOfCwd, topPids } from "./attribute.js";
-export { HOST_DEPS, MACHINE_HEALTH_TIMEOUT_MS, PROCESS_TOP_N, REAL_DEPS, loomwrightCapability, readHealth, realExec } from "./sample.js";
+export { HOST_DEPS, MACHINE_HEALTH_TIMEOUT_MS, PROCESS_TOP_N, REAL_DEPS, loomwrightCapability, lsofPath, readHealth, realExec } from "./sample.js";
 export { GroupReader } from "./groups.js";
 export type { GroupMember, GroupStarter, GroupsReading, ProcessGroup } from "./groups.js";
 export { SingleFlight } from "./single-flight.js";
@@ -114,6 +114,13 @@ export class HealthSampler {
 /** The kernel's pressure words in the watch's (Loomwright's) words: `warn` is `busy`, `critical` is `overloaded`. */
 const PRESSURE_WORD: Readonly<Record<MemoryPressure, string>> = Object.freeze({ normal: "normal", warn: "busy", critical: "overloaded" });
 
+/** Memory pressure in the watch's words. Linux has no such level; then the whole computer's own word counts, if there is one. */
+function pressureOf(r: HealthReading): string | null {
+  if (r.memory.pressure !== null) return PRESSURE_WORD[r.memory.pressure];
+  const low = r.computer?.memory_low ?? null;
+  return low === null ? null : PRESSURE_WORD[low ? "warn" : "normal"];
+}
+
 /** A process's owner in Loomwright's words, which the watch shows and its kill check reads (`checkout_orphan:`). */
 export function machineOwnerOf(p: ProcessReading): string {
   const o = p.owner;
@@ -145,7 +152,7 @@ export function machineSampleOf(r: HealthReading): MachineSample | undefined {
     at: r.at,
     load1: r.load.one,
     cpus: r.cpus,
-    mem_pressure: r.memory.pressure === null ? null : PRESSURE_WORD[r.memory.pressure],
+    mem_pressure: pressureOf(r),
     swap_used_mb: r.memory.swap_used_mb,
     disks: r.disks.map((d) => ({ volume: d.mount, free_mb: d.free_mb, total_mb: d.total_mb })),
     top: r.processes.map((p) => ({ pid: p.pid, command: p.command, owner: machineOwnerOf(p), cpu_pct: p.cpu_pct, rss_mb: p.rss_mb, lstart: p.started_at, cmd_hash: p.cmd_hash })),

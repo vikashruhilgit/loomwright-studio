@@ -469,7 +469,7 @@ describe("the trigger list", () => {
     await screen.findByTestId(IDS.triggers);
     fireEvent.click(screen.getByRole("switch", { name: "Weekly changelog draft trigger is on" }));
     const error = await screen.findByTestId(IDS.rowError);
-    expect(error.textContent).toBe("Couldn't turn it off: not_found");
+    expect(error.textContent).toBe("The kernel refused, so nothing was changed.");
     expect(error.getAttribute("role")).toBe("alert");
     // The switch still says what the kernel last reported.
     expect(screen.getByRole("switch", { name: "Weekly changelog draft trigger is on" }).getAttribute("aria-checked")).toBe("true");
@@ -479,7 +479,7 @@ describe("the trigger list", () => {
     await start({ ...populated(), toggle: () => UNREACHABLE });
     await screen.findByTestId(IDS.triggers);
     fireEvent.click(screen.getByRole("switch", { name: "Weekly changelog draft trigger is on" }));
-    expect((await screen.findByTestId(IDS.rowError)).textContent).toBe("Couldn't turn it off: the kernel could not be reached");
+    expect((await screen.findByTestId(IDS.rowError)).textContent).toBe("Couldn't reach the kernel, so nothing was changed.");
   });
 
   it("sends one request for a double click while the first is unanswered", async () => {
@@ -534,7 +534,7 @@ describe("the confirm for a once trigger whose time has passed", () => {
     emit(kernel, "trigger_fired");
     await waitFor(() => expect(screen.getByTestId(IDS.summary).textContent).toContain("last known"));
     fireEvent.click(within(dialog).getByRole("button", { name: "Turn on and fire now" }));
-    expect((await screen.findByTestId(IDS.rowError)).textContent).toBe("Couldn't turn it on: the kernel could not be reached");
+    expect((await screen.findByTestId(IDS.rowError)).textContent).toBe("Couldn't reach the kernel, so nothing was changed.");
     expect(kernel.fake.requests.filter((r) => r.req.method === "POST")).toHaveLength(1);
   });
 

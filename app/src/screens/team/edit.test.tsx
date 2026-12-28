@@ -159,7 +159,7 @@ describe("the Edit form (D198)", () => {
     s.fake.route("POST /agents/:id/edit", () => refuse({ error: "invalid_input", message: "<b>must</b> not be blank", field: "display_name" }, 400));
     set("Name", "");
     fireEvent.click(button("Save"));
-    expect((await screen.findByTestId("team-edit-error")).textContent).toBe("Not saved. Name: <b>must</b> not be blank");
+    expect((await screen.findByTestId("team-edit-error")).textContent).toBe("Name: <b>must</b> not be blank. Nothing was saved.");
     expect(screen.getByLabelText("Name").getAttribute("aria-invalid")).toBe("true");
     set("Tokens per day", "lots");
     expect(screen.getByText("A whole number, 1 or more")).toBeTruthy();
@@ -324,7 +324,7 @@ describe("the Edit form (D198)", () => {
       expect(await screen.findByText(/not JSON/)).toBeTruthy();
       s.fake.route("POST /agents/:id/edit", () => refuse({ error: "invalid_input", message: "too long", field: "persona" }, 400));
       fireEvent.click(button("Save"));
-      expect((await screen.findByTestId("team-edit-error")).textContent).toBe("Not saved. Persona: too long");
+      expect((await screen.findByTestId("team-edit-error")).textContent).toBe("Persona: too long. Nothing was saved.");
       expect(screen.queryByText(/not JSON/)).toBeNull();
       expect(screen.getByLabelText("Persona").getAttribute("aria-invalid")).toBe("true");
       fireEvent.click(screen.getByRole("button", { name: /Cancel/ }));

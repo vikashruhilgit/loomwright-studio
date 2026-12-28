@@ -30,6 +30,11 @@ export interface Host {
     /** Ms asleep since the computer started. */
     readonly asleepSinceBoot: () => number | undefined;
     readonly lastSleep: OsSleepRead;
+    /**
+     * Only on a computer that sends these by itself, so asking costs nothing. True while what it sent last is too old to
+     * use, as right after a sleep: then each answers `undefined`, and `loop/system-wake.ts` waits a little for the new one.
+     */
+    readonly awaited?: () => boolean;
   };
   /** What System health reads the machine through. */
   readonly machine: HealthDeps;

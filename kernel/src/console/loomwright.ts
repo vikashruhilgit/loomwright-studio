@@ -164,9 +164,9 @@ import type { LaneSessionRow } from "../loomwright/lane-log.js";
 import { resolvedPath } from "../protected-paths.js";
 import { laneWatchDue } from "../loomwright/lane-watch.js";
 import { autoResumeDue } from "../loomwright/auto-resume.js";
-import { coordinatorWakeDue, forceCoordinatorWakePass, scopeHoldNotice } from "../loomwright/coordinator-wake.js";
+import { coordinatorWakeDue, forceCoordinatorWakePass, scopeHoldNotice, settleRunCards } from "../loomwright/coordinator-wake.js";
 import { runStepsDue } from "../sessions/run-steps.js";
-import { detectSystemWake, recentSystemWake } from "../loop/system-wake.js";
+import { detectSystemWake, recentSystemWake, wakeUnread } from "../loop/system-wake.js";
 import { laneCardsDue } from "../loomwright/lane-card.js";
 import { MAX_RUN_QUERY, RUN_HISTORY_DEFAULT_LIMIT, RUN_HISTORY_MAX_LIMIT, readAutomateHistory, readRunDetail } from "../automate/run-history.js";
 import { readRunMetrics } from "../automate/run-metrics.js";
@@ -1999,9 +1999,12 @@ async function cockpitDueWork(ctx: DueWorkContext): Promise<void> {
   // hold, not the step, decides whether anything is woken).
   const now = engine.deps.now();
   const wake = detectSystemWake(engine.store, now);
+  // A computer that hasn't said yet how long it slept (for 20 seconds at most): what judges by elapsed time waits, so no
+  // run or lane is told as stuck for the sleep. That is the run-step check and the coordinator pass. All else goes on.
+  const unread = wakeUnread(engine.store);
   if (wake !== undefined) forceCoordinatorWakePass(engine.store);
   const slept = recentSystemWake(engine.store, now);
-  runStepsDue(
+  if (!unread) runStepsDue(
     engine.store,
     {
       getSession: (id) => engine.deps.sessions.getSession(id),
@@ -2032,7 +2035,9 @@ async function cockpitDueWork(ctx: DueWorkContext): Promise<void> {
     // D63: a lane event that is the coordinator's (a scope hold, a stall, a park, a wave end, a merged wave) wakes the
     // run's coordinator once, as Loomwright's `lane-wait` would have (read off the tick, never awaited). D93: not while
     // the update hold is on (this pass also runs the D87 watchdog and the D69 wave-merge fire).
-    if (!held) coordinatorWakeDue(engine.store, {
+    // While that pass waits for the sleep, the cards the owner has decided are still handed on.
+    if (!held && unread) settleRunCards(engine.store, engine.deps.now());
+    if (!held && !unread) coordinatorWakeDue(engine.store, {
       installOf: (id) => installOfSession(engine.store, id),
       // Bug 6: a merged wave is fired through Loomwright's resumer, under its claim, with the coordinator's lane env.
       envOf: lanes.laneCommandEnv,

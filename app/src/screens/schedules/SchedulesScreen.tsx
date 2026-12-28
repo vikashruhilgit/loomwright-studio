@@ -57,8 +57,7 @@ import {
   specLine,
   splitUpcoming,
   timelineTime,
-  OFFLINE_TOGGLE_TEXT,
-  toggleFailure,
+  offlineToggle,
   toggleOutcome,
   triggerName,
   whenLabel,
@@ -70,6 +69,8 @@ import { useFeedRefetch, useScheduleRead } from "./useSchedule";
 import { useHistory } from "./useHistory";
 import "./schedules.css";
 import { useKept, usePlaceName } from "../../shell/navigation";
+import { FailureLine } from "../../components/Failure/Failure";
+import type { Failure } from "../../components/Failure/failure-model";
 
 function isEditable(target: HTMLElement): boolean {
   return target.isContentEditable || target.matches("input, textarea, select");
@@ -203,7 +204,7 @@ export function SchedulesScreen({ api, registry = commandRegistry }: SchedulesSc
   const [filter, setFilter] = useKept<HistoryFilter>("schedules:filter", "all");
 
   const [busy, setBusy] = useState<ReadonlySet<number>>(new Set());
-  const [rowErrors, setRowErrors] = useState<Readonly<Record<number, string>>>({});
+  const [rowErrors, setRowErrors] = useState<Readonly<Record<number, Failure>>>({});
   const [confirm, setConfirm] = useState<Confirm | undefined>(undefined);
   const inFlight = useRef(new Set<number>());
   const switchRefs = useRef(new Map<number, HTMLButtonElement>());
@@ -306,7 +307,7 @@ export function SchedulesScreen({ api, registry = commandRegistry }: SchedulesSc
     if (inFlight.current.has(id)) return;
     // Offline, the switch is disabled, but a confirm dialog opened before the kernel dropped can still ask: say so in the row.
     if (offline) {
-      setRowErrors((prev) => ({ ...prev, [id]: toggleFailure(enabled, OFFLINE_TOGGLE_TEXT) }));
+      setRowErrors((prev) => ({ ...prev, [id]: offlineToggle(enabled) }));
       return;
     }
     inFlight.current.add(id);
@@ -318,13 +319,13 @@ export function SchedulesScreen({ api, registry = commandRegistry }: SchedulesSc
     const reply = await setTriggerEnabled(api, id, enabled, confirmed);
     inFlight.current.delete(id);
     setBusy(new Set(inFlight.current));
-    const outcome = toggleOutcome(reply, confirmed);
+    const outcome = toggleOutcome(reply, confirmed, enabled);
     if (outcome.kind === "done") {
       // The kernel's `trigger_toggled` event would bring the same answer; asking now keeps the screen from waiting on the feed.
       liveStoreFor(api).refetch("triggers");
       refetchRef.current();
     } else if (outcome.kind === "confirm") setConfirm({ id, name });
-    else setRowErrors((prev) => ({ ...prev, [id]: toggleFailure(enabled, outcome.text) }));
+    else setRowErrors((prev) => ({ ...prev, [id]: outcome.failure }));
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -463,9 +464,11 @@ export function SchedulesScreen({ api, registry = commandRegistry }: SchedulesSc
                             {specLine(t, now)}
                           </span>
                         ) : (
-                          <span id={`schedules-spec-${t.id}`} className="schedules-cap schedules-clip" data-tone="danger" role="alert" data-testid={IDS.rowError}>
-                            {rowError}
-                          </span>
+                          <FailureLine report={rowError.report}>
+                            <span id={`schedules-spec-${t.id}`} className="schedules-cap" data-tone="danger" role="alert" data-testid={IDS.rowError}>
+                              {rowError.text}
+                            </span>
+                          </FailureLine>
                         )}
                         {playbookOff ? <PlaybookOffNote id={`schedules-off-${t.id}`} /> : null}
                       </span>

@@ -19,6 +19,8 @@
 // event kinds that make the screen read again.
 import type { ApiError, ApiResult, PlaybookListing, ScheduleEntry, Trigger, TriggerFire, TriggerFiresResponse } from "../../api/contract";
 import { printable } from "../approvals/printable";
+import { failed } from "../../components/Failure/failure-log";
+import type { FailedStep, Failure } from "../../components/Failure/failure-model";
 
 /** The ids the unit tests and the e2e spec target. */
 export const SCHEDULES_TEST_IDS = {
@@ -81,7 +83,7 @@ export const SCHEDULES_TEST_IDS = {
 export type Reply<R> =
   | { readonly kind: "ok"; readonly status: number; readonly body: R }
   /** `timedOut`: the kernel was reached but did not answer within the call's deadline; it may still be working. */
-  | { readonly kind: "unreachable"; readonly message: string; readonly timedOut?: true }
+  | { readonly kind: "unreachable"; readonly message: string; readonly timedOut?: true; readonly connection?: Extract<ApiResult<unknown>, { readonly status: 0 }>["connection"] }
   | { readonly kind: "refused"; readonly status: number; readonly error: string; readonly message: string | undefined; readonly body: ApiError }
   | { readonly kind: "failed"; readonly message: string };
 
@@ -101,13 +103,23 @@ export function replyOf<R>(result: ApiResult<R> | undefined): Reply<R> {
   if (result.ok) return { kind: "ok", status: result.status, body: result.body };
   if ("connection" in result) {
     // Only a failed connection is "could not be reached": a deadline that passed is a slow kernel, never a down one.
-    return timedOutResult(result) ? { kind: "unreachable", message: TIMED_OUT_TEXT, timedOut: true } : { kind: "unreachable", message: UNREACHABLE_TEXT };
+    return timedOutResult(result) ? { kind: "unreachable", message: TIMED_OUT_TEXT, timedOut: true, connection: result.connection } : { kind: "unreachable", message: UNREACHABLE_TEXT, connection: result.connection };
   }
   const body: ApiError = typeof result.body === "object" && result.body !== null ? result.body : { error: `HTTP ${result.status}` };
   const error = typeof body.error === "string" && body.error !== "" ? body.error : `HTTP ${result.status}`;
   const message = typeof body.message === "string" && body.message !== "" ? body.message : undefined;
   return { kind: "refused", status: result.status, error, message, body };
 }
+
+/** The answer a `Reply` was made of. A reply that doesn't say why it had no answer counts as sent: nobody knows. */
+function resultOf(reply: Exclude<Reply<unknown>, { readonly kind: "ok" }>): ApiResult<unknown> | undefined {
+  if (reply.kind === "refused") return { ok: false, status: reply.status, body: reply.body };
+  if (reply.kind === "failed") return undefined;
+  return { ok: false, status: 0, connection: reply.connection ?? { state: "unreachable", reason: reply.timedOut === true ? "timeout" : "connection_failed" } };
+}
+
+/** `failed` (D240) for a screen that holds a `Reply`: the sentence and the actual error of a press that didn't work. */
+export const replyFailed = (reply: Exclude<Reply<unknown>, { readonly kind: "ok" }>, step: FailedStep): Failure => failed(resultOf(reply), step);
 
 /** What the screen has read of one route so far: the newest answer, and the newest `ok` answer (kept while a later one fails). */
 export interface Read<R> {
@@ -439,28 +451,27 @@ export type ToggleOutcome =
   | { readonly kind: "done" }
   /** A `once` trigger whose time has passed: turning it on fires it at once, so the owner is asked first. */
   | { readonly kind: "confirm" }
-  | { readonly kind: "refused"; readonly text: string };
+  | { readonly kind: "refused"; readonly failure: Failure };
 
 /**
  * What a toggle's answer means. A `409 needs_confirmation` asks; the same answer to a request that already carried
- * `confirm` is a refusal like any other. A refusal is the kernel's `error` code, shown in the row.
+ * `confirm` is a refusal like any other.
  */
-export function toggleOutcome(reply: Reply<unknown>, confirmed: boolean): ToggleOutcome {
+export function toggleOutcome(reply: Reply<unknown>, confirmed: boolean, wantOn: boolean): ToggleOutcome {
   if (reply.kind === "ok") return { kind: "done" };
-  if (reply.kind === "refused") {
-    if (reply.status === 409 && reply.error === "needs_confirmation" && !confirmed) return { kind: "confirm" };
-    return { kind: "refused", text: safe(reply.error) };
-  }
-  return { kind: "refused", text: safe(reply.message) };
+  if (reply.kind === "refused" && reply.status === 409 && reply.error === "needs_confirmation" && !confirmed) return { kind: "confirm" };
+  return { kind: "refused", failure: replyFailed(reply, toggleStep(wantOn)) };
 }
 
-/** Why a toggle asked while the kernel cannot be asked sent nothing. */
-export const OFFLINE_TOGGLE_TEXT = "the kernel could not be reached";
+const toggleStep = (wantOn: boolean): FailedStep => ({
+  action: wantOn ? "Turn a trigger on" : "Turn a trigger off",
+  request: wantOn ? "POST /triggers/:id/on" : "POST /triggers/:id/off",
+  undone: "nothing was changed",
+  check: "Look at its switch before you press it again.",
+});
 
-/** The line the row shows for a refused toggle. */
-export function toggleFailure(wantOn: boolean, text: string): string {
-  return `Couldn't turn it ${wantOn ? "on" : "off"}: ${text}`;
-}
+/** A toggle asked while the kernel cannot be asked: nothing was sent. */
+export const offlineToggle = (wantOn: boolean): Failure => failed({ ok: false, status: 0, connection: { state: "unreachable", reason: "daemon_not_running" } }, toggleStep(wantOn));
 
 /** "3 upcoming · 2 triggers on", with " · last known" while the kernel cannot be asked. */
 export function summaryText(upcoming: number, triggersOn: number, lastKnown: boolean): string {

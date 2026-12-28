@@ -23,6 +23,7 @@ import type {
   SessionSummary,
 } from "../../api/contract";
 import { isLive } from "../sessions/model";
+import type { Failure } from "../../components/Failure/failure-model";
 
 /** The lead agent's id: listed first, never a crew member (`GET /agents/wright` answers `409 reserved`). */
 export const WRIGHT_ID = "wright";
@@ -379,7 +380,7 @@ export function connectorStateText(state: ConnectorsState): string {
 // ---- Refusals ------------------------------------------------------------------------------
 
 /** One call's outcome, as Team shows it: the body, or a refusal in words (never markup). */
-export type CallOutcome<R> = { readonly ok: true; readonly status: number; readonly body: R } | { readonly ok: false; readonly message: string; readonly field?: string };
+export type CallOutcome<R> = { readonly ok: true; readonly status: number; readonly body: R } | { readonly ok: false; readonly message: string; readonly field?: string; /** A write's failure: `message` is its sentence. */ readonly failure?: Failure };
 
 /** The bridge's answer as a `CallOutcome`: a refusal's `error`, `field` and `message`, or the connection state. */
 export function outcomeOf<R>(result: ApiResult<R> | undefined): CallOutcome<R> {

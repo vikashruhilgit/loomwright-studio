@@ -110,6 +110,9 @@
   font-size: var(--type-body-size);
   line-height: var(--type-body-line);
 }
+.failure-line:has(> .health-problem) {
+  margin: 0 var(--space-5) var(--space-3);
+}
 .health-problem-inline {
   margin: 0;
 }

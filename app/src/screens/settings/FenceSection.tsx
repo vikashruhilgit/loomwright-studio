@@ -2,11 +2,14 @@
 // keys. Turning it off asks first; turning it on doesn't. Data: `GET /fence`, read on mount and when the kernel answers
 // again, and `PUT /fence`, which answers the new state, so what is shown is always the kernel's own.
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { ApiRequest, FenceResponse, StudioBridge } from "../../api/contract";
+import type { ApiRequest, ApiResult, FenceResponse, StudioBridge } from "../../api/contract";
 import { Dialog } from "../../components/Dialog/Dialog";
 import { type Reply, failureDetail, replyOf } from "../schedules/model";
 import { isRecord } from "./model";
 import { Skeleton, Switch } from "./parts";
+import { FailureLine } from "../../components/Failure/Failure";
+import type { Failure } from "../../components/Failure/failure-model";
+import { failed } from "../../components/Failure/failure-log";
 
 export const FENCE_TEST_IDS = { section: "settings-fence", loading: "settings-fence-loading", toggle: "settings-fence-toggle", help: "settings-fence-help", error: "settings-fence-error" } as const;
 const IDS = FENCE_TEST_IDS;
@@ -19,21 +22,29 @@ const HELP = {
 export function FenceSection({ api, offline }: { readonly api: StudioBridge; readonly offline: boolean }) {
   const [state, setState] = useState<FenceResponse["sessions"] | undefined>(undefined);
   const [problem, setProblem] = useState<string | undefined>(undefined);
+  /** A switch that didn't go through, or that nobody can tell about. */
+  const [unchanged, setUnchanged] = useState<Failure | undefined>(undefined);
   const [busy, setBusy] = useState(false);
   const [asking, setAsking] = useState(false);
   const mounted = useRef(true);
   const send = useCallback(
     async (label: string, request: ApiRequest): Promise<void> => {
-      let reply: Reply<FenceResponse>;
+      let result: ApiResult<FenceResponse> | undefined;
       try {
-        reply = replyOf(await api.request<FenceResponse>(request));
+        result = await api.request<FenceResponse>(request);
       } catch {
-        reply = replyOf<FenceResponse>(undefined);
+        // `undefined`: it never left the app.
       }
+      const reply: Reply<FenceResponse> = replyOf(result);
       if (!mounted.current) return;
       const said: unknown = reply.kind === "ok" && isRecord(reply.body) ? reply.body.sessions : undefined;
       const next = said === "on" || said === "off" ? said : undefined;
       if (next !== undefined) setState(next);
+      if (request.method === "PUT") {
+        setUnchanged(next !== undefined ? undefined : failed(result, { action: "Change the protection of saved keys", request: label, undone: "nothing was changed", check: "Leave this page and come back to see the switch as it is." }));
+        if (next !== undefined) setProblem(undefined);
+        return;
+      }
       setProblem(next !== undefined ? undefined : reply.kind === "ok" ? `${label} · invalid_response` : reply.kind === "unreachable" ? "the kernel isn't answering" : failureDetail(label, reply));
     },
     [api],
@@ -74,9 +85,16 @@ export function FenceSection({ api, offline }: { readonly api: StudioBridge; rea
         <Skeleton testId={IDS.loading} what="the protection of your saved keys" rows={1} />
       ) : null}
       {problem === undefined ? null : (
-        <p className="settings-cap" data-tone="danger" role={state === undefined ? undefined : "alert"} data-testid={IDS.error}>
-          {state === undefined ? `Couldn't read it: ${problem}` : `Not confirmed: ${problem}`}
+        <p className="settings-cap" data-tone="danger" data-testid={IDS.error}>
+          {`Couldn't read it: ${problem}`}
         </p>
+      )}
+      {unchanged === undefined ? null : (
+        <FailureLine report={unchanged.report}>
+          <p className="settings-cap" data-tone="danger" role="alert" data-testid={IDS.error}>
+            {unchanged.text}
+          </p>
+        </FailureLine>
       )}
       {asking ? (
         <Dialog

@@ -113,6 +113,22 @@ export interface LoomwrightHealthCapability {
   readonly message: string | null;
 }
 
+/**
+ * The whole computer, by its host's word, where the kernel sees only a part of it: on Windows the kernel runs in a Linux
+ * with memory of its own. A figure the host does not know is null.
+ */
+export interface ComputerReading {
+  /** When the host's figures came. */
+  readonly at: string;
+  /** How busy its processors are, 0 to 100. */
+  readonly cpu_percent: number | null;
+  readonly memory_total_mb: number;
+  readonly memory_free_mb: number | null;
+  /** The system's own word that memory is short. */
+  readonly memory_low: boolean | null;
+  readonly disks: readonly { readonly name: string; readonly free_mb: number; readonly total_mb: number }[];
+}
+
 export interface HealthReading {
   readonly schema_version: 1;
   readonly at: string;
@@ -135,6 +151,8 @@ export interface HealthReading {
    * reading always carries none.
    */
   readonly warnings: readonly string[];
+  /** The whole computer, when the rest of this reading is not all of it; null when its figures are not known. Absent on the Mac. */
+  readonly computer?: ComputerReading | null;
 }
 
 /** The Dock's one line: the machine's numbers, no verdict. */

@@ -81,6 +81,8 @@ const ID_PATTERN = "[1-9][0-9]{0,15}";
 /**
  * The whole grammar: exactly the prefix and an id. No query, fragment,
  * credentials, port, trailing slash or extra segment, and no other host.
+ * Only the scheme may come in any case (`parseDeepLink`), as `linkIn` in
+ * `electron/deeplink.ts` finds it.
  */
 const DEEP_LINK = new RegExp(`^${DEEP_LINK_PREFIX.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")}(${ID_PATTERN})$`);
 
@@ -89,7 +91,7 @@ export type DeepLink = { readonly kind: "notification"; readonly id: number } | 
 /** Parses `url` through the closed grammar. A link is untrusted input: anything else is `invalid`. */
 export function parseDeepLink(url: unknown): DeepLink {
   if (typeof url !== "string") return { kind: "invalid" };
-  const match = DEEP_LINK.exec(url);
+  const match = DEEP_LINK.exec(url.replace(/^[a-z][a-z0-9+.-]*:/i, (scheme) => scheme.toLowerCase()));
   const id = match === null ? Number.NaN : Number(match[1]);
   // 16 digits reach past 2^53: such an id cannot be named exactly, so it is not one.
   return Number.isSafeInteger(id) ? { kind: "notification", id } : { kind: "invalid" };

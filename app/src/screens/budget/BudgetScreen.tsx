@@ -67,6 +67,7 @@ import { send, useFeedRefetch, useUsageRead } from "./useUsage";
 import type { CapReadState } from "./Tables";
 import "./budget.css";
 import { navigation, useKept, usePlaceName } from "../../shell/navigation";
+import { replyFailed } from "../schedules/model";
 
 type View = "overview" | "audit";
 
@@ -106,8 +107,10 @@ export function BudgetScreen({ api, registry = commandRegistry, now = () => new 
       put({ busy: true, note: null });
       void send<{ session: number }>(api, { method: "POST", path: "/budget/usage/read-now", body: { provider } }).then((reply) => {
         if (reply.kind === "ok") put({ busy: false, note: `Reading now (session ${reply.body.session}). The card updates when it ends, in about half a minute.` });
-        else if (reply.kind === "refused") put({ busy: false, note: `The kernel didn't start a read: ${reply.message ?? reply.error}.` });
-        else put({ busy: false, note: "The kernel could not be reached, so no read started." });
+        else {
+          const failure = replyFailed(reply, { action: "Read the usage limits now", request: "POST /budget/usage/read-now", undone: "no read started", check: "Look at when it was last read before you press it again." });
+          put({ busy: false, note: failure.text, report: failure.report });
+        }
       });
     },
     [api],

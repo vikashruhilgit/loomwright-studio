@@ -581,7 +581,7 @@ describe("the subscription cap", () => {
     const kernel = await start({ usage: { ...usage, cap_state: [{ account: "cli-login", provider: "cli-login", in_use: true, limits: [{ rate_limit_type: "seven_day", status: "allowed", resets_at: SEVEN_DAY_RESET, utilization: 0.5, reset_source: null }] }] } });
     kernel.fake.route("POST /budget/usage/read-now", () => refused(409, { error: "kill_switch", message: "the kill switch is engaged, so no session starts" }));
     fireEvent.click(screen.getByTestId(IDS.capReadNow));
-    expect((await screen.findByTestId(IDS.capReadNote)).textContent).toBe("The kernel didn't start a read: the kill switch is engaged, so no session starts.");
+    expect((await screen.findByTestId(IDS.capReadNote)).textContent).toBe("the kill switch is engaged, so no session starts. No read started.");
     cleanup();
     await start({ usage: { ...usage, cap_state: [{ account: "api-key", provider: "api-key", in_use: true, limits: [] }] } });
     expect(screen.queryByTestId(IDS.capReadNow)).toBeNull();
@@ -1320,7 +1320,7 @@ describe("Unusual use (D161)", () => {
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
-    expect(screen.getByTestId(IDS.unusualNotice).textContent).toBe("The kernel didn't take that: try again. Nothing changed.");
+    expect(screen.getByTestId(IDS.unusualNotice).textContent).toBe("try again. Nothing was changed.");
     fireEvent.click(within(screen.getByTestId(IDS.unusualRow)).getByText("Mute this rule"));
     await waitFor(() => expect(screen.queryByTestId(IDS.unusualNotice)).toBeNull());
   });

@@ -19,7 +19,7 @@ import { countText } from "../../components/format";
 import { SelectField } from "../../components/Input/Input";
 import type { Reply } from "../schedules/model";
 import { safe } from "../settings/model";
-import { readActionRun, readAiRouting, readDetect, replyProblem, saveAiRouting, usePolledRead, writeAiRoutingGrant } from "./cockpit-api";
+import { readActionRun, readAiRouting, readDetect, saveAiRouting, usePolledRead, writeAiRoutingGrant } from "./cockpit-api";
 import { Fold, Note, OldRead, type ReadStand, SettingPanel, SettingRow, Unread } from "./parts";
 import type { TabProps } from "./ProjectTabs";
 import {
@@ -46,6 +46,10 @@ import type { Cell, ProviderLine, RoutingDraft, StageDef } from "./ai-routing-mo
 import { Loading, SkeletonLines } from "../../components/Loader/Loader";
 import { useDraft } from "../../shell/navigation";
 import { WORDS } from "../../platform/words";
+import type { FailedStep, Failure } from "../../components/Failure/failure-model";
+import { replyFailed } from "../schedules/model";
+import { FailureText } from "../../components/Failure/Failure";
+import type { Told } from "../../components/Failure/failure-model";
 
 /** What the tab is doing with the owner's last click. */
 interface Busy {
@@ -412,7 +416,7 @@ function SaveBar({
   readonly writes: RoutingWrites;
   readonly saving: boolean;
   readonly said: string | null;
-  readonly problem: string | null;
+  readonly problem: Told | null;
   readonly onSave: () => void;
   readonly onUndo: () => void;
   readonly refresh: () => void;
@@ -457,11 +461,7 @@ function SaveBar({
           {said}
         </p>
       )}
-      {problem === null ? null : (
-        <p className="loomwright-problem loomwright-routing-foot-said" role="alert" data-testid="loomwright-routing-problem">
-          {problem}
-        </p>
-      )}
+      <FailureText failure={problem} className="loomwright-problem loomwright-routing-foot-said" testId="loomwright-routing-problem" />
     </div>
   );
 }
@@ -475,9 +475,9 @@ const READING = "Reading which AI runs each step…";
 const NO_BUSY: Busy = { saving: false, held: null, granting: null };
 
 /** What a write's reply says in the owner's words, and the problem when it was refused. */
-function writeWords(reply: Reply<AiRoutingWriteResponse>, request: string, ok: string): { said: string | null; problem: string | null } {
+function writeWords(reply: Reply<AiRoutingWriteResponse>, step: Pick<FailedStep, "action" | "request">, ok: string): { said: string | null; problem: Failure | null } {
   if (reply.kind === "ok") return { said: reply.body.ok ? ok : null, problem: null };
-  return { said: null, problem: replyProblem(request, reply) };
+  return { said: null, problem: replyFailed(reply, { ...step, undone: "nothing was changed", check: "Look at the steps here before you press it again." }) };
 }
 
 function AiRoutingView({ api, workspace, pollMs }: { readonly api: StudioBridge; readonly workspace: number; readonly pollMs: number }) {
@@ -489,7 +489,7 @@ function AiRoutingView({ api, workspace, pollMs }: { readonly api: StudioBridge;
   const [edits, setEdits] = useDraft<RoutingDraft | null>(`ai-routing:${workspace}:edits`, null);
   const [busy, setBusy] = useState<Busy>(NO_BUSY);
   const [said, setSaid] = useState<string | null>(null);
-  const [problem, setProblem] = useState<string | null>(null);
+  const [problem, setProblem] = useState<Told | null>(null);
   const status = routing?.state === "available" ? routing.status : null;
   const base = useMemo(() => (status === null ? null : draftOf(status)), [status]);
   // The owner's draft is the current answer plus their edits; a fresh read under no edits shows Loomwright's answer.
@@ -509,9 +509,9 @@ function AiRoutingView({ api, workspace, pollMs }: { readonly api: StudioBridge;
       setBusy(NO_BUSY);
       if (run.status === "denied") setSaid(`${held.what}: not allowed. You declined it in Approvals, so nothing is sent.`);
       // A refusal exits 0, so the run reads done: Loomwright's one REFUSED line (its declared refusal) says it wasn't.
-      else if (run.status === "done" && /\bREFUSED\b/.test(run.outcome ?? "")) setProblem(`${held.what}: not allowed. Loomwright refused it: ${saidOf(run.outcome)}`);
+      else if (run.status === "done" && /\bREFUSED\b/.test(run.outcome ?? "")) setProblem({ text: `${held.what}: not allowed. Loomwright refused it: ${saidOf(run.outcome)}` });
       else if (run.status === "done") setSaid(`${held.what}: Loomwright said ${saidOf(run.outcome)}`);
-      else setProblem(`${held.what}: ${saidOf(run.outcome) || run.status}`);
+      else setProblem({ text: `${held.what}: ${saidOf(run.outcome) || run.status}` });
       await readAiRouting(api, workspace, true);
       reload();
     };
@@ -540,7 +540,7 @@ function AiRoutingView({ api, workspace, pollMs }: { readonly api: StudioBridge;
         return;
       }
       setBusy(NO_BUSY);
-      const w = writeWords(reply, "POST /loomwright/workspaces/:id/ai-routing/grants", doneWords(op, seat, what, name));
+      const w = writeWords(reply, { action: op === "allow" ? "Allow an AI provider" : "Remove an AI provider", request: "POST /loomwright/workspaces/:id/ai-routing/grants" }, doneWords(op, seat, what, name));
       setSaid(w.said);
       setProblem(w.problem);
       reload();
@@ -554,7 +554,7 @@ function AiRoutingView({ api, workspace, pollMs }: { readonly api: StudioBridge;
     setBusy({ ...NO_BUSY, saving: true });
     void saveAiRouting(api, workspace, saveBodyOf(base, draft)).then((reply) => {
       setBusy(NO_BUSY);
-      const w = writeWords(reply, "PUT /loomwright/workspaces/:id/ai-routing", "Saved by Loomwright. The next run uses it.");
+      const w = writeWords(reply, { action: "Save which AI runs each step", request: "PUT /loomwright/workspaces/:id/ai-routing" }, "Saved by Loomwright. The next run uses it.");
       setSaid(w.said);
       setProblem(w.problem);
       if (reply.kind === "ok") setEdits(null);

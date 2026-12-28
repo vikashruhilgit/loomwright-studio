@@ -5,7 +5,7 @@ import { useId, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { CopyButton } from "../CopyValue/CopyValue";
 import { IconButton } from "../IconButton/IconButton";
-import { type FailureReport, reportLines, reportText } from "./failure-model";
+import { type FailureReport, type Told, reportLines, reportText } from "./failure-model";
 import "./Failure.css";
 
 export const SHOW_ERROR = "Show the actual error";
@@ -59,5 +59,16 @@ export function FailureLine({ report, children }: { readonly report: FailureRepo
       {/* A new failure starts closed. */}
       <FailureInfo key={report.at} report={report} />
     </div>
+  );
+}
+
+/** A failure as a line of its own: its sentence, then the icon when a call failed. Draws nothing without one. */
+export function FailureText({ failure, className, testId, role = "alert" }: { readonly failure: Told | null | undefined; readonly className?: string; readonly testId?: string; readonly role?: "alert" | "status" }) {
+  return failure == null ? null : (
+    <FailureLine report={failure.report}>
+      <p className={className} role={role} data-testid={testId}>
+        {failure.text}
+      </p>
+    </FailureLine>
   );
 }

@@ -25,7 +25,7 @@ import { Button } from "../../components/Button/Button";
 import { safe } from "../settings/model";
 import { ParkedRunCard, parkedRunKey, readPausedRuns, replyToRun, resumePausedRun, retirePausedRun } from "../tasks/ParkedRunCard";
 import { avatarAgent } from "../tasks/TasksViews";
-import { type Reply } from "../schedules/model";
+import { type Reply, replyFailed } from "../schedules/model";
 import { moveQueuedRun, readLanes, readManagerAnswers, readRunQueue, readStatus, removeQueuedRun, replyProblem, send, setPaused, usePolledRead } from "./cockpit-api";
 import { timeText } from "./model";
 import { LaneRuns } from "./LaneRuns";
@@ -37,6 +37,8 @@ import { Note, ReadNote } from "./parts";
 import type { TabProps } from "./ProjectTabs";
 import { RUN_LIMIT_LINK, runLimitLine } from "./RunLimit";
 import { ClippedValue, CopyButton } from "../../components/CopyValue/CopyValue";
+import { FailureText } from "../../components/Failure/Failure";
+import type { FailedStep, Failure } from "../../components/Failure/failure-model";
 
 /** One read of everything the queue view shows: the queue, the parked runs, whether work is paused, the roster and the Manager's suggestions. */
 interface QueueRead {
@@ -73,18 +75,23 @@ async function readQueueView(api: StudioBridge, workspace: number): Promise<Repl
   };
 }
 
+const MOVE = { action: "Move a queued run", request: "POST /automate/run-queue/:queue_id/move", undone: "nothing was moved" } as const;
+const REMOVE = { action: "Remove a queued run", request: "POST /automate/run-queue/:queue_id/remove", undone: "nothing was removed" } as const;
+
 function QueuedRow({ api, run, last, suggestion, roster, onChanged }: { readonly api: StudioBridge; readonly run: QueuedRunView; readonly last: number; readonly suggestion: ManagerSuggestion | undefined; readonly roster: readonly RosterEntry[]; readonly onChanged: () => void }) {
   const [busy, setBusy] = useState(false);
   const [confirm, setConfirm] = useState(false);
-  const [problem, setProblem] = useState<string | null>(null);
-  const act = async (call: () => Promise<Reply<unknown>>): Promise<void> => {
+  const [problem, setProblem] = useState<Failure | null>(null);
+  const act = async (step: Pick<FailedStep, "action" | "request" | "undone">, call: () => Promise<Reply<unknown>>): Promise<void> => {
     setBusy(true);
     setProblem(null);
     const reply = await call();
     setBusy(false);
     setConfirm(false);
-    if (reply.kind === "refused") setProblem(reply.error === "starting" ? "It is starting now, so it can't be removed." : reply.error === "not_queued" ? "It is no longer queued." : safe(reply.message ?? reply.error));
-    else if (reply.kind !== "ok") setProblem(replyProblem("run queue", reply));
+    if (reply.kind !== "ok") {
+      const refused = (code: string): string | undefined => (code === "starting" ? "It is starting now, so it can't be removed." : code === "not_queued" ? "It is no longer queued." : undefined);
+      setProblem(replyFailed(reply, { ...step, check: "Look at the queue before you press it again.", refused }));
+    }
     onChanged();
   };
   const name = avatarAgent(run.agent, roster).name;
@@ -106,25 +113,21 @@ function QueuedRow({ api, run, last, suggestion, roster, onChanged }: { readonly
             {` ${avatarAgent(suggestion.by, roster).name}: ${safe(suggestion.reason)}`}
           </span>
         )}
-        {problem === null ? null : (
-          <span className="loomwright-problem loomwright-item-evidence" role="alert" data-testid="loomwright-queue-problem">
-            {problem}
-          </span>
-        )}
+        <FailureText failure={problem} className="loomwright-problem loomwright-item-evidence" testId="loomwright-queue-problem" />
       </span>
       <span className="loomwright-queue-actions">
-        <Button size="row" variant="ghost" disabled={busy || run.position <= 1} onClick={() => void act(() => moveQueuedRun(api, run.queue_id, run.position - 1))} aria-label={`Move ${what} up`} data-testid="loomwright-queue-up">
+        <Button size="row" variant="ghost" disabled={busy || run.position <= 1} onClick={() => void act(MOVE, () => moveQueuedRun(api, run.queue_id, run.position - 1))} aria-label={`Move ${what} up`} data-testid="loomwright-queue-up">
           Move up
         </Button>
-        <Button size="row" variant="ghost" disabled={busy || run.position >= last} onClick={() => void act(() => moveQueuedRun(api, run.queue_id, run.position + 1))} aria-label={`Move ${what} down`} data-testid="loomwright-queue-down">
+        <Button size="row" variant="ghost" disabled={busy || run.position >= last} onClick={() => void act(MOVE, () => moveQueuedRun(api, run.queue_id, run.position + 1))} aria-label={`Move ${what} down`} data-testid="loomwright-queue-down">
           Move down
         </Button>
-        <Button size="row" variant={suggestion === undefined ? "ghost" : "secondary"} disabled={busy || run.position === 1} onClick={() => void act(() => moveQueuedRun(api, run.queue_id, 1))} data-testid="loomwright-queue-next">
+        <Button size="row" variant={suggestion === undefined ? "ghost" : "secondary"} disabled={busy || run.position === 1} onClick={() => void act(MOVE, () => moveQueuedRun(api, run.queue_id, 1))} data-testid="loomwright-queue-next">
           Run next
         </Button>
         {confirm ? (
           <>
-            <Button size="row" variant="danger" loading={busy} onClick={() => void act(() => removeQueuedRun(api, run.queue_id))} data-testid="loomwright-queue-remove-yes">
+            <Button size="row" variant="danger" loading={busy} onClick={() => void act(REMOVE, () => removeQueuedRun(api, run.queue_id))} data-testid="loomwright-queue-remove-yes">
               Remove it
             </Button>
             <Button size="row" variant="ghost" disabled={busy} onClick={() => setConfirm(false)}>
@@ -151,7 +154,7 @@ export function RunQueueTab(props: TabProps) {
     pollMs,
   );
   const [pausing, setPausing] = useState(false);
-  const [pauseProblem, setPauseProblem] = useState<string | null>(null);
+  const [pauseProblem, setPauseProblem] = useState<Failure | null>(null);
   const view = read.lastOk;
   const queue = view?.queue.kind === "ok" ? view.queue.body : undefined;
   const checkout = data.path;
@@ -170,7 +173,7 @@ export function RunQueueTab(props: TabProps) {
     setPauseProblem(null);
     const reply = await setPaused(api, !view.paused);
     setPausing(false);
-    if (reply.kind !== "ok") setPauseProblem(reply.kind === "refused" ? safe(reply.message ?? reply.error) : replyProblem("pause", reply));
+    if (reply.kind !== "ok") setPauseProblem(replyFailed(reply, { action: view.paused ? "Unpause all work" : "Pause all work", request: view.paused ? "POST /unpause" : "POST /pause", undone: "nothing was changed", check: "Look at the queue before you press it again." }));
     reload();
   };
   const onRun = async (result: Promise<ApiResult<unknown>>): Promise<ApiResult<unknown>> => {
@@ -206,11 +209,7 @@ export function RunQueueTab(props: TabProps) {
           )}
         </div>
         {view?.paused === true ? <Note testId="loomwright-queue-paused">New work is paused: queued runs keep their place and start once you unpause.</Note> : null}
-        {pauseProblem === null ? null : (
-          <p className="loomwright-problem" role="alert">
-            {pauseProblem}
-          </p>
-        )}
+        <FailureText failure={pauseProblem} className="loomwright-problem" />
         {view === undefined ? (
           <ReadNote testId="loomwright-queue-state" latest={read.latest} reading="Reading the run queue…" failed="The run queue can't be read" route="GET /automate/run-queue" shape="rows" count={3} onRetry={reload} />
         ) : (

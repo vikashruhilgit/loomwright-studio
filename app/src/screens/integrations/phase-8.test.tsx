@@ -411,7 +411,7 @@ describe("a connected or expired MCP row (S1)", () => {
     select(IDS.rowClickup);
     fireEvent.click(screen.getByTestId(IDS.mcpDisconnect));
     fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Disconnect" }));
-    await waitFor(() => expect(screen.getByTestId(IDS.mcpNotice).textContent).toContain("Couldn't disconnect ClickUp"));
+    await waitFor(() => expect(screen.getByTestId(IDS.mcpNotice).textContent).toBe("Something failed inside the kernel, so Studio can't tell if that worked. Look at the connection here before you press it again."));
     expect(state()).toBe("connected");
   });
 
@@ -654,7 +654,7 @@ describe("choosing a repo's rule (S3)", () => {
     started.answer.set = () => refused(409, { error: "policy_refused", message: "the kernel said no" });
     fireEvent.click(screen.getAllByTestId(IDS.policyPreset)[0] as HTMLElement);
     fireEvent.click(screen.getByTestId(IDS.policySet));
-    await waitFor(() => expect(screen.getByTestId(IDS.policyNotice).textContent).toContain("Couldn't save this: the kernel said no"));
+    await waitFor(() => expect(screen.getByTestId(IDS.policyNotice).textContent).toBe("the kernel said no. Nothing was changed."));
     expect(screen.queryByTestId(IDS.policyCurrent)).toBeNull();
   });
 

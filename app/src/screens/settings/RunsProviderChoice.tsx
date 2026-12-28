@@ -4,29 +4,29 @@
 // and a distributed build has no such option (D29). "Same as Studio's sessions" clears the choice. Choosing restarts the
 // kernel, as the switch above does. `PUT /settings/runs-auth-provider`.
 import { useState } from "react";
-import type { StudioBridge } from "../../api/contract";
+import type { ApiResult, StudioBridge } from "../../api/contract";
 import { Badge } from "../../components/Badge/Badge";
 import { Button } from "../../components/Button/Button";
-import { NO_ANSWER_TEXT, timedOutResult } from "../schedules/model";
-import { type SettingsView, healthViewOf, isRecord, providerName, providerReady, safe } from "./model";
+import { timedOutResult } from "../schedules/model";
+import { type SettingsView, healthViewOf, isRecord, providerName, providerReady } from "./model";
 import { Dot } from "./parts";
+import { FailureLine } from "../../components/Failure/Failure";
+import type { Told } from "../../components/Failure/failure-model";
+import { failed } from "../../components/Failure/failure-log";
 
 /** The kernel's answer to a run-provider choice, in words. */
-export function runsChoiceNote(status: number, body: unknown, provider: string | null, timedOut = false): { readonly tone: "ok" | "danger"; readonly text: string } {
+export function runsChoiceNote(result: ApiResult<unknown> | undefined, provider: string | null): Told & { readonly tone: "ok" | "danger" } {
   const name = provider === null ? "same provider as Studio's sessions" : providerName(provider);
-  // A change restarts the kernel: an answer that ran past its deadline may still have made it.
-  if (status === 0 && timedOut) return { tone: "danger", text: `The kernel took too long to answer. It may still be changing Loomwright runs to the ${name}; this reads the settings again to show what happened.` };
-  if (status === 0) return { tone: "danger", text: "The kernel did not answer, so nothing was changed." };
-  if (status === 202 && isRecord(body)) {
-    return body.restarting === true
+  if (result?.ok === true && result.status === 202 && isRecord(result.body)) {
+    return result.body.restarting === true
       ? { tone: "ok", text: `Loomwright runs now use the ${name}. The kernel is restarting, and this window reconnects on its own.` }
       : { tone: "ok", text: `Chose the ${name} for Loomwright runs. It applies the next time the kernel starts.` };
   }
-  if (status === 200) return { tone: "ok", text: `Loomwright runs already use the ${name}.` };
-  const code = isRecord(body) && typeof body.error === "string" ? safe(body.error) : undefined;
-  if (code === "sessions_running") return { tone: "danger", text: "Sessions are running. Changing this restarts the kernel, so change it once they finish." };
-  if (code === "provider_not_ready") return { tone: "danger", text: `The ${name} isn't ready: sign in to the CLI in your own terminal first.` };
-  return { tone: "danger", text: `The kernel refused the change (${status}${code === undefined ? "" : `, ${code}`}). Nothing was changed.` };
+  if (result?.ok === true && result.status === 200) return { tone: "ok", text: `Loomwright runs already use the ${name}.` };
+  const refused = (code: string): string | undefined =>
+    code === "sessions_running" ? "Sessions are running. Changing this restarts the kernel, so change it once they finish." : code === "provider_not_ready" ? `The ${name} isn't ready: sign in to the CLI in your own terminal first.` : undefined;
+  // A change restarts the kernel: an answer that ran past its deadline may still have made it.
+  return { tone: "danger", ...failed(result, { action: "Choose what Loomwright runs bill to", request: "PUT /settings/runs-auth-provider", undone: "nothing was changed", check: "The list here is read again to show what happened.", refused }) };
 }
 
 export function RunsProviderChoice({ api, view, offline, onChanged }: { readonly api: StudioBridge; readonly view: SettingsView; readonly offline: boolean; readonly onChanged: () => void }) {
@@ -37,16 +37,15 @@ export function RunsProviderChoice({ api, view, offline, onChanged }: { readonly
   const sessionProvider = view.providers.find((p) => p.inUse)?.id ?? view.provider.id;
   const choose = async (provider: string | null): Promise<void> => {
     setBusy(true);
+    let res: ApiResult<unknown> | undefined;
     try {
-      const res = await api.request({ method: "PUT", path: "/settings/runs-auth-provider", body: { provider } });
-      const slow = timedOutResult(res);
-      setNote(runsChoiceNote(res.status, "body" in res ? res.body : undefined, provider, slow));
-      if (res.status === 200 || res.status === 202 || slow) onChanged();
+      res = await api.request<unknown>({ method: "PUT", path: "/settings/runs-auth-provider", body: { provider } });
     } catch {
-      setNote({ tone: "danger", text: NO_ANSWER_TEXT });
-    } finally {
-      setBusy(false);
+      // `undefined`: it never left the app.
     }
+    setNote(runsChoiceNote(res, provider));
+    if (res !== undefined && (res.status === 200 || res.status === 202 || timedOutResult(res))) onChanged();
+    setBusy(false);
   };
   const others = view.providers.filter((p) => p.id !== sessionProvider);
   return (
@@ -90,9 +89,11 @@ export function RunsProviderChoice({ api, view, offline, onChanged }: { readonly
         </p>
       ) : null}
       {note === undefined ? null : (
-        <p className="settings-cap" data-tone={note.tone} role="status" data-testid="settings-runs-note">
-          {note.text}
-        </p>
+        <FailureLine report={note.report}>
+          <p className="settings-cap" data-tone={note.tone} role="status" data-testid="settings-runs-note">
+            {note.text}
+          </p>
+        </FailureLine>
       )}
     </div>
   );

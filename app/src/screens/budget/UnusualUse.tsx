@@ -16,6 +16,9 @@ import { BUDGET_TEST_IDS as IDS, usageRuleLabel } from "./model";
 import { USAGE_FIELDS, USAGE_RULE_ORDER, checksFromDraft, compactNumbersIn, compactTokens, draftFromChecks, readRule, RULE_MEANING, sameDraft, type UsageDraft } from "./usage-form";
 import { send } from "./useUsage";
 import { useDraft } from "../../shell/navigation";
+import { FailureLine, FailureText } from "../../components/Failure/Failure";
+import type { Failure, Told } from "../../components/Failure/failure-model";
+import { replyFailed } from "../schedules/model";
 
 function alertTime(iso: string): string {
   const at = new Date(iso);
@@ -44,8 +47,8 @@ export function UnusualUse({ api, refreshKey }: { readonly api: StudioBridge; re
   /** The last read's refusal: the next good read clears it. */
   const [readNotice, setReadNotice] = useState<string | null>(null);
   /** The last action's refusal: it outlives the reload after it, until an action succeeds. */
-  const [actNotice, setActNotice] = useState<string | null>(null);
-  const notice = actNotice ?? readNotice;
+  const [actNotice, setActNotice] = useState<Told | null>(null);
+  const notice: Told | null = actNotice ?? (readNotice === null ? null : { text: readNotice });
   const [busy, setBusy] = useState(false);
   /** A kernel older than D161 has no alerts route: the section is left out, never shown as a failure. */
   const [absent, setAbsent] = useState(false);
@@ -76,7 +79,7 @@ export function UnusualUse({ api, refreshKey }: { readonly api: StudioBridge; re
     void send(api, request).then((reply) => {
       setBusy(false);
       if (reply.kind === "ok") setActNotice(null);
-      else setActNotice(reply.kind === "refused" && typeof reply.message === "string" ? `The kernel didn't take that: ${reply.message}. Nothing changed.` : "The kernel didn't take that. Nothing changed.");
+      else setActNotice(replyFailed(reply, { action: "Change the unusual use checks", request: `${request.method} ${request.path}`, undone: "nothing was changed", check: "Look at the checks here before you change them again." }));
       load();
     });
   };
@@ -119,9 +122,11 @@ export function UnusualUse({ api, refreshKey }: { readonly api: StudioBridge; re
         </div>
       )}
       {notice === null ? null : (
-        <p className="budget-notice" data-tone="danger" role="alert" data-testid={IDS.unusualNotice}>
-          {notice}
-        </p>
+        <FailureLine report={notice.report}>
+          <p className="budget-notice" data-tone="danger" role="alert" data-testid={IDS.unusualNotice}>
+            {notice.text}
+          </p>
+        </FailureLine>
       )}
       {alerts.length === 0 ? null : (
         <ul className="budget-alerts" aria-label="Open alerts">
@@ -322,7 +327,7 @@ function WakeStop({ api }: { readonly api: StudioBridge }) {
   const from = setting === undefined || setting.times === null ? "" : String(setting.times);
   const draft = typed !== null && typed.from === from ? typed.text : from;
   const setDraft = (text: string): void => setTyped({ from, text });
-  const [note, setNote] = useState<string | null>(null);
+  const [note, setNote] = useState<Failure | null>(null);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -345,7 +350,7 @@ function WakeStop({ api }: { readonly api: StudioBridge }) {
         setSetting(reply.body.setting);
         setTyped(null);
         setNote(null);
-      } else setNote(reply.kind === "refused" ? (reply.message ?? reply.error) : "The kernel didn't take that. Nothing changed.");
+      } else setNote(replyFailed(reply, { action: "Save when a repeating wake stops", request: "PUT /automate/wake-stop", undone: "nothing was changed", check: "Look at the setting before you change it again." }));
     });
   };
   const n = Number(draft);
@@ -394,7 +399,7 @@ function WakeStop({ api }: { readonly api: StudioBridge }) {
         </span>
       }
     >
-      {note === null ? null : <p className="budget-cap">{note}</p>}
+      <FailureText failure={note} className="budget-cap" />
     </SettingRow>
   );
 }

@@ -84,7 +84,7 @@ describe("LaneQuestionAnswer", () => {
     fireEvent.click(screen.getByRole("checkbox", { name: /Discard/ }));
     fireEvent.click(screen.getByRole("checkbox", { name: /Save and exit/ }));
     fireEvent.click(screen.getByTestId("lane-question-answer-send"));
-    await waitFor(() => expect(screen.getByRole("alert").textContent).toBe("Approval 130 was already decided."));
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toBe("Approval 130 was already decided. Nothing was sent."));
     expect(bodies).toEqual([{ decision: "once", answers: { [Q]: ["Save and exit", "Discard"] } }]);
   });
 });

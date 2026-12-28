@@ -332,7 +332,7 @@ describe("the level buttons, Grant GitHub and Revoke", () => {
 
     kernel.fake.route("POST /agents/:id/set", () => refused(400, { error: "invalid_input", field: "connectors", message: "connectors must be github or none" }));
     fireEvent.click(within(pim).getByRole("button", { name: "Read" }));
-    await waitFor(() => expect(within(pim).getByTestId("team-insp-notice").textContent).toBe("invalid_input: connectors must be github or none"));
+    await waitFor(() => expect(within(pim).getByTestId("team-insp-notice").textContent).toBe("connectors must be github or none. Nothing was changed."));
     expect(grantWords(pim)).toBe("None");
   });
 });
@@ -390,7 +390,7 @@ describe("Grant GitHub and Revoke GitHub commands", () => {
       await kernel.registry.get("team.grant-github.pim")?.run();
     });
     const notice = screen.getByTestId("team-notice");
-    expect(notice.textContent).toBe("Pim: concurrent_edit: the file changed while it was being written");
+    expect(notice.textContent).toBe("Pim: the file changed while it was being written. Nothing was changed.");
     expect(notice.getAttribute("role")).toBe("alert");
   });
 
@@ -475,7 +475,7 @@ describe("changeMcpGrant", () => {
     fake.route("POST /agents/:id/set", () => ok({ agent: {}, field: "connectors", old: null, new: null, changed: false }));
     expect((await changeMcpGrant(fake.bridge, agent, "jira", ["a"])).text).toBe("Mason's Jira tools were already as set.");
     fake.route("POST /agents/:id/set", () => refused(400, { error: "invalid_input", field: "connectors", message: "an MCP grant is <kind>:<tool>" }));
-    expect(await changeMcpGrant(fake.bridge, agent, "jira", ["a"])).toEqual({ ok: false, text: "invalid_input: an MCP grant is <kind>:<tool>" });
+    expect(await changeMcpGrant(fake.bridge, agent, "jira", ["a"])).toMatchObject({ ok: false, text: "an MCP grant is <kind>:<tool>. Nothing was changed.", report: { code: "invalid_input", happened: "no" } });
     const before = fake.requestsTo("POST /agents/:id/set").length;
     const comma = await changeMcpGrant(fake.bridge, agent, "jira", ["a", "b,c"]);
     expect(comma.ok).toBe(false);
@@ -558,7 +558,7 @@ describe("the Connectors row's MCP grant", () => {
     await waitFor(() => expect(mcpWords(mason, "jira")).toBe("1 of 3 tools granted"));
     fireEvent.click(within(mcpTools(mason, "jira")).getByRole("checkbox", { name: "createJiraIssue" }));
     const notice = await within(mason).findByTestId("team-insp-notice");
-    expect(notice.textContent).toBe("invalid_input: <b>bad</b> tool");
+    expect(notice.textContent).toBe("<b>bad</b> tool. Nothing was changed.");
     expect(notice.querySelector("b")).toBeNull();
     expect(ticked(mason, "jira")).toEqual(["getJiraIssue"]);
   });
@@ -622,7 +622,7 @@ describe("changeCapabilityGrant", () => {
     const unknown = await changeCapabilityGrant(fake.bridge, agent, "clickup", read, undefined, true);
     expect(unknown.ok).toBe(false);
     expect(fake.requestsTo("POST /agents/:id/set")).toHaveLength(0);
-    expect(await changeCapabilityGrant(fake.bridge, agent, "clickup", read, [], true)).toEqual({ ok: false, text: "invalid_input: <b>no</b>" });
+    expect(await changeCapabilityGrant(fake.bridge, agent, "clickup", read, [], true)).toMatchObject({ ok: false, text: "<b>no</b>. Nothing was changed." });
   });
 });
 

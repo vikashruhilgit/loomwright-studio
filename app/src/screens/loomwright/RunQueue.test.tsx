@@ -132,7 +132,8 @@ describe("words", () => {
     expect(waitingWords("run_queued: checkout busy: run 20261206 holds the lock")).toBe("Waiting: checkout busy: run 20261206 holds the lock");
     expect(waitingWords(null)).toBe("Waiting its turn.");
     expect(startRefusalText("no_manager_assigned", "x")).toMatch(/no Manager yet/);
-    expect(startRefusalText("something_new", "a <b>")).toBe("The kernel refused the start (something_new): a <b>.");
+    // One it does not know: the shared wording says it.
+    expect(startRefusalText("something_new", "a <b>")).toBeUndefined();
     expect(MODE_WORDS.manual).toMatch(/your own Start queues the Manager.s run at once/);
     expect(MODE_WORDS.manual).not.toMatch(/yourself/);
   });

@@ -15,7 +15,7 @@ import { ChatBubble } from "../../components/ChatBubble/ChatBubble";
 import { Icon } from "../../components/icons";
 import { ApprovalCard } from "../chat/cards";
 import { Markdown } from "./Markdown";
-import { replyProblem, usePolledRead } from "./cockpit-api";
+import { usePolledRead } from "./cockpit-api";
 import { timeText } from "./model";
 import { Note, ReadNote } from "./parts";
 import { MAX_REQUIREMENT_TEXT, RequirementPreview } from "./RequirementPreview";
@@ -24,6 +24,9 @@ import { workspaceLink } from "./route";
 import { ThreadDrafts } from "./ThreadDrafts";
 import { draftCount } from "./requirement-groups";
 import { navigation, useDraft, useGoneAfterReturn, useKept } from "../../shell/navigation";
+import { FailureText } from "../../components/Failure/Failure";
+import type { Failure } from "../../components/Failure/failure-model";
+import { replyFailed } from "../schedules/model";
 
 /** The agent the conversation's sessions run as (the cockpit's run agent). */
 export const REQUIREMENT_AGENT = "wright";
@@ -115,7 +118,7 @@ function ThreadFile({ api, workspace, file }: { readonly api: StudioBridge; read
 function ReplyBox({ api, thread, running, liveSession, onSent }: { readonly api: StudioBridge; readonly thread: number; readonly running: boolean; readonly liveSession: number | null; readonly onSent: () => void }) {
   const [text, setText] = useDraft(`requirement-reply:${thread}`, "");
   const [busy, setBusy] = useState(false);
-  const [problem, setProblem] = useState<string | null>(null);
+  const [problem, setProblem] = useState<Failure | null>(null);
   const id = useId();
   const send = (): void => {
     const words = text.trim();
@@ -128,7 +131,7 @@ function ReplyBox({ api, thread, running, liveSession, onSent }: { readonly api:
         // Only what was sent: words written meanwhile are the next message.
         setText((now) => (now.trim() === words ? "" : now));
         onSent();
-      } else setProblem(replyProblem("POST /loomwright/requirement-threads/:id/turns", r));
+      } else setProblem(replyFailed(r, { action: "Send a reply in a requirement chat", request: "POST /loomwright/requirement-threads/:id/turns", undone: "nothing was sent", check: "Read the chat before you send it again." }));
     });
   };
   const stop = (): void => {
@@ -136,7 +139,7 @@ function ReplyBox({ api, thread, running, liveSession, onSent }: { readonly api:
     setBusy(true);
     void stopRequirementTurn(api, liveSession).then((r) => {
       setBusy(false);
-      if (r.kind !== "ok") setProblem(replyProblem("POST /sessions/:id/stop", r));
+      if (r.kind !== "ok") setProblem(replyFailed(r, { action: "Stop a session", request: "POST /sessions/:id/stop", undone: "nothing was stopped", check: "Look at the session before you press it again." }));
       onSent();
     });
   };
@@ -169,11 +172,7 @@ function ReplyBox({ api, thread, running, liveSession, onSent }: { readonly api:
         disabled={busy}
         data-testid="lw-req-reply-text"
       />
-      {problem === null ? null : (
-        <p className="loomwright-problem" role="alert" data-testid="lw-req-reply-problem">
-          {`Not sent: ${problem}.`}
-        </p>
-      )}
+      <FailureText failure={problem} className="loomwright-problem" testId="lw-req-reply-problem" />
       <div className="lw-req-new-actions">
         {running ? (
           <Button variant="secondary" onClick={stop} disabled={busy || liveSession === null} data-testid="lw-req-stop">
@@ -194,7 +193,7 @@ export function RequirementThread({ api, workspace, thread, pollMs }: { readonly
   // The cards are read at the busy rate while a turn runs, so its question or publish card shows as soon as it is asked.
   const cards = usePolledRead(`requirement-thread-cards:${thread}`, () => readPendingApprovals(api), () => polled.read.lastOk?.thread.live_session != null, pollMs);
   const [closing, setClosing] = useState(false);
-  const [problem, setProblem] = useState<string | null>(null);
+  const [problem, setProblem] = useState<Failure | null>(null);
   const end = useRef<HTMLDivElement>(null);
   const data: RequirementThreadResponse | undefined = polled.read.lastOk;
   const turns = data?.thread.turns_list.length ?? 0;
@@ -235,7 +234,7 @@ export function RequirementThread({ api, workspace, thread, pollMs }: { readonly
     void closeRequirementThread(api, thread).then((r) => {
       setClosing(false);
       if (r.kind === "ok") polled.reload();
-      else setProblem(replyProblem("POST /loomwright/requirement-threads/:id/close", r));
+      else setProblem(replyFailed(r, { action: "Close a requirement chat", request: "POST /loomwright/requirement-threads/:id/close", undone: "nothing was closed", check: "Look at the chat before you press it again." }));
     });
   };
   const reload = (): void => {
@@ -268,7 +267,7 @@ export function RequirementThread({ api, workspace, thread, pollMs }: { readonly
           </Button>
         )}
       </header>
-      {problem === null ? null : <p className="loomwright-problem" role="alert">{`Not closed: ${problem}.`}</p>}
+      <FailureText failure={problem} className="loomwright-problem" />
       {t.files.length === 0 ? null : (
         <section className="lw-req-section lw-req-conv-files" aria-label="Files from this conversation">
           <h4 className="lw-req-heading">

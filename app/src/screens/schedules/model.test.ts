@@ -25,7 +25,7 @@ import {
   splitUpcoming,
   summaryText,
   timelineTime,
-  toggleFailure,
+  replyFailed,
   toggleOutcome,
   triggerName,
   wakeupNote,
@@ -363,10 +363,10 @@ describe("the feed", () => {
 
 describe("answers", () => {
   it("tells unreachable (status 0), a refusal and a failed call apart", () => {
-    expect(replyOf({ ok: false, status: 0, connection: { state: "unreachable", reason: "daemon_not_running" } })).toEqual({ kind: "unreachable", message: "the kernel could not be reached" });
+    expect(replyOf({ ok: false, status: 0, connection: { state: "unreachable", reason: "daemon_not_running" } })).toEqual({ kind: "unreachable", message: "the kernel could not be reached", connection: { state: "unreachable", reason: "daemon_not_running" } });
     // A deadline that passed is a slow kernel, not a down one (2026-12-10: the Lanes tab said "could not be reached"
     // while the kernel answered /status in 10 ms).
-    expect(replyOf({ ok: false, status: 0, connection: { state: "unreachable", reason: "timeout" } })).toEqual({ kind: "unreachable", message: "the kernel took too long to answer", timedOut: true });
+    expect(replyOf({ ok: false, status: 0, connection: { state: "unreachable", reason: "timeout" } })).toEqual({ kind: "unreachable", message: "the kernel took too long to answer", timedOut: true, connection: { state: "unreachable", reason: "timeout" } });
     expect(replyOf(undefined).kind).toBe("failed");
     const refused = replyOf({ ok: false, status: 409, body: { error: "needs_confirmation", message: "fires at once" } });
     expect(refused).toMatchObject({ kind: "refused", status: 409, error: "needs_confirmation", message: "fires at once" });
@@ -388,30 +388,49 @@ describe("answers", () => {
 
 describe("a toggle's outcome", () => {
   const refusal = (status: number, error: string): Reply<unknown> => ({ kind: "refused", status, error, message: undefined, body: { error } });
+  const refused = (text: string, code: string, action = "Turn a trigger off") => ({ kind: "refused", failure: { text, report: { action, code } } });
 
   it("an ok answer is done", () => {
-    expect(toggleOutcome({ kind: "ok", status: 200, body: {} }, false)).toEqual({ kind: "done" });
+    expect(toggleOutcome({ kind: "ok", status: 200, body: {} }, false, false)).toEqual({ kind: "done" });
   });
 
   it("a 409 needs_confirmation asks, once; the same answer to a confirmed request is a refusal", () => {
-    expect(toggleOutcome(refusal(409, "needs_confirmation"), false)).toEqual({ kind: "confirm" });
-    expect(toggleOutcome(refusal(409, "needs_confirmation"), true)).toEqual({ kind: "refused", text: "needs_confirmation" });
+    expect(toggleOutcome(refusal(409, "needs_confirmation"), false, true)).toEqual({ kind: "confirm" });
+    expect(toggleOutcome(refusal(409, "needs_confirmation"), true, true)).toMatchObject(refused("The kernel refused, so nothing was changed.", "needs_confirmation", "Turn a trigger on"));
   });
 
-  it("any other refusal is the kernel's error code", () => {
-    expect(toggleOutcome(refusal(404, "not_found"), false)).toEqual({ kind: "refused", text: "not_found" });
-    expect(toggleOutcome(refusal(400, "invalid_id"), false)).toEqual({ kind: "refused", text: "invalid_id" });
-    expect(toggleOutcome(refusal(409, "owner_off"), false)).toEqual({ kind: "refused", text: "owner_off" });
+  it("any other refusal says that nothing was changed, and keeps the kernel's code for the actual error", () => {
+    for (const [status, code] of [[404, "not_found"], [400, "invalid_id"], [409, "owner_off"]] as const) expect(toggleOutcome(refusal(status, code), false, false)).toMatchObject(refused("The kernel refused, so nothing was changed.", code));
   });
 
-  it("an unreachable or failed call is a refusal in words, never a throw", () => {
-    expect(toggleOutcome({ kind: "unreachable", message: "the kernel could not be reached" }, false)).toEqual({ kind: "refused", text: "the kernel could not be reached" });
-    expect(toggleOutcome({ kind: "failed", message: "no answer from the kernel" }, false)).toEqual({ kind: "refused", text: "no answer from the kernel" });
+  it("a call that failed is told as one, never a throw", () => {
+    expect(toggleOutcome(replyOf({ ok: false, status: 0, connection: { state: "unreachable", reason: "daemon_not_running" } }), false, false)).toMatchObject(refused("Couldn't reach the kernel, so nothing was changed.", "daemon_not_running"));
+    expect(toggleOutcome(replyOf(undefined), false, false)).toMatchObject(refused("Studio couldn't ask the kernel, so nothing was changed.", "not_asked"));
+  });
+});
+
+describe("a reply told as a failure (D240)", () => {
+  const STEP = { action: "Retry a lane", request: "POST /lanes/retry", undone: "nothing was retried", check: "Read the lane first." };
+  const told = (result: Parameters<typeof replyOf>[0]) => {
+    const reply = replyOf(result);
+    if (reply.kind === "ok") throw new Error("expected a failure");
+    return replyFailed(reply, STEP);
+  };
+
+  it("says that nothing was done only when the kernel said no or was never asked", () => {
+    expect(told(undefined)).toMatchObject({ text: "Studio couldn't ask the kernel, so nothing was retried.", report: { happened: "no" } });
+    expect(told({ ok: false, status: 0, connection: { state: "not_installed", dataDir: "/x" } })).toMatchObject({ text: "Couldn't reach the kernel, so nothing was retried.", report: { happened: "no" } });
+    expect(told({ ok: false, status: 409, body: { error: "run_live", message: "the run is live" } })).toMatchObject({ text: "the run is live. Nothing was retried.", report: { happened: "no", code: "run_live", status: 409 } });
   });
 
-  it("words the row's failure", () => {
-    expect(toggleFailure(true, "not_found")).toBe("Couldn't turn it on: not_found");
-    expect(toggleFailure(false, "not_found")).toBe("Couldn't turn it off: not_found");
+  it.each([
+    ["a deadline", { ok: false, status: 0, connection: { state: "unreachable", reason: "timeout" } }],
+    ["a lost connection", { ok: false, status: 0, connection: { state: "unreachable", reason: "connection_failed" } }],
+    ["a failure inside the kernel", { ok: false, status: 500, body: { error: "internal_error" } }],
+  ] as const)("%s: never that nothing was done", (_what, result) => {
+    const failure = told(result);
+    expect(failure.text).toMatch(/so Studio can't tell if that worked\. Read the lane first\.$/);
+    expect(failure.report).toMatchObject({ happened: "unknown", action: STEP.action, request: STEP.request });
   });
 });
 

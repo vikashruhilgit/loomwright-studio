@@ -12,6 +12,9 @@ import { timeText } from "../../components/format";
 import { pullReady, readReadyCheck, recheckReady, replyProblem, usePolledRead } from "./cockpit-api";
 import { CheckMark } from "./parts";
 import { workspaceLink } from "./route";
+import { FailureText } from "../../components/Failure/Failure";
+import type { Failure } from "../../components/Failure/failure-model";
+import { replyFailed } from "../schedules/model";
 
 const TONE: Readonly<Record<ReadyCheckRow["state"], BadgeTone>> = Object.freeze({ ok: "ok", warn: "attention", unknown: "neutral" });
 const STATE_WORDS: Readonly<Record<ReadyCheckRow["state"], string>> = Object.freeze({ ok: "OK", warn: "Check", unknown: "Unknown" });
@@ -32,7 +35,7 @@ export interface ReadyCheckProps {
 export function ReadyCheck({ api, workspace, pollMs }: ReadyCheckProps) {
   const { read, reload } = usePolledRead(`ready:${workspace}`, () => readReadyCheck(api, workspace), (body) => body.remote_running, pollMs);
   const [busy, setBusy] = useState(false);
-  const [problem, setProblem] = useState<string | null>(null);
+  const [problem, setProblem] = useState<Failure | null>(null);
   const [confirming, setConfirming] = useState(false);
   const [pulling, setPulling] = useState(false);
   const [pulled, setPulled] = useState<string | null>(null);
@@ -51,7 +54,7 @@ export function ReadyCheck({ api, workspace, pollMs }: ReadyCheckProps) {
     setProblem(null);
     const reply = await recheckReady(api, workspace);
     setBusy(false);
-    if (reply.kind !== "ok") setProblem(reply.kind === "refused" ? (reply.message ?? reply.error) : replyProblem("POST /loomwright/workspaces/:id/ready-check", reply));
+    if (reply.kind !== "ok") setProblem(replyFailed(reply, { action: "Run the ready check again", request: "POST /loomwright/workspaces/:id/ready-check", undone: "nothing was checked", check: "Look at the list before you press it again." }));
     reload();
   };
   const pull = async (): Promise<void> => {
@@ -62,7 +65,7 @@ export function ReadyCheck({ api, workspace, pollMs }: ReadyCheckProps) {
     setPulling(false);
     setConfirming(false);
     if (reply.kind === "ok") setPulled(reply.body.pull.message);
-    else setProblem(reply.kind === "refused" ? (reply.message ?? reply.error) : replyProblem("POST /loomwright/workspaces/:id/ready-check/pull", reply));
+    else setProblem(replyFailed(reply, { action: "Update the checkout from GitHub", request: "POST /loomwright/workspaces/:id/ready-check/pull", undone: "nothing was pulled", check: "Look at the list before you press it again." }));
     reload();
   };
   return (
@@ -118,11 +121,7 @@ export function ReadyCheck({ api, workspace, pollMs }: ReadyCheckProps) {
             {pulled}
           </span>
         ) : null}
-        {problem !== null ? (
-          <span role="alert" className="loomwright-problem" data-testid="loomwright-ready-problem">
-            {problem}
-          </span>
-        ) : null}
+        <FailureText failure={problem} className="loomwright-problem" testId="loomwright-ready-problem" />
       </div>
     </details>
   );

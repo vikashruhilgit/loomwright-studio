@@ -225,7 +225,7 @@ describe("the Lanes page", () => {
     const l1 = within(byLaneNumber(await screen.findAllByTestId("lanes-lane"))[0] as HTMLElement);
     fireEvent.click(l1.getByTestId("lanes-stop-ask"));
     fireEvent.click(l1.getByTestId("lanes-stop-confirm"));
-    await waitFor(() => expect(l1.getByRole("alert").textContent).toBe("L1 is already removed"));
+    await waitFor(() => expect(l1.getByRole("alert").textContent).toBe("L1 is already removed. Nothing was stopped."));
   });
 
   it("with no run picked, lists this checkout's parallel runs as links to their Lanes page", async () => {
@@ -798,7 +798,7 @@ describe("Tell this lane: a send whose answer never arrived (D116)", () => {
     const { l, box, sendButton } = await openL19(fake);
     fireEvent.change(box, { target: { value: "carry on" } });
     fireEvent.click(sendButton);
-    await waitFor(() => expect(l.getByRole("alert").textContent).toBe("Not sent to L19: the kernel never got the note (the kernel took too long to answer). Send it again; the same note is never queued twice."));
+    await waitFor(() => expect(l.getByRole("alert").textContent).toBe("Not sent to L19: the kernel never got the note. Send it again; the same note is never queued twice."));
     expect(box.value).toBe("carry on");
     fireEvent.click(sendButton);
     await waitFor(() => expect(fake.requestsTo("POST /loomwright/workspaces/:id/lanes/tell")).toHaveLength(2));
@@ -819,7 +819,7 @@ describe("Tell this lane: a send whose answer never arrived (D116)", () => {
     const { l, box, sendButton } = await openL19(fake, 10);
     fireEvent.change(box, { target: { value: "carry on" } });
     fireEvent.click(sendButton);
-    await waitFor(() => expect(l.getByRole("alert").textContent).toBe("Studio can't tell yet whether L19 got the note (the kernel took too long to answer). Read the lane before sending again; sending this same note again never queues it twice."));
+    await waitFor(() => expect(l.getByRole("alert").textContent).toBe("Studio can't tell yet whether L19 got the note. Read the lane before sending again; sending this same note again never queues it twice."));
     expect(fake.requestsTo("GET /loomwright/workspaces/:id/lanes/tell/:note")).toHaveLength(5);
   });
 
@@ -1188,7 +1188,7 @@ describe("a stalled lane (D123)", () => {
       expect(req.body).toEqual({ parent_run_id: RUN, lane: body.lane });
       return body.lane === "L9"
         ? ok({ ok: true, line: "lane-launch: launched L9 (pid 9101, session s) resume", parked_sha: recheck.parked_sha, head_sha: recheck.head_sha })
-        : refused(409, "head_unchanged", "L12's PR is still at 9484f12, the version it parked on; there is nothing new to re-check");
+        : refused(409, "head_unchanged", "L12's PR is still at 9484f12, the version it parked on; there is nothing new to re-check.");
     });
     render(<LanesTab {...props(fake.bridge, { run: RUN })} />);
     const [l9, l12] = byLaneNumber(await screen.findAllByTestId("lanes-lane")).map((b) => within(b));
@@ -1197,7 +1197,7 @@ describe("a stalled lane (D123)", () => {
     await waitFor(() => expect(l9?.getByTestId("lanes-recheck-said").textContent).toBe("L9 is being re-checked: Loomwright is reviewing 1f0c2d3 and parks it again for your merge when it is done (lane-launch: launched L9 (pid 9101, session s) resume)."));
     expect((l9?.getByTestId("lanes-recheck-go") as HTMLButtonElement).disabled).toBe(true);
     fireEvent.click(l12?.getByTestId("lanes-recheck-go") as HTMLElement);
-    await waitFor(() => expect(l12?.getByRole("alert").textContent).toBe("L12's PR is still at 9484f12, the version it parked on; there is nothing new to re-check"));
+    await waitFor(() => expect(l12?.getByRole("alert").textContent).toBe("L12's PR is still at 9484f12, the version it parked on; there is nothing new to re-check."));
     expect((l12?.getByTestId("lanes-recheck-go") as HTMLButtonElement).disabled).toBe(false);
     expect(fake.requestsTo("POST /loomwright/workspaces/:id/lanes/recheck").filter((r) => (r.req.body as { lane: string }).lane === "L9")).toHaveLength(1);
   });
@@ -1255,13 +1255,13 @@ describe("a stalled lane (D123)", () => {
     fake.route("GET /loomwright/workspaces/:id/lanes/:run_id", () =>
       ok({ workspace_id: 5, run: page({ lanes: [stalled({ continue: { state: "coming", why: "A resume of this run is queued; it picks this lane up." } }), stalled({ lane: "L22" })] }) }),
     );
-    fake.route("POST /loomwright/workspaces/:id/lanes/continue", () => refused(409, "coordinator_live", "the run's coordinator (session 716) is working now; it reconciles L22 itself"));
+    fake.route("POST /loomwright/workspaces/:id/lanes/continue", () => refused(409, "coordinator_live", "the run's coordinator (session 716) is working now; it reconciles L22 itself. Nothing was continued."));
     render(<LanesTab {...props(fake.bridge, { run: RUN })} />);
     const [l21, l22] = byLaneNumber(await screen.findAllByTestId("lanes-lane")).map((e) => within(e));
     expect((l21?.getByTestId("lanes-continue-button") as HTMLButtonElement).disabled).toBe(true);
     expect(l21?.getByTestId("lanes-continue-why").textContent).toBe("A resume of this run is queued; it picks this lane up.");
     fireEvent.click(l22?.getByTestId("lanes-continue-button") as HTMLElement);
-    await waitFor(() => expect(l22?.getByRole("alert").textContent).toBe("the run's coordinator (session 716) is working now; it reconciles L22 itself"));
+    await waitFor(() => expect(l22?.getByRole("alert").textContent).toBe("the run's coordinator (session 716) is working now; it reconciles L22 itself. Nothing was continued."));
   });
 
   it("on Running now: stalled at its step with Continue, never the dead session's last log line", async () => {
@@ -1391,7 +1391,7 @@ describe("D175: a live per-PR run's lanes at once", () => {
     expect(sent).toEqual([{ parent_run_id: RUN, lanes: 7 }]);
     fireEvent.change(pick, { target: { value: "3" } });
     fireEvent.click(screen.getByTestId("lanes-at-once-change"));
-    await waitFor(() => expect(screen.getByTestId("lanes-at-once-said").textContent).toBe("Loomwright is changing this run's state now; try again in a moment."));
+    await waitFor(() => expect(screen.getByTestId("lanes-at-once-said").textContent).toBe("Loomwright is changing this run's state now; try again in a moment. Nothing was changed."));
     expect(screen.getByTestId("lanes-at-once-said").getAttribute("role")).toBe("alert");
   });
 
@@ -1612,7 +1612,7 @@ describe("a lane the owner stops", () => {
     fireEvent.click(l.getByTestId("lanes-stop-confirm"));
     await waitFor(() => expect(l.getByRole("alert").textContent).toBe("L35 is still running. It was asked to stop and has not stopped yet."));
     fireEvent.click(l.getByTestId("lanes-stop-again"));
-    await waitFor(() => expect(l.getByTestId("lanes-stop-said").textContent).toContain("Studio did not hear whether L35 stopped."));
+    await waitFor(() => expect(l.getByTestId("lanes-stop-said").textContent).toContain("The kernel took too long to answer, so Studio can't tell if that worked. The state beside L35 is read again every few seconds."));
     expect(l.queryByRole("alert")).toBeNull();
   });
 

@@ -21,6 +21,8 @@ import { timeText } from "../../components/format";
 import { liveStoreFor } from "../../store/react";
 import { send, usePolledRead } from "../loomwright/cockpit-api";
 import { printable } from "./printable";
+import type { Failure } from "../../components/Failure/failure-model";
+import { replyFailed } from "../schedules/model";
 
 const RUNNING_POLL_MS = 2_000;
 const IDLE_READ_MS = 60_000;
@@ -31,7 +33,7 @@ export interface CardHelpState {
   /** Asked for, and not read yet. */
   readonly reading: boolean;
   /** Why the last press started nothing. */
-  readonly refused: string | undefined;
+  readonly refused: Failure | undefined;
   readonly busy: "help" | "stop" | "hold" | "release" | null;
   readonly start: () => void;
   readonly stop: () => void;
@@ -42,10 +44,12 @@ export interface CardHelpState {
 const NONE = "";
 
 /** The help on card `approval` (nothing is read while the owner never asked for any). */
+const POST_WORDS = { help: "Ask for help to decide", stop: "Stop the help check", hold: "Leave a question for me", release: "Let auto mode answer a question" } as const;
+
 export function useCardHelp(api: StudioBridge, approval: Approval | undefined): CardHelpState {
   const id = approval?.id;
   const [posted, setPosted] = useState<{ readonly id: number; readonly help: CardHelp } | undefined>(undefined);
-  const [refused, setRefused] = useState<{ readonly id: number; readonly text: string } | undefined>(undefined);
+  const [refused, setRefused] = useState<{ readonly id: number; readonly failure: Failure } | undefined>(undefined);
   const [busy, setBusy] = useState<CardHelpState["busy"]>(null);
   const asked = id !== undefined && (approval?.help !== undefined || posted?.id === id);
   const { read, reload } = usePolledRead<CardHelpResponse>(
@@ -85,7 +89,7 @@ export function useCardHelp(api: StudioBridge, approval: Approval | undefined): 
       if (reply.kind === "ok") {
         if (what === "help" && reply.body.help !== null && reply.body.help !== undefined) setPosted({ id, help: reply.body.help });
         reload();
-      } else setRefused({ id, text: reply.kind === "refused" ? printable(reply.message ?? `The kernel refused (${reply.error}).`) : `${reply.message}.` });
+      } else setRefused({ id, failure: replyFailed(reply, { action: POST_WORDS[what], request: `POST ${path}`, undone: "nothing was changed", check: "Look at the card before you press it again." }) });
       liveStoreFor(api).refetch("approvals");
     },
     [api, id, reload],
@@ -93,7 +97,7 @@ export function useCardHelp(api: StudioBridge, approval: Approval | undefined): 
   return {
     help,
     reading: asked && help === undefined && read.latest === undefined,
-    refused: refused?.id === id ? refused?.text : undefined,
+    refused: refused?.id === id ? refused?.failure : undefined,
     busy,
     start: () => void post("help", "/approvals/:id/help"),
     stop: () => void post("stop", "/approvals/:id/help/stop"),

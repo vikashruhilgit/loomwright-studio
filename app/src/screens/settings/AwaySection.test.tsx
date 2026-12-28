@@ -189,7 +189,7 @@ describe("AwaySection", () => {
     fireEvent.change(field(IDS.days), { target: { value: "3" } });
     fireEvent.change(field(IDS.hours), { target: { value: "4" } });
     fireEvent.click(screen.getByTestId(IDS.save));
-    await waitFor(() => expect(text(IDS.notice)).toBe("Not saved: after_days must be a whole number of days from 1 to 3650. Nothing was stored."));
+    await waitFor(() => expect(text(IDS.notice)).toBe("after_days must be a whole number of days from 1 to 3650. Nothing was changed."));
     expect(text(IDS.summary)).toBe("Off until you press Save.");
   });
 

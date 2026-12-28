@@ -86,7 +86,6 @@ import {
   mcpStateOf,
   needsUpgrade,
   peopleText,
-  replyText,
   rowMeta,
   switchToApp,
   viewOf,
@@ -97,6 +96,9 @@ import "./integrations.css";
 import { Bar, Loading } from "../../components/Loader/Loader";
 import { useKept } from "../../shell/navigation";
 import { WORDS } from "../../platform/words";
+import { FailureLine } from "../../components/Failure/Failure";
+import { replyFailed } from "../schedules/model";
+import type { Told } from "../../components/Failure/failure-model";
 
 // ---- Data ------------------------------------------------------------------------------------------
 
@@ -372,10 +374,6 @@ export interface IntegrationsViewProps {
   readonly registry?: CommandRegistry;
 }
 
-interface Notice {
-  readonly text: string;
-}
-
 interface RepoOverride extends RepoList {
   /** The connectors answer this list was read after: a later one replaces it, unless GitHub was read earlier for that one. */
   readonly basis: ConnectorsRead["latest"];
@@ -461,7 +459,7 @@ export function IntegrationsView({ api, registry = commandRegistry }: Integratio
   const [confirming, setConfirming] = useState(false);
   const [connecting, setConnecting] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
-  const [notice, setNotice] = useState<Notice | undefined>(undefined);
+  const [notice, setNotice] = useState<Told | undefined>(undefined);
   const [override, setOverride] = useState<RepoOverride | undefined>(undefined);
   const rowRef = useRef<HTMLButtonElement>(null);
   const disconnecting = useRef(false);
@@ -615,7 +613,7 @@ export function IntegrationsView({ api, registry = commandRegistry }: Integratio
       settleFrom.current = view.state;
       refetch();
     } else {
-      setNotice({ text: `Couldn't disconnect GitHub: ${replyText(reply)}` });
+      setNotice(replyFailed(reply, { action: "Disconnect GitHub", request: "POST /connectors/github/disconnect", undone: "nothing was disconnected", check: "Look at the connection here before you press it again." }));
     }
   };
 
@@ -635,7 +633,10 @@ export function IntegrationsView({ api, registry = commandRegistry }: Integratio
       reloadPolicies();
       // D185: a cut on GitHub changes the App's permissions with no status change, so no event says to read them again.
       if (holdsMoreThanNeeded(view.row?.permissions ?? null)) refetch();
-    } else if (!quiet) setNotice({ text: `Couldn't refresh the repos: ${replyText(reply)}` });
+    } else if (!quiet) {
+      const { report } = replyFailed(reply, { action: "Read the repos again", request: "GET /connectors/github/repos", undone: "nothing was read", check: "" });
+      setNotice({ text: "Couldn't read the repos again, so this is the list from before.", report: { ...report, result: "The list is the one from before" } });
+    }
   };
   const refreshOnItsOwn = useRef(refreshRepos);
   refreshOnItsOwn.current = refreshRepos;
@@ -802,9 +803,11 @@ export function IntegrationsView({ api, registry = commandRegistry }: Integratio
         </p>
       ) : null}
       {notice === undefined ? null : (
-        <p className="integrations-notice" data-tone="danger" role="alert" data-testid={IDS.notice}>
-          {notice.text}
-        </p>
+        <FailureLine report={notice.report}>
+          <p className="integrations-notice" data-tone="danger" role="alert" data-testid={IDS.notice}>
+            {notice.text}
+          </p>
+        </FailureLine>
       )}
       {first ? (
         <FirstPage onSelect={setSelected} />

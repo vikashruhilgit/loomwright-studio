@@ -401,7 +401,7 @@ describe("refusals", () => {
     paste(TOKEN);
     tick();
     fireEvent.click(connectButton());
-    expect((await screen.findByTestId(IDS.sheetError)).textContent).toBe("GitHub is rate limiting; try again in a minute");
+    expect((await screen.findByTestId(IDS.sheetError)).textContent).toContain("GitHub is rate limiting; try again in a minute. Nothing was connected.");
   });
 
   it("an unreachable kernel is said in the bridge's words, not as a refusal of the token", async () => {
@@ -409,7 +409,7 @@ describe("refusals", () => {
     paste(TOKEN);
     tick();
     fireEvent.click(connectButton());
-    expect((await screen.findByTestId(IDS.sheetError)).textContent).toBe("Couldn't reach the kernel (daemon_not_running).");
+    expect((await screen.findByTestId(IDS.sheetError)).textContent).toContain("Couldn't reach the kernel, so nothing was connected.");
   });
 
   it("the owner can paste again after a refusal, and the next yes closes the sheet", async () => {
@@ -488,7 +488,7 @@ describe("secrecy", () => {
     tick();
     fireEvent.click(connectButton());
     const alert = await screen.findByTestId(IDS.sheetError);
-    expect(alert.textContent).toBe('needs {"token": "<a GitHub token>"}');
+    expect(alert.textContent).toContain('needs {"token": "<a GitHub token>"}. Nothing was connected.');
     expect(alert.textContent).not.toContain(TOKEN);
   });
 

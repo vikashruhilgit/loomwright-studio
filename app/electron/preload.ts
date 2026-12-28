@@ -34,31 +34,8 @@ function listen<T>(channel: string, listener: (value: T) => void): () => void {
   };
 }
 
-const api: StudioBridge = {
-  // The computer's name and nothing more. Anything but Windows reads as the Mac, so a Linux test run shows the Mac's screens.
-  platform: process.platform === "win32" ? "windows" : "mac",
-  connection: () => ipcRenderer.invoke(CHANNELS.connection) as Promise<KernelConnectionState>,
-  request: <R>(request: ApiRequest) => ipcRenderer.invoke(CHANNELS.request, request) as Promise<ApiResult<R>>,
-  feed: {
-    subscribe: (after: number) => ipcRenderer.invoke(CHANNELS.feedSubscribe, after) as Promise<KernelConnectionState>,
-    unsubscribe: () => ipcRenderer.invoke(CHANNELS.feedUnsubscribe) as Promise<void>,
-    onFrame: (listener: (frame: FeedRelayFrame) => void) => listen(CHANNELS.feedFrame, listener),
-  },
-  openExternal: (url: string) => ipcRenderer.invoke(CHANNELS.openExternal, url) as Promise<boolean>,
-  // No argument: the main process answers its own home folder.
-  homeDir: () => ipcRenderer.invoke(CHANNELS.homeDir) as Promise<string>,
-  // No argument: the main process opens the folder picker and answers the chosen path (or null).
-  chooseFolder: () => ipcRenderer.invoke(CHANNELS.chooseFolder) as Promise<string | null>,
-  // No argument: the main process reveals its own log, never a path from here.
-  revealKernelLog: () => ipcRenderer.invoke(CHANNELS.revealKernelLog) as Promise<KernelLogReveal>,
-  onNavigate: (listener: (route: string) => void) => listen(CHANNELS.navigate, listener),
-  onHistorySwipe: (listener: (direction: "back" | "forward") => void) => listen(CHANNELS.historySwipe, listener),
-  prefs: {
-    get: () => ipcRenderer.invoke(CHANNELS.prefsGet) as Promise<AppPreferences>,
-    set: (patch: AppPreferencesPatch) => ipcRenderer.invoke(CHANNELS.prefsSet, patch) as Promise<AppPreferences>,
-    // No argument: the main process opens its own data dir, never a path from here.
-    revealDataDir: () => ipcRenderer.invoke(CHANNELS.revealDataDir) as Promise<boolean>,
-  },
+/** Talking uses parts only a Mac has. Without them the window shows no control for it, and Settings says so. */
+const talking: Pick<StudioBridge, "voice" | "microphone" | "talk"> = {
   voice: {
     get: () => ipcRenderer.invoke(CHANNELS.voiceGet) as Promise<VoiceSettings>,
     set: (patch: VoicePatch) => ipcRenderer.invoke(CHANNELS.voiceSet, patch) as Promise<VoiceSettings>,
@@ -85,6 +62,36 @@ const api: StudioBridge = {
     speak: (part: TalkSpeak) => ipcRenderer.invoke(CHANNELS.talkSpeak, part) as Promise<void>,
     onEvent: (listener: (event: TalkEvent) => void) => listen(CHANNELS.talkEvent, listener),
   },
+};
+
+const WINDOWS = process.platform === "win32";
+
+const api: StudioBridge = {
+  // The computer's name and nothing more. Anything but Windows reads as the Mac, so a Linux test run shows the Mac's screens.
+  platform: WINDOWS ? "windows" : "mac",
+  connection: () => ipcRenderer.invoke(CHANNELS.connection) as Promise<KernelConnectionState>,
+  request: <R>(request: ApiRequest) => ipcRenderer.invoke(CHANNELS.request, request) as Promise<ApiResult<R>>,
+  feed: {
+    subscribe: (after: number) => ipcRenderer.invoke(CHANNELS.feedSubscribe, after) as Promise<KernelConnectionState>,
+    unsubscribe: () => ipcRenderer.invoke(CHANNELS.feedUnsubscribe) as Promise<void>,
+    onFrame: (listener: (frame: FeedRelayFrame) => void) => listen(CHANNELS.feedFrame, listener),
+  },
+  openExternal: (url: string) => ipcRenderer.invoke(CHANNELS.openExternal, url) as Promise<boolean>,
+  // No argument: the main process answers its own home folder.
+  homeDir: () => ipcRenderer.invoke(CHANNELS.homeDir) as Promise<string>,
+  // No argument: the main process opens the folder picker and answers the chosen path (or null).
+  chooseFolder: () => ipcRenderer.invoke(CHANNELS.chooseFolder) as Promise<string | null>,
+  // No argument: the main process reveals its own log, never a path from here.
+  revealKernelLog: () => ipcRenderer.invoke(CHANNELS.revealKernelLog) as Promise<KernelLogReveal>,
+  onNavigate: (listener: (route: string) => void) => listen(CHANNELS.navigate, listener),
+  onHistorySwipe: (listener: (direction: "back" | "forward") => void) => listen(CHANNELS.historySwipe, listener),
+  prefs: {
+    get: () => ipcRenderer.invoke(CHANNELS.prefsGet) as Promise<AppPreferences>,
+    set: (patch: AppPreferencesPatch) => ipcRenderer.invoke(CHANNELS.prefsSet, patch) as Promise<AppPreferences>,
+    // No argument: the main process opens its own data dir, never a path from here.
+    revealDataDir: () => ipcRenderer.invoke(CHANNELS.revealDataDir) as Promise<boolean>,
+  },
+  ...(WINDOWS ? {} : talking),
 };
 
 contextBridge.exposeInMainWorld("api", api);

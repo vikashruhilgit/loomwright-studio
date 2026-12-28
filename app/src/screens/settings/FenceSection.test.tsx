@@ -44,7 +44,7 @@ describe("FenceSection", () => {
     const { fake } = mount(ok({ sessions: "off" }));
     fake.route("PUT /fence", () => ({ ok: false, status: 503, error: { error: "store_busy" } }) as unknown as ApiResult<unknown>);
     fireEvent.click(await screen.findByTestId(IDS.toggle));
-    expect((await screen.findByTestId(IDS.error)).textContent).toMatch(/^Not confirmed: /);
+    expect((await screen.findByTestId(IDS.error)).textContent).toMatch(/^Something failed inside the kernel, so Studio can't tell if that worked\./);
     expect(label()).toBe("Protect saved keys is off");
   });
 

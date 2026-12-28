@@ -60,7 +60,7 @@ import { LookSection } from "./LookSection";
 import { MicrophoneSection } from "./MicrophoneSection";
 import { Skeleton, Switch, WarnGlyph } from "./parts";
 import { TalkLimitsSection } from "./TalkLimitsSection";
-import { TalkSection } from "./TalkSection";
+import { TalkNotYet, TalkSection } from "./TalkSection";
 import { ThreadsSection } from "./ThreadsSection";
 import { WrightAccessSection } from "./WrightAccessSection";
 import { MISSING_TOOLS_HEADING, WRIGHT_SETTINGS_FILE, type WrightToolsView, missingToolWords, toolPolicyStatusText, wrightToolsSummary } from "./tool-policy";
@@ -68,6 +68,7 @@ import { prefFailureToast } from "./prefs-failure";
 import { useSettingsRead, usePreferences } from "./useSettings";
 import { WorkspacesSection } from "./WorkspacesSection";
 import "./settings.css";
+import { platform } from "../../platform/platform";
 import { WORDS } from "../../platform/words";
 
 const SETTINGS_PANES = [
@@ -346,9 +347,15 @@ export function SettingsScreen({ api, registry = commandRegistry }: SettingsScre
         <PowerSection api={api} offline={offline} active={show("mac")} />
         </div>
         <div hidden={!show("talk")}>
-          <TalkSection api={api} active={show("talk")} />
-          <TalkLimitsSection api={api} active={show("talk")} />
-          <MicrophoneSection api={api} active={show("talk")} />
+          {platform() === "windows" ? (
+            <TalkNotYet />
+          ) : (
+            <>
+              <TalkSection api={api} active={show("talk")} />
+              <TalkLimitsSection api={api} active={show("talk")} />
+              <MicrophoneSection api={api} active={show("talk")} />
+            </>
+          )}
           <LookSection api={api} />
         </div>
         {/* Last, so its rows landing after the reads above move nothing already shown. */}
