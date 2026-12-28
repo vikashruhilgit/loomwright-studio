@@ -108,7 +108,7 @@ describe("composer: the Workspace picker follows the charter", () => {
     const m = managerKit(REFUSED);
     const { k, reads } = m;
     await open(k);
-    expect(hint()).toContain("the kernel is busy (busy)");
+    expect(hint()).toContain("Its workspaces couldn't be read: something failed inside the kernel.");
     expect(options()).toEqual(["No workspace"]);
     // A refusal is the kernel's answer: no timer reads it again.
     const before = reads();

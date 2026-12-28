@@ -26,11 +26,14 @@ import { Button } from "../../components/Button/Button";
 import { formatHomePath } from "../../shell/home-path";
 import { WorkspaceReadiness } from "../loomwright/WorkspaceReadiness";
 import { useHomeDir } from "../../shell/useHomeDir";
-import { type Reply, failureDetail, replyOf, timelineTime, replyFailed } from "../schedules/model";
+import { type Reply, replyOf, timelineTime, replyFailed } from "../schedules/model";
 import { isRecord, safe } from "./model";
 import { Skeleton, WarnGlyph } from "./parts";
 import { FailureLine } from "../../components/Failure/Failure";
-import type { FailureReport } from "../../components/Failure/failure-model";
+import { ReadFailure, type Unread, isDown } from "../../components/Failure/ReadFailure";
+import { type FailureReport, type ReadStep, asSentence } from "../../components/Failure/failure-model";
+
+const READ: ReadStep = { action: "Read the saved workspaces", request: "GET /workspaces" };
 
 /** The ids the unit tests and the e2e spec target (the e2e project can't import a `.tsx`, so it repeats the strings it uses). */
 export const WORKSPACES_TEST_IDS = {
@@ -187,7 +190,7 @@ export interface WorkspacesSectionProps {
 export function WorkspacesSection({ api, offline }: WorkspacesSectionProps) {
   const home = useHomeDir(api);
   const [rows, setRows] = useState<readonly WorkspaceRow[] | undefined>(undefined);
-  const [failure, setFailure] = useState<string | undefined>(undefined);
+  const [failure, setFailure] = useState<Unread | undefined>(undefined);
   const [unreachable, setUnreachable] = useState(false);
   const [gone, setGone] = useState<ReadonlyMap<number, Gone>>(new Map());
   const [busy, setBusy] = useState<ReadonlySet<string>>(new Set());
@@ -214,18 +217,18 @@ export function WorkspacesSection({ api, offline }: WorkspacesSectionProps) {
     const mine = round.current;
     const reply = await send<SavedWorkspacesResponse>(api, { method: "GET", path: "/workspaces" });
     if (round.current !== mine) return;
-    if (reply.kind === "unreachable") {
+    if (isDown(reply)) {
       setUnreachable(true);
       return;
     }
     setUnreachable(false);
     if (reply.kind !== "ok") {
-      setFailure(failureDetail("GET /workspaces", reply));
+      setFailure(reply);
       return;
     }
     const parsed = parseWorkspaces(reply.body);
     if (parsed === undefined) {
-      setFailure("GET /workspaces · the answer is not a list of saved workspaces");
+      setFailure(reply);
       return;
     }
     setFailure(undefined);
@@ -355,10 +358,7 @@ export function WorkspacesSection({ api, offline }: WorkspacesSectionProps) {
             <WarnGlyph />
             <h3 className="settings-title">Couldn't read your saved workspaces</h3>
           </div>
-          <p>The list didn't load. Nothing was changed.</p>
-          <div className="settings-fail-detail settings-mono" data-testid={IDS.errorDetail}>
-            {failure}
-          </div>
+          <ReadFailure latest={failure} step={READ}>{(why) => <p data-testid={IDS.errorDetail}>{`${asSentence(why)} Nothing was changed.`}</p>}</ReadFailure>
           <div>
             <Button size="row" variant="secondary" disabled={offline} onClick={() => void read()} data-testid={IDS.retry}>
               Try again
@@ -379,9 +379,13 @@ export function WorkspacesSection({ api, offline }: WorkspacesSectionProps) {
     body = (
       <>
         {failure === undefined ? null : (
-          <p className="settings-notice" data-tone="danger" role="alert">
-            {`Couldn't refresh your saved workspaces: ${failure}. What is shown is the last read.`}
-          </p>
+          <ReadFailure latest={failure} step={READ}>
+            {(why) => (
+              <p className="settings-notice" data-tone="danger" role="alert">
+                {`Couldn't refresh your saved workspaces: ${why}. What is shown is the last read.`}
+              </p>
+            )}
+          </ReadFailure>
         )}
         {shown.length === 0 ? (
           <p className="settings-ws-empty" data-testid={IDS.empty}>

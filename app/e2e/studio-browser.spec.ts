@@ -14,6 +14,7 @@ import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 import type { ElectronApplication } from "@playwright/test";
 import type { StudioBrowser } from "../electron/browser/browser";
+import { ROBOTS_NAME } from "../electron/browser/robots";
 import { BROWSER_TEST_ENV, BROWSER_TEST_HANDLE } from "../electron/browser/test-seam";
 import type { BrowserTestSetup } from "../electron/browser/test-seam";
 import type { BrowserEvent } from "../electron/browser/types";
@@ -292,7 +293,7 @@ test("a name that turns private between the check and the connection still leads
   expect(await call("open", "http://turned.test/")).toMatchObject({ ok: false, reason: "private-address" });
 });
 
-test("asks the site check before every site, and refuses all of them until one is wired", async () => {
+test("asks the site check before every site, redirect and move", async () => {
   await start();
   const message = "Not on the test's list.";
   expect(await call("open", "http://forbidden.test/")).toEqual({ ok: false, reason: "site-not-allowed", message });
@@ -302,10 +303,29 @@ test("asks the site check before every site, and refuses all of them until one i
   await call("open", "http://site.test/");
   await expect.poll(async () => (await events()).at(-1)).toMatchObject({ kind: "ended", reason: "site-not-allowed" });
   expect(requests.filter((r) => r.startsWith("forbidden"))).toEqual([]);
-  await app?.close();
+});
+
+test("reads a site's rules file before its pages, and goes by the name it reads them for", async () => {
+  let named = "";
+  PAGES["site.test/robots.txt"] = (_req, res) => void res.writeHead(200, { "Content-Type": "text/plain" }).end(`# ${MARKER}\nUser-agent: *\nDisallow: /private\n`);
+  PAGES["other.test/robots.txt"] = (_req, res) => void res.writeHead(503).end(MARKER);
+  PAGES["site.test/"] = (req, res) => {
+    named = req.headers["user-agent"] ?? "";
+    html("<script>setTimeout(() => { location = '/private/2' }, 1000)</script>")(req, res);
+  };
   await start({ allow: undefined });
-  expect(await call("open", "http://site.test/")).toMatchObject({ ok: false, reason: "site-not-allowed" });
-  expect(requests).toEqual([]);
+  const refused = await call("open", "http://site.test/private/1");
+  expect(refused).toMatchObject({ ok: false, reason: "site-not-allowed", site: { verdict: "forbidden", by: "robots.txt", source: "http://site.test/robots.txt" } });
+  expect(await call("open", "http://other.test/")).toMatchObject({ ok: false, reason: "site-not-allowed", site: { verdict: "not-known" } });
+  expect(await call("open", "http://site.test/")).toMatchObject({ ok: true });
+  expect(named).toContain(ROBOTS_NAME);
+  await expect.poll(async () => (await events()).at(-1)).toMatchObject({ kind: "ended", reason: "site-not-allowed" });
+  expect((await events()).filter((e) => e.kind === "refused").at(-1)?.site).toMatchObject({ verdict: "forbidden", by: "robots.txt" });
+  // One read of each rules file, and no page the rules forbid.
+  expect(requests.filter((r) => !r.endsWith("favicon.ico"))).toEqual(["site.test/robots.txt", "other.test/robots.txt", "site.test/"]);
+  expect(JSON.stringify([refused, await events()]) + output).not.toContain(MARKER);
+  delete PAGES["site.test/robots.txt"];
+  delete PAGES["other.test/robots.txt"];
 });
 
 test("gives a page no permission, window, download, dialog, outside app, background code, Studio bridge or Node", async () => {
@@ -500,7 +520,7 @@ test("counts all of a page's data, also what comes before the move is reported, 
     res.writeHead(200, { "Content-Type": "text/html" }).write("x".repeat(1_500_000));
     setTimeout(() => res.end("x".repeat(1_500_000)), 900);
   };
-  PAGES["site.test/none"] = (_req, res) => void res.writeHead(204).end();
+  PAGES["site.test/none"] = (_req, res) => void setTimeout(() => res.writeHead(204).end(), 500);
   const limits = { pageBytes: 2_000_000, settleMs: 300 };
   await start({ limits });
   for (const path of ["halves", "big", "to-big"]) {
@@ -518,10 +538,23 @@ test("counts all of a page's data, also what comes before the move is reported, 
   for (const address of ["http://site.test/most", "http://other.test/most", "http://site.test/most"]) expect(await call("open", address)).toMatchObject({ ok: true });
   await inPage("setTimeout(() => { location = 'http://other.test/most' }, 0); 1");
   await expect.poll(async () => (await events()).at(-1)).toMatchObject({ kind: "moved", address: "http://other.test/most" });
-  // Moves that lead nowhere don't start the count again.
-  const wander = "(async () => { for (let i = 0; i < 3; i += 1) { location = 'http://site.test/none'; await new Promise((r) => setTimeout(r, 200)); await fetch('/most').then((r) => r.text()).catch(() => 0); } })()";
-  await inPage(`void ${wander}; 1`);
-  await expect.poll(async () => (await events()).at(-1), { timeout: 15_000 }).toMatchObject({ kind: "ended", reason: "too-big" });
+  // Moves that lead nowhere don't start the count again: it takes all three parts to pass the limit. While a move waits for
+  // its answer the page can load nothing, so each part is asked for until it comes, however slow the machine is.
+  PAGES["site.test/part"] = send(700_000);
+  await call("open", "http://site.test/");
+  const part = "(async () => { while ((await fetch('/part').then((r) => r.text()).catch(() => '')) === '') await new Promise((r) => setTimeout(r, 20)); return 1; })()";
+  for (const turn of [1, 2, 3]) {
+    const before = requests.filter((r) => r === "site.test/none").length;
+    await inPage("setTimeout(() => { location = '/none' }, 0); 1");
+    await expect.poll(() => requests.filter((r) => r === "site.test/none").length).toBe(before + 1);
+    await inPage(turn < 3 ? part : `void ${part}; 1`);
+  }
+  await expect.poll(async () => (await events()).at(-1)).toMatchObject({ kind: "ended", reason: "too-big" });
+  // What came during a move that is given up counts at once, not only when the page loads something more.
+  PAGES["site.test/begun"] = (_req, res) => void res.writeHead(200).write("x");
+  await call("open", "http://site.test/most");
+  await inPage(`void (async () => { location = '/begun'; await new Promise((r) => setTimeout(r, 100)); await ${part}; await ${part}; stop(); })(); 1`);
+  await expect.poll(async () => (await events()).at(-1)).toMatchObject({ kind: "ended", reason: "too-big" });
   // A move that is given up doesn't leave the page unable to load anything.
   PAGES["site.test/never"] = () => undefined;
   await call("open", "http://site.test/");

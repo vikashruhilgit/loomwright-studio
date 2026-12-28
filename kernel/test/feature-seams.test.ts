@@ -42,7 +42,7 @@ import { scheduleWakeup } from "../src/loop/wakeups.js";
 import type { DueWork, EventHandlers, EventKind } from "../src/loop/types.js";
 import type { SessionManager } from "../src/sessions/manager.js";
 import { Store } from "../src/store/index.js";
-import { KERNEL_TOOL_NAMES, contributedToolHandler, kernelToolNames } from "../src/tools/server.js";
+import { KERNEL_TOOL_NAMES, contributedToolHandler, kernelToolFullNames, kernelToolNames } from "../src/tools/server.js";
 import type { KernelToolResult } from "../src/tools/server.js";
 import { buildKernel } from "./crash-helpers.js";
 import { startApiServer } from "../src/api/server.js";
@@ -393,9 +393,9 @@ interface RegisteredTool {
   handler(args: unknown, extra: unknown): Promise<KernelToolResult>;
 }
 
-/** The tools registered on the kernel MCP server of the kernel's first session launch. */
+/** The tools registered on the kernel MCP server of the kernel's first session launch, for a session that may use all of them. */
 async function launchedTools(kernel: Kernel, fakes: ReturnType<typeof fakeSessions>): Promise<Record<string, RegisteredTool>> {
-  await kernel.sessions.startSession(startParams(tmp));
+  await kernel.sessions.startSession(startParams(tmp, { policy: { allowedTools: kernelToolFullNames(kernel.contributions.tools), allowedBashPrefixes: [] } }));
   await vi.waitFor(() => expect(fakes.calls).toHaveLength(1));
   const server = (fakes.calls[0]?.options.mcpServers as Record<string, { instance: unknown }> | undefined)?.kernel;
   return (server?.instance as { _registeredTools: Record<string, RegisteredTool> })._registeredTools;

@@ -7,7 +7,8 @@
 // other.
 //
 // A row never holds a secret: the connector's tokens live only in the
-// Keychain item `loomwright-studio-mcp-<kind>` (`credential.ts`).
+// Keychain item `loomwright-studio-mcp-<kind>` (`credential.ts`; a later
+// account's ends with its slot).
 //
 // The `studio` CLI loads it through the integrations feature, so it imports
 // only types, the connector kinds and the store: never the Agent SDK, the
@@ -22,6 +23,28 @@ export type McpKind = Exclude<ConnectorKind, "github">;
 
 /** Every `McpKind`, in `CONNECTOR_KINDS`' order. */
 export const MCP_KINDS: readonly McpKind[] = Object.freeze(CONNECTOR_KINDS.filter((kind): kind is McpKind => kind !== "github"));
+
+/**
+ * One connection of a service (D226). `slot` is empty for a service's first account, and 8 random hex digits for a later
+ * one, so it says nothing about whose it is.
+ */
+export interface McpAccount {
+  readonly kind: McpKind;
+  readonly slot: string;
+}
+
+/** Which connection a call is about: a kind alone is that service's first account. An `McpRow` is one too. */
+export type McpTarget = McpKind | McpAccount;
+
+/** A later account's `slot`. */
+const SLOT = /^[0-9a-f]{8}$/;
+
+/** `target` in full. Throws `RangeError` for a slot that is not one: it becomes part of a Keychain name. */
+export function mcpAccount(target: McpTarget): McpAccount {
+  if (typeof target === "string") return { kind: target, slot: "" };
+  if (target.slot !== "" && !SLOT.test(target.slot)) throw new RangeError("not a connection's slot");
+  return { kind: target.kind, slot: target.slot };
+}
 
 /** The MCP kinds that are ticket trackers (D38): `jira` and `clickup`. Slack (D75) is an MCP kind but not a tracker: it has no ticket poll tool. */
 export type TrackerKind = Extract<McpKind, "jira" | "clickup">;
@@ -71,6 +94,8 @@ export interface McpStoredTool {
 export interface McpRow {
   readonly id: number;
   readonly kind: McpKind;
+  /** Which of the kind's accounts this is (`McpAccount`). */
+  readonly slot: string;
   readonly server_url: string | null;
   readonly status: ConnectorStatus;
   /** JSON text: the kept tools (`McpStoredTool[]`); null before the first connect. */
@@ -80,11 +105,12 @@ export interface McpRow {
   readonly account_address: string | null;
 }
 
-const COLUMNS = "id, kind, server_url, status, granted_tools, token_expiry, account_address";
+const COLUMNS = "id, kind, slot, server_url, status, granted_tools, token_expiry, account_address";
 
-/** The row of `kind`, or `undefined`. */
-export function mcpRow(store: Store, kind: McpKind): McpRow | undefined {
-  return store.prepare<[string], McpRow>(`SELECT ${COLUMNS} FROM mcp_connections WHERE kind = ?`).get(kind);
+/** The row of `target`, or `undefined`. */
+export function mcpRow(store: Store, target: McpTarget): McpRow | undefined {
+  const { kind, slot } = mcpAccount(target);
+  return store.prepare<[string, string], McpRow>(`SELECT ${COLUMNS} FROM mcp_connections WHERE kind = ? AND slot = ?`).get(kind, slot);
 }
 
 /** Every MCP connector row (a row whose kind is not an MCP kind is never shown), by id. */

@@ -32,6 +32,7 @@
 // A refusal's `error: message` is shown as text. A change reaches the card
 // through the feed (`agent_*` events refetch `agents`), never a local edit.
 // Every kernel string is a React text child (invariant 3).
+import { ReadSentence, type Unread } from "../../components/Failure/ReadFailure";
 import { type KeyboardEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
 import type { AgentDetailResponse, AgentSetField, McpCapability, McpConnectionKind, RosterEntry, StudioBridge, WorkspaceMismatch } from "../../api/contract";
 import { Avatar } from "../../components/Avatar/Avatar";
@@ -64,13 +65,15 @@ import {
 import { lastPart } from "../../platform/paths";
 import { Loading, SkeletonLines } from "../../components/Loader/Loader";
 import { FailureLine } from "../../components/Failure/Failure";
-import type { Told } from "../../components/Failure/failure-model";
+import type { ReadStep, Told } from "../../components/Failure/failure-model";
+
+const READ_MEMBER: ReadStep = { action: "Read the crew member", request: "GET /agents/:id" };
 
 /** A crew member's `GET /agents/:id`, as the screen holds it. */
 export type DetailState =
   | { readonly status: "loading" }
   | { readonly status: "ok"; readonly detail: AgentDetailResponse }
-  | { readonly status: "error"; readonly message: string };
+  | { readonly status: "error"; readonly unread: Unread };
 
 /** The avatar's state and label action, as the agent's card shows them (TeamView's `avatarFor`). */
 export interface AvatarLook {
@@ -482,9 +485,13 @@ export function Inspector({ api, agent, avatar, detail, connectors, onEdit, onCl
           <SkeletonLines shape="text" />
         </Loading>
       ) : detail.status === "error" ? (
-        <p className="team-insp-error" role="alert" data-testid="team-detail-error">
-          {detail.message}
-        </p>
+        <ReadSentence latest={detail.unread} step={READ_MEMBER} of={agent.id} down="The kernel isn't answering, so this can't be read until it is back.">
+          {(why) => (
+            <p className="team-insp-error" role="alert" data-testid="team-detail-error">
+              {why}
+            </p>
+          )}
+        </ReadSentence>
       ) : (
         <>
           <Section title="Role">

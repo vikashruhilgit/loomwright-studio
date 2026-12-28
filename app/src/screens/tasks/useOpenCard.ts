@@ -9,12 +9,12 @@
 //
 // A hook, not a component: the screen registers the palette commands from what it
 // returns, and the detail view only draws it.
+import { type Unread, unreadOf } from "../../components/Failure/ReadFailure";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { ApiRequest, ApiResult, EventFrame, SessionControlResponse, SessionSummary, StudioBridge, TaskBoardItem, TaskHistoryResponse, TruncatedEventFrame } from "../../api/contract";
 import type { StreamingLogLine } from "../../components/StreamingLog/StreamingLog";
 import type { Failure } from "../../components/Failure/failure-model";
 import { failed } from "../../components/Failure/failure-log";
-import { printable } from "../approvals/printable";
 import { type ControlState, effectiveStatus, isLive, rowToLine } from "../sessions/model";
 import { SessionOutputReader } from "../sessions/output";
 import type { OutputSnapshot } from "../sessions/output";
@@ -48,14 +48,6 @@ function controlFailure(result: ApiResult<unknown> | undefined, verb: ControlVer
   return failed(result, { action: VERB_NAMES[verb], request: `POST /sessions/:id/${verb}`, undone: `nothing was ${VERB_DONE[verb]}`, check: "Look at the session's status before you press it again.", refused: (code) => (code === "not_running" ? `The kernel isn't running this session now, so nothing was ${VERB_DONE[verb]}.` : undefined) });
 }
 
-function historyFailure(result: ApiResult<unknown> | undefined): string {
-  if (result === undefined) return "The history read failed before it reached the kernel.";
-  if (result.ok) return "The kernel's history answer was not the shape this window reads.";
-  if ("connection" in result) return "Couldn't reach the kernel to read this card's history.";
-  const message = typeof result.body.message === "string" ? `: ${printable(result.body.message)}` : "";
-  return `The kernel refused the history read (${result.status} ${printable(String(result.body.error))})${message}.`;
-}
-
 function isHistory(body: unknown): body is TaskHistoryResponse {
   const h = body as Partial<TaskHistoryResponse> | null;
   return typeof h === "object" && h !== null && typeof h.item === "object" && h.item !== null && Array.isArray(h.events) && Array.isArray(h.sessions) && Array.isArray(h.runs) && Array.isArray(h.approvals);
@@ -69,8 +61,8 @@ function runsNow(status: string | undefined, control: ControlState | undefined):
 export interface OpenCard {
   /** The kernel's answer for the open card; `undefined` until the first one. Kept (never blanked) while a later read fails. */
   readonly history: TaskHistoryResponse | undefined;
-  /** The last history read's failure, escaped; cleared by the next good answer. */
-  readonly historyError: string | undefined;
+  /** The last history read's failure; cleared by the next good answer. */
+  readonly historyError: Unread | undefined;
   /** The kernel answered 404 for this card: it is no longer there. */
   readonly gone: boolean;
   /** The session whose log is shown, or `null`: the card has none. */
@@ -108,7 +100,7 @@ export function useOpenCard(
 ): OpenCard {
   const key = open === null ? null : `${open.kind}:${open.id}`;
   const [loaded, setLoaded] = useState<{ readonly key: string; readonly body: TaskHistoryResponse } | undefined>();
-  const [failure, setFailure] = useState<{ readonly key: string; readonly text: string; readonly gone: boolean } | undefined>();
+  const [failure, setFailure] = useState<{ readonly key: string; readonly reply: Unread; readonly gone: boolean } | undefined>();
   const seq = useRef(0);
   const mounted = useRef(true);
   useEffect(() => {
@@ -134,7 +126,7 @@ export function useOpenCard(
       return;
     }
     const gone = result !== undefined && !result.ok && result.status === 404;
-    setFailure({ key: mine, text: historyFailure(result), gone });
+    setFailure({ key: mine, reply: unreadOf(result), gone });
   }, [api, kind, id]);
   useEffect(() => {
     void refetchHistory();
@@ -232,7 +224,7 @@ export function useOpenCard(
 
   return {
     history,
-    historyError: failed?.text,
+    historyError: failed?.reply,
     gone: failed?.gone === true,
     sessionId,
     session,

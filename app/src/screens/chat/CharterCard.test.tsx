@@ -966,7 +966,7 @@ describe("the workspace question", () => {
     render(<WorkspaceQuestion api={k.fake.bridge} approval={charter(9, V1)} member="mason" repos={["acme/widgets"]} onClose={() => undefined} />);
     const q = await screen.findByTestId("charter-workspace-question");
     await waitFor(() => expect(within(q).getByTestId("charter-wsq-read-failed").textContent).toContain(READ_FAILED));
-    expect(within(q).getByTestId("charter-wsq-read-failed").textContent).toContain("db locked");
+    expect(within(q).getByTestId("charter-wsq-read-failed").textContent).toContain("Something failed inside the kernel.");
     expect(q.textContent).not.toContain(NOT_LOADED);
     await press(q, "Clone it for me");
     expect(k.posted("POST /ask")).toHaveLength(0);

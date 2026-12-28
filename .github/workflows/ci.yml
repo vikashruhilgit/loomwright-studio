@@ -6,6 +6,12 @@ on:
   pull_request:
     branches: [main]
 
+# A new push to the same pull request ends the older run, so an outdated commit doesn't hold a place in the queue for a
+# Mac. A run on `main` is in a group of its own (its run id), so nothing ever cancels it.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 # The job is named `ci` on purpose: it is the required status check on `main`
 # (see the branch protection rule). Renaming it silently disables the gate.
 jobs:
@@ -161,6 +167,12 @@ jobs:
       - name: Start it, plainly and with a debug option
         working-directory: app
         run: node scripts/check-package.mjs --start
+
+      # Made-up logins and a stand-in for the finger. The part on the real chip checks that it refuses
+      # without one, and is skipped on a machine that has no chip or finger, as GitHub's may.
+      - name: Test the wallet helper
+        working-directory: app
+        run: npm run test:wallet
 
   # The desktop app (app/): install, typecheck, unit tests, build, then the
   # Playwright Electron smoke under xvfb. A sibling of `ci`, not a step in it,

@@ -8,6 +8,7 @@
 // - A `role.md` the owner edited by hand is theirs: its wording is not offered here.
 //
 // Every kernel string is a React text child (invariant 3).
+import { ReadSentence, type Unread } from "../../components/Failure/ReadFailure";
 import { type ChangeEvent, type KeyboardEvent, useCallback, useEffect, useId, useRef, useState } from "react";
 import type { AgentEditResponse, RosterEntry, StudioBridge } from "../../api/contract";
 import { Avatar } from "../../components/Avatar/Avatar";
@@ -118,6 +119,13 @@ function ChangeRow({ change, name, elsewhere, onUndo }: ChangeRowProps) {
   );
 }
 
+/** Why the settings couldn't be read, with its details. */
+const Unreadable = ({ latest, of }: { readonly latest: Unread; readonly of: string }) => (
+  <ReadSentence latest={latest} step={{ action: "Read the crew member's settings", request: "GET /agents/:id/edit" }} of={of} down="The kernel isn't answering, so these can't be read until it is back.">
+    {(why) => <span>{why}</span>}
+  </ReadSentence>
+);
+
 export function EditCrewMember({ api, agent, onCancel: leave, onSaved }: EditCrewMemberProps) {
   const lead = isWright(agent);
   const headingId = useId();
@@ -134,7 +142,7 @@ export function EditCrewMember({ api, agent, onCancel: leave, onSaved }: EditCre
       here.current = false;
     };
   }, []);
-  const [failed, setFailed] = useState<string | undefined>(undefined);
+  const [failed, setFailed] = useState<Unread | undefined>(undefined);
   const [picker, setPicker] = useState<"none" | "tools" | "shape">("none");
   const [ask, setAsk] = useState<Ask | undefined>(undefined);
   /** The settings changed since this form read them: found by a save, or on coming back to a kept draft. */
@@ -155,7 +163,7 @@ export function EditCrewMember({ api, agent, onCancel: leave, onSaved }: EditCre
       const outcome = await fetchAgentEdit(api, agent.id);
       if (!here.current) return false;
       if (!outcome.ok) {
-        setFailed(outcome.message);
+        setFailed(outcome.unread);
         return false;
       }
       setFailed(undefined);
@@ -279,7 +287,7 @@ export function EditCrewMember({ api, agent, onCancel: leave, onSaved }: EditCre
             </Loading>
           ) : (
             <p className="team-insp-error" role="alert" data-testid="team-edit-failed">
-              {failed}
+              <Unreadable latest={failed} of={agent.id} />
             </p>
           )}
           <div className="team-new-actions">
@@ -462,11 +470,11 @@ export function EditCrewMember({ api, agent, onCancel: leave, onSaved }: EditCre
                   Load the new settings
                 </Button>
               </div>
-              {failed === undefined ? null : <div>{failed}</div>}
+              {failed === undefined ? null : <div><Unreadable latest={failed} of={agent.id} /></div>}
             </div>
           ) : failed !== undefined ? (
             <div className="crew-err" role="alert">
-              {done} {failed}
+              {done} <Unreadable latest={failed} of={agent.id} />
               <div>
                 <Button size="row" onClick={(e) => readFrom(done !== undefined, e.currentTarget)}>
                   Try again

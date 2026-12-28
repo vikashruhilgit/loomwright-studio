@@ -265,7 +265,8 @@ export interface ToolPolicy {
   readonly readScope?: ReadScope;
   /**
    * D199: the session is offered only the tools `allowedTools` names, built-in and kernel alike, instead of every tool
-   * with the gate refusing the rest. Set only by the check of a question card (`../loomwright/card-check.ts`). The gate
+   * with the gate refusing the rest. D248 made that the rule for every session but a Loomwright run (`./tool-list.ts`), so
+   * this matters only beside `loomwrightScripts`. Set by a question card's check and a talk. The gate
    * still decides every call; this only narrows what the session is told it has (`docs/evidence/p24-only-listed-tools.md`).
    */
   readonly onlyAllowedTools?: true;

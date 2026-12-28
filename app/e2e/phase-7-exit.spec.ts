@@ -550,7 +550,7 @@ const CASES = {
       init: { overrides: { "GET /tasks": refused500 } },
       check: async (page) => {
         await expect(byId(page, "screen-tasks")).toHaveAttribute("data-state", "error");
-        await expect(byId(page, "tasks-error-detail")).toHaveText("GET /tasks · 500 · store_unreadable · the kernel could not read its store");
+        await expect(byId(page, "tasks-error-detail")).toHaveText("Something failed inside the kernel. Nothing on this screen was changed.");
         await expect(byId(page, BAND)).toHaveCount(0);
       },
     },
@@ -604,7 +604,7 @@ const CASES = {
       init: { playbooks: { failList: true } },
       check: async (page) => {
         await expect(byId(page, "screen-playbooks")).toHaveAttribute("data-state", "error");
-        await expect(byId(page, "playbooks-error")).toContainText("GET /playbooks · 500 · store_unreadable · the kernel could not read its store");
+        await expect(byId(page, "playbooks-error")).toContainText("Something failed inside the kernel. Nothing on this screen was changed.");
         await expect(byId(page, BAND)).toHaveCount(0);
         await expect(page.getByRole("button", { name: "Try again" })).toBeVisible();
       },
@@ -653,7 +653,7 @@ const CASES = {
       prepare: (exit) => exit.schedules.failSchedule(true),
       check: async (page) => {
         await expect(byId(page, SCHEDULES.error)).toHaveAttribute("role", "alert");
-        await expect(byId(page, SCHEDULES.errorDetail)).toHaveText("GET /schedule · 500 · store_unreadable");
+        await expect(byId(page, SCHEDULES.errorDetail)).toHaveText("Something failed inside the kernel. Nothing on this screen was changed.");
         await expect(byId(page, BAND)).toHaveCount(0);
       },
     },
@@ -701,7 +701,7 @@ const CASES = {
       prepare: (exit) => exit.memory.failTree(true),
       check: async (page) => {
         await expect(byId(page, MEMORY.error)).toHaveAttribute("role", "alert");
-        await expect(byId(page, MEMORY.errorDetail)).toHaveText("GET /memory · 500 · store_unreadable");
+        await expect(byId(page, MEMORY.errorDetail)).toHaveText("Something failed inside the kernel. Nothing on this screen was changed.");
         await expect(byId(page, BAND)).toHaveCount(0);
       },
     },
@@ -756,7 +756,7 @@ const CASES = {
       prepare: (exit) => exit.budget.failUsage(true),
       check: async (page) => {
         await expect(byId(page, BUDGET.error)).toHaveAttribute("role", "alert");
-        await expect(byId(page, BUDGET.errorDetail)).toHaveText("GET /budget/usage · 500 · store_unreadable");
+        await expect(byId(page, BUDGET.errorDetail)).toHaveText("Something failed inside the kernel. Nothing on this screen was changed.");
         await expect(byId(page, BAND)).toHaveCount(0);
       },
     },
@@ -820,7 +820,7 @@ const CASES = {
       prepare: (exit) => exit.settings.failSettings(true),
       check: async (page) => {
         await expect(byId(page, SETTINGS.error)).toHaveAttribute("role", "alert");
-        await expect(byId(page, SETTINGS.errorDetail)).toHaveText("GET /settings · 500 · store_unreadable");
+        await expect(byId(page, SETTINGS.errorDetail)).toHaveText("Something failed inside the kernel. Nothing on this screen was changed.");
         await expect(byId(page, SETTINGS.commands)).toHaveCount(0);
         await expect(byId(page, SETTINGS.login)).toBeEnabled();
       },

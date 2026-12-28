@@ -888,7 +888,7 @@ test("AC11: every designed state, in light and dark", async ({}, testInfo) => {
     const page = await launch(started.env);
     await openTasks(page);
     await expect(page.getByTestId("screen-tasks")).toHaveAttribute("data-state", "error");
-    await expect(page.getByTestId("tasks-error-detail")).toHaveText("GET /tasks · 500 · store_unreadable · the kernel could not read its store");
+    await expect(page.getByTestId("tasks-error-detail")).toHaveText("Something failed inside the kernel. Nothing on this screen was changed.");
     await expect(page.getByTestId("kernel-unreachable-band")).toHaveCount(0);
     await blur(page);
     await shoot(page, "error", testInfo);

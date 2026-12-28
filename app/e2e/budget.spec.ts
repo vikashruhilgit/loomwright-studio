@@ -248,7 +248,7 @@ test("the loading state: four skeleton rows until the usage answers, then the sc
   await expect(loading).toHaveCount(0);
 });
 
-test("the error state: a route-failure card that names the usage request and its status, apart from the kernel band; Try again recovers", async ({}, testInfo) => {
+test("the error state: a card that says why, apart from the kernel band; Try again recovers", async ({}, testInfo) => {
   const fx = budgetFixture();
   fx.failUsage(true);
   const page = await open(fx);
@@ -256,8 +256,7 @@ test("the error state: a route-failure card that names the usage request and its
   await expect(card).toBeVisible();
   await expect(card).toHaveAttribute("role", "alert");
   await expect(card.getByRole("heading", { level: 2 })).toHaveText("Couldn't load usage");
-  await expect(card).toContainText("usage request failed (500)");
-  await expect(byId(page, IDS.errorDetail)).toHaveText("GET /budget/usage · 500 · store_unreadable");
+  await expect(byId(page, IDS.errorDetail)).toHaveText("Something failed inside the kernel. Nothing on this screen was changed.");
   await expect(page.getByTestId("kernel-unreachable-band")).toHaveCount(0);
   await expect(page.getByTestId("kernel-reconnecting-band")).toHaveCount(0);
   await screenshots(page, "error", testInfo);

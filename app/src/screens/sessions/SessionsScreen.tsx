@@ -21,6 +21,9 @@
 // The shell hands screens no bridge, so the exported component reads
 // `window.api` itself and calls no store hook before that check: with no
 // bridge (a unit test of the shell) it renders a plain state, never a throw.
+import type { ReadStep } from "../../components/Failure/failure-model";
+import { ReadFailure, ReadSentence, isDown } from "../../components/Failure/ReadFailure";
+import { OUTPUT_DOWN, READ_OUTPUT } from "./output";
 import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent } from "react";
 import type {
@@ -140,16 +143,11 @@ function controlFailure(result: ApiResult<unknown> | undefined, verb: ControlVer
   return failed(result, { action: VERB_NAMES[verb], request: `POST /sessions/:id/${verb}`, undone: `nothing was ${VERB_DONE[verb]}`, check: "Look at the session's status before you press it again.", refused: (code) => (code === "not_running" ? `The kernel isn't running this session now, so nothing was ${VERB_DONE[verb]}.` : undefined) });
 }
 
-function errorText(error: ResourceError): string {
-  if (error.kind === "not_connected") return "The kernel isn't answering, so no session can be read or stopped from here until it is back.";
-  if (error.kind === "bridge_failed") return "The request failed before it reached the kernel.";
-  const message = typeof error.body.message === "string" ? `: ${printable(error.body.message)}` : "";
-  return `The kernel refused the read (${error.status} ${printable(String(error.body.error))})${message}.`;
-}
+const READ_SESSIONS: ReadStep = { action: "Read the sessions", request: "GET /sessions" };
 
-/** A read that failed after an earlier one answered: the data on screen is the older answer. Not for `not_connected`: the shell's band says that. */
+/** A read that failed after an earlier one answered: the data on screen is the older answer. Not for a kernel that is down: the shell's band says that. */
 function staleError(data: unknown, error: ResourceError | undefined): ResourceError | undefined {
-  return data !== undefined && error !== undefined && error.kind !== "not_connected" ? error : undefined;
+  return data !== undefined && error !== undefined && !isDown(error) ? error : undefined;
 }
 
 function isTruncated(frame: EventFrame | TruncatedEventFrame): frame is TruncatedEventFrame {
@@ -628,9 +626,13 @@ function SessionsView({ api, registry }: { readonly api: StudioBridge; readonly 
 
   const staleNote =
     stale === undefined ? null : (
-      <p className="sessions-stale" role="status" data-testid="sessions-stale">
-        This list is from the last read that answered; the latest one failed. {errorText(stale)}
-      </p>
+      <ReadFailure latest={stale} step={READ_SESSIONS}>
+        {(why) => (
+          <p className="sessions-stale" role="status" data-testid="sessions-stale">
+            {`This list is from the last read that answered; the latest one failed: ${why}.`}
+          </p>
+        )}
+      </ReadFailure>
     );
 
   // Never rendered without a target (`dialogOpen`), so the single-column empty / error layout, where no
@@ -673,7 +675,9 @@ function SessionsView({ api, registry }: { readonly api: StudioBridge; readonly 
           {state === "error" ? (
             <div className="sessions-empty" role="alert" data-testid="sessions-error" data-focus-region="" tabIndex={-1} ref={watchRegion}>
               <h2 className="sessions-empty-title">Couldn't load sessions.</h2>
-              <p className="sessions-empty-note">{sessions?.error === undefined ? "" : errorText(sessions.error)}</p>
+              {sessions?.error === undefined ? null : (
+                <ReadSentence latest={sessions.error} step={READ_SESSIONS} down="The kernel isn't answering, so no session can be read or stopped from here until it is back.">{(why) => <p className="sessions-empty-note">{why}</p>}</ReadSentence>
+              )}
               <p className="sessions-empty-note">This screen reloads on its own once the kernel answers.</p>
             </div>
           ) : (
@@ -1045,8 +1049,9 @@ function SessionDetail({ row, control, output, lines, abandonable, abandonDisabl
       {output.error === undefined ? null : (
         <p className="sessions-note sessions-output-error" role="status" data-testid="session-output-error" ref={watch}>
           <span>
-            {output.error}{" "}
-            {live ? "It is read again when more output is announced." : "This session has ended, so nothing announces more output: it is read again only when you ask."}
+            <ReadSentence latest={output.error} step={READ_OUTPUT} of={session.id} down={OUTPUT_DOWN}>
+              {(why) => <span>{`${why} ${live ? "It is read again when more output is announced." : "This session has ended, so nothing announces more output: it is read again only when you ask."}`}</span>}
+            </ReadSentence>
           </span>
           <Button size="row" variant="secondary" loading={output.reading} onClick={onReadAgain}>
             Read again

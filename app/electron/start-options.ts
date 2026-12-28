@@ -10,7 +10,7 @@ import { app, dialog } from "electron";
 /** Windows starts an app with this when one of its notifications is pressed. */
 const FROM_WINDOWS = /^-embedding$/i;
 /** What macOS itself has been known to add, for example when it opens an app again after a restart. Chromium has no option that begins like these. */
-const FROM_MACOS = /^-(psn_\d+_\d+|(NS|Apple)[A-Z][A-Za-z]*)$/;
+const FROM_MACOS = /^(--?psn_\d+_\d+|-(NS|Apple)[A-Z][A-Za-z]*)$/;
 const NAME_LIMIT = 60;
 
 /** The first start option among `args` by name, without its value, or `undefined`. Reads them as Chromium does: spaces around one don't count, and on Windows `/` begins one too. */
@@ -37,4 +37,10 @@ export function refuseStartOptions(argv: readonly string[] = process.argv): void
   app.exit(1);
 }
 
+/** The installed app never writes down the keys of its connections, whoever asked for it. Chromium reads this later than here. */
+export function keepConnectionKeys(env: NodeJS.ProcessEnv = process.env): void {
+  if (isPackagedCopy(app.getAppPath())) delete env.SSLKEYLOGFILE;
+}
+
+keepConnectionKeys();
 refuseStartOptions();

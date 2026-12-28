@@ -388,29 +388,6 @@ export const OLD_MANUAL_TEXT = "The Studio guide now comes from the kernel, so t
 
 // ---- reading an answer -------------------------------------------------------------------------------------
 
-/** Why a read or a write did not succeed, in words: the status and the code, or what kept the kernel from answering. */
-export interface Refusal {
-  /** `0` when the kernel did not answer. */
-  readonly status: number;
-  /** The kernel's `error` code, or the reason it did not answer. */
-  readonly code: string;
-}
-
-export function refusalOf(result: ApiResult<unknown>): Refusal | undefined {
-  if (result.ok) return undefined;
-  if ("connection" in result) {
-    const reason = result.connection.state === "unreachable" ? result.connection.reason : result.connection.state;
-    return { status: 0, code: printable(reason) };
-  }
-  const code = (result.body as { error?: unknown } | null)?.error;
-  return { status: result.status, code: printable(typeof code === "string" ? code : "unknown_error") };
-}
-
-/** `<METHOD> <path> · <status> · <code>` for a detail line. */
-export function refusalLine(route: string, refusal: Refusal): string {
-  return refusal.status === 0 ? `${route} · no answer · ${refusal.code}` : `${route} · ${refusal.status} · ${refusal.code}`;
-}
-
 /** The refusals the owner can do something about, or should know the reason of. */
 const refusedWords =
   (undone: string) =>

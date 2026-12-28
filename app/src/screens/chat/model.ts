@@ -8,7 +8,7 @@ import type { ApiResult, Approval, KernelConnectionState, RosterEntry, RoutePath
 import { getBridge } from "../../api/bridge";
 import type { AvatarState } from "../../components/Avatar/Avatar";
 import type { EventKind } from "../../components/EventCard/EventCard";
-import { type Failure, failureOf } from "../../components/Failure/failure-model";
+import { type Failure, type ReadStep, failureOf } from "../../components/Failure/failure-model";
 import { keepFailure } from "../../components/Failure/failure-log";
 import type { StatusState } from "../../components/StatusDot/StatusDot";
 import { liveStoreFor } from "../../store/react";
@@ -398,14 +398,9 @@ export function inFlightGuard(): InFlightGuard {
   };
 }
 
-/** Why a read failed, in words. */
-export function readErrorText(error: ResourceError | undefined): string {
-  if (error === undefined) return "";
-  if (error.kind === "not_connected") return "The kernel is not reachable, so the thread can't load.";
-  if (error.kind === "bridge_failed") return "The app could not ask the kernel for this thread.";
-  const message = typeof error.body.message === "string" ? `${error.body.message} ` : "";
-  return `The kernel refused the thread: ${message}(${error.body.error}).`;
-}
+/** A thread read, for a failure's details, and what is said while the kernel is down. */
+export const READ_THREAD: ReadStep = { action: "Read a thread", request: "GET /threads/:agent" };
+export const THREAD_DOWN = "The kernel is not reachable, so the thread can't load.";
 
 // ---- the composer's focus -----------------------------------------------------------------
 

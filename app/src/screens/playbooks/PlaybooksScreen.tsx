@@ -22,6 +22,8 @@
 //
 // Every string from the kernel (name, intent, slug, item_ref, a refusal's message) is
 // untrusted data: a React text child, never markup.
+import { ReadSentence } from "../../components/Failure/ReadFailure";
+import type { ResourceError } from "../../store/store";
 import { FailureLine } from "../../components/Failure/Failure";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
@@ -51,7 +53,6 @@ import {
   handoffLine,
   newestRelevantEventId,
   pendingEnableApproval,
-  readError,
   safe,
   safeBlock,
   shortModel,
@@ -248,13 +249,13 @@ function EmptyState({ offline, onAsk }: { readonly offline: boolean; readonly on
   );
 }
 
-function ErrorCard({ error, onRetry }: { readonly error: Parameters<typeof readError>[0]; readonly onRetry: () => void }) {
-  const { text, detail } = readError(error);
+function ErrorCard({ error, onRetry }: { readonly error: ResourceError; readonly onRetry: () => void }) {
   return (
     <div className="pb-fail" role="alert" data-testid={IDS.error}>
       <h2>Couldn't load playbooks</h2>
-      <p>{text}</p>
-      <div className="pb-fail-detail pb-mono">{detail}</div>
+      <ReadSentence latest={error} step={{ action: "Read the playbooks", request: "GET /playbooks" }} down="The kernel is not reachable, so the playbooks can't load.">
+        {(why) => <p>{`${why} Nothing on this screen was changed.`}</p>}
+      </ReadSentence>
       <div className="pb-fail-actions">
         <Button variant="secondary" size="standalone" data-testid={IDS.retry} onClick={onRetry}>
           Try again

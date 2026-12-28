@@ -8,7 +8,7 @@ import type { ChildEnv } from "../auth/types.js";
 
 /**
  * The Agent SDK's tool deferral, turned off on every launch (a start and
- * every resume attempt). With deferral on, the bundled CLI offers MCP tools
+ * every resume attempt) but the ones `TOOL_DEFERRAL_ON` is for. With deferral on, the bundled CLI offers MCP tools
  * only through its `ToolSearch` meta-tool, which no policy lists, so the gate
  * denies the load and the session can call none of its kernel tools. With it
  * off, every tool is offered from the start and the gate decides each call by
@@ -25,6 +25,13 @@ export const TOOL_DEFERRAL_OFF: Readonly<ChildEnv> = Object.freeze({ ENABLE_TOOL
  * (`windows_shell_blocked`). The launch also lists it in `disallowedTools`. Spread last, as the deferral switch is.
  */
 export const POWERSHELL_OFF: Readonly<ChildEnv> = Object.freeze({ CLAUDE_CODE_USE_POWERSHELL_TOOL: "0" });
+
+/**
+ * D248: the deferral on, for a session with many connection tools (`loadsOnDemand`, `./tool-list.ts`). There the gate lets
+ * `ToolSearch` run, and every kernel tool but a connection's is marked `alwaysLoad`, so what the probe above found broken
+ * (a session that could reach none of its kernel tools) can't come back.
+ */
+export const TOOL_DEFERRAL_ON: Readonly<ChildEnv> = Object.freeze({ ENABLE_TOOL_SEARCH: "true" });
 
 /**
  * The fixed names the kernel sets in a live, write-granted session's

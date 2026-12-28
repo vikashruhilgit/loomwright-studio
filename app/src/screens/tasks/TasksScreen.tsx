@@ -40,6 +40,7 @@
 //   session is open (the Open Tasks command is the shell's `screens.tasks`).
 //
 // `index.tsx` hands this screen the bridge, so no store hook runs without one.
+import { ReadFailure, type Unread, isDown, unreadOf } from "../../components/Failure/ReadFailure";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ApiResult, PausedRunRetireResponse, PausedRunView, StudioBridge, TasksResponse, UnclosedRunView } from "../../api/contract";
 import { isComposingKey, isEditableTarget, matches } from "../../commands/keyboard";
@@ -69,8 +70,7 @@ import type { FilterSource, TaskFilter } from "./filter";
 import { TasksFilterBar, TasksNoMatch } from "./TasksFilterBar";
 import { RunsNote } from "./RunsNote";
 import type { OpenTarget } from "./useOpenCard";
-import { BoardView, TasksEmpty, TasksFailure, TasksFrame, TasksLoading, avatarAgent, avatarState } from "./TasksViews";
-import type { ReadError } from "./TasksViews";
+import { BoardView, READ_TASKS, TasksEmpty, TasksFailure, TasksFrame, TasksLoading, avatarAgent, avatarState } from "./TasksViews";
 import { navigation, useGoneAfterReturn, useKept, usePlaceName } from "../../shell/navigation";
 
 /** The owner of the palette commands this screen registers. Never `screens.tasks`: that is the shell's. */
@@ -96,12 +96,6 @@ async function readTasks(api: StudioBridge): Promise<ApiResult<TasksResponse>> {
     return { ok: false, status: result.status, body: { error: "invalid_response" } };
   }
   return result;
-}
-
-function errorOf(result: ApiResult<unknown>): ReadError | undefined {
-  if (result.ok) return undefined;
-  if ("connection" in result) return { kind: "connection" };
-  return { kind: "refused", status: result.status, code: printable(String(result.body.error)), message: typeof result.body.message === "string" ? printable(result.body.message) : undefined };
 }
 
 /** `value`, or the previous one when it carries the same JSON: a stable reference for memoized children. */
@@ -177,7 +171,7 @@ export function TasksScreen({ api, registry = commandRegistry }: TasksScreenProp
 
   // A remount starts from the last board this window read (`./lastKnown.ts`); the first read still replaces it.
   const [data, setData] = useState<TasksResponse | undefined>(() => getLastBoard(api));
-  const [readError, setReadError] = useState<ReadError | undefined>();
+  const [readError, setReadError] = useState<Unread | undefined>();
   // The Loomwright runs are read and known on their own (D196), so a slow or failed read of them never holds the cards
   // back, and never reads as "no runs". `unclosedRuns`: retired runs Loomwright did not close, each with "Try closing again".
   const runsRead = useRunsRead(api);
@@ -216,7 +210,7 @@ export function TasksScreen({ api, registry = commandRegistry }: TasksScreenProp
     // A read the kernel did not answer (or refused) never replaces what is on screen; an answer equal to what is on
     // screen keeps the same object, so nothing redraws (most kernel events change no card).
     setData((last) => (result.status === 0 || !result.ok ? last : last !== undefined && sameJson(last, result.body) ? last : result.body));
-    setReadError(errorOf(result));
+    setReadError(result.ok ? undefined : unreadOf(result));
     touchNow();
   }, [api, readRuns, touchNow]);
 
@@ -227,7 +221,7 @@ export function TasksScreen({ api, registry = commandRegistry }: TasksScreenProp
   const board = useMemo(() => (data === undefined ? undefined : buildBoard(data.groups, now, (item) => ticketColumnOf(item, approvals))), [data, now, approvals]);
   // The shell's contract for a kernel that does not answer (`shell/last-known.ts`): keep the last data, writes off.
   const reach = useKernelReach(api);
-  const offline = reach.offline || readError?.kind === "connection";
+  const offline = reach.offline || isDown(readError);
   const filterSource = useMemo((): FilterSource | undefined => (board === undefined ? undefined : { board, pausedRuns, unclosedRuns, titles, roster }), [board, pausedRuns, unclosedRuns, titles, roster]);
   const filtered = useMemo(() => (filterSource === undefined ? undefined : filterBoard(filterSource, filter)), [filterSource, filter]);
   // One tally for the title bar's line and the attention band, from the same card sets the chips count (`boardTally`).
@@ -456,10 +450,14 @@ export function TasksScreen({ api, registry = commandRegistry }: TasksScreenProp
 
   const band = offline && !reach.shellBand ? <KernelBand testId="tasks-kernel-band" /> : null;
   const stale =
-    readError === undefined || readError.kind === "connection" ? null : (
-      <p className="tasks-stale" role="status" data-testid="tasks-stale">
-        This board is from the last read that answered; the latest one failed (GET /tasks · {readError.status} · {readError.code}).
-      </p>
+    readError === undefined || isDown(readError) ? null : (
+      <ReadFailure latest={readError} step={READ_TASKS}>
+        {(why) => (
+          <p className="tasks-stale" role="status" data-testid="tasks-stale">
+            {`This board is from the last read that answered; the latest one failed: ${why}.`}
+          </p>
+        )}
+      </ReadFailure>
     );
 
   if (open !== null && openItem === undefined) {

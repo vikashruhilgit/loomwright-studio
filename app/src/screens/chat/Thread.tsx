@@ -12,6 +12,7 @@
 // Phase 8 item 17c: thread continuity (`ThreadControls.tsx`) draws each thread's
 // header, Reply, Summarize & start fresh with its ⓘ, the preview and the
 // composer's strip and chip, when the kernel's answer carries `threads`.
+import { ReadSentence, type Unread, unreadOf } from "../../components/Failure/ReadFailure";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent, ReactNode } from "react";
 import type { Approval, DraftOutput, RosterEntry, StudioBridge, ThreadItem, ThreadResponse } from "../../api/contract";
@@ -45,9 +46,9 @@ import {
   navigate,
   onComposerFocusRequest,
   playbookFromHash,
-  readErrorText,
+  READ_THREAD,
+  THREAD_DOWN,
   refId,
-  refusalOf,
   resolveBridge,
   titleChipFor,
   writeSeen,
@@ -285,7 +286,7 @@ function AgentThread({ api, agent, roster, approvals }: AgentThreadProps) {
   const playbooks = useResource("playbooks", api);
   const triggers = useResource("triggers", api);
   const [older, setOlder] = useState<{ readonly items: readonly ThreadItem[]; readonly next: string | null } | null>(null);
-  const [pageError, setPageError] = useState("");
+  const [pageError, setPageError] = useState<Unread | undefined>(undefined);
   const [paging, setPaging] = useState(false);
   // A ref, not state: two clicks in one tick must not both send the same cursor.
   const pagingNow = useRef(false);
@@ -509,11 +510,11 @@ function AgentThread({ api, agent, roster, approvals }: AgentThreadProps) {
     setPaging(false);
     if (result?.ok !== true) {
       // Nothing was added: the cursor shown is still the live page's, which reaches the held items.
-      setPageError(refusalOf(result).text);
+      setPageError(unreadOf(result));
       return;
     }
     const page = result.body;
-    setPageError("");
+    setPageError(undefined);
     atEnd.current = false;
     // Held items are newer than every older page (they left the live page's oldest end).
     setOlder((prev) => ({ items: mergeItems(mergeItems(page.items, prev?.items ?? []), held), next: page.next_before }));
@@ -564,7 +565,7 @@ function AgentThread({ api, agent, roster, approvals }: AgentThreadProps) {
         handledMessage.current = hash;
         markMessageUnfound(api, wantedMessage.id);
         if (focusLost()) focusComposer();
-      } else if (pageError === "") void loadEarlier();
+      } else if (pageError === undefined) void loadEarlier();
       return;
     }
     handledMessage.current = hash;
@@ -718,7 +719,9 @@ function AgentThread({ api, agent, roster, approvals }: AgentThreadProps) {
     body = (
       <div className="chat-empty chat-error" data-testid="chat-error">
         <p className="chat-empty-title">The thread is unavailable.</p>
-        <p className="chat-empty-note">{readErrorText(thread.error)}</p>
+        <ReadSentence latest={thread.error} step={READ_THREAD} of={agent} down={THREAD_DOWN}>
+          {(why) => <p className="chat-empty-note">{why}</p>}
+        </ReadSentence>
       </div>
     );
   } else if (data === undefined) {
@@ -820,10 +823,14 @@ function AgentThread({ api, agent, roster, approvals }: AgentThreadProps) {
             </Button>
           </div>
         ) : null}
-        {pageError === "" ? null : (
-          <p className="chat-card-refusal" role="alert">
-            {pageError}
-          </p>
+        {pageError === undefined ? null : (
+          <ReadSentence latest={pageError} step={READ_THREAD} of={agent} down="The kernel is not reachable.">
+            {(why) => (
+              <p className="chat-card-refusal" role="alert">
+                {`The earlier messages couldn't be read. ${why}`}
+              </p>
+            )}
+          </ReadSentence>
         )}
         {body}
       </div>

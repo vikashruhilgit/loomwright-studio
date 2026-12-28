@@ -115,6 +115,10 @@
   background: var(--danger-soft);
   color: var(--danger);
 }
+.failure-line:has(> .schedules-notice) {
+  margin: 0 var(--space-5) var(--space-2);
+}
+.schedules-pane .failure-line:has(> .schedules-notice),
 .schedules-pane .schedules-notice {
   margin: 0;
 }
@@ -552,12 +556,6 @@
 .schedules-fail p {
   margin: 0;
   color: var(--ink-secondary);
-}
-.schedules-fail-detail {
-  padding: var(--space-2) var(--space-3);
-  border-radius: var(--radius-sm);
-  background: var(--surface-sunken);
-  color: var(--ink);
 }
 .schedules-skels {
   display: flex;

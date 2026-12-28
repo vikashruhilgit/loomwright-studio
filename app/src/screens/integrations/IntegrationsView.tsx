@@ -42,6 +42,7 @@
 //
 // Every string from the kernel or GitHub (account, permission names, repo
 // names, refusals) is untrusted data: a React text child, never markup.
+import { ReadFailure } from "../../components/Failure/ReadFailure";
 import { type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type Ref, useCallback, useEffect, useId, useRef, useState } from "react";
 import type { ConnectorsResponse, McpConnectionKind, StudioBridge } from "../../api/contract";
 import { commandRegistry } from "../../commands/registry";
@@ -410,7 +411,7 @@ export function IntegrationsView({ api, registry = commandRegistry }: Integratio
   // every consumer of `view` (the list row, the detail panes, the sheets) reads it as unreachable, writes off.
   const reach = useKernelReach(api);
   const answered = viewOf(read);
-  const view: View = reach.offline && answered.phase === "ready" ? { ...answered, phase: "unreachable", message: undefined } : answered;
+  const view: View = reach.offline && answered.phase === "ready" ? { ...answered, phase: "unreachable", problem: undefined } : answered;
   const now = new Date();
   const offline = isOffline(view);
   const tokenInUse = hasToken(view);
@@ -797,10 +798,14 @@ export function IntegrationsView({ api, registry = commandRegistry }: Integratio
         </span>
       </div>
       {offline && !reach.shellBand ? <KernelBand testId={IDS.band} /> : null}
-      {view.phase === "error" ? (
-        <p className="integrations-notice" data-tone="danger" role="alert" data-testid={IDS.readError}>
-          {`Couldn't read the connectors: ${view.message ?? "no answer"}`}
-        </p>
+      {view.phase === "error" && view.problem !== undefined ? (
+        <ReadFailure latest={view.problem} step={{ action: "Read the connections", request: "GET /connectors" }}>
+          {(why) => (
+            <p className="integrations-notice" data-tone="danger" role="alert" data-testid={IDS.readError}>
+              {`Couldn't read the connectors: ${why}.`}
+            </p>
+          )}
+        </ReadFailure>
       ) : null}
       {notice === undefined ? null : (
         <FailureLine report={notice.report}>

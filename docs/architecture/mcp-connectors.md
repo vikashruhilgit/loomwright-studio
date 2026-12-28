@@ -60,7 +60,7 @@ The first group answers the connect call itself; the rest are how a window settl
 
 ## The Keychain item
 
-Service `loomwright-studio-mcp-<kind>`, account `loomwright-studio`. One value holds the access token, the refresh token, the access token's expiry, the registered client id (and secret, when given) and the authorization server's address (so a refresh finds the token endpoint again). Only the expiry (as `token_expiry`) ever reaches a row.
+Service `loomwright-studio-mcp-<kind>`, account `loomwright-studio` (a later account of the same service: [Several accounts](#several-accounts-of-one-service-d226)). One value holds the access token, the refresh token, the access token's expiry, the registered client id (and secret, when given) and the authorization server's address (so a refresh finds the token endpoint again). Only the expiry (as `token_expiry`) ever reaches a row.
 
 `securityCliKeychainWriter` accepts only `[A-Za-z0-9_.@-]`, so the value is `v1.` plus the credential's compact JSON with every byte outside `[A-Za-z0-9_.-]` written as `@` and two hex digits. Tokens are mostly in that set already, so the value stays close to the tokens' own length. **A finding of 2026-11-03, probed on this Mac with a throwaway item:** `security -i` reads one command line of about 4096 characters, and a longer one is stored cut short while the command exits non-zero. So a value over 3800 characters is refused before anything is written (`credential_failed`), and every write is read back and compared. If a vendor's tokens do not fit, the fix is a second item, not a longer line.
 
@@ -68,7 +68,7 @@ A replace is delete, add, read back (never an overwrite). When a renewal's new v
 
 ## The row
 
-`mcp_connections` (migration 20) keeps the kind, the server address, the status, the tools, the token expiry and, since migration 52, the account's address (`account_address`, `null` for a service that names none; not in any answer yet); it never holds a secret. `granted_tools` is JSON text, one entry per kept server tool: `{name, proxy, read_only, description, schema}`. `name` is the server's own name (untrusted text), `proxy` the kernel's name for it, `read_only` the server's `readOnlyHint === true`, and `description` and `schema` the server's text, control characters stripped and clipped to 300 and 1500 characters, which a proxy's description is made from. `description` and `schema` are an addition to the `{name, proxy, read_only}` the design notes list: a session's tool list is built without a network call, so the text it shows has to be on the row.
+`mcp_connections` (migration 20) keeps the kind, the server address, the status, the tools, the token expiry and, since migration 52, the account's address (`account_address`, `null` for a service that names none); it never holds a secret. `granted_tools` is JSON text, one entry per kept server tool: `{name, proxy, read_only, description, schema}`. `name` is the server's own name (untrusted text), `proxy` the kernel's name for it, `read_only` the server's `readOnlyHint === true`, and `description` and `schema` the server's text, control characters stripped and clipped to 300 and 1500 characters, which a proxy's description is made from. `description` and `schema` are an addition to the `{name, proxy, read_only}` the design notes list: a session's tool list is built without a network call, so the text it shows has to be on the row.
 
 The statuses used are `connected`, `expired` and `disconnected`. A row is *in use* when it is `connected` or `expiring`.
 
@@ -222,6 +222,19 @@ Google's server registers no client, and Studio can't ship one, so the owner mak
 - **Disconnect tells the service (D218).** With a `revokeUrl`, Studio deletes its own copy first and then posts the token there, waiting at most 10 seconds. The answer's `service_told` is `true` for a 200 or `invalid_token` (already ended), else `false`.
 
 Tests: `kernel/test/integrations-mcp-owner-client.test.ts`, over the fake server with a definition of their own.
+
+## Several accounts of one service (D226)
+
+Part 2 of five: the kernel has room for several, and **no shipped service allows a second one yet**. Nothing on screen changed and no route names an account. The ticks, the email tools and the waiting cards still read the first account; part 3 changes that, and part 5 allows the second Gmail.
+
+- **A connection is a kind and a slot** (`McpAccount` in `rows.ts`). The slot is empty for the first account, which every connection made before is, and 8 random hex digits for a later one. A kind alone means the first.
+- **The row.** Migration 56 rebuilds `mcp_connections`: ids and values stay, `(kind, slot)` is unique instead of `kind`, and a second index keeps one address from being connected twice.
+- **The Keychain.** The first account keeps both its names, so nobody signs in again. A later one has `loomwright-studio-mcp-<kind>-<slot>` and `…-<slot>-client`. The address is never in a name.
+- **One at a time.** Connect, cancel, renewal, its wait after a failure, the unfinished setup and Disconnect are each about one connection. There is still one sign-in window for all of them.
+- **A later account's row is written before its key is kept.** Only the row knows the random slot, so without it a setup that was left could never be found or removed. Remove deletes the key and leaves the row, empty.
+- **Refusals.** `one_account_only` for a later slot when the definition doesn't say `several`; `account_already_connected` when another connection has that address, as typed or as the service names it.
+
+Tests: `kernel/test/integrations-mcp-accounts.test.ts`, with a definition of their own that allows several.
 
 ## Email (D214)
 
