@@ -50,8 +50,9 @@ import { MCP_RESULT_MAX_CHARS, McpClientError, callMcpTool } from "./client.js";
 import type { McpHttpOptions } from "./client.js";
 import { readMcpCredential } from "./credential.js";
 import { planEmailActions } from "./gmail.js";
-import { MCP_KINDS, isUsableMcpStatus, mcpRow, storedToolsOf } from "./rows.js";
-import type { McpKind, McpRow, McpStoredTool } from "./rows.js";
+import { MCP_KINDS, isUsableMcpStatus, mcpAccount, mcpRow, storedToolsOf } from "./rows.js";
+import type { McpKind, McpRow, McpStoredTool, McpTarget } from "./rows.js";
+import type { MailboxGrants } from "../types.js";
 import { SLACK_WRITE_TOOLS } from "./slack.js";
 import { words } from "../../host/words.js";
 
@@ -201,8 +202,11 @@ export function planProxyTools(kind: McpKind, raw: readonly unknown[], optional:
   return { kept, dropped: counts, dropped_names: droppedNames };
 }
 
-/** The tools an agent is granted, per MCP kind: the server's own tool names (the owner's grant). */
-export type McpToolGrants = Readonly<Partial<Record<McpKind, readonly string[]>>>;
+/**
+ * The tools an agent is granted, per MCP kind: the server's own tool names (the owner's grant). With `mailboxes`, email is
+ * ticked for each mailbox, and `gmail` is everything ticked in any of them.
+ */
+export type McpToolGrants = Readonly<Partial<Record<McpKind, readonly string[]>>> & { readonly mailboxes?: MailboxGrants };
 
 /** A proxy tool, with what a per-tool filter needs to narrow by: the kind and the server's name for it. */
 export type McpProxyTool = ContributedTool & {
@@ -234,14 +238,15 @@ function carriesProto(value: unknown, depth: number): boolean {
 }
 
 /**
- * The connection of `kind` as it is now, for one call: its row, its server and an access token. A refusal otherwise.
+ * The connection `target` as it is now, for one call: its row, its server and an access token. A refusal otherwise.
  * Read afresh each time: the connector may have expired, been disconnected or reconnected since the session began.
  */
-export function signInOf(store: Store, kind: McpKind, keychain: () => KeychainReader, now: Date): { readonly row: McpRow; readonly url: string; readonly accessToken: string } {
-  const row = usableRow(store, kind);
+export function signInOf(store: Store, target: McpTarget, keychain: () => KeychainReader, now: Date): { readonly row: McpRow; readonly url: string; readonly accessToken: string } {
+  const { kind } = mcpAccount(target);
+  const row = usableRow(store, target);
   let credential;
   try {
-    credential = readMcpCredential(keychain(), kind);
+    credential = readMcpCredential(keychain(), target);
   } catch {
     throw refusal("keychain_failed", `the ${kind} connector's ${words().keyStore} item could not be read`);
   }
@@ -252,9 +257,10 @@ export function signInOf(store: Store, kind: McpKind, keychain: () => KeychainRe
   return { row, url: row.server_url, accessToken: credential.access_token };
 }
 
-/** The row of `kind` when it is in use, or a refusal. */
-function usableRow(store: Store, kind: McpKind): McpRow & { readonly server_url: string } {
-  const row = mcpRow(store, kind);
+/** The row of `target` when it is in use, or a refusal. */
+function usableRow(store: Store, target: McpTarget): McpRow & { readonly server_url: string } {
+  const { kind } = mcpAccount(target);
+  const row = mcpRow(store, target);
   if (row === undefined || !isUsableMcpStatus(row.status) || row.server_url === null) {
     throw refusal("connector_missing", `no connected ${kind} connector (status ${row?.status ?? "none"}); connect it first`);
   }

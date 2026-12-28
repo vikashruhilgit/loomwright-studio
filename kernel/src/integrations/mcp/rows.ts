@@ -124,6 +124,11 @@ export function mcpRows(store: Store): McpRow[] {
     .filter((row) => isMcpKind(row.kind));
 }
 
+/** The connection of `kind` for the account `address`, whatever its status and the letter case; `undefined` when none is. */
+export function mcpAccountRow(store: Store, kind: McpKind, address: string): McpRow | undefined {
+  return mcpRows(store).find((row) => row.kind === kind && row.account_address?.toLowerCase() === address.toLowerCase());
+}
+
 /** A stored entry's shape check: the four strings and the flag. */
 function isStoredTool(value: unknown): value is McpStoredTool {
   if (typeof value !== "object" || value === null) return false;
@@ -150,6 +155,30 @@ export type SendPermissionNeed = "permission_needed" | "permission_changed";
 export function sendPermissionNeed(text: string | null): SendPermissionNeed | undefined {
   if (storedToolsOf(text).some((tool) => tool.name === "email_send")) return undefined;
   return lapsedToolsOf(text).includes("email_send") ? "permission_changed" : "permission_needed";
+}
+
+/** Why a card's own connection can't be used: it is gone, its address is connected anew elsewhere, or the card names none and which one it is for isn't certain. */
+export type NoAccount = "gone" | "moved" | "unclear";
+
+/**
+ * The connection `card` is for, as it is now: its slot still holds its address. A card that names no connection was made
+ * when only the first account could exist, so it has that one, only while no other Gmail is connected and the address is
+ * the card's. Never another account in its place.
+ */
+export function emailCardAccount(store: Store, card: { readonly account?: unknown; readonly mailbox: string }): McpAccount | NoAccount {
+  const connected = mcpRows(store).filter((row) => row.kind === "gmail" && row.status !== "disconnected");
+  const holds = (row: { readonly account_address: string | null } | undefined): boolean => typeof row?.account_address === "string" && row.account_address.toLowerCase() === card.mailbox;
+  const { account } = card;
+  const lost: NoAccount = connected.some(holds) ? "moved" : "gone";
+  if (account === undefined) {
+    if (connected.length > 1 && lost === "moved") return "unclear";
+    const only = connected.length === 1 ? connected[0] : undefined;
+    return only?.slot === "" && holds(only) ? { kind: "gmail", slot: "" } : lost;
+  }
+  // A stored card is only read here, so an account that isn't one is no account.
+  const named = account as Partial<McpAccount> | null;
+  const own = connected.find((row) => row.kind === named?.kind && row.slot === named.slot);
+  return own !== undefined && holds(own) ? { kind: "gmail", slot: own.slot } : lost;
 }
 
 function keptToolsOf(text: string | null): McpStoredTool[] {

@@ -508,6 +508,7 @@ The sign-in and the email tools (D214) are tested only against the fake server. 
 - [ ] Search, reading a conversation, reading one email and saving a draft answer in the shapes Google's pages show (`kernel/src/integrations/email/gmail.ts` reads them).
 - [ ] Changing a draft works, and is refused after a file is attached to it in Gmail. That rests on `get_draft` refusing the `RAW` form of such a draft.
 - [ ] The largest read (48,000 bytes) reaches the agent whole, not as a file.
+- [ ] With two mailboxes, Wright asks which one a new email goes from when the owner didn't say, and keeps a reply where the email came in. Studio refuses a call that names none, but can't see a wrong pick. To check in real chats before the last part of D226 lands.
 
 **Sending (D220)**, settled by the second check in the same steps:
 

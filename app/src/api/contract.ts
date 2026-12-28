@@ -1221,6 +1221,8 @@ export interface ConnectorGrants {
   readonly slack?: readonly string[];
   /** D214: Studio's own email actions, never Google's tools. */
   readonly gmail?: readonly string[];
+  /** D226: `gmail` for each mailbox, by its address in lower case; `gmail` is then all of them together. Absent while only the first Gmail is ticked. */
+  readonly mailboxes?: Readonly<Record<string, readonly string[]>>;
 }
 
 export interface RosterEntry {
