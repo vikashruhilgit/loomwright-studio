@@ -53,6 +53,7 @@ async function shots(page: Page, name: string, testInfo: TestInfo): Promise<void
       await expect.poll(() => page.evaluate(() => getComputedStyle(document.documentElement).colorScheme)).toBe(theme);
       const wide = await page.evaluate(() => [...document.querySelectorAll(".crew-edit-main, .crew-side, .crew-changes, .dialog-panel, .team-insp")].filter((el) => el.scrollWidth > el.clientWidth).map((el) => el.className));
       expect(wide, `${name} fits at ${width}px`).toEqual([]);
+      expect(await page.locator(".content").evaluate((el) => el.scrollHeight - el.clientHeight), `${name}: only the form scrolls at ${width}px`).toBeLessThanOrEqual(0);
       const file = `${name}-${size}-${theme}.png`;
       await page.screenshot({ path: dir === undefined ? testInfo.outputPath(file) : join(dir, file), animations: "disabled" });
     }
@@ -128,6 +129,37 @@ test("Wright: model, effort and limits, with the reason the rest is fixed", asyn
   await expect(page.getByRole("textbox", { name: "Name" })).toHaveCount(0);
   await page.getByRole("textbox", { name: "Delegation depth" }).fill("3");
   await shots(page, "wright", testInfo);
+});
+
+test("the browser: off, on with suggested limits, only these sites, and asked twice (D230)", async ({}, testInfo) => {
+  // Five sets of four pictures.
+  test.setTimeout(90_000);
+  const { page, team } = await openEdit("Mason", { gains: [{ field: "browser", text: "Read pages on nodejs.org and developer.mozilla.org" }, { field: "browser", text: "Use up to 25 pages and 150,000 tokens for each task" }] });
+  const show = (id: string): Promise<void> => page.getByTestId(id).evaluate((el) => el.scrollIntoView({ block: "start" }));
+  await show("team-browser");
+  await shots(page, "browser-off", testInfo);
+  await page.getByRole("radio", { name: "Public pages" }).check();
+  await show("team-browser");
+  await shots(page, "browser-public", testInfo);
+  await page.getByRole("radio", { name: "Only these sites" }).check();
+  const site = page.getByRole("textbox", { name: "Add a site" });
+  for (const name of ["nodejs.org", "https://developer.mozilla.org/en-US/"]) {
+    await site.fill(name);
+    await site.press("Enter");
+  }
+  await page.getByRole("radio", { name: "A model I choose" }).check();
+  await show("team-browser");
+  await shots(page, "browser-sites", testInfo);
+  await page.getByRole("combobox", { name: "Model for web pages" }).selectOption("haiku");
+  await show("team-browser-model");
+  await shots(page, "browser-haiku", testInfo);
+  await page.getByRole("radio", { name: /^Same as Mason/ }).check();
+  await page.getByRole("button", { name: "Save…" }).click();
+  await expect(page.getByTestId("team-gains").getByRole("listitem")).toHaveCount(2);
+  await shots(page, "browser-confirm", testInfo);
+  await page.getByRole("button", { name: "Give and save" }).click();
+  await expect(page.getByTestId("team-insp-notice")).toContainText("Saved");
+  expect(team.edits.at(-1)?.body).toMatchObject({ changes: { browser: { access: "sites", sites: ["nodejs.org", "developer.mozilla.org"], model: "same", limits: { pages: 25, tokens: 150_000, pause_seconds: 5, minutes: 30 } } } });
 });
 
 test("the line under the Model menu goes to AI providers, and Back finds the form as it was (D210)", async ({}, testInfo) => {

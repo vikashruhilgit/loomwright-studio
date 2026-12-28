@@ -12,7 +12,7 @@ export const EMAIL = {
   url: "https://mail.google.com/mail/#drafts/r-812",
 };
 
-const CHOICES: Readonly<Record<string, readonly [string, string]>> = { send: ["Send", "Don't send"], service: ["Allow once", "Deny"], unknown: ["It was sent", "It wasn't. Ask me again"] };
+const CHOICES: Readonly<Record<string, readonly [string, string]>> = { send: ["Send", "Don't send"], service: ["Allow once", "Don't allow"], unknown: ["It was sent", "It wasn't. Ask me again"] };
 
 export function emailApproval(id = 412, payload: Readonly<Record<string, unknown>> = {}, overrides: Partial<Approval> = {}): Approval {
   const stage = typeof payload.stage === "string" ? payload.stage : "send";
@@ -37,8 +37,19 @@ export function emailApproval(id = 412, payload: Readonly<Record<string, unknown
   };
 }
 
-/** Gmail's own question, in the shape its guide gives. */
-export const QUESTION = { title: "Approve sending this email", message: "Loomwright Studio wants to send an email to **maya@example.org** and accounts@example.org.", allow: "Allow once", deny: "Deny" };
+/** Gmail's own question, in the shape of the real ones: its at sign is a full-width one, with a hidden sign after the dot. */
+export const QUESTION = {
+  title: "Allow Loomwright Studio to use send_message for this recipient?",
+  message: `To: maya\uff20example.\u200borg  \n\nSubject: ${EMAIL.subject}  \n\nBody:  \n${EMAIL.body}`,
+  allow: "Allow once",
+  deny: "Don't allow",
+};
+
+/** The card with Gmail's question; with `always`, Gmail offered its lasting answer too (D257). */
+export function gmailAsks(id = 414, always = false, overrides: Partial<Approval> = {}): Approval {
+  const label = "Always allow for this recipient";
+  return emailApproval(id, { stage: "service", email: { ...EMAIL, cc: [] }, question: { ...QUESTION, ...(always ? { always: label } : {}) } }, { ...(always ? { gmail_always: { label } } : {}), ...overrides });
+}
 
 export function decidedEmail(outcome: NonNullable<Approval["email_send"]>["outcome"], text: string, over: Partial<Approval> = {}): Approval {
   const no = outcome === "denied";

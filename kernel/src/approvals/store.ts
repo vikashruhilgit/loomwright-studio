@@ -33,7 +33,7 @@
 //
 // The `studio` CLI loads this feature, so this module imports only kernel
 // modules that never load the Agent SDK.
-import { isMcpKind, mcpRow, sendPermissionNeed, storedToolsOf } from "../integrations/mcp/rows.js";
+import { emailCardAccount, isMcpKind, mcpRow, sendPermissionNeed, storedToolsOf } from "../integrations/mcp/rows.js";
 import type { McpKind, SendPermissionNeed } from "../integrations/mcp/rows.js";
 import { appendEvent, clip, errorMessage } from "../loop/internal.js";
 import { AUTOMATE_RUN_KEY, continuePayloadOf, runContinuationPrompt, runLaunchOf } from "../automate/run-sessions.js";
@@ -335,6 +335,8 @@ export interface ApprovalView {
    * the first approves once, the second denies, and no Always. Absent on every other approval.
    */
   readonly choices?: readonly HeldCardChoice[];
+  /** D257: on Gmail's own question, its lasting answer for the email's recipients, in its words. Present only when Gmail offered it. */
+  readonly gmail_always?: { readonly label: string };
   /**
    * D169: on a question card, the advice it carries (`./advice.ts`): the Manager's plain summary, a line per option, the
    * recommended option and whether it may be taken in one click; or only Loomwright's own "(Recommended)" mark. Present
@@ -718,6 +720,7 @@ export function approvalView(store: Store, row: ApprovalRow): ApprovalView {
   const choices = row.status === "pending" ? heldChoicesOf(row) : undefined;
   const advice = shownAdviceOf(store, row.id);
   const payload = parsed(raw);
+  const gmailAlways = row.status === "pending" && row.requesting_session === null ? gmailAlwaysOf(payload) : undefined;
   const startedBy = cockpitStarterOf(store, row, payload);
   const emailSend = row.status !== "pending" && isEmailSendPayload(payload) ? emailSendOf(store, row.id) : undefined;
   const emailNeeds = row.status === "pending" && isEmailSendPayload(payload) ? emailNeedsOf(store, payload) : undefined;
@@ -727,6 +730,7 @@ export function approvalView(store: Store, row: ApprovalRow): ApprovalView {
     ...rest, payload, playbook: approvalPlaybook(store, row), ...(display === null ? {} : { display }), ...apply, ...(refused === undefined ? {} : { other_refused: refused }),
     ...(typeof heldAt === "string" ? { owner_hold: { held_at: heldAt } } : {}),
     ...(choices === undefined ? {} : { choices }),
+    ...(gmailAlways === undefined ? {} : { gmail_always: gmailAlways }),
     ...(advice === undefined ? {} : { advice }),
     ...(startedBy === undefined ? {} : { started_by: startedBy }),
     ...(emailSend === undefined ? {} : { email_send: emailSend }),
@@ -736,17 +740,19 @@ export function approvalView(store: Store, row: ApprovalRow): ApprovalView {
   };
 }
 
-/** What a waiting email card needs from the owner at Google first. "Was this sent?" needs nothing, and a mailbox that is gone has its cards withdrawn. */
+/** What a waiting email card needs from the owner at Google first, for the mailbox it is for (D226). "Was this sent?" needs nothing, and a mailbox that is gone has its cards withdrawn. */
 function emailNeedsOf(store: Store, payload: unknown): SendPermissionNeed | undefined {
-  if ((payload as { stage?: unknown }).stage === "unknown") return undefined;
-  const connection = mcpRow(store, "gmail");
-  return connection === undefined || connection.status === "disconnected" ? undefined : sendPermissionNeed(connection.granted_tools);
+  const { stage, account, mailbox } = payload as { stage?: unknown; account?: unknown; mailbox?: unknown };
+  if (stage === "unknown" || typeof mailbox !== "string") return undefined;
+  const own = emailCardAccount(store, { account, mailbox });
+  return typeof own === "string" ? undefined : sendPermissionNeed(mcpRow(store, own)?.granted_tools ?? null);
 }
 
 /** An email card without its email, for a session (D220): the text is the owner's to read, not a member's who holds no mailbox tick, and no session's log keeps it. */
 export function withoutEmail(view: ApprovalView): ApprovalView {
   if (!isEmailSendPayload(view.payload)) return view;
-  return { ...view, payload: { source: EMAIL_SEND_CARD_SOURCE, draft_id: (view.payload as { draft_id?: unknown }).draft_id ?? null, note: "the email is shown to the owner only" } };
+  const { gmail_always: _, ...rest } = view;
+  return { ...rest, payload: { source: EMAIL_SEND_CARD_SOURCE, draft_id: (view.payload as { draft_id?: unknown }).draft_id ?? null, note: "the email is shown to the owner only" } };
 }
 
 /** Every pending approval (oldest first); with `all`, then the decided ones (newest first, at most `MAX_DECIDED_LIST`). */
@@ -805,6 +811,11 @@ export interface DecisionInput {
    * (`../automate/card-advice.ts`, checked by the route). D243 `voice`: they said their approval phrase (`./voice.ts`, which checks the card first).
    */
   readonly via?: "recommended" | "voice";
+  /**
+   * D257: the owner pressed Gmail's own "Always allow for this recipient" on its question. Only a `once` in the app, by a press,
+   * on a card where Gmail offered it; anything else is refused `invalid_approval` and nothing is decided. Recorded on `approval_decided`.
+   */
+  readonly gmailAlways?: true;
 }
 
 /** The agent the decision's message is addressed to: the requesting session's agent (`null` for a session with none). */
@@ -1085,11 +1096,41 @@ export const isEmailSendPayload = (payload: unknown): boolean => typeof payload 
 
 /** The two answers of an email card at `stage`. Gmail's own question carries Gmail's own words for them. */
 function emailChoicesOf(payload: unknown): readonly HeldCardChoice[] {
-  const { stage, question } = payload as { stage?: unknown; question?: { allow?: unknown; deny?: unknown } };
+  const { stage, question } = payload as EmailQuestionPayload;
   if (stage === "unknown") return [{ label: "It was sent", decision: "once" }, { label: "It wasn't. Ask me again", decision: "deny" }];
   if (stage !== "service") return KERNEL_HELD_CHOICES[EMAIL_SEND_CARD_SOURCE] ?? [];
-  const words = (v: unknown, or: string): string => (typeof v === "string" && /^[\p{L}\p{N}\p{P} ]{1,40}$/u.test(v) ? v : or);
-  return [{ label: words(question?.allow, "Allow once"), decision: "once" }, { label: words(question?.deny, "Don't allow"), decision: "deny" }];
+  return [{ label: gmailOnceWords(question?.allow), decision: "once" }, { label: gmailWords(question?.deny, "Don't allow"), decision: "deny" }];
+}
+
+interface EmailQuestionPayload {
+  readonly stage?: unknown;
+  readonly question?: { readonly allow?: unknown; readonly deny?: unknown; readonly always?: unknown };
+}
+
+/** Gmail's words for a button, when they are ones a button can show; else Studio's. */
+const gmailWords = (v: unknown, or: string): string => (typeof v === "string" && /^[\p{L}\p{N}\p{P} ]{1,40}$/u.test(v) ? v : or);
+
+/** Gmail's words for its one-time answer; Studio's when they are missing or sound lasting. */
+export const gmailOnceWords = (v: unknown): string => (typeof v === "string" && /always/i.test(v) ? "Allow once" : gmailWords(v, "Allow once"));
+
+/**
+ * D257: Gmail's third answer on its own question, "Always allow for this recipient", when Gmail offered it there. Kept apart
+ * from `choices`, so only a surface that knows it draws it: the app does, no phone, terminal or voice.
+ */
+function gmailAlwaysOf(payload: unknown): { readonly label: string } | undefined {
+  if (!isEmailSendPayload(payload)) return undefined;
+  const { stage, question } = payload as EmailQuestionPayload;
+  if (stage !== "service" || typeof question?.always !== "string") return undefined;
+  // Only the words Google's guide documents: any others might not say what the button does.
+  return { label: /^Always allow for (?:this recipient|these recipients)$/.test(question.always) ? question.always : "Always allow for this email's recipients" };
+}
+
+/** Why the owner's "always" for Gmail (`DecisionInput.gmailAlways`) can't be taken, or nothing. */
+function gmailAlwaysProblem(row: ApprovalRow, input: DecisionInput): string | undefined {
+  if (row.requesting_session !== null || gmailAlwaysOf(parsed(row.payload_json)) === undefined) return "Gmail didn't offer a lasting answer on this card";
+  if (input.gmailAlways !== true || input.decision !== "once") return "a lasting answer to Gmail is a yes";
+  if (input.by !== OWNER || input.client !== "app" || input.via !== undefined || input.answeredBy !== undefined) return "a lasting answer to Gmail takes the owner's press in the app";
+  return undefined;
 }
 
 function emailSendOf(store: Store, id: number): EmailSendView | undefined {
@@ -1228,6 +1269,10 @@ export function decideApproval(store: Store, input: DecisionInput, now: Date, ap
       const problem = ownerModeProblem(decision, rail?.tool, applier, ownerMode);
       if (problem !== undefined) throw new ApprovalError("invalid_approval", problem);
     }
+    if (input.gmailAlways !== undefined) {
+      const problem = gmailAlwaysProblem(row, input);
+      if (problem !== undefined) throw new ApprovalError("invalid_approval", problem);
+    }
     // 28o: read first, so a question's `always` gets its own reason (the generic refusal below would refuse it too).
     const questions = ownerQuestionsOf(parsed(row.payload_json));
     if (questions !== undefined && decision === "always") throw new ApprovalError("always_not_supported", "a question is answered once; no standing grant answers it");
@@ -1287,7 +1332,7 @@ export function decideApproval(store: Store, input: DecisionInput, now: Date, ap
       answered === undefined
         ? {}
         : { answers: answered.answers, ...(answered.notes === undefined ? {} : { notes: answered.notes }), ...(answered.other === undefined ? {} : { other: answered.other }) };
-    appendEvent(store, "approval_decided", { sessionId: row.requesting_session, taskId: null }, { id, decision, by, ...(input.client === undefined ? {} : { client: input.client }), ...(input.via === undefined ? {} : { via: input.via }), ...(input.answeredBy === undefined ? {} : { answered_by: input.answeredBy }), action: row.action, ...record, ...granted, ...live, ...answers }, at);
+    appendEvent(store, "approval_decided", { sessionId: row.requesting_session, taskId: null }, { id, decision, by, ...(input.client === undefined ? {} : { client: input.client }), ...(input.via === undefined ? {} : { via: input.via }), ...(input.gmailAlways === true ? { gmail_always: true } : {}), ...(input.answeredBy === undefined ? {} : { answered_by: input.answeredBy }), action: row.action, ...record, ...granted, ...live, ...answers }, at);
     // 23o: a decision on a kernel run session's held call continues THAT session (`../automate/launch.ts`, kind
     // `continue`), so its Supervisor carries on from the held step; it never wakes the crew member's own thread, whose
     // session would try the run's call itself. lc-2: a kernel-held card (no session) queues nothing: the kernel reads

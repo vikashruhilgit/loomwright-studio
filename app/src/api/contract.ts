@@ -879,6 +879,8 @@ export interface Approval {
    * `deny` one denies, and the card takes no Always. Absent on every other approval, which keeps Allow once / Deny.
    */
   readonly choices?: readonly ApprovalChoice[];
+  /** D257: on Gmail's own question about an email, its lasting answer for the email's recipients, in Gmail's words. Absent when Gmail didn't offer it. */
+  readonly gmail_always?: { readonly label: string };
   /**
    * D169: on a question card held for the owner, the advice it carries: the Manager's plain summary, a plain line per
    * option, the recommended option and whether it may be taken in one click (`one_click`); or only Loomwright's own
@@ -1036,6 +1038,8 @@ export interface ApproveBody {
    * refused `invalid_approval`.
    */
   readonly findings?: Readonly<Record<string, readonly number[]>>;
+  /** D257: with `once`, on a card that has `gmail_always`: the owner pressed that answer. Anywhere else it is refused `invalid_approval`. */
+  readonly gmail_always?: true;
 }
 
 /** The tracker tools the owner ticks on a held card: one MCP kind and the server's own tool names its connection lists. */
@@ -1221,6 +1225,8 @@ export interface ConnectorGrants {
   readonly slack?: readonly string[];
   /** D214: Studio's own email actions, never Google's tools. */
   readonly gmail?: readonly string[];
+  /** D226: `gmail` for each mailbox, by its address in lower case; `gmail` is then all of them together. Absent while only the first Gmail is ticked. */
+  readonly mailboxes?: Readonly<Record<string, readonly string[]>>;
 }
 
 export interface RosterEntry {
@@ -1419,6 +1425,16 @@ export interface AgentEditValues {
   readonly tool_policy?: { readonly allowedTools: readonly string[]; readonly allowedBashPrefixes: readonly string[] };
   readonly never?: readonly string[];
   readonly workspaces?: readonly string[];
+  /** D230: null until the owner first saves it, which is Off. */
+  readonly browser: BrowserSettings | null;
+}
+
+/** D230: Studio's browser for one agent (`kernel/src/browser/settings.ts`, mirrored). On needs a model and every limit. */
+export interface BrowserSettings {
+  readonly access: "off" | "public" | "sites";
+  readonly sites?: readonly string[];
+  readonly model?: "same" | "ask" | { readonly use: string };
+  readonly limits?: { readonly pages: number; readonly tokens: number; readonly pause_seconds: number; readonly minutes: number };
 }
 
 /** D198: `GET /agents/:id/edit`. */
@@ -1448,7 +1464,7 @@ export interface AgentEditSaved {
 
 /** D198: what a save would let the member do that it can't today, in the kernel's words (`409 confirm_required`). */
 export interface AgentAccessGain {
-  readonly field: "permission_mode" | "tools" | "bash" | "never" | "workspaces";
+  readonly field: "permission_mode" | "tools" | "bash" | "never" | "workspaces" | "browser";
   readonly text: string;
 }
 
@@ -6433,7 +6449,8 @@ export type BrowserAction =
  */
 export interface BrowserAskResponse {
   readonly on: boolean;
-  readonly ask?: { readonly id: number; readonly action: BrowserAction };
+  /** `sites`: the only ones the browser may open for this task (the owner's "Only these sites"); null for any public page. */
+  readonly ask?: { readonly id: number; readonly action: BrowserAction; readonly sites: readonly string[] | null };
 }
 
 /** D230: `POST /browser/asks/:id`, what came of it: the browser's own result. The kernel treats all of it as untrusted. */

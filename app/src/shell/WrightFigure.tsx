@@ -3,6 +3,7 @@
 // It is still. A change of state gives one short gesture (`talk.css`), and none with reduced motion.
 import type { WrightLook } from "../components/Avatar/creatures";
 import { useWrightLook } from "../components/Avatar/look";
+import { Glyph } from "../components/Glyph";
 
 export type WrightPose = "idle" | "listen" | "work" | "speak" | "muted";
 
@@ -88,5 +89,29 @@ export function WrightFigure({ pose }: { readonly pose: WrightPose }) {
         {pose === "speak" ? <path className="wright-figure-thread wright-figure-mouth" d={`M${x + 3} ${y}q3-9 6 0t6 0 6 0`} /> : null}
       </svg>
     </span>
+  );
+}
+
+/** The same animals in the bottom bar's 24px line-icon frame: the avatar's stitches and thread blur at that size. */
+const MARK: Readonly<Record<WrightLook, { readonly body: string; readonly eyes: readonly (readonly [number, number])[] }>> = {
+  whale: { body: "M6.5 15.5a7.5 5.7 0 0 1 15 0a7.5 5.7 0 0 1-15 0c-2-.6-3.4-2-4-4.5v9c.6-2.5 2-3.9 4-4.5", eyes: [[17.6, 14.4]] },
+  spool: { body: "M5.5 8.5h13v2.5h-13zM5.5 19.5h13v2.5h-13zM8 11c-1 3-1 5.5 0 8.5M16 11c1 3 1 5.5 0 8.5", eyes: [[10.2, 15.2], [13.8, 15.2]] },
+  jellyfish: { body: "M4 15a8 6.3 0 0 1 16 0c-2 1.2-5 1.7-8 1.7s-6-.5-8-1.7zM7.5 17.2c-.7 1.9.7 3.3 0 5.3M12 17.5v5M16.5 17.2c.7 1.9-.7 3.3 0 5.3", eyes: [[9.5, 13], [14.5, 13]] },
+};
+/** Where the crown's middle stands: over the whale's head, not over the drawing's middle. */
+const MARK_CROWN: Readonly<Record<WrightLook, number>> = { whale: 14, spool: 12, jellyfish: 12 };
+
+/** Wright as one of the bottom bar's icons. Decorative: the button names it. */
+export function WrightMark() {
+  const look = useWrightLook();
+  const { body, eyes } = MARK[look];
+  return (
+    <Glyph className={`wright-mark wright-mark-${look}`}>
+      <path d={body} />
+      <path className="wright-mark-solid" d={`M${MARK_CROWN[look] - 3.5} 6.5l-1-4.5 2.5 1.7 2-2.7 2 2.7 2.5-1.7-1 4.5z`} />
+      {eyes.map(([x, y]) => (
+        <circle key={x} className="wright-mark-solid" cx={x} cy={y} r="1.2" />
+      ))}
+    </Glyph>
   );
 }

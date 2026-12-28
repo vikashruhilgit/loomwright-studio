@@ -393,14 +393,16 @@ describe("after the owner's answer", () => {
 });
 
 describe("Google's own question", () => {
-  it("is put to the owner in Google's words without its `always` answers, and their yes is carried back", async () => {
+  it("is put to the owner in Google's words, and their yes is carried back", async () => {
     const card = await asked();
     sends = [asks];
     expect(await answer(card, true)).toMatchObject({ outcome: "service_asks" });
     const next = waiting();
     expect(stage(next)).toMatchObject({ stage: "service", question: { title: "Send email?", message: "Studio wants to send to **ana@example.test**", allow: "Allow once", deny: "Deny" } });
     expect(next.choices).toEqual([{ label: "Allow once", decision: "once" }, { label: "Deny", decision: "deny" }]);
-    expect(JSON.stringify(next)).not.toMatch(/always allow|ALLOW_TOOL_ALWAYS|opaque-state/i);
+    // Of its lasting answers only the one for these recipients, and that apart from the two (D257).
+    expect(next.gmail_always).toEqual({ label: "Always allow for this email's recipients" });
+    expect(JSON.stringify(next)).not.toMatch(/"Always allow"|ALLOW_|opaque-state/);
     expect(told()).toEqual([]);
     expect(await answer(next, true)).toMatchObject({ outcome: "sent" });
     expect(sentWith[1]).toMatchObject({ name: "send_message", arguments: { draftId: "d1" }, requestState: "opaque-state", inputResponses: { approval_choice: { action: "accept", content: { approval_choice: "ALLOW_ONCE" } } } });
@@ -420,6 +422,132 @@ describe("Google's own question", () => {
     expect(await answer(waiting(), true)).toMatchObject({ outcome: "changed" });
     expect(sentWith).toHaveLength(1);
     expect(stage(waiting())["stage"]).toBe("send");
+  });
+});
+
+describe("Google's lasting answer for the email's recipients (D257)", () => {
+  type Choice = { enum: string[]; enumNames: string[] };
+  /** Google's question in the shape of the two real sends, offering `offers` besides its two one-time answers. */
+  const real = (offers: Record<string, string> = { ALLOW_AUDIENCE_ALWAYS: "Always allow for this recipient", ALLOW_TOOL_ALWAYS: "Always allow this tool" }) => (): Raw => {
+    const question = structuredClone(GOOGLE_ASKS);
+    const { params } = question.inputRequests.approval_choice;
+    params.message = "To: ana\uff20example.\u200btest  \n\nSubject: SUBJ-1  \n\nBody:  \nBODY-1";
+    const field = params.requestedSchema.properties.approval_choice as Choice & { title: string };
+    field.title = "Allow My Studio to use send_message for this recipient?";
+    field.enum = ["ALLOW_ONCE", ...Object.keys(offers), "DENY_ONCE"];
+    field.enumNames = ["Allow once", ...Object.values(offers), "Don't allow"];
+    return { stream: question };
+  };
+  const press = { decision: "once", by: "owner", client: "app", gmailAlways: true } as const;
+  const askedByGoogle = async (offers?: Record<string, string>) => {
+    sends = [real(offers)];
+    await answer(await asked(), true);
+    return waiting();
+  };
+  const events = (kind: string): Record<string, unknown>[] => env.store.prepare<[string], string>("SELECT payload_json FROM events WHERE kind = ? ORDER BY id").pluck().all(kind).map((p) => JSON.parse(p) as Record<string, unknown>);
+
+  it("is carried back once on the owner's press, and the next email still gets Studio's own card", async () => {
+    const card = await askedByGoogle();
+    expect(card.gmail_always).toEqual({ label: "Always allow for this recipient" });
+    expect(card.choices).toHaveLength(2);
+    decideApproval(env.store, { id: card.id, ...press }, env.now());
+    await pass();
+    expect(outcomeOf(card.id)).toMatchObject({ outcome: "sent" });
+    expect(sentWith).toHaveLength(2);
+    expect(sentWith[1]).toMatchObject({ requestState: "opaque-state", inputResponses: { approval_choice: { action: "accept", content: { approval_choice: "ALLOW_AUDIENCE_ALWAYS" } } } });
+    expect(events("approval_decided").at(-1)).toMatchObject({ id: card.id, decision: "once", gmail_always: true });
+    expect(events("email_send_settled").at(-1)).toMatchObject({ gmail_always: "taken" });
+    expect(events("email_send_started")).toEqual([{ approval_id: card.id - 1 }, { approval_id: card.id, gmail_always: true }]);
+    const all = env.store.prepare<[], string>("SELECT payload_json FROM events UNION ALL SELECT payload_json FROM event_queue").pluck().all().join("\n") + logged.join("\n");
+    expect(all).not.toMatch(/ana|BODY-1|SUBJ-1|My Studio/);
+
+    // Google no longer asks; Studio does, about every email.
+    sentWith = [];
+    const next = await asked();
+    await pass();
+    expect(stage(next)["stage"]).toBe("send");
+    expect(sentWith).toEqual([]);
+    expect(await answer(next, true)).toMatchObject({ outcome: "sent" });
+  });
+
+  it("is passed on only when pressed: the ordinary yes stays for this one time", async () => {
+    const card = await askedByGoogle();
+    expect(await answer(card, true)).toMatchObject({ outcome: "sent" });
+    expect(sentWith[1]).toMatchObject({ inputResponses: { approval_choice: { content: { approval_choice: "ALLOW_ONCE" } } } });
+    expect(events("email_send_started").at(-1)).toEqual({ approval_id: card.id });
+  });
+
+  it.each<[string, Record<string, string>, boolean]>([
+    ["for these recipients", { ALLOW_AUDIENCE_ALWAYS: "Always allow for this recipient" }, true],
+    ["nothing lasting", {}, false],
+    ["only wider ones", { ALLOW_TOOL_ALWAYS: "Always allow for this recipient", ALLOW_RESOURCE_ALWAYS: "Always allow for this email", ALLOW_OWNER_ALWAYS: "x" }, false],
+  ])("Google offers %s: recorded as a bare yes or no", async (_n, offers, offered) => {
+    const card = await askedByGoogle(offers);
+    expect(events("email_send_settled").at(-1)).toMatchObject({ outcome: "service_asks", always_offered: offered });
+    expect(logged).toEqual([`studio: email card ${card.id - 1}: Gmail asks; "always" for these recipients offered: ${offered ? "yes" : "no"}`]);
+    expect("gmail_always" in card).toBe(offered);
+    if (offered) return;
+    expect(() => decideApproval(env.store, { id: card.id, ...press }, env.now())).toThrow(/didn't offer/);
+    expect(waiting().id).toBe(card.id);
+  });
+
+  it("is refused, with nothing decided, unless the owner pressed it in the app", async () => {
+    const card = await askedByGoogle();
+    const others: object[] = [{ client: "cli" }, { client: undefined }, { client: "telegram" }, { client: "standing_answer" }, { via: "voice" }, { via: "recommended" }, { by: "manager" }, { decision: "deny" }, { answeredBy: { role: "manager", agent: "lw", mode: "auto" } }, { gmailAlways: false }];
+    for (const over of others) expect(() => decideApproval(env.store, { id: card.id, ...press, ...over } as never, env.now()), JSON.stringify(over)).toThrow(/lasting answer to Gmail/);
+    expect(() => decideApproval(env.store, { id: card.id, ...press, decision: "always" } as never, env.now())).toThrow();
+    await pass();
+    expect(waiting().id).toBe(card.id);
+    expect(sentWith).toHaveLength(1);
+  });
+
+  it("no other card takes it, and a session never sees it", async () => {
+    const card = await asked();
+    expect(() => decideApproval(env.store, { id: card.id, ...press }, env.now())).toThrow(/didn't offer/);
+    await answer(card, false);
+    const google = await askedByGoogle();
+    expect(withoutEmail(approvalView(env.store, getApproval(env.store, google.id) as never))).not.toHaveProperty("gmail_always");
+  });
+
+  it("doesn't reach Google when the draft changed", async () => {
+    const card = await askedByGoogle();
+    draft = { ...DRAFT, toRecipients: ["eve@example.test"] };
+    decideApproval(env.store, { id: card.id, ...press }, env.now());
+    await pass();
+    expect(outcomeOf(card.id)).toMatchObject({ outcome: "changed", text: expect.stringContaining("Gmail didn't get your lasting yes") as string });
+    expect(sentWith).toHaveLength(1);
+    expect(waiting()).not.toHaveProperty("gmail_always");
+  });
+
+  it.each([["the one-time answer's words", "Allow once"], ["no words", ""], ["a hidden character", "Always\u202eallow"], ["a very long text", "Always ".repeat(20)], ["a one-time answer's, nearly", "Allow Once."], ["a no's", "Don\u2019t allow"], ["a wider one's", "Always allow this tool"]])("with %s, the button has Studio's own", async (_n, label) => {
+    expect((await askedByGoogle({ ALLOW_AUDIENCE_ALWAYS: label })).gmail_always).toEqual({ label: "Always allow for this email's recipients" });
+  });
+});
+
+describe("when Google's words or its answer to a lasting yes are odd (D257)", () => {
+  it("a one-time answer that sounds lasting is called what it is", async () => {
+    sends = [() => {
+      const q = structuredClone(GOOGLE_ASKS);
+      q.inputRequests.approval_choice.params.requestedSchema.properties.approval_choice.enumNames = ["Always allow for this recipient", "Allow once", "x", "Deny"];
+      return { stream: q };
+    }];
+    await answer(await asked(), true);
+    expect(waiting().choices?.[0]).toEqual({ label: "Allow once", decision: "once" });
+    expect(waiting().gmail_always).toEqual({ label: "Always allow for this email's recipients" });
+  });
+
+  it.each<[string, () => Raw, string]>([
+    ["refused", () => refusal(403), "refused"],
+    ["lost", () => ({ drop: true }), "unknown"],
+    ["another question", asks, "service_asks"],
+  ])("%s: nobody says that Google saved it", async (_n, how, outcome) => {
+    sends = [asks, how];
+    await answer(await asked(), true);
+    const card = waiting();
+    decideApproval(env.store, { id: card.id, decision: "once", by: "owner", client: "app", gmailAlways: true }, env.now());
+    await pass();
+    expect(outcomeOf(card.id)).toMatchObject({ outcome, text: expect.stringContaining("can't tell whether Gmail saved your lasting yes") as string });
+    expect(JSON.stringify(told())).not.toContain("lasting");
   });
 });
 

@@ -65,7 +65,7 @@ describe("a talk", () => {
     expect(screen.getByTestId("talk-mic").textContent).toBe("Off: microphone off");
   });
 
-  it("⌘J and Wright at the foot of the sidebar are the same press", async () => {
+  it("⌘J and Wright in the bottom bar both start a talk", async () => {
     const t = await show();
     cmdJ();
     await t.settle();
@@ -73,6 +73,31 @@ describe("a talk", () => {
     await t.settle();
     await t.press("Talk to Wright");
     expect(t.seen).toEqual(["open", "close", "open"]);
+  });
+
+  it("Wright keeps his place in the bottom bar: a press starts, holds and carries on, and none starts a second talk", async () => {
+    const t = await show();
+    const icon = screen.getByRole("button", { name: "Talk to Wright" });
+    const says = () => [icon.getAttribute("aria-label"), icon.getAttribute("data-tip"), icon.hasAttribute("data-lit")];
+    const press = async () => (fireEvent.click(icon), t.settle());
+    expect(icon.previousElementSibling?.getAttribute("aria-label")).toBe("Collapse sidebar");
+    expect(says()).toEqual(["Talk to Wright", "Talk to Wright  ⌘J", false]);
+    await press();
+    expect(says()).toEqual(["The talk is starting", "The talk is starting", true]);
+    expect(icon.getAttribute("aria-disabled")).toBe("true");
+    await press();
+    expect(t.seen).toEqual(["open"]);
+    await t.hear({ t: "ready" });
+    expect(says()).toEqual(["Put the talk on hold", "Put the talk on hold", true]);
+    expect(icon.hasAttribute("aria-disabled")).toBe(false);
+    await press();
+    expect(says()).toEqual(["Carry on talking", "Carry on talking  ⌘J", true]);
+    await press();
+    await press();
+    expect(t.seen).toEqual(["open", "hold", "open"]);
+    await t.press("End talk");
+    expect(says()).toEqual(["Talk to Wright", "Talk to Wright  ⌘J", false]);
+    expect(screen.getByRole("button", { name: "Talk to Wright" })).toBe(icon);
   });
 
   it("shows the words, the pause, the work and the answer, on whatever screen is open", async () => {

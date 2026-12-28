@@ -35,7 +35,7 @@
 //
 // Imports only zod, `node:*`, `../protected-paths.ts`, the leaf
 // `../sessions/policy.ts` (for `NEVER_CATEGORIES`), the types-and-lists
-// `../integrations/types.ts` (for `CONNECTOR_KINDS`), `./past-tool-lists.ts`, plus `../brain/settings.ts`
+// `../integrations/types.ts` (for `CONNECTOR_KINDS`), the leaf `../browser/settings.ts`, `./past-tool-lists.ts`, plus `../brain/settings.ts`
 // for Wright's first-run text and the size limit (a cycle used only at call
 // time: neither module reads the other's bindings at load). Never the Agent SDK, the session
 // manager or `kernel.ts` (the `studio` CLI loads this module).
@@ -44,9 +44,11 @@ import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { z } from "zod";
 import { MAX_SETTINGS_BYTES, defaultWrightSettingsJson } from "../brain/settings.js";
+import { browserSettingsSchema } from "../browser/settings.js";
+import type { BrowserSettings } from "../browser/settings.js";
 import { CONNECTOR_KINDS } from "../integrations/types.js";
 import { upgradeProposedTools } from "./past-tool-lists.js";
-import type { ConnectorKind } from "../integrations/types.js";
+import type { ConnectorKind, MailboxGrants } from "../integrations/types.js";
 import { isInsidePath, isProtectedPath, protectedLocationsText } from "../protected-paths.js";
 import { NEVER_CATEGORIES } from "../sessions/policy.js";
 import type { NeverCategory } from "../sessions/policy.js";
@@ -94,6 +96,8 @@ const shape = {
   // Strict: a misspelt limit is refused, never silently unenforced.
   limits: z.object({ tokens_per_day: limit.optional(), sessions_at_once: limit.optional(), delegation_depth: limit.optional() }).strict().optional(),
   workspaces: z.array(z.string()).optional(),
+  // D230: Studio's browser. Absent is Off. Written by the owner's Edit form only (`./edit.ts`).
+  browser: browserSettingsSchema.optional(),
   // The owner's hint: the thread size (tokens) past which the app highlights Summarize. Unset by default; only the owner's edit of the file sets it (no route, verb or tool writes it, D34).
   thread_summarize_hint_tokens: limit.optional(),
   // The owner's rollover size (tokens of context): past it a chat thread rolls over to a fresh thread from its summary
@@ -125,8 +129,11 @@ export function mcpGrantKindOf(kinds: Iterable<string>): McpGrantKind | undefine
   return undefined;
 }
 
-/** The server tools an agent is granted, per MCP kind: the server's own tool names (the owner's grant). Only a kind with a tool is present. */
-export type McpToolGrantSet = Readonly<Partial<Record<McpGrantKind, readonly string[]>>>;
+/**
+ * The server tools an agent is granted, per MCP kind: the server's own tool names (the owner's grant). Only a kind with a
+ * tool is present. `mailboxes` is there when the file ticks email for each mailbox (D226); `gmail` is then all of them together.
+ */
+export type McpToolGrantSet = Readonly<Partial<Record<McpGrantKind, readonly string[]>>> & { readonly mailboxes?: MailboxGrants };
 
 /** The object form of the `connectors` grant as it is stored. `github` is the level; `jira` and `clickup` are non-empty tool-name arrays. */
 export interface ConnectorsObjectGrant {
@@ -134,8 +141,8 @@ export interface ConnectorsObjectGrant {
   readonly jira?: readonly string[];
   readonly clickup?: readonly string[];
   readonly slack?: readonly string[];
-  /** The kernel's email actions (D214), not Google's tool names. */
-  readonly gmail?: readonly string[];
+  /** The kernel's email actions (D214), not Google's tool names: the first Gmail's, or each mailbox's by its address (D226). */
+  readonly gmail?: readonly string[] | MailboxGrants;
 }
 
 /** What a `connectors` value grants, read. `connectors` lists the kinds (github first, then jira, clickup); `githubWrite` is true only for `github: "write"`. */
@@ -153,7 +160,30 @@ const MAX_GRANTED_TOOL_NAME = 200;
 // eslint-disable-next-line no-control-regex
 const NO_CONTROL_OR_BIDI = /^[^\u0000-\u001f\u007f-\u009f\u2028\u2029\u200e\u200f\u202a-\u202e\u2066-\u2069]+$/;
 
-const GRANT_FORMS = 'an array of connector kinds, or an object with "github" ("read" or "write") and "jira" / "clickup" / "slack" / "gmail" (each a non-empty array of tool names)';
+const GRANT_FORMS = 'an array of connector kinds, or an object with "github" ("read" or "write") and "jira" / "clickup" / "slack" / "gmail" (each a non-empty array of tool names; "gmail" may name them for each address)';
+
+/** The most mailboxes one grant names, and an address as a grant names it. */
+const MAX_GRANTED_MAILBOXES = 20;
+const MAILBOX = /^[^\s@<>"',;:\\]+@[^\s@<>"',;:\\]+$/;
+
+/** `value` as email ticks for each mailbox, or why it is not. */
+function parseMailboxes(value: object): MailboxGrants | string {
+  const entries = Object.entries(value);
+  if (entries.length === 0 || entries.length > MAX_GRANTED_MAILBOXES) return `gmail must name 1 to ${MAX_GRANTED_MAILBOXES} addresses`;
+  const boxes: Record<string, readonly string[]> = {};
+  for (const [typed, tools] of entries) {
+    const address = typed.toLowerCase();
+    if (address.length > 254 || !MAILBOX.test(address) || !NO_CONTROL_OR_BIDI.test(address)) return "gmail must name each mailbox by its address";
+    if (Object.hasOwn(boxes, address)) return "gmail names one address twice";
+    const problem = toolListProblem("gmail", tools);
+    if (problem !== undefined) return problem;
+    boxes[address] = Object.freeze([...new Set(tools as string[])]);
+  }
+  return Object.freeze(boxes);
+}
+
+/** Everything ticked in any of `boxes`. */
+const inAnyMailbox = (boxes: MailboxGrants): readonly string[] => Object.freeze([...new Set(Object.values(boxes).flat())]);
 
 /** Why `tools` is not a usable list of server tool names, or undefined when it is. */
 function toolListProblem(kind: McpGrantKind, tools: unknown): string | undefined {
@@ -175,8 +205,9 @@ function toolListProblem(kind: McpGrantKind, tools: unknown): string | undefined
  *   grant names tools, so it is the object form only);
  * - the object form holds `github` (`"read"` is the same as `["github"]`,
  *   `"write"` also sets `githubWrite`) and/or `jira` / `clickup`, each a
- *   non-empty array of the server's tool names. An unknown key, an empty
- *   object or any other value is refused.
+ *   non-empty array of the server's tool names. `gmail` may instead be an
+ *   object of such arrays, one for each mailbox's address (D226). An unknown
+ *   key, an empty object or any other value is refused.
  *
  * A refusal is never a silent drop: the grant the owner wrote is either read
  * whole or refused by name. Pure; `raw` is untrusted file content.
@@ -201,13 +232,18 @@ export function parseConnectorsGrant(raw: unknown): ConnectorsGrantResult {
   if (unknownKey !== undefined) return refuse(`connectors has an unknown key ${JSON.stringify(unknownKey.slice(0, 64))} (the keys are ${CONNECTOR_KINDS.join(", ")})`);
   const kinds: ConnectorKind[] = [];
   let githubWrite = false;
-  const mcp: Partial<Record<McpGrantKind, readonly string[]>> = {};
+  const mcp: Partial<Record<McpGrantKind, readonly string[]>> & { mailboxes?: MailboxGrants } = {};
   for (const kind of CONNECTOR_KINDS) {
     if (!Object.hasOwn(object, kind)) continue;
     const value = object[kind];
     if (kind === "github") {
       if (value !== "read" && value !== "write") return refuse('github must be "read" or "write" in the object form');
       githubWrite = value === "write";
+    } else if (kind === "gmail" && typeof value === "object" && value !== null && !Array.isArray(value)) {
+      const boxes = parseMailboxes(value);
+      if (typeof boxes === "string") return refuse(boxes);
+      mcp.mailboxes = boxes;
+      mcp.gmail = inAnyMailbox(boxes);
     } else {
       const problem = toolListProblem(kind, value);
       if (problem !== undefined) return refuse(problem);
@@ -218,10 +254,13 @@ export function parseConnectorsGrant(raw: unknown): ConnectorsGrantResult {
   return { ok: true, grant: { connectors: Object.freeze(kinds), githubWrite, mcp: Object.freeze(mcp) } };
 }
 
-/** One change the owner's `set` makes to the grant: github's level (null drops it) or one MCP kind's tools (null drops that key). */
+/**
+ * One change the owner's `set` makes to the grant: github's level (null drops it) or one MCP kind's tools (null drops that
+ * key). For `gmail`, `mailbox` is the address the ticks are for; left out, the first Gmail, or with null every one.
+ */
 export type ConnectorsGrantChange =
   | { readonly kind: "github"; readonly level: "read" | "write" | null }
-  | { readonly kind: McpGrantKind; readonly tools: readonly string[] | null };
+  | { readonly kind: McpGrantKind; readonly tools: readonly string[] | null; readonly mailbox?: string };
 
 /**
  * The `connectors` value after `change`, from the file's current one: only that
@@ -232,32 +271,72 @@ export type ConnectorsGrantChange =
  * the object form. A `current` the reader refuses reads as no grant here; the
  * caller read the whole file through `readAgentSettings` first, so it is not
  * reached. Returns `current` itself when the change leaves the grant as it was.
+ *
+ * `first` is the first Gmail's address, when it has one. While only that one is
+ * ticked the stored form stays the plain list, which an older Studio reads too;
+ * a tick for another mailbox stores them by address (D226).
  */
-export function mergeConnectorsGrant(current: unknown, change: ConnectorsGrantChange): unknown {
+export function mergeConnectorsGrant(current: unknown, change: ConnectorsGrantChange, first?: string): unknown {
   const read = current === undefined || current === null ? undefined : parseConnectorsGrant(current);
   const old = read?.ok === true ? read.grant : undefined;
   let level: "read" | "write" | undefined = old === undefined ? undefined : old.connectors.includes("github") ? (old.githubWrite ? "write" : "read") : undefined;
-  const mcp: Partial<Record<McpGrantKind, readonly string[]>> = { ...(old?.mcp ?? {}) };
+  let mcp: McpToolGrantSet & { [kind in McpGrantKind]?: readonly string[] } = { ...(old?.mcp ?? {}) };
+  const home = first?.toLowerCase();
+  const box = change.kind === "gmail" ? (change.mailbox?.toLowerCase() ?? home) : undefined;
   if (change.kind === "github") level = change.level ?? undefined;
-  else if (change.tools === null) delete mcp[change.kind];
+  else if (change.kind === "gmail" && change.tools === null && change.mailbox === undefined) mcp = withMailboxes(mcp, {}, home);
+  else if (change.kind === "gmail" && (mcp.mailboxes !== undefined || box !== home)) {
+    // By address. A plain list was the first Gmail's; with no first Gmail it stood for no mailbox.
+    if (box === undefined) return current;
+    const { [box]: _was, ...others } = mcp.mailboxes ?? (mcp.gmail === undefined || home === undefined ? {} : { [home]: mcp.gmail });
+    mcp = withMailboxes(mcp, change.tools === null ? others : { ...others, [box]: Object.freeze([...new Set(change.tools)]) }, home);
+  } else if (change.tools === null) delete mcp[change.kind];
   else mcp[change.kind] = Object.freeze([...new Set(change.tools)]);
   const next = canonicalGrant(level, mcp);
   const before = canonicalGrant(old !== undefined && old.connectors.includes("github") ? (old.githubWrite ? "write" : "read") : undefined, old?.mcp ?? {});
   return JSON.stringify(next) === JSON.stringify(before) && next !== null ? current : next;
 }
 
+/** `mcp` with email ticked as `boxes` says: the plain list when that is the first Gmail (`home`) alone. */
+function withMailboxes(mcp: McpToolGrantSet, boxes: MailboxGrants, home: string | undefined): McpToolGrantSet {
+  const { gmail: _gmail, mailboxes: _mailboxes, ...rest } = mcp;
+  const named = Object.keys(boxes).sort();
+  if (named.length === 0) return rest;
+  if (named.length === 1 && named[0] === home) return { ...rest, gmail: boxes[home as string] as readonly string[] };
+  const mailboxes = Object.freeze(Object.fromEntries(named.map((address) => [address, boxes[address] as readonly string[]])));
+  return { ...rest, gmail: inAnyMailbox(mailboxes), mailboxes };
+}
+
+/**
+ * The `connectors` value once one Gmail is disconnected, as `mergeConnectorsGrant` answers it. `others` are the addresses
+ * still connected: only their ticks stay, so a second Disconnect also clears what a first one couldn't. `isFirst`: the
+ * plain list was that Gmail's; `first` is the first Gmail's address when it stays.
+ */
+export function dropMailboxGrant(current: unknown, isFirst: boolean, others: readonly string[], first?: string): unknown {
+  const read = parseConnectorsGrant(current);
+  if (!read.ok) return current;
+  const { connectors, githubWrite, mcp } = read.grant;
+  const level = connectors.includes("github") ? (githubWrite ? "write" : "read") : undefined;
+  if (mcp.mailboxes === undefined) return isFirst && mcp.gmail !== undefined ? canonicalGrant(level, withMailboxes(mcp, {}, undefined)) : current;
+  const keep = new Set(others.map((address) => address.toLowerCase()));
+  const left = Object.entries(mcp.mailboxes).filter(([address]) => keep.has(address));
+  if (left.length === Object.keys(mcp.mailboxes).length) return current;
+  return canonicalGrant(level, withMailboxes(mcp, Object.fromEntries(left), first?.toLowerCase()));
+}
+
 /** The value stored for a grant: null when empty, the legacy form when only github is held, else the object form (github, jira, clickup order). */
 function canonicalGrant(level: "read" | "write" | undefined, mcp: McpToolGrantSet): ConnectorsObjectGrant | readonly ["github"] | null {
   const kinds = MCP_GRANT_KINDS.filter((kind) => (mcp[kind]?.length ?? 0) > 0);
   if (kinds.length === 0) return level === undefined ? null : level === "read" ? ["github"] : { github: "write" };
-  const object: { github?: "read" | "write"; jira?: readonly string[]; clickup?: readonly string[]; slack?: readonly string[]; gmail?: readonly string[] } = {};
+  const object: { github?: "read" | "write"; jira?: readonly string[]; clickup?: readonly string[]; slack?: readonly string[]; gmail?: readonly string[] | MailboxGrants } = {};
   if (level !== undefined) object.github = level;
   for (const kind of kinds) object[kind] = mcp[kind];
+  if (mcp.mailboxes !== undefined) object.gmail = mcp.mailboxes;
   return object;
 }
 
 /** The message for a malformed `jira:` / `clickup:` value of `studio agents set <id> connectors`. */
-export const MCP_GRANT_VALUE_MESSAGE = "an MCP grant is <kind>:<tool>[,<tool>…] (the tool names the server lists), or <kind>:none to drop that kind";
+export const MCP_GRANT_VALUE_MESSAGE = "an MCP grant is <kind>:<tool>[,<tool>…] (the tool names the server lists), or <kind>:none to drop that kind; gmail/<address>:… is for one mailbox";
 
 /**
  * `raw` (the CLI's `connectors` value) as a change to one MCP kind's grant, when
@@ -268,14 +347,18 @@ export const MCP_GRANT_VALUE_MESSAGE = "an MCP grant is <kind>:<tool>[,<tool>…
  */
 export function parseMcpGrantValue(raw: string): { readonly change: ConnectorsGrantChange } | { readonly message: string } | undefined {
   const colon = raw.indexOf(":");
-  const kind = colon < 0 ? undefined : raw.slice(0, colon);
+  const named = colon < 0 ? undefined : raw.slice(0, colon);
+  const mailbox = named?.startsWith("gmail/") === true ? named.slice("gmail/".length).toLowerCase() : undefined;
+  if (mailbox !== undefined && !MAILBOX.test(mailbox)) return { message: `${MCP_GRANT_VALUE_MESSAGE} (that is not an address)` };
+  const kind = mailbox === undefined ? named : "gmail";
+  const of = mailbox === undefined ? {} : { mailbox };
   if (kind === undefined || !(MCP_GRANT_KINDS as readonly string[]).includes(kind)) return undefined;
   const mcpKind = kind as McpGrantKind;
   const rest = raw.slice(colon + 1);
-  if (rest === CLEAR_TOOLS) return { change: { kind: mcpKind, tools: null } };
+  if (rest === CLEAR_TOOLS) return { change: { kind: mcpKind, tools: null, ...of } };
   const tools = rest.split(",");
   const problem = toolListProblem(mcpKind, tools);
-  return problem === undefined ? { change: { kind: mcpKind, tools } } : { message: `${MCP_GRANT_VALUE_MESSAGE} (${problem})` };
+  return problem === undefined ? { change: { kind: mcpKind, tools, ...of } } : { message: `${MCP_GRANT_VALUE_MESSAGE} (${problem})` };
 }
 
 /** The value after `<kind>:` that drops that kind's grant (the roster's `none`, for one key). */
@@ -301,6 +384,8 @@ export interface AgentSettings {
   readonly limits?: AgentLimits;
   /** Absolute folders, none inside a macOS-protected folder, the data dir or inside it, or containing it. */
   readonly workspaces?: readonly string[];
+  /** D230: Studio's browser, as the owner saved it. Absent: Off. */
+  readonly browser?: BrowserSettings;
   /** The connectors the owner granted this agent: its sessions list the contributed tools that require one of them (an MCP kind's tools only as `mcpGrants` names them). */
   readonly connectors?: readonly ConnectorKind[];
   /**
@@ -493,6 +578,7 @@ export function readAgentSettings(dataDir: string, id: string, options: ReadAgen
       ...(s.never !== undefined ? { never: Object.freeze([...s.never]) } : {}),
       ...(s.limits !== undefined ? { limits: Object.freeze({ ...s.limits }) } : {}),
       ...(s.workspaces !== undefined ? { workspaces: Object.freeze([...s.workspaces]) } : {}),
+      ...(s.browser !== undefined ? { browser: s.browser } : {}),
       ...(grant === undefined ? {} : { connectors: grant.connectors }),
       ...(grant?.githubWrite === true ? { githubWrite: true } : {}),
       ...(grant !== undefined && Object.keys(grant.mcp).length > 0 ? { mcpGrants: grant.mcp } : {}),

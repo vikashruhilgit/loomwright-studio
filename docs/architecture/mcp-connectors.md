@@ -225,7 +225,7 @@ Tests: `kernel/test/integrations-mcp-owner-client.test.ts`, over the fake server
 
 ## Several accounts of one service (D226)
 
-Part 2 of five: the kernel has room for several, and **no shipped service allows a second one yet**. Nothing on screen changed and no route names an account. The ticks, the email tools and the waiting cards still read the first account; part 3 changes that, and part 5 allows the second Gmail.
+Parts 2 and 3 of five: the kernel has room for several, with ticks and email tools for each, and **no shipped service allows a second one yet**. Nothing on screen changed, and no connect route names an account. Part 5 allows the second Gmail.
 
 - **A connection is a kind and a slot** (`McpAccount` in `rows.ts`). The slot is empty for the first account, which every connection made before is, and 8 random hex digits for a later one. A kind alone means the first.
 - **The row.** Migration 56 rebuilds `mcp_connections`: ids and values stay, `(kind, slot)` is unique instead of `kind`, and a second index keeps one address from being connected twice.
@@ -234,7 +234,34 @@ Part 2 of five: the kernel has room for several, and **no shipped service allows
 - **A later account's row is written before its key is kept.** Only the row knows the random slot, so without it a setup that was left could never be found or removed. Remove deletes the key and leaves the row, empty.
 - **Refusals.** `one_account_only` for a later slot when the definition doesn't say `several`; `account_already_connected` when another connection has that address, as typed or as the service names it.
 
-Tests: `kernel/test/integrations-mcp-accounts.test.ts`, with a definition of their own that allows several.
+### Ticks and tools for each mailbox
+
+**The ticks.** A plain list, `"gmail": ["email_read"]`, is the first Gmail's (the empty slot) and never a later one's. Once another mailbox is ticked, the file names each by its address in lower case:
+
+```json
+"gmail": { "first@example.test": ["email_read"], "second@example.test": ["email_search"] }
+```
+
+- `mergeConnectorsGrant` (`agents/settings.ts`) writes the address form with the first tick for a later mailbox, and goes back to the list when only the first Gmail is left. So with one Gmail the file is as before.
+- **An older Studio refuses a file in the address form**, and that member stops working until the file is edited. Going back a version needs that step.
+- `studio agents set <id> connectors gmail/<address>:<tool>,…` ticks one connected mailbox (`mailbox_not_connected` for any other). Without an address it is the first Gmail; `gmail:none` clears every mailbox.
+- `GET /agents` answers `connector_grants.gmail` with everything ticked in any mailbox, and `mailboxes` with the address form when the file has it.
+- Disconnect clears only that mailbox's ticks (`dropMailboxGrant`).
+
+**The tools** keep their four names and take an optional `mailbox`, one of the addresses ticked for that agent and action. Any other is refused (`email_mailbox_not_ticked`), and so is a call that has to name one and doesn't (`email_mailbox_needed`). With one Gmail connected nothing needs naming and no answer changes. A ticked mailbox that can't be used now (its sign-in ended, or sending needs one more, D251) is listed as waiting for the owner's sign-in, and using it is refused by its address. It stays in the list so that a search says it left it out and no other mailbox stands in.
+
+| Call | Mailbox |
+|---|---|
+| Search | The one named, else every one ticked. Results come from each in turn, and each names its own. One that couldn't be searched is named too |
+| Read | The one named; needed when the agent may read more than one |
+| New draft, or a reply | The one named. Needed whenever several are connected, even if only one is ticked: there is no default |
+| Change a draft, ask to send it | The one the draft is in (`email_drafts`). Naming another is `email_wrong_mailbox` |
+
+**A card is for one connection.** It keeps `account` (kind and slot) beside `mailbox` (the address), and `emailCardAccount` in `mcp/rows.ts` wants both to match: before the draft is read, and again right before `send_message`, with nothing awaited in between. If they don't, nothing is sent, the card says why, and no other Gmail stands in. Disconnect withdraws only that account's waiting cards. A card from before this names no account: it is the first account's, and works only while no other Gmail is connected and the address is the card's. What the owner sees and approves is unchanged.
+
+**The limit.** Studio can't tell that Wright named the wrong mailbox when it should have asked.
+
+Tests: `kernel/test/integrations-mcp-accounts.test.ts` and `integrations-email-mailboxes.test.ts`, with a definition of their own that allows several.
 
 ## Email (D214)
 
@@ -267,14 +294,14 @@ Gmail's server is Google's, but no agent is offered Google's tools. Code: `kerne
 
 1. `kernel_email_send {draft_id}` reads the draft and files a card: `source: "email-send"`, `stage: "send"`, the whole email. It sends nothing. A second ask for the same unchanged draft answers with the first card.
 2. On the owner's yes the kernel reads the draft again. A difference in From, To, Cc, Bcc, Subject or either body files a new card with `note: "changed"`.
-3. It writes `email_send_started`, then calls `send_message {draftId}`. If Gmail answers with a question of its own, a card with `stage: "service"` shows it. The answer goes back with the service's opaque state, after one more comparison. Gmail's "always" choices are never offered.
+3. It writes `email_send_started`, then calls `send_message {draftId}`. If Gmail answers with a question of its own, a card with `stage: "service"` shows it. The answer goes back with the service's opaque state, after one more comparison. Of Gmail's lasting answers only `ALLOW_AUDIENCE_ALWAYS` is offered, and only when Gmail sent it in that question (D257): the card's `question.always` keeps its words, and the view carries them as `gmail_always`, apart from `choices`. `POST /approvals/:id/approve` takes `gmail_always: true` with `once`, from the app and by a press; `decideApproval` refuses it anywhere else. The next send then carries that answer (`email_send_started` has `gmail_always: true`). Google remembers it for 90 days per address, Studio nowhere: every email still gets its `send` card. What became of it is `gmail_always` on `email_send_settled`: `taken` (sent), `unsure` (that call failed or asked again) or `not_given` (it never got that far). Whether Gmail offered it is `always_offered` on `email_send_settled`, and one line in the kernel's log.
 4. `email_send_settled` records the end in kernel words, and the asking agent gets one message. An end nobody can tell files a card with `stage: "unknown"`, whose `unknown_why` (`dropped`, `timeout`, `answer`, `error`, `stopped`, `internal`) picks its words; nothing is tried again by itself. For a send that wasn't confirmed, the event and one line in the kernel's log carry a `reason`: the case (`EmailSendReason`), the HTTP status, the JSON-RPC or Google code, and the answer's field names. Never a value or a word of Google's. `error` is a tool error with no code and the draft still there: the card says it was probably not sent, and it stays unknown. **What Gmail said** (D250; a tool error's text, or the message in a JSON-RPC or HTTP error) goes through `failureWords` (`failure-words.ts`) and is kept as `gmail_said` in the payload of the card that was answered and of the one that follows, nowhere else: `withoutEmail` drops it for a session, and the phone card never reads it. D240: a failure before sending carries one too, with its `step` (`sign_in` or `draft`), and the view and the next card carry it to the app, where the info icon shows it.
 
 **One call doesn't use the MCP SDK.** `callMcpToolAsking` (`client.ts`) speaks the stateless protocol `2026-07-28`, because Google sends its question as an unfinished answer, which the SDK's older protocol can't carry. That protocol wants the headers `Mcp-Method` and `Mcp-Name`, equal to the body's: without them Google answers HTTP 400 with `-32020` and runs nothing ([finding 12](../design/evidence/email-connections/README.md#findings-a-builder-needs)).
 
 **Who may answer.** The card is kernel-held, like the other cards in `approvals/store.ts`: `always` is refused, and no session, Manager or standing answer can decide it. `GET /approvals`, `GET /threads/:agent` and `kernel_approval_list` give a session the card without the email (`withoutEmail`). The phone shows To, Cc, Bcc and Subject, with no buttons. Events hold no recipient, subject or text; the card itself keeps the email as the record of what was approved.
 
-**The app.** `app/src/screens/approvals/EmailCard.tsx`, on Approvals and in the thread ([pictures](../evidence/approvals-email/README.md)). It may open `https://mail.google.com/mail/` pages only.
+**The app.** `app/src/screens/approvals/EmailCard.tsx`, on Approvals and in the thread ([pictures](../evidence/approvals-email/README.md)). It may open `https://mail.google.com/mail/` pages, and `https://studio.workspace.google.com/settings`, where the owner takes back a lasting answer.
 
 ## The proxy tools
 

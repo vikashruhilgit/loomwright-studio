@@ -18,6 +18,7 @@ import { stubNotifierContributions } from "./notifier-stub.js";
 import { fakeSessions, makePluginDir, stubProvider } from "./session-fakes.js";
 
 const BOX = "owner@example.test";
+const ACCOUNT = { kind: "gmail", slot: "" } as const;
 const TALK = "talk-0001";
 const EMAIL: EmailDraft = { from: BOX, to: ["Ana <ana@example.test>"], cc: [], bcc: [], subject: "Friday", body: "Friday works for me.\nSee you at ten.", html: "" };
 
@@ -30,7 +31,7 @@ beforeEach(() => {
 afterEach(() => env.cleanup());
 
 const ask = (email: Partial<EmailDraft> = {}): number => {
-  const r = askToSend(env.store, { agent: "wright", session: 999, mailbox: BOX, draftId: `d${++drafts}`, email: { ...EMAIL, ...email } }, env.now());
+  const r = askToSend(env.store, { agent: "wright", session: 999, mailbox: BOX, account: ACCOUNT, draftId: `d${++drafts}`, email: { ...EMAIL, ...email } }, env.now());
   if (!r.ok) throw new Error(r.why);
   return r.approval_id;
 };
@@ -195,6 +196,10 @@ describe("what is read out", () => {
     settled(first, "service_asks", gmail);
     const question = "Before it goes out, Gmail asks: Send email? Studio wants to send to ana at example dot test";
     expect(read(gmail)).toMatchObject({ read: ["An email to ana at example dot test.", question], ask: 'To answer "Allow once", say your approval phrase again.' });
+    // Gmail's lasting answer takes a press (D257): the phrase means "Allow once", and nothing about it is read out.
+    env.store.prepare("UPDATE approvals SET payload_json = json_set(payload_json, '$.question.always', 'Always allow for this recipient') WHERE id = ?").run(gmail);
+    expect(JSON.stringify(read(gmail))).not.toMatch(/always/i);
+    expect(read(gmail).ask).toBe('To answer "Allow once", say your approval phrase again.');
     env.advance(3 * 60_000);
     expect(read(gmail).read).toEqual(["An email to ana at example dot test.", "The subject is: Friday.", "It says:", EMAIL.body, question]);
   });
@@ -331,7 +336,7 @@ describe("over the API", () => {
       const q = Number(env.store.prepare("INSERT INTO event_queue (kind, payload_json, enqueued_at) VALUES ('message', ?, '2026-12-28T10:00:00.000Z')").run(JSON.stringify({ text: "x", agent: "wright", ...(spoken ? { spoken: true } : {}) })).lastInsertRowid);
       return Number(env.store.prepare("INSERT INTO brain_messages (queue_id, agent, source, text, status, session_id, created_at, updated_at) VALUES (?, 'wright', 'ask', 'x', 'replied', ?, '2026-12-28T10:00:00.000Z', '2026-12-28T10:00:00.000Z')").run(q, session).lastInsertRowid);
     };
-    const mine = askToSend(env.store, { agent: "wright", session, mailbox: BOX, draftId: "mine", email: EMAIL }, env.now()) as unknown as { approval_id: number };
+    const mine = askToSend(env.store, { agent: "wright", session, mailbox: BOX, account: ACCOUNT, draftId: "mine", email: EMAIL }, env.now()) as unknown as { approval_id: number };
     ask();
     wake();
     const cards = async (message?: number) => ((await call("GET", "/voice-approval/cards", { query: message === undefined ? {} : { message: String(message) } }))?.body as { cards: { id: number; voice: boolean }[] }).cards;

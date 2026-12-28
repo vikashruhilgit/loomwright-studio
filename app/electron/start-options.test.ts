@@ -59,7 +59,7 @@ test("only the packaged app drops the setting that writes connection keys to a f
   expect(env).toEqual({ HOME: "/home" });
 });
 
-test("main.ts loads it before anything else of Studio's", () => {
-  const first = readFileSync(new URL("./main.ts", import.meta.url), "utf8").match(/^import .*$/m)?.[0];
-  expect(first).toMatch(/^import "\.\/start-options";/);
+test("main.ts loads it before anything else of Studio's, bar the file that lets it log when nobody reads that", () => {
+  const imports = readFileSync(new URL("./main.ts", import.meta.url), "utf8").match(/^import .*$/gm)?.slice(0, 2);
+  expect(imports).toEqual([expect.stringMatching(/^import "\.\/closed-output";/), expect.stringMatching(/^import "\.\/start-options";/)]);
 });

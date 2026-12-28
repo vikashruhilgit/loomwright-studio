@@ -12,6 +12,8 @@
 //   them changed since the form opened is `409 changed`, and both files are compared again just before the renames.
 // - A hand-edited `role.md` is kept: persona, duties and boundaries are then refused (`role_edited`), and a change to
 //   any other field leaves the file as it is.
+// - Studio's browser (D230) is saved here and nowhere else, for Wright too. It is no part of a charter, so a settings file
+//   re-created from one has it Off.
 // - Wright takes only its settable fields; a project's Manager keeps that project's workspace and what its runs need.
 //
 // A saved edit also becomes the member's stored charter, so a file re-created later (`ensureAgentFiles`) is the edited
@@ -20,12 +22,14 @@ import { createHash } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { z } from "zod";
-import { MAX_SETTINGS_BYTES } from "../brain/settings.js";
+import { MAX_SETTINGS_BYTES, defaultWrightSettingsJson } from "../brain/settings.js";
 import type { ContributedRouteRequest, ContributedRouteResponse } from "../features/contribution.js";
 import { settingsScopeGaps } from "../loomwright/project-crew.js";
 import { NO_REF, appendEvent } from "../loop/internal.js";
 import { isInsidePath } from "../protected-paths.js";
 import { EFFORT_LEVELS } from "../sessions/effort.js";
+import { browserGains, browserSettingsSchema } from "../browser/settings.js";
+import type { BrowserSettings } from "../browser/settings.js";
 import type { Store } from "../store/store.js";
 import { CHARTER_LIMIT_KEYS, CREW_MEMORY_FILES, agentFilePaths, isRenderedRoleMd, modelSchema, renderRoleMd } from "./charter-files.js";
 import type { AgentAuditKind, Charter } from "./charter-files.js";
@@ -51,7 +55,7 @@ const editBodySchema = () =>
   z
     .object({
       version: z.string().max(64),
-      changes: changesSchema.extend({ persona: z.string().optional(), duties: z.array(z.string()).optional(), boundaries: z.array(z.string()).optional() }).strict(),
+      changes: changesSchema.extend({ persona: z.string().optional(), duties: z.array(z.string()).optional(), boundaries: z.array(z.string()).optional(), browser: browserSettingsSchema.optional() }).strict(),
       confirm: z.string().max(64).optional(),
     })
     .strict();
@@ -63,12 +67,13 @@ const wrightChangesSchema = z
     model: modelSchema.optional(),
     effort: z.enum(EFFORT_LEVELS).nullable().optional(),
     limits: z.object({ tokens_per_day: limitValue, sessions_at_once: limitValue, delegation_depth: limitValue }).strict().optional(),
+    browser: browserSettingsSchema.optional(),
   })
   .strict();
 
 /** One thing a change lets the member do that it can't today. */
 export interface AccessGain {
-  readonly field: "permission_mode" | "tools" | "bash" | "never" | "workspaces";
+  readonly field: "permission_mode" | "tools" | "bash" | "never" | "workspaces" | "browser";
   readonly text: string;
 }
 
@@ -126,6 +131,7 @@ export function gainsOf(old: Body, next: Body): AccessGain[] {
   if (never.length > 0) gains.push({ field: "never", text: `May now do what it never could: ${never.join(", ")}` });
   const folders = added(strings(next.workspaces), strings(old.workspaces));
   if (folders.length > 0) gains.push({ field: "workspaces", text: `Can work in ${folders.join(", ")}` });
+  for (const text of browserGains(old.browser as BrowserSettings | undefined, next.browser as BrowserSettings | undefined)) gains.push({ field: "browser", text });
   return gains;
 }
 
@@ -207,7 +213,7 @@ export async function editForm(req: ContributedRouteRequest): Promise<Contribute
   const policy = isBody(s.tool_policy) ? s.tool_policy : {};
   const limits = isBody(s.limits) ? s.limits : {};
   const id = row?.id ?? WRIGHT_ID;
-  const settable = { model: s.model ?? null, effort: s.effort ?? null, limits: Object.fromEntries(CHARTER_LIMIT_KEYS.map((k) => [k, limits[k] ?? null])) };
+  const settable = { model: s.model ?? null, effort: s.effort ?? null, limits: Object.fromEntries(CHARTER_LIMIT_KEYS.map((k) => [k, limits[k] ?? null])), browser: s.browser ?? null };
   return {
     status: 200,
     body: {
@@ -275,7 +281,7 @@ export async function saveEdit(req: ContributedRouteRequest, onTokenLimit: (stor
     return { status: 200, body: { id, fields, changed: fields.length > 0 } };
   };
   try {
-    if (lead) return saveWright(store, o, changes, at, done);
+    if (lead) return saveWright(store, o, changes, confirm, at, done);
     return saveMember(store, o as Opened & { row: AgentRow }, changes, confirm, at, done);
   } catch (err) {
     if (err instanceof ConcurrentEditError) return changedRefusal(name);
@@ -285,11 +291,18 @@ export async function saveEdit(req: ContributedRouteRequest, onTokenLimit: (stor
 
 type Done = (fields: readonly string[]) => ContributedRouteResponse;
 
-function saveWright(store: Store, o: Opened, raw: EditChanges, at: string, done: Done): ContributedRouteResponse {
+/** The second question about `gains`, unless `confirm` is the yes to exactly this change (`token`). */
+function unconfirmed(name: string, gains: readonly AccessGain[], token: string, confirm: string | undefined): ContributedRouteResponse | undefined {
+  if (gains.length === 0 || confirm === token) return undefined;
+  return refusal(409, "confirm_required", `this gives ${name} more than it has today; confirm it first`, { gains, confirm: token });
+}
+const confirmedOf = (gains: readonly AccessGain[]): Body => (gains.length > 0 ? { confirmed: gains.map((g) => g.text) } : {});
+
+function saveWright(store: Store, o: Opened, raw: EditChanges, confirm: string | undefined, at: string, done: Done): ContributedRouteResponse {
   const parsed = wrightChangesSchema.safeParse(raw);
   if (!parsed.success) {
     const issue = parsed.error.issues[0];
-    if (issue?.code === "unrecognized_keys") return refusal(409, "reserved", `only Wright's model, effort and limits change here; edit ${issue.keys.join(", ")} in ${o.file}`, { field: issue.keys[0] ?? "" });
+    if (issue?.code === "unrecognized_keys") return refusal(409, "reserved", `only Wright's model, effort, limits and browser change here; edit ${issue.keys.join(", ")} in ${o.file}`, { field: issue.keys[0] ?? "" });
     const field = (issue?.path ?? []).join(".");
     return refusal(400, "invalid_input", `${field}: ${issue?.message ?? "invalid"}`, { field });
   }
@@ -297,10 +310,8 @@ function saveWright(store: Store, o: Opened, raw: EditChanges, at: string, done:
   let { bytes, settings } = o;
   if ((settings.model ?? null) === null && changes.model === undefined) return refusal(409, "model_unset", "pick a model for Wright first", { field: "model" });
   if (bytes === null) {
-    // A fresh data dir: the settings reader writes Wright's default file, and the change goes on top.
-    readAgentSettings(store.dataDir, WRIGHT_ID);
-    bytes = bytesOf(o.file);
-    settings = JSON.parse((bytes ?? Buffer.from("{}")).toString("utf8")) as Body;
+    // A fresh data dir: the change goes on top of Wright's default file, which is written once nothing is left to ask.
+    settings = JSON.parse(defaultWrightSettingsJson()) as Body;
   }
   const next = structuredClone(settings);
   const fields: string[] = [];
@@ -320,16 +331,28 @@ function saveWright(store: Store, o: Opened, raw: EditChanges, at: string, done:
     next.limits = limits;
     fields.push(`limits.${key}`);
   }
+  if (changes.browser !== undefined && JSON.stringify(changes.browser) !== JSON.stringify(settings.browser)) {
+    next.browser = changes.browser;
+    fields.push("browser");
+  }
   if (fields.length === 0) return done(fields);
-  replaceTogether(store, [{ file: o.file, was: bytes }], [{ file: o.file, was: bytes, text: `${JSON.stringify(next, null, 2)}\n` }], () => {
-    appendEvent(store, "agent_updated" satisfies AgentAuditKind, NO_REF, { id: WRIGHT_ID, fields, by: "owner" }, at);
+  const text = `${JSON.stringify(next, null, 2)}\n`;
+  const gains = gainsOf(settings, next);
+  const question = unconfirmed("Wright", gains, hashOf(o.version, text, JSON.stringify(gains)), confirm);
+  if (question !== undefined) return question;
+  if (bytes === null) {
+    readAgentSettings(store.dataDir, WRIGHT_ID);
+    bytes = bytesOf(o.file);
+  }
+  replaceTogether(store, [{ file: o.file, was: bytes }], [{ file: o.file, was: bytes, text }], () => {
+    appendEvent(store, "agent_updated" satisfies AgentAuditKind, NO_REF, { id: WRIGHT_ID, fields, by: "owner", ...confirmedOf(gains) }, at);
   });
   return done(fields);
 }
 
 function saveMember(store: Store, o: Opened & { row: AgentRow }, raw: EditChanges, confirm: string | undefined, at: string, done: Done): ContributedRouteResponse {
   const { row, charter } = o;
-  const { persona, duties, boundaries, ...settingsChanges } = raw;
+  const { persona, duties, boundaries, browser, ...settingsChanges } = raw;
   const prose = {
     persona: persona ?? charter.persona,
     duties: duties === undefined ? charter.duties : mergeDuties(Array.isArray(charter.duties) ? charter.duties : [], duties),
@@ -340,7 +363,7 @@ function saveMember(store: Store, o: Opened & { row: AgentRow }, raw: EditChange
     return refusal(409, "role_edited", `${row.display_name}'s role.md is not the text Studio wrote, so ${proseFields.join(", ")} can only change in that file; it was left as it is`, { field: proseFields[0], file: o.roleFile });
   }
   const bytes = o.bytes as Buffer;
-  const merged = mergeUpdate(store, row, o.file, bytes, settingsChanges, prose);
+  const merged = mergeUpdate(store, row, o.file, bytes, settingsChanges, { ...prose, browser });
   if ("refused" in merged) {
     const field = /not be a valid charter: ([\w.]+):/.exec(merged.message)?.[1];
     return refusal(400, "invalid_input", merged.message, field === undefined ? {} : { field });
@@ -354,9 +377,8 @@ function saveMember(store: Store, o: Opened & { row: AgentRow }, raw: EditChange
   const gains = gainsOf(o.settings, next);
   // Bound to this state and this result: a yes to one change is never a yes to another.
   const token = hashOf(o.version, merged.text, JSON.stringify([merged.displayName, merged.avatar, prose, gains]));
-  if (gains.length > 0 && confirm !== token) {
-    return refusal(409, "confirm_required", `this gives ${row.display_name} more than it has today; confirm it first`, { gains, confirm: token });
-  }
+  const question = unconfirmed(row.display_name, gains, token, confirm);
+  if (question !== undefined) return question;
 
   // The connectors a create proposed stay in the stored charter; the grant itself is the settings file's, which an edit never touches.
   const stored = { ...merged.charter, ...(charter.connectors === undefined ? {} : { connectors: charter.connectors }) } as Charter;
@@ -374,7 +396,7 @@ function saveMember(store: Store, o: Opened & { row: AgentRow }, raw: EditChange
     store
       .prepare("UPDATE agents SET display_name = ?, avatar_shape = ?, avatar_hue = ?, charter_json = ?, updated_at = ? WHERE id = ?")
       .run(merged.displayName, merged.avatar.shape, merged.avatar.hue, JSON.stringify(stored), at, row.id);
-    appendEvent(store, "agent_updated" satisfies AgentAuditKind, NO_REF, { id: row.id, fields, by: "owner", ...(gains.length > 0 ? { confirmed: gains.map((g) => g.text) } : {}) }, at);
+    appendEvent(store, "agent_updated" satisfies AgentAuditKind, NO_REF, { id: row.id, fields, by: "owner", ...confirmedOf(gains) }, at);
   });
   return done(fields);
 }

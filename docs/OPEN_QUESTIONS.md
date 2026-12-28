@@ -508,12 +508,14 @@ The sign-in and the email tools (D214) are tested only against the fake server. 
 - [ ] Search, reading a conversation, reading one email and saving a draft answer in the shapes Google's pages show (`kernel/src/integrations/email/gmail.ts` reads them).
 - [ ] Changing a draft works, and is refused after a file is attached to it in Gmail. That rests on `get_draft` refusing the `RAW` form of such a draft.
 - [ ] The largest read (48,000 bytes) reaches the agent whole, not as a file.
+- [ ] With two mailboxes, Wright asks which one a new email goes from when the owner didn't say, and keeps a reply where the email came in. Studio refuses a call that names none, but can't see a wrong pick. To check in real chats before the last part of D226 lands.
 
 **Sending (D220)**, settled by the second check in the same steps:
 
 - [ ] Google's page adds `gmail.compose` (D251) for the owner's own key, and the connection keeps reading and drafting.
 - [ ] An email to yourself is sent on one yes, and is in Sent once.
-- [ ] An email to someone else brings Gmail's own question, in the shape its guide shows; the owner's answer sends it. The guide was read on 2026-12-26; no real answer has been seen.
+- [ ] An email to someone else brings Gmail's own question, in the shape its guide shows; the owner's answer sends it. The guide was read on 2026-12-26. Seen for real on 2026-12-28: the title is "Allow (the owner's key) to use send_message for this recipient?", the message holds the address, the subject and the whole text, and the address has a full-width at sign and a hidden sign in it.
+- [ ] Google offers "Always allow for this recipient" to the owner's personal account (D257). The next real send answers it: the kernel's log says "offered: yes" or "no". If yes, after a press the next email to that address goes out on Studio's card alone, and Google's Workspace Studio settings list it and can remove it.
 - [ ] After a send the draft is gone, so asking to send it again is refused. Google's tool pages don't say so.
 - **2026-12-28:** the first real send ended as unknown, because Studio's call lacked two headers and Google turned it down ([finding 12](design/evidence/email-connections/README.md#findings-a-builder-needs)). Fixed; the send itself is still unproven.
 - **2026-12-28:** the next real send reached Gmail's tool, which reported an error. Its words weren't kept; they are from now on (D250). The likely cause is the permission `gmail.send`, not proven ([finding 13](design/evidence/email-connections/README.md#findings-a-builder-needs)).
@@ -605,7 +607,7 @@ Checked with stand-ins for the microphone, the voice, the Keychain and Gmail. To
 - [x] **A refused download: the build has its own test (2026-12-27).** `app/e2e/studio-browser.spec.ts`, "gives a page no permission, window, download, …", covers a download by a page's own click and one opened by its address. The careful probe refused 12 of 12. Why three earlier probe runs recorded no refusal was never found.
 - [ ] Whether the CLI scans the results of Studio's own tools for planted instructions. Assume it doesn't.
 - [x] **Claude keeps no file of a browsing session (2026-12-28).** It doesn't need deleting: with the SDK's `persistSession: false`, Agent SDK 0.3.284 wrote no transcript, and nothing in its config folder held the prompt or the answer. The same run with it on wrote one that held both. Run against a stand-in API on this Mac with a made-up key.
-- [ ] The starting limits and the model of a browsing session: the owner's choice, in the form of a later step. The kernel starts none without them.
+- [x] **The limits and the model of a browsing session (2026-12-28):** the owner sets them for each agent in the Edit form, which only suggests values ([D255](decisions/D255.md)). Whether the suggested limits fit a real task is for the owner's trial.
 - [ ] Telling a press from a page's own background traffic on a signed-in site. It must be answered before any signed-in site.
 - [ ] A task across a real sleep, a locked screen and an app update.
 - [ ] Whether to obey `Content-Signal: ai-input=no` in a `robots.txt`. It isn't part of the standard, and [the site rules](architecture/browser.md#site-rules) don't read it.
@@ -625,10 +627,11 @@ Checked with stand-ins for the microphone, the voice, the Keychain and Gmail. To
 - **Checked 2026-12-28:** Apple's pages that could be read say nothing of options macOS adds when it opens an app; four newer ones came back empty. Chromium's own code says macOS "sometimes" adds `-psn_…`. On this Mac (26.6.2) none of the 19 apps still running from the first five minutes after a login had an option, except Apple's own AirPlay helper. Three of them were not Apple's.
 - [ ] **Owner, once after installing: open Studio at login, and restart with "Reopen windows when logging back in" ticked.** Studio should open both times. If it says "Studio didn't start", the box names the option, and that name is what has to be allowed.
 
-### D247: the wallet's locked files (NEEDS VERIFICATION with a real finger)
+### D247, D252: the wallet's locked files and the signed-in sites (NEEDS VERIFICATION of the real screen lock and sleep)
 
 - **Checked 2026-12-28** on macOS 26.6.2: the chip locks a file without asking and refuses to open it without a finger.
-- [ ] **Owner, once, from `app/`:** `node scripts/build-wallet.mjs && node scripts/wallet-check.mjs`. It uses a made-up login. To see: one touch opens two files, the question names the site and offers no password, Cancel opens nothing, and a question goes away when Studio locks.
+- [x] **The owner's finger, 2026-12-28,** with `app/scripts/wallet-check.mjs` and a made-up login: one touch opened two files, Cancel opened nothing, and the question left the screen by itself when the helper was ended, as Studio's lock does.
+- [ ] The real screen lock and real sleep: the tests only send Studio the same signals. Check with step 5, once there is a page to look at.
 - **Not tried:** what happens after a finger is added or removed, with the lid closed, or after several wrong fingers. Apple's documentation says the first makes the files useless for good.
 
 ### D238: Studio on Windows (NEEDS VERIFICATION as it is built)

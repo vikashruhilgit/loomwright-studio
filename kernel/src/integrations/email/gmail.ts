@@ -78,13 +78,16 @@ export interface EmailDraft {
   readonly url?: string;
 }
 
-/** The service's own question before it sends, with the two answers Studio offers; `state` goes back with the answer. */
+/** The service's own question before it sends, with the answers Studio offers; `state` goes back with the answer. */
 export interface EmailSendQuestion {
   readonly title: string;
   readonly message: string;
   readonly allow: string;
   readonly deny: string;
-  readonly state: { readonly key: string; readonly field: string; readonly value: string; readonly state: string };
+  /** Its words for allowing these recipients for good (D257). Absent when it didn't offer that. */
+  readonly always?: string;
+  /** `always`: it offered that answer. */
+  readonly state: { readonly key: string; readonly field: string; readonly value: string; readonly state: string; readonly always?: true };
 }
 
 /**
@@ -135,17 +138,23 @@ export class EmailServiceError extends Error {
   }
 }
 
+/** What a search found. */
+export interface EmailSearch {
+  readonly conversations: readonly EmailConversation[];
+  readonly more: boolean;
+}
+
 /** A mail service, in the kernel's words. Every call throws only `EmailServiceError`. */
 export interface EmailService {
-  search(query: string, limit: number): Promise<{ readonly conversations: readonly EmailConversation[]; readonly more: boolean }>;
+  search(query: string, limit: number): Promise<EmailSearch>;
   readConversation(threadId: string): Promise<EmailConversation>;
   readMessage(messageId: string): Promise<EmailMessage>;
   createDraft(fields: EmailDraftFields, replyTo: string | undefined): Promise<SavedDraft>;
   changeDraft(draftId: string, fields: EmailDraftFields): Promise<SavedDraft>;
   /** The draft as it is now; `not_plain` when it holds more than text, or is gone. */
   readDraft(draftId: string): Promise<EmailDraft>;
-  /** Send the draft as it is now, once. With `answer`, carrying the owner's yes to the service's question. Never throws. */
-  sendDraft(draftId: string, answer?: EmailSendQuestion["state"]): Promise<EmailSendResult>;
+  /** Send the draft as it is now, once. With `answer`, carrying the owner's yes to the service's question, and with `always` their lasting one. Never throws. */
+  sendDraft(draftId: string, answer?: EmailSendQuestion["state"], always?: boolean): Promise<EmailSendResult>;
 }
 
 type Obj = Record<string, unknown>;
@@ -186,9 +195,13 @@ function savedOf(raw: Obj): SavedDraft {
   return { draft_id: id, ...pageOf(raw) };
 }
 
-/** The only answers of Google's that Studio offers. Its "always" ones are left out: every send is asked about (D212). */
+/**
+ * The only answers of Google's that Studio offers. `ALWAYS` is for the email's own recipients (D257); Google's wider ones, such
+ * as for the whole tool, are left out. Whatever Google remembers, Studio's own card asks about every send (D212).
+ */
 const ALLOW = "ALLOW_ONCE";
 const DENY = "DENY_ONCE";
+const ALWAYS = "ALLOW_AUDIENCE_ALWAYS";
 
 /** Only the fields that were given: an absent one is never sent. */
 const given = (fields: EmailDraftFields): Obj => Object.fromEntries(Object.entries(fields).filter(([, v]) => v !== undefined));
@@ -244,7 +257,8 @@ export function gmailService(serverUrl: string, accessToken: string, http?: McpH
       if (body === "" && html !== "") body = text((await call("get_draft", { draftId, messageFormat: "PLAIN_TEXT" }, "not_plain"))["plaintextBody"]);
       return { from: text(raw["sender"]), to: texts(raw["toRecipients"]), cc: texts(raw["ccRecipients"]), bcc: texts(raw["bccRecipients"]), subject: text(raw["subject"]), body, html, ...pageOf(raw) };
     },
-    async sendDraft(draftId, answer) {
+    async sendDraft(draftId, given, always = false) {
+      const answer = given === undefined ? undefined : { key: given.key, field: given.field, value: always && given.always === true ? ALWAYS : ALLOW, state: given.state };
       let result: McpAskingResult;
       try {
         result = await callMcpToolAsking(serverUrl, accessToken, "send_message", { draftId }, answer satisfies McpQuestionAnswer | undefined, http);
@@ -259,10 +273,10 @@ export function gmailService(serverUrl: string, accessToken: string, http?: McpH
       if (result.kind === "refused") return { kind: "refused", reason: { case: "turned_down", ...result.facts }, ...said };
       if (result.kind === "asks") {
         const { key, field, state, title, message, options } = result.question;
-        const [allow, deny] = [ALLOW, DENY].map((value) => options.find((o) => o.value === value)?.label);
+        const [allow, deny, always] = [ALLOW, DENY, ALWAYS].map((value) => options.find((o) => o.value === value)?.label);
         // A question without these two answers is not one the owner's yes or no fits.
         if (allow === undefined || deny === undefined) return { kind: "refused", reason: { case: "question_unknown" } };
-        return { kind: "asks", question: { title, message, allow, deny, state: { key, field, value: ALLOW, state } } };
+        return { kind: "asks", question: { title, message, allow, deny, ...(always === undefined ? {} : { always }), state: { key, field, value: ALLOW, state, ...(always === undefined ? {} : { always: true }) } } };
       }
       if (!result.is_error) {
         const sent = asObj(result.data);

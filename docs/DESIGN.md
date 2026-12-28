@@ -29,6 +29,7 @@ Phase 0 is done: the owner approved the design system and the GUI v1 mockups on 
 | Tasks in Studio's own browser (D230): a task that works in the background or in the window, switching while it works, the sign and Stop, the card for a press, browser access for a crew member, a repeating duty, a site that forbids it, stopped and failed states, and the record, light and dark, wide and narrow, clickable. **Approved 2026-12-27 by the owner ([D230](decisions/D230.md)); not built yet.** The Studio's Chrome screens on the same page are not approved for building | https://claude.ai/artifact/GcuRLdKbfetYYgEbAXkMu4 (private) | Source: [`docs/design/mockups/browser-tasks.html`](design/mockups/browser-tasks.html) |
 | Loading system (D192): three directions drawn from the logo's ribbon in real screens, compared on cost, light and dark. **Decided 2026-12-24 by the owner:** Travelling twist for small loaders and skeletons, Running light for the large one | https://claude.ai/artifact/B9NrnM62H7kkajySmVvbq3 (private) | Built: [`Loader`](design/design-system/components/Loader/README.md), `app/src/components/Loader/` |
 | Edit a crew member (D198): the Team page's Edit form, with its list of changes, the second yes before more access, changed elsewhere, a hand-edited `role.md`, and what stays fixed for Wright and a project's Manager, light and dark. **Approved 2026-12-24 by the owner** | https://claude.ai/artifact/WWBqVcUVR5XxizxqiMeToD (private); [`docs/design/mockups/crew-edit.html`](design/mockups/crew-edit.html) | Built: `app/src/screens/team/EditCrewMember.tsx`; [screenshots](design/evidence/crew-edit/README.md). One difference: the app can't open a file, so "Open role.md" is the file's path and "Open Memory" |
+| Browser access and model (D255): the part of the Edit form that turns Studio's browser on, with the sites, the model that reads web pages and the limits for one task, light and dark. **Approved 2026-12-28 by the owner** | https://claude.ai/artifact/YHjpC4M2yFjEg75rdzoxuG (private); [`docs/design/mockups/browser-access.html`](design/mockups/browser-access.html) | Built: `app/src/screens/team/BrowserFields.tsx`. One difference: the second yes is the form's own dialog, as for any change that gives more |
 
 The artefact links are private to the owner; the repo copies are the reviewable record. When the design system changes, update the artefact first, then re-copy here in the same commit.
 
@@ -465,6 +466,12 @@ The owner couldn't copy text in most of the app (System health's "Heaviest proce
 - **Runs** draws a run's items left in the same rows, without controls, and ready items as one line per folder with "Choose items".
 - **Below 40rem of box width** a row's facts go under its text.
 - Before and after, light and dark: [evidence](evidence/requirements-runs-shared/README.md) (fixture kernel).
+
+**The start of the bottom bar (D258, 2026-12-28).** The sidebar's fold button, Wright, a divider, then the icons as before; the sidebar's foot is empty. No new token.
+
+- **Wright's icon** is the owner's pick in the bar's 24px line style, 20px in a 22px button: grey at rest like the others, `accent` on `accent-soft` during a talk. It has no motion.
+- **The words** of both open to the right on hover and on keyboard focus, so the window's edge never cuts them.
+- Before and after, light and dark: [evidence](design/evidence/wright-bottom-bar/README.md) (fixture kernel).
 
 **The Mac's sleep and battery during a run (D222, 2026-12-26).** Approved as [`docs/design/mockups/mac-sleep.html`](design/mockups/mac-sleep.html); no new token.
 

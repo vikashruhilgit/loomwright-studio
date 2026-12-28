@@ -10,13 +10,15 @@
 //   service   the mail service's own question, which it puts before a send and
 //             which must be shown to the person (Google's elicitation guide). Yes:
 //             the draft is compared once more and the owner's answer carried back.
+//             When Gmail offers it, the owner may press its "always" for these recipients (D257):
+//             Gmail then stops asking about them. Studio keeps no list, and still files a `send` card every time.
 //   unknown   nobody knows how the send ended (`unknown_why`). Yes: it was sent. No: ask again.
 //
 // A draft that changed is not sent: a new card shows it as it is now. A send
 // whose end is unknown (a lost connection, a kernel restart in the middle) is
 // never tried again by itself. State lives in the append-only `events` log:
 //
-//   email_send_started  {approval_id}                     just before the service is called
+//   email_send_started  {approval_id, gmail_always?}      just before the service is called; with the owner's "always"
 //   email_send_settled  {approval_id, outcome, text, …}   how the card ended, in kernel words; for a send
 //                                                         that wasn't confirmed, `reason` says which case
 //
@@ -26,6 +28,10 @@
 // service wants back with its answer, is its own opaque token. The email itself
 // is kept on the card (the approval's payload), the owner's record of what they
 // approved. Imports as `./tools.ts` does.
+//
+// A card is for one connection (D226): it keeps the connection's kind and slot
+// and its address, and both must still match, checked again right before the
+// service is called. No other connected Gmail ever stands in for it.
 import { EMAIL_SEND_CARD_SOURCE, EMAIL_SEND_SETTLED, requestApproval } from "../../approvals/store.js";
 import type { EmailSendOutcome } from "../../approvals/store.js";
 import { host } from "../../host/current.js";
@@ -37,8 +43,8 @@ import { enqueueEvent } from "../../loop/queue.js";
 import { sinceWrite } from "../../store/since-write.js";
 import type { Store } from "../../store/store.js";
 import type { McpHttpOptions } from "../mcp/client.js";
-import { mcpRow, sendPermissionNeed } from "../mcp/rows.js";
-import type { SendPermissionNeed } from "../mcp/rows.js";
+import { emailCardAccount, mcpRow, mcpRows, sendPermissionNeed } from "../mcp/rows.js";
+import type { McpAccount, NoAccount, SendPermissionNeed } from "../mcp/rows.js";
 import { signInOf } from "../mcp/tools.js";
 import type { IntegrationsPart } from "../types.js";
 import { EmailServiceError, gmailService } from "./gmail.js";
@@ -120,12 +126,14 @@ export interface EmailCard {
   readonly source: typeof EMAIL_SEND_CARD_SOURCE;
   readonly stage: "send" | "service" | "unknown";
   readonly mailbox: string;
+  /** The connection it was made for. Absent on a card from before there could be several. */
+  readonly account?: McpAccount;
   readonly draft_id: string;
   readonly asked_session: number;
   readonly email: EmailDraft;
   readonly note?: EmailCardNote;
   /** Stage `service`: its question and its own words for the two answers. */
-  readonly question?: Pick<EmailSendQuestion, "title" | "message" | "allow" | "deny">;
+  readonly question?: Pick<EmailSendQuestion, "title" | "message" | "allow" | "deny" | "always">;
   /** Stage `unknown`; absent on a card filed before it was recorded. */
   readonly unknown_why?: EmailUnknownWhy;
   /** Note `not_reached`: why, in the kernel's words. */
@@ -164,6 +172,13 @@ function openCards(store: Store): readonly CardRow[] {
 
 const cardOf = (row: CardRow): EmailCard => JSON.parse(row.payload_json) as EmailCard;
 
+
+const NO_ACCOUNT_WORDS: Readonly<Record<NoAccount, string>> = Object.freeze({
+  gone: "Nothing was sent: that mailbox is not connected any more.",
+  moved: "Nothing was sent: that mailbox was disconnected and connected again after this card was made, so it needs a new card.",
+  unclear: "Nothing was sent: this card doesn't say which connected Gmail it is for, so it needs a new card.",
+});
+
 const same = (a: EmailDraft, b: EmailDraft): boolean => {
   const key = (d: EmailDraft): string => JSON.stringify([d.from, d.to, d.cc, d.bcc, d.subject, d.body, d.html]);
   return key(a) === key(b);
@@ -179,11 +194,14 @@ function unsendable(email: EmailDraft): string | undefined {
   return undefined;
 }
 
+/** What a newer card for the same draft replaces. A draft's id is only its own account's; the first account keeps the subject it always had. */
+const subjectOf = (card: Pick<EmailCard, "account" | "draft_id">): string => `email-draft:${card.account === undefined || card.account.slot === "" ? "" : `${card.account.slot}:`}${card.draft_id}`;
+
 /** File one card. A `send` card takes the place of an older one still waiting for the same draft. */
 function fileCard(store: Store, agent: string | null, card: Omit<EmailCard, "source">, now: Date): number {
   return requestApproval(
     store,
-    { agent, sessionId: null, action: ACTIONS[card.stage], payload: { source: EMAIL_SEND_CARD_SOURCE, ...card }, source: "tool", ...(card.stage === "send" ? { subject: `email-draft:${card.draft_id}` } : {}) },
+    { agent, sessionId: null, action: ACTIONS[card.stage], payload: { source: EMAIL_SEND_CARD_SOURCE, ...card }, source: "tool", ...(card.stage === "send" ? { subject: subjectOf(card) } : {}) },
     now,
   ).id;
 }
@@ -191,7 +209,7 @@ function fileCard(store: Store, agent: string | null, card: Omit<EmailCard, "sou
 export type EmailAsk = { readonly ok: true; readonly approval_id: number; readonly already: boolean } | { readonly ok: false; readonly why: string };
 
 /** An agent's ask to send draft `draftId`, which reads as `email` now: a card for the owner, or why there is none. */
-export function askToSend(store: Store, ask: { readonly agent: string | null; readonly session: number; readonly mailbox: string; readonly draftId: string; readonly email: EmailDraft }, now: Date): EmailAsk {
+export function askToSend(store: Store, ask: { readonly agent: string | null; readonly session: number; readonly mailbox: string; readonly account: McpAccount; readonly draftId: string; readonly email: EmailDraft }, now: Date): EmailAsk {
   const why = unsendable(ask.email);
   if (why !== undefined) return { ok: false, why };
   return store.transaction((): EmailAsk => {
@@ -199,9 +217,13 @@ export function askToSend(store: Store, ask: { readonly agent: string | null; re
     // Decided and on its way, or at a later question: a second card could send it twice.
     const busy = open.find((r) => r.decided_by !== "kernel" && (r.status !== "pending" || cardOf(r).stage !== "send"));
     if (busy !== undefined) return { ok: true, approval_id: busy.id, already: true };
-    const asked = open.find((r) => r.status === "pending" && same(cardOf(r).email, ask.email));
+    const isOwn = (card: EmailCard): boolean => {
+      const own = emailCardAccount(store, card);
+      return typeof own !== "string" && own.slot === ask.account.slot;
+    };
+    const asked = open.find((r) => r.status === "pending" && isOwn(cardOf(r)) && same(cardOf(r).email, ask.email));
     if (asked !== undefined) return { ok: true, approval_id: asked.id, already: true };
-    return { ok: true, approval_id: fileCard(store, ask.agent, { stage: "send", mailbox: ask.mailbox, draft_id: ask.draftId, asked_session: ask.session, email: ask.email }, now), already: false };
+    return { ok: true, approval_id: fileCard(store, ask.agent, { stage: "send", mailbox: ask.mailbox, account: ask.account, draft_id: ask.draftId, asked_session: ask.session, email: ask.email }, now), already: false };
   });
 }
 
@@ -214,19 +236,36 @@ const TELL: Readonly<Partial<Record<EmailSendOutcome, string>>> = Object.freeze(
   withdrawn: "it was not sent: the mailbox was disconnected.",
 });
 
+/** The same for a card withdrawn because it names no account and several are connected. */
+const UNCLEAR_TELL = "it was not sent: its card didn't say which of the owner's mailboxes it was for. Ask again with kernel_email_send if it is still wanted.";
+
+/** What became of the owner's "always" for Gmail (D257), when they pressed it on this card. */
+type AlwaysEnd = "taken" | "unsure" | "not_given";
+const ALWAYS_WORDS: Readonly<Record<AlwaysEnd, string>> = Object.freeze({
+  taken: "It also took your lasting yes for its recipients.",
+  unsure: "Studio can't tell whether Gmail saved your lasting yes for its recipients.",
+  not_given: "Gmail didn't get your lasting yes, so it will ask again.",
+});
+function alwaysEnd(store: Store, id: number, outcome: EmailSendOutcome): AlwaysEnd | undefined {
+  if (eventOf(store, "approval_decided", "id", id)?.["gmail_always"] !== true) return undefined;
+  if (eventOf(store, EMAIL_SEND_STARTED, "approval_id", id)?.["gmail_always"] !== true) return "not_given";
+  return outcome === "sent" ? "taken" : "unsure";
+}
+
 /** Settle a card, and with it file the next one or tell the agent. One transaction. */
-function settle(store: Store, row: CardRow, outcome: EmailSendOutcome, text: string, now: Date, more: { readonly next?: Omit<EmailCard, "source">; readonly url?: string | undefined; readonly service_state?: unknown; readonly reason?: EmailSendReason | undefined; readonly said?: string | undefined } = {}): void {
+function settle(store: Store, row: CardRow, outcome: EmailSendOutcome, text: string, now: Date, more: { readonly next?: Omit<EmailCard, "source">; readonly url?: string | undefined; readonly service_state?: unknown; readonly reason?: EmailSendReason | undefined; readonly said?: string | undefined; readonly unclear?: boolean; readonly always_offered?: boolean } = {}): void {
   store.transaction(() => {
     if (more.said !== undefined) store.prepare("UPDATE approvals SET payload_json = json_set(payload_json, '$.gmail_said', ?) WHERE id = ?").run(more.said, row.id);
+    const always = alwaysEnd(store, row.id, outcome);
     const next = more.next === undefined ? undefined : fileCard(store, row.requesting_agent, more.next, now);
     appendEvent(
       store,
       EMAIL_SEND_SETTLED,
       NO_REF,
-      { approval_id: row.id, outcome, text, ...(next === undefined ? {} : { next }), ...(more.url === undefined ? {} : { url: more.url }), ...(more.service_state === undefined ? {} : { service_state: more.service_state }), ...(more.reason === undefined ? {} : { reason: more.reason }) },
+      { approval_id: row.id, outcome, text: always === undefined ? text : `${text} ${ALWAYS_WORDS[always]}`, ...(always === undefined ? {} : { gmail_always: always }), ...(next === undefined ? {} : { next }), ...(more.url === undefined ? {} : { url: more.url }), ...(more.service_state === undefined ? {} : { service_state: more.service_state }), ...(more.reason === undefined ? {} : { reason: more.reason }), ...(more.unclear === true ? { unclear: true } : {}), ...(more.always_offered === undefined ? {} : { always_offered: more.always_offered }) },
       now.toISOString(),
     );
-    const tell = TELL[outcome];
+    const tell = more.unclear === true ? UNCLEAR_TELL : TELL[outcome];
     if (next !== undefined || tell === undefined) return;
     const { draft_id: draft } = cardOf(row);
     enqueueEvent(store, { kind: "message", payload: { text: `approval ${row.id}, the email in draft ${draft}: ${tell}${outcome === "refused" ? ` ${text}` : ""}`, agent: row.requesting_agent, approval_id: row.id }, sourceRef: `approval:${row.id}` }, now);
@@ -246,7 +285,7 @@ export interface EmailSenderDeps {
   readonly warn?: (line: string) => void;
 }
 
-type Opened = { readonly ok: true; readonly mail: EmailService; readonly needs: SendPermissionNeed | undefined } | { readonly ok: false; readonly gone: boolean; readonly reason?: EmailSendReason };
+type Opened = { readonly ok: true; readonly mail: EmailService; readonly needs: SendPermissionNeed | undefined } | { readonly ok: false; readonly none: NoAccount } | { readonly ok: false; readonly none?: undefined; readonly reason: EmailSendReason };
 
 /**
  * Moves each email card one step on. The service is never awaited on the
@@ -270,13 +309,12 @@ export class EmailSender {
 
   /** One pass: withdraw what a Disconnect made pointless, and take each answered card one step on. */
   pass(store: Store, now: () => Date): void {
-    const connection = mcpRow(store, "gmail");
-    const mailbox = connection === undefined || connection.status === "disconnected" ? undefined : connection.account_address?.toLowerCase();
     for (const row of sinceWrite(store, "email-open-cards", () => openCards(store))) {
       if (this.#running.has(row.id)) continue;
       const card = cardOf(row);
       if (row.status === "pending") {
-        if (card.stage !== "unknown" && card.mailbox !== mailbox) this.#withdraw(store, row, now());
+        const own = card.stage === "unknown" ? undefined : emailCardAccount(store, card);
+        if (typeof own === "string") this.#withdraw(store, row, own, now());
         continue;
       }
       // A newer card for the same draft took this one's place.
@@ -297,12 +335,12 @@ export class EmailSender {
     }
   }
 
-  #withdraw(store: Store, row: CardRow, now: Date): void {
+  #withdraw(store: Store, row: CardRow, why: NoAccount, now: Date): void {
     store.transaction(() => {
       const at = now.toISOString();
       if (store.prepare("UPDATE approvals SET status = 'denied', decision = 'deny', decided_by = 'kernel', decided_at = ? WHERE id = ? AND status = 'pending'").run(at, row.id).changes !== 1) return;
-      appendEvent(store, "approval_decided", NO_REF, { id: row.id, decision: "deny", by: "kernel", action: row.action, withdrawn_question: "mailbox_disconnected" }, at);
-      settle(store, row, "withdrawn", "Nothing was sent: Gmail was disconnected.", now);
+      appendEvent(store, "approval_decided", NO_REF, { id: row.id, decision: "deny", by: "kernel", action: row.action, withdrawn_question: why === "unclear" ? "not_clear_which_mailbox" : "mailbox_disconnected" }, at);
+      settle(store, row, "withdrawn", why !== "gone" ? NO_ACCOUNT_WORDS[why] : mcpRows(store).some((r) => r.kind === "gmail" && r.status !== "disconnected") ? "Nothing was sent: that Gmail account was disconnected." : "Nothing was sent: Gmail was disconnected.", now, { unclear: why === "unclear" });
     });
   }
 
@@ -331,26 +369,29 @@ export class EmailSender {
       not_reached: `Nothing was sent. ${notReachedWords(reason)} A new card asks you again.`,
       asked_again: "You said it wasn't sent. A new card asks you again.",
     };
-    settle(store, row, note, why[note], now, { next: { stage: "send", mailbox: card.mailbox, draft_id: card.draft_id, asked_session: card.asked_session, email, note, ...cause }, reason: note === "not_reached" ? reason : undefined });
+    settle(store, row, note, why[note], now, { next: { stage: "send", mailbox: card.mailbox, ...(card.account === undefined ? {} : { account: card.account }), draft_id: card.draft_id, asked_session: card.asked_session, email, note, ...cause }, reason: note === "not_reached" ? reason : undefined });
   }
 
+  /** The way into the card's own mailbox, with that account's sign-in only. */
   #open(store: Store, card: EmailCard, now: Date): Opened {
-    const row = mcpRow(store, "gmail");
-    if (row === undefined || row.status === "disconnected" || row.account_address?.toLowerCase() !== card.mailbox) return { ok: false, gone: true };
+    const own = emailCardAccount(store, card);
+    if (typeof own === "string") return { ok: false, none: own };
     try {
-      const { url, accessToken } = signInOf(store, "gmail", () => (this.#reader ??= host().secrets), now);
-      return { ok: true, mail: gmailService(url, accessToken, this.#deps.http), needs: sendPermissionNeed(row.granted_tools) };
+      const { url, accessToken } = signInOf(store, own, () => (this.#reader ??= host().secrets), now);
+      return { ok: true, mail: gmailService(url, accessToken, this.#deps.http), needs: sendPermissionNeed(mcpRow(store, own)?.granted_tools ?? null) };
     } catch (err) {
-      return { ok: false, gone: false, reason: signInReason(err) };
+      return { ok: false, reason: signInReason(err) };
     }
   }
 
   async #step(store: Store, row: CardRow, card: EmailCard, now: () => Date): Promise<void> {
     const refused = (text: string, reason?: EmailSendReason, said?: string): void => settle(store, row, "refused", text, now(), { reason, said });
+    const closed = (o: Exclude<Opened, { ok: true }>): void => (o.none !== undefined ? refused(NO_ACCOUNT_WORDS[o.none]) : this.#again(store, row, card, card.email, "not_reached", now(), o.reason));
     const opened = this.#open(store, card, now());
-    if (!opened.ok) return opened.gone ? refused("Nothing was sent: that mailbox is not connected any more.") : this.#again(store, row, card, card.email, "not_reached", now(), opened.reason);
+    if (!opened.ok) return closed(opened);
     // The sign-in doesn't have the permission a send needs (D251): nothing is tried until the owner has signed in once more.
-    if (card.stage !== "unknown" && opened.needs !== undefined) return this.#again(store, row, card, card.email, "not_reached", now(), { case: opened.needs, step: "sign_in" });
+    const lacking = (needs: SendPermissionNeed): void => this.#again(store, row, card, card.email, "not_reached", now(), { case: needs, step: "sign_in" });
+    if (card.stage !== "unknown" && opened.needs !== undefined) return lacking(opened.needs);
 
     let current: EmailDraft;
     try {
@@ -375,17 +416,25 @@ export class EmailSender {
     const asked = card.stage === "service" ? eventOf(store, EMAIL_SEND_SETTLED, "next", row.id)?.["service_state"] : undefined;
     if (card.stage === "service" && asked === undefined) return refused("Nothing was sent: Gmail's question could not be answered.");
 
-    appendEvent(store, EMAIL_SEND_STARTED, NO_REF, { approval_id: row.id }, now().toISOString());
-    const result = await opened.mail.sendDraft(card.draft_id, asked as EmailSendQuestion["state"] | undefined);
-    if ("reason" in result) (this.#deps.warn ?? ((line) => void process.stderr.write(`${line}\n`)))(`studio: email card ${row.id}: ${result.kind}, ${JSON.stringify(result.reason)}`);
+    // The mailbox may have been disconnected, or signed out, while the draft was read. Nothing is awaited from here to the call.
+    const still = this.#open(store, card, now());
+    if (!still.ok) return closed(still);
+    if (still.needs !== undefined) return lacking(still.needs);
+    const always = card.stage === "service" && (asked as EmailSendQuestion["state"]).always === true && eventOf(store, "approval_decided", "id", row.id)?.["gmail_always"] === true;
+    appendEvent(store, EMAIL_SEND_STARTED, NO_REF, { approval_id: row.id, ...(always ? { gmail_always: true } : {}) }, now().toISOString());
+    const result = await still.mail.sendDraft(card.draft_id, asked as EmailSendQuestion["state"] | undefined, always);
+    const log = this.#deps.warn ?? ((line: string) => void process.stderr.write(`${line}\n`));
+    if ("reason" in result) log(`studio: email card ${row.id}: ${result.kind}, ${JSON.stringify(result.reason)}`);
     const said = "reason" in result ? failureWords(result.said, current, card.draft_id) : undefined;
     switch (result.kind) {
       case "sent":
         return settle(store, row, "sent", "Gmail confirmed it. It is in your Sent folder.", now(), { url: result.url });
       case "asks": {
         const { state, ...question } = result.question;
+        const always_offered = question.always !== undefined;
+        log(`studio: email card ${row.id}: Gmail asks; "always" for these recipients offered: ${always_offered ? "yes" : "no"}`);
         const { note: _note, source: _source, why: _why, reason: _reason, gmail_said: _said, ...rest } = card;
-        return settle(store, row, "service_asks", "Nothing was sent yet: Gmail wants your answer too, on a card of its own.", now(), { next: { ...rest, stage: "service", question }, service_state: state });
+        return settle(store, row, "service_asks", "Nothing was sent yet: Gmail wants your answer too, on a card of its own.", now(), { next: { ...rest, stage: "service", question }, service_state: state, always_offered });
       }
       case "refused":
       case "unauthorized":

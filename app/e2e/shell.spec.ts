@@ -342,13 +342,13 @@ test("AC3/AC4/AC6/AC7: the sidebar and title bar match the mockup, at rest and w
   await expect(page.getByRole("status", { name: "Kernel: idle" })).toBeVisible();
 });
 
-test("AC3: the sidebar runs entries, then Chat's Crew group, then the status row", async () => {
+test("AC3: the sidebar runs entries, then Chat's Crew group, and nothing under it", async () => {
   fixture = await startFixtureKernel();
   const page = await launch(fixture);
   const order = await byId(page, "sidebar").evaluate((el) => [...el.children].map((child) => child.className));
   expect(order.indexOf("nav")).toBeGreaterThan(-1);
   expect(order.indexOf("nav-group")).toBeGreaterThan(order.indexOf("nav"));
-  expect(order.indexOf("nav-item sidebar-fold")).toBeGreaterThan(order.indexOf("nav-group"));
+  expect(order.at(-1)).toBe("nav-group");
 });
 
 // ---- AC7: the evidence -------------------------------------------------------------------------------------------------------
