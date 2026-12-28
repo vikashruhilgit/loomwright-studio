@@ -356,6 +356,17 @@ describe("a setup that is not finished (D226)", () => {
 });
 
 describe("a sign-in that stops", () => {
+  it("no answer in time: says so with the actual error, and that the typed key may be saved", async () => {
+    const started = await start();
+    started.connect = () => ({ ok: false, status: 0, connection: { state: "unreachable", reason: "timeout" } });
+    await toValues();
+    click(IDS.gmailContinue);
+    const said = await screen.findByTestId(IDS.mcpRefused);
+    expect(said.textContent).toContain("The kernel took too long to answer, so Studio can't tell if that worked. Google's page never opened, so nothing is connected yet, but the key you typed may be saved.");
+    fireEvent.click(within(said).getByTestId("failure-info"));
+    expect(within(said).getByTestId("failure-details").textContent).toContain("timeout");
+  });
+
   it("a secret Google refuses goes back to step 3 with the field marked", async () => {
     const { kernel } = await start();
     await toWaiting();
