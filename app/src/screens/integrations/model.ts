@@ -111,6 +111,11 @@ export const INTEGRATIONS_TEST_IDS = {
   // D212: Gmail's row, its setup steps and what its pane adds.
   rowGmail: "integrations-row-gmail",
   gmailSetup: "integrations-gmail-setup",
+  gmailAccounts: "integrations-gmail-accounts",
+  gmailAccountRow: "integrations-gmail-account-row",
+  gmailAdd: "integrations-gmail-add",
+  gmailBack: "integrations-gmail-back",
+  gmailGone: "integrations-gmail-gone",
   gmailStep: "integrations-gmail-step",
   // D226: which account the setup is for, and a setup that was not finished.
   gmailAddress: "integrations-gmail-address",
@@ -640,8 +645,32 @@ export function mcpRowMeta(row: McpConnection | undefined, view: Pick<Integratio
   return { dot: "idle", text: "Not connected" };
 }
 
+/** The accounts of `kind` that are connected, whether or not their sign-in still works. */
+export function mcpAccountsOf(rows: readonly McpConnection[], kind: McpConnectionKind): readonly McpConnection[] {
+  return rows.filter((row) => row.kind === kind && mcpStateOf(row) !== "none");
+}
+
 /** Gmail's row while a setup waits to be finished (D226). */
 export const UNFINISHED_SETUP: RowMeta = Object.freeze({ dot: "waiting", text: "Setup not finished" });
+
+/**
+ * Gmail's one row, however many accounts it holds (D226): what needs the owner comes before who can use it. `undefined` when
+ * there is nothing to add to `mcpRowMeta`'s words: at most one account, and no setup begun beside it.
+ */
+export function gmailRowMeta(accounts: readonly McpConnection[], setup: "none" | "unfinished" | "waiting", signingIn: boolean, roster: readonly RosterEntry[] | undefined): RowMeta | undefined {
+  if (accounts.length === 0) return setup === "unfinished" ? UNFINISHED_SETUP : undefined;
+  if (accounts.length === 1 && setup === "none") return undefined;
+  const count = plural(accounts.length, "account", "accounts");
+  if (signingIn) return { dot: "working", text: `${count}, 1 waiting in your browser` };
+  const ended = accounts.filter((row) => mcpStateOf(row) === "expired").length;
+  if (ended > 0) return { dot: "danger", text: `${count}, ${ended} ${ended === 1 ? "needs" : "need"} you` };
+  if (setup !== "none") return setup === "waiting" ? { dot: "working", text: `${count}, 1 waiting in your browser` } : { dot: "waiting", text: `${count}, 1 setup not finished` };
+  const idle = accounts.filter((row) => {
+    const use = mcpUse(roster, "gmail", row);
+    return use !== undefined && !use.unsure && use.users.length === 0;
+  }).length;
+  return idle > 0 ? { dot: "waiting", text: `${count}, ${idle} with nobody ticked` } : { dot: "ok", text: count };
+}
 
 // ---- A connect's refusal ----
 
@@ -724,6 +753,8 @@ function gmailRefusalCopy(code: string, missing: readonly string[]): McpRefusalC
     }
     case "account_unknown":
       return { title: "Google didn't say which mailbox this is", text: "Studio needs to know, so nothing was connected. Try again." };
+    case "account_already_connected":
+      return { title: "That account is already connected", text: "You signed in as an account Studio already has. Nothing changed." };
     case "token_exchange_failed":
       return { title: "Google didn't finish the sign-in", text: "Nothing was connected. Try again." };
     default:
@@ -757,23 +788,28 @@ export function mcpRefusalCopy(kind: McpConnectionKind, refusal: McpRefusal, mis
 
 /**
  * The tools of `kind` the roster says `agent` holds: `[]` for none, `undefined` (unknown, never none) when its settings
- * file does not read, or the kernel sent no `connector_grants`.
+ * file does not read, or the kernel sent no `connector_grants`. With `account`, only what they hold in that one (D226).
  */
-export function mcpHeldBy(agent: RosterEntry, kind: McpConnectionKind): readonly string[] | undefined {
+export function mcpHeldBy(agent: RosterEntry, kind: McpConnectionKind, account?: McpConnection): readonly string[] | undefined {
   const grants = agent.connector_grants;
   if (grants === undefined || grants === null) return undefined;
+  if (kind === "gmail" && typeof account?.account_address === "string") {
+    if (grants.mailboxes !== undefined) return grants.mailboxes[account.account_address.toLowerCase()] ?? [];
+    // Ticks with no address are the first account's.
+    if (account.first === false) return [];
+  }
   return grants[kind] ?? [];
 }
 
-/** The agents that hold at least one tool the connection lists, Wright first. A tool the server dropped gives nobody anything. */
-export function mcpUse(roster: readonly RosterEntry[] | undefined, kind: McpConnectionKind, row: McpConnection | undefined): UseCount | undefined {
+/** The agents that hold (`heldBy`) at least one tool the connection lists, Wright first. A tool the server dropped gives nobody anything. */
+export function mcpUse(roster: readonly RosterEntry[] | undefined, kind: McpConnectionKind, row: McpConnection | undefined, heldBy: (agent: RosterEntry) => readonly string[] | undefined = (agent) => mcpHeldBy(agent, kind, row)): UseCount | undefined {
   if (roster === undefined) return undefined;
   const listed = row?.granted_tools ?? [];
   const crew = orderRoster(roster);
   return {
-    users: crew.filter((agent) => mcpHeldBy(agent, kind)?.some((tool) => listed.includes(tool)) === true),
+    users: crew.filter((agent) => heldBy(agent)?.some((tool) => listed.includes(tool)) === true),
     total: crew.length,
-    unsure: crew.some((agent) => mcpHeldBy(agent, kind) === undefined),
+    unsure: crew.some((agent) => heldBy(agent) === undefined),
   };
 }
 

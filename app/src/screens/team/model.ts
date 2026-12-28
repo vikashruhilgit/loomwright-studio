@@ -18,6 +18,7 @@ import type {
   Approval,
   BrainMessage,
   ConnectorsResponse,
+  McpConnection,
   McpConnectionKind,
   RosterEntry,
   SessionSummary,
@@ -282,12 +283,19 @@ export const MCP_KIND_LABELS: Readonly<Record<McpConnectionKind, string>> = { ji
  * the kernel does not write. Pure; `content` is untrusted file text. The one reader
  * both the Team inspector and the Integrations tools table use.
  */
-export function mcpToolsHeld(content: unknown, kind: McpConnectionKind): readonly string[] | undefined {
+export function mcpToolsHeld(content: unknown, kind: McpConnectionKind, account?: Pick<McpConnection, "account_address" | "first">): readonly string[] | undefined {
   if (!isRecord(content)) return undefined;
   const grant = content.connectors;
   if (grant === undefined || grant === null || Array.isArray(grant)) return [];
   if (!isRecord(grant)) return undefined;
-  const tools = grant[kind];
+  let tools = grant[kind];
+  if (kind === "gmail" && typeof account?.account_address === "string") {
+    // D226: ticks for each mailbox, by its address; a plain list is the first account's.
+    if (isRecord(tools)) {
+      const address = account.account_address.toLowerCase();
+      tools = Object.hasOwn(tools, address) ? tools[address] : undefined;
+    } else if (account.first === false) return [];
+  }
   if (tools === undefined) return [];
   if (!Array.isArray(tools)) return undefined;
   return tools.filter((tool): tool is string => typeof tool === "string");

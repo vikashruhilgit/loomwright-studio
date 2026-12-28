@@ -829,6 +829,8 @@ export interface Approval {
    * (`permission_changed`), or the first "Send email" tick (`permission_needed`). Absent when a yes can send.
    */
   readonly email_needs?: "permission_needed" | "permission_changed";
+  /** D226: on a pending email card, the row of the connection it is for (`McpConnection.id`). Absent when that account isn't connected any more. */
+  readonly email_account?: number;
   /** 28o: an answered owner question's answers, question text to the chosen option(s). Untrusted text: render escaped. */
   readonly answers?: Readonly<Record<string, string>>;
   /** 28o: the owner's notes on those answers, by question text. */
@@ -1834,6 +1836,16 @@ export interface ConnectorsResponse {
    * alone, still typecheck; the kernel always sends it (`[]` when none).
    */
   readonly mcp_connections?: readonly McpConnection[];
+  /** D226: the accounts the owner disconnected, so an old link can say which one is gone. Absent from an older kernel. */
+  readonly mcp_former?: readonly McpFormerAccount[];
+}
+
+/** An account that was connected and isn't any more. Its number is never given to another account. */
+export interface McpFormerAccount {
+  readonly id: number;
+  readonly kind: McpConnectionKind;
+  /** Untrusted text. */
+  readonly account_address: string;
 }
 
 /**
@@ -2605,6 +2617,8 @@ export type McpConnectionKind = Exclude<ConnectorKind, "github">;
  * untrusted text from the server.
  */
 export interface McpConnection {
+  /** The row's number (D226): how a link or a request names one of several accounts. Absent from an older kernel. */
+  readonly id?: number;
   readonly kind: McpConnectionKind;
   readonly server_url: string | null;
   readonly status: ConnectorStatus;
@@ -2621,6 +2635,8 @@ export interface McpConnection {
   readonly token_expiry: IsoTime | null;
   /** D212: the account the sign-in is for, when the service names one (the mailbox, for Gmail); untrusted text. Absent from an older kernel. */
   readonly account_address?: string | null;
+  /** D226: the service's first account, which an agent's plain ticks (no address with them) are for. Absent from an older kernel, which has only that one. */
+  readonly first?: boolean;
   /** D220: what the service has not been asked to allow yet (Gmail: `send`), in the words of its tick. A connect naming the id asks for it too. Absent from an older kernel. */
   readonly can_ask?: readonly McpAskable[];
 }
@@ -2652,13 +2668,24 @@ export interface McpOwnerClient {
 }
 
 /**
+ * Which account a request is about (D226): `connection` is a row's number, `another` one more beside those connected (or
+ * the one being set up). Neither: the only account there is, or the first.
+ */
+export interface McpTarget {
+  readonly connection?: number;
+  readonly another?: true;
+}
+
+/**
  * A connect's body: the owner's client when it was just typed, the account they say it is for (D226: kept with the client, and
  * a first sign-in as another one is `account_not_expected`), and the ids of further permissions to ask for (D220, `McpConnection.can_ask`).
  */
-export type McpConnectBody = Partial<McpOwnerClient> & { readonly account_address?: string; readonly permissions?: readonly string[] };
+export type McpConnectBody = Partial<McpOwnerClient> & McpTarget & { readonly account_address?: string; readonly permissions?: readonly string[] };
 
 /** A setup the owner has not finished (D226): the kernel keeps their client, and no sign-in was made with it. */
 export interface McpSetup {
+  /** The row it is for; `null` for a service's first account. Absent from an older kernel. */
+  readonly connection?: number | null;
   /** The account the owner typed; `null` for a client kept before Studio asked. Untrusted text. */
   readonly account_address: string | null;
   /** The other account the last sign-in was made with, until the kernel restarts; `null` when there was none. Untrusted text. */
@@ -2901,7 +2928,7 @@ export interface ContractRouteMap {
   "GET /connectors/github/app/upgrade": Route<NoQuery, undefined, GitHubAppUpgradeResponse>;
   "POST /connectors/mcp/:kind/connect": Route<NoQuery, McpConnectBody | undefined, McpConnectResponse>;
   "POST /connectors/mcp/:kind/connect/cancel": Route<NoQuery, undefined, GitHubAppSetupCancelResponse>;
-  "POST /connectors/mcp/:kind/disconnect": Route<NoQuery, undefined, ConnectorChangeResponse>;
+  "POST /connectors/mcp/:kind/disconnect": Route<NoQuery, { readonly connection: number } | undefined, ConnectorChangeResponse>;
   "GET /connectors/mcp/:kind/setup": Route<NoQuery, undefined, McpSetupResponse>;
   "POST /connectors/mcp/:kind/setup/remove": Route<NoQuery, undefined, McpSetupResponse>;
   "GET /repos/policy": Route<NoQuery, undefined, RepoPoliciesResponse>;

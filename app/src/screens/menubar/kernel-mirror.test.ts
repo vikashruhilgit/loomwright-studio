@@ -16,6 +16,7 @@
 //   list gives its own dot (`DELIVERY_DOTS`).
 import { describe, expect, it } from "vitest";
 import { APPROVAL_SOURCE, approvalHash, approvalIdFromTitle, linkTarget } from "./links";
+import { gmailAccountFromHash } from "../integrations/gmail-link";
 import { DELIVERY_DOTS } from "./MenubarPanel";
 import { DEEP_LINK_PREFIX, parseDeepLink } from "./state";
 
@@ -29,6 +30,7 @@ const here = (import.meta as unknown as { dirname: string }).dirname;
 const KERNEL = `${here}/../../../../kernel/src`;
 const approvalsStore = nodeFs.readFileSync(`${KERNEL}/approvals/store.ts`, "utf8");
 const notificationRecord = nodeFs.readFileSync(`${KERNEL}/notifications/record.ts`, "utf8");
+const connector = nodeFs.readFileSync(`${KERNEL}/integrations/mcp/connector.ts`, "utf8");
 const notificationTool = nodeFs.readFileSync(`${KERNEL}/notifications/tool.ts`, "utf8");
 
 /** The approval notification the kernel records: `{ source: "…", title: clip(`…`, 199), …}`. */
@@ -62,6 +64,15 @@ describe("the kernel mirror", () => {
       const answer = { ok: true as const, status: 200, body: { notification: { source: APPROVAL_SOURCE, title: fill(template, id, action) } } };
       expect(linkTarget(answer)).toEqual({ kind: "open", hash: approvalHash(id) });
     }
+  });
+
+  it("a Gmail sign-in that ended opens its own account (D226); one with no number leaves the window where it is", () => {
+    expect(connector).toContain("`kernel:mcp_connector_expired_${");
+    const target = (source: string) => linkTarget({ ok: true, status: 200, body: { notification: { source, title: "Gmail needs you: sam@example.test" } } });
+    expect(target("kernel:mcp_connector_expired_gmail:12")).toEqual({ kind: "open", hash: "#/integrations/gmail/12" });
+    expect(gmailAccountFromHash("#/integrations/gmail/12")).toBe(12);
+    expect(target("kernel:mcp_connector_expired_gmail")).toEqual({ kind: "stay" });
+    expect(target("kernel:mcp_connector_expired_gmail:12/../x")).toEqual({ kind: "stay" });
   });
 
   it("the link prefix is the kernel's, and a link it builds parses", () => {

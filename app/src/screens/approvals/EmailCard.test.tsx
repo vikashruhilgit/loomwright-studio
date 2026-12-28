@@ -43,6 +43,15 @@ function mount(first: Approval, after?: Approval) {
 }
 
 describe("on the Approvals screen", () => {
+  it("links to the account it goes from, by its number, while that is connected (D226)", async () => {
+    mount(emailApproval(420, {}, { email_account: 12 }));
+    expect((await screen.findByTestId("email-account")).getAttribute("href")).toBe("#/integrations/gmail/12");
+    cleanup();
+    mount(emailApproval(421));
+    await screen.findByTestId("email-from");
+    expect(screen.queryByTestId("email-account")).toBeNull();
+  });
+
   it.each([
     ["permission_changed", "press Continue to Google"],
     ["permission_needed", "tick Send email"],

@@ -12,18 +12,20 @@
 // single (`connect_in_progress`), so one `useMcpConnect` lives in the screen and survives switching between the panes.
 //
 // Gmail (D212) differs in three places: its first connect is the numbered steps of `./GmailSetup.tsx` (and a setup not finished is shown there, D226), its pane names the
-// mailbox, and a sign-in as another mailbox stops and asks, because the ticks were given for the first one.
+// mailbox, and a sign-in as another mailbox stops and asks, because the ticks were given for the first one. It can also hold
+// several accounts (D226): `./GmailAccounts.tsx` decides which one is shown and mounts the parts here for it, each with a
+// controller of its own (`scopedTo`), so an attempt for one account is never shown on another's page.
 //
 // Every string from the kernel or the vendor (the workspace address, tool names, a refusal's code and `message`) is untrusted
 // data: a React text child, never markup.
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
-import type { EventFrame, McpCapability, McpConnectBody, McpConnection, McpConnectionKind, RosterEntry, StudioBridge, TruncatedEventFrame } from "../../api/contract";
+import type { EventFrame, McpCapability, McpConnectBody, McpConnection, McpConnectionKind, McpTarget, RosterEntry, StudioBridge, TruncatedEventFrame } from "../../api/contract";
 import { Button } from "../../components/Button/Button";
 import { Dialog } from "../../components/Dialog/Dialog";
 import { capabilityState } from "../team/Connectors";
 import { orderRoster } from "../team/model";
 import { cancelMcp, connectMcp, disconnectMcp, openExternalUrl } from "./actions";
-import { type GmailKept, GmailOtherAccount, GmailStart, GmailSteps, GmailUnfinished, useGmailRemoval, useGmailSetup } from "./GmailSetup";
+import { type GmailKept, GmailOtherAccount, type GmailSetup, GmailStart, GmailSteps, GmailUnfinished, NO_SETUP, Stay, useGmailRemoval } from "./GmailSetup";
 import { MAX_TIMER_MS, closesAtText, msUntil } from "./app-setup";
 import {
   INTEGRATIONS_TEST_IDS as IDS,
@@ -40,7 +42,7 @@ import {
   mcpUse,
   peopleText,
 } from "./model";
-import { CheckGlyph, ChevronGlyph, ConnectFacts, ExternalGlyph, ExternalLink, EyeGlyph, ServiceTile, WarnGlyph } from "./parts";
+import { BackGlyph, CheckGlyph, ChevronGlyph, ConnectFacts, ExternalGlyph, ExternalLink, EyeGlyph, PlusGlyph, ServiceTile, WarnGlyph } from "./parts";
 import { SaveFailed, SavedToast } from "./saves";
 import { TickBoxes, type Ticks, useTicks } from "./ticks";
 import "./integrations.css";
@@ -60,6 +62,10 @@ export type McpPhase =
 
 export interface McpAttempt {
   readonly kind: McpConnectionKind;
+  /** The account it is for, when the service has several (D226). */
+  readonly target: McpTarget;
+  /** The accounts that worked when it began: one more is the one it connected. */
+  readonly before: readonly (number | undefined)[];
   readonly phase: McpPhase;
   /** The tick this connect is for (D220): the connection stays as it is unless the service allows more. */
   readonly more?: MoreAccess;
@@ -71,18 +77,31 @@ export interface MoreAccess {
   readonly agent?: string;
 }
 
+/** The kind's own, or only, account. */
+export const ONLY: McpTarget = Object.freeze({});
+
+export const sameTarget = (a: McpTarget, b: McpTarget): boolean => a.connection === b.connection && a.another === b.another;
+
+/** The connection a request for `target` is about; none for an account still to be added. */
+function targetRow(rows: readonly McpConnection[], kind: McpConnectionKind, target: McpTarget): McpConnection | undefined {
+  if (target.another === true) return undefined;
+  return target.connection === undefined ? mcpRowOf(rows, kind) : rows.find((row) => row.kind === kind && row.id === target.connection);
+}
+
 export interface McpController {
   /** The attempt in progress or just ended; `undefined` when there is none. */
   readonly attempt: McpAttempt | undefined;
+  /** An attempt for another account of the same service is in progress (`scopedTo`). */
+  readonly elsewhere?: boolean;
   /**
    * Press Connect for `kind`: one connect call, then the vendor's page. Does nothing while an attempt runs or the kind is
    * connected. `client` is the owner's own, just typed (D212), and the account it is for (D226); it is passed on and never kept here.
    */
-  readonly connect: (kind: McpConnectionKind, client?: McpConnectBody) => void;
+  readonly connect: (kind: McpConnectionKind, client?: McpConnectBody, target?: McpTarget) => void;
   /** Ask the service to allow more of a connected kind: the same sign-in, for the tick the owner just made. */
-  readonly askMore: (kind: McpConnectionKind, more: MoreAccess) => void;
+  readonly askMore: (kind: McpConnectionKind, more: MoreAccess, target?: McpTarget) => void;
   /** The service allowed it: the tick is saved by the pane, which then calls `taken`. */
-  readonly allowed: { readonly kind: McpConnectionKind; readonly more: MoreAccess } | undefined;
+  readonly allowed: { readonly kind: McpConnectionKind; readonly more: MoreAccess; readonly target: McpTarget } | undefined;
   readonly taken: () => void;
   /** Cancel the attempt: one `…/connect/cancel` call once a window is open. */
   readonly cancel: () => void;
@@ -95,6 +114,8 @@ export interface McpController {
 /** One press of Connect. The object, not shared refs, so a late answer of an older run can never touch a newer one. */
 interface Run {
   readonly kind: McpConnectionKind;
+  readonly target: McpTarget;
+  readonly before: McpAttempt["before"];
   /** The connect call was answered ok: the kernel has a window open until it is cancelled or closes. */
   opened: boolean;
   cancelWanted: boolean;
@@ -111,7 +132,7 @@ function newestId(events: readonly { readonly id: number }[]): number {
   return last === undefined ? 0 : last.id;
 }
 
-const inProgress = (attempt: McpAttempt | undefined): boolean => attempt !== undefined && (attempt.phase.kind === "starting" || attempt.phase.kind === "waiting");
+export const inProgress = (attempt: McpAttempt | undefined): boolean => attempt !== undefined && (attempt.phase.kind === "starting" || attempt.phase.kind === "waiting");
 
 export function useMcpConnect(api: StudioBridge, events: readonly (EventFrame | TruncatedEventFrame)[], rows: readonly McpConnection[]): McpController {
   const [attempt, setAttemptState] = useState<McpAttempt | undefined>(undefined);
@@ -143,7 +164,7 @@ export function useMcpConnect(api: StudioBridge, events: readonly (EventFrame | 
     (run: Run, view: McpRefusalView) => {
       if (runRef.current !== run || run.cancelWanted) return;
       const more = attemptRef.current?.more;
-      put({ kind: run.kind, phase: { kind: "refused", ...view }, ...(more === undefined ? {} : { more }) });
+      put({ kind: run.kind, target: run.target, before: run.before, phase: { kind: "refused", ...view }, ...(more === undefined ? {} : { more }) });
     },
     [put],
   );
@@ -154,16 +175,19 @@ export function useMcpConnect(api: StudioBridge, events: readonly (EventFrame | 
   const asked = useRef<McpController["allowed"]>(undefined);
 
   const start = useCallback(
-    (kind: McpConnectionKind, client?: McpConnectBody) => {
+    (kind: McpConnectionKind, client?: McpConnectBody, target: McpTarget = ONLY) => {
       if (inProgress(attemptRef.current)) return;
-      const more = mcpStateOf(mcpRowOf(rowsRef.current, kind)) !== "connected" || asked.current?.kind !== kind ? undefined : asked.current.more;
-      if (mcpStateOf(mcpRowOf(rowsRef.current, kind)) === "connected" && more === undefined) return;
+      const connected = mcpStateOf(targetRow(rowsRef.current, kind, target)) === "connected";
+      const more = !connected || asked.current?.kind !== kind || !sameTarget(asked.current.target, target) ? undefined : asked.current.more;
+      if (connected && more === undefined) return;
+      const before = rowsRef.current.filter((row) => row.kind === kind && mcpStateOf(row) === "connected").map((row) => row.id);
       const setAttempt = (next: McpAttempt | undefined) => put(next === undefined || more === undefined ? next : { ...next, more });
-      const body = more === undefined ? client : { ...client, permissions: [more.permission] };
-      const run: Run = { kind, opened: false, cancelWanted: false, cancelSent: false, abandoned: false, url: undefined };
+      const named = { ...client, ...target, ...(more === undefined ? {} : { permissions: [more.permission] }) };
+      const body = Object.keys(named).length === 0 ? undefined : named;
+      const run: Run = { kind, target, before, opened: false, cancelWanted: false, cancelSent: false, abandoned: false, url: undefined };
       runRef.current = run;
       seen.current = newestId(eventsRef.current);
-      setAttempt({ kind, phase: { kind: "starting" } });
+      setAttempt({ kind, target, before, phase: { kind: "starting" } });
       void (async () => {
         const reply = await connectMcp(api, kind, body);
         if (reply.kind === "ok") run.opened = true;
@@ -187,7 +211,7 @@ export function useMcpConnect(api: StudioBridge, events: readonly (EventFrame | 
         }
         run.url = url;
         const expiresAt: unknown = reply.body.expires_at;
-        setAttempt({ kind, phase: { kind: "waiting", expiresAt: typeof expiresAt === "string" ? expiresAt : undefined } });
+        setAttempt({ kind, target, before, phase: { kind: "waiting", expiresAt: typeof expiresAt === "string" ? expiresAt : undefined } });
         const shown = await openExternalUrl(api, url);
         if (!shown) {
           // The channel refused the address (or could not open it): never a silent no-op, and the window is not left open.
@@ -200,10 +224,10 @@ export function useMcpConnect(api: StudioBridge, events: readonly (EventFrame | 
   );
   const connect = start;
   const askMore = useCallback(
-    (kind: McpConnectionKind, more: MoreAccess) => {
+    (kind: McpConnectionKind, more: MoreAccess, target: McpTarget = ONLY) => {
       if (inProgress(attemptRef.current)) return;
-      asked.current = { kind, more };
-      start(kind);
+      asked.current = { kind, more, target };
+      start(kind, undefined, target);
     },
     [start],
   );
@@ -249,15 +273,17 @@ export function useMcpConnect(api: StudioBridge, events: readonly (EventFrame | 
   // The row now reads connected: the connect is over, and the pane shows the connection.
   const waitingKind = attempt?.phase.kind === "waiting" ? attempt.kind : undefined;
   // A connect for one more permission is over once the row no longer lists it as something to ask for.
-  const waitingRow = waitingKind === undefined ? undefined : mcpRowOf(rows, waitingKind);
   const waitingMore = attempt?.more;
+  const waitingTarget = attempt?.target;
+  const added = (row: McpConnection) => row.kind === waitingKind && mcpStateOf(row) === "connected" && attempt?.before.includes(row.id) !== true;
+  const waitingRow = waitingKind === undefined || waitingTarget === undefined ? undefined : waitingTarget.connection === undefined && waitingMore === undefined ? rows.find(added) : targetRow(rows, waitingKind, waitingTarget);
   const waitingConnected = mcpStateOf(waitingRow) === "connected" && (waitingMore === undefined || !(waitingRow?.can_ask ?? []).some((p) => p.id === waitingMore.permission));
   useEffect(() => {
-    if (!waitingConnected || waitingKind === undefined) return;
-    if (waitingMore?.agent !== undefined) setAllowed({ kind: waitingKind, more: waitingMore });
+    if (!waitingConnected || waitingKind === undefined || waitingTarget === undefined) return;
+    if (waitingMore?.agent !== undefined) setAllowed({ kind: waitingKind, more: waitingMore, target: waitingTarget });
     asked.current = undefined;
     put(undefined);
-  }, [waitingConnected, waitingKind, waitingMore, put]);
+  }, [waitingConnected, waitingKind, waitingMore, waitingTarget, put]);
 
   // The window's clock: once `expires_at` passes, the connect has timed out.
   const expiresAt = attempt?.phase.kind === "waiting" ? attempt.phase.expiresAt : undefined;
@@ -284,6 +310,22 @@ export function useMcpConnect(api: StudioBridge, events: readonly (EventFrame | 
   );
 
   return { attempt, connect, askMore, allowed, taken, cancel, reopen, dismiss };
+}
+
+/** `controller` for one account: its attempts are the only ones it shows, starts and ends. */
+export function scopedTo(controller: McpController, target: McpTarget): McpController {
+  const { attempt, allowed } = controller;
+  const mine = attempt === undefined || attempt.kind !== "gmail" || sameTarget(attempt.target, target);
+  const nothing = () => {};
+  return {
+    ...controller,
+    attempt: mine ? attempt : undefined,
+    elsewhere: !mine && inProgress(attempt),
+    allowed: allowed !== undefined && sameTarget(allowed.target, target) ? allowed : undefined,
+    connect: (kind, client) => controller.connect(kind, client, target),
+    askMore: (kind, more) => controller.askMore(kind, more, target),
+    ...(mine ? {} : { cancel: nothing, dismiss: nothing, reopen: nothing }),
+  };
 }
 
 // ---- A confirm is left through Cancel or Escape ----------------------------------------------------------
@@ -331,18 +373,21 @@ interface ConnectedProps {
   readonly controller: McpController;
   readonly roster: readonly RosterEntry[] | undefined;
   readonly rosterError: boolean;
+  /** One of several accounts (D226): its address is said with its ticks, and Disconnect is beside them. */
+  readonly several?: { readonly onDisconnect: () => void } | undefined;
 }
 
 /** The connected pane under its head: who can use it, what they would see, the boxes, then the folded names. */
-function Connected({ api, kind, row, expired, offline, busy, controller, roster, rosterError }: ConnectedProps) {
+export function Connected({ api, kind, row, expired, offline, busy, controller, roster, rosterError, several }: ConnectedProps) {
   const { name, sees } = MCP_VENDORS[kind];
   const gmail = kind === "gmail";
-  const ticks = useTicks(api, kind);
+  const ticks = useTicks(api, kind, row);
+  const where = several === undefined ? undefined : (row.account_address ?? undefined);
   const { failure, saved } = ticks;
   const crew = roster === undefined ? undefined : orderRoster(roster);
   const capabilities = row.capabilities ?? undefined;
   // The sentence follows the boxes: a tick just saved counts before the roster is read again.
-  const use = crew === undefined ? undefined : mcpUse(crew.map((agent) => ({ ...agent, connector_grants: withHeld(agent, kind, ticks.heldBy(agent)) })), kind, row);
+  const use = crew === undefined ? undefined : mcpUse(crew, kind, row, ticks.heldBy);
   const locked = offline || expired;
   const askable = row.can_ask ?? [];
   const sends = gmail && row.granted_tools.includes("email_send");
@@ -371,6 +416,12 @@ function Connected({ api, kind, row, expired, offline, busy, controller, roster,
   else if (use.unsure) mark = { tone: "ok", title: "Connected", text: "Some of the ticks couldn't be read." };
   else mark = { tone: "waiting", title: "Connected, but nobody can use it yet", text: waits ? "The Send email tick below waits for one more sign-in." : "Tick what each of them may do. Nothing is ticked until you tick it." };
 
+  if (where !== undefined && !offline && use !== undefined && crew !== undefined) {
+    if (expired) mark = { ...mark, text: use.users.length === 0 ? "Nobody could use this account." : `${peopleText(use.users, use.total)} can't use this account until then.` };
+    else mark = { ...mark, text: `${use.users.length > 0 ? "Saved straight away. Counts from the next time they start work." : use.unsure ? "Some of the ticks couldn't be read." : waits ? "The Send email tick below waits for one more sign-in." : "Tick what each of them may do here."} These ticks are for ${where} only.` };
+  }
+  const titled = where === undefined || offline || use === undefined;
+
   const readers = crew === undefined || capabilities === undefined ? undefined : readersOf(crew, capabilities, ticks);
   const partly =
     crew === undefined || capabilities === undefined
@@ -385,12 +436,21 @@ function Connected({ api, kind, row, expired, offline, busy, controller, roster,
 
   return (
     <>
-      <div className="integrations-say" data-testid={IDS.mcpSay} data-tone={mark.tone}>
-        <h3>
-          {mark.tone === "ok" ? <CheckGlyph /> : <WarnGlyph />}
-          {mark.title}
-        </h3>
-        {mark.text === "" ? null : <p>{mark.text}</p>}
+      <div className="integrations-say" data-testid={IDS.mcpSay} data-tone={mark.tone} data-several={several !== undefined}>
+        <div>
+          {titled ? (
+            <h3>
+              {mark.tone === "ok" ? <CheckGlyph /> : <WarnGlyph />}
+              {mark.title}
+            </h3>
+          ) : null}
+          {mark.text === "" ? null : <p>{mark.text}</p>}
+        </div>
+        {several === undefined ? null : (
+          <Button size="row" variant="secondary" onClick={several.onDisconnect} disabled={offline} title={offline ? "Needs the kernel" : undefined} aria-label={`Disconnect ${where ?? name}`} data-testid={IDS.mcpDisconnect}>
+            Disconnect
+          </Button>
+        )}
       </div>
       {expired || readers === undefined ? null : (
         <div className="integrations-inband" data-tone="neutral" data-testid={IDS.mcpSees}>
@@ -449,7 +509,7 @@ function Connected({ api, kind, row, expired, offline, busy, controller, roster,
           </a>
         </p>
       ) : (
-        <TickBoxes kind={kind} crew={crew} capabilities={capabilities} ticks={ticks} locked={locked} askable={askable} onAsk={(agent, permission) => setAsking({ permission, agent: agent.id })} />
+        <TickBoxes kind={kind} crew={crew} capabilities={capabilities} ticks={ticks} where={where} locked={locked} askable={askable} onAsk={(agent, permission) => setAsking({ permission, agent: agent.id })} />
       )}
       {gmail && !expired && readers !== undefined ? <OpenAccessNote readers={[...readers.all, ...readers.some]} total={crew?.length ?? 0} /> : null}
       {partly.length === 0 ? null : (
@@ -480,11 +540,25 @@ function Connected({ api, kind, row, expired, offline, busy, controller, roster,
             Details
           </summary>
           <dl className="integrations-kv">
-            <dt>{gmail ? "Mailbox" : "Signed in as"}</dt>
-            <dd>{gmail ? (row.account_address ?? "unknown") : `You, through ${name}'s own sign-in page`}</dd>
+            <dt>{where !== undefined ? "Account" : gmail ? "Mailbox" : "Signed in as"}</dt>
+            <dd>{where !== undefined ? `${where}. Google confirmed it when you signed in.` : gmail ? (row.account_address ?? "unknown") : `You, through ${name}'s own sign-in page`}</dd>
+            {where === undefined ? null : (
+              <>
+                <dt>Key</dt>
+                <dd>Its own. No other account uses it.</dd>
+              </>
+            )}
             <dt>Sign-in</dt>
             <dd>
-              {expired ? "Ended. " : "Renews by itself. "}Kept in this {WORDS.computer}&apos;s {WORDS.keyStore} as <span className="integrations-mono">{mcpKeychainItem(kind)}</span> and never shown.
+              {expired ? "Ended. " : "Renews by itself. "}Kept in this {WORDS.computer}&apos;s {WORDS.keyStore}
+              {/* An account added later has a name of its own there, which the kernel does not tell. */}
+              {row.first === false ? null : (
+                <>
+                  {" "}
+                  as <span className="integrations-mono">{mcpKeychainItem(kind)}</span>
+                </>
+              )}{" "}
+              and never shown.
             </dd>
             {gmail ? (
               <>
@@ -524,14 +598,14 @@ function Connected({ api, kind, row, expired, offline, busy, controller, roster,
       </div>
       <SavedToast
         saved={saved}
-        words={saved === undefined ? "" : saved.what.on && saved.what.capability.id === "send" && gmail ? `${saved.agent.display_name} can ask to send the next time it starts work. Every email still asks you first.` : saved.what.on ? `${saved.agent.display_name} gets “${saved.what.capability.label}” the next time it starts work.` : `${saved.agent.display_name} no longer has “${saved.what.capability.label}”.`}
+        words={saved === undefined ? "" : saved.what.on && saved.what.capability.id === "send" && gmail ? `${saved.agent.display_name} can ask to send${where === undefined ? "" : ` from ${where}`} the next time it starts work. Every email still asks you first.` : saved.what.on ? `${saved.agent.display_name} gets “${saved.what.capability.label}”${where === undefined ? "" : ` in ${where}`} the next time it starts work.` : `${saved.agent.display_name} no longer has “${saved.what.capability.label}”${where === undefined ? "" : ` in ${where}`}.`}
       />
       {asking === undefined ? null : (
         <Dialog
           kind="decision"
           wide
           title="Let Google send for Studio?"
-          description={again === undefined ? "So far Google lets Studio read email and write drafts, not send. To tick this box, allow sending on Google's page." : "Studio now needs another permission from Google to send. To tick this box, sign in once more. Nothing is disconnected."}
+          description={where !== undefined && again === undefined ? `So far Google lets Studio read and draft in ${where}, not send. To tick this box, allow sending on Google's page, as ${where}.` : again === undefined ? "So far Google lets Studio read email and write drafts, not send. To tick this box, allow sending on Google's page." : "Studio now needs another permission from Google to send. To tick this box, sign in once more. Nothing is disconnected."}
           action={{
             label: "Continue to Google",
             onAction: () => {
@@ -575,11 +649,6 @@ function OpenAccessNote({ readers, total }: { readonly readers: readonly RosterE
       </span>
     </div>
   );
-}
-
-/** `agent`'s grants with `kind` as the boxes show it; an unknown one stays unknown. */
-function withHeld(agent: RosterEntry, kind: McpConnectionKind, held: readonly string[] | undefined): RosterEntry["connector_grants"] {
-  return held === undefined ? agent.connector_grants : { ...agent.connector_grants, [kind]: held };
 }
 
 // ---- The pane --------------------------------------------------------------------------------------------------
@@ -703,19 +772,153 @@ function Refused({ kind, refusal, message, missing, more, connected, controller,
   );
 }
 
-export function McpConnect({ api, kind, row, hasData, phase, offline, controller, roster, rosterError, gmailKept, onChanged }: McpConnectProps) {
-  const { name, vendor, revoke, gives } = MCP_VENDORS[kind];
+/** What is said about a disconnect, and what it asks first. */
+export interface Disconnect {
+  readonly ask: (row: McpConnection | undefined) => void;
+  readonly question: ReactNode;
+  /** Something the owner did here failed, or only half worked. */
+  readonly notice: Told | undefined;
+  readonly setNotice: (notice: Told | undefined) => void;
+  /** The service was not told to end the sign-in of this account (`""` when it has no address): the owner can do it on its page. */
+  readonly untold: string | undefined;
+}
+
+/** Disconnecting one of `accounts`, its question included. The question names the accounts that stay (D226). */
+export function useDisconnect({ api, kind, accounts, controller, setup, roster, onChanged }: Pick<McpConnectProps, "api" | "kind" | "controller" | "roster" | "onChanged"> & { readonly accounts: readonly McpConnection[]; readonly setup: GmailSetup }): Disconnect {
+  const { name, vendor, revoke } = MCP_VENDORS[kind];
+  const [asked, setAsked] = useState<{ readonly id: number | undefined } | undefined>(undefined);
+  const [notice, setNotice] = useState<Told | undefined>(undefined);
+  const [untold, setUntold] = useState<string | undefined>(undefined);
+  const running = useRef(false);
+  useEscape(asked !== undefined, () => setAsked(undefined));
+  const row = asked === undefined ? undefined : accounts.find((account) => account.id === asked.id);
+  // A row that lost its sign-in keeps its address, so Disconnect stays possible then.
+  const there = row !== undefined && (mcpStateOf(row) !== "none" || typeof row.account_address === "string");
+  const stay = accounts.filter((account) => account !== row && mcpStateOf(account) !== "none");
+  // It went away while the confirm was open (disconnected elsewhere): there is nothing left to confirm.
+  useEffect(() => {
+    if (asked !== undefined && !there) setAsked(undefined);
+  }, [asked, there]);
+
+  const confirm = async () => {
+    if (running.current || row === undefined) return;
+    running.current = true;
+    const reply = await disconnectMcp(api, kind, kind === "gmail" ? row.id : undefined);
+    running.current = false;
+    setAsked(undefined);
+    if (reply.kind !== "ok") {
+      return setNotice(replyFailed(reply, { action: "Disconnect a service", request: "POST /connectors/mcp/:kind/disconnect", undone: "nothing was disconnected", check: "Look at the connection here before you press it again." }));
+    }
+    const which = stay.length === 0 ? name : (row.account_address ?? name);
+    const kept = (reply.body.grants?.not_cleared ?? []).map((id) => roster?.find((agent) => agent.id === id)?.display_name ?? id);
+    setNotice(kept.length === 0 ? undefined : { text: `${which} is disconnected, but Studio couldn't clear the ticks of ${kept.join(", ")}: their settings file can't be read. Check them before you connect again.` });
+    setUntold(reply.body.service_told === false ? which : undefined);
+    controller.dismiss();
+    if (stay.length === 0) setup.reset();
+    onChanged();
+  };
+
+  const users = mcpUse(roster, kind, row);
+  const address = row?.account_address ?? name;
+  const question =
+    row === undefined ? null : stay.length > 0 ? (
+      <Dialog
+        kind="confirm"
+        wide
+        title={`Disconnect ${address}?`}
+        description={`${users === undefined ? "Its ticks are cleared. " : users.users.length === 0 ? "" : `${peopleText(users.users, users.total)} can't use this mailbox any more, and its ticks are cleared. `}Emails waiting to go from ${address} are not sent.`}
+        action={{ label: "Disconnect", onAction: () => void confirm() }}
+        cancelLabel="Cancel"
+        onCancel={() => setAsked(undefined)}
+      >
+        <div className="integrations-confirm-more" data-testid={IDS.mcpDisconnectConfirm}>
+          <Stay accounts={stay} />
+          <p>{`Studio deletes this Gmail's sign-in and key from this ${WORDS.computer} and tells Google to end it. Drafts stay in the mailbox.`}</p>
+        </div>
+      </Dialog>
+    ) : (
+      <Dialog
+        kind="confirm"
+        wide
+        title={`Disconnect ${name}?`}
+        description={`${users === undefined ? "Every tick is cleared." : users.users.length === 0 ? "Nobody is using it." : `${peopleText(users.users, users.total)} can't use it any more, and every tick is cleared.`} Playbooks that need ${name} wait until you connect it again.`}
+        action={{ label: "Disconnect", onAction: () => void confirm() }}
+        cancelLabel="Cancel"
+        onCancel={() => setAsked(undefined)}
+      >
+        <p className="integrations-flush" data-testid={IDS.mcpDisconnectConfirm}>
+          {kind === "gmail"
+            ? `Studio deletes the sign-in and the key from this ${WORDS.computer} and tells Google to end it. Drafts already in your mailbox stay there. Emails waiting for your approval are not sent. To connect again you repeat the setup.`
+            : `This removes Studio's sign-in from this ${WORDS.computer}. To remove Studio at ${vendor} too:`}
+        </p>
+        {kind === "gmail" ? null : (
+          <ul className="integrations-steps">
+            <li>{`${revoke}.`}</li>
+          </ul>
+        )}
+      </Dialog>
+    );
+  return { ask: (account) => setAsked(account === undefined ? undefined : { id: account.id }), question, notice, setNotice, untold };
+}
+
+/** What a disconnect left to say: it failed, or the service wasn't told. */
+export function DisconnectNotes({ api, kind, disconnect, quiet }: { readonly api: StudioBridge; readonly kind: McpConnectionKind; readonly disconnect: Disconnect; /** The account is connected or being connected again: what Google wasn't told is over. */ readonly quiet: boolean }) {
+  const { notice, untold } = disconnect;
+  return (
+    <>
+      {notice === undefined ? null : (
+        <FailureLine report={notice.report}>
+          <p className="integrations-notice" data-tone="danger" role="alert" data-testid={IDS.mcpNotice}>
+            {notice.text}
+          </p>
+        </FailureLine>
+      )}
+      {untold === undefined || quiet || kind !== "gmail" ? null : (
+        <div className="integrations-inband" data-tone="attention" role="status" data-testid={IDS.mcpNotice}>
+          <WarnGlyph />
+          <span>
+            <b>{`${untold} is disconnected here, but Google couldn't be told.`}</b> {`${MCP_VENDORS[kind].revoke}. `}
+            <ExternalLink api={api} url="https://myaccount.google.com/connections">
+              Open your Google connections
+            </ExternalLink>
+          </span>
+        </div>
+      )}
+    </>
+  );
+}
+
+/** The pane of Slack, ClickUp or Jira: one connection. Gmail's is `./GmailAccounts.tsx`. */
+export function McpConnect(props: McpConnectProps) {
+  const { row } = props;
+  const disconnect = useDisconnect({ ...props, accounts: row === undefined ? [] : [row], setup: NO_SETUP });
+  return <ServicePane {...props} setup={NO_SETUP} disconnect={disconnect} others={NOBODY} />;
+}
+
+const NOBODY: readonly McpConnection[] = [];
+
+export interface ServicePaneProps extends McpConnectProps {
+  readonly setup: GmailSetup;
+  readonly disconnect: Disconnect;
+  /** The other accounts of the service that are connected (D226). */
+  readonly others: readonly McpConnection[];
+  /** Back to the list of accounts. */
+  readonly onAccounts?: (() => void) | undefined;
+  /** Add another account: the line at the end of the only account's page. */
+  readonly onAdd?: (() => void) | undefined;
+  /** Said above everything else. */
+  readonly top?: ReactNode;
+}
+
+/** One connection's pane, or its setup's. */
+export function ServicePane({ api, kind, row, hasData, phase, offline, controller, roster, rosterError, gmailKept, setup, disconnect, others, onAccounts, onAdd, top }: ServicePaneProps) {
+  const { name, vendor, gives } = MCP_VENDORS[kind];
   const state = mcpStateOf(row);
   const attempt = controller.attempt?.kind === kind ? controller.attempt : undefined;
-  // The kernel's one window is another kind's: Connect waits for it.
-  const busyElsewhere = controller.attempt !== undefined && controller.attempt.kind !== kind && (controller.attempt.phase.kind === "starting" || controller.attempt.phase.kind === "waiting");
-  const [confirming, setConfirming] = useState(false);
-  const [notice, setNotice] = useState<Told | undefined>(undefined);
-  /** The service was not told to end the sign-in: the owner can do it on its page. */
-  const [untold, setUntold] = useState(false);
-  const disconnecting = useRef(false);
-  const setup = useGmailSetup(kind === "gmail" ? attempt : undefined, kind === "gmail" ? gmailKept.setup : undefined);
-  const { question, ...removal } = useGmailRemoval({ api, setup, kept: gmailKept, controller, failed: setNotice });
+  // The kernel's one window is another kind's, or another account's: Connect waits for it.
+  const busyElsewhere = controller.elsewhere === true || (controller.attempt !== undefined && controller.attempt.kind !== kind && inProgress(controller.attempt));
+  const taken = others.map((account) => account.account_address ?? "");
+  const { question, ...removal } = useGmailRemoval({ api, setup, kept: gmailKept, controller, others, failed: disconnect.setNotice });
   // The mailbox the ticks were given for. A row that lost its sign-in keeps it, so Disconnect stays possible then.
   const mailbox = row?.account_address ?? undefined;
   // Connected: the steps are over, so a later setup starts from the first one.
@@ -724,30 +927,7 @@ export function McpConnect({ api, kind, row, hasData, phase, offline, controller
   useEffect(() => {
     if (connected) resetSteps();
   }, [connected, resetSteps]);
-  useEscape(confirming, () => setConfirming(false));
-
-  // The row went away while the confirm was open (disconnected elsewhere): there is nothing left to confirm.
-  useEffect(() => {
-    if (confirming && state === "none" && mailbox === undefined) setConfirming(false);
-  }, [confirming, state, mailbox]);
-
-  const confirmDisconnect = async () => {
-    if (disconnecting.current) return;
-    disconnecting.current = true;
-    const reply = await disconnectMcp(api, kind);
-    disconnecting.current = false;
-    setConfirming(false);
-    if (reply.kind === "ok") {
-      const kept = (reply.body.grants?.not_cleared ?? []).map((id) => roster?.find((agent) => agent.id === id)?.display_name ?? id);
-      setNotice(kept.length === 0 ? undefined : { text: `${name} is disconnected, but Studio couldn't clear the ticks of ${kept.join(", ")}: their settings file can't be read. Check them before you connect again.` });
-      setUntold(reply.body.service_told === false);
-      controller.dismiss();
-      setup.reset();
-      onChanged();
-    } else {
-      setNotice(replyFailed(reply, { action: "Disconnect a service", request: "POST /connectors/mcp/:kind/disconnect", undone: "nothing was disconnected", check: "Look at the connection here before you press it again." }));
-    }
-  };
+  const askDisconnect = () => disconnect.ask(row);
 
   const dis = offline ? { disabled: true, title: "Needs the kernel" } : {};
   const connectDis = offline ? { disabled: true, title: "Needs the kernel" } : busyElsewhere ? { disabled: true, title: "Another connect is open. Finish or cancel it first." } : {};
@@ -805,14 +985,14 @@ export function McpConnect({ api, kind, row, hasData, phase, offline, controller
         <div className="integrations-inband" data-tone="attention" role="alert" data-testid={IDS.gmailOtherMailbox}>
           <WarnGlyph />
           <span>
-            <b>You signed in to a different mailbox.</b> {`This connection is for ${mailbox ?? "another one"}, and its ticks were given for that one. Nothing has changed.`} To use another mailbox, disconnect this one first. It needs a key of its own.
+            <b>You signed in to a different mailbox.</b> {`This connection is for ${mailbox ?? "another one"}, and its ticks were given for that one. Nothing has changed.`} To use the other mailbox too, add it as another account.
           </span>
         </div>
         <div className="integrations-actions" data-align="start">
           <Button variant="primary" onClick={() => controller.connect(kind)} data-testid={IDS.mcpRetry} {...connectDis}>
             {mailbox === undefined ? "Try again" : `Use ${mailbox}`}
           </Button>
-          <Button variant="secondary" onClick={() => setConfirming(true)} data-testid={IDS.mcpDisconnect} {...dis}>
+          <Button variant="secondary" onClick={askDisconnect} data-testid={IDS.mcpDisconnect} {...dis}>
             Disconnect this one
           </Button>
           <Button variant="ghost" onClick={controller.dismiss} data-testid={IDS.mcpDismiss}>
@@ -823,13 +1003,13 @@ export function McpConnect({ api, kind, row, hasData, phase, offline, controller
     );
   } else if (signedInElsewhere) {
     designed = "other";
-    body = <GmailOtherAccount setup={setup} controller={controller} blocked={connectBlocked} removal={removal} other={otherAccount} />;
+    body = <GmailOtherAccount setup={setup} controller={controller} blocked={connectBlocked} removal={removal} other={otherAccount} taken={taken} />;
   } else if (unfinished) {
     designed = "unfinished";
-    body = <GmailUnfinished setup={setup} attempt={attempt} controller={controller} blocked={connectBlocked} removal={removal} />;
+    body = <GmailUnfinished setup={setup} attempt={attempt} controller={controller} blocked={connectBlocked} removal={removal} taken={taken} />;
   } else if (steps) {
     designed = attempt === undefined ? "setup" : attempt.phase.kind === "refused" ? "refused" : "connecting";
-    body = <GmailSteps api={api} setup={setup} attempt={attempt} controller={controller} blocked={connectBlocked} mailbox={mailbox} removal={removal} />;
+    body = <GmailSteps api={api} setup={setup} attempt={attempt} controller={controller} blocked={connectBlocked} mailbox={mailbox} removal={removal} taken={taken} />;
   } else if (kind === "gmail" && state === "none") {
     designed = "none";
     body = <GmailStart attempt={attempt} controller={controller} blocked={connectBlocked} />;
@@ -871,7 +1051,7 @@ export function McpConnect({ api, kind, row, hasData, phase, offline, controller
             )}
           </h2>
           <span className="integrations-spacer" />
-          <Button size="row" variant="secondary" onClick={() => setConfirming(true)} data-testid={IDS.mcpDisconnect} {...dis}>
+          <Button size="row" variant="secondary" onClick={askDisconnect} data-testid={IDS.mcpDisconnect} {...dis}>
             Disconnect
           </Button>
         </div>
@@ -896,51 +1076,35 @@ export function McpConnect({ api, kind, row, hasData, phase, offline, controller
     );
   }
 
-  const users = mcpUse(roster, kind, row);
   return (
     <div className="integrations-detail" aria-label={name} data-testid={IDS.mcp} data-kind={kind} data-state={designed}>
-      {notice === undefined ? null : (
-        <FailureLine report={notice.report}>
-          <p className="integrations-notice" data-tone="danger" role="alert" data-testid={IDS.mcpNotice}>
-            {notice.text}
-          </p>
-        </FailureLine>
-      )}
-      {untold && state === "none" && attempt === undefined && kind === "gmail" ? (
-        <div className="integrations-inband" data-tone="attention" role="status" data-testid={IDS.mcpNotice}>
-          <WarnGlyph />
-          <span>
-            <b>Gmail is disconnected here, but Google couldn&apos;t be told.</b> {`${revoke}. `}
-            <ExternalLink api={api} url="https://myaccount.google.com/connections">
-              Open your Google connections
-            </ExternalLink>
-          </span>
-        </div>
-      ) : null}
+      <DisconnectNotes api={api} kind={kind} disconnect={disconnect} quiet={state !== "none" || attempt !== undefined} />
+      {top}
+      {onAccounts === undefined ? null : <BackToAccounts onBack={onAccounts} />}
       {body}
+      {onAdd === undefined || attempt !== undefined ? null : <AddAccount onAdd={onAdd} disabled={offline} />}
       {kind === "gmail" ? question : null}
-      {confirming ? (
-        <Dialog
-          kind="confirm"
-          wide
-          title={`Disconnect ${name}?`}
-          description={`${users === undefined ? "Every tick is cleared." : users.users.length === 0 ? "Nobody is using it." : `${peopleText(users.users, users.total)} can't use it any more, and every tick is cleared.`} Playbooks that need ${name} wait until you connect it again.`}
-          action={{ label: "Disconnect", onAction: () => void confirmDisconnect() }}
-          cancelLabel="Cancel"
-          onCancel={() => setConfirming(false)}
-        >
-          <p className="integrations-flush" data-testid={IDS.mcpDisconnectConfirm}>
-            {kind === "gmail"
-              ? `Studio deletes the sign-in and the key from this ${WORDS.computer} and tells Google to end it. Drafts already in your mailbox stay there. Emails waiting for your approval are not sent. To connect again you repeat the setup.`
-              : `This removes Studio's sign-in from this ${WORDS.computer}. To remove Studio at ${vendor} too:`}
-          </p>
-          {kind === "gmail" ? null : (
-            <ul className="integrations-steps">
-              <li>{`${revoke}.`}</li>
-            </ul>
-          )}
-        </Dialog>
-      ) : null}
+      {disconnect.question}
     </div>
+  );
+}
+
+function BackToAccounts({ onBack }: { readonly onBack: () => void }) {
+  return (
+    <div>
+      <Button size="row" variant="ghost" icon={<BackGlyph />} onClick={onBack} data-testid={IDS.gmailBack}>
+        Gmail accounts
+      </Button>
+    </div>
+  );
+}
+
+/** The line that starts one more account's setup (D226). */
+export function AddAccount({ onAdd, disabled }: { readonly onAdd: () => void; readonly disabled: boolean }) {
+  return (
+    <button type="button" className="integrations-add" onClick={onAdd} disabled={disabled} title={disabled ? "Needs the kernel" : undefined} data-testid={IDS.gmailAdd}>
+      <PlusGlyph />
+      Add another account
+    </button>
   );
 }

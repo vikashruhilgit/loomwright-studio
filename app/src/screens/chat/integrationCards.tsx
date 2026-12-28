@@ -26,6 +26,7 @@ import { EventCard } from "../../components/EventCard/EventCard";
 import { liveStoreFor } from "../../store/react";
 import { payloadText, printable } from "../approvals/printable";
 import { clock, navigate, refId } from "./model";
+import { gmailAccountHash } from "../integrations/gmail-link";
 
 export type EventItem = Extract<ThreadItem, { readonly type: "event" }>;
 
@@ -292,9 +293,12 @@ export function PollQueuedLine({ api, item }: { readonly api: StudioBridge; read
   return <Line item={item} text={queuedText(item, read)} target="#/chat" />;
 }
 
-/** A `connector_status` line: the kernel's summary, its subject linking to the Integrations screen. */
-export function ConnectorLine({ item }: { readonly item: EventItem }) {
-  return <EventCard variant="event" event={{ kind: "hook", subject: printable(item.summary), time: clock(item.at), dateTime: item.at, target: "#/integrations" }} onOpen={(to) => navigate(to)} />;
+/** A `connector_status` line: the kernel's summary, its subject linking to the Integrations screen: to the account it is about, for Gmail (D226). */
+export function ConnectorLine({ api, item }: { readonly api: StudioBridge; readonly item: EventItem }) {
+  const read = useEventPayloads(api, [item.id]).get(item.id);
+  const { kind, connector_id: id } = (read?.status === "ready" ? read.fields : {}) as { readonly kind?: unknown; readonly connector_id?: unknown };
+  const target = kind === "gmail" && typeof id === "number" && Number.isSafeInteger(id) && id > 0 ? gmailAccountHash(id) : "#/integrations";
+  return <EventCard variant="event" event={{ kind: "hook", subject: printable(item.summary), time: clock(item.at), dateTime: item.at, target }} onOpen={(to) => navigate(to)} />;
 }
 
 // ---- a card's header ------------------------------------------------------------------

@@ -38,6 +38,16 @@ export const ChevronGlyph = () => (
     <path d="m9 6 6 6-6 6" />
   </Glyph>
 );
+export const BackGlyph = () => (
+  <Glyph>
+    <path d="m15 18-6-6 6-6" />
+  </Glyph>
+);
+export const PlusGlyph = () => (
+  <Glyph>
+    <path d="M12 5v14M5 12h14" />
+  </Glyph>
+);
 export const EyeGlyph = () => (
   <Glyph>
     <path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z" />

@@ -128,10 +128,12 @@ export async function changeMcpGrant(
   kind: McpConnectionKind,
   tools: readonly string[],
   capability?: CapabilityChange,
+  /** The mailbox the ticks are for (D226), when the connection has an address. */
+  mailbox?: string,
 ): Promise<GrantOutcome> {
-  const label = MCP_KIND_LABELS[kind];
+  const label = mailbox === undefined ? MCP_KIND_LABELS[kind] : `${MCP_KIND_LABELS[kind]} (${mailbox})`;
   if (tools.some((tool) => tool.includes(","))) return { ok: false, text: `A ${label} tool name holds a comma, which a grant cannot carry. Nothing was changed.` };
-  const outcome = await setAgentMcpTools(api, agent.id, kind, tools);
+  const outcome = await setAgentMcpTools(api, agent.id, kind, tools, mailbox);
   if (!outcome.ok) return { ok: false, text: outcome.message, ...(outcome.failure === undefined ? {} : { report: outcome.failure.report }) };
   if (!outcome.body.changed) return { ok: true, text: `${agent.display_name}'s ${label} tools were already as set.` };
   if (capability !== undefined) return { ok: true, text: `${label}: ${capability.label} ${capability.on ? "granted to" : "revoked from"} ${agent.display_name}.` };
@@ -158,14 +160,19 @@ export async function changeCapabilityGrant(
   capability: McpCapability,
   held: readonly string[] | undefined,
   on: boolean,
+  mailbox?: string,
 ): Promise<GrantOutcome> {
   if (held === undefined) return { ok: false, text: `${agent.display_name}'s ${MCP_KIND_LABELS[kind]} grant is unknown. Nothing was changed.` };
-  return changeMcpGrant(api, agent, kind, nextCapabilityTools(held, capability, on), { label: capability.label, on });
+  return changeMcpGrant(api, agent, kind, nextCapabilityTools(held, capability, on), { label: capability.label, on }, mailbox);
 }
 
 /** One connected MCP kind in the row: the tools it lists and the ones the agent holds (undefined: unknown). */
 export interface McpGrantRow {
   readonly kind: McpConnectionKind;
+  /** The mailbox these ticks are for, when the connection has an address (D226). */
+  readonly mailbox?: string;
+  /** The row's number, when several accounts of the kind are listed: the row then says its address. */
+  readonly one?: number;
   /** The tools to show: the connection's `granted_tools`, then any held tool it no longer lists. */
   readonly tools: readonly string[];
   readonly held: readonly string[] | undefined;
@@ -190,12 +197,17 @@ function isConnectedMcp(row: McpConnection): boolean {
  */
 export function mcpGrantRows(state: ConnectorsState, settingsContent: unknown): readonly McpGrantRow[] {
   if (state.status !== "ok") return [];
-  return (state.connectors.mcp_connections ?? []).filter(isConnectedMcp).map((row) => {
-    const held = settingsContent === undefined ? undefined : mcpToolsHeld(settingsContent, row.kind);
+  const connected = (state.connectors.mcp_connections ?? []).filter(isConnectedMcp);
+  return connected.map((row) => {
+    const held = settingsContent === undefined ? undefined : mcpToolsHeld(settingsContent, row.kind, row);
     const listed = row.granted_tools;
     const capabilities = row.capabilities ?? null;
+    const mailbox = row.account_address ?? undefined;
+    const several = row.id !== undefined && connected.filter((other) => other.kind === row.kind).length > 1;
     return {
       kind: row.kind,
+      ...(mailbox === undefined ? {} : { mailbox }),
+      ...(several ? { one: row.id as number } : {}),
       tools: [...listed, ...(held ?? []).filter((tool) => !listed.includes(tool))],
       held,
       capabilities,
@@ -227,9 +239,9 @@ export interface ConnectorsProps {
   /** The connected MCP kinds and what the agent holds of each (`mcpGrantRows`); none by default. */
   readonly mcp?: readonly McpGrantRow[];
   /** The agent's full tool set for one kind after the owner ticked or cleared a tool (a row with no capabilities). */
-  readonly onMcpChange?: (kind: McpConnectionKind, tools: readonly string[]) => void;
+  readonly onMcpChange?: (kind: McpConnectionKind, tools: readonly string[], mailbox?: string) => void;
   /** The owner ticked (`on`) or unticked one capability of a kind; the screen posts it through `changeCapabilityGrant`. */
-  readonly onCapabilityChange?: (kind: McpConnectionKind, capability: McpCapability, on: boolean) => void;
+  readonly onCapabilityChange?: (row: McpGrantRow, capability: McpCapability, on: boolean) => void;
 }
 
 /** How much of one capability a member holds: all its listed tools, some of them, or none. */
@@ -276,6 +288,8 @@ export interface CapabilityListProps {
   readonly disabled?: boolean;
   /** The owner ticked (`on`) or unticked one capability. Absent: the boxes are read-only. */
   readonly onToggle?: (capability: McpCapability, on: boolean) => void;
+  /** What the list is of, when it isn't the kind's name alone: one account of several. */
+  readonly label?: string;
   /** Prefix of the list's test ids; default `team-connector-mcp-<kind>-capabilities`. */
   readonly testId?: string;
 }
@@ -296,8 +310,7 @@ export function otherToolsSummary(count: number, granted: number): string {
  * and pure of any route: the Team row posts a tick through `changeCapabilityGrant`; the
  * held card keeps the ticks until its approve. Every kernel string is a text child.
  */
-export function CapabilityList({ kind, capabilities, otherTools, held, waiting = [], disabled = false, onToggle, testId = `team-connector-mcp-${kind}-capabilities` }: CapabilityListProps) {
-  const label = MCP_KIND_LABELS[kind];
+export function CapabilityList({ kind, capabilities, otherTools, held, waiting = [], disabled = false, onToggle, testId = `team-connector-mcp-${kind}-capabilities`, label = MCP_KIND_LABELS[kind] }: CapabilityListProps) {
   const named = new Set([...capabilities.flatMap((c) => c.tools), ...otherTools, ...waiting]);
   const others = [...otherTools, ...held.filter((tool) => !named.has(tool))];
   return (
@@ -358,34 +371,37 @@ export function CapabilityList({ kind, capabilities, otherTools, held, waiting =
 
 function McpRow({ row, busy, onMcpChange, onCapabilityChange }: { readonly row: McpGrantRow; readonly busy: boolean; readonly onMcpChange?: ConnectorsProps["onMcpChange"]; readonly onCapabilityChange?: ConnectorsProps["onCapabilityChange"] }) {
   const held = row.held;
-  const label = MCP_KIND_LABELS[row.kind];
+  const label = row.one === undefined ? MCP_KIND_LABELS[row.kind] : `${MCP_KIND_LABELS[row.kind]}, ${row.mailbox ?? "unknown account"}`;
+  const id = `team-connector-mcp-${row.kind}${row.one === undefined ? "" : `-${row.one}`}`;
   // The next set keeps the listed order, so the posted value is stable however the owner ticks.
   const toggle = (tool: string, on: boolean) => {
     if (held === undefined) return;
-    onMcpChange?.(row.kind, row.tools.filter((t) => (t === tool ? on : held.includes(t))));
+    onMcpChange?.(row.kind, row.tools.filter((t) => (t === tool ? on : held.includes(t))), row.mailbox);
   };
   return (
     <>
-      <dl className="team-insp-kv" data-testid={`team-connector-mcp-${row.kind}`}>
+      <dl className="team-insp-kv" data-testid={id}>
         <dt>{label}</dt>
-        <dd data-testid={`team-connector-mcp-${row.kind}-grant`}>{mcpGrantWords(row)}</dd>
+        <dd data-testid={`${id}-grant`}>{mcpGrantWords(row)}</dd>
       </dl>
       {held === undefined || row.tools.length === 0 ? null : row.capabilities !== null ? (
         <CapabilityList
           kind={row.kind}
+          label={label}
+          testId={`${id}-capabilities`}
           capabilities={row.capabilities}
           otherTools={row.otherTools ?? []}
           held={held}
           {...(row.waiting === undefined ? {} : { waiting: row.waiting })}
           disabled={busy}
-          onToggle={onCapabilityChange === undefined ? undefined : (capability, on) => onCapabilityChange(row.kind, capability, on)}
+          onToggle={onCapabilityChange === undefined ? undefined : (capability, on) => onCapabilityChange(row, capability, on)}
         />
       ) : (
         <>
-          <p className="team-insp-empty" data-testid={`team-connector-mcp-${row.kind}-plain-unavailable`}>
+          <p className="team-insp-empty" data-testid={`${id}-plain-unavailable`}>
             The plain list of what {label} can do is unavailable, so its raw tool names are shown.
           </p>
-          <ul className="team-insp-list team-insp-mono" aria-label={`${label} tools`} data-testid={`team-connector-mcp-${row.kind}-tools`}>
+          <ul className="team-insp-list team-insp-mono" aria-label={`${label} tools`} data-testid={`${id}-tools`}>
             {row.tools.map((tool) => (
               <li key={tool}>
                 <label>
@@ -447,7 +463,7 @@ function CrewGrant({ level, state, busy, onChange }: { readonly level: GithubLev
 
 export function Connectors({ granted, lead, level, state, busy, onChange, mcp = [], onMcpChange, onCapabilityChange }: ConnectorsProps) {
   const grantWords = granted === undefined ? GRANT_WORDS.unknown : granted ? GRANT_WORDS.granted : GRANT_WORDS.notGranted;
-  const mcpRows = mcp.map((row) => <McpRow key={row.kind} row={row} busy={busy} onMcpChange={onMcpChange} onCapabilityChange={onCapabilityChange} />);
+  const mcpRows = mcp.map((row) => <McpRow key={`${row.kind}-${row.one ?? ""}`} row={row} busy={busy} onMcpChange={onMcpChange} onCapabilityChange={onCapabilityChange} />);
   if (!lead) {
     return (
       <>

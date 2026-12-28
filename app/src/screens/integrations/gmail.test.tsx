@@ -478,7 +478,7 @@ describe("Send email (D220)", () => {
     expect(requests(started.kernel, SET)).toEqual([]);
     started.mcp = [allowed()];
     emit(started.kernel, "connector_status", { connector_id: 5, kind: "gmail", status: "connected" });
-    await waitFor(() => expect(requests(started.kernel, SET).map((r) => [r.params?.["id"], r.body])).toEqual([["wright", { field: "connectors", value: "gmail:email_search,email_read,email_send" }]]));
+    await waitFor(() => expect(requests(started.kernel, SET).map((r) => [r.params?.["id"], r.body])).toEqual([["wright", { field: "connectors", value: `gmail/${ADDRESS}:email_search,email_read,email_send` }]]));
     expect(tick("Wright").checked).toBe(true);
     expect(tick("Mason").checked).toBe(false);
     // The toast itself: the same words are also in the stack's hidden announcer, a moment later.
@@ -564,7 +564,7 @@ describe("Send email (D220)", () => {
       const started = await start([lapsed()], kept());
       started.kernel.fake.route(SET, () => ok({ changed: true, agent: {} }));
       fireEvent.click(tick("Wright"));
-      await waitFor(() => expect(requests(started.kernel, SET).map((r) => r.body)).toEqual([{ field: "connectors", value: "gmail:email_search,email_read" }]));
+      await waitFor(() => expect(requests(started.kernel, SET).map((r) => r.body)).toEqual([{ field: "connectors", value: `gmail/${ADDRESS}:email_search,email_read` }]));
       expect(requests(started.kernel, CONNECT)).toEqual([]);
     });
   });
