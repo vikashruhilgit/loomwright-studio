@@ -566,7 +566,8 @@ export function brainMessageHandler(deps: BrainHandlerDeps = {}): EventHandler {
     } catch (err) {
       const refusal = admissionRefusal(err);
       if (refusal !== undefined) {
-        const detail = `admission_refused: ${refusal.reason}; ${refusal.retryAt === null ? "retry time unknown" : `retry at ${refusal.retryAt}`}`;
+        // D259: a wait for the project says what it waits for, in words the chat shows.
+        const detail = `${refusal.reason === "project_busy" ? (err as Error).message : `admission_refused: ${refusal.reason}`}; ${refusal.retryAt === null ? "retry time unknown" : `retry at ${refusal.retryAt}`}`;
         updateBrainMessage(store, row.id, ["queued", "parked"], { status: "parked", detail }, now());
       } else {
         fail(`session_refused: ${messageOf(err)}`);

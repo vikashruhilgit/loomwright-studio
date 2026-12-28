@@ -24,7 +24,7 @@ const TEXT: Readonly<Record<StudioPlatform, Readonly<Record<"on" | "off" | "ask"
     ask: "New sessions that run commands could then read your saved API key, your other tokens and everything Studio stores. Sessions already running keep the protection.",
   },
   windows: {
-    on: "Wright and crew members that run commands each work in a closed box. Loomwright runs and other Loomwright commands have none: they can reach other sessions' projects and their shared folders, with a GitHub token and the crew's memory among them.",
+    on: "Wright and crew members that run commands each work in a closed box. Loomwright runs and other Loomwright commands have none: they can reach other sessions' projects and their shared folders, with a GitHub token and the crew's memory among them. So in one project, a crew member and a run wait for each other.",
     off: "Sessions that run commands can reach each other's projects and shared folders, with a GitHub token and the crew's memory among them. Turn this on to give each a closed box.",
     ask: "New sessions that run commands could then reach other sessions' projects and their shared folders, with a GitHub token and the crew's memory among them. Studio's own folder stays closed to them. Sessions already running keep their box. A conversation from before can't go on until you turn this on again.",
   },

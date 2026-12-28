@@ -41,7 +41,7 @@ import { PLAYBOOK_MODES, prClaimOf } from "../playbooks/types.js";
 import type { PlaybookMode, PrClaim } from "../playbooks/types.js";
 import { AuthProviderError } from "../auth/types.js";
 import type { AuthProvider, BaseEnv, ChildEnv } from "../auth/types.js";
-import { isProtectedPath, protectedLocationsText, resolvedPath } from "../protected-paths.js";
+import { isInsideResolved, isProtectedPath, protectedLocationsText, resolvedPath } from "../protected-paths.js";
 import { loomwrightAdapterStatus } from "../loomwright/active-install.js";
 import { withoutGateOptout } from "../loomwright/gate-optout-env.js";
 import { checkoutConfinement, refTracksRunState, writeTargetInGitConfig, writeTargetInGitDir } from "../loomwright/run-state-checkout.js";
@@ -81,6 +81,9 @@ import { credentialByPipe } from "./credential-pipe.js";
 import { POWERSHELL_TOOL, unreadableFolder } from "./windows-names.js";
 import { SESSION_UNFENCED_EVENT, canRunCommands, fenceLaunch } from "./session-fence.js";
 import type { FencedLaunch } from "./session-fence.js";
+import { readFenceSetting } from "../fence/setting.js";
+import { inTheWay, projectBusy, projectFolders, runningPrograms, waitingLanes } from "./project-hold.js";
+import type { ProjectWork, RunningFor, WorkKind } from "./project-hold.js";
 import {
   KILL_GROUP_DEADLINE_MS,
   LEADER_EXIT_WAIT_MS,
@@ -495,6 +498,8 @@ interface LiveSession {
   readonly policy: ToolPolicy;
   /** `StartSessionParams.onText`: set before the first launch, dropped if it throws. */
   onText: ((text: string, fresh: boolean, whole?: boolean) => void) | undefined;
+  /** D259: what it is to others in its project; none where the fence doesn't ask, or when it can start no program. */
+  work: ProjectWork | undefined;
   /** The next piece of text starts a new block. */
   textFresh: boolean;
   status: SessionStatus;
@@ -1093,11 +1098,13 @@ export class SessionManager {
 
   /** D235: the key fence, or none when a test injects its own `spawn` (nothing real starts then). */
   readonly #fence: Fence | undefined;
+  readonly #runningPrograms: () => readonly RunningFor[];
   readonly #apiPort: (() => number | undefined) | undefined;
   readonly #runNotes: SessionManagerOptions["runNotes"];
 
   constructor(options: SessionManagerOptions, deps: SessionManagerDeps = {}) {
     this.#fence = deps.fence ?? (deps.spawn === undefined ? platformFence() : undefined);
+    this.#runningPrograms = deps.runningPrograms ?? runningPrograms;
     this.#apiPort = options.apiPort;
     this.#runNotes = options.runNotes;
     this.#store = options.store;
@@ -1221,6 +1228,8 @@ export class SessionManager {
     const row = this.getSession(id);
     if (row === undefined) throw new SessionError("not_found", `no session ${id}`);
     if (row.loomwright_path === null) throw new SessionError("not_found", `session ${id} ran with no Loomwright`);
+    // D259: every command that starts a lane again asks here first.
+    if (this.#fence?.alone === true && row.cwd != null) this.#refuseBusy({ kind: "open", folders: projectFolders(row.cwd) }, [...this.#live.values()].flatMap((l) => l.work ?? []));
     const loomwright = readSessionLoomwright(row.loomwright_path);
     // The provider that session ran on (D60: a run on the CLI login gives its lanes no key either).
     const env = this.#providerOfRow(row).buildEnv(withoutHostSwitch(this.#baseEnv, loomwright.hostSwitch));
@@ -1353,6 +1362,9 @@ export class SessionManager {
       this.#admit(startRequest);
       if (!this.#githubWriteQualifies(params.agent, params.playbook ?? null, dryRun)) githubToken = undefined;
     }
+    const sessionPolicy = this.#sessionPolicy(policy, params.agent, params.playbook ?? null, forceDraft, githubToken !== undefined, scriptPaths);
+    // Synchronous from here to the row and `#live`: no other start comes in between.
+    const work = this.#holdProject(sessionPolicy, auth, params.cwd, params.agent, from?.id);
     // A continuation keeps the SDK conversation's id: the CLI resumes it under the same id (docs/evidence/p17-resume-completed-session.md).
     const sdkSessionId = from === undefined ? this.#randomUUID() : (from.sdk_session_id as string);
     const at = this.#nowIso();
@@ -1364,7 +1376,8 @@ export class SessionManager {
       return rowId;
     });
 
-    const live = this.#newLive(id, sdkSessionId, this.#sessionPolicy(policy, params.agent, params.playbook ?? null, forceDraft, githubToken !== undefined, scriptPaths), "starting", dryRun, forceDraft, auth);
+    const live = this.#newLive(id, sdkSessionId, sessionPolicy, "starting", dryRun, forceDraft, auth);
+    live.work = work && { ...work, who: `${work.who} (session ${id})` };
     live.onText = params.onText;
     let attempt: Attempt;
     try {
@@ -1671,7 +1684,9 @@ export class SessionManager {
       if (!this.#githubWriteQualifies(row.agent, playbook, dryRun)) githubToken = undefined;
     }
 
+    const sessionPolicy = this.#sessionPolicy(policy, row.agent, playbook, forceDraft, githubToken !== undefined, scriptPaths);
     // Synchronous from here to the launch: no reap or other resume interleaves.
+    const work = this.#holdProject(sessionPolicy, auth, params.cwd, row.agent, id);
     let check: GroupCheck;
     let probeError: string | undefined;
     try {
@@ -1693,7 +1708,8 @@ export class SessionManager {
     // The resume goes ahead: record the playbook it runs for, when given (an absent one keeps the row's value).
     this.#writePlaybook(id, params);
 
-    const live = this.#newLive(id, row.sdk_session_id, this.#sessionPolicy(policy, row.agent, playbook, forceDraft, githubToken !== undefined, scriptPaths), "interrupted", dryRun, forceDraft, auth);
+    const live = this.#newLive(id, row.sdk_session_id, sessionPolicy, "interrupted", dryRun, forceDraft, auth);
+    live.work = work && { ...work, who: `${work.who} (session ${id})` };
     live.onText = params.onText;
     let githubEnv: ChildEnv = {};
     try {
@@ -2117,6 +2133,7 @@ export class SessionManager {
       sdkSessionId,
       policy,
       onText: undefined,
+      work: undefined,
       textFresh: true,
       status,
       auth,
@@ -2310,8 +2327,7 @@ export class SessionManager {
    * is recorded, never silent.
    */
   #protect(live: LiveSession, options: SpawnOptions): { readonly options: SpawnOptions; readonly credential: string | undefined; readonly fenced: FencedLaunch | undefined } {
-    const run = (live.policy.loomwrightScripts ?? []).length > 0 || (this.#runAuth !== undefined && live.auth.id === this.#runAuth.id);
-    if (run) {
+    if (this.#isRun(live.policy, live.auth)) {
       if (this.#fence === undefined || !canRunCommands(live.policy)) return { options, credential: undefined, fenced: undefined };
       const gh = options.env["GH_CONFIG_DIR"];
       const noted = this.#runNotes?.wrap(options, { sessionId: live.id, conversation: live.sdkSessionId, cwd: options.cwd ?? process.cwd(), own: [this.#makeLoomwrightStateDir(live.id), ...(gh === undefined ? [] : [dirname(gh)])] });
@@ -2758,6 +2774,45 @@ export class SessionManager {
     this.#transition(live, "interrupted", payload);
     this.#settle(live);
     return true;
+  }
+
+  /** Loomwright's own work, a run or one of its commands: it has no fence yet (D235). */
+  #isRun(policy: ToolPolicy, auth: AuthProvider): boolean {
+    return (policy.loomwrightScripts ?? []).length > 0 || (this.#runAuth !== undefined && auth.id === this.#runAuth.id);
+  }
+
+  /**
+   * D259: what a session is to others in its project, or a refusal (`project_busy`, asked again soon) while work of the
+   * other kind is there. `same`: a session of its own conversation, whose programs are its own.
+   */
+  #holdProject(policy: ToolPolicy, auth: AuthProvider, cwd: string, agent: string | null, same: number | undefined): ProjectWork | undefined {
+    if (this.#fence?.alone !== true || !canRunCommands(policy)) return undefined;
+    const isRun = this.#isRun(policy, auth);
+    const kind: WorkKind = isRun || readFenceSetting(this.#store.dataDir) === "off" ? "open" : "box";
+    const mine: ProjectWork = { kind, folders: projectFolders(cwd), who: isRun ? "a Loomwright run or command" : (agent ?? "a session") };
+    this.#refuseBusy(mine, [...this.#live.values()].flatMap((l) => l.work ?? []));
+    // In Studio's own folder, such as a crew member's memory, there is no project to share.
+    if (isInsideResolved(resolvedPath(cwd), resolvedPath(this.#store.dataDir))) return mine;
+    const own = same === undefined ? undefined : this.#conversationRootOf(same);
+    let running: readonly RunningFor[];
+    try {
+      running = this.#runningPrograms();
+    } catch {
+      throw projectBusy({ kind, folders: [], who: "work that Studio can't see right now" }, this.#now());
+    }
+    this.#refuseBusy(mine, [
+      ...waitingLanes(this.#store),
+      ...running.flatMap((p): ProjectWork[] => {
+        const at = p.root === own ? undefined : this.getSession(p.root);
+        return at?.cwd == null ? [] : [{ kind: p.kind, folders: projectFolders(at.cwd), who: `a program that session ${p.root} started` }];
+      }),
+    ]);
+    return mine;
+  }
+
+  #refuseBusy(mine: Pick<ProjectWork, "kind" | "folders">, others: readonly ProjectWork[]): void {
+    const other = inTheWay(mine, others);
+    if (other !== undefined) throw projectBusy(other, this.#now());
   }
 
   /** Ask the `admission` check; a refusal throws before any side effect. */

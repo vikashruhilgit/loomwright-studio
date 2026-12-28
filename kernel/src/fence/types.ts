@@ -48,6 +48,8 @@ export interface FenceListener {
 export type FenceNote = Omit<FenceRefusal, "count">;
 
 export interface Fence {
+  /** It holds only while nothing outside it works in the same project (`sessions/project-hold.ts`). */
+  readonly alone?: true;
   /** Whether the fence really holds on this computer right now: tried with a made-up secret, not assumed. */
   check(): FenceCheck;
   /** Throws when what the session works in can't be closed as it should be; the session then does not start. */

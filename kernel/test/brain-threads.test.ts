@@ -463,6 +463,20 @@ describe("admission refuses a resume like a start (AC9)", () => {
     expect(getMessageThread(store, message_id)?.continuation).toBeNull();
   });
 
+  it("a wait for the project says what it waits for, and is one parked record however often it is tried (D259)", async () => {
+    setModel();
+    const store = openStore();
+    const s = stubSessions(store, () => ({ refuse: new AdmissionRefusedError("project_busy", "2099-01-01T00:00:00.000Z", "project_busy: Waits for a run.") }));
+    const { message_id, queue_id } = (await ask(store, { text: "hi" })).body as { message_id: number; queue_id: number };
+    for (let i = 0; i < 3; i++) {
+      await tick(store, s.sessions);
+      store.prepare("UPDATE event_queue SET not_before = NULL WHERE id = ?").run(queue_id);
+    }
+    expect(s.starts).toHaveLength(3);
+    expect(getBrainMessage(store, message_id)).toMatchObject({ status: "parked", detail: "project_busy: Waits for a run.; retry at 2099-01-01T00:00:00.000Z" });
+    expect(store.prepare("SELECT COUNT(*) FROM events WHERE kind = 'event_parked'").pluck().get()).toBe(1);
+  });
+
   it("a refused replay parks the row the same way", async () => {
     setModel();
     const store = openStore();

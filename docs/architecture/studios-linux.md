@@ -37,7 +37,7 @@ Three layers ([D259](../decisions/D259.md)). The first two hold for everything t
 
 1. **Another user.** The kernel starts each session, run, lane, and its own `git`, `gh` and scripts in a project through `/opt/studio/as-work` (`windows/linux/as-work.c`). It is the one file here that starts as root, only the kernel's user can run it, and it can become `studio-work` and nothing else. It checks that it did, gives up every way to more rights, closes the kernel's open files and sets its own paths. The kernel can't signal that user's processes itself, so it stops them through the same program. In the code: `kernel/src/sessions/work-user.ts`; on a Mac its calls are Node's own.
 2. **Two views of the files.** `/opt/studio/views` makes them at every start, before the kernel runs. The kernel sees the sessions' files as its own, and links in them lead it nowhere. A session has only these parts of the kernel's folder: Loomwright's state, GitHub's sign-ins, step results, lane notes, crew memory and temporary files. It can read Loomwright itself, not change it. Each user makes the folders in its own home; root changes nothing there by name.
-3. **A closed box** around each session (`kernel/src/fence/linux.ts`): its project, its own folders, its own conversation, and no other session's process. It ends as a whole. See [the key fence](key-fence.md#on-a-pc).
+3. **A closed box** around each session (`kernel/src/fence/linux.ts`): its project, its own folders, its own conversation, and no other session's process. It ends as a whole. While it works in a project, nothing without a box starts there, and the other way round. See [the key fence](key-fence.md#on-a-pc).
 
 **A killed kernel leaves its boxes running.** The next start recognises them and ends them.
 

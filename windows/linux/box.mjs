@@ -8,6 +8,7 @@ import { join } from "node:path";
 const from = "/opt/studio/kernel/dist";
 const { linuxFence } = await import(`${from}/fence/linux.js`);
 const { asWork, sharedTmp } = await import(`${from}/sessions/work-user.js`);
+const { runningPrograms } = await import(`${from}/sessions/project-hold.js`);
 const { killGroupUntilGone, leaderBasename, readGroupLeader } = await import(`${from}/sessions/spawner.js`);
 
 const fence = linuxFence();
@@ -129,6 +130,17 @@ const plain = await up(leave(3111), work);
 await killGroupUntilGone(plain.pid);
 say((await marks(3111)) === 1, "the try works without the box: a child that left its group outlives a stop");
 open("pkill -9 -f 'sleep 3111$'", home);
+// What the kernel asks before it lets a box and unboxed work into one project: each only as what it is.
+const marked = (id, command) => ({ command: "/usr/bin/env", args: [`HOST_STATE=${DATA}/loomwright-state/session-${id}`, command.command, ...command.args] });
+const lane = await up(marked(900041, leave(3333)), work);
+await killGroupUntilGone(lane.pid);
+const crew = await up(marked(900042, fence.wrap(leave(3444), scope(work))), work);
+const seen = runningPrograms().filter((p) => p.root > 900000).map((p) => `${p.root} ${p.kind}`).sort().join(", ");
+say(seen === "900041 open, 900042 box", "the kernel sees what a run left going, and a box only as a box", seen);
+await killGroupUntilGone(crew.pid);
+open("pkill -9 -f 'sleep 3333$'", home);
+const later = runningPrograms().filter((p) => p.root > 900000);
+say(later.length === 0, "and neither once they have ended", JSON.stringify(later));
 const box = await up(fence.wrap(leave(3222), scope(work)), work);
 const leader = readGroupLeader(box.pid);
 say(leader.status === "present" && leaderBasename(leader.command) === "bwrap", "the kernel's next start knows a box that is left", leader.command ?? leader.status);

@@ -5,7 +5,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { registerLoomwrightCockpit } from "../src/console/loomwright.js";
 import { REQUIREMENTS_ROUTES, isRequirementWrite, requirementsPart } from "../src/console/requirements.js";
 import { CONSOLE_PARTS } from "../src/console/index.js";
@@ -36,6 +36,7 @@ import type { RequirementThreadDeps } from "../src/loomwright/requirement-thread
 import { blobIdOf, isRequirementPath, readRequirementFile, requirementsView, walkCheckoutRequirements } from "../src/loomwright/requirements.js";
 import { matchLoomwrightScript } from "../src/sessions/loomwright-scripts.js";
 import { classifyToolCall, decideToolUse } from "../src/sessions/policy.js";
+import { AdmissionRefusedError } from "../src/sessions/types.js";
 import type { SessionRow, ToolPolicy } from "../src/sessions/types.js";
 import { Store } from "../src/store/store.js";
 import { fakeEventSessions } from "./session-fakes.js";
@@ -289,6 +290,19 @@ describe("starting a conversation", () => {
     expect(await startRequirementThread(env({ wrightSettings: () => undefined }).deps, { workspaceId: a.ws, text: "x" })).toMatchObject({ ok: false, error: "wright_settings_unreadable" });
     expect(count()).toBe(0);
     expect(a.fake.started).toHaveLength(0);
+  });
+
+  it("a start whose project is busy says so on the turn and starts by itself, unless the kill switch came first (D259)", async () => {
+    let killed = false;
+    const { deps, fake, ws } = env({ projectRetryMs: 5, killSwitchEngaged: () => killed });
+    const busy = new AdmissionRefusedError("project_busy", null, "project_busy: Waits for maya.");
+    fake.sessions.startSession.mockRejectedValueOnce(busy).mockRejectedValueOnce(busy);
+    expect(await startRequirementThread(deps, { workspaceId: ws, text: "x" })).toMatchObject({ ok: true, turn: { status: "running", outcome: "Waits for maya.", session_id: null } });
+    await vi.waitFor(() => expect(threadTurns(store, 1)[0]).toMatchObject({ status: "running", outcome: null, session_id: 300 }));
+    fake.sessions.startSession.mockRejectedValue(busy);
+    await startRequirementThread(deps, { workspaceId: ws, text: "y" });
+    killed = true;
+    await vi.waitFor(() => expect(threadTurns(store, 2)[0]).toMatchObject({ status: "failed", session_id: null }));
   });
 
   it("a start the session manager refuses closes the turn failed, naming the refusal", async () => {

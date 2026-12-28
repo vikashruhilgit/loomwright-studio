@@ -1,4 +1,5 @@
 import type { RunNotes } from "../fence/run-notes.js";
+import type { RunningFor } from "./project-hold.js";
 import type { Fence } from "../fence/types.js";
 import type { CardRelay } from "../loomwright/lane-card.js";
 import type { HeldScope } from "../automate/lane-twin.js";
@@ -658,7 +659,15 @@ export type AdmissionRefusalReason =
   /** 28m: the launch's playbook is a draft waiting for the owner's review; the enable wakes it (`playbooks/store.ts`). */
   | "playbook_draft"
   /** lq1 (D55): the run launch waits in the kernel's run queue (its checkout busy, or not its turn); `automate/run-queue.ts`. */
-  | "run_queued";
+  | "run_queued"
+  /** D259: on a PC, other work has the project (`project-hold.ts`). */
+  | typeof PROJECT_BUSY;
+
+export const PROJECT_BUSY = "project_busy";
+/** The words of a start that waits for its project, or `undefined` for any other error or text. */
+export function projectBusyWords(message: string): string | undefined {
+  return message.startsWith(`${PROJECT_BUSY}: `) ? message.slice(PROJECT_BUSY.length + 2) : undefined;
+}
 
 /**
  * The admission verdict. A refusal carries when to try again (ISO-8601), or
@@ -842,6 +851,8 @@ export interface SessionManagerDeps {
    * real one, so no composition can forget it; with an injected `spawn` nothing real starts, and there is none.
    */
   readonly fence?: Fence;
+  /** D259: the programs that still run for a session, asked only where the fence is `alone`. Defaults to Linux's own answer. */
+  readonly runningPrograms?: () => readonly RunningFor[];
   /**
    * D88: the pids that still carry a session's `GH_CONFIG_DIR` (`<dir>/gh`),
    * so an ended session's GitHub token stays while a detached helper uses it.

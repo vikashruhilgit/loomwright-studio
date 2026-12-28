@@ -138,6 +138,7 @@ export function linuxFence(): Fence {
   // Once per kernel start: it can't change while the kernel runs, and a failure is tried again.
   let good: FenceCheck | undefined;
   return {
+    alone: true,
     check: () => {
       if (good !== undefined) return good;
       const result = tryOut();

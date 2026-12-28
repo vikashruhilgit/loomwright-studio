@@ -99,11 +99,12 @@ import { appendEvent, errorMessage } from "../loop/internal.js";
 import type { EventSessions } from "../loop/types.js";
 import { isInsidePath, isInsideResolved } from "../protected-paths.js";
 import { isContinuableStatus, isTerminalStatus } from "../sessions/types.js";
-import type { AllowedPermissionMode, SessionHandle, SessionStatus, ToolPolicy } from "../sessions/types.js";
+import type { AllowedPermissionMode, SessionHandle, SessionStatus, StartSessionParams, ToolPolicy } from "../sessions/types.js";
 import { readLoomwrightActionMode } from "../store/migrations/027_loomwright_cockpit.js";
 import type { LoomwrightActionMode } from "../store/migrations/027_loomwright_cockpit.js";
 import type { Store } from "../store/store.js";
 import { studioClaimHolder } from "../sessions/kernel-env.js";
+import { startWhenFree } from "../sessions/project-hold.js";
 import { workHome } from "../sessions/work-user.js";
 import { cockpitBlockedScripts, neverAdmittedWhy, cockpitStartPolicy, startEffect } from "./action-policy.js";
 import type { CommandDeclaration } from "./action-policy.js";
@@ -522,6 +523,8 @@ export interface CockpitActionDeps {
   readonly queueAddRunner?: ScriptRun;
   /** D170: the lane command env of a run's coordinator session (`SessionManager.laneCommandEnv`). Absent: a start never joins. */
   readonly laneCommandEnv?: (sessionId: number) => NodeJS.ProcessEnv;
+  /** D259: how often a start that waits for its project tries again. For the tests. */
+  readonly projectRetryMs?: number;
 }
 
 /**
@@ -1363,6 +1366,8 @@ export async function stopCockpitRun(deps: CockpitActionDeps, runId: number, mod
   if (row === undefined) return refusal("not_found", `no action run ${runId}`);
   if (row.status !== "running") return { ...refusal("not_running", `action run ${runId} is ${row.status}, not running`), run: row };
   if (envelopeOf(row.args)?.kind === "command") {
+    // Its words are there before its session only while it waits for its project (D259).
+    if (row.session_id === null && row.outcome !== null) return { ok: true, run: finish(deps, runId, "failed", `${mode === "kill" ? "owner_kill" : "owner_stop"}: stopped before it started`) };
     const how = row.session_id === null ? "its session has not started yet; stop it once it has" : `stop its session ${row.session_id}`;
     return { ...refusal("session_run", `a command run is its session's to stop: ${how}`), run: row, session_id: row.session_id };
   }
@@ -1856,7 +1861,7 @@ async function runCommand(deps: CockpitActionDeps, target: CockpitTarget, action
   if (settings === undefined) return finish(deps, id, "failed", "wright_settings_unreadable: Wright's model and permission mode can't be read, so no session started");
   let handle: SessionHandle;
   try {
-    handle = await deps.sessions.startSession({
+    const start: StartSessionParams = {
       agent: COCKPIT_RUN_AGENT,
       prompt: cont?.prompt ?? cockpitCommandPrompt(action.name, envelope.args),
       ...(cont === undefined ? {} : { continueFrom: cont.continueFrom }),
@@ -1872,7 +1877,13 @@ async function runCommand(deps: CockpitActionDeps, target: CockpitTarget, action
       ...(runsUnderRunPolicy(effectOfStart(action, envelope.args)) && typeof target.workspace.repo === "string" ? { claimHolder: studioClaimHolder(target.workspace.repo, host().computerName()) } : {}),
       // D160: a cockpit command the owner ran (or its continuation) is run work.
       startReason: { kind: "run_work", detail: { via: "cockpit_command", command: action.name, ...(cont === undefined ? {} : { continues: cont.continueFrom }) } },
-    });
+    };
+    // D259: it waits for its project, and says so on its row, until that is free or the owner stops it.
+    handle = await startWhenFree(
+      () => deps.sessions.startSession(start),
+      (words) => deps.killSwitchEngaged?.() !== true && deps.store.prepare("UPDATE loomwright_action_runs SET outcome = ? WHERE id = ? AND status = 'running'").run(words, id).changes > 0,
+      deps.projectRetryMs,
+    );
   } catch (err) {
     // An admission refusal (budget, cap), a Loomwright refusal (no install, unreadable scripts) or any other: no session.
     const code = typeof (err as { code?: unknown }).code === "string" ? `${(err as { code: string }).code}: ` : "";
@@ -1880,7 +1891,7 @@ async function runCommand(deps: CockpitActionDeps, target: CockpitTarget, action
   }
   const at = deps.now().toISOString();
   deps.store.transaction(() => {
-    deps.store.prepare("UPDATE loomwright_action_runs SET session_id = ? WHERE id = ?").run(handle.id, id);
+    deps.store.prepare("UPDATE loomwright_action_runs SET session_id = ?, outcome = NULL WHERE id = ?").run(handle.id, id);
     appendEvent(deps.store, "loomwright_action_started", { sessionId: handle.id, taskId: null }, { source: COCKPIT_RUN_SOURCE, run_id: id, workspace_id: target.workspace.id, action: action.name }, at);
   });
   const status = await handle.done;

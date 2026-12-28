@@ -48,6 +48,7 @@ import type { JanitorRunner } from "../src/loomwright/attempt-leftovers.js";
 import { PINNED_COCKPIT_CONTRACTS, resolveCockpitContract } from "../src/loomwright/cockpit-contract.js";
 import type { CockpitAction, ResolvedCockpitContract } from "../src/loomwright/cockpit-contract.js";
 import { ALWAYS_HELD_TOOLS, classifyToolCall, decideToolUse } from "../src/sessions/policy.js";
+import { AdmissionRefusedError } from "../src/sessions/types.js";
 import type { SessionRow, ToolPolicy } from "../src/sessions/types.js";
 import { appendEvent } from "../src/loop/internal.js";
 import { Store } from "../src/store/store.js";
@@ -441,6 +442,29 @@ describe("AC8: manual, ask and auto", () => {
     const r2 = await start(refused, { action: "handoff" });
     if (!r2.ok || r2.mode !== "auto") throw new Error("auto");
     expect((await r2.done).outcome).toBe("session_not_started: admission_refused: over the daily token budget");
+  });
+
+  it("auto: a command whose project is busy says so on its row, starts by itself, and can be stopped before that (D259)", async () => {
+    const busy = new AdmissionRefusedError("project_busy", null, "project_busy: Waits for maya.");
+    const e = env({ projectRetryMs: 5 });
+    setMode("handoff", "auto");
+    e.fake.sessions.startSession.mockRejectedValueOnce(busy).mockRejectedValueOnce(busy);
+    const r = await start(e, { action: "handoff" });
+    if (!r.ok || r.mode !== "auto") throw new Error("auto");
+    await vi.waitFor(() => expect(getCockpitRun(store, r.run.id)).toMatchObject({ status: "running", session_id: 100, outcome: null }));
+    e.fake.end(100, "completed");
+    await r.done;
+
+    e.fake.sessions.startSession.mockRejectedValue(busy);
+    const r2 = await start(e, { action: "handoff" });
+    if (!r2.ok || r2.mode !== "auto") throw new Error("auto");
+    await vi.waitFor(() => expect(getCockpitRun(store, r2.run.id)).toMatchObject({ status: "running", outcome: "Waits for maya." }));
+    expect(await stopCockpitRun(e.deps, r2.run.id, "stop")).toMatchObject({ ok: true, run: { status: "failed", outcome: "owner_stop: stopped before it started" } });
+    await r2.done;
+    const tries = e.fake.sessions.startSession.mock.calls.length;
+    await new Promise((done) => setTimeout(done, 30));
+    expect(e.fake.sessions.startSession.mock.calls.length).toBe(tries);
+    expect(getCockpitRun(store, r2.run.id)?.outcome).toBe("owner_stop: stopped before it started");
   });
 
   it("auto with Wright's settings unreadable starts no session", async () => {

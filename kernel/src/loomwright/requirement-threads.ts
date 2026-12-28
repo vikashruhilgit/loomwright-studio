@@ -32,7 +32,8 @@ import { isKillSwitchEngaged } from "../api/kill-switch.js";
 import { host } from "../host/current.js";
 import { errorMessage } from "../loop/internal.js";
 import { studioClaimHolder } from "../sessions/kernel-env.js";
-import { hasEnded } from "../sessions/types.js";
+import { startWhenFree } from "../sessions/project-hold.js";
+import { AdmissionRefusedError, hasEnded, projectBusyWords } from "../sessions/types.js";
 import type { HeldLoomwrightStep, SessionHandle, SessionStatus, ToolPolicy } from "../sessions/types.js";
 import type { Store } from "../store/store.js";
 import { cockpitStartPolicy, startEffect } from "./action-policy.js";
@@ -234,16 +235,38 @@ async function runTurn(deps: RequirementThreadDeps, thread: RequirementThreadRow
     closeTurn(store, turnId, "failed", `${shape.error}: ${shape.message}`, null, at());
     return shape;
   }
-  let handle: SessionHandle;
-  try {
-    handle = await deps.actions.sessions.startSession({ ...shape.params, prompt, ...(continueFrom === null ? {} : { continueFrom }), startReason: { kind: "owner_chat", detail: { via: "requirements" } } });
-  } catch (err) {
+  const start = (): Promise<SessionHandle> =>
+    deps.actions.sessions.startSession({ ...shape.params, prompt, ...(continueFrom === null ? {} : { continueFrom }), startReason: { kind: "owner_chat", detail: { via: "requirements" } } });
+  const failed = (err: unknown): string => {
     const code = typeof (err as { code?: unknown }).code === "string" ? `${(err as { code: string }).code}: ` : "";
     const message = `${code}${errorMessage(err)}`;
     closeTurn(store, turnId, "failed", `session_not_started: ${message}`, null, at());
-    return refuse("session_not_started", message);
+    return message;
+  };
+  const answer = (): ThreadAnswer => ({ ok: true, thread: getThread(store, thread.id) as RequirementThreadRow, turn: getTurn(store, turnId) });
+  // D259: the project is busy, so the turn stays open, says what it waits for, and starts by itself.
+  const waits = (words: string): boolean => deps.actions.killSwitchEngaged?.() !== true && store.prepare("UPDATE requirement_turns SET outcome = ? WHERE id = ? AND status = 'running'").run(words, turnId).changes > 0;
+  try {
+    watchTurn(deps, thread, turnId, await start());
+  } catch (err) {
+    const words = err instanceof AdmissionRefusedError ? projectBusyWords(err.message) : undefined;
+    if (words === undefined || !waits(words)) return refuse("session_not_started", failed(err));
+    liveHandles(store).add(turnId);
+    void startWhenFree(start, waits, deps.actions.projectRetryMs)
+      .then((handle) => watchTurn(deps, thread, turnId, handle))
+      .catch((e: unknown) => {
+        liveHandles(store).delete(turnId);
+        failed(e);
+      });
   }
-  store.prepare<[number, number]>("UPDATE requirement_turns SET session_id = ? WHERE id = ?").run(handle.id, turnId);
+  return answer();
+}
+
+/** Record turn `turnId`'s session, and its end when it comes. */
+function watchTurn(deps: RequirementThreadDeps, thread: RequirementThreadRow, turnId: number, handle: SessionHandle): void {
+  const store = deps.actions.store;
+  const at = (): string => deps.actions.now().toISOString();
+  store.prepare<[number, number]>("UPDATE requirement_turns SET session_id = ?, outcome = NULL WHERE id = ?").run(handle.id, turnId);
   liveHandles(store).add(turnId);
   void handle.done
     .then(async (status) => {
@@ -257,7 +280,6 @@ async function runTurn(deps: RequirementThreadDeps, thread: RequirementThreadRow
       // D135: a decision that came in while this turn ran is the conversation's next turn.
       void drainRequirementRelays(deps, thread.id).catch(() => undefined);
     });
-  return { ok: true, thread: getThread(store, thread.id) as RequirementThreadRow, turn: getTurn(store, turnId) };
 }
 
 /** The owner starts a conversation in workspace `workspaceId`. */
@@ -464,7 +486,7 @@ export function reconcileRequirementTurns(deps: RequirementThreadDeps): void {
   const now = deps.actions.now();
   for (const t of store.prepare<[], RequirementTurnRow>("SELECT * FROM requirement_turns WHERE status = 'running'").all()) {
     if (t.session_id === null) {
-      if (now.getTime() - Date.parse(t.started_at) > STARTING_GRACE_MS) closeTurn(store, t.id, "lost", "no session was recorded for this turn (Studio stopped while starting it)", null, now.toISOString());
+      if (!liveHandles(store).has(t.id) && now.getTime() - Date.parse(t.started_at) > STARTING_GRACE_MS) closeTurn(store, t.id, "lost", "no session was recorded for this turn (Studio stopped while starting it)", null, now.toISOString());
       continue;
     }
     const s = deps.actions.sessions.getSession(t.session_id);

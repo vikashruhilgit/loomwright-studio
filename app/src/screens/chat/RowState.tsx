@@ -19,6 +19,9 @@ export function RowStateText({ item, name }: { readonly item: Pick<MessageItem, 
   }
   if (item.status === "parked") {
     const retry = parseRetryAt(item.detail);
+    // D259: another session has the project; the kernel says which.
+    const waits = /^project_busy: (.+); (?:retry at \S+|retry time unknown)$/s.exec(item.detail ?? "")?.[1];
+    if (waits !== undefined) return <>{waits}</>;
     return retry === null ? (
       "Paused: retry time unknown"
     ) : (
