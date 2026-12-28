@@ -46,8 +46,11 @@ function clearedFully(browser: StudioBrowser): Pick<StudioBrowser, "clearProfile
   }
   return {
     clearProfile: async () => {
-      if (existsSync(folder)) writeFileSync(mark, "");
-      await browser.clearProfile();
+      try {
+        if (existsSync(folder)) writeFileSync(mark, "");
+      } finally {
+        await browser.clearProfile();
+      }
     },
   };
 }

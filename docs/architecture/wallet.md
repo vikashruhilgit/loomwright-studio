@@ -36,7 +36,7 @@ Decision: [D252](../decisions/D252.md). Code: `app/electron/browser/signed-in.ts
 |---|---|---|
 | `unlock` | once, if anything is saved | brings the saved cookies back. `refused` can't be helped by asking again; signing out of everything clears the way |
 | `lock` | no | closes the page at once, empties the store, saves the last change |
-| `signOutOfEverything` | no | empties both browsers and deletes the saved sign-ins. The next start deletes the public browser's old files too. A failure means that something may be left |
+| `signOutOfEverything` | no | empties both browsers and deletes the saved sign-ins. The next start deletes the public browser's folder too, with whatever it has stored since. A failure means that something may be left |
 | `browser` | no | open, read and the rest; `stopped` while locked |
 | `used` | no | starts the five minutes again. Studio's calls and the owner's mouse and keys in the page do it by themselves |
 

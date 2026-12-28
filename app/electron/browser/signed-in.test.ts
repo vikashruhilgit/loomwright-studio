@@ -234,6 +234,51 @@ describe("when something under it fails", () => {
     expect(await sites.unlock()).toEqual({ ok: false, why: "failed" });
     expect(file()?.[0]?.value).toBe("good");
   });
+  it("signs out without a queue of saves in front, although the helper hangs", async () => {
+    const { sites, wallet, site } = setUp();
+    await sites.unlock();
+    wallet.seal.mockReturnValue(new Promise(() => undefined));
+    for (let i = 0; i < 10; i += 1) {
+      site([cookie({ value: String(i) })]);
+      await vi.advanceTimersByTimeAsync(5_000);
+    }
+    expect(wallet.seal).toHaveBeenCalledTimes(1);
+    expect(await sites.signOutOfEverything()).toEqual({ ok: true });
+  });
+  it("still signs out and still opens after a store that never answered", async () => {
+    const { sites, browser, site, file, cookies } = setUp([cookie()]);
+    await sites.unlock();
+    site([cookie({ value: "newer" })]);
+    cookies.get.mockReturnValueOnce(new Promise(() => undefined));
+    const locked = sites.lock();
+    const out = sites.signOutOfEverything();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(await out).toEqual({ ok: true });
+    await locked;
+    expect(file()).toBeUndefined();
+    browser.clearProfile.mockReturnValueOnce(new Promise(() => undefined));
+    const stuck = sites.unlock();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(await stuck).toEqual({ ok: false, why: "failed" });
+    expect(sites.locked()).toBe(true);
+    expect(await sites.unlock()).toEqual({ ok: true });
+  });
+  it("writes nothing that it read from a store lost during a lock or an unlock", async () => {
+    const { sites, site, file, cookies } = setUp([cookie({ value: "good" })]);
+    await sites.unlock();
+    site([cookie({ value: "newer" })]);
+    let answer = (_: Cookie[]): void => undefined;
+    cookies.get.mockReturnValueOnce(new Promise((done) => (answer = done)));
+    const locked = sites.lock();
+    await settle();
+    sites.lost();
+    answer([]);
+    await locked;
+    expect(file()?.[0]?.value).toBe("good");
+    cookies.set.mockImplementationOnce(async () => sites.lost());
+    expect(await sites.unlock()).toEqual({ ok: false, why: "cancelled" });
+    expect([sites.locked(), file()?.[0]?.value]).toEqual([true, "good"]);
+  });
   it("leaves out the largest site when it is too much for one file, under all its names", () => {
     const flood = Array.from({ length: 40 }, (_, i) => cookie({ name: `n${i}`, domain: `s${i}.flood.test`, value: "x".repeat(200) }));
     const mine = [cookie(), cookie({ domain: ".shop.co.uk" })];

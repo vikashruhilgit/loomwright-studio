@@ -19,6 +19,8 @@ const SAVED = Object.freeze({ item: "signed-in" });
 const IDLE_MS = 5 * 60_000;
 /** How long a changed cookie may wait for the file: what a crash can lose. */
 const SAVE_MS = 5_000;
+/** For one turn at the store, which takes a moment. If Chromium's network process ends in the middle, the store never answers. */
+const TURN_MS = 10_000;
 /** The helper takes no more in one file. */
 const MOST = 4 << 20;
 
@@ -107,13 +109,27 @@ export function createSignedInSites({ browser, publicBrowser, cookies, wallet, i
   let listening = false;
   /** Goes up with every lock. */
   let round = 0;
+  /** Goes up when the store was lost, and when everything is signed out: what was read before that is not to be written. */
+  let voided = 0;
+  let writing = false;
   let unlocking: Promise<WalletAnswer> | undefined;
   let idle: NodeJS.Timeout | undefined;
   let saving: NodeJS.Timeout | undefined;
   let last: Promise<unknown> = Promise.resolve();
 
   function inTurn<T>(work: () => Promise<T>): Promise<T> {
-    const done = last.then(work);
+    const done = last.then(
+      () =>
+        new Promise<T>((resolve, reject) => {
+          const timer = setTimeout(() => {
+            reject(new Error("no answer"));
+            if (open || unlocking !== undefined) void lock();
+          }, TURN_MS);
+          work()
+            .then(resolve, reject)
+            .finally(() => clearTimeout(timer));
+        }),
+    );
     last = done.catch(() => undefined);
     return done;
   }
@@ -131,14 +147,17 @@ export function createSignedInSites({ browser, publicBrowser, cookies, wallet, i
   }
   function save(): void {
     saving = undefined;
+    // One at a time, or a helper that hangs would have a queue, and signing out would wait behind it.
+    if (writing) return void (saving = setTimeout(save, saveMs));
     const mine = round;
     void inTurn(async () => {
       const upTo = changes;
       if (round !== mine || written === upTo) return;
       const secret = await lasting();
       // After a lock that came meanwhile, the lock does the saving itself.
-      if (round === mine) void keep(secret, upTo);
-      else secret?.fill(0);
+      if (round !== mine) return void secret?.fill(0);
+      writing = true;
+      void keep(secret, upTo).finally(() => (writing = false));
     }).catch(() => undefined);
   }
   function onChange(): void {
@@ -174,6 +193,7 @@ export function createSignedInSites({ browser, publicBrowser, cookies, wallet, i
   async function lock(): Promise<void> {
     const save = shut() && written !== changes;
     const upTo = changes;
+    const before = voided;
     const saved = await inTurn(async () => {
       let read: { readonly secret: Buffer | undefined } | undefined;
       try {
@@ -182,13 +202,15 @@ export function createSignedInSites({ browser, publicBrowser, cookies, wallet, i
         // The last saved file stays. Emptying the store matters more.
       }
       if (filled) await empty().catch(() => undefined);
-      return { done: read === undefined ? undefined : keep(read.secret, upTo) };
-    });
-    await saved.done;
+      if (read !== undefined && voided === before) return { done: keep(read.secret, upTo) };
+      read?.secret?.fill(0);
+      return { done: undefined };
+    }).catch(() => undefined);
+    await saved?.done;
   }
 
   function lost(): void {
-    if (!open) return;
+    voided += 1;
     written = changes;
     void lock();
   }
@@ -197,7 +219,7 @@ export function createSignedInSites({ browser, publicBrowser, cookies, wallet, i
     const mine = round;
     const over = (): boolean => round !== mine;
     // A lock before this one may not have given the helper its file yet.
-    await inTurn(async () => undefined);
+    await inTurn(async () => undefined).catch(() => undefined);
     if (over()) return no("cancelled");
     const answer = await wallet.open([SAVED]);
     const secret = answer.ok ? answer.secrets[0] : undefined;
@@ -229,7 +251,7 @@ export function createSignedInSites({ browser, publicBrowser, cookies, wallet, i
       } finally {
         secret?.fill(0);
       }
-    });
+    }).catch(() => no("failed"));
   }
 
   function unlock(): Promise<WalletAnswer> {
@@ -247,11 +269,16 @@ export function createSignedInSites({ browser, publicBrowser, cookies, wallet, i
 
   async function signOutOfEverything(): Promise<WalletAnswer> {
     shut();
-    return inTurn(async () => {
-      const [removed, ...cleared] = await Promise.allSettled([wallet.remove(SAVED.item), empty(), publicBrowser.clearProfile()]);
-      if (removed.status === "fulfilled" && !removed.value.ok) return removed.value;
-      return removed.status === "fulfilled" && cleared.every((one) => one.status === "fulfilled") ? DONE : no("failed");
-    });
+    voided += 1;
+    // In its turn, so that it comes after a file that was already on its way. Not awaited there: the helper may take its time.
+    let removed: Promise<WalletAnswer> | undefined;
+    const cleared = await inTurn(async () => {
+      removed = wallet.remove(SAVED.item);
+      return Promise.allSettled([empty(), publicBrowser.clearProfile()]);
+    }).catch(() => undefined);
+    const gone = await removed;
+    if (gone?.ok !== true) return gone ?? no("failed");
+    return cleared?.every((one) => one.status === "fulfilled") === true ? DONE : no("failed");
   }
 
   async function use<T>(work: () => Promise<BrowserResult<T>>): Promise<BrowserResult<T>> {

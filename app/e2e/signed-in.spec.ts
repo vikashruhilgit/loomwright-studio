@@ -141,15 +141,33 @@ test("Sign out of everything works while locked, and nothing comes back", async 
 });
 
 test("a page that keeps setting cookies leaves none behind when it is signed out", async () => {
+  test.slow();
   await start();
-  for (let i = 0; i < 25; i += 1) {
-    await call("unlock");
-    await open(`${SITE}busy`);
-    await new Promise((done) => setTimeout(done, 60 + i * 3));
-    expect(await call("signOutOfEverything")).toEqual({ ok: true });
-    await new Promise((done) => setTimeout(done, 100));
-    expect(await held(), `round ${i}`).toEqual([]);
-  }
+  // All of it runs inside the app, and starts from its own loop. A call from here can cut into Node in the middle of a read, and
+  // stopping the browser at that point is an error that Studio itself can't make.
+  const left = await studio().evaluate(
+    ({ session }, [handle, address]) =>
+      new Promise<string[]>((done, fail) => {
+        const sites = (globalThis as unknown as Record<string, SignedInSites>)[handle] as SignedInSites;
+        const wait = (ms: number): Promise<void> => new Promise((over) => setTimeout(over, ms));
+        const rounds = async (): Promise<string[]> => {
+          const found: string[] = [];
+          for (let i = 0; i < 25; i += 1) {
+            await sites.unlock();
+            await sites.browser.open(address);
+            await wait(60 + i * 3);
+            const said = await sites.signOutOfEverything();
+            if (!said.ok) found.push(`round ${i}: ${said.why}`);
+            await wait(100);
+            for (const cookie of await session.fromPartition("studio-signed-in").cookies.get({})) found.push(`round ${i}: ${cookie.name}`);
+          }
+          return found;
+        };
+        setImmediate(() => void rounds().then(done, fail));
+      }),
+    [SIGNED_IN_TEST_HANDLE, `${SITE}busy`] as const,
+  );
+  expect(left).toEqual([]);
 });
 
 test("Chromium losing the store locks it, and the saved sign-in is still good", async () => {
