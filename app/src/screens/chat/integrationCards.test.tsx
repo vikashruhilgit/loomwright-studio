@@ -123,7 +123,7 @@ describe("draft card", () => {
     k.fake.route("GET /drafts/:id", () => ({ ok: false, status: 403, body: { error: "refused", message: "<b>not yours</b>" } }));
     await expand(DRAFT_TITLE);
     const alert = await screen.findByRole("alert");
-    expect(alert.textContent).toBe("<b>not yours</b> (refused)");
+    expect(alert.textContent).toBe("The draft couldn't be read. <b>not yours</b>.");
     expect(alert.querySelector("b")).toBeNull();
     expect(screen.getByRole("button", { name: DRAFT_TITLE })).toBeTruthy();
     expect(screen.getByText(NOTHING_POSTED)).toBeTruthy();
@@ -166,7 +166,7 @@ describe("draft card", () => {
     const k = await renderDraft();
     k.fake.route("GET /drafts/:id", () => ({ ok: true, status: 200, body: {} }));
     await expand(DRAFT_TITLE);
-    expect((await screen.findByRole("alert")).textContent).toBe("The kernel's answer had no draft.");
+    expect((await screen.findByRole("alert")).textContent).toBe("The draft couldn't be read. Studio couldn't read the kernel's answer.");
   });
 
   it("shows 'Reading the draft' while the detail read is pending", async () => {

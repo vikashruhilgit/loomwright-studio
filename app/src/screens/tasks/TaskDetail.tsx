@@ -12,6 +12,8 @@
 // pending approval (`./TicketPrCard.tsx` owns the words). A plain card is drawn as before.
 // Every string here (a title, an agent, an event's words, an approval's action)
 // is untrusted data and is rendered as a text child only.
+import { OUTPUT_DOWN, READ_OUTPUT } from "../sessions/output";
+import { ReadSentence } from "../../components/Failure/ReadFailure";
 import { useEffect, useRef } from "react";
 import type { ReactNode } from "react";
 import type { Approval, PlaybookRun, SessionSummary, TaskBoardItem } from "../../api/contract";
@@ -171,10 +173,13 @@ export function TaskDetail({ item, card, now, offline, avatar, avatarState, appr
           {KIND_LABEL[item.kind]} #{item.id} is no longer in the kernel's history. Tasks, above, returns to the board.
         </p>
       ) : card.historyError === undefined ? null : (
-        <p className="tasks-note" role="status" data-testid="task-history-error">
-          {card.historyError}
-          {history === undefined ? "" : " The history shown is the last read that answered."}
-        </p>
+        <ReadSentence latest={card.historyError} step={{ action: "Read this card's history", request: "GET /tasks/:kind/:id" }} of={`${item.kind}:${item.id}`} down="Couldn't reach the kernel to read this card's history.">
+          {(why) => (
+            <p className="tasks-note" role="status" data-testid="task-history-error">
+              {`${why}${history === undefined ? "" : " The history shown is the last read that answered."}`}
+            </p>
+          )}
+        </ReadSentence>
       )}
       {card.notice === undefined ? null : (
         <FailureLine report={card.notice.report}>
@@ -279,7 +284,7 @@ export function TaskDetail({ item, card, now, offline, avatar, avatarState, appr
           >
             {card.output.error === undefined ? null : (
               <p className="tasks-note tasks-log-error" role="status" data-testid="task-output-error">
-                <span>{card.output.error}</span>
+                <ReadSentence latest={card.output.error} step={READ_OUTPUT} of={card.sessionId ?? ""} down={OUTPUT_DOWN}>{(why) => <span>{why}</span>}</ReadSentence>
                 <Button size="row" variant="secondary" loading={card.output.reading} onClick={card.readAgain}>
                   Read again
                 </Button>

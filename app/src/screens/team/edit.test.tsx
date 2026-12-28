@@ -265,10 +265,10 @@ describe("the Edit form (D198)", () => {
     fireEvent.click(button("Save"));
     set("Persona", "Mine. More.");
     await answer();
-    expect((await screen.findByText(/not JSON/)).textContent).toContain("Saved 1 change.");
+    expect((await screen.findByText(/Not JSON/)).closest("[role=alert]")?.textContent).toContain("Saved 1 change.");
     s.fake.route("GET /agents/:id/edit", () => ok(s.opened));
     fireEvent.click(button("Try again"));
-    await waitFor(() => expect(screen.queryByText(/not JSON/)).toBeNull());
+    await waitFor(() => expect(screen.queryByText(/Not JSON/)).toBeNull());
     expect(screen.queryByTestId("team-edit-stale")).toBeNull();
     expect(rows()).toEqual(["PersonaUndonew wording"]);
     expect(screen.queryByTestId("team-change-elsewhere")).toBeNull();
@@ -321,11 +321,11 @@ describe("the Edit form (D198)", () => {
       cleanup();
       s.fake.route("GET /agents/:id/edit", () => refuse({ error: "settings_invalid", message: "not JSON" }));
       render(<EditCrewMember api={s.fake.bridge} agent={row({ id: "mason", display_name: "Mason" })} onCancel={vi.fn()} onSaved={vi.fn()} />);
-      expect(await screen.findByText(/not JSON/)).toBeTruthy();
+      expect(await screen.findByText(/Not JSON/)).toBeTruthy();
       s.fake.route("POST /agents/:id/edit", () => refuse({ error: "invalid_input", message: "too long", field: "persona" }, 400));
       fireEvent.click(button("Save"));
       expect((await screen.findByTestId("team-edit-error")).textContent).toBe("Persona: too long. Nothing was saved.");
-      expect(screen.queryByText(/not JSON/)).toBeNull();
+      expect(screen.queryByText(/Not JSON/)).toBeNull();
       expect(screen.getByLabelText("Persona").getAttribute("aria-invalid")).toBe("true");
       fireEvent.click(screen.getByRole("button", { name: /Cancel/ }));
     } finally {
@@ -338,7 +338,7 @@ describe("the Edit form (D198)", () => {
     fireEvent.click(screen.getByRole("button", { name: /Cancel/ }));
     s.fake.route("GET /agents/:id/edit", () => refuse({ error: "settings_invalid", message: "not JSON" }));
     fireEvent.click(within(await screen.findByTestId("team-inspector")).getByRole("button", { name: "Edit" }));
-    expect((await screen.findByTestId("team-edit-failed")).textContent).toContain("not JSON");
+    expect((await screen.findByTestId("team-edit-failed")).textContent).toContain("Not JSON.");
     s.fake.route("GET /agents/:id/edit", () => ok(OPENED));
     fireEvent.click(button("Try again"));
     expect(await screen.findByRole("form", { name: "Edit Mason" })).toBeTruthy();

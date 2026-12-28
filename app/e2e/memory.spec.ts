@@ -319,7 +319,7 @@ test("the error state: a route-failure card that names the request and its statu
   await expect(card).toBeVisible();
   await expect(card).toHaveAttribute("role", "alert");
   await expect(card.getByRole("heading", { level: 2 })).toHaveText("Couldn't load memory");
-  await expect(byId(page, IDS.errorDetail)).toHaveText("GET /memory · 500 · store_unreadable");
+  await expect(byId(page, IDS.errorDetail)).toHaveText("Something failed inside the kernel. Nothing on this screen was changed.");
   await expect(page.getByTestId("kernel-unreachable-band")).toHaveCount(0);
   await expect(page.getByTestId("kernel-reconnecting-band")).toHaveCount(0);
   await screenshots(page, "error", testInfo);

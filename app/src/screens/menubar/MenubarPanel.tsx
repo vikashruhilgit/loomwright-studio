@@ -29,6 +29,7 @@
 // The state shown is only what the kernel said: an action's answer never
 // changes it; the next `GET /status` does. The shell renders the title bar's
 // `<h1>` and, while the kernel is unreachable, its band above this panel.
+import { ReadSentence } from "../../components/Failure/ReadFailure";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { NotificationRow, StatusBody, StudioBridge } from "../../api/contract";
 import { CountPill } from "../../components/Badge/Badge";
@@ -39,7 +40,6 @@ import type { ListDataItem } from "../../components/List/List";
 import { StatusDot } from "../../components/StatusDot/StatusDot";
 import type { StatusState } from "../../components/StatusDot/StatusDot";
 import { useResource } from "../../store/react";
-import type { ResourceError } from "../../store/store";
 import { printable } from "../approvals/printable";
 import { actionEnabled, menubarActions, navigateQueue, useMenubarActions } from "./MenubarHost";
 import type { KernelAction, MenubarActions, NavigateQueue } from "./MenubarHost";
@@ -150,12 +150,7 @@ function capReset(status: StatusBody): string | undefined {
   return earliest === undefined ? undefined : clock(earliest);
 }
 
-function errorText(error: ResourceError): string {
-  if (error.kind === "not_connected") return "The kernel isn't answering, so its state can't be read until it is back.";
-  if (error.kind === "bridge_failed") return "The request failed before it reached the kernel.";
-  const message = typeof error.body.message === "string" ? `: ${printable(error.body.message)}` : "";
-  return `The kernel refused the read (${error.status} ${printable(String(error.body.error))})${message}.`;
-}
+const DOWN = "The kernel isn't answering, so its state can't be read until it is back.";
 
 /** A clock that ticks every 30 s, so a row's age moves while the panel is open. */
 function useNow(): number {
@@ -278,9 +273,13 @@ function Recent({ api, queue }: { readonly api: StudioBridge; readonly queue: Na
         Recent
       </h3>
       {data === undefined && error !== undefined ? (
-        <p className="menubar-meta menubar-recent-line" role="status" data-testid="menubar-recent-error">
-          Couldn't read the notifications. {errorText(error)}
-        </p>
+        <ReadSentence latest={error} step={{ action: "Read the notifications", request: "GET /notifications" }} down={DOWN}>
+          {(why) => (
+            <p className="menubar-meta menubar-recent-line" role="status" data-testid="menubar-recent-error">
+              {`Couldn't read the notifications. ${why}`}
+            </p>
+          )}
+        </ReadSentence>
       ) : (
         <div className="menubar-recent-body" ref={bodyRef}>
           <List
@@ -358,7 +357,9 @@ function Panel({ api, actions, queue }: { readonly api: StudioBridge; readonly a
           ) : (
             <div className="menubar-error" data-testid="menubar-error">
               <p className="menubar-error-title">Couldn't read the kernel's state.</p>
-              <p className="menubar-meta">{status?.error === undefined ? "" : errorText(status.error)}</p>
+              {status?.error === undefined ? null : (
+                <ReadSentence latest={status.error} step={{ action: "Read the kernel's state", request: "GET /status" }} down={DOWN}>{(why) => <p className="menubar-meta">{why}</p>}</ReadSentence>
+              )}
               <p className="menubar-meta">This panel updates on its own once the kernel answers.</p>
             </div>
           )}

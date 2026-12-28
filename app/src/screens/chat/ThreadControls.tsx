@@ -16,6 +16,9 @@
 // (17b's figures, which the kernel always sends): a kernel without threads gets
 // the thread view as before. Reply, Summarize and Rename are disabled while the
 // kernel is unreachable. Every kernel string is a React text child only.
+import { keepFailure } from "../../components/Failure/failure-log";
+import { type FailureReport, asSentence, readFailureOf } from "../../components/Failure/failure-model";
+import { FailureLine } from "../../components/Failure/Failure";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent, ReactNode } from "react";
 import type {
@@ -322,7 +325,7 @@ export function useThreadContinuity({ api, agent, nameOf, data, items, focusComp
   const [chip, setChip] = useState<ChipState | null>(null);
   const [infoOpen, setInfoOpen] = useState<number | null>(null);
   const [summarizing, setSummarizing] = useState<number | null>(null);
-  const [threadNotice, setThreadNotice] = useState<{ readonly thread: number; readonly text: string } | null>(null);
+  const [threadNotice, setThreadNotice] = useState<{ readonly thread: number; readonly text: string; readonly report: FailureReport | undefined } | null>(null);
   const [preview, setPreview] = useState<SummaryPreview | null>(null);
   const [starting, setStarting] = useState(false);
   const [previewRefusal, setPreviewRefusal] = useState("");
@@ -408,7 +411,12 @@ export function useThreadContinuity({ api, agent, nameOf, data, items, focusComp
         const refusal = refusalOf(result);
         const body = result !== undefined && !result.ok && "body" in result ? result.body : undefined;
         // `no_summary`: the summary session has not written the file yet. Read again.
-        if (refusal.code !== "no_summary" || !alive.current) return { ok: false, refusal: { ...refusal, body } };
+        if (refusal.code !== "no_summary" || !alive.current) {
+          const { why, report } = readFailureOf(result, { action: "Read a thread's summary", request: "GET /threads/:agent/:thread/summary" });
+          const text = `The summary couldn't be read. ${asSentence(why)}`;
+          if (alive.current) keepFailure(report);
+          return { ok: false, refusal: { ...refusal, text, body, failure: { text, report } } };
+        }
         await new Promise((resolve) => window.setTimeout(resolve, summaryPoll.ms));
       }
       return { ok: false, refusal: { status: 409, code: "summary_slow", text: "The summary is taking longer than expected. Press Summarize & start fresh again to look for it." } };
@@ -427,13 +435,13 @@ export function useThreadContinuity({ api, agent, nameOf, data, items, focusComp
           // `summary_exists`: a summary file is already there (an earlier Cancel kept it). Preview that file.
           if (!out.ok && out.code !== "summary_exists") {
             if (out.code === "already_started_fresh") remember(thread, (out.body as { summarized_into?: unknown } | undefined)?.summarized_into);
-            if (alive.current) setThreadNotice({ thread, text: refusalWords(out, "summarize") });
+            if (alive.current) setThreadNotice({ thread, text: refusalWords(out, "summarize"), report: out.failure.report });
             return;
           }
           const read = await readSummary(thread);
           if (!alive.current) return;
           if (!read.ok) {
-            setThreadNotice({ thread, text: refusalWords(read.refusal, "summarize") });
+            setThreadNotice({ thread, text: refusalWords(read.refusal, "summarize"), report: read.refusal.failure?.report });
             return;
           }
           const f = figures.get(thread);
@@ -675,9 +683,11 @@ export function useThreadContinuity({ api, agent, nameOf, data, items, focusComp
           </p>
         ) : null}
         {threadNotice !== null && threadNotice.thread === thread && isLatest ? (
-          <p className="chat-card-refusal" role="alert">
-            {threadNotice.text}
-          </p>
+          <FailureLine report={threadNotice.report}>
+            <p className="chat-card-refusal" role="alert">
+              {threadNotice.text}
+            </p>
+          </FailureLine>
         ) : null}
         {isLatest && f !== undefined && infoOpen === thread ? <InfoPanel id={infoId} agent={agent} figures={f} hint={hint} offline={offline} /> : null}
       </div>

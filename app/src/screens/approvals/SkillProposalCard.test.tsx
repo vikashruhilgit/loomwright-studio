@@ -130,7 +130,7 @@ describe("SkillProposalCard", () => {
   it("an unread file says so: Allow once replaces the whole file if one exists", async () => {
     const fake = kernelWith(() => ({ ok: false, status: 400, body: { error: "path_protected" } }));
     render(<SkillProposalCard api={fake.bridge} proposal={proposal()} live />);
-    await waitFor(() => expect(screen.getByTestId("skill-current").textContent).toBe("Couldn't read the file saved there now (400 · path_protected). If one exists, Allow once replaces the whole file."));
+    await waitFor(() => expect(screen.getByTestId("skill-current").textContent).toBe("Couldn't read the file saved there now. The kernel refused. If one exists, Allow once replaces the whole file."));
     expect(screen.queryByTestId("skill-diff")).toBeNull();
   });
 

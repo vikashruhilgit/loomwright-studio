@@ -1,6 +1,7 @@
 // The board's reading of the Loomwright runs (D196). The runs live outside the kernel, so the board knows of one only
 // from `GET /automate/paused-runs`, and "no runs" is a fact only once that read came back whole. Until then, and after a
 // read that failed or left a project out, the board says what it does not know instead of counting zero.
+import { type Unread, unreadOf } from "../../components/Failure/ReadFailure";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ApiResult, PausedRunUnreadable, PausedRunView, PausedRunsResponse, StudioBridge, UnclosedRunView } from "../../api/contract";
 import { getLastRuns, setLastRuns } from "./lastKnown";
@@ -12,8 +13,7 @@ export const PAUSED_RUNS_POLL_MS = 10_000;
 export const QUIET_RUNS_POLL_MS = 30_000;
 
 export type RunsProblem =
-  | { readonly kind: "no_answer" }
-  | { readonly kind: "refused"; readonly status: number; readonly code: string }
+  | { readonly kind: "unread"; readonly latest: Unread }
   /** The kernel answered, but could not read these projects. */
   | { readonly kind: "unreadable"; readonly where: readonly PausedRunUnreadable[] };
 
@@ -35,7 +35,7 @@ const kept = <T>(last: T, next: T): T => (JSON.stringify(last) === JSON.stringif
 /** The reading after one more answer. A failed read keeps every run, and one that left a project out keeps that project's. */
 export function afterAnswer(last: RunsRead, answer: ApiResult<PausedRunsResponse>, now: number): RunsRead {
   if (!answer.ok) {
-    const problem: RunsProblem = "connection" in answer ? { kind: "no_answer" } : { kind: "refused", status: answer.status, code: String(answer.body.error) };
+    const problem: RunsProblem = { kind: "unread", latest: unreadOf(answer) };
     return { ...last, state: "failed", problem };
   }
   const { runs, going = [], unclosed = [], unreadable = [] } = answer.body;

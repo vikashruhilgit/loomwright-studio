@@ -25,7 +25,7 @@ import { auditSentence } from "./audit-sentences";
 import type { SentenceRefs } from "./audit-sentences";
 
 // The reply plumbing is Schedules': one bridge answer kept apart as ok / unreachable / refused / failed.
-export { NOT_READ, failureDetail, nextRead, replyOf, safe } from "../schedules/model";
+export { NOT_READ, nextRead, replyOf, safe } from "../schedules/model";
 export type { Read, Reply, Tone } from "../schedules/model";
 
 /** The ids the unit tests and the e2e spec target. */
