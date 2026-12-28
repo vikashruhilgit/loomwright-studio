@@ -19,7 +19,8 @@ export function foldLetters(text: string): string {
   // eslint-disable-next-line no-control-regex
   return text.normalize("NFC").replace(/[^\x00-\x7f]/gu, (c) => {
     const folded = c.normalize("NFKC").toLowerCase().toUpperCase().toLowerCase().normalize("NFKC");
-    return MARKS.test(folded) ? c : folded;
+    // The longest a disk takes for the same are three letters (`ffi`).
+    return folded.length > 3 || MARKS.test(folded) ? c : folded;
   });
 }
 

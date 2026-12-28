@@ -9,7 +9,7 @@ import type { ConfinedShape } from "./run-confinement.js";
 import { foldLetters, respeltWords } from "./respell.js";
 import { parseBashCommand, scanShellWords } from "./shell-words.js";
 import type { HeldLoomwrightStep, ToolPolicy } from "./types.js";
-import { asSlashPath, couldBeProgram, fromProgram, isOnWindowsDrive, isPowerShellTool, isWindowsPath, isWindowsProgram, prefixStartsWindowsShell, programName, startsWindowsShell, textWords, withoutProcRoot } from "./windows-names.js";
+import { asSlashPath, couldBeProgram, fromProgram, isOnWindowsDrive, isPowerShellTool, isWindowsPath, isWindowsProgram, prefixStartsWindowsShell, programName, startsWindowsProgram, startsWindowsShell, textWords, withoutProcRoot } from "./windows-names.js";
 
 export type ToolDecisionReason =
   | "tool_allowed"
@@ -251,10 +251,7 @@ function windowsRefusal(policy: ToolPolicy, toolName: string, toolInput: unknown
       for (const spelling of respeltWords(stage)) {
         const words = spelling.flatMap(braceExpand).filter((w) => w !== "");
         if (startsWindowsShell(words, globCouldBe)) return { decision: "deny", reason: "windows_shell_blocked" };
-        // Only the first program: no run policy admits one that runs another (`env`, `xargs`; `automate/launch.ts`
-        // RUN_BASH_PREFIXES). One that did would need the words behind it read here too.
-        const program = fromProgram(words)[0];
-        if (runPolicy && program !== undefined && isWindowsProgram(program)) return { decision: "deny", reason: "checkout_confinement" };
+        if (runPolicy && startsWindowsProgram(words)) return { decision: "deny", reason: "checkout_confinement" };
       }
     }
     return undefined;
@@ -1650,12 +1647,13 @@ export const MAX_BRACE_EXPANSIONS = 64;
 function segment(part: string, glob: boolean): readonly string[] {
   const toks: string[] = [];
   const lower = part.toLowerCase();
+  const last = lower.lastIndexOf("]");
   for (let i = 0; i < lower.length; i++) {
     const c = lower[i] as string;
     if (glob && c === "*") {
       if (toks[toks.length - 1] !== STAR) toks.push(STAR);
     } else if (glob && c === "?") toks.push(ANY);
-    else if (glob && c === "[" && lower.indexOf("]", i + 2) !== -1) {
+    else if (glob && c === "[" && i + 2 <= last) {
       toks.push(ANY);
       i = lower.indexOf("]", i + 2);
     } else toks.push(c);
@@ -1956,8 +1954,11 @@ function outwardLabels(read: PathRead, targets: RailTargets): string[] {
 
 /** `wordCouldBe` for a word that is brace-expanded already. */
 function globCouldBe(word: string, literal: string): boolean {
-  return tokensIntersect(segment(word, true), segment(literal, false));
+  // One word is asked about many names in a row, so its reading is kept until the next word.
+  if (lastGlob.word !== word) lastGlob = { word, tokens: segment(word, true) };
+  return tokensIntersect(lastGlob.tokens, segment(literal, false));
 }
+let lastGlob: { readonly word: string; readonly tokens: ReturnType<typeof segment> } = { word: "", tokens: segment("", true) };
 
 /** Whether a shell word could be `literal` (case-folded), after brace expansion and as a glob. */
 function wordCouldBe(word: string, literal: string): boolean {

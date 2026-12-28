@@ -38,8 +38,13 @@ export function programName(word: string): string {
 
 /** Whether a program word is written as only Windows writes one: with `\`, a drive, or a Windows ending. */
 export function isWindowsProgram(word: string): boolean {
+  return word.includes("\\") || /^[A-Za-z]:/.test(word) || hasWindowsEnding(word);
+}
+
+/** Whether a word's last path part ends as a Windows program's name does. */
+function hasWindowsEnding(word: string): boolean {
   const name = plainName(word.split("/").at(-1) ?? "").toLowerCase();
-  return word.includes("\\") || /^[A-Za-z]:/.test(word) || PROGRAM_ENDINGS.some((e) => name.length > e.length && name.endsWith(e));
+  return PROGRAM_ENDINGS.some((e) => name.length > e.length && name.endsWith(e));
 }
 
 /** Whether a tool name is the Claude tool that runs PowerShell, however it is spelt, with or without a rule after it (`PowerShell(ls:*)`). */
@@ -147,6 +152,18 @@ export function startsWindowsShell(all: readonly string[], couldBe: CouldBe): bo
   const globs = different.filter((w) => isGlob(w) && w.replace(/\[.*?\]|[^A-Za-z]/g, "").length > 2);
   if (globs.length > MAX_RUN_GLOBS) return true;
   return globs.some((w) => isWindowsShell(w, couldBe)) || different.some((w) => !isGlob(w) && isWindowsShell(w, couldBe));
+}
+
+/**
+ * Whether a command's `words` (as `startsWindowsShell` takes them) start a program written as Windows writes it
+ * (`git.exe`): as the program, or, behind one that runs another (`env git.exe`), as any word with a Windows ending.
+ */
+export function startsWindowsProgram(all: readonly string[]): boolean {
+  const [program, ...rest] = fromProgram(all);
+  if (program === undefined) return false;
+  if (isWindowsProgram(program)) return true;
+  if (![...RUNNERS, ...TEXT_RUNNERS, "find", "gfind"].includes(programName(program))) return false;
+  return rest.flatMap(namesIn).some((w) => hasWindowsEnding(w));
 }
 
 /** Whether a charter's Bash prefix names a Windows shell as its program. */
