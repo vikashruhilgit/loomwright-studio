@@ -43,6 +43,9 @@ const sentBefore = (to: string, outcome = "sent"): void => {
   decideApproval(env.store, { id, decision: "once", by: OWNER }, env.now());
   settled(id, outcome);
 };
+/** The Gmail account in `slot`, as it is now. */
+const gmail = (slot: string, address: string, state = "connected"): void =>
+  void env.store.prepare("INSERT INTO mcp_connections (kind, slot, account_address, server_url, status) VALUES ('gmail', ?, ?, 'https://mcp.example.test/mcp', ?) ON CONFLICT (kind, slot) DO UPDATE SET status = excluded.status").run(slot, address, state);
 const wake = (payload: Record<string, unknown> = {}): number =>
   requestApproval(env.store, { agent: "lw", sessionId: null, action: "Lane L20 is stuck", payload: { source: "lane-watchdog", lane: "L20", checkout: "/w/my-shop", quiet_minutes: 25, no_wake: "a wake was already tried for this wait", ...payload }, source: "tool", notify: false }, env.now()).id;
 const read = (id: number, talk = TALK) => readCard(env.store, id, talk, false, env.now());
@@ -188,6 +191,19 @@ describe("what is read out", () => {
     });
   });
 
+  it("says the address it goes from only while two or more Gmail accounts are connected", () => {
+    sentBefore("ana@example.test");
+    gmail("", BOX);
+    gmail("b", "second@example.test", "disconnected");
+    expect(read(ask()).read[0]).toBe("An email to ana at example dot test.");
+    // One that needs the owner's sign-in is still connected.
+    gmail("b", "second@example.test", "expired");
+    expect(read(ask()).read[0]).toBe("An email from owner at example dot test, to ana at example dot test.");
+    expect(read(ask({ to: [], bcc: ["ana@example.test"] })).read.slice(0, 2)).toEqual(["An email from owner at example dot test.", "With a hidden copy to ana at example dot test."]);
+    const odd = (id: number): number => (env.store.prepare("UPDATE approvals SET payload_json = json_set(payload_json, '$.mailbox', '\u043ewner@example.test', '$.email.from', '') WHERE id = ?").run(id), id);
+    expect(voiceCheck(env.store, odd(ask()), false, env.now())).toMatchObject({ reason: "needs_press", message: "Studio can't read the address it goes from out loud, so it needs your press." });
+  });
+
   it("is Gmail's own question for its card, and the email again unless it was approved by voice just before", () => {
     sentBefore("ana@example.test");
     const first = ask();
@@ -265,6 +281,17 @@ describe("one approval", () => {
     expect(finishAfter(cards[4], () => {}, true)).toBe("stopped");
     expect(finishAfter(cards[5], () => setVoiceApproval(env.store, false, env.now()))).toBe("no_pass");
     expect(cards.map(status)).toEqual(["pending", "denied", "pending", "pending", "pending", "pending"]);
+  });
+
+  it("a second Gmail account connected or gone since the reading ends it, for an email only", () => {
+    sentBefore("ana@example.test");
+    gmail("", BOX);
+    const email = ask();
+    expect(finishAfter(email, () => gmail("b", "second@example.test"))).toBe("changed");
+    expect(finishAfter(email, () => gmail("b", "second@example.test", "disconnected"))).toBe("changed");
+    expect(status(email)).toBe("pending");
+    expect(finishAfter(wake(), () => gmail("b", "second@example.test"))).toBe("none");
+    expect(finishAfter(email, () => {})).toBe("none");
   });
 
   it("a pass is for its own card only", () => {
