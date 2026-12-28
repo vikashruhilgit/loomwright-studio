@@ -13,7 +13,9 @@
 //     off-shape entry is the planner's to drop (`tools.ts`), never a failure
 //     of the whole list;
 //   - a result is cut at `MCP_RESULT_MAX_CHARS`, and what a server says about
-//     a failure is never kept: an error is a fixed code (`McpClientError`).
+//     a failure never leaves here in an error, which is a fixed code
+//     (`McpClientError`). One call alone hands it back, as `said`, for its
+//     caller to clean (`callMcpToolAsking`, D250).
 //
 // The bearer token is passed in per call and held only for it: nothing here
 // stores, logs or echoes one.
@@ -317,12 +319,16 @@ export interface McpQuestionAnswer {
 /**
  * How such a call ended. `answered`: the tool ran, or the service refused it (`is_error`, with the service's own HTTP-like
  * `error_code` when it gives one). `asks`: it did not run; the service wants the owner's answer first. `refused`: it did
- * not run. Anything that leaves it unknown whether the tool ran is a thrown `McpClientError`.
+ * not run. `unauthorized`: the sign-in was turned down (HTTP 401 or 403). `failed`, or a thrown `McpClientError`: nobody
+ * knows whether it ran. `said` is a failure in the service's own words, as it sent them: text from outside, which the caller
+ * cleans and never logs.
  */
 export type McpAskingResult =
-  | { readonly kind: "answered"; readonly data: unknown; readonly is_error: boolean; readonly error_code: number | undefined; readonly facts: McpAnswerFacts }
+  | { readonly kind: "answered"; readonly data: unknown; readonly is_error: boolean; readonly error_code: number | undefined; readonly facts: McpAnswerFacts; readonly said?: string }
   | { readonly kind: "asks"; readonly question: McpQuestion }
-  | { readonly kind: "refused"; readonly facts: McpAnswerFacts };
+  | { readonly kind: "refused"; readonly facts: McpAnswerFacts; readonly said?: string }
+  | { readonly kind: "unauthorized"; readonly facts: McpAnswerFacts; readonly said?: string }
+  | { readonly kind: "failed"; readonly facts: McpAnswerFacts; readonly said?: string };
 
 /**
  * JSON-RPC errors that say the call never ran: a bad request, method or argument, and the protocol's own three (headers
@@ -353,6 +359,17 @@ function rpcAnswer(body: string, eventStream: boolean): Record<string, unknown> 
     }
   }
   return undefined;
+}
+
+/** What an error answer says, when it is JSON with a message in it. */
+function errorWords(body: string | undefined): { readonly said?: string } {
+  try {
+    const value = asRecord(JSON.parse(body ?? ""));
+    const said = asText(asRecord(value?.["error"])?.["message"]) || asText(value?.["error_description"]) || asText(value?.["message"]);
+    return said === "" ? {} : { said };
+  } catch {
+    return {};
+  }
 }
 
 /** The one form question in an `input_required` result; `undefined` when it is not one Studio can show. */
@@ -415,19 +432,20 @@ export async function callMcpToolAsking(serverUrl: string, accessToken: string, 
     throw new McpClientError(classify(err).code, status === undefined ? {} : { http_status: status });
   }
   const http = { http_status: status };
-  if (status === 401 || status === 403) throw new McpClientError("unauthorized", http);
+  if (status === 401 || status === 403) return { kind: "unauthorized", facts: http, ...errorWords(text) };
   const message = text === undefined ? undefined : rpcAnswer(text, eventStream);
   const error = asRecord(message?.["error"]);
   if (error !== undefined) {
     const rpc = codeOf(error["code"]);
     const facts = { ...http, ...(rpc === undefined ? {} : { rpc_code: rpc }) };
-    if (rpc !== undefined && NEVER_RAN.includes(rpc)) return { kind: "refused", facts };
-    throw new McpClientError("protocol", facts);
+    const said = asText(error["message"]);
+    const words = said === "" ? {} : { said };
+    return rpc !== undefined && NEVER_RAN.includes(rpc) ? { kind: "refused", facts, ...words } : { kind: "failed", facts, ...words };
   }
   const result = asRecord(message?.["result"]);
   if (result === undefined) {
-    if (status >= 400 && status < 500 && status !== 408) return { kind: "refused", facts: http };
-    throw new McpClientError("protocol", http);
+    if (status >= 400 && status < 500 && status !== 408) return { kind: "refused", facts: http, ...errorWords(text) };
+    return { kind: "failed", facts: http, ...(status >= 400 ? errorWords(text) : {}) };
   }
   const data = answerData(result as z.infer<typeof CallAnswer>);
   const service = serviceCodeOf(result["_meta"]);
@@ -437,5 +455,7 @@ export async function callMcpToolAsking(serverUrl: string, accessToken: string, 
     // It did not run, and a question Studio can't show can't be answered.
     return question === undefined ? { kind: "refused", facts } : { kind: "asks", question };
   }
-  return { kind: "answered", data, is_error: result["isError"] === true, error_code: service, facts };
+  const failed = result["isError"] === true;
+  const said = failed && Array.isArray(result["content"]) ? result["content"].flatMap((b) => asText(asRecord(b)?.["type"] === "text" ? asRecord(b)?.["text"] : undefined) || []).join("\n") : "";
+  return { kind: "answered", data, is_error: failed, error_code: service, facts, ...(said === "" ? {} : { said }) };
 }

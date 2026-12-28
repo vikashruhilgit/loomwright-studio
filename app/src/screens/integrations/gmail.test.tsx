@@ -461,7 +461,7 @@ describe("Send email (D220)", () => {
   async function toGoogle(started: Started): Promise<void> {
     fireEvent.click(tick("Wright"));
     fireEvent.click(await screen.findByText("Continue to Google"));
-    await waitFor(() => expect(screen.getByTestId(IDS.mcpWait).textContent).toContain("This time it also asks to send email"));
+    await waitFor(() => expect(screen.getByTestId(IDS.mcpWait).textContent).toContain("This time Google also asks to manage drafts and send emails"));
     expect(requests(started.kernel, CONNECT).map((r) => r.body)).toEqual([{ permissions: ["send"] }]);
   }
 
@@ -500,6 +500,73 @@ describe("Send email (D220)", () => {
     click(IDS.mcpCancel);
     expect(tick("Wright").checked).toBe(false);
     expect(requests(started.kernel, SET)).toEqual([]);
+  });
+
+  describe("a sign-in from before D251, which can't send a draft", () => {
+    const lapsed = () => row({ can_ask: [{ ...SEND, again: ["email_send"] }] });
+    const kept = () => [holding("wright", "Wright", READ, []), holding("mason", "Mason", [], [])].map((a) => (a.id === "wright" ? { ...a, connector_grants: { ...a.connector_grants, gmail: [...READ, "email_send"] } } : a)) as ReturnType<typeof crew>;
+
+    it("says one more sign-in is needed, keeps the tick, and its button asks for it without changing a tick", async () => {
+      const started = await start([lapsed()], kept());
+      const band = screen.getByTestId(IDS.gmailSignInAgain);
+      expect(band.textContent).toContain("Sending needs one more sign-in.");
+      expect(tick("Wright").checked).toBe(true);
+      expect(tick("Mason").checked).toBe(false);
+      expect(screen.getByTestId(IDS.mcp).textContent).not.toContain("hasn't been asked to allow this yet");
+      fireEvent.click(within(band).getByText("Continue to Google"));
+      await waitFor(() => expect(requests(started.kernel, CONNECT).map((r) => r.body)).toEqual([{ permissions: ["send"] }]));
+      await waitFor(() => expect(screen.getByTestId(IDS.mcpWait).textContent).toContain("This time Google also asks to manage drafts and send emails"));
+      started.mcp = [allowed()];
+      emit(started.kernel, "connector_status", { connector_id: 5, kind: "gmail", status: "connected" });
+      await waitFor(() => expect(screen.queryByTestId(IDS.mcpWait)).toBeNull());
+      expect(screen.queryByTestId(IDS.gmailSignInAgain)).toBeNull();
+      expect(tick("Wright").checked).toBe(true);
+      expect(requests(started.kernel, SET)).toEqual([]);
+    });
+
+    it("a sign-in cancelled or refused leaves the band, the tick and the connection as they were", async () => {
+      const started = await start([lapsed()], kept());
+      const go = () => fireEvent.click(within(screen.getByTestId(IDS.gmailSignInAgain)).getByText("Continue to Google"));
+      const asBefore = () => {
+        expect(screen.getByTestId(IDS.gmailSignInAgain).textContent).toContain("Don't disconnect.");
+        expect(tick("Wright").checked).toBe(true);
+        expect(requests(started.kernel, SET)).toEqual([]);
+      };
+      go();
+      await waitFor(() => expect(screen.getByTestId(IDS.mcpWait).textContent).toContain("Your connection stays as it is until you allow that"));
+      expect(within(screen.getByTestId(IDS.mcpWait)).getByTestId(IDS.gmailGoogleWarning).textContent).toContain("Manually add scopes");
+      click(IDS.mcpCancel);
+      asBefore();
+      go();
+      await waitFor(() => expect(screen.getByTestId(IDS.mcpWait).textContent).toContain("waiting for you"));
+      emit(started.kernel, "connector_status", refusal("permission_missing", { status: "connected", missing: ["send"] }));
+      await waitFor(() => expect(screen.getByTestId(IDS.mcpRefused).textContent).toContain("Nothing changed. Gmail is still connected"));
+      expect(within(screen.getByTestId(IDS.mcpRefused)).getByTestId(IDS.gmailGoogleWarning)).toBeDefined();
+      click(IDS.mcpDismiss);
+      asBefore();
+    });
+
+    it("signed out as well: Reconnect says what else Google asks for, and never that Gmail is still connected", async () => {
+      const started = await start([row({ status: "expired", can_ask: [{ ...SEND, again: ["email_send"] }] })], kept());
+      expect(screen.getByTestId(IDS.mcpExpired).textContent).toContain("This time Google also asks to manage drafts and send emails");
+      expect(screen.getByTestId(IDS.mcpSay).textContent).toContain("Emails waiting for your approval stay unsent.");
+      click(IDS.mcpReconnect);
+      await waitFor(() => expect(screen.getByTestId(IDS.mcpWait).textContent).toContain("waiting for you"));
+      expect(screen.getByTestId(IDS.mcpWait).textContent).toContain("This time Google also asks to manage drafts and send emails");
+      expect(screen.getByTestId(IDS.mcpWait).textContent).not.toContain("Your connection stays as it is");
+      emit(started.kernel, "connector_status", refusal("permission_missing", { status: "expired", missing: ["send"] }));
+      await waitFor(() => expect(screen.getByTestId(IDS.mcpRefused).textContent).toContain("Sending email wasn't allowed"));
+      expect(screen.getByTestId(IDS.mcpRefused).textContent).not.toContain("still connected");
+      expect(within(screen.getByTestId(IDS.mcpRefused)).getByTestId(IDS.gmailGoogleWarning)).toBeDefined();
+    });
+
+    it("a kept tick can be taken away without Google", async () => {
+      const started = await start([lapsed()], kept());
+      started.kernel.fake.route(SET, () => ok({ changed: true, agent: {} }));
+      fireEvent.click(tick("Wright"));
+      await waitFor(() => expect(requests(started.kernel, SET).map((r) => r.body)).toEqual([{ field: "connectors", value: "gmail:email_search,email_read" }]));
+      expect(requests(started.kernel, CONNECT)).toEqual([]);
+    });
   });
 
   it("an older kernel, which names nothing to ask for, shows no such box", async () => {

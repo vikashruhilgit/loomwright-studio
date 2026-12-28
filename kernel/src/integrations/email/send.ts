@@ -21,7 +21,8 @@
 //                                                         that wasn't confirmed, `reason` says which case
 //
 // An event holds no recipient, subject or text, and `reason` only a case, codes and
-// field names (also one line in the kernel's log); `service_state`, what the
+// field names (also one line in the kernel's log). What Gmail itself said about a
+// failed send is kept on the card alone (`./failure-words.ts`); `service_state`, what the
 // service wants back with its answer, is its own opaque token. The email itself
 // is kept on the card (the approval's payload), the owner's record of what they
 // approved. Imports as `./tools.ts` does.
@@ -36,10 +37,12 @@ import { enqueueEvent } from "../../loop/queue.js";
 import { sinceWrite } from "../../store/since-write.js";
 import type { Store } from "../../store/store.js";
 import type { McpHttpOptions } from "../mcp/client.js";
-import { mcpRow } from "../mcp/rows.js";
+import { mcpRow, sendPermissionNeed } from "../mcp/rows.js";
+import type { SendPermissionNeed } from "../mcp/rows.js";
 import { signInOf } from "../mcp/tools.js";
 import type { IntegrationsPart } from "../types.js";
 import { EmailServiceError, gmailService } from "./gmail.js";
+import { failureWords } from "./failure-words.js";
 import type { EmailDraft, EmailSendQuestion, EmailSendReason, EmailService } from "./gmail.js";
 import { words } from "../../host/words.js";
 
@@ -48,13 +51,15 @@ export const EMAIL_SEND_STARTED = "email_send_started";
 /** Why a card asks about an email the owner already answered once. */
 export type EmailCardNote = "changed" | "not_reached" | "asked_again";
 
-/** Why nobody knows how a send ended. `answer`: Gmail answered, but not with a yes or a no. `stopped`: Studio did not see the end. `internal`: Studio failed after it asked Gmail. */
-export type EmailUnknownWhy = "dropped" | "timeout" | "answer" | "stopped" | "internal";
+/** Why nobody knows how a send ended. `answer`: Gmail answered, but not with a yes or a no. `error`: it reported an error with no code, and the draft is still there. A code here means Google was slow or failing, and the send may still finish. `stopped`: Studio did not see the end. `internal`: Studio failed after it asked Gmail. */
+export type EmailUnknownWhy = "dropped" | "timeout" | "answer" | "error" | "stopped" | "internal";
 
 const UNKNOWN_WORDS: Readonly<Record<EmailUnknownWhy, string>> = Object.freeze({
   dropped: "The connection dropped while sending.",
   timeout: "Gmail took too long to answer.",
   answer: "Gmail's answer didn't say whether it was sent.",
+  // A draft still there proves nothing by itself: Google doesn't say how soon a sent one goes.
+  error: "Gmail reported an error, and the draft is still in your Drafts folder, so the email was probably not sent.",
   stopped: "Studio stopped before it saw how the sending ended.",
   internal: "Something failed inside Studio while it was sending.",
 });
@@ -68,6 +73,10 @@ function notReachedWords({ case: why, http_status: status }: EmailSendReason): s
       return "Gmail took too long to answer.";
     case "sign_in":
       return status === 403 ? "Google refused access. Studio doesn't know why." : "Google didn't accept Studio's sign-in.";
+    // Saved in the card, so only what stays true: what to do about it is read afresh with each card (`email_needs`).
+    case "permission_needed":
+    case "permission_changed":
+      return "Google hadn't allowed Studio to send from this mailbox yet.";
     case "sign_in_expired":
       return "Studio's sign-in at Google had run out.";
     case "keychain":
@@ -123,6 +132,8 @@ export interface EmailCard {
   readonly why?: string;
   /** What is recorded about the failure this card follows. */
   readonly reason?: EmailSendReason;
+  /** What Gmail said about it, made safe (`failureWords`). For the owner only: on the card whose yes was tried, and on the one that follows. */
+  readonly gmail_said?: string;
 }
 
 interface CardRow {
@@ -204,8 +215,9 @@ const TELL: Readonly<Partial<Record<EmailSendOutcome, string>>> = Object.freeze(
 });
 
 /** Settle a card, and with it file the next one or tell the agent. One transaction. */
-function settle(store: Store, row: CardRow, outcome: EmailSendOutcome, text: string, now: Date, more: { readonly next?: Omit<EmailCard, "source">; readonly url?: string | undefined; readonly service_state?: unknown; readonly reason?: EmailSendReason | undefined } = {}): void {
+function settle(store: Store, row: CardRow, outcome: EmailSendOutcome, text: string, now: Date, more: { readonly next?: Omit<EmailCard, "source">; readonly url?: string | undefined; readonly service_state?: unknown; readonly reason?: EmailSendReason | undefined; readonly said?: string | undefined } = {}): void {
   store.transaction(() => {
+    if (more.said !== undefined) store.prepare("UPDATE approvals SET payload_json = json_set(payload_json, '$.gmail_said', ?) WHERE id = ?").run(more.said, row.id);
     const next = more.next === undefined ? undefined : fileCard(store, row.requesting_agent, more.next, now);
     appendEvent(
       store,
@@ -234,7 +246,7 @@ export interface EmailSenderDeps {
   readonly warn?: (line: string) => void;
 }
 
-type Opened = { readonly ok: true; readonly mail: EmailService } | { readonly ok: false; readonly gone: boolean; readonly reason?: EmailSendReason };
+type Opened = { readonly ok: true; readonly mail: EmailService; readonly needs: SendPermissionNeed | undefined } | { readonly ok: false; readonly gone: boolean; readonly reason?: EmailSendReason };
 
 /**
  * Moves each email card one step on. The service is never awaited on the
@@ -294,10 +306,10 @@ export class EmailSender {
     });
   }
 
-  #unknown(store: Store, row: CardRow, card: EmailCard, now: Date, reason?: EmailSendReason): void {
-    const { question: _q, note: _n, source: _s, why: _w, reason: _r, ...rest } = card;
-    const why: EmailUnknownWhy = reason === undefined ? "stopped" : reason.case === "dropped" || reason.case === "timeout" || reason.case === "internal" ? reason.case : "answer";
-    settle(store, row, "unknown", `${UNKNOWN_WORDS[why]} Studio can't tell whether it was sent, and doesn't try again by itself.`, now, { next: { ...rest, stage: "unknown", unknown_why: why, ...(reason === undefined ? {} : { reason }) }, reason });
+  #unknown(store: Store, row: CardRow, card: EmailCard, now: Date, reason?: EmailSendReason, said?: string): void {
+    const { question: _q, note: _n, source: _s, why: _w, reason: _r, gmail_said: _g, ...rest } = card;
+    const why: EmailUnknownWhy = reason === undefined ? "stopped" : reason.case === "dropped" || reason.case === "timeout" || reason.case === "internal" ? reason.case : reason.case === "draft_there" && reason.service_code === undefined ? "error" : "answer";
+    settle(store, row, "unknown", `${UNKNOWN_WORDS[why]} Studio can't tell whether it was sent, and doesn't try again by itself.`, now, { next: { ...rest, stage: "unknown", unknown_why: why, ...(reason === undefined ? {} : { reason }), ...(said === undefined ? {} : { gmail_said: said }) }, reason, said });
   }
 
   /** A step that broke off: before the service was called nothing was sent, after it nobody knows. */
@@ -327,16 +339,18 @@ export class EmailSender {
     if (row === undefined || row.status === "disconnected" || row.account_address?.toLowerCase() !== card.mailbox) return { ok: false, gone: true };
     try {
       const { url, accessToken } = signInOf(store, "gmail", () => (this.#reader ??= host().secrets), now);
-      return { ok: true, mail: gmailService(url, accessToken, this.#deps.http) };
+      return { ok: true, mail: gmailService(url, accessToken, this.#deps.http), needs: sendPermissionNeed(row.granted_tools) };
     } catch (err) {
       return { ok: false, gone: false, reason: signInReason(err) };
     }
   }
 
   async #step(store: Store, row: CardRow, card: EmailCard, now: () => Date): Promise<void> {
-    const refused = (text: string, reason?: EmailSendReason): void => settle(store, row, "refused", text, now(), { reason });
+    const refused = (text: string, reason?: EmailSendReason, said?: string): void => settle(store, row, "refused", text, now(), { reason, said });
     const opened = this.#open(store, card, now());
     if (!opened.ok) return opened.gone ? refused("Nothing was sent: that mailbox is not connected any more.") : this.#again(store, row, card, card.email, "not_reached", now(), opened.reason);
+    // The sign-in doesn't have the permission a send needs (D251): nothing is tried until the owner has signed in once more.
+    if (card.stage !== "unknown" && opened.needs !== undefined) return this.#again(store, row, card, card.email, "not_reached", now(), { case: opened.needs, step: "sign_in" });
 
     let current: EmailDraft;
     try {
@@ -364,19 +378,20 @@ export class EmailSender {
     appendEvent(store, EMAIL_SEND_STARTED, NO_REF, { approval_id: row.id }, now().toISOString());
     const result = await opened.mail.sendDraft(card.draft_id, asked as EmailSendQuestion["state"] | undefined);
     if ("reason" in result) (this.#deps.warn ?? ((line) => void process.stderr.write(`${line}\n`)))(`studio: email card ${row.id}: ${result.kind}, ${JSON.stringify(result.reason)}`);
+    const said = "reason" in result ? failureWords(result.said, current, card.draft_id) : undefined;
     switch (result.kind) {
       case "sent":
         return settle(store, row, "sent", "Gmail confirmed it. It is in your Sent folder.", now(), { url: result.url });
       case "asks": {
         const { state, ...question } = result.question;
-        const { note: _note, source: _source, why: _why, reason: _reason, ...rest } = card;
+        const { note: _note, source: _source, why: _why, reason: _reason, gmail_said: _said, ...rest } = card;
         return settle(store, row, "service_asks", "Nothing was sent yet: Gmail wants your answer too, on a card of its own.", now(), { next: { ...rest, stage: "service", question }, service_state: state });
       }
       case "refused":
       case "unauthorized":
-        return refused(refusedWords(result.reason), result.reason);
+        return refused(refusedWords(result.reason), result.reason, said);
       case "unknown":
-        return this.#unknown(store, row, card, now(), result.reason);
+        return this.#unknown(store, row, card, now(), result.reason, said);
     }
   }
 }

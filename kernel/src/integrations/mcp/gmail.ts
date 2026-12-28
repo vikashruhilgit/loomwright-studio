@@ -41,9 +41,12 @@ export const GMAIL_PERMISSIONS: readonly { readonly id: string; readonly scope: 
 /**
  * Permissions asked for only once the owner wants what they allow (D212, D220): sending, when "Send email" is first
  * ticked. An installed app can't add one to a sign-in it has, so that is a new sign-in for all of them.
+ *
+ * Sending a draft needs `gmail.compose`: Google's page for it doesn't accept `gmail.send`, which Studio asked for until
+ * D251. `gmail.drafts` stays in the first sign-in, for a mailbox that never sends.
  */
 export const GMAIL_OPTIONAL_PERMISSIONS: readonly { readonly id: string; readonly scope: string; readonly tool: string }[] = Object.freeze([
-  Object.freeze({ id: "send", scope: "https://www.googleapis.com/auth/gmail.send", tool: "email_send" }),
+  Object.freeze({ id: "send", scope: "https://www.googleapis.com/auth/gmail.compose", tool: "email_send" }),
 ]);
 
 /** Where Google is told to end a sign-in: a POST with the token (its OAuth guide for installed apps, "Revoking a token"). */
@@ -89,6 +92,9 @@ export function planEmailActions(raw: readonly unknown[], optional: readonly str
   const notAllowed = GMAIL_OPTIONAL_PERMISSIONS.filter((p) => !optional.includes(p.id)).map((p) => p.tool);
   const wanted = EMAIL_ACTIONS.filter((a) => !notAllowed.includes(a.action));
   const missing = wanted.filter((a) => !a.needs.every((n) => listed.has(n)));
-  const kept: McpStoredTool[] = wanted.filter((a) => !missing.includes(a)).map((a) => ({ name: a.action, proxy: a.tool, read_only: a.read_only, description: "", schema: "{}" }));
+  const kept: McpStoredTool[] = wanted.filter((a) => !missing.includes(a)).map((a) => {
+    const permission = GMAIL_OPTIONAL_PERMISSIONS.find((p) => p.tool === a.action)?.scope;
+    return { name: a.action, proxy: a.tool, read_only: a.read_only, description: "", schema: "{}", ...(permission === undefined ? {} : { permission }) };
+  });
   return { kept, dropped: { unnamed: missing.length, too_long: 0, collision: 0, bad_schema: 0 }, dropped_names: missing.map((a) => a.action) };
 }

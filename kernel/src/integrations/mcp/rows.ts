@@ -17,6 +17,7 @@
 import type { Store } from "../../store/store.js";
 import { CONNECTOR_KINDS } from "../types.js";
 import type { ConnectorKind, ConnectorStatus } from "../types.js";
+import { GMAIL_OPTIONAL_PERMISSIONS } from "./gmail.js";
 
 /** The MCP connector kinds (D38): every `ConnectorKind` but `github`. Derived from `CONNECTOR_KINDS`, so a new kind there is seen here. */
 export type McpKind = Exclude<ConnectorKind, "github">;
@@ -88,6 +89,8 @@ export interface McpStoredTool {
   readonly read_only: boolean;
   readonly description: string;
   readonly schema: string;
+  /** The optional permission it was kept under (`GMAIL_OPTIONAL_PERMISSIONS`); absent for a tool that needs none, and from a sign-in made before it was recorded. */
+  readonly permission?: string;
 }
 
 /** An `mcp_connections` row as SQLite returns it. */
@@ -128,8 +131,28 @@ function isStoredTool(value: unknown): value is McpStoredTool {
   return typeof o["name"] === "string" && typeof o["proxy"] === "string" && typeof o["read_only"] === "boolean" && typeof o["description"] === "string" && typeof o["schema"] === "string";
 }
 
-/** The kept tools `granted_tools` holds; an unreadable value, or an entry that is not a stored tool, reads as no tool (fewer, never more). */
+/** Kept under a permission that is no longer the one it needs (D251): the sign-in can't do it until it is made again. */
+const isLapsed = (tool: McpStoredTool): boolean => GMAIL_OPTIONAL_PERMISSIONS.some((p) => tool.proxy === `kernel_${p.tool}` && tool.permission !== p.scope);
+
+/**
+ * The kept tools `granted_tools` holds that its sign-in can still carry out; an unreadable value, or an entry that is not
+ * a stored tool, reads as no tool (fewer, never more).
+ */
 export function storedToolsOf(text: string | null): McpStoredTool[] {
+  return keptToolsOf(text).filter((tool) => !isLapsed(tool));
+}
+
+/** The names of the kept tools that need the owner's sign-in once more. */
+export const lapsedToolsOf = (text: string | null): string[] => keptToolsOf(text).filter(isLapsed).map((tool) => tool.name);
+
+/** What the sign-in in `granted_tools` lacks to send an email (D251): `undefined` when it can. */
+export type SendPermissionNeed = "permission_needed" | "permission_changed";
+export function sendPermissionNeed(text: string | null): SendPermissionNeed | undefined {
+  if (storedToolsOf(text).some((tool) => tool.name === "email_send")) return undefined;
+  return lapsedToolsOf(text).includes("email_send") ? "permission_changed" : "permission_needed";
+}
+
+function keptToolsOf(text: string | null): McpStoredTool[] {
   if (text === null) return [];
   try {
     const parsed: unknown = JSON.parse(text);
