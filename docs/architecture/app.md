@@ -106,7 +106,7 @@ Built by job 07 of Studio on Windows ([D238](../decisions/D238.md)). Nothing her
 
 - **System health** (`app/src/screens/health/PcMachine.tsx`, words in `pc-model.ts`) has two headed parts. "This PC" shows Windows' own figures (`HealthReading.computer`): processor, memory, disk and power. "Studio's Linux" shows what the kernel reads where it runs. It shows disk used and not free, because Linux's disk is a file that grows on the PC's.
   - A figure Windows did not give is "Not known", never a zero, and never the Linux's own in its place.
-  - A read that fails is worded by `read-failure.ts` in the shared failure words (D240). A read changes nothing, so it never says "Studio can't tell if that worked", and it isn't kept.
+  - A read that fails is worded by `read-failure.ts` in the shared failure words (D240). A read changes nothing, so it never says "Studio can't tell if that worked". The page reads again every few seconds, so a failure is kept once, when it is first shown.
   - The contrast rules for the dials and the bar are at the end of `health.css`.
 
 **Tests:** `PcMachine.test.tsx` in `app/src/screens/health/`, and `window-frame.test.ts`, `notices.test.ts`, `deeplink.test.ts`, `tray.test.ts` and `preload.test.ts` in `app/electron/`, and `app/e2e/windows.spec.ts`, which GitHub's Windows machine runs on a pull request (`.github/workflows/windows.yml`). The contrast test in it runs everywhere. A launch on Windows gets its own profile from the harness, because a second Studio on one profile ends.
@@ -121,7 +121,7 @@ Decision: [D240](../decisions/D240.md). Code: `app/src/components/Failure/`.
 - **The route** (`kernel/src/console/app-failures.ts`) writes an `app_failure` event, which Budget & audit words. It takes closed shapes only: the app's own words for the step, a code, a status, a declared route pattern and a time. A session and the CLI are refused it, and it doesn't count as the owner being there.
 - **Retire and "Try closing again"** wait as long as the kernel may take (`LONG_REQUEST_ROUTES`).
 
-Chat's `write()` words and keeps a failure itself, except the two refusals that only ask for a next step (`needs_confirmation`, `summary_exists`). A read that fails is not kept. The screens that still use their own words are listed in the pull request of D240.
+Chat's `write()` words and keeps a failure itself, except the two refusals that only ask for a next step (`needs_confirmation`, `summary_exists`). A read that fails is not kept, except on System health on Windows, which shows it with the icon. The screens that still use their own words are listed in the pull request of D240.
 
 **A yes that isn't whole.** `POST /stop-all` answers yes once the kill switch is on, even when a session or a lane may still run. `app/src/screens/menubar/not-stopped.ts` reads the answer (`sessions`, `lanes`) for the menu, the tray's box and Budget & audit, and names what isn't confirmed stopped; `studio stop --all` says the same and exits 1. An outcome it doesn't know counts as not confirmed. The line in the menu stands until the switch is released. The call is one of `LONG_REQUEST_ROUTES`, because stopping lanes can take minutes and a shorter wait would lose the answer.
 

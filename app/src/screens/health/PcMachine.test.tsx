@@ -27,6 +27,8 @@ const READING: HealthReading = {
   warnings: [],
   computer: COMPUTER,
 };
+/** What went in the record. */
+let kept: string[] = [];
 const FRESH = { age_s: 1, refreshing: false, note: null };
 
 beforeEach(() => {
@@ -46,6 +48,9 @@ async function open(on: "mac" | "windows", answer: () => unknown, freshness: Hea
   vi.resetModules();
   const { HealthScreen } = await import("./HealthScreen");
   const fake = fakeBridge();
+  const log = await import("../../components/Failure/failure-log");
+  kept = [];
+  log.installFailureLog({ keep: (report) => void kept.push(`${report.action}: ${report.code}`), flush: async () => {} });
   fake.route("GET /health", () => {
     const a = answer();
     return (a !== null && typeof a === "object" && "schema_version" in a ? ok({ health: a, freshness }) : a) as never;
@@ -119,6 +124,12 @@ describe("System health on Windows", () => {
     expect(details).toContain("Errortimeout");
     await settle(3000);
     expect(screen.getByTestId("failure-details").textContent).toBe(details);
+    expect(kept).toEqual(["Read System health: timeout"]);
+    up = true;
+    await settle(1000);
+    up = false;
+    await settle(2000);
+    expect(kept).toEqual(["Read System health: timeout", "Read System health: timeout"]);
     up = true;
     await settle(1000);
     expect(screen.queryByTestId(IDS.problem)).toBeNull();
@@ -130,6 +141,8 @@ describe("System health on Windows", () => {
     expect(screen.getByTestId(IDS.processesProblem).textContent).toBe("The kernel gave no usable answer, so nothing new was read. Studio will try again in a few seconds.");
     fireEvent.click(screen.getByTestId("failure-info"));
     expect(screen.getByTestId("failure-details").textContent).toContain("groups_failed (status 500)");
+    await settle(40_000);
+    expect(kept).toEqual(["Read the processes: groups_failed"]);
   });
 });
 
@@ -150,6 +163,7 @@ describe("the Mac's page", () => {
     await open("mac", () => ({ ok: false, status: 0, connection: { state: "unreachable", reason: "timeout" } }));
     expect(screen.getByTestId(IDS.problem).textContent).toBe("The kernel can't be reached.");
     expect(screen.queryByTestId("failure-info")).toBeNull();
+    expect(kept).toEqual([]);
     expect(screen.getByTestId(IDS.problem).parentElement?.className).toBe("health");
   });
 });

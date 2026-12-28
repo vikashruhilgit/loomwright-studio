@@ -16,7 +16,7 @@ import { Groups } from "./Groups";
 import { HoldControls, Optimise, RecentKills } from "./HealthActions";
 import { Gauge } from "./Gauge";
 import { PcMachine } from "./PcMachine";
-import { type ReadStep, readFailure, useSteady } from "./read-failure";
+import { type ReadStep, readFailure, useShownFailure } from "./read-failure";
 import { cpuGauge, memoryGauge, oldAge } from "./gauge-model";
 import { Badge } from "../../components/Badge/Badge";
 import { Button } from "../../components/Button/Button";
@@ -135,7 +135,7 @@ export function useHealthRead(api: StudioBridge, pollMs: number = PAGE_POLL_MS):
 }
 
 function ProblemLine({ problem, held }: { readonly problem: Problem; readonly held: boolean }) {
-  const told = useSteady(problem.kind === "told" ? problem.failure : undefined);
+  const told = useShownFailure(problem.kind === "told" ? problem.failure : undefined);
   const text =
     problem.kind === "told"
       ? problem.failure.text
