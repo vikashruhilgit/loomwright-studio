@@ -4,7 +4,7 @@ import { beforeEach, expect, test, vi } from "vitest";
 const electron = vi.hoisted(() => ({ path: "/the/app", exit: vi.fn(), box: vi.fn() }));
 vi.mock("electron", () => ({ app: { getAppPath: () => electron.path, exit: electron.exit }, dialog: { showErrorBox: electron.box } }));
 
-import { refuseStartOptions, startOptionIn } from "./start-options";
+import { keepConnectionKeys, refuseStartOptions, startOptionIn } from "./start-options";
 
 const PACKAGED = "/Applications/Loomwright Studio.app/Contents/Resources/app.asar";
 const DEBUG = "--remote-debugging-port=0";
@@ -30,7 +30,7 @@ test("an ordinary start has none", () => {
 
 test("what the system itself adds passes, and nothing that only looks like it", () => {
   expect(startOptionIn(["-Embedding"], "win32")).toBeUndefined();
-  for (const args of [["-psn_0_12345"], ["-ApplePersistenceIgnoreState", "YES"], ["-NSQuitAlwaysKeepsWindows", "NO"]]) expect(startOptionIn(args, "darwin")).toBeUndefined();
+  for (const args of [["-psn_0_12345"], ["--psn_0_12345"], ["-ApplePersistenceIgnoreState", "YES"], ["-NSQuitAlwaysKeepsWindows", "NO"]]) expect(startOptionIn(args, "darwin")).toBeUndefined();
   for (const arg of ["-Embedding", "--NSFoo", "--ApplePersistenceIgnoreState", "-psn_0_1-x", "-NSFoo=1"]) expect(startOptionIn([arg], "darwin")).toBeDefined();
   expect(startOptionIn(["-ApplePersistenceIgnoreState", "YES", DEBUG], "darwin")).toBe("--remote-debugging-port");
 });
@@ -47,6 +47,16 @@ test("the packaged app starts without options, and an unpackaged one with them",
   refuseStartOptions(["/path/electron", DEBUG, "/the/app"]);
   expect(electron.box).not.toHaveBeenCalled();
   expect(electron.exit).not.toHaveBeenCalled();
+});
+
+test("only the packaged app drops the setting that writes connection keys to a file", () => {
+  const env = { SSLKEYLOGFILE: "/a/file", HOME: "/home" };
+  electron.path = "/the/app";
+  keepConnectionKeys(env);
+  expect(env.SSLKEYLOGFILE).toBe("/a/file");
+  electron.path = PACKAGED;
+  keepConnectionKeys(env);
+  expect(env).toEqual({ HOME: "/home" });
 });
 
 test("main.ts loads it before anything else of Studio's", () => {

@@ -234,12 +234,13 @@ A known limit: the step-2 signal is any non-refusal `connector_status` after the
 - **By hand:** `wright-listener check <model>` says whether this Mac could listen, and never touches the microphone. `app/node_modules/.cache/listener-tests <model> talk` (or `edges`) plays a computer voice from memory through the whole path; it needs the speech files. `stop1`, `stop2`, `cutin`, `alone1`, `alone2`, `burst1` to `burst4`, `soft` and `line` do the same while Wright speaks. `others1` to `others4` play a made-up baby, music, a kitchen, a dog and more, `others5` other people and a TV, and `beside1` to `beside4` the owner's words with such a sound beside them, also over an answer. Run them in `app/listener`; none makes a sound.
 - **Test seam:** under `STUDIO_APP_FAKE_OS=1`, unpackaged only, the lines added to `talk-fake.jsonl` are what the helper says, `talk-calls.json` records each open and close, and `talk-spoken.jsonl` what the voice was told.
 
-## The packaged app's locks (D244)
+## The packaged app's locks (D244, D246)
 
-[D244](../decisions/D244.md) says why. `npm run package` ends with `app/scripts/check-package.mjs`, which reads the built app and fails if any of this is missing; CI's `package-macos` job does the same and also starts the app.
+[D244](../decisions/D244.md) and [D246](../decisions/D246.md) say why. `npm run package` ends with `app/scripts/check-package.mjs`, which reads the built app and fails if any of this is missing; CI's `package-macos` job does the same and also starts the app.
 
-- **Electron's switches** (`build.electronFuses` in `app/package.json`): the installed app can't be run as plain Node, and takes neither Node's settings from its environment nor Node's debug options.
+- **Electron's switches** (`build.electronFuses` in `app/package.json`): the installed app can't be run as plain Node, and takes neither Node's settings from its environment nor Node's debug options. It loads only its own code file, and only unchanged.
 - **No start options** (`app/electron/start-options.ts`): the packaged app started with any option, bar the few the system adds itself, says so in a box and ends before anything of Studio's is loaded. "Packaged" is read from where Electron loaded Studio, which no option or environment variable changes. `npm start` and the e2e tests run from a folder and keep every option, so Playwright can drive only those.
+- **No connection keys on disk** (the same file): the packaged app drops the setting that makes Chromium save them.
 - **The hardened runtime:** macOS refuses to let another program attach to Studio or load a library into it through the environment.
 - **Rights**, as few as an ad hoc signature allows:
 

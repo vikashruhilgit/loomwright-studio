@@ -4,11 +4,13 @@
 //
 //   node scripts/check-package.mjs [<path to the .app>] [--start]
 //
-// - Electron's switches: the three that let another program run code as Studio are off.
+// - Electron's switches: the three that let another program run code as Studio are off, and the two that make it load
+//   only its own unchanged archive are on.
 // - The signature is whole, and every program inside has the hardened runtime and exactly the rights listed here.
 // - `--start` (CI only, because it opens the app) also starts it: plainly, and with an option it has to refuse.
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { closeSync, existsSync, openSync, readFileSync, readSync, readdirSync, realpathSync } from "node:fs";
+import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, readSync, readdirSync, realpathSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { basename, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -27,12 +29,14 @@ const problems = [];
 // Electron's fuse wire: this mark, a version byte, a length byte, then one character for each switch.
 const MARK = "dL7pKGdnNz796PbbjQWNKmHXBZaB9tsX";
 const OFF = { 0: "RunAsNode", 2: "EnableNodeOptionsEnvironmentVariable", 3: "EnableNodeCliInspectArguments" };
+const ON = { 4: "EnableEmbeddedAsarIntegrityValidation", 5: "OnlyLoadAppFromAsar" };
 const framework = readFileSync(join(app, "Contents/Frameworks/Electron Framework.framework/Versions/A/Electron Framework"));
 const at = framework.indexOf(MARK);
 if (at === -1 || framework[at + MARK.length] !== 1) problems.push("Electron's switches can't be read: did its format change?");
 else {
   const wire = framework.subarray(at + MARK.length + 2, at + MARK.length + 2 + framework[at + MARK.length + 1]).toString("latin1");
   for (const [index, name] of Object.entries(OFF)) if (wire[index] !== "0") problems.push(`${name} is not off`);
+  for (const [index, name] of Object.entries(ON)) if (wire[index] !== "1") problems.push(`${name} is not on`);
 }
 
 if (spawnSync("/usr/bin/codesign", ["--verify", "--deep", "--strict", app], { stdio: "inherit" }).status !== 0) problems.push("the signature is not whole");
@@ -66,8 +70,8 @@ for (const file of programs) {
 if (!programs.some((file) => relative(app, file) === main)) problems.push("Studio's own program was not found");
 
 /** Starts the app, waits for `line` in what it writes and ends it. Answers whether the line came, and whether a port was open then. */
-async function start(options, line) {
-  const child = spawn(join(app, main), options, { stdio: ["ignore", "ignore", "pipe"] });
+async function start(options, line, env = {}) {
+  const child = spawn(join(app, main), options, { stdio: ["ignore", "ignore", "pipe"], env: { ...process.env, ...env } });
   let said = "";
   const came = await new Promise((done) => {
     const limit = setTimeout(() => done(false), 60_000);
@@ -82,9 +86,11 @@ async function start(options, line) {
 }
 if (args.includes("--start")) {
   if (!process.env.CI) throw new Error("--start opens the app, so it runs in CI only");
-  const plain = await start([], "not_installed");
+  const keys = join(mkdtempSync(join(tmpdir(), "check-package-")), "keys");
+  const plain = await start([], "not_installed", { SSLKEYLOGFILE: keys });
   if (!plain.came) problems.push(`the app didn't start: ${plain.said.slice(-500)}`);
   if (plain.open) problems.push("the app has a port open");
+  if (existsSync(keys)) problems.push("the app writes the keys of its connections to a file");
   const refused = await start(["--remote-debugging-port=0"], "takes no start options");
   if (!refused.came) problems.push(`a debug start option was not refused: ${refused.said.slice(-500)}`);
   if (refused.open) problems.push("a debug start option opened a port");
