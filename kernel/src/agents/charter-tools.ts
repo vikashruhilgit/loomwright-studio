@@ -377,14 +377,17 @@ interface GrantPlan {
  * proposal): that kind's tools are what it already held plus the ticked ones, so a tick never takes a tool
  * away, and `mergeConnectorsGrant` (the one merge every grant change uses) replaces only that kind's key. Refused
  * `invalid_input` when the current grant can't be read or the result would not be a valid grant (the file could
- * not hold it). Pure: nothing is written, so a refusal here writes nothing.
+ * not hold it). Reads only: nothing is written, so a refusal here writes nothing.
  */
-function planOwnerGrant(grant: OwnerGrant, currentRaw: unknown): GrantPlan | Refused {
+function planOwnerGrant(store: Store, grant: OwnerGrant, currentRaw: unknown): GrantPlan | Refused {
   const read = currentRaw === undefined || currentRaw === null ? undefined : parseConnectorsGrant(currentRaw);
   if (read !== undefined && !read.ok) return refused("invalid_input", `the member's connectors grant can't be read, so the owner's grant was not applied: ${read.message}`);
-  const held = read?.ok === true ? (read.grant.mcp[grant.kind] ?? []) : [];
+  // The card offers the first Gmail's ticks, so what the member holds in another mailbox is no part of them (D226).
+  const first = mcpRow(store, grant.kind)?.account_address?.toLowerCase();
+  const mcp = read?.ok === true ? read.grant.mcp : {};
+  const held = (grant.kind === "gmail" && mcp.mailboxes !== undefined ? mcp.mailboxes[first ?? ""] : mcp[grant.kind]) ?? [];
   const change: ConnectorsGrantChange = { kind: grant.kind, tools: [...new Set([...held, ...grant.tools])] };
-  const next = mergeConnectorsGrant(currentRaw, change);
+  const next = mergeConnectorsGrant(currentRaw, change, first);
   const check = parseConnectorsGrant(next);
   if (!check.ok) return refused("invalid_input", `the ${grant.kind} grant would not be a valid grant (${check.message})`);
   return { change, old: currentRaw ?? null, next };
@@ -461,7 +464,7 @@ function createOnApproval(a: CreateArgs, ctx: { store: Store; now: () => Date; a
   const checked = validateCharter(a.charter, { dataDir: store.dataDir });
   let granted: { readonly plan: GrantPlan; readonly settings: string } | undefined;
   if (approval.ownerGrant !== undefined && checked.ok) {
-    const plan = planOwnerGrant(approval.ownerGrant, checked.charter.connectors);
+    const plan = planOwnerGrant(store, approval.ownerGrant, checked.charter.connectors);
     if (isRefused(plan)) return notCreated(plan);
     // The file the member starts with: the charter's own settings, its `connectors` the proposal with the owner's tools merged in.
     const settings = withConnectors(renderAgentSettingsJson(checked.charter), plan.next);
@@ -1051,7 +1054,7 @@ function updateOnApproval(a: UpdateArgs, ctx: { store: Store; now: () => Date; a
   if (merged.changes.length === 0) return notUpdated(refused("invalid_input", "changes changes nothing: every named value equals the current one"));
 
   // The owner's tick (item 21b), laid over the member's stored grant: planned before any write, so a refusal leaves nothing behind.
-  const plan = approval.ownerGrant === undefined ? undefined : planOwnerGrant(approval.ownerGrant, merged.connectorsRaw);
+  const plan = approval.ownerGrant === undefined ? undefined : planOwnerGrant(store, approval.ownerGrant, merged.connectorsRaw);
   if (plan !== undefined && isRefused(plan)) return notUpdated(plan);
   const text = plan === undefined ? merged.text : withConnectors(merged.text, plan.next);
   if (Buffer.byteLength(text) > MAX_SETTINGS_BYTES) return notUpdated(refused("invalid_input", `the settings file would be over ${MAX_SETTINGS_BYTES} bytes with the owner's grant`));

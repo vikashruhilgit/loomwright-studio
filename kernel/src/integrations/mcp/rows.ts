@@ -124,6 +124,11 @@ export function mcpRows(store: Store): McpRow[] {
     .filter((row) => isMcpKind(row.kind));
 }
 
+/** The connection of `kind` for the account `address`, whatever its status and the letter case; `undefined` when none is. */
+export function mcpAccountRow(store: Store, kind: McpKind, address: string): McpRow | undefined {
+  return mcpRows(store).find((row) => row.kind === kind && row.account_address?.toLowerCase() === address.toLowerCase());
+}
+
 /** A stored entry's shape check: the four strings and the flag. */
 function isStoredTool(value: unknown): value is McpStoredTool {
   if (typeof value !== "object" || value === null) return false;

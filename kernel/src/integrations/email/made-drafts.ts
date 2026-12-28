@@ -10,7 +10,7 @@ export function recordMadeDraft(store: Store, draftId: string, mailbox: string, 
     .run(draftId, mailbox, sessionId, at);
 }
 
-/** Whether Studio made draft `draftId` in `mailbox`. */
-export function madeByStudio(store: Store, draftId: string, mailbox: string): boolean {
-  return store.prepare<[string, string], number>("SELECT 1 FROM email_drafts WHERE draft_id = ? AND mailbox = ?").pluck().get(draftId, mailbox) !== undefined;
+/** The mailboxes Studio made a draft `draftId` in: one, unless two accounts happen to use the same id. */
+export function draftMailboxes(store: Store, draftId: string): readonly string[] {
+  return store.prepare<[string], string>("SELECT mailbox FROM email_drafts WHERE draft_id = ? ORDER BY mailbox").pluck().all(draftId);
 }

@@ -30,10 +30,12 @@
 // `kernel.ts` (`kernel/test/feature-seams.test.ts` pins the registry's module graph).
 import type { ContributedRoute, ContributedRouteRequest, ContributedRouteResponse } from "../../features/contribution.js";
 import { clearConnectorGrants } from "../../agents/settings-write.js";
+import type { ClearedMailbox } from "../../agents/settings-write.js";
 import type { McpErrorCode, McpFailure, McpConnector } from "./connector.js";
 import type { McpOwnerClient } from "./credential.js";
-import { isMcpKind, mcpRow } from "./rows.js";
+import { isMcpKind, mcpRow, mcpRows } from "./rows.js";
 import type { McpKind, McpRow } from "./rows.js";
+import type { Store } from "../../store/store.js";
 
 /** The HTTP status each failure answers. */
 export const MCP_ERROR_STATUS: Readonly<Record<McpErrorCode, number>> = Object.freeze({
@@ -135,6 +137,14 @@ function connectorShape(row: McpRow, at: string): Record<string, unknown> {
   };
 }
 
+/** Which ticks a Disconnect of `row` clears: a mailbox's own (D226), or the whole kind's (`undefined`) for any other service. */
+function clearedMailbox(store: Store, row: McpRow): ClearedMailbox | undefined {
+  if (row.kind !== "gmail") return undefined;
+  const others = mcpRows(store).filter((r) => r.kind === row.kind && r.slot !== row.slot && r.status !== "disconnected" && r.account_address !== null);
+  const first = others.find((r) => r.slot === "")?.account_address;
+  return { isFirst: row.slot === "", others: others.map((r) => r.account_address as string), ...(first === undefined || first === null ? {} : { first }) };
+}
+
 /** The routes over `connector` (tests pass one built over fakes; the shipped part uses `mcpConnector`). */
 export function mcpRoutes(connector: McpConnector): readonly ContributedRoute[] {
   return Object.freeze([
@@ -176,7 +186,8 @@ export function mcpRoutes(connector: McpConnector): readonly ContributedRoute[] 
           if (typeof kind !== "string") return kind;
           if (!objectOrAbsent(req.body)) return { status: 400, body: { error: "invalid_body", message: "disconnect takes no body" } };
           // D205: the ticks go first, so a crash between the two leaves a connection nobody can use, never old ticks waiting for the next connect.
-          const grants = mcpRow(req.store, kind) === undefined ? undefined : clearConnectorGrants(req, kind);
+          const row = mcpRow(req.store, kind);
+          const grants = row === undefined ? undefined : clearConnectorGrants(req, kind, clearedMailbox(req.store, row));
           const outcome = await connector.disconnect(req.store, kind, req.now);
           if (!outcome.ok) return failed(outcome);
           return { status: 200, body: { connector: connectorShape(outcome.row, req.now().toISOString()), ...(grants === undefined ? {} : { grants }), ...(outcome.service_told === undefined ? {} : { service_told: outcome.service_told }) } };

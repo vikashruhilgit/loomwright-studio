@@ -1,0 +1,235 @@
+// Ticks and email tools for each mailbox (D226, part 3): the two forms of a tick, which mailbox a search, a read, a draft
+// and a send work in, and what is refused. Two stand-in Gmail accounts, each with a fake server of its own: never the real
+// network, the Keychain or a mailbox.
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { dropMailboxGrant, mergeConnectorsGrant, parseConnectorsGrant, parseMcpGrantValue } from "../src/agents/settings.js";
+import { agentSettingsPath } from "../src/agents/index.js";
+import { rosterRoutes } from "../src/agents/roster.js";
+import { listApprovals } from "../src/approvals/store.js";
+import { defaultWrightSettingsJson } from "../src/brain/index.js";
+import type { ContributedToolContext } from "../src/features/index.js";
+import { emailTools } from "../src/integrations/email/tools.js";
+import { MCP_SERVERS, createMcpConnector } from "../src/integrations/mcp/connector.js";
+import type { McpConnector } from "../src/integrations/mcp/connector.js";
+import { mcpRoutes } from "../src/integrations/mcp/routes.js";
+import type { McpAccount, McpTarget } from "../src/integrations/mcp/rows.js";
+import type { McpToolGrants } from "../src/integrations/mcp/tools.js";
+import { fakeKeychain, startFakeMcp } from "./fixtures/mcp-fake.js";
+import type { FakeKeychain, FakeMcp } from "./fixtures/mcp-fake.js";
+import { loopEnv } from "./loop-helpers.js";
+import type { LoopEnv } from "./loop-helpers.js";
+
+const CLIENT = { client_id: "123456789012-abcdefghijklmnopqrstuvwxyz012345.apps.googleusercontent.com", client_secret: "OWNER-secret_abc123" };
+const FIRST = "first@example.test";
+const SECOND = "second@example.test";
+const LATER: McpAccount = { kind: "gmail", slot: "3f9a1c07" };
+const ALL = ["email_search", "email_read", "email_draft", "email_send"];
+const BOTH: McpToolGrants = { gmail: ALL, mailboxes: { [FIRST]: ALL, [SECOND]: ALL } };
+const TOOLS = ["search_threads", "get_thread", "get_message", "create_draft", "update_draft", "get_draft", "send_message"].map((name) => ({ name, inputSchema: { type: "object" } }));
+
+describe("the two forms of an email tick", () => {
+  const byAddress = { github: "read", gmail: { "Second@Example.test": ["email_read"], [FIRST]: ["email_search"] } };
+
+  it("reads both: a list is the first Gmail's, and an address is matched in any letter case", () => {
+    expect(parseConnectorsGrant({ gmail: ["email_read"] })).toMatchObject({ ok: true, grant: { mcp: { gmail: ["email_read"] } } });
+    const read = parseConnectorsGrant(byAddress);
+    expect(read).toMatchObject({ ok: true, grant: { connectors: ["github", "gmail"], mcp: { gmail: ["email_read", "email_search"], mailboxes: { [SECOND]: ["email_read"], [FIRST]: ["email_search"] } } } });
+  });
+
+  it("refuses the whole file for a form that isn't one", () => {
+    const bad: unknown[] = [{}, { nobody: ["email_read"] }, { [FIRST]: [] }, { [FIRST]: "email_read" }, { [FIRST]: ["a"], "FIRST@example.test": ["b"] }, { "a\u202e@example.test": ["email_read"] }, JSON.parse('{"__proto__": ["email_read"]}')];
+    for (const gmail of bad) expect(parseConnectorsGrant({ gmail }), JSON.stringify(gmail)).toMatchObject({ ok: false });
+    // Only email is ticked by address.
+    expect(parseConnectorsGrant({ slack: { [FIRST]: ["x"] } })).toMatchObject({ ok: false });
+  });
+
+  it("stays the old list while only the first Gmail is ticked, and moves to addresses with the first tick for another", () => {
+    const old = { gmail: ["email_read"] };
+    expect(mergeConnectorsGrant(old, { kind: "gmail", tools: ["email_read", "email_draft"] }, FIRST)).toEqual({ gmail: ["email_read", "email_draft"] });
+    expect(mergeConnectorsGrant(old, { kind: "gmail", tools: ["email_draft"], mailbox: FIRST.toUpperCase() }, FIRST)).toEqual({ gmail: ["email_draft"] });
+    const two = mergeConnectorsGrant(old, { kind: "gmail", tools: ["email_search"], mailbox: SECOND }, FIRST);
+    expect(two).toEqual({ gmail: { [FIRST]: ["email_read"], [SECOND]: ["email_search"] } });
+    // One address at a time, and the old form is back once only the first is left.
+    expect(mergeConnectorsGrant(two, { kind: "gmail", tools: ["email_send"], mailbox: FIRST }, FIRST)).toEqual({ gmail: { [FIRST]: ["email_send"], [SECOND]: ["email_search"] } });
+    expect(mergeConnectorsGrant(two, { kind: "gmail", tools: null, mailbox: SECOND }, FIRST)).toEqual(old);
+    expect(mergeConnectorsGrant(two, { kind: "gmail", tools: null }, FIRST)).toBeNull();
+    expect(mergeConnectorsGrant({ ...(two as object), github: "write" }, { kind: "github", level: "read" })).toEqual({ ...(two as object), github: "read" });
+    // The first Gmail is gone: its old list never becomes the other one's.
+    expect(mergeConnectorsGrant(old, { kind: "gmail", tools: ["email_search"], mailbox: SECOND })).toEqual({ gmail: { [SECOND]: ["email_search"] } });
+  });
+
+  it("a Disconnect clears one mailbox's ticks, and what an earlier one couldn't", () => {
+    const two = { github: "read", gmail: { [FIRST]: ["email_read"], [SECOND]: ["email_search"], "gone@example.test": ["email_send"] } };
+    expect(dropMailboxGrant(two, false, [FIRST], FIRST)).toEqual({ github: "read", gmail: ["email_read"] });
+    expect(dropMailboxGrant(two, true, [SECOND])).toEqual({ github: "read", gmail: { [SECOND]: ["email_search"] } });
+    expect(dropMailboxGrant({ gmail: ["email_read"] }, true, [SECOND])).toBeNull();
+    // The plain list is the first Gmail's: the other's Disconnect leaves it.
+    const plain = { gmail: ["email_read"] };
+    expect(dropMailboxGrant(plain, false, [FIRST], FIRST)).toBe(plain);
+  });
+
+  it("the command line names a mailbox as gmail/<address>", () => {
+    expect(parseMcpGrantValue(`gmail/${SECOND}:email_read,email_draft`)).toEqual({ change: { kind: "gmail", tools: ["email_read", "email_draft"], mailbox: SECOND } });
+    expect(parseMcpGrantValue(`gmail/${SECOND}:none`)).toEqual({ change: { kind: "gmail", tools: null, mailbox: SECOND } });
+    expect(parseMcpGrantValue("gmail/nobody:email_read")).toHaveProperty("message");
+  });
+});
+
+describe("with two mailboxes connected", () => {
+  let env: LoopEnv;
+  let kc: FakeKeychain;
+  let servers: Record<string, FakeMcp>;
+  let connector: McpConnector;
+  let session: number;
+  /** Gmail accounts whose server refuses everything. */
+  let broken: Set<string>;
+  /** What each mailbox's search finds. */
+  let threads: Record<string, string[]>;
+
+  async function add(target: McpTarget, address: string): Promise<void> {
+    const text = (value: unknown) => ({ content: [], structuredContent: value });
+    const f = await startFakeMcp({
+      registration: false,
+      ownerClient: { id: CLIENT.client_id, secret: CLIENT.client_secret },
+      tools: TOOLS,
+      callResult: (name, args) => {
+        const id = (args as { threadId?: string }).threadId;
+        const message = { id: "m1", sender: "ana@example.test", toRecipients: [address], date: "2026-12-24T09:00:00Z", subject: address, plaintextBody: "Noon?" };
+        if (broken.has(address)) return { content: [{ type: "text", text: "SERVER-WORDS" }], isError: true };
+        if (name === "search_threads") return text({ threads: (threads[address] ?? []).map((t) => ({ id: t, messages: [message] })) });
+        if (name === "get_thread") return text({ id, messages: [message] });
+        if (name === "get_message") return text(message);
+        if (name === "get_draft") return text({ id: "d1", sender: address, toRecipients: ["ana@example.test"], subject: "Hi", plaintextBody: "x", htmlBody: "" });
+        return text({ id: "d1" });
+      },
+    });
+    f.idClaims = { email: address, email_verified: true };
+    servers[address] = f;
+    // Only a definition of the tests' own allows a second account: no shipped service does yet.
+    connector = createMcpConnector({ keychain: kc.reader, writer: kc.writer, deleter: kc.deleter, serverFor: () => ({ ...MCP_SERVERS.gmail, several: true, url: f.mcpUrl, revokeUrl: `${f.origin}/revoke` }), allowLoopbackHttp: true });
+    const opened = await connector.connect(env.store, target, env.now, CLIENT, ["send"], address);
+    if (!opened.ok) throw new Error(opened.error);
+    await f.browse(opened.authorize_url);
+    expect((await opened.done).ok).toBe(true);
+  }
+
+  beforeEach(async () => {
+    env = loopEnv("2026-12-28T10:00:00.000Z");
+    kc = fakeKeychain();
+    servers = {};
+    broken = new Set();
+    threads = { [FIRST]: ["a1", "a2", "a3"], [SECOND]: ["b1"] };
+    session = Number(env.store.prepare("INSERT INTO sessions (agent, status) VALUES ('wright', 'running')").run().lastInsertRowid);
+    await add("gmail", FIRST);
+    await add(LATER, SECOND);
+  });
+
+  afterEach(async () => {
+    for (const f of Object.values(servers)) await f.close();
+    env.cleanup();
+  });
+
+  const names = (grants: McpToolGrants): string[] => emailTools(env.store, grants).map((t) => t.serverTool);
+  async function call(action: string, args: Record<string, unknown>, grants: McpToolGrants = BOTH): Promise<string> {
+    const tool = emailTools(env.store, grants, { keychain: kc.reader, http: { allowLoopbackHttp: true } }).find((t) => t.serverTool === action);
+    if (tool === undefined) throw new Error(`no tool ${action}`);
+    return String(await tool.handler(args as never, { store: env.store, sessionId: session, now: env.now, stepKey: (k: string) => k } as unknown as ContributedToolContext));
+  }
+  const inside = (result: string): unknown => JSON.parse(/<untrusted-data source="[^"]*">\n?([\s\S]*?)\n?<\/untrusted-data>/.exec(result)?.[1] ?? "null");
+  /** The tools called at each account's server. */
+  const called = (address: string): (string | undefined)[] => (servers[address] as FakeMcp).mcpCalls.filter((c) => c.method === "tools/call").map((c) => c.name);
+  /** Neither server was asked anything. */
+  const nothingCalled = () => expect([called(FIRST), called(SECOND)]).toEqual([[], []]);
+
+  it("the old form of a tick is for the first Gmail only, never for one added later", async () => {
+    await expect(call("email_read", { thread_id: "b1", mailbox: SECOND }, { gmail: ALL })).rejects.toThrow(/^email_mailbox_not_ticked: .*first@example\.test/);
+    nothingCalled();
+    env.store.prepare("UPDATE mcp_connections SET status = 'disconnected', account_address = NULL WHERE slot = ''").run();
+    expect(names({ gmail: ALL })).toEqual([]);
+    expect(names(BOTH)).toEqual(ALL);
+  });
+
+  it("a search looks in every mailbox ticked for it, takes from each in turn, and each result names its own", async () => {
+    const found = async (args: object, grants?: McpToolGrants) => (inside(await call("email_search", { query: "x", ...args }, grants)) as { mailbox: string; thread_id: string }[]).map((c) => [c.mailbox, c.thread_id]);
+    expect(await found({})).toEqual([[FIRST, "a1"], [SECOND, "b1"], [FIRST, "a2"], [FIRST, "a3"]]);
+    expect(await call("email_search", { query: "x", limit: 2 })).toMatch(/^2 conversations found\. There are more/);
+    expect(await found({ mailbox: "Second@Example.test" })).toEqual([[SECOND, "b1"]]);
+    const before = called(FIRST).length;
+    expect(await found({}, { gmail: ALL, mailboxes: { [SECOND]: ["email_search"], [FIRST]: ["email_draft"] } })).toEqual([[SECOND, "b1"]]);
+    expect(called(FIRST)).toHaveLength(before);
+  });
+
+  it("a mailbox that couldn't be searched is named, and never hides what the other one has", async () => {
+    broken.add(FIRST);
+    const out = await call("email_search", { query: "x" });
+    expect(out).toMatch(/^1 conversation found\. first@example\.test was not searched \(email_refused: /);
+    expect(out).not.toContain("SERVER-WORDS");
+    broken.add(SECOND);
+    await expect(call("email_search", { query: "x" })).rejects.toThrow(/^email_refused/);
+    // One that needs the owner to sign in again is said too, not silently skipped.
+    broken.clear();
+    env.store.prepare("UPDATE mcp_connections SET status = 'expired' WHERE slot = ''").run();
+    expect(await call("email_search", { query: "x" })).toMatch(/^1 conversation found\. first@example\.test was not searched/);
+  });
+
+  it("reading needs the mailbox the email is in, and says it back", async () => {
+    await expect(call("email_read", { thread_id: "b1" })).rejects.toThrow(/^email_mailbox_needed: .*first@example\.test, second@example\.test/);
+    nothingCalled();
+    expect(inside(await call("email_read", { thread_id: "b1", mailbox: SECOND }))).toMatchObject({ mailbox: SECOND, thread_id: "b1" });
+    expect(called(FIRST)).toEqual([]);
+  });
+
+  it("a new draft with no mailbox named is refused, even when only one is ticked: there is no default", async () => {
+    const one: McpToolGrants = { gmail: ALL, mailboxes: { [SECOND]: ALL } };
+    for (const grants of [BOTH, one]) await expect(call("email_draft", { body: "x" }, grants)).rejects.toThrow(/^email_mailbox_needed: .*stop and ask them: do not choose/);
+    await expect(call("email_draft", { body: "x", reply_to_message_id: "m1" })).rejects.toThrow(/^email_mailbox_needed: say which mailbox the email you answer was found in/);
+    await expect(call("email_draft", { body: "x", mailbox: FIRST }, one)).rejects.toThrow(/^email_mailbox_not_ticked: .*do not use another mailbox instead/);
+    nothingCalled();
+    expect(await call("email_draft", { body: "x", mailbox: SECOND })).toMatch(/^saved draft d1 in second@example\.test\. Nothing was sent\./);
+    expect([called(FIRST), called(SECOND)]).toEqual([[], ["create_draft"]]);
+  });
+
+  it("a draft stays in its mailbox: a change and an ask to send go there, and nowhere else", async () => {
+    await call("email_draft", { body: "x", mailbox: SECOND });
+    await expect(call("email_draft", { draft_id: "d1", body: "y", mailbox: FIRST })).rejects.toThrow(/^email_wrong_mailbox/);
+    await expect(call("email_send", { draft_id: "d1", mailbox: FIRST })).rejects.toThrow(/^email_wrong_mailbox/);
+    await expect(call("email_send", { draft_id: "d1" }, { gmail: ALL, mailboxes: { [FIRST]: ALL, [SECOND]: ["email_draft"] } })).rejects.toThrow(/^email_mailbox_not_ticked/);
+    await call("email_draft", { draft_id: "d1", body: "y" });
+    expect(await call("email_send", { draft_id: "d1" })).toMatch(/^held as approval/);
+    expect(called(FIRST)).toEqual([]);
+    expect(listApprovals(env.store).map((a) => (a.payload as { mailbox?: string }).mailbox)).toEqual([SECOND]);
+    // The same id in both mailboxes: never guessed.
+    await call("email_draft", { body: "z", mailbox: FIRST });
+    await expect(call("email_send", { draft_id: "d1" })).rejects.toThrow(/^email_mailbox_needed/);
+  });
+
+  it("ticks are for an address: another account signed in at the same place is not it", async () => {
+    const tools = emailTools(env.store, BOTH, { keychain: kc.reader, http: { allowLoopbackHttp: true } });
+    env.store.prepare("UPDATE mcp_connections SET account_address = 'other@example.test' WHERE slot = ?").run(LATER.slot);
+    const read = tools.find((t) => t.serverTool === "email_read");
+    await expect(read?.handler({ thread_id: "b1", mailbox: SECOND } as never, { store: env.store, sessionId: session, now: env.now } as unknown as ContributedToolContext)).rejects.toThrow(/^connector_missing/);
+    nothingCalled();
+  });
+
+  const settings = () => (JSON.parse(readFileSync(agentSettingsPath(env.store.dataDir, "wright"), "utf8")) as { connectors?: unknown }).connectors;
+  const set = async (value: string) => {
+    const route = rosterRoutes.find((r) => r.path === "/agents/:id/set");
+    return route?.handler({ store: env.store, now: env.now, params: { id: "wright" }, query: {}, body: { field: "connectors", value } } as never);
+  };
+
+  it("the owner ticks one address at a time, only a connected one, and Disconnect clears just its own", async () => {
+    const file = agentSettingsPath(env.store.dataDir, "wright");
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, JSON.stringify({ ...(JSON.parse(defaultWrightSettingsJson()) as object), model: "test-model" }));
+    expect(await set("gmail:email_read")).toMatchObject({ status: 200 });
+    expect(settings()).toEqual({ gmail: ["email_read"] });
+    expect(await set("gmail/nobody@example.test:email_read")).toMatchObject({ status: 409, body: { error: "mailbox_not_connected" } });
+    expect(await set(`gmail/${SECOND}:email_search`)).toMatchObject({ status: 200, body: { agent: { connector_grants: { gmail: ["email_read", "email_search"], mailboxes: { [FIRST]: ["email_read"], [SECOND]: ["email_search"] } } } } });
+    expect(settings()).toEqual({ gmail: { [FIRST]: ["email_read"], [SECOND]: ["email_search"] } });
+    const route = mcpRoutes(connector).find((r) => r.method === "POST" && r.path.endsWith("/disconnect"));
+    expect(await route?.handler({ store: env.store, now: env.now, params: { kind: "gmail" }, query: {}, body: undefined } as never)).toMatchObject({ status: 200, body: { grants: { cleared: ["wright"] } } });
+    expect(settings()).toEqual({ gmail: { [SECOND]: ["email_search"] } });
+  });
+});

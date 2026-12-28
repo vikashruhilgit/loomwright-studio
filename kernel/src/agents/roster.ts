@@ -62,6 +62,7 @@ import { agentCountedTokens, localDay } from "../budget/internal.js";
 import { isToolJob, jobGroups } from "../features/catalogue.js";
 import type { ToolJob } from "../features/catalogue.js";
 import type { CliApiClient, CliSubcommandOutput, ContributedRoute, ContributedRouteRequest, ContributedRouteResponse } from "../features/contribution.js";
+import { mcpAccountRow, mcpRow } from "../integrations/mcp/rows.js";
 import type { ConnectorKind } from "../integrations/types.js";
 import { agentLastUsedAt, readUsageWindow, usageOf, usageText } from "../console/usage-state.js";
 import type { Usage, UsageWindow } from "../console/usage-state.js";
@@ -85,8 +86,8 @@ import { getAgent, listAgents } from "./registry.js";
 import type { AgentRow } from "./registry.js";
 import { charterReach } from "./charter-reach.js";
 import { editForm, saveEdit } from "./edit.js";
-import { agentSettingsPath, mergeConnectorsGrant, parseMcpGrantValue, readAgentSettings } from "./settings.js";
-import type { AgentSettings, ConnectorsGrantChange, ConnectorsObjectGrant } from "./settings.js";
+import { agentSettingsPath, mergeConnectorsGrant, parseConnectorsGrant, parseMcpGrantValue, readAgentSettings } from "./settings.js";
+import type { AgentSettings, ConnectorsGrantChange, ConnectorsObjectGrant, McpToolGrantSet } from "./settings.js";
 import { replaceSettingsFile } from "./settings-write.js";
 import { isValidAgentId } from "./types.js";
 import { EFFORT_LEVELS, isEffortLevel } from "../sessions/effort.js";
@@ -161,7 +162,7 @@ export interface RosterEntry {
    * D205: what each grant holds: GitHub's level and, per MCP kind, the server's tool names; a kind with no grant is
    * absent, `{}` is none. Null when the settings file does not read ok (unknown, never none). Wright with no file yet: `{}`.
    */
-  readonly connector_grants: ConnectorsObjectGrant | null;
+  readonly connector_grants: RosterGrants | null;
   /**
    * The ways its tool policy lets it send text off this Mac with no card (`openAccessOf`): the web tools, or commands that
    * may. The page says so beside an email tick. Null when the settings file does not read ok (unknown, never none).
@@ -193,8 +194,11 @@ function sessionsRunning(store: Store, agent: string): number {
   return store.prepare<[string], number>("SELECT COUNT(*) FROM sessions WHERE agent = ? AND status IN ('starting', 'running')").pluck().get(agent) ?? 0;
 }
 
+/** An agent's grants as the app reads them. With `mailboxes` (D226), email is ticked for each address, and `gmail` is all of them together. */
+export type RosterGrants = Omit<ConnectorsObjectGrant, "gmail"> & McpToolGrantSet;
+
 /** The grants `settings` holds, in the object form whatever form the file uses. */
-function grantsOf(settings: AgentSettings): ConnectorsObjectGrant {
+function grantsOf(settings: AgentSettings): RosterGrants {
   const github = settings.connectors?.includes("github") === true ? { github: settings.githubWrite === true ? ("write" as const) : ("read" as const) } : {};
   return { ...github, ...settings.mcpGrants };
 }
@@ -678,7 +682,16 @@ async function set(req: ContributedRouteRequest): Promise<ContributedRouteRespon
   }
   const old = valueAt(json, field);
   // A connectors change replaces only its own kind's key in the grant the file holds now (the same read as the `old` above).
-  const next = "change" in parsed ? (mergeConnectorsGrant(json[CONNECTORS_FIELD], parsed.change) as SetValue) : parsed.value;
+  // Which Gmail the ticks are for (D226): the plain form is the first one's.
+  const change = "change" in parsed ? parsed.change : undefined;
+  const first = change?.kind === "gmail" ? (mcpRow(req.store, "gmail")?.account_address ?? undefined) : undefined;
+  if (change?.kind === "gmail" && change.tools !== null) {
+    if (change.mailbox !== undefined && (mcpAccountRow(req.store, "gmail", change.mailbox)?.status ?? "disconnected") === "disconnected") return refusal(409, "mailbox_not_connected", "that mailbox is not connected, so nobody can be given access to it", { field });
+    if (change.mailbox === undefined && first === undefined && check.ok && check.settings.mcpGrants?.mailboxes !== undefined) return refusal(409, "mailbox_needed", "say which mailbox: gmail/<address>:<tool>[,<tool>…]", { field });
+  }
+  const next = change === undefined ? (parsed as { readonly value: SetValue }).value : (mergeConnectorsGrant(json[CONNECTORS_FIELD], change, first) as SetValue);
+  // An address the file's own reader would refuse is never written: the whole file would stop working.
+  if (change !== undefined && next !== null && !parseConnectorsGrant(next).ok) return refusal(409, "invalid_grant", "that would leave a connectors grant Studio can't read, so nothing was changed", { field });
   // Scalars compare by value; the connectors list by content (a stored `[]` is the same as no grant: `valueAt` reads it null).
   // A daily limit set (changed or re-affirmed) lets the member's runs parked on it check again now.
   const released = (): { released_parked?: number } => {
@@ -796,7 +809,9 @@ function rosterLine(e: EntryLike): string {
 
 /** A connectors object form for a terminal, as the owner types it: `github:write jira:a,b`. Every part is escaped (the tool names are the owner's, but stored). */
 function connectorsText(grant: Body): string {
-  const parts = Object.entries(grant).map(([kind, value]) => (Array.isArray(value) ? `${field(kind)}:${value.map(field).join(",")}` : `${field(kind)}:${field(value)}`));
+  const parts = Object.entries(grant).flatMap(([kind, value]) =>
+    isBodyObject(value) ? Object.entries(value).map(([box, tools]) => `${field(kind)}/${field(box)}:${Array.isArray(tools) ? tools.map(field).join(",") : field(tools)}`) : [Array.isArray(value) ? `${field(kind)}:${value.map(field).join(",")}` : `${field(kind)}:${field(value)}`],
+  );
   return parts.length === 0 ? "no connectors" : parts.join(" ");
 }
 
