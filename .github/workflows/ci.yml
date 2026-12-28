@@ -1,267 +1,53 @@
 name: CI
 
+# On this branch only, the trial's one job takes the place of the usual checks. Never to be merged.
 on:
-  push:
-    branches: [main]
   pull_request:
     branches: [main]
 
-# A new push to the same pull request ends the older run, so an outdated commit doesn't hold a place in the queue for a
-# Mac. A run on `main` is in a group of its own (its run id), so nothing ever cancels it.
+permissions:
+  contents: read
+
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  group: trial-${{ github.event.pull_request.number }}
   cancel-in-progress: true
 
-# The job is named `ci` on purpose: it is the required status check on `main`
-# (see the branch protection rule). Renaming it silently disables the gate.
 jobs:
-  ci:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v7
-
-      # Docs are the product until phase 1 lands. This gate is deterministic and
-      # dependency-free: links resolve, decision numbers are unique, CLAUDE.md's
-      # table points at real files.
-      - name: Check docs
-        run: bash scripts/check-docs.sh
-
-      # Decision numbers are claimed so two open PRs never take the same one, and
-      # two PRs that each add a decision never conflict.
-      - name: Test the decision scripts
-        run: bash scripts/test-decisions.sh
-
-      # Root TypeScript steps: dormant. They activate only if a package.json is
-      # ever added at the repo root; there is none (the kernel lives in kernel/),
-      # so they are skipped. The kernel steps further down key on
-      # kernel/package.json instead.
-      - name: Set up Node
-        if: hashFiles('package.json') != ''
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-
-      - name: Install
-        if: hashFiles('package.json') != ''
-        run: npm ci
-
-      - name: Lint and typecheck
-        if: hashFiles('package.json') != ''
-        run: |
-          npm run --if-present lint
-          npm run --if-present typecheck
-
-      - name: Test
-        if: hashFiles('package.json') != ''
-        run: npm test
-
-      # Kernel (kernel/): install, typecheck, unit tests, build and a --version
-      # smoke run. Any failure fails the `ci` job. Unit tests never call the
-      # Agent SDK or a model, so CI needs no token.
-      - name: Set up Node (kernel)
-        if: hashFiles('kernel/package.json') != ''
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: kernel/package-lock.json
-
-      - name: Install (kernel)
-        if: hashFiles('kernel/package.json') != ''
-        working-directory: kernel
-        run: npm ci
-
-      - name: Typecheck (kernel)
-        if: hashFiles('kernel/package.json') != ''
-        working-directory: kernel
-        run: npm run typecheck
-
-      - name: Test (kernel)
-        if: hashFiles('kernel/package.json') != ''
-        working-directory: kernel
-        run: npm test
-
-      # A stuck or abandoned test run must end itself, workers included. Runs
-      # looping tests on purpose; each case has its own limit.
-      - name: Prove a stuck test run ends itself (kernel)
-        if: hashFiles('kernel/package.json') != ''
-        working-directory: kernel
-        run: node ../scripts/vitest-self-stop/prove.mjs
-
-      # tsconfig.build.json (rootDir src, include src) is stricter than the
-      # typecheck tsconfig, so typecheck + test can pass while the build fails
-      # (e.g. src importing from test/). Build for real, then run the entry point.
-      - name: Build (kernel)
-        if: hashFiles('kernel/package.json') != ''
-        working-directory: kernel
-        run: npm run build
-
-      - name: Smoke --version (kernel)
-        if: hashFiles('kernel/package.json') != ''
-        working-directory: kernel
-        run: |
-          expected="$(node -p "require('./package.json').version")"
-          actual="$(node dist/daemon.js --version)"
-          if [ "$actual" != "$expected" ]; then
-            echo "daemon --version printed '$actual', expected '$expected'" >&2
-            exit 1
-          fi
-
-  # The fence around Studio's saved keys (D235) is macOS's own, so only a Mac can say whether it holds: every way in,
-  # tried with made-up secrets, and one session on the real CLI with a stand-in for the model. No token, no owner
-  # Keychain: STUDIO_LIVE lets the Keychain try use a throwaway Keychain file of its own.
-  fence-macos:
-    runs-on: macos-26
+  studio-on-top:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-26]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
-
-      - name: Set up Node
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: kernel/package-lock.json
-
-      - name: Install (kernel)
-        working-directory: kernel
-        run: npm ci
-
-      - name: Try every way in, and an ordinary session
-        working-directory: kernel
-        env:
-          STUDIO_LIVE: "1"
-        run: npx vitest run test/fence-attacks.test.ts test/fence-cli.test.ts test/fence-notes.test.ts
-
-  # The packaged app keeps its side doors shut (D244): Electron's switches, the signature, the hardened runtime and each
-  # program's rights are read from a real build, which is then started once plainly and once with an option it must
-  # refuse. Only a Mac can build and sign it.
-  package-macos:
-    runs-on: macos-26
-    timeout-minutes: 15
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v7
-
       - name: Set up Node
         uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
           cache-dependency-path: app/package-lock.json
-
       - name: Install (app)
         working-directory: app
         run: npm ci
-
-      - name: Build and package, which ends by reading the switches, the signature and the rights
-        working-directory: app
-        env:
-          # The packager leaves out the signature on a pull request unless told. It is ad hoc, so no certificate is involved.
-          CSC_FOR_PULL_REQUEST: "true"
-        run: npm run package
-
-      - name: Start it, plainly and with a debug option
-        working-directory: app
-        run: node scripts/check-package.mjs --start
-
-      # Made-up logins and a stand-in for the finger. The part on the real chip checks that it refuses
-      # without one, and is skipped on a machine that has no chip or finger, as GitHub's may.
-      - name: Test the wallet helper
-        working-directory: app
-        run: npm run test:wallet
-
-      # The page of a browser task in a real window, with a real mouse and keyboard. The page may be shown on a Mac only
-      # once this passes (`PROVEN_ON` in app/electron/browser/hands-off.ts).
-      - name: The owner's hands and a browser task's page
-        working-directory: app
-        env:
-          STUDIO_E2E_REAL_INPUT: "1"
-        run: npx playwright test e2e/browser-input.spec.ts --workers=1
-
-  # The desktop app (app/): install, typecheck, unit tests, build, then the
-  # Playwright Electron smoke under xvfb. A sibling of `ci`, not a step in it,
-  # so the required check keeps its name. Most specs use the fixture kernel;
-  # one (e2e/phase-5-exit.spec.ts) runs a real kernel in-process, in the
-  # Playwright worker, with stand-in sessions, so the job installs kernel/ too.
-  # Still no token, no Keychain and no real SDK.
-  app:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v7
-
-      - name: Set up Node (app)
-        if: hashFiles('app/package.json') != ''
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: |
-            app/package-lock.json
-            kernel/package-lock.json
-
-      - name: Install (app)
-        if: hashFiles('app/package.json') != ''
-        working-directory: app
-        run: npm ci
-
-      # The real-kernel e2e (and the app typecheck, which covers e2e/) imports
-      # kernel/src and kernel/test, whose packages resolve from kernel/node_modules.
-      - name: Install (kernel, for app e2e)
-        if: hashFiles('app/package.json') != ''
-        working-directory: kernel
-        run: npm ci
-
-      - name: Typecheck (app)
-        if: hashFiles('app/package.json') != ''
-        working-directory: app
-        run: npm run typecheck
-
-      - name: Test (app)
-        if: hashFiles('app/package.json') != ''
-        working-directory: app
-        run: npm test
-
-      # A stuck or abandoned test run must end itself, workers included. Runs
-      # looping tests on purpose; each case has its own limit.
-      - name: Prove a stuck test run ends itself (app)
-        if: hashFiles('app/package.json') != ''
-        working-directory: app
-        run: node ../scripts/vitest-self-stop/prove.mjs
-
-      - name: Build (app)
-        if: hashFiles('app/package.json') != ''
-        working-directory: app
-        run: npm run build
-
-      # Electron 44 downloads its binary on first use; fetch it up front so a
-      # download failure reads as one, not as a failed smoke.
-      - name: Download Electron (app)
-        if: hashFiles('app/package.json') != ''
-        working-directory: app
-        run: node node_modules/electron/install.js
-
-      # Ubuntu 24.04 restricts unprivileged user namespaces, which Chromium's
-      # sandbox needs; the window keeps `sandbox: true`, so allow them rather
-      # than run Electron with --no-sandbox.
-      - name: Smoke (app, Playwright Electron under xvfb)
-        if: hashFiles('app/package.json') != ''
-        working-directory: app
+      - name: Build the window and the trial
+        run: |
+          (cd app && npx vite build)
+          bash trial/build.sh
+      - name: Try it (Linux)
+        if: runner.os == 'Linux'
         run: |
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-          if ! command -v xvfb-run >/dev/null; then sudo apt-get update && sudo apt-get install -y xvfb; fi
-          xvfb-run --auto-servernum npm run e2e
-
-      # With a window manager, or no window ever has the keyboard.
-      - name: The owner's hands and a browser task's page (real mouse and keyboard)
-        if: hashFiles('app/package.json') != ''
-        working-directory: app
-        env:
-          STUDIO_E2E_REAL_INPUT: "1"
-        run: |
-          sudo apt-get update && sudo apt-get install -y xdotool openbox
-          xvfb-run --auto-servernum --server-args="-screen 0 1280x900x24" bash -c 'openbox & sleep 1; npx playwright test e2e/browser-input.spec.ts --workers=1'
+          sudo apt-get update && sudo apt-get install -y xvfb xdotool openbox imagemagick
+          xvfb-run --auto-servernum --server-args="-screen 0 1280x900x24" bash -c 'openbox & sleep 1; bash trial/run.sh'
+      - name: Try it (Mac)
+        if: runner.os == 'macOS'
+        run: bash trial/run.sh
+      - name: Keep the pictures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: trial-${{ runner.os }}
+          path: trial-out

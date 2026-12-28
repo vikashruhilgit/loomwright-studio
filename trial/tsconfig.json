@@ -1,0 +1,1 @@
+{ "extends": "../app/tsconfig.json", "compilerOptions": { "noEmit": true, "rootDir": "..", "typeRoots": ["../app/node_modules/@types"], "types": ["node"], "paths": { "electron": ["../app/node_modules/electron/electron.d.ts"] } }, "include": ["*.ts"] }

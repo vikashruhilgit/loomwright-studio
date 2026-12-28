@@ -43,3 +43,5 @@ probes/node_modules/
 
 # Design-tool workspace (impeccable live preview: server token, absolute paths)
 .impeccable/
+trial/out/
+trial-out/

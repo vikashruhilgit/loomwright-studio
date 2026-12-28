@@ -3,12 +3,7 @@ name: Listener
 # The listening helper (app/listener) is Swift for macOS 26, which the `ci` and `app` jobs (Linux) can't build. This runs
 # only when it changes: the build, and the tests that need no microphone, no speech files and no sound device.
 on:
-  pull_request:
-    branches: [main]
-    paths:
-      - app/listener/**
-      - app/scripts/build-listener.mjs
-      - .github/workflows/listener.yml
+  workflow_dispatch:
 
 permissions:
   contents: read

@@ -1,8 +1,7 @@
 name: Claude Code Review
 
 on:
-  pull_request:
-    types: [opened, synchronize, ready_for_review, reopened]
+  workflow_dispatch:
 
 # Collapse rapid-fire pushes to the same PR into a single review of the latest
 # state: a new run cancels any in-flight review for the same PR.
