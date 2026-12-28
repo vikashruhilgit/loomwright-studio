@@ -113,12 +113,12 @@ export function chooseModel({ setting, running, wanted, typed, models }: ModelQu
 }
 
 /**
- * The message session `id` answers, when the owner typed it in Studio's chat. Not one that was spoken (words are
- * misheard), sent from the command line or by a session, or passed on by another member.
+ * The message session `id` answers, when it is marked as typed by the owner in Studio's chat (`typedMark`). Not one that
+ * was spoken (words are misheard), sent from the command line or by a session, passed on by another member, written by
+ * the kernel, or without the mark for any other reason.
  */
 export function typedMessageOf(store: Store, session: number, agent: string): string | undefined {
   const row = store.prepare<[number, string], { queue_id: number; source: string; text: string }>("SELECT queue_id, source, text FROM brain_messages WHERE session_id = ? AND agent = ? ORDER BY id DESC LIMIT 1").get(session, agent);
   if (row === undefined || !isOwnerSource(row.source)) return undefined;
-  const payload = ownPayloadOf(store, row);
-  return payload === null || payload.via !== undefined || payload.spoken !== undefined ? undefined : row.text;
+  return ownPayloadOf(store, row)?.typed === true ? row.text : undefined;
 }

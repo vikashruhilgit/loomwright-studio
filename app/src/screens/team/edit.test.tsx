@@ -430,6 +430,7 @@ describe("the Edit form (D198)", () => {
     // It starts on Sonnet, the safer one.
     expect((screen.getByTestId("team-browser-own") as HTMLSelectElement).value).toBe("sonnet");
     expect(screen.queryByTestId("team-browser-haiku")).toBeNull();
+    expect(rows()).toContain("Model for web pagesUndonot set → Sonnet");
     set("Model for web pages", "haiku");
     expect(screen.getByTestId("team-browser-haiku").textContent).toMatch(/^Haiku is the easiest to fool/);
     fireEvent.click(screen.getByRole("radio", { name: "Ask me each time" }));
@@ -465,6 +466,11 @@ describe("the browser's part of the form (D230)", () => {
     expect(more({ browserAccess: "public" })).toEqual([true]);
     expect(more({ browserModel: "ask", browserPages: "900" })).toEqual([false, false]);
     expect(more({ browserSites: "" })).toEqual([false]);
+  });
+  it("names the model for web pages as the form does, before and after", () => {
+    const models = [{ ...model("opus", "Opus", []), resolved: "claude-opus-5-6" }, { ...model("sonnet", "Sonnet", []), resolved: "claude-sonnet-5" }];
+    expect(changesBetween(on, { ...on, browserModel: "use:sonnet", model: "opus" }, models).map((c) => [c.label, c.from, c.to])).toEqual([["Model", "sonnet", "opus"], ["Model for web pages", "Opus 5.6", "Sonnet 5"]]);
+    expect(changesBetween(on, { ...on, browserModel: "use:" }, models).map((c) => c.to)).toEqual(["none picked"]);
   });
   it("reads a site from what is typed", () => {
     expect(["nodejs.org", " https://WWW.nodejs.org/x?y ", "docs.a.test:8443", "nodejs", "127.0.0.1", "a b.test", "ftp://a.test", ""].map(siteOf)).toEqual(["nodejs.org", "nodejs.org", "docs.a.test", undefined, undefined, undefined, undefined, undefined]);

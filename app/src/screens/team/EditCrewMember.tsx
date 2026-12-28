@@ -232,7 +232,7 @@ export function EditCrewMember({ api, agent, onCancel: leave, onSaved }: EditCre
   // What is shown, listed and sent: a level the picked model doesn't take reads as cleared. The picked one is kept, so
   // it is back with a model that takes it.
   const fitted = draft === null || models === undefined ? draft?.now : withFittingEffort(draft.was, draft.now, (model, effort) => effortOptions(models, model).some((o) => o.value === effort));
-  const changes = draft === null || fitted === undefined ? [] : changesBetween(draft.was, fitted);
+  const changes = draft === null || fitted === undefined ? [] : changesBetween(draft.was, fitted, models);
   const name = draft === null || lead ? agent.display_name : draft.was.displayName;
   const running = agent.sessions_running;
   const more = changes.some((c) => c.more);

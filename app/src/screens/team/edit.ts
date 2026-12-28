@@ -1,10 +1,10 @@
 // The Edit form's view model (D198): the opened values as form text, what changed since, and the save's body. Plain
 // TypeScript: no React, no DOM. What a change gives a member is decided by the kernel (`POST /agents/:id/edit` answers
 // `confirm_required` with it); `more` here only marks the row and the button before that.
-import type { AgentEditValues } from "../../api/contract";
+import type { AgentEditValues, DetectedModel } from "../../api/contract";
 import { countText } from "../../components/format";
 import { type CharterForm, limitOf, linesOf, toolsOf } from "./model";
-import { BROWSER_ACCESS, BROWSER_LIMITS, type BrowserForm, browserBody, browserFormOf, browserLimitProblem, chosenModel } from "./browser";
+import { BROWSER_ACCESS, BROWSER_LIMITS, type BrowserForm, browserBody, browserFormOf, browserLimitProblem, chosenModel, namedModel } from "./browser";
 import { EFFORT_LEVELS } from "./pickers";
 
 /** The New crew member form's fields, and the browser (D230), which only an edit can turn on. */
@@ -149,16 +149,16 @@ const BROWSER_KEYS = KEYS.filter((k) => k.startsWith("browser"));
 const hidden = (key: EditKey, now: EditForm): boolean => (now.browserAccess === "off" ? BROWSER_KEYS.includes(key) && key !== "browserAccess" : key === "browserSites" && now.browserAccess !== "sites");
 
 /** One of the browser's values in words; undefined for any other field. */
-function browserText(key: EditKey, value: string, form: EditForm): string | undefined {
+function browserText(key: EditKey, value: string, form: EditForm, models: readonly DetectedModel[]): string | undefined {
   if (key === "browserAccess") return BROWSER_ACCESS.find((a) => a.value === value)?.label;
-  if (key === "browserModel") return value === "" ? "not set" : value === "same" ? `Same as ${form.displayName.trim() || "Wright"}` : value === "ask" ? "Ask me each time" : chosenModel(value) || "none picked";
+  if (key === "browserModel") return value === "" ? "not set" : value === "same" ? `Same as ${form.displayName.trim() || "Wright"}` : value === "ask" ? "Ask me each time" : namedModel(models, chosenModel(value) ?? "").name || "none picked";
   const limit = BROWSER_LIMITS.find((l) => l.key === key);
   if (limit === undefined) return undefined;
   return value === "" ? "not set" : browserLimitProblem(value, limit.max) === undefined ? countText(Number(value)) : "needs a number";
 }
 
-/** What differs between the opened form and the form now, in the form's order. */
-export function changesBetween(was: EditForm, now: EditForm): EditChange[] {
+/** What differs between the opened form and the form now, in the form's order. `models` names the model for web pages as the form does. */
+export function changesBetween(was: EditForm, now: EditForm, models: readonly DetectedModel[] = []): EditChange[] {
   return KEYS.flatMap((key): EditChange[] => {
     if (hidden(key, now)) return [];
     const label = EDIT_LABELS[key];
@@ -173,7 +173,7 @@ export function changesBetween(was: EditForm, now: EditForm): EditChange[] {
     if (from === to) return [];
     if (PROSE.includes(key)) return [{ key, label, more: false }];
     const more = key === "browserAccess" ? to !== "off" && from !== "public" : key === "permissionMode" && MODES_NARROW_TO_WIDE.indexOf(to) > MODES_NARROW_TO_WIDE.indexOf(from);
-    return [{ key, label, from: browserText(key, from, was) ?? valueText(key, from), to: browserText(key, to, now) ?? valueText(key, to), more }];
+    return [{ key, label, from: browserText(key, from, was, models) ?? valueText(key, from), to: browserText(key, to, now, models) ?? valueText(key, to), more }];
   });
 }
 

@@ -118,7 +118,7 @@ One task at a time. None starts while Studio is paused or killed, while the app 
 - **Only the owner's Edit form writes it** (`POST /agents/:id/edit`), for Wright too. A session is refused there, and the settings verb and a change a session proposes have no such field. Turning it on or adding a site needs the second yes. Fewer sites, another model and other limits don't.
 - **`startBrowserTask`** (`start.ts`) is the one way to a looking session. It reads the settings at that moment, checks that the session is the agent's own, and lets `chooseModel` decide.
 - **`chooseModel`** (`model-choice.ts`) is D255's table. Its answer can be `ask_model`: the owner is to be asked first, and nothing starts. Who chose is kept in the task's record: the owner, the session, the setting or the member.
-- **What the owner typed** is the message the session is answering, read from the kernel's own table. A message sent by a session or the command line is marked when it arrives (`via`), and one that was spoken is marked too. Neither counts.
+- **What the owner typed** is the message the session is answering, read from the kernel's own table. It counts only with the mark `typed`, which the kernel sets when a message arrives from the app and wasn't spoken (`typedMark` in `kernel/src/brain/routes.ts`). A message from a session or the command line, one the kernel wrote itself and an older one have no mark, so they don't count. The mark rests on what the caller says it is; [D255](../decisions/D255.md) has that limit.
 
 ## What is kept, and what never is
 

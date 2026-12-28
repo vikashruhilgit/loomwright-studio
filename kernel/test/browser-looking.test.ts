@@ -329,9 +329,15 @@ describe("starting by what the owner saved (step 5)", () => {
   const ON = { access: "sites", sites: ["gov.test"], model: "same", limits: { pages: 9, tokens: 5_000, pause_seconds: 2, minutes: 4 } };
   /** One of Wright's sessions, running on Opus, that answers a message as `POST /ask` keeps it. */
   async function answering(text: string, headers: Record<string, string> = {}, more: object = {}): Promise<number> {
+    return sessionFor(await post("/ask", { text, ...more }, headers));
+  }
+  async function post(path: string, body: object, headers: Record<string, string> = {}): Promise<number> {
+    const res = await fetch(`${base}${path}`, { method: "POST", headers: { ...auth, ...headers, "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    expect(res.status).toBe(202);
+    return ((await res.json()) as { message_id: number }).message_id;
+  }
+  function sessionFor(message_id: number): number {
     const { store } = kernel;
-    const res = await fetch(`${base}/ask`, { method: "POST", headers: { ...auth, ...headers, "Content-Type": "application/json" }, body: JSON.stringify({ text, ...more }) });
-    const { message_id } = (await res.json()) as { message_id: number };
     const id = Number(store.prepare("INSERT INTO sessions (agent, status, model, auth_account, auth_provider, started_at, updated_at) VALUES ('wright', 'running', 'claude-opus-5-6', 'a', 'api-key', 't', 't')").run().lastInsertRowid);
     store.prepare("UPDATE brain_messages SET session_id = ? WHERE id = ?").run(id, message_id);
     return id;
@@ -365,7 +371,29 @@ describe("starting by what the owner saved (step 5)", () => {
     const passedOn = await answering(text);
     kernel.store.prepare("UPDATE brain_messages SET source = 'agent:mason' WHERE session_id = ?").run(passedOn);
     expect(await start(passedOn, "opus")).toMatchObject({ error: "ask_model" });
+    // An old row, or one from a writer that sets no mark.
+    const unmarked = await answering(text);
+    kernel.store.prepare("UPDATE event_queue SET payload_json = json_remove(payload_json, '$.typed') WHERE id = (SELECT queue_id FROM brain_messages WHERE session_id = ?)").run(unmarked);
+    expect(await start(unmarked, "opus")).toMatchObject({ error: "ask_model" });
     const started = await start(await answering(text));
+    if (!started.ok) throw new Error(started.message);
+    expect(lookingRow(kernel.store, started.id)).toMatchObject({ model: "claude-opus-5-6", model_by: "owner" });
+  });
+
+  it("takes a fresh thread's first message as the owner's only when the app sent it", async () => {
+    save({ ...ON, model: { use: "sonnet" } });
+    const fresh = async (headers: Record<string, string>, text?: string): Promise<number> => {
+      const thread = await post("/ask", { text: "hello" });
+      return sessionFor(await post(`/threads/wright/${thread}/start-fresh`, { summary: "s", ...(text === undefined ? {} : { text }) }, headers));
+    };
+    const text = "Check the advice. Use Opus for this.";
+    for (const headers of [{ "x-studio-client": "cli" }, { "x-studio-session": "1" }] as Record<string, string>[]) {
+      expect(await start(await fresh(headers, text), "opus")).toMatchObject({ ok: false, error: "ask_model", suggested: "opus", saved: "sonnet" });
+    }
+    // The kernel's own words are nobody's typing.
+    const own = kernel.store.prepare<[number], string>("SELECT q.payload_json FROM event_queue q JOIN brain_messages m ON m.queue_id = q.id WHERE m.session_id = ?").pluck().get(await fresh({}));
+    expect(JSON.parse(own ?? "")).not.toHaveProperty("typed");
+    const started = await start(await fresh({}, text));
     if (!started.ok) throw new Error(started.message);
     expect(lookingRow(kernel.store, started.id)).toMatchObject({ model: "claude-opus-5-6", model_by: "owner" });
   });
