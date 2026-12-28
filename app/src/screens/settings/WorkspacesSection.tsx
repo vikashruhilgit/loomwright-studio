@@ -202,11 +202,22 @@ function Copies({ api, offline, onDone }: { readonly api: StudioBridge; readonly
   }, [done, onDone]);
   if (answer === undefined || offline) return null;
   return (
-    <div data-testid={IDS.copies}>
-      <h3 className="settings-title">Projects on GitHub</h3>
-      <p className="settings-text">{answer.connected ? "Studio makes its own copy of a project in its Linux. A copy you have on this PC stays as it is." : "Connect GitHub in Integrations, and Studio can copy your projects here."}</p>
-      {answer.connected ? <ProjectCopyList api={api} copies={copies} /> : null}
-    </div>
+    <section className="settings-blk" aria-labelledby="settings-h-copies" data-testid={IDS.copies}>
+      <div className="settings-sech">
+        <h2 className="settings-label" id="settings-h-copies">
+          Projects on GitHub
+        </h2>
+        <span className="settings-cap">Copied into Studio's Linux</span>
+      </div>
+      <p className="settings-text">
+        {answer.connected ? "Studio makes its own copy of a project. A copy you have on this PC stays as it is." : "Connect GitHub in Integrations, and Studio can copy your projects here."} A folder of this PC can't be added, because Studio's Linux can't open it.
+      </p>
+      {answer.connected ? (
+        <div className="copies-card">
+          <ProjectCopyList api={api} copies={copies} />
+        </div>
+      ) : null}
+    </section>
   );
 }
 
@@ -503,33 +514,35 @@ export function WorkspacesSection({ api, offline }: WorkspacesSectionProps) {
   }
 
   return (
-    <section ref={section} className="settings-blk" aria-labelledby="settings-h-workspaces" data-testid={IDS.section}>
-      <div className="settings-sech">
-        <h2 className="settings-label" id="settings-h-workspaces">
-          Workspaces
-        </h2>
-        <span className="settings-cap">Kept by the kernel, in one list</span>
-      </div>
-      <p className="settings-text">Folders you saved for a repo. When a crew member needs a copy of a repo, the saved ones whose remote matches are offered. Removing one forgets it here only.</p>
-      {body}
-      {notice === undefined ? null : (
-        <FailureLine report={notice.report}>
-          <p className="settings-notice" data-tone={notice.tone} role={notice.tone === "danger" ? "alert" : "status"} data-testid={IDS.notice}>
-            {notice.text}
-          </p>
-        </FailureLine>
-      )}
-      {platform() === "windows" ? <Copies api={api} offline={offline} onDone={() => void read()} /> : null}
-      {rows !== undefined && api.chooseFolder !== undefined && platform() !== "windows" ? (
-        <div>
-          <Button size="row" variant="secondary" icon={<FolderIcon />} disabled={offline} loading={busy.has("add")} onClick={() => void add()} data-testid={IDS.add}>
-            Add folder…
-          </Button>
+    <>
+      <section ref={section} className="settings-blk" aria-labelledby="settings-h-workspaces" data-testid={IDS.section}>
+        <div className="settings-sech">
+          <h2 className="settings-label" id="settings-h-workspaces">
+            Workspaces
+          </h2>
+          <span className="settings-cap">Kept by the kernel, in one list</span>
         </div>
-      ) : null}
-      <span className="settings-sr-only" role="status" data-testid={IDS.live}>
-        {live}
-      </span>
-    </section>
+        <p className="settings-text">Folders you saved for a repo. When a crew member needs a copy of a repo, the saved ones whose remote matches are offered. Removing one forgets it here only.</p>
+        {body}
+        {notice === undefined ? null : (
+          <FailureLine report={notice.report}>
+            <p className="settings-notice" data-tone={notice.tone} role={notice.tone === "danger" ? "alert" : "status"} data-testid={IDS.notice}>
+              {notice.text}
+            </p>
+          </FailureLine>
+        )}
+        {rows !== undefined && api.chooseFolder !== undefined && platform() !== "windows" ? (
+          <div>
+            <Button size="row" variant="secondary" icon={<FolderIcon />} disabled={offline} loading={busy.has("add")} onClick={() => void add()} data-testid={IDS.add}>
+              Add folder…
+            </Button>
+          </div>
+        ) : null}
+        <span className="settings-sr-only" role="status" data-testid={IDS.live}>
+          {live}
+        </span>
+      </section>
+      {platform() === "windows" ? <Copies api={api} offline={offline} onDone={() => void read()} /> : null}
+    </>
   );
 }
