@@ -89,14 +89,46 @@ async function run(): Promise<void> {
   must("opens", (await browser.open("http://a.test/one")).ok);
   must("shows", browser.show(win, HOLE).ok);
   await wait(500);
+  // Studio's list, before anything touched the page and with the switch not on yet: is a wheel over it ever lost?
+  const list = async (label: string, before: number): Promise<number> => {
+    await studio("document.getElementById('list').scrollTop=0;0");
+    await wait(before);
+    moveTo(100, 300);
+    await wait(50);
+    const tops: number[] = [];
+    for (let i = 0; i < 6; i += 1) { x("click", 5); await wait(150); tops.push(await studio("document.getElementById('list').scrollTop")); }
+    say(`list, ${label}`, tops);
+    return tops.at(-1) ?? 0;
+  };
+  await list("no switch, page never touched", 0);
+  const early = await poke();
+  say("first input after the page is shown", early);
+  await wait(1500);
   const plain = await poke();
   must("control: without the switch the wheel, clicks and keys do reach the page", plain.y > 0 && (plain.n.click ?? 0) > 0 && plain.typed === "abc" && (plain.n.contextmenu ?? 0) > 0, plain);
 
+  await list("no switch, at once after the page had the wheel", 0);
+  await list("no switch, two seconds later", 2000);
   await ignore(true);
   let seen = await poke();
   must("switch on: nothing reaches the page", quiet(seen), seen);
   say("focus after a click on the page", { studio: win.webContents.isFocused(), page: pageOf().isFocused(), keysInStudio: await studio("s.keys") });
+  await list("switch on, at once after the wheel over the page", 0);
+  await list("switch on, two seconds later", 2000);
   await row("switch on");
+  for (let i = 0; i < 4; i += 1) {
+    await poke();
+    must(`switch on, round ${i + 1}: the list scrolls after the wheel was over the page`, (await list(`round ${i + 1}`, 0)) > 0);
+  }
+
+  // A click on the page takes the keyboard with it. Given back at once, Studio's own keys go on working.
+  const give = (): void => win.webContents.focus();
+  pageOf().on("focus", give);
+  await studio("document.getElementById('t').focus();s.keys=0;document.getElementById('t').value='';0");
+  moveTo(500, 300); x("click", 1); await wait(200); x("type", "back"); await wait(200);
+  const after = await studio<{ keys: number; typed: string }>("({keys:s.keys,typed:document.getElementById('t').value})");
+  must("focus given back: keys after a click on the page go to Studio", after.keys >= 4 && after.typed === "back", { after, studio: win.webContents.isFocused(), page: pageOf().isFocused() });
+  pageOf().off("focus", give);
 
   const down = await browser.scroll("down");
   must("the task's own scrolling works", down.ok && down.value.top > 0, down);
