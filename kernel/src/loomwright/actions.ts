@@ -733,8 +733,8 @@ function runRefusal(
     seenPlan?.(plan);
     return undefined;
   }
-  // D259: a page `/automate` start above has a queue to wait in; nothing starts these again.
-  const waits = effectOfStart(action, args) === "read" && action.kind !== "command" ? undefined : deps.runWaits?.(target.workspace.path);
+  // D259: a page `/automate` start above has a queue to wait in. An approved step waits too; nothing starts others again.
+  const waits = action.kind === "command" ? deps.runWaits?.(target.workspace.path) : undefined;
   if (waits !== undefined) return { error: "project_busy", message: waits };
   if (action.exclusive) return singleDrainRefusal(deps, target, selfRun);
   return undefined;
@@ -1100,12 +1100,18 @@ export async function settleCockpitApproval(deps: CockpitActionDeps, runId: numb
   const claimed = store.transaction((): { error: string; message: string } | "claimed" | "gone" => {
     const refused = runRefusal(deps, target, action, envelope.args, runId, envelope.picked);
     if (refused !== undefined) return refused;
-    const changed = store.prepare("UPDATE loomwright_action_runs SET status = 'running' WHERE id = ? AND status = 'awaiting_approval'").run(runId).changes;
+    const changed = store.prepare("UPDATE loomwright_action_runs SET status = 'running', outcome = NULL WHERE id = ? AND status = 'awaiting_approval'").run(runId).changes;
     return changed === 1 ? "claimed" : "gone";
   });
   if (claimed === "gone") {
     const now = getCockpitRun(store, runId) as LoomwrightActionRunRow;
     return { row: now, done: settled(now) };
+  }
+  if (claimed !== "claimed" && claimed.error === "project_busy") {
+    // Approved already: the due work tries again until the project is free.
+    store.prepare("UPDATE loomwright_action_runs SET outcome = ? WHERE id = ? AND status = 'awaiting_approval'").run("Approved. Waits for the work in this project to finish, then starts by itself.", runId);
+    const waiting = getCockpitRun(store, runId) as LoomwrightActionRunRow;
+    return { row: waiting, done: settled(waiting) };
   }
   if (claimed !== "claimed") {
     const changed = store
@@ -1342,6 +1348,7 @@ function continueChain(deps: CockpitActionDeps, tip: LoomwrightActionRunRow, app
   const action = cockpitActionsOf(target.contract).find((a) => a.name === tip.action);
   if (action === undefined || action.kind !== "command" || envelope.kind !== "command") return closed("inert", "action_unknown: the installed Loomwright no longer lists this command; the approved step did not run");
   const refused = runRefusal(deps, target, action, envelope.args);
+  if (refused?.error === "project_busy") return undefined;
   if (refused !== undefined) return closed("refused", `${refused.error}: ${refused.message}`);
   const id = begin("running");
   if (id === undefined) return undefined;

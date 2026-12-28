@@ -326,6 +326,9 @@ describe("AC8: manual, ask and auto", () => {
     // The owner's once starts it; the decision itself queues nothing for Wright (the kernel starts the run).
     decideApproval(store, { id: r.run.approval_id as number, decision: "once", by: "owner" }, T0);
     expect(store.prepare("SELECT count(*) FROM event_queue WHERE kind = 'message'").pluck().get()).toBe(0);
+    // D259: while a box has the project the approval stays good, and the next pass asks again.
+    expect(await settleCockpitApprovals({ ...e.deps, runWaits: () => "Not now." })).toMatchObject([{ status: "awaiting_approval", outcome: expect.stringMatching(/^Approved\. Waits/) as string }]);
+    expect(e.fake.sessions.startSession).not.toHaveBeenCalled();
     const settled = await settleCockpitApprovals(e.deps);
     expect(settled.map((s) => s.status)).toEqual(["running"]);
     expect(e.fake.started.map((p) => p.prompt)).toEqual(["/loomwright:backlog --state follow_up"]);

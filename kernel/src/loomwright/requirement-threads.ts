@@ -411,12 +411,21 @@ function turnTextOf(text: string): string {
   return text.length > MAX_TURN_TEXT ? `${text.slice(0, MAX_TURN_TEXT - 1)}…` : text;
 }
 
+/** D259: the conversations whose approved step waits for their project; the due work asks for them again. */
+const waitingThreads = new WeakMap<Store, Set<number>>();
+
+export async function drainWaitingRelays(deps: RequirementThreadDeps): Promise<void> {
+  const ids = [...(waitingThreads.get(deps.actions.store) ?? [])];
+  for (const id of ids) await drainRequirementRelays(deps, id);
+}
+
 /**
  * Start thread `threadId`'s next turn for its approved decisions not yet told, when it is open, no turn runs and its
  * last session can be continued; else leave them for later (the running turn's end, or the owner's next message).
  */
 export async function drainRequirementRelays(deps: RequirementThreadDeps, threadId: number): Promise<ThreadAnswer | undefined> {
   const store = deps.actions.store;
+  waitingThreads.get(store)?.delete(threadId);
   // A turn the kernel left `running` when it stopped is closed first, or it would hold the relay until the next read.
   reconcileRequirementTurns(deps);
   const thread = getThread(store, threadId);
@@ -430,7 +439,10 @@ export async function drainRequirementRelays(deps: RequirementThreadDeps, thread
   const session = deps.actions.sessions.getSession(last.session_id);
   if (session === undefined || !hasEnded(session.status) || session.status === "interrupted" || session.status === "orphaned") return undefined;
   const shape = startShape(deps, thread.workspace_id, thread.brainstorm === 1);
-  if (!shape.ok) return undefined;
+  if (!shape.ok) {
+    if (shape.error === "project_busy") waitingThreads.set(store, (waitingThreads.get(store) ?? new Set()).add(threadId));
+    return undefined;
+  }
   const now = deps.actions.now().toISOString();
   const turnId = store.transaction(() => {
     // Read again inside the write: a reply or another drain may have taken them since.

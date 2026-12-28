@@ -1367,6 +1367,7 @@ export class SessionManager {
     let githubToken: MintedGithubToken | undefined;
     if (this.#githubWriteQualifies(params.agent, params.playbook ?? null, dryRun)) {
       const epoch = this.#stopEpoch;
+      this.#holdProject(policy, auth, params.cwd, params.agent, from?.id); // Asked again below; a start that waits makes no token.
       githubToken = await this.#mintGithubToken(params.playbook as number, null);
       this.#refuseIfStoppedSince(epoch, null);
       // The mint was awaited: the continued row (another continuation may have claimed its conversation meanwhile), then admission (cap, budget, pause) and the grant are asked again, synchronously with the insert below. A refusal drops the in-memory token; nothing was written.
@@ -1687,6 +1688,7 @@ export class SessionManager {
     let githubToken: MintedGithubToken | undefined;
     if (this.#githubWriteQualifies(row.agent, playbook, dryRun)) {
       const epoch = this.#stopEpoch;
+      this.#holdProject(policy, auth, params.cwd, row.agent, id);
       githubToken = await this.#mintGithubToken(playbook as number, id);
       this.#refuseIfStoppedSince(epoch, id);
       // The mint was awaited: another resume or a reap may have taken the row meanwhile.

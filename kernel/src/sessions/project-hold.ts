@@ -5,7 +5,7 @@
 // Nothing waits on a Mac (`Fence.alone`).
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { retiredRunIds } from "../automate/retired-runs.js";
+import { isRunRetired } from "../automate/retired-runs.js";
 import { gitDirsOf } from "../fence/git-dirs.js";
 import { openLaneRuns } from "../loomwright/lane-watch.js";
 import { isInsideResolved, resolvedPath } from "../protected-paths.js";
@@ -88,6 +88,6 @@ export function runningPrograms(exec: typeof execWorkSync = execWorkSync): Runni
  */
 export function openRuns(store: Store): ProjectWork[] {
   return openLaneRuns(store)
-    .filter((r) => existsSync(join(r.checkout, ".supervisor", "automate", `${r.parent_run_id}.md`)) && !retiredRunIds(store, r.checkout).has(r.parent_run_id))
+    .filter((r) => existsSync(join(r.checkout, ".supervisor", "automate", `${r.parent_run_id}.md`)) && !isRunRetired(store, r.checkout, r.parent_run_id))
     .map((r) => ({ kind: "open", folders: projectFolders(r.checkout), who: `Loomwright run ${r.parent_run_id}`, or: "If you don't need that run any more, retire it." }));
 }

@@ -1,7 +1,7 @@
 // D259: on a PC a boxed session and unboxed work never share a project. Through the real session manager, with a
 // stand-in for the box and for what Linux says is running (`windows/linux/box.mjs` asks the real one).
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -131,7 +131,8 @@ describe("a box and a run in one project", () => {
     mkdirSync(join(one, ".supervisor", "automate"), { recursive: true });
     writeFileSync(join(one, ".supervisor", "automate", "r1.md"), "# Automate Run: r1\n");
     await expect(t.crew("lane")).rejects.toMatchObject(busy(/Waits for Loomwright run r1 to finish .* retire it\./));
-    recordRunRetired(store, { checkout: one, run_id: "r1", items: [] }, "2026-12-28T00:00:00Z");
+    symlinkSync(one, join(tmp, "link"));
+    recordRunRetired(store, { checkout: join(tmp, "link"), run_id: "r1", items: [] }, "2026-12-28T00:00:00Z");
     await t.crew("one");
     await t.manager.stopAll();
   });

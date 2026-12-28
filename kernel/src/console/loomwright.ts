@@ -111,7 +111,7 @@
 import { setHelpHoldMinutes } from "../approvals/help-hold.js";
 import type { BaseEnv } from "../auth/types.js";
 import type { ContributedRoute, ContributedRouteRequest, ContributedRouteResponse, DueWorkFn } from "../features/contribution.js";
-import { registerRequirementRelay } from "../loomwright/requirement-threads.js";
+import { drainWaitingRelays, registerRequirementRelay } from "../loomwright/requirement-threads.js";
 import { isKillSwitchEngaged } from "../api/kill-switch.js";
 import type { DueWorkContext, EventSessions, LoomwrightInstallSettings } from "../loop/types.js";
 import { resolveLoomwrightInstall } from "../loomwright/active-install.js";
@@ -2066,6 +2066,7 @@ async function cockpitDueWork(ctx: DueWorkContext): Promise<void> {
     return;
   }
   await settleCockpitApprovals(engine.actions);
+  await drainWaitingRelays(cockpitEngineFor(engine.store) ?? { actions: engine.actions });
   // One read of the saved folders for this pass: nothing below it waits, so every step sees the same folders.
   const saved = listSavedWorkspaces(engine.store);
   const listWorkspaces = (): readonly SavedWorkspace[] => saved;

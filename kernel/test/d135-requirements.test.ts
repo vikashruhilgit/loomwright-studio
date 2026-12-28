@@ -23,6 +23,7 @@ import {
   STARTING_GRACE_MS,
   closeRequirementThread,
   drainRequirementRelays,
+  drainWaitingRelays,
   firstPrompt,
   publishHeld,
   relayRequirementDecision,
@@ -539,6 +540,26 @@ describe("an owner decision on a conversation's card", () => {
     // Recorded once: a redelivery relays nothing more.
     expect(relayRequirementDecision(store, "approval:71", T0)).toBe(true);
     await drainRequirementRelays(deps, thread);
+    expect(fake.started).toHaveLength(2);
+  });
+
+  it("an approved step waits while a box has the project, and the due work starts it (D259)", async () => {
+    const { deps, fake } = await threadWithEndedTurn();
+    let waits: string | undefined = "Not now.";
+    const held = { ...deps, actions: { ...deps.actions, runWaits: () => waits } };
+    fake.end(300, "completed");
+    await flush();
+    store.pragma("foreign_keys = OFF");
+    approval(73, 300, "approved");
+    relayRequirementDecision(store, "approval:73", T0);
+    const thread = threadTurns(store, 1)[0]!.thread_id;
+    await drainRequirementRelays(held, thread);
+    await drainWaitingRelays(held);
+    const before = fake.started.length;
+    waits = undefined;
+    await drainWaitingRelays(held);
+    expect([before, fake.started.length]).toEqual([1, 2]);
+    await drainWaitingRelays(held);
     expect(fake.started).toHaveLength(2);
   });
 
