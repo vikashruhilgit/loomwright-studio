@@ -32,7 +32,7 @@ The host at the end of the pipe is on Windows, so `computer` is `windows` there,
 
 ## The host at the other end of a pipe
 
-`daemon.js --host-pipe` (`host/pipe.ts`). The program that started the kernel is its host, over the kernel's own stdin and stdout. It is for Windows ([D238](../decisions/D238.md)), where the kernel runs in Studio's Linux. The Windows program itself is not built yet.
+`daemon.js --host-pipe` (`host/pipe.ts`). The program that started the kernel is its host, over the kernel's own stdin and stdout. It is for Windows ([D238](../decisions/D238.md)), where the kernel runs in Studio's Linux. The Windows program itself is not built yet. It has to start the kernel through `/opt/studio/start` ([Studio's Linux](studios-linux.md)).
 
 One JSON object a line, UTF-8, at most 1 MiB. The kernel opens no port for this.
 
