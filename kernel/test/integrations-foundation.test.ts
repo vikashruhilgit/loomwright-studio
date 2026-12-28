@@ -897,7 +897,7 @@ describe("the session seams (AC7, AC8)", () => {
 
   it("an agent without the github grant: its session's kernel server does not list the requiresConnector tool; the plain one stays", async () => {
     const { kernel, fakes } = await kernelWith(undefined);
-    await kernel.sessions.startSession(startParams(tmp));
+    await kernel.sessions.startSession(startParams(tmp, { policy: { allowedTools: ["Read", "mcp__kernel__kernel_fake_plain", "mcp__kernel__kernel_fake_github_read"], allowedBashPrefixes: [] } }));
     await vi.waitFor(() => expect(fakes.calls).toHaveLength(1));
     const listed = listedTools(fakes);
     expect(listed).toContain("kernel_fake_plain");
@@ -906,7 +906,7 @@ describe("the session seams (AC7, AC8)", () => {
 
   it("an agent with connectors [github] in its settings: the tool is listed", async () => {
     const { kernel, fakes } = await kernelWith(["github"]);
-    await kernel.sessions.startSession(startParams(tmp, { policy: { allowedTools: ["Read"], allowedBashPrefixes: [], ownerGrants: true } }));
+    await kernel.sessions.startSession(startParams(tmp, { policy: { allowedTools: ["Read", "mcp__kernel__kernel_fake_plain", "mcp__kernel__kernel_fake_github_read"], allowedBashPrefixes: [], ownerGrants: true } }));
     await vi.waitFor(() => expect(fakes.calls).toHaveLength(1));
     expect(listedTools(fakes)).toEqual(expect.arrayContaining(["kernel_fake_plain", "kernel_fake_github_read"]));
   });

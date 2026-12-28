@@ -833,7 +833,7 @@ describe("loomwrightCapabilities and kernel_loomwright_capabilities (AC8)", () =
           availableProviderIds: async () => ["api-key"],
         },
       );
-      const { id: sessionId } = await kernel.sessions.startSession(startParams(tmp));
+      const { id: sessionId } = await kernel.sessions.startSession(startParams(tmp, { policy: { allowedTools: ["mcp__kernel__kernel_loomwright_capabilities"], allowedBashPrefixes: [] } }));
       await vi.waitFor(() => expect(fakes.calls).toHaveLength(1));
       const server = (fakes.calls[0]?.options.mcpServers as Record<string, { instance: unknown }> | undefined)?.kernel;
       const tools = (server?.instance as { _registeredTools: Record<string, { handler(args: unknown, extra: unknown): Promise<KernelToolResult> }> })._registeredTools;
