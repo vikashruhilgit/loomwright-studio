@@ -6,6 +6,12 @@ on:
   pull_request:
     branches: [main]
 
+# A new push to the same pull request ends the older run, so an outdated commit doesn't hold a place in the queue for a
+# Mac. A run on `main` is in a group of its own (its run id), so nothing ever cancels it.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 # The job is named `ci` on purpose: it is the required status check on `main`
 # (see the branch protection rule). Renaming it silently disables the gate.
 jobs:
