@@ -123,7 +123,7 @@ export function WaveSetting({ api, workspace, polled }: { readonly api: StudioBr
       }
       about={waveAbout(wave.repo)}
     >
-      <OldRead testId="loomwright-settings-wave-old" polled={polled} />
+      <OldRead testId="loomwright-settings-wave-old" route="GET /loomwright/workspaces/:id/wave-mode" polled={polled} />
       {wave.advisory === null ? null : <Note testId="loomwright-settings-wave-advisory">{`Loomwright: ${safe(wave.advisory)}`}</Note>}
       {said === null ? null : (
         <p className="loomwright-note" role="status" data-testid="loomwright-settings-wave-saved">

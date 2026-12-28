@@ -128,7 +128,7 @@ function Providers({ status, detect, mac, acts }: { readonly status: RoutingStat
         ))}
       </ul>
       {absent.length === 0 ? null : <Note testId="loomwright-routing-providers-absent">{`Not on this ${WORDS.computer}: ${absent.map((l) => l.name).join(", ")}.`}</Note>}
-      {detect === undefined ? <Unread testId="loomwright-routing-detect-problem" polled={mac} reading={`Looking for AIs on this ${WORDS.computer}…`} failed={`Can't tell which AIs are on this ${WORDS.computer}.`} route="GET /detect" /> : <OldRead testId="loomwright-routing-detect-old" polled={mac} verb="Looked" />}
+      {detect === undefined ? <Unread testId="loomwright-routing-detect-problem" polled={mac} reading={`Looking for AIs on this ${WORDS.computer}…`} failed={`Can't tell which AIs are on this ${WORDS.computer}.`} route="GET /detect" /> : <OldRead testId="loomwright-routing-detect-old" route="GET /detect" polled={mac} verb="Looked" />}
     </SettingPanel>
   );
 }
@@ -602,7 +602,7 @@ function AiRoutingView({ api, workspace, pollMs }: { readonly api: StudioBridge;
             )}
           </p>
         )}
-        <OldRead testId="loomwright-routing-old" polled={polled} />
+        <OldRead testId="loomwright-routing-old" route="GET /loomwright/workspaces/:id/ai-routing" polled={polled} />
         <Providers status={status} detect={detect} mac={detected} acts={acts} />
         <Routing status={status} base={base} draft={draft} setDraft={(d) => setEdits(changeCount(base, d) === 0 ? null : d)} detect={detect} acts={acts} />
         <SaveBar

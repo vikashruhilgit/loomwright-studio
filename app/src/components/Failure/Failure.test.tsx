@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ApiRequest, ApiResult, KernelUnreachableReason } from "../../api/contract";
 import { FailureLine, FailureText, HIDE_ERROR, SHOW_ERROR } from "./Failure";
 import { MAX_WAITING, createFailureLog, failed, installFailureLog } from "./failure-log";
-import { type FailedStep, type FailureReport, failureOf, recordOf, reportText, safeWords } from "./failure-model";
+import { type FailedStep, type FailureReport, asSentence, failureOf, readFailureOf, recordOf, reportText, safeWords } from "./failure-model";
 
 const STEP: FailedStep = { action: "Retire a run", request: "POST /automate/paused-runs/:run_id/retire", undone: "nothing was retired", check: "Look at the run first." };
 const AT = new Date("2026-12-28T09:12:00.000Z");
@@ -42,6 +42,26 @@ describe("the sentence", () => {
     expect(failureOf(no(409, { error: "merged", message: "Not sent: the PR had already merged" }), STEP).text).toBe("Not sent: the PR had already merged.");
     expect(failureOf(no(409, { error: "link", message: "/Users/someone/x is a link" }), STEP).text).toBe("That path is a link. Nothing was retired.");
     expect(failureOf(undefined, STEP).text).toBe("Studio couldn't ask the kernel, so nothing was retired.");
+  });
+});
+
+describe("a read that failed", () => {
+  const step = { action: "Read System health", request: "GET /health" };
+  const no = (status: number, body: object): ApiResult<unknown> => ({ ok: false, status, body }) as ApiResult<unknown>;
+
+  it("says why, and never that something may have been done", () => {
+    const lost = readFailureOf({ ok: false, status: 0, connection: { state: "unreachable", reason: "timeout" } }, step);
+    expect(lost.why).toBe("the kernel took too long to answer");
+    expect(lost.report).toMatchObject({ happened: "no", result: "Nothing was read", code: "timeout" });
+    expect(readFailureOf(no(500, { error: "boom", message: "SQLITE_BUSY" }), step).why).toBe("something failed inside the kernel");
+    expect(readFailureOf(undefined, step).why).toBe("Studio couldn't ask the kernel");
+    expect(readFailureOf(no(409, { error: "busy" }), step).why).toBe("the kernel refused");
+  });
+
+  it("takes the screen's own words for a refusal it knows, before the kernel's", () => {
+    const known = { ...step, refused: (_code: string, status: number) => (status === 404 ? "This kernel has no System health reading." : undefined) };
+    expect(asSentence(readFailureOf(no(404, { error: "not_found", message: "no route" }), known).why)).toBe("This kernel has no System health reading.");
+    expect(asSentence(readFailureOf(no(409, { error: "busy", message: "another read is running." }), known).why)).toBe("Another read is running.");
   });
 });
 

@@ -8,7 +8,9 @@ import { safe } from "../settings/model";
 import { type ReportView, linkArgs, noMatchWords, reportView, timeText } from "./model";
 import { actionLink } from "./route";
 import { Loading, LoadingLine, SkeletonLines, type SkeletonShape } from "../../components/Loader/Loader";
-import { type PolledRead, replyProblem } from "./cockpit-api";
+import type { PolledRead } from "./cockpit-api";
+import { asSentence } from "../../components/Failure/failure-model";
+import { type ReadRoute, Unreadable } from "./reads";
 import type { Reply } from "../schedules/model";
 import { useKept } from "../../shell/navigation";
 
@@ -227,28 +229,35 @@ export const ROW_READING = "Reading this setting…";
 export const ROW_UNREAD = "Can't read this setting. What Loomwright will do is not known here.";
 
 /** D203: a setting with no value yet: reading, or `failed` with the reason and a way to read it again. */
-export function Unread({ testId, polled, reading, failed, route, shape, count }: { readonly testId: string; readonly polled: ReadStand; readonly reading: string; readonly failed: string; readonly route: string; readonly shape?: SkeletonShape; readonly count?: number }) {
+export function Unread({ testId, polled, reading, failed, route, shape, count }: { readonly testId: string; readonly polled: ReadStand; readonly reading: string; readonly failed: string; readonly route: ReadRoute; readonly shape?: SkeletonShape; readonly count?: number }) {
   const { latest } = polled.read;
   if (latest === undefined || latest.kind === "ok") return <ReadNote testId={testId} latest={undefined} reading={reading} failed={failed} route={route} shape={shape} count={count} />;
-  // The kernel's own words where it gave any; the address and code only when there is nothing else to say.
-  const said = latest.kind === "refused" ? latest.message : null;
   return (
-    <p className="loomwright-note" role="status" data-testid={testId} data-read="failed">
-      {`${failed} (${said === null || said === undefined || said === "" ? replyProblem(route, latest) : safe(said)}) `}
-      <TryAgain polled={polled} />
-    </p>
+    <Unreadable latest={latest} route={route}>
+      {(why) => (
+        <p className="loomwright-note" role="status" data-testid={testId} data-read="failed">
+          {`${failed} ${asSentence(why)} `}
+          <TryAgain polled={polled} />
+        </p>
+      )}
+    </Unreadable>
   );
 }
 
 /** D203: the value on show is from an earlier read and the newest one failed: when it was read, and a way to read it again. */
-export function OldRead({ testId, polled, words = "It may have changed since.", verb = "Read" }: { readonly testId: string; readonly polled: ReadStand; readonly words?: string; readonly verb?: string }) {
+export function OldRead({ testId, polled, route, words = "It may have changed since.", verb = "Read" }: { readonly testId: string; readonly polled: ReadStand; readonly route: ReadRoute; readonly words?: string; readonly verb?: string }) {
   const { latest, lastOk } = polled.read;
   if (lastOk === undefined || polled.lastOkAt === undefined || latest === undefined || latest.kind === "ok") return null;
+  const readAt = timeText(new Date(polled.lastOkAt).toISOString()).slice(0, 5);
   return (
-    <p className="loomwright-note" role="status" data-testid={testId} data-read="old">
-      {`${verb} at ${timeText(new Date(polled.lastOkAt).toISOString()).slice(0, 5)}. ${words} `}
-      <TryAgain polled={polled} />
-    </p>
+    <Unreadable latest={latest} route={route}>
+      {() => (
+        <p className="loomwright-note" role="status" data-testid={testId} data-read="old">
+          {`${verb} at ${readAt}. ${words} `}
+          <TryAgain polled={polled} />
+        </p>
+      )}
+    </Unreadable>
   );
 }
 
@@ -277,7 +286,9 @@ export interface ReadNoteProps {
   readonly reading: string;
   /** What a failure says, before its reason: "The run queue can't be read". */
   readonly failed: string;
-  readonly route: string;
+  readonly route: ReadRoute;
+  /** What was read, where the route is read for several (a run). */
+  readonly of?: string | number;
   /** A section's skeleton. Without it the note is one line. */
   readonly shape?: SkeletonShape;
   readonly count?: number;
@@ -285,8 +296,8 @@ export interface ReadNoteProps {
 }
 
 /** Where a read's content will land while there is none: loading until an answer, then why there is nothing. */
-export function ReadNote({ testId, latest, reading, failed, route, shape, count, onRetry }: ReadNoteProps) {
-  if (latest !== undefined && latest.kind !== "ok") return <Note testId={testId}>{`${failed}: ${replyProblem(route, latest)}.`}</Note>;
+export function ReadNote({ testId, latest, reading, failed, route, of, shape, count, onRetry }: ReadNoteProps) {
+  if (latest !== undefined && latest.kind !== "ok") return <Unreadable latest={latest} route={route} of={of}>{(why) => <Note testId={testId}>{`${failed}: ${why}.`}</Note>}</Unreadable>;
   if (shape === undefined) return <LoadingLine text={reading} testId={testId} onRetry={onRetry} className="loomwright-note" />;
   return (
     <Loading text={reading} testId={testId} onRetry={onRetry}>

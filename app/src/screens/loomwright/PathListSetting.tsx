@@ -139,7 +139,7 @@ type ListRead = Reply<ListBody>;
 type ListReply = Reply<{ readonly ok: boolean; readonly awaiting_approval?: boolean }>;
 
 /** Each list's two calls; both bodies carry the view under the key's own name. */
-const API: Readonly<Record<PathListKey, { readonly read: (api: StudioBridge, id: number, fresh?: boolean) => Promise<ListRead>; readonly save: (api: StudioBridge, id: number, value: readonly string[]) => Promise<ListReply>; readonly path: string; readonly step: string }>> =
+const API: Readonly<Record<PathListKey, { readonly read: (api: StudioBridge, id: number, fresh?: boolean) => Promise<ListRead>; readonly save: (api: StudioBridge, id: number, value: readonly string[]) => Promise<ListReply>; readonly path: "/loomwright/workspaces/:id/risk-paths" | "/loomwright/workspaces/:id/append-files"; readonly step: string }>> =
   Object.freeze({
     risk_paths: { read: readRiskPaths, save: (api, id, value) => setRiskPaths(api, id, { value }), path: "/loomwright/workspaces/:id/risk-paths", step: "Save the risky paths" },
     append_files: { read: readAppendFiles, save: (api, id, value) => setAppendFiles(api, id, { value }), path: "/loomwright/workspaces/:id/append-files", step: "Save the files many items may add to" },
@@ -274,7 +274,7 @@ export function PathListSetting({ api, workspace, polled, listKey, merges = true
           {entriesLine(stored.map((e) => safe(e)))}
         </p>
       )}
-      <OldRead testId={`${w.testId}-old`} polled={polled} />
+      <OldRead testId={`${w.testId}-old`} route={`GET ${calls.path}`} polled={polled} />
       {invalid === null ? null : (
         <p className="loomwright-problem" role="alert" data-testid={`${w.testId}-invalid`}>
           {invalid}
