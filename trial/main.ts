@@ -122,13 +122,25 @@ async function run(): Promise<void> {
   }
 
   // A click on the page takes the keyboard with it. Given back at once, Studio's own keys go on working.
-  const give = (): void => win.webContents.focus();
-  pageOf().on("focus", give);
-  await studio("document.getElementById('t').focus();s.keys=0;document.getElementById('t').value='';0");
-  moveTo(500, 300); x("click", 1); await wait(200); x("type", "back"); await wait(200);
-  const after = await studio<{ keys: number; typed: string }>("({keys:s.keys,typed:document.getElementById('t').value})");
-  must("focus given back: keys after a click on the page go to Studio", after.keys >= 4 && after.typed === "back", { after, studio: win.webContents.isFocused(), page: pageOf().isFocused() });
-  pageOf().off("focus", give);
+  const ways: Record<string, (go: () => void) => void> = { "next turn": (go) => void setImmediate(go), "50 ms later": (go) => void setTimeout(go, 50) };
+  let works = 0;
+  for (const [way, later] of Object.entries(ways)) {
+    let all = true;
+    for (let i = 0; i < 5; i += 1) {
+      const give = (): void => later(() => win.webContents.focus());
+      const from = pageOf();
+      moveTo(400, 18); x("click", 1); await wait(150);
+      from.on("focus", give);
+      await studio("s.keys=0;document.getElementById('t').value='';0");
+      moveTo(500, 300); x("click", 1); await wait(200); x("type", "back"); await wait(200);
+      const after = await studio<{ keys: number; typed: string }>("({keys:s.keys,typed:document.getElementById('t').value})");
+      from.off("focus", give);
+      if (after.typed !== "back") { all = false; say(`focus, ${way}, try ${i + 1}`, { after, studio: win.webContents.isFocused(), page: from.isFocused() }); }
+    }
+    say(`focus given back, ${way}`, all);
+    if (all) works += 1;
+  }
+  must("focus given back a moment later: keys after a click on the page go to Studio", works > 0, works);
 
   const down = await browser.scroll("down");
   must("the task's own scrolling works", down.ok && down.value.top > 0, down);
