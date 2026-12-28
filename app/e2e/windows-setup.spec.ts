@@ -103,7 +103,8 @@ for (const [name, title, first, on, copies] of PAGES) {
     for (const scheme of ["light", "dark"] as const) {
       await page.emulateMedia({ colorScheme: scheme, reducedMotion: "reduce" });
       await page.screenshot({ path: info.outputPath(`${name}-${scheme}.png`) });
-      const low = (await contrastRows(page, ".wset h1, .wset h2, .wset p, .wset li, .wset small, .wset strong, .wset .btn, .wset-value, .wset-note, .wset-mark")).filter((row) => row.ratio < 4.5);
+      // A button that can't be pressed is pale on purpose, as everywhere in Studio.
+      const low = (await contrastRows(page, ".wset h1, .wset h2, .wset p, .wset li, .wset small, .wset strong, .wset .btn:not(:disabled), .wset-value, .wset-note, .wset-mark")).filter((row) => row.ratio < 4.5);
       expect(low, `${name}, ${scheme}`).toEqual([]);
     }
     await page.emulateMedia({ forcedColors: "active", colorScheme: "dark", reducedMotion: "reduce" });
