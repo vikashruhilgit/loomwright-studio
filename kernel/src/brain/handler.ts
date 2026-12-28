@@ -90,6 +90,7 @@ import { getAgent } from "../agents/registry.js";
 import { readAgentSettings } from "../agents/settings.js";
 import type { AgentSettingsRefusal } from "../agents/settings.js";
 import { AUTOMATE_RUN_KEY, handleAutomateRun } from "../automate/launch.js";
+import { BROWSER_TASK_FULL_NAME, mayBrowse } from "../browser/task-tool.js";
 import { managerReadScope, managesAProject } from "../automate/manager-reads.js";
 import { macStateLine } from "../health/mac-state.js";
 import { isManagerWakeRef, staleManagerWake } from "../automate/stale-run-wake.js";
@@ -121,6 +122,7 @@ import { studioView, wrightSelf } from "./studio-view.js";
 import type { StudioSelf } from "./studio-view.js";
 import {
   approvalContinuation,
+  browserContinuation,
   continuationPlan,
   endedConversationGone,
   getMessageThread,
@@ -379,6 +381,12 @@ function approvalIdOf(source: string): number | undefined {
   return m === null ? undefined : Number(m[1]);
 }
 
+/** The task id of a `browser:<id>` source (D230), else undefined. */
+function browserTaskOf(source: string): number | undefined {
+  const m = /^browser:([1-9]\d*)$/.exec(source);
+  return m === null ? undefined : Number(m[1]);
+}
+
 /** The brain's `message` handler (see the module comment). `deps` replace the clock, zone and Loomwright reader in tests. */
 export function brainMessageHandler(deps: BrainHandlerDeps = {}): EventHandler {
   const now = deps.now ?? (() => new Date());
@@ -420,9 +428,12 @@ export function brainMessageHandler(deps: BrainHandlerDeps = {}): EventHandler {
     // D232: any new message of the owner's ends the wait of a change read back in a talk; only a plain spoken yes to it lets it run.
     const yes = agent === "wright" && isOwnerSource(row.source) ? talkYesOf(store, row, now()) : undefined;
     // An approval's decision continues the conversation that asked for it (item 21f), recorded once.
+    // So does what came of a browser task (D230).
     const approvalId = approvalIdOf(row.source);
-    if (approvalId !== undefined && replayOf === undefined && getMessageThread(store, row.id) === undefined) {
-      const asked = approvalContinuation(store, approvalId, agent);
+    const browserTask = browserTaskOf(row.source);
+    const answersEarlier = approvalId !== undefined || browserTask !== undefined;
+    if (answersEarlier && replayOf === undefined && getMessageThread(store, row.id) === undefined) {
+      const asked = approvalId !== undefined ? approvalContinuation(store, approvalId, agent) : browserContinuation(store, browserTask as number, agent);
       if (asked !== undefined && asked.continues < row.id) recordMessageThread(store, { messageId: row.id, threadId: asked.threadId, continues: asked.continues, references: [] }, now());
     }
     // A redelivery that found the row `running` with its session still live
@@ -482,11 +493,11 @@ export function brainMessageHandler(deps: BrainHandlerDeps = {}): EventHandler {
     // c. The context (a continuation's: its plan, read now; a history past its bound fails the row).
     // The owner's rollover (`./rollover.ts`): the owner's message in a thread past their size, whose summary is written,
     // becomes the first message of a fresh thread from that summary (Start fresh's records), before it is planned.
-    if (replayOf === undefined && approvalId === undefined && (row.status === "queued" || row.status === "parked")) tryRollover(store, row, now());
+    if (replayOf === undefined && !answersEarlier && (row.status === "queued" || row.status === "parked")) tryRollover(store, row, now());
     const thread = getMessageThread(store, row.id);
     let plan = thread === undefined ? undefined : continuationPlan(store, row, thread, replayOf !== undefined);
-    // An approval's decision is never lost to its thread: a history past its bound starts it fresh, as before item 21f.
-    if (approvalId !== undefined && plan !== undefined && !plan.ok) plan = undefined;
+    // An approval's decision, or a browser task's report, is never lost to its thread: a history past its bound starts it fresh, as before item 21f.
+    if (answersEarlier && plan !== undefined && !plan.ok) plan = undefined;
     if (plan !== undefined && !plan.ok) {
       fail(plan.detail);
       return;
@@ -495,6 +506,8 @@ export function brainMessageHandler(deps: BrainHandlerDeps = {}): EventHandler {
     // guide below lists it with them.
     const access = agent === "wright" ? wrightAccessTools(store) : [];
     if (access.length > 0) session = { ...session, policy: { ...session.policy, allowedTools: [...new Set([...session.policy.allowedTools, ...access])] } };
+    // D230: the owner's own message may start a browser task when the owner turned the browser on for this agent.
+    if (isOwnerSource(row.source) && mayBrowse(dataDir, agent)) session = { ...session, policy: { ...session.policy, allowedTools: [...new Set([...session.policy.allowedTools, BROWSER_TASK_FULL_NAME])] } };
     // D232: a talk has the access typing has, and the gate holds each change until the owner's yes.
     const spoken = agent === "wright" && messageSpokenOf(store, row);
     if (spoken) session = { ...session, policy: talkPolicy(session.policy, yes) };
@@ -563,8 +576,8 @@ export function brainMessageHandler(deps: BrainHandlerDeps = {}): EventHandler {
             handle = await sessions.startSession({ ...base, prompt: contextOf({ history: plan.replay.histories }) });
             return { session_id: handle.id, continuation: "replayed" as const };
           }
-          if (approvalId === undefined) return { refused: plan.replay.detail };
-          // An approval's decision whose resume was refused and whose replay is past its bound: a fresh start (below).
+          if (!answersEarlier) return { refused: plan.replay.detail };
+          // One whose resume was refused and whose replay is past its bound: a fresh start (below).
           handle = await sessions.startSession({ ...base, prompt: contextOf(refs) });
           return { session_id: handle.id };
         }

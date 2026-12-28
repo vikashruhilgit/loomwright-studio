@@ -1,8 +1,8 @@
 # Studio's browser
 
-D230, steps 2 to 5: the browser itself, the site rules it asks before it opens anything, the [looking session](#the-looking-session) that reads pages with it, and [who may use it](#who-may-use-it). It has no channel to the window, and the owner sees only its settings. The browser is in `app/electron/browser/`, the session in `kernel/src/browser/`.
+D230: the browser itself, the site rules it asks before it opens anything, the [looking session](#the-looking-session) that reads pages with it, [who may use it](#who-may-use-it) and [how a task starts](#starting-a-task-from-chat). It has no channel to the window yet: the owner sees its settings, and in Chat what came of a task. The browser is in `app/electron/browser/`, the session in `kernel/src/browser/`.
 
-**Nothing starts it yet.** The owner can turn it on for an agent, but no screen, crew member or route can start a browser task until step 6.
+**This is Wright's browser,** and that of the crew members the owner allows. The owner's own ([D263](../decisions/D263.md)) will be a second one beside it. It is not built.
 
 ## What it is
 
@@ -102,7 +102,7 @@ One task at a time. None starts while Studio is paused or killed, while the app 
 
 **The record** is `browser_tasks` and `browser_steps`: the task sentence, the model and who chose it, the limits, the sites it was held to, the pages and tokens used, how it ended, the report, and for each step its time, what was done, the site and the address without its query, with the reason when it was refused. It never holds page text, typed words, screenshots or passwords. The session log says which tools ran and keeps no text, not even of a command that was refused, and Claude writes no file of the session.
 
-**What a page says is data.** Each result is cleaned of control and hiding characters, cut to 48,000 bytes and wrapped as untrusted. So is the report: `browserReport` is the only way to hand it on, because a page may have shaped it.
+**What a page says is data.** Each result is cleaned of control and hiding characters, cut to 48,000 bytes and wrapped as untrusted. So is the report, because a page may have shaped it: see [below](#starting-a-task-from-chat).
 
 **Honest limits.**
 
@@ -119,6 +119,26 @@ One task at a time. None starts while Studio is paused or killed, while the app 
 - **`startBrowserTask`** (`start.ts`) is the one way to a looking session. It reads the settings at that moment, checks that the session is the agent's own, and lets `chooseModel` decide.
 - **`chooseModel`** (`model-choice.ts`) is D255's table. Its answer can be `ask_model`: the owner is to be asked first, and nothing starts. Who chose is kept in the task's record: the owner, the session, the setting or the member.
 - **What the owner typed** is the message the session is answering, read from the kernel's own table. It counts only with the mark `typed`, which the kernel sets when a message arrives from the app and wasn't spoken (`typedMark` in `kernel/src/brain/routes.ts`). A message from a session or the command line, one the kernel wrote itself and an older one have no mark, so they don't count. The mark rests on what the caller says it is; [D255](../decisions/D255.md) has that limit.
+
+## Starting a task from Chat
+
+`kernel_browser_task` (`task-tool.ts`) takes a sentence and at most a wish for a model. The agent, the session and the message come from the kernel.
+
+- **Only in answer to the owner's own message,** and once for each. Not from a trigger, a playbook, another crew member, an approval's answer or a browser report, so a page can't lead to the next task. In a talk it isn't offered.
+- **It is in no tool list.** The message handler adds it to that one turn while the browser is on for the agent, and the tool checks all of it again itself.
+- **It answers at once.** The chat goes on, and nobody waits for a page.
+
+**The report is a message of its own** with the source `browser:<id>`. It is queued in the transaction that ends the task, so a kernel that dies just then loses neither or both. It goes on in the chat that asked, from its newest answer. The agent reads it wrapped as data, after one line of the kernel's. It never counts as typed by the owner. A task that ends without a report says why in the same way: stopped, at a limit, or cut off because Studio stopped. In Chat the owner sees the kernel's line, with the report closed under it, as plain text.
+
+**For the owner only,** a session is refused on all three:
+
+| Route | What it gives |
+|---|---|
+| `GET /browser/tasks` | The running task's id, and the newest 50 |
+| `GET /browser/tasks/:id` | One task with its steps and its report |
+| `POST /browser/tasks/:id/stop` | Ends that task, and no later one |
+
+**Not yet:** the task's own page in Studio, and the card for "Ask me each time". An agent with that setting is told that Studio can't ask yet, and nothing starts. The owner can name a model in the message instead.
 
 ## What is kept, and what never is
 
@@ -137,7 +157,7 @@ Real pages will hold more; the design round saw 119 to 259 MB on four public one
 
 ## Tests
 
-`e2e/studio-browser.spec.ts` runs the real app on throwaway local pages. As local addresses are refused, made-up `.test` names lead to the test's own server through `test-seam.ts`. A packaged app ignores that seam, whatever its environment says (`seam.test.ts`). The site rules are tested on their own with stand-ins, and once through the real app. `kernel/test/browser-looking.test.ts` runs the looking session in a real kernel with a stand-in for Claude and for the app; one test in the browser spec runs the app's half against a stand-in kernel. No test reads a real site.
+`e2e/studio-browser.spec.ts` runs the real app on throwaway local pages. As local addresses are refused, made-up `.test` names lead to the test's own server through `test-seam.ts`. A packaged app ignores that seam, whatever its environment says (`seam.test.ts`). The site rules are tested on their own with stand-ins, and once through the real app. `kernel/test/browser-looking.test.ts` runs the looking session in a real kernel with a stand-in for Claude and for the app; one test in the browser spec runs the app's half against a stand-in kernel. `kernel/test/browser-task-tool.test.ts` starts tasks from a chat and follows the report back. No test reads a real site.
 
 ## The Browser screen
 
