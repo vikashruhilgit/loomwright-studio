@@ -128,7 +128,7 @@ test("Chat: a lane question shows its options and Submit; answers given outside 
   await expect(card.getByRole("button", { name: /^Allow once/ })).toHaveCount(0);
   await expect(card.getByRole("button", { name: /^Always/ })).toHaveCount(0);
   await expect(page.getByText("Card 114 answered outside Studio: Save and exit (Lane L5 asks: LP-SAVE-NOTE)")).toBeVisible();
-  await expect(page.getByText(/Approval 11[4-6] denied/)).toHaveCount(0);
+  await expect(page.getByText(/Card 11[4-6] denied/)).toHaveCount(0);
 
   await card.getByRole("radio", { name: "proceed-anyway" }).check();
   await card.getByTestId("question-note").fill("Stale 2026-12-05 experiment pair; nothing to reconcile.");
