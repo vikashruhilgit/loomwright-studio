@@ -139,6 +139,10 @@ Real pages will hold more; the design round saw 119 to 259 MB on four public one
 
 `e2e/studio-browser.spec.ts` runs the real app on throwaway local pages. As local addresses are refused, made-up `.test` names lead to the test's own server through `test-seam.ts`. A packaged app ignores that seam, whatever its environment says (`seam.test.ts`). The site rules are tested on their own with stand-ins, and once through the real app. `kernel/test/browser-looking.test.ts` runs the looking session in a real kernel with a stand-in for Claude and for the app; one test in the browser spec runs the app's half against a stand-in kernel. No test reads a real site.
 
+## The Browser screen
+
+`app/src/screens/browser/`. `index.tsx` is only the frame. What it shows comes in two parts, each in a file of its own: `TaskPart.tsx` (the page of a running task, its record and Stop) and `SignedInPart.tsx` (the signed-in sites). A part says with `shows(api)` whether this run of the app has anything for it, read once when the window loads. The sidebar entry, second after Chat, exists only if one says yes. Today neither does, so the owner sees no Browser entry. Its address, `#/browser`, says there is nothing yet.
+
 ## Signed-in sites
 
 They have a second browser, with a store in memory and a lock: see [the wallet](wallet.md#the-signed-in-sites).

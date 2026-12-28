@@ -231,11 +231,12 @@ function payloadLines(view: ApprovalView): string[] {
   return ["What you would approve:", text];
 }
 
-/** An email card away from the Mac (the owner's choice, D212): who it goes to and its subject, never its text or the service's words about it. */
+/** An email card away from the Mac (the owner's choice, D212): the mailbox it goes from (D226), who it goes to and its subject, never its text or the service's words about it. */
 function emailLines(view: ApprovalView): string[] {
   const email = isRecord(view.payload) && isRecord(view.payload.email) ? view.payload.email : {};
+  const mailbox = isRecord(view.payload) && typeof view.payload.mailbox === "string" ? [`From: ${view.payload.mailbox}`] : [];
   const line = (label: string, v: unknown): string[] => (Array.isArray(v) && v.length > 0 ? [`${label}: ${v.map(String).join(", ")}`] : []);
-  return [...line("To", email.to), ...line("Cc", email.cc), ...line("Bcc", email.bcc), `Subject: ${typeof email.subject === "string" && email.subject !== "" ? email.subject : "(none)"}`];
+  return [...mailbox, ...line("To", email.to), ...line("Cc", email.cc), ...line("Bcc", email.bcc), `Subject: ${typeof email.subject === "string" && email.subject !== "" ? email.subject : "(none)"}`];
 }
 
 /** The card for pending approval `id`, or `undefined` when it is not pending (or gone). */
