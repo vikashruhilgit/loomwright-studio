@@ -5,7 +5,7 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createWalletHelper, walletProgram } from "./helper";
 import type { WalletRefusal } from "./helper";
 
@@ -44,14 +44,39 @@ describe("what Studio does with any helper", () => {
       expect(await createWalletHelper({ program: saying(line), folder }).open([SAVED])).toEqual({ ok: false, why: "failed" });
     }
   });
-  it.skipIf(process.platform === "win32")("takes back what runs and what waits when it locks, and works again after", async () => {
-    const wallet = createWalletHelper({ program: saying(undefined), folder });
+  it.skipIf(process.platform === "win32")("takes back the question that runs and the one that waits when it locks, ends the helper, and works again after", async () => {
+    const program = join(dir, "helper");
+    const pid = join(dir, "pid");
+    writeFileSync(program, `#!/bin/sh\necho $$ > '${pid}'\nread -r call\nread -r more\n`);
+    chmodSync(program, 0o755);
+    const wallet = createWalletHelper({ program, folder });
     const calls = [wallet.open([SAVED]), wallet.open([LOGIN])];
-    await new Promise((done) => setTimeout(done, 200));
+    await vi.waitFor(() => expect(readFileSync(pid, "utf8")).toMatch(/\d\n/), 4_000);
+    const running = Number(readFileSync(pid, "utf8"));
+    expect(process.kill(running, 0)).toBe(true);
     wallet.lock();
     expect(await Promise.all(calls)).toEqual([{ ok: false, why: "cancelled" }, { ok: false, why: "cancelled" }]);
+    await vi.waitFor(() => expect(() => process.kill(running, 0)).toThrow());
     saying('{"ok":true,"secrets":["YQ=="]}');
     expect(await wallet.open([SAVED])).toEqual({ ok: true, secrets: [Buffer.from("a")] });
+  });
+  it.skipIf(process.platform === "win32")("finishes what it writes or removes when it locks", async () => {
+    const wallet = createWalletHelper({ program: saying('{"ok":true}'), folder });
+    const calls = [wallet.seal(SAVED, SECRET), wallet.remove("a"), wallet.wipe()];
+    wallet.lock();
+    expect(await Promise.all(calls)).toEqual([{ ok: true }, { ok: true }, { ok: true }]);
+  });
+  it.skipIf(process.platform === "win32")("says so when the program is damaged, and works again once it is whole", async () => {
+    const program = saying('{"ok":true}');
+    const wallet = createWalletHelper({ program, folder });
+    writeFileSync(program, Buffer.from("cffaedfe07000001030000000200000000000000000000000000000000000000", "hex"));
+    expect(await wallet.wipe()).toEqual({ ok: false, why: "failed" });
+    saying('{"ok":true}');
+    expect(await wallet.wipe()).toEqual({ ok: true });
+  });
+  it.skipIf(process.platform === "win32")("gives each secret memory of its own", async () => {
+    const answer = await createWalletHelper({ program: saying('{"ok":true,"secrets":["YQ=="]}'), folder }).open([SAVED]);
+    expect(answer.ok && answer.secrets[0]?.buffer.byteLength).toBe(1);
   });
 });
 
@@ -130,8 +155,10 @@ describe.runIf(process.env.WALLET_TESTS === "1")("the Mac's helper, with a stand
     const outside = join(dir, "outside");
     mkdirSync(outside);
     symlinkSync(outside, folder);
-    expect((await wallet().seal(LOGIN, SECRET)).ok).toBe(false);
-    expect(readdirSync(outside)).toEqual([]);
+    writeFileSync(join(outside, "theirs.locked"), "x");
+    for (const answer of [await wallet().seal(LOGIN, SECRET), await wallet().wipe(), await wallet().remove("theirs")]) expect(answer).toEqual({ ok: false, why: "failed" });
+    expect(readdirSync(outside)).toEqual(["theirs.locked"]);
+    unlinkSync(join(outside, "theirs.locked"));
     unlinkSync(folder);
     await wallet().seal(LOGIN, SECRET);
     copyFileSync(file("login-1"), join(outside, "copy"));
@@ -146,10 +173,33 @@ describe.runIf(process.env.WALLET_TESTS === "1")("the Mac's helper, with a stand
     expect(await wallet("cancelled").remove("login-1")).toEqual({ ok: true });
     expect(await wallet().remove("login-1")).toEqual({ ok: true });
     expect(await wallet().open([LOGIN])).toEqual({ ok: false, why: "missing" });
-    writeFileSync(join(folder, "x.locked.half-written"), "x");
+    writeFileSync(join(folder, "x.locked.new"), "x");
     writeFileSync(join(folder, "something-else"), "x");
     expect(await wallet("cancelled").wipe()).toEqual({ ok: true });
     expect(readdirSync(folder)).toEqual(["something-else"]);
+    expect(await wallet().state()).toEqual({ ready: true, items: [] });
+  });
+  it("leaves no half-written copy of an item behind", async () => {
+    await wallet().seal(LOGIN, SECRET);
+    copyFileSync(file("login-1"), `${file("login-1")}.new`);
+    expect(await wallet().remove("login-1")).toEqual({ ok: true });
+    expect(readdirSync(folder)).toEqual([]);
+    writeFileSync(`${file("login-1")}.new`, "cut off");
+    expect(await wallet().seal(LOGIN, SECRET)).toEqual({ ok: true });
+    expect(readdirSync(folder)).toEqual(["login-1.locked"]);
+  });
+  it("removes all it can, and says so when something stays or the folder can't be read", async () => {
+    for (const item of ["a", "b", "y", "z"]) await wallet().seal({ item }, SECRET);
+    mkdirSync(file("m"));
+    writeFileSync(file("odd\nname"), "x");
+    const failed = { ok: false, why: "failed" };
+    expect(await wallet().state()).toEqual({ ready: true, items: ["a", "b", "m", "y", "z"] });
+    expect(await wallet().wipe()).toEqual(failed);
+    expect(readdirSync(folder)).toEqual(["m.locked"]);
+    chmodSync(folder, 0);
+    expect(await wallet().wipe()).toEqual(failed);
+    expect(await wallet().state()).toEqual({ ready: false, why: "failed", items: [] });
+    chmodSync(folder, 0o700);
   });
   it("ends its question when Studio locks", async () => {
     await wallet().seal(LOGIN, SECRET);
@@ -171,12 +221,18 @@ describe.runIf(process.env.WALLET_TESTS === "1")("the real chip", () => {
   it("locks without asking, and refuses to open without a finger", async ({ skip }) => {
     const program = join(cache, "wallet-no-question");
     const wallet = createWalletHelper({ program, folder });
-    // A virtual Mac may have no such chip. One that has it must refuse.
-    if (!(await wallet.seal(LOGIN, SECRET)).ok) skip("this Mac has no Secure Enclave to try");
+    // GitHub's Macs may have no chip or finger to try. One that says it has must do both.
+    const state = await wallet.state();
+    if (!state.ready && state.why === "unavailable") skip("this Mac says that no finger can open anything");
+    expect(await wallet.seal(LOGIN, SECRET)).toEqual({ ok: true });
     expect(await wallet.open([LOGIN])).toEqual({ ok: false, why: "refused" });
     const call = JSON.stringify({ call: "open", folder, items: [LOGIN] });
     const said = spawnSync("/bin/sh", ["-c", `(printf '%s\\n' "$1"; sleep 1) | "$0"`, program, call], { encoding: "utf8" });
     // The chip's own words for "a finger is needed", not some other failure.
     expect(said.stderr).toContain("-1004");
+    // The only way in is a finger: with the Mac's password allowed it would read ((2)|(1)).
+    expect(said.stderr).toContain("MechanismTree=(1)");
+    // And only the fingers of today: the rule holds their fingerprint, `pbioh`, which it wouldn't for any finger.
+    expect(said.stderr).toMatch(/rule: .*pbioh/);
   });
 });

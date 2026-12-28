@@ -5,7 +5,7 @@
 // `--tests` also builds two that never go into the app, into node_modules/.cache: `wallet-stand-in`, with a key and an answer
 // of its own, and `wallet-no-question`, which goes to the real chip without a finger. `electron/wallet/helper.test.ts` uses them.
 import { execFileSync } from "node:child_process";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -28,6 +28,8 @@ const build = (out, chip, extra = []) => {
   // Signed here, not by electron-builder, which gives every program in the app the same rights: this one gets none.
   run(["codesign", "--force", "--sign", "-", "--options", "runtime", out]);
 };
+// Everything in this folder goes into the app, so nothing older stays in it.
+rmSync(join(root, "dist-wallet"), { recursive: true, force: true });
 mkdirSync(join(root, "dist-wallet"), { recursive: true });
 mkdirSync(cache, { recursive: true });
 build(join(root, "dist-wallet", "wright-wallet"), "Chip.swift");

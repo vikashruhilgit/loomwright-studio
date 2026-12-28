@@ -30,7 +30,7 @@ func answer(_ line: Data) throws -> Answer {
   switch call.call {
   case "state":
     let refusal = Chip.ready()
-    return Answer(why: refusal?.rawValue, ready: refusal == nil, items: store.names())
+    return Answer(why: refusal?.rawValue, ready: refusal == nil, items: try store.names())
   case "seal":
     guard let secret = call.secret else { throw Failure.badRequest }
     try store.seal(one(), secret)

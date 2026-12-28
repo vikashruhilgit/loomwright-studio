@@ -162,7 +162,8 @@ jobs:
         working-directory: app
         run: node scripts/check-package.mjs --start
 
-      # Made-up logins and a stand-in for the finger. The part on the real chip only checks that it refuses without one.
+      # Made-up logins and a stand-in for the finger. The part on the real chip checks that it refuses
+      # without one, and is skipped on a machine that has no chip or finger, as GitHub's may.
       - name: Test the wallet helper
         working-directory: app
         run: npm run test:wallet

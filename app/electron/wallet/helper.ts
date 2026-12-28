@@ -4,7 +4,7 @@
 //
 // - Nothing in Studio uses this yet. Only the main process may, never the window, the kernel or a session: there is no
 //   channel and no API route to it.
-// - One process for each call, and it ends with the answer. `lock` takes back the calls that are running and drops what waits.
+// - One process for each call, and it ends with the answer. `lock` takes back an `open` that is running and drops those that wait.
 // - Calls run one after another, so two never ask the owner at once.
 // - A secret goes through the helper's pipes only: not an argument, a log line or an error. The caller overwrites the
 //   `Buffer` it gets when it is done. The text it arrived in can't be overwritten; JavaScript clears it when it likes.
@@ -20,8 +20,8 @@ export interface WalletItem {
 
 const REASONS = ["bad_request", "missing", "refused", "failed", "unavailable", "cancelled", "not_recognised", "locked_out"] as const;
 /**
- * Why a call didn't work. `refused`: the file doesn't open, because it was changed, belongs to another item or site, or
- * was locked before the owner's fingers on this computer changed. `unavailable`: this computer can't, or not now.
+ * Why a call didn't work. `refused`: the file doesn't open. It was changed, belongs to another item or site, or was locked
+ * before the owner's fingers on this computer changed. The chip may also have failed, so it is no reason to delete the file unasked. `unavailable`: this computer can't, or not now.
  */
 export type WalletRefusal = (typeof REASONS)[number];
 export type WalletAnswer<T = object> = ({ readonly ok: true } & T) | { readonly ok: false; readonly why: WalletRefusal };
@@ -33,7 +33,7 @@ export interface WalletHelper {
   seal(item: WalletItem, secret: Uint8Array): Promise<WalletAnswer>;
   /** Asks the owner once and opens all of them, or none. At most one may have a site. */
   open(items: readonly WalletItem[]): Promise<WalletAnswer<{ readonly secrets: readonly Buffer[] }>>;
-  /** Takes back every call that runs or waits; each answers `cancelled`. */
+  /** Takes back every `open` that runs or waits; each answers `cancelled`. What is being written or removed is finished. */
   lock(): void;
   remove(item: string): Promise<WalletAnswer>;
   /** Removes everything. Asks nobody. */
@@ -49,9 +49,17 @@ export function walletProgram(isPackaged: boolean, resources: string, appPath: s
   return join(isPackaged ? join(resources, "wallet") : join(appPath, "dist-wallet"), "wright-wallet");
 }
 
+/** Memory of its own: `Buffer.from` puts small ones in a block that other parts of the app share, and may send on. */
+function unshared(base64: string): Buffer {
+  const secret = Buffer.alloc(Buffer.byteLength(base64, "base64"));
+  secret.write(base64, "base64");
+  return secret;
+}
+
 /** `folder` holds the locked files: `wallet` in the app's own folder, which a fenced session can't read. `env` is for the tests' stand-in. */
 export function createWalletHelper(given: { readonly program: string; readonly folder: string; readonly env?: NodeJS.ProcessEnv }): WalletHelper {
   let waiting: Promise<unknown> = Promise.resolve();
+  const never = new AbortController().signal;
   let round = new AbortController();
 
   function run(call: object, signal: AbortSignal, limit: number): Promise<Record<string, unknown>> {
@@ -59,10 +67,19 @@ export function createWalletHelper(given: { readonly program: string; readonly f
     if (signal.aborted) return Promise.resolve(no("cancelled"));
     if (!existsSync(given.program)) return Promise.resolve(no("unavailable"));
     return new Promise((resolve) => {
-      const child = spawn(given.program, [], { stdio: ["pipe", "pipe", "ignore"], env: given.env ?? {} });
+      const start = () => spawn(given.program, [], { stdio: ["pipe", "pipe", "ignore"], env: given.env ?? {} });
+      let child: ReturnType<typeof start>;
+      try {
+        child = start();
+      } catch {
+        // A damaged program fails here, not in `error`.
+        return resolve(no("failed"));
+      }
       const chunks: Buffer[] = [];
       let size = 0;
+      let over = false;
       const end = (answer: Record<string, unknown>): void => {
+        over = true;
         clearTimeout(timer);
         signal.removeEventListener("abort", stop);
         child.kill("SIGKILL");
@@ -75,6 +92,7 @@ export function createWalletHelper(given: { readonly program: string; readonly f
       child.once("error", () => end(no("failed")));
       child.stdin.on("error", () => undefined);
       child.stdout.on("data", (chunk: Buffer) => {
+        if (over) return void chunk.fill(0);
         chunks.push(chunk);
         size += chunk.length;
         if (size > MAX_ANSWER) end(no("failed"));
@@ -95,8 +113,7 @@ export function createWalletHelper(given: { readonly program: string; readonly f
     });
   }
 
-  function ask(call: object, limit = QUICK_MS): Promise<Record<string, unknown>> {
-    const { signal } = round;
+  function ask(call: object, limit = QUICK_MS, signal = never): Promise<Record<string, unknown>> {
     const answer = waiting.then(() => run(call, signal, limit));
     waiting = answer;
     return answer;
@@ -111,11 +128,11 @@ export function createWalletHelper(given: { readonly program: string; readonly f
       const items = texts(answer.items);
       return answer.ready === true ? { ready: true, items } : { ready: false, why: why(answer), items };
     },
-    seal: async (item, secret) => plain(await ask({ call: "seal", items: [item], secret: Buffer.from(secret).toString("base64") })),
+    seal: async (item, secret) => plain(await ask({ call: "seal", items: [item], secret: Buffer.from(secret.buffer, secret.byteOffset, secret.byteLength).toString("base64") })),
     async open(items) {
-      const answer = await ask({ call: "open", items }, ASK_MS);
+      const answer = await ask({ call: "open", items }, ASK_MS, round.signal);
       if (answer.ok !== true) return { ok: false, why: why(answer) };
-      const secrets = texts(answer.secrets).map((s) => Buffer.from(s, "base64"));
+      const secrets = texts(answer.secrets).map(unshared);
       return secrets.length === items.length ? { ok: true, secrets } : { ok: false, why: "failed" };
     },
     lock() {

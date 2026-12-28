@@ -41,7 +41,7 @@ if (spawnSync("/usr/bin/codesign", ["--verify", "--deep", "--strict", app], { st
 const JIT = "com.apple.security.cs.allow-jit";
 const LIBRARIES = "com.apple.security.cs.disable-library-validation";
 const MICROPHONE = "com.apple.security.device.audio-input";
-/** What a program inside may have. One that nobody listed gets what Electron's helpers have. */
+/** What a program inside may have. One in `Contents/Frameworks` that nobody listed gets what Electron's helpers have; anywhere else it doesn't belong. */
 const RIGHTS = { [main]: [JIT, LIBRARIES, MICROPHONE], [listener]: [MICROPHONE], [wallet]: [] };
 
 /** A Mach-O program (not a library), for one kind of processor, as Studio is built. */
@@ -57,6 +57,7 @@ const files = readdirSync(app, { recursive: true, withFileTypes: true }).filter(
 const programs = [...new Set(files.map((entry) => realpathSync(join(entry.parentPath, entry.name))))].filter(isProgram);
 for (const file of programs) {
   const name = relative(app, file);
+  if (RIGHTS[name] === undefined && !name.startsWith(join("Contents", "Frameworks"))) problems.push(`${name} doesn't belong in the app`);
   const about = spawnSync("/usr/bin/codesign", ["-dv", file], { encoding: "utf8" }).stderr;
   if (!/flags=0x[0-9a-f]+\([^)]*\bruntime\b/.test(about)) problems.push(`${name} has no hardened runtime`);
   const xml = execFileSync("/usr/bin/codesign", ["-d", "--entitlements", "-", "--xml", file], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
@@ -65,6 +66,10 @@ for (const file of programs) {
   if (has.join() !== wanted.join()) problems.push(`${name} has the rights [${has}] and should have [${wanted}]`);
 }
 if (!programs.some((file) => relative(app, file) === main)) problems.push("Studio's own program was not found");
+// The tests' stand-in answers the same calls and asks nobody.
+const locked = existsSync(join(app, wallet)) ? readFileSync(join(app, wallet)) : undefined;
+if (locked === undefined) problems.push("the wallet's helper was not found");
+else if (!locked.includes("LocalAuthentication.framework/")) problems.push("the wallet's helper can't ask for a finger: it is not the real one");
 
 /** Starts the app, waits for `line` in what it writes and ends it. Answers whether the line came, and whether a port was open then. */
 async function start(options, line) {

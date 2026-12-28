@@ -1,5 +1,5 @@
 // Stands in for `Chip.swift` in the tests: a key in the file instead of in the chip, and an answer from the environment
-// instead of a finger. It is never in the app; `check-package.mjs` lists every program that may be.
+// instead of a finger. It is never in the app: `check-package.mjs` fails on it.
 import CryptoKit
 import Foundation
 

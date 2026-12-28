@@ -41,11 +41,16 @@ struct Store {
   init(_ folder: String) throws {
     guard folder.hasPrefix("/") else { throw Failure.badRequest }
     self.folder = folder
+    var found = stat()
+    if lstat(folder, &found) != 0 { guard errno == ENOENT else { throw Failure.failed } }
+    else { guard found.st_mode & S_IFMT == S_IFDIR, found.st_uid == getuid() else { throw Failure.failed } }
   }
 
   private func path(_ item: Item) -> String { "\(folder)/\(item.item)\(Store.ending)" }
+  /// The new file while it is written. One name for each item, so one that was cut off is found again.
+  private func part(_ path: String) -> String { "\(path).new" }
 
-  /// The folder is the owner's alone, and a link in its place is refused.
+  /// The folder is the owner's alone. `init` has refused a link in its place already.
   private func prepare() throws {
     if mkdir(folder, 0o700) != 0 && errno != EEXIST { throw Failure.failed }
     let fd = Darwin.open(folder, O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
@@ -54,8 +59,12 @@ struct Store {
     guard fchmod(fd, 0o700) == 0 else { throw Failure.failed }
   }
 
-  func names() -> [String] {
-    ((try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? []).filter { $0.hasSuffix(Store.ending) }.map { String($0.dropLast(Store.ending.count)) }.sorted()
+  /// What is in the folder; nothing when there is no folder yet. One that can't be read is an error, not an empty wallet.
+  private func files() throws -> [String] {
+    do { return try FileManager.default.contentsOfDirectory(atPath: folder) } catch CocoaError.fileReadNoSuchFile { return [] } catch { throw Failure.failed }
+  }
+  func names() throws -> [String] {
+    try files().filter { $0.hasSuffix(Store.ending) }.map { String($0.dropLast(Store.ending.count)) }.filter { (try? Item(item: $0, site: nil).check()) != nil }.sorted()
   }
 
   func seal(_ item: Item, _ secret: Data) throws {
@@ -63,14 +72,14 @@ struct Store {
     guard secret.count <= Store.most else { throw Failure.badRequest }
     var padded = withUnsafeBytes(of: UInt32(secret.count).bigEndian) { Data($0) } + secret
     padded.append(Data(count: (Store.step - padded.count % Store.step) % Store.step))
-    let key = try Chip.newKey()
+    guard let key = try? Chip.newKey() else { throw Failure.unavailable }
     var sender = try HPKE.Sender(recipientKey: key.publicKey, ciphersuite: Store.suite, info: Store.purpose)
     let box = try sender.seal(padded, authenticating: item.bound)
     try prepare()
     try write(JSONEncoder().encode(Sealed(key: key.dataRepresentation, start: sender.encapsulatedKey, box: box)), to: path(item))
   }
 
-  /// All of them with one question, or none. Everything that can be refused without asking is refused first.
+  /// All of them with one question, or none. What can be seen to be wrong without the key is refused before asking.
   func open(_ items: [Item]) throws -> [Data] {
     for item in items { try item.check() }
     let sites = items.compactMap(\.site)
@@ -104,28 +113,30 @@ struct Store {
 
   func remove(_ item: Item) throws {
     try item.check()
-    if unlink(path(item)) != 0 && errno != ENOENT { throw Failure.failed }
+    try delete([path(item), part(path(item))])
   }
 
   /// Every item, and anything half-written. Needs no finger.
-  func wipe() throws {
-    guard FileManager.default.fileExists(atPath: folder) else { return }
-    for name in try FileManager.default.contentsOfDirectory(atPath: folder) where name.contains(Store.ending) {
-      if unlink("\(folder)/\(name)") != 0 && errno != ENOENT { throw Failure.failed }
-    }
+  func wipe() throws { try delete(files().filter { $0.contains(Store.ending) }.map { "\(folder)/\($0)" }) }
+
+  /// All that can go, goes; then it says whether one stayed.
+  private func delete(_ paths: [String]) throws {
+    let stayed = paths.filter { unlink($0) != 0 && errno != ENOENT }
+    if !stayed.isEmpty { throw Failure.failed }
   }
 
   private func read(_ path: String) throws -> Sealed {
     let fd = Darwin.open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
-    guard fd >= 0 else { throw errno == ENOENT ? Failure.missing : Failure.refused }
+    guard fd >= 0 else { throw errno == ENOENT ? Failure.missing : errno == ELOOP ? Failure.refused : Failure.failed }
     let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
-    guard let data = try? file.read(upToCount: Store.most * 2), let sealed = try? JSONDecoder().decode(Sealed.self, from: data), sealed.version == 1 else { throw Failure.refused }
+    guard let data = try? file.read(upToCount: Store.most * 2), let sealed = try? JSONDecoder().decode(Sealed.self, from: data), sealed.version == 1, !sealed.key.isEmpty, sealed.start.count == 65, sealed.box.count > 16 else { throw Failure.refused }
     return sealed
   }
 
   /// Whole or not at all: a new file beside the old one, on disk before it takes its place.
   private func write(_ data: Data, to path: String) throws {
-    let part = "\(path).\(UUID().uuidString)"
+    let part = part(path)
+    unlink(part)
     let fd = Darwin.open(part, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0o600)
     guard fd >= 0 else { throw Failure.failed }
     let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)

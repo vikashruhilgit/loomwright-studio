@@ -29,12 +29,13 @@ enum Chip {
     #if NO_QUESTION
     // Tests only: straight to the chip without a finger, which has to refuse.
     context.interactionNotAllowed = true
+    FileHandle.standardError.write(Data("rule: \(try rule())\n".utf8))
     #else
     context.localizedFallbackTitle = ""
     let answered = DispatchSemaphore(value: 0)
     var refusal: Failure?
     context.evaluateAccessControl(try rule(), operation: .useKeyKeyExchange, localizedReason: reason) { yes, error in
-      refusal = yes ? nil : Failure(error, else: .refused)
+      refusal = yes ? nil : Failure(error, else: .failed)
       answered.signal()
     }
     answered.wait()
@@ -52,7 +53,7 @@ extension Failure {
     case .userCancel, .systemCancel, .appCancel, .userFallback: self = .cancelled
     case .authenticationFailed: self = .notRecognised
     case .biometryLockout: self = .lockedOut
-    case .biometryNotAvailable, .biometryNotEnrolled, .passcodeNotSet: self = .unavailable
+    case .biometryNotAvailable, .biometryNotEnrolled, .biometryNotPaired, .biometryDisconnected, .passcodeNotSet: self = .unavailable
     default: self = other
     }
   }

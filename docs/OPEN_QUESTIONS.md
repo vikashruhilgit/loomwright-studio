@@ -603,7 +603,7 @@ Checked with stand-ins for the microphone, macOS and the model. To check then:
 ### D247: the wallet's locked files (NEEDS VERIFICATION with a real finger)
 
 - **Checked 2026-12-28** on macOS 26.6.2: the chip locks a file without asking and refuses to open it without a finger.
-- [ ] **Owner, once, from `app/`:** `node scripts/build-wallet.mjs && node scripts/wallet-check.mjs`. It uses a made-up login. To see: one touch opens two files, the question names the site and offers no password, and Cancel opens nothing.
+- [ ] **Owner, once, from `app/`:** `node scripts/build-wallet.mjs && node scripts/wallet-check.mjs`. It uses a made-up login. To see: one touch opens two files, the question names the site and offers no password, Cancel opens nothing, and a question goes away when Studio locks.
 - **Not tried:** what happens after a finger is added or removed, with the lid closed, or after several wrong fingers. Apple's documentation says the first makes the files useless for good.
 
 ### D238: Studio on Windows (NEEDS VERIFICATION as it is built)
