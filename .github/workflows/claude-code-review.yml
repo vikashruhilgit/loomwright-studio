@@ -31,6 +31,14 @@ jobs:
       AUTH_SECOND: ${{ vars.CLAUDE_AUTH_FIRST == 'oauth' && 'api' || 'oauth' }}
       FIRST_READY: ${{ (vars.CLAUDE_AUTH_FIRST == 'oauth' && secrets.CLAUDE_CODE_OAUTH_TOKEN != '') || (vars.CLAUDE_AUTH_FIRST != 'oauth' && secrets.ANTHROPIC_API_KEY != '') }}
       SECOND_READY: ${{ (vars.CLAUDE_AUTH_FIRST == 'oauth' && secrets.ANTHROPIC_API_KEY != '') || (vars.CLAUDE_AUTH_FIRST != 'oauth' && secrets.CLAUDE_CODE_OAUTH_TOKEN != '') }}
+      # Helpers must finish before the review ends. Claude Code runs a helper agent (`Task`)
+      # in the background by default, and the action stops the session at its FIRST result
+      # (base-action/src/run-claude-sdk.ts @ cfc3eb22), so a reviewer that ended its turn to
+      # wait for a helper was cut off: "success", no comment. All four silent runs from
+      # 2026-12-24 to 2026-12-28 (#653, #712) show it: 2.0 s to shut down, against 0.53 s at
+      # most in the 231 that posted. With this set, a helper blocks the call that started it. It only
+      # takes an ability away: no tool or permission is added.
+      CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: '1'
       # The review instructions and tool allowlist, shared by both attempts below.
       REVIEW_PROMPT: |
         REPO: ${{ github.repository }}
