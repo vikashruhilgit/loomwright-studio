@@ -16,6 +16,7 @@ import { emailTools } from "../src/integrations/email/tools.js";
 import { MCP_SERVERS, createMcpConnector, listMcpConnections } from "../src/integrations/mcp/connector.js";
 import type { McpConnector } from "../src/integrations/mcp/connector.js";
 import { mcpRoutes } from "../src/integrations/mcp/routes.js";
+import { mcpRow } from "../src/integrations/mcp/rows.js";
 import type { McpAccount, McpTarget } from "../src/integrations/mcp/rows.js";
 import type { McpToolGrants } from "../src/integrations/mcp/tools.js";
 import { fakeKeychain, startFakeMcp } from "./fixtures/mcp-fake.js";
@@ -474,7 +475,13 @@ describe("with two mailboxes connected", () => {
     expect(await set(`gmail/${SECOND}:email_search`)).toMatchObject({ status: 200, body: { agent: { connector_grants: { gmail: ["email_read", "email_search"], mailboxes: { [FIRST]: ["email_read"], [SECOND]: ["email_search"] } } } } });
     expect(settings()).toEqual({ gmail: { [FIRST]: ["email_read"], [SECOND]: ["email_search"] } });
     const route = mcpRoutes(connector).find((r) => r.method === "POST" && r.path.endsWith("/disconnect"));
-    expect(await route?.handler({ store: env.store, now: env.now, params: { kind: "gmail" }, query: {}, body: undefined } as never)).toMatchObject({ status: 200, body: { grants: { cleared: ["wright"] } } });
+    const disconnect = (body?: unknown) => route?.handler({ store: env.store, now: env.now, params: { kind: "gmail" }, query: {}, body } as never);
+    // Which one must be said, and a refusal clears nothing.
+    expect(await disconnect()).toMatchObject({ status: 409, body: { error: "account_needed" } });
+    for (const body of [{ connection: "1" }, { connection: 0 }, { another: true }]) expect(await disconnect(body), JSON.stringify(body)).toMatchObject({ status: 400 });
+    expect(await disconnect({ connection: 99 })).toMatchObject({ status: 404 });
+    expect(settings()).toEqual({ gmail: { [FIRST]: ["email_read"], [SECOND]: ["email_search"] } });
+    expect(await disconnect({ connection: mcpRow(env.store, "gmail")?.id })).toMatchObject({ status: 200, body: { grants: { cleared: ["wright"] } } });
     expect(settings()).toEqual({ gmail: { [SECOND]: ["email_search"] } });
   });
 });

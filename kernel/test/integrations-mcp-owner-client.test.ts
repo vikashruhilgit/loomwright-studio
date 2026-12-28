@@ -209,7 +209,7 @@ describe("which account signed in (D212)", () => {
     await connect(r, CLIENT);
     r.kc.failWrites = true;
     expect(await connect(r)).toMatchObject({ ok: false, reason: "credential_failed" });
-    expect(row()).toMatchObject({ status: "disconnected", account_address: ADDRESS });
+    expect(row()).toMatchObject({ status: "expired", account_address: ADDRESS });
     r.kc.failWrites = false;
     r.f.idClaims = { email: "someone.else@example.test" };
     expect(await connect(r)).toMatchObject({ ok: false, reason: "account_changed" });
@@ -275,7 +275,7 @@ describe("a setup that is not finished (D226)", () => {
     const r = await rig();
     expect(setup(r)).toBeNull();
     expect(hintOf(await leave(r, CLIENT, ` ${ADDRESS} `))).toBe(ADDRESS);
-    expect(setup(r)).toEqual({ account_address: ADDRESS, signed_in_as: null });
+    expect(setup(r)).toEqual({ account_address: ADDRESS, signed_in_as: null, connection: null });
     // Continuing needs nothing typed again, and still names the account.
     const c = await connect(r);
     expect(c.ok).toBe(true);
@@ -286,9 +286,9 @@ describe("a setup that is not finished (D226)", () => {
   it("a client kept before Studio asked names no account until the owner says one", async () => {
     const r = await rig();
     expect(hintOf(await leave(r, CLIENT))).toBeNull();
-    expect(setup(r)).toEqual({ account_address: null, signed_in_as: null });
+    expect(setup(r)).toEqual({ account_address: null, signed_in_as: null, connection: null });
     await leave(r, undefined, ADDRESS);
-    expect(setup(r)).toEqual({ account_address: ADDRESS, signed_in_as: null });
+    expect(setup(r)).toEqual({ account_address: ADDRESS, signed_in_as: null, connection: null });
     expect(readOwnerClient(r.kc.reader, "jira")).toEqual({ ...CLIENT, account_address: ADDRESS });
   });
 
@@ -299,7 +299,7 @@ describe("a setup that is not finished (D226)", () => {
     expect(c).toMatchObject({ ok: false, reason: "account_not_expected" });
     expect(c.text).not.toContain("someone.else");
     expect(row()).toBeUndefined();
-    expect(setup(r)).toEqual({ account_address: ADDRESS, signed_in_as: "someone.else@example.test" });
+    expect(setup(r)).toEqual({ account_address: ADDRESS, signed_in_as: "someone.else@example.test", connection: null });
     expect(JSON.stringify(env.store.prepare("SELECT * FROM events").all())).not.toMatch(/@example\.test/);
     expect((await connect(r, undefined, "someone.else@example.test")).ok).toBe(true);
     expect(row()?.account_address).toBe("someone.else@example.test");
@@ -342,14 +342,15 @@ describe("a setup that is not finished (D226)", () => {
     expect(r.kc.items).toEqual(items);
   });
 
-  it("Remove also forgets the account of a sign-in the Keychain lost, so another one can be set up", async () => {
+  it("Disconnect forgets the account of a sign-in the Keychain lost, so another one can be set up", async () => {
     const r = await rig();
     await connect(r, CLIENT, ADDRESS);
     r.kc.failWrites = true;
     expect(await connect(r)).toMatchObject({ reason: "credential_failed" });
     r.kc.failWrites = false;
-    expect(await r.connector.removeSetup(env.store, "jira", env.now)).toEqual({ ok: true });
-    expect(row()).toMatchObject({ status: "disconnected", account_address: null });
+    expect(await r.connector.removeSetup(env.store, "jira", env.now)).toMatchObject({ error: "setup_in_use" });
+    expect(await r.connector.disconnect(env.store, "jira", env.now)).toMatchObject({ ok: true });
+    expect(row()).toMatchObject({ status: "disconnected", account_address: null, former_address: ADDRESS });
     r.f.idClaims = { email: "someone.else@example.test" };
     expect((await connect(r, CLIENT, "someone.else@example.test")).ok).toBe(true);
   });
@@ -372,7 +373,7 @@ describe("a setup that is not finished (D226)", () => {
     expect(await call("POST", "/connect", { ...CLIENT, account_address: 7 })).toMatchObject({ status: 400 });
     expect(await call("POST", "/connect", { ...CLIENT, account_address: "nobody" })).toMatchObject({ status: 422, body: { error: "account_address_invalid" } });
     expect(await call("POST", "/connect", { ...CLIENT, account_address: ADDRESS })).toMatchObject({ status: 200 });
-    expect(await call("GET", "/setup")).toEqual({ status: 200, body: { setup: { account_address: ADDRESS, signed_in_as: null } } });
+    expect(await call("GET", "/setup")).toEqual({ status: 200, body: { setup: { account_address: ADDRESS, signed_in_as: null, connection: null } } });
     expect(await call("POST", "/setup/remove")).toEqual({ status: 200, body: { setup: null } });
   });
 

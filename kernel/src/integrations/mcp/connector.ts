@@ -48,8 +48,7 @@
 //
 // A service can have several accounts (D226), each a row with a slot and Keychain
 // items of its own; every call is about one of them, and a kind alone means the
-// first. Only a definition with `several` allows more than one, and no shipped one
-// has it yet. A later account's row is written before its client is kept: its
+// first. Only a definition with `several` (Gmail's) allows more than one. A later account's row is written before its client is kept: its
 // Keychain names hold the random slot, so without the row nothing could find them.
 //
 // Credential changes (a connect's write, a refresh, a disconnect) run one at a
@@ -75,8 +74,8 @@ import { createMcpOAuth, refreshMcpTokens, McpRefreshError } from "./oauth.js";
 import type { McpConnectRefusal, McpGrant, McpOAuth, McpWindowOutcome } from "./oauth.js";
 import { mcpRoutes } from "./routes.js";
 import { GMAIL_MCP_URL, GMAIL_OPTIONAL_PERMISSIONS, GMAIL_PERMISSIONS, GMAIL_SCOPES, GOOGLE_CLIENT_ID, GOOGLE_REVOKE_URL } from "./gmail.js";
-import { isUsableMcpStatus, lapsedToolsOf, mcpAccount, mcpRow, mcpRows, storedToolsOf } from "./rows.js";
-import type { McpKind, McpRow, McpTarget } from "./rows.js";
+import { isSignedIn, isUsableMcpStatus, lapsedToolsOf, mcpAccount, mcpRow, mcpRows, newSlot, setupAccount, storedToolsOf } from "./rows.js";
+import type { McpAccount, McpKind, McpRow, McpTarget } from "./rows.js";
 import { planProxyTools } from "./tools.js";
 import type { McpDropCounts } from "./tools.js";
 import { SLACK_CALLBACK_PORT, SLACK_MCP_URL, SLACK_SCOPE, slackBuildClientId } from "./slack.js";
@@ -93,10 +92,12 @@ export const MCP_TRANSIENT_RETRY_MS = 60 * 1000;
 /** How long Disconnect waits for a service that is told to end the sign-in: the owner is watching, and it is already gone here. */
 export const MCP_REVOKE_TIMEOUT_MS = 10 * 1000;
 
-/** A notification's source when a connector's sign-in can no longer be renewed: `kernel:<reason>`, once, on the transition into `expired`. A later account's ends with its slot. */
-export function mcpExpiredSource(target: McpTarget): string {
-  const { kind, slot } = mcpAccount(target);
-  return `kernel:mcp_connector_expired_${kind}${slot === "" ? "" : `_${slot}`}`;
+/**
+ * A notification's source when a connector's sign-in can no longer be renewed: `kernel:<reason>`, once, on the transition
+ * into `expired`. One for a named account ends with its row's number, which is what the app opens; never an address.
+ */
+export function mcpExpiredSource(row: Pick<McpRow, "id" | "kind" | "account_address">): string {
+  return `kernel:mcp_connector_expired_${row.kind}${row.account_address === null ? "" : `:${row.id}`}`;
 }
 
 /** What the kernel needs to know about one server: its MCP address, and (optionally) the scope to ask for. */
@@ -160,6 +161,7 @@ export const MCP_SERVERS: Readonly<Partial<Record<McpKind, McpServerDefinition>>
     scope: GMAIL_SCOPES.join(" "),
     ownerClient: Object.freeze({ idPattern: GOOGLE_CLIENT_ID }),
     account: "id_token" as const,
+    several: true,
     permissions: GMAIL_PERMISSIONS,
     optional: GMAIL_OPTIONAL_PERMISSIONS,
     revokeUrl: GOOGLE_REVOKE_URL,
@@ -168,7 +170,7 @@ export const MCP_SERVERS: Readonly<Partial<Record<McpKind, McpServerDefinition>>
 });
 
 /** Every code a connector call answers with when it does not succeed. */
-export type McpErrorCode = McpConnectRefusal | "no_connector" | "keychain_failed" | "connector_failed" | "client_unavailable" | "client_required" | "client_id_invalid" | "client_secret_invalid" | "client_not_accepted" | "account_address_invalid" | "setup_in_use" | "one_account_only" | "permission_unknown";
+export type McpErrorCode = McpConnectRefusal | "no_connector" | "keychain_failed" | "connector_failed" | "client_unavailable" | "client_required" | "client_id_invalid" | "client_secret_invalid" | "client_not_accepted" | "account_address_invalid" | "setup_in_use" | "one_account_only" | "account_needed" | "permission_unknown";
 
 /** A call that did not succeed: a closed code and one fixed sentence. */
 export interface McpFailure {
@@ -195,14 +197,27 @@ export interface McpConnectOpened {
 
 /** A setup the owner has not finished: a client is kept, and no sign-in was made with it. */
 export interface McpSetupView {
+  /** The row it is for; `null` for a service's first account, which has none before its sign-in. */
+  readonly connection: number | null;
   /** The account the owner said it is for; `null` for a client kept before Studio asked. */
   readonly account_address: string | null;
   /** The other account the last sign-in was made with (`account_not_expected`); `null` when there was none. Memory only. */
   readonly signed_in_as: string | null;
 }
 
+/** Which account a request is about: a row by its number, or one more beside those connected. */
+export interface McpAsked {
+  readonly connection?: number;
+  readonly another?: boolean;
+}
+
 /** The connector's calls, each about one connection. Every one resolves; none throws. */
 export interface McpConnector {
+  /**
+   * The connection of `kind` a request means. One that names none means the only one there is, or the one being set up;
+   * with several connected it is refused (`account_needed`), never guessed.
+   */
+  target(store: Store, kind: McpKind, asked: McpAsked): McpAccount | McpFailure;
   /**
    * Open the connect window for `target`: where the owner goes, and when it closes. `client` is the owner's own
    * (D212), for a service that needs one; left out, the one kept from an earlier connect is used. `permissions` are the
@@ -210,7 +225,7 @@ export interface McpConnector {
    * account the client is for, as the owner typed it: kept with the client, new or kept from before.
    */
   connect(store: Store, target: McpTarget, now: () => Date, client?: McpOwnerClient, permissions?: readonly string[], address?: string): Promise<McpConnectOpened | McpFailure>;
-  /** Close the open window if it is for `target`. */
+  /** Close the open window if it is for `target`: a kind alone is any account of it. */
   cancel(target: McpTarget): { readonly cancelled: boolean };
   /**
    * Delete the Keychain items (the sign-in, and the owner's client if there is one) and mark the row `disconnected`. A service
@@ -219,7 +234,7 @@ export interface McpConnector {
   disconnect(store: Store, target: McpTarget, now: () => Date): Promise<{ readonly ok: true; readonly row: McpRow; readonly service_told?: boolean } | McpFailure>;
   /** The setup of `target` the owner has not finished, or `null`. Reads the Keychain only when the service needs the owner's client and is not connected. */
   setup(store: Store, target: McpTarget): { readonly ok: true; readonly setup: McpSetupView | null } | McpFailure;
-  /** Undo a setup that was not finished: the kept client goes, and an open window ends; a later account's row stays, empty. `setup_in_use` once a sign-in was made: that is `disconnect`'s. */
+  /** Undo a setup that was not finished: the kept client goes, an open window ends, and a later account's row goes with it. `setup_in_use` once a sign-in was made: that is `disconnect`'s. */
   removeSetup(store: Store, target: McpTarget, now: () => Date): Promise<{ readonly ok: true } | McpFailure>;
   /** Renew every `connected` row's access token that is near expiry. */
   refreshDue(store: Store, now: Date): Promise<void>;
@@ -256,6 +271,8 @@ export interface McpAskable {
 
 /** An `mcp_connections` row as `GET /connectors` shows it: `McpConnection` in `app/src/api/contract.ts`. Never a token, and `granted_tools` are the server's tool names only (the proxy names and read-only flags stay kernel-side). */
 export interface McpConnectionView {
+  /** The row's number: how a link and a request name one of several accounts. */
+  readonly id: number;
   readonly kind: McpKind;
   readonly server_url: string | null;
   readonly status: ConnectorStatus;
@@ -294,6 +311,7 @@ export function mcpConnectionView(row: McpRow): McpConnectionView {
   const listed = listedToolNames(row.granted_tools);
   const words = listed === null ? null : trackerCapabilities(row.kind, listed);
   return {
+    id: row.id,
     kind: row.kind,
     server_url: row.server_url,
     status: row.status,
@@ -306,9 +324,25 @@ export function mcpConnectionView(row: McpRow): McpConnectionView {
   };
 }
 
-/** Every MCP connection, in the contract's shape (`GET /connectors`' `mcp_connections`). */
+/**
+ * Every MCP connection, in the contract's shape (`GET /connectors`' `mcp_connections`). One that is not signed in is
+ * listed only for a service with nothing else connected: an account the owner added and disconnected is no connection.
+ */
 export function listMcpConnections(store: Store): McpConnectionView[] {
-  return mcpRows(store).map(mcpConnectionView);
+  const rows = mcpRows(store);
+  return rows.filter((row) => isSignedIn(row) || (row.slot === "" && !rows.some((other) => other.kind === row.kind && isSignedIn(other)))).map(mcpConnectionView);
+}
+
+/** An account the owner disconnected, so an old link to it can say which one is gone: `McpFormerAccount` in the contract. */
+export interface McpFormerAccountView {
+  readonly id: number;
+  readonly kind: McpKind;
+  readonly account_address: string;
+}
+
+/** The accounts that were connected and are not any more (`GET /connectors`' `mcp_former`). */
+export function listFormerMcpAccounts(store: Store): McpFormerAccountView[] {
+  return mcpRows(store).flatMap((row) => (isSignedIn(row) || row.former_address === null ? [] : [{ id: row.id, kind: row.kind, account_address: row.former_address }]));
 }
 
 /** Whether a poll or a call that needs the `kind` connector may go ahead: `open`, or `connector_missing` with the row's status (`null` when there is no row). */
@@ -364,6 +398,7 @@ const MESSAGES: Readonly<Record<McpErrorCode, string>> = Object.freeze({
   account_address_invalid: "that does not look like an email address",
   setup_in_use: "this connector is set up; disconnect it instead",
   one_account_only: "only one account of this service can be connected",
+  account_needed: "several accounts of this service are connected; say which one",
   permission_unknown: "this service has no such permission to ask for",
 });
 
@@ -384,17 +419,26 @@ function statusEvent(store: Store, row: McpRow | undefined, kind: McpKind, at: s
 /** The most dropped names an event carries, and how long each is: they are the server's text. */
 const MAX_EVENT_NAMES = 20;
 
-/** Set the row's status (and, with it, a changed `token_expiry` / tool list), creating the row when there is none. One event for a new row or a changed status. */
+/**
+ * Set the row's status (and, with it, a changed `token_expiry` / tool list), creating the row when there is none. One event
+ * for a new row or a changed status. A disconnected row keeps the address it was for, and its number: another account
+ * connected in its place gets a row of its own, so a link to the first never opens the second.
+ */
 function writeRow(store: Store, target: McpTarget, serverUrl: string | null, status: ConnectorStatus, tools: string | null, tokenExpiry: string | null, account: string | null, at: string, extra: Record<string, unknown> = {}): McpRow {
   return store.transaction(() => {
     const { kind, slot } = mcpAccount(target);
-    const before = mcpRow(store, target);
+    let before = mcpRow(store, target);
+    if (before !== undefined && account !== null && before.former_address !== null && !sameMailbox(before.former_address, account)) {
+      store.prepare("UPDATE mcp_connections SET slot = ? WHERE id = ?").run(newSlot(), before.id);
+      before = undefined;
+    }
+    const former = account === null ? (before?.account_address ?? before?.former_address ?? null) : null;
     store
       .prepare(
-        `INSERT INTO mcp_connections (kind, slot, server_url, status, granted_tools, token_expiry, account_address) VALUES (?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT(kind, slot) DO UPDATE SET server_url = excluded.server_url, status = excluded.status, granted_tools = excluded.granted_tools, token_expiry = excluded.token_expiry, account_address = excluded.account_address`,
+        `INSERT INTO mcp_connections (kind, slot, server_url, status, granted_tools, token_expiry, account_address, former_address) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(kind, slot) DO UPDATE SET server_url = excluded.server_url, status = excluded.status, granted_tools = excluded.granted_tools, token_expiry = excluded.token_expiry, account_address = excluded.account_address, former_address = excluded.former_address`,
       )
-      .run(kind, slot, serverUrl, status, tools, tokenExpiry, account);
+      .run(kind, slot, serverUrl, status, tools, tokenExpiry, account, former);
     const after = mcpRow(store, target) as McpRow;
     if (before === undefined || before.status !== status || Object.keys(extra).length > 0) statusEvent(store, after, kind, at, extra);
     return after;
@@ -558,9 +602,9 @@ export function createMcpConnector(deps: McpConnectorDeps = {}): McpConnector {
       return { ok: false, reason: "credential_failed" };
     }
     if (outcome === "lost") {
-      // The old item is gone and the new one is not in place: never `connected`.
+      // The old item is gone and the new one is not in place: never `connected`. A named account still shows, to be signed in again.
       const existing = mcpRow(store, target);
-      if (existing !== undefined) writeRow(store, target, existing.server_url, "disconnected", null, null, existing.account_address, at);
+      if (existing !== undefined) writeRow(store, target, existing.server_url, existing.account_address === null ? "disconnected" : "expired", existing.account_address === null ? null : existing.granted_tools, null, existing.account_address, at);
       return { ok: false, reason: "credential_failed" };
     }
     try {
@@ -664,7 +708,7 @@ export function createMcpConnector(deps: McpConnectorDeps = {}): McpConnector {
           return keepOwnerClient(target, keep);
         });
         if (!kept) {
-          oauth.cancel(target);
+          oauth.cancel(mcpAccount(target));
           return failure("credential_failed");
         }
       }
@@ -707,7 +751,7 @@ export function createMcpConnector(deps: McpConnectorDeps = {}): McpConnector {
     const outcome = await exclusive(async () => {
       try {
         // An open window for this connection ends with the sign-in it would have made.
-        oauth.cancel(target);
+        oauth.cancel(mcpAccount(target));
         const def = serverFor(mcpAccount(target).kind, store);
         revokeUrl = def?.revokeUrl;
         if (revokeUrl !== undefined) {
@@ -740,10 +784,24 @@ export function createMcpConnector(deps: McpConnectorDeps = {}): McpConnector {
   }
 
   /** Whether `target` was signed in to and not disconnected since: its client belongs to that sign-in. */
-  const signedIn = (store: Store, target: McpTarget): boolean => {
-    const status = mcpRow(store, target)?.status;
-    return isUsableMcpStatus(status) || status === "expired";
-  };
+  const signedIn = (store: Store, target: McpTarget): boolean => isSignedIn(mcpRow(store, target));
+
+  function targetOf(store: Store, kind: McpKind, asked: McpAsked): McpAccount | McpFailure {
+    try {
+      const rows = mcpRows(store).filter((row) => row.kind === kind);
+      if (asked.connection !== undefined) {
+        const row = rows.find((r) => r.id === asked.connection);
+        return row === undefined ? failure("no_connector") : mcpAccount(row);
+      }
+      if (serverFor(kind, store)?.several !== true) return asked.another === true ? failure("one_account_only") : mcpAccount(kind);
+      if (asked.another === true) return setupAccount(store, kind) ?? { kind, slot: newSlot() };
+      const connected = rows.filter(isSignedIn);
+      if (connected.length > 1) return failure("account_needed");
+      return mcpAccount(connected[0] ?? setupAccount(store, kind) ?? kind);
+    } catch {
+      return failure("connector_failed");
+    }
+  }
 
   function setup(store: Store, target: McpTarget): { readonly ok: true; readonly setup: McpSetupView | null } | McpFailure {
     try {
@@ -754,7 +812,7 @@ export function createMcpConnector(deps: McpConnectorDeps = {}): McpConnector {
       } catch {
         return failure("keychain_failed");
       }
-      return { ok: true, setup: kept === undefined ? null : { account_address: kept.account_address ?? null, signed_in_as: signedInAs.get(keyOf(target)) ?? null } };
+      return { ok: true, setup: kept === undefined ? null : { connection: mcpRow(store, target)?.id ?? null, account_address: kept.account_address ?? null, signed_in_as: signedInAs.get(keyOf(target)) ?? null } };
     } catch {
       return failure("connector_failed");
     }
@@ -764,7 +822,7 @@ export function createMcpConnector(deps: McpConnectorDeps = {}): McpConnector {
     try {
       if (signedIn(store, target)) return failure("setup_in_use");
       // Before the queue: a sign-in already being stored can't be cancelled and is ahead in it, so the check inside sees it.
-      oauth.cancel(target);
+      oauth.cancel(mcpAccount(target));
       return await exclusive(async () => {
         if (signedIn(store, target)) return failure("setup_in_use");
         try {
@@ -777,7 +835,8 @@ export function createMcpConnector(deps: McpConnectorDeps = {}): McpConnector {
         signedInAs.delete(keyOf(target));
         // A row that lost its sign-in still names its account, which would refuse the next setup for another one.
         const row = mcpRow(store, target);
-        if (row !== undefined && row.account_address !== null) writeRow(store, target, row.server_url, "disconnected", null, null, null, now().toISOString());
+        if (row !== undefined && row.slot !== "" && row.account_address === null && row.former_address === null) store.prepare("DELETE FROM mcp_connections WHERE id = ?").run(row.id);
+        else if (row !== undefined && row.account_address !== null) writeRow(store, target, row.server_url, "disconnected", null, null, null, now().toISOString());
         return { ok: true as const };
       });
     } catch {
@@ -789,6 +848,7 @@ export function createMcpConnector(deps: McpConnectorDeps = {}): McpConnector {
   function expire(store: Store, row: McpRow, now: Date): void {
     const at = now.toISOString();
     const label = serverFor(row.kind, store)?.label ?? row.kind;
+    const several = mcpRows(store).filter((other) => other.kind === row.kind && isSignedIn(other)).length > 1 && row.account_address !== null;
     store.transaction(() => {
       const current = mcpRow(store, row);
       if (current === undefined || !isUsableMcpStatus(current.status)) return;
@@ -798,8 +858,8 @@ export function createMcpConnector(deps: McpConnectorDeps = {}): McpConnector {
         store,
         {
           source: mcpExpiredSource(row),
-          title: `The ${label} connection needs you`,
-          body: `Studio could not renew its sign-in to the ${label} connector, so ${label} items cannot be read until you reconnect it in Integrations.`,
+          title: several ? `${label} needs you: ${row.account_address}`.slice(0, 200) : `The ${label} connection needs you`,
+          body: several ? "Studio could not renew this sign-in. Email in this account can't be read until you reconnect it." : `Studio could not renew its sign-in to the ${label} connector, so ${label} items cannot be read until you reconnect it in Integrations.`,
         },
         now,
       );
@@ -902,6 +962,7 @@ export function createMcpConnector(deps: McpConnectorDeps = {}): McpConnector {
   }
 
   return {
+    target: targetOf,
     connect,
     cancel: (target) => ({ cancelled: oauth.cancel(target) }),
     disconnect,
