@@ -24,7 +24,7 @@ import { NO_REF, appendEvent } from "../loop/internal.js";
 import { recordNotification } from "../notifications/record.js";
 import type { Store } from "../store/store.js";
 import { writeFileAtomic } from "../tools/handoff.js";
-import { EMAIL_SEND_CARD_SOURCE, EMAIL_SEND_SETTLED, OWNER, approvalView, decideApproval, getApproval } from "./store.js";
+import { EMAIL_SEND_CARD_SOURCE, EMAIL_SEND_SETTLED, OWNER, approvalView, decideApproval, getApproval, gmailOnceWords } from "./store.js";
 import type { ApprovalRow } from "./store.js";
 
 /**
@@ -227,7 +227,7 @@ function emailWords(store: Store, id: number, card: EmailCard, now: Date): Reada
   // Gmail's own question, in its own words. Its marks for bold and around an address aren't for the ear.
   const question = squeezed(`${card.question?.title ?? ""} ${card.question?.message ?? ""}`.normalize("NFC").replace(/[*<>]/g, " ").replace(/[a-z0-9._%+-]+@[a-z0-9.-]*[a-z0-9]/gi, aloud));
   if (question === "" || !hearable(question) || words(question) > MAX_WORDS) return press("Gmail's question can't be read out loud, so it needs your press.");
-  const yes = squeezed(card.question?.allow ?? "") === "" ? "Allow once" : squeezed(card.question?.allow ?? "");
+  const yes = squeezed(gmailOnceWords(card.question?.allow));
   if (!hearable(yes)) return press("Gmail's question can't be read out loud, so it needs your press.");
   return { words: { read: [...read, `Before it goes out, Gmail asks: ${question}`], ask: `To answer "${yes}", say your approval phrase again.` } };
 }

@@ -107,7 +107,7 @@ import type { BrainMessageRow } from "../brain/messages.js";
 import { messagePlaceOf } from "../brain/place.js";
 import type { MessagePlace } from "../brain/place.js";
 import { messageSpokenOf } from "../brain/spoken.js";
-import { ASK_AGENT, askTextProblem, continuationWorkspace, continuationWorkspaces } from "../brain/routes.js";
+import { ASK_AGENT, askTextProblem, continuationWorkspace, continuationWorkspaces, typedMark } from "../brain/routes.js";
 import { ownerTitle, renameThread, renameTitleOf, sessionTitle, threadTitle } from "../brain/titles.js";
 import {
   MAX_THREAD_SUMMARY_CHARS,
@@ -617,9 +617,9 @@ function threadWorkspace(req: ContributedRouteRequest, agent: string, from: Brai
   return continuationWorkspace(settings.workspaces, undefined, inherited);
 }
 
-/** Queue one owner message for `agent` and write its row (source `ask`, in `workspace` when not null), the queue row first. Call inside a transaction. */
-function queueOwnerMessage(req: ContributedRouteRequest, agent: string, text: string, workspace: string | null, at: Date): { readonly messageId: number; readonly queueId: number } {
-  const queued = enqueueEvent(req.store, { kind: "message", payload: { text, agent, ...(workspace === null ? {} : { workspace }) } }, at);
+/** Queue one owner message for `agent` and write its row (source `ask`, in `workspace` when not null), the queue row first. `mark`: `typedMark`, for text the caller sent; none for the kernel's own. Call inside a transaction. */
+function queueOwnerMessage(req: ContributedRouteRequest, agent: string, text: string, workspace: string | null, at: Date, mark: ReturnType<typeof typedMark> = {}): { readonly messageId: number; readonly queueId: number } {
+  const queued = enqueueEvent(req.store, { kind: "message", payload: { text, agent, ...(workspace === null ? {} : { workspace }), ...mark } }, at);
   const row = ensureBrainMessage(req.store, { queueId: queued.id, agent, source: "ask", text, fromAgent: null, depth: 0, workspace }, at);
   return { messageId: row.id, queueId: queued.id };
 }
@@ -708,7 +708,7 @@ const startFreshRoute: ContributedRoute = {
     let queued: { readonly messageId: number; readonly queueId: number };
     try {
       queued = req.store.transaction(() => {
-        const q = queueOwnerMessage(req, agent, typeof text === "string" ? text : startFreshText(thread), ws.workspace, at);
+        const q = typeof text === "string" ? queueOwnerMessage(req, agent, text, ws.workspace, at, typedMark(req.caller)) : queueOwnerMessage(req, agent, startFreshText(thread), ws.workspace, at);
         // Another start-fresh of this thread won: roll back (the row and its queue row with it).
         if (!recordStartFresh(req.store, { messageId: q.messageId, from: thread, agent }, at)) throw new StartedFreshRace();
         return q;

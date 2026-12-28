@@ -638,9 +638,10 @@ function sha256Of(bytes: Buffer): string {
  * the row's. The result is checked as a charter (the row's `charter_json`
  * prose and the new values) by `validateCharter`, so every value passes the
  * charter's own rules. Refuses `invalid_input`, naming the field.
- * `ownerProse` is the owner's Edit (`./edit.ts`): the prose to check in place of the row's. Wright's tool has none.
+ * `owner` is the owner's Edit (`./edit.ts`): the prose to check in place of the row's, and the browser (D230), which is
+ * no part of a charter. Wright's tool has none, so no session's change can hold either.
  */
-export function mergeUpdate(store: Store, row: AgentRow, file: string, bytes: Buffer, changes: Changes, ownerProse?: { readonly persona: unknown; readonly duties: unknown; readonly boundaries: unknown }): Omit<Merged, "sha256"> | Refused {
+export function mergeUpdate(store: Store, row: AgentRow, file: string, bytes: Buffer, changes: Changes, owner?: { readonly persona: unknown; readonly duties: unknown; readonly boundaries: unknown; readonly browser?: unknown }): Omit<Merged, "sha256"> | Refused {
   let current: unknown;
   try {
     current = JSON.parse(bytes.toString("utf8"));
@@ -652,7 +653,7 @@ export function mergeUpdate(store: Store, row: AgentRow, file: string, bytes: Bu
   try {
     const parsed = JSON.parse(row.charter_json) as unknown;
     if (!isBodyObject(parsed)) return refused("invalid_input", `charter_json of ${row.id} is not a JSON object`);
-    prose = { ...parsed, ...ownerProse };
+    prose = { ...parsed, ...(owner === undefined ? {} : { persona: owner.persona, duties: owner.duties, boundaries: owner.boundaries }) };
   } catch {
     return refused("invalid_input", `charter_json of ${row.id} is not JSON`);
   }
@@ -692,6 +693,10 @@ export function mergeUpdate(store: Store, row: AgentRow, file: string, bytes: Bu
       found.push({ field: `limits.${key}`, old: old[key], new: value ?? undefined });
     }
     if (touched) next.limits = limits;
+  }
+  if (owner?.browser !== undefined && !same(current.browser, owner.browser)) {
+    next.browser = owner.browser;
+    found.push({ field: "browser", old: current.browser, new: owner.browser });
   }
   const fileChanged = found.length > 0;
   const displayName = changes.display_name ?? row.display_name;

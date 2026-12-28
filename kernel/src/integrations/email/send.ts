@@ -10,13 +10,15 @@
 //   service   the mail service's own question, which it puts before a send and
 //             which must be shown to the person (Google's elicitation guide). Yes:
 //             the draft is compared once more and the owner's answer carried back.
+//             When Gmail offers it, the owner may press its "always" for these recipients (D257):
+//             Gmail then stops asking about them. Studio keeps no list, and still files a `send` card every time.
 //   unknown   nobody knows how the send ended (`unknown_why`). Yes: it was sent. No: ask again.
 //
 // A draft that changed is not sent: a new card shows it as it is now. A send
 // whose end is unknown (a lost connection, a kernel restart in the middle) is
 // never tried again by itself. State lives in the append-only `events` log:
 //
-//   email_send_started  {approval_id}                     just before the service is called
+//   email_send_started  {approval_id, gmail_always?}      just before the service is called; with the owner's "always"
 //   email_send_settled  {approval_id, outcome, text, …}   how the card ended, in kernel words; for a send
 //                                                         that wasn't confirmed, `reason` says which case
 //
@@ -131,7 +133,7 @@ export interface EmailCard {
   readonly email: EmailDraft;
   readonly note?: EmailCardNote;
   /** Stage `service`: its question and its own words for the two answers. */
-  readonly question?: Pick<EmailSendQuestion, "title" | "message" | "allow" | "deny">;
+  readonly question?: Pick<EmailSendQuestion, "title" | "message" | "allow" | "deny" | "always">;
   /** Stage `unknown`; absent on a card filed before it was recorded. */
   readonly unknown_why?: EmailUnknownWhy;
   /** Note `not_reached`: why, in the kernel's words. */
@@ -237,16 +239,30 @@ const TELL: Readonly<Partial<Record<EmailSendOutcome, string>>> = Object.freeze(
 /** The same for a card withdrawn because it names no account and several are connected. */
 const UNCLEAR_TELL = "it was not sent: its card didn't say which of the owner's mailboxes it was for. Ask again with kernel_email_send if it is still wanted.";
 
+/** What became of the owner's "always" for Gmail (D257), when they pressed it on this card. */
+type AlwaysEnd = "taken" | "unsure" | "not_given";
+const ALWAYS_WORDS: Readonly<Record<AlwaysEnd, string>> = Object.freeze({
+  taken: "It also took your lasting yes for its recipients.",
+  unsure: "Studio can't tell whether Gmail saved your lasting yes for its recipients.",
+  not_given: "Gmail didn't get your lasting yes, so it will ask again.",
+});
+function alwaysEnd(store: Store, id: number, outcome: EmailSendOutcome): AlwaysEnd | undefined {
+  if (eventOf(store, "approval_decided", "id", id)?.["gmail_always"] !== true) return undefined;
+  if (eventOf(store, EMAIL_SEND_STARTED, "approval_id", id)?.["gmail_always"] !== true) return "not_given";
+  return outcome === "sent" ? "taken" : "unsure";
+}
+
 /** Settle a card, and with it file the next one or tell the agent. One transaction. */
-function settle(store: Store, row: CardRow, outcome: EmailSendOutcome, text: string, now: Date, more: { readonly next?: Omit<EmailCard, "source">; readonly url?: string | undefined; readonly service_state?: unknown; readonly reason?: EmailSendReason | undefined; readonly said?: string | undefined; readonly unclear?: boolean } = {}): void {
+function settle(store: Store, row: CardRow, outcome: EmailSendOutcome, text: string, now: Date, more: { readonly next?: Omit<EmailCard, "source">; readonly url?: string | undefined; readonly service_state?: unknown; readonly reason?: EmailSendReason | undefined; readonly said?: string | undefined; readonly unclear?: boolean; readonly always_offered?: boolean } = {}): void {
   store.transaction(() => {
     if (more.said !== undefined) store.prepare("UPDATE approvals SET payload_json = json_set(payload_json, '$.gmail_said', ?) WHERE id = ?").run(more.said, row.id);
+    const always = alwaysEnd(store, row.id, outcome);
     const next = more.next === undefined ? undefined : fileCard(store, row.requesting_agent, more.next, now);
     appendEvent(
       store,
       EMAIL_SEND_SETTLED,
       NO_REF,
-      { approval_id: row.id, outcome, text, ...(next === undefined ? {} : { next }), ...(more.url === undefined ? {} : { url: more.url }), ...(more.service_state === undefined ? {} : { service_state: more.service_state }), ...(more.reason === undefined ? {} : { reason: more.reason }), ...(more.unclear === true ? { unclear: true } : {}) },
+      { approval_id: row.id, outcome, text: always === undefined ? text : `${text} ${ALWAYS_WORDS[always]}`, ...(always === undefined ? {} : { gmail_always: always }), ...(next === undefined ? {} : { next }), ...(more.url === undefined ? {} : { url: more.url }), ...(more.service_state === undefined ? {} : { service_state: more.service_state }), ...(more.reason === undefined ? {} : { reason: more.reason }), ...(more.unclear === true ? { unclear: true } : {}), ...(more.always_offered === undefined ? {} : { always_offered: more.always_offered }) },
       now.toISOString(),
     );
     const tell = more.unclear === true ? UNCLEAR_TELL : TELL[outcome];
@@ -404,17 +420,21 @@ export class EmailSender {
     const still = this.#open(store, card, now());
     if (!still.ok) return closed(still);
     if (still.needs !== undefined) return lacking(still.needs);
-    appendEvent(store, EMAIL_SEND_STARTED, NO_REF, { approval_id: row.id }, now().toISOString());
-    const result = await still.mail.sendDraft(card.draft_id, asked as EmailSendQuestion["state"] | undefined);
-    if ("reason" in result) (this.#deps.warn ?? ((line) => void process.stderr.write(`${line}\n`)))(`studio: email card ${row.id}: ${result.kind}, ${JSON.stringify(result.reason)}`);
+    const always = card.stage === "service" && (asked as EmailSendQuestion["state"]).always === true && eventOf(store, "approval_decided", "id", row.id)?.["gmail_always"] === true;
+    appendEvent(store, EMAIL_SEND_STARTED, NO_REF, { approval_id: row.id, ...(always ? { gmail_always: true } : {}) }, now().toISOString());
+    const result = await still.mail.sendDraft(card.draft_id, asked as EmailSendQuestion["state"] | undefined, always);
+    const log = this.#deps.warn ?? ((line: string) => void process.stderr.write(`${line}\n`));
+    if ("reason" in result) log(`studio: email card ${row.id}: ${result.kind}, ${JSON.stringify(result.reason)}`);
     const said = "reason" in result ? failureWords(result.said, current, card.draft_id) : undefined;
     switch (result.kind) {
       case "sent":
         return settle(store, row, "sent", "Gmail confirmed it. It is in your Sent folder.", now(), { url: result.url });
       case "asks": {
         const { state, ...question } = result.question;
+        const always_offered = question.always !== undefined;
+        log(`studio: email card ${row.id}: Gmail asks; "always" for these recipients offered: ${always_offered ? "yes" : "no"}`);
         const { note: _note, source: _source, why: _why, reason: _reason, gmail_said: _said, ...rest } = card;
-        return settle(store, row, "service_asks", "Nothing was sent yet: Gmail wants your answer too, on a card of its own.", now(), { next: { ...rest, stage: "service", question }, service_state: state });
+        return settle(store, row, "service_asks", "Nothing was sent yet: Gmail wants your answer too, on a card of its own.", now(), { next: { ...rest, stage: "service", question }, service_state: state, always_offered });
       }
       case "refused":
       case "unauthorized":

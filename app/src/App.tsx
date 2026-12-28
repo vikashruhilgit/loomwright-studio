@@ -123,7 +123,7 @@ export function App({ api, registry = commandRegistry }: AppProps) {
   return (
     <ScreensContext.Provider value={SCREENS}>
       <div className={folded ? "window folded" : "window"}>
-        <Sidebar api={bridge} screens={SCREENS} currentId={current.id} onGo={go} folded={folded} onToggleFold={toggleFold} />
+        <Sidebar screens={SCREENS} currentId={current.id} onGo={go} />
         <main className="main">
           <Titlebar screen={current} talk={bridge.talk === undefined ? undefined : <TalkControl api={bridge} registry={registry} />} />
           <NavStatus />
@@ -141,7 +141,7 @@ export function App({ api, registry = commandRegistry }: AppProps) {
             </>
           )}
         </main>
-        <Dock api={bridge} onGo={go} />
+        <Dock api={bridge} onGo={go} folded={folded} onToggleFold={toggleFold} />
       </div>
       <KeyboardHost registry={registry} onGo={go} />
     </ScreensContext.Provider>

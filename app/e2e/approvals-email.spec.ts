@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url";
 import { expect, test } from "@playwright/test";
 import type { ElectronApplication, Page, TestInfo } from "@playwright/test";
 import type { Approval } from "../src/api/contract";
-import { EMAIL, QUESTION, decidedEmail, emailApproval } from "../src/screens/approvals/email-fixture";
+import { EMAIL, decidedEmail, emailApproval, gmailAsks } from "../src/screens/approvals/email-fixture";
 import { launchApp } from "./electron-harness";
 import { startFixtureKernel } from "./fixture-kernel";
 import type { FixtureKernel } from "./fixture-kernel";
@@ -106,9 +106,15 @@ test("send, changed, Gmail's own question, unknown, and how each ends", async ({
   await show(emailApproval(413, { note: "changed", email: { ...EMAIL, bcc: ["archive@example.org"], html: "<b>x</b>" } }));
   await shoot(page, "changed", testInfo);
 
-  await show(emailApproval(414, { stage: "service", question: QUESTION }));
-  await expect(page.getByTestId("email-question")).toContainText("wants to send an email to");
+  await show(gmailAsks(414));
+  await expect(page.getByTestId("email-question")).toContainText("to use send_message for this recipient?");
   await shoot(page, "gmail-asks", testInfo);
+
+  // D257: the same with Gmail's lasting answer, when it offered it.
+  await show(gmailAsks(417, true));
+  await expect(button(page, "Always allow for this recipient")).toBeVisible();
+  await expect(page.getByTestId("email-always")).toBeInViewport();
+  await shoot(page, "gmail-asks-always", testInfo);
 
   await show(emailApproval(415, { stage: "unknown", unknown_why: "dropped" }));
   await expect(button(page, "Open Sent in Gmail")).toBeVisible();

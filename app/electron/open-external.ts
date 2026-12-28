@@ -56,11 +56,13 @@ export const BOTFATHER_URL = "https://t.me/BotFather";
 
 /**
  * D212: Google's page that makes the owner's own key (`GOOGLE_KEY_URL` in `src/screens/integrations/GmailSetup.tsx`), and the
- * page where the owner removes an app from their Google account. Fixed addresses, matched whole.
+ * page where the owner removes an app from their Google account. D257: the page that lists what they allowed for good
+ * (`GMAIL_ALWAYS_URL` in `src/screens/approvals/EmailCard.tsx`). Fixed addresses, matched whole.
  */
 const GOOGLE_PAGES: ReadonlySet<string> = new Set([
   "https://console.cloud.google.com/auth/overview/personal?apis=ws,wsmcp,tasksmcp&clientType=desktop&isAgent=true",
   "https://myaccount.google.com/connections",
+  "https://studio.workspace.google.com/settings",
 ]);
 
 /** D220: a page of the owner's Gmail (a draft, a sent email, the Sent folder). The one address with a fragment: Gmail names its pages there. */
