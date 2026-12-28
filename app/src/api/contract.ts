@@ -3770,8 +3770,8 @@ export interface HealthDisk {
   readonly holds: readonly string[];
   readonly free_mb: number;
   readonly total_mb: number;
-  /** What is used, by Linux's own count: total less free is more, because Linux keeps a part back. Only on Windows, in Studio's Linux; null when not read. */
-  readonly used_mb?: number | null;
+  /** What is used, by Linux's own count: total less free is more, because Linux keeps a part back. Only from Studio's Linux on Windows; absent when not read, then it is "Not known". */
+  readonly used_mb?: number;
 }
 
 /** The whole computer's figures, given by Windows. A figure it does not know is null. Mirrors `ComputerReading` in `kernel/src/health/types.ts`. */

@@ -273,6 +273,17 @@ describe("readHealth", () => {
     expect(r.memory).toEqual({ total_mb: 24576, use: null, free_mb: 1024, available_mb: 8192, compressed_mb: null, pressure: null, swap_used_mb: 2048, swap_total_mb: 4096 });
   });
 
+  it("a disk on the Mac has the same four fields as ever, from the kernel's read and from Loomwright's, with no df of its own", async () => {
+    const own = await readHealth(ctx(), deps(KERNEL_ANSWERS));
+    expect(own.disks).toEqual([
+      { mount: "/System/Volumes/Data", holds: ["home", "tmp"], free_mb: 100, total_mb: 977 },
+      { mount: "/", holds: ["root"], free_mb: 100, total_mb: 977 },
+    ]);
+    const d = deps({ ...KERNEL_ANSWERS, [`/bin/bash ${LW}/scripts/machine-health.sh --json`]: JSON.stringify(MACHINE) }, [`${LW}/scripts/machine-health.sh`]);
+    expect((await readHealth(ctx(), d)).disks).toEqual([{ mount: "/", holds: ["home", "tmp"], free_mb: 42000, total_mb: 470000 }]);
+    expect(d.calls.some((c) => c.startsWith("/bin/df"))).toBe(false);
+  });
+
   it("the Dock's summary reads no process table", async () => {
     const d = deps(KERNEL_ANSWERS);
     const r = await readHealth(ctx({ withoutProcesses: true }), d);

@@ -66,7 +66,7 @@ One JSON object a line, UTF-8, at most 1 MiB. The kernel opens no port for this.
 - **`asleep_ms`** is how long the computer has slept in all since it started, worked out as the message is sent. `slept_at` and `woke_at` are its last sleep.
 - **`memory_low`** is the system's own word that memory is short, not a level the host chose.
 - **A reading older than 60 seconds is "not known"** (`READING_FRESH_MS`). So right after a sleep the kernel does not use what was sent before it. It waits up to 20 seconds for the new `power` before it records the gap as a sleep or a pause, and judges no run as stuck meanwhile. Only that judging waits: the run-step check and the pass that looks for stuck lanes and runs. All else goes on, such as the cards and answers the owner has decided. A host that never sent `power` is not waited for.
-- **System health** shows the kernel's own Linux as before, and the whole computer beside it in `computer`: null when not known. On the Mac that field is absent, because there the kernel reads the whole computer.
+- **System health** shows the kernel's own Linux as before, and the whole computer beside it in `computer`: null when not known. On the Mac that field is absent, because there the kernel reads the whole computer. In Linux each disk also has `used_mb`, by `df`'s own count and left out when `df` doesn't say. Total less free would be wrong, because Linux keeps a part of a disk back.
 
 ## What it does not cover
 

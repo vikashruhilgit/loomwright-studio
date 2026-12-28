@@ -170,7 +170,8 @@ describe("the figures one by one", () => {
 
   it("the Linux's disk: used is Linux's own count, never total less free; which of several PC disks holds it is not guessed", () => {
     const disk = READING.disks[0];
-    expect(linuxDiskView(disk && { ...disk, used_mb: null }, COMPUTER)).toEqual({ value: "Not known", detail: "Linux didn't say how much it uses. It grows on this PC's own disk, which has 89.8 GB free." });
+    const unread = { mount: "/", holds: ["home"], free_mb: 977_028, total_mb: 1_031_018 };
+    expect(linuxDiskView(unread, COMPUTER)).toEqual({ value: "Not known", detail: "Linux didn't say how much it uses. It grows on this PC's own disk, which has 89.8 GB free." });
     expect(linuxDiskView(disk, { ...COMPUTER, disks: [...COMPUTER.disks, { name: "D:", free_mb: 1, total_mb: 2 }] }).detail).toBe("It grows on this PC's own disk.");
     const home = { mount: "/home", holds: ["home"], free_mb: 1, total_mb: 2 };
     expect(linuxDisk([...READING.disks, home], undefined)).toBe(home);

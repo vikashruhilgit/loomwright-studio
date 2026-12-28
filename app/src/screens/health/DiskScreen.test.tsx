@@ -57,14 +57,14 @@ describe("the disk detail page (D133)", () => {
     vi.stubGlobal("api", { platform: "windows" });
     try {
       const fake = world();
-      let used_mb: number | null = 12_288;
-      fake.route("GET /health", () => ok({ health: { disks: [{ mount: "/", holds: ["home"], free_mb: 977_028, total_mb: 1_031_018, used_mb }] } }));
+      let used: { used_mb?: number } = { used_mb: 12_288 };
+      fake.route("GET /health", () => ok({ health: { disks: [{ mount: "/", holds: ["home"], free_mb: 977_028, total_mb: 1_031_018, ...used }] } }));
       render(<DiskScreen api={fake.bridge} now={() => NOW} />);
       await settle();
       expect(screen.getByTestId(IDS.composition).textContent).toContain("12 GB used by Studio's Linux");
       expect(screen.getByTestId(IDS.composition).textContent).not.toMatch(/free|954|1007/);
       cleanup();
-      used_mb = null;
+      used = {};
       render(<DiskScreen api={fake.bridge} now={() => NOW} />);
       await settle();
       expect(screen.queryByTestId(IDS.composition)).toBeNull();
