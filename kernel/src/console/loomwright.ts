@@ -1999,8 +1999,14 @@ async function cockpitDueWork(ctx: DueWorkContext): Promise<void> {
   // hold, not the step, decides whether anything is woken).
   const now = engine.deps.now();
   const wake = detectSystemWake(engine.store, now);
-  // A computer that hasn't said yet how long it slept: the next tick asks again, so no run is told as stuck for it.
-  if (wakeUnread(engine.store)) return;
+  // A computer that hasn't said yet how long it slept (for 20 seconds at most): the next tick asks again, so no run is told
+  // as stuck for it. Until then only what the owner has already answered goes on; no elapsed time is judged there.
+  if (wakeUnread(engine.store)) {
+    if (held) return;
+    if (engine.deps.lanes !== undefined) laneCardsDue(engine.store, { installOf: (id) => installOfSession(engine.store, id), envOf: engine.deps.lanes.laneCommandEnv, now: engine.deps.now });
+    await settleCockpitApprovals(engine.actions);
+    return;
+  }
   if (wake !== undefined) forceCoordinatorWakePass(engine.store);
   const slept = recentSystemWake(engine.store, now);
   runStepsDue(

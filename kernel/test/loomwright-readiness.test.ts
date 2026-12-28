@@ -13,10 +13,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { engageKillSwitch } from "../src/api/kill-switch.js";
+import { decideApproval } from "../src/approvals/store.js";
 import { LOOMWRIGHT_COCKPIT_ROUTES, LOOMWRIGHT_DUE_WORK, loomwrightPart, registerLoomwrightCockpit } from "../src/console/loomwright.js";
 import type { LoomwrightCockpitDeps } from "../src/console/loomwright.js";
 import { workspacesPartWith } from "../src/console/workspaces.js";
 import type { ContributedRouteRequest, ContributedRouteResponse } from "../src/features/contribution.js";
+import { useHost } from "../src/host/current.js";
 import { getCockpitRun } from "../src/loomwright/actions.js";
 import type { JanitorRunner } from "../src/loomwright/attempt-leftovers.js";
 import type { LoomwrightContract } from "../src/loomwright/contract.js";
@@ -25,6 +27,7 @@ import type { GhRunner, ReadinessCheck, ReadinessDeps, ReadinessResult } from ".
 import { LOOMWRIGHT_SCHEDULES_FILE, refreshReports } from "../src/loomwright/reports.js";
 import type { RefreshAnswer, ReportInstall, ReportRunner, ReportsDeps, ReportWorkspace } from "../src/loomwright/reports.js";
 import { Store } from "../src/store/store.js";
+import { standInHost } from "./host-stand-in.js";
 import { fakeEventSessions } from "./session-fakes.js";
 
 const T0 = new Date("2026-12-03T10:00:00.000Z");
@@ -692,6 +695,36 @@ describe("the loomwright part's due work", () => {
     followUp = 3;
     await refreshBacklog();
     expect(fake.started.map((p) => p.prompt)).toEqual(["/loomwright:backlog --state follow_up", "/loomwright:backlog --state follow_up"]);
+  });
+
+  it("a PC that hasn't said yet how long it slept holds back a signal start, never the command the owner approved", async () => {
+    // Pin: returning before the approvals are settled leaves the approved run waiting; not returning at all starts the signal's run.
+    let clock = T0.getTime();
+    const now = (): Date => new Date(clock);
+    let awaited = false;
+    const pc = standInHost();
+    const before = useHost({ ...pc, power: { ...pc.power, awaited: () => awaited } });
+    try {
+      const fake = register({ now });
+      const ws = saveRow();
+      const ctx = { store, now };
+      const modes = route("PUT", "/loomwright/workspaces/:id/modes");
+      await modes(req({ id: String(ws.id) }, { action: "backlog", mode: "ask" }));
+      await LOOMWRIGHT_DUE_WORK(ctx);
+      const ask = await route("POST", "/loomwright/workspaces/:id/actions/:action/start")(req({ id: String(ws.id), action: "backlog" }, { args: ["--unknown"] }));
+      const { id } = (ask.body as { run: { id: number } }).run;
+      decideApproval(store, { id: getCockpitRun(store, id)?.approval_id as number, decision: "once", by: "owner" }, now());
+      await modes(req({ id: String(ws.id) }, { action: "backlog", mode: "auto" }));
+      await route("POST", "/loomwright/workspaces/:id/refresh")(req({ id: String(ws.id) }, {}));
+      await vi.waitFor(() => expect(store.prepare("SELECT count(*) FROM loomwright_report_results WHERE finished_at IS NOT NULL").pluck().get()).toBe(6));
+      awaited = true;
+      clock += 3_600_000;
+      await LOOMWRIGHT_DUE_WORK(ctx);
+      await vi.waitFor(() => expect(fake.started.map((p) => p.prompt)).toEqual(["/loomwright:backlog --unknown"]));
+      expect(store.prepare("SELECT started_by FROM loomwright_action_runs").pluck().all()).not.toContain("signal");
+    } finally {
+      useHost(before);
+    }
   });
 
   it("while the kill switch is engaged it starts no signal action", async () => {
