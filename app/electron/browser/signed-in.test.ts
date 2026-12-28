@@ -263,6 +263,14 @@ describe("when something under it fails", () => {
     expect(sites.locked()).toBe(true);
     expect(await sites.unlock()).toEqual({ ok: true });
   });
+  it("never says that it signed out when the emptying gave no answer", async () => {
+    const { sites, browser, file } = setUp([cookie()]);
+    browser.clearProfile.mockReturnValueOnce(new Promise(() => undefined));
+    const out = sites.signOutOfEverything();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect([await out, file(), sites.locked()]).toEqual([{ ok: false, why: "failed" }, undefined, true]);
+    expect(await sites.signOutOfEverything()).toEqual({ ok: true });
+  });
   it("writes nothing that it read from a store lost during a lock or an unlock", async () => {
     const { sites, site, file, cookies } = setUp([cookie({ value: "good" })]);
     await sites.unlock();
