@@ -314,37 +314,18 @@
   }
 }
 
-/* Wright's place while no talk is on: gone when the sidebar is folded or has no room to spare. */
-.wright-home {
-  display: grid;
-  flex: none;
-  justify-items: start;
-  gap: 2px;
-  margin-top: auto;
-  padding: var(--space-2);
-  border: 0;
-  border-radius: var(--radius-md);
-  background: none;
-  color: var(--ink-secondary);
-  font: inherit;
-  font-size: var(--type-caption-size);
-  line-height: var(--type-caption-line);
-  text-align: left;
+/* Wright in the bottom bar: the bar's own grey at rest, lit during a talk. */
+.dock-wright[data-lit],
+.dock-wright[data-lit]:hover {
+  background: var(--accent-soft);
+  color: var(--accent);
 }
-.wright-home:hover {
-  background: var(--surface-sunken);
+.wright-mark {
+  display: block;
+  width: 20px;
+  height: 20px;
 }
-.wright-home b {
-  color: var(--ink);
-}
-.wright-home + .sidebar-fold {
-  margin-top: 0;
-}
-.window.folded .wright-home {
-  display: none;
-}
-@media (max-height: 759px) {
-  .wright-home {
-    display: none;
-  }
+.wright-mark-solid {
+  fill: currentColor;
+  stroke: none;
 }

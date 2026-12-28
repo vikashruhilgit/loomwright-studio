@@ -53,6 +53,8 @@ export function createBrowserLink({ kernel, browser, retryMs = RETRY_MS }: { rea
   const doAsk = async (ask: NonNullable<BrowserAskResponse["ask"]>): Promise<void> => {
     let result: unknown;
     try {
+      // A kernel that doesn't say which sites opens none.
+      browser.onlySites(ask.sites === undefined ? [] : ask.sites);
       result = await act(ask.action);
     } catch {
       // The error is dropped: it can quote the page.

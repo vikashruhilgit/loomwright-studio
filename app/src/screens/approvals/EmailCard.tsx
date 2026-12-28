@@ -2,13 +2,13 @@
 // email exactly as it would go out, and what became of it. Drawn on the Approvals screen and in the thread alike, so the
 // owner never answers one without having the full text in front of them.
 //
-// The kernel files these cards and gives their two answers (`choices`); it sends the email itself, and only while the draft
+// The kernel files these cards and gives their answers (`choices`, and `gmail_always`); it sends the email itself, and only while the draft
 // in Gmail is still what the card shows. Every word of the email, and of Gmail's own question, is untrusted: React text
 // children through `printable`, never markup, and no link inside it can be clicked.
 import type { ReactNode } from "react";
 import type { Approval, EmailFailureReason, StudioBridge } from "../../api/contract";
 import { openExternalUrl } from "../integrations/actions";
-import { CheckGlyph, ExternalGlyph, WarnGlyph } from "../integrations/parts";
+import { CheckGlyph, ExternalGlyph, ExternalLink, WarnGlyph } from "../integrations/parts";
 import { Button } from "../../components/Button/Button";
 import { FailureInfo } from "../../components/Failure/Failure";
 import { type FailureReport, safeWords } from "../../components/Failure/failure-model";
@@ -24,11 +24,16 @@ function emphasised(message: string) {
 /** The kernel's `EMAIL_SEND_CARD_SOURCE` (`kernel/src/approvals/store.ts`). */
 export const EMAIL_SEND_CARD_SOURCE = "email-send";
 
+/** Where the owner takes back what they allowed at Google for good (D257). */
+export const GMAIL_ALWAYS_URL = "https://studio.workspace.google.com/settings";
+
 export const GMAIL_SENT_URL = "https://mail.google.com/mail/#sent";
 
 export interface EmailApproval {
   readonly stage: "send" | "service" | "unknown";
   readonly note: "changed" | "not_reached" | "asked_again" | undefined;
+  /** The Gmail account it is sent from, as Studio connected it. */
+  readonly mailbox: string;
   readonly from: string;
   readonly to: readonly string[];
   readonly cc: readonly string[];
@@ -99,6 +104,7 @@ export function emailApprovalOf(a: Pick<Approval, "payload">): EmailApproval | u
   return {
     stage: stage === "service" || stage === "unknown" ? stage : "send",
     note: note === "changed" || note === "not_reached" || note === "asked_again" ? note : undefined,
+    mailbox: text(payload.mailbox),
     from: text(email.from),
     to: texts(email.to),
     cc: texts(email.cc),
@@ -174,17 +180,20 @@ export function OpenInGmail({ api, url, children }: { readonly api: StudioBridge
 }
 
 export interface EmailCardProps {
-  readonly approval: Pick<Approval, "status" | "email_send" | "email_needs" | "requested_at">;
+  readonly api: StudioBridge;
+  readonly approval: Pick<Approval, "status" | "email_send" | "email_needs" | "requested_at" | "gmail_always">;
   readonly email: EmailApproval;
 }
 
 /** What is asked or what happened, then the email itself. */
-export function EmailCard({ approval, email }: EmailCardProps) {
+export function EmailCard({ api, approval, email }: EmailCardProps) {
   const pending = approval.status === "pending";
   const ended = approval.email_send;
   const needs = pending && approval.email_needs !== undefined && Object.hasOwn(NEEDS, approval.email_needs) ? NEEDS[approval.email_needs] : undefined;
   // Said by the band above it as long as it holds, and over once Google allowed it.
   const wasPermission = text(email.reason?.case).startsWith("permission_");
+  const always = pending && needs === undefined ? approval.gmail_always?.label : undefined;
+  const several = new Set([...email.to, ...email.cc, ...email.bcc].map((p) => (/<([^<>]+)>\s*$/.exec(p)?.[1] ?? p).trim().toLowerCase())).size > 1;
   const people = (list: readonly string[]) => (list.length === 0 ? "Nobody" : list.map((p, i) => <span key={`${i}:${p}`}>{printable(p)}</span>));
   return (
     <div className="approvals-email" data-testid="email-card" data-stage={email.stage} data-outcome={ended?.outcome}>
@@ -202,7 +211,7 @@ export function EmailCard({ approval, email }: EmailCardProps) {
         </Band>
       ) : email.stage === "service" ? (
         <Band tone="attention" title="Nothing was sent yet.">
-          You said yes in Studio, and Gmail wants your answer as well. It asks this itself for each email to other people. Studio passes your answer on, for this one email.
+          You said yes in Studio, and Gmail wants your answer as well. Studio passes your answer on.
         </Band>
       ) : (
         <>
@@ -213,6 +222,16 @@ export function EmailCard({ approval, email }: EmailCardProps) {
           )}
           <p className="approvals-email-lead">If you allow it, Studio sends exactly this from your Gmail, once.</p>
         </>
+      )}
+      {/* Above Gmail's long question, so it is read before its button is pressed. */}
+      {always === undefined ? null : (
+        <p data-testid="email-always">
+          With <b>{printable(always)}</b>, Gmail stops asking about {several ? "these addresses" : "this address"} for 90 days. Studio still asks you before every email. You can undo it in{" "}
+          <ExternalLink api={api} url={GMAIL_ALWAYS_URL}>
+            Google&apos;s Workspace Studio settings
+          </ExternalLink>
+          {email.mailbox === "" ? null : `, signed in as ${printable(email.mailbox)}.`}
+        </p>
       )}
       {pending && email.question !== undefined ? (
         <blockquote className="approvals-email-question" data-testid="email-question">
@@ -239,7 +258,7 @@ export function EmailCard({ approval, email }: EmailCardProps) {
         </div>
       </section>
       {email.formatted ? <p className="approvals-note">This email also has formatting, such as links or bold text, that isn&apos;t shown here. Open it in Gmail to see it.</p> : null}
-      {pending ? <p className="approvals-note">Only you can answer this. There is no “Always” for sending email.</p> : null}
+      {pending ? <p className="approvals-note">Only you can answer this. {always === undefined ? "There is no “Always” for sending email." : "Studio has no “Always” of its own for sending email."}</p> : null}
     </div>
   );
 }

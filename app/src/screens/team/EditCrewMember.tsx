@@ -4,7 +4,8 @@
 // - The kernel holds the rules (`kernel/src/agents/edit.ts`): it names what a save gives the member and refuses it until
 //   the owner confirms exactly that; it refuses a save when anything changed since the form opened. This form only shows
 //   both, and keeps what was typed.
-// - Wright's form has its model, effort and limits, and says why the rest is fixed.
+// - Studio's browser (D230) is turned on here and nowhere else, for Wright too.
+// - Wright's form has its model, effort, limits and browser, and says why the rest is fixed.
 // - A `role.md` the owner edited by hand is theirs: its wording is not offered here.
 //
 // Every kernel string is a React text child (invariant 3).
@@ -19,8 +20,10 @@ import { Loading, SkeletonLines } from "../../components/Loader/Loader";
 import { useDraft } from "../../shell/navigation";
 import { type SaveOutcome, fetchAgentEdit, saveAgentEdit } from "./actions";
 import { LimitFields, ModelFields, ShapeDialog, ToolsDialog, hueWord } from "./charter-fields";
-import { EDIT_LABELS, type EditChange, type EditKey, type Elsewhere, MANAGER_NEEDS, changesBetween, changesBody, fieldKey, formOf, limitProblem, rebase, startOf, undo, valueText, whenText, withFittingEffort } from "./edit";
-import { AVATAR_HUES, type CharterForm, isWright, linesOf, toolsOf } from "./model";
+import { BrowserFields } from "./BrowserFields";
+import { browserProblem } from "./browser";
+import { EDIT_LABELS, type EditChange, type EditForm, type EditKey, type Elsewhere, MANAGER_NEEDS, changesBetween, changesBody, fieldKey, formOf, limitProblem, rebase, startOf, undo, whenText, withFittingEffort } from "./edit";
+import { AVATAR_HUES, isWright, linesOf, toolsOf } from "./model";
 import { TextArea, WorkspacePicker, effortOptions, useDetectedModels, useSavedWorkspaces } from "./pickers";
 import { FailureLine } from "../../components/Failure/Failure";
 import type { Failure } from "../../components/Failure/failure-model";
@@ -36,15 +39,15 @@ export interface EditCrewMemberProps {
 /** What the owner is editing: the values it opened with, and the form over them. */
 interface EditDraft {
   readonly opened: AgentEditResponse;
-  readonly was: CharterForm;
-  readonly now: CharterForm;
+  readonly was: EditForm;
+  readonly now: EditForm;
   /** Fields changed elsewhere as well as here, with what each says there. */
   readonly elsewhere: Elsewhere;
 }
 
 type Ask = Extract<SaveOutcome, { kind: "confirm" }>;
 
-const GAIN_LABELS: Readonly<Record<string, string>> = { tools: EDIT_LABELS.allowedTools, bash: EDIT_LABELS.allowedBashPrefixes, never: EDIT_LABELS.never, permission_mode: EDIT_LABELS.permissionMode, workspaces: EDIT_LABELS.workspaces };
+const GAIN_LABELS: Readonly<Record<string, string>> = { tools: EDIT_LABELS.allowedTools, bash: EDIT_LABELS.allowedBashPrefixes, never: EDIT_LABELS.never, permission_mode: EDIT_LABELS.permissionMode, workspaces: EDIT_LABELS.workspaces, browser: EDIT_LABELS.browserAccess };
 
 const plural = (n: number, word: string): string => `${n} ${word}${n === 1 ? "" : "s"}`;
 
@@ -220,7 +223,7 @@ export function EditCrewMember({ api, agent, onCancel: leave, onSaved }: EditCre
     event.preventDefault();
     onCancel();
   };
-  const patch = (next: Partial<CharterForm>): void => {
+  const patch = (next: Partial<EditForm>): void => {
     setRefusal(undefined);
     if (!busy) setDone(undefined);
     setDraft((d) => (d === null ? d : { ...d, now: { ...d.now, ...next } }));
@@ -229,12 +232,13 @@ export function EditCrewMember({ api, agent, onCancel: leave, onSaved }: EditCre
   // What is shown, listed and sent: a level the picked model doesn't take reads as cleared. The picked one is kept, so
   // it is back with a model that takes it.
   const fitted = draft === null || models === undefined ? draft?.now : withFittingEffort(draft.was, draft.now, (model, effort) => effortOptions(models, model).some((o) => o.value === effort));
-  const changes = draft === null || fitted === undefined ? [] : changesBetween(draft.was, fitted);
+  const changes = draft === null || fitted === undefined ? [] : changesBetween(draft.was, fitted, models);
   const name = draft === null || lead ? agent.display_name : draft.was.displayName;
   const running = agent.sessions_running;
   const more = changes.some((c) => c.more);
   const badLimit = draft !== null && [draft.now.tokensPerDay, draft.now.sessionsAtOnce, draft.now.delegationDepth].some((t) => limitProblem(t) !== undefined);
-  const canSave = changes.length > 0 && !badLimit && stale === undefined;
+  const browserHeld = draft === null ? undefined : browserProblem(draft.now);
+  const canSave = changes.length > 0 && !badLimit && browserHeld === undefined && stale === undefined;
 
   const save = async (confirm?: string): Promise<void> => {
     if (draft === null || fitted === undefined || busy || !canSave) return;
@@ -307,7 +311,7 @@ export function EditCrewMember({ api, agent, onCancel: leave, onSaved }: EditCre
       patch({ [key]: event.target.value });
   /** A changed value's field says what it was. */
   const hints = Object.fromEntries(
-    changes.filter((c) => c.from !== undefined).map((c) => [c.key, <span className="crew-was">Was {valueText(c.key, was[c.key as Exclude<EditKey, "never">])}</span>]),
+    changes.filter((c) => c.from !== undefined).map((c) => [c.key, <span className="crew-was">Was {c.from}</span>]),
   );
   const manages = opened.manages;
   const projects = manages.map((m) => m.repo ?? m.path).join(", ");
@@ -332,7 +336,7 @@ export function EditCrewMember({ api, agent, onCancel: leave, onSaved }: EditCre
         <div className="team-new">
           {heading}
           {lead ? (
-            <p className="team-new-note">Wright's model, effort and limits change here.</p>
+            <p className="team-new-note">Wright's model, effort, limits and browser change here.</p>
           ) : (
             <p className="team-new-note">
               Id <code className="team-code">{agent.id}</code> never changes: it names this member's files and history.
@@ -419,6 +423,8 @@ export function EditCrewMember({ api, agent, onCancel: leave, onSaved }: EditCre
 
             <LimitFields form={now} set={patch} hints={hints} errors={errors} problem={limitProblem} />
 
+            <BrowserFields form={now} was={was} set={patch} name={name} model={now.model} models={models ?? []} errors={errors} />
+
             {lead ? (
               <fieldset className="team-new-group" data-testid="team-edit-fixed">
                 <legend className="team-new-legend">Fixed for Wright</legend>
@@ -493,6 +499,10 @@ export function EditCrewMember({ api, agent, onCancel: leave, onSaved }: EditCre
               {done}
               {changes.length === 0 ? null : " What you changed since is not saved yet."}
             </p>
+          ) : browserHeld !== undefined ? (
+            <p className="crew-err" role="alert" data-testid="team-browser-problem">
+              {browserHeld}
+            </p>
           ) : more ? (
             <p className="crew-side-note">You confirm what it gains before it saves.</p>
           ) : null}
@@ -542,13 +552,13 @@ export function EditCrewMember({ api, agent, onCancel: leave, onSaved }: EditCre
           kind="decision"
           wide
           title={`Give ${name} more than it has today?`}
-          description={`From its next session, ${name} can do all of this. Anything Studio always asks you about, it still asks.`}
+          description={`From its next ${ask.gains.every((g) => g.field === "browser") ? "browser task" : "session"}, ${name} can do all of this. Anything Studio always asks you about, it still asks.`}
           action={{ label: "Give and save", onAction: () => void save(ask.confirm) }}
           onCancel={() => setAsk(undefined)}
         >
           <ul className="crew-gain" data-testid="team-gains">
             {ask.gains.map((g) => (
-              <li key={g.field}>
+              <li key={g.text}>
                 {g.text}
                 <span>{GAIN_LABELS[g.field] ?? g.field}</span>
               </li>

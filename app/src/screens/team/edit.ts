@@ -1,12 +1,15 @@
 // The Edit form's view model (D198): the opened values as form text, what changed since, and the save's body. Plain
 // TypeScript: no React, no DOM. What a change gives a member is decided by the kernel (`POST /agents/:id/edit` answers
 // `confirm_required` with it); `more` here only marks the row and the button before that.
-import type { AgentEditValues } from "../../api/contract";
+import type { AgentEditValues, DetectedModel } from "../../api/contract";
 import { countText } from "../../components/format";
 import { type CharterForm, limitOf, linesOf, toolsOf } from "./model";
+import { BROWSER_ACCESS, BROWSER_LIMITS, type BrowserForm, browserBody, browserFormOf, browserLimitProblem, chosenModel, namedModel } from "./browser";
 import { EFFORT_LEVELS } from "./pickers";
 
-export type EditKey = Exclude<keyof CharterForm, "id">;
+/** The New crew member form's fields, and the browser (D230), which only an edit can turn on. */
+export interface EditForm extends CharterForm, BrowserForm {}
+export type EditKey = Exclude<keyof EditForm, "id">;
 
 /** Every field of the form in the order it shows them, in words. */
 export const EDIT_LABELS: Readonly<Record<EditKey, string>> = {
@@ -25,6 +28,13 @@ export const EDIT_LABELS: Readonly<Record<EditKey, string>> = {
   tokensPerDay: "Tokens per day",
   sessionsAtOnce: "Sessions at once",
   delegationDepth: "Delegation depth",
+  browserAccess: "Browser",
+  browserSites: "Sites",
+  browserModel: "Model for web pages",
+  browserPages: "Pages for one task",
+  browserTokens: "Tokens for one task",
+  browserPause: "Seconds between pages",
+  browserMinutes: "Minutes for one task",
   workspaces: "Workspaces",
 };
 const KEYS = Object.keys(EDIT_LABELS) as EditKey[];
@@ -47,6 +57,10 @@ const WIRE_FIELDS: readonly (readonly [prefix: string, key: EditKey])[] = [
   ["limits.sessions_at_once", "sessionsAtOnce"],
   ["limits.delegation_depth", "delegationDepth"],
   ["workspaces", "workspaces"],
+  ["browser.sites", "browserSites"],
+  ["browser.model", "browserModel"],
+  ...BROWSER_LIMITS.map((l) => [`browser.limits.${l.wire}`, l.key] as const),
+  ["browser", "browserAccess"],
 ];
 
 /** The form's field for a refusal's; undefined when it names none of them. */
@@ -57,7 +71,7 @@ export function fieldKey(field: string | undefined): EditKey | undefined {
 const limitText = (n: number | null): string => (n === null ? "" : String(n));
 
 /** The opened values as the form holds them. */
-export function formOf(id: string, v: AgentEditValues): CharterForm {
+export function formOf(id: string, v: AgentEditValues): EditForm {
   return {
     id,
     displayName: v.display_name ?? "",
@@ -76,26 +90,28 @@ export function formOf(id: string, v: AgentEditValues): CharterForm {
     sessionsAtOnce: limitText(v.limits.sessions_at_once),
     delegationDepth: limitText(v.limits.delegation_depth),
     workspaces: (v.workspaces ?? []).join("\n"),
+    ...browserFormOf(v.browser),
   };
 }
 
 /** The form to start from: as opened, but a saved effort word no session can use (D197) starts cleared, listed as a change. */
-export function startOf(opened: CharterForm): CharterForm {
+export function startOf(opened: EditForm): EditForm {
   return opened.effort === "" || EFFORT_LEVELS.includes(opened.effort) ? opened : { ...opened, effort: "" };
 }
 
 /** A field held as a list whose order means nothing. */
-function setOf(form: CharterForm, key: EditKey): readonly string[] | undefined {
+function setOf(form: EditForm, key: EditKey): readonly string[] | undefined {
   if (key === "allowedTools") return toolsOf(form.allowedTools);
   if (key === "allowedBashPrefixes") return linesOf(form.allowedBashPrefixes);
   if (key === "never") return form.never;
   if (key === "workspaces") return linesOf(form.workspaces);
+  if (key === "browserSites") return linesOf(form.browserSites);
   return undefined;
 }
 
 const PROSE: readonly EditKey[] = ["persona", "duties", "boundaries"];
 
-function textOf(form: CharterForm, key: Exclude<EditKey, "never">): string {
+function textOf(form: EditForm, key: Exclude<EditKey, "never">): string {
   return PROSE.includes(key) ? linesOf(form[key]).join("\n") : form[key].trim();
 }
 
@@ -127,27 +143,42 @@ export function valueText(key: EditKey, value: string): string {
   return value === "" ? "none" : value;
 }
 
-/** What differs between the opened form and the form now, in the form's order. */
-export function changesBetween(was: CharterForm, now: CharterForm): EditChange[] {
+const BROWSER_KEYS = KEYS.filter((k) => k.startsWith("browser"));
+
+/** What of the browser part is on the form: with the browser off nothing below it, and the sites only when they are the rule. */
+const hidden = (key: EditKey, now: EditForm): boolean => (now.browserAccess === "off" ? BROWSER_KEYS.includes(key) && key !== "browserAccess" : key === "browserSites" && now.browserAccess !== "sites");
+
+/** One of the browser's values in words; undefined for any other field. */
+function browserText(key: EditKey, value: string, form: EditForm, models: readonly DetectedModel[]): string | undefined {
+  if (key === "browserAccess") return BROWSER_ACCESS.find((a) => a.value === value)?.label;
+  if (key === "browserModel") return value === "" ? "not set" : value === "same" ? `Same as ${form.displayName.trim() || "Wright"}` : value === "ask" ? "Ask me each time" : namedModel(models, chosenModel(value) ?? "").name || "none picked";
+  const limit = BROWSER_LIMITS.find((l) => l.key === key);
+  if (limit === undefined) return undefined;
+  return value === "" ? "not set" : browserLimitProblem(value, limit.max) === undefined ? countText(Number(value)) : "needs a number";
+}
+
+/** What differs between the opened form and the form now, in the form's order. `models` names the model for web pages as the form does. */
+export function changesBetween(was: EditForm, now: EditForm, models: readonly DetectedModel[] = []): EditChange[] {
   return KEYS.flatMap((key): EditChange[] => {
+    if (hidden(key, now)) return [];
     const label = EDIT_LABELS[key];
     const [oldSet, newSet] = [setOf(was, key), setOf(now, key)];
     if (oldSet !== undefined && newSet !== undefined) {
       const added = minus(newSet, oldSet);
       const removed = minus(oldSet, newSet);
-      return added.length + removed.length === 0 ? [] : [{ key, label, added, removed, more: key === "never" ? removed.length > 0 : added.length > 0 }];
+      return added.length + removed.length === 0 ? [] : [{ key, label, added, removed, more: key === "never" ? removed.length > 0 : added.length > 0 && (key !== "browserSites" || was.browserAccess === "sites") }];
     }
     const k = key as Exclude<EditKey, "never">;
     const [from, to] = [textOf(was, k), textOf(now, k)];
     if (from === to) return [];
     if (PROSE.includes(key)) return [{ key, label, more: false }];
-    const more = key === "permissionMode" && MODES_NARROW_TO_WIDE.indexOf(to) > MODES_NARROW_TO_WIDE.indexOf(from);
-    return [{ key, label, from: valueText(key, from), to: valueText(key, to), more }];
+    const more = key === "browserAccess" ? to !== "off" && from !== "public" : key === "permissionMode" && MODES_NARROW_TO_WIDE.indexOf(to) > MODES_NARROW_TO_WIDE.indexOf(from);
+    return [{ key, label, from: browserText(key, from, was, models) ?? valueText(key, from), to: browserText(key, to, now, models) ?? valueText(key, to), more }];
   });
 }
 
 /** `now` with one field as it was opened. */
-export function undo(was: CharterForm, now: CharterForm, key: EditKey): CharterForm {
+export function undo(was: EditForm, now: EditForm, key: EditKey): EditForm {
   return { ...now, [key]: was[key] };
 }
 
@@ -159,10 +190,10 @@ export type Elsewhere = Readonly<Partial<Record<EditKey, string>>>;
  * what they added and what they took off, over the new list. Any other field both changed keeps the
  * owner's. A value's row shows the one it replaces; wording's row shows no text, so `elsewhere` holds what it replaces.
  */
-export function rebase(was: CharterForm, now: CharterForm, fresh: CharterForm): { readonly form: CharterForm; readonly elsewhere: Elsewhere } {
+export function rebase(was: EditForm, now: EditForm, fresh: EditForm): { readonly form: EditForm; readonly elsewhere: Elsewhere } {
   const start = startOf(fresh);
   const elsewhere: Partial<Record<EditKey, string>> = {};
-  const form = changesBetween(was, now).reduce((f, c): CharterForm => {
+  const form = changesBetween(was, now).reduce((f, c): EditForm => {
     const theirs = setOf(fresh, c.key);
     if (theirs !== undefined) {
       const { added = [], removed = [] } = c;
@@ -178,13 +209,13 @@ export function rebase(was: CharterForm, now: CharterForm, fresh: CharterForm): 
 }
 
 /** `now` as it would be saved: without a picked level the picked model doesn't take. A pair as it was opened stays. */
-export function withFittingEffort(was: CharterForm, now: CharterForm, takes: (model: string, effort: string) => boolean): CharterForm {
+export function withFittingEffort(was: EditForm, now: EditForm, takes: (model: string, effort: string) => boolean): EditForm {
   if (now.effort === "" || (now.model === was.model && now.effort === was.effort) || takes(now.model, now.effort)) return now;
   return { ...now, effort: "" };
 }
 
 /** The save's `changes`: only the fields that differ, as the kernel names them. */
-export function changesBody(was: CharterForm, now: CharterForm): Record<string, unknown> {
+export function changesBody(was: EditForm, now: EditForm): Record<string, unknown> {
   const keys = new Set(changesBetween(was, now).map((c) => c.key));
   const body: Record<string, unknown> = {};
   if (keys.has("displayName")) body.display_name = now.displayName.trim();
@@ -203,6 +234,7 @@ export function changesBody(was: CharterForm, now: CharterForm): Record<string, 
   if (keys.has("delegationDepth")) limits.delegation_depth = limitOf(now.delegationDepth) ?? null;
   if (Object.keys(limits).length > 0) body.limits = limits;
   if (keys.has("workspaces")) body.workspaces = linesOf(now.workspaces);
+  if (BROWSER_KEYS.some((k) => keys.has(k))) body.browser = browserBody(was, now);
   return body;
 }
 
@@ -217,6 +249,8 @@ const SHOWN_AT_ONCE: readonly EditKey[] = ["displayName", "shape", "hue"];
 /** When saved changes take effect, in one or two sentences (the same words before and after Save). */
 export function whenText(name: string, changes: readonly EditChange[], running: number): string {
   if (changes.every((c) => SHOWN_AT_ONCE.includes(c.key))) return "Shown everywhere as soon as you save.";
+  // The browser's settings are read when a browser task starts, also by a session that already runs (D255).
+  if (changes.every((c) => BROWSER_KEYS.includes(c.key))) return `Used from ${name}'s next browser task.`;
   const when = running === 0 ? `Used from ${name}'s next session.` : `${name}'s running ${running === 1 ? "session keeps what it" : "sessions keep what they"} started with. The next one uses these.`;
   return changes.some((c) => c.key === "model" || c.key === "effort") ? `${when} A playbook's run keeps the playbook's own model.` : when;
 }

@@ -6,6 +6,8 @@
 // one frame a second, so on Linux CI the app's window shows (`hidesAppWindow`).
 // `scripts/hidden-windows.test.ts` fails any spec that calls
 // `electron.launch` or `new BrowserWindow` itself.
+import { spawn } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -23,6 +25,29 @@ export const APP_DIR = resolve(fileURLToPath(new URL("..", import.meta.url)));
  * hard, asks the person at the Mac whether to reopen them. With this it neither keeps nor asks, for this launch only.
  */
 const NO_REOPEN: readonly string[] = process.platform === "darwin" ? ["-ApplePersistenceIgnoreState", "YES"] : [];
+
+let watcher: ChildProcess | undefined;
+
+/**
+ * Ends `app` when this process is gone, however that came: killed, crashed or timed out. Otherwise its window would stay on
+ * the person's computer. A small process beside this one does it (`end-with-runner.mjs`), one for all of its launches,
+ * because an app that is stuck can't end itself.
+ */
+function endWithRunner(app: ElectronApplication): ElectronApplication {
+  if (watcher === undefined) {
+    // A group of its own, so that whatever ends the runner's group leaves it alive to do its work.
+    watcher = spawn(process.execPath, [join(APP_DIR, "e2e", "end-with-runner.mjs")], { detached: true, stdio: ["pipe", "ignore", "ignore"], windowsHide: true });
+    watcher.unref();
+    (watcher.stdin as unknown as { unref(): void }).unref();
+    watcher.on("error", () => undefined);
+    watcher.stdin?.on("error", () => undefined);
+  }
+  const { stdin } = watcher;
+  const started = app.process();
+  stdin?.write(`+${started.pid}\n`);
+  started.once("exit", () => stdin?.write(`-${started.pid}\n`));
+  return app;
+}
 
 /** This process's environment without its unset keys, the shape `electron.launch({ env })` takes. */
 export function processEnv(): Record<string, string> {
@@ -43,7 +68,7 @@ export async function launchApp(env: Readonly<Record<string, string>>, profile?:
   const hidden: Record<string, string> = hidesAppWindow(process.env, process.platform) ? { [HIDDEN_WINDOW_ENV]: "1" } : {};
   // On Windows a second Studio on one profile hands over to the first and ends, so each launch there has its own.
   if (process.platform === "win32") profile ??= mkdtempSync(join(tmpdir(), "studio-e2e-profile-"));
-  return electron.launch({ args: [...(profile === undefined ? [] : [`--user-data-dir=${profile}`]), ...switches, APP_DIR, ...args, ...NO_REOPEN], cwd: APP_DIR, env: { ...env, ...hidden } });
+  return endWithRunner(await electron.launch({ args: [...(profile === undefined ? [] : [`--user-data-dir=${profile}`]), ...switches, APP_DIR, ...args, ...NO_REOPEN], cwd: APP_DIR, env: { ...env, ...hidden } }));
 }
 
 export type GalleryTarget = { readonly url: string } | { readonly file: string };
@@ -83,7 +108,7 @@ export async function launchGallery(
   const env = { ...processEnv(), E2E_GALLERY: JSON.stringify({ ...target, ...size }) };
   let app: ElectronApplication | undefined;
   try {
-    app = await electron.launch({ args: [main, ...NO_REOPEN], cwd: APP_DIR, env });
+    app = endWithRunner(await electron.launch({ args: [main, ...NO_REOPEN], cwd: APP_DIR, env }));
     const page = await app.firstWindow();
     const launched = app;
     return {
