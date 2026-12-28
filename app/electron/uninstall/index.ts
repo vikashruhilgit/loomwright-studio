@@ -126,7 +126,7 @@ export async function runUninstall(): Promise<void> {
   app.on("window-all-closed", () => undefined);
   await app.whenReady();
   // The boxes belong to this window, which nobody sees. Without one, Windows puts the second box behind other programs.
-  const front = new BrowserWindow({ width: 1, height: 1, center: true, frame: false, opacity: 0, alwaysOnTop: true, skipTaskbar: true, title: "Loomwright Studio" });
+  const front = new BrowserWindow({ width: 1, height: 1, center: true, frame: false, closable: false, opacity: 0, alwaysOnTop: true, skipTaskbar: true, title: "Loomwright Studio" });
   const status = await uninstall({
     hasLinux,
     work: askLinux,

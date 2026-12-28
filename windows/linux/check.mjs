@@ -77,14 +77,18 @@ async function unsavedWork() {
     g clone -q in/pushed in/outer; git -C in/outer remote set-url origin https://example.invalid/outer.git
     g -C in/outer -c protocol.file.allow=always submodule --quiet add "$HOME/in/pushed" sub; git -C in/outer/sub remote set-url origin https://example.invalid/pushed.git
     g -C in/outer/sub commit -q --allow-empty -m d; git -C in/outer add -A; g -C in/outer commit -qm d; git -C in/outer update-ref refs/remotes/origin/main HEAD
+    g clone -q in/pushed in/away; git -C in/away remote set-url origin https://example.invalid/away.git
+    g -C in/away -c protocol.file.allow=always submodule --quiet add "$HOME/in/pushed" gone; git -C in/away/gone remote set-url origin https://example.invalid/pushed.git
+    g -C in/away/gone commit -q --allow-empty -m f; git -C in/away reset -q --hard; rm -rf in/away/gone
+    git init -q in/looks-bare; mkdir in/looks-bare/objects in/looks-bare/refs; echo a > in/looks-bare/HEAD
     g clone -q in/pushed in/quiet; git -C in/quiet remote set-url origin https://example.invalid/quiet.git
     git -C in/quiet update-index --skip-worktree a; echo quiet > in/quiet/a
     g -C in/quiet checkout -q --detach; g -C in/quiet commit -q --allow-empty -m e; git -C in/quiet tag kept; git -C in/quiet checkout -q main`;
   await closed("studio", ["bash", "-c", make]);
   const { projects, unsaved } = JSON.parse(await closed("studio", ["/opt/studio/unsaved"]));
-  expect("the projects are counted", projects, 7);
+  expect("the projects are counted", projects, 9);
   const seen = unsaved.map(({ path, unknown, changed, commits, stash, tags, hidden }) => `${path}: ${unknown ? "not known" : [changed && "changed", commits, stash && "stash", tags && "tags", hidden && "hidden"].filter(Boolean).join()}`).sort();
-  expect("work that is nowhere else is named", seen.join("; "), "in/ahead: 1,stash; in/copy: 1; in/near: 1; in/new: changed; in/outer/sub: 1; in/pushed/broken: not known; in/quiet: tags,hidden");
+  expect("work that is nowhere else is named", seen.join("; "), "in/ahead: 1,stash; in/away/.git/modules/gone: 1; in/copy: 1; in/looks-bare: changed; in/near: 1; in/new: changed; in/outer/sub: 1; in/pushed/broken: not known; in/quiet: tags,hidden");
   await closed("studio", ["rm", "-rf", "/home/studio/in"]);
   expect("a home without projects", await closed("studio-work", ["/opt/studio/unsaved"]), '{"projects": 0, "unsaved": []}');
 }

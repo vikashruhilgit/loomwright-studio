@@ -18,7 +18,11 @@ ENV = {"PATH": os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"), "HOME": H
 
 def git(folder, *args, fine=(0,), trim=True):
     # A damaged project is not known. Without the ceiling git would answer for the project around it.
-    done = subprocess.run([*GIT, "-C", folder, *args], env={**ENV, "GIT_CEILING_DIRECTORIES": os.path.dirname(folder)}, stdin=subprocess.DEVNULL, capture_output=True, timeout=20)
+    env = {**ENV, "GIT_CEILING_DIRECTORIES": os.path.dirname(folder)}
+    if not os.path.lexists(os.path.join(folder, ".git")):
+        # A git folder by itself. A submodule's still names the folder it was checked out in, which may be gone.
+        env.update(GIT_DIR=folder, GIT_WORK_TREE=folder)
+    done = subprocess.run([*GIT, "-C", folder, *args], env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=20)
     if done.returncode not in fine:
         raise ValueError
     said = os.fsdecode(done.stdout) if done.returncode == 0 else ""
@@ -29,16 +33,31 @@ def fail(err):
     raise err
 
 
+def is_git_folder(names, files):
+    return "HEAD" in files and {"objects", "refs"} <= set(names)
+
+
 def found():
     """Every folder with a project, and whether it has its own git folder, only a pointer to one, or no files."""
     for folder, names, files in os.walk(HOME, onerror=fail):
-        if {"HEAD"} <= set(files) and {"objects", "refs"} <= set(names):
-            names.clear()
-            yield folder, "bare"
-            continue
         if ".git" in names or ".git" in files:
             yield folder, "own" if ".git" in names else "pointer"
+        elif is_git_folder(names, files):
+            names.clear()
+            yield folder, "bare"
         names[:] = [name for name in names if name not in (".git", "node_modules")]
+
+
+def put_away(folder, used):
+    """The git folders of submodules that no folder here points to any more. Their commits are still in them."""
+    top = os.path.join(folder, "modules")
+    if not os.path.lexists(top):
+        return
+    for inner, names, files in os.walk(top, onerror=fail):
+        if is_git_folder(names, files):
+            names[:] = [name for name in names if name == "modules"]
+            if os.path.realpath(inner) not in used:
+                yield inner
 
 
 def elsewhere(folder):
@@ -62,6 +81,10 @@ def hidden(folder):
     return any(os.path.lexists(os.path.join(folder, name)) for name in marked)
 
 
+def git_folder(folder, which):
+    return os.path.realpath(git(folder, "rev-parse", "--path-format=absolute", which))
+
+
 def look(folder, kind, counted):
     changed = unwatched = False
     if kind != "bare":
@@ -72,7 +95,7 @@ def look(folder, kind, counted):
         unwatched = hidden(folder)
     head = ["HEAD"] if git(folder, "rev-parse", "-q", "--verify", "HEAD", fine=(0, 1)) else []
     # A second working copy shares its branches with the first one. Where that one is listed too, they are counted there.
-    shared = kind == "pointer" and os.path.realpath(git(folder, "rev-parse", "--path-format=absolute", "--git-common-dir")) in counted
+    shared = kind == "pointer" and git_folder(folder, "--git-common-dir") in counted
     mine = head if shared else [*head, "--branches"]
     known = [f"--remotes={name}" for name in elsewhere(folder)]
     less = ["--not", *known] if known else []
@@ -84,13 +107,21 @@ def look(folder, kind, counted):
 
 
 every = list(found())
-counted = {os.path.realpath(path if kind == "bare" else os.path.join(path, ".git")) for path, kind in every if kind != "pointer"}
-projects = sum(kind != "pointer" for _, kind in every)
+own = [os.path.realpath(path if kind == "bare" else os.path.join(path, ".git")) for path, kind in every if kind != "pointer"]
+projects = len(own)
+used = set()
+for path, kind in every:
+    if kind == "pointer":
+        try:
+            used.add(git_folder(path, "--git-common-dir"))
+        except (ValueError, OSError, subprocess.TimeoutExpired):
+            pass  # Named as not known below.
+every += [(path, "bare") for folder in own for path in put_away(folder, used)]
 unsaved = []
 for path, kind in every:
     where = os.path.relpath(path, HOME)
     try:
-        seen = look(path, kind, counted)
+        seen = look(path, kind, set(own))
     except (ValueError, OSError, subprocess.TimeoutExpired):
         unsaved.append({"path": where, "unknown": True})
         continue
