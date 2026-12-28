@@ -1,5 +1,7 @@
 # Evidence: how a kernel session gets its kernel MCP tools (`ENABLE_TOOL_SEARCH`)
 
+_Since D248 the search is on for a session with many connection tools: [the later evidence](d248-tools-on-demand.md)._
+
 The owner's live phase 2 exit run of 2026-10-15 ([evidence](phase-2-exit-live-2026-10-15.json)) failed because, in every Wright session, the Agent SDK offered the kernel's MCP tools only through its `ToolSearch` meta-tool. The kernel's PreToolUse gate (`decideToolUse`) allows exact policy names only, and Wright's proposed policy does not list `ToolSearch`, so the load was denied and Wright could call none of its kernel tools. The owner chose to turn the SDK's tool deferral off on every kernel launch (approach (b)), with a gate exception for `ToolSearch` alone (approach (a)) only as a fallback. This page records the probe that decided between them, run by the worker before the fix was written, and the live test run after it.
 
 **Result: approach (b) works.** With `ENABLE_TOOL_SEARCH=false` in the env the kernel passes to `query()`, the CLI did not offer `ToolSearch` at all, offered every kernel tool directly, and the session called `mcp__kernel__kernel_trigger_register` on its first try. The gate is unchanged, and fallback (a) was not used.
