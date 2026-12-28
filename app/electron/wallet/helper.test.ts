@@ -100,11 +100,29 @@ describe.runIf(process.env.WALLET_TESTS === "1")("the Mac's helper, with a stand
     const text = readFileSync(file("login-1"), "utf8");
     const raw = Buffer.concat(Object.values(JSON.parse(text) as Record<string, unknown>).map((v) => Buffer.from(String(v), "base64"))).toString("latin1");
     for (const word of ["shop.test", "made-up", "username"]) expect(text + raw).not.toContain(word);
-    const size = statSync(file("login-1")).size;
-    await wallet().seal(LOGIN, Buffer.from("x"));
-    expect(Math.abs(statSync(file("login-1")).size - size)).toBeLessThan(20);
     expect(statSync(file("login-1")).mode & 0o777).toBe(0o600);
     expect(statSync(folder).mode & 0o777).toBe(0o700);
+  });
+  it("is always the same size, whatever is in it, up to the next step", async () => {
+    // Several of each: what is encrypted is random, so a size that depends on it shows as soon as there are a few.
+    const sizes = new Set<number>();
+    for (const secret of [SECRET, Buffer.from("x"), Buffer.alloc(1_000, 7)]) {
+      for (let i = 0; i < 5; i += 1) {
+        await wallet().seal(LOGIN, secret);
+        sizes.add(statSync(file("login-1")).size);
+      }
+    }
+    expect([...sizes]).toHaveLength(1);
+    await wallet().seal(LOGIN, Buffer.alloc(1_021, 7));
+    expect(statSync(file("login-1")).size).toBeGreaterThan(Math.max(...sizes) + 1_000);
+  });
+  it("still opens a file from before, with a backslash in front of every slash", async () => {
+    await wallet().seal(LOGIN, SECRET);
+    const text = readFileSync(file("login-1"), "utf8");
+    expect(text).toContain("/");
+    expect(text).not.toContain("\\");
+    writeFileSync(file("login-1"), text.replaceAll("/", "\\/"));
+    expect(await wallet().open([LOGIN])).toEqual({ ok: true, secrets: [SECRET] });
   });
   it("doesn't open for another site, under another name, or once changed", async () => {
     await wallet().seal(LOGIN, SECRET);

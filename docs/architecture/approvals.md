@@ -210,6 +210,7 @@ The owner can approve four kinds of card by saying a phrase of their own ([D243]
 - **A run's card** needs a press while the owner has stopped one of the run's lanes: read from the card and from the lane holds themselves (D208), at every step.
 - **One pass at a time.** `read` answers the words to say aloud and a pass, `listen` starts the 10 seconds, `heard` takes the app's answer, and `finish` decides the card after the 5 seconds to stop it. Each step checks the switch, the kill switch, the times and the card again, against a fingerprint of the card that was read. Any failure voids the pass, and so does a restart.
 - **Nothing happens by itself.** An app that goes quiet approves nothing.
+- **Its name:** a refusal that needs a press begins with the card's number and what it is for (`nameOf`): a fixed phrase for each kind, and for an email its first address. `GET /voice-approval/names` gives how many cards wait and the oldest three by name, also while this is off ([D262](../decisions/D262.md)).
 - **What became of it:** `GET /voice-approval/:id/result` tells the app how a card approved by voice ended, and the card that carries on from it, which is Gmail's own question.
 - **Wright's part:** while it is on, a spoken message tells Wright to file the card and not to read it out (`spokenLines`). The app's part is in [app.md](app.md#approving-a-card-by-voice).
 - **Sessions get `403 session_refused`** on every route, and the `studio` command `403 app_only`.
