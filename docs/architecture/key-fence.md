@@ -79,12 +79,13 @@ Then refusing comes as a change of its own, with its own switch in Settings. Unt
 In [Studio's Linux](studios-linux.md#how-sessions-are-kept-apart) the fence is a closed box (`kernel/src/fence/linux.ts`). The same sessions get it as on the Mac, and none starts without it unless the owner turned it off. What differs:
 
 - **Another Linux user runs every session,** with or without the box. So Studio's folder is closed to a run too, and to sessions while the switch is off.
-- **A run without a box can reach other sessions' projects and their shared folders, a GitHub token among them.** Settings says so. Nothing is noted for a run there.
+- **A run without a box can reach other sessions' projects and their shared folders, with a GitHub token and the crew's memory among them.** Settings says so. Nothing is noted for a run there.
 - **What isn't the session's own is not there,** instead of refused. `ps` works, and shows only the box's own processes.
 - **Studio's API port can be reached.** Every call there needs the token, but for the three that GitHub's setup in the browser uses.
 - **Linux doesn't report what was refused,** so there is no `session_fence_refused` and no notification.
 - **Each conversation keeps its own records,** so one started with the box can't go on without it, nor the other way round.
-- **Files that git looks for are made, empty, when they are missing,** because only a file that is there can be closed. Git reads an empty one as nothing. What a session adds to git itself, such as a new worktree, is checked when it ends.
+- **Files that git looks for are made, empty, when they are missing,** because only a file that is there can be closed. Git reads an empty one as nothing. The main `.git` also gets a `commondir` file that says `.`, which git reads as the folder itself.
+- **A session can't add or remove a worktree,** and writes only in its own one's part of git.
 
 ## What the review found
 
